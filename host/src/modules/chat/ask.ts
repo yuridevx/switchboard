@@ -1,13 +1,21 @@
 // Вопросы человеку: AskUserQuestion, разрешение инструмента, план и формы серверов MCP. Вопрос живёт в строке сессии; первый ответ выигрывает.
-import { fleetList, kindOf, notice, personOf, reachSend, READ_MS, Refusal, type Ask } from "@sb/protocol";
-import { limited } from "../../core/clock.ts";
+import { fleetList, kindOf, notice, personOf, reachSend, READ_MS, Refusal, type Ask, within } from "@sb/protocol";
 import type { DecideOpts, HostApi, PermissionResult, SessionApi } from "../../core/contract.ts";
 
-const REFUSAL = "The user doesn't want to proceed with this tool use.";
 const PLAN_ALWAYS = [{ type: "setMode", mode: "acceptEdits", destination: "session" }];
 
 /** Подписи кнопок разрешения там, где человек отвечает не со страницы: уведомление, чат. */
 const ACTION_WORDS: Record<string, string> = { "Разрешить": "allow", "Разрешать всегда": "allow_always", "Отклонить": "deny" };
+const ACTIONS = ["allow", "allow_always", "deny"];
+/** Ответы на форму и вход на сервер — действия протокола MCP. */
+const FORM_ACTIONS = ["accept", "decline", "cancel"];
+
+/** Названное действие ответа: строкой или полем action. Не из списка — отказ: молчание и мусор ничего не разрешают. */
+function actionOf<T extends object>(id: string, answer: unknown, names: string[], words: Record<string, string> = {}): T & { action: string } {
+  const a = (typeof answer === "string" ? { action: words[answer] ?? answer } : answer && typeof answer === "object" ? answer : {}) as T & { action: string };
+  if (!names.includes(a.action)) throw new Refusal("bad_input", `${id}: ответ не распознан — назовите действие: ${names.join(", ")}`);
+  return a;
+}
 
 type Q = { question?: string; multiSelect?: boolean; header?: string; options?: Array<{ label?: string; description?: string }> };
 type Pending = { ask: Ask; settle(answer: unknown, by: string, via?: "push"): void };
@@ -42,7 +50,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
   /** Владелец этой машины: машина его у себя не хранит — спрашивает флот, когда нужно. */
   async function owner(): Promise<string | undefined> {
     const h = host();
-    return (await limited(h.clock, h.call(fleetList, { machine: h.machine }), READ_MS, () => new Refusal("timeout", "нет ответа"))).machines.find((m) => m.name === h.machine)?.owner;
+    return (await within(h.call(fleetList, { machine: h.machine }), READ_MS, "нет ответа", h.clock)).machines.find((m) => m.name === h.machine)?.owner;
   }
 
   /** Позвать того, кто решает. Вопрос с вариантами — тому, кто дал задачу: человеку — службой, сессии-родителю — во ввод видом question.
@@ -66,7 +74,8 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     await host().call(reachSend, { to: human, title: `${s.callsign} ${ask.kind === "question" ? "спрашивает" : "просит разрешения"}`, text: ask.text, callsign: s.callsign, kind: "ask", ask: ask.id, options: ask.kind === "question" ? (ask.options ?? []).map((o) => o.label) : Object.keys(ACTION_WORDS) });
   }
 
-  /** Задать вопрос и ждать первого ответа; сигнал отмены хода снимает его. */
+  /** Задать вопрос и ждать первого ответа; сигнал отмены хода снимает его.
+   *  answered разбирает ответ и отказывает негодному словом — вопрос тогда остаётся открытым. */
   function put<T>(s: SessionApi, ask: Ask, signal: AbortSignal, answered: (answer: unknown, by: string) => T, cancelled: T, qs?: Q[]): Promise<T> {
     const cs = s.callsign;
     // кому вопрос и кто его видел, когда он задан
@@ -91,12 +100,13 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
       of(cs).set(ask.id, {
         ask,
         settle(answer, by, via) {
+          const result = answered(answer, by);
           close();
           host().log.info("answered", { callsign: cs, ask: ask.id, from: by, ...(via ? { via } : {}) });
           // итог вопроса — отметкой в разговоре: кто ответил, чем и откуда (кнопкой уведомления — via: push);
           // отметка несёт сам вопрос: из него страница собирает карточку ответа
           feed.answered(s, { id: ask.id, by, asked: { q: ask, answer, ...(via ? { via } : {}) } });
-          resolve(answered(answer, by));
+          resolve(result);
         },
       });
       s.sync();
@@ -117,7 +127,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
       const text = Array.isArray(given) ? given.join(", ") : typeof given === "string" ? given : "";
       const answers = typeof given === "object" && !Array.isArray(given) && given?.answers ? given.answers : Object.fromEntries(qs.map((q) => [q.question, text]));
       return { behavior: "allow", updatedInput: { ...input, answers } };
-    }, { behavior: "deny", message: "cancelled" }, qs);
+    }, { behavior: "deny", cancelled: true }, qs);
   }
 
   function permission(s: SessionApi, input: Record<string, unknown>, opts: DecideOpts): Promise<PermissionResult> {
@@ -133,11 +143,12 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     };
     return put<PermissionResult>(s, ask, opts.signal, (answer) => {
       // кнопка в уведомлении или в чате отвечает подписью — она значит то же действие
-      const a = (typeof answer === "string" ? { action: ACTION_WORDS[answer] ?? answer } : (answer ?? {})) as { action?: string; message?: string };
-      if (a.action === "deny") return { behavior: "deny", message: a.message ? `${REFUSAL} Reason: ${a.message}` : REFUSAL };
+      const a = actionOf<{ message?: string }>(ask.id, answer, ACTIONS, ACTION_WORDS);
+      // отказ человека: причина — его словами; что сказать харнесу, знает движок
+      if (a.action === "deny") return { behavior: "deny", by: "human", ...(typeof a.message === "string" && a.message ? { why: a.message } : {}) };
       const always = a.action === "allow_always" ? (plan ? PLAN_ALWAYS : opts.suggestions) : undefined;
       return { behavior: "allow", updatedInput: input, ...(always?.length ? { updatedPermissions: always } : {}) };
-    }, { behavior: "deny", message: "cancelled" });
+    }, { behavior: "deny", cancelled: true });
   }
 
   return {
@@ -167,8 +178,8 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
         ...(url ? { url: String(req.url ?? "") } : { schema: req.requestedSchema }), at: host().clock.now(),
       };
       return put<unknown>(s, ask, opts.signal, (answer) => {
-        const a = (typeof answer === "string" ? { action: answer } : (answer ?? {})) as { action?: string; content?: unknown };
-        return { action: a.action ?? "accept", ...(a.content !== undefined ? { content: a.content } : {}) };
+        const a = actionOf<{ content?: unknown }>(ask.id, answer, FORM_ACTIONS);
+        return { action: a.action, ...(a.content !== undefined ? { content: a.content } : {}) };
       }, { action: "cancel" });
     },
     /** Запрос answer: первый ответ выигрывает. */

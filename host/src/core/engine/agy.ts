@@ -1,26 +1,27 @@
 // Движок agy: официальный агент Google Antigravity в режиме сервера ACP (Agent Client Protocol — JSON-RPC строками по stdio).
 // Единственное место Host, которое знает события ACP и запуск agy: события процесса → шаги для ядра (engine.ts) — записи разговора и то, что они
 // значат для сессии. Программу флот не меняет: закреплённая версия, самообновление выключено, папка данных — внутри папки Host.
-// Вызовы модели agy шлёт прокси машины: адрес с позывным сессии в пути — своих заголовков сессии у agy нет.
-// Точки хода модулей agy даёт своими хуками-командами (config/hooks.json в папке данных): команда шлёт событие в дверь прокси машины,
-// прокси передаёт его сессии разговора, здесь оно становится точкой: PreInvocation — fresh и turn, PreToolUse — before, PostToolUse — after,
+// Вызовы модели agy шлёт посреднику машины: адрес с номером сессии в пути — своих заголовков сессии у agy нет; вход у сессий agy общий
+// (запись-заглушка входа в общей папке данных), его секрет даёт посредник.
+// Точки хода модулей agy даёт своими хуками-командами (config/hooks.json в папке данных): команда шлёт событие в дверь событий — её держит
+// этот движок на 127.0.0.1, — здесь оно становится точкой: PreInvocation — fresh и turn, PreToolUse — before, PostToolUse — after,
 // Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
+// Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { StringDecoder } from "node:string_decoder";
-import { attached, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, attached, MAX_FRAME, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import type { Hold } from "../holders.ts";
-import type { Engine, Input, StartOpts, Step, Wire } from "./engine.ts";
+import { formed, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { Line } from "./troubles.ts";
-
-export const AGY = "agy";
 
 /** bin — файл agy закреплённой версии на машине (нет — запуск отказывает словом); dir — папка данных agy внутри папки Host: его разговоры,
  *  настройки и запись-заглушка входа файлом. Файл agy читает на любой ОС: на Windows у пользователя службы личного входа в хранилище ОС нет
  *  (опыт 3 дек. на машине дев-флота: без файла session/new отвечает «Authentication required», с файлом — открывает разговор). */
-export type AgyOpts = { bin: () => string | undefined; dir: string; /** секрет, с которым прокси машины пускает agy: папка данных общая — он один на Host */ secret: () => string };
+export type AgyOpts = { bin: () => string | undefined; dir: string; /** строка журнала Host с причиной */ warn: (why: string) => void };
 
 /** Род действия по виду инструмента ACP; остальные — «прочее»: имя и вход как у харнеса. */
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
@@ -40,31 +41,54 @@ const STOPS: Record<string, "done" | "interrupted" | "refused" | "error"> = { en
  *  agy 1.5.21–1.5.22). Для флота это конец хода «ошибка» со словами отказа. */
 const REFUSED = /(?:^|\n)⚠ (.+ \(code \d{3}\).*)$/s;
 
-/** Хук-команда agy: событие из stdin — в дверь прокси машины, её ответ — в stdout. Отказ двери — пустой ответ: хук ничего не меняет.
- *  Секрет двери команда читает из файла входа рядом с собой: в её строке запуска секрета нет. */
-const HOOK_SCRIPT = `import { readFileSync } from "node:fs";
+/** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
+const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse", "PostToolUse"], HOOK_S = 60;
+/** Хук-команда agy: событие из stdin — в дверь событий Host, её ответ — в stdout. Отказ двери — пустой ответ: хук ничего не меняет.
+ *  Секрет двери команда читает из файла рядом с собой (HOOK_KEY): в её строке запуска секрета нет.
+ *  ms — предел запроса в дверь вместе с телом ответа: к нему запрос снят и ответ пустой — раньше, чем agy снимет саму команду. */
+const HOOK_KEY = "fleet-hook.key", HOOK_PATH = "/agy/hook";
+export const hookScript = (ms = HOOK_S * 1000 - 2_000) => `import { readFileSync } from "node:fs";
 let s = "";
 process.stdin.on("data", (d) => (s += d)).on("end", async () => {
   let out = "{}";
   try {
-    const secret = JSON.parse(readFileSync(new URL("./antigravity-cli/antigravity-oauth-token", import.meta.url), "utf8")).token.access_token;
-    const r = await fetch(process.argv[2], { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + secret }, body: s || "{}" });
+    const secret = readFileSync(new URL("./${HOOK_KEY}", import.meta.url), "utf8").trim();
+    const r = await fetch(process.argv[2], { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + secret }, body: s || "{}", signal: AbortSignal.timeout(${ms}) });
     if (r.ok) out = await r.text();
   } catch {}
   process.stdout.write(out);
 });
 `;
-/** События agy, на которые встают точки хода, и предел хука по умолчанию, секунды. */
-const HOOK_EVENTS = ["PreInvocation", "Stop"], HOOK_TOOL_EVENTS = ["PreToolUse", "PostToolUse"], HOOK_S = 60;
+/** Общий файл папки данных agy встаёт целиком: файл рядом и переименование. Папка одна на все сессии agy машины, и живая сессия читает
+ *  эти файлы на каждом вызове хука: читатель видит прежний файл или новый, обрезанного не бывает. Содержимое прежнее — файл не трогается. */
+function put(file: string, text: string, mode?: number): void {
+  if (existsSync(file) && readFileSync(file, "utf8") === text) return;
+  const part = `${file}.${process.pid}.part`;
+  writeFileSync(part, text, mode === undefined ? {} : { mode });
+  renameSync(part, file);
+}
+
+/** Файл хуков и скрипт хука в папке данных agy: door — адрес двери событий Host. Команда называет Node нынешнего Host: его держит сам Host. */
+function writeHooks(dir: string, door: string): void {
+  const script = join(dir, "fleet-hook.mjs");
+  mkdirSync(join(dir, "config"), { recursive: true });
+  put(script, hookScript());
+  const one = { type: "command", command: `"${process.execPath}" "${script}" ${door}`, timeout: HOOK_S };
+  mkdirSync(join(dir, "config"), { recursive: true });
+  put(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { ...Object.fromEntries(HOOK_EVENTS.map((e) => [e, [one]])), ...Object.fromEntries(HOOK_TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [one] }]])) } }, null, 1));
+}
 
 /** Запись входа для процесса agy: без неё он не стартует, а с настоящим входом ходил бы к Google мимо прокси. Вместо токена в ней секрет,
- *  с которым прокси машины пускает agy (agy шлёт его сам: опыт 3 дек., agy 1.5.22); настоящий токен ставит прокси. В ней нет refresh-токена —
+ *  с которым посредник машины пускает общий вход agy (agy шлёт его сам: опыт 3 дек., agy 1.5.22); настоящий токен ставит посредник. В ней нет refresh-токена —
  *  обновлять agy нечего (с ним он идёт обновлять вход сам и перестаёт работать: опыт 2 дек.). */
 const loginOf = (secret: string) => ({ token: { access_token: secret, token_type: "Bearer", expiry: "2099-01-01T00:00:00Z", expires_in: 0 }, auth_method: "consumer", id_token_email: "fleet@stub" });
 
 /** Предел объявлений инструментов серверов у agy, байт: всего он объявляет модели около 64 КБ (между 61 и 65 — опыт 2 дек. 2026, agy 1.5.22)
  *  и самые объёмные инструменты сверх этого молча выбрасывает. Предел называется серверу заголовком: сервер флота укладывает в него все инструменты. */
 const TOOLS_BYTES = 60_000;
+/** Сколько agy ждёт серверы инструментов при открытии разговора, мс (факт опыта 4 дек. 2026, agy 1.5.23): не дождался — открывает разговор без их
+ *  инструментов, они доходят фоном; сигнала об этом в ACP нет. Вызов инструмента сервера до того agy отклоняет словами «unknown tool». */
+const SERVERS_MS = 5_000;
 /** Серверы инструментов в форме ACP: по HTTP — адрес и заголовки списком; по stdio — команда. */
 function serversOf(servers: Record<string, unknown>): unknown[] {
   return Object.entries(servers).flatMap(([name, v]): unknown[] => {
@@ -91,24 +115,45 @@ function outputOf(u: { rawOutput?: unknown; content?: Array<{ content?: { type?:
   return text || (raw === undefined ? "" : JSON.stringify(raw));
 }
 
-/** Соединение JSON-RPC по stdio держателя: запросы с ответами, уведомления и запросы самого агента. */
-function connect(hold: Hold, on: { note(method: string, params: any): void; ask(method: string, params: any): Promise<unknown>; orphan(result: any): void }) {
-  const waits = new Map<number, { done(v: any): void; fail(e: Error): void }>();
-  const decoder = new StringDecoder("utf8");
-  let n = 0, buf = "";
-  const send = (m: unknown) => void hold.stdin.write(JSON.stringify(m) + "\n");
-  hold.stdout.on("data", (d: Buffer) => {
-    buf += decoder.write(d);
-    for (let at = buf.indexOf("\n"); at >= 0; at = buf.indexOf("\n")) {
-      const line = buf.slice(0, at).trim();
-      buf = buf.slice(at + 1);
-      let m: any;
-      try {
-        m = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (m.method && m.id !== undefined) void on.ask(m.method, m.params).then((result) => send({ jsonrpc: "2.0", id: m.id, result }), (e: Error) => send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: e.message } }));
+/** Соединение JSON-RPC по stdio держателя: запросы с ответами, уведомления и запросы самого агента. Строка вывода — кусок держателя
+ *  с номером: разбор строки идёт сразу, в отводе, и всё, что строка породила, шаг называет её номером. on.line — до разбора строки
+ *  (false — кусок пришёл повторно и разбору не подлежит), on.done — после него. */
+function connect(hold: Hold, on: {
+  note(method: string, params: any): void; ask(method: string, params: any, unit: number): Promise<unknown>; orphan(reply: { result?: any; error?: { message?: unknown } }): void;
+  line(unit: number, asks: boolean): boolean; done(unit: number): void;
+  /** ответ на запрос агента из куска unit уходит строкой ввода seq — до отправки */
+  answer(unit: number, seq: number): void;
+  /** строка с сообщением ввода id уходит под номером seq — до отправки */
+  mark(id: string, seq: number): void;
+}) {
+  /** ответ на запрос: обещанием — тому, кто ждёт вне разбора строки, или сразу, в разборе строки (now): его записи несут номер куска */
+  const waits = new Map<string, { done(v: any): void; fail(e: Error): void }>();
+  // номера запросов — со своей меткой соединения: процесс, переживший подмену Host, ещё ответит на запрос прежнего Host, и его номер
+  // не должен совпасть с ждущим запросом нынешнего. Строковые номера agy возвращает как есть (опыт 3 дек. 2026, agy 1.5.22)
+  const mark = randomUUID().slice(0, 8);
+  let n = 0;
+  /** строки ввода по порядку записи: кусок запроса агента, на который строка отвечает, или сообщение ввода, которое она несёт, — либо
+   *  ничего. Шлюз держателя идёт тем же порядком */
+  const outbox: Array<number | string | undefined> = [];
+  const send = (m: unknown, of?: number | string) => {
+    outbox.push(of);
+    hold.stdin.write(JSON.stringify(m) + "\n");
+  };
+  hold.gate = async (seq) => {
+    const of = outbox.shift();
+    if (typeof of === "number") on.answer(of, seq);
+    else if (of !== undefined) on.mark(of, seq);
+  };
+  hold.onUnit = (seq, bytes) => {
+    let m: any;
+    try {
+      m = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8"));
+    } catch {
+      m = undefined;
+    }
+    const asks = !!m?.method && m.id !== undefined;
+    if (on.line(seq, asks) && m) {
+      if (asks) void on.ask(m.method, m.params, seq).then((result) => send({ jsonrpc: "2.0", id: m.id, result }, seq), (e: Error) => send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: e.message } }, seq));
       else if (m.method) on.note(m.method, m.params);
       else if (waits.has(m.id)) {
         const w = waits.get(m.id)!;
@@ -116,41 +161,98 @@ function connect(hold: Hold, on: { note(method: string, params: any): void; ask(
         if (m.error) w.fail(new Error(String(m.error.message ?? "ошибка agy")));
         else w.done(m.result);
         // ответ на запрос прежнего Host: процесс пережил его подмену посреди хода
-      } else if (m.result) on.orphan(m.result);
+      } else if (m.result || m.error) on.orphan(m);
     }
-  });
+    on.done(seq);
+    // строку разобрал отвод: в stdout она не идёт
+    return false;
+  };
   // процесса больше нет — ждать ответа некому
   void hold.exited.then(() => { for (const w of waits.values()) w.fail(new Error("процесс agy вышел")); waits.clear(); });
+  const ask = (method: string, params: unknown, w: { done(v: any): void; fail(e: Error): void }, input?: string) => { const id = `${mark}:${++n}`; waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); };
   return {
-    call: (method: string, params: unknown) => new Promise<any>((done, fail) => { waits.set(++n, { done, fail }); send({ jsonrpc: "2.0", id: n, method, params }); }),
+    call: (method: string, params: unknown) => new Promise<any>((done, fail) => ask(method, params, { done, fail })),
+    /** запрос, чей ответ разбирается сразу, в разборе его строки; input — сообщение ввода, которое запрос несёт */
+    now: ask,
     note: (method: string, params: unknown) => send({ jsonrpc: "2.0", method, params }),
   };
 }
 
 export function agyEngine(a: AgyOpts): Engine {
   const conversations = join(a.dir, "antigravity-cli", "conversations");
+  const hooks = join(a.dir, "config", "hooks.json");
+  /** живые процессы agy этого Host: по номеру разговора в событии хука находится точка хода */
+  const wires = new Set<{ sid(): string; hook(event: Record<string, unknown>): Promise<unknown> }>();
+  /** секрет двери событий: его называет запуск сессии (подписал посредник); до первого запуска дверь не пускает никого */
+  let key = "";
+  let server: Server | undefined, door = "";
+
+  /** Дверь событий: хук-команда agy зовёт Host. Событие называет свой разговор; сессии разговора нет — пустой ответ: хук ничего не меняет. */
+  async function serve(req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse): Promise<void> {
+    const say = (status: number, body: unknown) => void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body ?? {}));
+    const given = Buffer.from(/^Bearer (.+)$/.exec(String(req.headers.authorization ?? ""))?.[1] ?? ""), want = Buffer.from(key);
+    if (req.method !== "POST" || req.url !== HOOK_PATH || !key || given.length !== want.length || !timingSafeEqual(given, want)) {
+      a.warn("событие хука agy без секрета двери: не принято");
+      return say(403, {});
+    }
+    let answer: unknown = {};
+    try {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const c of req as AsyncIterable<Buffer>) {
+        if ((size += c.length) > MAX_FRAME) throw new Error("событие длиннее предела");
+        chunks.push(c);
+      }
+      const event = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+      const wire = [...wires].find((w) => w.sid() === event.conversationId);
+      if (wire) answer = await wire.hook(event);
+    } catch (e) {
+      a.warn(`событие хука agy не обработано: ${(e as Error).message}`);
+    }
+    say(200, answer);
+  }
+
   return {
     harness: AGY,
+    version: ANTIGRAVITY.version,
     // копию своей памяти под новым номером agy не делает: запуск «копия» продолжает тот же разговор
     copies: false,
+    secrets: [AGY_ENTRY, AGY_HOOK],
+
+    /** Дверь событий — на прежнем порту: его называет прежний файл хуков, и у живых процессов agy, переживших подмену Host, в хуках стоит он же.
+     *  Файл хуков переписывается на Node нынешнего Host: версия прежнего уходит с диска. Порт занят — Host не стартует. */
+    async open() {
+      let was = 0;
+      try {
+        was = Number(new URL(String(JSON.parse(readFileSync(hooks, "utf8")).fleet.Stop[0].command).split(" ").at(-1)!).port);
+      } catch {
+        // файла хуков нет или двери в нём нет: первый старт — порт любой свободный
+      }
+      server = createServer((req, res) => void serve(req, res));
+      await new Promise<void>((done, failed) => {
+        server!.once("error", (e) => failed(new Error(`дверь событий agy на порту ${was} не открылась: ${e.message}`)));
+        server!.listen(was, "127.0.0.1", () => done());
+      });
+      door = `http://127.0.0.1:${(server.address() as { port: number }).port}${HOOK_PATH}`;
+      writeHooks(a.dir, door);
+    },
+    close() {
+      server?.close();
+      server?.closeAllConnections();
+    },
 
     start(o: StartOpts): Wire {
-      const bin = a.bin();
-      if (!bin) throw new Error("программы agy на машине нет");
+      // живому процессу файл программы не нужен: закреплённая версия сменилась — он работает на прежней до своего перезапуска
+      const bin = a.bin() ?? (o.start === "attach" ? "" : undefined);
+      if (bin === undefined) throw new Error("программы agy на машине нет");
       mkdirSync(join(a.dir, "antigravity-cli"), { recursive: true });
       const login = join(a.dir, "antigravity-cli", "antigravity-oauth-token");
-      // файл — Host: пишется при каждом запуске, доступ — только владельцу
-      writeFileSync(login, JSON.stringify(loginOf(a.secret())), { mode: 0o600 });
-      chmodSync(login, 0o600);
-      // хуки agy — файлом настроек папки данных: команда зовёт Host через дверь прокси. Без прокси звать некуда — хуков нет
-      if (o.proxy) {
-        const script = join(a.dir, "fleet-hook.mjs");
-        writeFileSync(script, HOOK_SCRIPT);
-        const one = { type: "command", command: `"${process.execPath}" "${script}" ${o.proxy}/agy/hook`, timeout: HOOK_S };
-        mkdirSync(join(a.dir, "config"), { recursive: true });
-        writeFileSync(join(a.dir, "config", "hooks.json"), JSON.stringify({ fleet: { ...Object.fromEntries(HOOK_EVENTS.map((e) => [e, [one]])), ...Object.fromEntries(HOOK_TOOL_EVENTS.map((e) => [e, [{ matcher: "*", hooks: [one] }]])) } }, null, 1));
-      }
-      const args = ["acp", "--disable-telemetry", "--gemini-dir", a.dir, ...(o.free ? ["--dangerously-skip-permissions"] : []), ...(o.proxy ? ["--cloud_code_endpoint", `${o.proxy}/agy/${encodeURIComponent(o.callsign)}`] : [])];
+      // файл — Host: сверяется при каждом запуске, доступ — только владельцу
+      put(login, JSON.stringify(loginOf(o.secrets[AGY_ENTRY]!)), 0o600);
+      // секрет двери событий — файлом рядом со скриптом хука, доступ — только владельцу
+      key = o.secrets[AGY_HOOK]!;
+      put(join(a.dir, HOOK_KEY), key, 0o600);
+      const args = ["acp", "--disable-telemetry", "--gemini-dir", a.dir, ...(o.free ? ["--dangerously-skip-permissions"] : []), "--cloud_code_endpoint", `${o.proxy}/${AGY_ENTRY}/${o.serial}`];
       // без D-Bus вход agy на Linux — файл в папке данных, а не связка ключей человека
       const { DBUS_SESSION_BUS_ADDRESS: _dbus, ...env } = { ...o.env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" } as Record<string, string | undefined>;
       const hold = o.hold({ command: bin, args, cwd: o.cwd, env });
@@ -159,8 +261,24 @@ export function agyEngine(a: AgyOpts): Engine {
       const queue: Step[] = [];
       let wake = () => {};
       let over = false;
-      const emit = (s: Partial<Step>) => { queue.push({ records: [], live: [], lines: [], ...s }); wake(); };
-      void hold.exited.then(() => { dropAsks(); over = true; wake(); });
+      /** кусок вывода, который сейчас разбирается: шаги из его разбора несут его номер; 0 — шаг не из куска */
+      let unit = 0;
+      const emit = (s: Partial<Step>) => { queue.push({ records: [], live: [], lines: [], ...(unit ? { seq: unit } : {}), ...s }); wake(); };
+      /** последний разобранный кусок и последний, названный ядру обработанным */
+      let read = 0, told = 0;
+      /** Граница: в памяти движка нет частей ответа, не ставших записью, и нет открытого вопроса агента — всё прочитанное сохранено
+       *  записями. Только до неё куски называются обработанными: повтор с границы даёт те же записи. Открытый вопрос кусок запроса
+       *  держит неподтверждённым — после смены Host он придёт снова, и вопрос задаётся заново. */
+      const settle = () => {
+        if (read === told || parts.length || open.size) return;
+        told = read;
+        const last = queue.at(-1);
+        if (last && last.seq === read) last.upto = read;
+        else queue.push({ records: [], live: [], lines: [], upto: read }), wake();
+      };
+      /** куски с вопросом агента, на который Host ещё не ответил */
+      const open = new Set<number>();
+      void hold.exited.then(() => { dropAsks(); over = true; wake(); free(); });
 
       /** свой разговор agy; у нового его называет session/new */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
@@ -169,7 +287,8 @@ export function agyEngine(a: AgyOpts): Engine {
       let parts: OutPart[] = [], last = "", said = false, interrupted = false, busy = !!o.busy;
       /** ход подхвачен у прежнего Host: записи вызовов, начатых до подмены, уже в разговоре */
       let joined = busy;
-      const waiting: Input[] = [];
+      /** ход кончился или процесс вышел: будит взятие следующего сообщения */
+      let free = () => {};
       let closing = false;
       /** точка fresh в этом процессе уже названа */
       let begun = false;
@@ -195,6 +314,8 @@ export function agyEngine(a: AgyOpts): Engine {
       };
       /** Вызов инструмента закрывает запись ответа: части до него и сам вызов. Итог инструмента — своя запись. */
       const called = new Set<string>();
+      /** вызовы хода, которые отклонил человек, и его причина: запись результата такого вызова несёт denied и why */
+      const denied = new Map<string, { why?: string }>();
       function tool(u: any): EngineRecord[] {
         const records: EngineRecord[] = [];
         if (typeof u.toolCallId !== "string") return records;
@@ -208,7 +329,8 @@ export function agyEngine(a: AgyOpts): Engine {
             records.push(...out());
           }
         }
-        if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: outputOf(u), ...(u.status === "failed" ? { error: true } : {}) });
+        const no = u.status === "failed" ? denied.get(u.toolCallId) : undefined;
+        if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: outputOf(u), ...(u.status === "failed" ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
         return records;
       }
       /** Конец хода: остаток ответа со счётом токенов хода и запись конца. */
@@ -225,10 +347,27 @@ export function agyEngine(a: AgyOpts): Engine {
         busy = false;
         joined = false;
         called.clear();
-        pump();
+        denied.clear();
+        free();
       }
 
       const conn = connect(hold, {
+        line(seq, asks) {
+          unit = seq;
+          // ответ на этот вопрос держатель принял ещё при прежнем Host: второй раз вопрос не задаётся
+          return !(asks && o.answered(seq));
+        },
+        done(seq) {
+          unit = 0;
+          read = seq;
+          settle();
+        },
+        mark: (id, seq) => o.mark(id, seq),
+        answer(seq, line) {
+          o.answer(seq, line);
+          open.delete(seq);
+          settle();
+        },
         note(method, params) {
           if (method !== "session/update") return;
           const u = params?.update ?? {};
@@ -236,7 +375,8 @@ export function agyEngine(a: AgyOpts): Engine {
           else if (u.sessionUpdate === "agent_thought_chunk") emit({ live: chunk("think", String(u.content?.text ?? "")) });
           else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") emit({ records: tool(u), moved: true });
         },
-        async ask(method, params) {
+        async ask(method, params, seq) {
+          open.add(seq);
           // вопрос о разрешении: решает ядро — тот же вопрос человеку, что у любого харнеса
           if (method !== "session/request_permission") throw new Error(`${method}: Host этого не умеет`);
           const call = params?.toolCall ?? {}, options = (params?.options ?? []) as Array<{ optionId: string; kind: string }>;
@@ -245,25 +385,35 @@ export function agyEngine(a: AgyOpts): Engine {
           // вопрос называет вызов: его запись уже в разговоре — по номеру страница находит карточку
           emit({ records: tool({ ...call, status: "in_progress" }), state: "waiting" });
           const answer = await o.decide(String(call.name ?? call.title ?? "tool"), (call.rawInput ?? {}) as Record<string, unknown>, { toolUseID: call.toolCallId, signal: stop.signal }).finally(() => asking.delete(stop));
-          emit({ state: "busy" });
-          const pick = options.find((x) => x.kind === (answer.behavior === "allow" ? "allow_once" : "reject_once")) ?? options[0];
-          return pick ? { outcome: { outcome: "selected", optionId: pick.optionId } } : { outcome: { outcome: "cancelled" } };
+          // ход за время вопроса мог кончиться (прерван): «занята» — только идущему ходу
+          if (busy) emit({ state: "busy" });
+          // решение человека — только вариантом своего вида: подходящего нет — вопрос отменён, чужой вариант не угадывается
+          const kind = answer.behavior === "allow" ? "allow_once" : "reject_once", pick = options.find((x) => x.kind === kind);
+          if (pick) {
+            // отказ человека дошёл до agy своим вариантом: запись результата этого вызова назовёт его и причину
+            if (answer.behavior === "deny" && "by" in answer && typeof call.toolCallId === "string") denied.set(call.toolCallId, answer.why ? { why: answer.why } : {});
+            return { outcome: { outcome: "selected", optionId: pick.optionId } };
+          }
+          emit({ lines: [{ level: "warn", msg: "agy.permission_no_option", why: `у вопроса agy о разрешении нет варианта ${kind}: вопрос отменён, варианты — ${options.map((x) => x.kind).join(", ") || "нет"}` }] });
+          return { outcome: { outcome: "cancelled" } };
         },
-        orphan: (result) => { if (busy && typeof result.stopReason === "string") finish(result.stopReason, result.usage); },
+        // ход прежнего Host кончился: итогом — как свой; ошибкой — тоже как свой. Ошибка без подхваченного хода — не о ходе
+        orphan: ({ result, error }) => {
+          if (error) { if (joined) finish("error", undefined, String(error.message ?? "ошибка agy")); }
+          else if (busy && typeof result.stopReason === "string") finish(result.stopReason, result.usage);
+        },
       });
 
-      /** Следующее сообщение — в ход: agy ведёт один ход разом, остальные ждут его конца. */
-      function pump(): void {
-        if (busy || closing || !waiting.length) return;
-        const m = waiting.shift()!;
+      /** Сообщение — в ход. */
+      function turn(m: Input): void {
         const said = promptOf(m.content);
         // пустой ввод — не ход
-        if (!said.length) return void (emit({ taken: [m.id] }), pump());
+        if (!said.length) return emit({ taken: [m.id] });
         const prompt = history ? [{ type: "resource", resource: { uri: "fleet://history", mimeType: "text/plain", text: attached(history) } }, ...said] : said;
         history = undefined;
         busy = true;
         emit({ taken: [m.id], state: "busy", moved: true });
-        conn.call("session/prompt", { sessionId: sid, prompt }).then((r) => finish(String(r?.stopReason ?? "error"), r?.usage), (e: Error) => finish("error", undefined, e.message));
+        conn.now("session/prompt", { sessionId: sid, prompt }, { done: (r) => finish(String(r?.stopReason ?? "error"), r?.usage), fail: (e) => finish("error", undefined, e.message) }, m.id);
       }
 
       const opened = (async (): Promise<boolean> => {
@@ -272,21 +422,30 @@ export function agyEngine(a: AgyOpts): Engine {
         const mcpServers = serversOf(o.servers);
         const meta = o.append ? { _meta: { antigravity: { systemPrompt: { append: o.append } } } } : {};
         // процесс пережил подмену Host: разговор и идущий ход — его, память он не перечитывает (перечитывание посреди хода ход снимает)
+        const t0 = o.now();
         if (o.start === "spawn") sid = String((await conn.call("session/new", { cwd: o.cwd, mcpServers, ...meta })).sessionId);
         else if (o.start !== "attach") await conn.call("session/resume", { sessionId: sid, cwd: o.cwd, mcpServers, ...meta });
+        // разговор открыт позже предела ожидания серверов: первый ход может не знать их инструментов — причина видна в журнале
+        const took = o.now() - t0;
+        if (mcpServers.length && took >= SERVERS_MS) emit({ lines: [{ level: "warn", msg: "agy.tools_late", why: `agy открывал разговор ${took} мс — дольше ${SERVERS_MS / 1000} с ожидания серверов инструментов: их инструменты дойдут до него после открытия, вызов до того он отклонит как unknown tool` }] });
         if (model && o.start !== "attach") await conn.call("session/set_model", { sessionId: sid, modelId: model });
         emit({ lines: [line], ...(sid !== o.id ? { conversation: sid } : {}) });
         return true;
       })();
+      // agy ведёт один ход разом: следующее сообщение берётся у ядра, только когда ход кончился, — до того оно ждёт в его очереди ввода
       void (async () => {
         if (!(await opened.catch(() => false))) return;
-        for await (const m of o.input) {
-          waiting.push(m);
-          pump();
+        const input = o.input[Symbol.asyncIterator]();
+        for (;;) {
+          while (busy && !over) await new Promise<void>((r) => (free = r));
+          if (over || closing) return;
+          const m = await input.next();
+          if (m.done) return;
+          turn(m.value);
         }
       })();
 
-      return {
+      const wire: Wire & { hook(event: Record<string, unknown>): Promise<unknown> } = {
         steps: (async function* () {
           for (;;) {
             while (queue.length) yield queue.shift()!;
@@ -308,11 +467,18 @@ export function agyEngine(a: AgyOpts): Engine {
         async call(name, args) {
           if (name === "interrupt") return void (busy && ((interrupted = true), conn.note("session/cancel", { sessionId: sid })));
           if (name === "setModel" && typeof args[0] === "string") {
+            // предел смены держит её хозяин: второй аргумент — его сигнал. Хозяин уже отказал — поздний ответ agy тоже отказ, модель в записях ответов прежняя
             await conn.call("session/set_model", { sessionId: sid, modelId: args[0] });
+            if ((args[1] as AbortSignal | undefined)?.aborted) throw new Error("agy ответил на смену модели после отказа её хозяина");
             model = args[0];
             return;
           }
           throw new Refusal("not_supported", `agy не умеет ${name}`);
+        },
+        async act(method) {
+          if (method !== "interrupt") throw new Refusal("not_supported", `agy не умеет ${method}`);
+          await this.interrupt();
+          return formed(method, {});
         },
         // событие хука agy → точка хода: ответ — в форме agy. Тексты в контекст — шагом-сообщением системы; запрет — с причиной;
         // возврат хода — «continue» со словами. Точки нет — пустой ответ
@@ -352,9 +518,16 @@ export function agyEngine(a: AgyOpts): Engine {
         // серверы инструментов живого разговора agy не меняет: новые встанут с новым процессом
         fit: async () => ({ agy: "серверы инструментов живого процесса agy не меняются — нужен перезапуск сессии" }),
       };
+      const mine = { sid: () => sid, hook: (event: Record<string, unknown>) => wire.hook(event) };
+      wires.add(mine);
+      void hold.exited.then(() => wires.delete(mine));
+      return wire;
     },
 
     has: async (id) => existsSync(join(conversations, `${id}.db`)),
+    order(method) {
+      throw new Refusal("not_supported", `agy не умеет ${method}`);
+    },
     // память разговора agy — его база и всё с его номером в папке данных: рабочая папка в раскладку не входит
     memory: {
       files(id) {
@@ -364,6 +537,14 @@ export function agyEngine(a: AgyOpts): Engine {
         return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort() };
       },
       place: () => join(a.dir, "antigravity-cli"),
+      drop(id) {
+        if (!id) throw new Error("память разговора без номера не убирается");
+        const root = join(a.dir, "antigravity-cli");
+        for (const dir of ["conversations", "annotations"]) {
+          for (const name of existsSync(join(root, dir)) ? readdirSync(join(root, dir)) : []) if (name.startsWith(`${id}.`)) rmSync(join(root, dir, name), { recursive: true, force: true });
+        }
+        rmSync(join(root, "brain", id), { recursive: true, force: true });
+      },
     },
     ask: () => undefined,
   };

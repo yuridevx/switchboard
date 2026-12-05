@@ -1,11 +1,13 @@
 // Окружение Worker'а платформы и общие мелочи двух объектов.
-import { type Frame, logger, type SessionRow } from "@sb/protocol";
+import { type CloseWord, type Frame, logger, type SessionRow } from "@sb/protocol";
 import type { FleetObject } from "./fleet.ts";
 import type { MachineObject } from "./machine.ts";
 
 export interface Env {
   FLEET: DurableObjectNamespace<FleetObject>;
   MACHINE: DurableObjectNamespace<MachineObject>;
+  /** список заведённых флотов: ключ — имя флота. Пишет заведение флота, читает вход платформы (listed) */
+  FLEETS: KVNamespace;
   /** секрет заведения флота (`POST /boot`) */
   BOOT?: string;
   /** отпечаток кода, из которого выложен Worker: ставит выкладка, по нему она решает, тронута ли часть */
@@ -44,7 +46,7 @@ export const machineStub = (env: Env, fleet: string, machine: string) => env.MAC
 /** Что объект машины сообщает картине флота. */
 export type RowsChange =
   | { kind: "snapshot"; build?: number; sdk?: string; os?: string; sessions: SessionRow[] }
-  | { kind: "delta"; callsign: string; row: Partial<SessionRow> | null }
+  | { kind: "delta"; callsign: string; row: SessionRow | null }
   | { kind: "offline" }
   | { kind: "keeper"; on: boolean };
 
@@ -67,7 +69,7 @@ export function send(ws: WebSocket, f: Frame): void {
 }
 
 /** Закрыть соединение словом; слово читает клиент и решает, переподключаться ли. */
-export function shut(ws: WebSocket, word: string): void {
+export function shut(ws: WebSocket, word: CloseWord): void {
   try {
     ws.close(word === "replaced" || word === "bye" ? 1000 : 1008, word);
   } catch {

@@ -15,14 +15,14 @@ async function save(s: Stand, sid: string, point: string, text: { uuid: string; 
   const body = text.map((t) => JSON.stringify({ type: "user", uuid: t.uuid, message: { role: "user", content: t.text } })).join("\n") + "\n" + point;
   const hash = await sha256hex(body);
   const put = {
-    sid, callsign: o.callsign ?? `site@${machine}`, point, cwd: "~/site",
+    sid, callsign: o.callsign ?? `site@${machine}`, serial: "s-00000000-0000-4000-8000-000000000001", point, cwd: "~/site",
     files: [{ path: `projects/site/${sid}.jsonl`, blocks: [hash], size: body.length }],
   };
   const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
   if (first.upload[hash]) await s.env.FILES.put(blockKey(s.fleet, machine, hash), await gzip(new TextEncoder().encode(body)));
   if (!first.done) expect(await s.ask("points.put", { ...put, commit: true }, as)).toMatchObject({ result: { done: true } });
 }
-const list = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; more: boolean };
+const list = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; cut: boolean };
 /** Время записи задаёт тест: часы стоят на at. */
 const at = (ms: number) => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -49,7 +49,7 @@ describe("архив: каталог и обзор", () => {
     expect((await list(s, { before: mid })).sessions.map((x) => x.sid)).toEqual(["s-a"]);
     const one = await list(s, { limit: 1 });
     expect(one.sessions).toHaveLength(1);
-    expect(one.more).toBe(true);
+    expect(one.cut).toBe(true);
     // Аня не достаёт до машины Олега: его сессии в её каталоге нет, а запрос по его машине — отказ
     expect((await list(s, {}, "kanya1")).sessions.map((x) => x.sid)).toEqual(["s-b", "s-a"]);
     expect(await s.ask("points.list", { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
@@ -78,7 +78,7 @@ describe("вход: страница с другого источника", () =
     expect(pre.headers.get("access-control-allow-origin")).toBe("*");
     expect(pre.headers.get("access-control-allow-headers")).toContain("authorization");
     expect(pre.headers.get("access-control-allow-credentials")).toBeNull();
-    const res = await s.http("/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key("kyura1"), origin: "http://localhost:4820" }, body: JSON.stringify({ type: "prefs.get", id: "r1", scope: "me" }) });
+    const res = await s.http("/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key("kyura1"), origin: "http://localhost:4820" }, body: JSON.stringify({ type: "prefs.get", id: "r1" }) });
     expect(res.headers.get("access-control-allow-origin")).toBe("*");
     expect(((await res.json()) as { ok: boolean }).ok).toBe(true);
     // сервер MCP — то же
@@ -109,7 +109,7 @@ describe("наблюдение: числа Host", () => {
     const t = Date.now();
     expect(await s.ask("obs.metrics", metrics(t), "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
     for (const [i, at] of [t - 120_000, t - 60_000, t].entries()) expect((await s.ask("obs.metrics", metrics(at, { queue: i }), "klaptop")).ok).toBe(true);
-    await s.ask("obs.metrics", metrics(t, { queue: 7 }), "kolegm");
+    await s.ask("obs.metrics", metrics(t, { queue: 7, store: { n: 40, p50: 2, p95: 9 } }), "kolegm");
     const series = (await s.ask("obs.series", { machine: "laptop" })).result as { rows: HostMetrics[] };
     expect(series.rows.map((r) => r.queue)).toEqual([0, 1, 2]);
     expect(series.rows[2]!.provider).toEqual({ n: 10, p50: 800, p95: 2400, failed: 1, retries: 2 });
@@ -117,6 +117,10 @@ describe("наблюдение: числа Host", () => {
     expect(await s.ask("obs.series", { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
     const h = (await s.ask("obs.health")).result as { hosts: (HostMetrics & { machine: string })[] };
     expect(h.hosts.map((x) => [x.machine, x.queue]).sort()).toEqual([["laptop", 2], ["oleg-mac", 7]]);
+    // запись хранилища служба хранит и отдаёт как пришла — рядом и сводкой; строка без поля остаётся без него
+    expect(h.hosts.find((x) => x.machine === "oleg-mac")!.store).toEqual({ n: 40, p50: 2, p95: 9 });
+    expect(((await s.ask("obs.series", { machine: "oleg-mac" }, "kolegm")).result as { rows: HostMetrics[] }).rows[0]!.store).toEqual({ n: 40, p50: 2, p95: 9 });
+    expect(series.rows[2]!.store).toBeUndefined();
     // Аня не достаёт до машины Олега: его чисел в её сводке нет
     const anya = (await s.ask("obs.health", {}, "kanya1")).result as typeof h;
     expect(anya.hosts.map((x) => x.machine)).toEqual(["laptop"]);
@@ -136,7 +140,7 @@ describe("наблюдение: оповещения о машине и сесс
     s.machines[3]!.since = Date.now() - 11 * 60_000;
     await s.ask("ledger.read", {}); // запросы людей картину не сверяют: её срок держат часы
     expect(pushes(s)).toBe(0);
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { offline: 5 } });
+    await s.ask("alerts.set", { offline: 5 });
     const { watchFleet } = await import("./obs/obs.ts");
     const watch = { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never };
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(1);
@@ -148,7 +152,7 @@ describe("наблюдение: оповещения о машине и сесс
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(1);
     expect(pushes(s)).toBe(2);
     // порог 0 — о машинах не звать
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { offline: 0 } });
+    await s.ask("alerts.set", { offline: 0 });
     s.machines[3]!.since = Date.now() - 60 * 60_000;
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
     await drop(s.env, s.fleet, { id: "obs.watch" });
@@ -166,10 +170,10 @@ describe("наблюдение: оповещения о машине и сесс
     // сессию запустили, и она упала снова — новый сбой
     s.state.sessions = [failed("a@laptop", 9)];
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(1);
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { failed: false } });
+    await s.ask("alerts.set", { failed: false });
     s.state.sessions = [failed("b@server")];
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { off: true } });
+    await s.ask("alerts.set", { off: true });
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
   });
 

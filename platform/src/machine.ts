@@ -1,7 +1,7 @@
 // Объект машины: соединения её Host, Keeper и зрителей; доставка кадров и ответов. Один на машину; своих записей не ведёт:
 // в хранилище — только будильник сверки молчания.
 import { DurableObject } from "cloudflare:workers";
-import { CALL_MS, fail, PING_MS, type Frame, isReply, kindOf, machineAddr, machineOf, parseFrame, parsePass, PROTO, type Reply, type SessionRow } from "@sb/protocol";
+import { CALL_MS, contract, fail, PING_MS, type Frame, hello, isReply, kindOf, machineAddr, machineHello, machineOf, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
 import { type Card, cardOf, type Drop, type Env, fleetStub, helloLimit, log, machineStub, send, shut } from "./env.ts";
 
 type Live = Extract<Card, { kid: string }>;
@@ -189,12 +189,13 @@ export class MachineObject extends DurableObject<Env> {
 
   /** Первое сообщение соединения: кто это и можно ли ему сюда. */
   private async enter(ws: WebSocket, c: Extract<Card, { role: "new" }>, f: Frame): Promise<void> {
-    const role = f.role;
-    if (f.type !== "hello" || (role !== "host" && role !== "keeper" && role !== "watch") || !c.fleet || !c.machine) return shut(ws, "bad_frame");
-    if (f.proto !== PROTO) return shut(ws, "proto");
-    const pass = parsePass(f.key);
+    const h = hello.payload.safeParse(f);
+    if (!h.success || h.data.role === "page" || !c.fleet || !c.machine) return shut(ws, "bad_frame");
+    const { role, key } = h.data;
+    if (h.data.proto !== PROTO) return shut(ws, "proto");
+    const pass = parsePass(key);
     if (!pass || pass.fleet !== c.fleet) return shut(ws, "bad_key");
-    const who = await fleetStub(this.env, c.fleet).who(String(f.key));
+    const who = await fleetStub(this.env, c.fleet).who(key);
     if ("error" in who) {
       log.warn("соединение не принято", { fleet: c.fleet, machine: c.machine, word: who.error, why: who.why });
       return shut(ws, who.error);
@@ -215,9 +216,10 @@ export class MachineObject extends DurableObject<Env> {
       }
     }
     ws.serializeAttachment({ role, kid: who.kid, addr: who.addr, person: who.person, admin: who.admin, fleet: c.fleet, machine: c.machine, at: Date.now() } satisfies Card);
+    // hello.ok — первым кадром принятого соединения: с карточкой роли сокет уже находят запросы и кадры, а Keeper до hello.ok их не ждёт
+    send(ws, { type: "hello.ok", addr: who.addr });
     await this.arm();
     if (role === "keeper") await this.rows(fleetStub(this.env, c.fleet), c.machine, { kind: "keeper", on: true });
-    send(ws, { type: "hello.ok", addr: who.addr });
     log.info("соединение принято", { fleet: c.fleet, machine: c.machine, from: who.addr, role });
   }
 
@@ -253,13 +255,18 @@ export class MachineObject extends DurableObject<Env> {
   private async fromHost(ws: WebSocket, c: Live, f: Frame): Promise<void> {
     const machine = c.machine!;
     const fleet = fleetStub(this.env, c.fleet);
-    if (f.type === "machine.hello") {
-      const sessions = (Array.isArray(f.sessions) ? (f.sessions as SessionRow[]) : []).filter((s) => s && machineOf(String(s.callsign)) === machine);
-      await this.rows(fleet, machine, { kind: "snapshot", build: typeof f.build === "number" ? f.build : undefined, sdk: typeof f.sdk === "string" ? f.sdk : undefined, os: typeof f.os === "string" ? f.os : undefined, sessions });
-      return;
-    }
-    if (f.type === "session.state") {
-      if (typeof f.callsign === "string" && machineOf(f.callsign) === machine) await this.rows(fleet, machine, { kind: "delta", callsign: f.callsign, row: (f.row ?? null) as Partial<SessionRow> | null });
+    // Картина: кадр сверяется схемой договора; негодный — строка журнала, картина прежняя.
+    if (f.type === "machine.hello" || f.type === "session.state") {
+      const r = (f.type === "machine.hello" ? machineHello : sessionState).payload.safeParse(f);
+      if (!r.success) {
+        const issue = r.error.issues[0];
+        log.warn("кадр картины от Host не принят", { fleet: c.fleet, machine, type: f.type, trace: f.trace, word: "bad_frame", why: `${issue?.path.join(".") ?? ""} — ${issue?.message ?? ""}` });
+        return;
+      }
+      if ("sessions" in r.data) {
+        const { build, sdk, os, sessions } = r.data;
+        await this.rows(fleet, machine, { kind: "snapshot", build, sdk, os, sessions: sessions.filter((s) => machineOf(s.callsign) === machine) });
+      } else if (machineOf(r.data.callsign) === machine) await this.rows(fleet, machine, { kind: "delta", callsign: r.data.callsign, row: r.data.row });
       return;
     }
     if (Array.isArray(f.to)) {
@@ -286,7 +293,11 @@ export class MachineObject extends DurableObject<Env> {
     const from = typeof f.from === "string" && machineOf(f.from) === machine ? f.from : c.addr;
     const t0 = Date.now();
     let r: Reply | null;
-    if (!(await fleet.reaches(c.person, other))) r = f.id ? fail(f.id, "forbidden", "владелец машины " + machine + " не достаёт до " + other) : null;
+    // права — те же, что на входе служб: «достаёт», а у запроса с пометкой ownerOnly — владелец адресата или админ флота
+    const why = !(await fleet.reaches(c.person, other))
+      ? "владелец машины " + machine + " не достаёт до " + other
+      : contract.request(f.type)?.ownerOnly ? await fleet.ownerOnly(c.person, f.type, other) : null;
+    if (why) r = f.id ? fail(f.id, "forbidden", why) : null;
     else r = await machineStub(this.env, c.fleet, other).deliver(c.fleet, other, { ...f, from });
     if (r) send(ws, { ...r, trace: r.trace ?? f.trace, spans: [...(r.spans ?? []), { part: "platform", ms: Date.now() - t0 }] });
   }

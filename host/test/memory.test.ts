@@ -33,7 +33,7 @@ async function fleet(extra: (clone: string) => void = () => {}) {
   extra(clone);
   const git: string[][] = [];
   st = await stand({ home, modules: [profiles({ git: (async (args: string[]) => (git.push(args.filter((a) => !a.startsWith("-c") && !a.includes("="))), { code: 0, out: "" })) as never })] });
-  st.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit"] } });
+  st.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
   st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
   await st.request("profile.sync", { to: "@laptop" });
   return { home, clone, memory, git };

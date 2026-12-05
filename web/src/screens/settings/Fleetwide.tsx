@@ -1,22 +1,18 @@
-// «Настройки → Сбои и цены»: кого звать о сбоях флота (obs.alerts) и цены моделей для расхода (prices). Обе — общие настройки флота.
-import { peopleList, prefsGet, prefsSet, type Prices } from "@sb/protocol";
+// «Настройки → Сбои и цены»: кого звать о сбоях флота — запись службы наблюдения; цены моделей для расхода — запись службы расхода.
+import { alertsGet, alertsSet, peopleList, pricesGet, pricesSet, type AlertPrefs, type Prices } from "@sb/protocol";
 import { ActionIcon, Button, Group, MultiSelect, NumberInput, Stack, Switch, Table, Text, TextInput } from "@mantine/core";
 import { IconTrash } from "@tabler/icons-react";
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
 import { act } from "../../api.ts";
 import { Failed, personWord, useCall } from "../../common.tsx";
+import { Moved, useDraft } from "../../lib/draft.tsx";
 import { useFleet } from "../../store/fleet.ts";
 
-export type AlertPrefs = { off?: boolean; /** столько отказов за пять минут — звать */ min?: number; to?: string[]; /** машина без связи дольше стольких минут — звать; 0 — не звать */ offline?: number; /** false — о сбое сессии не звать */ failed?: boolean };
 type PriceRow = { model: string; input: number | ""; output: number | ""; cacheRead: number | ""; cacheWrite: number | "" };
 
-/** Значения служб по умолчанию: 50 отказов за пять минут, машина без связи 10 минут. */
-export const ALERT_DEFAULTS = { min: 50, offline: 10 };
-/** Что уйдёт в настройку: значения по умолчанию не пишутся, выключенные случаи пишутся явно. */
-export function alertsToSave(a: AlertPrefs): AlertPrefs {
+/** Что уйдёт в настройку: значения службы по умолчанию (defaults из её ответа) не пишутся, выключенные случаи пишутся явно. */
+export function alertsToSave(a: AlertPrefs, defaults: { offline: number }): AlertPrefs {
   const { offline, failed, ...rest } = a;
-  return { ...rest, ...(offline !== undefined && offline !== ALERT_DEFAULTS.offline ? { offline } : {}), ...(failed === false ? { failed: false } : {}) };
+  return { ...rest, ...(offline !== undefined && offline !== defaults.offline ? { offline } : {}), ...(failed === false ? { failed: false } : {}) };
 }
 const COLS: Array<[keyof Omit<PriceRow, "model">, string]> = [["input", "Ввод"], ["output", "Вывод"], ["cacheRead", "Чтение кэша"], ["cacheWrite", "Запись кэша"]];
 export const rowsOfPrices = (p: Prices): PriceRow[] => Object.entries(p).map(([model, v]) => ({ model, input: v.input ?? "", output: v.output ?? "", cacheRead: v.cacheRead ?? "", cacheWrite: v.cacheWrite ?? "" }));
@@ -31,21 +27,23 @@ export function pricesOfRows(rows: PriceRow[]): Prices {
 }
 
 export function Fleetwide() {
-  const qc = useQueryClient();
   const admin = useFleet((f) => !!f.you?.admin);
-  const prefs = useCall(prefsGet, { scope: "fleet" });
+  const got = useCall(alertsGet, {});
+  const priced = useCall(pricesGet, {});
   const people = useCall(peopleList, {});
-  const [alerts, setAlerts] = useState<AlertPrefs | null>(null);
-  const [prices, setPrices] = useState<PriceRow[] | null>(null);
-  useEffect(() => {
-    if (!prefs.data) return;
-    if (!alerts) setAlerts((prefs.data.values["obs.alerts"] as AlertPrefs | undefined) ?? {});
-    if (!prices) setPrices(rowsOfPrices((prefs.data.values.prices as Prices | undefined) ?? {}));
-  }, [prefs.data]);
-  if (prefs.error) return <Failed error={prefs.error} retry={prefs.refetch} />;
-  const a = alerts ?? {};
-  const rows = prices ?? [];
-  const save = async (name: string, value: unknown, done: string) => (await act(prefsSet, { scope: "fleet", name, value }, done)) && qc.invalidateQueries({ queryKey: ["prefs.get"] });
+  // формы показывают ответ флота из кэша чтений; в черновике — только правки человека
+  const alerts = useDraft<AlertPrefs>(got.data?.set);
+  const prices = useDraft<PriceRow[]>(priced.data && rowsOfPrices(priced.data.prices));
+  if (got.error) return <Failed error={got.error} retry={got.refetch} />;
+  if (priced.error) return <Failed error={priced.error} retry={priced.refetch} />;
+  // значения службы для незаданного: числа знает она, страница своих не держит
+  const defaults = got.data?.defaults;
+  if (!defaults) return null;
+  const a = alerts.value ?? {};
+  const rows = prices.value ?? [];
+  const setAlerts = alerts.edit, setPrices = prices.edit;
+  const saveAlerts = async () => { if (await act(alertsSet, alertsToSave(a, defaults), "Оповещения сохранены")) alerts.sent(); };
+  const savePrices = async () => { if (await act(pricesSet, { prices: pricesOfRows(rows) }, "Цены сохранены")) prices.sent(); };
   const setRow = (i: number, p: Partial<PriceRow>) => setPrices(rows.map((r, j) => (j === i ? { ...r, ...p } : r)));
   const admins = (people.data?.people ?? []).filter((p) => p.admin).map((p) => p.name ?? personWord(p.person));
   return (
@@ -53,14 +51,14 @@ export function Fleetwide() {
       <div className="card">
         <Text fw={600}>Оповещения о сбоях</Text>
         <Switch label="Звать людей, когда сбоит часть флота или отказов много" checked={!a.off} disabled={!admin} onChange={(e) => setAlerts({ ...a, off: !e.currentTarget.checked })} />
-        <NumberInput label="Отказов за 5 минут" w={190} min={1} disabled={!admin || a.off} value={a.min ?? ALERT_DEFAULTS.min} onChange={(v) => setAlerts({ ...a, min: Math.max(1, Number(v)) })} />
+        <NumberInput label="Отказов за 5 минут" w={190} min={1} disabled={!admin || a.off} value={a.min ?? defaults.min} onChange={(v) => setAlerts({ ...a, min: Math.max(1, Number(v)) })} />
         <Group align="end" gap="lg">
-          <Switch label="Машина без связи" checked={a.offline !== 0} disabled={!admin || a.off} onChange={(e) => setAlerts({ ...a, offline: e.currentTarget.checked ? ALERT_DEFAULTS.offline : 0 })} />
-          <NumberInput label="Дольше, минут" w={150} min={1} disabled={!admin || a.off || a.offline === 0} value={a.offline === 0 ? "" : (a.offline ?? ALERT_DEFAULTS.offline)} onChange={(v) => setAlerts({ ...a, offline: Math.max(1, Number(v)) })} />
+          <Switch label="Машина без связи" checked={a.offline !== 0} disabled={!admin || a.off} onChange={(e) => setAlerts({ ...a, offline: e.currentTarget.checked ? defaults.offline : 0 })} />
+          <NumberInput label="Дольше, минут" w={150} min={1} disabled={!admin || a.off || a.offline === 0} value={a.offline === 0 ? "" : (a.offline ?? defaults.offline)} onChange={(v) => setAlerts({ ...a, offline: Math.max(1, Number(v)) })} />
           <Switch label="Сессия со сбоем" checked={a.failed !== false} disabled={!admin || a.off} onChange={(e) => setAlerts({ ...a, failed: e.currentTarget.checked ? undefined : false })} />
         </Group>
         <MultiSelect label="Кого звать" placeholder={a.to?.length ? undefined : `админов: ${admins.join(", ")}`} disabled={!admin || a.off} data={(people.data?.people ?? []).map((p) => ({ value: p.person, label: p.name ?? personWord(p.person) }))} value={a.to ?? []} onChange={(v) => setAlerts({ ...a, to: v.length ? v : undefined })} clearable />
-        {admin && <Button w="fit-content" size="xs" onClick={() => void save("obs.alerts", alertsToSave(a), "Оповещения сохранены")}>Сохранить</Button>}
+        {admin && (alerts.moved ? <Moved take={alerts.drop} keep={() => void saveAlerts()} /> : <Button w="fit-content" size="xs" onClick={() => void saveAlerts()}>Сохранить</Button>)}
       </div>
       <div className="card">
         <Text fw={600}>Цены моделей, $ за миллион токенов</Text>
@@ -82,7 +80,7 @@ export function Fleetwide() {
         {admin && (
           <Group>
             <Button size="xs" variant="default" onClick={() => setPrices([...rows, { model: "", input: "", output: "", cacheRead: "", cacheWrite: "" }])}>Добавить модель</Button>
-            <Button size="xs" onClick={() => void save("prices", pricesOfRows(rows), "Цены сохранены")}>Сохранить</Button>
+            {prices.moved ? <Moved take={prices.drop} keep={() => void savePrices()} /> : <Button size="xs" onClick={() => void savePrices()}>Сохранить</Button>}
           </Group>
         )}
       </div>

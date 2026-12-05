@@ -7,7 +7,7 @@ import { basename, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
 import { machineOf, pointsGet, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, sessionStart, type Spec } from "@sb/protocol";
-import { within } from "../../core/clock.ts";
+import { waitOr } from "../../core/clock.ts";
 import type { Ctx, HostApi, Module, OpenAsk, SessionApi } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, writeFiles } from "./files.ts";
@@ -86,7 +86,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     if (git?.bundle) files.push(toBlocks(BUNDLE, git.bundle, blocks));
     const point = `p${Date.now().toString(36)}`;
     const frame = {
-      sid: s.info.sessionId, callsign: s.callsign, point, spec: s.spec,
+      sid: s.info.sessionId, callsign: s.callsign, serial: s.serial, point, spec: s.spec,
       // место точки в разговоре флота: по нему её находят при открытии и по нему откат скрывает записи после неё
       ...(s.info.talk ? { talk: s.info.talk, seq: s.info.seq } : {}),
       // ветка линии: от прошлой точки этой сессии; первая точка поднятой копии — от точки, с которой подняли
@@ -152,7 +152,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       // конец хода — событием состояния, предел — по часам машины
       const calm = new Promise<void>((r) => halting.set(s.callsign, r));
       await s.sdk("interrupt").catch(() => {});
-      if (busy(s)) await within(host.clock, calm, INTERRUPT_MS, () => undefined);
+      if (busy(s)) await waitOr(host.clock, calm, INTERRUPT_MS, () => undefined);
       halting.delete(s.callsign);
     }
     if (o.stop || o.move) await s.stop();
@@ -280,6 +280,10 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       ctx.log.warn("raise_project", { sid, point: got.point.point, word: "no_project", why: `проекта точки ${spec.project} во флоте нет — сессия поднята без проекта` });
       const { project: _gone, ...rest } = spec;
       return open(rest);
+    }).catch((e: unknown) => {
+      // открытие не состоялось: память, положенную под него, ядро уберёт, если её не называет ни одна сессия
+      if (!foreign) host.memory.drop(sid, given.key ?? got.session.spec?.key);
+      throw e;
     });
     // ветка линии: перенос продолжает точку своей же сессии, копия — точку чужой
     markOf(s).update((m) => ({ ...m, ...(same ? { point: got.point.point } : { origin: `${sid}/${got.point.point}` }) }));

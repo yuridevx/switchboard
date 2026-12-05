@@ -84,19 +84,12 @@ pre { font: 12.5px/1.45 "JetBrains Mono", monospace; background: var(--code); bo
 .shots figure:not(.ph) { grid-column: 1 / -1; }
 .fq { margin: 14px 0 8px; font-weight: 600; }
 .forks .fq:first-child { margin-top: 0; }
-.chg { background: #ffe98a; color: #1c211f; border-radius: 4px; }
-.fork div.chg small, .et small.chg, .chg small { color: #5c5320; }
-.n.chg rect { fill: #ffe98a; stroke: #d4a900; }
-.dia .n.chg text { fill: #1c211f; }
-.dia .n.chg text.s { fill: #5c5320; }
-.a.chg path, .a.chg line { stroke: #d4a900; }
-.dia .a.chg text { fill: #d4a900; }
 </style>
 
 <main>
 <header>
   <h1>Очереди по модели</h1>
-  <p class="lead"><span class="chg" data-chg="u-lead">Очередь диктует выбор модели. Очередь fable — только для Fable; все остальные модели идут в очередях «остальные».</span> Очередь меняет аккаунт, когда к пределу подходит общая неделя, а очередь fable — ещё и лимит Fable. Страница показывает у аккаунта два лимита и остаток до сброса. Работа: большая — меняет договор очереди.</p>
+  <p class="lead"><span>Очередь диктует выбор модели. Очередь fable — только для Fable; все остальные модели идут в очередях «остальные».</span> Очередь меняет аккаунт, когда к пределу подходит общая неделя, а очередь fable — ещё и лимит Fable. Страница показывает у аккаунта два лимита и остаток до сброса. Работа: большая — меняет договор очереди.</p>
 </header>
 
 <section id="b-week" data-block>
@@ -153,8 +146,8 @@ pre { font: 12.5px/1.45 "JetBrains Mono", monospace; background: var(--code); bo
       <g class="n own" data-i="f-next"><rect x="730" y="40" width="230" height="70" rx="10"/><text x="845" y="68" text-anchor="middle">Следующий по порядку,</text><text x="845" y="88" text-anchor="middle">годный для этой модели</text></g>
       <g class="n new" data-i="f-wait"><rect x="730" y="160" width="230" height="70" rx="10"/><text x="845" y="188" text-anchor="middle">Годных нет — ждёт сброса</text><text class="s" x="845" y="208" text-anchor="middle">на другую модель не уходит</text></g>
       <g class="n new" data-i="f-skip"><rect x="250" y="160" width="190" height="70" rx="10"/><text x="345" y="188" text-anchor="middle">Только запись числа</text><text class="s" x="345" y="208" text-anchor="middle">отказ сессия видит словами</text></g>
-      <g class="n chg" data-chg="arch-pay-node" data-i="f-pay"><rect x="490" y="160" width="190" height="70" rx="10"/><text x="585" y="188" text-anchor="middle">Сессии идут дальше</text><text class="s" x="585" y="208" text-anchor="middle">100 % Fable → платные кредиты</text></g>
-      <g class="a chg" data-chg="arch-pay-arrow" data-i="f-pay"><path d="M730 195 L682 195" marker-end="url(#ah)"/><text x="690" y="186">4</text></g>
+      <g class="n" data-i="f-pay"><rect x="490" y="160" width="190" height="70" rx="10"/><text x="585" y="188" text-anchor="middle">Сессии идут дальше</text><text class="s" x="585" y="208" text-anchor="middle">100 % Fable → платные кредиты</text></g>
+      <g class="a" data-i="f-pay"><path d="M730 195 L682 195" marker-end="url(#ah)"/><text x="690" y="186">4</text></g>
       <g class="a" data-i="f-watch"><path d="M190 75 L248 75" marker-end="url(#ah)"/></g>
       <g class="a" data-i="f-over"><path d="M440 75 L498 75" marker-end="url(#ah)"/><text x="458" y="66">да</text></g>
       <g class="a" data-i="f-next"><path d="M670 75 L728 75" marker-end="url(#ah)"/><text x="688" y="66">да</text></g>
@@ -193,7 +186,7 @@ pre { font: 12.5px/1.45 "JetBrains Mono", monospace; background: var(--code); bo
   <div class="shots">
     <figure><img src="shots/page-1280-light.png" alt="Страница аккаунтов"><figcaption>Сверху аккаунты флота, ниже машины с очередями. Окно «5 часов» и прочие окна не показаны нигде.</figcaption></figure>
     <figure class="ph"><img src="shots/page-390-dark.png" alt="Страница аккаунтов на телефоне"><figcaption>Телефон.</figcaption></figure>
-    <figure class="chg" data-chg="c-chip"><img src="shots/chip-1280-light.png" alt="Очередь у сессии"><figcaption>Сессия: очередь в ряду под полем ввода и в меню выбора — той же строкой, что на странице аккаунтов.</figcaption></figure>
+    <figure><img src="shots/chip-1280-light.png" alt="Очередь у сессии"><figcaption>Сессия: очередь в ряду под полем ввода и в меню выбора — той же строкой, что на странице аккаунтов.</figcaption></figure>
     <figure class="ph"><img src="shots/new-queue-390-light.png" alt="Новая очередь"><figcaption>Новая очередь: модель выбирается сразу.</figcaption></figure>
   </div>
 </section>
@@ -209,7 +202,7 @@ pre { font: 12.5px/1.45 "JetBrains Mono", monospace; background: var(--code); bo
       <g class="a new" data-i="c-set"><path d="M210 116 L598 116" marker-end="url(#ah)"/><text class="m" x="280" y="108">slot.set { slot, model, order }</text></g>
       <g class="a new" data-i="c-open"><path d="M210 136 C330 210 480 210 600 156" marker-end="url(#ah)"/><text class="m" x="250" y="216">session.open { slot, model } — модель из тех, что даёт очередь</text></g>
       <g class="a" data-i="c-lim"><path d="M860 116 L802 116" marker-end="url(#ah)"/></g>
-      <g class="a chg" data-chg="arch-restart-arrow" data-i="c-restart"><path d="M800 146 L858 146" marker-end="url(#ah)"/><text class="m" x="960" y="198" text-anchor="end">вид очереди сменили → старт заново</text></g>
+      <g class="a" data-i="c-restart"><path d="M800 146 L858 146" marker-end="url(#ah)"/><text class="m" x="960" y="198" text-anchor="end">вид очереди сменили → старт заново</text></g>
     </svg>
   </div>
   <div class="say" aria-live="polite">Нажмите на блок или стрелку — здесь появится пояснение; у запроса — пример.</div>
@@ -221,10 +214,10 @@ pre { font: 12.5px/1.45 "JetBrains Mono", monospace; background: var(--code); bo
     <div class="et"><div class="in"><b>1.</b> Очереди fable и «остальные» стоят на аккаунте: неделя 20 %, Fable дошёл до 98 %</div><div class="ar">→</div><div class="out">fable переходит на следующий аккаунт; «остальные» остаётся<small>чьё: слово пользователя</small></div></div>
     <div class="et"><div class="in"><b>2.</b> Общая неделя аккаунта дошла до 98 %</div><div class="ar">→</div><div class="out">меняют аккаунт обе очереди<small>чьё: код</small></div></div>
     <div class="et"><div class="in"><b>3.</b> В очереди fable у всех аккаунтов Fable у порога, неделя свободна</div><div class="ar">→</div><div class="out">очередь ждёт недельного сброса; сессии на другую модель не уходят<small>чьё: слово пользователя</small></div></div>
-    <div class="et chg" data-chg="u-et4"><div class="in"><b>4.</b> Сессии в очереди «остальные» задают модель Fable; сессии в очереди fable — Opus</div><div class="ar">→</div><div class="out">отказ словом, документ сессии не меняется<small>чьё: слово пользователя — очередь диктует выбор модели</small></div></div>
+    <div class="et"><div class="in"><b>4.</b> Сессии в очереди «остальные» задают модель Fable; сессии в очереди fable — Opus</div><div class="ar">→</div><div class="out">отказ словом, документ сессии не меняется<small>чьё: слово пользователя — очередь диктует выбор модели</small></div></div>
     <div class="et"><div class="in"><b>5.</b> У аккаунта постороннее окно на 100 %, неделя и Fable свободны</div><div class="ar">→</div><div class="out">ни одна очередь аккаунт не меняет<small>чьё: слово пользователя — остальные лимиты не важны</small></div></div>
-    <div class="et chg" data-chg="u-et6"><div class="in"><b>6.</b> Сессия без своей модели открыта в очереди «остальные»; такая же — в очереди fable</div><div class="ar">→</div><div class="out">первая стартует на Opus, вторая — на Fable<small>чьё: слово пользователя</small></div></div>
-    <div class="et chg" data-chg="arch-etalon7"><div class="in"><b>7.</b> Сессию на Fable перевели в очередь «остальные»; очередь fable переключили на «остальные»</div><div class="ar">→</div><div class="out">в обоих случаях сессии после хода стартуют заново на Opus<small>чьё: слово пользователя</small></div></div>
+    <div class="et"><div class="in"><b>6.</b> Сессия без своей модели открыта в очереди «остальные»; такая же — в очереди fable</div><div class="ar">→</div><div class="out">первая стартует на Opus, вторая — на Fable<small>чьё: слово пользователя</small></div></div>
+    <div class="et"><div class="in"><b>7.</b> Сессию на Fable перевели в очередь «остальные»; очередь fable переключили на «остальные»</div><div class="ar">→</div><div class="out">в обоих случаях сессии после хода стартуют заново на Opus<small>чьё: слово пользователя</small></div></div>
   </div>
 </section>
 
@@ -235,8 +228,8 @@ pre { font: 12.5px/1.45 "JetBrains Mono", monospace; background: var(--code); bo
     <div class="fork"><div class="rec"><small>рекомендую</small>Да, как сейчас. У аккаунтов без этого окна ничего не меняется, у остальных сессии не встают на пять часов. Причина смены видна в журнале.</div><div><small>иначе</small>Очередь о нём не знает: сессия получает отказ словами и ждёт.</div></div>
     <p class="fq">2. Существующие очереди после выкладки.</p>
     <div class="fork"><div class="rec"><small>рекомендую</small>Все получают fable и ведут себя как сегодня. Очереди под остальные модели вы переключаете на странице одним нажатием; их сессии на Fable перейдут на Opus.</div><div><small>иначе</small>Назовите, какие очереди сразу сделать «остальные».</div></div>
-    <p class="fq chg" data-chg="arch-fork4-q">3. Очередь fable ждёт сброса, а её сессии работают дальше и за 100 % Fable тратят платные кредиты.</p>
-    <div class="fork"><div class="rec chg" data-chg="arch-fork4-rec"><small>рекомендую</small>Кода не добавлять. Платные кредиты выключаются в самих аккаунтах: тогда Claude отказывает на 100 %, сессии встают и продолжают после сброса — как сегодня с неделей.</div><div class="chg" data-chg="arch-fork4-else"><small>иначе</small>Host сам останавливает ходы сессий ждущей очереди — новый механизм.</div></div>
+    <p class="fq">3. Очередь fable ждёт сброса, а её сессии работают дальше и за 100 % Fable тратят платные кредиты.</p>
+    <div class="fork"><div class="rec"><small>рекомендую</small>Кода не добавлять. Платные кредиты выключаются в самих аккаунтах: тогда Claude отказывает на 100 %, сессии встают и продолжают после сброса — как сегодня с неделей.</div><div><small>иначе</small>Host сам останавливает ходы сессий ждущей очереди — новый механизм.</div></div>
   </div>
 </section>
 
@@ -248,12 +241,12 @@ pre { font: 12.5px/1.45 "JetBrains Mono", monospace; background: var(--code); bo
 Сделано:
   1. Одно имя — один смысл · «аккаунт у порога» · годность аккаунта теперь зависит от модели очереди, поэтому «ждёт сброса» остаётся только у очереди; у аккаунта поле убрано · выигрыш: смыслов 2 → 1, полей −1
   2. Одно правило — одно место · ожидание по машинам · страница больше не сводит «ждёт» по машинам сама: час сброса называет Host у очереди · выигрыш: мест расчёта 2 → 1
-  <span class="chg" data-chg="u-gate3">3. Одно правило — одно место · какая модель у сессии · выбор модели ограничивает очередь: fable — только Fable, остальные — всё, кроме Fable; чужую модель Host отказывает словом, страница показывает только разрешённые · выигрыш: случаев «очередь следит за одним лимитом, сессия тратит другой» 1 → 0</span>
+  <span>3. Одно правило — одно место · какая модель у сессии · выбор модели ограничивает очередь: fable — только Fable, остальные — всё, кроме Fable; чужую модель Host отказывает словом, страница показывает только разрешённые · выигрыш: случаев «очередь следит за одним лимитом, сессия тратит другой» 1 → 0</span>
   4. Явное · за чем следит очередь · закрытый список из трёх окон вместо «любое окно на 100 %»; постороннее окно аккаунт не снимает · выигрыш: скрытых причин смены 0
   5. Удаление раньше добавления · значение «любая модель» · не введено: вело бы себя как fable · выигрыш: значений настройки 3 → 2
 Проверено и оставлено: пороги 95 % (5 часов) и 98 % (неделя) — как есть; лимит модели получает порог недели, потому что у 100 % Claude без вопроса берёт платные кредиты. Цвет полоски на странице (70 % и 90 %) — тон показа, не правило смены. Своего недельного окна у Opus и остальных моделей на нынешних аккаунтах нет (0 из 13): очередь «остальные» следит только за общей неделей.
 Не трогал как редакторское: слова кнопок, порядок карточек.
-<span class="chg" data-chg="arch-gate">Слепой проход (20 строк реестров): дубликаты логики 1 → 0 · смысла 1 → 0 · других 1 → 0 · остальное 0 → 0 · эталоны +7 · развилки 4
+<span>Слепой проход (20 строк реестров): дубликаты логики 1 → 0 · смысла 1 → 0 · других 1 → 0 · остальное 0 → 0 · эталоны +7 · развилки 4
   6. Один вид — одно место · лимиты на странице · прежний ряд окон удалён везде, включая расход в карточке сессии · выигрыш: видов лимита 2 → 1
   7. Одно имя — один смысл · имя окна Fable · одна таблица имён окон на странице: строка аккаунта, карточка сессии и строка лимита в чате · выигрыш: таблиц 2 → 1
   8. Одно правило — одно место · «есть ли другой годный» · кнопка «Сменить сейчас» не считает годность сама: нет годного — Host отказывает словом · выигрыш: мест расчёта 2 → 1
@@ -266,9 +259,9 @@ pre { font: 12.5px/1.45 "JetBrains Mono", monospace; background: var(--code); bo
   <h2>Порядок реализации</h2>
   <div class="steps">
     <div class="card"><div><b>Правила лимитов знают модель.</b> Годность аккаунта, час сброса и «следующий по порядку» считаются для модели очереди по трём окнам.</div><div class="done"><b>Готово:</b> тесты Host — эталоны 1, 2, 3, 5 зелёные: 0 → 4.</div></div>
-    <div class="card"><div><b>Очередь хранит модель.</b> slot.set принимает её, account.list отдаёт; «ждёт сброса» у аккаунта убрано; отказ по окну, за которым очередь не следит, аккаунт не меняет; <span class="chg" data-chg="u-step2">очередь диктует модель: чужая — отказ словом, не заданная — Fable в очереди fable и Opus в остальных</span><span class="chg" data-chg="arch-step2">; смена вида очереди и переход сессии в очередь другого вида перезапускают сессию после хода на модели очереди</span>.</div><div class="done"><b>Готово:</b> тесты Host и договора — эталоны 4, 6<span class="chg" data-chg="arch-step2-done"> и 7</span> зелёные: 0 → <span class="chg" data-chg="arch-step2-num">3</span>; гейт устройства кода без находок.</div></div>
-    <div class="card"><div><b>Страница.</b> Строка аккаунта с двумя полосками и остатком, переключатель модели у очереди и в форме новой очереди, тот же вид лимитов в карточке сессии<span class="chg" data-chg="arch-step3"> — в обоих её местах; прежний ряд окон удалён; окно Fable названо одной таблицей имён, в том числе в строке лимита в чате</span>.</div><div class="done"><b>Готово:</b> тесты страницы зелёные; сценарий прототипа на настоящем коде в Chrome — <span class="chg" data-chg="u-step3">32 из 32</span> (1280 и 390, обе темы).</div></div>
-    <div class="card"><div><b>Тестовый флот.</b> Выкладка, агент дописывает модель в записи очередей машин, живой прогон.</div><div class="done"><b>Готово:</b> живой прогон флота целиком зелёный; на живом аккаунте с Fable выше порога <span class="chg" data-chg="arch-step4">очередь fable ушла на следующий: смен 0 → 1, в журнале причина — Fable;</span> очередь «остальные» стоит: смен 0.</div></div>
+    <div class="card"><div><b>Очередь хранит модель.</b> slot.set принимает её, account.list отдаёт; «ждёт сброса» у аккаунта убрано; отказ по окну, за которым очередь не следит, аккаунт не меняет; <span>очередь диктует модель: чужая — отказ словом, не заданная — Fable в очереди fable и Opus в остальных</span><span>; смена вида очереди и переход сессии в очередь другого вида перезапускают сессию после хода на модели очереди</span>.</div><div class="done"><b>Готово:</b> тесты Host и договора — эталоны 4, 6<span> и 7</span> зелёные: 0 → <span>3</span>; гейт устройства кода без находок.</div></div>
+    <div class="card"><div><b>Страница.</b> Строка аккаунта с двумя полосками и остатком, переключатель модели у очереди и в форме новой очереди, тот же вид лимитов в карточке сессии<span> — в обоих её местах; прежний ряд окон удалён; окно Fable названо одной таблицей имён, в том числе в строке лимита в чате</span>.</div><div class="done"><b>Готово:</b> тесты страницы зелёные; сценарий прототипа на настоящем коде в Chrome — <span>32 из 32</span> (1280 и 390, обе темы).</div></div>
+    <div class="card"><div><b>Тестовый флот.</b> Выкладка, агент дописывает модель в записи очередей машин, живой прогон.</div><div class="done"><b>Готово:</b> живой прогон флота целиком зелёный; на живом аккаунте с Fable выше порога <span>очередь fable ушла на следующий: смен 0 → 1, в журнале причина — Fable;</span> очередь «остальные» стоит: смен 0.</div></div>
     <div class="card"><div><b>Боевой флот.</b> По вашему слову.</div><div class="done"><b>Готово:</b> на 8 машинах у каждой очереди есть модель; сессий до и после поровну.</div></div>
   </div>
 </section>

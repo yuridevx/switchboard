@@ -8,13 +8,15 @@ import "./screens/screens.css";
 import { obsReport } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { createHashRouter, Navigate, RouterProvider } from "react-router";
+import { createHashRouter, Navigate } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { api, isMock, quietly } from "./api.ts";
 import { Boundary } from "./common.tsx";
 import { onOpenFromPush } from "./lib/push.ts";
+import { reads } from "./reads.ts";
 import { Work } from "./screens/Work.tsx";
 import { Loading } from "./shell/Busy.tsx";
 import { Consent } from "./shell/Consent.tsx";
@@ -30,6 +32,7 @@ const Archive = lazy(() => import("./screens/Archive.tsx").then((m) => ({ defaul
 const Docs = lazy(() => import("./screens/Docs.tsx").then((m) => ({ default: m.Docs })));
 const Factory = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.Factory })));
 const FactoryTicket = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.TicketPage })));
+const FactoryLine = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.LinePage })));
 const FactoryNew = lazy(() => import("./screens/Factory.tsx").then((m) => ({ default: m.NewTicket })));
 const Fleet = lazy(() => import("./screens/Fleet.tsx").then((m) => ({ default: m.Fleet })));
 const Machine = lazy(() => import("./screens/Machine.tsx").then((m) => ({ default: m.Machine })));
@@ -38,8 +41,6 @@ const Settings = lazy(() => import("./screens/Settings.tsx").then((m) => ({ defa
 const Spend = lazy(() => import("./screens/Spend.tsx").then((m) => ({ default: m.Spend })));
 // пока кусок сборки грузится, экран занят: знак aria-busy у области экрана
 const late = (el: React.ReactNode) => <Suspense fallback={<Loading />}>{el}</Suspense>;
-
-const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, refetchOnWindowFocus: false } } });
 
 const opened = openFromQuery(location.search, location.hash);
 if (opened) history.replaceState(null, "", location.pathname + opened.search + opened.hash);
@@ -53,6 +54,7 @@ const router = createHashRouter([
       { path: "factory/:project?/:tab?", element: late(<Factory />) },
       { path: "factory/:project/new", element: late(<FactoryNew />) },
       { path: "factory/:project/t/:id", element: late(<FactoryTicket />) },
+      { path: "factory/:project/line/*", element: late(<FactoryLine />) },
       { path: "docs/:project?", element: late(<Docs />) },
       { path: "docs/:project/at/*", element: late(<Docs />) },
       { path: "docs/:project/page/:page", element: late(<Docs />) },
@@ -115,7 +117,7 @@ ${info.componentStack ?? ""}`),
     </MantineProvider>
   ) : (
   <MantineProvider theme={theme} defaultColorScheme="auto">
-    <QueryClientProvider client={qc}>
+    <QueryClientProvider client={reads}>
         <Notifications position="bottom-right" />
         <Boundary name="Страница"><Gate>{isConsent ? <Consent /> : <RouterProvider router={router} />}</Gate></Boundary>
     </QueryClientProvider>

@@ -103,6 +103,13 @@ describe("«Работа»", () => {
     flush(() => dragged.drop!({ id: "docs@laptop", before: null, group: "infra" }));
     await waitFor(() => expect(groupOf("docs@laptop")).toBe("infra"));
     expect(spy.mock.calls.filter(([def]) => def === sessionUpdate).map(([, input]) => input)).toMatchObject([{ to: "docs@laptop", patch: { project: "infra" } }]);
+    // в «Без проекта» — проект снимается: null, а не пустая строка
+    spy.mockClear();
+    flush(() => dragged.drop!({ id: "docs@laptop", before: null, group: "" }));
+    await waitFor(() => expect(groupOf("docs@laptop")).toBe(""));
+    expect(spy.mock.calls.filter(([def]) => def === sessionUpdate).map(([, input]) => input)).toEqual([{ to: "docs@laptop", patch: { project: null } }]);
+    flush(() => dragged.drop!({ id: "docs@laptop", before: null, group: "infra" }));
+    await waitFor(() => expect(groupOf("docs@laptop")).toBe("infra"));
     // в ту же группу — запроса на документ нет
     spy.mockClear();
     flush(() => dragged.drop!({ id: "docs@laptop", before: null, group: "infra" }));

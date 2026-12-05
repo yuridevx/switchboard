@@ -106,7 +106,7 @@ describe("эталоны страницы «Аккаунты и модели»",
     const before = await modelList();
     expect(before.indexOf("orca/kimi-k3")).toBeGreaterThan(3);
     fireEvent.click(inList("Закрепить kimi-k3"));
-    await waitFor(() => expect(spy.mock.calls.some((c) => (c[0] as { name: string }).name === "prefs.set" && (c[1] as any).scope === "me" && (c[1] as any).name === "models.pins" && (c[1] as any).value.includes("orca/kimi-k3"))).toBe(true));
+    await waitFor(() => expect(spy.mock.calls.some((c) => (c[0] as { name: string }).name === "prefs.set" && (c[1] as any).name === "models.pins" && (c[1] as any).value.includes("orca/kimi-k3"))).toBe(true));
     first.unmount();
     // другое устройство того же человека: своей памяти нет — закреп приходит из его настроек
     localStorage.clear();

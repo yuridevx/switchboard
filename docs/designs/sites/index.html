@@ -5,16 +5,16 @@
 /* раскладка: сверху вся система одной схемой; ниже — адрес, живая панель (C, A, «Отправить»), тикет, база, круг работы, эталоны картинками, развилки, гейт, порядок */
 :root {
   --bg: #f6f5f1; --card: #ffffff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3;
-  --accent: #1f7a63; --accent-soft: #dcefe8; --new: #b8590f; --new-soft: #fbe9d7; --code: #f0eee7; --chg: #fff3b0;
+  --accent: #1f7a63; --accent-soft: #dcefe8; --new: #b8590f; --new-soft: #fbe9d7; --code: #f0eee7;
   --busy: #2f6fde; --wait: #cf7a00; --wait-soft: #faeed8; --fail: #cf3a34; --note: #fff7cf; --note-line: #e2c94f;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
-  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26; --chg: #4a4318;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26;
   --busy: #6f9cf5; --wait: #f0b040; --wait-soft: #3a2c12; --fail: #ef8a80; --note: #3b3516; --note-line: #7d6f24; color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #151917; --card: #1d2320; --fg: #e8ece9; --muted: #98a39d; --line: #343c38; --soft: #252c28;
-  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26; --chg: #4a4318;
+  --accent: #5fc3a6; --accent-soft: #1d3a31; --new: #f0a25c; --new-soft: #40291a; --code: #232a26;
   --busy: #6f9cf5; --wait: #f0b040; --wait-soft: #3a2c12; --fail: #ef8a80; --note: #3b3516; --note-line: #7d6f24; color-scheme: dark }
 body { background: var(--bg); color: var(--fg); font: 15px/1.5 Inter, system-ui, sans-serif; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 96px; }
 main { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
@@ -24,7 +24,6 @@ h2 { font-size: 21px; }
 .lead { color: var(--muted); max-width: 66ch; margin: 8px 0 0; }
 section { display: flex; flex-direction: column; gap: 14px; border-radius: 14px; scroll-margin-top: 16px; padding: 14px; margin: -14px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
-.chg { background: var(--chg); border-radius: 4px; }
 .say { border-left: 3px solid var(--accent); background: var(--soft); border-radius: 0 10px 10px 0; padding: 10px 14px; min-height: 44px; }
 .say b { font-weight: 600; }
 .say pre { margin: 8px 0 0; }
@@ -155,9 +154,9 @@ kbd { border: 1px solid var(--line); border-bottom-width: 2px; }
   <div class="addr">
     <button data-i="ad-name">inbox<small>имя</small></button>
     <button class="sec" data-i="ad-secret">-k7m2x9qa4c3f8t2w<small>секрет · адрес выдан сам</small></button>
-    <button data-i="ad-domain"><span class="chg" data-chg="d-tail">-s</span>.pfarm.app<small>хвост и домен флота</small></button>
+    <button data-i="ad-domain"><span>-s</span>.pfarm.app<small>хвост и домен флота</small></button>
   </div>
-  <div class="addr chg" data-chg="u-manual">
+  <div class="addr">
     <button data-i="ad-manual">inbox-s.pfarm.app<small>адрес назван вручную</small></button>
     <button class="no" data-i="ad-taken">занят → отказ<small>чужой сайт цел</small></button>
   </div>
@@ -171,7 +170,7 @@ kbd { border: 1px solid var(--line); border-bottom-width: 2px; }
   <div class="say">Нажми на часть адреса или шаг.</div>
 </section>
 
-<section id="store" data-block class="chg" data-chg="arch-store">
+<section id="store" data-block>
   <h2>Где что лежит</h2>
   <div class="card dia">
     <svg viewBox="0 0 1000 200" role="img" aria-label="Схема: имена флота, запись сайта, содержимое, база сайта">
@@ -190,14 +189,14 @@ kbd { border: 1px solid var(--line); border-bottom-width: 2px; }
 <section id="panel" data-block>
   <h2>Панель</h2>
   <div class="card keys">
-    <div class="key"><div class="cap">C</div><span class="chg" data-chg="u-pin"><b>Комментарий</b>элемент под курсором обведён, нажатие привязывает комментарий к нему; выделен текст — сразу к его элементу</span></div>
-    <div class="key"><div class="cap">A</div><span class="chg" data-chg="u-seen"><b>Просмотрено</b>непросмотренный блок жёлтый целиком; A гасит фон; новая правка в блоке — он снова жёлтый</span></div>
+    <div class="key"><div class="cap">C</div><span><b>Комментарий</b>элемент под курсором обведён, нажатие привязывает комментарий к нему; выделен текст — сразу к его элементу</span></div>
+    <div class="key"><div class="cap">A</div><span><b>Просмотрено</b>непросмотренный блок жёлтый целиком; A гасит фон; новая правка в блоке — он снова жёлтый</span></div>
     <div class="key"><div class="cap">↵</div><span><b>Отправить</b>все комментарии одним тикетом</span></div>
   </div>
   <div class="rail">
     <button data-i="sw-both">Комментарии и метки<small>так выкладывается сайт без настроек</small></button>
     <button data-i="sw-marks">Только метки<small>comments: false</small></button>
-    <button data-i="sw-none">Без панели<small>comments: false, marks: false <span class="chg" data-chg="arch-kit-none">· sb.db остаётся</span></small></button>
+    <button data-i="sw-none">Без панели<small>comments: false, marks: false <span>· sb.db остаётся</span></small></button>
   </div>
   <div class="say">На сайте флота панель этой страницы настоящая: комментарии и «просмотрено» лежат в базе сайта, «Отправить» заводит тикет.</div>
 </section>
@@ -221,7 +220,7 @@ https://inbox-k7m2x9qa4c3f8t2w-s.pfarm.app/ · коммит a1b2c3d
   <div class="rail">
     <button data-i="tk-draft">Черновики<small>строки в базе сайта</small></button>
     <button class="ar" data-i="tk-a1" aria-label="дальше">→</button>
-    <button data-i="tk-send">Отправить<small>один тикет <span class="chg" data-chg="arch-tk-by">· от службы сайтов</span></small></button>
+    <button data-i="tk-send">Отправить<small>один тикет <span>· от службы сайтов</span></small></button>
     <button class="ar" data-i="tk-a2" aria-label="дальше">→</button>
     <button data-i="tk-to">Исполнитель<small>назван при выкладке</small></button>
     <button class="ar" data-i="tk-a3" aria-label="дальше">→</button>
@@ -272,16 +271,16 @@ https://inbox-k7m2x9qa4c3f8t2w-s.pfarm.app/ · коммит a1b2c3d
 <section id="etalons" data-block>
   <h2>Эталоны</h2>
   <div class="grid">
-    <div class="card et"><h3>1 · Новый сайт <small>слово</small></h3><div class="flow"><span>name: inbox</span><i>→</i><span class="ok">inbox-‹секрет›.домен</span><i>·</i><span class="ok">файлы байт в байт</span><i>·</i><mark class="chg" data-chg="arch-et1" style="color:inherit">в HTML — одна строка панели</mark></div></div>
+    <div class="card et"><h3>1 · Новый сайт <small>слово</small></h3><div class="flow"><span>name: inbox</span><i>→</i><span class="ok">inbox-‹секрет›.домен</span><i>·</i><span class="ok">файлы байт в байт</span><i>·</i><mark style="color:inherit">в HTML — одна строка панели</mark></div></div>
     <div class="card et"><h3>2 · Тот же адрес <small>код</small></h3><div class="flow"><span>3 файла, 1 изменён</span><i>→</i><span class="ok">адрес тот же</span><i>·</i><span class="ok">загружен 1</span></div></div>
     <div class="card et"><h3>3 · Удаление <small>слово</small></h3><div class="flow"><span>удалить inbox</span><i>→</i><span class="no">404</span><i>·</i><span class="ok">база пуста</span><i>·</i><span class="ok">имя свободно</span></div></div>
     <div class="card et"><h3>4 · Чужой флот <small>код</small></h3><div class="flow"><span>другой флот: inbox</span><i>→</i><span class="ok">другой адрес</span><i>·</i><span class="no">чужой не тронуть</span></div></div>
     <div class="card et"><h3>5 · Одна база <small>слово</small></h3><div class="flow"><span>сессия пишет строку</span><i>→</i><span class="ok">страница читает её</span><i>·</i><span class="ok">и обратно</span></div></div>
-    <div class="card et"><h3>6 · Клавиша C <small>слово</small></h3><div class="flow"><mark class="chg" data-chg="u-et6" style="color:inherit">клавиша C в любой раскладке, нажатие по элементу</mark><i>→</i><span class="ok">метка у этого элемента</span><i>·</i><mark class="chg" data-chg="u-et6b" style="color:inherit">страница сверстана иначе → метка у того же элемента</mark><i>·</i><span class="ok">жив после перезагрузки</span><i>·</i><span class="no">в поле ввода — буква</span></div></div>
-    <div class="card et"><h3>7 · Клавиша A и выключатели <small>слово</small></h3><div class="flow"><mark class="chg" data-chg="u-et7c" style="color:inherit">клавиша A в любой раскладке</mark><i>→</i><mark class="chg" data-chg="u-et7" style="color:inherit">блок просмотрен, фон блока обычный</mark><i>·</i><span>ещё раз</span><i>→</i><span class="ok">снято</span><i>·</i><mark class="chg" data-chg="u-et7b" style="color:inherit">новая правка → весь блок снова жёлтый</mark><i>·</i><span>обе выключены</span><i>→</i><span class="no">панели нет</span><i>·</i><mark class="chg" data-chg="arch-et7" style="color:inherit">sb.db есть</mark></div></div>
+    <div class="card et"><h3>6 · Клавиша C <small>слово</small></h3><div class="flow"><mark style="color:inherit">клавиша C в любой раскладке, нажатие по элементу</mark><i>→</i><span class="ok">метка у этого элемента</span><i>·</i><mark style="color:inherit">страница сверстана иначе → метка у того же элемента</mark><i>·</i><span class="ok">жив после перезагрузки</span><i>·</i><span class="no">в поле ввода — буква</span></div></div>
+    <div class="card et"><h3>7 · Клавиша A и выключатели <small>слово</small></h3><div class="flow"><mark style="color:inherit">клавиша A в любой раскладке</mark><i>→</i><mark style="color:inherit">блок просмотрен, фон блока обычный</mark><i>·</i><span>ещё раз</span><i>→</i><span class="ok">снято</span><i>·</i><mark style="color:inherit">новая правка → весь блок снова жёлтый</mark><i>·</i><span>обе выключены</span><i>→</i><span class="no">панели нет</span><i>·</i><mark style="color:inherit">sb.db есть</mark></div></div>
     <div class="card et"><h3>8 · Отправить <small>слово</small></h3><div class="flow"><span>3 черновика</span><i>→</i><span class="ok">1 тикет, 3 пункта</span><i>·</i><span>0 черновиков</span><i>→</i><span class="no">тикета нет</span></div></div>
     <div class="card et"><h3>9 · Коммит <small>слово</small></h3><div class="flow"><span>папка в коммите</span><i>→</i><span class="ok">a1b2c3d</span><i>·</i><span>есть правки</span><i>→</i><span class="no">не в коммите</span></div></div>
-    <div class="card et chg" data-chg="u-et10"><h3>10 · Ручной адрес <small>слово</small></h3><div class="flow"><span>address: inbox</span><i>→</i><span class="ok">inbox.домен</span><i>·</i><span>занят</span><i>→</i><span class="no">отказ, чужой сайт цел</span></div></div>
+    <div class="card et"><h3>10 · Ручной адрес <small>слово</small></h3><div class="flow"><span>address: inbox</span><i>→</i><span class="ok">inbox.домен</span><i>·</i><span>занят</span><i>→</i><span class="no">отказ, чужой сайт цел</span></div></div>
   </div>
 </section>
 
@@ -290,12 +289,12 @@ https://inbox-k7m2x9qa4c3f8t2w-s.pfarm.app/ · коммит a1b2c3d
   <div class="card fork"><h3>Кто может открыть сайт, комментировать и писать в базу</h3>
     <div class="opts"><div class="opt rec"><b>рекомендую · так и будет</b>Тот, у кого ссылка: секрет в адресе. Так сайты сессий работают сегодня. У комментария нет автора.</div><div class="opt"><b>иначе</b>Вход человеком флота, у комментария автор. Нужен отдельный вход для сайтов — отдельный дизайн.</div></div></div>
   <div class="card fork"><h3>Домен</h3>
-    <div class="opts"><div class="opt rec chg" data-chg="d-fork"><b>сделано</b>‹сайт›-s.pfarm.app на проде, ‹сайт›-t.pfarm.app на тесте. Опыт показал: адреса без хвоста отдали бы сайтам все свободные и чужие поддомены домена.</div><div class="opt"><b>иначе</b>Отдельный домен только для сайтов: чужой код дальше от пульта, цена — домен.</div></div></div>
+    <div class="opts"><div class="opt rec"><b>сделано</b>‹сайт›-s.pfarm.app на проде, ‹сайт›-t.pfarm.app на тесте. Опыт показал: адреса без хвоста отдали бы сайтам все свободные и чужие поддомены домена.</div><div class="opt"><b>иначе</b>Отдельный домен только для сайтов: чужой код дальше от пульта, цена — домен.</div></div></div>
   <div class="card fork"><h3>«Синхронизация кодов»: как я понял пункт 7</h3>
     <div class="opts"><div class="opt rec"><b>рекомендую · так и будет</b>Источник сайта — папка в репозитории. Сайт помнит коммит, с которого выложен; тикет с комментариями называет этот коммит.</div><div class="opt"><b>иначе</b>Выкладка отказывает, пока в папке есть правки вне коммита. Строже, но черновик из временной папки не выложить.</div></div></div>
   <div class="card fork"><h3>Правило устава о скрипте меток</h3>
     <div class="opts"><div class="opt rec"><b>рекомендую · жду «да»</b>После шага 5 метки ставит панель сайта. Строка устава «скрипт меток — отдельный последний script, прогон в jsdom» снимается.</div><div class="opt"><b>иначе</b>Строка остаётся, страницы дизайна несут свой скрипт рядом с панелью.</div></div></div>
-  <div class="card fork chg" data-chg="arch-fork-free"><h3>Бесплатный лимит: базы сайтов и записи флота пишут в один суточный запас</h3>
+  <div class="card fork"><h3>Бесплатный лимит: базы сайтов и записи флота пишут в один суточный запас</h3>
     <div class="grid"><div class="card tile"><b>100 000</b><span>строк записи в сутки на весь аккаунт Cloudflare — тикеты флота и базы всех сайтов вместе</span></div><div class="card tile"><b>100 000</b><span>запросов в сутки — пульт, файлы сайтов и запросы страниц к базе вместе</span></div></div>
     <div class="opts"><div class="opt rec"><b>рекомендую · так и будет</b>Своих пределов на сайт нет. Запас кончился — отказ словом и строка журнала; в полночь UTC запас новый.</div><div class="opt"><b>иначе</b>Суточный предел записи на каждый сайт — свой счётчик и своя настройка.</div></div></div>
 </section>
@@ -303,12 +302,12 @@ https://inbox-k7m2x9qa4c3f8t2w-s.pfarm.app/ · коммит a1b2c3d
 <section id="gate" data-block>
   <h2>Гейт</h2>
   <div class="grid">
-    <div class="card tile"><b><span class="chg" data-chg="arch-g1">5 → 0</span></b><span>дубликатов: кто отдаёт сайт, где живут метки, копии скрипта меток, два способа показать страницу<span class="chg" data-chg="arch-g2">, два способа скрипту панели попасть в страницу</span></span></div>
+    <div class="card tile"><b><span>5 → 0</span></b><span>дубликатов: кто отдаёт сайт, где живут метки, копии скрипта меток, два способа показать страницу<span>, два способа скрипту панели попасть в страницу</span></span></div>
     <div class="card tile"><b>1 → 3</b><span>инструменты сессии: выложить, удалить, база</span></div>
     <div class="card tile"><b>0 → 3</b><span>входы страницы: панель, база, отправка</span></div>
     <div class="card tile"><b>0</b><span>новых секретов, очередей и фоновых работ</span></div>
   </div>
-  <pre class="chg" data-chg="arch-gate">Гейт: дубликаты ответственности 1 → 0 · состояния 1 → 0 · логики 1 → 0 · смысла 0 → 0 · других 2 → 0 · лишние коммуникации 0 → 0 · циклы 0 → 0
+  <pre>Гейт: дубликаты ответственности 1 → 0 · состояния 1 → 0 · логики 1 → 0 · смысла 0 → 0 · других 2 → 0 · лишние коммуникации 0 → 0 · циклы 0 → 0
 Числа: модули служб 13 → 14 · инструменты сессии 1 → 3 · входы страницы 0 → 3 · запросы между частями 1 → 1 (запись сайта) · входы для соседних служб +2 (тикет от службы у «Фабрики», чтение содержимого у службы файлов) · адреса сайтов 1 → 1 (путь на адресе пульта → свой поддомен) · секреты 0 → 0 · настройки сайта 0 → 4 (с ручным адресом) · хранилища +2 (имена флота, база на сайт; запись сайта под адресом есть сегодня) · способы скрипту панели попасть в страницу 2 → 1 · ветки сбоев +0 · эталоны +10
 Работа: большая — меняет адрес сайтов, вход страницы и хранилище
 Сделано:
@@ -328,9 +327,9 @@ https://inbox-k7m2x9qa4c3f8t2w-s.pfarm.app/ · коммит a1b2c3d
 <section id="order" data-block>
   <h2>Порядок реализации</h2>
   <div class="card steps">
-    <div class="step"><b>1</b><div><h3>Адрес</h3><p>Модуль сайтов: поддомен с секретом <span class="chg" data-chg="u-step1">или названный вручную</span>, имя, повторная выкладка, удаление. Старый адрес и песочница сняты.</p><p class="done">эталоны 1–4 <span class="chg" data-chg="u-step1b">и 10 — 5 из 5</span>; на тестовом флоте: выложить → 200 и файл байт в байт, удалить → 404 — 2 из 2.</p></div></div>
+    <div class="step"><b>1</b><div><h3>Адрес</h3><p>Модуль сайтов: поддомен с секретом <span>или названный вручную</span>, имя, повторная выкладка, удаление. Старый адрес и песочница сняты.</p><p class="done">эталоны 1–4 <span>и 10 — 5 из 5</span>; на тестовом флоте: выложить → 200 и файл байт в байт, удалить → 404 — 2 из 2.</p></div></div>
     <div class="step"><b>2</b><div><h3>База сайта</h3><p>Инструмент сессии и вход страницы к одним таблицам.</p><p class="done">эталон 5 — 1 из 1; на тестовом флоте строка сессии прочитана страницей — 1 из 1.</p></div></div>
-    <div class="step"><b>3</b><div><h3>Панель</h3><p><span class="chg" data-chg="u-step3">Комментарии, привязанные к элементам страницы, и «просмотрено»</span> — строками базы, выключатели при выкладке.</p><p class="done">эталоны 6–7 в браузере, клавиши в трёх раскладках (латинская, русская, украинская) и пальцем — 8 жестов из 8; снимки 1280 и 390, светлая и тёмная — 4.</p></div></div>
+    <div class="step"><b>3</b><div><h3>Панель</h3><p><span>Комментарии, привязанные к элементам страницы, и «просмотрено»</span> — строками базы, выключатели при выкладке.</p><p class="done">эталоны 6–7 в браузере, клавиши в трёх раскладках (латинская, русская, украинская) и пальцем — 8 жестов из 8; снимки 1280 и 390, светлая и тёмная — 4.</p></div></div>
     <div class="step"><b>4</b><div><h3>Отправка тикетом</h3><p>Все черновики — один тикет исполнителю, названному при выкладке.</p><p class="done">эталон 8 — 1 из 1; на тестовом флоте 3 комментария → 1 тикет в очереди — 1 из 1.</p></div></div>
     <div class="step"><b>5</b><div><h3>Скил и процесс</h3><p>Скил «артефакт»; скил дизайна выкладывает сайтом; сайт помнит коммит.</p><p class="done">эталон 9 — 1 из 1; эта страница выложена сайтом по скилу, своих скриптов меток в ней 0.</p></div></div>
   </div>
@@ -346,7 +345,7 @@ https://inbox-k7m2x9qa4c3f8t2w-s.pfarm.app/ · коммит a1b2c3d
     "n-session": ["Сессия.", "Пишет сайт в папке своего репозитория и выкладывает её. Выложить, обновить и удалить сайт может любая сессия флота — по имени сайта."],
     "n-pages": ["Страницы.", "Обычная статика: HTML, стили, скрипты, картинки. Файлы лежат в хранилище, отдаёт их сервер флота; компьютер сессии может быть выключен."],
     "n-db": ["База сайта.", "У каждого сайта своя база SQLite. В ней и таблицы самой страницы, и комментарии с метками."],
-    "n-kit": ["Панель.", "Один скрипт, сервер сам добавляет его в страницы сайта. Ловит C и A, показывает метки комментариев на странице и кнопку «Отправить». На телефоне те же действия — кнопками панели. <span class='chg' data-chg='arch-block'>Блок — элемент страницы с меткой data-block и своим id: так страницы дизайна размечены уже сегодня.</span> <span class='chg' data-chg='main-noblock'>На странице без таких меток блок один — вся страница.</span>"],
+    "n-kit": ["Панель.", "Один скрипт, сервер сам добавляет его в страницы сайта. Ловит C и A, показывает метки комментариев на странице и кнопку «Отправить». На телефоне те же действия — кнопками панели. <span>Блок — элемент страницы с меткой data-block и своим id: так страницы дизайна размечены уже сегодня.</span> <span>На странице без таких меток блок один — вся страница.</span>"],
     "n-human": ["Человек.", "Открывает ссылку из ленты сессии или из тикета. Ссылка и есть пропуск."],
     "n-ticket": ["Тикет.", "Обычный тикет флота: с номером, исполнителем и вердиктом. В тексте — все комментарии по порядку, адрес сайта и коммит."],
     "a-publish": ["Выложить.", "name — имя сайта во флоте; feedback — кому пойдёт тикет с комментариями (пост или сессия; не назван — сама сессия, срок сутки)." + J({ tool: "site_publish", input: { to: "design@laptop", dir: "docs/designs/inbox", name: "inbox", feedback: "design" }, output: { url: "https://inbox-k7m2x9qa4c3f8t2w-s.pfarm.app/", files: 4, size: 61250, commit: "a1b2c3d" } })],
@@ -361,7 +360,7 @@ https://inbox-k7m2x9qa4c3f8t2w-s.pfarm.app/ · коммит a1b2c3d
 
     "ad-name": ["Имя.", "Даёт сессия. Во флоте имя одно: выложить с тем же именем — обновить тот же сайт."],
     "ad-secret": ["Секрет.", "16 случайных знаков, выдаются один раз при первой выкладке. Из-за них адрес нельзя подобрать; в открытые списки сертификатов поддомен не попадает — сертификат один на все сайты."],
-    "ad-domain": ["Хвост и домен флота.", "<span class='chg' data-chg='d-tail-say'>У адресов сайтов свой хвост: -s на проде, -t на тесте. По нему сервер Cloudflare отличает сайты от остальных поддоменов домена — чужие адреса сайты не задевают.</span> У каждого сайта свой поддомен, значит свой источник в браузере: localStorage и cookies у сайта свои, к пульту он доступа не имеет."],
+    "ad-domain": ["Хвост и домен флота.", "<span>У адресов сайтов свой хвост: -s на проде, -t на тесте. По нему сервер Cloudflare отличает сайты от остальных поддоменов домена — чужие адреса сайты не задевают.</span> У каждого сайта свой поддомен, значит свой источник в браузере: localStorage и cookies у сайта свои, к пульту он доступа не имеет."],
     "ad-manual": ["Ручной адрес.", "Сессия называет поддомен сама — при первой выкладке; сменить — удалить сайт и выложить снова. Такой адрес можно угадать: сайт, его комментарии и база открыты каждому, кто его наберёт." + J({ tool: "site_publish", input: { to: "design@laptop", dir: "docs/designs/inbox", name: "inbox", address: "inbox" }, output: { url: "https://inbox-s.pfarm.app/", files: 4, size: 61250, commit: "a1b2c3d" } })],
     "ad-taken": ["Занятый поддомен.", "Занят — значит под ним уже есть сайт: своего флота под другим именем или чужого. Адреса пульта и соседей по домену сайту недоступны совсем — у них нет хвоста сайтов. Выкладка отвечает отказом и ничего не меняет." + J({ tool: "site_publish", input: { to: "design@laptop", dir: "out/site", name: "second", address: "inbox" }, output: { ok: false, error: "taken", why: "адрес inbox-s.pfarm.app занят другим сайтом" } })],
     "lc-new": ["Первая выкладка.", "Сервер записывает имя в список сайтов флота и выдаёт секрет."],
@@ -378,15 +377,15 @@ https://inbox-k7m2x9qa4c3f8t2w-s.pfarm.app/ · коммит a1b2c3d
     "st-a3": ["Адрес → база.", "Запрос страницы приходит на адрес сайта — база у адреса одна."],
     "st-db": ["База сайта.", "Только то, что пишут страница, сессия и панель. Служебного в ней нет: запросом SQL со страницы не сменить ни файлы сайта, ни исполнителя тикетов."],
 
-    "sw-both": ["Обе системы.", "Сервер добавляет скрипт панели в каждую HTML-страницу сайта. <span class='chg' data-chg='arch-kit-line'>Строка одна и всегда та же; остальные файлы уходят байт в байт.</span>" + J({ tool: "site_publish", input: { to: "design@laptop", dir: "docs/designs/inbox", name: "inbox" } })],
+    "sw-both": ["Обе системы.", "Сервер добавляет скрипт панели в каждую HTML-страницу сайта. <span>Строка одна и всегда та же; остальные файлы уходят байт в байт.</span>" + J({ tool: "site_publish", input: { to: "design@laptop", dir: "docs/designs/inbox", name: "inbox" } })],
     "sw-marks": ["Только метки.", "В панели нет комментариев и кнопки «Отправить»." + J({ tool: "site_publish", input: { to: "design@laptop", dir: "out/report", name: "report", comments: false } })],
-    "sw-none": ["Обе выключены.", "<span class='chg' data-chg='arch-kit-one'>Панели на странице нет. Строка скрипта та же — она даёт странице функцию базы. Сама страница скрипт не подключает: способ попасть в страницу у него один.</span>" + J({ tool: "site_publish", input: { to: "game@laptop", dir: "out/game", name: "game", comments: false, marks: false } })],
+    "sw-none": ["Обе выключены.", "<span>Панели на странице нет. Строка скрипта та же — она даёт странице функцию базы. Сама страница скрипт не подключает: способ попасть в страницу у него один.</span>" + J({ tool: "site_publish", input: { to: "game@laptop", dir: "out/game", name: "game", comments: false, marks: false } })],
 
     "tk-draft": ["Черновики.", "Комментарий сразу сохраняется строкой в базе сайта, без номера тикета. На странице это жёлтая метка у угла элемента, к которому он привязан; нажатие по метке обводит элемент и открывает текст, его можно удалить."],
     "tk-a1": ["Одно нажатие.", "Кнопка «Отправить» в панели, рядом число черновиков."],
-    "tk-send": ["Один тикет.", "Название — «Комментарии к сайту ‹имя› · ‹число›», текст — как в примере выше. <span class='chg' data-chg='arch-tk-who'>Заводит его служба сайтов: у того, кто открыл ссылку, пропуска флота нет. Автор тикета — .sites, проект — тот, в котором сессия выложила сайт. Проекта у сессии не было — «Отправить» отвечает отказом словом, черновики остаются.</span>" + J({ ticket: { project: "design", by: ".sites", to: "design", title: "Комментарии к сайту inbox · 3", text: "…" } })],
+    "tk-send": ["Один тикет.", "Название — «Комментарии к сайту ‹имя› · ‹число›», текст — как в примере выше. <span>Заводит его служба сайтов: у того, кто открыл ссылку, пропуска флота нет. Автор тикета — .sites, проект — тот, в котором сессия выложила сайт. Проекта у сессии не было — «Отправить» отвечает отказом словом, черновики остаются.</span>" + J({ ticket: { project: "design", by: ".sites", to: "design", title: "Комментарии к сайту inbox · 3", text: "…" } })],
     "tk-a2": ["Кому.", "Сервер знает исполнителя из выкладки."],
-    "tk-to": ["Исполнитель.", "Пост проекта или сессия — поле feedback при выкладке. Не названо — сессия, которая выложила сайт, срок сутки. <span class='chg' data-chg='arch-tk-ask'>Вопросы исполнителя по такому тикету идут человеку, которого проект зовёт, когда тикет встал.</span> <span class='chg' data-chg='main-closed'>Исполнителя-сессии уже нет — «Отправить» отказывает словом, черновики остаются.</span>"],
+    "tk-to": ["Исполнитель.", "Пост проекта или сессия — поле feedback при выкладке. Не названо — сессия, которая выложила сайт, срок сутки. <span>Вопросы исполнителя по такому тикету идут человеку, которого проект зовёт, когда тикет встал.</span> <span>Исполнителя-сессии уже нет — «Отправить» отказывает словом, черновики остаются.</span>"],
     "tk-a3": ["После отправки.", "Те же строки базы получают номер тикета."],
     "tk-mark": ["Помечены.", "Метка становится серой, в ней номер тикета. Ответ сессии — поле reply той же строки: он виден в метке. Новые комментарии — снова черновики, уйдут следующим тикетом."],
 

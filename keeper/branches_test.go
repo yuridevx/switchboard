@@ -1,0 +1,150 @@
+package main
+
+// Эталоны ожидаемых веток Keeper и держателя. Источник каждого свойства — нынешнее поведение кода (чьё: код). Тест утверждает наблюдаемое
+// снаружи: состояние Keeper, живые процессы, запросы поддельному флоту, слово отказа, выход держателя. Срок, который проверяется, тест
+// задаёт сам; ждёт он события стенда.
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Держатель не отдал выход Host и после «убей» (чьё: код): состояние Host — failed с причиной, новая сборка не запущена, Keeper на связи и
+// отвечает состоянием. Рычаг — роль heir: Host убит, а его потомок держит трубу вывода — держатель дочитывает её дольше предела остановки.
+func TestHostStuckAfterKillFailsAndKeeperAnswers(t *testing.T) {
+	s := newStand(t)
+	t.Cleanup(func() {
+		for _, pid := range s.f.kids() {
+			if p, err := os.FindProcess(pid); err == nil {
+				p.Kill()
+			}
+		}
+	})
+	s.f.setPlan(s.f.hostPlan(1, "heir", nil))
+	tn := fast
+	tn.stop = 300 * time.Millisecond
+	k := s.startWith(tn)
+	s.until("Host сборки 1 работает, потомок назвал себя", func() bool { return running(k, 1)() && len(s.f.kids()) == 1 })
+	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
+	s.f.push(map[string]any{"type": "plan.changed"})
+	s.until("Host failed", func() bool { return stateOf(k).Host.State == "failed" })
+	if v := stateOf(k); v.Host.Build != 1 || v.Host.Why == "" {
+		t.Fatalf("состояние: %+v", v.Host)
+	}
+	r := s.f.ask(map[string]any{"type": "keeper.state", "id": "q1"})
+	res, _ := r["result"].(map[string]any)
+	h, _ := res["host"].(map[string]any)
+	if r["ok"] != true || h["state"] != "failed" || h["build"] != float64(1) || res["plan"] != float64(2) {
+		t.Fatalf("ответ Keeper о состоянии: %v", r)
+	}
+	if s.f.hellosN() != 1 {
+		t.Fatalf("подключений %d, ждали 1: Keeper терял связь", s.f.hellosN())
+	}
+	if _, err := os.Stat(s.home + "/host/data/env.json"); err != nil || hostEnv(s.home)["SB_BUILD"] != "1" {
+		t.Fatalf("Host новой сборки запущен рядом с невышедшим: %v", hostEnv(s.home))
+	}
+}
+
+// Два плана подряд, пока первый исполняется (чьё: код): ждущий план заменён следующим — исполнены первый и последний, за файлом среднего
+// Keeper не приходил. Ответы флота идут в порядке вопросов; поздний ответ о старом плане — другой эталон.
+func TestPlanWaitingIsReplacedByLater(t *testing.T) {
+	s := newStand(t)
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	k := s.start()
+	s.until("Host сборки 1 работает", running(k, 1))
+	// план 2 исполняется: Keeper стоит на скачивании его файла
+	release := s.f.holdFile("host-2.tgz")
+	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
+	s.f.push(map[string]any{"type": "plan.changed"})
+	s.until("Keeper пришёл за файлом сборки 2", func() bool { return s.f.got("host-2.tgz") == 1 })
+	for _, build := range []int{3, 4} {
+		asks := s.f.asksN()
+		s.f.setPlan(s.f.hostPlan(build, "ok", nil))
+		s.f.push(map[string]any{"type": "plan.changed"})
+		s.until("вопрос о плане", func() bool { return s.f.asksN() > asks })
+	}
+	release()
+	s.until("Host сборки 4 работает", running(k, 4))
+	s.planned() // барьер: план 4 исполнен, ждущих нет
+	if !running(k, 4)() || s.f.got("host-3.tgz") != 0 || s.f.got("host-4.tgz") != 1 {
+		t.Fatalf("исполнен не последний план: состояние %+v, за файлом сборки 3 приходили %d раз, сборки 4 — %d",
+			stateOf(k).Host, s.f.got("host-3.tgz"), s.f.got("host-4.tgz"))
+	}
+}
+
+// Хозяин не пришёл за выходом за предел ожидания (чьё: код): держатель вышел сам, его запись в procs убрана. Предел задаёт тест.
+func TestHolderLeavesWhenOwnerNeverComes(t *testing.T) {
+	home := t.TempDir()
+	t.Cleanup(func() { killHolders(home) })
+	h, exited := holdApp(t, home, sessID, "host", "KEEPER_TEST_APP=quit", "KEEPER_TEST_OWNER_WAIT=200ms")
+	gone(t, "процесс", h.Pid)
+	waitChan(t, "держатель вышел без хозяина", exited)
+	if alive(h.Holder) {
+		t.Fatal("держатель жив")
+	}
+	if now, ok := heldOf(home, sessID); ok {
+		t.Fatalf("запись procs осталась: %+v", now)
+	}
+}
+
+// Вопрос о плане молчит дольше предела (чьё: код): отказ со словом timeout, соединение то же и живо, следующий вопрос проходит и план
+// исполняется. Предел вопроса задаёт тест.
+func TestSilentPlanAnswerTimesOutAndNextPasses(t *testing.T) {
+	s := newStand(t)
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	s.f.holdPlan() // ответ на вопрос при подключении придержан до конца теста
+	tn := fast
+	tn.planWait = time.Second
+	k := s.startWith(tn)
+	s.until("отказ вопросу о плане", func() bool { return s.n("plan_refused") > 0 })
+	if s.n("plan_refused", "word", "timeout") != 1 {
+		t.Fatal("слово отказа — не timeout: " + journalText(s.home))
+	}
+	// соединение живо: Keeper отвечает по нему, плана у него нет
+	r := s.f.ask(map[string]any{"type": "keeper.state", "id": "q1"})
+	if res, _ := r["result"].(map[string]any); r["ok"] != true || res["plan"] != float64(0) {
+		t.Fatalf("ответ Keeper о состоянии: %v", r)
+	}
+	s.f.push(map[string]any{"type": "plan.changed"})
+	s.until("Host сборки 1 работает", running(k, 1))
+	if s.f.hellosN() != 1 || s.f.asksN() != 2 || s.n("plan_refused") != 1 {
+		t.Fatalf("подключений %d (ждали 1), вопросов о плане %d (ждали 2), отказов %d (ждали 1)", s.f.hellosN(), s.f.asksN(), s.n("plan_refused"))
+	}
+}
+
+// Ссылка плана отвечает 403 — истекла (случай из журнала прода; чьё: код): сбой со словом download_failed и кодом ответа, ссылки нет ни в
+// причине, ни в журнале флота, ни в журнале машины; Host прежней сборки — тот же процесс — работает дальше.
+func TestExpiredLinkFailsWithoutLinkAndHostRuns(t *testing.T) {
+	s := newStand(t)
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	k := s.start()
+	s.until("Host сборки 1 работает", running(k, 1))
+	old, _ := heldOf(s.home, "host")
+	p := s.f.hostPlan(2, "ok", nil)
+	const sig = "X-Amz-Signature=5ecc0de5ecc0de"
+	s.f.locked(func() { s.f.fileCode["host-2.tgz"] = 403 })
+	s.f.setPlan(p)
+	s.f.push(map[string]any{"type": "plan.changed"})
+	// запись журнала флота — последний шаг сбоя: состояние Host к ней уже записано
+	s.until("сбой в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "") })
+	v := stateOf(k)
+	if v.Host.State != "running" || v.Host.Build != 1 || !strings.Contains(v.Host.Why, "download_failed") || !strings.Contains(v.Host.Why, "403") {
+		t.Fatalf("состояние: %+v", v.Host)
+	}
+	if now, _ := heldOf(s.home, "host"); now.Pid != old.Pid || !alive(old.Pid) {
+		t.Fatalf("Host прежней сборки не тот: был pid %d, стал %d", old.Pid, now.Pid)
+	}
+	s.f.mu.Lock()
+	ledger, _ := json.Marshal(s.f.ledger)
+	s.f.mu.Unlock()
+	if !s.f.ledgerHas("host.failed", "download_failed") {
+		t.Fatalf("в журнале флота нет слова download_failed: %s", ledger)
+	}
+	for where, text := range map[string]string{"причина": v.Host.Why, "журнал флота": string(ledger), "журнал машины": journalText(s.home)} {
+		if strings.Contains(text, "Signature") || strings.Contains(text, "/files/") {
+			t.Fatalf("ссылка плана попала в %s: %s", where, text)
+		}
+	}
+}

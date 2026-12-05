@@ -1,12 +1,13 @@
 // Эталоны машины дизайна «Ошибки на виду»: беда сессии — строка журнала машины с причиной, и она уходит в ленту сессии.
 // Источник свойства — над каждым эталоном.
-import { TROUBLE_SAMPLES } from "@sb/protocol";
+import { TROUBLE_SAMPLES } from "@sb/protocol/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
+import { claudeEngine } from "../src/core/engine/claude.ts";
+import { claudeTranslator } from "../src/core/engine/translate.ts";
 import { kindOf, named, troubles } from "../src/core/engine/troubles.ts";
-import { toMetaRequest } from "../src/modules/proxy/muse/request.ts";
 import { callEnd, stand, until, type Stand } from "../stand/index.ts";
 import { sdkKinds } from "../stand/pinned.ts";
 
@@ -105,6 +106,60 @@ describe("беды Claude — одна таблица на машине", () => 
     expect(troubles({ type: "system", subtype: "hook_response", hook_name: "Stop", outcome: "success", exit_code: 0 })).toEqual([]);
   });
 
+  // чьё: слово пользователя 16 нояб. — гейт архитектора: одно правило считается в одном месте (беду называет таблица бед).
+  // Страница рисует то, что дал переводчик: слов о беде он ленте не отдаёт — только конец хода и состояние
+  it("беду называет один: сообщения Claude, которые таблица называет бедой, переводчик словами не переводит — заметок 0; повтор запроса — заметка хода", () => {
+    const stepOf = (event: object) => claudeTranslator().step(event);
+    const loud = TROUBLE_SAMPLES.filter((s) => s.level !== "info");
+    expect(loud.length).toBeGreaterThanOrEqual(14);
+    for (const s of loud) {
+      const { records, live } = stepOf(s.event);
+      expect([s.name, records.filter((r) => r.kind !== "end"), live.filter((l) => l.t !== "status")]).toEqual([s.name, [], []]);
+    }
+    expect(stepOf(TROUBLE_SAMPLES.find((s) => s.name === "повтор запроса")!.event).live).toMatchObject([{ t: "note", what: "retry" }]);
+  });
+
+  // чьё: факт — карточка «переводчик Claude» программы «качество по модулям»: шаг на сообщение незнакомого вида был пустым, потеря без следа
+  it("сообщение незнакомого вида: шаг переводчика несёт его имя, движок пишет строку журнала с этим именем; знакомый вид без перевода — шаг без имени", async () => {
+    expect(claudeTranslator().step({ type: "hologram", text: "новое в SDK" })).toEqual({ records: [], live: [], unknown: "hologram" });
+    expect(claudeTranslator().step({ type: "system", subtype: "hologram" }).unknown).toBe("system:hologram");
+    expect(claudeTranslator().step({ type: "auth_status", isAuthenticating: false, output: [] })).toEqual({ records: [], live: [] });
+    // стенд сообщение вне закреплённой версии SDK не шлёт: движок — на своём входе, с поддельным query()
+    const engine = claudeEngine({ query: () => (async function* () { yield { type: "hologram", text: "новое в SDK" }; })(), functions: {} }, "0.0.0");
+    const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {}, proxy: "", secrets: {} } as never);
+    const steps = [];
+    for await (const step of wire.steps) steps.push(step);
+    expect(steps.map((x) => x.lines)).toEqual([[{ level: "warn", msg: "sdk.unknown", word: "hologram", why: "сообщение Claude незнакомого вида не переведено: hologram" }]]);
+  });
+
+  // чьё: слово пользователя 5 дек. — «много новых сообщений Claude незнакомого вида не переведено… затриажить»; факт — журнал прода: 248 строк sdk.unknown за 20 минут на трёх видах
+  it("незнакомый вид — одна строка журнала на вид и процесс: 3 сообщения одного вида и 2 другого дают 2 строки", async () => {
+    const said = [{ type: "hologram" }, { type: "system", subtype: "hologram" }, { type: "hologram" }, { type: "hologram" }, { type: "system", subtype: "hologram" }];
+    const engine = claudeEngine({ query: () => (async function* () { yield* said; })(), functions: {} }, "0.0.0");
+    const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {}, proxy: "", secrets: {} } as never);
+    const lines = [];
+    for await (const step of wire.steps) lines.push(...step.lines);
+    expect(lines.map((l) => l.word)).toEqual(["hologram", "system:hologram"]);
+  });
+
+  // чьё: факт — схемы claude закреплённой версии SDK 0.3.332 (в объявлениях типов этих видов нет, процесс их шлёт): три служебных вида,
+  // которые на проде шли строкой «незнакомого вида». Смысла для ленты у них нет: путь сообщения по очереди ввода; имя разговора, которое
+  // дал сам Host (заголовком владеет ядро); знак «репозиторий изменился»
+  it.each([
+    ["command_lifecycle", { type: "command_lifecycle", command_uuid: "u1", state: "queued", uuid: "m1", session_id: "c1" }],
+    ["command_lifecycle с будильником", { type: "command_lifecycle", command_uuid: "u1", state: "started", wakeup_source: "loop_wakeup", scheduled_for: 1_800_000_000_000, uuid: "m2", session_id: "c1" }],
+    ["session_title_changed", { type: "system", subtype: "session_title_changed", title: "Чинит шапку сайта", uuid: "m3", session_id: "c1" }],
+    ["vcs_state_changed", { type: "system", subtype: "vcs_state_changed", kind: "push", cwd: "/repo", branch: "main", uuid: "m4", session_id: "c1" }],
+  ])("служебное сообщение Claude %s: знакомо, в ленту и в журнал ничего не даёт", async (_name, event) => {
+    expect(claudeTranslator().step(event)).toEqual({ records: [], live: [] });
+    expect(troubles(event)).toEqual([]);
+    const engine = claudeEngine({ query: () => (async function* () { yield event; })(), functions: {} }, "0.0.0");
+    const wire = engine.start({ id: "c1", input: (async function* () {})(), sent: () => false, now: () => 0, options: {}, points: {}, env: {}, servers: {}, proxy: "", secrets: {} } as never);
+    const steps = [];
+    for await (const step of wire.steps) steps.push(step);
+    expect(steps.map((x) => [x.records, x.live, x.lines])).toEqual([[[], [], []]]);
+  });
+
   // чьё: код — так страница делала до дизайна (прерванный ход строки ошибки не давал); признак — факт: опыт 16 нояб., итог несёт terminal_reason aborted_streaming
   it("прерванный ход — не беда: строка журнала уровня info, в ленте строк беды 0", async () => {
     st = await stand({ modules: [chat(), machine()] });
@@ -137,19 +192,5 @@ describe("беды Claude — одна таблица на машине", () => 
       ["error", "sdk.init", "серверы инструментов не поднялись: ida"],
       ["error", "sdk.result", "ход остановлен: API Error: Request rejected (429) · Subscription quota exhausted."],
     ]);
-  });
-});
-
-describe("схема ответа для Meta", () => {
-  const format = (schema: unknown) => toMetaRequest({ model: "muse-spark-1.3", max_tokens: 64, messages: [{ role: "user", content: "ok" }], output_config: { format: { type: "json_schema", schema } } }).body.text.format;
-
-  // чьё: факт — случай 16 нояб.: Meta отклонила 7 проверок цели из 7 — «'required' … Missing 'impossible'»
-  it("схема с необязательным полем уходит нестрогой; схема, где required называет каждое поле на всех уровнях, — строгой", () => {
-    const goal = { type: "object", additionalProperties: false, properties: { ok: { type: "boolean" }, reason: { type: "string" }, impossible: { type: "boolean" } }, required: ["ok", "reason"] };
-    expect(format(goal)).toMatchObject({ type: "json_schema", strict: false, schema: goal });
-    expect(format({ ...goal, required: ["ok", "reason", "impossible"] }).strict).toBe(true);
-    const nested = { type: "object", additionalProperties: false, required: ["items"], properties: { items: { type: "array", items: { type: "object", additionalProperties: false, required: ["a"], properties: { a: { type: "string" }, b: { type: "string" } } } } } };
-    expect(format(nested).strict).toBe(false);
-    expect(format({ type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] }).strict).toBe(false);
   });
 });

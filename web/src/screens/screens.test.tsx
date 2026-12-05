@@ -3,17 +3,20 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  consent, createApi, fleetList, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
-  profileList, profileSync, profileView, ProxyRule, reachBot, reachSubscribe, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
+  alertsGet, alertsSet, consent, createApi, fleetList, pricesSet, reposGet, reposSet, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
+  profileList, profileSync, profileView, ProxyRule, reachBot, reachSubscribe, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
+import { reads } from "../reads.ts";
+import { dragRow, layRows } from "../test-drag.ts";
+import { pageDown, pageUp } from "../test-page.ts";
 import { columns, limitTone, meterOf } from "../lib/accounts.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
 import { deviceLabel, keyBytes, pushStateOf, subscriptionFields } from "../lib/push.ts";
@@ -40,10 +43,14 @@ import { pricesOfRows, rowsOfPrices } from "./settings/Fleetwide.tsx";
 import { InviteLink, linkOf, qrSvg } from "./settings/Invite.tsx";
 import { byWord } from "./settings/Passes.tsx";
 import { reachOf } from "./settings/People.tsx";
-import { newRule, ruleFlaw, ruleLine } from "./settings/Proxy.tsx";
+import { newRule, ProxyRules, ruleFlaw, ruleLine } from "./settings/Proxy.tsx";
 import { githubReturn } from "./settings/Rest.tsx";
 import { worker } from "./sw-harness.ts";
 import { Work } from "./Work.tsx";
+import { Conversation } from "../session/Conversation.tsx";
+import { Fleetwide } from "./settings/Fleetwide.tsx";
+import { Profiles } from "./fleet/Profiles.tsx";
+import { Settings } from "./Settings.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -57,7 +64,7 @@ const snap = async (m = quiet()): Promise<Picture> => {
   const l = m.transport.open("page", { onFrame: (f) => (l.close(), (got = f)) });
   // первый кадр мока — по часам теста
   await vi.runAllTimersAsync();
-  return applyFrame(emptyPicture, got!);
+  return applyFrame(emptyPicture, got!).picture;
 };
 const ask = (m: Mock) => createApi(m.transport);
 
@@ -180,6 +187,11 @@ describe("вход", () => {
     const r = await ask(quiet()).call(consent, { client: a.client, back: a.back, challenge: a.challenge, label: "claude" });
     expect(r).toMatchObject({ addr: "claude~yuri@example.com", client: { name: "claude.ai" } });
     await expect(ask(quiet()).call(consent, { client: a.client, back: "http://evil.example/cb", challenge: a.challenge })).rejects.toMatchObject({ word: "bad_client" });
+  });
+  it("согласие: адрес возврата — только https или http этого компьютера; иначе запроса нет", () => {
+    const q = (back: string) => consentOf("?client_id=https://c.example/client.json&code_challenge=abc&redirect_uri=" + encodeURIComponent(back));
+    for (const back of ["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "http://evil.example/cb", "ftp://c.example/cb", "myapp://cb"]) expect(q(back), back).toHaveProperty("error");
+    for (const back of ["https://client.example/cb", "http://localhost:1234/cb", "http://127.0.0.1:1234/cb"]) expect(q(back), back).toMatchObject({ back });
   });
   it("полоса «нет связи»: на какое время данные и когда следующая попытка", () => {
     const seen = new Date(2026, 10, 10, 14, 2).getTime();
@@ -444,7 +456,7 @@ describe("архив", () => {
     const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0]!;
     const last = await api.call(sessionHistory, { talk, limit: 3 });
     expect(last.records.length).toBe(3);
-    expect(last.more).toBe(true);
+    expect(last.cut).toBe(true);
     const first = last.records[0]!.seq;
     const prev = await api.call(sessionHistory, { talk, limit: 3, before: first });
     expect(prev.records.map((r) => r.seq)).toEqual([first - 3, first - 2, first - 1]);
@@ -518,7 +530,7 @@ describe("настройки", () => {
   });
   it("правила прокси: записи флота — в форме, которую читает Host; новое правило негодно, пока нечего искать", async () => {
     const m = quiet();
-    const rules = (m as any).state ? ((await m.transport.call({ type: "prefs.get", id: "1", scope: "fleet", prefix: "proxy." })).result as any).values["proxy.rules"] : [];
+    const rules = (await ask(m).call(rewriteGet, {})).rules;
     expect(rules.length).toBe(3);
     for (const r of rules) expect(ProxyRule.safeParse(r).success).toBe(true);
     expect(ruleFlaw(newRule())).toBe("нечего искать");
@@ -529,10 +541,10 @@ describe("настройки", () => {
   });
   it("проверка правил идёт запросом: замены, число срабатываний, негодное выражение — по имени", async () => {
     const api = ask(quiet());
-    const r = await api.call(rulesTest, { to: "@laptop", text: "Счёт для ООО «Ромашка» лежит на internal.example.com", scope: "user" });
+    const r = await api.call(rulesTest, { text: "Счёт для ООО «Ромашка» лежит на internal.example.com", scope: "user" });
     expect(r.after).toBe("Счёт для ООО «Клиент» лежит на example.com");
     expect(r.hits).toEqual({ "Внутренние адреса": 1, "Имена клиентов": 1 });
-    const bad = await api.call(rulesTest, { to: "@laptop", text: "x", rules: [{ ...newRule(), on: true, name: "Кривое", kind: "regex", pattern: "(" }] });
+    const bad = await api.call(rulesTest, { text: "x", rules: [{ ...newRule(), on: true, name: "Кривое", kind: "regex", pattern: "(" }] });
     expect(bad.flaws["Кривое"]).toMatch(/не разобрано/);
     expect(applyRules("a\nкарта 1111 2222 3333 4444\nb", [{ name: "К", scopes: ["user"], kind: "regex", unit: "line", action: "delete", pattern: "\\d{4} \\d{4}" }]).after).toBe("a\nb");
     expect(applyRules("x", [{ name: "М", scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: "x", replacement: "y", models: ["glm-*"] }], "user", "claude-fable-5-2").after).toBe("x");
@@ -605,8 +617,8 @@ describe("наблюдение и журнал", () => {
 describe("экраны в отрисовке", () => {
   let mock: Mock;
   function page(ui: ReactNode, at = "/work") {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="/work/:callsign?" element={ui} /><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+    reads.clear(); // каждая отрисовка страницы теста читает заново
+    return render(<MantineProvider><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="/work/:callsign?" element={ui} /><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
   }
   beforeEach(async () => {
     localStorage.clear();
@@ -615,12 +627,113 @@ describe("экраны в отрисовке", () => {
     setLocal("work.view", "list");
     apiModule.connect();
     mock = apiModule.mock!;
-    // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-    await waitFor(() => new Promise<void>((done) => {
-      const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-    }));
+    await pageUp();
   });
-  afterEach(() => cleanup());
+  afterEach(() => (cleanup(), pageDown()));
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.) — правила замены читаются и пишутся у хозяина rewrite
+  it("«Правила»: список — из rewrite.get, «Сохранить» пишет rewrite.set: перечитанный список равен форме", async () => {
+    page(<ProxyRules />, "/settings/proxy");
+    const save = () => screen.getByText("Сохранить").closest("button") as HTMLButtonElement;
+    // в общих настройках флота мока правил нет: три правила на экране — ответ rewrite.get
+    const cards = await screen.findByLabelText("Правило «Номера карт» включено") as HTMLInputElement;
+    expect(cards.checked).toBe(false);
+    expect(save().disabled).toBe(true);
+    fireEvent.click(cards);
+    expect(screen.getByText("Есть несохранённые правки")).toBeTruthy();
+    fireEvent.click(save());
+    // после записи экран перечитывает rewrite.get: запись ушла бы не хозяину — список остался бы прежним и правки «несохранёнными»
+    await waitFor(() => expect(screen.queryByText("Есть несохранённые правки")).toBeNull());
+    expect(save().disabled).toBe(true);
+    expect((screen.getByLabelText("Правило «Номера карт» включено") as HTMLInputElement).checked).toBe(true);
+  });
+
+  // чьё: тикет pmx6r0757-409 — группу строк несёт сам список правил; жест её не видел, и строка никуда не падала
+  it("«Правила»: строка, перетащенная мышью на место первой, встаёт первой — и это несохранённая правка", async () => {
+    page(<ProxyRules />, "/settings/proxy");
+    await screen.findByLabelText("Правило «Номера карт» включено");
+    const box = document.querySelector(".dragbox") as HTMLElement;
+    const names = () => [...box.querySelectorAll("[data-drag-id] .grip")].map((g) => g.getAttribute("aria-label"));
+    const was = names();
+    expect(was).toHaveLength(3);
+    layRows();
+    await dragRow(box, box.querySelectorAll<HTMLElement>("[data-drag-id] .line")[2]!, 0);
+    vi.restoreAllMocks();
+    expect(names()).toEqual([was[2], was[0], was[1]]);
+    expect(screen.getByText("Есть несохранённые правки")).toBeTruthy();
+  });
+
+  /** Запросы страницы за тест: что и с чем она звала. */
+  const calls = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.) — список репозиториев читается и пишется у хозяина GitHub
+  it("«Профили → Репозитории»: список — из repos.get; «убрать» и «добавить» пишут repos.set списком целиком", async () => {
+    const spy = vi.spyOn(apiModule.api, "call");
+    page(<Profiles />, "/fleet/profiles");
+    fireEvent.click((await screen.findByText("Репозитории")).closest("button")!);
+    const field = await screen.findByLabelText("Добавить репозиторий");
+    await waitFor(() => expect(screen.getByLabelText("Убрать репозиторий example/sb-web")).toBeTruthy());
+    fireEvent.change(field, { target: { value: "team/extra" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(screen.getByLabelText("Убрать репозиторий team/extra")).toBeTruthy());
+    expect(calls(spy, reposSet).at(-1)).toEqual({ repos: ["example/sb-base", "example/sb-web", "example/sb-ops", "example/sb-research", "team/extra"] });
+    expect((await waitFor(() => apiModule.api.call(reposGet, {}))).repos).toContain("team/extra");
+  });
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» — числа умолчаний знает служба наблюдения, страница своих не держит
+  it("«Сбои и цены»: незаданное показывает умолчания из ответа alerts.get — и когда «машина без связи» включают обратно; записи идут alerts.set и prices.set", async () => {
+    const real = apiModule.api.call.bind(apiModule.api);
+    const spy = vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === alertsGet ? Promise.resolve({ set: { to: ["~yuri@example.com"] }, defaults: { min: 70, offline: 25 } }) : real(def, input))) as never);
+    page(<Fleetwide />, "/settings/fleet");
+    const min = await screen.findByLabelText("Отказов за 5 минут") as HTMLInputElement;
+    const long = () => screen.getByLabelText("Дольше, минут") as HTMLInputElement;
+    expect([min.value, long().value]).toEqual(["70", "25"]);
+    const offline = screen.getByLabelText("Машина без связи") as HTMLInputElement;
+    fireEvent.click(offline);
+    expect(long().value).toBe("");
+    fireEvent.click(offline);
+    expect(long().value).toBe("25");
+    const [alerts, prices] = screen.getAllByText("Сохранить").map((b) => b.closest("button")!);
+    fireEvent.click(alerts!);
+    // умолчание службы в запись не идёт: сменит его служба — действует новое
+    await waitFor(() => expect(calls(spy, alertsSet)).toEqual([{ to: ["~yuri@example.com"] }]));
+    await waitFor(() => expect(screen.getAllByLabelText("Модель")).toHaveLength(3));
+    fireEvent.click(prices!);
+    await waitFor(() => expect(calls(spy, pricesSet)).toHaveLength(1));
+    expect(Object.keys(calls(spy, pricesSet)[0].prices)).toEqual(["claude-fable", "claude-sonnet", "glm"]);
+  });
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» — имя сессии для людей есть её заголовок в документе сессии
+  it("имя сессии — её заголовок: поле в шапке пишет session.update title, пустое — title: null, и заголовок снова даёт разговор", async () => {
+    const spy = vi.spyOn(apiModule.api, "call");
+    // картина страницы идёт за флотом: строка сессии меняется кадром
+    const link = mock.transport.open("page", { onFrame: (f) => useFleet.getState().apply(f) });
+    page(<Conversation callsign="site@laptop" />);
+    const name = () => document.querySelector(".conv-head .namebtn") as HTMLButtonElement;
+    await waitFor(() => expect(name().textContent).toBe("Шапка сайта на узких экранах"));
+    const put = (v: string) => {
+      fireEvent.click(name());
+      const field = screen.getByLabelText("Имя для site@laptop");
+      fireEvent.change(field, { target: { value: v } });
+      fireEvent.keyDown(field, { key: "Enter" });
+    };
+    put("Сайт: шапка и подвал");
+    await waitFor(() => expect(name().textContent).toBe("Сайт: шапка и подвал"));
+    expect(calls(spy, sessionUpdate).at(-1)).toEqual({ to: "site@laptop", patch: { title: "Сайт: шапка и подвал" } });
+    expect(mock.state.sessions["site@laptop"]).toMatchObject({ title: "Сайт: шапка и подвал", spec: { title: "Сайт: шапка и подвал" } });
+    put("");
+    await waitFor(() => expect(calls(spy, sessionUpdate).at(-1)).toEqual({ to: "site@laptop", patch: { title: null } }));
+    // имени в документе нет: до следующего заголовка разговора строка зовётся именем сессии
+    await waitFor(() => expect(name().textContent).toBe("site"));
+    expect(mock.state.sessions["site@laptop"].spec.title).toBeUndefined();
+    link.close();
+  });
+
+  it("«Настройки»: вкладки имён нет — имя сессии правится в её шапке, машина зовётся своим именем во флоте", async () => {
+    page(<Settings />, "/settings/people");
+    await waitFor(() => expect(screen.getAllByText("Сбои и цены").length).toBeGreaterThan(0));
+    expect(screen.queryByText("Имена")).toBeNull();
+  });
 
   it("«Работа»: проекты группами; свёрнутый проект помнит устройство и показывает лампы; фильтр «Все» добавляет чужие сессии", async () => {
     page(<Work />);

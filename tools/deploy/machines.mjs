@@ -1,12 +1,14 @@
 // Шаг «машины» выкладки: сборка под следующим номером уходит в каталог флота и назначается ему; машины на связи встают на неё, сессии остаются.
 // Хозяин шага один: его зовут выкладка (tools/deploy/fleet.mjs), подъём флота в коробке (tools/box/box.mjs) и живая проверка «выкладка сборки».
 //   node tools/deploy/machines.mjs <флот> [устройство]
+// Машина встала, когда её служба (Keeper) назвала исполненной ревизию этого назначения, отпечатки её частей — те, что в сборке, каждая
+// часть, которую служба ведёт процессом, сказала «готов», а Host вышел на связь со сборкой своей части. Части — те, что называет сборка. Часть, чей код не менялся, сборка называет прежним файлом: номер сборки у
+// Keeper и Host машины может быть разным.
 import { spawn } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { httpTransport, newId } from "@sb/protocol";
-import { dev, fleetEnv, pass } from "../dev.mjs";
+import { failWord, httpTransport, newId, partOf } from "@sb/protocol";
+import { fleetEnv, local, pass } from "../dev.mjs";
 import { nextBuild } from "./plan.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -24,35 +26,116 @@ export const exec = (cmd, args, opts = {}) => new Promise((done) => {
   child.on("close", (status) => done({ status, stdout }));
 });
 
+/** Запрос флоту пропуском устройства из настроек разработки: ответ как есть — исход и слово отказа. */
+export function fleetCall(fleet, device) {
+  const transport = httpTransport({ base: fleetEnv.SB2_BASE, key: pass(fleet, device) });
+  return (type, fields = {}) => transport.call({ ...fields, type, id: newId("r"), trace: newId("t") });
+}
+
 /** Запрос флоту пропуском устройства из настроек разработки: результат или отказ словом. */
 export function fleetMust(fleet, device) {
-  const key = pass(fleet, device);
-  const transport = httpTransport({ base: fleetEnv.SB2_BASE, key });
+  const ask = fleetCall(fleet, device);
   return async (type, fields = {}) => {
-    const r = await transport.call({ ...fields, type, id: newId("r"), trace: newId("t") });
+    const r = await ask(type, fields);
     if (!r.ok) throw new Error(`${type}: ${r.error} ${r.why ?? ""}`);
     return r.result;
   };
 }
 
-/** Довести новую сборку до машин флота. Итог: номер сборки и номер отката; сколько сессий было, какие пропали и какие упали.
- *  Сборка не собралась или машины не встали на неё за предел — ошибка; судьбу сессий решает тот, кто звал. */
-export async function rollMachines(fleet, device = "ci") {
-  const call = fleetMust(fleet, device);
+/** Что машине осталось до сборки: пусто — встала. Чистая функция от ответа её Keeper, её строки в картине флота и того, что названо сборкой. */
+export function behind(state, row, want) {
+  if (!state) return "служба машины не отвечает";
+  const part = (name) => state.parts?.find((p) => p.name === name);
+  const keeper = part("keeper");
+  // Keeper прежнего вида частей не называет: машина на переходе — ставит Host и Keeper сборки по мосту прежних полей
+  if (!keeper) return `Keeper машины не читает части (сборка Keeper ${state.build})`;
+  // ревизия одна на флот и растёт с каждым назначением, чужим тоже (закрепили другую машину): исполнена эта или более поздняя
+  if (!(state.rev >= want.rev)) return `ревизия ${want.rev} не исполнена (названа ${state.rev ?? "никакая"})`;
+  if (keeper.print !== want.keeper.print) return "файл Keeper не тот, что в сборке";
+  // части, которые служба ведёт процессом: все части назначения, кроме неё самой
+  for (const name of partsOf(want).filter((n) => n !== "keeper")) {
+    const p = part(name);
+    if (p?.print !== want[name].print) return `${title(name)} — не та, что в сборке`;
+    if (p.state !== "ready") return `${title(name)} ${p.state}`;
+  }
+  const host = part("host");
+  if (!row?.online || row.build !== host.build) return `Host сборки ${host.build} не на связи`;
+  return "";
+}
+
+/** Части назначения по имени: всё, что оно называет, кроме ревизии. */
+const partsOf = (want) => Object.keys(want).filter((name) => name !== "rev");
+/** Часть словами причины. */
+const title = (name) => (name === "host" ? "Host" : "часть " + name);
+
+/** Части сборки каталога под систему машин этого флота: имя части → отпечаток кода и сборка, где собран файл. Какой файл — чья часть,
+ *  говорит договор каталога; файл Keeper у каждой системы свой, отпечаток кода у них один. */
+export const buildParts = (files) => Object.fromEntries(files.filter((f) => partOf(f)).map((f) => [partOf(f), { print: f.print, build: f.build }]));
+
+/** Сбой части этого назначения среди событий журнала флота: событие сбоя называет сборку — номер назначенной или сборку, где собрана
+ *  эта же часть. Сбой другой сборки — прежнего плана, который машина ещё доводила, — к этому назначению не относится. */
+export const fell = (events, build, want) => events.find((e) => partsOf(want).some((part) => e.what === failWord(part) && [build, want[part].build].includes(e.data?.build)));
+
+/** Ждать, пока оповещённые машины встанут на сборку. Кого ждать, решает каждый шаг заново — по свежей картине флота и каталогу сборок, а не
+ *  по списку оповещённых: машину ждут, пока ей назначена эта сборка и она на связи.
+ *  Закреплённая на другой сборке на эту не встанет; машина без связи встанет, когда её служба подключится и спросит план.
+ *  «На связи» — служба машины или Host: служба, подменяя себя, уходит со связи на секунды при живом Host — такую ждут; нет обоих — машины нет.
+ *  late — чего машине не хватает до сборки: пусто — встала; бросает — машина назвала сбой, ожидание кончено сразу. Что значит
+ *  «встала», называет тот, кто зовёт: своего правила у ожидания нет.
+ *  Итог: on — кто встал, skipped — кого не ждали и почему. За предел не встали — ошибка с тем, чего не хватило каждой. */
+export async function rollWait(call, build, told, { wait = sleep, limit = ROLL_MS, late: behindOf }) {
+  for (const end = Date.now() + limit; ; await wait(2000)) {
+    const [{ machines }, { stable, pins }] = await Promise.all([call("fleet.list"), call("builds.list")]);
+    const on = [], late = [], skipped = [];
+    for (const name of told) {
+      const m = machines.find((x) => x.name === name);
+      const due = pins[name] ?? stable;
+      if (due !== build) skipped.push({ name, why: `закреплена на сборке ${due}` });
+      else if (!m?.keeper && !m?.online) skipped.push({ name, why: "не на связи" });
+      else {
+        const why = await behindOf(name, m);
+        if (why) late.push({ name, why });
+        else on.push(name);
+      }
+    }
+    if (!late.length) return { on, skipped };
+    if (Date.now() > end) throw new Error(`машины не встали на сборку ${build} за ${limit / 60_000} мин (${late.map((m) => `${m.name} — ${m.why}`).join("; ")}): ${late.map((m) => m.name).join(", ")}`);
+  }
+}
+
+/** Довести новую сборку до машин флота. remake — части, которые собрать заново, хотя код не менялся.
+ *  Итог: номер сборки и номер отката, ревизия назначения, части сборки; кто встал и кого не ждали; сколько сессий было, какие пропали и
+ *  какие упали. Сборка не собралась, машина назвала сбой части или машины не встали за предел — ошибка с причиной; судьбу сессий решает
+ *  тот, кто звал. */
+export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
+  const call = fleetMust(fleet, device), ask = fleetCall(fleet, device);
   const catalog = await call("builds.list");
   const build = nextBuild(catalog.builds);
   // сессии до подмены Host: после неё каждая должна быть на месте, новых сбоев — 0
   const was = new Map((await call("fleet.list")).sessions.map((s) => [s.callsign, s.state]));
-  const built = await exec(process.execPath, [path.join(root, "tools/build/build.mjs"), String(build), "--upload", fleet, device], { cwd: root, stdio: "inherit", timeout: BUILD_MS });
+  // флот в коробке получает сборку только под систему своего компьютера
+  const args = [String(build), "--upload", fleet, device, ...(local() ? ["--own"] : []), ...remake.flatMap((p) => ["--remake", p])];
+  const built = await exec(process.execPath, [path.join(root, "tools/build/build.mjs"), ...args], { cwd: root, stdio: "inherit", timeout: BUILD_MS });
   if (built.status !== 0) throw new Error(`сборка ${build}: ${built.status === null ? "предел вышел" : "код " + built.status}`);
-  // сборка назначена флоту; на неё встают машины, чья служба (Keeper) получила весть о плане: Host подменяет только она.
-  // Машину без службы на связи ждать нечего — она встанет на сборку, когда её служба подключится и спросит план
-  const { told } = await call("builds.deploy", { build });
-  for (const end = Date.now() + ROLL_MS; ; await sleep(2000)) {
-    const late = (await call("fleet.list")).machines.filter((m) => told.includes(m.name) && m.build !== build).map((m) => m.name);
-    if (!late.length) break;
-    if (Date.now() > end) throw new Error(`машины не встали на сборку ${build} за ${ROLL_MS / 60_000} мин: ${late.join(", ")}`);
-  }
+  const files = (await call("builds.list")).builds.find((b) => b.build === build).parts;
+  const parts = buildParts(files);
+  // сборка назначена флоту; весть о плане получили службы машин (Keeper) на связи: Host подменяет только служба
+  const { told, rev } = await call("builds.deploy", { build });
+  const want = { rev, ...parts };
+  // с какого времени читать сбои — время записи этого назначения в журнале флота: часы у журнала свои, с часами этого компьютера их не сверяют
+  const from = (await call("ledger.read", { what: "builds.deploy", limit: 20 })).events.find((e) => e.data?.rev === rev)?.at;
+  if (from === undefined) throw new Error(`назначение сборки ${build} (ревизия ${rev}) не найдено в журнале флота`);
+  const { on, skipped } = await rollWait(call, build, told, {
+    late: async (name, row) => {
+      // сбой части этого назначения кончает ожидание сразу, а не по пределу
+      const events = (await Promise.all(partsOf(want).map((part) => call("ledger.read", { machine: name, after: from, what: failWord(part) })))).flatMap((r) => r.events);
+      const bad = fell(events, build, want);
+      if (bad) throw new Error(`${name}: ${bad.text}`);
+      // после подмены себя служба поднимается снова: пока её нет на связи, запрос к ней отказывает — это «ещё нет», а не сбой
+      const s = await ask("keeper.state", { to: `.keeper@${name}` });
+      return behind(s.ok ? s.result : null, row, want);
+    },
+  });
   let lost = [], failed = [];
   for (const end = Date.now() + BACK_MS; ; await sleep(2000)) {
     const now = new Map((await call("fleet.list")).sessions.map((s) => [s.callsign, s.state]));
@@ -60,11 +143,36 @@ export async function rollMachines(fleet, device = "ci") {
     failed = [...was.keys()].filter((c) => now.get(c) === "failed" && was.get(c) !== "failed");
     if (!lost.length || Date.now() > end) break;
   }
-  return { build, back: catalog.stable, told, was: was.size, lost, failed };
+  return { build, back: catalog.stable, on, skipped, rev, parts, was: was.size, lost, failed };
 }
 
+/** Ждать, пока машины на связи встанут на сборку, назначенную флоту, — когда прогон сборку не несёт: её назначили раньше, а
+ *  машина могла её ещё не исполнить (закрепление только что снято). Ревизия — последнего назначения в журнале флота, части — сборки из
+ *  каталога. Сборка без частей — сверять нечем, ждать некого. Итог и отказ — как у rollWait. */
+export async function standWait(call, ask, opts = {}) {
+  const [{ machines }, catalog, { events }] = await Promise.all([call("fleet.list"), call("builds.list"), call("ledger.read", { what: "builds.deploy", limit: 1 })]);
+  const files = catalog.builds.find((b) => b.build === catalog.stable)?.parts;
+  if (!files) return { on: [], skipped: [] };
+  const want = { rev: events[0]?.data?.rev ?? 0, ...buildParts(files) };
+  // на связи — служба или Host, как у закреплённых: служба, подменяя себя, уходит со связи на секунды
+  const told = machines.filter((m) => m.keeper || m.online).map((m) => m.name);
+  return rollWait(call, catalog.stable, told, {
+    ...opts,
+    late: async (name, row) => {
+      const s = await ask("keeper.state", { to: `.keeper@${name}` });
+      return behind(s.ok ? s.result : null, row, want);
+    },
+  });
+}
+
+/** Машины на связи, закреплённые на другой сборке, чем назначена флоту: на выложенный коммит они не встали — метку флота такой прогон
+ *  не двигает. Закреплённая без связи (службы на ней нет) не мешает: её сборку меняет тот, кто снимет закрепление. Чистая функция от
+ *  свежей картины флота и каталога сборок. */
+export const pinnedAway = (machines, { stable, pins }) =>
+  machines.filter((m) => (m.keeper || m.online) && pins[m.name] != null && pins[m.name] !== stable).map((m) => ({ name: m.name, build: pins[m.name] }));
+
 /** Итог шага одной строкой. */
-export const rollLine = (r) => `машины — сборка ${r.build} (откат ${r.back ?? "нет"}) на ${r.told.join(", ") || "ни одной: служб машин на связи нет"}; сессий до ${r.was}, пропало ${r.lost.length}, новых сбоев ${r.failed.length}`;
+export const rollLine = (r) => `машины — сборка ${r.build} (откат ${r.back ?? "нет"}) на ${r.on.join(", ") || "ни одной"}${r.skipped.length ? "; не ждали: " + r.skipped.map((m) => `${m.name} — ${m.why}`).join(", ") : ""}; сессий до ${r.was}, пропало ${r.lost.length}, новых сбоев ${r.failed.length}`;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [fleet, device] = process.argv.slice(2);

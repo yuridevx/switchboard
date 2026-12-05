@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { PING_MS, socketLink } from "./client.ts";
-import { accountList, CLAUDE, contract, createApi, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
+import { httpTransport, PING_MS, socketLink } from "./client.ts";
+import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
+import { Callsign, CHANNELS, Device, type Entity, KeeperAddr, type KeyRow, LIMIT_WORD, MachineAddr, type Note, type Part, Person, WINDOWS } from "./index.ts";
+import { LogEntry } from "./contracts/docs.ts";
+import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
   it("адреса по форме; голое имя — не адрес", () => {
@@ -9,6 +12,39 @@ describe("protocol", () => {
     expect(machineOf("site@laptop")).toBe("laptop");
     expect(machineOf("~a@b.c")).toBeNull();
     expect(personOf("pult~a@b.c")).toBe("~a@b.c");
+  });
+  // чьё: карточка «одна грамматика адреса» — схема адреса спрашивает вид у kindOf, своей регулярки у неё нет
+  it("схемы адресов и kindOf согласны: строку принимает ровно схема её вида", () => {
+    const schemas = { session: Callsign, machine: MachineAddr, keeper: KeeperAddr, person: Person, device: Device };
+    const rows = [
+      "site@laptop", "Site_2@win-1", "a@b", "@laptop", "@win-1", ".keeper@laptop", ".keeper@w", "~a@b.c", "~yuri@mail.example.com", "pult~a@b.c", "phone-2~a@b.c",
+      ".archive", "phone", "", "x@", "@", ".x@w", "~a@b", "pult~a@b", "si te@laptop", "site@lap top", "-site@laptop", "~a b@c.d", "site@" + "m".repeat(64),
+    ];
+    expect(rows.length).toBeGreaterThanOrEqual(20);
+    for (const row of rows)
+      for (const [kind, schema] of Object.entries(schemas)) expect(schema.safeParse(row).success, `«${row}» как ${kind}`).toBe(kindOf(row) === kind);
+    // в таблице есть строки каждого вида схем и строки, которые не принимает ни одна
+    expect(new Set(rows.map(kindOf))).toEqual(new Set([...Object.keys(schemas), "service", null]));
+  });
+  // чьё: код — слова окон те же, что были записаны второй таблицей
+  it("слова окон лимита строятся из таблицы окон каналов: у каждого окна есть слово", () => {
+    const names = CHANNELS.flatMap((ch) => [WINDOWS[ch].five, WINDOWS[ch].week, ...(WINDOWS[ch].cap ? [WINDOWS[ch].cap!.name] : [])]);
+    for (const name of names) expect(LIMIT_WORD[name], name).toBeTruthy();
+    expect(LIMIT_WORD).toEqual({
+      seven_day: "неделя", seven_day_overage_included: "окно Fable", five_hour: "пять часов",
+      "gemini-weekly": "неделя Gemini", "gemini-5h": "пять часов Gemini", "3p-weekly": "неделя Claude и GPT", "3p-5h": "пять часов Claude и GPT",
+    });
+  });
+  it("перечни договора: имя вне перечня не собирается (проверяет tsc)", () => {
+    // @ts-expect-error вид ключа — перечень видов API
+    const protocol: KeyRow["protocol"] = "claud";
+    // @ts-expect-error признак замечания — перечень
+    const sign: Note["sign"] = "шум";
+    // состояние части и состояние документа — один перечень: присваиваются в обе стороны
+    const part: Part["state"] = "ask" as Entity["state"], doc: Entity["state"] = "ask" as Part["state"];
+    expect([protocol, sign, part, doc].length).toBe(4);
+    expect(fleetList.input.safeParse({ state: "bussy" }).success).toBe(false);
+    expect(fleetList.input.safeParse({ state: "busy" }).success).toBe(true);
   });
   it("пропуск: флот, номер, секрет", () => {
     expect(parsePass("home:k8f3a2:0123456789abcdef0123")).toEqual({ fleet: "home", kid: "k8f3a2", secret: "0123456789abcdef0123" });
@@ -20,8 +56,57 @@ describe("protocol", () => {
     expect(ok("1", { a: 1 })).toEqual({ type: "reply", id: "1", ok: true, result: { a: 1 } });
     expect(fail("1", "offline")).toEqual({ type: "reply", id: "1", ok: false, error: "offline" });
   });
+  it("служба по адресу — хозяин её запросов; не служба — null", () => {
+    expect(serviceOf(".prefs")).toBe("prefs");
+    expect(serviceOf(".fleet")).toBe("fleet");
+    for (const a of ["site@laptop", "@laptop", "~a@b.c", "pult~a@b.c", ".keeper@laptop", "prefs", 5]) expect(serviceOf(a)).toBeNull();
+  });
+  it("кадр changed: хозяин — платформа; страницам без what, машинам — what объявленного вида", () => {
+    expect(changed.owner).toBe("platform");
+    expect(changed.payload.safeParse({}).success).toBe(true);
+    // всё, что шлют службы: документы проекта, ключи, репозитории профилей, правила переписывания
+    const sent = { "docs/site": { kind: "docs", name: "site" }, keys: { kind: "keys" }, repos: { kind: "repos" }, rewrite: { kind: "rewrite" } };
+    expect([changedWhat("docs", "site"), changedWhat("keys"), changedWhat("repos"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
+    for (const [what, kind] of Object.entries(sent)) {
+      expect(changedKind(what)).toEqual(kind);
+      expect(changed.payload.safeParse({ what }).success).toBe(true);
+    }
+    // вне видов: чужое слово, голый ключ настройки, вид без своего имени и с чужим
+    for (const bad of ["names", "proxy.rules", "plan", "pref/labels", "docs/", "docs", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
+    for (const bad of ["proxy.rules", "keys/x"]) expect(changed.payload.safeParse({ what: bad }).success).toBe(false);
+    // хозяин каждого вида — хозяин запросов договора
+    const owners = new Set(contract.all().filter((d) => d.kind === "request").map((d) => d.owner));
+    for (const k of Object.values(CHANGED)) expect(owners).toContain(k.owner);
+  });
+  it("uses запроса называет существующих хозяев запросов, не себя", () => {
+    const requests = contract.all().filter((d) => d.kind === "request");
+    const owners = new Set(requests.map((d) => d.owner));
+    const using = requests.filter((d) => d.uses);
+    expect(using.map((d) => d.name).sort()).toEqual(["doc.book", "doc.get", "doc.list", "doc.session", "strategy.get"]);
+    for (const d of using) for (const u of d.uses!) {
+      expect(owners, `${d.name}: uses ${u}`).toContain(u);
+      expect(u).not.toBe(d.owner);
+    }
+  });
   it("у имени один хозяин: второе объявление падает", () => {
     expect(() => request("session.open", { owner: "x", target: "machine", input: z.object({}), output: z.object({}) })).toThrow(/session.open уже у host/);
+  });
+  it("служебные записи флота — у хозяев: чтение без записи, запись — админу с устройства, инструмента сессиям нет", () => {
+    const owners = { repos: "github", rewrite: "rewrite", alerts: "obs", prices: "analytics" };
+    for (const [name, owner] of Object.entries(owners)) {
+      expect(contract.request(name + ".get")).toMatchObject({ owner, target: "service", reads: true });
+      expect(contract.request(name + ".set")).toMatchObject({ owner, target: "service", admin: true, deviceOnly: true });
+      for (const d of [contract.request(name + ".get")!, contract.request(name + ".set")!]) expect(d.tool).toBeUndefined();
+    }
+    const set = (name: string, input: unknown) => contract.request(name)!.input.safeParse(input).success;
+    expect(set("repos.set", { repos: ["yuridevx/switchboard"] })).toBe(true);
+    for (const bad of ["switchboard", "a/b/c", "a/..", "a b/c"]) expect(set("repos.set", { repos: [bad] })).toBe(false);
+    expect(set("alerts.set", { min: 1, to: ["~a@b.c"], offline: 0, failed: false })).toBe(true);
+    for (const bad of [{ min: 0 }, { offline: -1 }, { to: ["site@laptop"] }]) expect(set("alerts.set", bad)).toBe(false);
+    expect(set("prices.set", { prices: { "claude-opus-5-5": { input: 5, cacheRead: 0.5 } } })).toBe(true);
+    expect(set("prices.set", { prices: { m: { input: "5" } } })).toBe(false);
+    expect(set("rewrite.set", { rules: [{ name: "r", scopes: ["system"], kind: "literal", unit: "match", action: "delete", pattern: "x" }] })).toBe(true);
+    expect(set("rewrite.set", { rules: [{ name: "r", scopes: [], kind: "literal", unit: "match", action: "delete", pattern: "x" }] })).toBe(false);
   });
   it("инструменты — запросы с описанием для модели", () => {
     const tools = contract.tools().map((d) => d.name);
@@ -37,7 +122,7 @@ describe("protocol", () => {
     const seen: unknown[] = [];
     const t: Transport = {
       call: async (f) => (seen.push(f), f.to === "@gone" ? fail(f.id!, "offline", "машина не на связи") : ok(f.id!, { callsign: "site@laptop" })),
-      open: () => ({ send() {}, close() {} }),
+      open: () => ({ send: () => true, close() {} }),
     };
     const api = createApi(t);
     await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "site", cwd: "~/p" } })).resolves.toEqual({ callsign: "site@laptop" });
@@ -47,7 +132,7 @@ describe("protocol", () => {
   });
 });
 
-import { fleetTool, toolLine, toolLook, toolWord } from "./index.ts";
+import { docPut, docStore, docTake, fleetTool, toolLine, toolLook, toolWord } from "./index.ts";
 describe("инструменты: одна таблица для страницы и Host", () => {
   // чьё: слово пользователя 2 дек. — «единый визуальный язык»: карточку выбирает род действия, а не имя инструмента у харнеса
   it("подпись и суть вызова — по роду действия и общим полям; своя подпись у известного инструмента; сервер MCP — «сервер · инструмент»", () => {
@@ -89,10 +174,12 @@ describe("инструменты: одна таблица для страниц�
     for (const gone of ["account.login", "account.code", "account.remove", "slot.set", "slot.swap"]) expect(contract.request(gone)).toBeUndefined();
     const call = contract.request("session.call")!;
     for (const method of ["models", "usage"]) expect(call.input.safeParse({ to: "a@b", method }).success).toBe(false);
-    // аккаунт глазами машины: имя, вид, окна из ответов провайдера, у недели — срок и темп траты; очередей и настроек аккаунта в ответе нет —
-    // режимы каналов называет список ключей; срока и темпа на уровне аккаунта нет
+    // аккаунт флота — запрос службы ключей, без выбора машины: имя, вид, окна из ответов провайдера, у недели — срок и темп траты; очередей и настроек аккаунта в ответе нет —
+    // режимы каналов называет список ключей; срока и темпа на уровне аккаунта нет; машинного «полон» (full) нет
     const account = { name: "a@b.c", kind: "claude", ok: true, limits: [{ name: "seven_day", used: 0.4, resets: 1, due: 2, pace: 0.5 }] };
-    expect(accountList.output.parse({ accounts: [{ ...account, due: 2, pace: 0.5, channels: { fable: { mode: "off" } } }], slots: [] })).toEqual({ accounts: [account] });
+    expect(accountList.output.parse({ accounts: [{ ...account, due: 2, pace: 0.5, full: true, channels: { fable: { mode: "off" } } }], slots: [] })).toEqual({ accounts: [account] });
+    expect(accountList).toMatchObject({ owner: "keys", target: "service" });
+    expect(accountList.input.parse({ to: "@laptop", fresh: true })).toEqual({ fresh: true });
     // у окна лимита запаса недели больше нет
     expect(accountList.output.parse({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4, hold: 0.1 }] }] })).toEqual({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4 }] }] });
     const key = { name: "a@b.c", protocol: "claude", at: 1, tail: "1111", channels: { fable: { mode: "first", pull: 5 }, other: { mode: "auto" } }, strategy: true };
@@ -129,6 +216,17 @@ describe("инструменты: одна таблица для страниц�
     expect(call.input.safeParse({ to: "a@b", method: "rewindFiles" }).success).toBe(false);
     for (const method of TOOL_METHODS) expect(call.input.safeParse({ to: "a@b", method }).success).toBe(true);
   });
+  // чьё: тикет «session.call: форма ответа по методу»
+  it("session.call: у каждого метода входа — форма ответа; методов 17, сведений о разговоре и заголовка среди них нет", () => {
+    const methods = Object.keys(CALL_REPLY) as SdkMethod[];
+    const input = contract.request("session.call")!.input;
+    expect(methods).toHaveLength(17);
+    for (const method of methods) expect(input.safeParse({ to: "a@b", method }).success, method).toBe(true);
+    for (const method of TOOL_METHODS) expect(methods).toContain(method);
+    for (const method of ["renameSession", "getSessionInfo"]) expect(input.safeParse({ to: "a@b", method }).success, method).toBe(false);
+    // семь действий без данных — одна пустая форма; у действия с данными пустой ответ форму не проходит
+    expect(methods.filter((m) => CALL_REPLY[m].safeParse({}).success).sort()).toEqual(["compact", "interrupt", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "reload", "sideQuestion", "taskStop", "tasks"]);
+  });
   // слово пользователя 16 нояб.: ping раз в 10 с у всех компонентов — молчаливый обрыв (сеть не подтверждает, закрытия нет) виден за 20 с
   it("молчаливый обрыв: ping каждые 10 с, pong держит соединение; без единого сообщения до следующего ping — «нет связи» и новое соединение", () => {
     vi.useFakeTimers();
@@ -159,6 +257,28 @@ describe("инструменты: одна таблица для страниц�
       link.close();
       vi.advanceTimersByTime(PING_MS * 3);
       expect(made[1]!.sent.includes("ping")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  // чьё: факт — красный полного списка 3 дек.: строка консоли страницы «WebSocket is already in CLOSING or CLOSED state» от такта живости
+  it("такт живости в закрывающееся соединение ping не шлёт: дальше работает событие close — «нет связи» и новое соединение", () => {
+    vi.useFakeTimers();
+    try {
+      const made: Array<{ on: Record<string, (e: any) => void>; sent: string[]; readyState: number }> = [];
+      class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+      const states: string[] = [], pauses: number[] = [];
+      socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
+      made[0]!.on.open!({});
+      // закрытие началось, события close ещё нет
+      made[0]!.readyState = 2;
+      vi.advanceTimersByTime(PING_MS);
+      expect(made[0]!.sent.filter((t) => t === "ping")).toEqual([]);
+      expect(states).toEqual(["connecting", "open"]);
+      made[0]!.on.close!({});
+      expect(states).toEqual(["connecting", "open", "closed"]);
+      vi.advanceTimersByTime(pauses[0]! + 1);
+      expect(made.length).toBe(2);
     } finally {
       vi.useRealTimers();
     }
@@ -206,6 +326,18 @@ describe("инструменты: одна таблица для страниц�
     for (const name of ["fleet.list", "session.history", "keys.models", "people.list"]) expect(contract.request(name)!.reads, name).toBe(true);
     for (const name of ["message", "session.open", "session.remove", "shell.run", "keys.set"]) expect(contract.request(name)!.reads, name).toBeUndefined();
   });
+  // эталон «версия-основание»: факт — 210 из 218 документов писали две и больше сессий, запись не называла версию, с которой файл взят
+  it("запись документа называет версию-основание: целое с единицы, у нового документа её нет; взятие называет номер версии", () => {
+    const store = { callsign: "a@b", doc: "d", hash: "h", size: 1, why: "w" };
+    const put = { to: "a@b", path: "docs/d.html", why: "w" };
+    for (const [schema, body] of [[docStore.input, store], [docPut.input, put]] as const) {
+      expect(schema.parse({ ...body, base: 7 })).toEqual({ ...body, base: 7 });
+      expect(schema.parse(body)).toEqual(body);
+      for (const bad of [1.5, 0, "7"]) expect(schema.safeParse({ ...body, base: bad }).success, String(bad)).toBe(false);
+    }
+    expect(docTake.output.parse({ path: "docs/d.html", rev: 7 })).toEqual({ path: "docs/d.html", rev: 7 });
+    expect(docTake.output.safeParse({ path: "docs/d.html" }).success).toBe(false);
+  });
   // эталон «вид ставит машина»: у инструмента message поля вида нет; итог, вопрос и весть — служебный запрос только для машины;
   // шаг тикета (ticket) ставит машина исполнителя по запросу службы «Фабрика»; вида incident больше нет: события машины и служб компьютера
   // идут тикетом по правилу входа — дизайн «Фабрика», слово пользователя 19 нояб. («делай»)
@@ -217,5 +349,156 @@ describe("инструменты: одна таблица для страниц�
     expect(contract.request("message")!.input.parse({ to: "a@b", text: "x", kind: "result" })).toEqual({ to: "a@b", text: "x" });
     // картина для модели — короткая строка; полная — по full
     expect(fleetList.input.parse({ full: true })).toEqual({ full: true });
+  });
+  describe("картина флота: кадр разбирается по схеме договора", () => {
+    const you = { addr: "pult~a@b.c", person: "~a@b.c", admin: true };
+    const machine = { name: "laptop", owner: "~a@b.c", online: true, since: 1 };
+    const session = { callsign: "site@laptop", state: "idle" as const, spec: { name: "site", cwd: "~/site" }, by: "~a@b.c", since: 1 };
+    const snap = { type: "roster", rev: 3, you, machines: [machine], sessions: [session] };
+    const full = applyFrame(emptyPicture, snap);
+    it("годный roster и roster.delta дают картину из строк кадра", () => {
+      expect(full).toEqual({ picture: { rev: 3, you, machines: { laptop: machine }, sessions: { "site@laptop": session } } });
+      const next = applyFrame(full.picture, { type: "roster.delta", rev: 4, machines: [{ ...machine, name: "server" }], gone: ["laptop"], sessions: [{ callsign: "site@laptop", row: null }, { callsign: "docs@server", row: { ...session, callsign: "docs@server" } }] });
+      expect(next).toEqual({ picture: { rev: 4, you, machines: { server: { ...machine, name: "server" } }, sessions: { "docs@server": { ...session, callsign: "docs@server" } } } });
+      // пустой список — годный кадр: картина без строк
+      expect(applyFrame(full.picture, { ...snap, rev: 5, machines: [], sessions: [] }).picture).toEqual({ rev: 5, you, machines: {}, sessions: {} });
+      // чужой кадр картину не трогает и отказом не считается
+      expect(applyFrame(full.picture, { type: "message" })).toEqual({ picture: full.picture });
+    });
+    it("негодный кадр картину не меняет: отказ bad_frame, исключения нет", () => {
+      const { machines: _m, ...noMachines } = snap;
+      const { sessions: _s, ...noSessions } = snap;
+      const bad = [noMachines, noSessions, { ...snap, rev: "3" }, { type: "roster.delta" }, { type: "roster.delta", rev: 4, sessions: [{ callsign: "site@laptop", row: { state: "idle" } }] }];
+      for (const f of bad) {
+        const r = applyFrame(full.picture, f);
+        expect(r.picture).toBe(full.picture);
+        expect(r.error).toBe("bad_frame");
+      }
+      expect(applyFrame(full.picture, noMachines).why).toMatch(/^roster: machines/);
+    });
+  });
+});
+
+describe("журнал документов: слова строки", () => {
+  const row = (what: string) => ({ id: "log-1", at: 1, doc: "d", who: "~a@b.c", what, text: "т" });
+  it("строка каждого слова журнала проходит схему; «no» прежних версий — нет", () => {
+    for (const what of ["drew", "offer", "yes", "drop", "check", "gone"]) expect(LogEntry.safeParse(row(what)).success, what).toBe(true);
+    expect(LogEntry.safeParse(row("no")).success).toBe(false);
+  });
+});
+
+describe("соединение: пауза, кадр без связи, слова закрытия", () => {
+  type Sock = { on: Record<string, (e: any) => void>; sent: string[] };
+  const sockets = () => {
+    const made: Sock[] = [];
+    class WS { on: Record<string, (e: any) => void> = {}; sent: string[] = []; readyState = 1; constructor() { made.push(this); } send(t: string) { this.sent.push(t); } close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+    return { made, WS: WS as never };
+  };
+
+  it("вход закрывает каждое соединение сразу за открытием: паузы растут 0,5 → 1 → 2 с; кадр сервера возвращает отсчёт к началу", () => {
+    vi.useFakeTimers();
+    const half = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      const { made, WS } = sockets(), pauses: number[] = [];
+      socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onPause: (ms) => pauses.push(ms), WebSocket: WS });
+      for (let i = 0; i < 3; i++) {
+        made[i]!.on.open!({});
+        made[i]!.on.close!({ reason: "bad_frame" });
+        vi.advanceTimersByTime(pauses[i]!);
+      }
+      expect(pauses).toEqual([500, 1000, 2000]);
+      made[3]!.on.open!({});
+      made[3]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
+      made[3]!.on.close!({});
+      expect(pauses[3]).toBe(500);
+    } finally {
+      half.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("кадр без связи не уходит: send отвечает false, после переподключения серверу он не приходит", () => {
+    vi.useFakeTimers();
+    try {
+      const { made, WS } = sockets(), pauses: number[] = [];
+      const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onPause: (ms) => pauses.push(ms), WebSocket: WS });
+      made[0]!.on.open!({});
+      expect(link.send({ type: "a" })).toBe(true);
+      made[0]!.on.close!({});
+      expect(link.send({ type: "lost" })).toBe(false);
+      vi.advanceTimersByTime(pauses[0]!);
+      made[1]!.on.open!({});
+      expect(made[1]!.sent.map((t) => JSON.parse(t).type)).toEqual(["hello"]);
+      expect(link.send({ type: "b" })).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("слова закрытия — одна таблица: «не переподключаться» выводится из неё, клиент останавливается ровно на этих словах", () => {
+    expect(STOP_WORDS).toEqual(["bad_key", "revoked", "forbidden", "proto", "replaced"]);
+    vi.useFakeTimers();
+    try {
+      for (const word of Object.keys(CLOSE_WORDS) as Array<keyof typeof CLOSE_WORDS>) {
+        const { made, WS } = sockets(), states: string[] = [];
+        const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (s) => states.push(s), WebSocket: WS });
+        made[0]!.on.open!({});
+        made[0]!.on.close!({ reason: word });
+        expect(states.includes("stopped"), word).toBe(CLOSE_WORDS[word].stop);
+        link.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("провод: отказы словом", () => {
+  const frame = { type: "x.y", id: "r1", trace: "t1" };
+  const call = (net: unknown) => httpTransport({ base: "http://x", key: "f:1:s", fetch: net as never }).call(frame);
+
+  it("вход ответил не кадром — отказ bad_frame с кодом HTTP", async () => {
+    expect(await call(async () => ({ status: 502, text: async () => "<html>Bad Gateway</html>" }))).toMatchObject({ type: "reply", id: "r1", ok: false, error: "bad_frame", why: expect.stringContaining("502"), trace: "t1" });
+    expect(await call(async () => ({ status: 200, text: async () => JSON.stringify({ type: "roster" }) }))).toMatchObject({ ok: false, error: "bad_frame" });
+  });
+
+  it("сеть упала — отказ offline с причиной", async () => {
+    expect(await call(async () => { throw new TypeError("fetch failed"); })).toMatchObject({ type: "reply", id: "r1", ok: false, error: "offline", why: "fetch failed", trace: "t1" });
+  });
+});
+
+// устав: «у всех операций должен быть лимит» — предел на весь вызов POST /call вместе с чтением тела, по пределу запрос снят
+describe("провод: предел на весь вызов с отменой запроса", () => {
+  const frame = { type: "x.y", id: "r1", trace: "t1" };
+  /** Ход вызова под часами теста: ответ, если вызов кончился к пределу. */
+  async function atLimit(net: typeof fetch) {
+    let got: unknown;
+    void httpTransport({ base: "http://x", key: "f:1:s", fetch: net }).call(frame).then((r) => (got = r));
+    await vi.advanceTimersByTimeAsync(CALL_MS);
+    return got;
+  }
+
+  it("заголовки не пришли к пределу: запрос отменён, отказ timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const got = await atLimit(((_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), new Promise(() => {}))) as never);
+      expect(got).toMatchObject({ type: "reply", id: "r1", ok: false, error: "timeout", trace: "t1" });
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("заголовки пришли, тело не кончилось: к пределу чтение отменено, отказ timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const got = await atLimit((async (_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), { status: 200, text: () => new Promise(() => {}) })) as never);
+      expect(got).toMatchObject({ ok: false, error: "timeout" });
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

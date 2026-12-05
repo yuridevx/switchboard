@@ -29,7 +29,7 @@ export function transcript(records: TalkRecord[]): string {
         if (p.t === "text" && p.text.trim()) lines.push(`[модель] ${p.text}`);
         else if (p.t === "call") lines.push(`[вызов ${p.tool} · ${p.id}] ${JSON.stringify(p.input)}`);
       }
-    } else if (r.kind === "tool") lines.push(`[итог ${r.id}${r.error ? " · ошибка" : ""}] ${cut(r.text, RESULT_MAX)}`);
+    } else if (r.kind === "tool") lines.push(`[итог ${r.id}${r.denied ? ` · отклонено человеком${r.why ? `: ${r.why}` : ""}` : r.error ? " · ошибка" : ""}] ${cut(r.text, RESULT_MAX)}`);
     else if (r.kind === "mark" && r.what === "compact" && r.text) lines.push(`[сводка сжатого разговора] ${r.text}`);
   }
   return lines.join("\n");

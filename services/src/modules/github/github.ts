@@ -2,8 +2,8 @@
 // Приложение подписано на события своих репозиториев: секрет подписи лежит здесь же, подпись сверяет и событие разбирает этот модуль —
 // второго владельца секретов и формата GitHub нет.
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
-import { CALL_MS, Refusal } from "@sb/protocol";
-import type { Ctx, Env, Module } from "../../env.ts";
+import { CALL_MS, changedWhat, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
+import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 
 const NAME = "github";
@@ -11,6 +11,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS app (one INTEGER PRIMARY KEY CHECK (one = 1), id INTEGER, slug TEXT, owner TEXT, pem TEXT, at INTEGER, by TEXT)",
   // секрет подписи событий приложения: его называет GitHub при создании приложения
   "CREATE TABLE IF NOT EXISTS hook (one INTEGER PRIMARY KEY CHECK (one = 1), secret TEXT NOT NULL)",
+  // репозитории профилей флота: список одной записью
+  "CREATE TABLE IF NOT EXISTS repos (one INTEGER PRIMARY KEY CHECK (one = 1), list TEXT NOT NULL)",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
@@ -65,7 +67,12 @@ function jwt({ id, pem }: App): string {
 
 const installUrl = (slug: string) => `https://github.com/apps/${slug}/installations/new`;
 const readApp = (ctx: Net) => db(ctx.env, ctx.fleet).first<App>("SELECT id, slug, owner, pem FROM app WHERE one = 1");
-const issue = async (ctx: Net, installation: number, auth: string, body: object) => json<{ token: string; expires_at: string }>(await api(ctx, "POST", `/app/installations/${installation}/access_tokens`, auth, body));
+/** Токен установки. 422 — запрошенного права у приложения нет: приложение завели до того, как право появилось в его описании. */
+const issue = async (ctx: Net, installation: number, auth: string, body: { permissions: Record<string, string>; repositories?: unknown[] }) => {
+  const got = await api(ctx, "POST", `/app/installations/${installation}/access_tokens`, auth, body);
+  if (got.status === 422) throw new Refusal("no_permission", `приложению GitHub флота не выдано право ${Object.keys(body.permissions).join(", ")}: его добавляет владелец приложения в настройках GitHub (Permissions & events), установка подтверждает`);
+  return json<{ token: string; expires_at: string }>(got);
+};
 
 /** Адрес, на который GitHub шлёт события приложения флота. */
 export const eventsPath = (fleet: string) => `/github/${fleet}`;
@@ -108,16 +115,21 @@ export async function received(env: Env, fleet: string, headers: Headers, raw: s
   return null;
 }
 
-/** Файл репозитория на голове его основной ветки — соседнему модулю служб: текст и коммит, с которого он прочитан.
- *  Приложение флота должно быть допущено к репозиторию; файла нет — no_file. */
-export async function file(ctx: Net, repo: string, path: string): Promise<{ text: string; commit: string }> {
+/** Токен чтения одного репозитория на час. Приложение флота должно быть допущено к репозиторию. */
+async function reader(ctx: Net, repo: string, permissions: Record<string, "read">): Promise<string> {
   if (!REPO.test(repo)) throw new Refusal("bad_input", "repo — не вида владелец/имя");
   const app = await readApp(ctx);
   if (!app) throw new Refusal("no_app", "приложения ещё нет: github.setup не делали");
   const auth = jwt(app);
   const found = await api(ctx, "GET", `/repos/${repo}/installation`, auth);
   if (found.status === 404) throw new Refusal("not_installed", `приложение не допущено к ${repo}: ${installUrl(app.slug)}`);
-  const { token } = await issue(ctx, json<{ id: number }>(found).id, auth, { repositories: [repo.split("/")[1]], permissions: { contents: "read" } });
+  return (await issue(ctx, json<{ id: number }>(found).id, auth, { repositories: [repo.split("/")[1]], permissions })).token;
+}
+
+/** Файл репозитория на голове его основной ветки — соседнему модулю служб: текст и коммит, с которого он прочитан.
+ *  Файла нет — no_file. */
+export async function file(ctx: Net, repo: string, path: string): Promise<{ text: string; commit: string }> {
+  const token = await reader(ctx, repo, { contents: "read" });
   const head = json<{ sha: string }>(await api(ctx, "GET", `/repos/${repo}/commits/HEAD`, `token ${token}`));
   const got = await api(ctx, "GET", `/repos/${repo}/contents/${path}?ref=${head.sha}`, `token ${token}`);
   if (got.status === 404) throw new Refusal("no_file", `в ${repo} нет файла ${path}`);
@@ -125,10 +137,34 @@ export async function file(ctx: Net, repo: string, path: string): Promise<{ text
   return { text: Buffer.from(content, encoding === "base64" ? "base64" : "utf8").toString("utf8"), commit: head.sha };
 }
 
+/** Слит ли PR репозитория — соседнему модулю служб: читается у GitHub в момент вопроса. PR с таким номером нет — no_pr. */
+export async function merged(ctx: Net, repo: string, n: number): Promise<boolean> {
+  const got = await api(ctx, "GET", `/repos/${repo}/pulls/${n}`, `token ${await reader(ctx, repo, { pull_requests: "read" })}`);
+  if (got.status === 404) throw new Refusal("no_pr", `в ${repo} нет PR #${n}`);
+  return json<{ merged: boolean }>(got).merged;
+}
+
+/** Репозитории профилей флота — соседнему модулю служб. Не заданы — пустой список. */
+export async function fleetRepos(env: Env, fleet: string): Promise<string[]> {
+  const r = await db(env, fleet).first<{ list: string }>("SELECT list FROM repos WHERE one = 1");
+  return r ? (JSON.parse(r.list) as string[]) : [];
+}
+
 export const github: Module = {
   name: NAME,
-  handlers: {
-    async "github.app"(_i, ctx) {
+  handlers: [
+    handle(reposGet, async (_i, ctx) => {
+      return { repos: await fleetRepos(ctx.env, ctx.fleet) };
+    }),
+
+    /** Запись заменяет список целиком; машины и страницы узнают кадром «изменилось». */
+    handle(reposSet, async (i, ctx) => {
+      await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO repos (one, list) VALUES (1, ?)", JSON.stringify(i.repos));
+      await changed(ctx, NAME, changedWhat("repos"));
+      return {};
+    }),
+
+    handle(githubApp, async (_i, ctx) => {
       const app = await readApp(ctx);
       if (!app) return { installed: false };
       const auth = jwt(app);
@@ -139,11 +175,11 @@ export const github: Module = {
       }
       const events = !!(await db(ctx.env, ctx.fleet).first("SELECT one FROM hook WHERE one = 1"));
       return { installed: true, name: app.slug, url: installUrl(app.slug), repos: repos.sort(), events };
-    },
+    }),
 
     /** Без code — форма создания приложения для браузера; с code из возврата GitHub — приложение с ключом.
      *  Приложение уже есть — форму даёт только replace. org — организация-владелец нового приложения; не названа — оно в личном аккаунте человека. */
-    async "github.setup"(i: { code?: string; redirect?: string; org?: string; replace?: boolean }, ctx) {
+    handle(githubSetup, async (i, ctx) => {
       const had = await readApp(ctx);
       if (!i.code) {
         if (had && !i.replace) return { installed: true, url: installUrl(had.slug) };
@@ -159,15 +195,18 @@ export const github: Module = {
         ["DELETE FROM hook"],
         ...(webhook_secret ? [["INSERT INTO hook (one, secret) VALUES (1, ?)", webhook_secret] satisfies Op] : []),
       ]);
+      await changed(ctx, NAME);
       ctx.log.info("приложение GitHub заведено", { from: ctx.who.addr, app: id, slug, replaced: !!had });
       return { installed: true, url: installUrl(slug) };
-    },
+    }),
 
-    /** Токен только к этому репозиторию и только на содержимое. */
-    async "github.token"(i: { repo: string }, ctx) {
+    /** Токен только к этому репозиторию из списка флота и только на содержимое. */
+    handle(githubToken, async (i, ctx) => {
       if (!REPO.test(i.repo)) throw new Refusal("bad_input", "repo — не вида владелец/имя");
       const app = await readApp(ctx);
       if (!app) throw new Refusal("no_app", "приложения ещё нет: github.setup не делали");
+      // токен — только репозиторию из списка флота: допуск приложения GitHub к репозиторию сам его флоту не открывает
+      if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo)) throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Флот → Профили)`);
       const auth = jwt(app);
       const found = await api(ctx, "GET", `/repos/${i.repo}/installation`, auth);
       if (found.status === 404) throw new Refusal("not_installed", `приложение не допущено к ${i.repo}: ${installUrl(app.slug)}`);
@@ -175,6 +214,6 @@ export const github: Module = {
       const { token, expires_at } = await issue(ctx, id, auth, { repositories: [i.repo.split("/")[1]], permissions: { contents: "write" } });
       ctx.log.info("токен GitHub выдан", { from: ctx.who.addr, repo: i.repo });
       return { token, expires: Date.parse(expires_at) };
-    },
-  },
+    }),
+  ],
 };

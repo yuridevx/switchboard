@@ -4,7 +4,7 @@
 /* Раскладка: одна колонка 860 px; сверху схема круга «колода → карточка → слово», ниже — телефон, снимки прототипа и доказательства. */
 :root {
   --bg: #f6f5f1; --card: #ffffff; --fg: #1c211f; --muted: #66706b; --line: #d9d8d0; --soft: #eceae3;
-  --ask: #c77700; --ask-soft: #fff3b0; --work: #2f6fde; --work-soft: #dfe9fb; --good: #1f7a63; --good-soft: #dcefe8; --bad: #cf3a34;
+  --ask: #c77700; --ask-soft: #fbefd2; --work: #2f6fde; --work-soft: #dfe9fb; --good: #1f7a63; --good-soft: #dcefe8; --bad: #cf3a34;
   --font: system-ui, "Segoe UI", Roboto, sans-serif; --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
@@ -21,10 +21,6 @@ h2 { font-size: 16px; margin: 0 0 12px; font-weight: 650; }
 .lead { margin: 6px 0 0; color: var(--muted); max-width: 62ch; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
 section.read > h2::after { content: " ✓"; color: var(--good); }
-/* правка, которой человек ещё не принял, — жёлтая */
-.chg { background: var(--ask-soft); }
-section.chg { border-color: var(--ask); }
-span.chg, b.chg { border-radius: 5px; padding: 0 4px; }
 #top { background: none; border: 0; padding: 4px 0 0; }
 .work { display: inline-block; margin-top: 10px; font-size: 13px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; }
 svg { display: block; width: 100%; height: auto; }
@@ -62,7 +58,6 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
 .key b { font-size: 14px; }
 .key.yes { background: var(--good-soft); border-color: var(--good); }
 .key.say { background: var(--work-soft); border-color: var(--work); }
-.key.chg { background: var(--ask-soft); border-color: var(--ask); }
 .proto { display: inline-flex; gap: 8px; align-items: center; margin-top: 10px; font-weight: 600; color: var(--fg); }
 .bars { display: grid; grid-template-columns: 170px 1fr 54px; gap: 8px 12px; align-items: center; font-size: 14px; }
 .bar { height: 20px; border-radius: 6px; background: var(--soft); overflow: hidden; }
@@ -76,7 +71,6 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { border: 1.6px solid var(--line); border-radius: 999px; background: var(--card); padding: 6px 12px; font: inherit; font-size: 13.5px; color: inherit; }
 .chip:hover, .chip.on { border-color: var(--fg); }
-.chip.chg { background: var(--ask-soft); border-color: var(--ask); }
 .chip i { font-style: normal; color: var(--muted); margin-right: 6px; font-family: var(--mono); font-size: 12px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
 .dec { border: 1.6px solid var(--line); border-radius: 10px; padding: 11px 13px; display: flex; flex-direction: column; gap: 6px; background: var(--card); font: inherit; color: inherit; text-align: left; }
@@ -84,7 +78,6 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
 .dec b { font-size: 14px; }
 .dec span { font-size: 13px; color: var(--muted); }
 .dec.fork { border-color: var(--ask); border-style: dashed; }
-.dec.chg { background: var(--ask-soft); }
 .forkpic { display: grid; grid-template-columns: 200px 1fr; gap: 14px; align-items: center; margin-top: 12px; }
 .forkpic .shot { border-radius: 14px; }
 .big { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
@@ -94,7 +87,6 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
 .g.hit b { color: var(--good); }
 .steps { display: flex; flex-direction: column; gap: 8px; }
 .step { display: grid; grid-template-columns: 30px 1fr; gap: 4px 10px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
-.step.chg { border-color: var(--ask); }
 .step > i { grid-row: span 2; width: 26px; height: 26px; border-radius: 50%; background: var(--fg); color: var(--card); display: grid; place-items: center; font-style: normal; font-weight: 650; font-size: 13px; }
 .step b { font-size: 14px; }
 .step span { font-size: 13px; color: var(--muted); }
@@ -105,7 +97,7 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
 <main>
 <section id="top" data-block>
   <h1>Разбор карточками</h1>
-  <p class="lead">Всё, что ждёт слова человека, идёт по одной секции на карточке, в случайном порядке. <span class="chg" data-chg="lead-phone">Главное место разбора — телефон: карточку ведут пальцем вбок, как в Тиндере.</span></p>
+  <p class="lead">Всё, что ждёт слова человека, идёт по одной секции на карточке, в случайном порядке. <span>Главное место разбора — телефон: карточку ведут пальцем вбок, как в Тиндере.</span></p>
   <span class="work">работа: маленькая — внутри веб-приложения и панели страницы; запросы служб и хранилища те же</span>
 </section>
 
@@ -129,7 +121,7 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
   <div class="tipbox" id="tip-loop"><span class="hint">Нажмите на блок или стрелку.</span></div>
 </section>
 
-<section id="phone" data-block class="chg" data-chg="phone">
+<section id="phone" data-block>
   <h2>Телефон</h2>
   <div class="phones">
     <figure><div class="shot"><picture><source srcset="shots/phone-card-390-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/phone-card-390-light.jpg" alt="Телефон: карточка во весь экран разбора, под ней пять круглых кнопок" width="780" height="1688" loading="lazy"></picture></div><figcaption>карточка</figcaption></figure>
@@ -155,21 +147,21 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
   <h2>Слово — один жест или одна клавиша</h2>
   <div class="rowt">пальцем</div>
   <div class="keys">
-    <button type="button" class="key chg" data-chg="t-prev" data-tip="t-prev" data-box="tip-words"><kbd>↶</kbd><b>Назад</b></button>
-    <button type="button" class="key say chg" data-chg="t-free" data-tip="t-free" data-box="tip-words"><kbd>← увести влево</kbd><b>Не закреплять</b></button>
+    <button type="button" class="key" data-tip="t-prev" data-box="tip-words"><kbd>↶</kbd><b>Назад</b></button>
+    <button type="button" class="key say" data-tip="t-free" data-box="tip-words"><kbd>← увести влево</kbd><b>Не закреплять</b></button>
     <button type="button" class="key say" data-tip="t-redraw" data-box="tip-words"><kbd>кнопка</kbd><b>Перерисовать</b></button>
-    <button type="button" class="key yes chg" data-chg="t-yes" data-tip="t-yes" data-box="tip-words"><kbd>увести вправо →</kbd><b>Да</b></button>
-    <button type="button" class="key chg" data-chg="t-next" data-tip="t-next" data-box="tip-words"><kbd>▷|</kbd><b>Дальше</b></button>
-    <button type="button" class="key chg" data-chg="hold" data-tip="t-hold" data-box="tip-words"><kbd>долгое нажатие</kbd><b>Комментарий</b></button>
+    <button type="button" class="key yes" data-tip="t-yes" data-box="tip-words"><kbd>увести вправо →</kbd><b>Да</b></button>
+    <button type="button" class="key" data-tip="t-next" data-box="tip-words"><kbd>▷|</kbd><b>Дальше</b></button>
+    <button type="button" class="key" data-tip="t-hold" data-box="tip-words"><kbd>долгое нажатие</kbd><b>Комментарий</b></button>
   </div>
   <div class="rowt">клавишей — левая рука на своём месте</div>
   <div class="keys">
-    <button type="button" class="key chg" data-chg="k-a" data-tip="k-prev" data-box="tip-words"><kbd>A</kbd><b>Назад</b></button>
-    <button type="button" class="key say chg" data-chg="k-s" data-tip="k-free" data-box="tip-words"><kbd>S</kbd><b>Не закреплять</b></button>
-    <button type="button" class="key say chg" data-chg="k-d" data-tip="k-redraw" data-box="tip-words"><kbd>D</kbd><b>Перерисовать</b></button>
-    <button type="button" class="key yes chg" data-chg="k-f" data-tip="k-yes" data-box="tip-words"><kbd>F</kbd><b>Да</b></button>
-    <button type="button" class="key chg" data-chg="k-g" data-tip="k-next" data-box="tip-words"><kbd>G</kbd><b>Дальше</b></button>
-    <button type="button" class="key chg" data-chg="key-c" data-tip="k-point" data-box="tip-words"><kbd>C</kbd><b>Комментарий</b></button>
+    <button type="button" class="key" data-tip="k-prev" data-box="tip-words"><kbd>A</kbd><b>Назад</b></button>
+    <button type="button" class="key say" data-tip="k-free" data-box="tip-words"><kbd>S</kbd><b>Не закреплять</b></button>
+    <button type="button" class="key say" data-tip="k-redraw" data-box="tip-words"><kbd>D</kbd><b>Перерисовать</b></button>
+    <button type="button" class="key yes" data-tip="k-yes" data-box="tip-words"><kbd>F</kbd><b>Да</b></button>
+    <button type="button" class="key" data-tip="k-next" data-box="tip-words"><kbd>G</kbd><b>Дальше</b></button>
+    <button type="button" class="key" data-tip="k-point" data-box="tip-words"><kbd>C</kbd><b>Комментарий</b></button>
   </div>
   <div class="tipbox" id="tip-words"><span class="hint">Нажмите на жест или клавишу.</span></div>
 </section>
@@ -178,7 +170,7 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
   <h2>Карточка на большом экране</h2>
   <figure class="one">
     <div class="shot"><picture><source srcset="shots/card-pic-1280-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/card-pic-1280-light.jpg" alt="Разбор: полоса плиток, карточка с одной секцией документа, ряд слов под ней" width="1412" height="1240" loading="lazy"></picture></div>
-    <figcaption>Снимок прототипа: <span class="chg" data-chg="desk-row">тот же ряд круглых кнопок, у каждой — её клавиша</span></figcaption>
+    <figcaption>Снимок прототипа: <span>тот же ряд круглых кнопок, у каждой — её клавиша</span></figcaption>
   </figure>
 </section>
 
@@ -204,7 +196,7 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
   </figure>
 </section>
 
-<section id="menu" data-block class="chg" data-chg="menu">
+<section id="menu" data-block>
   <h2>Левое меню — пять разделов</h2>
   <svg viewBox="0 0 820 190" role="img" aria-label="Левое меню: Работа, Документы, Флот, Фабрика, Настройки; остальные разделы открываются из Настроек">
     <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>
@@ -231,14 +223,14 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
   <div class="facts">
     <div class="fact"><b>46</b><span>секций ждут слова у PoE2 — 22 документа, прод, 1 дек.</span></div>
     <div class="fact"><b>3</b><span>секции закреплено</span></div>
-    <div class="fact"><b class="chg" data-chg="n-gestures">106 из 106</b><span>жестов прототипа в настоящем Chrome: телефон пальцем и экран 1280</span></div>
-    <div class="fact"><b class="chg" data-chg="n-side">50 из 50</b><span>16 экранов на телефоне: палец влево ничего не сдвигает</span></div>
+    <div class="fact"><b>106 из 106</b><span>жестов прототипа в настоящем Chrome: телефон пальцем и экран 1280</span></div>
+    <div class="fact"><b>50 из 50</b><span>16 экранов на телефоне: палец влево ничего не сдвигает</span></div>
   </div>
   <div class="bars">
     <span>действий на «Да»</span><div class="bar"><i style="width:100%"></i></div><b>3</b>
     <span>в разборе</span><div class="bar"><i class="now" style="width:33.3%"></i></div><b>1</b>
     <span>на комментарий</span><div class="bar"><i style="width:100%"></i></div><b>4</b>
-    <span class="chg" data-chg="n-comment">в разборе пальцем</span><div class="bar"><i class="now" style="width:50%"></i></div><b>2</b>
+    <span>в разборе пальцем</span><div class="bar"><i class="now" style="width:50%"></i></div><b>2</b>
   </div>
   <div class="chips" style="margin-top:12px">
     <button type="button" class="chip" data-tip="f-before" data-box="tip-facts">как считал «сейчас»</button>
@@ -254,24 +246,24 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
     <button type="button" class="chip" data-tip="e-size" data-box="tip-etalons"><i>страница</i>высота по секции</button>
     <button type="button" class="chip" data-tip="e-note" data-box="tip-etalons"><i>страница</i>комментарий из пульта</button>
     <button type="button" class="chip" data-tip="e-key" data-box="tip-etalons"><i>страница</i>клавиша доходит до пульта</button>
-    <button type="button" class="chip chg" data-chg="e-hold" data-tip="e-hold" data-box="tip-etalons"><i>страница</i>долгое нажатие — комментарий</button>
-    <button type="button" class="chip chg" data-chg="e-tap" data-tip="e-tap" data-box="tip-etalons"><i>страница</i>короткое касание — нет</button>
-    <button type="button" class="chip chg" data-chg="e-pop" data-tip="e-pop" data-box="tip-etalons"><i>страница</i>пузырь под секцией</button>
-    <button type="button" class="chip chg" data-chg="e-drag" data-tip="e-drag" data-box="tip-etalons"><i>страница</i>говорит, насколько её увели</button>
-    <button type="button" class="chip chg" data-chg="e-right" data-tip="e-right" data-box="tip-etalons"><i>разбор</i>увели вправо — «Да»</button>
-    <button type="button" class="chip chg" data-chg="e-left" data-tip="e-left" data-box="tip-etalons"><i>разбор</i>увели влево — «Не закреплять»</button>
-    <button type="button" class="chip chg" data-chg="e-short" data-tip="e-short" data-box="tip-etalons"><i>разбор</i>короткий увод — на место</button>
-    <button type="button" class="chip chg" data-chg="e-keys" data-tip="e-keys" data-box="tip-etalons"><i>разбор</i>клавиши A S D F G</button>
+    <button type="button" class="chip" data-tip="e-hold" data-box="tip-etalons"><i>страница</i>долгое нажатие — комментарий</button>
+    <button type="button" class="chip" data-tip="e-tap" data-box="tip-etalons"><i>страница</i>короткое касание — нет</button>
+    <button type="button" class="chip" data-tip="e-pop" data-box="tip-etalons"><i>страница</i>пузырь под секцией</button>
+    <button type="button" class="chip" data-tip="e-drag" data-box="tip-etalons"><i>страница</i>говорит, насколько её увели</button>
+    <button type="button" class="chip" data-tip="e-right" data-box="tip-etalons"><i>разбор</i>увели вправо — «Да»</button>
+    <button type="button" class="chip" data-tip="e-left" data-box="tip-etalons"><i>разбор</i>увели влево — «Не закреплять»</button>
+    <button type="button" class="chip" data-tip="e-short" data-box="tip-etalons"><i>разбор</i>короткий увод — на место</button>
+    <button type="button" class="chip" data-tip="e-keys" data-box="tip-etalons"><i>разбор</i>клавиши A S D F G</button>
     <button type="button" class="chip" data-tip="e-yes" data-box="tip-etalons"><i>разбор</i>«Да» — и следующая</button>
     <button type="button" class="chip" data-tip="e-away" data-box="tip-etalons"><i>разбор</i>сказано — у агента</button>
     <button type="button" class="chip" data-tip="e-return" data-box="tip-etalons"><i>разбор</i>новая версия — снова ждёт</button>
     <button type="button" class="chip" data-tip="e-next" data-box="tip-etalons"><i>разбор</i>«дальше» слова не говорит</button>
     <button type="button" class="chip" data-tip="e-quiet" data-box="tip-etalons"><i>экран</i>вести в чат нет</button>
-    <button type="button" class="chip chg" data-chg="e-narrow" data-tip="e-narrow" data-box="tip-etalons"><i>экран</i>телефон: вход в разбор</button>
-    <button type="button" class="chip chg" data-chg="e-side" data-tip="e-side" data-box="tip-etalons"><i>экран</i>телефон не едет вбок</button>
-    <button type="button" class="chip chg" data-chg="e-rail" data-tip="e-rail" data-box="tip-etalons"><i>меню</i>пять разделов по порядку</button>
-    <button type="button" class="chip chg" data-chg="e-rest" data-tip="e-rest" data-box="tip-etalons"><i>меню</i>остальные — из «Настроек»</button>
-    <button type="button" class="chip chg" data-chg="e-lit" data-tip="e-lit" data-box="tip-etalons"><i>меню</i>подсветка по чужому адресу</button>
+    <button type="button" class="chip" data-tip="e-narrow" data-box="tip-etalons"><i>экран</i>телефон: вход в разбор</button>
+    <button type="button" class="chip" data-tip="e-side" data-box="tip-etalons"><i>экран</i>телефон не едет вбок</button>
+    <button type="button" class="chip" data-tip="e-rail" data-box="tip-etalons"><i>меню</i>пять разделов по порядку</button>
+    <button type="button" class="chip" data-tip="e-rest" data-box="tip-etalons"><i>меню</i>остальные — из «Настроек»</button>
+    <button type="button" class="chip" data-tip="e-lit" data-box="tip-etalons"><i>меню</i>подсветка по чужому адресу</button>
   </div>
   <div class="tipbox" id="tip-etalons"><span class="hint">Нажмите на эталон: вход и свойство.</span></div>
 </section>
@@ -283,16 +275,16 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
     <button type="button" class="dec" data-tip="d-presets" data-box="tip-forks"><b>Готовых слов два</b><span>перерисовать · не закреплять</span></button>
     <button type="button" class="dec" data-tip="d-away" data-box="tip-forks"><b>«У агента» помнит браузер</b><span>новых таблиц нет</span></button>
     <button type="button" class="dec" data-tip="d-quiet" data-box="tip-forks"><b>Без вести и всплывашек</b><span>«Да» видно на месте</span></button>
-    <button type="button" class="dec chg" data-chg="d-go" data-tip="d-go" data-box="tip-forks"><b>Комментарий ведёт дальше</b><span>сказал — следующая карточка</span></button>
-    <button type="button" class="dec chg" data-chg="d-tab" data-tip="d-tab" data-box="tip-forks"><b>Нижняя панель телефона</b><span>«Документы» на месте «Архива»</span></button>
-    <button type="button" class="dec chg" data-chg="d-vert" data-tip="d-vert" data-box="tip-forks"><b>Жестов два: вправо и влево</b><span>вверх-вниз — прокрутка секции</span></button>
-    <button type="button" class="dec chg" data-chg="d-keys" data-tip="d-keys" data-box="tip-forks"><b>Клавиш один набор</b><span>A S D F G и C — по месту на клавиатуре</span></button>
+    <button type="button" class="dec" data-tip="d-go" data-box="tip-forks"><b>Комментарий ведёт дальше</b><span>сказал — следующая карточка</span></button>
+    <button type="button" class="dec" data-tip="d-tab" data-box="tip-forks"><b>Нижняя панель телефона</b><span>«Документы» на месте «Архива»</span></button>
+    <button type="button" class="dec" data-tip="d-vert" data-box="tip-forks"><b>Жестов два: вправо и влево</b><span>вверх-вниз — прокрутка секции</span></button>
+    <button type="button" class="dec" data-tip="d-keys" data-box="tip-forks"><b>Клавиш один набор</b><span>A S D F G и C — по месту на клавиатуре</span></button>
     <button type="button" class="dec fork" data-tip="d-who" data-box="tip-forks"><b>Развилка: кому идут слова</b><span>рекомендую — рабочей сессии, как сейчас</span></button>
-    <button type="button" class="dec fork chg" data-chg="d-width" data-tip="d-width" data-box="tip-forks"><b>Развилка: рисунки под телефон</b><span>рекомендую — секция, что ждёт слова, рисуется под 360 px</span></button>
+    <button type="button" class="dec fork" data-tip="d-width" data-box="tip-forks"><b>Развилка: рисунки под телефон</b><span>рекомендую — секция, что ждёт слова, рисуется под 360 px</span></button>
   </div>
   <div class="forkpic">
     <div class="shot"><picture><source srcset="shots/phone-svg-390-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/phone-svg-390-light.jpg" alt="Рисунок шириной 730 на телефоне: подписи не читаются" width="780" height="1688" loading="lazy"></picture></div>
-    <div><div class="big chg" data-chg="n-svg">4,9 px</div><p class="lead" style="margin-top:6px">Такой видна подпись 11,5 px на телефоне: рисунок под колонку 730 px сжимается до 314.</p></div>
+    <div><div class="big">4,9 px</div><p class="lead" style="margin-top:6px">Такой видна подпись 11,5 px на телефоне: рисунок под колонку 730 px сжимается до 314.</p></div>
   </div>
   <div class="tipbox" id="tip-forks"><span class="hint">Нажмите на решение.</span></div>
 </section>
@@ -318,10 +310,10 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
   </div>
   <div class="chips" style="margin-top:12px">
     <button type="button" class="chip" data-tip="g-view" data-box="tip-gate">два вида отбора</button>
-    <button type="button" class="chip chg" data-chg="g-field" data-tip="g-field" data-box="tip-gate">второй способ комментария</button>
+    <button type="button" class="chip" data-tip="g-field" data-box="tip-gate">второй способ комментария</button>
     <button type="button" class="chip" data-tip="g-news" data-box="tip-gate">весть «Закреплено»</button>
     <button type="button" class="chip" data-tip="g-toast" data-box="tip-gate">всплывающее подтверждение</button>
-    <button type="button" class="chip chg" data-chg="g-bug" data-tip="g-bug" data-box="tip-gate">находка: подсветка раздела</button>
+    <button type="button" class="chip" data-tip="g-bug" data-box="tip-gate">находка: подсветка раздела</button>
     <button type="button" class="chip" data-tip="g-skip" data-box="tip-gate">не трогал</button>
   </div>
   <div class="tipbox" id="tip-gate"><span class="hint">Нажмите на находку.</span></div>
@@ -332,7 +324,7 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
   <div class="steps">
     <div class="step"><i>1</i><b>Панель страницы: одна секция, высота, комментарий из пульта, клавиши, долгое нажатие, жест вбок</b><span>Готово: <code>node tools/test/run.mjs web</code> — эталонов панели +8, красных 0</span></div>
     <div class="step"><i>2</i><b>Разбор на месте списка: карточка, круглые кнопки, клавиши A S D F G; весть и всплывающие подтверждения убраны</b><span>Готово: тесты фронта — +8 эталонов разбора, 2 эталона прежнего списка и вести заменены, красных 0</span></div>
-    <div class="step chg" data-chg="o-phone"><i>3</i><b>Телефон: одна колонка, вход в разбор, колода под пальцем, структура по кнопке, экран не едет вбок; левое меню — пять разделов</b><span>Готово: тесты фронта — +4 эталона, красных 0; <code>node docs/designs/doc-review/shots.mjs</code> — 106 из 106; <code>node docs/designs/doc-review/sideways.mjs</code> — 50 из 50</span></div>
+    <div class="step"><i>3</i><b>Телефон: одна колонка, вход в разбор, колода под пальцем, структура по кнопке, экран не едет вбок; левое меню — пять разделов</b><span>Готово: тесты фронта — +4 эталона, красных 0; <code>node docs/designs/doc-review/shots.mjs</code> — 106 из 106; <code>node docs/designs/doc-review/sideways.mjs</code> — 50 из 50</span></div>
     <div class="step"><i>4</i><b>Слияние: проверяет и выкладывает CI, тестовый флот</b><span>Готово: живой список в коробке — красных 0; снимки «Ждёт слова» настоящего кода, 390 и 1280, обе темы</span></div>
     <div class="step"><i>5</i><b>Прод — по слову; замер на PoE2 с телефона</b><span>Готово: секций «ждёт слова» у PoE2 46 → 0 за один проход; действий на «Да» 3 → 1</span></div>
   </div>

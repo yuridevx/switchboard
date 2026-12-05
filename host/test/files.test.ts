@@ -122,6 +122,20 @@ describe("файлы: сессия отправляет файл", () => {
 });
 
 describe("файлы: человек загружает файл", () => {
+  // чьё: журнал прода — сообщение с файлом, который не лёг в папку получателя, выключало модуль разговора у получателя до перезапуска Host
+  it("файл сообщения не лёг в папку сессии: отказ словом bad_dir, модуль разговора у получателя включён — следующее сообщение принято", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    const store = await storage(st);
+    const { proc } = await st.open("site");
+    writeFileSync(join(st.dir, "uploads"), "файл на месте папки");
+    const f = uploaded(store, "maket.png", "PNG-байты макета");
+    expect(await st.request("message", { to: CS, text: "вот", files: [f] }, PULT)).toMatchObject({ ok: false, error: "bad_dir" });
+    expect(row(CS).modulesFailed).toBeUndefined();
+    expect((await st.request("message", { to: CS, text: "без файла" }, PULT)).ok).toBe(true);
+    await st.settle(CS);
+    expect(proc.inputs).toHaveLength(1);
+  });
+
   it("эталон 8 · сообщение человека с файлом: файл в uploads/ папки сессии, хэш сверен; сессии — текст и строка: путь, размер, хэш", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);

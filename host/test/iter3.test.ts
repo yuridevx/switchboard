@@ -95,6 +95,9 @@ describe("точки: предел повторов, остановленная 
     state.fail = false;
     await retry();
     await until(() => state.puts.some((p) => p.commit), "точка записана");
+    // точка несёт постоянный номер сессии — тот же, что в строке картины: по нему архив ставит «идёт сейчас»
+    expect(lastRow("site@laptop").serial).toMatch(/^s-/);
+    expect(state.puts.at(-1).serial).toBe(lastRow("site@laptop").serial);
     await until(() => !lastRow("site@laptop").archiveError, "причина снята");
     expect(lastRow("site@laptop").archiveUntil).toBeUndefined();
     expect(lastRow("site@laptop").archiveRetryAt).toBeUndefined();
@@ -158,6 +161,8 @@ describe("числа Host для наблюдения", () => {
     const { s, proc } = await st.open("site");
     await st.open("docs");
     for (const ms of [100, 200, 300, 400, 2000]) st.kernel.meter.time("provider", ms);
+    // замеров записи хранилища заведомо больше настоящих записей базы стенда за окно: p50 и p95 окна — их значение
+    for (let i = 0; i < 1000; i++) st.kernel.meter.time("store.write", 1e6);
     st.kernel.meter.count("provider.failed");
     proc.exit(1, "упал");
     await until(() => st!.holders.spawns.length === 3 && s.state === "idle", "resume");
@@ -168,6 +173,8 @@ describe("числа Host для наблюдения", () => {
     expect(Object.values(m.sessions).reduce((a, b) => a + b, 0)).toBe(2);
     const timed = await until(() => sent.find((x) => x.provider.n > 0), "окно с замерами");
     expect(timed.provider).toEqual({ n: 5, p50: 300, p95: 2000, failed: 1, retries: 0 });
+    expect(timed.store).toMatchObject({ p50: 1e6, p95: 1e6 });
+    expect(timed.store!.n).toBeGreaterThanOrEqual(1000);
     // следующее окно — без прежних сбоев и замеров
     const n = sent.length;
     st.clock.advance(80);
@@ -177,6 +184,8 @@ describe("числа Host для наблюдения", () => {
     const now = (await st.request("machine.metrics", { to: "@laptop" })).result as HostMetrics;
     expect(now.sessions).toEqual({ idle: 2 });
     expect(now.provider.n).toBe(0);
+    expect(next.store!.p95).toBeLessThan(1e6);
+    expect(now.store).toEqual(next.store);
   });
 
   it("служба не ответила — строка журнала, Host работает дальше", async () => {

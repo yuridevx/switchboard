@@ -242,7 +242,7 @@
 |---|---|---|
 | Служба ОС машины (Windows — служба под пользователем или задача планировщика при входе --logon; Linux — служба) | заменено: одна установка — keeper/service_windows.go (служба под пользователем, восстановление после выхода), service_linux.go (юнит systemd --user, Restart=always, linger); задачи при входе нет (слово пользователя 11 нояб.) | service_*.go |
 | Установка машины: keeper install, приглашение первой строкой stdin (пароль службы Windows — второй), --worker имя=адрес, --name второй флот, --logon | keeper/setup.go install: --base, приглашение первой строкой stdin, пароль второй (Windows), --name (флот из приглашения); --logon убран; --worker заменён единым --base | setup.go, main.go |
-| Удалить службу: keeper uninstall | keeper/main.go uninstall → unregister() | main.go |
+| Удалить службу: keeper uninstall | keeper/setup.go uninstall: служба, процессы флота по записям procs, папка флота с данными Host | setup.go |
 | keeper run [--hide], keeper version, keeper hold (держатель процесса) | keeper/main.go run [--hide], version, hold | main.go |
 | Исполнять план машины от «Выпусков»: скачать архив версии, сверить sha256, распаковать, setup, поднять часть через держатель | keeper/fetch.go installHost: архив по ссылке плана, sha256, распаковка, npm ci; keeper.go applyHost, hold.go запуск через держатель | fetch.go, keeper.go |
 | Один актор исполняет планы по rev; без связи исполняет сохранённый plan.json | keeper.go actor(): один актор, plan.json (savedPlan) исполняется без связи; номера rev нет — план сборки одной | keeper.go |

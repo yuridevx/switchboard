@@ -1,16 +1,17 @@
 // Эталоны замечания «очередь» службы «Документы» (дизайн «Карточка на слово человека», секция «Очередь — по силам человека»,
 // слово пользователя 3 дек.). Версию кладёт машина так же, как в жизни: файл — в хранилище флота, запись — doc.store.
 import { describe, expect, it } from "vitest";
-import type { Note, Reply, SessionRow } from "@sb/protocol";
+import type { Note, Reply, SessionRow, Ticket } from "@sb/protocol";
+import type { Outside } from "../env.ts";
 import { appliedFleet } from "../../test/factory.ts";
-import type { Stand } from "../../test/stand.ts";
+import { fire, type Stand } from "../../test/stand.ts";
 import { store } from "./files/contract.ts";
 
 const CS = "design@laptop", YURI = "~yuri@example.com";
 const POST = { at: "@laptop", cwd: "~/work/lead", key: "claude", model: "claude-opus-5-5", for: "1d" };
 const session = (callsign: string): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", project: "site" }, by: YURI, since: 1 });
-async function fleet(): Promise<Stand> {
-  const { s } = await appliedFleet({ project: "site", posts: { lead: POST }, on: [], kinds: [{ name: "design", title: "Дизайны", one: "дизайн" }], places: [], tags: [] });
+async function fleet(on: unknown[] = []): Promise<Stand> {
+  const { s } = await appliedFleet({ project: "site", posts: { lead: POST }, on, kinds: [{ name: "design", title: "Дизайны", one: "дизайн" }], places: [], tags: [] });
   s.state.sessions = [session(CS)];
   return s;
 }
@@ -48,5 +49,57 @@ describe("очередь на слово человека", () => {
     const s = await fleet();
     expect(await put(s, "a", ids("a", 9))).toHaveLength(1);
     expect(await put(s, "a", ids("a", 9))).toEqual([]);
+  });
+});
+
+// Срок очереди: раз в сутки служба считает ждущие секции сама, без записи автора (дизайн «Принятое — в код», работа 7, итерация 2;
+// замер 4 дек.: два проекта стояли выше предела вторые сутки, авторы не писали — сигнала не было). Часы — часы теста: срок называет тест.
+const HOUR = 3_600_000;
+const FIXED = { name: "fixed", title: "Свести к закреплённому", to: "lead" };
+const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });
+const tick = (s: Stand, at: number) => fire(s.env, s.fleet, outside(s), at);
+/** Тикеты проекта целиком, с заметками. */
+async function tickets(s: Stand): Promise<Ticket[]> {
+  const all = result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { project: "site" })).tickets;
+  return Promise.all(all.map(async (t) => result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { ticket: t.id })).tickets[0]!));
+}
+
+describe("срок очереди на слово человека", () => {
+  // чьё: тикет pmx6r0757-327 (дизайн «Принятое — в код», закреплено: «Очередь — по силам человека»)
+  it("эталон 4 · девять секций ждут дольше суток: тикет посту правила fixed со списком секций и пределом; через сутки — заметка, а не второй тикет", async () => {
+    const s = await fleet([FIXED]);
+    const t0 = Date.now();
+    await put(s, "a", ids("a", 9));
+    expect(await tickets(s)).toEqual([]);
+    await tick(s, t0 + 25 * HOUR);
+    const first = await tickets(s);
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ to: "lead", by: ".docs" });
+    expect(first[0]!.text).toContain("ждут 9 секций при пределе 8");
+    expect(first[0]!.text).toContain("Секция a9 (документ page/a, часть a9, ждёт 2");
+    await tick(s, t0 + 50 * HOUR);
+    const second = await tickets(s);
+    expect(second).toHaveLength(1);
+    expect(second[0]!.notes!.filter((n) => n.text.includes("ждут 9 секций при пределе 8"))).toHaveLength(1);
+  });
+
+  it("эталон 5 · восемь ждущих секций — не выше предела: срок прошёл, тикета нет", async () => {
+    const s = await fleet([FIXED]);
+    const t0 = Date.now();
+    await put(s, "a", ids("a", 8));
+    expect(await tick(s, t0 + 25 * HOUR)).toBeGreaterThan(0);
+    expect(await tickets(s)).toEqual([]);
+  });
+
+  it("эталон 6 · правила fixed у проекта нет: тикет сессии, которая последней предложила ждущую секцию; через сутки — заметка", async () => {
+    const s = await fleet();
+    const t0 = Date.now();
+    await put(s, "a", ids("a", 9));
+    await tick(s, t0 + 25 * HOUR);
+    await tick(s, t0 + 50 * HOUR);
+    const all = await tickets(s);
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ to: CS, by: ".docs" });
+    expect(all[0]!.notes!.filter((n) => n.text.includes("ждут 9 секций"))).toHaveLength(1);
   });
 });

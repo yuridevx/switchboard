@@ -8,7 +8,7 @@ import (
 )
 
 // alive — процесс с этим номером жив.
-func alive(pid int) bool {
+func pidAlive(pid int) bool {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return false
@@ -19,7 +19,7 @@ func alive(pid int) bool {
 }
 
 // waitGone — дождаться выхода процесса, и не своего потомка: описатель процесса срабатывает, когда процесс вышел.
-func waitGone(pid int) {
+func pidGone(pid int) {
 	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
 		return // процесса нет
@@ -32,3 +32,6 @@ func waitGone(pid int) {
 func ownSession(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW}
 }
+
+// standGroup — на Windows группу ОС держателю называть не нужно: задание он создаёт сам.
+func standGroup() (string, func()) { return "", func() {} }

@@ -6,8 +6,8 @@ import type { Frame, MachineRow } from "@sb/protocol";
 import { fleetStub, machineStub } from "../src/env.ts";
 import { api, boot, type Conn, connect, E, hangUp, host, newFleet, page, pass } from "./kit.ts";
 
-afterEach(() => {
-  hangUp();
+afterEach(async () => {
+  await hangUp();
   vi.useRealTimers();
 });
 
@@ -51,11 +51,11 @@ describe("молчание машины", () => {
   it("Keeper молчит — рассылка плана его машину не называет; сигналит — называет", async () => {
     const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
     const k = await longAgo(() => connect("/m/" + fleet + "/laptop", laptop, "keeper"));
-    expect(await api.broadcast(fleet, { type: "plan.changed" }, "keeper")).toEqual([]);
+    expect(await api.broadcast(fleet, { type: "plan.changed" }, ["keeper"])).toEqual([]);
     expect(await k.closed).toMatchObject({ reason: "silent" });
     const k2 = await longAgo(() => connect("/m/" + fleet + "/laptop", laptop, "keeper"));
     expect(await k2.sync()).toBe("pong");
-    expect(await api.broadcast(fleet, { type: "plan.changed" }, "keeper")).toEqual(["laptop"]);
+    expect(await api.broadcast(fleet, { type: "plan.changed" }, ["keeper"])).toEqual(["laptop"]);
   });
 
   it("будильник: молчащая машина уходит из картины без обращений и больше не взводит его", async () => {

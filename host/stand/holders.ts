@@ -1,7 +1,9 @@
 // Поддельные держатели: у каждого поддельного процесса — свой TCP на 127.0.0.1 с протоколом держателя (кадры, held.ts).
 // Команда — файл agy стенда: поднимается поддельный agy (agy.ts); любая другая — поддельный claude.
-import { randomUUID } from "node:crypto";
-import type { HoldFile, HolderApi } from "../src/core/holders.ts";
+// Рычаги: «обрыв Host» — cut() здесь и у процесса (held.ts), вход держателей на одно ядро — view(); «перезагрузка» — reboot().
+import { createHash, randomUUID } from "node:crypto";
+import net from "node:net";
+import { seen, type HoldFile, type HoldSeen, type HolderApi } from "../src/core/holders.ts";
 import { AGY_BIN, FakeAgy } from "./agy.ts";
 import { FakeHeld } from "./held.ts";
 import { unknownKind } from "./pinned.ts";
@@ -72,6 +74,12 @@ export class FakeProc extends FakeHeld {
     }
   }
 
+  /** Ответить на initialize, на который процесс молчал (failInit): готовность называет тест. */
+  init(): void {
+    this.failInit = false;
+    this.write({ $: "initialized", pending: [] });
+  }
+
   /** Подождать служебную строку от SDK. */
   next(kind: Wire["$"]): Promise<Wire> {
     return new Promise((res) => {
@@ -108,7 +116,7 @@ export class FakeProc extends FakeHeld {
   ask(tool: string, input: Record<string, unknown>, toolUseID = `toolu_${++this.seq}`): Promise<any> {
     return new Promise((resolve) => {
       this.asks.set(toolUseID, { tool, input, resolve });
-      this.write({ $: "can_use_tool", tool, input, toolUseID });
+      this.write({ type: "control_request", request_id: toolUseID, $: "can_use_tool", tool, input, toolUseID });
     });
   }
 
@@ -116,7 +124,7 @@ export class FakeProc extends FakeHeld {
   askWith(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>, toolUseID = `toolu_${++this.seq}`): Promise<any> {
     return new Promise((resolve) => {
       this.asks.set(toolUseID, { tool, input, opts, resolve });
-      this.write({ $: "can_use_tool", tool, input, toolUseID, opts });
+      this.write({ type: "control_request", request_id: toolUseID, $: "can_use_tool", tool, input, toolUseID, opts });
     });
   }
 
@@ -130,7 +138,7 @@ export class FakeProc extends FakeHeld {
     const id = `h${++this.seq}`;
     return new Promise((resolve) => {
       this.waits.set(id, resolve);
-      this.write({ $: "hook", id, event, input: { hook_event_name: event, ...input }, toolUseID });
+      this.write({ type: "control_request", request_id: id, $: "hook", id, event, input: { hook_event_name: event, ...input }, toolUseID });
     });
   }
 
@@ -147,10 +155,16 @@ export class FakeProc extends FakeHeld {
     const id = `e${++this.seq}`;
     return new Promise((resolve) => {
       this.waits.set(id, resolve);
-      this.write({ $: "elicit", id, request });
+      this.write({ type: "control_request", request_id: id, $: "elicit", id, request });
     });
   }
 }
+
+/** Постоянный номер сессии стенда, заведённой до старта ядра: один на позывной. */
+export const serialOf = (callsign: string): string => {
+  const h = createHash("md5").update(callsign).digest("hex");
+  return `s-${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+};
 
 /** Поддельные держатели: то, что ядро берёт от ОС. */
 export class FakeHolders implements HolderApi {
@@ -160,48 +174,133 @@ export class FakeHolders implements HolderApi {
   /** подключения и кадры Host: attach, close_input, kill */
   ops: Array<Record<string, unknown>> = [];
   /** запуски держателей */
-  spawns: Array<{ id: string; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> }> = [];
+  spawns: Array<{ id: string; program: { name: string; version: string }; command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> }> = [];
+  /** следующий процесс agy молчит на session/new: ответ — по его releaseNew() */
+  agyHoldNew = false;
   /** столько следующих spawn — процессы, которые не ответят на initialize */
   failInitNext = 0;
+  /** метка нынешней загрузки: её несут записи новых держателей, с ней Host сверяет записи */
+  boot = "boot-1";
+  /** часы стенда: время старта держателя — по ним, у каждого держателя своё */
+  now: () => number = () => 1_796_300_000_000;
+  /** позывной сессии по её постоянному номеру: ставит стенд — по позывному процесс находит тест */
+  who: (serial: string) => string | undefined = () => undefined;
+  /** записи о процессах, которых после перезагрузки нет: держатель свою не убрал, под тем же id её заменит новый */
+  dead = new Map<string, Record<string, unknown>>();
+  /** чужой слушатель стенда на порту одной из таких записей: сколько соединений принял и что в них пришло */
+  foreign: { port: number; conns: number; got: Buffer[]; listening: boolean } | null = null;
+  private stranger: { server: net.Server; socks: net.Socket[] } | null = null;
   private pids = 1000;
+  private started = 0;
+  private boots = 1;
 
-  async spawn(s: { id: string; cwd?: string; env?: Record<string, string | undefined>; command: string; args: string[] }): Promise<HoldFile> {
-    this.spawns.push(s);
-    this.ops.push({ op: "spawn", id: s.id });
-    if (s.command === AGY_BIN) {
-      const a = await new FakeAgy(this, s.id, ++this.pids, s).listen();
-      this.agys.set(s.id, a);
-      signal();
-      return a.file;
+  /** Вход держателей для одного ядра стенда: тот же, что у всех, пока ядро не оборвано; после cut() — заглушён: запуск отвергнут,
+   *  записей не видно. Так прежнее ядро, оставшееся на своей папке, к держателям нового не вернётся. */
+  view(): HolderApi & { cut(): void } {
+    let cut = false;
+    return {
+      spawn: (s) => (cut ? Promise.reject(new Error("стенд: этот Host оборван")) : this.spawn(s)),
+      records: () => (cut ? [] : this.records()),
+      cut: () => void (cut = true),
+    };
+  }
+
+  /** Рычаг «обрыв Host» с этого момента: все держатели перестают слышать нынешних хозяев. */
+  cut(): void {
+    for (const p of [...this.procs.values(), ...this.agys.values()]) p.cut();
+  }
+
+  /** Рычаг «перезагрузка»: процессов и держателей больше нет — без выхода и прощания; их записи остались: у держателя по договору —
+   *  с меткой прежней загрузки, у прежнего — как есть. Метка загрузки новая. На порту первой записи слушает чужой слушатель стенда:
+   *  кто придёт к нему по старой записи, найдёт не держатель. */
+  async reboot(): Promise<void> {
+    const gone = [...this.procs.values(), ...this.agys.values()];
+    for (const p of gone) {
+      this.dead.set(String(p.file.id), p.file);
+      p.alive = false;
+      await p.close();
     }
-    const p = await new FakeProc(this, s.id, ++this.pids, s).listen();
+    this.procs.clear();
+    this.agys.clear();
+    this.boot = `boot-${++this.boots}`;
+    const port = gone[0]?.port;
+    if (port !== undefined) {
+      const f: NonNullable<FakeHolders["foreign"]> = (this.foreign = { port, conns: 0, got: [], listening: true });
+      const socks: net.Socket[] = [];
+      const server = net.createServer((sock) => {
+        f.conns++;
+        socks.push(sock);
+        sock.on("error", () => {});
+        sock.on("data", (b) => (f.got.push(b), signal()));
+        signal();
+      });
+      server.on("close", () => (f.listening = false));
+      this.stranger = { server, socks };
+      await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
+    }
+    signal();
+  }
+
+  /** Время старта нового держателя: не повторяется. */
+  start(): number {
+    return this.now() + this.started++;
+  }
+
+  /** Держатель сессии: запись — под её постоянным номером, тест находит процесс по позывному. */
+  async spawn(s: { id: string; program: { name: string; version: string }; cwd?: string; env?: Record<string, string | undefined>; command: string; args: string[] }): Promise<HoldFile> {
+    this.dead.delete(s.id);
+    const id = this.who(s.id) ?? s.id;
+    this.spawns.push({ ...s, id });
+    this.ops.push({ op: "spawn", id });
+    if (s.command === AGY_BIN) {
+      const a = await new FakeAgy(this, id, ++this.pids, { ...s, serial: s.id }).listen();
+      a.holdNew = this.agyHoldNew;
+      this.agyHoldNew = false;
+      this.agys.set(id, a);
+      signal();
+      return a.file as HoldFile;
+    }
+    const p = await new FakeProc(this, id, ++this.pids, { ...s, serial: s.id }).listen();
     if (this.failInitNext > 0) {
       this.failInitNext--;
       p.failInit = true;
     }
-    this.procs.set(s.id, p);
+    this.procs.set(id, p);
     signal();
-    return p.file;
+    return p.file as HoldFile;
   }
 
-  files(): HoldFile[] {
-    return [...this.procs.values(), ...this.agys.values()].map((p) => p.file);
+  /** Записи procs/, как они лежат на диске: живых держателей и тех, кого сняла перезагрузка. */
+  files(): Array<Record<string, unknown>> {
+    return [...[...this.procs.values(), ...this.agys.values()].map((p) => p.file), ...this.dead.values()];
+  }
+
+  /** Записи procs/ глазами Host: сверены с договором и нынешней загрузкой тем же правилом, что у настоящих. */
+  records(): HoldSeen[] {
+    return this.files().flatMap((f) => seen(f, this.boot) ?? []);
   }
 
   /** Процесс вышел и отдал выход Host: держателя больше нет. */
   gone(p: FakeHeld): void {
-    if (p instanceof FakeAgy) this.agys.delete(p.id);
-    else this.procs.delete(p.id);
+    // под тем же позывным уже мог встать новый процесс: уходит только сам вышедший
+    if (this.agys.get(p.id) === p) this.agys.delete(p.id);
+    else if (this.procs.get(p.id) === p) this.procs.delete(p.id);
   }
 
-  /** Процесс, оставшийся от прежнего Host. */
-  async addProcess(id: string): Promise<FakeProc> {
-    const p = await new FakeProc(this, id, ++this.pids).listen();
+  /** Процесс, оставшийся от прежнего Host: запись — под номером сессии стенда с этим позывным; old — у держателя прежнего протокола. */
+  async addProcess(id: string, o: { old?: boolean } = {}): Promise<FakeProc> {
+    const p = await new FakeProc(this, id, ++this.pids, { ...o, serial: serialOf(id) }).listen();
     this.procs.set(id, p);
     return p;
   }
 
   async close(): Promise<void> {
     for (const p of [...this.procs.values(), ...this.agys.values()]) await p.close();
+    const x = this.stranger;
+    this.stranger = null;
+    if (x) {
+      for (const sock of x.socks) sock.destroy();
+      await new Promise<void>((r) => x.server.close(() => r()));
+    }
   }
 }

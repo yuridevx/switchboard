@@ -1,10 +1,9 @@
 // Наблюдение: строка на каждый отказ запросу флота со словом, причиной и временем по частям; ошибки страницы и Host; сводка здоровья;
 // оповещение админам о сбоях частей и о множестве отказов. Об удачном запросе строки нет. Хранится 7 дней: старое убирает минутный срок часов.
-import { errFields, type HostMetrics, type LedgerEvent, machineOf, newId, type ObsRow, personOf, Refusal, type Who } from "@sb/protocol";
-import type { Env, Module, Outside } from "../../env.ts";
+import { type AlertPrefs, alertsGet, alertsSet, errFields, failWord, type HostMetrics, type LedgerEvent, MachinePart, machineOf, newId, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type Who } from "@sb/protocol";
+import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 import { ensure, on } from "../clock/contract.ts";
-import { fleetPref } from "../prefs/contract.ts";
 import { sendTo } from "../reach/contract.ts";
 
 const NAME = "obs";
@@ -24,6 +23,8 @@ const SCHEMA = [
   // числа Host по минутам: ряд на машину
   "CREATE TABLE IF NOT EXISTS hosts (machine TEXT, at INTEGER, data TEXT NOT NULL, PRIMARY KEY (machine, at))",
   "CREATE INDEX IF NOT EXISTS hosts_at ON hosts (at)",
+  // настройка оповещений флота одной записью; в недельную чистку не входит
+  "CREATE TABLE IF NOT EXISTS notify (one INTEGER PRIMARY KEY CHECK (one = 1), value TEXT NOT NULL)",
 ];
 /** Всё, что наблюдение хранит неделю: чистит их один минутный срок. */
 const KEPT = ["refused", "reports", "fails", "alerts", "hosts"];
@@ -33,13 +34,15 @@ type Stored = { trace: string; at: number; type: string; src: string; dst: strin
 
 /** Имя строки, которой среди отказов видна ошибка, пойманная на месте. */
 const REPORT = "report";
-/** События журнала флота, которые считаются сбоем части. */
-export const PART_FAILS = ["host.failed", "keeper.failed"];
+/** Часть машины, о чьём сбое это слово журнала флота: «<имя части>.failed» — части называет договор машины; иное слово — не сбой части. */
+type MachinePart = (typeof MachinePart.options)[number];
+export const failedPart = (what: string): MachinePart | undefined => MachinePart.options.find((part) => failWord(part) === what);
+/** Часть словами оповещения. */
+const PART_TITLE: Record<MachinePart, string> = { host: "Host", keeper: "Keeper", proxy: "Посредник" };
 
 /* ===== Оповещения =====
-   Настройка флота `obs.alerts`: off — не оповещать; min — с какого числа отказов за окно звать; to — кого звать (по умолчанию админы). */
+   Настройка оповещений флота: off — не оповещать; min — с какого числа отказов за окно звать; to — кого звать (по умолчанию админы). */
 
-type AlertPrefs = { off?: boolean; min?: number; to?: string[]; /** машина без связи дольше стольких минут — звать; 0 — не звать */ offline?: number; /** звать о сессии со сбоем; false — не звать */ failed?: boolean };
 /** Машина без связи дольше этого — оповещение, если настройка не говорит иначе. */
 const OFFLINE_MIN = 10;
 /** Картину на сбои служба сверяет с этим периодом: срок держат часы флота. */
@@ -52,15 +55,20 @@ const WINDOW_MS = 5 * 60_000;
 /** Одна причина — одно оповещение за этот промежуток. */
 const GAP_MS = 30 * 60_000;
 
+/** Настройка оповещений флота; не задана — пустая: действуют значения службы. */
+async function alertPrefs(env: Env, fleet: string): Promise<AlertPrefs> {
+  const r = await db(env, fleet).first<{ value: string }>("SELECT value FROM notify WHERE one = 1");
+  return r ? (JSON.parse(r.value) as AlertPrefs) : {};
+}
 
 /** Позвать админов (или названных в настройке) о сбое. Та же причина в пределах получаса — молчит. */
-async function alert(env: Env, fleet: string, w: Outside, kind: string, title: string, text: string, prefs?: AlertPrefs | null): Promise<number> {
-  const p = prefs === undefined ? await fleetPref<AlertPrefs>(env, fleet, "obs.alerts") : prefs;
-  if (p?.off) return 0;
+async function alert(env: Env, fleet: string, w: Outside, kind: string, title: string, text: string, prefs?: AlertPrefs): Promise<number> {
+  const p = prefs ?? (await alertPrefs(env, fleet));
+  if (p.off) return 0;
   const now = Date.now();
   const fresh = await db(env, fleet).all("INSERT INTO alerts (kind, at) VALUES (?1, ?2) ON CONFLICT (kind) DO UPDATE SET at = excluded.at WHERE alerts.at < ?3 RETURNING kind", kind, now, now - GAP_MS);
   if (!fresh.length) return 0;
-  const to = p?.to?.length ? p.to : await w.platform.admins(fleet);
+  const to = p.to?.length ? p.to : await w.platform.admins(fleet);
   const sent = await Promise.all(to.map((person) => sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to: person, title, text, kind: "alert", subject: kind, force: true })));
   w.log.warn("оповещение о сбое", { module: NAME, fleet, kind, to: to.join(","), sent: sent.reduce((n, s) => n + s.devices.length, 0), why: text });
   return to.length;
@@ -69,18 +77,18 @@ async function alert(env: Env, fleet: string, w: Outside, kind: string, title: s
 /** Сверка картины флота: машина без связи дольше порога и сессия со сбоем — оповещение. Причина — этот уход машины и этот сбой сессии:
  *  пока они те же, второго оповещения нет. */
 export async function watchFleet(env: Env, fleet: string, w: Outside): Promise<number> {
-  const p = await fleetPref<AlertPrefs>(env, fleet, "obs.alerts");
-  if (p?.off) return 0;
+  const p = await alertPrefs(env, fleet);
+  if (p.off) return 0;
   const now = Date.now();
   const [machines, sessions] = await Promise.all([w.platform.machines(fleet), w.platform.sessions(fleet)]);
   let told = 0;
-  const limit = (p?.offline ?? OFFLINE_MIN) * 60_000;
+  const limit = (p.offline ?? OFFLINE_MIN) * 60_000;
   if (limit > 0)
     for (const m of machines)
       if (!m.online && now - m.since >= limit)
         told += await alert(env, fleet, w, `machine.offline/${m.name}/${m.since}`, `Машина ${m.name} без связи`, `нет связи ${Math.round((now - m.since) / 60_000)} мин`, p);
   const gone = new Set(machines.filter((m) => !m.online).map((m) => m.name));
-  if (p?.failed !== false)
+  if (p.failed !== false)
     for (const s of sessions)
       // сессия машины без связи — последнее известное: о ней уже сказано уходом машины
       if (s.state === "failed" && !gone.has(machineOf(s.callsign) ?? ""))
@@ -88,11 +96,10 @@ export async function watchFleet(env: Env, fleet: string, w: Outside): Promise<n
   return told;
 }
 
-/** Сбой части (Host, Keeper, аналитика): запомнить для сводки здоровья и позвать админов. */
-export async function partFailed(env: Env, fleet: string, w: Outside, e: { what: string; who: string; machine?: string; text?: string }): Promise<void> {
+/** Сбой части машины: запомнить для сводки здоровья и позвать админов. */
+export async function partFailed(env: Env, fleet: string, w: Outside, e: { part: MachinePart; what: string; who: string; machine?: string; text?: string }): Promise<void> {
   await db(env, fleet).run("INSERT INTO fails (id, at, what, who, machine, text) VALUES (?, ?, ?, ?, ?, ?)", newId("f"), Date.now(), e.what, e.who, e.machine ?? null, e.text ?? null);
-  const part = e.what === "host.failed" ? "Host" : e.what === "keeper.failed" ? "Keeper" : "Аналитика";
-  await alert(env, fleet, w, `${e.what}/${e.machine ?? ""}`, `${part}${e.machine ? ` машины ${e.machine}` : ""}: сбой`, e.text ?? e.what);
+  await alert(env, fleet, w, `${e.what}/${e.machine ?? ""}`, `${PART_TITLE[e.part]}${e.machine ? ` машины ${e.machine}` : ""}: сбой`, e.text ?? e.what);
 }
 
 // сверка картины и чистка старого идут по сроку часов: ни запросов людей, ни чисел машин им не нужно
@@ -112,8 +119,8 @@ export async function note(env: Env, fleet: string, r: ObsRow, w?: Outside): Pro
   ]);
   if (!w) return;
   const { n } = got[1]![0] as { n: number };
-  const p = await fleetPref<AlertPrefs>(env, fleet, "obs.alerts");
-  if (n >= (p?.min ?? MIN))
+  const p = await alertPrefs(env, fleet);
+  if (n >= (p.min ?? MIN))
     await alert(env, fleet, w, "rate", "Флот: много отказов", `${n} отказов за 5 минут; последний — ${r.type}: ${r.word ?? ""}${r.why ? ` (${r.why})` : ""}`, p).catch((e) =>
       w.log.error("оповещение не ушло", { module: NAME, fleet, ...errFields(e) }),
     );
@@ -124,8 +131,12 @@ const row = (s: Stored): ObsRow => ({
   ...(s.dst ? { to: s.dst } : {}), ...(s.word ? { word: s.word } : {}), ...(s.why ? { why: s.why } : {}), ...(s.spans ? { spans: JSON.parse(s.spans) } : {}),
 });
 
-/** Строку о чужой машине видит только тот, кто до неё достаёт, и админ. */
-const visible = (who: Who) => (s: Pick<Stored, "dst">) => {
+/** Ошибку, пойманную на месте, видит её автор, админ и тот, кто достаёт до машины автора: одно правило для сводки и списка отказов. */
+const seesReport = (who: Who, author: string): boolean => who.admin || personOf(author) === who.person || who.machines.includes(machineOf(author) ?? "");
+
+/** Строку о чужой машине видит только тот, кто до неё достаёт, и админ; строку ошибки с места — по правилу отчёта. */
+const visible = (who: Who) => (s: Pick<Stored, "dst"> & Partial<Pick<Stored, "type" | "src">>) => {
+  if (s.type === REPORT) return seesReport(who, s.src!);
   if (who.admin || !s.dst) return true;
   const m = machineOf(s.dst);
   return !m || who.machines.includes(m);
@@ -133,8 +144,20 @@ const visible = (who: Who) => (s: Pick<Stored, "dst">) => {
 
 export const obs: Module = {
   name: NAME,
-  handlers: {
-    async "obs.recent"(i: { name?: string; of?: string; before?: number; limit?: number }, ctx) {
+  handlers: [
+    /** set — что задано во флоте; defaults — значения службы для незаданного. */
+    handle(alertsGet, async (_i, ctx) => {
+      return { set: await alertPrefs(ctx.env, ctx.fleet), defaults: { min: MIN, offline: OFFLINE_MIN } };
+    }),
+
+    /** Запись заменяет настройку целиком; страницы узнают кадром «изменилось». Числа наблюдения — измерения: кадра не дают. */
+    handle(alertsSet, async (i, ctx) => {
+      await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO notify (one, value) VALUES (1, ?)", JSON.stringify(i));
+      await changed(ctx, NAME);
+      return {};
+    }),
+
+    handle(obsRecent, async (i, ctx) => {
       const limit = Math.min(i.limit ?? 100, 500);
       const where = ["at < ?"];
       const params: (string | number)[] = [i.before ?? Number.MAX_SAFE_INTEGER];
@@ -142,11 +165,11 @@ export const obs: Module = {
       if (i.name) (where.push("substr(type, 1, length(?)) = ?"), params.push(i.name, i.name));
       if (i.of) (where.push("trace = ?"), params.push(i.of));
       const got = await db(ctx.env, ctx.fleet).all<Stored>(`SELECT * FROM refused WHERE ${where.join(" AND ")} ORDER BY at DESC LIMIT ?`, ...params, limit + 1);
-      return { rows: got.slice(0, limit).filter(visible(ctx.who)).map(row), more: got.length > limit };
-    },
+      return { rows: got.slice(0, limit).filter(visible(ctx.who)).map(row), cut: got.length > limit };
+    }),
 
 /** Отказы за период: по именам запросов и по времени; ошибок с места здесь нет — это не запросы. */
-    async "obs.stats"(i: { since: number; until: number }, ctx) {
+    handle(obsStats, async (i, ctx) => {
       const all = await db(ctx.env, ctx.fleet).all<Pick<Stored, "type" | "dst" | "at">>("SELECT type, dst, at FROM refused WHERE at >= ? AND at < ? AND type != ? ORDER BY at LIMIT 50000", i.since, i.until, REPORT);
       const step = Math.max(1, Math.ceil((i.until - i.since) / 60));
       const types = new Map<string, number>(), buckets = new Map<number, number>();
@@ -160,10 +183,10 @@ export const obs: Module = {
         // ряд без пропусков: отрезок без отказов — ноль, а не дыра во времени
         buckets: Array.from({ length: Math.ceil((i.until - i.since) / step) }, (_, k) => i.since + k * step).map((at) => ({ at, failed: buckets.get(at) ?? 0 })),
       };
-    },
+    }),
 
     /** Здоровье флота одним ответом: то, с чего начинают разбор, — без пяти отдельных запросов. */
-    async "obs.health"(_i, ctx) {
+    handle(obsHealth, async (_i, ctx) => {
       const now = Date.now();
       const sees = (m: string) => ctx.who.admin || ctx.who.machines.includes(m);
       const [machines, sessions, got] = await Promise.all([
@@ -188,30 +211,30 @@ export const obs: Module = {
         sessions: { total: seen.length, failed: seen.filter((s) => s.state === "failed").map((s) => s.callsign), waiting: seen.filter((s) => s.state === "waiting").length },
         refused: (got[0] as unknown as Pick<Stored, "dst">[]).filter(visible(ctx.who)).length,
         failures,
-        reports: (got[2] as unknown as { at: number; part: string; level: string; msg: string; who: string }[]).filter((r) => ctx.who.admin || personOf(r.who) === ctx.who.person || sees(machineOf(r.who) ?? "")),
+        reports: (got[2] as unknown as { at: number; part: string; level: string; msg: string; who: string }[]).filter((r) => seesReport(ctx.who, r.who)),
         hosts: (got[3] as unknown as { machine: string; data: string }[]).filter((h) => sees(h.machine)).map((h) => ({ ...(JSON.parse(h.data) as HostMetrics), machine: h.machine })),
         ...(watched ? { watched } : {}),
       };
-    },
+    }),
 
     /** Числа Host за минуту от машины: строка ряда. Первое число машины заводит сверку картины на часах флота: дальше она идёт сама. */
-    async "obs.metrics"(i: HostMetrics, ctx) {
+    handle(obsMetrics, async (i, ctx) => {
       const machine = machineOf(ctx.who.addr)!;
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO hosts (machine, at, data) VALUES (?, ?, ?)", machine, i.at, JSON.stringify(i));
       await ensure(ctx.env, ctx.fleet, { id: WATCH, kind: WATCH, every: WATCH_MS });
       return {};
-    },
+    }),
 
-    async "obs.series"(i: { machine: string; since?: number; until?: number; limit?: number }, ctx) {
+    handle(obsSeries, async (i, ctx) => {
       if (!ctx.who.admin && !ctx.who.machines.includes(i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
       const rows = await db(ctx.env, ctx.fleet).all<{ data: string }>(
         "SELECT data FROM (SELECT at, data FROM hosts WHERE machine = ? AND at >= ? AND at < ? ORDER BY at DESC LIMIT ?) ORDER BY at",
         i.machine, i.since ?? 0, i.until ?? Number.MAX_SAFE_INTEGER, Math.min(i.limit ?? 1440, 10_080),
       );
       return { rows: rows.map((r) => JSON.parse(r.data) as HostMetrics) };
-    },
+    }),
 
-    async "obs.report"(i: { part: string; level: "warn" | "error"; msg: string; stack?: string; data?: unknown }, ctx) {
+    handle(obsReport, async (i, ctx) => {
       const now = Date.now();
       await db(ctx.env, ctx.fleet).batch([
         ["INSERT INTO reports (at, part, level, msg, stack, data, who) VALUES (?, ?, ?, ?, ?, ?, ?)", now, i.part, i.level, i.msg, i.stack ?? null, i.data === undefined ? null : JSON.stringify(i.data), ctx.who.addr],
@@ -222,6 +245,6 @@ export const obs: Module = {
       if (i.level === "error") ctx.log.error(i.msg, fields);
       else ctx.log.warn(i.msg, fields);
       return {};
-    },
-  },
+    }),
+  ],
 };

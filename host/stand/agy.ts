@@ -31,6 +31,12 @@ export class FakeAgy extends FakeHeld {
   noCancel = false;
   /** номер идущего session/prompt: ответ на него — конец хода */
   private turn: number | string | undefined;
+  /** на session/set_model процесс молчит: ответы — по releaseModel() */
+  holdModel = false;
+  private heldModel: Array<number | string> = [];
+  /** на session/new процесс молчит, как настоящий в ожидании серверов инструментов: ответ — по releaseNew() */
+  holdNew = false;
+  private heldNew: Array<number | string> = [];
   private answers = new Map<string, (r: { result?: any; error?: Msg["error"] }) => void>();
   private seq = 0;
 
@@ -74,12 +80,12 @@ export class FakeAgy extends FakeHeld {
     if (m.method === "initialize") this.reply(m.id, { protocolVersion: 1, agentInfo: { name: "antigravity", version: this.version }, agentCapabilities: { loadSession: true } });
     else if (m.method === "session/new") {
       this.sid = randomUUID();
-      this.reply(m.id, { sessionId: this.sid });
+      this.holdNew ? void this.heldNew.push(m.id) : this.reply(m.id, { sessionId: this.sid });
     } else if (m.method === "session/resume") {
       if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to read session ${p.sessionId}: conversation not found`);
       this.sid = String(p.sessionId);
       this.reply(m.id, {});
-    } else if (m.method === "session/set_model") this.reply(m.id, {});
+    } else if (m.method === "session/set_model") this.holdModel ? void this.heldModel.push(m.id) : this.reply(m.id, {});
     else if (m.method === "session/prompt") {
       this.prompts.push(p);
       this.turn = m.id;
@@ -127,6 +133,24 @@ export class FakeAgy extends FakeHeld {
     const id = this.turn;
     this.turn = undefined;
     this.reply(id, { stopReason, ...(usage ? { usage } : {}) });
+  }
+
+  /** Ход кончился ошибкой: на идущий session/prompt — ошибка JSON-RPC. */
+  crash(message: string): void {
+    if (this.turn === undefined) throw new Error(`${this.id}: хода нет — завершать нечего`);
+    const id = this.turn;
+    this.turn = undefined;
+    this.fail(id, -32603, message);
+  }
+
+  /** Ответить на все session/set_model, на которые процесс молчал. */
+  releaseModel(): void {
+    for (const id of this.heldModel.splice(0)) this.reply(id, {});
+  }
+
+  /** Ответить на session/new, на который процесс молчал. */
+  releaseNew(): void {
+    for (const id of this.heldNew.splice(0)) this.reply(id, { sessionId: this.sid });
   }
 
   /** Вопрос о разрешении: ответ клиента — выбор варианта или отмена. */

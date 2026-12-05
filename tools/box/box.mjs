@@ -3,8 +3,9 @@
 //   node tools/box/box.mjs              поднять и держать: печатает адрес страницы со входом; Ctrl+C — снять
 // Что поднимается: платформа и службы (wrangler dev на этом компьютере, свои порты и своя папка данных), страница из web/dist,
 // хранилище — локальный R2 служб и вход в него по подписанным ссылкам (tools/box/storage),
-// машины m1 и m2: сборка Host уходит в каталог флота шагом «машины» выкладки, ставит и держит Host служба машины из этой же сборки;
-// claude — настоящий, из пакета SDK; поддельная модель — ключ провайдера «box». У машин включён порт обращений служб компьютера.
+// машины m1 и m2: сборка уходит в каталог флота шагом «машины» выкладки, ставит и держит Host служба машины из этой же сборки;
+// программы — Node, claude, agy — настоящие и приходят машинам тем же планом, под систему этого компьютера, из кэша сборщика
+// (tools/build/programs.mjs); поддельная модель — ключ провайдера «box». У машин включён порт обращений служб компьютера.
 // Снаружи коробка читает одно: описание клиента Claude Code по его публичному адресу https — на шаге «вход внешнего клиента».
 // Команда получает: SB2_DEV — папка настроек (адрес флота, пропуск устройства cli), SB2_KEY, SB2_MODEL, SB2_SWITCH — ключ и модели коробки.
 // Сбой подъёма или красная команда — хвосты журналов частей. Папка коробки dist/box/<номер процесса> после зелёной команды убирается.
@@ -32,10 +33,7 @@ const FLEET = "box", DEVICE = "cli", MACHINES = ["m1", "m2"], KEY = "box";
 const history = process.env.SB2_BOX_CH ? new URL(process.env.SB2_BOX_CH) : null;
 // sites — своих поддоменов на одном компьютере нет: сайт флота в коробке выкладывается и хранится (его читает служба документов),
 // но адрес его не открывается — шаги, которым нужна страница сайта, здесь не идут
-// харнес agy — настоящая программа: коробка её не качает, а получает файл в SB2_BOX_AGY (закреплённый выпуск — host/src/agy.ts);
-// без него сессий на аккаунтах Antigravity в коробке нет
-const agy = process.env.SB2_BOX_AGY;
-const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"]), ...(agy ? [] : ["agy"])].join(" ");
+const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"])].join(" ");
 const ACCOUNTS = ["a", "b"];
 const DIALECTS = ["openai", "meta"];
 const UP_MS = 60_000; // предел подъёма одной части
@@ -79,7 +77,7 @@ function start(name, file, args, env, stdin = "ignore") {
 /** Служба машины на переднем плане. После обновления себя она выходит с кодом 3: в системе её поднимает ОС, здесь — коробка. */
 function keep(name, bin, home, gitconfig) {
   // общий файл настроек git машины — коробки: в нём подмена адреса GitHub на репозиторий с диска
-  const child = start("keeper-" + name, bin, ["run"], { SB_HOME: home, GIT_CONFIG_GLOBAL: gitconfig, ...(agy ? { SB_AGY: agy } : {}) });
+  const child = start("keeper-" + name, bin, ["run"], { SB_HOME: home, GIT_CONFIG_GLOBAL: gitconfig });
   child.on("exit", (code) => { if (code === 3 && !down) keep(name, bin, home, gitconfig); });
 }
 const tails = () => [...new Set(parts.map((p) => p.name)), "model"].filter((name) => fs.existsSync(path.join(state, name + ".log"))).map((name) => `── ${name}\n${fs.readFileSync(path.join(state, name + ".log"), "utf8").split("\n").slice(-12).join("\n")}`).join("\n");
@@ -155,7 +153,7 @@ async function up() {
   const defs = { state, key: KEY, model: MODELS[0].id, machines: MACHINES };
   const gitconfig = github.seed(state, { "factory.json": JSON.stringify(definition(defs), null, 2), [`${queue.FOLDER}/factory.json`]: JSON.stringify(queue.definition(defs), null, 2), [`${queue.FOLDER_ONE}/factory.json`]: JSON.stringify(queue.definition(defs, 1), null, 2), [`${docs.FOLDER}/factory.json`]: JSON.stringify(docs.definition(defs), null, 2), [`${checks.FOLDER}/factory.json`]: JSON.stringify(checks.definition(defs), null, 2) });
   await call("github.setup", { code: "box" }, admin);
-  await call("prefs.set", { scope: "fleet", name: "profiles.repos", value: [github.REPO] }, admin);
+  await call("repos.set", { repos: [github.REPO] }, admin);
   // сборка идёт в каталог флота тем же шагом, которым её доводит выкладка; машины ставит и держит служба машины из этой сборки
   // шаг идёт рядом, коробку не останавливая: её двойник модели и соединения со службами живут в этом же процессе
   const rolled = await new Promise((done) => spawn(process.execPath, [path.join(root, "tools/deploy/machines.mjs"), FLEET, DEVICE], { cwd: root, stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, SB2_DEV: dev } }).on("exit", done));
@@ -166,7 +164,7 @@ async function up() {
     const home = path.join(state, m);
     fs.mkdirSync(home, { recursive: true });
     fs.writeFileSync(path.join(home, "machine.key"), (await call("redeem", { invite: (await call("invite", { addr: "@" + m }, admin)).invite })).key + "\n");
-    fs.writeFileSync(path.join(home, "keeper.json"), JSON.stringify({ base, machine: m, node: process.execPath }));
+    fs.writeFileSync(path.join(home, "keeper.json"), JSON.stringify({ base, machine: m }));
     // у каждой машины свой файл службы: обновляя себя, она подменяет именно его
     const bin = path.join(home, win ? "keeper.exe" : "keeper");
     fs.copyFileSync(path.join(root, "dist/builds", String(build), win ? "keeper-windows-amd64.exe" : "keeper-linux-amd64"), bin);
@@ -180,7 +178,7 @@ async function up() {
   // два аккаунта Claude: их адрес — тот же двойник модели, он узнаёт аккаунт по токену без ключа провайдера
   for (const a of ACCOUNTS) await call("keys.set", { name: `${a}@box.test`, protocol: "claude", base: `http://127.0.0.1:${pModel}`, value: `sk-ant-oat01-box-${a}-0000000000000000` }, admin);
   // два аккаунта Antigravity: вход меняет и вызовы принимает тот же двойник (язык Antigravity), аккаунт он узнаёт по токену
-  if (agy) for (const a of ACCOUNTS) await call("keys.set", { name: `${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
+  for (const a of ACCOUNTS) await call("keys.set", { name: `${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
   await call("project.set", { project: "box", name: "Коробка", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: queue.PROJECT, name: "Очередь", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"] }, admin);

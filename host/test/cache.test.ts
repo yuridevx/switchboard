@@ -1,12 +1,12 @@
 // Эталоны: «ход с ответом» (ядро), кэш разговора и сжатие при простое (хозяин пары «провайдер · модель»).
 // Источник — дизайны «Сжатие при простое», «Аккаунты и модели» и «Свободная смена модели» (эталоны 11–13).
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { make as accounts } from "../src/modules/accounts/accounts.ts";
+import { make as model, MODEL_MODULE } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { stand, until, type Stand } from "../stand/index.ts";
+import { seed, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -39,9 +39,9 @@ const ORCA = [{ id: "grok-4.5", window: 200_000, protocol: "openai" }];
 
 /** Стенд с хозяином пары: каталог Claude и провайдер orca; cache — срок кэша на ключе orca, минуты. */
 async function fleet(o: { home?: string; sessions?: Array<{ callsign: string; spec: Record<string, unknown> }>; cache?: number } = {}): Promise<void> {
-  st = await stand({ modules: [accounts()], ...(o.home ? { home: o.home } : {}), ...(o.sessions ? { sessions: o.sessions as never } : {}), start: false });
-  st.services.handlers["keys.list"] = () => ({ keys: [{ name: "orca", protocol: "openai", at: 1, tail: "tail" }] });
-  st.services.handlers["keys.value"] = () => ({ value: "sk-orca", protocol: "openai", base: "https://api.orca.example", ...(o.cache ? { cache: o.cache } : {}) });
+  st = await stand({ modules: [model()], ...(o.home ? { home: o.home } : {}), ...(o.sessions ? { sessions: o.sessions as never } : {}), start: false });
+  // срок кэша — настройка ключа в списке ключей флота: значения ключа Host не читает
+  st.services.handlers["keys.list"] = () => ({ keys: [{ name: "orca", protocol: "openai", at: 1, tail: "tail", base: "https://api.orca.example", ...(o.cache ? { cache: o.cache } : {}) }] });
   st.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "claude" ? CATALOG : ORCA });
   await st.kernel.start();
 }
@@ -49,9 +49,8 @@ const open = (spec: Record<string, unknown> = { key: "claude", model: FABLE }) =
 /** Запись хозяина пары до старта Host: сессия прежнего Host с кэшем. */
 function before(at: number): { home: string; sessions: Array<{ callsign: string; spec: Record<string, unknown> }> } {
   const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
-  mkdirSync(join(home, "store"), { recursive: true });
   const pair = { key: "claude", model: FABLE, protocol: "claude", window: 1_000_000 };
-  writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ sessions: { [CS]: { pair, cache: { at, size: 212_000, read: 205_598, ttl: 60 * MIN, model: FABLE } } } }));
+  seed(home, MODEL_MODULE, ({ sessions: { [CS]: { pair, cache: { at, size: 212_000, read: 205_598, ttl: 60 * MIN, model: FABLE } } } }));
   return { home, sessions: [{ callsign: CS, spec: { name: "site", cwd: join(home, "work"), key: "claude", model: FABLE } }] };
 }
 

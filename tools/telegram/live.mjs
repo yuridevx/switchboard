@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { httpTransport } from "@sb/protocol";
 import { passFile as passFileOf } from "../dev.mjs";
-import { ALONE, check, MACHINES, Refused } from "../fleet/harness.mjs";
+import { ALONE, check, Failed, MACHINES, Refused } from "../fleet/harness.mjs";
 import { account, Api, dev, lastId, newer, note, notes, reactions } from "./tg.mjs";
 
 const TESTER = "~tester@fleet.test";
@@ -66,7 +66,7 @@ await check(async (t) => {
     const sent = await t.must("reach.send", { to: owner, title: "Проверка темы", text: w, callsign: pen.callsign, force: true });
     const got = await t.wait(`сообщение «${w}» в группе`, () => newer(c1, group, (m) => !m.out && (m.message ?? "").includes(w), { after: last }), () => `в группе его нет; отправлено устройствам: ${sent.devices.length}`);
     topicId = got.replyTo?.replyToTopId ?? got.replyTo?.replyToMsgId ?? 0;
-    if (!topicId) throw new Error("сообщение пришло не в тему");
+    if (!topicId) throw new Failed("сообщение пришло не в тему");
     return `тема ${topicId}, отправлено устройствам: ${sent.devices.length}`;
   });
 
@@ -79,7 +79,7 @@ await check(async (t) => {
     }
     const link = (await c1.invoke(new Api.messages.ExportChatInvite({ peer: group, expireDate: Math.floor(Date.now() / 1000) + 3600, usageLimit: 5 }))).link;
     const hash = /(?:\+|joinchat\/)([A-Za-z0-9_-]+)$/.exec(link)?.[1] ?? "";
-    if (!hash) throw new Error("ссылка-приглашение не того вида");
+    if (!hash) throw new Failed("ссылка-приглашение не того вида");
     try {
       const res = await c2.invoke(new Api.messages.ImportChatInvite({ hash }));
       invited = res.chats[0];
@@ -92,7 +92,7 @@ await check(async (t) => {
     let seen = "";
     // реакция отказа — слово самого бота: сообщение разобрано и отклонено. Она и есть барьер: после неё до сессии уже ничего не пойдёт
     await t.wait("реакция отказа 👎 на сообщение постороннего", async () => (seen = await reactions(c2, invited, m.id)).includes("👎"), () => `реакция: «${seen}»`);
-    if (JSON.stringify(await pen.records()).includes(w)) throw new Error("сообщение постороннего дошло до сессии");
+    if (JSON.stringify(await pen.records()).includes(w)) throw new Failed("сообщение постороннего дошло до сессии");
     return "реакция 👎";
   });
 
@@ -117,10 +117,10 @@ await check(async (t) => {
       const last = await lastId(c2, bot);
       await c2.sendMessage(bot, { message: "/start " + code });
       const reply = await t.wait("ответ бота на код привязки", () => newer(c2, bot, (m) => !m.out, { after: last }));
-      if (!/Привязано/i.test(reply.message ?? "")) throw new Error("бот не подтвердил привязку: " + (reply.message ?? ""));
+      if (!/Привязано/i.test(reply.message ?? "")) throw new Failed("бот не подтвердил привязку: " + (reply.message ?? ""));
     }
     const me = await tester("whoami");
-    if (!me.machines.includes(t.machine)) throw new Error(`второй человек не достаёт до машины ${t.machine}: ${me.machines.join(",")}`);
+    if (!me.machines.includes(t.machine)) throw new Failed(`второй человек не достаёт до машины ${t.machine}: ${me.machines.join(",")}`);
     return `достаёт до машин: ${me.machines.join(", ")}`;
   });
 
@@ -153,7 +153,7 @@ await check(async (t) => {
     });
     // ход, стоявший на вопросе, дошёл до итога — и только тогда читается файл
     await first.s.ended();
-    if (!/ok/.test(await first.s.file(first.file))) throw new Error("файл не создан");
+    if (!/ok/.test(await first.s.file(first.file))) throw new Failed("файл не создан");
     return `ответ «${button.text}», файл создан`;
   });
 
@@ -172,9 +172,9 @@ await check(async (t) => {
     // первый ответ — как со страницы: запросом answer от устройства человека
     await tester("answer", { to: won.s.callsign, ask: won.ask.id, answer: { action: "allow" } });
     const said = await c2.invoke(new Api.messages.GetBotCallbackAnswer({ peer: bot, msgId: msg.id, data: msg.replyMarkup.rows.at(-1).buttons[0].data }));
-    if (!/уже ответили/.test(said.message ?? "")) throw new Error("ответ кнопки: " + JSON.stringify(said.message));
+    if (!/уже ответили/.test(said.message ?? "")) throw new Failed("ответ кнопки: " + JSON.stringify(said.message));
     await won.s.ended();
-    if (!/ok/.test(await won.s.file(won.file))) throw new Error("ход не пошёл с первым ответом: файла нет");
+    if (!/ok/.test(await won.s.file(won.file))) throw new Failed("ход не пошёл с первым ответом: файла нет");
     return `кнопка «${msg.replyMarkup.rows.at(-1).buttons[0].text}» → «${said.message}», файл создан`;
   });
 
@@ -198,7 +198,7 @@ await check(async (t) => {
     await t.must("reach.send", { to: TESTER, title: "Проверка", text: w, force: true });
     const mark = await t.wait(`сообщение «${w}» в чате`, () => newer(c2, bot, (m) => !m.out && (m.message ?? "").includes(w), { after: last }));
     const between = (await c2.getMessages(bot, { limit: 15 })).filter((m) => !m.out && m.id > last && m.id < mark.id && m.replyMarkup?.rows?.length);
-    if (between.length) throw new Error("вопрос ушёл в чат при открытой странице");
+    if (between.length) throw new Failed("вопрос ушёл в чат при открытой странице");
     return "до сообщения-барьера сообщений с кнопками в чате нет";
   });
 }, { title: "Telegram", slug: "tg", away: true, lane: ALONE, machine: process.argv[4] ?? MACHINES[1] });

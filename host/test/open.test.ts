@@ -9,10 +9,9 @@ import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { HISTORY_HEAD, ok, visible, type TalkRecord } from "@sb/protocol";
 import { sha256 } from "../src/modules/files/contract.ts";
-import { make as accounts } from "../src/modules/accounts/accounts.ts";
+import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as points } from "../src/modules/points/points.ts";
-import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -72,17 +71,35 @@ async function blobs(fixed?: Buffer): Promise<{ url: string; seen: Array<{ metho
 const G1 = "g1@example.com";
 const GEMINI = { key: "gemini", model: "gemini-4-neon-high" };
 
-/** Стенд с аккаунтом Antigravity в записи машины и у служб, каталогом провайдера gemini; модули чата, аккаунтов, прокси и точек. */
+/** Стенд с аккаунтом Antigravity у служб, каталогом провайдера gemini; модули чата, «модель сессии» и точек. */
 async function geminiStand(): Promise<Stand> {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-  mkdirSync(join(home, "store"), { recursive: true });
-  writeFileSync(join(home, "store", "host-accounts.json"), JSON.stringify({ machine: { accounts: { [G1]: { ok: true, kind: "gemini", limits: {} } } } }));
-  const s = await stand({ home, modules: [chat(), accounts(), proxy(), points()] });
+  const s = await stand({ home, modules: [chat(), model(), points()] });
   s.services.handlers["keys.list"] = () => ({ keys: [{ name: G1, protocol: "gemini", at: 1, tail: "tail" }] });
   s.services.handlers["keys.models"] = () => ({ models: [{ id: GEMINI.model, window: 1_000_000 }] });
-  s.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [] } });
   return s;
 }
+
+describe("снятие сессии и посредник", () => {
+  // чьё: тикет pmx6r0757-261, п. 1 (дизайн «посредник — часть машины», блок «канал»): снятие считается законченным только после ответа посредника на снимок
+  it("session.remove не отвечает, пока посредник не ответил на снимок без этой сессии", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s } = await st.open("site");
+    const serial = s.rec.serial;
+    let release!: () => void, seen = 0, replied = false;
+    const held = new Promise<void>((r) => (release = r));
+    st.proxy.handlers["proxy.sessions"] = async (f: any) => {
+      if (!f.sessions.some((x: any) => x.serial === serial)) (seen++, await held);
+      return { seats: f.sessions.map((x: any) => ({ serial: x.serial })) };
+    };
+    const done = st.request("session.remove", { to: CS }, PULT).then((r) => ((replied = true), r));
+    await until(() => seen > 0, "снимок без сессии у посредника");
+    expect(replied).toBe(false);
+    release();
+    expect((await done).ok).toBe(true);
+    expect(st.kernel.sessions.has(CS)).toBe(false);
+  });
+});
 
 describe("копия своей памятью харнеса", () => {
   // чьё: код — копия сессии этой машины (sessions.ts, openFrom и keptUpto); дизайн «Gemini во флоте: один разговор, любые харнесы», эталон 10
@@ -109,6 +126,28 @@ describe("копия своей памятью харнеса", () => {
     expect(st.sdk.of(CS)).toHaveLength(1);
     expect(s.state).toBe("idle");
     expect(recordsOf(st, T).map((r) => r.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  // чьё: тикет pmx6r0757-223 (hostcore-session-10) — очищенный разговор копии не возвращается
+  it("копия → очистка → остановка до первого хода → запуск: разговор пустой, не копия снова", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s } = await st.open("site");
+    await talk(st, ["Почини меню"]);
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).ok).toBe(true);
+    const copy = st.kernel.sessions.get("copy@laptop")!;
+    expect(st.sdk.last("copy@laptop")!.options).toMatchObject({ resume: s.rec.sessionId, forkSession: true });
+    // /clear: харнес начал свой разговор заново
+    const fresh = "11111111-2222-4333-8444-555555555555";
+    st.proc("copy@laptop").send({ type: "system", subtype: "init", session_id: fresh, model: "m" });
+    await until(() => copy.rec.sessionId === fresh, "новый разговор харнеса в записи");
+    // до первого хода файла нового разговора у харнеса нет
+    (st.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (name === "getSessionInfo" ? undefined : name === "getSessionMessages" ? [] : {}) });
+    expect((await st.request("session.stop", { to: "copy@laptop" }, PULT)).ok).toBe(true);
+    expect((await st.request("session.start", { to: "copy@laptop" }, PULT)).ok).toBe(true);
+    await until(() => copy.state === "idle" && st!.sdk.of("copy@laptop").length === 2, "копия запущена снова");
+    const options = st.sdk.last("copy@laptop")!.options as Record<string, unknown>;
+    expect([options.sessionId, options.resume, options.forkSession]).toEqual([fresh, undefined, undefined]);
+    expect(copy.rec.fork).toBeUndefined();
   });
 
   // чьё: код — копия целиком: имя источника с первым свободным номером, если не названо (sessions.ts, openFrom)
@@ -271,11 +310,9 @@ describe("открытие из точки архива", () => {
     expect(readFileSync(join(back, "a.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("v2 — правка до точки\n");
     // память точки — в месте, которое назвал движок для новой папки
     expect(readFileSync(join(memoryDir(back), `${sid}.jsonl`), "utf8")).toBe(text);
-    // чьё: код — «прежние копии того же разговора в памяти других папок уходят в сторону: харнес находит разговор по номеру во всех папках и взял бы старую» (engine/memory.ts, memoryPlace)
-    expect(existsSync(memory)).toBe(false);
-    const aside = readdirSync(memoryDir(s.rec.cwd)).filter((n) => n.startsWith(`${sid}.jsonl.aside-`));
-    expect(aside).toHaveLength(1);
-    expect(readFileSync(join(memoryDir(s.rec.cwd), aside[0]!), "utf8")).toBe(later);
+    // чьё: тикет pmx6r0757-63, изменение 5 — прежние копии того же разговора в памяти других папок удаляются: харнес находит разговор
+    // по номеру во всех папках и взял бы старую (engine/memory.ts, memoryPlace)
+    expect(readdirSync(memoryDir(s.rec.cwd)).filter((n) => n.startsWith(sid))).toEqual([]);
     const raised = st.kernel.sessions.get(CS)!;
     await until(() => raised.state === "idle", "поднятая сессия готова");
     expect(st.sdk.last(CS)!.options).toMatchObject({ resume: sid, forkSession: true });
@@ -296,7 +333,7 @@ describe("открытие из точки архива", () => {
       { talk: "t-old", seq: 5, at: 5, session: "docs@server", kind: "out", harness: "claude", model: "claude-fable-5-2", parts: [{ t: "text", text: "Запомнил ЯШМА" }] },
       { talk: "t-old", seq: 6, at: 6, session: "docs@server", kind: "end", stop: "done" },
     ];
-    st.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: said.filter((r) => r.talk === f.talk), more: false });
+    st.services.handlers["session.history"] = (f: any) => ({ talk: f.talk, records: said.filter((r) => r.talk === f.talk), cut: false });
     // точку сняла сессия Claude Code: в документе ключа нет
     st.services.handlers["points.get"] = (f) => ({
       session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },
@@ -392,5 +429,17 @@ describe("открытие из точки архива", () => {
     expect(r).toMatchObject({ ok: true, result: { point: expect.stringMatching(/^p/), talk: s.rec.talk, seq: s.rec.seq } });
     expect(puts[0]).toMatchObject({ talk: s.rec.talk, seq: s.rec.seq });
     expect(s.state).toBe("stopped");
+  });
+});
+
+// чьё: устав — «у всех операций должен быть лимит» (слово пользователя 2 нояб.); предел тот же, что у вклада и старта модуля
+describe("модуль не вернулся из проверки документа", () => {
+  it("doc модуля не возвращается — session.open отказывает словом timeout за 12 с, сессии нет", async () => {
+    const stuck = { name: "stuck", doc: () => new Promise<void>(() => {}) };
+    st = await stand({ modules: [stuck] });
+    const asked = st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } }, PULT);
+    await st.clock.due(12_000);
+    expect(await asked).toMatchObject({ ok: false, error: "timeout" });
+    expect(st.kernel.sessions.has(CS)).toBe(false);
   });
 });

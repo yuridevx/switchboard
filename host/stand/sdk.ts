@@ -4,6 +4,7 @@
 import { join } from "node:path";
 import type { Options, SDKUserMessage, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import { PINNED } from "./pinned.ts";
+import replies from "./sdk-replies.json" with { type: "json" };
 import { marks, signal } from "./signal.ts";
 import { lineReader } from "./wire.ts";
 import type { Wire } from "./wire.ts";
@@ -59,7 +60,7 @@ export class FakeQuery {
     })();
   }
 
-  /** process id канала keeper: callsign сессии */
+  /** id процесса у держателя: постоянный номер сессии */
   get id(): string | undefined {
     return (this.proc as unknown as { id?: string } | null)?.id;
   }
@@ -99,10 +100,10 @@ export class FakeQuery {
         if (m.matcher && !new RegExp(`^(${m.matcher})$`).test(String(x.input.tool_name ?? ""))) continue;
         for (const h of m.hooks) out.push(await h(x.input, x.toolUseID, { signal: new AbortController().signal }));
       }
-      this.write({ $: "hook_result", id: x.id, result: out });
+      this.write({ type: "control_response", response: { request_id: x.id }, $: "hook_result", id: x.id, result: out });
     } else if (x.$ === "elicit") {
       const r = await o.onElicitation!(x.request, { signal: new AbortController().signal, requestId: x.id });
-      this.write({ $: "elicit_result", id: x.id, result: r });
+      this.write({ type: "control_response", response: { request_id: x.id }, $: "elicit_result", id: x.id, result: r });
     }
   }
 
@@ -111,7 +112,7 @@ export class FakeQuery {
     this.asking.set(x.toolUseID, abort);
     const r = await this.options.canUseTool!(x.tool, x.input, { ...x.opts, signal: abort.signal, toolUseID: x.toolUseID } as never);
     this.asking.delete(x.toolUseID);
-    this.write({ $: "permission", toolUseID: x.toolUseID, result: r });
+    this.write({ type: "control_response", response: { request_id: x.toolUseID }, $: "permission", toolUseID: x.toolUseID, result: r });
   }
 
   async *[Symbol.asyncIterator](): AsyncGenerator<any, void> {
@@ -163,6 +164,8 @@ export class FakeQuery {
   }
 }
 
+/** Ответы настоящего SDK по методам: запись с процесса claude 2.1.332 в коробке (SDK 0.3.332), длинные списки укорочены. */
+export const SDK_REPLIES: Record<string, unknown> = replies;
 const RECORDED = [
   "setModel", "applyFlagSettings", "getContextUsage", "supportedCommands", "supportedModels", "supportedAgents",
   "mcpServerStatus", "setPermissionMode", "listPermissionRules", "setMaxThinkingTokens", "toggleMcpServer", "reconnectMcpServer", "rewindFiles",
@@ -173,7 +176,7 @@ for (const name of RECORDED) {
   (FakeQuery.prototype as unknown as Record<string, unknown>)[name] = async function (this: FakeQuery, ...args: unknown[]) {
     this.calls.push({ name, args });
     signal();
-    return {};
+    return structuredClone(SDK_REPLIES[name] ?? {});
   };
 }
 
@@ -215,9 +218,12 @@ export class FakeSdk {
     return { code: 0, out: "" };
   };
 
+  /** позывной сессии по её постоянному номеру: ставит стенд */
+  who: (serial: string) => string | undefined = () => undefined;
+
   /** Все query() сессии по порядку запуска. */
   of(callsign: string): FakeQuery[] {
-    return this.queries.filter((q) => q.id === callsign);
+    return this.queries.filter((q) => q.id !== undefined && (this.who(q.id) ?? q.id) === callsign);
   }
 
   /** Нынешний query() сессии. */

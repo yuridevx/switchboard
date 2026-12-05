@@ -1,14 +1,20 @@
 // Вход платформы: адреса соединений, заведение флота и вход привязки для служб.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { fail, type Frame, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, parsePass, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
-import { type PlatformApi, ROUTES } from "./contract.ts";
+import { errFields, fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, NAME, parsePass, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
+import { type Audience, type PlatformApi, ROUTES } from "./contract.ts";
 import { type Drop, type Env, fleetStub, log, machineStub } from "./env.ts";
 
 export { FleetObject } from "./fleet.ts";
 export { MachineObject } from "./machine.ts";
 
-const NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+/** Имя в списке заведённых флотов? Одно чтение ключа с пределом; негодное имя — нет без чтения.
+ *  Сбой или молчание списка — исключение, а не «нет»: по «нет» вход отказывает насовсем. Копий списка код не держит. */
+export async function listed(env: Env, fleet: string): Promise<boolean> {
+  if (!NAME.test(fleet)) return false;
+  return (await within(env.FLEETS.get(fleet), READ_MS, "список флотов молчит")) !== null;
+}
 
 /** Отключить у объектов машин тех, кого отозвали или у кого сменился доступ. */
 async function dropAll(env: Env, fleet: string, d: Drop, extra: string[] = []): Promise<void> {
@@ -28,9 +34,9 @@ export async function clientDoc(f: typeof fetch, client: string, back: string): 
   }
   let doc: { client_id?: unknown; redirect_uris?: unknown; client_name?: unknown; client_uri?: unknown };
   try {
-    const res = await within(f(client, { headers: { accept: "application/json" } }), READ_MS, "описание клиента " + client + " молчит");
-    if (!res.ok) return { why: "описание клиента " + client + ": " + res.status };
-    doc = await res.json();
+    const got = await fetched(f, client, { headers: { accept: "application/json" } }, async (res) => (res.ok ? { doc: await res.json() } : { status: res.status }), READ_MS, "описание клиента " + client + " молчит");
+    if (!("doc" in got)) return { why: "описание клиента " + client + ": " + got.status };
+    doc = got.doc as typeof doc;
   } catch (e) {
     return { why: "описание клиента " + client + ": " + (e instanceof Error ? e.message : String(e)) };
   }
@@ -51,9 +57,12 @@ export async function clientDoc(f: typeof fetch, client: string, back: string): 
 /** Методы платформы для служб. Отдельной функцией — чтобы вызывать и из тестов; net — сеть (в тестах подменяется). */
 export function platformApi(env: Env, net: typeof fetch = fetch): PlatformApi {
   return {
+    exists: (fleet) => listed(env, fleet),
     async who(key, as) {
       const p = parsePass(key);
       if (!p) return { error: "bad_key", why: "пропуск не того вида" };
+      // имя флота из пропуска — чужое слово: адресом объекта оно становится только после «да» списка
+      if (!(await listed(env, p.fleet))) return { error: "bad_key", why: "пропуска нет" };
       return fleetStub(env, p.fleet).who(key, as);
     },
     async fleetCall(fleet, who: Who | null, frame: Frame): Promise<Reply> {
@@ -61,6 +70,8 @@ export function platformApi(env: Env, net: typeof fetch = fetch): PlatformApi {
       // у приёма приглашения флот — из самого приглашения
       const name = fleet || parsePass(frame.invite)?.fleet || "";
       if (!NAME.test(name)) return fail(frame.id ?? "", "bad_input", "флот не назван");
+      // неопознанный пришедший называет флот сам — приглашением: имя сверяется со списком; опознанного список уже назвал
+      if (!who && !(await listed(env, name))) return fail(frame.id ?? "", "bad_invite", "приглашения нет или оно уже принято");
       const before = frame.type === "revoke" || frame.type === "people.remove" ? (await fleetStub(env, name).machines()).map((m) => m.name) : [];
       // согласие OAuth: описание клиента сверяет вход — объект флота в сеть не ходит
       let doc: { name?: string; uri?: string } | null = null;
@@ -86,17 +97,22 @@ export function platformApi(env: Env, net: typeof fetch = fetch): PlatformApi {
       if (!machine) return frame.id ? fail(frame.id, "bad_input", "адресат — сессия, машина или keeper") : null;
       return machineStub(env, fleet, machine).deliver(fleet, machine, frame);
     },
-    async broadcast(fleet, frame, role) {
-      const machines = await fleetStub(env, fleet).machines();
+    async broadcast(fleet, frame, to) {
       const { id: _id, ...rest } = frame;
-      const sent = await Promise.all(machines.map((m) => machineStub(env, fleet, m.name).push({ ...rest, to: role === "keeper" ? keeperAddr(m.name) : machineAddr(m.name) }, role)));
+      const pages = to.includes("page") ? await fleetStub(env, fleet).tell(rest) : 0;
+      const roles = (["host", "keeper"] as const).filter((r) => to.includes(r));
+      // только страницам — объекты машин и их список не трогаются
+      const machines = roles.length ? await fleetStub(env, fleet).machines() : [];
+      const sent = await Promise.all(machines.map(async (m) =>
+        (await Promise.all(roles.map((role) => machineStub(env, fleet, m.name).push({ ...rest, to: role === "keeper" ? keeperAddr(m.name) : machineAddr(m.name) }, role)))).some(Boolean)));
       const told = machines.filter((_, i) => sent[i]).map((m) => m.name);
-      log.info("рассылка машинам", { fleet, type: frame.type, trace: frame.trace, role, n: told.length, of: machines.length });
+      log.info("рассылка", { fleet, type: frame.type, trace: frame.trace, role: to.join(","), n: told.length, of: machines.length, pages });
       return told;
     },
     online: (fleet, person) => fleetStub(env, fleet).online(person),
     alive: (fleet, kids) => fleetStub(env, fleet).alive(kids),
     fetch: (request) => route(request, env),
+    ownerOnly: async (fleet, person, name, machine) => fleetStub(env, fleet).ownerOnly(person, name, machine),
     machines: (fleet): Promise<MachineRow[]> => fleetStub(env, fleet).machines(),
     sessions: (fleet): Promise<SessionRow[]> => fleetStub(env, fleet).sessions() as Promise<SessionRow[]>,
     admins: (fleet) => fleetStub(env, fleet).admins(),
@@ -108,6 +124,9 @@ export class Platform extends WorkerEntrypoint<Env> implements PlatformApi {
   /** Проход соединений /f и /m от служб: тот же разбор адресов, что у входа Worker'а. */
   override fetch(request: Request) {
     return route(request, this.env);
+  }
+  exists(fleet: string) {
+    return platformApi(this.env).exists(fleet);
   }
   alive(fleet: string, kids: string[]) {
     return platformApi(this.env).alive(fleet, kids);
@@ -121,11 +140,14 @@ export class Platform extends WorkerEntrypoint<Env> implements PlatformApi {
   deliver(fleet: string, frame: Frame) {
     return platformApi(this.env).deliver(fleet, frame);
   }
-  broadcast(fleet: string, frame: Frame, role: "host" | "keeper") {
-    return platformApi(this.env).broadcast(fleet, frame, role);
+  broadcast(fleet: string, frame: Frame, to: Audience[]) {
+    return platformApi(this.env).broadcast(fleet, frame, to);
   }
   online(fleet: string, person: string) {
     return platformApi(this.env).online(fleet, person);
+  }
+  ownerOnly(fleet: string, person: string, name: string, machine: string) {
+    return platformApi(this.env).ownerOnly(fleet, person, name, machine);
   }
   machines(fleet: string) {
     return platformApi(this.env).machines(fleet);
@@ -138,16 +160,31 @@ export class Platform extends WorkerEntrypoint<Env> implements PlatformApi {
   }
 }
 
+/** Соединение с объектом флота или машины — только флоту из списка: имени нет — 404, список не ответил — 503; объект не трогается. */
+async function known(env: Env, fleet: string, go: () => Promise<Response>): Promise<Response> {
+  let yes: boolean;
+  try {
+    yes = await listed(env, fleet);
+  } catch (e) {
+    log.error("список флотов не ответил", { fleet, ...errFields(e) });
+    return json({ ok: false, error: "timeout" }, 503);
+  }
+  return yes ? go() : json({ ok: false, error: "not_found" }, 404);
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const parts = url.pathname.split("/").filter(Boolean);
     if (url.pathname === ROUTES.health) return json({ ok: true, part: "platform", digest: env.DIGEST });
-    if (url.pathname.startsWith(ROUTES.fleet) && parts.length === 2 && NAME.test(parts[1]!)) return fleetStub(env, parts[1]!).fetch(request);
-    if (url.pathname.startsWith(ROUTES.machine) && parts.length === 3 && NAME.test(parts[1]!) && NAME.test(parts[2]!)) return machineStub(env, parts[1]!, parts[2]!).fetch(request);
+    if (url.pathname.startsWith(ROUTES.fleet) && parts.length === 2) return known(env, parts[1]!, () => fleetStub(env, parts[1]!).fetch(request));
+    if (url.pathname.startsWith(ROUTES.machine) && parts.length === 3 && NAME.test(parts[2]!)) return known(env, parts[1]!, () => machineStub(env, parts[1]!, parts[2]!).fetch(request));
     if (url.pathname === ROUTES.boot && request.method === "POST") {
       if (!env.BOOT || request.headers.get("authorization") !== "Bearer " + env.BOOT) return json({ ok: false, error: "forbidden" }, 403);
       const body = (await request.json().catch(() => null)) as { fleet?: unknown; person?: unknown } | null;
       if (!body || typeof body.fleet !== "string" || !NAME.test(body.fleet) || kindOf(body.person) !== "person") return json({ ok: false, error: "bad_input", why: "тело { fleet, person: ~a@b.c }" }, 400);
+      // имя встаёт в список до объекта флота; запись повторяема — флот, заведённый раньше списка, вписывается повтором заведения
+      await within(env.FLEETS.put(body.fleet, "1"), READ_MS, "список флотов молчит");
+      log.info("имя в списке", { fleet: body.fleet });
       const r = await fleetStub(env, body.fleet).boot(body.fleet, body.person as string);
       if ("error" in r) return json({ ok: false, ...r }, 409);
       log.info("флот заведён", { fleet: body.fleet, from: body.person as string });

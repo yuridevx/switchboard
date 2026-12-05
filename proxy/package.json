@@ -1,0 +1,9 @@
+{
+  "name": "@sb/proxy",
+  "private": true,
+  "type": "module",
+  "bin": { "sb-proxy": "./src/main.ts" },
+  "scripts": { "start": "node src/main.ts", "test": "vitest run", "typecheck": "tsc --noEmit" },
+  "dependencies": { "@sb/protocol": "*" },
+  "devDependencies": { "@types/node": "24.19.2" }
+}

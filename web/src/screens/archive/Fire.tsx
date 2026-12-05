@@ -3,7 +3,7 @@ import { pointsList, sessionOpen, type ArchSession, type InputOf } from "@sb/pro
 import { Button, Checkbox, Group, Select, Stack, Text } from "@mantine/core";
 import { useState } from "react";
 import { api, sayError } from "../../api.ts";
-import { Failed, useCall, useMachineName } from "../../common.tsx";
+import { Failed, useCall } from "../../common.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { sourceOf } from "./Raise.tsx";
@@ -39,7 +39,6 @@ export async function fireRun(list: ArchSession[], raise: (s: ArchSession) => Pr
 export function Fire({ machine, onClose }: { machine: string; onClose: () => void }) {
   const machines = useFleet((f) => f.machines);
   const sessions = useFleet((f) => f.sessions);
-  const nameOf = useMachineName();
   const online = Object.values(machines).filter((m) => m.online).map((m) => m.name);
   const [target, setTarget] = useState<string | null>(online[0] ?? null);
   const arch = useCall(pointsList, { machine });
@@ -66,7 +65,7 @@ export function Fire({ machine, onClose }: { machine: string; onClose: () => voi
   return (
     <Stack gap="sm">
       <Text size="sm">Сессии <span className="mono">{machine}</span> продолжатся на другой машине с последней точки архива. Сделанное после точки осталось на {machine}; когда она вернётся, её сессии надо будет убрать руками.</Text>
-      <Select label="Поднять на машине" data={online.map((m) => ({ value: m, label: nameOf(m) }))} value={target} onChange={setTarget} allowDeselect={false} error={!online.length ? "Машин на связи нет" : undefined} />
+      <Select label="Поднять на машине" data={online.map((m) => ({ value: m, label: m }))} value={target} onChange={setTarget} allowDeselect={false} error={!online.length ? "Машин на связи нет" : undefined} />
       {list.map((s) => (
         <Checkbox key={s.sid} checked={!off.includes(s.sid)} onChange={(e) => setOff(e.currentTarget.checked ? off.filter((x) => x !== s.sid) : [...off, s.sid])}
           label={<span><span className="mono">{s.callsign}</span> <span className="muted">· точка {ago(s.last)}</span></span>} />

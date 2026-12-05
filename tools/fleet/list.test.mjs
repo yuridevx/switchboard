@@ -15,7 +15,7 @@ test("живой флот после слияния: идут только ст�
   const got = select(list, { place: FLEET });
   assert.ok(got.every((r) => words(r).includes(FLEET)));
   assert.deepEqual(names(got), names(list.filter((r) => words(r).includes(FLEET))));
-  assert.deepEqual(names(got).sort(), ["аккаунты и модели", "запросы", "уведомления", "ошибки на виду", "память флота", "связь сессий: правила после сжатия", "смена модели", "страница в браузере", "файлы сессии", "часы флота"].sort());
+  assert.deepEqual(names(got).sort(), ["аккаунты и модели", "запросы", "уведомления", "ошибки на виду", "память флота", "связь сессий: правила после сжатия", "смена модели", "страница в браузере", "страница узнаёт об изменении", "файлы сессии", "часы флота"].sort());
 });
 
 // чьё: решение развилки 1 дизайна — весь список на флоте остаётся ручным запуском
@@ -58,6 +58,11 @@ test("тихая строка не называет вторую машину", 
   for (const r of list.filter((x) => x[5] === QUIET)) assert.ok(!r[2].includes(SECOND), `${r[0]}: тихая, а называет вторую машину`);
 });
 
+// чьё: решение ведущей 4 дек. — в волне тихих сессия agy начинала ход без инструментов флота и индекса документов: 2 красных из 46 запусков main
+test("«движок agy: точки хода» идёт по одной, до волны тихих", () => {
+  assert.equal(list.find((r) => r[0] === "движок agy: точки хода")[5], ALONE);
+});
+
 // чьё: код — работа CI делит список между коробками (SB2_SHARD)
 test("доли: каждая выбранная строка попадает ровно в одну долю", () => {
   for (const [place, all] of [[BOX, false], [FLEET, false], [FLEET, true]]) {
@@ -67,4 +72,24 @@ test("доли: каждая выбранная строка попадает р
       assert.deepEqual(parts.flat().sort(), [...whole].sort(), `${place} на ${shards} долях`);
     }
   }
+});
+
+// чьё: факт — 10 зелёных запусков main 4 дек.: в одной доле с «выкладкой сборки» «часы флота» кончались через 189–194 с от начала списка,
+// потому что подмена Host начинает минуту первого числа машины заново; работа этой доли — до 300 с при пределе 420
+test("коробка Linux, две доли: «часы флота» идут не в той доле, где «выкладка сборки» подменяет Host", () => {
+  const share = (name) => [1, 2].find((shard) => names(select(list, { place: BOX, shard, shards: 2, lacks: boxLacks })).includes(name));
+  assert.notEqual(share("часы флота"), share("выкладка сборки"));
+});
+
+// чьё: решение ведущей 3 дек. — модель проверок движка agy меняется одной настройкой; незаданная переменная CI приходит пустой строкой
+test("модель движка agy: из SB2_AGY_MODEL; пустая строка — умолчание, а не имя модели", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const models = (value) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e",
+    `import { rows } from ${JSON.stringify(new URL("./list.mjs", import.meta.url).href)};
+     const agy = rows({ fleet: "f", device: "d", machine: "m", second: "s" }).filter((r) => r[3].SB2_HARNESS === "agy" || r[3].SB2_MOVE_MODEL);
+     console.log(JSON.stringify([...new Set(agy.map((r) => r[3].SB2_MODEL ?? r[3].SB2_MOVE_MODEL))]));`], { env: { ...process.env, SB2_AGY_MODEL: value }, encoding: "utf8" }));
+  assert.deepEqual(models("gemini-4-hydrogen-high"), ["gemini-4-hydrogen-high"]);
+  const byDefault = models("");
+  assert.equal(byDefault.length, 1);
+  assert.ok(byDefault[0].length > 0, "пустая строка стала именем модели");
 });

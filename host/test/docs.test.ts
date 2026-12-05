@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DOCS_BRIEF, READ_MS, type DocsFixed, type DocsLine, type DocsSkill } from "@sb/protocol";
+import { DOCS_BRIEF, READ_MS, Refusal, type DocsFixed, type DocsLine, type DocsSkill } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { BRIEF_SLOTS, make as docs, type Want } from "../src/modules/docs/docs.ts";
@@ -296,6 +296,54 @@ describe("сверка на ходу", () => {
     expect((await proc.point("PostToolBatch", {})).texts).toEqual(["Документы проекта изменились:\n- Закреплённое изменено (документ charter): Не автор\n  Срез проверяет другая сессия, не автор"]);
     expect(seen).toHaveLength(0);
   });
+
+  // чьё: правило владельца «без слепков» — папка скилов — плагин работающих сессий проекта, сбой у одной её не стирает
+  it("служба молчит на старте второй сессии проекта: файл скила, данный первой, на месте", async () => {
+    let silent = false;
+    const s = await fleet((f) => (silent ? new Promise(() => {}) : byTags(f)));
+    await s.open("a", { project: "site" });
+    expect(readFileSync(skillMd("deploy"), "utf8")).toContain(SKILL.text);
+    silent = true;
+    const opening = s.open("b", { project: "site" });
+    await until(() => s.services.of("doc.session").length === 2, "вопрос второй сессии службе документов");
+    await s.clock.due(READ_MS);
+    await opening;
+    expect(lines().filter((l) => l.level === "warn")).toMatchObject([{ callsign: "b@laptop", word: "timeout" }]);
+    expect(readFileSync(skillMd("deploy"), "utf8")).toContain(SKILL.text);
+  });
+
+  // чьё: шапка модуля — «следующий повод сверит заново»; поводом неудачного старта служит первая же граница хода
+  it("служба молчит на старте, затем отвечает: первый ход несёт индекс и «Теперь действует», скилы в папке и перечитаны; дальше без повода тихо", async () => {
+    let silent = true;
+    const s = await fleet((f) => (silent ? new Promise(() => {}) : byTags(f)));
+    const opening = s.open("coder", { project: "site" });
+    await until(() => s.services.of("doc.session").length === 1, "вопрос службе документов");
+    await s.clock.due(READ_MS);
+    const { q, proc } = await opening;
+    const seen = reloads(q);
+    silent = false;
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual(["# Сайт\n- charter — Устав фабрики", "Документы проекта изменились:\n- Теперь действует (документ charter): Не автор\n  Срез проверяет не та сессия, что его писала"]);
+    expect(readFileSync(skillMd("deploy"), "utf8")).toContain(SKILL.text);
+    await until(() => seen.length === 1, "плагины перечитаны");
+    expect(lines().filter((l) => l.why === "start")).toMatchObject([{ level: "info", callsign: ME, fixed: 1, skills: 1 }]);
+    const asked = s.services.of("doc.session").length;
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual([]);
+    expect(s.services.of("doc.session")).toHaveLength(asked);
+  });
+
+  // чьё: правило владельца «без слепков» — кадр «документы изменились» мог пройти, пока связи не было
+  it("связь с флотом принята заново: документ изменён без кадра — следующий ход спрашивает службу и несёт разницу", async () => {
+    let line = CHARTER;
+    const s = await fleet(() => ({ ...EMPTY, index: [HEAD, line] }));
+    const { proc } = await s.open("coder", { project: "site" });
+    await proc.point("UserPromptSubmit", prompt);
+    line = { ...CHARTER, rev: 2 };
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual([]);
+    expect(s.services.of("doc.session")).toHaveLength(1);
+    s.link.deliver({ type: "hello.ok" });
+    expect((await proc.point("UserPromptSubmit", prompt)).texts).toEqual(["Документы проекта изменились:\n- Изменён: charter — Устав фабрики"]);
+    expect(s.services.of("doc.session")).toHaveLength(2);
+  });
 });
 
 const CS = "design@laptop";
@@ -393,6 +441,35 @@ describe("документ — один файл на диске сессии", 
     expect(m.st.services.of("doc.store")[0]).toMatchObject({ doc: "d-grace", hash: sha(V) });
     // чужой позывной документ в эту папку не берёт
     expect(await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "drafts" }, PULT)).toMatchObject({ ok: false, error: "not_self" });
+  });
+
+  // чьё: решение совета группы «службы А» 3 дек. (svca-docs-1, часть Host): основание едет службе, её отказ — сессии
+  // чьё: журнал прода — doc.take с папкой, которую не завести (EACCES на mkdir), выключал модуль документов в сессии до перезапуска Host
+  it("взять в папку, которую не завести: отказ словом bad_dir, модуль документов в сессии включён — следующий doc.take проходит", async () => {
+    const m = await machine();
+    const V = "<!doctype html><title>Режим хвоста</title>";
+    m.blobs.set(sha(V), Buffer.from(V));
+    m.st.services.handlers["doc.get"] = () => ({ doc: { id: "d-grace", place: "fight", kind: "design", title: "Режим хвоста", state: "ok", hash: sha(V), rev: 4 }, md: "", total: 0 });
+    writeFileSync(join(m.st.dir, "занято"), "файл на месте папки");
+    expect(await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "занято/ref" }, CS)).toMatchObject({ ok: false, error: "bad_dir" });
+    expect((m.st.link.rows(CS).at(-1)!.row as { modulesFailed?: string[] }).modulesFailed).toBeUndefined();
+    expect(await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "drafts" }, CS)).toMatchObject({ ok: true, result: { path: "drafts/d-grace.html", rev: 4 } });
+  });
+
+  it("положить с основанием: base из doc.take уходит службе в doc.store; отказ службы stale доходит до сессии словом и с подсказкой", async () => {
+    const m = await machine();
+    const V = "<!doctype html><title>Режим хвоста</title><p>версия 4</p>";
+    m.blobs.set(sha(V), Buffer.from(V));
+    m.st.services.handlers["doc.get"] = () => ({ doc: { id: "d-grace", place: "fight", kind: "design", title: "Режим хвоста", state: "ok", hash: sha(V), rev: 4 }, md: "", total: 0 });
+    const took = (await m.st.request("doc.take", { to: CS, doc: "d-grace", dir: "drafts" }, CS)).result as { path: string; rev: number };
+    expect((await m.st.request("doc.put", { to: CS, path: took.path, why: "правка", base: took.rev }, CS)).ok).toBe(true);
+    expect(m.st.services.of("doc.store")[0]).toMatchObject({ doc: "d-grace", base: 4 });
+    // без основания поле службе не едет
+    await m.st.request("doc.put", { to: CS, path: took.path, why: "новый" }, CS);
+    expect(m.st.services.of("doc.store")[1]).not.toHaveProperty("base");
+    const HINT = "документ d-grace ушёл вперёд: последняя версия — 5. Возьми заново: doc_take";
+    m.st.services.handlers["doc.store"] = () => { throw new Refusal("stale", HINT); };
+    expect(await m.st.request("doc.put", { to: CS, path: took.path, why: "правка", base: took.rev }, CS)).toMatchObject({ ok: false, error: "stale", why: HINT });
   });
 
   // дизайн «Проверки вместо просьб» — чьё: слово пользователя 3 дек. (меру подбираем на парах «до → после»: нужен файл прежней версии)

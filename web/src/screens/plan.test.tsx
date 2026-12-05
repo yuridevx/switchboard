@@ -2,12 +2,14 @@
 // Сценарии плана тестов страницы — экраны: аккаунты Claude и провайдеры, «Новая сессия», ClickHouse, нажатие на уведомление.
 import { accountList, channelOf, CLAUDE, GEMINI, GEMINI_CHANNELS, keysList, keysModels, keysOrder, keysRoute, keysSet, ledgerRead, logQuery, profileList, sessionOpen, strategyGet, strategySet, WINDOWS, type Account, type Channel, type ChannelMode, type KeyRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
+import { reads } from "../reads.ts";
+import { pageDown, pageUp } from "../test-page.ts";
 import { columns, metersOf } from "../lib/accounts.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { NewForm } from "../shell/NewSession.tsx";
@@ -27,8 +29,8 @@ let mock: Mock;
 const At = () => { const l = useLocation(); return <output data-testid="at">{l.pathname}</output>; };
 // Mantine в режиме тестов (его штатный способ): без переходов; выпадающий список не прячется оттого, что в DOM без раскладки опорная кнопка «не видна»
 function page(ui: ReactNode, at = "/", path = "*") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider env="test"><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><At /><Steps /><Routes><Route path={path} element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+  reads.clear(); // каждая отрисовка страницы теста читает заново
+  return render(<MantineProvider env="test"><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}><At /><Steps /><Routes><Route path={path} element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
 }
 const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
 /** Подменить ответ одного запроса; остальное идёт в мок. */
@@ -46,13 +48,10 @@ const opened = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter(
 beforeEach(async () => {
   apiModule.connect();
   mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
+  await pageUp();
   localStorage.clear();
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
 
 describe("аккаунты Claude", () => {
   /** Строки аккаунтов Claude сверху вниз; строка по почте; рычаг канала по короткому имени. */
@@ -111,18 +110,18 @@ describe("аккаунты Claude", () => {
     expect(spy.mock.calls.some((c) => c[0] === ledgerRead)).toBe(false);
   });
 
-  it("2в · «Обновить лимиты» — одна машина спрашивает Claude заново обо всех аккаунтах, экран перечитывает числа", async () => {
+  it("2в · «Обновить лимиты» — служба ключей получает вопрос «заново», экран перечитывает числа; машину страница не выбирает", async () => {
     // источник: слово пользователя 16 нояб. — «нужна кнопка рефреша лимитов: я использовал ресет лимитов, а панель его не схватила»
     page(<Accounts part="accounts" />);
     await waitFor(() => expect(rows().length).toBeGreaterThan(0));
     const spy = vi.spyOn(apiModule.api, "call");
-    const asked = () => spy.mock.calls.filter((c) => (c[0] as { name: string }).name === "account.list").map((c) => c[1] as { to: string; fresh?: boolean });
+    const asked = () => spy.mock.calls.filter((c) => (c[0] as { name: string }).name === "account.list").map((c) => c[1] as { to?: string; fresh?: boolean });
     fireEvent.click(screen.getByRole("button", { name: "Обновить лимиты" }));
-    // сначала вопрос «заново», после ответа — обычное чтение чисел; машина одна и та же
+    // сначала вопрос «заново», после ответа — обычное чтение чисел; адреса машины в запросах нет
     await waitFor(() => expect(asked().length).toBe(2));
     expect(asked()[0]!.fresh).toBe(true);
     expect(asked()[1]!.fresh).toBeUndefined();
-    expect(new Set(asked().map((a) => a.to)).size).toBe(1);
+    expect(asked()).toEqual([{ fresh: true }, {}]);
   });
 
   it("2г · строка на каждый аккаунт флота; у годного — два рычага каналов по три режима, отмечен режим из ключа; негодный токен — без рычагов и последний", async () => {
@@ -192,7 +191,7 @@ describe("аккаунты Claude", () => {
     for (const c of fable) expect(mock.state.sessions[c]!.account).toBe(name);
   });
 
-  it("2ж · порядок строк в каждой секции — порядок ответа машины account.list; негодный токен — в конце", async () => {
+  it("2ж · порядок строк в каждой секции — порядок ответа службы account.list; негодный токен — в конце", async () => {
     // источник: слово пользователя 30 нояб. — сверху вниз в порядке траты; порядок считает машина, страница его только рисует
     let sent: string[] = [];
     remap("account.list", (r: { accounts: Account[] }) => {
@@ -458,7 +457,7 @@ describe("аккаунты Antigravity", () => {
     // окна ещё не видели: строки есть, чисел нет
     expect(metersOf({ kind: "gemini", limits: [] })).toEqual([{ week: undefined, five: undefined, parts: [{ ch: "gemini", used: 0 }] }, { week: undefined, five: undefined, parts: [{ ch: "3p", used: 0 }] }]);
     // аккаунт — ключ флота вида claude или gemini: каналы строки — по виду; ключ провайдера в строки не идёт
-    const key = (name: string, protocol: string, o: Partial<KeyRow> = {}): KeyRow => ({ name, protocol, at: 1, tail: "…", ...o });
+    const key = (name: string, protocol: KeyRow["protocol"], o: Partial<KeyRow> = {}): KeyRow => ({ name, protocol, at: 1, tail: "…", ...o });
     const cols = columns([key("c@b.c", "claude"), key("g@b.c", "gemini", { channels: { "3p": { mode: "off" } } }), key("orca", "anthropic")], [{ name: "g@b.c", kind: "gemini", ok: true, limits: gemini }]);
     expect(cols.map((c) => [c.name, c.kind, c.channels])).toEqual([["g@b.c", "gemini", { gemini: { mode: "auto" }, "3p": { mode: "off" } }], ["c@b.c", "claude", { fable: { mode: "auto" }, other: { mode: "auto" } }]]);
   });
@@ -598,7 +597,7 @@ describe("аккаунты Antigravity", () => {
     const next = await waitFor(() => apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "g-next", cwd: "~/projects/site", key: GEMINI, model: "gemini-4-neon-low" } }));
     expect(mock.state.sessions[next.callsign!]!.account).toBe(LAB);
     // аккаунты Antigravity в ответе машины — со своим видом и окнами обоих каналов; срок и темп — у каждой недели
-    const { accounts } = await waitFor(() => apiModule.api.call(accountList, { to: "@laptop" }));
+    const { accounts } = await waitFor(() => apiModule.api.call(accountList, {}));
     const lab = accounts.find((a) => a.name === LAB)!;
     expect(lab.kind).toBe(GEMINI);
     expect(lab.limits.map((l) => l.name).sort()).toEqual(["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"]);

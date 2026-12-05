@@ -1,0 +1,830 @@
+{
+ "getContextUsage": {
+  "categories": [
+   {
+    "id": "system_prompt",
+    "name": "System prompt",
+    "tokens": 1104,
+    "color": "promptBorder",
+    "kind": "used"
+   },
+   {
+    "id": "system_tools",
+    "name": "System tools",
+    "tokens": 6560,
+    "color": "inactive",
+    "kind": "used"
+   },
+   {
+    "id": "mcp_instructions",
+    "name": "MCP server instructions",
+    "tokens": 912,
+    "color": "green_FOR_SUBAGENTS_ONLY",
+    "kind": "used"
+   },
+   {
+    "id": "mcp_tools_deferred",
+    "name": "MCP tools (deferred)",
+    "tokens": 15884,
+    "color": "inactive",
+    "isDeferred": true,
+    "kind": "deferred"
+   },
+   {
+    "id": "system_tools_deferred",
+    "name": "System tools (deferred)",
+    "tokens": 6350,
+    "color": "inactive",
+    "isDeferred": true,
+    "kind": "deferred"
+   },
+   {
+    "id": "skills",
+    "name": "Skills",
+    "tokens": 2106,
+    "color": "warning",
+    "kind": "used"
+   },
+   {
+    "id": "autocompact_buffer",
+    "name": "Autocompact buffer",
+    "tokens": 33000,
+    "color": "inactive",
+    "kind": "buffer"
+   },
+   {
+    "id": "free_space",
+    "name": "Free space",
+    "tokens": 956318,
+    "color": "promptBorder",
+    "kind": "free"
+   }
+  ],
+  "totalTokens": 10682,
+  "maxTokens": 1000000,
+  "rawMaxTokens": 1000000,
+  "autocompactSource": "unknown-model",
+  "percentage": 1,
+  "gridRows": [
+   [
+    {
+     "color": "promptBorder",
+     "isFilled": true,
+     "categoryName": "System prompt",
+     "tokens": 1104,
+     "percentage": 0,
+     "squareFullness": 0.2208
+    },
+    {
+     "color": "inactive",
+     "isFilled": true,
+     "categoryName": "System tools",
+     "tokens": 6560,
+     "percentage": 1,
+     "squareFullness": 1
+    },
+    {
+     "color": "green_FOR_SUBAGENTS_ONLY",
+     "isFilled": true,
+     "categoryName": "MCP server instructions",
+     "tokens": 912,
+     "percentage": 0,
+     "squareFullness": 0.1824
+    }
+   ]
+  ],
+  "model": "box-1",
+  "memoryFiles": [],
+  "mcpTools": [
+   {
+    "name": "mcp__fleet__account_list",
+    "serverName": "fleet",
+    "tokens": 265,
+    "isLoaded": false
+   },
+   {
+    "name": "mcp__fleet__analytics_query",
+    "serverName": "fleet",
+    "tokens": 167,
+    "isLoaded": false
+   }
+  ],
+  "mcpInstructions": [
+   {
+    "serverName": "fleet",
+    "tokens": 912
+   }
+  ],
+  "agents": [],
+  "slashCommands": {
+   "totalCommands": 13,
+   "includedCommands": 13,
+   "tokens": 489
+  },
+  "skills": {
+   "totalSkills": 13,
+   "includedSkills": 13,
+   "tokens": 2106,
+   "skillFrontmatter": [
+    {
+     "name": "dataviz",
+     "source": "built-in",
+     "tokens": 482
+    },
+    {
+     "name": "update-config",
+     "source": "built-in",
+     "tokens": 236
+    },
+    {
+     "name": "keybindings-help",
+     "source": "built-in",
+     "tokens": 83
+    },
+    {
+     "name": "code-review",
+     "source": "built-in",
+     "tokens": 283
+    },
+    {
+     "name": "simplify",
+     "source": "built-in",
+     "tokens": 63
+    },
+    {
+     "name": "fewer-permission-prompts",
+     "source": "built-in",
+     "tokens": 64
+    },
+    {
+     "name": "schedule",
+     "source": "built-in",
+     "tokens": 154
+    },
+    {
+     "name": "claude-api",
+     "source": "built-in",
+     "tokens": 390
+    },
+    {
+     "name": "workflow-authoring",
+     "source": "built-in",
+     "tokens": 84
+    },
+    {
+     "name": "run",
+     "source": "built-in",
+     "tokens": 123
+    },
+    {
+     "name": "plugin-authoring",
+     "source": "built-in",
+     "tokens": 92
+    },
+    {
+     "name": "init",
+     "source": "built-in",
+     "tokens": 22
+    },
+    {
+     "name": "security-review",
+     "source": "built-in",
+     "tokens": 30
+    }
+   ]
+  },
+  "autoCompactThreshold": 967000,
+  "isAutoCompactEnabled": true,
+  "messageBreakdown": {
+   "toolCallTokens": 39,
+   "toolResultTokens": 94,
+   "attachmentTokens": 19200,
+   "assistantMessageTokens": 16,
+   "userMessageTokens": 74,
+   "redirectedContextTokens": 0,
+   "unattributedTokens": 0,
+   "toolCallsByType": [
+    {
+     "name": "Bash",
+     "callTokens": 39,
+     "resultTokens": 94
+    }
+   ],
+   "attachmentsByType": [
+    {
+     "name": "prompt_snapshot",
+     "tokens": 14765
+    },
+    {
+     "name": "skill_listing",
+     "tokens": 1739
+    },
+    {
+     "name": "deferred_tools_delta",
+     "tokens": 1096
+    },
+    {
+     "name": "mcp_instructions_delta",
+     "tokens": 870
+    },
+    {
+     "name": "agent_listing_delta",
+     "tokens": 441
+    },
+    {
+     "name": "hook_success",
+     "tokens": 116
+    },
+    {
+     "name": "remote_session_change",
+     "tokens": 61
+    },
+    {
+     "name": "environment",
+     "tokens": 59
+    },
+    {
+     "name": "model",
+     "tokens": 34
+    },
+    {
+     "name": "session_context",
+     "tokens": 10
+    },
+    {
+     "name": "date",
+     "tokens": 9
+    }
+   ]
+  },
+  "apiUsage": {
+   "input_tokens": 4130,
+   "output_tokens": 5,
+   "cache_creation_input_tokens": 0,
+   "cache_read_input_tokens": 0
+  }
+ },
+ "supportedCommands": [
+  {
+   "name": "deep-research",
+   "description": "Deep research harness — fan-out web searches, fetch sources, adversarially verify claims, synthesize a cited report. (dynamic workflow)",
+   "argumentHint": "",
+   "builtin": true
+  },
+  {
+   "name": "design",
+   "description": "Grant or revoke Claude agent access to your Design projects",
+   "argumentHint": "consent | revoke",
+   "builtin": true
+  },
+  {
+   "name": "design-sync",
+   "description": "Sync a React design system to Claude Design. Bundles the real component code (from Storybook or a bare package) and uploads it. Use when the user runs /design-sync or says \"sync my design system to Claude Design.\"",
+   "argumentHint": "[<project hint, e.g. \"Acme DS\">]",
+   "builtin": true
+  },
+  {
+   "name": "dataviz",
+   "description": "Use this skill whenever you are about to create ANY chart, graph, plot, dashboard, or data visualization, in ANY output medium — an HTML or React artifact, inline SVG, plotting code in any library (matplotlib, plotly, d3, Recharts, …), an image/PNG you will render and upload, or a chart shared into Slack. Read it BEFORE writing the first line of chart code, choosing chart colors, building a stat tile / meter / KPI row, or laying out a dashboard. When the destination is a first-party document connector (host-designated, never self-described) that renders live charts, hand it the rows (inline, or as an uploaded data file the chart cites) rather than a rendered PNG/SVG — a picture of a chart loses hover, data inspection and per-value comments. Produces visualizations that read as one system — elegant, accessible, consistent in light and dark — using a brand-neutral placeholder palette you swap for your own. Teaches a design-system-agnostic method: a form heuristic, a color formula with a runnable validator, mark specs, and interaction rules. A validated default palette is documented in `references/palette.md` — swap that file's values for your brand's. Triggers on: \"chart\", \"graph\", \"plot\", \"data viz\", \"visualization\", \"dashboard\", \"analytics\", \"visualize data\", \"categorical colors\", \"sequential / diverging palette\", \"stat tile\", \"sparkline\", \"heatmap\", \"legend\", \"axis\", \"tooltip\", \"chart colors\", \"color by series\".",
+   "argumentHint": "",
+   "builtin": true
+  },
+  {
+   "name": "update-config",
+   "description": "Use this skill to configure the Claude Code harness via settings.json. Automated behaviors (\"from now on when X\", \"each time X\", \"whenever X\", \"before/after X\") require hooks configured in settings.json - the harness executes these, not Claude, so memory/preferences cannot fulfill them. Also use for: permissions (\"allow X\", \"add permission\", \"move permission to\"), env vars (\"set X=Y\"), hook troubleshooting, or any changes to settings.json/settings.local.json files. Examples: \"allow npm commands\", \"add bq permission to global settings\", \"move permission to user settings\", \"set DEBUG=true\", \"when claude stops show X\". For simple settings like theme/model, suggest the /config command.",
+   "argumentHint": "",
+   "builtin": true
+  },
+  {
+   "name": "verify",
+   "description": "Verify that a code change actually does what it's supposed to by exercising it end-to-end and observing behavior — drive the affected flow, not just tests or typecheck. Run before committing nontrivial changes; bootstraps this repo's project verify skill if none exists yet. Don't invoke it on a diff that only touches tests, docs, or other code with no runtime surface to drive (a change to product source always has one) — there's nothing to observe.",
+   "argumentHint": "",
+   "builtin": true
+  }
+ ],
+ "supportedAgents": [
+  {
+   "name": "claude",
+   "description": "Catch-all for any task that doesn't fit a more specific agent. FleetView's default when no agent name is typed."
+  },
+  {
+   "name": "Explore",
+   "description": "Fast read-only search agent for locating code. Use it to find files by pattern (eg. \"src/components/**/*.tsx\"), grep for symbols or keywords (eg. \"API endpoints\"), or answer \"where is X defined / which files reference Y.\" Do NOT use it for code review, design-doc auditing, cross-file consistency checks, or open-ended analysis — it reads excerpts rather than whole files and will miss content past its read window. When calling, specify search breadth: \"quick\" for a single targeted lookup, \"medium\" for moderate exploration, or \"very thorough\" to search across multiple locations and naming conventions.",
+   "model": "inherit"
+  },
+  {
+   "name": "general-purpose",
+   "description": "General-purpose agent for researching complex questions, searching for code, and executing multi-step tasks. When you are searching for a keyword or file and are not confident that you will find the right match in the first few tries use this agent to perform the search for you."
+  },
+  {
+   "name": "Plan",
+   "description": "Software architect agent for designing implementation plans. Use this when you need to plan the implementation strategy for a task. Returns step-by-step plans, identifies critical files, and considers architectural trade-offs.",
+   "model": "inherit"
+  },
+  {
+   "name": "statusline-setup",
+   "description": "Use this agent to configure the user's Claude Code status line setting.",
+   "model": "sonnet"
+  }
+ ],
+ "mcpServerStatus": [
+  {
+   "name": "fleet",
+   "status": "connected",
+   "serverInfo": {
+    "name": "switchboard",
+    "version": "2"
+   },
+   "config": {
+    "type": "http",
+    "url": "http://127.0.0.1:20521/mcp"
+   },
+   "transport": "http",
+   "scope": "dynamic",
+   "source": "dynamic",
+   "tools": [
+    {
+     "name": "talk_find",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "session_history",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "session_open",
+     "annotations": {}
+    },
+    {
+     "name": "session_update",
+     "annotations": {}
+    },
+    {
+     "name": "session_stop",
+     "annotations": {}
+    },
+    {
+     "name": "session_start",
+     "annotations": {}
+    },
+    {
+     "name": "session_remove",
+     "annotations": {}
+    },
+    {
+     "name": "session_call",
+     "annotations": {}
+    },
+    {
+     "name": "message",
+     "annotations": {}
+    },
+    {
+     "name": "file_send",
+     "annotations": {}
+    },
+    {
+     "name": "site_publish",
+     "annotations": {}
+    },
+    {
+     "name": "session_rewind",
+     "annotations": {}
+    },
+    {
+     "name": "answer",
+     "annotations": {}
+    },
+    {
+     "name": "invite",
+     "annotations": {}
+    },
+    {
+     "name": "passes",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "revoke",
+     "annotations": {}
+    },
+    {
+     "name": "people_list",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "fleet_list",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "account_list",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "profile_list",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "profile_sync",
+     "annotations": {}
+    },
+    {
+     "name": "profile_view",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "points_save",
+     "annotations": {}
+    },
+    {
+     "name": "shell_run",
+     "annotations": {}
+    },
+    {
+     "name": "shell_wait",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "shell_kill",
+     "annotations": {}
+    },
+    {
+     "name": "shell_info",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "machine_journal",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "machine_metrics",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "keeper_state",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "part_restart",
+     "annotations": {}
+    },
+    {
+     "name": "builds_list",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "builds_deploy",
+     "annotations": {}
+    },
+    {
+     "name": "ledger_read",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "points_list",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "points_stats",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "points_delete",
+     "annotations": {}
+    },
+    {
+     "name": "reach_send",
+     "annotations": {}
+    },
+    {
+     "name": "prefs_get",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "prefs_set",
+     "annotations": {}
+    },
+    {
+     "name": "keys_list",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "keys_route",
+     "annotations": {}
+    },
+    {
+     "name": "keys_order",
+     "annotations": {}
+    },
+    {
+     "name": "keys_set",
+     "annotations": {}
+    },
+    {
+     "name": "keys_models",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "strategy_get",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "strategy_set",
+     "annotations": {}
+    },
+    {
+     "name": "strategy_bill",
+     "annotations": {}
+    },
+    {
+     "name": "analytics_query",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "analytics_state",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "log_query",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "obs_recent",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "obs_stats",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "obs_health",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "obs_series",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "site_remove",
+     "annotations": {}
+    },
+    {
+     "name": "site_get",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "site_db",
+     "annotations": {}
+    },
+    {
+     "name": "ticket_new",
+     "annotations": {}
+    },
+    {
+     "name": "ticket_list",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "ticket_set",
+     "annotations": {}
+    },
+    {
+     "name": "factory_apply",
+     "annotations": {}
+    },
+    {
+     "name": "factory_get",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "factory_pause",
+     "annotations": {}
+    },
+    {
+     "name": "hook_url",
+     "annotations": {}
+    },
+    {
+     "name": "doc_list",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "doc_get",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "doc_grep",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "doc_log",
+     "annotations": {
+      "readOnly": true
+     }
+    },
+    {
+     "name": "doc_put",
+     "annotations": {}
+    },
+    {
+     "name": "doc_take",
+     "annotations": {}
+    },
+    {
+     "name": "doc_remove",
+     "annotations": {}
+    },
+    {
+     "name": "doc_check",
+     "annotations": {}
+    }
+   ]
+  }
+ ],
+ "getStatus": {
+  "sections": [
+   {
+    "title": "Session",
+    "rows": [
+     {
+      "label": "Version",
+      "value": "2.1.332"
+     },
+     {
+      "label": "Session name",
+      "value": "Выполни шаги по порядку. Кроме них ничего не делай и не пиши."
+     },
+     {
+      "label": "Session ID",
+      "value": "8bf0d585-c524-4ae3-a6f5-1cf58b4bdf8b"
+     },
+     {
+      "label": "Session kind",
+      "value": "interactive"
+     },
+     {
+      "label": "cwd",
+      "value": "/tmp/sb2-rec-sdk-9f751b/rec-9f751b"
+     },
+     {
+      "label": "Auth token",
+      "value": "CLAUDE_CODE_OAUTH_TOKEN"
+     },
+     {
+      "label": "Anthropic base URL",
+      "value": "http://127.0.0.1:39869"
+     }
+    ]
+   },
+   {
+    "title": "Environment",
+    "rows": [
+     {
+      "label": "Model",
+      "value": "box-1"
+     },
+     {
+      "label": "MCP servers",
+      "value": "1 connected · /mcp"
+     },
+     {
+      "label": "Setting sources",
+      "value": "Command line arguments"
+     },
+     {
+      "label": "Managed settings (remote)",
+      "value": "not fetched — not available with a custom ANTHROPIC_BASE_URL"
+     },
+     {
+      "label": "Organization policy",
+      "value": "not fetched with a custom ANTHROPIC_BASE_URL"
+     },
+     {
+      "label": "Auto mode server",
+      "value": "Disabled"
+     }
+    ]
+   }
+  ]
+ },
+ "getHooksListing": {
+  "events": [],
+  "hooks": [],
+  "eventCatalog": [
+   {
+    "name": "PreToolUse",
+    "summary": "Before tool execution",
+    "supportsMatcher": true
+   },
+   {
+    "name": "PostToolUse",
+    "summary": "After tool execution",
+    "supportsMatcher": true
+   },
+   {
+    "name": "PostToolUseFailure",
+    "summary": "After tool execution fails",
+    "supportsMatcher": true
+   }
+  ],
+  "policy": {
+   "disabledByPolicy": false,
+   "managedOnly": false,
+   "pluginOnly": false,
+   "allDisabled": false,
+   "policyHookCount": 0
+  }
+ },
+ "listPermissionRules": {
+  "state": {
+   "rules": [],
+   "workspaceDirectories": [],
+   "originalCwd": "/tmp/sb2-rec-sdk-9f751b/rec-9f751b",
+   "managedOnly": false
+  }
+ },
+ "askSideQuestion": {
+  "response": "ок",
+  "synthetic": false
+ },
+ "mcpAuthenticate": {
+  "authUrl": "http://127.0.0.1:20521/consent?response_type=code&state=box",
+  "requiresUserAction": true,
+  "callbackExpected": true,
+  "redirectScheme": "localhost",
+  "state": "box",
+  "callbackPort": 58706
+ },
+ "getTaskOutput": {
+  "output": "stroka-odin\nstroka-dva\n",
+  "total_bytes": 23,
+  "truncated": false
+ }
+}

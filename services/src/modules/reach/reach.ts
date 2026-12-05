@@ -1,8 +1,8 @@
 // Связь с людьми: устройства человека вне страницы — подписки веб-пуша и чаты Telegram, записи одного вида.
 // Один запрос «позвать человека»: служба сама спрашивает платформу, на связи ли он; на связи — не шлёт.
 // Бот Telegram у каждого флота свой: его токен лежит в записях флота, вебхук приходит на адрес этого флота — общей для флотов записи нет.
-import { CALL_MS, errFields, type Frame, kindOf, type Logger, newId, Refusal, sha256hex } from "@sb/protocol";
-import { outbound } from "../../env.ts";
+import { CALL_MS, errFields, type Frame, kindOf, type Logger, newId, Refusal, sha256hex, reachSend, reachKey, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
+import { changed, outbound, handle } from "../../env.ts";
 import type { Deps, Env, Module, Platform } from "../../env.ts";
 import { log } from "../../env.ts";
 import { type Db, records } from "../../records.ts";
@@ -67,6 +67,12 @@ export interface Sender {
 const YOUNG_MS = 60_000;
 
 /** Один пуш одной подписке. Служба ответила «подписки нет» — устройство убирается, если подписка не только что записана. */
+/** Убрать мёртвые устройства — служба пушей или Telegram назвали подписку снятой, пропуск отозван: страницам «изменилось». */
+async function gone(c: Sender, ids: string[]): Promise<void> {
+  await db(c.env, c.fleet).batch(ids.map((id) => ["DELETE FROM devices WHERE id = ?", id]));
+  await changed(c, NAME);
+}
+
 async function push(c: Sender, d: Device, plain: Uint8Array): Promise<boolean> {
   const jwk = JSON.parse(c.env.VAPID_PRIVATE!) as JsonWebKey;
   const body = await encrypt(plain, unb64u(d.p256dh!), unb64u(d.auth!));
@@ -84,7 +90,7 @@ async function push(c: Sender, d: Device, plain: Uint8Array): Promise<boolean> {
   if (status >= 200 && status < 300) return true;
   // «подписки нет» только что записанной подписке — не снятие: служба пушей узнаёт новую подписку не сразу
   // (замер 3 дек.: 410 в первые секунды у 5 подписок из 17, та же подписка принята через 2–10 с)
-  if ((status === 404 || status === 410) && Date.now() - d.at >= YOUNG_MS) await db(c.env, c.fleet).run("DELETE FROM devices WHERE id = ?", d.id);
+  if ((status === 404 || status === 410) && Date.now() - d.at >= YOUNG_MS) await gone(c, [d.id]);
   c.log.warn("пуш не принят", { device: d.id, status, host: new URL(d.endpoint!).host, why: said });
   return false;
 }
@@ -142,7 +148,7 @@ async function tell(c: Sender, token: string, d: Device, n: Note, again = true):
     await store.run("DELETE FROM threads WHERE chat = ? AND callsign = ?", d.chat, n.callsign);
     if (again) return tell(c, token, d, n, false);
   }
-  if (a.error_code === 403) await store.run("DELETE FROM devices WHERE id = ?", d.id);
+  if (a.error_code === 403) await gone(c, [d.id]);
   c.log.warn("Telegram не принял сообщение", { device: d.id, why: a.description });
   return false;
 }
@@ -166,7 +172,6 @@ type TgButton = { id: string; from: TgUser; message?: TgMessage; data?: string }
 type TgUpdate = { message?: TgMessage; callback_query?: TgButton };
 
 const CODE = /^([a-z0-9][a-z0-9_-]{0,62})-([a-z0-9]{12,})$/i;
-const FLEET = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
 /** Личный чат: его номер положителен, у групп — отрицателен. */
 const isPrivate = (chat: number) => chat > 0;
 
@@ -200,11 +205,9 @@ async function senderOf(d: Db, platform: Platform, fleet: string, chat: number, 
 }
 
 /** Вебхук Telegram флота: код привязки делает чат устройством человека; сообщение в теме сессии уходит сессии кадром message; кнопка вопроса — кадром answer. */
-export async function telegram(req: Request, env: Env, exec: ExecutionContext, deps: Deps): Promise<Response> {
+export async function telegram(req: Request, env: Env, exec: ExecutionContext, deps: Deps, fleet: string): Promise<Response> {
   const wire: Wire = { fetch: deps.fetch ?? outbound, env };
   const platform: Platform = deps.platform ?? env.PLATFORM;
-  const fleet = new URL(req.url).pathname.split("/")[2] ?? "";
-  if (req.method !== "POST" || !FLEET.test(fleet)) return new Response(null, { status: 404 });
   const b = await botOf(env, fleet);
   if (!b) return new Response(null, { status: 404 });
   const token = b.token;
@@ -269,6 +272,7 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
         ["INSERT OR REPLACE INTO tg (chat, author, forum) VALUES (?, ?, ?)", chat, m.from?.id ?? 0, m.chat.is_forum ? 1 : 0],
         ["DELETE FROM codes WHERE code = ?", code[0]],
       ]);
+      await changed({ platform, fleet }, NAME);
       await bot(wire, token, "sendMessage", { chat_id: chat, text: `Привязано: ${row.person}` });
       log.info("чат Telegram привязан", { module: NAME, fleet, person: row.person });
       return done;
@@ -313,7 +317,7 @@ export async function sendTo(c: Sender, i: { to: string; title: string; text: st
   if (kids.length) {
     const alive = new Set(await c.platform.alive(c.fleet, kids));
     const dead = devices.filter((x) => x.kid && !alive.has(x.kid));
-    if (dead.length) await d.batch(dead.map((x) => ["DELETE FROM devices WHERE id = ?", x.id]));
+    if (dead.length) await gone(c, dead.map((x) => x.id));
     devices = devices.filter((x) => !x.kid || alive.has(x.kid));
   }
   const n: Note = {
@@ -335,18 +339,18 @@ export async function sendTo(c: Sender, i: { to: string; title: string; text: st
 
 export const reach: Module = {
   name: NAME,
-  handlers: {
-    async "reach.send"(i: { to: string; title: string; text: string; callsign?: string; kind?: string; subject?: string; force?: boolean; ask?: string; options?: string[] }, ctx) {
+  handlers: [
+    handle(reachSend, async (i, ctx) => {
       // позывной сессии, которая пишет человеку, ставит служба по пропуску: ответ человека из Telegram вернётся в эту сессию, называть себя модели не нужно
       return sendTo(ctx, { ...i, ...(i.callsign === undefined && kindOf(ctx.who.addr) === "session" ? { callsign: ctx.who.addr } : {}) });
-    },
+    }),
 
-    async "reach.key"(_i, ctx) {
+    handle(reachKey, async (_i, ctx) => {
       if (!ctx.env.VAPID_PRIVATE) throw new Refusal("no_vapid", "ключ веб-пуша не задан");
       return { key: publicKey(JSON.parse(ctx.env.VAPID_PRIVATE)) };
-    },
+    }),
 
-    async "reach.subscribe"(i: { endpoint: string; p256dh: string; auth: string; label?: string }, ctx) {
+    handle(reachSubscribe, async (i, ctx) => {
       if (!i.endpoint.startsWith("https://") || !URL.canParse(i.endpoint)) throw new Refusal("bad_input", "в подписке нет https-адреса");
       if (!B64U.test(i.p256dh) || !B64U.test(i.auth) || unb64u(i.p256dh).length !== 65 || unb64u(i.auth).length !== 16) throw new Refusal("bad_input", "ключи подписки не того вида");
       const id = "wp" + (await sha256hex(i.endpoint)).slice(0, 20);
@@ -354,15 +358,16 @@ export const reach: Module = {
         "INSERT OR REPLACE INTO devices (id, kind, person, label, at, kid, endpoint, p256dh, auth) VALUES (?, 'webpush', ?, ?, ?, ?, ?, ?, ?)",
         id, ctx.who.person, i.label ?? null, Date.now(), ctx.who.kid, i.endpoint, i.p256dh, i.auth,
       );
+      await changed(ctx, NAME);
       return { id };
-    },
+    }),
 
-    async "reach.devices"(_i, ctx) {
+    handle(reachDevices, async (_i, ctx) => {
       const rows = await db(ctx.env, ctx.fleet).all<Device>("SELECT * FROM devices WHERE person = ? ORDER BY at", ctx.who.person);
       return { devices: rows.map((x) => ({ id: x.id, kind: x.kind, person: x.person, at: x.at, ...(x.label ? { label: x.label } : {}), ...(x.kid ? { kid: x.kid } : {}) })) };
-    },
+    }),
 
-    async "reach.remove"(i: { device: string }, ctx) {
+    handle(reachRemove, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const dev = await d.first<Device>("SELECT * FROM devices WHERE id = ?", i.device);
       if (!dev || (dev.person !== ctx.who.person && !ctx.who.admin)) throw new Refusal("not_found", "такого устройства у вас нет");
@@ -370,11 +375,12 @@ export const reach: Module = {
         ["DELETE FROM devices WHERE id = ?", i.device],
         ...(dev.chat != null ? ([["DELETE FROM tg WHERE chat = ?", dev.chat], ["DELETE FROM threads WHERE chat = ?", dev.chat], ["DELETE FROM sent WHERE chat = ?", dev.chat]] as [string, number][]) : []),
       ]);
+      await changed(ctx, NAME);
       return {};
-    },
+    }),
 
     /** Код привязки чата: человек шлёт его боту, чат становится его устройством. Код живёт сутки. */
-    async "reach.telegram"(_i, ctx) {
+    handle(reachTelegram, async (_i, ctx) => {
       const b = await botOf(ctx.env, ctx.fleet);
       if (!b) throw new Refusal("no_telegram", "бот Telegram не подключён");
       const code = `${ctx.fleet}-${newId()}`;
@@ -383,16 +389,17 @@ export const reach: Module = {
         ["INSERT INTO codes (code, person, kid, at) VALUES (?, ?, ?, ?)", code, ctx.who.person, ctx.who.kid, Date.now()],
       ]);
       return { code, bot: b.name };
-    },
+    }),
 
     /** Бот флота: токен проверяется у Telegram, вебхук ставится на адрес этого флота. token null — отключить. Без полей — состояние. */
-    async "reach.bot"(i: { token?: string | null }, ctx) {
+    handle(reachBot, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const was = await botOf(ctx.env, ctx.fleet);
       if (i.token === undefined) return was ? { bot: was.name, on: true } : { on: false };
       if (i.token === null) {
         if (was) await bot(ctx, was.token, "deleteWebhook", {});
         await d.run("DELETE FROM bot WHERE one = 1");
+        if (was) await changed(ctx, NAME);
         return { on: false };
       }
       const me = await bot<{ username: string }>(ctx, i.token, "getMe", {});
@@ -400,7 +407,8 @@ export const reach: Module = {
       const hook = await bot(ctx, i.token, "setWebhook", { url: `${ctx.origin}/telegram/${ctx.fleet}`, secret_token: await hookSecret(i.token), allowed_updates: ["message", "callback_query"] });
       if (!hook.ok) throw new Refusal("bad_token", `Telegram не поставил вебхук: ${hook.description}`);
       await d.run("INSERT OR REPLACE INTO bot (one, token, name) VALUES (1, ?, ?)", i.token, me.result.username);
+      await changed(ctx, NAME);
       return { bot: me.result.username, on: true };
-    },
-  },
+    }),
+  ],
 };

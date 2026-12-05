@@ -1,15 +1,20 @@
 // Гейт импортов v2: проверяет устройство кода, а не текст.
-// 1. Пакет зовёт другой пакет только по имени `@sb/<пакет>` (вход пакета), не относительным путём внутрь.
-// 2. Стрелки — в сторону стабильного: protocol ← platform ← services; protocol ← host; protocol ← web. Обратных и лишних нет.
+// 1. Пакет зовёт другой пакет только по имени входа, который тот объявил в exports своего package.json (`@sb/<пакет>`, `@sb/protocol/journal`), не путём внутрь.
+// 2. Стрелки — в сторону стабильного: protocol ← platform ← services; protocol ← host; protocol ← proxy; protocol ← web. Обратных и лишних нет.
 // 3. Модуль (`src/modules/<имя>/`) зовёт соседний модуль только через его `contract.ts`.
 // 5. Колец импортов между файлами пакета нет (импорт только типов кольцом не считается; тесты, мок и стенд не в счёт).
 // 4. У имени договора один хозяин — это правило исполняет сам `@sb/protocol` при загрузке (второе объявление бросает).
 // 6. Живая проверка и тест части не ждут времени сами: таймер, сон и своё число предела — только у обвязки (tools/fleet/harness.mjs),
 //    стендов, моков и часов теста. Ждут сигнал системы, часы теста или перечитанный факт. Правило читает TypeScript и JavaScript.
-// 7. Форму Claude Code читает один переводчик (claudeTranslator), и берёт его из договора только движок Claude в Host.
-//    Остальные читатели знают записи разговора и живые куски.
 // 8. Хуки харнеса знает только его движок (host/src/core/engine/): модуль Host хуков во вкладе не отдаёт — на ход он подписан
 //    точками ядра (поле points вклада), и имён хуков Claude SDK в коде Host вне движка нет.
+// 9. Живая проверка не читает сырой текст ответа модели: у итога хода (ответ turn, ended, after, release и первый итог first) нет пути
+//    к тексту мимо обвязки — метку ищет has(), итог инструмента читается из записи результата, дословный текст — scripted, только за
+//    двойником модели. Правило видит устройство вызова: поле text у итога хода и сборщик текста textOf в файле проверки.
+// 10. Живая проверка не ждёт страницу ожиданием Playwright (waitFor, waitForFunction, waitForEvent, waitForURL…, expect): у такого
+//    ожидания нет имени, и красный шаг не называет, чего страница не показала. Состояние страницы ждёт t.wait обвязки — с именем.
+// 11. Вход пакета договора для тестов (`@sb/protocol/testing`, папка protocol/testing/) берут только тесты, стенды и моки:
+//    боевой файл его не зовёт — образцы для тестов в сборки Host, служб и страницы не едут.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -23,6 +28,7 @@ const ALLOWED = {
   platform: ["protocol"],
   services: ["protocol", "platform"],
   host: ["protocol"],
+  proxy: ["protocol"],
   web: ["protocol"],
 };
 
@@ -35,6 +41,15 @@ function files(dir, out = []) {
   }
   return out;
 }
+
+/** Объявленные входы пакета: ключи exports его package.json. */
+const entries = (base, pkg) => {
+  try {
+    return new Set(Object.keys(JSON.parse(fs.readFileSync(path.join(base, pkg, "package.json"), "utf8")).exports ?? {}));
+  } catch {
+    return new Set();
+  }
+};
 
 const moduleOf = (pkg, file) => {
   const m = path.relative(path.join(root, pkg, "src", "modules"), file).split(path.sep);
@@ -73,9 +88,13 @@ function cycles(base, pkg) {
 /** Файлы, которые не ждут времени сами: живые проверки флота и тесты частей. Обвязка, её эталоны, стенды, моки и настройка часов теста
  *  в правило не входят: таймер — их дело. */
 const LIVE = [/^tools\/fleet\/live-[^/]+\.(mjs|ts)$/, /^tools\/fleet\/smoke\.ts$/, /^tools\/telegram\/live\.mjs$/];
-const PART = [/^(protocol|platform|services|host|web)\/.*\.test\.tsx?$/, /^(host|platform)\/test\/.*\.tsx?$/];
-const STAND = [/^host\/stand\//, /^platform\/test\/kit\.ts$/, /^services\/test\/stand\.ts$/, /^web\/src\/mock\//, /^web\/src\/test-clock\.ts$/];
+const PART = [/^(protocol|platform|services|host|proxy|web)\/.*\.test\.tsx?$/, /^(host|proxy|platform)\/test\/.*\.tsx?$/];
+const STAND = [/^host\/stand\//, /^proxy\/stand\//, /^platform\/test\/kit\.ts$/, /^services\/test\/stand\.ts$/, /^web\/src\/mock\//, /^web\/src\/test-clock\.ts$/];
 /** Вызовы, у которых поле timeout — предел ожидания: ожидание элемента или условия и предел самого теста. */
+/** Вход пакета договора для тестов и те, кто вправе его брать: тесты частей, стенды и моки. */
+const TESTING = "@sb/protocol/testing", TESTING_DIR = "protocol/testing/";
+const forTests = (rel) => [...PART, ...STAND].some((re) => re.test(rel));
+
 const WAITS = /^(waitFor\w*|waitUntil|findBy\w+|findAllBy\w+|test|it)$/;
 
 /** Вызовы таймера и свои числа предела в файлах, которые ждут только сигнал: каждое место — строкой с файлом и номером строки.
@@ -96,6 +115,9 @@ function timers(base) {
         const owner = ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) ? c.expression.text : "";
         const timer = (ts.isIdentifier(c) && (name === "setTimeout" || name === "setInterval")) || name === "waitForTimeout" || (owner === "Atomics" && name === "wait") || (owner === "AbortSignal" && name === "timeout");
         if (timer) bad.push(`${at(n)}: таймер ${what} (${owner ? owner + "." : ""}${name}) — ${instead}`);
+        // ожидание Playwright в живой проверке: метод waitFor… у страницы или локатора и утверждение expect, которое ждёт само
+        const bare = (ts.isPropertyAccessExpression(c) && /^waitFor/.test(name)) || (ts.isIdentifier(c) && name === "expect");
+        if (live && bare && !timer) bad.push(`${at(n)}: ожидание страницы без имени (${name}) — ждите t.wait обвязки: имя ожидания и чтение состояния страницы`);
       }
       if (ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === "timeout" && ts.isNumericLiteral(n.initializer)) {
         const obj = n.parent, call = obj.parent;
@@ -122,22 +144,67 @@ function timers(base) {
   return bad;
 }
 
-/** Имена формы Claude Code в договоре и кто вправе их брать. */
-const CLAUDE_FORM = new Set(["claudeTranslator", "claudeCall"]);
-const CLAUDE_READERS = ["host/src/core/engine/"];
-/** Импорт формы Claude Code из договора мимо движка: каждое место — строкой. Тесты, стенды и моки собирают вход сами — в правило не входят. */
-function claudeForm(rel, text) {
-  if (/\.test\.tsx?$/.test(rel) || ["/test/", "/stand/", "/mock/"].some((dir) => rel.includes(dir)) || CLAUDE_READERS.some((p) => rel.startsWith(p))) return [];
-  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, false);
+/** Вызовы обвязки, чей ответ — итог хода, и поле сессии с итогом её первого хода. */
+const REPLY_CALLS = new Set(["turn", "ended", "after", "release"]);
+const REPLY_FIELD = "first";
+/** Сырой текст ответа модели в живой проверке: поле text у итога хода — прямо у вызова, у имени, которому итог присвоен, или разбором
+ *  итога на поля — и сборщик текста textOf. Каждое место — строкой с файлом и номером строки. */
+function replyText(rel, text) {
+  if (!LIVE.some((re) => re.test(rel))) return [];
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, rel.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.JS);
+  const at = (n) => `${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
+  const bare = (n) => {
+    while (ts.isParenthesizedExpression(n) || ts.isAwaitExpression(n) || ts.isNonNullExpression(n) || ts.isAsExpression(n)) n = n.expression;
+    return n;
+  };
+  // имя — итог хода, когда ему в своей области видимости присвоен итог хода: объявлением или присваиванием. Области — блок, функция, файл
+  const scopes = new Map();
+  const isScope = (n) => ts.isSourceFile(n) || ts.isBlock(n) || ts.isFunctionLike(n) || ts.isCaseClause(n) || ts.isForStatement(n) || ts.isForOfStatement(n) || ts.isForInStatement(n) || ts.isCatchClause(n);
+  const scopeOf = (n) => {
+    while (!isScope(n)) n = n.parent;
+    return n;
+  };
+  const declared = (id) => {
+    for (let n = id.parent; n; n = n.parent) if (scopes.get(n)?.has(id.text)) return scopes.get(n).get(id.text);
+    return undefined;
+  };
+  const isReply = (e) => {
+    const n = bare(e);
+    if (ts.isCallExpression(n)) return ts.isPropertyAccessExpression(n.expression) && REPLY_CALLS.has(n.expression.name.text);
+    if (ts.isPropertyAccessExpression(n)) return n.name.text === REPLY_FIELD && !(ts.isCallExpression(n.parent) && n.parent.expression === n);
+    if (!ts.isIdentifier(n)) return false;
+    const d = declared(n);
+    if (!d || d.busy) return false;
+    d.busy = true;
+    const yes = d.from.some(isReply);
+    d.busy = false;
+    return yes;
+  };
+  const declare = (name, scope, from) => {
+    const names = scopes.get(scope) ?? scopes.set(scope, new Map()).get(scope);
+    names.set(name.text, { from: from ? [from] : [] });
+  };
   const bad = [];
-  for (const st of sf.statements) {
-    if (!ts.isImportDeclaration(st) || st.moduleSpecifier.text !== "@sb/protocol") continue;
-    const named = st.importClause?.namedBindings;
-    for (const el of named && ts.isNamedImports(named) ? named.elements : []) {
-      const name = (el.propertyName ?? el.name).text;
-      if (CLAUDE_FORM.has(name)) bad.push(`${rel}: ${name} — форму Claude Code читает только движок Claude в Host; остальным — записи разговора`);
-    }
-  }
+  const how = "метку ищет has(), итог инструмента — запись результата (answerOf), дословный текст — scripted за двойником модели";
+  const collect = (n) => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) declare(n.name, scopeOf(n.parent), n.initializer);
+    if (ts.isParameter(n) && ts.isIdentifier(n.name)) declare(n.name, n.parent);
+    ts.forEachChild(n, collect);
+  };
+  collect(sf);
+  const assign = (n) => {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left)) declared(n.left)?.from.push(n.right);
+    ts.forEachChild(n, assign);
+  };
+  assign(sf);
+  const visit = (n) => {
+    if (ts.isIdentifier(n) && n.text === "textOf") bad.push(`${at(n)}: сборщик текста ответа textOf в проверке — ${how}`);
+    if (ts.isPropertyAccessExpression(n) && n.name.text === "text" && isReply(n.expression)) bad.push(`${at(n)}: сырой текст ответа модели (поле text итога хода) — ${how}`);
+    if (ts.isVariableDeclaration(n) && n.initializer && ts.isObjectBindingPattern(n.name) && isReply(n.initializer))
+      for (const el of n.name.elements) if (((el.propertyName ?? el.name).text) === "text") bad.push(`${at(el)}: сырой текст ответа модели (поле text итога хода) — ${how}`);
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
   return bad;
 }
 
@@ -162,8 +229,19 @@ function harnessHooks(rel, text) {
   return bad;
 }
 
+/** Сырой текст ответа модели в живых проверках дерева. */
+function replies(base) {
+  const bad = [];
+  for (const dir of ["tools/fleet", "tools/telegram"]) {
+    const p = path.join(base, dir);
+    if (!fs.existsSync(p)) continue;
+    for (const e of fs.readdirSync(p, { withFileTypes: true })) if (e.isFile()) bad.push(...replyText(`${dir}/${e.name}`, fs.readFileSync(path.join(p, e.name), "utf8")));
+  }
+  return bad;
+}
+
 export function check(base = root) {
-  const bad = [...timers(base)];
+  const bad = [...timers(base), ...replies(base)];
   for (const pkg of Object.keys(ALLOWED)) bad.push(...cycles(base, pkg));
   for (const pkg of Object.keys(ALLOWED)) {
     const dir = path.join(base, pkg);
@@ -171,12 +249,18 @@ export function check(base = root) {
     for (const file of files(dir)) {
       const rel = path.relative(base, file).replaceAll(path.sep, "/");
       const text = fs.readFileSync(file, "utf8");
-      bad.push(...claudeForm(rel, text), ...harnessHooks(rel, text));
+      bad.push(...harnessHooks(rel, text));
       for (const imp of ts.preProcessFile(text, true, true).importedFiles) {
         const name = imp.fileName;
+        if (name === TESTING) {
+          if (!forTests(rel)) bad.push(`${rel}: вход для тестов ${TESTING} в боевом файле — его берут только тесты, стенды и моки`);
+          if (pkg !== "protocol" && !ALLOWED[pkg].includes("protocol")) bad.push(`${rel}: ${pkg} не может зависеть от protocol`);
+          continue;
+        }
         if (name.startsWith("@sb/")) {
           const target = name.slice(4).split("/")[0];
-          if (name !== "@sb/" + target) bad.push(`${rel}: импорт внутрь пакета ${name} — только вход @sb/${target}`);
+          // вход пакета — то, что он сам объявил в exports своего package.json: главный и названные рядом (файловая часть договора — «@sb/protocol/journal»)
+          if (name !== "@sb/" + target && !entries(base, target).has("." + name.slice(4 + target.length))) bad.push(`${rel}: импорт внутрь пакета ${name} — только объявленный вход @sb/${target}`);
           if (target !== pkg && !ALLOWED[pkg].includes(target)) bad.push(`${rel}: ${pkg} не может зависеть от ${target}`);
           continue;
         }
@@ -188,6 +272,7 @@ export function check(base = root) {
           bad.push(`${rel}: относительный импорт в чужой пакет ${toRel} — зови @sb/${toPkg}`);
           continue;
         }
+        if (toRel.startsWith(TESTING_DIR) && !rel.startsWith(TESTING_DIR) && !forTests(rel)) bad.push(`${rel}: вход для тестов ${TESTING} в боевом файле — его берут только тесты, стенды и моки`);
         const a = moduleOf(pkg, file), b = moduleOf(pkg, to);
         // список модулей (src/modules/index.ts) и тесты пакета собирают модули целиком — это их дело
         const assembles = rel === pkg + "/src/modules/index.ts" || rel.startsWith(pkg + "/test/") || /\.test\.tsx?$/.test(rel);

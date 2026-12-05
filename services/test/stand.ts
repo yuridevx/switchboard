@@ -1,6 +1,6 @@
 // Стенд служб: подделка платформы по её договору и короткий вызов входа. Каждый тест берёт свой флот — записи не пересекаются.
 import { createExecutionContext, env as base, waitOnExecutionContext } from "cloudflare:test";
-import { type Frame, machineOf, type MachineRow, newId, ok, type Reply, type SessionRow, type Who } from "@sb/protocol";
+import { fail, type Frame, machineOf, type MachineRow, newId, ok, parsePass, type Reply, type SessionRow, type Who } from "@sb/protocol";
 import type { Deps, Env, Outside, Platform, Tick } from "../src/env.ts";
 import { fire as due, work } from "../src/modules/clock/clock.ts";
 import { serve } from "../src/index.ts";
@@ -36,7 +36,7 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
   ]);
   const seen = {
     delivered: [] as Frame[],
-    broadcasts: [] as { frame: Frame; role: string }[],
+    broadcasts: [] as { frame: Frame; to: string[] }[],
     fleetCalls: [] as { who: Who | null; frame: Frame; fleet: string }[],
     fetched: [] as Request[],
     net: [] as { url: string; init?: RequestInit }[],
@@ -52,6 +52,8 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     /** ответ машины на доставленный кадр */
     answer: (f: Frame): Reply | null => (f.id ? { ...ok(f.id, { got: f.type }), spans: [{ part: "host", ms: 3 }] } : null),
     broadcastFails: false,
+    /** список флотов платформы не отвечает: её вопросы «флот есть?», «кто пришёл?» и приём приглашения падают, как у настоящей */
+    listFails: false,
     /** ответ сети: по умолчанию 201 */
     net: (_url: string, _init?: RequestInit): Response | Promise<Response> => new Response(null, { status: 201 }),
   };
@@ -63,7 +65,12 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     { name: "oleg-mac", owner: "~oleg@example.com", online: false, since: Date.now() },
   ];
   const platform: Platform = {
+    async exists(f) {
+      if (state.listFails) throw new Error("timeout: список флотов молчит");
+      return f === fleet;
+    },
     async who(k, as) {
+      await platform.exists(fleet);
       const w = whos.get(k);
       if (!w) return { error: "bad_key", why: "пропуска нет" };
       if (!as) return w;
@@ -72,6 +79,8 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       return { ...w, addr: as };
     },
     async fleetCall(f, who, frame) {
+      // неопознанный называет флот приглашением: платформа сверяет имя со списком
+      if (!who && !(await platform.exists(f || parsePass(frame.invite)?.fleet || ""))) return fail(frame.id!, "bad_invite", "приглашения нет или оно уже принято");
       seen.fleetCalls.push({ fleet: f, who, frame });
       return state.fleetAnswer ? state.fleetAnswer(frame, who) : ok(frame.id!, { called: frame.type });
     },
@@ -79,12 +88,14 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       seen.delivered.push(frame);
       return state.answer(frame);
     },
-    async broadcast(_f, frame, role) {
+    async broadcast(_f, frame, to) {
       if (state.broadcastFails) throw new Error("платформа упала");
-      seen.broadcasts.push({ frame, role });
+      seen.broadcasts.push({ frame, to });
       return machines.map((m) => m.name);
     },
     online: async (_f, person) => state.online.has(person),
+    ownerOnly: async (_f, person, name, machine) =>
+      [...whos.values()].some((w) => w.person === person && w.admin) || machines.find((m) => m.name === machine)?.owner === person ? null : `${name} — только владельцу машины ${machine} или админу флота`,
     machines: async () => machines,
     sessions: async () => state.sessions,
     admins: async () => state.admins,
@@ -122,5 +133,15 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     return (await res.json()) as Reply;
   }
 
-  return { fleet, key, whos, seen, state, machines, platform, deps, env: e, http, ask };
+  /** Рассылки названному слушателю: host, keeper или page. */
+  const sent = (to: string) => seen.broadcasts.filter((b) => b.to.includes(to));
+
+  /** Кадры, ушедшие страницам, без следа запроса — и сброс счёта: что ушло с прошлого вызова. */
+  const pages = () => {
+    const got = sent("page").map(({ frame: { trace: _t, ...rest } }) => rest);
+    seen.broadcasts.length = 0;
+    return got;
+  };
+
+  return { fleet, key, whos, seen, sent, pages, state, machines, platform, deps, env: e, http, ask };
 }

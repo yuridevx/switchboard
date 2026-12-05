@@ -2,18 +2,26 @@
 // Поддельный флот — провод общего клиента: запросы отвечает таблица, картина приходит кадрами. Время идёт только по advance().
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
-import { ALONE, kit } from "./harness.mjs";
-import { parse } from "./turn.mjs";
+import { ALONE, answerOf, dropTicket, Failed, kit, textOf } from "./harness.mjs";
+import { causes } from "./steps.mjs";
+import { parse, say, tool, turn as script } from "./turn.mjs";
 
 const turnOf = () => new Promise((r) => setImmediate(r));
 
 /** Поддельный флот: одна машина m1; сессия отвечает на сообщение так, как велит mode:
  *  instant — ход проходит целиком внутри запроса message: «занята» и «свободна» приходят раньше ответа на запрос;
- *  never — сессия берёт ход и не кончает его; сценарий с шагом Bash держит ход, пока на машине не появится его файл. */
-function fleet({ mode = "instant" } = {}) {
+ *  never — сессия берёт ход и не кончает его; сценарий с шагом Bash держит ход, пока на машине не появится его файл.
+ *  Текст «конец <stop>: <why>» кончает ход этой записью конца; вызов инструмента сценария отвечает его именем, инструмент из refuse — отказом,
+ *  и ход на нём встаёт, как у настоящей модели; asks — после отказа модель задаёт вопрос человеку: сессия ждёт ответа, конца хода нет.
+ *  Ответ модели — слово сценария с заглавной буквы. journal — строки журнала машины. */
+function fleet({ mode = "instant", refuse = {}, asks = false, journal = [] } = {}) {
   const calls = [], sessions = {}, history = {}, files = new Set(), held = [];
-  let onFrame = () => {}, rev = 0, n = 0, closed = false;
+  const links = new Set();
+  /** Кадр всем открытым соединениям страницы. */
+  const onFrame = (f) => { for (const l of links) l(f); };
+  let rev = 0, n = 0, closed = false;
   const push = (cs, row) => {
     if (row === null) delete sessions[cs];
     else sessions[cs] = { ...sessions[cs], ...row };
@@ -21,9 +29,25 @@ function fleet({ mode = "instant" } = {}) {
   };
   /** Запись разговора сессии: место ставит поддельный флот, как ядро машины. */
   const rec = (cs, r) => void history[cs].push({ talk: "t-" + cs, seq: history[cs].length + 1, at: 0, session: cs, ...r });
-  const end = (cs, k) => {
-    rec(cs, { kind: "out", harness: "claude", parts: [{ t: "text", text: "ответ " + k }] });
-    rec(cs, { kind: "end", stop: "done", text: "ответ " + k });
+  const end = (cs, k, text = "") => {
+    const cut = /^конец (\w+): (.*)$/.exec(text), steps = parse(text) ?? [];
+    let answer = "ответ " + k;
+    for (const [i, st] of steps.entries()) {
+      if (st.say) { answer = st.say[0].toUpperCase() + st.say.slice(1) + "."; break; }
+      // сценарий с воротами (hold) ведёт таблица message: его первый вызов уже записан
+      if (st.fields.command?.includes("existsSync")) continue;
+      const id = `t${k}-${i}`, no = refuse[st.tool];
+      rec(cs, { kind: "out", harness: "claude", parts: [{ t: "call", id, tool: st.tool, kind: "tool", input: st.fields }] });
+      rec(cs, { kind: "tool", id, text: no ?? st.tool + " сделано", ...(no ? { error: true } : {}) });
+      if (no && asks) {
+        // настоящая модель после отказа спросила человека: сессия ждёт ответа, конца хода нет
+        rec(cs, { kind: "out", harness: "claude", parts: [{ t: "call", id: id + "-ask", tool: "AskUserQuestion", kind: "tool", input: {} }] });
+        return push(cs, { state: "waiting" });
+      }
+      if (no) { answer = ""; break; }
+    }
+    if (!cut && answer) rec(cs, { kind: "out", harness: "claude", parts: [{ t: "text", text: answer }] });
+    rec(cs, { kind: "end", ...(cut ? { stop: cut[1], why: cut[2] } : { stop: "done", text: answer }) });
     push(cs, { state: "idle" });
   };
   const on = {
@@ -31,14 +55,14 @@ function fleet({ mode = "instant" } = {}) {
       const made = /writeFileSync\("([^"]+)"/.exec(f.script)?.[1];
       if (made) {
         files.add(made);
-        for (const h of held.splice(0)) if (files.has(h.gate)) end(h.cs, h.k); else held.push(h);
+        for (const h of held.splice(0)) if (files.has(h.gate)) end(h.cs, h.k, h.text); else held.push(h);
       }
       return { run: "run" + ++n, state: "done", out: f.script.includes("tmpdir") ? "/tmp" : "" };
     },
     "session.open"(f) {
       const cs = `${f.spec.name}@${f.to.slice(1)}`;
       history[cs] = [];
-      push(cs, { callsign: cs, state: "idle", spec: f.spec });
+      push(cs, { callsign: cs, state: "idle", spec: f.spec, by: "~t@box.test", since: 0 });
       return { callsign: cs };
     },
     message(f) {
@@ -48,15 +72,23 @@ function fleet({ mode = "instant" } = {}) {
       const gate = /existsSync\('([^']+)'\)/.exec(parse(f.text)?.[0]?.fields?.command ?? "")?.[1];
       if (gate) {
         rec(cs, { kind: "out", harness: "claude", parts: [{ t: "call", id: "t" + k, tool: "Bash", kind: "command", input: { command: parse(f.text)[0].fields.command } }] });
-        held.push({ cs, k, gate });
-      } else if (mode === "instant") end(cs, k);
+        held.push({ cs, k, gate, text: f.text });
+      } else if (mode === "instant") end(cs, k, f.text);
       return { uuid: "u" + k };
     },
     // хвост файла разговора машины после места: записей после него нет — ответ без events
     "session.watch": (f) => ({ seq: history[f.to].length, ...(history[f.to].length > f.after ? { events: history[f.to].slice(f.after) } : {}) }),
     "session.unwatch": () => ({}),
     "session.remove": (f) => (push(f.to, null), {}),
+    // остановка посреди хода кончает его записью «прерван»
+    "session.stop"(f) {
+      if (sessions[f.to].state !== "idle") rec(f.to, { kind: "end", stop: "interrupted" });
+      push(f.to, { state: "stopped" });
+      return {};
+    },
+    "session.start": (f) => (push(f.to, { state: "idle" }), {}),
     "project.set": () => ({}),
+    "machine.journal": (f) => ({ lines: journal.filter((l) => l.callsign === f.session), cut: false }),
     whoami: () => ({ person: "~t@box.test" }),
     invite: () => ({ kid: "k1", invite: "box:k1:secret" }),
     revoke: () => ({}),
@@ -67,12 +99,12 @@ function fleet({ mode = "instant" } = {}) {
       return on[f.type] ? { type: "reply", id: f.id, ok: true, result: on[f.type](f) } : { type: "reply", id: f.id, ok: false, error: "unknown_type", why: f.type };
     },
     open(_role, opts) {
-      onFrame = opts.onFrame;
-      queueMicrotask(() => onFrame({ type: "roster", rev: ++rev, you: { addr: "cli~t@box.test", person: "t@box.test", admin: true }, machines: [{ name: "m1", online: true }], sessions: Object.values(sessions) }));
-      return { send() {}, close: () => (closed = true) };
+      links.add(opts.onFrame);
+      queueMicrotask(() => opts.onFrame({ type: "roster", rev: ++rev, you: { addr: "cli~t@box.test", person: "~t@box.test", admin: true }, machines: [{ name: "m1", owner: "~t@box.test", online: true, since: 0 }], sessions: Object.values(sessions) }));
+      return { send() {}, close: () => (links.delete(opts.onFrame), (closed = true)) };
     },
   };
-  return { transport, calls, sessions, history, push, sent: (type) => calls.filter((c) => c.type === type), closed: () => closed };
+  return { transport, calls, sessions, history, push, tell: onFrame, links, sent: (type) => calls.filter((c) => c.type === type), closed: () => closed };
 }
 
 /** Обвязка на поддельном флоте: строки вывода и строки журнала — в массивы. */
@@ -106,10 +138,34 @@ test("ход короче опроса: ход прошёл раньше отв�
     });
   }));
   assert.equal(code, 0);
-  assert.equal(first.text, "ответ 2");
-  assert.equal(second.text, "ответ 3"); // не итог прошлого хода: он в истории стоит раньше своего сообщения
+  assert.equal(textOf(first.records), "ответ 2");
+  assert.equal(textOf(second.records), "ответ 3"); // не итог прошлого хода: он в истории стоит раньше своего сообщения
   assert.equal(second.records.at(-1).kind, "end");
   assert.equal(s.clock.now(), new FakeClock().now()); // ни одного ожидания по времени
+});
+
+// чьё: факт 4 дек. 2026 — прогон 47402277854: шаг «слияние PR» искал ход тикета queue-8 по тексту входящего и взял ход тикета queue-7 с ключом «queue-83dea9»
+test("итог хода тикета: номер сверяется по тегу входящего — ход чужого тикета, в ключе которого этот номер начинается, не берётся", async () => {
+  const s = stand();
+  let got;
+  const code = await s.finish(s.t.run(async (t) => {
+    const x = await t.session({ name: "rw" });
+    const cs = "rw-abc123@m1", talk = s.history[cs];
+    const turnOfTicket = (ticket, key, answer) => talk.push(
+      { kind: "in", text: `Тикет ${ticket}, ключ ${key}`, tag: { kind: "ticket", ticket, key } },
+      { kind: "out", harness: "claude", parts: [{ t: "text", text: answer }] }, { kind: "end", stop: "done", text: answer });
+    turnOfTicket("queue-7", "queue-83dea9", "чужой");
+    await t.step("ход тикета queue-8", async () => {
+      const waiting = x.given("queue-8");
+      // сессия свободна, хода тикета ещё нет: ожидание стоит, пока запись его входящего не появится
+      for (let i = 0; i < 5; i++) await turnOf();
+      turnOfTicket("queue-8", "", "свой");
+      s.push(cs, { state: "idle" });
+      got = await waiting;
+    });
+  }), 2000);
+  assert.equal(code, 0, s.out.join(" | "));
+  assert.equal(textOf(got.records), "свой");
 });
 
 // чьё: слово пользователя 2 нояб. — у всех операций предел и штатная остановка (эталон «Бюджет вышел»)
@@ -121,28 +177,93 @@ test("бюджет вышел: одна красная строка с «жда�
     await t.step("до этого шага проверка не доходит", async () => {});
   }), 5000);
   assert.equal(code, 1);
-  assert.deepEqual(s.out, ["✗ ход записал файл · ждал: итог хода rw-abc123@m1 · видел: строка сессии — busy · бюджет 5 с вышел"]);
+  assert.deepEqual(s.out, ["✗ ход записал файл · причина не установлена · ждал: итог хода rw-abc123@m1 · видел: строка сессии — busy · бюджет 5 с вышел"]);
   assert.deepEqual(s.sent("session.remove").map((c) => c.to), ["rw-abc123@m1"]);
   assert.equal(s.closed(), true);
   assert.equal(Object.keys(s.sessions).length, 0);
 });
 
-// чьё: факт 1 дек. 2026 — шаг «формы аккаунтов» дважды краснел строкой «стояла вне ожиданий обвязки», и причину по ней назвать было нельзя
-test("бюджет вышел, пока шаг ждал страницу: красная строка называет, где страница стояла", async () => {
-  // поддельная страница: ожидание её элемента не кончается; на вопрос «где стоишь» отвечает своим местом
-  const never = new Promise(() => {});
+// чьё: факт 5 дек. 2026 — прогоны 47398854795 и 47427558669: шаг «пара: ведущая сжимает и откатывает ведомого» ждал очистки ведомого до конца
+// бюджета, опрос отвечал ok за 10–30 мс, а красный сказал «ждал: ответ на session.watch · видел: ответа нет» — и причиной сочли запрос без ответа
+test("бюджет вышел посреди опроса ожидания: красная строка называет условие ожидания и последнее наблюдение, запрос опроса — следом", async () => {
+  const s = stand();
+  // опрос отвечает, пока часы стоят; запрос, который в полёте на конец бюджета, ответа не даёт
+  const call = s.transport.call;
+  let polls = 0;
+  s.transport.call = (f) => (f.type === "whoami" && ++polls > 2 ? new Promise(() => {}) : call(f));
+  const code = await s.finish(s.t.run(async (t) => {
+    await t.step("ведомый очищен", () => t.wait("очистка ведомого", async () => void (await t.must("whoami")), () => `отметки очистки нет, опросов ${polls}`));
+  }), 5000);
+  assert.equal(code, 1);
+  assert.deepEqual(s.out, ["✗ ведомый очищен · причина не установлена · ждал: очистка ведомого · видел: отметки очистки нет, опросов 2; шёл опрос — ответ на whoami · бюджет 5 с вышел"]);
+});
+
+// чьё: тот же факт — настоящей причиной был отказ busy инструменту session_rewind ведущей: он стоял в её разговоре, а в красной строке его не было
+test("шаг не дождался своего, а в разговоре его сессии за время шага — отказ инструмента: отказ стоит в причине и в деле; отказ до шага — нет", async () => {
+  const run = async (at) => {
+    const s = stand({ mode: "never" });
+    await s.finish(s.t.run(async (t) => {
+      const x = await t.session({ name: "lead" });
+      await t.step("ведущая откатывает ведомого", async () => {
+        const waiting = x.turn("откати");
+        for (let i = 0; i < 5; i++) await turnOf();
+        const base = { talk: "t", seq: 9, session: x.callsign, at: at(s.clock.now()) };
+        s.history[x.callsign].push({ ...base, kind: "out", harness: "claude", parts: [{ t: "call", id: "c1", tool: "mcp__fleet__session_rewind", kind: "tool", input: {} }] },
+          { ...base, kind: "tool", id: "c1", text: "busy: сессия занята\nподробности", error: true });
+        await waiting;
+      });
+    }), 5000);
+    return s;
+  };
+  const inside = await run((now) => now);
+  const told = " · отказ инструмента у lead-abc123@m1: mcp__fleet__session_rewind — busy: сессия занята";
+  assert.deepEqual(inside.out, ["✗ ведущая откатывает ведомого · причина не установлена · ждал: итог хода lead-abc123@m1 · видел: строка сессии — busy · бюджет 5 с вышел" + told]);
+  assert.equal(inside.cases[0].sessions[0].refusal, told.slice(3));
+  const before = await run((now) => now - 1);
+  assert.deepEqual(before.out, ["✗ ведущая откатывает ведомого · причина не установлена · ждал: итог хода lead-abc123@m1 · видел: строка сессии — busy · бюджет 5 с вышел"]);
+});
+
+/** Поддельная страница: вход принят сразу; её элемент не виден и нажатие на него не кончается; на вопрос «где стоишь» отвечает where;
+ *  shots — куда клали снимки. */
+function fakePage({ where }) {
+  const never = new Promise(() => {}), shots = [];
   const page = {
-    on() {}, goto: async () => {}, waitForFunction: async () => {}, context: () => ctx, url: () => "",
-    locator: (sel) => ({ first: () => ({ waitFor: async () => {} }), waitFor: () => never, evaluate: async () => (sel === "html" ? "#/fleet/claude · экран занят чтениями · «Флот»" : undefined) }),
+    on() {}, goto: async () => {}, context: () => ctx, url: () => "http://box.test/#/work", screenshot: async ({ path: file }) => void shots.push(file),
+    locator: (sel) => ({ first: () => ({ isVisible: async () => true }), isVisible: async () => false, click: () => never, evaluate: async () => (sel === "html" ? where : undefined) }),
   };
   const ctx = { setDefaultTimeout() {}, setDefaultNavigationTimeout() {}, pages: () => [], newPage: async () => page };
-  const s = stand({ kit: { base: "http://box.test", launch: async () => ({ newContext: async () => ctx, close: async () => {} }) } });
+  return { page, shots, launch: async () => ({ newContext: async () => ctx, close: async () => {} }) };
+}
+
+// чьё: факт 1 дек. 2026 — шаг «формы аккаунтов» дважды краснел строкой «стояла вне ожиданий обвязки», и причину по ней назвать было нельзя
+test("бюджет вышел, пока шаг стоял в действии страницы: красная строка называет, где страница стояла, и кладёт её снимок", async () => {
+  // поддельная страница: нажатие на её элемент не кончается; на вопрос «где стоишь» отвечает своим местом
+  const { page, launch, shots } = fakePage({ where: "#/fleet/claude · экран занят чтениями · «Флот»" });
+  const s = stand({ kit: { base: "http://box.test", launch } });
   const code = await s.finish(s.t.run(async (t) => {
     const p = await t.page();
-    await t.step("экран аккаунтов открыт", () => p.locator("[data-card=claude]").waitFor());
+    await t.step("экран аккаунтов открыт", () => p.locator("[data-card=claude]").click());
   }), 6000);
   assert.equal(code, 1);
-  assert.deepEqual(s.out, ["✗ экран аккаунтов открыт · ждал: шаг «экран аккаунтов открыт» · видел: проверка стояла вне ожиданий обвязки; страница: #/fleet/claude · экран занят чтениями · «Флот» · бюджет 5 с вышел"]);
+  assert.deepEqual(s.out, ["✗ экран аккаунтов открыт · причина не установлена · ждал: шаг «экран аккаунтов открыт» · видел: проверка стояла вне ожиданий обвязки; страница: #/fleet/claude · экран занят чтениями · «Флот» · бюджет 5 с вышел"]);
+  assert.deepEqual(shots.map((f) => path.basename(f)), ["fail-1.png"]);
+  assert.ok(page);
+});
+
+// чьё: факт — выкладки 47264494503 и 47267015290: шаг «телефон: файл 10 МиБ…» стоял в card.waitFor() и событии download, красный не назвал,
+// чего страница не показала, и снимка не оставил; правило живых проверок — отдельно приходящее состояние ждёт t.wait с именем
+test("ожидание страницы с именем: карточка не появилась за бюджет — красная строка называет ожидание и что страница показывала, снимок страницы лежит", async () => {
+  const { launch, shots } = fakePage({ where: "#/work/files · экран свободен" });
+  const s = stand({ kit: { base: "http://box.test", launch } });
+  const code = await s.finish(s.t.run(async (t) => {
+    const p = await t.page();
+    await t.step("телефон: файл в папку сессии и обратно", async () => {
+      await t.wait("карточка файла на странице", () => p.locator(".fileshow").isVisible(), () => "карточек big.bin: 0");
+    });
+  }), 6000);
+  assert.equal(code, 1);
+  assert.deepEqual(s.out, ["✗ телефон: файл в папку сессии и обратно · причина не установлена · ждал: карточка файла на странице · видел: карточек big.bin: 0 · бюджет 5 с вышел"]);
+  assert.deepEqual(shots.map((f) => path.basename(f)), ["fail-1.png"]);
 });
 
 // чьё: факт истории — на Windows 47 красных шагов от 22 причин (эталон «Первый красный останавливает»)
@@ -153,12 +274,12 @@ test("первый красный останавливает: из пяти ша
     await t.session({ name: "rw" });
     for (const n of [1, 2, 3, 4, 5]) await t.step("шаг " + n, async () => {
       ran.push(n);
-      if (n === 2) throw new Error("файл пуст\n    at стек не печатается");
+      if (n === 2) throw new Failed("файл пуст\n    at стек не печатается");
     });
   }));
   assert.equal(code, 1);
   assert.deepEqual(ran, [1, 2]);
-  assert.deepEqual(s.out, ["✓ шаг 1 · 0 мс", "✗ шаг 2 · файл пуст"]);
+  assert.deepEqual(s.out, ["✓ шаг 1 · 0 мс", "✗ шаг 2 · утверждение · файл пуст"]);
   assert.equal(s.sent("session.remove").length, 1);
 });
 
@@ -167,7 +288,7 @@ test("общее — только по объявлению: тихая пров
   const quiet = stand();
   assert.equal(await quiet.finish(quiet.t.run((t) => t.step("завести проект", () => t.must("project.set", { name: "tk" })))), 1);
   assert.equal(quiet.sent("project.set").length, 0);
-  assert.match(quiet.out[0], /^✗ завести проект · запрос project\.set трясёт флот: объявите проверке дорожку «одна»/);
+  assert.match(quiet.out[0], /^✗ завести проект · причина не установлена · запрос project\.set трясёт флот: объявите проверке дорожку «одна»/);
   const alone = stand({ kit: { lane: ALONE } });
   assert.equal(await alone.finish(alone.t.run((t) => t.step("завести проект", () => t.must("project.set", { name: "tk" })))), 0);
   assert.equal(alone.sent("project.set").length, 1);
@@ -177,13 +298,13 @@ test("общее — только по объявлению: тихая пров
 test("проверка не запустилась: до первого шага нет нужного — красный с названием недостающего, код 1; отказ флота — словом", async () => {
   const s = stand();
   const code = await s.finish(s.t.run(async () => {
-    throw new Error("на машине m1 нет сведённого кусочка с памятью");
+    throw new Failed("на машине m1 нет сведённого кусочка с памятью");
   }));
   assert.equal(code, 1);
-  assert.deepEqual(s.out, ["✗ проверка не запустилась · на машине m1 нет сведённого кусочка с памятью"]);
+  assert.deepEqual(s.out, ["✗ проверка не запустилась · утверждение · на машине m1 нет сведённого кусочка с памятью"]);
   const refused = stand();
   await refused.finish(refused.t.run((t) => t.must("keys.models", { name: "нет" })));
-  assert.deepEqual(refused.out, ["✗ проверка не запустилась · keys.models: unknown_type keys.models"]);
+  assert.deepEqual(refused.out, ["✗ проверка не запустилась · причина не установлена · keys.models: unknown_type keys.models"]);
 });
 
 // чьё: слово пользователя 15 нояб. — наблюдаемость первой (эталон «Строка шага»)
@@ -193,15 +314,15 @@ test("строка шага: три шага, последний красный 
     await t.step("первый", async () => "заметка");
     await t.step("второй", async () => {});
     await t.step("третий", async () => {
-      throw new Error("не сошлось");
+      throw new Failed("не сошлось");
     });
   }));
   assert.deepEqual(s.lines.map(({ t, ...l }) => l), [
     { level: "info", part: "check", module: "эталон", msg: "первый", ok: true, ms: 0 },
     { level: "info", part: "check", module: "эталон", msg: "второй", ok: true, ms: 0 },
-    { level: "error", part: "check", module: "эталон", msg: "третий", ok: false, why: "не сошлось" },
+    { level: "error", part: "check", module: "эталон", msg: "третий", ok: false, cause: "утверждение", why: "не сошлось" },
   ]);
-  assert.deepEqual(s.out, ["✓ первый · заметка · 0 мс", "✓ второй · 0 мс", "✗ третий · не сошлось"]);
+  assert.deepEqual(s.out, ["✓ первый · заметка · 0 мс", "✓ второй · 0 мс", "✗ третий · утверждение · не сошлось"]);
 });
 
 // чьё: факт истории — «молния прерывает ход» красная в 9 прогонах живого флота из 55 (эталон «Посреди хода держится»)
@@ -239,7 +360,7 @@ test("человек не на связи: без соединения карт�
   }));
   assert.equal(code, 0);
   assert.equal(opened, false);
-  assert.equal(reply.text, "ответ 2");
+  assert.equal(textOf(reply.records), "ответ 2");
 });
 
 // чьё: слово пользователя 1 дек. 2026 — «чтоб сразу все следующие фейлы были чётко ясными и прослеживались»
@@ -257,6 +378,7 @@ test("дело красного шага: шаг и причина, запрос
   const c = s.cases[0];
   assert.equal(c.step, "ход записал файл");
   assert.match(c.why, /^ждал: итог хода rw-abc123@m1/);
+  assert.equal(c.cause, "причина не установлена");
   assert.deepEqual([c.check, c.tag, c.machines], ["эталон", "abc123", ["m1"]]);
   // запросы — только упавшего шага; trace у каждого тот, что ушёл флоту
   assert.deepEqual(c.calls.map((q) => [q.type, q.ok, q.word]).slice(0, 2), [["нет такого запроса", false, "unknown_type"], ["message", true, undefined]]);
@@ -267,4 +389,211 @@ test("дело красного шага: шаг и причина, запрос
   const green = stand();
   await green.finish(green.t.run(async (t) => { await t.step("шаг", async () => {}); }));
   assert.equal(green.cases.length, 0);
+});
+
+// чьё: дизайн «Правило живых проверок» (совет 3 дек. 2026), правило 1; факт — полный живой список 3 дек.: на просьбу «серверe1b268» модель ответила
+// «Серверe1b268», шаг «своя сессия ответила своим словом» красный
+test("метка в ответе: находится без учёта регистра и внутри слова; чужой метки нет; текст как есть — только за двойником модели", async () => {
+  const s = stand({ kit: { tag: "e1b268", lacks: () => false } });
+  let reply;
+  const code = await s.finish(s.t.run(async (t) => {
+    const x = await t.session({ name: "srv" });
+    await t.step("ход", async () => void (reply = await x.turn(script(say("серверE1B268")))));
+  }));
+  assert.equal(code, 0);
+  assert.equal(textOf(reply.records), "СерверE1B268."); // модель начала с заглавной и поставила точку; метка — внутри слова, другим регистром
+  assert.equal(reply.has(), true); // метка проверки
+  assert.equal(reply.has("E1b2"), true); // переданная метка
+  // факт — полный живой список 47177375523 (3 дек.): на просьбу «слово-afe555» модель ответила «slovo-afe555»; кириллическую метку сверка не берёт
+  assert.throws(() => reply.has("серверe1b268"), /только латиница, цифры и дефис/);
+  assert.equal(reply.has("abc123"), false);
+  assert.throws(() => reply.scripted, /текст ответа настоящей модели проверка не читает/);
+  const box = stand({ kit: { lacks: (what) => what === "mind" } });
+  await box.finish(box.t.run(async (t) => void (reply = await (await t.session({ name: "srv" })).turn(script(say("слово"))))));
+  assert.equal(reply.scripted, "Слово.");
+});
+
+// чьё: дизайн «Правило живых проверок», правило 6; факт 3 дек. — «сказанное голосом»: модель отказала на текст хода, шаг ждал слова до предела
+test("конец хода — отказ модели или ошибка: шаг красный сразу, со словом причины и словами записи конца хода; часы не двигались", async () => {
+  const no = stand();
+  const code = await no.finish(no.t.run(async (t) => {
+    const x = await t.session({ name: "rw" });
+    await t.step("сказанное голосом", () => x.turn("конец refused: не могу помочь с этим"));
+  }));
+  assert.equal(code, 1);
+  assert.deepEqual(no.out, ["✗ сказанное голосом · модель отказала · ход rw-abc123@m1: не могу помочь с этим"]);
+  assert.equal(no.lines[0].cause, "модель отказала");
+  assert.equal(no.sent("machine.journal").length, 0); // причину назвал конец хода: журнал не читается
+  assert.equal(no.clock.now(), new FakeClock().now());
+
+  // ошибка хода: слово причины — по журналу машины; в нём ответы 503 на вызовы модели этой сессии за время шага
+  const cs = "rw-abc123@m1", call = (status, callsign = cs) => ({ t: 0, part: "host", level: "warn", msg: "call", callsign, status });
+  const err = stand({ journal: [call(503), call(503), call(429), call(502, "чужая@m1")] });
+  await err.finish(err.t.run(async (t) => {
+    const x = await t.session({ name: "rw" });
+    await t.step("ход", () => x.turn("конец error: вызов модели отклонён (503)"));
+  }));
+  assert.deepEqual(err.out, ["✗ ход · провайдер (503) · ошибка хода rw-abc123@m1: вызов модели отклонён (503)"]);
+  assert.deepEqual(err.sent("machine.journal").map((c) => [c.to, c.session]), [["@m1", cs]]);
+  assert.equal(err.cases[0].cause, "провайдер (503)");
+});
+
+// чьё: факт 3 дек. 2026 — за день 4 красных, все «утверждение», а родов три: ответ модели не тот, пустая страница на смене версии служб,
+// сетевой отказ запроса самой проверки («база сайта одна · fetch failed»); слово тикета — «утверждение» только у упавшего утверждения
+test("слово «утверждение» — только у упавшего утверждения: брошенный fetch и отказ флота — «причина не установлена», отказ модели — своё слово; итог считает их раздельно", async () => {
+  const red = async (label, fn) => {
+    const s = stand();
+    assert.equal(await s.finish(s.t.run(async (t) => {
+      const x = await t.session({ name: "rw" });
+      await t.step(label, () => fn(t, x));
+    })), 1);
+    return s;
+  };
+  // запрос самой проверки не дошёл: fetch бросил TypeError — проверка ничего не утверждала; слова ошибки остаются в строке шага
+  const net = await red("база сайта одна", () => { throw new TypeError("fetch failed"); });
+  assert.deepEqual(net.out, ["✗ база сайта одна · причина не установлена · fetch failed"]);
+  assert.equal(net.cases[0].cause, "причина не установлена");
+  // по ней, как по вышедшему ожиданию, читается журнал машины: 5xx за время шага назвал бы «провайдер»
+  assert.equal(net.sent("machine.journal").length, 1);
+  // утверждение проверки и assert из node:assert — один признак
+  const own = await red("ответ тот", () => { throw new Failed("в ответе нет метки"); });
+  assert.deepEqual(own.out, ["✗ ответ тот · утверждение · в ответе нет метки"]);
+  assert.equal(own.sent("machine.journal").length, 0);
+  const node = await red("строк две", () => assert.equal(1, 2, "строк: 1"));
+  assert.deepEqual(node.out, ["✗ строк две · утверждение · строк: 1"]);
+  // флот отказал запросу проверки — не утверждение
+  const no = await red("запрос принят", (t) => t.must("нет.такого", {}));
+  assert.deepEqual(no.out, ["✗ запрос принят · причина не установлена · нет.такого: unknown_type нет.такого"]);
+  const model = await red("сказанное голосом", (_t, x) => x.turn("конец refused: не могу помочь с этим"));
+  assert.equal(model.lines[0].cause, "модель отказала");
+  // итог прогона («красных шагов 5: …») — счёт по словам строк шагов
+  assert.equal(causes([net, own, node, no, model].flatMap((s) => s.lines)), "причина не установлена 2 · утверждение 2 · модель отказала 1");
+});
+
+// чьё: дизайн «Правило живых проверок», правило 6 — проверки, которые сами ждут отказ или ошибку («ошибки на виду», «годных аккаунтов нет»)
+test("проверка ждёт отказ сама: с fails: true конец хода «ошибка» шаг не красит — итог хода с записью конца у проверки", async () => {
+  const s = stand();
+  let cut, held;
+  const code = await s.finish(s.t.run(async (t) => {
+    const x = await t.session({ name: "rw" });
+    await t.step("ход кончился ошибкой", async () => void (cut = await x.turn("конец error: годных аккаунтов нет", undefined, { fails: true })));
+    await t.step("ход посреди шага кончился обычно", async () => void (held = await (await x.hold()).release({ fails: true })));
+  }));
+  assert.equal(code, 0);
+  assert.deepEqual([cut.end.stop, cut.end.why], ["error", "годных аккаунтов нет"]);
+  assert.equal(held.end.stop, "done");
+});
+
+// чьё: дизайн «Правило живых проверок», правило 6; факт 3 дек. — провайдер отвечал 503, ход растягивался до предела (4 красных из 13)
+test("слово причины «провайдер» — по строкам журнала машины: ход не кончился за бюджет, в журнале 5xx — «провайдер (код)»; строк нет — «причина не установлена»", async () => {
+  const run = async (journal) => {
+    const s = stand({ mode: "never", journal });
+    await s.finish(s.t.run(async (t) => {
+      const x = await t.session({ name: "eng" });
+      await t.step("инструменты флота", () => x.turn("пиши"));
+    }), 5000);
+    return s;
+  };
+  const line = (status) => ({ t: 0, part: "host", level: "warn", msg: "call", callsign: "eng-abc123@m1", status });
+  const hot = await run([line(503), line(529), line(503), { ...line(500), msg: "route" }]);
+  assert.match(hot.out[0], /^✗ инструменты флота · провайдер \(503, 529\) · ждал: итог хода eng-abc123@m1/);
+  assert.equal(hot.lines.at(-1).cause, "провайдер (503, 529)");
+  // отказы лимита и негодного токена (4xx) — не провайдер
+  const calm = await run([line(429), line(401)]);
+  assert.match(calm.out[0], /^✗ инструменты флота · причина не установлена · ждал: итог хода/);
+  assert.equal(calm.lines.at(-1).cause, "причина не установлена");
+  assert.equal(calm.cases[0].cause, "причина не установлена");
+});
+
+// чьё: дизайн «Правило живых проверок», правило 2; факт 4 дек. — «база сайта одна»: после отказа not_owner настоящая модель задала вопрос
+// человеку, сессия встала в «ждёт ответа», конца хода не было — шаг ждал его до конца бюджета (прогоны 47231760022 и 47260541109)
+test("ожидаемый отказ читается из записи результата: после отказа модель задала вопрос, конца хода нет — слова отказа у проверки, сессия снова свободна, часы не двигались", async () => {
+  const s = stand({ asks: true, refuse: { mcp__fleet__site_db: "not_owner: сайт выложила другая сессия" } });
+  let refusal, next;
+  const code = await s.finish(s.t.run(async (t) => {
+    const x = await t.session({ name: "st" });
+    await t.step("чужой сессии база отказана", async () => void (refusal = await x.refusal(tool("mcp__fleet__site_db", { name: "a" }))));
+    await t.step("следующий ход той же сессии принят и кончен", async () => void (next = await x.turn("дальше")));
+  }));
+  assert.equal(code, 0, s.out.join(" | "));
+  assert.equal(refusal, "not_owner: сайт выложила другая сессия");
+  // ход остановила обвязка: сессия остановлена и поднята, вопрос модели проверку не задержал
+  assert.deepEqual(s.calls.filter((c) => c.type === "session.stop" || c.type === "session.start").map((c) => [c.type, c.to]), [["session.stop", "st-abc123@m1"], ["session.start", "st-abc123@m1"]]);
+  assert.equal(next.end.stop, "done");
+  assert.equal(s.clock.now(), new FakeClock().now());
+
+});
+
+// чьё: дизайн «Правило живых проверок», правило 2; факт 3 дек. — «база сайта»: после отказа not_owner настоящая модель второй вызов не делает,
+// красный говорил «вызова site_db в разговоре нет»
+test("отказ вызова: ожидаемый — ходом с одним вызовом, ответ — слова отказа; неожиданный посреди сценария — «шаг k отказан: слово»", async () => {
+  const s = stand({ refuse: { mcp__fleet__site_remove: "not_owner: сайт выложила другая сессия" } });
+  let refusal;
+  const code = await s.finish(s.t.run(async (t) => {
+    const x = await t.session({ name: "st" });
+    await t.step("чужой сессии удаление отказано", async () => void (refusal = await x.refusal(tool("mcp__fleet__site_remove", { name: "a" }))));
+    await t.step("вызов, который прошёл, отказом не считается", () => x.refusal(tool("mcp__fleet__site_db", { name: "a" })));
+  }));
+  assert.equal(refusal, "not_owner: сайт выложила другая сессия");
+  assert.equal(code, 1);
+  assert.equal(s.out.at(-1), "✗ вызов, который прошёл, отказом не считается · утверждение · mcp__fleet__site_db не отказан: mcp__fleet__site_db сделано");
+
+  const mid = stand({ refuse: { mcp__fleet__site_remove: "not_owner: сайт выложила другая сессия" } });
+  await mid.finish(mid.t.run(async (t) => {
+    const x = await t.session({ name: "st" });
+    await t.step("два вызова в одном ходе", async () => {
+      const { records } = await x.turn(script(tool("Write", { file_path: "a" }), tool("mcp__fleet__site_remove", { name: "a" }), tool("mcp__fleet__site_db", { name: "a" }), say("готово")));
+      assert.equal(answerOf(records, "Write").refused, false);
+      answerOf(records, "site_db");
+    });
+  }));
+  assert.deepEqual(mid.out, ["✗ два вызова в одном ходе · утверждение · шаг 2 отказан: not_owner: сайт выложила другая сессия — вызова site_db после него нет"]);
+});
+
+// чьё: дизайн «Правило живых проверок», правило 4; факт 3 дек. — «комментарии сайта»: настоящая модель сдала тикет раньше, чем проверка его сняла
+test("уборка тикета терпит «уже закрыт»: в уборке bad_state — не сбой, другой отказ — строка «уборка не прошла»; в теле шага bad_state — красный", async () => {
+  const closed = (word) => (s) => (s.transport.call = ((call) => async (f) => (f.type === "ticket.set" ? (s.calls.push(f), { type: "reply", id: f.id, ok: false, error: word, why: "тикет" }) : call(f)))(s.transport.call), s);
+  const tidy = closed("bad_state")(stand());
+  assert.equal(await tidy.finish(tidy.t.run(async (t) => {
+    await t.step("тикет отдан сессии", async () => void t.defer("тикет tk-1", (go) => dropTicket(go, "tk-1")));
+  })), 0);
+  assert.deepEqual(tidy.out, ["✓ тикет отдан сессии · 0 мс"]);
+  assert.deepEqual(tidy.sent("ticket.set").map((c) => [c.ticket, c.drop]), [["tk-1", true]]);
+
+  const other = closed("not_yours")(stand());
+  await other.finish(other.t.run(async (t) => {
+    await t.step("тикет отдан сессии", async () => void t.defer("тикет tk-1", (go) => dropTicket(go, "tk-1")));
+  }));
+  assert.deepEqual(other.out, ["✓ тикет отдан сессии · 0 мс", "уборка не прошла: тикет tk-1 — not_yours тикет"]);
+
+  const body = closed("bad_state")(stand());
+  assert.equal(await body.finish(body.t.run(async (t) => {
+    await t.step("тикет снят в шаге", () => t.must("ticket.set", { ticket: "tk-1", drop: true }));
+  })), 1);
+  assert.deepEqual(body.out, ["✗ тикет снят в шаге · причина не установлена · ticket.set: bad_state тикет"]);
+});
+
+// чьё: дизайн «Страница узнаёт об изменении», шаг 6 — проверка ждёт кадр «изменилось» на своём втором соединении страницы, а не время
+test("своё соединение страницы: кадр будит ожидание без хода часов; закрытое кадров не получает; незакрытое закрывает уборка", async () => {
+  const s = stand();
+  let first, second;
+  const code = await s.finish(s.t.run(async (t) => {
+    first = t.feed();
+    await t.step("снимок и кадр", async () => {
+      await t.wait("снимок картины", () => first.frames[0]?.type === "roster");
+      queueMicrotask(() => s.tell({ type: "changed", from: ".prefs" }));
+      await t.wait("кадр «изменилось»", () => first.frames.some((f) => f.type === "changed" && f.from === ".prefs"));
+    });
+    await t.step("закрыто и открыто заново", async () => {
+      first.close();
+      second = t.feed();
+      await t.wait("снимок на новом соединении", () => second.frames[0]?.type === "roster");
+      s.tell({ type: "changed", from: ".sites" });
+    });
+  }));
+  assert.equal(code, 0, s.out.join(" | "));
+  assert.equal(s.clock.now(), new FakeClock().now());
+  assert.deepEqual(first.frames.map((f) => f.type), ["roster", "changed"]);
+  assert.deepEqual(second.frames.map((f) => f.type), ["roster", "changed"]);
+  assert.equal(s.links.size, 0);
 });

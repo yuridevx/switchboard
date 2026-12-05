@@ -1,7 +1,7 @@
 // Живой обход разделов выложенной страницы: node tools/fleet/live-bar.mjs <флот> <устройство> <машина> [вторая машина]
 // Называет строки полосы отказов чтения («Не загрузилось: …») на каждом разделе: чтение, которое не проходит на исправном флоте, видно сразу.
 // Раздел читается, когда его чтения ответили: знак aria-busy="false" у области экрана. Шаг на раздел; первый красный останавливает обход.
-import { check } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 
 await check(async (t) => {
   // свой разговор: раздел сессии читает её строку и историю — чужая сессия может уйти посреди обхода
@@ -15,9 +15,9 @@ await check(async (t) => {
     // каждый раздел — с загрузки страницы по его адресу: область экрана новая, её знак не остался от прежнего раздела
     await page.goto(`${t.base}/#${r}`);
     await page.reload();
-    await page.locator('.screen[aria-busy="false"]').waitFor({ state: "attached" });
+    await t.wait(`экран ${r} прочитан`, () => page.locator('.screen[aria-busy="false"]').count());
     const bar = await page.locator(".banner.bad").allInnerTexts();
-    if (bar.length) throw new Error(`строк полосы ${bar.length} · ${bar.join(" | ").slice(0, 400)}`);
+    if (bar.length) throw new Failed(`строк полосы ${bar.length} · ${bar.join(" | ").slice(0, 400)}`);
     return "строк полосы 0";
   });
 });

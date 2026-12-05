@@ -1,14 +1,14 @@
 // «Настройки → Правила прокси»: правила замены текста запросов к модели. Форма правила — та, что читает прокси Host (ProxyRule);
 // проверка на тексте идёт запросом rules.test — движок на странице не повторяется.
-import { prefsGet, prefsSet, PROXY_RULES, ProxyRule, rulesTest, sessionHistory, type OutputOf, type OutRecord, type TalkRecord } from "@sb/protocol";
+import { ProxyRule, rewriteGet, rewriteSet, rulesTest, sessionHistory, type OutputOf, type OutRecord, type TalkRecord } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Chip, Group, SegmentedControl, Select, Stack, Switch, TagsInput, Text, Textarea, TextInput } from "@mantine/core";
 import { IconGripVertical, IconTrash } from "@tabler/icons-react";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { act } from "../../api.ts";
 import { confirmDanger, Failed, modelWord, useCall } from "../../common.tsx";
 import { useRowDrag } from "../../lib/drag.ts";
+import { Moved, useDraft } from "../../lib/draft.tsx";
 import { day, hhmm } from "../../lib/time.ts";
 import { reorder, shift } from "../../lib/work.ts";
 import { useFleet } from "../../store/fleet.ts";
@@ -96,19 +96,16 @@ function Editor({ r, set }: { r: Rule; set: (p: Partial<Rule>) => void }) {
 }
 
 export function ProxyRules() {
-  const qc = useQueryClient();
   const admin = useFleet((f) => !!f.you?.admin);
-  const machines = useFleet((f) => f.machines);
-  const online = Object.values(machines).filter((m) => m.online).map((m) => m.name);
-  const prefs = useCall(prefsGet, { scope: "fleet", prefix: "proxy." });
-  const [rules, setRules] = useState<Rule[] | null>(null);
+  const stored = useCall(rewriteGet, {});
+  // список — ответ флота из кэша чтений; в черновике — только правки человека
+  const draft = useDraft<Rule[]>(stored.data?.rules);
+  const rules = draft.value, setRules = draft.edit;
   const [open, setOpen] = useState<number | null>(null);
   const [probe, setProbe] = useState("Счёт для ООО «Ромашка» лежит на internal.example.com");
   const [scope, setScope] = useState<Rule["scopes"][number]>("user");
-  const [machine, setMachine] = useState<string | null>(online[0] ?? null);
   const [tested, setTested] = useState<Tested | null>(null);
   const [model, setModel] = useState("");
-  useEffect(() => { if (prefs.data && !rules) setRules((prefs.data.values[PROXY_RULES] as Rule[] | undefined) ?? []); }, [prefs.data, rules]);
   // вызов модели из архива: записи разговора до его ответа — из истории флота; часть для проверки выбирается чипом
   const [sp] = useSearchParams();
   const ref = callRef(sp.get("talk"), sp.get("seq"));
@@ -134,14 +131,13 @@ export function ProxyRules() {
     setOpen(null);
     setTested(null);
   } });
-  if (prefs.error) return <Failed error={prefs.error} retry={prefs.refetch} />;
+  if (stored.error) return <Failed error={stored.error} retry={stored.refetch} />;
   const list = rules ?? [];
-  const saved = JSON.stringify(prefs.data?.values[PROXY_RULES] ?? []) === JSON.stringify(list);
+  const save = async () => { if (await act(rewriteSet, { rules: list }, "Правила сохранены, машины их перечитают")) draft.sent(); };
   const set = (i: number, p: Partial<Rule>) => (setRules(list.map((r, j) => (j === i ? { ...r, ...p } : r))), setTested(null));
   const flaws = list.map(ruleFlaw);
   const test = async () => {
-    if (!machine) return;
-    const r = await act(rulesTest, { to: "@" + machine, text: probe, scope, ...(model ? { model } : {}), rules: list });
+    const r = await act(rulesTest, { text: probe, scope, ...(model ? { model } : {}), rules: list });
     if (r) setTested(r);
   };
   return (
@@ -175,8 +171,12 @@ export function ProxyRules() {
       {admin && (
         <Group>
           <Button variant="default" size="xs" onClick={() => (setRules([...list, newRule()]), setOpen(list.length))}>Добавить правило</Button>
-          <Button size="xs" disabled={saved || flaws.some(Boolean)} onClick={async () => (await act(prefsSet, { scope: "fleet", name: PROXY_RULES, value: list }, "Правила сохранены, машины их перечитают")) && qc.invalidateQueries({ queryKey: ["prefs.get"] })}>Сохранить</Button>
-          {!saved && <Text size="sm" c="orange">Есть несохранённые правки</Text>}
+          {draft.moved ? <Moved take={() => (draft.drop(), setOpen(null), setTested(null))} keep={() => void save()} /> : (
+            <>
+              <Button size="xs" disabled={!draft.dirty || flaws.some(Boolean)} onClick={() => void save()}>Сохранить</Button>
+              {draft.dirty && <Text size="sm" c="orange">Есть несохранённые правки</Text>}
+            </>
+          )}
         </Group>
       )}
       <div className="card">
@@ -192,8 +192,7 @@ export function ProxyRules() {
         <Textarea aria-label="Текст для проверки" autosize minRows={2} maxRows={14} value={probe} onChange={(e) => (setProbe(e.currentTarget.value), setPart(""), setTested(null))} />
         <Group align="end" gap="sm">
           <Select label="Где этот текст" data={SCOPES.map(([value, label]) => ({ value, label }))} value={scope} onChange={(v) => v && (setScope(v as typeof scope), setTested(null))} allowDeselect={false} w={220} />
-          <Select label="Проверить на машине" className="mono" data={online} value={machine} onChange={setMachine} allowDeselect={false} w={180} />
-          <Button variant="default" disabled={!machine || !probe.trim()} onClick={() => void test()}>Проверить</Button>
+          <Button variant="default" disabled={!probe.trim()} onClick={() => void test()}>Проверить</Button>
         </Group>
         {tested && (
           <>

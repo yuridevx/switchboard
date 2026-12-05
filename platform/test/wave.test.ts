@@ -1,7 +1,7 @@
 // Эталоны платформы, вторая волна: предел входа, картина для модели, пропуска и люди, вход внешнего клиента по OAuth.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Frame, MachineRow, PassRow, PersonRow, SessionRow } from "@sb/protocol";
-import { fleetStub, HELLO_MS, machineStub, s256 } from "../src/env.ts";
+import { type Frame, type MachineRow, type PassRow, type PersonRow, READ_MS, type SessionRow } from "@sb/protocol";
+import { fleetStub, HELLO_MS, machineStub, s256, shut } from "../src/env.ts";
 import { clientDoc, platformApi } from "../src/index.ts";
 import { ANYA, api, ask, boot, E, hangUp, host, newFleet, OLEG, page, pass, row, socket, tick, trio, YURI } from "./kit.ts";
 
@@ -31,6 +31,29 @@ describe("предел входа", () => {
     const m = await silent("/m/" + fleet + "/laptop");
     await tick(machineStub(E, fleet, "laptop"), HELLO_MS);
     expect((await m.closed).reason).toBe("hello_timeout");
+  });
+
+  it("hello сверяется схемой договора: без версии конверта — bad_frame у объекта флота и у объекта машины; с чужой версией — proto", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet);
+    const laptop = await pass(fleet, yuri, "@laptop");
+    const said = async (path: string, f: object) => {
+      const ws = await socket(path);
+      const closed = new Promise<string>((resolve) => ws.addEventListener("close", (e) => resolve(e.reason)));
+      ws.send(JSON.stringify(f));
+      return closed;
+    };
+    expect(await said("/f/" + fleet, { type: "hello", key: yuri, role: "page" })).toBe("bad_frame");
+    expect(await said("/m/" + fleet + "/laptop", { type: "hello", key: laptop, role: "host" })).toBe("bad_frame");
+    expect(await said("/f/" + fleet, { type: "hello", proto: -1, key: yuri, role: "page" })).toBe("proto");
+    expect(await said("/m/" + fleet + "/laptop", { type: "hello", proto: -1, key: laptop, role: "host" })).toBe("proto");
+  });
+
+  it("платформа закрывает соединение только словом таблицы договора", () => {
+    const ws = { close: vi.fn() } as unknown as WebSocket;
+    shut(ws, "hello_timeout");
+    // @ts-expect-error слова нет в таблице слов закрытия — типы не пускают
+    shut(ws, "gone");
+    expect((ws.close as ReturnType<typeof vi.fn>).mock.calls[0]).toEqual([1008, "hello_timeout"]);
   });
 
   it("вошедшее соединение предел не трогает", async () => {
@@ -192,6 +215,17 @@ describe("вход внешнего клиента по OAuth", () => {
     expect(await clientDoc(good, CLIENT, "http://127.0.0.1:53211/other")).toHaveProperty("why");
   });
 
+  it("описание клиента молчит или не дочитано к пределу: запрос снят, отказ словом", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    for (const answer of [new Promise<Response>(() => {}), Promise.resolve({ ok: true, json: () => new Promise(() => {}) } as Response)]) {
+      let signal: AbortSignal | undefined, got: unknown;
+      void clientDoc(((_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), answer)) as never, CLIENT, BACK).then((r) => (got = r));
+      await vi.advanceTimersByTimeAsync(READ_MS);
+      expect(got).toEqual({ why: expect.stringContaining("молчит") });
+      expect(signal?.aborted).toBe(true);
+    }
+  });
+
   it("согласие даёт только человек со своего устройства", async () => {
     const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
     expect(await consent(fleet, laptop, good)).toMatchObject({ ok: false, error: "forbidden" });
@@ -210,6 +244,8 @@ describe("картина для модели: фильтры", () => {
     expect(await list({ state: "busy" })).toEqual(["site@laptop"]);
     expect(await list({ project: "site" })).toEqual(["site@laptop"]);
     expect(await list({ project: "site", state: "idle" })).toEqual([]);
+    // состояние — перечень: опечатка — отказ словом, а не пустой список
+    expect(await ask(t.fleet, t.yuri, { type: "fleet.list", state: "bussy" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 });
 

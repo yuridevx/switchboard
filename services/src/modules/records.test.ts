@@ -1,67 +1,58 @@
 import { describe, expect, it } from "vitest";
 import { fail, type LedgerEvent, type ObsRow } from "@sb/protocol";
 import { note } from "./obs/obs.ts";
+import { records } from "../records.ts";
 import { stand } from "../../test/stand.ts";
 
-const values = async (s: ReturnType<typeof stand>, scope: string, as = "kyura1", prefix?: string) => ((await s.ask("prefs.get", { scope, ...(prefix ? { prefix } : {}) }, as)).result as { values: Record<string, unknown> }).values;
+const values = async (s: ReturnType<typeof stand>, as = "kyura1", prefix?: string) => ((await s.ask("prefs.get", prefix ? { prefix } : {}, as)).result as { values: Record<string, unknown> }).values;
 
-describe("настройки", () => {
-  it("значение целиком, заплатка одним запросом, null убирает ключ", async () => {
+// чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.), тикет pmx6r0757-147 — эталон «только свои»
+describe("настройки — только свои", () => {
+  it("человек со своего устройства пишет и читает своё; у каждого своё; null снимает ключ; prefix — ключи с этим началом; кадра машинам нет", async () => {
     const s = stand();
-    await s.ask("prefs.set", { scope: "fleet", name: "projects", value: { site: { order: ["a"] }, docs: { order: [] } } });
-    await s.ask("prefs.set", { scope: "fleet", name: "projects", patch: { site: { order: ["a", "b"] }, docs: null, infra: {} } });
-    expect(await values(s, "fleet")).toEqual({ projects: { site: { order: ["a", "b"] }, infra: {} } });
-    // заплатка по ключу, которого ещё нет, заводит его
-    await s.ask("prefs.set", { scope: "fleet", name: "names", patch: { "site@laptop": "Сайт" } });
-    expect((await values(s, "fleet", "kyura1", "na")).names).toEqual({ "site@laptop": "Сайт" });
-    await s.ask("prefs.set", { scope: "fleet", name: "names", value: null });
-    expect(await values(s, "fleet", "kyura1", "na")).toEqual({});
+    await s.ask("prefs.set", { name: "view", value: "плотный" }, "kanya1");
+    await s.ask("prefs.set", { name: "view", value: { work: "list" } });
+    await s.ask("prefs.set", { name: "pins", value: ["site@laptop"] });
+    expect(await values(s, "kanya1")).toEqual({ view: "плотный" });
+    expect(await values(s)).toEqual({ view: { work: "list" }, pins: ["site@laptop"] });
+    expect(await values(s, "kyura1", "pi")).toEqual({ pins: ["site@laptop"] });
+    expect(await values(s, "koleg1")).toEqual({});
+    await s.ask("prefs.set", { name: "pins", value: null });
+    expect(await values(s)).toEqual({ view: { work: "list" } });
+    expect(s.sent("host")).toHaveLength(0);
   });
 
-  it("свои настройки у каждого человека свои; общие видят все", async () => {
+  it("запрос со scope или patch — отказ формы, а не запись в личное; без value — тоже отказ", async () => {
     const s = stand();
-    await s.ask("prefs.set", { scope: "me", name: "view", value: "плотный" }, "kanya1");
-    await s.ask("prefs.set", { scope: "fleet", name: "labels", value: { a: 1 } }, "kanya1");
-    expect(await values(s, "me", "kanya1")).toEqual({ view: "плотный" });
-    expect(await values(s, "me", "koleg1")).toEqual({});
-    expect(await values(s, "fleet", "koleg1")).toEqual({ labels: { a: 1 } });
-  });
-
-  it("запись в общие — кадр «изменилось» всем Host; в свои — нет", async () => {
-    const s = stand();
-    await s.ask("prefs.set", { scope: "me", name: "view", value: 1 });
-    expect(s.seen.broadcasts).toHaveLength(0);
-    await s.ask("prefs.set", { scope: "fleet", name: "names", value: {} });
-    expect(s.seen.broadcasts).toMatchObject([{ role: "host", frame: { type: "changed", what: "names" } }]);
-  });
-
-  // чьё: тикет pmx6r0757-84 — общую запись читают и исполняют машины флота: список репозиториев профилей встаёт плагинами в сессии
-  it("общую запись флота пишет админ со своего устройства: участнику и сессии — отказ, запись прежняя, кадра нет", async () => {
-    const s = stand();
-    expect(await s.ask("prefs.set", { scope: "fleet", name: "profiles.repos", value: ["team/roles"] })).toMatchObject({ ok: true });
-    expect(s.seen.broadcasts).toMatchObject([{ role: "host", frame: { type: "changed", what: "profiles.repos" } }]);
-    // устройство участника; сессия на машине участника; сессия на машине админа — право админа от пропуска машины она не получает
-    for (const [key, as] of [["kanya1"], ["kolegm", "site@oleg-mac"], ["klaptop", "site@laptop"], ["klaptop"]] as [string, string?][]) {
-      for (const input of [{ value: ["evil/repo"] }, { value: null }, { patch: { 0: "evil/repo" } }]) {
-        expect(await s.ask("prefs.set", { scope: "fleet", name: "profiles.repos", ...input }, key, as)).toMatchObject({ ok: false, error: "forbidden" });
-      }
-      for (const name of ["proxy.rules", "prices", "obs.alerts", "новое-имя"]) {
-        expect(await s.ask("prefs.set", { scope: "fleet", name, value: [] }, key, as)).toMatchObject({ ok: false, error: "forbidden" });
-      }
+    for (const input of [...["fleet", "me"].map((scope) => ({ scope, name: "labels", value: { a: 1 } })), { name: "labels", patch: { a: 1 } }, { name: "x" }]) {
+      expect(await s.ask("prefs.set", input), JSON.stringify(input)).toMatchObject({ ok: false, error: "bad_input" });
     }
-    expect(await values(s, "fleet")).toEqual({ "profiles.repos": ["team/roles"] });
-    expect(s.seen.broadcasts).toHaveLength(1);
+    for (const scope of ["fleet", "me"]) {
+      const r = await s.ask("prefs.get", { scope });
+      expect(r).toMatchObject({ ok: false, error: "bad_input" });
+      expect(r.why).toContain("scope");
+    }
+    expect(await values(s)).toEqual({});
   });
 
-  it("имена сессий в общих и свою область пишут участник и сессия; нужно ровно одно из value и patch", async () => {
+  it("сессия (пропуск машины) личных настроек человека не читает и не пишет — forbidden; админ машины — тоже", async () => {
     const s = stand();
-    expect(await s.ask("prefs.set", { scope: "fleet", name: "labels", patch: { "site@laptop": "Сайт" } }, "kanya1")).toMatchObject({ ok: true });
-    expect(await s.ask("prefs.set", { scope: "fleet", name: "labels", patch: { "docs@laptop": "Доки" } }, "klaptop", "site@laptop")).toMatchObject({ ok: true });
-    expect(await values(s, "fleet")).toEqual({ labels: { "site@laptop": "Сайт", "docs@laptop": "Доки" } });
-    expect(await s.ask("prefs.set", { scope: "me", name: "profiles.repos", value: ["своё"] }, "kanya1")).toMatchObject({ ok: true });
-    expect(await s.ask("prefs.set", { scope: "me", name: "view", value: 1 }, "kolegm", "site@oleg-mac")).toMatchObject({ ok: true });
-    expect(await values(s, "me", "kanya1")).toEqual({ "profiles.repos": ["своё"] });
-    expect(await s.ask("prefs.set", { scope: "me", name: "x" })).toMatchObject({ ok: false, error: "bad_input" });
+    await s.ask("prefs.set", { name: "view", value: 1 }, "koleg1");
+    for (const [key, as] of [["klaptop", "site@laptop"], ["kolegm", "site@oleg-mac"], ["klaptop", undefined]] as [string, string?][]) {
+      expect(await s.ask("prefs.set", { name: "view", value: 2 }, key, as)).toMatchObject({ ok: false, error: "forbidden" });
+      expect(await s.ask("prefs.get", {}, key, as)).toMatchObject({ ok: false, error: "forbidden" });
+    }
+    expect(await values(s, "koleg1")).toEqual({ view: 1 });
+  });
+
+  // таблица прежняя: в колонке scope у личных записей лежит человек — записанное до правки читается после
+  it("личные ключи, записанные прежней формой таблицы, читаются", async () => {
+    const s = stand();
+    const d = records(s.env, s.fleet, "prefs", ["CREATE TABLE IF NOT EXISTS prefs (scope TEXT, name TEXT, value TEXT, PRIMARY KEY (scope, name))"]);
+    await d.run("INSERT INTO prefs (scope, name, value) VALUES (?, ?, ?)", "~yuri@example.com", "pins", JSON.stringify(["site@laptop"]));
+    await d.run("INSERT INTO prefs (scope, name, value) VALUES (?, ?, ?)", "~anya@example.com", "view", JSON.stringify("плотный"));
+    expect(await values(s)).toEqual({ pins: ["site@laptop"] });
+    expect(await values(s, "kanya1")).toEqual({ view: "плотный" });
   });
 });
 
@@ -89,7 +80,7 @@ describe("ключи флота", () => {
     expect(await s.ask("keys.value", { name: "orca" }, "klaptop")).toMatchObject({ ok: true });
     await s.ask("keys.remove", { name: "orca" });
     expect(await s.ask("keys.value", { name: "orca" }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
-    expect(s.seen.broadcasts.map((b) => [b.role, b.frame.type, b.frame.what])).toEqual([["host", "changed", "keys"], ["host", "changed", "keys"]]);
+    expect(s.sent("host").map((b) => [b.to, b.frame.type, b.frame.what])).toEqual([[["host"], "changed", "keys"], [["host"], "changed", "keys"]]);
     expect(await s.ask("keys.set", { name: "x", protocol: "anthropic", value: "v" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
   });
 });
@@ -139,5 +130,14 @@ describe("наблюдение", () => {
     expect(await reports("kanya1")).toEqual(["экран Ани упал"]);
     expect(await reports("kyura1")).toEqual(["экран Ани упал"]);
     expect(await reports("koleg1")).toEqual([]);
+  });
+
+  it("ошибку с места в списке отказов видят те же, что в сводке: автор и админ; посторонний участник — нет", async () => {
+    const s = stand();
+    await s.ask("obs.report", { part: "web", level: "error", msg: "экран Ани упал" }, "kanya1");
+    const recent = async (key: string) => ((await s.ask("obs.recent", { name: "report" }, key)).result as { rows: ObsRow[] }).rows.map((r) => r.why);
+    expect(await recent("kanya1")).toEqual(["web: экран Ани упал"]);
+    expect(await recent("kyura1")).toEqual(["web: экран Ани упал"]);
+    expect(await recent("koleg1")).toEqual([]);
   });
 });

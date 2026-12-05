@@ -17,8 +17,6 @@ const click = (el) => el.dispatchEvent(new dom.window.MouseEvent("click", { bubb
 
 const ids = [...d.querySelectorAll("[id]")].map((e) => e.id);
 for (const id of new Set(ids)) if (ids.filter((x) => x === id).length > 1) errors.push("id повторяется: " + id);
-const chg = [...d.querySelectorAll("[data-chg]")].map((e) => e.dataset.chg);
-for (const c of new Set(chg)) if (chg.filter((x) => x === c).length > 1) errors.push("data-chg повторяется: " + c);
 
 let said = 0;
 for (const el of d.querySelectorAll("[data-i]")) {

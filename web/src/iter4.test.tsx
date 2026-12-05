@@ -77,10 +77,10 @@ describe("числа Host", () => {
 });
 
 describe("оповещения о сбоях", () => {
-  it("в настройку идут только отличия: порог машины по умолчанию не пишется, выключенные случаи пишутся явно", () => {
-    expect(alertsToSave({ min: 30, offline: 10 })).toEqual({ min: 30 });
-    expect(alertsToSave({ offline: 0, failed: false })).toEqual({ offline: 0, failed: false });
-    expect(alertsToSave({ offline: 30, failed: undefined, to: ["~a@b.c"] })).toEqual({ offline: 30, to: ["~a@b.c"] });
+  it("в настройку идут только отличия: порог машины, равный умолчанию службы, не пишется, выключенные случаи пишутся явно", () => {
+    expect(alertsToSave({ min: 30, offline: 10 }, { offline: 10 })).toEqual({ min: 30 });
+    expect(alertsToSave({ offline: 0, failed: false }, { offline: 10 })).toEqual({ offline: 0, failed: false });
+    expect(alertsToSave({ offline: 30, failed: undefined, to: ["~a@b.c"] }, { offline: 10 })).toEqual({ offline: 30, to: ["~a@b.c"] });
   });
 });
 
@@ -112,24 +112,24 @@ describe("архив: найденная запись и сводка", () => {
   it("сводка архива: всего и по машинам, пустые машины не показаны, большие первыми", async () => {
     const st = await quiet().call(pointsStats, {});
     expect(st.machines.reduce((n, m) => n + m.sessions, 0)).toBe(st.sessions);
-    const lines = statsLines({ sessions: 3, points: 12, blocks: 30, bytes: 3 * 1024 * 1024, machines: [{ machine: "a", sessions: 1, points: 2, blocks: 4, bytes: 1024 }, { machine: "b", sessions: 2, points: 10, blocks: 26, bytes: 2 * 1024 * 1024 }, { machine: "c", sessions: 0, points: 0, blocks: 0, bytes: 0 }] }, (m) => m.toUpperCase());
+    const lines = statsLines({ sessions: 3, points: 12, blocks: 30, bytes: 3 * 1024 * 1024, machines: [{ machine: "a", sessions: 1, points: 2, blocks: 4, bytes: 1024 }, { machine: "b", sessions: 2, points: 10, blocks: 26, bytes: 2 * 1024 * 1024 }, { machine: "c", sessions: 0, points: 0, blocks: 0, bytes: 0 }] });
     expect(lines.total).toMatch(/^3 сесси.* · 12 точ.* · /);
     expect(lines.machines.map((m) => m.machine)).toEqual(["b", "a"]);
-    expect(lines.machines[0]!.line.startsWith("B: 2 сесси")).toBe(true);
+    expect(lines.machines[0]!.line.startsWith("b: 2 сесси")).toBe(true);
   });
 });
 
 describe("аккаунты: время замера и срок токена", () => {
   const acc = (limits: Account["limits"]): Account => ({ name: "a@b.c", ok: true, limits });
   it("числа аккаунта — от машины, которую спросил экран; срок токена — от ключа флота", () => {
-    const key = { name: "a@b.c", protocol: CLAUDE, at: T, tail: "…", expires: T + 1 };
+    const key = { name: "a@b.c", protocol: CLAUDE, at: T, tail: "…", expires: T + 1 } as const;
     const [c] = columns([key], [acc([{ name: "seven_day", used: 0.2, at: T }])]);
     expect(c!.limits).toEqual([{ name: "seven_day", used: 0.2, at: T }]);
     expect(c!.expires).toBe(T + 1);
   });
   it("мок отдаёт время замера окон и срок токена в форме договора", async () => {
     const api = quiet();
-    const { accounts } = await api.call(accountList, { to: "@laptop" });
+    const { accounts } = await api.call(accountList, {});
     expect(accounts.length).toBeGreaterThan(0);
     for (const a of accounts) for (const l of a.limits) expect(typeof l.at).toBe("number");
     const claude = (await api.call(keysList, {})).keys.filter((k) => k.protocol === CLAUDE);

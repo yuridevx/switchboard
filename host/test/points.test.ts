@@ -47,7 +47,7 @@ describe("точки ядра: от хука Claude SDK до модуля и о�
     expect(a.seen).toEqual([["fresh"], ["turn"]]);
   });
 
-  // чьё: слово пользователя 2 дек. и эталон 25; род и общие поля — таблица родов договора (protocol/src/claude.ts), та же, что у записей разговора
+  // чьё: слово пользователя 2 дек. и эталон 25; род и общие поля — таблица родов переводчика (host/src/core/engine/translate.ts), та же, что у записей разговора
   it("перед инструментом: модулю — имя у харнеса, род действия и вход в общих полях рода; причина запрета — отказом хука с причиной, без причины — действие идёт", async () => {
     let why: string | undefined = "память пишут только сильные модели";
     const a = probe("probe", { before: () => why });
@@ -108,6 +108,23 @@ describe("точки ядра: от хука Claude SDK до модуля и о�
     expect(out.slice(0, -1).map((o) => o.hookSpecificOutput.additionalContext)).toEqual(pages.slice(0, slots - 1));
     expect(out.at(-1)!.hookSpecificOutput.additionalContext).toBe(pages.slice(slots - 1).join("\n\n"));
   });
+
+  // чьё: факт — тикет pmx6r0757-74: событие оборвалось на третьем обработчике из семи, следующее событие получало тексты прошлого
+  it("событие оборвалось, не дойдя до всех обработчиков: следующее событие спрашивает точку заново и отдаёт свои тексты", async () => {
+    const says = { turn: ["первая А", "первая Б", "первая В", "первая Г"] };
+    const a = probe("probe", says);
+    st = await stand({ modules: [a.module] });
+    const { q } = await st.open("site");
+    const handlers = (q.options.hooks as unknown as Record<string, Array<{ hooks: Array<(input: unknown, id: undefined, o: { signal: AbortSignal }) => Promise<unknown>> }>>).UserPromptSubmit!;
+    const call = (n: number) => handlers[n]!.hooks[0]!({ hook_event_name: "UserPromptSubmit", prompt: "привет" }, undefined, { signal: new AbortController().signal });
+    // первое событие: дошли три обработчика из всех
+    expect(await Promise.all([call(0), call(1), call(2)])).toEqual(["первая А", "первая Б", "первая В"].map((x) => added("UserPromptSubmit", x)));
+    expect(a.seen).toEqual([["turn"]]);
+    // новое событие: его обработчики отдают тексты нового события, точку спросили второй раз — и один раз на всё событие
+    says.turn = ["вторая А", "вторая Б"];
+    expect(said(await Promise.all(handlers.map((_, n) => call(n))))).toEqual(["вторая А", "вторая Б"].map((x) => added("UserPromptSubmit", x)));
+    expect(a.seen).toEqual([["turn"], ["turn"]]);
+  });
 });
 
 describe("точки ядра: ядро сводит точки модулей", () => {
@@ -151,8 +168,8 @@ describe("точки ядра: ядро сводит точки модулей",
     expect(Object.values(h).flat().some((m) => m.matcher !== undefined)).toBe(false);
   });
 
-  // чьё: устав — ошибку модуля ловит ядро; код — правило одно для любого вызова модуля вне запроса: строка журнала с модулем и сессией
-  it("ошибка модуля в точке: строка журнала с модулем, сессией и точкой; точка идёт без его вклада — ответы остальных модулей доходят, ход идёт", async () => {
+  // чьё: устав — ошибку модуля ловит ядро, модуль выключается в этой сессии: строка журнала с модулем и сессией одна — на первую ошибку
+  it("ошибка модуля в точке: строка журнала с модулем, сессией и точкой; модуль в сессии выключен — остальные его точки не зовутся, ответы остальных модулей доходят, ход идёт", async () => {
     const broken: Module = {
       name: "broken",
       compose: () => ({ points: {
@@ -169,8 +186,6 @@ describe("точки ядра: ядро сводит точки модулей",
     expect(await proc.hook("Stop", { stop_hook_active: false })).toEqual([{}]);
     expect(st.journal().filter((l) => l.module === "broken")).toMatchObject([
       { level: "error", msg: "points.turn", callsign: CS, word: "module_failed", why: "сломан" },
-      { level: "error", msg: "points.before", callsign: CS, word: "module_failed", why: "сломан" },
-      { level: "error", msg: "points.end", callsign: CS, word: "module_failed", why: "сломан" },
     ]);
     // ход идёт: сессия жива и ведёт следующий ход
     await st.turn(CS);

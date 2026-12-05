@@ -1,19 +1,19 @@
 // Вход служб: один для страницы, Host, Keeper, скриптов и сервера MCP. Кадр → кто пришёл → права → схема → исполнение → ответ с отрезком пути.
 import {
-  CALL_MS, canReach, contract, errFields, fail, type Frame, kindOf, machineOf, MAX_FRAME, ok, parseFrame, parsePass, Refusal, type Reply, type RequestDef,
+  CALL_MS, canReach, contract, errFields, fail, type Frame, kindOf, machineOf, MAX_FRAME, ok, parseFrame, parsePass, READ_MS, Refusal, type Reply, type RequestDef,
   stopwatch, type Who, within,
 } from "@sb/protocol";
 import { log, outbound } from "./env.ts";
-import type { Ctx, Deps, Env, Module } from "./env.ts";
+import type { Bound, Ctx, Deps, Env, Module } from "./env.ts";
 import type { Spent } from "./records.ts";
 import { note } from "./modules/obs/contract.ts";
 
 
 /** Обработчики по имени запроса: у имени один модуль. */
-export function handlersOf(modules: Module[]): Map<string, { module: string; run: Module["handlers"][string] }> {
-  const all = new Map<string, { module: string; run: Module["handlers"][string] }>();
+export function handlersOf(modules: Module[]): Map<string, { module: string; run: Bound["run"] }> {
+  const all = new Map<string, { module: string; run: Bound["run"] }>();
   for (const m of modules)
-    for (const [name, run] of Object.entries(m.handlers)) {
+    for (const { name, run } of m.handlers) {
       const def = contract.request(name);
       if (!def || def.target !== "service") throw new Error(`${m.name}: ${name} — не запрос службы в договоре`);
       if (all.has(name)) throw new Error(`${name}: два обработчика — ${all.get(name)!.module} и ${m.name}`);
@@ -34,11 +34,20 @@ type Handlers = ReturnType<typeof handlersOf>;
 function allowed(def: RequestDef, who: Who, to: unknown): void {
   if (def.admin && !who.admin) throw new Refusal("forbidden", `${def.name} — только админу флота`);
   if (def.machineOnly && kindOf(who.addr) !== "machine") throw new Refusal("forbidden", `${def.name} — только машине`);
+  if (def.deviceOnly && kindOf(who.addr) !== "device") throw new Refusal("forbidden", `${def.name} — только с устройства человека`);
   if (def.target === "session" || def.target === "machine" || def.target === "keeper") {
     const machine = typeof to === "string" ? machineOf(to) : null;
     if (!machine) throw new Refusal("bad_input", "нет адресата to");
     if (!canReach(who, machine)) throw new Refusal("forbidden", `до машины ${machine} вы не достаёте`);
   }
+}
+
+/** Вопрос платформе с пределом. Не ответила — сбой её списка флотов или объекта — отказ «не дождались» с причиной, а не «пропуск не принят»:
+ *  по слову bad_key Host, Keeper и страница останавливаются насовсем. */
+function asked<T>(p: Promise<T>, why: string): Promise<T> {
+  return within(p, CALL_MS, why).catch((e) => {
+    throw e instanceof Refusal ? e : new Refusal("timeout", `${why}: ${errFields(e).why}`);
+  });
 }
 
 /** Один запрос от разобранного кадра до ответа. Отказ — reply со словом; исключение обработчика — module_failed. */
@@ -57,7 +66,8 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   let to: string | undefined;
   try {
     const def = contract.request(f.type);
-    if (!def) throw new Refusal("unknown_request", `${f.type} здесь не обслуживается`);
+    // запрос посреднику идёт местным каналом машины: входом служб его на машину не доставить
+    if (!def || def.target === "proxy") throw new Refusal("unknown_request", `${f.type} здесь не обслуживается`);
     if (def.open) {
       fleet = parsePass(f.invite)?.fleet ?? "";
       if (!fleet) throw new Refusal("bad_input", "приглашение не того вида");
@@ -65,24 +75,23 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
       const pass = parsePass(caller.key);
       if (!pass) throw new Refusal("bad_key", "нет пропуска");
       fleet = pass.fleet;
-      const got = await within(platform.who(caller.key!, caller.as), CALL_MS, "платформа не ответила, кто пришёл");
+      const got = await asked(platform.who(caller.key!, caller.as), "платформа не ответила, кто пришёл");
       if ("error" in got) throw new Refusal(got.error, got.why);
       who = got;
     }
     // from и to у запроса службы — поля ввода (период отчёта); отправителя кадра вход ставит сам
     const { type: _t, id: _i, trace: _r, ...fields } = f;
-    // сообщение человеку или устройству — не запрос сессии: подсказка вместо «ввод не по схеме»
-    if (def.name === "message" && (kindOf(fields.to) === "person" || kindOf(fields.to) === "device"))
-      throw new Refusal("not_session", `${String(fields.to)} — человек, а не сессия: человеку пишут запросом reach.send (инструмент reach_send) с to вида ~почта`);
+    // запрос сессии на адрес человека или устройства: подсказка из определения запроса вместо «ввод не по схеме»
+    if (def.toPerson && (kindOf(fields.to) === "person" || kindOf(fields.to) === "device"))
+      throw new Refusal("not_session", `${String(fields.to)} — человек, а не сессия: ${def.toPerson}`);
     const parsed = def.input.safeParse(fields);
     if (!parsed.success) throw new Refusal("bad_input", parsed.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
     const input = parsed.data as Record<string, unknown>;
     to = def.target !== "service" && def.target !== "fleet" && typeof input.to === "string" ? input.to : undefined;
     if (who) allowed(def, who, input.to);
-    if (who && def.ownerOnly && !who.admin) {
-      const machine = machineOf(String(input.to));
-      const owner = (await within(platform.machines(fleet), CALL_MS, "платформа не назвала машины")).find((m) => m.name === machine)?.owner;
-      if (owner !== who.person) throw new Refusal("forbidden", `${def.name} — только владельцу машины ${machine} или админу флота`);
+    if (who && def.ownerOnly) {
+      const why = await within(platform.ownerOnly(fleet, who.person, def.name, machineOf(String(input.to))!), CALL_MS, "платформа не сверила право владельца");
+      if (why) throw new Refusal("forbidden", why);
     }
     if (def.target === "service") {
       const h = handlers.get(def.name);
@@ -94,7 +103,7 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
       };
       reply = ok(id, await within(h.run(input, ctx), CALL_MS, `${def.name} не уложился в предел`));
     } else if (def.target === "fleet") {
-      reply = await within(platform.fleetCall(fleet, who, { ...input, type: def.name, id, trace }), CALL_MS, "объект флота не ответил");
+      reply = await asked(platform.fleetCall(fleet, who, { ...input, type: def.name, id, trace }), "объект флота не ответил");
     } else {
       const r = await within(platform.deliver(fleet, { ...input, type: def.name, id, trace, from: who!.addr }), CALL_MS, "машина не ответила");
       reply = r ?? ok(id);
@@ -110,13 +119,17 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
   reply = { ...reply, id, trace, spans: [...(reply.spans ?? []), { part: "services", ms }] };
   const from = who?.addr ?? "";
   const line = { type: f.type, trace, fleet, from, to, ms, ok: reply.ok, word: reply.error, why: reply.why };
-  // об удачном запросе хватает строки журнала; в наблюдение идёт только отказ
-  if (fleet && !reply.ok && !f.type.startsWith("obs."))
+  // об удачном запросе хватает строки журнала; в наблюдение идёт только отказ. Неопознанный пришедший назвал флот сам: записи наблюдения
+  // под таким именем заводятся, только если флот есть в списке платформы — вопрос идёт после ответа
+  if (fleet && !reply.ok && !f.type.startsWith("obs.")) {
+    const row = { trace, at: Date.now(), type: f.type, from, to, word: reply.error, why: reply.why, ms, spans: reply.spans };
+    const known = who ? Promise.resolve(true) : within(platform.exists(fleet), READ_MS, "список флотов молчит");
     later.push(
-      note(env, fleet, { trace, at: Date.now(), type: f.type, from, to, word: reply.error, why: reply.why, ms, spans: reply.spans }, { platform, fetch: deps.fetch ?? outbound, log }).catch((e) =>
-        log.error("строка наблюдения не записалась", { trace, fleet, ...errFields(e) }),
-      ),
+      known
+        .then((yes) => (yes ? note(env, fleet, row, { platform, fetch: deps.fetch ?? outbound, log }) : undefined))
+        .catch((e) => log.error("строка наблюдения не записалась", { trace, fleet, ...errFields(e) })),
     );
+  }
   const done = reply.ok;
   exec.waitUntil(Promise.all(later).then(() => (done ? log.info("запрос", { ...line, ...spent }) : log.warn("отказ", { ...line, ...spent }))));
   return reply;

@@ -1,11 +1,19 @@
-// Хранилище Host: store/<модуль>.json — { machine, sessions: { callsign: … } }, store/core.json — { sessions: [запись] }. Запись сразу: временный файл и rename.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+// Хранилище Host: один файл встроенной базы store/host.db. Строка на «хозяин × сессия»: правка одной сессии пишет одну строку.
+// Пишет в базу только этот Host: замок берётся записью на старте и держится до выхода — второй Host на той же папке данных не стартует.
+// Папка базы — только её: чтение файла базы самим процессом Host (запросом файла у модуля) сняло бы замок на Linux. Состояние живого Host
+// читают копией базы вместе с её журналом записи (host.db и host.db-wal), снятой отдельным процессом — командой на машине.
+// Синхронизация обычная (synchronous = normal): падение Host база переживает целиком; при отключении питания могут пропасть последние записи —
+// процессы сессий тогда тоже мертвы. Синхронизация каждой записи стоит 5 мс и держала бы весь Host.
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { EngineRecord, SessionState, Spec } from "@sb/protocol";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import type { EngineRecord, SessionState, Spec, SpecEdit } from "@sb/protocol";
 import type { Store } from "./contract.ts";
 
 /** Запись сессии у ядра: с неё начинает новый Host. fork — разговор, от которого пошла копия, пока своего файла нет. */
 export type CoreRecord = {
+  /** постоянный номер сессии: ключ её строк в базе; позывной — поле записи */
+  serial: string;
   callsign: string;
   spec: Spec;
   /** папка на диске: spec.cwd глазами машины */
@@ -14,7 +22,9 @@ export type CoreRecord = {
   /** откат: запись, до которой включительно разговор читается при запуске (resumeSessionAt); снимается первым ответом после отката */
   upto?: string;
   sdk: string;
+  /** желаемое «остановлена»; нет ни его, ни remove — желаемое «работает» */
   stopped: boolean;
+  /** последнее наблюдение состояния: у процесса, пережившего подмену Host, состояние называет он сам */
   state?: SessionState;
   by: string;
   since: number;
@@ -23,89 +33,258 @@ export type CoreRecord = {
   /** история разговора, переведённого с другого харнеса: ждёт первого хода нового харнеса — идёт в него вложением */
   history?: string;
   error?: string;
-  /** заголовок до первого слова SDK: из документа или первого сообщения */
+  /** заголовок сессии, не названной в документе: начало первой задачи, потом — как разговор назвал харнес. Названная в документе
+   *  своё имя держит там (spec.title), и здесь его копии нет */
   title?: string;
-  /** убрать после конца хода: кто просил */
-  removeAfter?: string;
+  /** отпечаток набора, с которым поднят процесс: вклады модулей, которые процессу на ходу не сменить; версия движка — sdk. Новый Host
+   *  подключился к пережившему процессу, а собрал бы другой набор — после хода процесс снимается и поднимается */
+  applied?: string;
+  /** желаемое «убрать»: кто просил. Процесс снимается, запись уходит; Host упал посреди — старт доводит */
+  remove?: string;
+  /** операция «после хода» — одна: старшая вытесняет младшую */
+  after?: After;
+  /** идущий ход: кто начал (отправитель первого взятого сообщения) и место записи разговора, с которой идут взятые им входящие.
+   *  Ставится, когда ход взял сообщение; снимается концом хода и уходом процесса без конца хода */
+  turn?: { from?: string; since: number };
   /** разговор флота, который сессия ведёт, и место его последней записи: по ним пишется история разговора. Номер свой, не номер разговора харнеса:
    *  очистка и смена харнеса разговор флота не меняют; у копии он новый */
   talk?: string;
   seq?: number;
-  /** очередь ввода: входящие, которые ход ещё не взял, по номеру сообщения — когда приняты и запись, которой они станут.
-   *  Процесс переживает подмену Host, и взять их может уже при новом */
-  waiting?: Record<string, { at: number; rec: EngineRecord }>;
 };
 
-type Sections = { machine?: unknown; sessions?: Record<string, unknown> };
+/** Операция, отложенная до конца хода: убрать сессию, перевести на другой харнес (patch и pair — правка документа, которая его меняет),
+ *  перезапустить процесс. at — когда поставлена: от него считается предел ожидания; by — кто просил; keys — ключи документа, чья правка
+ *  вступит в силу этой операцией: они стоят в строке сессии. */
+export type After = { op: "remove" | "move" | "restart"; at: number; by?: string; keys?: string[]; patch?: SpecEdit; pair?: boolean; trace?: string };
 
-/** Значение таким, каким его прочтёт следующий Host. */
-const copy = <T>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T));
+/** Принятый ввод — строка базы на сообщение, целиком: очередь ввода сессии живёт здесь, и новый Host начинает с неё.
+ *  content и opts — то, что уйдёт процессу: содержимое как есть и поля срочности; строке без содержимого отдавать нечего.
+ *  rec — запись разговора, которой сообщение станет, когда ход его возьмёт: с ней оно видно зрителю в очереди.
+ *  cmd — команда Host самому харнесу: «ход взял» на неё не приходит, строка снимается в момент отдачи.
+ *  given — отметка «отдаётся»: запуск держателя и номер строки ввода, которой сообщение ему уходит; пишется до отправки. */
+export type Waiting = { at: number; rec?: EngineRecord; content?: unknown; opts?: Record<string, unknown>; cmd?: true; given?: { start: number; seq: number } };
+
+/** Указатель записи разговора: где её строка лежит в файле дня. Место и длина — в байтах, без перевода строки; msg — номер сообщения у входящего;
+ *  src — источник записи одной строкой (srcKey): по нему запись куска, пришедшего повторно, находится и второй раз не пишется. */
+export type TalkPtr = { talk: string; seq: number; file: string; pos: number; len: number; msg?: string; src?: string };
+/** Источник записи разговора ключом индекса: старт держателя, номер куска вывода и номер записи внутри куска. */
+export const srcKey = (s: { start: number; seq: number; i: number }): string => `${s.start}:${s.seq}:${s.i}`;
+
+/** Курсор вывода держателя у сессии — строка базы, одна на сессию: start — старт держателя, чьи куски читаются; seen — последний обработанный
+ *  кусок. Обработан ли кусок, решает только он: кусок после него приходит снова. Той же операцией базы, что двигает курсор, ложится всё,
+ *  что кусок породил.
+ *  said — ответы на запросы программы, чей кусок ещё не обработан: номер куска запроса → номер строки ввода, которой ушёл ответ. */
+export type Cursor = { start: number; seen: number; said?: Record<string, number> };
+/** Хозяин строк курсора и памяти движка в разделах базы — ядро. Память движка — своей строкой: она пишется, только когда изменилась,
+ *  а курсор — на каждом куске; start — держатель, к кускам которого она относится. */
+export const CURSOR = "core.cursor", KEEP = "core.keep";
+export type Kept = { start: number; keep: unknown };
+
+/** Версия схемы базы: другая — Host не стартует, базу переносит агент. */
+const SCHEMA = 1;
+/** Раздел модуля на машину — строка с пустым номером сессии. */
+const MACHINE = "";
+
+/** Начало метки, которую перенос оставляет на месте core.json (tools/host-db/move.mjs): Host прежней сборки, поставленный откатом, падает
+ *  на ней при чтении — до снятия процессов сессий. Метку и её пропуск убирает агент, когда в каталоге флота не останется сборок на файлах. */
+const MOVED = "перенесено в host.db";
+/** Хранилище не годится для старта: причина словами. */
+export class StoreError extends Error {}
 
 export class Disk {
-  private files = new Map<string, Sections>();
-  private dir: string;
+  private db: DatabaseSync;
+  private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
 
-  constructor(dir: string) {
-    this.dir = dir;
+  /** запись идёт внутри операции tx: в счёт идёт вся операция, а не её строки */
+  private inTx = false;
+
+  /** счётчик записи: сколько длилась одна запись базы, мс. Отдельная строка или вся операция tx — одна запись */
+  private wrote: (ms: number) => void;
+
+  constructor(dir: string, wrote: (ms: number) => void = () => {}) {
+    this.wrote = wrote;
     mkdirSync(dir, { recursive: true });
-  }
-
-  private path = (name: string) => join(this.dir, `${name}.json`);
-
-  private file(name: string): Sections {
-    let f = this.files.get(name);
-    if (!f) {
-      f = existsSync(this.path(name)) ? (JSON.parse(readFileSync(this.path(name), "utf8")) as Sections) : {};
-      this.files.set(name, f);
+    // прежние файлы хранилища на месте: Host с пустой базой принял бы живые процессы сессий за чужие и снял их
+    const old = readdirSync(dir).filter((f) => f.endsWith(".json") && !(f === "core.json" && readFileSync(join(dir, f), "utf8").startsWith(MOVED)));
+    if (old.length) throw new StoreError(`хранилище не перенесено: в ${dir} прежние файлы (${old.join(", ")}) — перенос в базу делает сторож tools/host-db/move.mjs, его ставит агент`);
+    this.db = new DatabaseSync(join(dir, "host.db"));
+    try {
+      this.db.exec("pragma busy_timeout = 0; pragma locking_mode = exclusive; pragma journal_mode = wal; pragma synchronous = normal");
+      // замок — сейчас, записью: до связи с флотом и до держателей
+      this.db.exec("begin immediate; create table if not exists lock (at integer); commit");
+      // замок наш; дальше короткое ожидание — на случай антивируса Windows, который на миг берёт файл
+      this.db.exec("pragma busy_timeout = 2000");
+      const { user_version: version } = this.db.prepare("pragma user_version").get() as { user_version: number };
+      if (version !== 0 && version !== SCHEMA) throw new StoreError(`база ${join(dir, "host.db")}: схема ${version}, этому Host нужна ${SCHEMA}`);
+      this.db.exec(`
+        create table if not exists session (serial text primary key, callsign text not null unique, rec text not null) without rowid;
+        create table if not exists section (owner text not null, serial text not null, value text not null, primary key (owner, serial)) without rowid;
+        create table if not exists input (serial text not null, id text not null, n integer not null, value text not null, primary key (serial, id)) without rowid;
+        create table if not exists talk (talk text not null, seq integer not null, file text not null, pos integer not null, len integer not null, msg text, src text, primary key (talk, seq)) without rowid;
+        create index if not exists talk_msg on talk (talk, msg) where msg is not null;
+        create index if not exists talk_src on talk (src) where src is not null;
+        create table if not exists talk_file (file text primary key, size integer not null) without rowid;
+        pragma user_version = ${SCHEMA}`);
+    } catch (e) {
+      this.db.close();
+      // замок держит другой процесс
+      if ((e as { errcode?: number }).errcode === 5 || /locked|busy/i.test((e as Error).message)) throw new StoreError(`база ${join(dir, "host.db")} занята другим Host: на папку данных — один Host`);
+      throw e;
     }
-    return f;
+    this.q = {
+      get: this.db.prepare("select value from section where owner = ? and serial = ?"),
+      put: this.db.prepare("insert into section (owner, serial, value) values (?, ?, ?) on conflict do update set value = excluded.value"),
+      del: this.db.prepare("delete from section where owner = ? and serial = ?"),
+      recs: this.db.prepare("select rec from session order by callsign"),
+      putRec: this.db.prepare("insert into session (serial, callsign, rec) values (?, ?, ?) on conflict (serial) do update set callsign = excluded.callsign, rec = excluded.rec"),
+      delRec: this.db.prepare("delete from session where serial = ?"),
+      delSections: this.db.prepare("delete from section where serial = ?"),
+      inputs: this.db.prepare("select id, value from input where serial = ? order by n"),
+      putInput: this.db.prepare("insert into input (serial, id, n, value) values (?, ?, (select coalesce(max(n), 0) + 1 from input where serial = ?), ?) on conflict do update set value = excluded.value"),
+      delInput: this.db.prepare("delete from input where serial = ? and id = ?"),
+      delInputs: this.db.prepare("delete from input where serial = ?"),
+      putPtr: this.db.prepare("insert or replace into talk (talk, seq, file, pos, len, msg, src) values (?, ?, ?, ?, ?, ?, ?)"),
+      ptr: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and seq = ?"),
+      ptrs: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and seq > ? order by seq"),
+      ptrMsg: this.db.prepare("select talk, seq, file, pos, len from talk where talk = ? and msg = ?"),
+      ptrSrc: this.db.prepare("select talk, seq, file, pos, len from talk where src = ? and talk = ?"),
+      ptrLast: this.db.prepare("select max(seq) as seq from talk where talk = ?"),
+      delPtrs: this.db.prepare("delete from talk where file = ?"),
+      files: this.db.prepare("select file, size from talk_file"),
+      putFile: this.db.prepare("insert into talk_file (file, size) values (?, ?) on conflict do update set size = excluded.size"),
+      delFile: this.db.prepare("delete from talk_file where file = ?"),
+    };
   }
 
-  private write(name: string, value: unknown): void {
-    const tmp = `${this.path(name)}.tmp`;
-    writeFileSync(tmp, JSON.stringify(value), { flush: true });
-    renameSync(tmp, this.path(name));
-  }
-
-  /** Раздел модуля: машины или сессии callsign. */
-  section<T>(name: string, callsign?: string): Store<T> {
+  /** Раздел модуля: машины или сессии с номером serial. Значение — таким, каким его прочтёт следующий Host. */
+  section<T>(owner: string, serial: string = MACHINE): Store<T> {
     const get = () => {
-      const f = this.file(name);
-      return (callsign === undefined ? f.machine : f.sessions?.[callsign]) as T | undefined;
+      const row = this.q.get.get(owner, serial) as { value: string } | undefined;
+      return row ? (JSON.parse(row.value) as T) : undefined;
     };
     const set = (value: T | undefined) => {
-      const f = this.file(name);
-      if (callsign === undefined) f.machine = value;
-      else if (value === undefined) delete (f.sessions ??= {})[callsign];
-      else (f.sessions ??= {})[callsign] = value;
-      this.write(name, f);
+      const text = value === undefined ? undefined : JSON.stringify(value);
+      if (text === undefined) this.write(() => this.q.del.run(owner, serial));
+      else this.write(() => this.q.put.run(owner, serial, text));
     };
     return {
-      get: () => copy(get()),
-      set: (v) => set(copy(v)),
+      get,
+      set,
       update(fn) {
-        const v = fn(copy(get()));
-        set(copy(v));
-        return copy(v);
+        set(fn(get()));
+        return get();
       },
     };
   }
 
-  /** Разделы сессии у всех модулей на диске. */
-  dropSession(callsign: string): void {
-    for (const f of readdirSync(this.dir)) {
-      const name = f.slice(0, -".json".length);
-      if (!f.endsWith(".json") || name === "core" || this.file(name).sessions?.[callsign] === undefined) continue;
-      delete this.file(name).sessions![callsign];
-      this.write(name, this.file(name));
+  /** Принятый ввод сессии по порядку приёма: номер сообщения и строка. */
+  inputs(serial: string): Array<[string, Waiting]> {
+    return (this.q.inputs.all(serial) as Array<{ id: string; value: string }>).map((r) => [r.id, JSON.parse(r.value) as Waiting]);
+  }
+
+  putInput(serial: string, id: string, w: Waiting): void {
+    this.write(() => this.q.putInput.run(serial, id, serial, JSON.stringify(w)));
+  }
+
+  dropInput(serial: string, id: string): void {
+    this.write(() => this.q.delInput.run(serial, id));
+  }
+
+  /** Несколько записей базы одной операцией: все или ни одной. Операция внутри операции — её часть: ложится вместе с внешней. */
+  tx(fn: () => void): void {
+    if (this.inTx) return fn();
+    this.write(() => {
+      this.inTx = true;
+      this.db.exec("begin");
+      try {
+        fn();
+        this.db.exec("commit");
+      } catch (e) {
+        this.db.exec("rollback");
+        throw e;
+      } finally {
+        this.inTx = false;
+      }
+    });
+  }
+
+  private write(fn: () => unknown): void {
+    if (this.inTx) return void fn();
+    const t0 = performance.now();
+    try {
+      fn();
+    } finally {
+      this.wrote(performance.now() - t0);
     }
   }
 
-  records(): CoreRecord[] {
-    return existsSync(this.path("core")) ? (JSON.parse(readFileSync(this.path("core"), "utf8")) as { sessions: CoreRecord[] }).sessions : [];
+  /** Сессии больше нет: её запись, принятый ввод и разделы у всех модулей — одной операцией. Указатели её разговора живут, пока жив файл дня. */
+  dropSession(serial: string): void {
+    this.tx(() => {
+      this.write(() => this.q.delRec.run(serial));
+      this.write(() => this.q.delSections.run(serial));
+      this.write(() => this.q.delInputs.run(serial));
+    });
   }
 
-  saveRecords(sessions: CoreRecord[]): void {
-    this.write("core", { sessions });
+  // ───────────────────────── индекс записей разговора: производный от файлов дня ─────────────────────────
+
+  putPtr(p: TalkPtr): void {
+    this.write(() => this.q.putPtr.run(p.talk, p.seq, p.file, p.pos, p.len, p.msg ?? null, p.src ?? null));
+  }
+
+  ptr(talk: string, seq: number): TalkPtr | undefined {
+    return this.q.ptr.get(talk, seq) as TalkPtr | undefined;
+  }
+
+  /** Указатели разговора после места seq, по порядку. */
+  ptrs(talk: string, seq: number): TalkPtr[] {
+    return this.q.ptrs.all(talk, seq) as TalkPtr[];
+  }
+
+  /** Указатель входящего с этим номером сообщения. */
+  ptrMsg(talk: string, msg: string): TalkPtr | undefined {
+    return this.q.ptrMsg.get(talk, msg) as TalkPtr | undefined;
+  }
+
+  /** Указатель записи разговора с этим источником: кусок вывода уже дал её прежнему Host. */
+  ptrSrc(talk: string, src: string): TalkPtr | undefined {
+    return this.q.ptrSrc.get(src, talk) as TalkPtr | undefined;
+  }
+
+  /** Наибольший номер записи разговора в индексе; записей нет — 0. */
+  ptrLast(talk: string): number {
+    return (this.q.ptrLast.get(talk) as { seq: number | null }).seq ?? 0;
+  }
+
+  /** Файлы дня в индексе: сколько байт каждого в нём учтено. */
+  talkFiles(): Map<string, number> {
+    return new Map((this.q.files.all() as Array<{ file: string; size: number }>).map((r) => [r.file, r.size]));
+  }
+
+  putTalkFile(file: string, size: number): void {
+    this.write(() => this.q.putFile.run(file, size));
+  }
+
+  /** Файла дня в индексе больше нет: ни указателей, ни его строки. */
+  dropTalkFile(file: string): void {
+    this.tx(() => {
+      this.write(() => this.q.delPtrs.run(file));
+      this.write(() => this.q.delFile.run(file));
+    });
+  }
+
+  records(): CoreRecord[] {
+    return (this.q.recs.all() as Array<{ rec: string }>).map((r) => JSON.parse(r.rec) as CoreRecord);
+  }
+
+  /** Запись одной сессии: одна строка. */
+  saveRecord(rec: CoreRecord): void {
+    this.write(() => this.q.putRec.run(rec.serial, rec.callsign, JSON.stringify(rec)));
+  }
+
+  /** Отдать файл базы: замок снят. */
+  close(): void {
+    this.db.close();
   }
 }

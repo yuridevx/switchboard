@@ -5,8 +5,8 @@ import type { Frame, MachineRow, SessionRow } from "@sb/protocol";
 import { fleetStub, machineStub } from "../src/env.ts";
 import { ANYA, api, ask, boot, connect, E, hangUp, host, newFleet, OLEG, page, pass, redeem, row, trio, watcher, YURI } from "./kit.ts";
 
-afterEach(() => {
-  hangUp();
+afterEach(async () => {
+  await hangUp();
   vi.useRealTimers();
 });
 
@@ -37,6 +37,41 @@ describe("картина флота", () => {
     const r = await fresh.next((f) => f.type === "roster");
     expect(calls(r)).toEqual(["b@laptop", "c@laptop"]);
     expect((r.machines as MachineRow[])[0]).toMatchObject({ online: true, build: 413 });
+  });
+
+  it("негодный снимок Host (нет sessions) оставляет прежние строки машины; годный пустой — очищает", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
+    const p = await page(fleet, yuri);
+    const h = await host(fleet, "laptop", laptop);
+    const warn = vi.spyOn(console, "warn");
+    h.send({ type: "machine.hello", build: 1, sessions: [row("a@laptop"), row("b@laptop")] });
+    h.send({ type: "machine.hello", build: 2 });
+    // годная строка следом — сигнал, что негодный снимок объект машины уже разобрал
+    h.send({ type: "session.state", callsign: "mark@laptop", row: row("mark@laptop") });
+    await p.next((f) => f.type === "roster.delta" && calls(f).includes("mark@laptop"));
+    const r1 = await (await page(fleet, yuri)).next((f) => f.type === "roster");
+    expect(calls(r1)).toEqual(["a@laptop", "b@laptop", "mark@laptop"]);
+    expect((r1.machines as MachineRow[])[0]).toMatchObject({ build: 1 });
+    expect(warn.mock.calls.map((c) => JSON.parse(c[0] as string))).toContainEqual(expect.objectContaining({ machine: "laptop", type: "machine.hello", word: "bad_frame", why: expect.stringContaining("sessions") }));
+    warn.mockRestore();
+    h.send({ type: "machine.hello", build: 3, sessions: [] });
+    await p.next((f) => f.type === "roster.delta" && (f.machines as MachineRow[] | undefined)?.[0]?.build === 3);
+    const r2 = await (await page(fleet, yuri)).next((f) => f.type === "roster");
+    expect(calls(r2)).toEqual([]);
+  });
+
+  it("строка сессии без state в картину не попадает: прежняя строка остаётся", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
+    const p = await page(fleet, yuri);
+    const h = await host(fleet, "laptop", laptop);
+    h.send({ type: "machine.hello", build: 1, sessions: [row("site@laptop")] });
+    const { state: _, ...stateless } = row("site@laptop", { title: "негодная" });
+    h.send({ type: "session.state", callsign: "site@laptop", row: stateless });
+    h.send({ type: "session.state", callsign: "new@laptop", row: stateless });
+    h.send({ type: "session.state", callsign: "mark@laptop", row: row("mark@laptop") });
+    await p.next((f) => f.type === "roster.delta" && calls(f).includes("mark@laptop"));
+    const r = await (await page(fleet, yuri)).next((f) => f.type === "roster");
+    expect((r.sessions as SessionRow[]).sort((x, y) => x.callsign.localeCompare(y.callsign))).toEqual([row("mark@laptop"), row("site@laptop")]);
   });
 
   it("изменение строки доходит странице как roster.delta и заменяет строку целиком", async () => {
@@ -337,6 +372,35 @@ describe("доставка", () => {
     expect(await hl.next((f) => f.type === "reply" && f.id === "m-11")).toMatchObject({ ok: false, error: "offline" });
   });
 
+  it("запрос «только владельцу» между машинами: достаёт через общий проект — forbidden, Keeper кадра не видит; владелец и админ — доставлено", async () => {
+    const t = await trio();
+    const apc2 = await pass(t.fleet, t.anya, "@anya-2");
+    const got: Frame[] = [];
+    const keeper = (machine: string, key: string) =>
+      connect("/m/" + t.fleet + "/" + machine, key, "keeper", (f, c) => (got.push(f), c.send({ type: "reply", id: f.id!, ok: true, result: { restarted: true } })));
+    const kl = await keeper("laptop", t.laptop);
+    await keeper("anya-2", apc2);
+    await keeper("anya-pc", t.apc);
+    // Аня достаёт до laptop Юры через проект site, но не владелец и не админ
+    const ha = await host(t.fleet, "anya-pc", t.apc);
+    ha.send({ type: "part.restart", part: "host", id: "r-1", to: ".keeper@laptop" });
+    expect(await ha.next((f) => f.type === "reply" && f.id === "r-1")).toMatchObject({ ok: false, error: "forbidden", why: "part.restart — только владельцу машины laptop или админу флота" });
+    expect(await kl.sync()).toBe("pong");
+    expect(got).toEqual([]);
+    // запрос без этой пометки тем же путём проходит: «достаёт» хватает
+    await host(t.fleet, "laptop", t.laptop);
+    ha.send({ type: "message", id: "r-2", to: "site@laptop", text: "z" });
+    expect(await ha.next((f) => f.type === "reply" && f.id === "r-2")).toMatchObject({ ok: true });
+    // владелец обеих машин
+    ha.send({ type: "part.restart", part: "host", id: "r-3", to: ".keeper@anya-2" });
+    expect(await ha.next((f) => f.type === "reply" && f.id === "r-3")).toMatchObject({ ok: true, result: { restarted: true } });
+    // админ флота — чужой машине
+    const hl = await host(t.fleet, "laptop2", await pass(t.fleet, t.yuri, "@laptop2"));
+    hl.send({ type: "part.restart", part: "host", id: "r-4", to: ".keeper@anya-pc" });
+    expect(await hl.next((f) => f.type === "reply" && f.id === "r-4")).toMatchObject({ ok: true, result: { restarted: true } });
+    expect(got.map((f) => [f.type, f.to, f.from])).toEqual([["part.restart", ".keeper@anya-2", "@anya-pc"], ["part.restart", ".keeper@anya-pc", "@laptop2"]]);
+  });
+
   it("лента идёт зрителям по адресам; зритель ушёл — Host узнаёт", async () => {
     const t = await trio();
     const asked: Frame[] = [];
@@ -369,10 +433,10 @@ describe("доставка", () => {
     const kl = await connect("/m/" + t.fleet + "/laptop", t.laptop, "keeper");
     const y = await page(t.fleet, t.yuri);
     await y.next((f) => f.type === "roster.delta" && (f.machines as MachineRow[] | undefined)?.[0]?.keeper === true || (f.type === "roster" && (f.machines as MachineRow[]).some((m) => m.keeper === true)));
-    expect(await api.broadcast(t.fleet, { type: "changed", what: "proxy.rules", trace: "tb" }, "host")).toEqual(["laptop", "server"]);
-    expect(await hl.next((f) => f.type === "changed")).toMatchObject({ what: "proxy.rules", to: "@laptop", trace: "tb" });
+    expect(await api.broadcast(t.fleet, { type: "changed", what: "pref/proxy.rules", trace: "tb" }, ["host"])).toEqual(["laptop", "server"]);
+    expect(await hl.next((f) => f.type === "changed")).toMatchObject({ what: "pref/proxy.rules", to: "@laptop", trace: "tb" });
     expect(await hs.next((f) => f.type === "changed")).toMatchObject({ to: "@server" });
-    expect(await api.broadcast(t.fleet, { type: "plan.changed" }, "keeper")).toEqual(["laptop"]);
+    expect(await api.broadcast(t.fleet, { type: "plan.changed" }, ["keeper"])).toEqual(["laptop"]);
     expect(await kl.next((f) => f.type === "plan.changed")).toMatchObject({ to: ".keeper@laptop" });
     // запрос keeper идёт его соединением, а не Host
     const waiting = api.deliver(t.fleet, { type: "keeper.state", id: "k-1", to: ".keeper@laptop" });

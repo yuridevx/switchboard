@@ -8,6 +8,7 @@
 // у ответа — заголовки недельного лимита и срок кэша, а отказ заказывает сам токен аккаунта (см. refusal).
 import http from "node:http";
 import { parse } from "../fleet/turn.mjs";
+import { listen } from "./double.mjs";
 
 /** Каталог ключа коробки: две модели с окном — проверкам смены модели и кольца контекста. */
 export const MODELS = [{ id: "box-1", display_name: "Box 1", max_input_tokens: 200_000 }, { id: "box-2", display_name: "Box 2", max_input_tokens: 200_000 }];
@@ -285,5 +286,5 @@ export function serve(port, log = () => {}) {
       res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "not_found_error", message: `${req.method} ${url.pathname}` } }));
     });
   });
-  return new Promise((done) => server.listen(port, "127.0.0.1", () => done(server)));
+  return listen(server, port);
 }

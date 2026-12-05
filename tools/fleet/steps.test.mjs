@@ -1,7 +1,7 @@
 // Эталоны журнала шагов: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readSteps, stamp } from "./steps.mjs";
+import { causes, readSteps, sealed, stamp } from "./steps.mjs";
 
 const ctx = { t: 1795262131000, place: "коробка linux", commit: "cd023190", run: 44585875108 };
 /** Строка шага, какой её пишет проверка (вход check обвязки). */
@@ -36,9 +36,25 @@ test("проверка упала мимо шагов: красная строк
   assert.equal(stamp("запросы", [step("whoami", true), step("картина", true)], 0, "", ctx).length, 2);
 });
 
-// чьё: код — журнал прогона прода открыт всем: в него идут только названия шагов и числа
-test("прод: причина отказа в строку не идёт", () => {
-  const [line] = stamp("страница в браузере", [step("вход по приглашению", false, { why: "пропуск sb2:…" })], 1, "", { ...ctx, place: "флот prod", bare: true });
-  assert.equal(line.ok, false);
-  assert.equal("why" in line, false);
+// чьё: слово пользователя 4 дек. — текст отказа красного шага прода идёт в журнал запуска как есть; секреты и пропуска в него не попадают
+test("причина отказа в строке есть и на проде; секрет пропуска срезан", () => {
+  const prod = { ...ctx, place: "флот prod" };
+  const [line] = stamp("разделы страницы", [step("/work", false, { cause: "утверждение", why: "полоса «.banner.bad»: ждал 0, видел 1" })], 1, "", prod);
+  assert.deepEqual([line.ok, line.cause, line.why], [false, "утверждение", "полоса «.banner.bad»: ждал 0, видел 1"]);
+  // пропуск и приглашение — флот и номер остаются, секрет срезан; и в строке о самой проверке
+  const [pass] = stamp("страница в браузере", [step("вход по приглашению", false, { why: "пропуск home:k3j9x2aa:9f8e7d6c5b4a39281706 не принят" })], 1, "", prod);
+  assert.equal(pass.why, "пропуск home:k3j9x2aa:… не принят");
+  const [past] = stamp("страница в браузере", [], 1, "page.goto: https://f.example/#invite=home%3Ak3j9x2aa%3A9f8e7d6c5b4a39281706 отказ", prod);
+  assert.equal(past.why, "page.goto: https://f.example/#invite=home%3Ak3j9x2aa%3A… отказ");
+  // обычный текст с двоеточиями и временем не тронут
+  assert.equal(sealed("ждал: итог хода rw-abc123@m1 · 20:50:11 · http://127.0.0.1:8787/work"), "ждал: итог хода rw-abc123@m1 · 20:50:11 · http://127.0.0.1:8787/work");
+});
+
+// чьё: дизайн «Правило живых проверок» (совет 3 дек. 2026), правило 6 — в итоге прогона у красного шага слово причины обвязки
+test("счёт красных по словам причины: код провайдера в счёт не идёт; красная строка о самой проверке — «причина не установлена»", () => {
+  const red = (cause) => step("шаг", false, cause ? { cause } : {});
+  const killed = stamp("файлы сессии", [], null, "", ctx);
+  assert.equal(killed[0].cause, "причина не установлена");
+  assert.equal(causes([red("провайдер (503)"), red("утверждение"), red("провайдер (503, 529)"), step("зелёный", true), ...killed]), "провайдер 2 · утверждение 1 · причина не установлена 1");
+  assert.equal(causes([step("зелёный", true)]), "");
 });

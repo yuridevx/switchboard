@@ -4,8 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { open, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { filesPut, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine, type TalkRecord } from "@sb/protocol";
-import { limited } from "../../core/clock.ts";
+import { filesPut, lineKind, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine, type TalkRecord, within } from "@sb/protocol";
 import type { Window } from "../../core/meter.ts";
 import type { Ctx, HostApi, Module } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
@@ -17,12 +16,9 @@ const FILE = /^[a-z]+-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
 type JournalQuery = { part?: string; level?: "info" | "warn" | "error"; before?: number; limit?: number; of?: string; session?: string; since?: number; kind?: "stop" | "refuse" | "note" };
 const RANK = { info: 0, warn: 1, error: 2 };
-const STOPS = /^(session_failed|session_exited|session_os_stop|stop|stop_late|shutdown|shutdown_late|exit|link_stopped|orphan_kill|initialize_late|sdk\.result|sdk\.rate_limit|host_failed)$/;
-/** Вид строки: stop — остановки и сбои, refuse — отказы запросам, note — остальное. */
-export const lineKind = (l: LogLine): "stop" | "refuse" | "note" => (l.msg === "request" ? (l.ok === false ? "refuse" : "note") : STOPS.test(l.msg) || l.level === "error" ? "stop" : "note");
 
 /** Строки журнала машины до before, новые первыми. Чтение не держит поток Host; остановка Host его обрывает. */
-async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promise<{ lines: LogLine[]; more: boolean }> {
+async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promise<{ lines: LogLine[]; cut: boolean }> {
   const limit = q.limit ?? 200;
   const before = q.before ?? Number.MAX_SAFE_INTEGER;
   const names = await readdir(dir).catch(() => [] as string[]);
@@ -54,7 +50,7 @@ async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promi
     }
     found.push(...lines.sort((a, b) => b.t - a.t));
   }
-  return { lines: found.slice(0, limit), more: found.length > limit };
+  return { lines: found.slice(0, limit), cut: found.length > limit };
 }
 
 /** Как часто Host отдаёт свои числа службе наблюдения. */
@@ -68,28 +64,48 @@ const SHIP_CALL_MS = 60_000;
 /** Пачка строк, байты файла: в кадр она идёт строками JSON (экранирование удлиняет), служба держит её в памяти Worker'а несколько раз. */
 const BATCH = MAX_FRAME / 8;
 
-/** Места отправки: файл журнала → сколько его байт уже в истории флота. */
-type Shipped = { sent: Record<string, number> };
+/** Места отправки: файл журнала → сколько его байт пройдено отправкой. skipped — файлы, где пройденное в историю флота ушло не всё:
+ *  строка длиннее пачки осталась только на диске. */
+type Shipped = { sent: Record<string, number>; skipped?: string[] };
 type Batch = { file: string; pos: number; lines: string[]; next: number };
 
-/** Следующая пачка: первый файл журнала, дописанный после своего места, — целые строки от места, не больше предела. */
+/** Отказ службы флота — истории или хранилища файлов: строки ждут в файле. Всё остальное в отправке — сбой чтения своих файлов. */
+class Declined {
+  readonly cause: unknown;
+  constructor(cause: unknown) {
+    this.cause = cause;
+  }
+}
+const asked = <T>(call: Promise<T>): Promise<T> => call.catch((e: unknown) => Promise.reject(new Declined(e)));
+
+/** Следующая пачка: первый файл, дописанный после своего места, — целые строки от места, не больше предела. Файлы разговоров — раньше
+ *  файлов журнала: запись конца хода ждут читатель истории и перевод на другой харнес. Строка длиннее пачки — пачка без строк с местом
+ *  за концом этой строки. */
 async function nextBatch(dir: string, sent: Record<string, number>, limit: number): Promise<Batch | null> {
-  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => FILE.test(n)).sort();
+  const talkFirst = (n: string) => (TALK_FILE.test(n) ? 0 : 1);
+  const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => FILE.test(n)).sort((a, b) => talkFirst(a) - talkFirst(b) || (a < b ? -1 : 1));
   for (const file of names) {
     const pos = sent[file] ?? 0;
-    const path = join(dir, file);
-    if ((await stat(path)).size <= pos) continue;
-    const fd = await open(path, "r");
     try {
-      const { bytesRead, buffer } = await fd.read(Buffer.alloc(limit), 0, limit, pos);
-      const end = buffer.subarray(0, bytesRead).lastIndexOf(0x0a);
-      // строка ещё дописывается
-      if (end < 0 && bytesRead < limit) continue;
-      // строка длиннее пачки в историю не идёт: место уходит за прочитанное
-      if (end < 0) return { file, pos, lines: [], next: pos + bytesRead };
-      return { file, pos, lines: buffer.subarray(0, end).toString("utf8").split("\n"), next: pos + end + 1 };
-    } finally {
-      await fd.close();
+      const path = join(dir, file);
+      if ((await stat(path)).size <= pos) continue;
+      const fd = await open(path, "r");
+      try {
+        const buffer = Buffer.alloc(limit);
+        let { bytesRead } = await fd.read(buffer, 0, limit, pos);
+        const end = buffer.subarray(0, bytesRead).lastIndexOf(0x0a);
+        if (end >= 0) return { file, pos, lines: buffer.subarray(0, end).toString("utf8").split("\n"), next: pos + end + 1 };
+        // строка длиннее пачки: место встаёт за её конец, а не в её середину. Конца ещё нет — строка дописывается, файл ждёт
+        for (let at = pos + bytesRead; bytesRead === limit; at += bytesRead) {
+          ({ bytesRead } = await fd.read(buffer, 0, limit, at));
+          const nl = buffer.subarray(0, bytesRead).indexOf(0x0a);
+          if (nl >= 0) return { file, pos, lines: [], next: at + nl + 1 };
+        }
+      } finally {
+        await fd.close();
+      }
+    } catch (e) {
+      throw new Error(`${file}: ${(e as Error).message}`, { cause: e });
     }
   }
   return null;
@@ -97,10 +113,12 @@ async function nextBatch(dir: string, sent: Record<string, number>, limit: numbe
 
 export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_MS, batch = BATCH }: { home?: string; metricsMs?: number; shipMs?: number; batch?: number } = {}): Module {
   let host: HostApi;
+  /** закрыть окно счётчиков Host: даёт ядро перед start */
+  let take: () => Window;
   /** окно счётчиков, отданное последним */
   let last: Window = { counts: {}, times: {} };
   let timer: unknown;
-  /** Числа Host: сессии и очередь — как есть сейчас; время провайдера, сбои и возобновления — за окно. */
+  /** Числа Host: сессии и очередь — как есть сейчас; время провайдера, записи хранилища, сбои и возобновления — за окно. */
   const numbers = (w: Window): HostMetrics => {
     const sessions: Record<string, number> = {};
     let queue = 0;
@@ -108,31 +126,34 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
       sessions[s.state] = (sessions[s.state] ?? 0) + 1;
       queue += s.info.queue;
     }
-    const p = w.times.provider;
+    const p = w.times.provider, d = w.times["store.write"];
     return {
       at: host.clock.now(), build: host.build, sessions, queue,
       provider: { n: p?.n ?? 0, p50: p?.p50 ?? 0, p95: p?.p95 ?? 0, failed: w.counts["provider.failed"] ?? 0, retries: w.counts["provider.retry"] ?? 0 },
+      store: { n: d?.n ?? 0, p50: d?.p50 ?? 0, p95: d?.p95 ?? 0 },
       crashes: w.counts["session.crash"] ?? 0, resumes: w.counts["session.resume"] ?? 0,
     };
   };
   /** Такт: закрыть окно и отдать числа службе; служба не ответила — строка журнала, следующее окно уйдёт своим тактом. */
   const tick = async () => {
-    last = host.meter.take();
+    last = take();
     await host.call(obsMetrics, numbers(last)).catch((e: unknown) => host.log.warn("metrics", { word: (e as { word?: string }).word ?? "offline", why: (e as Error).message }));
   };
   let stopped = false;
   let shipTimer: unknown;
   /** история флота не приняла пачку: строка журнала — одна на отказ и одна на возврат */
   let behind = false;
+  /** файл журнала не прочитан: следующий проход — через минуту, а не тактом */
+  let unread = false;
   /** отправка идёт: такт не ждёт; again — за это время кончился ход: после прохода нужен ещё один */
   let shipping = false, again = false;
   /** Файл разговора прошлого дня, ушедший в историю целиком, на машине больше не нужен: хвост зрителю отдаёт история. Файлы журнала остаются —
-   *  их читает журнал машины. */
-  const sweep = async (sent: Record<string, number>) => {
+   *  их читает журнал машины. Файл с пропущенной строкой остаётся тоже: эта запись есть только в нём. */
+  const sweep = async ({ sent, skipped = [] }: Shipped) => {
     const today = new Date(host.clock.now()).toISOString().slice(0, 10);
     for (const [file, pos] of Object.entries(sent)) {
       const day = TALK_FILE.exec(file)?.[1];
-      if (!day || day >= today) continue;
+      if (!day || day >= today || skipped.includes(file)) continue;
       const path = join(host.journalDir, file);
       if ((await stat(path).catch(() => null))?.size === pos) await unlink(path);
     }
@@ -152,47 +173,75 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
     const waiting = [...hashes].filter((h) => existsSync(join(dir, h)));
     if (!waiting.length) return;
     const files = await Promise.all(waiting.map(async (hash) => ({ hash, size: (await stat(join(dir, hash))).size })));
-    const { upload } = await limited(host.clock, host.call(filesPut, { files }), SHIP_CALL_MS, () => new Refusal("timeout", `служба файлов не ответила за ${SHIP_CALL_MS / 1000} с`));
-    for (const [hash, url] of Object.entries(upload)) await storePut(url, await readFile(join(dir, hash)), AbortSignal.timeout(SHIP_CALL_MS));
+    const { upload } = await asked(within(host.call(filesPut, { files }), SHIP_CALL_MS, `служба файлов не ответила за ${SHIP_CALL_MS / 1000} с`, host.clock));
+    for (const [hash, url] of Object.entries(upload)) {
+      const body = await readFile(join(dir, hash));
+      await asked(storePut(url, body, AbortSignal.timeout(SHIP_CALL_MS)));
+    }
     for (const hash of waiting) await unlink(join(dir, hash));
+  };
+  /** Запись разговора для истории флота: без src — источник записи у держателя нужен только ядру Host и живёт в файле разговора машины. */
+  const abroad = (line: string): string => {
+    if (!line.includes('"src"')) return line;
+    const { src: _, ...r } = JSON.parse(line) as TalkRecord;
+    return JSON.stringify(r);
   };
   /** Отправка журнала: в полёте одна пачка, место файла сдвигается только после ответа службы. Отказ — строки ждут в файле, та же пачка уйдёт снова через минуту. */
   const ship = async () => {
     const places = host.store<Shipped>();
     shipping = true;
     again = false;
+    unread = false;
+    /** файл пачки в работе: имя для строки журнала о сбое */
+    let file: string | undefined;
     try {
       for (;;) {
-        const sent = places.get()?.sent ?? {};
+        const { sent, skipped = [] } = places.get() ?? { sent: {} };
+        file = undefined;
         const b = await nextBatch(host.journalDir, sent, batch);
         if (stopped) break;
         if (!b) {
           // слать нечего — уборка. Конец хода, пришедший, пока отправка шла, — ещё проход: его записи могли лечь в файл уже после чтения
-          await sweep(sent);
+          await sweep({ sent, skipped });
           if (!again) break;
           again = false;
           continue;
         }
-        if (b.lines.length && TALK_FILE.test(b.file)) await attach(b.lines);
-        if (b.lines.length) await limited(host.clock, host.call(logWrite, { file: b.file, pos: b.pos, lines: b.lines }), SHIP_CALL_MS, () => new Refusal("timeout", `служба не ответила за ${SHIP_CALL_MS / 1000} с`));
-        else host.log.error("log_ship", { word: "line_too_long", why: `${b.file}: строка с места ${b.pos} длиннее пачки ${batch} байт — в историю флота не ушла` });
+        file = b.file;
+        const talk = TALK_FILE.test(b.file);
+        if (b.lines.length && talk) await attach(b.lines);
+        if (b.lines.length) await asked(within(host.call(logWrite, { file: b.file, pos: b.pos, lines: talk ? b.lines.map(abroad) : b.lines }), SHIP_CALL_MS, `служба не ответила за ${SHIP_CALL_MS / 1000} с`, host.clock));
+        else host.log.error("log_ship", { word: "line_too_long", why: `${b.file}: строка с места ${b.pos} длиннее пачки ${batch} байт — в историю флота не ушла, осталась в файле` });
         // остановка оборвала запрос: место прежнее, новая машина пришлёт пачку снова
         if (stopped) break;
         // мест удалённых файлов журнала в записи нет
         const live = new Set(await readdir(host.journalDir).catch(() => [] as string[]));
-        places.set({ sent: { ...Object.fromEntries(Object.entries(sent).filter(([file]) => live.has(file))), [b.file]: b.next } });
+        places.set({
+          sent: { ...Object.fromEntries(Object.entries(sent).filter(([f]) => live.has(f))), [b.file]: b.next },
+          skipped: [...new Set(b.lines.length ? skipped : [...skipped, b.file])].filter((f) => live.has(f)),
+        });
         if (behind) host.log.info("log_ship", { why: "история флота снова принимает журнал: отправка продолжилась с места остановки" });
         behind = false;
       }
     } catch (e) {
-      if (!behind && !stopped) host.log.warn("log_ship", { word: (e as { word?: string }).word ?? "offline", why: `история флота не приняла журнал: ${(e as { why?: string }).why ?? (e as Error).message} — строки ждут в файле` });
-      behind = true;
+      if (e instanceof Declined) {
+        const c = e.cause as { word?: string; why?: string; message?: string };
+        if (!behind && !stopped) host.log.warn("log_ship", { word: c.word ?? "offline", why: `история флота не приняла журнал: ${c.why ?? c.message} — строки ждут в файле` });
+        behind = true;
+      } else {
+        // свой сбой — своей строкой: файл журнала или вложение не прочитаны, история флота тут ни при чём
+        if (!stopped) host.log.warn("log_ship", { word: "unread", why: `${file ? `${file}: ` : ""}${(e as Error).message} — файл журнала не прочитан, отправка повторится через минуту` });
+        unread = true;
+      }
     }
     shipping = false;
-    if (!stopped) shipTimer = host.clock.setTimeout(() => void ship(), behind ? SHIP_RETRY_MS : shipMs);
+    if (!stopped) shipTimer = host.clock.setTimeout(() => void ship(), behind || unread ? SHIP_RETRY_MS : shipMs);
   };
   return {
     name: "host-machine",
+    window(t) {
+      take = t;
+    },
     start(h) {
       host = h;
       timer = host.clock.setInterval(() => void tick(), metricsMs);

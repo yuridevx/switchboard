@@ -4,19 +4,32 @@
 // по этим файлам разбор истории (tools/test/history.mjs) считает красные работы и плавающие шаги.
 import fs from "node:fs";
 
+/** Слово причины красного, когда причину обвязка не назвала: в журнале машины свидетельства нет или проверка упала мимо шагов. */
+export const UNKNOWN = "причина не установлена";
+
+/** Текст для журнала прогона: журнал открыт всем, поэтому у пропуска и приглашения (`флот:номер:секрет`, в адресе — с %3A) секрет срезан. */
+export const sealed = (text) => String(text).replace(/\b([a-z0-9-]+(?::|%3A)[a-z0-9]{6,32}(?::|%3A))[^\s"'&<>·]{16,}/gi, "$1…");
+
 /** Строки шагов одной проверки — в журнал прогона: к каждой место, коммит и прогон.
  *  status — код выхода процесса проверки (null — снята по пределу); tail — последние слова её ошибки.
- *  ctx: t — время записи, мс; place — где шла («коробка linux», «флот test»); commit и run — коммит и прогон CI;
- *  bare — журнал прогона открыт всем (прод): причина отказа в строку не идёт. */
+ *  ctx: t — время записи, мс; place — где шла («коробка linux», «флот test»); commit и run — коммит и прогон CI.
+ *  Причина отказа идёт в строку на любом флоте (слово пользователя 4 дек.); секрет пропуска из неё срезан. */
 export function stamp(title, steps, status, tail, ctx) {
   const where = { place: ctx.place, ...(ctx.commit ? { commit: ctx.commit } : {}), ...(ctx.run ? { run: ctx.run } : {}) };
-  const lines = steps.map(({ why, ...l }) => ({ ...l, ...where, ...(why && !ctx.bare ? { why } : {}) }));
+  const lines = steps.map(({ why, ...l }) => ({ ...l, ...where, ...(why ? { why: sealed(why) } : {}) }));
   // проверка упала мимо шагов — ошибка до первого шага, ошибка страницы, предел: красная строка о ней самой
   if (status !== 0 && lines.every((l) => l.ok)) {
     const why = status === null ? "предел проверки вышел" : (tail ?? "").slice(0, 300);
-    lines.push({ t: ctx.t, part: "check", module: title, ...where, level: "error", msg: "проверка дошла до конца", ok: false, ...(why && !ctx.bare ? { why } : {}) });
+    lines.push({ t: ctx.t, part: "check", module: title, ...where, level: "error", msg: "проверка дошла до конца", ok: false, cause: UNKNOWN, ...(why ? { why: sealed(why) } : {}) });
   }
   return lines;
+}
+
+/** Счёт красных шагов по словам причины обвязки (поле cause строки шага): «провайдер 2 · утверждение 1»; код ответа провайдера в счёт не идёт. */
+export function causes(steps) {
+  const n = new Map();
+  for (const s of steps) if (!s.ok) { const word = String(s.cause ?? UNKNOWN).split(" (")[0]; n.set(word, (n.get(word) ?? 0) + 1); }
+  return [...n].sort((a, b) => b[1] - a[1]).map(([word, k]) => `${word} ${k}`).join(" · ");
 }
 
 /** Дописать строки в файл журнала шагов. */

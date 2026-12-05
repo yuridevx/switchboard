@@ -15,7 +15,7 @@ import os from "node:os";
 import { lacks, local, MACHINES, newTag } from "./harness.mjs";
 import { ALONE, BOX, FLEET, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
 import { trails } from "./trace.mjs";
-import { appendSteps, readSteps, stamp } from "./steps.mjs";
+import { appendSteps, causes, readSteps, sealed, stamp } from "./steps.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -47,12 +47,13 @@ if (only && !LIST.length) throw new Error(`в списке нет проверк
 
 // журнал шагов: строка общей формы на каждый шаг — в файл SB2_STEPS; работа CI сохраняет его при прогоне, читает tools/test/history.mjs
 const STEPS = process.env.SB2_STEPS;
-const journal = { place: place === BOX ? `коробка ${process.platform === "win32" ? "windows" : "linux"}` : `флот ${fleet}`, commit: process.env.GITHUB_SHA, run: Number(process.env.GITHUB_RUN_ID) || undefined, bare: prod };
+const journal = { place: place === BOX ? `коробка ${process.platform === "win32" ? "windows" : "linux"}` : `флот ${fleet}`, commit: process.env.GITHUB_SHA, run: Number(process.env.GITHUB_RUN_ID) || undefined };
 
 const t00 = Date.now();
 const table = [];
 let failed = 0, okAll = 0, badAll = 0;
 const fell = []; // метки красных проверок: по ним собираются следы
+const reds = []; // красные шаги прогона: счёт по словам причины — в итог
 /** Проверка от запуска до своего блока в журнале: блок печатается целиком, когда она кончилась. */
 async function check([title, file, args, env, , laneOf]) {
   // название, дорожку, метку и файл для шагов проверке называет список: проверка на входе check (harness.mjs) отдаёт шаги строками журнала
@@ -67,21 +68,22 @@ async function check([title, file, args, env, , laneOf]) {
   // шаги — строки журнала самой проверки; не отдала ни одной и кончилась не нулём — красная строка о ней самой
   const steps = stamp(title, told, r.status, words, { ...journal, t: Date.now() });
   if (STEPS) appendSteps(STEPS, steps);
+  reds.push(...steps.filter((s) => !s.ok));
   const lines = out.split("\n").filter((l) => /^[✓✗]/.test(l));
   const ok = steps.filter((s) => s.ok).length, bad = steps.length - ok;
   const sec = (r.ms / 1000).toFixed(0);
   const why = r.status === 0 ? "" : r.status === null ? " · предел проверки вышел" : " · код " + r.status;
   const block = [`\n== ${title}: ${ok} из ${ok + bad} · ${sec} с${why}`];
-  // журнал прогона открыт всем: на проде в него идут только названия шагов и числа
-  for (const l of lines) block.push(prod ? l.split(" · ")[0] : l.slice(0, 260));
-  if (r.status !== 0 && !prod && (!lines.length || !lines.some((l) => l.startsWith("✗")))) block.push(out.split("\n").slice(-8).join("\n"));
+  // журнал прогона открыт всем: строки идут как есть на любом флоте, секрет пропуска срезан
+  for (const l of lines) block.push(sealed(l).slice(0, 260));
+  if (r.status !== 0 && (!lines.length || !lines.some((l) => l.startsWith("✗")))) block.push(sealed(out.split("\n").slice(-8).join("\n")));
   // процесс снят жёстко — своё проверка убрать не успела: агент находит остатки по метке
   if (r.status === null) block.push(`проверка снята по пределу: её сессии и папки с меткой ${tag} могли остаться на флоте`);
   console.log(block.join("\n"));
   okAll += ok;
   badAll += bad;
   if (r.status !== 0) (failed++, fell.push(tag));
-  table.push(`| ${r.status === 0 ? "✓" : "✗"} | ${title} | ${ok} из ${ok + bad} | ${sec} с |`);
+  table.push(`| ${r.status === 0 ? "✓" : "✗"} | ${title} | ${ok} из ${ok + bad} | ${sec} с | ${steps.filter((s) => !s.ok).map((s) => s.cause).join(", ")} |`);
 }
 const lane = (name) => LIST.filter((c) => c[5] === name);
 const inTurn = async (checks) => { for (const c of checks) await check(c); };
@@ -89,9 +91,11 @@ await inTurn(lane(ALONE));
 await Promise.all([...lane(QUIET).map(check), inTurn(lane(NOISY))]);
 
 const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length - failed} из ${LIST.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
-console.log(failed ? `\n${total} · проверок со сбоями: ${failed}` : `\n${total} · живой флот прошёл весь список`);
+// красные — по словам причины обвязки: сколько от провайдера, сколько упавших утверждений, сколько без установленной причины
+const why = reds.length ? `красных шагов ${reds.length}: ${causes(reds)}` : "";
+console.log(failed ? `\n${total} · проверок со сбоями: ${failed} · ${why}` : `\n${total} · живой флот прошёл весь список`);
 // красная проверка оставила дело — след её шага в журналах частей собирается сразу: причина читается из журнала прогона, без повтора
 if (fell.length && !prod) await trails(fell, device);
 // итог прогона CI: одна сводка на странице прогона
-if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${total}\n\n| | проверка | шагов | время |\n|---|---|---|---|\n${table.join("\n")}\n`);
+if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${total}${why ? `\n\n${why}` : ""}\n\n| | проверка | шагов | время | причина красного |\n|---|---|---|---|---|\n${table.join("\n")}\n`);
 process.exit(failed ? 1 : 0);

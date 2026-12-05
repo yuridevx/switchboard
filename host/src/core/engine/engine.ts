@@ -1,6 +1,6 @@
 // Движок сессии — шов между ядром Host и харнесом (Claude Code, agy). Ядро ведёт сессию — запуск, остановку, ввод, держатель процесса, записи
 // разговора — и о харнесе знает только имя движка: формы его сообщений, опций запуска и памяти живут в движке.
-import type { EngineRecord, Live, SessionState } from "@sb/protocol";
+import { CALL_REPLY, Refusal, type EngineRecord, type Live, type SdkMethod, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PermissionResult } from "../contract.ts";
 import type { Hold } from "../holders.ts";
 import type { Line } from "./troubles.ts";
@@ -11,17 +11,70 @@ export type Launch = "spawn" | "resume" | "attach" | "fork";
 /** Что одно событие харнеса дало флоту. records, live, lines — записи разговора, живые куски ленты и строки журнала машины.
  *  state — харнес назвал состояние сессии; taken — ход взял сообщения с этими номерами; answered — модель ответила в основном разговоре;
  *  ended — конец хода; conversation — харнес ведёт другой свой разговор (cleared — он начал его заново: очистка);
- *  moved — разговор пошёл дальше: после отката обрезать при запуске больше нечего. */
+ *  moved — разговор пошёл дальше: после отката обрезать при запуске больше нечего.
+ *  Шаг и куски вывода держателя. seq — кусок, из которого шаг получен: его записи несут этот номер источником, и пришедший повторно
+ *  кусок обязан дать те же записи в том же порядке; у куска — не больше одного шага с записями. upto — обработано всё по этот кусок
+ *  включительно: ядро кладёт курсор той же операцией базы, что последствия шага, и подтверждает держателю; кусок без последствий движок
+ *  называет так же, пустым шагом, — иначе буфер держателя не освобождается. keep — память движка между кусками изменилась: ядро
+ *  хранит её при курсоре, не разбирая (null — памяти больше нет), и отдаёт движку нового Host (StartOpts.kept). */
 export type Step = {
   records: EngineRecord[]; live: Live[]; lines: Line[];
   state?: SessionState; taken?: string[]; answered?: boolean; ended?: boolean; conversation?: string; cleared?: boolean; moved?: boolean;
+  seq?: number; upto?: number; keep?: unknown;
 };
 
 /** Ввод сессии: номер сообщения, содержимое и поля срочности — их понимает движок. */
 export type Input = { id: string; content: unknown } & Record<string, unknown>;
 
+/** Чьё сообщение несёт строка ввода процесса. Движок называет примету строки (expect), когда отдаёт сообщение харнесу; шлюз ввода
+ *  держателя спрашивает о каждой строке (of): управляющие строки харнеса примет не несут. Пока примет нет, строки не читаются. */
+export function lineOwners(): { expect(sign: string, id: string): void; of(line: Uint8Array): string | undefined; waits(id: string): boolean } {
+  const signs = new Map<string, string>();
+  return {
+    expect: (sign, id) => void signs.set(sign, id),
+    /** строка этого сообщения шлюз ещё не проходила; спросившему отвечают один раз */
+    waits(id) {
+      for (const [sign, of] of signs) if (of === id) return signs.delete(sign), true;
+      return false;
+    },
+    of(line) {
+      if (!signs.size) return undefined;
+      const bytes = Buffer.from(line.buffer, line.byteOffset, line.byteLength);
+      for (const [sign, id] of signs) if (bytes.includes(sign)) return signs.delete(sign), id;
+      return undefined;
+    },
+  };
+}
+
 /** Правка живой сессии словами документа: режим разрешений и настройки (effort, fast, style, thinking). */
 export type Tuning = { mode?: string; effort?: unknown; fast?: unknown; style?: unknown; thinking?: unknown };
+
+/** Действие над живым разговором, которое исполняет движок: действия договора session.call и два действия ядра — clear (харнес начинает
+ *  разговор заново) и restoreFiles (вернуть файлы к сообщению харнеса; args: номер сообщения, «только показать»; ответ — Restored).
+ *  Как действие дать харнесу — методом процесса (Wire.act) или командой во ввод (Engine.order), — знает движок.
+ *  У compact и clear args[0] — когда (When): не назван — compact за идущим ходом, clear сейчас. */
+export type CallMethod = SdkMethod | "clear" | "restoreFiles";
+/** Действия, которые харнес исполняет вводом, а не процессом: сжать разговор и начать его заново. */
+export type Order = "compact" | "clear";
+/** Когда действие над разговором встаёт во ввод: now — прервав идущий ход, next — за ним, later — после всего ждущего ввода. */
+export type When = "now" | "next" | "later";
+export const whenOf = (v: unknown, otherwise: When): When => (v === "now" || v === "next" || v === "later" ? v : otherwise);
+
+/** Место отката в памяти харнеса (вопрос rewindPoint: Engine.ask, args: номер сообщения харнеса; без номера — весь разговор).
+ *  gone — сколько сообщений уйдёт; kept — сообщение, которым кончится память (нет — уходит всё: разговор начинается заново);
+ *  text — текст сообщения, к которому откатывают. Сообщения нет — отказ not_found; это ответ инструмента — bad_input. */
+export type Cut = { gone: number; kept?: string; text?: string };
+
+/** Возврат файлов к сообщению: что изменится (изменилось) либо no — почему файлы не вернуть. */
+export type Restored = { files: string[]; plus: number; minus: number } | { no: string };
+
+/** Ответ действия по форме договора: сверка — здесь и только здесь, клиент ответ второй раз не разбирает. Мимо формы — отказ с именем поля. */
+export function formed(method: SdkMethod, value: unknown): unknown {
+  const r = CALL_REPLY[method].safeParse(value);
+  if (r.success) return r.data;
+  const at = r.error.issues[0]!;
+  throw new Refusal("sdk_error", `${method}: ответ харнеса мимо формы договора — поле ${at.path.join(".") || "ответ"}: ${at.message}`);
+}
 
 /** Один запуск процесса харнеса глазами ядра. */
 export type Wire = {
@@ -33,23 +86,25 @@ export type Wire = {
   interrupt(): Promise<void>;
   /** закрыть ввод: процесс выходит сам */
   close(): void;
-  /** метод харнеса по имени: чего он не умеет — отказ словом */
+  /** метод харнеса по его имени — для ядра и модулей: чего он не умеет — отказ словом */
   call(name: string, args: unknown[]): Promise<unknown>;
+  /** действие договора session.call: ответ приведён к форме метода и сверен с ней; чего харнес не умеет — отказ not_supported */
+  act(method: Exclude<CallMethod, Order>, args: unknown[]): Promise<unknown>;
   /** правка режима и настроек живому процессу: true — применена; false — харнес применяет её только новым процессом; чего он не знает — отказ словом */
   tune(t: Tuning): Promise<boolean>;
-  /** Харнес зовёт Host сам (хук-команда agy): событие в его форме → ответ в его форме. Харнес без таких вызовов метода не несёт. */
-  hook?(event: Record<string, unknown>): Promise<unknown>;
   /** набор серверов инструментов живому процессу; ответ — ошибки по именам серверов */
   fit(servers: Record<string, unknown>): Promise<Record<string, string>>;
 };
 
 /** Запуск, общий для харнесов: собран ядром из вкладов модулей. env — окружение процесса; servers — серверы инструментов по именам;
- *  append — добавка к системному промпту; proxy — адрес прокси модели на машине; model — имя модели для процесса; window — её окно, токены;
+ *  append — добавка к системному промпту; proxy — адрес двери посредника машины: туда харнес шлёт вызовы модели; secrets — секреты посредника
+ *  для этого запуска по имени, чей секрет (договор SecretId): секрет самой сессии — под её номером, остальные — те, что назвал движок;
+ *  model — имя модели для процесса; window — её окно, токены;
  *  free — «разрешено всё»;
  *  decide и elicit — вопрос о разрешении действия и форма сервера инструментов: их решает ядро;
  *  points — точки хода сессии, сведённые ядром из точек модулей в одну пятёрку: как дать точку харнесу, знает движок. */
 export type Launching = {
-  env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy?: string; model?: string; window?: number; free: boolean;
+  env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy: string; secrets: Record<string, string>; model?: string; window?: number; free: boolean;
   decide(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>): Promise<PermissionResult>;
   elicit(request: Record<string, unknown>, opts: { signal: AbortSignal; requestId: string }): Promise<unknown>;
   points: ModulePoints;
@@ -57,6 +112,8 @@ export type Launching = {
 
 export type StartOpts = Launching & {
   callsign: string;
+  /** постоянный номер сессии: по нему посредник узнаёт её секрет и её вызовы */
+  serial: string;
   /** свой разговор харнеса и папка сессии */
   id: string; cwd: string;
   start: Launch;
@@ -68,7 +125,17 @@ export type StartOpts = Launching & {
   history?: string;
   /** вклады модулей в форме опций Claude Code (плагины, настройки): их понимает только его движок */
   options: Record<string, unknown>;
+  /** ввод сессии: следующее сообщение движок берёт, только когда процесс может его принять, — взятое считается отданным харнесу */
   input: AsyncIterable<Input>;
+  /** строка ввода с сообщением id уходит держателю под номером seq: ядро пишет номер при сообщении — до отправки строки */
+  mark(id: string, seq: number): void;
+  /** Ответ Host на запрос программы из куска вывода unit уходит строкой ввода seq: ядро пишет номер при куске — до отправки строки. */
+  answer(unit: number, seq: number): void;
+  /** Кусок вывода unit пришёл повторно, а ответ на его запрос держатель уже принял: запрос второй раз не исполняется и не отвечается. */
+  answered(unit: number): boolean;
+  /** Память движка, сохранённая прежним Host при курсоре (Step.keep): есть только у подключения к тому же держателю. Форму проверяет
+   *  движок: не его — процесс снимается, сессия начинает начисто. */
+  kept?: unknown;
   /** процесс харнеса у держателя: движок называет команду, ядро решает — поднять новый или подключиться к пережившему подмену Host */
   hold(o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }): Hold;
   /** номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро */
@@ -79,15 +146,25 @@ export type StartOpts = Launching & {
 export interface Engine {
   /** имя харнеса: оно стоит в записях разговора и в журнале */
   readonly harness: string;
+  /** версия программы харнеса: с именем харнеса и путём её файла идёт в запись о процессе сессии — кто программу называет, тот её держит на диске */
+  readonly version: string;
   /** умеет ли харнес копию своей памяти под новым номером; нет — запуск «копия» продолжает тот же разговор, и ядро не даёт вести его двум сессиям */
   readonly copies: boolean;
+  /** Чьи секреты посредника, кроме секрета самой сессии, нужны запуску этого харнеса (договор SecretId): ядро спрашивает их перед запуском. */
+  readonly secrets?: readonly string[];
+  /** Своя дверь харнеса на машине (события хуков agy): открыть до первого запуска и закрыть при остановке Host. */
+  open?(): Promise<void>;
+  close?(): void;
   /** Поднять процесс. Бросает, если процесса нет и не будет. */
   start(o: StartOpts): Wire;
   /** у разговора есть память: по ней решают, продолжать его или начинать */
   has(id: string): Promise<boolean>;
   /** Память харнеса на диске машины. files — файлы памяти разговора: корень и пути от него (разговора ещё нет — пусто); place — место под память
-   *  разговора в рабочей папке: туда её кладёт тот, кто берёт её из снимка. */
-  readonly memory: { files(id: string, cwd: string): { root: string; files: string[] }; place(id: string, cwd: string): string };
-  /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. upto — память после отката ещё хранит ушедшее. */
+   *  разговора в рабочей папке: туда её кладёт тот, кто берёт её из снимка; drop — убрать память разговора: всё, что харнес держит под его номером. */
+  readonly memory: { files(id: string, cwd: string): { root: string; files: string[] }; place(id: string, cwd: string): string; drop(id: string): void };
+  /** Ввод, которым харнес исполняет действие над разговором: процесса не требует — ядро кладёт его в очередь ввода сессии, и он уходит
+   *  харнесу, когда процесс его примет. Харнес действия не умеет — отказ not_supported. */
+  order(method: Order): unknown;
+  /** Вопрос харнесу о разговоре, которому процесс не нужен; undefined — такого вопроса у харнеса нет. rewindPoint — место отката (Cut). upto — память после отката ещё хранит ушедшее. */
   ask(name: string, id: string, cwd: string, args: unknown[], upto?: string): Promise<unknown> | undefined;
 }

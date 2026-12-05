@@ -1,22 +1,22 @@
 // Процесс Host. Всё о машине — из окружения, его ставит Keeper (для запуска руками — те же переменные):
 //   SB_HOME — папка флота (~/.switchboard2/<флот>): в ней machine.key и procs/ держателей; SB_DATA — папка данных Host (по умолчанию <SB_HOME>/host/data);
-//   SB_FLEET, SB_MACHINE, SB_BASE — флот, имя машины, адрес флота; SB_BUILD — номер сборки; SB_HOLDER — файл keeper для `keeper hold`;
-//   SB_AGY — готовый файл agy: без него Host сам качает закреплённый выпуск в папку данных.
-// Ловушка процесса, сигналы и закрытый ввод — штатная остановка. --check — проверка набора: одна строка JSON, код 0 или 1.
+//   SB_FLEET, SB_MACHINE, SB_BASE — флот, имя машины, адрес флота; SB_BUILD — номер сборки; SB_HOLDER — файл программы держателя;
+//   SB_BOOT — метка загрузки ОС от Keeper: по ней сверяются записи о процессах сессий;
+//   SB_CLAUDE и SB_AGY — файлы программ claude и agy: их ставит Keeper по плану машины, сам Host программ не ищет и не качает.
+// Ловушка процесса, сигналы и закрытый ввод — штатная остановка. --check — проверка набора и программ поставки: одна строка JSON,
+// код 0 или 1; на диск не пишет. Пути держателя и claude обязательны; у каждого названного пути файл должен быть на месте.
+// stdout Host читает Keeper: в него идёт одна строка «готов». Остальное Host пишет в журнал машины сам; причина отказа старта — ещё и в stderr.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as sdk from "@anthropic-ai/claude-agent-sdk";
-import { parsePass, PROTO } from "@sb/protocol";
-import { agyProgram } from "./agy.ts";
-import { claudeCli, claudePath, sdkVersion } from "./core/claude.ts";
+import { parsePass, PROTO, PROXY_DOOR, type Ready } from "@sb/protocol";
+import { claudeCli, sdkVersion } from "./core/claude.ts";
 import { realClock } from "./core/clock.ts";
 import { realHolders } from "./core/holders.ts";
-import { Kernel, StartError } from "./core/kernel.ts";
+import { checkModules, Kernel, StartError } from "./core/kernel.ts";
 import { modules } from "./modules/index.ts";
 
 let kernel: Kernel | undefined;
-/** программа agy закреплённой версии: движок сессий на аккаунтах Antigravity */
-let agy: ReturnType<typeof agyProgram> | undefined;
 const trap = (e: unknown) => {
   // ошибка вне запроса: строка журнала, Host работает дальше — чинит агент по журналу
   if (kernel) return void kernel.log.error("uncaught", { word: "module_failed", why: e instanceof Error ? e.message : String(e), stack: e instanceof Error ? e.stack : undefined });
@@ -36,42 +36,51 @@ function options() {
   if (!home || !machine || !base) throw new Error("нет SB_HOME, SB_MACHINE или SB_BASE — Host запускает Keeper");
   const keyFile = join(home, "machine.key");
   const key = existsSync(keyFile) ? readFileSync(keyFile, "utf8").trim() : "";
-  const fleet = env.SB_FLEET ?? parsePass(key)?.fleet;
-  if (!fleet) throw new Error(`нет SB_FLEET и пропуска машины в ${keyFile}`);
+  // без пропуска флот соединение не примет: отказ до ядра — сессии и держатели не тронуты
+  if (!parsePass(key)) throw new Error(`нет пропуска машины в ${keyFile}`);
+  const fleet = env.SB_FLEET ?? parsePass(key)!.fleet;
   const data = env.SB_DATA ?? join(home, "host", "data");
-  const config = existsSync(join(data, "host.json")) ? (JSON.parse(readFileSync(join(data, "host.json"), "utf8")) as Record<string, unknown>) : {};
-  const bin = claudePath();
-  agy = agyProgram(data, env, () => kernel?.log);
+  const bin = env.SB_CLAUDE;
   const functions = Object.fromEntries(Object.entries(sdk).filter(([, f]) => typeof f === "function")) as never;
   return {
-    home: data, journal: join(home, "journal"), machine, fleet, base: base.replace(/\/+$/, ""), key, build: Number(env.SB_BUILD ?? 0), sdkVersion: sdkVersion(), modules: modules(), config,
+    home: data, journal: join(home, "journal"), door: env.SB_PROXY_DOOR ?? join(home, "proxy", "data", PROXY_DOOR), machine, fleet, base: base.replace(/\/+$/, ""), key, build: Number(env.SB_BUILD ?? 0), sdkVersion: sdkVersion(), modules: modules(),
     sdk: { query: sdk.query as never, functions, cli: claudeCli(bin, realClock), bin },
-    agy: agy.file,
+    // файл agy — движок сессий на аккаунтах Antigravity; нет — такие сессии не запускаются
+    agy: () => env.SB_AGY,
     // держатель берёт папку флота только из SB_HOME: файлы procs/ лежат в ней
-    holders: realHolders(home, env.SB_HOLDER, realClock),
+    holders: realHolders(home, env.SB_HOLDER, env.SB_BOOT, realClock),
     // часы одни на Host: ядро, команда claude и держатели
     clock: realClock,
     exit: (code: number) => process.exit(code),
+    ready: (line: Ready) => void process.stdout.write(JSON.stringify(line) + "\n"),
   };
 }
 
 async function main(): Promise<void> {
   kernel = new Kernel(options());
-  const stop = (why: string) => (agy?.stop(), void kernel!.shutdown(why));
+  // предупреждения Node и SDK — строками журнала машины, а не в stderr: вывод процесса держит держатель
+  process.removeAllListeners("warning");
+  process.on("warning", (w) => kernel!.log.info("warning", { why: `${w.name}: ${w.message}` }));
+  const stop = (why: string) => void kernel!.shutdown(why);
   process.on("SIGTERM", () => stop("SIGTERM"));
   process.on("SIGINT", () => stop("SIGINT"));
   process.stdin.on("end", () => stop("ввод закрыт"));
   process.stdin.on("error", () => stop("ввод закрыт"));
   process.stdin.resume();
   await kernel.start();
-  // выпуск agy качается рядом с работой Host: сессии Claude Code его не ждут
-  void agy?.fetch();
 }
 
 if (process.argv.includes("--check")) {
-  // набор модулей годен: у имён по одному хозяину, запросы есть в договоре
+  // набор модулей годен: у имён по одному хозяину, запросы есть в договоре; программы поставки на месте по переданным путям
   try {
-    const why = new Kernel({ home: join(process.env.SB_DATA ?? process.cwd(), ".check"), machine: "check", fleet: "check", base: "https://check", key: "", build: 0, sdkVersion: sdkVersion(), modules: modules(), sdk: { query: () => ({}), functions: {}, cli: async () => ({ code: 0, out: "" }) }, holders: { spawn: () => Promise.reject(new Error("check")), files: () => [] } }).check();
+    const why = checkModules(modules());
+    // claude нужен всегда; agy — программа сессий на аккаунтах Antigravity: путь не назван — такие сессии не запускаются, Host работает
+    if (!process.env.SB_CLAUDE) why.push("нет SB_CLAUDE — пути программы claude от Keeper");
+    if (!process.env.SB_HOLDER) why.push("нет SB_HOLDER — пути программы держателя от Keeper");
+    for (const name of ["SB_HOLDER", "SB_CLAUDE", "SB_AGY"]) {
+      const file = process.env[name];
+      if (file && !existsSync(file)) why.push(`${name}: файла программы нет — ${file}`);
+    }
     console.log(JSON.stringify(why.length ? { ok: false, why: why.join("; ") } : { ok: true, sdk: sdkVersion(), proto: PROTO }));
     process.exit(why.length ? 1 : 0);
   } catch (e) {

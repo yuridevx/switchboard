@@ -9,7 +9,6 @@ import { DOING_GAP_MS, make as chat, WINDOW_MS } from "../src/modules/chat/chat.
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
-import { make as proxy } from "../src/modules/proxy/proxy.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
 import { memoryDir, signal, stand, until, type Stand } from "../stand/index.ts";
 
@@ -86,23 +85,50 @@ describe("ядро: открытие и документ", () => {
     expect(r.result).toMatchObject({ later: ["cwd"] });
     expect((r.result as any).now.sort()).toEqual(["fast", "model", "style", "thinking", "title"]);
     expect(first.calls.find((c) => c.name === "applyFlagSettings")!.args[0]).toEqual({ fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false });
-    expect(first.calls.find((c) => c.name === "renameSession")!.args[0]).toBe("Новый заголовок");
+    // имя живёт в документе и записи сессии: в разговор харнеса оно не пишется
+    expect(first.calls.some((c) => c.name === "renameSession")).toBe(false);
     expect(s.row().title).toBe("Новый заголовок");
     await until(() => st!.sdk.of(CS).length === 2 && s.state === "idle", "перезапуск с новой папкой");
     expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false } });
   });
 
-  it("режим auto идёт в опции запуска; session.call: правила, сжатие; расхода аккаунта в проходе нет; сведения — и у остановленной", async () => {
+  // чьё: устав — «система ловит»: отказ не проглочен, причина в журнале
+  it("журнал событий флота отказал при открытии — сессия открыта, в журнале машины строка warn с причиной", async () => {
+    st = await stand();
+    st.services.handlers["ledger.add"] = () => {
+      throw { word: "offline", message: "журнал событий не отвечает" };
+    };
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } })).ok).toBe(true);
+    await until(() => st!.journal().some((l) => l.msg === "ledger"), "строка об отказе журнала событий");
+    expect(st.journal().filter((l) => l.msg === "ledger")).toMatchObject([{ level: "warn", callsign: CS, what: "session.opened", why: expect.stringContaining("журнал событий не отвечает") }]);
+  });
+
+  // чьё: правило «без слепков» (слово пользователя 3 дек.) — картина не показывает прежний режим
+  it("режим сменили в самой сессии — строка с новым режимом уходит в картину сразу, состояние сессии прежнее", async () => {
+    st = await stand();
+    const { s, proc } = await st.open("site");
+    const before = st.link.rows(CS).length;
+    proc.send({ type: "system", subtype: "status", permissionMode: "plan" });
+    await until(() => st!.link.rows(CS).length > before, "строка сессии в картине");
+    expect(st.link.rows(CS).at(-1)!.row).toMatchObject({ state: "idle", spec: { mode: "plan" } });
+    expect([st.link.rows(CS).length - before, s.state]).toEqual([1, "idle"]);
+  });
+
+  it("режим auto идёт в опции запуска; session.call: правила, сжатие; расхода аккаунта в проходе нет; у остановленной — отказ stopped", async () => {
     st = await stand();
     const { proc, q } = await st.open("site", { mode: "auto" });
     expect((q.options as any).permissionMode).toBe("auto");
     expect(await st.request("session.call", { to: CS, method: "usage" })).toMatchObject({ ok: false, error: "bad_input" });
+    // очистка и возврат файлов — действия движка, но не действия договора: проходом их не назвать, у них свои запросы с проверкой прав
+    for (const inner of ["clear", "restoreFiles"]) expect(await st.request("session.call", { to: CS, method: inner })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(q.calls.map((c) => c.name)).not.toContain("rewindFiles");
     await st.request("session.call", { to: CS, method: "permissionRules" });
     expect(q.calls.map((c) => c.name)).toContain("listPermissionRules");
     await st.request("session.call", { to: CS, method: "compact" });
     await until(() => proc.inputs.some((i) => i.message.content === "/compact"), "команда сжатия во вводе");
     await st.request("session.stop", { to: CS });
-    expect((await st.request("session.call", { to: CS, method: "getSessionInfo" })).ok).toBe(true);
+    // сведения о разговоре и заголовок проходом не идут: заголовок меняет session.update
+    for (const gone of ["getSessionInfo", "renameSession"]) expect(await st.request("session.call", { to: CS, method: gone })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await st.request("session.call", { to: CS, method: "interrupt" })).toMatchObject({ ok: false, error: "stopped" });
   });
 
@@ -411,21 +437,6 @@ describe("machine, proxy, profiles", () => {
     expect(((await st.request("machine.journal", { to: "@laptop", since: 8e15 })).result as any).lines).toEqual([]);
   });
 
-  it("правила прокси проверяются на тексте движком Host: текст после правил, срабатывания, ошибки правил; без rules — правила флота", async () => {
-    st = await stand({ modules: [proxy()] });
-    const domain = { name: "домен", scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: "internal.example", replacement: "example" };
-    const broken = { name: "плохое", scopes: ["user"], kind: "regex", unit: "match", action: "delete", pattern: "(" };
-    const r = (await st.request("rules.test", { to: "@laptop", text: "пиши на internal.example и foo", rules: [domain, broken] })).result as any;
-    expect(r.after).toBe("пиши на example и foo");
-    expect(r.hits).toEqual({ домен: 1 });
-    expect(Object.keys(r.flaws)).toEqual(["плохое"]);
-    st.services.handlers["prefs.get"] = () => ({ values: { "proxy.rules": [{ ...domain, replacement: "fleet" }] } });
-    const fleet = (await st.request("rules.test", { to: "@laptop", text: "internal.example", scope: "user" })).result as any;
-    expect(fleet.after).toBe("fleet");
-    // правило прежней формы страницы — без scopes и kind — движок называет негодным: форма одна
-    expect(await st.request("rules.test", { to: "@laptop", text: "x", rules: [{ name: "старое", match: "a", replace: "b" }] })).toMatchObject({ ok: true, result: { flaws: { старое: expect.any(String) } } });
-  });
-
   it("профили: «свести сейчас» отдаёт состояние клонов; ключа репозиториев нет — отказ; просмотр набора несёт настройки с проигравшими и файлы", async () => {
     const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
     for (const [name, style] of [["base", "kit:short"], ["web", "kit:long"]] as const) {
@@ -436,9 +447,7 @@ describe("machine, proxy, profiles", () => {
       writeFileSync(join(piece, "notes.txt"), "файл, который Claude не подключит");
     }
     st = await stand({ home, modules: [profiles({ git: async () => ({ code: 0, out: "" }) })] });
-    st.services.handlers["prefs.get"] = () => ({ values: {} });
-    expect(await st.request("profile.sync", { to: "@laptop" })).toMatchObject({ ok: false, error: "no_repos" });
-    st.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit"] } });
+    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
     st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
     const synced = (await st.request("profile.sync", { to: "@laptop" })).result as any;
     expect(synced.repos).toMatchObject([{ repo: "team/kit", state: "ok" }]);
@@ -464,7 +473,7 @@ describe("machine, proxy, profiles", () => {
       return { code: 0, out: args.includes("rev-parse") ? (o.cwd.endsWith("team__kit") ? head : "x") : "" };
     };
     st = await stand({ home, modules: [profiles({ git })] });
-    st.services.handlers["prefs.get"] = () => ({ values: { "profiles.repos": ["team/kit", "team/other"] } });
+    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit", "team/other"] });
     st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
     await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, pieces: ["team/kit/base"] } });
     await st.request("session.open", { to: "@laptop", spec: { name: "far", cwd: st.dir, pieces: ["team/other/base"] } });

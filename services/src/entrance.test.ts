@@ -16,12 +16,15 @@ describe("вход служб", () => {
   it("запроса нет в договоре — unknown_request словом", async () => {
     const s = stand();
     expect(await s.ask("no.such")).toMatchObject({ ok: false, error: "unknown_request" });
+    // запрос посреднику машины идёт местным каналом Host: вход служб его не обслуживает и на машину не доставляет
+    expect(await s.ask("proxy.secret", { id: "agy" })).toMatchObject({ ok: false, error: "unknown_request" });
+    expect(s.seen.delivered).toHaveLength(0);
   });
 
   it("без пропуска и с чужим пропуском — bad_key", async () => {
     const s = stand();
-    expect(await s.ask("prefs.get", { scope: "me" }, null)).toMatchObject({ ok: false, error: "bad_key" });
-    expect(await s.ask("prefs.get", { scope: "me" }, "knobody")).toMatchObject({ ok: false, error: "bad_key" });
+    expect(await s.ask("prefs.get", {}, null)).toMatchObject({ ok: false, error: "bad_key" });
+    expect(await s.ask("prefs.get", {}, "knobody")).toMatchObject({ ok: false, error: "bad_key" });
   });
 
   it("не админ зовёт выкладку сборки — forbidden, обработчик не вызван", async () => {
@@ -37,6 +40,15 @@ describe("вход служб", () => {
     await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-secret-1234" });
     expect(await s.ask("keys.value", { name: "orca" }, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
     expect(await s.ask("keys.value", { name: "orca" }, "klaptop")).toMatchObject({ ok: true, result: { value: "sk-secret-1234" } });
+  });
+
+  it("запрос только с устройства: пропуск машины и сессия админа от её имени — forbidden; устройство не админа — forbidden; устройство админа проходит права", async () => {
+    const s = stand();
+    const repos = { repos: ["yuridevx/switchboard"] };
+    expect(await s.ask("repos.set", repos, "klaptop")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("repos.set", repos, "klaptop", "site@laptop")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("repos.set", repos, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("repos.set", repos, "kyura1")).toMatchObject({ ok: true });
   });
 
   it("запрос сессии на чужой машине — forbidden, кадр не доставлен", async () => {
@@ -84,9 +96,9 @@ describe("вход служб", () => {
   it("обработчик бросил ошибку — module_failed; следующий запрос модуля обслужен", async () => {
     const s = stand();
     s.state.broadcastFails = true;
-    expect(await s.ask("prefs.set", { scope: "fleet", name: "names", value: { a: 1 } })).toMatchObject({ ok: false, error: "module_failed" });
+    expect(await s.ask("repos.set", { repos: ["team/roles"] })).toMatchObject({ ok: false, error: "module_failed" });
     s.state.broadcastFails = false;
-    expect(await s.ask("prefs.get", { scope: "fleet" })).toMatchObject({ ok: true });
+    expect(await s.ask("repos.get")).toMatchObject({ ok: true });
   });
 
   it("строка наблюдения — только об отказе, со словом и отрезками; удачный запрос и сами запросы наблюдения не пишутся", async () => {
@@ -103,9 +115,9 @@ describe("вход служб", () => {
 
   it("два флота в одной выкладке не видят записей друг друга", async () => {
     const a = stand(newFleet()), b = stand(newFleet());
-    await a.ask("prefs.set", { scope: "fleet", name: "projects", value: { site: 1 } });
-    expect(((await a.ask("prefs.get", { scope: "fleet" })).result as { values: object }).values).toEqual({ projects: { site: 1 } });
-    expect(((await b.ask("prefs.get", { scope: "fleet" })).result as { values: object }).values).toEqual({});
+    await a.ask("repos.set", { repos: ["team/site"] });
+    expect((await a.ask("repos.get")).result).toEqual({ repos: ["team/site"] });
+    expect((await b.ask("repos.get")).result).toEqual({ repos: [] });
   });
 
   it("соединения /f и /m уходят в платформу как есть; /health отвечает", async () => {
@@ -124,12 +136,12 @@ describe("вход: только владелец машины", () => {
   it("перезапуск Host: владелец и админ — доставлено Keeper; достающий до машины, но не владелец — forbidden", async () => {
     const s = stand();
     // Аня достаёт до laptop (общий проект с Юрой), но владелец — Юра
-    expect(await s.ask("host.restart", { to: ".keeper@laptop" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("part.restart", { to: ".keeper@laptop", part: "host" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
     expect(s.seen.delivered).toHaveLength(0);
-    expect((await s.ask("host.restart", { to: ".keeper@laptop" }, "kyura1")).ok).toBe(true);
-    expect(s.seen.delivered.at(-1)).toMatchObject({ type: "host.restart", to: ".keeper@laptop" });
+    expect((await s.ask("part.restart", { to: ".keeper@laptop", part: "host" }, "kyura1")).ok).toBe(true);
+    expect(s.seen.delivered.at(-1)).toMatchObject({ type: "part.restart", part: "host", to: ".keeper@laptop" });
     // своя машина — можно и не админу
-    expect((await s.ask("host.restart", { to: ".keeper@oleg-mac" }, "koleg1")).ok).toBe(true);
+    expect((await s.ask("part.restart", { to: ".keeper@oleg-mac", part: "host" }, "koleg1")).ok).toBe(true);
   });
 });
 
@@ -138,7 +150,7 @@ describe("вход: сообщение человеку", () => {
     const s = stand();
     const r = await s.ask("message", { to: "~anya@example.com", text: "привет" });
     expect(r).toMatchObject({ ok: false, error: "not_session" });
-    expect(r.why).toContain("reach.send");
+    expect(r.why).toBe("~anya@example.com — человек, а не сессия: человеку пишут запросом reach.send (инструмент reach_send) с to вида ~почта");
     expect(await s.ask("message", { to: "phone~anya@example.com", text: "привет" })).toMatchObject({ ok: false, error: "not_session" });
   });
 });
@@ -204,7 +216,7 @@ describe("расход базы в строке запроса", () => {
       },
     } as unknown as Env["RECORDS"];
     const s = stand(undefined, { env: { RECORDS } });
-    for (let i = 0; i < 40; i++) await s.ask("prefs.set", { scope: "me", name: "k" + i, value: i });
+    for (let i = 0; i < 40; i++) await s.ask("prefs.set", { name: "k" + i, value: i });
     const lineOf = async (level: "log" | "warn", type: string, ask: () => Promise<unknown>) => {
       told.read = told.written = 0;
       const said = vi.spyOn(console, level).mockImplementation(() => {});
@@ -215,10 +227,10 @@ describe("расход базы в строке запроса", () => {
         said.mockRestore();
       }
     };
-    const read = await lineOf("log", "prefs.get", () => s.ask("prefs.get", { scope: "me" }));
+    const read = await lineOf("log", "prefs.get", () => s.ask("prefs.get", {}));
     expect(read).toMatchObject({ msg: "запрос", ok: true, read: told.read, written: 0 });
     expect(read.read).toBeGreaterThanOrEqual(40);
-    const wrote = await lineOf("log", "prefs.set", () => s.ask("prefs.set", { scope: "me", name: "k0", value: "новое" }));
+    const wrote = await lineOf("log", "prefs.set", () => s.ask("prefs.set", { name: "k0", value: "новое" }));
     expect(wrote).toMatchObject({ msg: "запрос", written: told.written });
     expect(wrote.written).toBeGreaterThanOrEqual(1);
     // отказ: его строка наблюдения пишется после ответа и входит в счёт
@@ -276,9 +288,9 @@ describe("вход: предел кадра", () => {
   // устав: «система ловит» — отказ словом; чьё: код
   it("кадр больше предела — 413 too_large, обработчик не вызван", async () => {
     const s = stand();
-    const res = await s.http("/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key("kyura1") }, body: JSON.stringify({ type: "prefs.set", id: "r1", scope: "me", name: "big", value: "x".repeat(MAX_FRAME) }) });
+    const res = await s.http("/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key("kyura1") }, body: JSON.stringify({ type: "prefs.set", id: "r1", name: "big", value: "x".repeat(MAX_FRAME) }) });
     expect(res.status).toBe(413);
     expect(await res.json()).toMatchObject({ ok: false, error: "too_large" });
-    expect((await s.ask("prefs.get", { scope: "me" })).result).toEqual({ values: {} });
+    expect((await s.ask("prefs.get", {})).result).toEqual({ values: {} });
   });
 });

@@ -25,6 +25,7 @@ test("таймер в проверке: подложенный вызов тай
   assert.deepEqual(check(base), [
     "tools/fleet/live-x.mjs:3: таймер в проверке (setTimeout) — ждите сигнал через обвязку",
     "tools/fleet/live-x.mjs:4: таймер в проверке (page.waitForTimeout) — ждите сигнал через обвязку",
+    "tools/fleet/live-x.mjs:5: ожидание страницы без имени (waitFor) — ждите t.wait обвязки: имя ожидания и чтение состояния страницы",
     "tools/fleet/live-x.mjs:5: своё число предела (timeout: 8000) — предел один, бюджет обвязки",
     "tools/fleet/smoke.ts:1: таймер в проверке (AbortSignal.timeout) — ждите сигнал через обвязку",
   ]);
@@ -36,9 +37,32 @@ test("обвязка и текст не в счёт: таймер в обвяз�
   const base = tree({
     "tools/fleet/harness.mjs": "export const realClock = { setTimeout: (fn, ms) => setTimeout(fn, ms) };\n",
     "tools/fleet/harness.test.mjs": "await new Promise((r) => setTimeout(r, 5));\n",
-    "tools/fleet/live-y.mjs": ['const command = \'node -e "setTimeout(() => console.log(1), 30000)"\';', "await page.locator(\"nav\").waitFor();", "await t.wait(\"файл на диске\", () => read());", ""].join("\n"),
+    "tools/fleet/live-y.mjs": ['const command = \'node -e "setTimeout(() => console.log(1), 30000)"\';', "await t.wait(\"навигация на странице\", () => page.locator(\"nav\").isVisible());", "await t.wait(\"файл на диске\", () => read());", ""].join("\n"),
   });
   assert.deepEqual(check(base), []);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+// чьё: правило живых проверок — отдельно приходящее состояние ждёт t.wait с именем; факт: выкладка 47264494503, шаг «телефон: файл 10 МиБ…»
+// стоял 2,5 минуты в card.waitFor() и событии download — красный не назвал, чего страница не показала
+test("ожидание страницы без имени в проверке: waitFor, waitForFunction, waitForEvent, waitForURL и expect — правило красное; t.wait с чтением страницы и ожидание в обвязке — нет", () => {
+  const base = tree({
+    "tools/fleet/live-x.mjs": [
+      'import { check } from "./harness.mjs";',
+      "await check(async (t) => {",
+      "  await card.waitFor();",
+      "  await page.waitForFunction(() => !document.querySelector(\"[data-step]\"));",
+      "  const got = page.waitForEvent(\"download\");",
+      "  await page.waitForURL((u) => u.pathname === \"/callback\");",
+      "  await expect(card).toBeVisible();",
+      "  await t.wait(\"карточка файла на странице\", () => card.isVisible());",
+      "});",
+      "",
+    ].join("\n"),
+    "tools/fleet/harness.mjs": "export const entered = (p) => p.locator(\"nav\").waitFor();\n",
+  });
+  const how = "ждите t.wait обвязки: имя ожидания и чтение состояния страницы";
+  assert.deepEqual(check(base), ["waitFor", "waitForFunction", "waitForEvent", "waitForURL", "expect"].map((name, i) => `tools/fleet/live-x.mjs:${i + 3}: ожидание страницы без имени (${name}) — ${how}`));
   fs.rmSync(base, { recursive: true, force: true });
 });
 
@@ -63,20 +87,6 @@ test("тест части: настоящий таймер и предел ож�
   fs.rmSync(base, { recursive: true, force: true });
 });
 
-// чьё: слово пользователя 2 дек. — «протокол записи истории универсальный»; дизайн «Gemini во флоте»: форму Claude SDK знает одно место — движок
-test("форма Claude Code вне движка: модуль Host, служба и страница, взявшие переводчик из договора, — правило красное", () => {
-  const base = tree({
-    "host/src/core/engine/claude.ts": 'import { claudeTranslator } from "@sb/protocol";\nexport const t = claudeTranslator;\n',
-    "host/src/modules/chat/chat.ts": 'import { claudeTranslator, type TalkRecord } from "@sb/protocol";\nexport const t = claudeTranslator;\nexport type R = TalkRecord;\n',
-    "services/src/modules/archive/archive.ts": 'import { claudeTranslator } from "@sb/protocol";\nexport const t = claudeTranslator;\n',
-    "web/src/screens/archive/records.ts": 'import { claudeTranslator } from "@sb/protocol";\nexport const t = claudeTranslator;\n',
-    "web/src/session/talk.test.ts": 'import { claudeTranslator } from "@sb/protocol";\nexport const t = claudeTranslator;\n',
-  });
-  const why = "claudeTranslator — форму Claude Code читает только движок Claude в Host; остальным — записи разговора";
-  // порядок — порядок пакетов в правиле
-  assert.deepEqual(check(base), [`services/src/modules/archive/archive.ts: ${why}`, `host/src/modules/chat/chat.ts: ${why}`, `web/src/screens/archive/records.ts: ${why}`]);
-});
-
 // чьё: слово пользователя 2 дек. — «юнификация, чтобы переиспользовать код модулей без дубликации»; дизайн «Gemini во флоте», шаг «Точки ядра для модулей»: хуков SDK в модулях 0
 test("хуки харнеса вне движка: модуль Host с ключом hooks во вкладе и имя хука SDK в коде Host — правило красное; движок, точки модуля, комментарий и своё слово hooks — нет", () => {
   const base = tree({
@@ -92,5 +102,65 @@ test("хуки харнеса вне движка: модуль Host с ключ
     "host/src/modules/work/work.ts:2: ключ hooks — хуков харнеса модуль не отдаёт: на ход он подписан точками ядра (поле points вклада)",
     "host/src/modules/work/work.ts:2: имя хука PreToolUse — хуки харнеса знает только его движок (host/src/core/engine/)",
   ]);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+// чьё: дизайн «Правило живых проверок» (совет 3 дек. 2026), блок «Чем держится»: гейт не пускает сравнение текста ответа мимо помощника обвязки
+test("сырой текст ответа в проверке: поле text итога хода и сборщик textOf — правило красное; метка, запись результата и текст за двойником — зелёные", () => {
+  const head = 'import { answerOf, check } from "./harness.mjs";';
+  const base = tree({
+    "tools/fleet/live-x.mjs": [head, 'import { textOf } from "./harness.mjs";', "await check(async (t) => {", "  const s = await t.session({ name: \"x\" });", "  const reply = await s.turn(\"раз\");",
+      "  if (!reply.text.includes(\"слово\")) throw new Error(\"нет\");", "  if ((await s.turn(\"два\")).text !== \"два\") throw new Error(\"нет\");", "  let next;", "  next = await s.after(\"три\");",
+      "  const { text } = await s.ended();", "  console.log(next.text, s.first.text, textOf(reply.records), text);", "});", ""].join("\n"),
+    "tools/fleet/live-y.ts": [head, "await check(async (t: any) => {", "  const s = await t.session({ name: \"y\" });", "  const reply = await s.turn(\"раз\");",
+      "  if (!reply.has(\"слово\") || !s.first.has()) throw new Error(\"метки нет\");", "  const put = answerOf(reply.records, \"doc_put\");", "  if (put.refused || !put.text.includes(\"rev\")) throw new Error(put.text);",
+      "  if (t.lacks(\"mind\") && reply.scripted !== \"раз\") throw new Error(reply.scripted);", "  const note = (await t.must(\"ticket.list\", {})).tickets[0].notes[0];", "  if (note.text !== \"сдано\" || reply.end.stop !== \"done\") throw new Error(note.text);",
+      "  await page.locator(\"nav a\").first().click();",
+      // то же имя в другой области — не итог хода: у ответа инструмента поле text своё
+      "  const said = async () => { const a = await s.turn(\"два\"); return a.has(); };", "  const a = answerOf(reply.records, \"Read\");", "  if (!a.text || !(await said())) throw new Error(a.text);", "});", ""].join("\n"),
+    // обвязка и её эталоны текст собирают сами — это их дело
+    "tools/fleet/harness.mjs": "export const textOf = (records) => records.map((r) => r.text).join(\"\");\nexport const reply = (s) => s.turn(\"раз\").text;\n",
+  });
+  const how = "метку ищет has(), итог инструмента — запись результата (answerOf), дословный текст — scripted за двойником модели";
+  assert.deepEqual(check(base), [
+    `tools/fleet/live-x.mjs:2: сборщик текста ответа textOf в проверке — ${how}`,
+    `tools/fleet/live-x.mjs:6: сырой текст ответа модели (поле text итога хода) — ${how}`,
+    `tools/fleet/live-x.mjs:7: сырой текст ответа модели (поле text итога хода) — ${how}`,
+    `tools/fleet/live-x.mjs:10: сырой текст ответа модели (поле text итога хода) — ${how}`,
+    `tools/fleet/live-x.mjs:11: сырой текст ответа модели (поле text итога хода) — ${how}`,
+    `tools/fleet/live-x.mjs:11: сырой текст ответа модели (поле text итога хода) — ${how}`,
+    `tools/fleet/live-x.mjs:11: сборщик текста ответа textOf в проверке — ${how}`,
+  ]);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+// чьё: тикет plat-troubles-1 программы «качество по модулям» — образцы для тестов не едут в боевые сборки
+test("вход для тестов: боевой файл, который зовёт @sb/protocol/testing или папку protocol/testing, — правило красное; тест, стенд и мок — зелёные", () => {
+  const take = 'import { TROUBLE_SAMPLES } from "@sb/protocol/testing";\nexport const n = TROUBLE_SAMPLES.length;\n';
+  const base = tree({
+    "protocol/testing/index.ts": 'export * from "./troubles.ts";\n',
+    "protocol/testing/troubles.ts": "export const TROUBLE_SAMPLES = [];\n",
+    "protocol/src/index.ts": 'export * from "../testing/index.ts";\n',
+    "protocol/src/x.test.ts": 'import { TROUBLE_SAMPLES } from "../testing/index.ts";\nexport const n = TROUBLE_SAMPLES.length;\n',
+    "host/src/core/engine/claude.ts": take,
+    "web/src/chat/Feed.tsx": take,
+    "host/test/errors.test.ts": take,
+    "host/stand/sdk.ts": take,
+    "web/src/mock/fleet.ts": take,
+    "web/src/chat/errors.test.ts": take,
+  });
+  const why = "вход для тестов @sb/protocol/testing в боевом файле — его берут только тесты, стенды и моки";
+  assert.deepEqual(check(base).sort(), [`host/src/core/engine/claude.ts: ${why}`, `protocol/src/index.ts: ${why}`, `web/src/chat/Feed.tsx: ${why}`]);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+// чьё: устав — части пользуются друг другом только через контракт; вход пакета — то, что он объявил в exports
+test("вход пакета: объявленный в exports рядом с главным — годен; путь внутрь пакета мимо exports — правило красное", () => {
+  const base = tree({
+    "protocol/package.json": JSON.stringify({ name: "@sb/protocol", exports: { ".": "./src/index.ts", "./journal": "./src/journal.ts" } }),
+    "host/src/a.ts": 'import { dayFile } from "@sb/protocol/journal";\nimport { x } from "@sb/protocol";\n',
+    "host/src/b.ts": 'import { y } from "@sb/protocol/src/log.ts";\n',
+  });
+  assert.deepEqual(check(base), ["host/src/b.ts: импорт внутрь пакета @sb/protocol/src/log.ts — только объявленный вход @sb/protocol"]);
   fs.rmSync(base, { recursive: true, force: true });
 });

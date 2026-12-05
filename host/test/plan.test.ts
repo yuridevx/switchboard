@@ -40,13 +40,13 @@ describe("план v2: запросы сессии", () => {
   });
 
   // чьё: код — у сервера флота в настройках лежит пропуск машины
-  it("список серверов MCP уходит без заголовков и окружения", async () => {
+  it("список серверов MCP уходит без настроек серверов: заголовков и окружения в ответе нет", async () => {
     st = await stand({ modules: [chat()] });
     const { q } = await st.open("site");
-    (q as any).mcpServerStatus = async () => [{ name: "fleet", status: "connected", config: { type: "http", url: "https://x", headers: { authorization: "секрет" }, env: { TOKEN: "секрет" } } }];
+    (q as any).mcpServerStatus = async () => [{ name: "fleet", status: "connected", tools: [{ name: "a" }, { name: "b" }], config: { type: "http", url: "https://x", headers: { authorization: "секрет" }, env: { TOKEN: "секрет" } } }];
     const r = await st.request("session.call", { to: CS, method: "mcpStatus" }, PULT);
     expect(JSON.stringify(r.result)).not.toContain("секрет");
-    expect(r.result).toMatchObject([{ name: "fleet", status: "connected", config: { url: "https://x" } }]);
+    expect(r.result).toEqual([{ name: "fleet", status: "connected", tools: 2 }]);
   });
 
   // чьё: код — перечитывание запущенные серверы не трогает, кроме серверов плагинов

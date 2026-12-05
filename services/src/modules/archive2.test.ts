@@ -21,7 +21,7 @@ const LINES = [
 async function save(s: Stand, sid: string, point: string, extra: Record<string, unknown> = {}, as = "klaptop") {
   const text = LINES.map((l) => JSON.stringify(l)).join("\n") + "\n";
   const hash = await sha256hex(text);
-  const put = { sid, callsign: "site@laptop", point, files: [{ path: `projects/site/${sid}.jsonl`, blocks: [hash], size: text.length }], ...extra };
+  const put = { sid, callsign: "site@laptop", serial: "s-00000000-0000-4000-8000-000000000001", point, files: [{ path: `projects/site/${sid}.jsonl`, blocks: [hash], size: text.length }], ...extra };
   const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
   const machine = s.whos.get(s.key(as))!.addr.slice(1);
   if (first.upload[hash]) await s.env.FILES.put(blockKey(s.fleet, machine, hash), await gzip(text));
@@ -132,7 +132,7 @@ describe("архив: место точки в разговоре флота", (
     expect(one.sessions).toMatchObject([{ sid: "s1", talk: "t-a" }]);
     expect(one.points.map((p) => [p.point, p.talk, p.seq])).toEqual([["p2", "t-a", 9], ["p1", "t-a", 4]]);
     // у разговора сессии без архива точек нет: это ответ, а не отказ
-    const none = { ok: true, result: { sessions: [], points: [], more: false } };
+    const none = { ok: true, result: { sessions: [], points: [], cut: false } };
     expect(await s.ask("points.list", { talk: "t-нет" })).toMatchObject(none);
     expect(await s.ask("points.list", { talk: "t-a", machine: "server" })).toMatchObject(none);
     // Олег достаёт только до своей oleg-mac
@@ -166,6 +166,6 @@ describe("архив: место точки в разговоре флота", (
     const d = records(s.env, s.fleet, "archive", [], "laptop");
     const tables = (await d.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")).map((t) => t.name);
     const rows = Object.fromEntries(await Promise.all(tables.map(async (t) => [t, (await d.first<{ n: number }>(`SELECT count(*) AS n FROM ${t}`))!.n])));
-    expect(rows).toEqual({ sessions: 1, points: 1, refs: 1, specs: 0, bases: 0, places: 1, sweeps: 0 });
+    expect(rows).toEqual({ sessions: 1, points: 1, refs: 1, specs: 0, bases: 0, places: 1, serials: 1, sweeps: 0 });
   });
 });

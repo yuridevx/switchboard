@@ -8,7 +8,7 @@ import { hhmm } from "../lib/time.ts";
 import { done, type Ev, got, type Rec, reply, say, seated, text, use } from "../mock/convo.ts";
 import { Rows } from "../session/Feed.tsx";
 import { fold, type Row } from "./fold.ts";
-import { toolLook } from "./tools.ts";
+import { startedInBackground, toolLook, toolState } from "./tools.ts";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -38,7 +38,7 @@ describe("эталон 24 · одна лента у двух харнесов", 
   /** Что видит человек: текст ленты с раскрытыми карточками. */
   const seen = (v: ReturnType<typeof fold>) => {
     const { container, unmount } = render(<MantineProvider><Rows rows={v.rows} view={v} /></MantineProvider>);
-    for (const b of screen.getAllByRole("button", { expanded: false })) fireEvent.click(b);
+    for (const b of screen.queryAllByRole("button", { expanded: false })) fireEvent.click(b);
     const said = container.textContent ?? "";
     unmount();
     return said;
@@ -67,6 +67,62 @@ describe("эталон 24 · одна лента у двух харнесов", 
     expect(said).toContain("browser_snapshot");
     expect(said).toContain('"tab": 2');
     expect(said).toContain("снимок страницы: 14 узлов");
+  });
+
+  /** Ход с вызовом, который кончился ошибкой: команда у харнеса своя, текст результата — его слова. */
+  const failed = (harness: string, tool: string, said: string, more: object = {}) =>
+    feed(out(harness, "m", [use("c1", tool, "command", { command: "rm -rf dist" })]), { ...got("c1", said, T, undefined, true), ...more });
+  const CLAUDE_NO = "The user doesn't want to proceed with this tool use. Reason: не надо", AGY_NO = "User rejected the tool call";
+
+  // чьё: дизайн «Договор: три формы», блок 3 — отказ человека называет запись результата, а не слова харнеса в её тексте
+  it("отказ человека от claude и от agy — одно состояние «отклонено» с причиной из записи; слов харнеса на карточке нет", () => {
+    const a = failed("claude", "Bash", CLAUDE_NO, { denied: true, why: "не надо" }), b = failed("agy", "run_command", AGY_NO, { denied: true, why: "не надо" });
+    for (const v of [a, b]) {
+      expect(toolState(v.tools.c1!, undefined, false)).toBe("denied");
+      const said = seen(v);
+      expect(said).toContain("Отклонено: не надо");
+      // слова харнеса об отказе — не вывод команды: на карточке их нет
+      expect(said).not.toContain("User rejected");
+      expect(said).not.toContain("doesn't want");
+    }
+  });
+
+  // чьё: дизайн «Договор: три формы», блок 3 — сбой инструмента, снятый ходом вопрос и запрет модуля: error без denied у любого харнеса
+  it("ошибка без denied — «ошибка» у обоих харнесов, даже когда текст повторяет слова отказа харнеса", () => {
+    for (const v of [failed("claude", "Bash", CLAUDE_NO), failed("agy", "run_command", AGY_NO), failed("claude", "Bash", "cancelled"), failed("agy", "run_command", "тикет не взят")]) {
+      expect(toolState(v.tools.c1!, undefined, false)).toBe("error");
+      expect(seen(v)).not.toContain("Отклонено");
+    }
+  });
+
+  // чьё: дизайн «Договор: три формы», блок 3 — текст результата страница не разбирает: номера строк у чтения снял переводчик движка
+  it("текст результата — дословно: вывод команды со строкой «123<TAB>текст» и прочитанный файл показаны как в записи", () => {
+    const v = feed(
+      out("claude", "m", [use("c1", "Bash", "command", { command: "cat -n a.ts" })]), got("c1", "123\tтекст", T),
+      out("agy", "m", [use("r1", "read_file", "read", { path: "a.txt" })]), got("r1", "2026\tгод\nстрока", T),
+    );
+    const said = seen(v);
+    expect(said).toContain("123\tтекст");
+    expect(said).toContain("2026\tгод");
+  });
+
+  // чьё: дизайн «Договор: три формы», блок 3 — итог вопроса на карточке — из отметки ответа с номером вызова, а не из текста результата
+  it("карточка вопроса показывает ответ из отметки ответа; до ответа — «ждёт ответа»", () => {
+    const q = { id: "q1", kind: "question", text: "Какую ветку?", options: [{ label: "main" }, { label: "release" }] };
+    const asked = out("agy", "m", [use("q1", "ask_user", "ask", { questions: [{ question: "Какую ветку?", options: [{ label: "main" }, { label: "release" }] }] })]);
+    expect(seen(feed(asked))).toContain("ждёт ответа");
+    const v = feed(asked, { kind: "mark", what: "answer", id: "q1", by: "pult~yuri@example.com", asked: { q, answer: "release" }, at: T }, got("q1", "ответ человека словами этого харнеса", T));
+    expect(v.tools.q1!.answer).toBe("отвечено: release");
+    const said = seen(v);
+    expect(said).toContain("отвечено: release");
+    expect(said).not.toContain("словами этого харнеса");
+  });
+
+  // чьё: дизайн «Договор: три формы», блок 3 — «в фоне» называет вход вызова и событие задачи, не текст результата
+  it("«в фоне» — по входу вызова: слова харнеса в тексте результата метку не ставят", () => {
+    const by = (input: object) => feed(out("claude", "m", [use("c1", "Bash", "command", { command: "npm run dev", ...input })]), got("c1", "Command running in background with ID: b1", T)).tools.c1!;
+    expect(startedInBackground(by({ background: true }))).toBe(true);
+    expect(startedInBackground(by({}))).toBe(false);
   });
 });
 
@@ -115,6 +171,9 @@ describe("отметки разговора", () => {
   it("очистка скрывает всё до себя; сжатие — сводка с размером контекста после; перевод на другой харнес — строкой", () => {
     const cleared = feed(say("Первый", T), reply([text("Ответ")], T), done(T, 1000), { kind: "mark", what: "clear", at: T }, say("Заново", T));
     expect(cleared.rows).toMatchObject([{ k: "sys", text: "Разговор очищен" }, { k: "me", text: "Заново" }]);
+    // чьё: тикет pmx6r0757-65 — принятое сообщение, не дошедшее до сессии, видно в ленте своими словами
+    const dropped = feed({ kind: "mark", what: "dropped", id: "m-1", from: "pult~yuri@example.com", text: "сделай срез", why: "исход неизвестен", at: T });
+    expect(dropped.rows).toMatchObject([{ k: "ban", tone: "wait", title: "Сообщение не дошло до сессии", body: "сделай срез" }]);
     const compact = feed(say("Первый", T), { t: "status", compacting: true }, { kind: "mark", what: "compact", text: "Сделано: шапка.", size: 12_000, at: T });
     expect(compact.rows.at(-1)).toMatchObject({ k: "sum", stats: "контекст сжат · → 12 тыс", text: "Сделано: шапка." });
     expect(compact.compacting).toBe(false);

@@ -15,7 +15,7 @@ describe("сервер MCP", () => {
     const s = stand();
     expect((await rpc(s, "initialize", {}, null)).status).toBe(401);
     expect((await rpc(s, "initialize", {}, "knobody")).status).toBe(401);
-    expect((await rpc(s, "tools/call", { name: "prefs_get", arguments: { scope: "me" } }, "knobody")).status).toBe(401);
+    expect((await rpc(s, "tools/call", { name: "ledger_read", arguments: {} }, "knobody")).status).toBe(401);
     const ok = await rpc(s, "initialize", { protocolVersion: "2025-03-26" });
     expect(ok.body.result).toMatchObject({ protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "switchboard" } });
     expect((await rpc(s, "notifications/initialized", {}, "kanya1", {}, null)).status).toBe(202);
@@ -45,7 +45,9 @@ describe("сервер MCP", () => {
     const s = stand();
     const tools = (await rpc(s, "tools/list", {})).body.result.tools as { name: string; description: string; inputSchema: any }[];
     const names = tools.map((t) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["session_open", "message", "points_list", "builds_deploy", "prefs_get"]));
+    expect(names).toEqual(expect.arrayContaining(["session_open", "message", "points_list", "builds_deploy", "ledger_read"]));
+    // свои настройки человека — не инструмент: сессия их не читает и не пишет
+    expect(names.filter((n) => n.startsWith("prefs_"))).toEqual([]);
     expect(names.some((n) => n.includes("."))).toBe(false);
     expect(names).not.toContain("keys_value");
     const open = tools.find((t) => t.name === "session_open")!;
@@ -57,10 +59,11 @@ describe("сервер MCP", () => {
 
   it("вызов инструмента идёт тем же входом: ответ службы, права и отказ словом", async () => {
     const s = stand();
-    await rpc(s, "tools/call", { name: "prefs_set", arguments: { scope: "me", name: "view", value: "плотный" } });
-    const got = await rpc(s, "tools/call", { name: "prefs_get", arguments: { scope: "me" } });
+    await s.ask("ledger.add", { what: "session_open", text: "открыта site@laptop" }, "klaptop");
+    const got = await rpc(s, "tools/call", { name: "ledger_read", arguments: {} });
     expect(got.body.result.isError).toBe(false);
-    expect(JSON.parse(got.body.result.content[0].text)).toEqual({ values: { view: "плотный" } });
+    expect(JSON.parse(got.body.result.content[0].text).events).toMatchObject([{ what: "session_open" }]);
+    for (const name of ["prefs_get", "prefs_set"]) expect((await rpc(s, "tools/call", { name, arguments: { name: "view", value: 1 } })).body.error?.code, name).toBe(-32602);
     const refused = await rpc(s, "tools/call", { name: "message", arguments: { to: "site@oleg-mac", text: "привет" } });
     expect(refused.body.result.isError).toBe(true);
     expect(refused.body.result.content[0].text).toContain("forbidden");

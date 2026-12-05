@@ -4,7 +4,7 @@
 // Клиент — Claude Code: описание клиента флот читает по его публичному адресу https; адрес возврата — этот компьютер (loopback, порт любой).
 import crypto from "node:crypto";
 import http from "node:http";
-import { check } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 
 const CLIENT = "https://claude.ai/oauth/claude-code-client-metadata";
 const b64 = (bytes) => Buffer.from(bytes).toString("base64url");
@@ -29,12 +29,12 @@ await check(async (t) => {
   await t.step("отказ /mcp ведёт к серверу входа: экран согласия и /token названы", async () => {
     const r = await mcp({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     const meta = /resource_metadata="([^"]+)"/.exec(r.headers.get("www-authenticate") ?? "")?.[1];
-    if (r.status !== 401 || !meta) throw new Error(`HTTP ${r.status}, заголовок: ${r.headers.get("www-authenticate")}`);
+    if (r.status !== 401 || !meta) throw new Failed(`HTTP ${r.status}, заголовок: ${r.headers.get("www-authenticate")}`);
     const resource = await (await t.fetch(meta)).json();
     const server = resource.authorization_servers?.[0];
-    if (!server) throw new Error("ресурс не назвал сервер входа");
+    if (!server) throw new Failed("ресурс не назвал сервер входа");
     ends = await (await t.fetch(server + "/.well-known/oauth-authorization-server")).json();
-    if (!ends.authorization_endpoint || !ends.token_endpoint || !ends.code_challenge_methods_supported?.includes("S256")) throw new Error("в метаданных нет адресов или S256");
+    if (!ends.authorization_endpoint || !ends.token_endpoint || !ends.code_challenge_methods_supported?.includes("S256")) throw new Failed("в метаданных нет адресов или S256");
     return new URL(ends.authorization_endpoint).pathname + " и " + new URL(ends.token_endpoint).pathname;
   });
 
@@ -46,18 +46,18 @@ await check(async (t) => {
     const ask = new URL(ends.authorization_endpoint);
     for (const [k, v] of Object.entries({ response_type: "code", client_id: CLIENT, redirect_uri: redirect, code_challenge: b64(crypto.createHash("sha256").update(verifier).digest()), code_challenge_method: "S256", state })) ask.searchParams.set(k, v);
     await page.goto(ask.toString());
-    await page.getByText("Разрешить клиенту вход во флот?").waitFor();
+    await t.wait("экран согласия", () => page.getByText("Разрешить клиенту вход во флот?").isVisible());
     const shown = await page.locator("dl.kv").innerText();
-    if (!shown.includes("claude.ai") || !shown.includes(new URL(redirect).host)) throw new Error("экран согласия не назвал клиента и адрес возврата: " + shown.replace(/\s+/g, " "));
+    if (!shown.includes("claude.ai") || !shown.includes(new URL(redirect).host)) throw new Failed("экран согласия не назвал клиента и адрес возврата: " + shown.replace(/\s+/g, " "));
     await page.getByLabel("Имя устройства клиента").fill(LABEL);
     await page.getByRole("button", { name: "Разрешить" }).click();
     // страница вернула человека на адрес возврата клиента: код и state — в адресе
-    await page.waitForURL((u) => u.origin + u.pathname === redirect);
+    await t.wait("страница ушла на адрес возврата клиента", () => ((u) => u.origin + u.pathname === redirect)(new URL(page.url())));
     const q = new URL(page.url()).searchParams;
-    if (q.get("error")) throw new Error("клиенту вернулся отказ: " + q.get("error"));
-    if (q.get("state") !== state) throw new Error("state вернулся другим");
+    if (q.get("error")) throw new Failed("клиенту вернулся отказ: " + q.get("error"));
+    if (q.get("state") !== state) throw new Failed("state вернулся другим");
     code = q.get("code") ?? "";
-    if (!code) throw new Error("кода в адресе возврата нет");
+    if (!code) throw new Failed("кода в адресе возврата нет");
     return `код ${code.split(":").slice(0, 2).join(":")}, state на месте`;
   });
 
@@ -65,10 +65,10 @@ await check(async (t) => {
   await t.step("код меняется на пропуск в /token; с чужим проверочным словом — отказ", async () => {
     const form = (v) => t.fetch(ends.token_endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: v, client_id: CLIENT, redirect_uri: redirect }) });
     const wrong = await form(b64(crypto.randomBytes(32)));
-    if (wrong.status !== 400 || (await wrong.json()).error !== "invalid_grant") throw new Error("чужое проверочное слово не отклонено: HTTP " + wrong.status);
+    if (wrong.status !== 400 || (await wrong.json()).error !== "invalid_grant") throw new Failed("чужое проверочное слово не отклонено: HTTP " + wrong.status);
     const r = await form(verifier);
     const j = await r.json();
-    if (!r.ok || !j.access_token || j.token_type !== "Bearer") throw new Error(`HTTP ${r.status}: ${j.error_description ?? j.error}`);
+    if (!r.ok || !j.access_token || j.token_type !== "Bearer") throw new Failed(`HTTP ${r.status}: ${j.error_description ?? j.error}`);
     token = j.access_token;
     return "чужое слово — invalid_grant, своё — пропуск";
   });
@@ -76,9 +76,9 @@ await check(async (t) => {
   await t.step("пропуск клиента зовёт инструмент флота от имени человека", async () => {
     const r = await mcp({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "passes", arguments: { kind: "device" } } }, token);
     const j = await r.json();
-    if (!j.result || j.result.isError) throw new Error(JSON.stringify(j).slice(0, 200));
+    if (!j.result || j.result.isError) throw new Failed(JSON.stringify(j).slice(0, 200));
     // устройство клиента — среди пропусков человека под именем, которое человек дал на экране согласия
-    if (!j.result.content[0].text.includes(LABEL + "-")) throw new Error("устройства клиента нет среди пропусков человека");
+    if (!j.result.content[0].text.includes(LABEL + "-")) throw new Failed("устройства клиента нет среди пропусков человека");
     return `устройство ${LABEL}-…${(await t.must("whoami", {})).person}`;
   });
 });

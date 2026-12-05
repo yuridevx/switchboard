@@ -1,6 +1,6 @@
 // Эталоны страницы дизайна «Ошибки на виду», лента: беду сессии рисует одна ветка — строка журнала машины (живой кусок trouble и беды истории).
 // Источник свойства — над каждым эталоном.
-import { claudeTranslator, type Live, TROUBLE_SAMPLES } from "@sb/protocol";
+import type { Live } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { done, type Ev, reply, say, seated, text } from "../mock/convo.ts";
 import { exportMd, focused } from "./focus.ts";
@@ -33,18 +33,12 @@ describe("лента: беда сессии — строка журнала ма
   });
 
   // чьё: слово пользователя 16 нояб. — гейт архитектора: одно правило считается в одном месте (беду называет машина).
-  // Сообщения Claude переводит в записи и живые куски движок Host — переводчиком договора: слов о беде он ленте не отдаёт
-  it("беду рисует один: сообщения Claude, которые таблица машины называет бедой, лента словами не рисует — строк 0", () => {
-    const rowsOf = (event: object) => {
-      const to = claudeTranslator(), step = to.step(event as never);
-      return fold(seated([...step.records, ...step.live, ...to.rest()].map((e) => ("kind" in e ? { ...e, at: T } : e)) as Ev[], "site@laptop")).rows;
-    };
-    const named = TROUBLE_SAMPLES.filter((s) => s.level !== "info");
-    expect(named.length).toBeGreaterThanOrEqual(14);
-    for (const s of named) expect([s.name, rowsOf(s.event)]).toEqual([s.name, []]);
-    // ход, прерванный человеком, строки ошибки не даёт; повтор запроса — строка хода, не беда
-    expect(rowsOf(TROUBLE_SAMPLES.find((s) => s.name === "ход прерван человеком")!.event)).toEqual([]);
-    expect(rowsOf(TROUBLE_SAMPLES.find((s) => s.name === "повтор запроса")!.event)).toMatchObject([{ k: "sys", retry: true }]);
+  // Сообщение Claude о беде движок Host переводит только в конец хода и состояние (эталон машины): слов о беде в записях нет
+  it("беду рисует один: конец хода с ошибкой и состояние, которыми приходит беда Claude, лента словами не рисует — строк 0; повтор запроса — строка хода", () => {
+    const status: Live = { t: "status", compacting: false, thinking: null };
+    expect(feed({ kind: "end", stop: "error", why: "API Error: Request rejected (429) · Subscription quota exhausted.", ms: 626, at: T }, status).rows).toEqual([]);
+    // повтор запроса — строка хода, не беда
+    expect(feed(retry(2)).rows).toMatchObject([{ k: "sys", retry: true }]);
   });
 
   // чьё: код — так лента закрывала ход и до дизайна: конец хода с ошибкой своей строки не даёт

@@ -1,7 +1,7 @@
 // Разговор сессии на странице: история записями из службы истории, лента по подписке с места последней записи, свёртка в строки.
 // Своё сообщение видно сразу и ведёт свой статус: уходит, принято, не ушло; дальше о нём говорит машина. Вопросы сбоку живут здесь же.
 import type { FileRef } from "../lib/files.ts";
-import { type FeedEvent, type Frame, isRecord, message, messageCancel, type Priority, sessionCall, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice } from "@sb/protocol";
+import { type FeedEvent, type Frame, isRecord, message, messageCancel, type Priority, callSession, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, type TroubleAt, type Voice } from "@sb/protocol";
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
@@ -109,10 +109,10 @@ export function useTalk(callsign: string): Talk {
           const seg = placed(r.records, r.troubles);
           // до первого отрезка в ленте могут стоять только свои строки страницы
           change((l) => (first ? [...seg, ...l] : [...l, ...seg]));
-          if (first) setMore(r.more);
+          if (first) setMore(r.cut);
           last = Math.max(last ?? 0, r.records.at(-1)?.seq ?? 0);
           setError(null);
-          rest = !first && r.more && r.records.length > 0;
+          rest = !first && r.cut && r.records.length > 0;
         }
       } catch (e) {
         if (alive) setError(e);
@@ -121,6 +121,8 @@ export function useTalk(callsign: string): Talk {
     /** Подписка с места последней записи: записи после него и снимок живого — очередь ввода и идущие работы.
      *  gap — следующей записи у машины уже нет: её дочитывает история, подписка идёт с нового места; не дочитала — лента идёт с места машины. */
     const watch = async (again = true): Promise<void> => {
+      // с сессии ушли, пока читалась история: подписка осталась бы у машины за страницей, которая её не смотрит
+      if (!alive) return;
       const from = last;
       const r = await act(sessionWatch, { to: callsign, ...(from !== undefined ? { after: from } : {}) });
       if (!r || !alive) return;
@@ -176,7 +178,7 @@ export function useTalk(callsign: string): Talk {
     if (first === undefined) return;
     void act(sessionHistory, { to: callsign, before: first, limit: HISTORY }).then((r) => {
       if (!r) return;
-      setMore(r.more);
+      setMore(r.cut);
       change((l) => [...placed(r.records, r.troubles), ...l]);
     });
   }, [callsign, change]);
@@ -225,8 +227,8 @@ export function useTalk(callsign: string): Talk {
     const id = `aside-${++localSeq}`;
     setAsides((a) => [...a, { id, q, state: "wait" }]);
     const settle = (patch: Partial<Aside>) => setAsides((a) => a.map((x) => (x.id === id ? { ...x, ...patch } : x)));
-    api.call(sessionCall, { to: callsign, method: "sideQuestion", args: [q] }).then(
-      (r) => settle({ state: "done", a: String((r as { response?: string } | null)?.response ?? "Claude не ответил") }),
+    callSession(api, callsign, "sideQuestion", [q]).then(
+      (r) => settle({ state: "done", a: r.text ?? "Claude не ответил" }),
       (e) => settle({ state: "bad", a: sayError(e) }),
     );
   }, [callsign]);

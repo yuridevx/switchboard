@@ -78,6 +78,23 @@ describe("фабрика: тикет сессии", () => {
     expect(await list({ session: "ops@server" })).toEqual(["site-3"]);
   });
 
+  // чьё: тикет pmx6r0757-102 программы «качество по модулям» (усечение без признака)
+  it("список длиннее предела называет, сколько не вошло: 600 тикетов → 500 новых строк и more: 100; отбор, который уместился, — без more", async () => {
+    const s = fleet();
+    for (let n = 1; n <= 600; n++) await s.ask("ticket.new", { project: "site", title: `Тикет ${n}` });
+    await s.ask("ticket.set", { ticket: "site-1", drop: true });
+    const all = (await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[]; more?: number };
+    expect(all.tickets).toHaveLength(500);
+    expect(all.tickets[0]!.id).toBe("site-600");
+    expect(all.more).toBe(100);
+    // старый тикет, которого в общем списке нет, находит отбор по состоянию
+    const done = (await s.ask("ticket.list", { project: "site", state: "done" })).result as { tickets: Ticket[]; more?: number };
+    expect(done.tickets.map((t) => t.id)).toEqual(["site-1"]);
+    expect(done.more).toBeUndefined();
+    const ready = (await s.ask("ticket.list", { project: "site", state: "ready" })).result as { tickets: Ticket[]; more?: number };
+    expect([ready.tickets.length, ready.more]).toEqual([500, 99]);
+  }, 60_000);
+
   // эталон 4 дизайна проверяется у тикета поста; здесь — то же правило у тикета сессии
   it("второй возврат на одном шаге ставит тикет в «стоп»; человек возвращает его в очередь — счёт возвратов с нуля", async () => {
     const s = fleet();
@@ -186,5 +203,41 @@ describe("фабрика: тикет сессии", () => {
     expect(await s.ask("ticket.new", { project: "site", to: "coder@laptop", title: "Без срока" })).toMatchObject({ ok: false, error: "no_term" });
     expect(await s.ask("ticket.set", { ticket: "site-99", verdict: "done" })).toMatchObject({ ok: false, error: "no_ticket" });
     expect(await s.ask("ticket.set", { ticket: "мусор", verdict: "done" })).toMatchObject({ ok: false, error: "no_ticket" });
+  });
+});
+
+// чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140) — кадр один на работу: его шлёт тот, кто её начал
+describe("фабрика: кадр страницам", () => {
+  const FED = [{ type: "changed", from: ".factory" }];
+  it("новый тикет, заметка и вердикт — по одному кадру от .factory, хотя работа двигает и раздаёт тикеты; чтение и отказ — ни одного", async () => {
+    const s = fleet();
+    expect(await s.ask("ticket.new", { project: "site", to: "coder@laptop", for: "1h", title: "Первый" })).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual(FED);
+    expect(await s.ask("ticket.new", { project: "site", to: "coder@laptop", for: "1h", title: "Второй" })).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual(FED);
+    await one(s, "site-1");
+    await s.ask("ticket.list", { project: "site" });
+    expect(await s.ask("ticket.new", { project: "site", to: "ghost@laptop", for: "1h", title: "Некому" })).toMatchObject({ ok: false });
+    expect(await s.ask("ticket.set", { ticket: "site-1" })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await as(s, "review@laptop", "ticket.set", { ticket: "site-1", verdict: "done" })).toMatchObject({ ok: false, error: "not_yours" });
+    expect(s.pages()).toEqual([]);
+    expect(await s.ask("ticket.set", { ticket: "site-2", note: "Учти стиль." })).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual(FED);
+    // вердикт закрывает первый тикет и отдаёт сессии второй: движений два, кадр один
+    expect(await as(s, "coder@laptop", "ticket.set", { ticket: "site-1", verdict: "done" })).toMatchObject({ ok: true });
+    expect((await one(s, "site-2")).state).toBe("work");
+    expect(s.pages()).toEqual(FED);
+  });
+
+  it("переход по часам — запись вне запроса: срок работы вышел — тикет встал, один кадр от .factory; срок, которому нечего менять, — ни одного", async () => {
+    const s = fleet();
+    await s.ask("ticket.new", { project: "site", to: "coder@laptop", for: "20m", title: "Долгий" });
+    const t = (await one(s, "site-1")).until!;
+    s.pages();
+    expect(await fire(s.env, s.fleet, outside(s), t - 1000)).toBe(0);
+    expect(s.pages()).toEqual([]);
+    expect(await fire(s.env, s.fleet, outside(s), t + 1)).toBe(1);
+    expect((await one(s, "site-1")).state).toBe("stop");
+    expect(s.pages()).toEqual(FED);
   });
 });

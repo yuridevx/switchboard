@@ -1,15 +1,17 @@
 // Worker служб v2: без состояния. Вход /call, сервер MCP и вход OAuth для внешних клиентов, проход сокетов в платформу,
 // вебхук Telegram флота (/telegram/<флот>), адреса с секретом для событий снаружи (/h/<флот>/<секрет>), события приложения GitHub флота (/github/<флот>), сайты флота (свои поддомены: запрос на адрес сайта разбирает модуль сайтов),
 // файлы страницы; получатели очередей — аналитики и сроков часов.
+import { errFields, READ_MS, within } from "@sb/protocol";
+import { log } from "./env.ts";
 import type { Deps, Env, Module, Tick } from "./env.ts";
 import { callHttp, handlersOf } from "./entrance.ts";
-import { analytics, archive, builds, clock, ticks, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, reach, site, sites, strategy, telegram } from "./modules/index.ts";
+import { analytics, archive, builds, clock, ticks, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, reach, rewrite, site, sites, strategy, telegram } from "./modules/index.ts";
 import { oauth } from "./oauth.ts";
 
 export { Records } from "./records.ts";
 
 /** Модули служб: у каждого имени запроса один хозяин — двое не соберутся. */
-export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, factory, hooks, sites, docs, strategy];
+export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, factory, hooks, sites, docs, strategy, rewrite];
 const handlers = handlersOf(MODULES);
 
 const CALL_PREFLIGHT = { "access-control-allow-origin": "*", "access-control-allow-methods": "POST", "access-control-allow-headers": "authorization, content-type, x-sb-as", "access-control-max-age": "86400" };
@@ -32,9 +34,8 @@ export async function serve(req: Request, env: Env, exec: ExecutionContext, deps
   if (pathname.startsWith("/f/") || pathname.startsWith("/m/")) return (deps.platform ?? env.PLATFORM).fetch(req);
   const entry = oauth(req, env, deps);
   if (entry) return entry;
-  if (pathname.startsWith("/telegram/")) return telegram(req, env, exec, deps);
-  if (pathname.startsWith("/h/")) return hook(req, env, deps);
-  if (pathname.startsWith("/github/")) return githubHook(req, env, deps);
+  const open = OPEN.exec(pathname);
+  if (open) return outside(req, env, exec, deps, open[1] as Kind, open[2]!);
   if (pathname === "/manifest.webmanifest" && env.ASSETS) {
     // Манифест приложения; с приглашением — адрес запуска несёт его, чтобы приложение с экрана «Домой» вошло само
     const invite = new URL(req.url).searchParams.get("invite");
@@ -59,6 +60,27 @@ export async function serve(req: Request, env: Env, exec: ExecutionContext, deps
   if (pathname === "/health/platform") return (deps.platform ?? env.PLATFORM).fetch(new Request(new URL("/health", req.url)));
   if (env.ASSETS) return asset(req, env.ASSETS);
   return new Response("switchboard services\n", { status: 404 });
+}
+
+/** Адреса без входа: флот назван в самом адресе, пропуска у пришедшего нет. */
+const OPEN = /^\/(telegram|h|github)\/([^/]*)/;
+type Kind = "telegram" | "h" | "github";
+
+/** Запрос на адрес без входа: модуль адреса получает его только для флота из списка платформы. Имя из адреса — чужое слово: записи модуля
+ *  под ним не заводятся, пока список не ответил «да». Флота нет — 404, как у чужого адреса; список не ответил — 503. */
+async function outside(req: Request, env: Env, exec: ExecutionContext, deps: Deps, kind: Kind, fleet: string): Promise<Response> {
+  const miss = () => (kind === "telegram" ? new Response(null, { status: 404 }) : Response.json({ error: "not_found" }, { status: 404 }));
+  if (req.method !== "POST" || !fleet) return miss();
+  let known: boolean;
+  try {
+    known = await within((deps.platform ?? env.PLATFORM).exists(fleet), READ_MS, "список флотов молчит");
+  } catch (e) {
+    log.error("адрес без входа: список флотов не ответил", { path: `/${kind}/${fleet}`, ...errFields(e) });
+    return new Response(null, { status: 503 });
+  }
+  if (!known) return miss();
+  if (kind === "telegram") return telegram(req, env, exec, deps, fleet);
+  return kind === "h" ? hook(req, env, deps, fleet) : githubHook(req, env, deps, fleet);
 }
 
 /** Файл страницы. Имя файла из /assets/ несёт хэш содержимого: его хранят год и не перепроверяют. Главная и служебные файлы — как отдала

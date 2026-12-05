@@ -11,6 +11,7 @@ import { blockKey, expiries } from "./archive/archive.ts";
 import { gzip } from "../r2.ts";
 import { b64u } from "./reach/webpush.ts";
 import { env, type Stand, stand, fire } from "../../test/stand.ts";
+import { MIN } from "./obs/obs.ts";
 
 const DAY = 86_400_000;
 afterEach(() => vi.useRealTimers());
@@ -532,7 +533,7 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     // ни один из токенов входа в список не попадает
     expect(JSON.stringify(list)).not.toContain("rt-");
     expect(JSON.stringify(list)).not.toContain(access(exp, "a1"));
-    expect(s.seen.broadcasts.map((b) => (b.frame as { what?: string }).what)).toEqual(["keys"]);
+    expect(s.sent("host").map((b) => (b.frame as { what?: string }).what)).toEqual(["keys"]);
     auth(s, () => Response.json({ error: { code: "refresh_token_expired", message: "Your refresh token has expired" } }, { status: 401 }));
     expect(await s.ask("keys.set", { name: "gpt2", protocol: "chatgpt", value: "rt-dead" })).toMatchObject({ ok: false, error: "bad_token", why: expect.stringContaining("refresh_token_expired") });
     expect(await s.ask("keys.value", { name: "gpt2" }, "klaptop")).toMatchObject({ ok: false, error: "not_found" });
@@ -560,7 +561,27 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     expect((await value(s)).result).toMatchObject({ value: access(far, "a3") });
     expect(asked(s).map((a) => a.refresh_token)).toEqual(["rt-0", "rt-1", "rt-2"]);
     // «ключи изменились» ушло один раз — при записи ключа человеком
-    expect(s.seen.broadcasts).toHaveLength(1);
+    expect(s.sent("host")).toHaveLength(1);
+  });
+
+  // чьё: карточка svca-keys-1 совета 3 дек. — все машины приходят за значением в один час
+  it("два запроса значения разом у срока — в записи вход первого обмена: опоздавший обмен его не затирает и отдаёт записанный токен", async () => {
+    const { s } = await logged(12);
+    const far = expOf(Date.now() + 240 * HOUR);
+    // сервер входа держит оба обмена, пока стенд не отпустит: оба запроса прочли прежний вход
+    const held: Array<(r: Response) => void> = [];
+    let both!: () => void;
+    const arrived = new Promise<void>((ok) => (both = ok));
+    s.state.net = (url) => (url === AUTH ? new Promise<Response>((ok) => { held.push(ok); if (held.length === 2) both(); }) : new Response("нет", { status: 404 }));
+    const first = value(s), second = value(s);
+    await arrived;
+    held[0]!(Response.json({ access_token: access(far, "a2"), refresh_token: "rt-2" }));
+    expect((await first).result).toMatchObject({ value: access(far, "a2") });
+    held[1]!(Response.json({ access_token: access(far, "a3"), refresh_token: "rt-3" }));
+    expect((await second).result).toMatchObject({ value: access(far, "a2"), until: far - 24 * HOUR });
+    // в записи — вход первого обмена: следующий запрос отдаёт его без похода в OpenAI
+    expect((await value(s)).result).toMatchObject({ value: access(far, "a2") });
+    expect(asked(s).map((x) => x.refresh_token)).toEqual(["rt-0", "rt-1", "rt-1"]);
   });
 
   // эталон 3 — чьё: устав — «ошибки — словами»; правка архитектора: сбой сети — не смерть входа
@@ -702,17 +723,17 @@ describe("журнал флота: чтение вперёд", () => {
       vi.setSystemTime(t);
       await s.ask("ledger.add", { what }, "klaptop");
     }
-    const read = async (f: Record<string, unknown>) => ((await s.ask("ledger.read", f)).result as { events: LedgerEvent[]; more: boolean });
+    const read = async (f: Record<string, unknown>) => ((await s.ask("ledger.read", f)).result as { events: LedgerEvent[]; cut: boolean });
     expect((await read({})).events.map((e) => e.what)).toEqual(["c", "b", "a"]);
     expect((await read({ after: 1000 })).events.map((e) => e.what)).toEqual(["b", "c"]);
-    expect(await read({ after: 3000 })).toEqual({ events: [], more: false });
-    expect(await read({ after: 0, limit: 2 })).toMatchObject({ events: [{ what: "a" }, { what: "b" }], more: true });
+    expect(await read({ after: 3000 })).toEqual({ events: [], cut: false });
+    expect(await read({ after: 0, limit: 2 })).toMatchObject({ events: [{ what: "a" }, { what: "b" }], cut: true });
   });
 });
 
 /* ===== Архив ===== */
 
-type Put = { sid: string; point: string; lines?: object[]; chunk?: number; callsign?: string };
+type Put = { sid: string; point: string; lines?: object[]; chunk?: number; callsign?: string; serial?: string };
 
 /** Сохранить точку: память харнеса режется на блоки по chunk знаков; недостающие блоки загружаются. */
 async function save(s: Stand, p: Put, as = "klaptop") {
@@ -723,7 +744,7 @@ async function save(s: Stand, p: Put, as = "klaptop") {
   for (let i = 0; i < text.length; i += size) parts.push(text.slice(i, i + size));
   const hashes = await Promise.all(parts.map(sha256hex));
   const put = {
-    sid: p.sid, callsign: p.callsign ?? "site@" + machine, point: p.point,
+    sid: p.sid, callsign: p.callsign ?? "site@" + machine, serial: p.serial ?? "s-00000000-0000-4000-8000-000000000001", point: p.point,
     files: [{ path: `projects/x/${p.sid}.jsonl`, blocks: hashes, size: text.length }],
   };
   const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
@@ -732,7 +753,7 @@ async function save(s: Stand, p: Put, as = "klaptop") {
   return { hashes, machine };
 }
 const has = async (s: Stand, machine: string, hash: string) => !!(await s.env.FILES.head(blockKey(s.fleet, machine, hash)));
-const list = async (s: Stand, f: Record<string, unknown> = {}, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: ArchPoint[]; more: boolean };
+const list = async (s: Stand, f: Record<string, unknown> = {}, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; points?: ArchPoint[]; cut: boolean };
 
 describe("архив: уборка блоков", () => {
   it("удалённая точка уносит свои блоки; блок, на который ссылается другая точка, остаётся", async () => {
@@ -805,12 +826,12 @@ describe("архив: каталог и хозяин", () => {
     const s = stand();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(1_000_000);
-    await save(s, { sid: "old", point: "p1", callsign: "old@laptop" });
+    await save(s, { sid: "old", point: "p1", callsign: "old@laptop", serial: "s-00000000-0000-4000-8000-000000000002" });
     vi.setSystemTime(2_000_000);
-    await save(s, { sid: "mid", point: "p1", callsign: "mid@laptop" });
+    await save(s, { sid: "mid", point: "p1", callsign: "mid@laptop", serial: "s-00000000-0000-4000-8000-000000000003" });
     vi.setSystemTime(3_000_000);
-    await save(s, { sid: "new", point: "p1", callsign: "new@laptop" });
-    s.state.sessions = [{ callsign: "new@laptop", state: "busy", spec: { name: "new", cwd: "~" }, by: "~yuri@example.com", since: 1 }, { callsign: "old@laptop", state: "stopped", spec: { name: "old", cwd: "~" }, by: "~yuri@example.com", since: 1 }];
+    await save(s, { sid: "new", point: "p1", callsign: "new@laptop", serial: "s-00000000-0000-4000-8000-000000000004" });
+    s.state.sessions = [{ serial: "s-00000000-0000-4000-8000-000000000004", callsign: "new@laptop", state: "busy", spec: { name: "new", cwd: "~" }, by: "~yuri@example.com", since: 1 }, { serial: "s-00000000-0000-4000-8000-000000000002", callsign: "old@laptop", state: "stopped", spec: { name: "old", cwd: "~" }, by: "~yuri@example.com", since: 1 }];
     expect((await list(s)).sessions.map((x) => x.sid)).toEqual(["new", "mid", "old"]);
     expect((await list(s, { since: 2_000_000 })).sessions.map((x) => x.sid)).toEqual(["new", "mid"]);
     const all = (await list(s)).sessions;
@@ -856,7 +877,7 @@ describe("расход: стоимость", () => {
         { k: "2026-11-09", m: "orca/flash", calls: 1, input: 500_000, output: 0, cacheRead: 0, cacheWrite: 0 },
         { k: "2026-11-10", m: "orca/flash", calls: 3, input: 100, output: 0, cacheRead: 0, cacheWrite: 0 },
       ] });
-    await s.ask("prefs.set", { scope: "fleet", name: "prices", value: { "claude-fable": { input: 5, output: 25 } } });
+    await s.ask("prices.set", { prices: { "claude-fable": { input: 5, output: 25 } } });
     const r = (await s.ask("analytics.query", { by: "day", since: "2026-11-01", until: "2026-11-11" })).result as { rows: { key: string; calls: number; input: number; cost?: number }[] };
     expect(r.rows).toEqual([
       { key: "2026-11-09", calls: 3, input: 1_500_000, output: 100_000, cacheRead: 0, cacheWrite: 0, cost: 7.5 },
@@ -890,22 +911,42 @@ describe("наблюдение: оповещение о сбоях", () => {
     expect(pushes(s)).toHaveLength(1);
     await s.ask("ledger.add", { what: "keeper.failed", machine: "laptop", text: "самоподмена не удалась" }, "klaptop");
     expect(pushes(s)).toHaveLength(2);
-    // обычное событие журнала никого не зовёт
+    // сбой любой части машины по договору — не список двух имён: посредник зовёт так же
+    await s.ask("ledger.add", { what: "proxy.failed", machine: "laptop", text: "Посредник 12 — порт занят" }, "klaptop");
+    expect(pushes(s)).toHaveLength(3);
+    expect((await s.ask("ledger.add", { what: "proxy.failed", machine: "laptop" }, "kanya1")).error).toBe("forbidden");
+    // обычное событие журнала никого не зовёт: слово с «.failed» не части — тоже
     await s.ask("ledger.add", { what: "host.updated", machine: "laptop" }, "klaptop");
-    expect(pushes(s)).toHaveLength(2);
+    await s.ask("ledger.add", { what: "session.failed", machine: "laptop" }, "klaptop");
+    expect(pushes(s)).toHaveLength(3);
+  });
+
+  it("сбой части объявляет только машина и только о себе: человеку — отказ без оповещения, названная соседка не читается", async () => {
+    const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
+    await subscribe(s, "kyura1");
+    const fails = async () => ((await s.ask("ledger.read", { what: "host.failed" })).result as { events: LedgerEvent[] }).events.map((e) => [e.who, e.machine]);
+    const human = await s.ask("ledger.add", { what: "host.failed", machine: "laptop", text: "выдумано" }, "kanya1");
+    expect(human.error).toBe("forbidden");
+    expect(pushes(s)).toEqual([]);
+    expect(await fails()).toEqual([]);
+    // машина называет соседнюю — в журнале и в сводке здоровья её собственное имя
+    expect((await s.ask("ledger.add", { what: "host.failed", machine: "laptop", text: "x" }, "kolegm")).ok).toBe(true);
+    expect(await fails()).toEqual([["@oleg-mac", "oleg-mac"]]);
+    expect(pushes(s)).toHaveLength(1);
+    expect(((await s.ask("obs.health")).result as { failures: LedgerEvent[] }).failures.map((f) => f.machine)).toEqual(["oleg-mac"]);
   });
 
   it("получатели и выключатель — настройка флота; сбой аналитики после повторов очереди тоже зовёт", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid(), CH_URL: "https://ch.example" } });
     await subscribe(s, "kyura1");
     await subscribe(s, "kanya1");
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { to: ["~anya@example.com"] } });
+    await s.ask("alerts.set", { to: ["~anya@example.com"] });
     await s.ask("ledger.add", { what: "host.failed", machine: "server", text: "x" }, "klaptop");
     expect(pushes(s)).toEqual(["kanya11"]);
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { off: true } });
+    await s.ask("alerts.set", { off: true });
     await s.ask("ledger.add", { what: "keeper.failed", machine: "server", text: "x" }, "klaptop");
     expect(pushes(s)).toHaveLength(1);
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: null });
+    await s.ask("alerts.set", {});
   });
 
 });
@@ -939,7 +980,7 @@ describe("наблюдение: строка только об отказе", ()
     const seen: { name: string; sql: string }[] = [];
     const s = stand(undefined, { env: { RECORDS: spied(seen) } });
     const obs = () => seen.filter((x) => x.name === `${s.fleet}/obs`).map((x) => x.sql.split(" ")[0]);
-    expect((await s.ask("prefs.set", { scope: "me", name: "a", value: 1 })).ok).toBe(true);
+    expect((await s.ask("prefs.set", { name: "a", value: 1 })).ok).toBe(true);
     expect((await s.ask("message", { to: "site@laptop", text: "привет" })).ok).toBe(true);
     expect(obs()).toEqual([]);
     expect((await s.ask("obs.metrics", metrics(Date.now()), "klaptop")).ok).toBe(true);
@@ -951,7 +992,7 @@ describe("наблюдение: строка только об отказе", ()
   it("12 · отказ — строка: что, кто, слово, причина, путь; отказов набралось — одно оповещение, до порога тихо", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
     await subscribe(s, "kyura1");
-    await s.ask("prefs.set", { scope: "fleet", name: "obs.alerts", value: { min: 5 } });
+    await s.ask("alerts.set", { min: 5 });
     const refused = () => s.ask("message", { to: "site@oleg-mac", text: "нет" }, "kanya1");
     const first = await refused();
     const rows = ((await s.ask("obs.recent", {})).result as { rows: ObsRow[] }).rows;
@@ -963,6 +1004,20 @@ describe("наблюдение: строка только об отказе", ()
     // та же причина в пределах получаса — молчит
     await refused();
     expect(pushes(s)).toHaveLength(1);
+  });
+
+  // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.), эталон «оповещения: умолчание сменили — действует новое»:
+  // запись с одним адресатом порога не замораживает — его каждый раз берёт служба из своего числа MIN
+  it("оповещения: записан только адресат — порог отказов берётся у службы: до MIN отказов тихо, на MIN-м — оповещение адресату", async () => {
+    const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
+    await subscribe(s, "kyura1");
+    await subscribe(s, "kanya1");
+    await s.ask("alerts.set", { to: ["~anya@example.com"] });
+    const refused = () => s.ask("message", { to: "site@oleg-mac", text: "нет" }, "kanya1");
+    for (let i = 0; i < MIN - 1; i++) await refused();
+    expect(pushes(s)).toHaveLength(0);
+    await refused();
+    expect(pushes(s)).toEqual(["kanya11"]);
   });
 
   // эталон 13 — чьё: код (срок хранения — неделя)
@@ -998,7 +1053,7 @@ describe("наблюдение: сводка и поиск", () => {
       { callsign: "b@server", state: "waiting", spec: { name: "b", cwd: "~" }, by: "~yuri@example.com", since: 1 },
       { callsign: "c@oleg-mac", state: "failed", spec: { name: "c", cwd: "~" }, by: "~oleg@example.com", since: 1 },
     ];
-    await s.ask("prefs.get", { scope: "me" });
+    await s.ask("prefs.get", {});
     await s.ask("keys.set", { name: "k", protocol: "p", value: "v" }, "kanya1");
     await s.ask("ledger.add", { what: "host.failed", machine: "laptop", text: "второе падение" }, "klaptop");
     await s.ask("obs.report", { part: "web", level: "error", msg: "экран «Работа» упал", stack: "at Work" }, "kanya1");

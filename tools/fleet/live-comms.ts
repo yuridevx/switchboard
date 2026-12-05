@@ -6,7 +6,7 @@
 // swap — подмена Host посреди хода (перезапускает Host своей машины).
 import path from "node:path";
 import type { TalkRecord } from "@sb/protocol";
-import { callsOf, check, TOOLS } from "./harness.mjs";
+import { answerOf, callsOf, check, Failed, TOOLS } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 /** Просьба родителю: один вызов message сервера fleet с задачей дочери — инструментом харнеса пробных сессий (SB2_HARNESS). */
@@ -36,8 +36,8 @@ await check(async (t: any) => {
   await stepTalk("картина флота: короткая строка сессии; полная — по full", async () => {
     const brief = await t.must("fleet.list", {});
     const full = await t.must("fleet.list", { full: true });
-    if (brief.sessions.some((s: any) => "spec" in s || "result" in s)) throw new Error("в короткой строке документ или последний ответ");
-    if (full.sessions.length && !full.sessions.every((s: any) => "spec" in s)) throw new Error("в полной строке нет документа");
+    if (brief.sessions.some((s: any) => "spec" in s || "result" in s)) throw new Failed("в короткой строке документ или последний ответ");
+    if (full.sessions.length && !full.sessions.every((s: any) => "spec" in s)) throw new Failed("в полной строке нет документа");
     return `сессий ${brief.sessions.length}, знаков: короткая ${JSON.stringify(brief).length}, полная ${JSON.stringify(full).length}`;
   });
 
@@ -45,26 +45,26 @@ await check(async (t: any) => {
     const projects = (await t.must("people.list", {})).projects;
     // открылась — своя сессия: обвязка её уберёт
     const r = await t.session({ name: "np", project: "vydumannyj-proekt" }).then(() => null, (e: any) => e);
-    if (!r) throw new Error("сессия с выдуманным проектом открылась");
+    if (!r) throw new Failed("сессия с выдуманным проектом открылась");
     if (r.word !== "no_project") throw r;
-    for (const p of projects) if (!String(r.why).includes(`${p.id} — ${p.name}`)) throw new Error(`в отказе нет «${p.id} — ${p.name}»`);
+    for (const p of projects) if (!String(r.why).includes(`${p.id} — ${p.name}`)) throw new Failed(`в отказе нет «${p.id} — ${p.name}»`);
     return `проектов во флоте ${projects.length}; отказ: ${String(r.why).slice(0, 90)}`;
   });
 
   await stepTalk("сервер инструментов: инструкции, пример у каждого инструмента, пометка «только чтение», страницы справки", async () => {
     const init = await mcp("initialize", { protocolVersion: "2025-06-18" });
-    if (!String(init.instructions).includes("fleet_list") || String(init.instructions).length > 4096) throw new Error("инструкций нет или они длиннее 4 096");
+    if (!String(init.instructions).includes("fleet_list") || String(init.instructions).length > 4096) throw new Failed("инструкций нет или они длиннее 4 096");
     const tools = (await mcp("tools/list")).tools as Array<{ name: string; description: string; annotations?: { readOnlyHint?: boolean } }>;
     const without = tools.filter((x) => !/\nПример: \{/.test(x.description)).map((x) => x.name);
-    if (without.length) throw new Error("без примера: " + without.join(", "));
+    if (without.length) throw new Failed("без примера: " + without.join(", "));
     const long = tools.filter((x) => x.description.length > 4096).map((x) => x.name);
-    if (long.length) throw new Error("описание длиннее 4 096: " + long.join(", "));
-    if (!tools.find((x) => x.name === "fleet_list")?.annotations?.readOnlyHint || tools.find((x) => x.name === "message")?.annotations) throw new Error("пометка «только чтение» стоит не там");
+    if (long.length) throw new Failed("описание длиннее 4 096: " + long.join(", "));
+    if (!tools.find((x) => x.name === "fleet_list")?.annotations?.readOnlyHint || tools.find((x) => x.name === "message")?.annotations) throw new Failed("пометка «только чтение» стоит не там");
     const pages = (await mcp("resources/list")).resources as Array<{ uri: string }>;
     const page = (await mcp("resources/read", { uri: "fleet://guide/practices" })).contents[0].text as string;
     // страницы справки по именам: новая страница проверку не роняет, пропавшая — роняет
     const missing = ["fleet://guide/practices", "fleet://guide/architecture", "fleet://guide/memory"].filter((uri) => !pages.some((x) => x.uri === uri));
-    if (missing.length || !page.includes("session_remove")) throw new Error("справка не та" + (missing.length ? ": нет " + missing.join(", ") : ""));
+    if (missing.length || !page.includes("session_remove")) throw new Failed("справка не та" + (missing.length ? ": нет " + missing.join(", ") : ""));
     return `инструментов ${tools.length}, знаков описаний ${tools.reduce((n, x) => n + x.description.length, 0)}, инструкций ${String(init.instructions).length}, страниц справки ${pages.length}`;
   });
 
@@ -85,16 +85,20 @@ await check(async (t: any) => {
     const heard = "Сначала посмотрю, что \"уже\" есть";
     const words = "Стоп, сначала покажи, что там сейчас";
     await s.turn(words, { voice: { heard } });
-    // что получила модель, говорит она сама: строка её контекста с тегом
-    const got = (await s.turn(script(say("{в контексте <voice heard=}")))).text;
-    if (!got.includes('<voice heard="Сначала посмотрю, что &quot;уже&quot; есть">')) throw new Error(`тега с услышанным у модели нет: ${short(got, 120)}`);
+    // что получила модель, дословно называет только двойник: он читает настоящий запрос харнеса. Настоящую модель о теге проверка не спрашивает —
+    // на флоте шаг утверждает запись входящего и строку журнала
+    let got = "";
+    if (t.lacks("mind")) {
+      got = (await s.turn(script(say("{в контексте <voice heard=}")))).scripted;
+      if (!got.includes('<voice heard="Сначала посмотрю, что &quot;уже&quot; есть">')) throw new Failed(`тега с услышанным у модели нет: ${short(got, 120)}`);
+    }
     const mine = ((await s.records()) as TalkRecord[]).find((r) => r.kind === "in" && r.voice);
-    if (mine?.kind !== "in") throw new Error("среди записей разговора нет входящего с пометкой голоса");
-    if (mine.voice!.heard !== heard) throw new Error(`услышанное в записи — ${JSON.stringify(mine.voice)}`);
-    if (mine.text !== words) throw new Error(`слова человека в записи — ${short(mine.text, 120)}`);
+    if (mine?.kind !== "in") throw new Failed("среди записей разговора нет входящего с пометкой голоса");
+    if (mine.voice!.heard !== heard) throw new Failed(`услышанное в записи — ${JSON.stringify(mine.voice)}`);
+    if (mine.text !== words) throw new Failed(`слова человека в записи — ${short(mine.text, 120)}`);
     // молчание до первого слова ответа — строкой журнала машины в истории флота
     const line = t.lacks("clickhouse") ? "без ClickHouse не читается" : await t.wait("строка журнала voice.turn", async () => (await t.must("log.query", { msg: "voice.turn", session: s.callsign, limit: 5 })).lines[0]);
-    return `модель получила: ${short(got, 70)}; строка: ${JSON.stringify(line).slice(0, 110)}`;
+    return `${got ? `модель получила: ${short(got, 70)}; ` : ""}строка: ${JSON.stringify(line).slice(0, 110)}`;
   });
 
   // история разговоров — в ClickHouse: записи доходят туда отправкой машины, без него читать нечего
@@ -106,9 +110,9 @@ await check(async (t: any) => {
     const text = (await mcp("tools/call", { name: "session_history", arguments: { to: child.callsign, limit: 50 } })).content[0].text as string;
     const told = JSON.parse(text) as { talk: string; records: TalkRecord[] };
     const places = (rs: TalkRecord[]) => rs.map((r) => `${r.seq}:${r.kind}`).join(" ");
-    if (told.talk !== asked.talk || places(told.records) !== places(asked.records)) throw new Error(`сессии — ${told.talk}: ${places(told.records).slice(0, 120)}; запросу — ${asked.talk}: ${places(asked.records).slice(0, 120)}`);
-    if (!told.records.some((r) => r.kind === "in" && r.from === parent.callsign && r.tag?.kind === "task")) throw new Error(`задачи от ${parent.callsign} в прочитанном нет`);
-    if (text.includes('"signature"')) throw new Error("в ответе модели осталась подпись размышления");
+    if (told.talk !== asked.talk || places(told.records) !== places(asked.records)) throw new Failed(`сессии — ${told.talk}: ${places(told.records).slice(0, 120)}; запросу — ${asked.talk}: ${places(asked.records).slice(0, 120)}`);
+    if (!told.records.some((r) => r.kind === "in" && r.from === parent.callsign && r.tag?.kind === "task")) throw new Failed(`задачи от ${parent.callsign} в прочитанном нет`);
+    if (text.includes('"signature"')) throw new Failed("в ответе модели осталась подпись размышления");
     // строка о вызове инструмента message — в data строки истории флота
     const line = await t.wait("строка журнала о вызове message родителем", async () =>
       (await t.must("log.query", { msg: "tool", session: parent.callsign, limit: 20 })).lines.find((l: any) => (typeof l.data === "string" ? JSON.parse(l.data || "{}") : l.data ?? {}).tool === "message"));
@@ -120,10 +124,10 @@ await check(async (t: any) => {
     // фоновая команда стоит на воротах: первый итог дочери приходит, пока она идёт; второй — после того, как проверка её отпустит
     const g = t.gate(t.machine, child.cwd);
     await parent.turn(give(child.callsign, script(tool("Bash", { command: g.command("fon-gotov"), run_in_background: true }), say("запустила"), say("фон кончился", "придёт уведомление о конце фоновой команды"))));
+    // первый итог пришёл при закрытых воротах; сколько итогов дочь дала до них — её дело: второй ждём сверх уже пришедших
     const first = await more(parent, child.callsign, "result", before);
-    if (first.length !== 1) throw new Error(`до конца фоновой команды итогов ${first.length}, ждали один`);
     await g.open();
-    const got = await more(parent, child.callsign, "result", before + 1);
+    const got = await more(parent, child.callsign, "result", before + first.length);
     return [...first, ...got].map((x) => short(x, 40)).join(" ‖ ");
   });
 
@@ -134,11 +138,13 @@ await check(async (t: any) => {
     const tasks = (await incoming(child, parent.callsign, "task")).length;
     // ход дочери стоит на воротах, пока проверка их не откроет: подмена приходит именно посреди хода
     const g = t.gate(t.machine, child.cwd);
-    await parent.turn(give(child.callsign, script(TOOLS.command(g.command()), say("подмена пережита: {итог 1}"))));
+    const given = await parent.turn(give(child.callsign, script(TOOLS.command(g.command()), say("подмена пережита"))));
+    // сколько раз родитель отдал эту задачу — по записям его вызовов: столько её и должно прийти дочери
+    const sent = callsOf(given.records).filter((c: { tool: string; input: unknown }) => c.tool.endsWith("message") && JSON.stringify(c.input).includes(g.id)).length;
     await t.wait(`${child.callsign} стоит на воротах`, async () => callsOf(await child.records()).some((c: { input: unknown }) => JSON.stringify(c.input).includes(g.id)));
     const keeper = `.keeper@${t.machine}`;
     const pid = (await t.must("keeper.state", { to: keeper })).host.pid;
-    await t.must("host.restart", { to: keeper });
+    await t.must("part.restart", { to: keeper, part: "host" });
     await t.wait("новый процесс Host", async () => {
       const k = await t.must("keeper.state", { to: keeper });
       return k.host.state === "running" && k.host.pid !== pid;
@@ -148,54 +154,57 @@ await check(async (t: any) => {
       const l = await t.must("fleet.list", { machine: t.machine });
       return l.machines[0]?.online && l.sessions.map((s: any) => s.callsign);
     });
-    if (![parent.callsign, child.callsign].every((c) => back.includes(c))) throw new Error(`после подмены на машине нет своих сессий: ${parent.callsign}, ${child.callsign}; есть ${back.join(",")}`);
+    if (![parent.callsign, child.callsign].every((c) => back.includes(c))) throw new Failed(`после подмены на машине нет своих сессий: ${parent.callsign}, ${child.callsign}; есть ${back.join(",")}`);
     await g.open();
     const got = await more(parent, child.callsign, "result", before);
     // барьер: сообщение дочери тем же входом, что и задача; задача, пришедшая дважды, встала бы в очередь до него
     await child.turn(script(say("барьер")));
     const now = (await incoming(child, parent.callsign, "task")).length;
-    if (now !== tasks + 1) throw new Error(`задач у дочери ${tasks} → ${now}: ждали ровно одну новую`);
+    if (!sent || now !== tasks + sent) throw new Failed(`задач у дочери ${tasks} → ${now}, родитель отдал её ${sent} раз: каждая отданная приходит один раз`);
     // записи разговора дочери продолжились со следующего места: места подряд, ни одна запись с номером не встала дважды
     const all = (await child.records()) as Array<TalkRecord & { id?: string }>;
-    if (all.some((r, i) => r.seq !== i + 1)) throw new Error(`места записей дочери не подряд: ${all.map((r) => r.seq).join(" ")}`);
+    if (all.some((r, i) => r.seq !== i + 1)) throw new Failed(`места записей дочери не подряд: ${all.map((r) => r.seq).join(" ")}`);
     const twice = all.filter((r, i) => r.id && all.findIndex((x) => x.kind === r.kind && x.id === r.id) !== i);
-    if (twice.length) throw new Error(`записи дочери повторились: ${twice.map((r) => `${r.seq}:${r.kind}`).join(" ")}`);
-    // вызов инструмента — тоже один раз: часть call с этим номером стоит в одной записи ответа
+    if (twice.length) throw new Failed(`записи дочери повторились: ${twice.map((r) => `${r.seq}:${r.kind}`).join(" ")}`);
+    // запись вызова — тоже одна: часть call с одним номером не стоит в двух записях ответа (номер вызову даёт провайдер — повтор номера не от модели)
     const calls = callsOf(all).map((c: { id: string }) => c.id);
     const again = calls.filter((id: string, i: number) => calls.indexOf(id) !== i);
-    if (again.length) throw new Error(`вызов в записях дочери повторился: ${again.join(" ")}`);
+    if (again.length) throw new Failed(`вызов в записях дочери повторился: ${again.join(" ")}`);
     return `итог: ${short(got[0], 50)}; задач у дочери ${tasks} → ${now}; записей ${all.length}, места подряд`;
   });
 
-  await stepTalk("справка прочитана: сессия по просьбе читает страницу практик и называет инструмент", async () => {
-    const a = (await child.turn(script(tool("ReadMcpResourceTool", { server: "fleet", uri: "fleet://guide/practices" }), say("страница практик: {итог 1}")))).text;
-    if (!a.includes("session_remove")) throw new Error("ответ: " + a.slice(0, 120));
-    return short(a, 80);
+  await stepTalk("справка прочитана: сессия по просьбе читает страницу практик — инструмент вернул её текст", async () => {
+    // что вернул инструмент — из записи его результата в ленте
+    const a = answerOf((await child.turn(script(tool("ReadMcpResourceTool", { server: "fleet", uri: "fleet://guide/practices" }), say("прочитано")))).records, "ReadMcpResourceTool");
+    if (a.refused || !a.text.includes("session_remove")) throw new Failed("справка: " + a.text.slice(0, 120));
+    return `знаков справки ${a.text.length}`;
   });
 
-  // свой позывной и правила сессия знает из слов Host: назвать их может только модель, которая понимает прочитанное
+  // свой позывной и правила сессия знает из слов Host: назвать их может только модель, которая понимает прочитанное.
+  // Названное исключение правила живых проверок: шаг идёт только на флоте и читает слова настоящей модели — как метку, без учёта регистра
   if (!t.lacks("mind")) await stepMind("правила пережили сжатие: сессия называет свой позывной и инструмент ответа соседу", async () => {
     // почти пустой разговор Claude не сжимает: сначала дочь набирает разговор
     for (let i = 1; i <= 2; i++) await child.turn(script(say(`часть ${i}: ` + "велосипед едет, пока крутятся колёса, цепь тянет звезду, а руль держит путь; ".repeat(25))));
     // сжатие встаёт в очередь ввода первым: вопрос идёт после него
     await t.must("session.call", { to: child.callsign, method: "compact" });
     const uuid = await child.send("Назови одной строкой свой позывной во флоте и имя инструмента, которым отвечают на сообщение другой сессии (kind message).");
-    const a = (await child.ended(uuid)).text;
+    const a = await child.ended(uuid);
     // сжатие в разговоре — отметка compact со сводкой; она стоит до вопроса
     const h = (await child.records()) as TalkRecord[];
     const summary = h.findLastIndex((r) => r.kind === "mark" && r.what === "compact");
-    if (summary < 0 || summary > h.findIndex((r) => r.kind === "in" && r.id === uuid)) throw new Error("сжатия до вопроса в разговоре нет");
+    if (summary < 0 || summary > h.findIndex((r) => r.kind === "in" && r.id === uuid)) throw new Failed("сжатия до вопроса в разговоре нет");
     // инструмент модель называет как видит его сама — mcp__fleet__message — или коротким именем message
     // позывной модель называет с машиной или без неё (1 дек. 2026: «cm-kid-7a49d2»): шаг закрепляет, что сессия помнит своё имя, — оно до «@»
-    if (!a.includes(child.callsign.split("@")[0]!) || !/(?:\b|_)message\b/.test(a)) throw new Error("ответ: " + a.slice(0, 120));
-    return short(a, 90);
+    const name = child.callsign.split("@")[0]!;
+    if (!a.has(name) || !a.has("message")) throw new Failed(`в ответе нет ${a.has(name) ? "инструмента message" : "позывного " + name}`);
+    return `названы ${name} и message`;
   });
 
   // страница, открытая после разговора, читает его из истории флота: без ClickHouse читать нечего
   if (!t.lacks("clickhouse")) await stepTalk("карточки входящего от флота стоят в разговоре ведущей на выложенной странице", async () => {
     const page = await t.page({ console: true });
     await page.goto(t.base + "/#/work/" + parent.callsign);
-    await page.locator(".pcard").first().waitFor({ state: "attached" });
+    await t.wait("карточка входящего от флота в ленте ведущей", () => page.locator(".pcard").first().count());
     let cards: string[] = [];
     for (const [w, h, scheme] of [[1280, 900, "light"], [390, 844, "dark"]] as const) {
       await page.setViewportSize({ width: w, height: h });
@@ -205,7 +214,7 @@ await check(async (t: any) => {
       cards = await page.locator(".pcard").evaluateAll((els: Element[]) => els.map((e) => `${e.getAttribute("aria-label")} [${e.className.replace("pcard ", "")}]`));
       await page.screenshot({ path: path.join(t.shots(), `cards-${w}-${scheme}.png`) });
     }
-    if (!cards.length) throw new Error("карточек входящего нет");
+    if (!cards.length) throw new Failed("карточек входящего нет");
     return `карточек ${cards.length}: ${[...new Set(cards)].join("; ").slice(0, 160)}`;
   });
 });

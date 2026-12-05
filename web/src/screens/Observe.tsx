@@ -4,11 +4,11 @@ import { BarChart } from "@mantine/charts";
 import { Badge, Button, Group, Loader, SegmentedControl, Select, Stack, Table, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconSearch } from "@tabler/icons-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { api, sayError, sayWord } from "../api.ts";
 import { journalWord } from "../lib/journal.ts";
-import { Failed, partWord, useCall, useMachineName, useWide } from "../common.tsx";
+import { Failed, partWord, useCall, useSpanCall, useWide } from "../common.tsx";
 import { hostLine, HostSeries, SERIES_PERIODS } from "../lib/metrics.tsx";
 import { ago, byDay, day, duration, hhmm } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
@@ -104,7 +104,7 @@ function Ledger() {
     try {
       const r = await api.call(ledgerRead, { limit: 80, ...(machine ? { machine } : {}), ...input });
       setEvents(mergeLedger(fresh ? [] : live.current, r.events));
-      if (!input.after) setMore(r.more);
+      if (!input.after) setMore(r.cut);
       setError(null);
     } catch (e) {
       if (!input.after) setError(e);
@@ -159,7 +159,6 @@ const KINDS = [{ value: "stop", label: "остановки и сбои" }, { val
 function MachineLog() {
   const machines = useFleet((f) => f.machines);
   const sessions = useFleet((f) => f.sessions);
-  const nameOf = useMachineName();
   const [sp, setSp] = useSearchParams();
   const online = Object.values(machines).filter((m) => m.online).map((m) => m.name);
   const machine = sp.get("m") ?? online[0] ?? null;
@@ -171,7 +170,7 @@ function MachineLog() {
   const filter = { ...(level ? { level: level as "warn" | "error" } : {}), ...(kind ? { kind: kind as "stop" | "refuse" | "note" } : {}), ...(trace ? { of: trace } : {}), ...(session ? { session } : {}) };
   const j = useCall(machineJournal, machine ? { to: "@" + machine, limit: 80, ...filter } : null);
   const [more, setMore] = useState(false);
-  useEffect(() => (setOlder([]), setMore(j.data?.more ?? false)), [j.data]);
+  useEffect(() => (setOlder([]), setMore(j.data?.cut ?? false)), [j.data]);
   const set = (k: string, v: string | null) => setSp((p) => { const n = new URLSearchParams(p); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
   const lines = [...(j.data?.lines ?? []), ...older];
   const earlier = async () => {
@@ -180,7 +179,7 @@ function MachineLog() {
     try {
       const r = await api.call(machineJournal, { to: "@" + machine, limit: 80, before, ...filter });
       setOlder([...older, ...r.lines]);
-      setMore(r.more);
+      setMore(r.cut);
     } catch (e) {
       setMore(false);
       notifications.show({ title: `Не получилось: machine.journal · @${machine}`, message: sayError(e), color: "red", autoClose: 7000 });
@@ -189,7 +188,7 @@ function MachineLog() {
   return (
     <Stack gap="sm">
       <Group gap="sm">
-        <Select size="xs" w={180} aria-label="Машина" data={online.map((m) => ({ value: m, label: nameOf(m) }))} value={machine} onChange={(v) => (set("m", v), set("s", null))} allowDeselect={false} />
+        <Select size="xs" w={180} aria-label="Машина" data={online.map((m) => ({ value: m, label: m }))} value={machine} onChange={(v) => (set("m", v), set("s", null))} allowDeselect={false} />
         <Select size="xs" w={200} clearable placeholder="Сессия" aria-label="Сессия" className="mono" data={Object.keys(sessions).filter((c) => machineOfCall(c) === machine)} value={session} onChange={(v) => set("s", v)} />
         <Select size="xs" w={170} clearable placeholder="Вид строк" aria-label="Вид строк" data={KINDS} value={kind} onChange={setKind} />
         <Select size="xs" w={160} clearable placeholder="Уровень" aria-label="Уровень" data={[{ value: "warn", label: "предупреждения" }, { value: "error", label: "ошибки" }]} value={level} onChange={setLevel} />
@@ -212,20 +211,18 @@ function MachineLog() {
 function Series() {
   const wide = useWide();
   const machines = useFleet((f) => f.machines);
-  const nameOf = useMachineName();
   const [sp, setSp] = useSearchParams();
   const names = Object.values(machines).sort((a, b) => Number(b.online) - Number(a.online)).map((m) => m.name);
   const machine = sp.get("m") ?? names[0] ?? null;
   const [period, setPeriod] = useState("24h");
   const span = SERIES_PERIODS.find(([id]) => id === period)![2];
-  const range = useMemo(() => { const until = Math.ceil(Date.now() / 60_000) * 60_000; return { until, since: until - span }; }, [span]);
-  const stats = useCall(obsStats, range, { refetch: 60_000 });
+  const stats = useSpanCall(obsStats, span, {}, { refetch: 60_000 });
   const long = span > 24 * 3_600_000;
   return (
     <Stack gap="sm">
       <Group gap="sm">
         <SegmentedControl size="xs" value={period} onChange={setPeriod} data={SERIES_PERIODS.map(([value, label]) => ({ value, label }))} aria-label="Период рядов" />
-        <Select size="xs" w={200} aria-label="Машина" allowDeselect={false} data={names.map((m) => ({ value: m, label: nameOf(m) }))} value={machine} onChange={(v) => v && setSp({ m: v }, { replace: true })} />
+        <Select size="xs" w={200} aria-label="Машина" allowDeselect={false} data={names.map((m) => ({ value: m, label: m }))} value={machine} onChange={(v) => v && setSp({ m: v }, { replace: true })} />
       </Group>
       <div className="card" style={{ gap: 4 }}>
         <Text size="sm" fw={600}>Отказы флота</Text>
@@ -240,10 +237,8 @@ function Series() {
 
 function Health() {
   const go = useNavigate();
-  const nameOf = useMachineName();
   const wide = useWide();
-  const range = useMemo(() => ({ until: Date.now(), since: Date.now() - 2 * 3_600_000 }), []);
-  const stats = useCall(obsStats, range, { refetch: 15_000 });
+  const stats = useSpanCall(obsStats, 2 * 3_600_000, {}, { refetch: 15_000 });
   // сводка здоровья — одним запросом: машины, отказы за час, сбои частей и ошибки, пойманные на месте
   const h = useCall(obsHealth, {}, { refetch: 15_000 });
   const d = h.data;
@@ -261,7 +256,7 @@ function Health() {
         <div className="card" style={{ gap: 2 }}>
           {d.hosts.map((x) => (
             <div key={x.machine} className="line" style={{ flexWrap: "wrap" }}>
-              <button type="button" className="linkbtn" style={{ fontWeight: 600 }} onClick={() => go(`/machine/${x.machine}`)}>{nameOf(x.machine)}</button>
+              <button type="button" className="linkbtn" style={{ fontWeight: 600 }} onClick={() => go(`/machine/${x.machine}`)}>{x.machine}</button>
               <Text size="sm" className="grow" style={{ minWidth: 0, flex: "1 1 220px", overflowWrap: "anywhere" }}>{hostLine(x)}</Text>
               <Button size="compact-xs" variant="subtle" onClick={() => go(`/observe/series?m=${x.machine}`)}>Ряды</Button>
             </div>
@@ -290,7 +285,6 @@ function Health() {
 
 /** ClickHouse: отвечает ли и сколько записей разговоров принято от каждой машины. */
 export function Analytics() {
-  const nameOf = useMachineName();
   const st = useCall(analyticsState, {}, { refetch: 15_000 });
   const d = st.data;
   if (st.error) return <Failed error={st.error} retry={st.refetch} />;
@@ -308,7 +302,7 @@ export function Analytics() {
             <Table.Tbody>
               {d.machines.map((m) => (
                 <Table.Tr key={m.machine}>
-                  <Table.Td>{nameOf(m.machine)}</Table.Td>
+                  <Table.Td>{m.machine}</Table.Td>
                   <Table.Td ta="right" data-l="Записей">{m.rows.toLocaleString("ru")}</Table.Td>
                   <Table.Td data-l="Последняя запись">{m.last ? `${day(m.last)} ${hhmm(m.last)} · ${ago(m.last)}` : "—"}</Table.Td>
                 </Table.Tr>

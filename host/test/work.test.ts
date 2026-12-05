@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { make as accounts } from "../src/modules/accounts/accounts.ts";
+import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as shell } from "../src/modules/shell/shell.ts";
 import { make as work } from "../src/modules/work/work.ts";
@@ -50,9 +50,9 @@ const answer = (size: number) => ({
   type: "assistant", uuid: `a-${size}-${Math.random()}`, parent_tool_use_id: null,
   message: { model: FABLE, content: [{ type: "text", text: "готово" }], usage: { input_tokens: 2, cache_read_input_tokens: size - 6402, cache_creation_input_tokens: 6400, cache_creation: { ephemeral_1h_input_tokens: 6400, ephemeral_5m_input_tokens: 0 } } },
 });
-/** Стенд с хозяином пары: размер разговора сессии знает модуль аккаунтов. */
+/** Стенд с хозяином пары: размер разговора сессии знает модуль «модель сессии». */
 async function paired(): Promise<Stand> {
-  const s = await stand({ modules: [chat(), accounts(), work()], start: false });
+  const s = await stand({ modules: [chat(), model(), work()], start: false });
   s.services.handlers["keys.list"] = () => ({ keys: [] });
   s.services.handlers["keys.models"] = () => ({ models: [{ id: FABLE, window: 1_000_000, protocol: "claude" }] });
   await s.kernel.start();
@@ -139,6 +139,26 @@ describe("дать работу сессии", () => {
     const blocks = reminded(await a.proc.point("Stop", { stop_hook_active: false }));
     expect(blocks).toHaveLength(1);
     expect(blocks[0]!.reason).toMatch(/^Тикет не сдан: site-1\./);
+  });
+
+  // чьё: факт — таблица выданного жила в памяти модуля: после подмены Host конец прежнего хода ставил «стоп» тикету, которого ход не брал
+  it("тикет выдан и не взят, Host подменён: прежний ход кончился дважды — напоминания и «стопа» этому тикету нет; взят — правило прежнее", async () => {
+    const holders = new FakeHolders();
+    const first = await stand({ holders, modules: [chat(), work()] });
+    const a = await post(first, "dev-a");
+    await give(first, "dev-a", "site-1");
+    await until(() => a.proc.inputs.length === 1, "тикет во вводе");
+    await first.kernel.shutdown("подмена");
+    st = await stand({ holders, home: first.home, modules: [chat(), work()] });
+    await until(() => st!.kernel.sessions.get("dev-a@laptop")!.state === "idle", "attach");
+    ticketsAre(st, { id: "site-1", state: "work", session: "dev-a@laptop" });
+    // ход, шедший до подмены, тикета не брал: он ждёт в очереди ввода ядра
+    expect(reminded(await a.proc.point("Stop", { stop_hook_active: false }))).toHaveLength(0);
+    expect(reminded(await a.proc.point("Stop", { stop_hook_active: true }))).toHaveLength(0);
+    expect(st.services.of("ticket.set")).toEqual([]);
+    // ход взял тикет — он в работе: конец хода без вердикта возвращается
+    await take(a.proc);
+    expect(reminded(await a.proc.point("Stop", { stop_hook_active: false }))).toHaveLength(1);
   });
 
   it("работу даёт только служба «Фабрика»; сессии нет — отказ; сбой сессии с шагом на руках — тикету «стоп» с причиной", async () => {
@@ -291,6 +311,18 @@ describe("дать работу сессии", () => {
     expect(stopped).toContain("Это второй возврат — больше его не сдавай.");
   }, 60_000);
 
+  // чьё: факт — исключение точки ядро пишет в журнал и пускает действие: «сдал» уходил без проверки
+  it("проверка не запустилась — «сдал» не ушёл: сессии названа причина, возврата тикету нет", async () => {
+    // модуля оболочки на машине нет: запуск скрипта отвечает отказом
+    st = await stand({ modules: [chat(), work()] });
+    const { proc } = await st.open("dev");
+    st.services.handlers["ticket.list"] = (f) => ({ tickets: [{ id: f.ticket, project: "site", title: "Срезы", text: "", state: "work", session: "dev@laptop", by: "~yuri@example.com", returns: 0, since: 1, moved: 1, check: { run: "npm test", for: "30s" } }] });
+    const a = await proc.point("PreToolUse", { tool_name: "mcp__fleet__ticket_set", tool_input: { ticket: "site-5", verdict: "done", note: "готово" } });
+    expect(a.deny).toMatch(/^Тикет не принят: проверку поста «npm test» не удалось запустить — /);
+    expect(st.services.of("ticket.set")).toEqual([]);
+    expect(lines(st).filter((l) => l.kind === "checked")).toMatchObject([{ level: "warn", callsign: "dev@laptop" }]);
+  });
+
   // эталон 21 — чьё: слово пользователя 27 нояб. — «фабрика не форсит ответа по тикету, когда воркер останавливается»
   it("21 · второй ход без вердикта — «стоп»: напоминание, ход кончился снова — тикету «стоп» с последними словами сессии, блокировки нет", async () => {
     st = await stand({ modules: [chat(), work()] });
@@ -415,6 +447,28 @@ describe("дать работу сессии", () => {
     await until(() => big.proc.inputs.length === 4, "очистка и тикет");
     expect(inputsFrom(big.proc, 2)).toMatchObject([{ text: "/clear", priority: "later" }, { text: expect.stringContaining('ticket="site-3"'), priority: "later" }]);
     expect(big.proc.inputs.filter((i) => i.message.content === "/compact")).toHaveLength(1);
+  });
+
+  // чьё: замечание ведущей потока 5 к тикету «сжатие и очистка из модулей — действием движка»: команда харнесу процесса не требует
+  it("процесса в этот миг нет (упал, новый ещё не запущен): тикет «заново» кладёт «/clear» во ввод перед собой — оба уходят новому процессу после запуска", async () => {
+    st = await paired();
+    const { proc } = await st.open("site", { key: "claude", model: FABLE });
+    await st.turn("site@laptop", [answer(120_000)]);
+    // запуск нового процесса ждёт ответа посредника на снимок сессий: пока тест его держит, процесса у сессии нет
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const snaps = () => st!.proxy.calls.filter((f) => f.type === "proxy.sessions").length;
+    const before = snaps();
+    st.proxy.handlers["proxy.sessions"] = (f) => held.then(() => ({ seats: (f as unknown as { sessions: Array<{ serial: string }> }).sessions.map((x) => ({ serial: x.serial })) }));
+    const spawned = st.holders.spawns.length;
+    proc.exit(1);
+    await until(() => snaps() > before, "запуск ждёт посредника");
+    expect((await give(st, "site", "site-1", { clear: true })).ok).toBe(true);
+    expect(st.holders.spawns.length).toBe(spawned);
+    release();
+    const next = await until(() => (st!.proc("site@laptop") !== proc && st!.proc("site@laptop")?.inputs.length === 2 ? st!.proc("site@laptop") : undefined), "очистка и тикет у нового процесса");
+    expect(inputsFrom(next, 0)).toMatchObject([{ text: "/clear" }, { text: expect.stringContaining('ticket="site-1"') }]);
+    expect(lines(st).filter((l) => l.kind === "edge_skipped")).toEqual([]);
   });
 
   // эталон 27 — чьё: слово пользователя — пост говорит с человеком и берёт тикеты: ход с человеком не трогают

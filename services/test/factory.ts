@@ -35,7 +35,7 @@ export async function factoryFleet(file: DefFile, env?: Partial<Env>): Promise<S
     return new Response(null, { status: 201 });
   };
   expect((await s.ask("github.setup", { code: "code123" })).ok).toBe(true);
-  await s.ask("prefs.set", { scope: "fleet", name: "profiles.repos", value: ["team/roles"] });
+  await s.ask("repos.set", { repos: ["team/roles"] });
   return s;
 }
 

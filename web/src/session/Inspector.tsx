@@ -1,14 +1,13 @@
 // Инспектор сессии: обзор (документ и сведения), контекст, файлы, точки, журнал.
-import { machineJournal, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, type SessionRow } from "@sb/protocol";
+import { machineJournal, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
 import { openStep } from "../shell/Page.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { act, api, sayError } from "../api.ts";
-import { CONTEXT_PARTS, STATUS_LABELS } from "../chat/words.ts";
+import { act, actSession, api, sayError } from "../api.ts";
 import type { View } from "../chat/fold.ts";
-import { AfterTurn, Failed, Lamp, personWord, STATE_WORD, useCall, useLabels } from "../common.tsx";
+import { AfterTurn, Failed, Lamp, personWord, STATE_WORD, useCall, useSessionCall } from "../common.tsx";
 import { journalWord } from "../lib/journal.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
@@ -16,7 +15,6 @@ import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { patchDoc, useLater } from "./doc.ts";
 
-type Any = Record<string, any>;
 
 /** Поле, которое пишется при уходе из него или по Enter. */
 function Field({ label, value, onSave, disabled, mono, placeholder, note }: { label: string; value: string; onSave(v: string): void; disabled?: boolean; mono?: boolean; placeholder?: string; note?: React.ReactNode }) {
@@ -39,9 +37,8 @@ export function pairRows(lead: SessionRow, wing: SessionRow): Array<[string, str
 }
 
 function PairInfo({ s, other }: { s: SessionRow; other: SessionRow }) {
-  const labels = useLabels();
   const lead = s.spec.wing ? s : other, wing = lead === s ? other : s;
-  const head = (x: SessionRow) => (x === s ? <span className="mono">{labels.name(x.callsign)}</span> : <Link className="mono" to={`/work/${x.callsign}`}>{labels.name(x.callsign)}</Link>);
+  const head = (x: SessionRow) => (x === s ? <span className="mono">{x.callsign}</span> : <Link className="mono" to={`/work/${x.callsign}`}>{x.callsign}</Link>);
   return (
     <dl className="pairkv" aria-label="Пара">
       <dt /><dd className="head">ведущий</dd><dd className="head">▸ ведомый</dd>
@@ -56,17 +53,15 @@ function Overview({ s, other }: { s: SessionRow; other?: SessionRow }) {
   const people = useCall(peopleList, {});
   const off = useFleet((f) => f.machines[machine]?.online === false);
   const later = useLater(s);
-  const labels = useLabels();
-  const qc = useQueryClient();
   return (
     <Stack gap="sm" p="md">
-      <Field label="Заголовок" disabled={off} value={s.spec.title ?? ""} placeholder={s.title} onSave={(title) => patchDoc(s, { title })} />
+      <Field label="Заголовок" disabled={off} value={s.spec.title ?? ""} placeholder={s.title} onSave={(title) => patchDoc(s, { title: title || null })} />
       <Field label="Папка" mono disabled={off} value={s.spec.cwd} note={<AfterTurn on={later.includes("cwd")} />} onSave={(cwd) => patchDoc(s, { cwd })} />
-      <Select label="Проект" clearable disabled={off} data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={s.spec.project ?? null} onChange={(v) => patchDoc(s, { project: v ?? undefined })} />
+      <Select label="Проект" clearable disabled={off} data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={s.spec.project ?? null} onChange={(v) => patchDoc(s, { project: v })} />
       <Switch label={<>Быстрый режим <AfterTurn on={later.includes("fast")} /></>} disabled={off} checked={!!s.spec.fast} onChange={(e) => patchDoc(s, { fast: e.currentTarget.checked })} />
       <Switch label={<>Размышлять перед ответом <AfterTurn on={later.includes("thinking")} /></>} disabled={off} checked={!!s.spec.thinking} onChange={(e) => patchDoc(s, { thinking: e.currentTarget.checked })} />
-      <Field label="Стиль ответа" disabled={off} value={s.spec.style ?? ""} note={<AfterTurn on={later.includes("style")} />} onSave={(style) => patchDoc(s, { style: style || undefined })} />
-      <Switch label="Сохранять точки в архив" disabled={off} checked={!!s.spec.backup} onChange={(e) => (e.currentTarget.checked ? void patchDoc(s, { backup: true }) : stopBackup(s, () => qc.invalidateQueries({ queryKey: ["points.list"] })))} />
+      <Field label="Стиль ответа" disabled={off} value={s.spec.style ?? ""} note={<AfterTurn on={later.includes("style")} />} onSave={(style) => patchDoc(s, { style: style || null })} />
+      <Switch label="Сохранять точки в архив" disabled={off} checked={!!s.spec.backup} onChange={(e) => (e.currentTarget.checked ? void patchDoc(s, { backup: true }) : stopBackup(s))} />
       {(s.spec.pieces?.length ?? 0) > 1 && !off && (
         <div>
           <Text size="sm" fw={500} mb={4}>Порядок кусочков <AfterTurn on={later.includes("pieces")} /></Text>
@@ -78,8 +73,8 @@ function Overview({ s, other }: { s: SessionRow; other?: SessionRow }) {
         {/* ведомого открыла ведущая: она названа один раз — в колонке пары выше */}
         {!s.lead && <><dt>Открыл</dt><dd className="mono">{personWord(s.by)}</dd></>}
         {!other && <><dt>Открыта</dt><dd>{ago(s.since)}</dd></>}
-        {s.spec.parent && !s.lead && <><dt>Задачу дала</dt><dd><Link className="mono" to={`/work/${s.spec.parent}`}>{labels.name(s.spec.parent)}</Link></dd></>}
-        {s.lead && !other && <><dt>Ведущий</dt><dd><Link className="mono" to={`/work/${s.lead}`}>{labels.name(s.lead)}</Link></dd></>}
+        {s.spec.parent && !s.lead && <><dt>Задачу дала</dt><dd><Link className="mono" to={`/work/${s.spec.parent}`}>{s.spec.parent}</Link></dd></>}
+        {s.lead && !other && <><dt>Ведущий</dt><dd><Link className="mono" to={`/work/${s.lead}`}>{s.lead}</Link></dd></>}
         {/* у пары кусочки стоят в её двух колонках выше */}
         {!other && <><dt>Кусочки</dt><dd>{(s.spec.pieces ?? []).join(", ") || "нет"}</dd></>}
         {!other && (s.spec.tags?.length ?? 0) > 0 && <><dt>Теги</dt><dd>{s.spec.tags!.join(", ")}</dd></>}
@@ -88,36 +83,32 @@ function Overview({ s, other }: { s: SessionRow; other?: SessionRow }) {
   );
 }
 
-const RULE: Record<string, string> = { allow: "можно", deny: "нельзя", ask: "спросить" };
+const RULE: Record<CallReply<"permissionRules">[number]["behavior"], string> = { allow: "можно", deny: "нельзя", ask: "спросить" };
 const PLACE: Record<string, string> = { userSettings: "настройки пользователя", projectSettings: "настройки проекта", localSettings: "локальные настройки", flagSettings: "настройки запуска", policySettings: "политика", cliArg: "запуск", command: "команда", session: "эта сессия" };
-const HIDDEN_STATUS = new Set(["Peer address"]);
-const MCP_WORD: Record<string, string> = { connected: "подключён", failed: "сбой", "needs-auth": "нужен вход", pending: "подключается", disabled: "выключен" };
+const MCP_WORD: Record<McpState, string> = { connected: "подключён", failed: "сбой", "needs-auth": "нужен вход", pending: "подключается", disabled: "выключен" };
 
 /** Раздел панели: не ответил — слово причины; пусто — раздела нет. */
-function Section({ title, q, children }: { title: string; q: { data?: unknown; error: unknown }; children(x: Any): React.ReactNode }) {
+function Section<T>({ title, q, children }: { title: string; q: { data?: T[]; error: unknown }; children(list: T[]): React.ReactNode }) {
   if (q.error) return <div className="insp-sec"><h4>{title}</h4><Text size="sm" c="red">{sayError(q.error)}</Text></div>;
-  if (q.data == null) return null;
-  const body = children(q.data as Any);
-  return body ? <div className="insp-sec"><h4>{title}</h4>{body}</div> : null;
+  return q.data?.length ? <div className="insp-sec"><h4>{title}</h4>{children(q.data)}</div> : null;
 }
 
 function Context({ s }: { s: SessionRow }) {
   const live = s.state !== "stopped" && s.state !== "failed";
-  const call = (method: "contextUsage" | "mcpStatus" | "status" | "hooks" | "permissionRules" | "agents") => useCall(sessionCall, live ? { to: s.callsign, method } : null);
-  const ctx = call("contextUsage"), mcp = call("mcpStatus"), status = call("status"), hooks = call("hooks"), rules = call("permissionRules"), agents = call("agents");
+  const to = live ? s.callsign : null;
+  const ctx = useSessionCall(to, "contextUsage"), mcp = useSessionCall(to, "mcpStatus"), status = useSessionCall(to, "status"), hooks = useSessionCall(to, "hooks"), rules = useSessionCall(to, "permissionRules"), agents = useSessionCall(to, "agents");
   const qc = useQueryClient();
   const again = () => qc.invalidateQueries({ queryKey: ["session.call"] });
   if (!live) return <Text size="sm" className="muted" p="md">Сессия не работает: контекст виден у работающей</Text>;
-  const u = ctx.data as Any | undefined;
-  const pct = Math.round(Number(u?.percentage ?? 0));
-  const servers = (Array.isArray(mcp.data) ? mcp.data : ((mcp.data as Any | undefined)?.servers ?? [])) as Any[];
+  const u = ctx.data;
+  const pct = u?.max ? Math.round((100 * u.used) / u.max) : 0;
   return (
     <Stack gap="md" p="md">
       {ctx.error ? <Failed error={ctx.error} retry={ctx.refetch} /> : u && (
         <div className="insp-sec">
-          <Group justify="space-between" mb={4}><h4>Контекст</h4><Text size="sm">{kilo(u.totalTokens ?? 0)} из {kilo(u.maxTokens ?? 0)} · {pct}%</Text></Group>
+          <Group justify="space-between" mb={4}><h4>Контекст</h4><Text size="sm">{kilo(u.used)} из {kilo(u.max)} · {pct}%</Text></Group>
           <Progress value={Math.min(100, pct)} color={pct >= 80 ? "red" : "ink"} aria-label="Занятость контекста" />
-          <dl className="kv" style={{ marginTop: 8 }}>{((u.categories ?? []) as Any[]).filter((c) => c.tokens > 0).map((c) => <span key={c.name} style={{ display: "contents" }}><dt>{CONTEXT_PARTS[c.name] ?? c.name}</dt><dd>{kilo(c.tokens)}</dd></span>)}</dl>
+          <dl className="kv" style={{ marginTop: 8 }}>{u.parts.map((c) => <span key={c.name} style={{ display: "contents" }}><dt>{c.name}</dt><dd>{kilo(c.tokens)}</dd></span>)}</dl>
           <Group gap="xs" mt="xs">
             <Button size="xs" variant="default" disabled={!!s.compacting} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" }, "Сжатие контекста встало в очередь")}>{s.compacting ? "Сжимаю…" : "Сжать контекст"}</Button>
             <Button size="xs" variant="default" onClick={async () => (await act(sessionCall, { to: s.callsign, method: "reload" }, "Инструменты перечитаны")) !== undefined && again()}>Перечитать инструменты</Button>
@@ -126,15 +117,14 @@ function Context({ s }: { s: SessionRow }) {
       )}
       <div className="insp-sec">
         <h4>Серверы MCP</h4>
-        {mcp.error ? <Text size="sm" c="red">{sayError(mcp.error)}</Text> : servers.map((m) => {
-          const tools = Array.isArray(m.tools) ? m.tools.length : Number(m.tools ?? 0);
+        {mcp.error ? <Text size="sm" c="red">{sayError(mcp.error)}</Text> : (mcp.data ?? []).map((m) => {
           const run = (method: "mcpToggle" | "mcpReconnect", args: unknown[], said: string) => act(sessionCall, { to: s.callsign, method, args }, said).then((r) => void (r !== undefined && mcp.refetch()));
           return (
             <Group key={m.name} justify="space-between" wrap="nowrap" gap={6}>
               <span className="mono trunc" title={m.error}>{m.name}</span>
               <Group gap={6} wrap="nowrap">
-                <Badge color={m.status === "connected" ? "teal" : m.status === "disabled" || m.status === "pending" ? "gray" : "red"}>{m.status === "connected" ? count(tools, "инструмент", "инструмента", "инструментов") : (MCP_WORD[m.status] ?? m.status)}</Badge>
-                {m.status === "needs-auth" && <Button size="compact-xs" variant="default" onClick={async () => { const r = (await act(sessionCall, { to: s.callsign, method: "mcpAuthenticate", args: [m.name] })) as { authUrl?: string } | undefined; if (r?.authUrl) window.open(r.authUrl, "_blank", "noopener"); }}>Войти</Button>}
+                <Badge color={m.status === "connected" ? "teal" : m.status === "disabled" || m.status === "pending" ? "gray" : "red"}>{m.status === "connected" ? count(m.tools ?? 0, "инструмент", "инструмента", "инструментов") : MCP_WORD[m.status]}</Badge>
+                {m.status === "needs-auth" && <Button size="compact-xs" variant="default" onClick={async () => { const r = await actSession(s.callsign, "mcpAuthenticate", [m.name]); if (r?.url) window.open(r.url, "_blank", "noopener"); }}>Войти</Button>}
                 {m.status === "failed" && <Button size="compact-xs" variant="default" onClick={() => run("mcpReconnect", [m.name], "Переподключаю")}>Переподключить</Button>}
                 <Switch size="xs" aria-label={`${m.name}: включён`} checked={m.status !== "disabled"} onChange={(e) => run("mcpToggle", [m.name, e.currentTarget.checked], e.currentTarget.checked ? "Сервер включён" : "Сервер выключен")} />
               </Group>
@@ -143,28 +133,16 @@ function Context({ s }: { s: SessionRow }) {
         })}
       </div>
       <Section title="Разрешения" q={rules}>
-        {(x) => {
-          const list = (x.state?.rules ?? x.rules ?? []) as Any[];
-          return list.length ? list.map((r, i) => <div key={i} className="rule"><b>{RULE[r.behavior] ?? r.behavior}</b><span><span className="mono">{r.rule}</span> <span className="muted">· {PLACE[r.source] ?? r.source}</span></span></div>) : null;
-        }}
+        {(list) => list.map((r, i) => <div key={i} className="rule"><b>{RULE[r.behavior]}</b><span><span className="mono">{r.rule}</span> <span className="muted">· {PLACE[r.source] ?? r.source}</span></span></div>)}
       </Section>
       <Section title="Хуки" q={hooks}>
-        {(x) => {
-          const list = (x.hooks ?? []) as Any[];
-          return list.length ? list.map((h, i) => <div key={i} className="rule"><b>{h.event}</b><span><span className="mono">{h.matcher}</span> {h.displayText && <span className="muted">· {h.displayText}</span>}</span></div>) : null;
-        }}
+        {(list) => list.map((h, i) => <div key={i} className="rule"><b>{h.event}</b><span><span className="mono">{h.matcher}</span> <span className="muted">· {h.text}</span></span></div>)}
       </Section>
       <Section title="Субагенты" q={agents}>
-        {(x) => {
-          const list = (Array.isArray(x) ? x : (x.agents ?? [])) as Any[];
-          return list.length ? <dl className="kv" style={{ gridTemplateColumns: "auto minmax(0,1fr)" }}>{list.map((a) => <span key={a.name} style={{ display: "contents" }}><dt className="mono">{a.name}</dt><dd style={{ textAlign: "left" }}>{a.description}</dd></span>)}</dl> : null;
-        }}
+        {(list) => <dl className="kv" style={{ gridTemplateColumns: "auto minmax(0,1fr)" }}>{list.map((a) => <span key={a.name} style={{ display: "contents" }}><dt className="mono">{a.name}</dt><dd style={{ textAlign: "left" }}>{a.about}</dd></span>)}</dl>}
       </Section>
-      <Section title="Claude" q={status}>
-        {(x) => {
-          const rows = ((x.sections ?? []) as Any[]).flatMap((sec) => (sec.rows ?? []) as Any[]).filter((r) => !HIDDEN_STATUS.has(r.label));
-          return rows.length ? <dl className="kv">{rows.map((r, i) => <span key={i} style={{ display: "contents" }}><dt>{STATUS_LABELS[r.label] ?? r.label}</dt><dd>{String(r.value).replace("connected", "подключено")}</dd></span>)}</dl> : null;
-        }}
+      <Section title="Claude" q={{ data: status.data?.rows, error: status.error }}>
+        {(rows) => <dl className="kv">{rows.map((r, i) => <span key={i} style={{ display: "contents" }}><dt>{r.label}</dt><dd>{r.value}</dd></span>)}</dl>}
       </Section>
     </Stack>
   );
@@ -178,7 +156,7 @@ export function pointsHead(points: Array<{ at: number; bytes?: number }>, row: {
 }
 
 /** Снять «Сохранять точки в архив»: точки сессии удаляются сразу и без отмены — только после ввода её имени. */
-export function stopBackup(s: SessionRow, done: () => unknown) {
+export function stopBackup(s: SessionRow) {
   const name = s.callsign.slice(0, s.callsign.indexOf("@"));
   openStep({
     title: "Не сохранять точки в архив", name: "backup",
@@ -189,14 +167,12 @@ export function stopBackup(s: SessionRow, done: () => unknown) {
           const mine = (await act(pointsList, { machine: machineOfCall(s.callsign) }))?.sessions.find((a) => a.callsign === s.callsign);
           if (mine) await act(pointsDelete, { sid: mine.sid }, "Точки удалены из архива");
           close();
-          await done();
         }} />
     ),
   });
 }
 
 function Points({ s }: { s: SessionRow }) {
-  const qc = useQueryClient();
   const list = useCall(pointsList, { machine: machineOfCall(s.callsign) });
   const mine = list.data?.sessions.find((a) => a.callsign === s.callsign);
   const points = useCall(pointsList, mine ? { sid: mine.sid } : null);
@@ -207,7 +183,7 @@ function Points({ s }: { s: SessionRow }) {
       <Text size="sm">{head.word}</Text>
       {head.error && <Text size="sm" c="red" role="alert">{head.error}</Text>}
       <Group gap="xs">
-        <Button size="xs" variant="default" onClick={async () => (await act(pointsSave, { to: s.callsign }, "Точка сохранена")) && qc.invalidateQueries({ queryKey: ["points.list"] })}>Сохранить точку</Button>
+        <Button size="xs" variant="default" onClick={async () => (await act(pointsSave, { to: s.callsign }, "Точка сохранена"))}>Сохранить точку</Button>
         {mine?.talk && <Button size="xs" variant="subtle" component={Link} to={`/archive/${encodeURIComponent(mine.talk)}`}>Открыть в архиве</Button>}
       </Group>
       <div className="timeline">
@@ -230,7 +206,6 @@ type Line = { t: number; part: string; level: string; msg: string };
 function Journal({ s, other }: { s: SessionRow; other?: SessionRow }) {
   const [level, setLevel] = useState("all");
   const [kind, setKind] = useState("all");
-  const labels = useLabels();
   const lead = other && !s.spec.wing ? other : s, wing = other ? (lead === s ? other : s) : undefined;
   return (
     <Stack gap={6} p="md">
@@ -238,8 +213,8 @@ function Journal({ s, other }: { s: SessionRow; other?: SessionRow }) {
       <SegmentedControl size="xs" value={kind} onChange={setKind} data={[{ value: "all", label: "Любые" }, { value: "stop", label: "Остановки" }, { value: "refuse", label: "Отказы" }]} />
       {wing ? (
         <div className="pairlog">
-          <div><Text size="xs" fw={600} className="mono trunc">{labels.name(lead.callsign)}</Text><JournalLines key={lead.callsign} s={lead} level={level} kind={kind} /></div>
-          <div><Text size="xs" fw={600} className="mono trunc">▸ {labels.name(wing.callsign)}</Text><JournalLines key={wing.callsign} s={wing} level={level} kind={kind} /></div>
+          <div><Text size="xs" fw={600} className="mono trunc">{lead.callsign}</Text><JournalLines key={lead.callsign} s={lead} level={level} kind={kind} /></div>
+          <div><Text size="xs" fw={600} className="mono trunc">▸ {wing.callsign}</Text><JournalLines key={wing.callsign} s={wing} level={level} kind={kind} /></div>
         </div>
       ) : <JournalLines key={s.callsign} s={s} level={level} kind={kind} />}
     </Stack>
@@ -253,7 +228,7 @@ function JournalLines({ s, level, kind }: { s: SessionRow; level: string; kind: 
   const [loading, setLoading] = useState(true);
   const load = (before?: number) =>
     api.call(machineJournal, { to: "@" + machineOfCall(s.callsign), session: s.callsign, limit: PAGE, ...(level !== "all" ? { level: level as "warn" | "error" } : {}), ...(kind !== "all" ? { kind: kind as "stop" | "refuse" } : {}), ...(before ? { before } : {}) }).then(
-      (r) => (setLines((l) => (before ? [...l, ...r.lines] : r.lines)), setMore(r.more), setError(null), setLoading(false)),
+      (r) => (setLines((l) => (before ? [...l, ...r.lines] : r.lines)), setMore(r.cut), setError(null), setLoading(false)),
       (e) => (setError(e), setLoading(false)),
     );
   useEffect(() => {

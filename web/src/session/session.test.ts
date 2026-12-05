@@ -1,5 +1,5 @@
 // Разговор с сессией: чистая логика — свёртка ленты, свои сообщения и очередь ввода, места записей, вопросы, документ, новая сессия — и формы мока, равные формам Host.
-import { createApi, message, messageCancel, notice, sessionCall, sessionHistory, sessionOpen, sessionUpdate, sessionWatch, type Ask, type Frame, type Live, type MachineRow, type SessionRow } from "@sb/protocol";
+import { CALL_REPLY, callSession, createApi, message, messageCancel, notice, SDK_METHODS, sessionCall, sessionHistory, sessionOpen, sessionUpdate, sessionWatch, type Ask, type Frame, type Live, type MachineRow, type SdkMethod, type SessionRow } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { exportMd, focused } from "../chat/focus.ts";
 import { fold, isLocal, type Local, todoProgress } from "../chat/fold.ts";
@@ -175,8 +175,8 @@ describe("вопросы человеку", () => {
 });
 
 describe("ввод и документ", () => {
-  it("команды «/» — из списка SDK (массив, имя без слеша) плюс свои «/btw» и «/model»; отбор по началу", () => {
-    const sdk = [{ name: "compact", description: "Сжать контекст", argumentHint: "" }, { name: "review", description: "Ревью", argumentHint: "[что]" }];
+  it("команды «/» — из списка сессии (имя без слеша) плюс свои «/btw» и «/model»; отбор по началу", () => {
+    const sdk = [{ name: "compact", about: "Сжать контекст" }, { name: "review", about: "Ревью", hint: "[что]" }];
     expect(commandPicks(sdk, "").map((p) => p.label)).toEqual(["/compact", "/review", "/btw", "/model"]);
     expect(commandPicks(sdk, "re")).toEqual([{ label: "/review", about: "[что] · Ревью", insert: "/review " }]);
     expect(commandPicks(undefined, "b").map((p) => p.label)).toEqual(["/btw"]);
@@ -214,7 +214,7 @@ describe("ввод и документ", () => {
     expect(modelAsk("/models")).toBeNull();
     expect(modelAsk("поставь /model opus")).toBeNull();
     // своя команда закрывает одноимённую команду Claude: в подсказках она одна
-    expect(commandPicks([{ name: "model", description: "Claude" }, { name: "compact" }], "mo").map((p) => [p.label, p.about])).toEqual([["/model", "выбрать модель: слова поиска"]]);
+    expect(commandPicks([{ name: "model", about: "Claude" }, { name: "compact" }], "mo").map((p) => [p.label, p.about])).toEqual([["/model", "выбрать модель: слова поиска"]]);
   });
   it("имя модели для человека: название из каталога; каталог не прочитан — имя из документа как есть", () => {
     const offers = offersOf([{ key: "claude", models: [{ id: "claude-fable-5-2", name: "Fable 5.2", window: 1_000_000 }] }]);
@@ -306,11 +306,11 @@ describe("мок отвечает в формах Host", () => {
     const places = all.records.map((r) => r.seq);
     expect(places).toEqual(places.map((_, i) => i + 1));
     const tail = await api.call(sessionHistory, { to: "docs@laptop", limit: 5 });
-    expect([tail.records.map((r) => r.seq), tail.more]).toEqual([places.slice(-5), true]);
+    expect([tail.records.map((r) => r.seq), tail.cut]).toEqual([places.slice(-5), true]);
     const prev = await api.call(sessionHistory, { to: "docs@laptop", limit: 5, before: tail.records[0]!.seq });
     expect(prev.records.map((r) => r.seq)).toEqual(places.slice(-10, -5));
     const next = await api.call(sessionHistory, { to: "docs@laptop", after: 3, limit: 4 });
-    expect([next.records.map((r) => r.seq), next.more]).toEqual([[4, 5, 6, 7], true]);
+    expect([next.records.map((r) => r.seq), next.cut]).toEqual([[4, 5, 6, 7], true]);
     expect((await api.call(sessionHistory, { to: "docs@laptop", after: places.at(-1)! })).records).toEqual([]);
     // машина base2 не на связи: разговор её сессии читается
     expect(m.state.machines.base2!.online).toBe(false);
@@ -336,16 +336,23 @@ describe("мок отвечает в формах Host", () => {
     await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "y", cwd: "~/projects/duo" } })).rejects.toMatchObject({ word: "key_required" });
     await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "y", cwd: "~/projects/duo", key: "claude" } })).rejects.toMatchObject({ word: "model_required" });
   });
-  it("проход к SDK: команды — массив SDK; списка моделей и расхода у прохода нет — модели отдаёт каталог провайдера", async () => {
+  it("действия над сессией: ответ мока по каждому из 17 методов — в форме договора", async () => {
+    const api = createApi(quiet().transport);
+    const args: Partial<Record<SdkMethod, unknown>> = { taskOutput: ["t1"], tasks: ["t1"], taskStop: ["t1"], mcpToggle: ["sentry", true], mcpReconnect: ["sentry"], mcpAuthenticate: ["github"], sideQuestion: ["а тесты?"] };
+    expect(SDK_METHODS).toHaveLength(17);
+    for (const method of SDK_METHODS) expect(CALL_REPLY[method].safeParse(await callSession(api, "site@laptop", method, args[method])).error?.issues, method).toBeUndefined();
+    expect(CALL_REPLY.taskOutput.safeParse({ output: "x", total_bytes: 1 }).success).toBe(false);
+  });
+  it("проход к SDK: списка моделей и расхода у прохода нет — модели отдаёт каталог провайдера", async () => {
     const m = quiet();
     const api = createApi(m.transport);
     const call = (method: any, args?: unknown) => api.call(sessionCall, { to: "site@laptop", method, args });
-    expect((await call("commands") as any[])[0]).toMatchObject({ name: "compact", description: "Сжать контекст" });
-    for (const gone of ["models", "usage"]) expect(sessionCall.input.safeParse({ to: "site@laptop", method: gone }).success).toBe(false);
-    expect(await call("contextUsage")).toMatchObject({ maxTokens: 1_000_000, categories: expect.any(Array) });
+    expect((await call("commands") as any[])[0]).toEqual({ name: "compact", about: "Сжать контекст" });
+    for (const gone of ["models", "usage", "renameSession", "getSessionInfo"]) expect(sessionCall.input.safeParse({ to: "site@laptop", method: gone }).success).toBe(false);
+    expect(await call("contextUsage")).toMatchObject({ max: 1_000_000, used: expect.any(Number), parts: expect.arrayContaining([{ name: "Разговор", tokens: expect.any(Number) }]) });
     expect((await call("mcpStatus") as any[]).map((s) => s.status)).toEqual(["connected", "connected", "needs-auth", "failed"]);
     await call("mcpToggle", ["playwright", false]);
     expect((await call("mcpStatus") as any[])[1]).toEqual({ name: "playwright", status: "disabled" });
-    expect(await call("sideQuestion", ["а тесты?"])).toMatchObject({ response: expect.stringContaining("а тесты?") });
+    expect(await call("sideQuestion", ["а тесты?"])).toEqual({ text: expect.stringContaining("а тесты?") });
   });
 });

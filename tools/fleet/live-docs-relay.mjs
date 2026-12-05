@@ -5,7 +5,7 @@
 // Номер, которого в разговоре нет, — отказ no_word, предложение ждёт слова. Определение проекта — в репозитории кусочков коробки.
 import { FOLDER, KIND, PLACE, PROJECT } from "../box/docs.mjs";
 import { REPO } from "../box/github.mjs";
-import { answerOf, check } from "./harness.mjs";
+import { answerOf, check, Failed } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 await check(async (t) => {
@@ -32,22 +32,21 @@ await check(async (t) => {
       return records.find((r) => r.kind === "in" && r.from?.includes("~") && r.text.includes(yes));
     }, () => `записей переписки с людьми: ${seen}`);
     id = rec.id;
-    if (!id) throw new Error(`у записи сообщения человека нет номера: ${JSON.stringify(rec).slice(0, 300)}`);
+    if (!id) throw new Failed(`у записи сообщения человека нет номера: ${JSON.stringify(rec).slice(0, 300)}`);
     return `${lead.callsign} · сообщение ${id}`;
   });
 
   await t.step("вторая сессия кладёт документ; ссылка с номером, которого в разговоре нет, — отказ no_word, предложение ждёт слова", async () => {
     author = await t.session({ name: "relay-author", project: PROJECT });
-    const reply = await author.turn(script(
-      tool("Write", { file_path: `${author.cwd}/${file}`, content: html }),
-      tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "первая версия" }),
-      tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "по слову", word: { session: lead.callsign, id: `${id}-нет` }, yes: [part] }),
-      say("положено"),
-    ));
-    const refused = answerOf(reply.records, "doc_put");
-    if (!refused.refused || !refused.text.includes("no_word")) throw new Error(`ссылка на несуществующее сообщение принята или отказ не тот: ${refused.text.slice(0, 300)}`);
+    // файл страницы — не предмет проверки: его кладёт она сама
+    await t.node(author.machine, `fs.mkdirSync(${JSON.stringify(`${author.cwd}/docs`)}, { recursive: true });fs.writeFileSync(${JSON.stringify(`${author.cwd}/${file}`)}, ${JSON.stringify(html)})`);
+    const first = answerOf((await author.turn(script(tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "первая версия" }), say("положено")))).records, "doc_put");
+    if (first.refused) throw new Failed(`первая версия не положена: ${first.text.slice(0, 300)}`);
+    // ожидаемый отказ — ходом с одним вызовом
+    const refused = await author.refusal(tool("mcp__fleet__doc_put", { to: author.callsign, path: file, why: "по слову", word: { session: lead.callsign, id: `${id}-нет` }, yes: [part] }));
+    if (!refused.includes("no_word")) throw new Failed(`отказ ссылке на несуществующее сообщение не тот: ${refused.slice(0, 300)}`);
     const p = await partNow();
-    if (p?.state !== "ask") throw new Error(`предложение не ждёт слова: ${JSON.stringify(p)}`);
+    if (p?.state !== "ask") throw new Failed(`предложение не ждёт слова: ${JSON.stringify(p)}`);
     return "отказ no_word · предложение ждёт слова";
   });
 
@@ -57,9 +56,9 @@ await check(async (t) => {
       say("закреплено"),
     ));
     const put = answerOf(reply.records, "doc_put");
-    if (put.refused) throw new Error(`версия по ссылке не принята: ${put.text.slice(0, 300)}`);
+    if (put.refused) throw new Failed(`версия по ссылке не принята: ${put.text.slice(0, 300)}`);
     const p = await partNow();
-    if (p?.state !== "none" || !p.src?.who.startsWith("~") || p.src.words !== yes || p.src.session !== lead.callsign) throw new Error(`часть не закреплена словом по ссылке: ${JSON.stringify(p)}`);
+    if (p?.state !== "none" || !p.src?.who.startsWith("~") || p.src.words !== yes || p.src.session !== lead.callsign) throw new Failed(`часть не закреплена словом по ссылке: ${JSON.stringify(p)}`);
     return `${part}: на слове · слово ${p.src.who} · разговор ${p.src.session}`;
   });
 });

@@ -3,8 +3,8 @@
 // по ней Worker отдаёт сайт, не зная флота) и своя база SQLite (таблицы страницы, комментарии и метки панели). Содержимое файлов держит служба файлов.
 // У сайта бывает много страниц: комментарий и метка «просмотрено» помнят свою страницу — путь файла на сайте.
 // Входа у сайта нет: адрес с секретом знает тот, у кого ссылка; адрес, названный вручную, открыт каждому.
-import { CALL_MS, DOCS_SITE, kindOf, MAX_FRAME, newId, type Note, Refusal, within } from "@sb/protocol";
-import { log, outbound, type Ctx, type Deps, type Env, type Module, type Outside } from "../../env.ts";
+import { CALL_MS, DOCS_SITE, kindOf, MAX_FRAME, newId, type Note, Refusal, within, sitesPut, siteRemove, siteGet, siteDb } from "@sb/protocol";
+import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records, type Db } from "../../records.ts";
 import { raise, worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
@@ -80,13 +80,17 @@ async function owned(ctx: Ctx, name: string, sessions = true): Promise<string> {
   throw new Refusal("not_owner", `хозяин сайта ${name} — ${owner}`);
 }
 
-/** Запрос SQL к базе сайта: ошибка запроса — отказ словом с текстом SQLite. */
-async function query(db: Db, sql: string, params: (string | number | null)[]): Promise<Record<string, unknown>[]> {
+/** Запрос SQL к базе сайта: ошибка запроса — отказ словом с текстом SQLite. Запрос записал строки — страницам «изменилось»; чтение кадра
+ *  не даёт: страница, которая читает базу по кадру, не вызовет его сама. */
+async function query(c: { platform: Outside["platform"]; fleet: string; trace?: string }, db: Db, sql: string, params: (string | number | null)[]): Promise<Record<string, unknown>[]> {
+  let rows: Record<string, unknown>[];
   try {
-    return await db.all(sql, ...params);
+    rows = await db.all(sql, ...params);
   } catch (e) {
     throw new Refusal("bad_sql", e instanceof Refusal ? e.why : String(e));
   }
+  if (db.spent.written) await changed(c, NAME);
+  return rows;
 }
 
 const TYPES: Record<string, string> = {
@@ -134,6 +138,8 @@ async function submit(env: Env, w: Outside, label: string, s: Site, url: string)
     w.log.info("комментарии сайта ушли тикетом", { site: s.name, label, ticket: id, comments: mine.length, to });
     first ??= id;
   }
+  // строки комментариев получили номер тикета
+  await changed({ platform: w.platform, fleet: s.fleet }, NAME);
   return { ticket: first, comments: rows.length };
 }
 
@@ -165,31 +171,43 @@ export async function published(env: Env, fleet: string, name: string): Promise<
   return rec ? { url: `https://${row!.label}${env.SITES_HOST}/`, site: await rec.json<Site>() } : null;
 }
 
+/** Сколько раз правка записи сайта перечитывает её, когда запись за это время сменила соседняя правка. */
+const AMEND_TRIES = 8;
+
+/** Правка записи сайта под адресом: прочитать, изменить, записать — и запись встаёт, только если с чтения её никто не менял.
+ *  Сменили — правка идёт заново по свежей записи: две страницы одного адреса, положенные разом, обе остаются в списке.
+ *  Записи нет: fresh задан — заводится из него, не задан — править нечего. */
+async function amend(env: Env, label: string, change: (site: Site) => void, fresh?: Site): Promise<void> {
+  for (let n = 0; n < AMEND_TRIES; n++) {
+    const rec = await env.FILES.get(siteKey(label));
+    if (!rec && !fresh) return;
+    const site = rec ? await rec.json<Site>() : structuredClone(fresh!);
+    change(site);
+    // условие записи держит хранилище: запись та же, что прочитана, а новой под адресом ещё нет
+    const onlyIf = rec ? { etagMatches: rec.etag } : new Headers({ "if-none-match": "*" });
+    if (await env.FILES.put(siteKey(label), JSON.stringify(site), { httpMetadata: { contentType: "application/json" }, onlyIf })) return;
+  }
+  throw new Refusal("busy", `запись сайта ${label} меняют слишком часто: правка не встала за ${AMEND_TRIES} попыток — повторите`);
+}
+
 /** Поставить страницу документа на адрес проекта — вход для службы документов. Адреса ещё нет — заводится: имя называет служба
  *  документов, адрес с секретом выдаётся здесь. Остальные страницы адреса не трогаются. by — сессия, положившая версию. */
 export async function placePage(env: Env, fleet: string, i: { name: string; project: string; path: string; hash: string; size: number; by: string }): Promise<void> {
   const db = names(env, fleet);
-  let label = (await db.first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name))?.label;
-  const rec = label ? await env.FILES.get(siteKey(label)) : null;
-  const site: Site = rec ? await rec.json<Site>() : { fleet, name: i.name, callsign: i.by, project: i.project, comments: true, marks: false, files: {} };
-  site.files[i.path] = { hash: i.hash, size: i.size, by: i.by };
-  // у страницы документа меток «просмотрено» нет: слово человека о ней — «да» у секции или комментарий (слово пользователя 2 дек.)
-  site.marks = false;
-  if (!label) {
-    label = `${i.name}-${secret()}`;
-    await db.run("INSERT INTO sites (name, label) VALUES (?, ?)", i.name, label);
-  }
-  await env.FILES.put(siteKey(label), JSON.stringify(site), { httpMetadata: { contentType: "application/json" } });
+  // адрес у имени один: первую страницу проекта кладут и две сессии разом — адрес выдаёт та вставка, что успела, вторая берёт его же
+  await db.run("INSERT INTO sites (name, label) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", i.name, `${i.name}-${secret()}`);
+  const { label } = (await db.first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name))!;
+  await amend(env, label, (site) => {
+    site.files[i.path] = { hash: i.hash, size: i.size, by: i.by };
+    // у страницы документа меток «просмотрено» нет: слово человека о ней — «да» у секции или комментарий (слово пользователя 2 дек.)
+    site.marks = false;
+  }, { fleet, name: i.name, callsign: i.by, project: i.project, comments: true, marks: false, files: {} });
 }
 
 /** Убрать страницу документа с адреса проекта. Адреса или страницы нет — убирать нечего. */
 export async function dropPage(env: Env, fleet: string, name: string, path: string): Promise<void> {
   const row = await names(env, fleet).first<{ label: string }>("SELECT label FROM sites WHERE name = ?", name);
-  const rec = row ? await env.FILES.get(siteKey(row.label)) : null;
-  if (!rec) return;
-  const site = await rec.json<Site>();
-  delete site.files[path];
-  await env.FILES.put(siteKey(row!.label), JSON.stringify(site), { httpMetadata: { contentType: "application/json" } });
+  if (row) await amend(env, row.label, (site) => void delete site.files[path]);
 }
 
 /** Запрос на адрес сайта: файлы сайта, скрипт панели, база и отправка комментариев. Адрес не сайта — null: запрос идёт дальше по входу служб. */
@@ -213,7 +231,7 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
       if (url.pathname === "/_sb/db" && req.method === "POST") {
         const q = await body<{ sql?: unknown; params?: unknown }>(req);
         if (typeof q.sql !== "string" || !q.sql || (q.params !== undefined && !Array.isArray(q.params))) throw new Refusal("bad_input", "нужен sql строкой и params списком");
-        return json({ rows: await within(query(base(env, s, label), q.sql, (q.params ?? []) as (string | number | null)[]), CALL_MS, "база сайта не ответила") });
+        return json({ rows: await within(query({ platform: w.platform, fleet: s.fleet }, base(env, s, label), q.sql, (q.params ?? []) as (string | number | null)[]), CALL_MS, "база сайта не ответила") });
       }
       if (url.pathname === "/_sb/submit" && req.method === "POST" && s.comments) return json(await within(submit(env, w, label, s, `${url.origin}/`), CALL_MS, "тикет не завёлся в предел"));
       return text("такого адреса нет", 404);
@@ -254,8 +272,8 @@ const PAGES_MAX = 10, PAGE_BYTES = 512 * 1024;
 
 export const sites: Module = {
   name: NAME,
-  handlers: {
-    async "sites.put"(i: { name: string; address?: string; callsign: string; files: { path: string; hash: string; size: number }[]; commit?: string; dirty?: boolean; comments?: boolean; marks?: boolean; feedback?: string }, ctx) {
+  handlers: [
+    handle(sitesPut, async (i, ctx) => {
       const host = tail(ctx.env);
       // адрес документов проекта ведёт служба документов: папкой на него не выкладывают
       if (i.name.startsWith(DOCS_SITE)) throw new Refusal("taken", `имя ${i.name} занято документами проекта: документ кладут doc_put, а сайту дай другое имя`);
@@ -273,6 +291,7 @@ export const sites: Module = {
       };
       await ctx.env.FILES.put(siteKey(label), JSON.stringify(rec), { httpMetadata: { contentType: "application/json" } });
       if (!was) await db.run("INSERT INTO sites (name, label) VALUES (?, ?)", i.name, label);
+      await changed(ctx, NAME);
       // «сайт выложен» — событие работы автора: правила-проверки проекта дают сайт своим проверяющим
       const url = `https://${label}${host}/`;
       if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, key: i.name, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
@@ -285,26 +304,27 @@ export const sites: Module = {
       }
       ctx.log.info("сайт записан", { site: i.name, label, files: i.files.length, size: i.files.reduce((n, f) => n + f.size, 0), from: i.callsign, notes: notes.length, ...(was ? {} : { why: "новый" }) });
       return { url, notes };
-    },
+    }),
 
-    async "site.remove"(i: { name: string }, ctx) {
+    handle(siteRemove, async (i, ctx) => {
       const label = await owned(ctx, i.name, !i.name.startsWith(DOCS_SITE));
       await ctx.env.FILES.delete(siteKey(label));
       await base(ctx.env, ctx, label).wipe();
       await names(ctx.env, ctx.fleet).run("DELETE FROM sites WHERE name = ?", i.name);
+      await changed(ctx, NAME);
       ctx.log.info("сайт удалён", { site: i.name, label, from: ctx.who.addr });
       return { removed: true };
-    },
+    }),
 
-    async "site.get"(i: { name: string }, ctx) {
+    handle(siteGet, async (i, ctx) => {
       const got = await published(ctx.env, ctx.fleet, i.name);
       if (!got) throw new Refusal("no_site", `сайта ${i.name} во флоте нет`);
       const s = got.site;
       return { url: got.url, by: s.callsign, ...(s.commit ? { commit: s.commit } : {}), ...(s.feedback ? { feedback: s.feedback } : {}) };
-    },
+    }),
 
-    async "site.db"(i: { name: string; sql: string; params?: (string | number | null)[] }, ctx) {
-      return { rows: await query(base(ctx.env, ctx, await owned(ctx, i.name)), i.sql, i.params ?? []) };
-    },
-  },
+    handle(siteDb, async (i, ctx) => {
+      return { rows: await query(ctx, base(ctx.env, ctx, await owned(ctx, i.name)), i.sql, i.params ?? []) };
+    }),
+  ],
 };

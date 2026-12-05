@@ -18,11 +18,14 @@ const DISK: Record<string, string> = { ENOSPC: "диск полон", EDQUOT: "�
 const LOST: Record<string, string> = { transcript: "часть разговора", global_config: "настройки claude" };
 const utc = (sec: number) => `${new Date(sec * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
+/** Итог хода, снятого прерыванием: так его называет сам процесс — и по просьбе ядра, и когда снял ход сам ради сообщения «сейчас». */
+export const aborted = (m: Msg): boolean => m.terminal_reason === "aborted_streaming" || m.terminal_reason === "aborted_tools";
+
 const TROUBLES: Record<string, (m: Msg) => Line[]> = {
   /** Итог хода: подтип ошибки — сбой и при is_error: false. Ход, прерванный человеком, — не беда: итог сам называет прерывание. */
   result(m) {
     if (m.subtype === "success" && !m.is_error) return [];
-    if (m.terminal_reason === "aborted_streaming" || m.terminal_reason === "aborted_tools") return [{ level: "info", msg: "sdk.result", word: "interrupted", why: "ход прерван" }];
+    if (aborted(m)) return [{ level: "info", msg: "sdk.result", stop: true, word: "interrupted", why: "ход прерван" }];
     const said = [TURN_LIMITS[m.subtype], first(m.errors?.[0] ?? m.result)].filter(Boolean).join(" — ");
     return [{ level: "error", msg: "sdk.result", word: m.startup_failure_reason ?? (m.subtype === "success" ? "is_error" : m.subtype), why: `ход остановлен: ${said || "причина не названа"}` }];
   },
@@ -70,6 +73,13 @@ const CALM = new Set([
   "system:hook_started", "system:hook_progress", "system:task_notification", "system:task_started", "system:task_updated", "system:task_progress",
   "system:background_tasks_changed", "system:thinking_tokens", "system:session_state_changed", "system:worker_shutting_down", "system:commands_changed",
   "system:memory_recall", "system:elicitation_complete",
+  // Служебные сообщения процесса claude вне объявлений типов SDK (@internal): их форма — в схемах самого claude закреплённой версии.
+  // command_lifecycle — путь сообщения ввода по очереди процесса (queued, started, completed, cancelled…): о взятом сообщении ядро узнаёт из хода.
+  "command_lifecycle",
+  // имя разговора: на старте процесса и после каждой смены — это имя, которое дал сам Host; заголовком владеет ядро и читает его в конце хода
+  "system:session_title_changed",
+  // команда в shell изменила репозиторий (commit, push, merge, rebase): знак «перечитай» без данных; сам вызов уже в ленте
+  "system:vcs_state_changed",
 ]);
 
 /** У вида сообщения есть место: таблица бед или «не беда». */

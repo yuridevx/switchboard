@@ -3,6 +3,7 @@ package main
 // Эталоны дерева процессов держателя на настоящей системе: Linux и Windows. Потомки — fakeApp в режимах kin и child (stand_test.go).
 import (
 	"os"
+	"switchboard/keeper/hold"
 	"testing"
 )
 
@@ -19,7 +20,7 @@ func treeStand(t *testing.T, mode string) (heldFile, *fleet, []int) {
 			}
 		}
 	})
-	h, _ := holdApp(t, home, "site@win", "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP="+mode)
+	h, _ := holdApp(t, home, sessID, "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP="+mode)
 	f.b.until(t, "потомок и внук назвали себя", func() bool { return len(f.kids()) == 2 })
 	return h, f, f.kids()
 }
@@ -29,7 +30,7 @@ func TestTreeKillTakesKin(t *testing.T) {
 	h, _, kids := treeStand(t, "kin")
 	o, _ := attachHeld(t, h)
 	defer o.c.Close()
-	putFrame(o.c, 'k', nil)
+	hold.WriteFrame(o.c, 'k', nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("нет кадра выхода после «убей»")
 	}
@@ -43,7 +44,7 @@ func TestTreeExitTakesKin(t *testing.T) {
 	h, _, kids := treeStand(t, "kin")
 	o, _ := attachHeld(t, h)
 	defer o.c.Close()
-	putFrame(o.c, 'c', nil)
+	hold.WriteFrame(o.c, 'c', nil)
 	if _, exit := o.read(""); exit == nil || exit.Code == nil || *exit.Code != 0 {
 		t.Fatalf("выход после закрытия ввода: %+v", exit)
 	}
@@ -55,7 +56,7 @@ func TestTreeExitTakesKin(t *testing.T) {
 // Держатель умер — его процесс снят системой. чьё: код.
 func TestHolderDeathTakesProcess(t *testing.T) {
 	h, _, _ := treeStand(t, "kin")
-	p, _ := os.FindProcess(h.Holder)
+	p, _ := os.FindProcess(int(h.Holder))
 	p.Kill()
 	gone(t, "процесс держателя", h.Pid)
 }
@@ -65,17 +66,48 @@ func TestDeafAppNeedsKill(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
 	f := newFleet(t)
-	h, _ := holdApp(t, home, "site@win", "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=deaf")
+	h, _ := holdApp(t, home, sessID, "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=deaf")
 	o, _ := attachHeld(t, h)
 	defer o.c.Close()
-	putFrame(o.c, 'c', nil)
+	hold.WriteFrame(o.c, 'c', nil)
 	f.b.until(t, "процесс увидел конец ввода", func() bool { return f.saidHas("deaf") })
 	if !alive(h.Pid) {
 		t.Fatal("глухой процесс вышел по закрытию ввода")
 	}
-	putFrame(o.c, 'k', nil)
+	hold.WriteFrame(o.c, 'k', nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("нет кадра выхода после «убей»")
 	}
 	gone(t, "глухой процесс", h.Pid)
+}
+
+// Вывод после выхода: трубу держит потомок вне группы ОС программы — выход не висит, держатель отдаёт его, закрыв трубы по сроку
+// дочитывания. Источник: тикет шага 2 потока 3, пункт 6.
+func TestExitNotHungByPipeHeldOutside(t *testing.T) {
+	home := t.TempDir()
+	f := newFleet(t)
+	t.Cleanup(func() {
+		killHolders(home)
+		for _, pid := range f.kids() {
+			if p, err := os.FindProcess(pid); err == nil {
+				p.Kill()
+			}
+		}
+	})
+	// --detach-children: на Windows задание отпускает потомка, который уходит сам (KEEPER_TEST_LEAVE — как держатель сессии), и он переживает программу
+	h, _, errText := holdWith(t, home, []string{"--id", sessID, "--owner", "host", "--detach-children"}, "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=pipe")
+	if h.Port == 0 {
+		t.Fatalf("держатель не написал о себе: %s", errText())
+	}
+	f.b.until(t, "потомок назвал себя", func() bool { return len(f.kids()) == 1 })
+	o, _ := attachHeld(t, h)
+	defer o.c.Close()
+	hold.WriteFrame(o.c, 'c', nil)
+	_, exit := o.read("")
+	if exit == nil || exit.Code == nil || *exit.Code != 0 {
+		t.Fatalf("выход при трубе, которую держит потомок: %+v", exit)
+	}
+	if !alive(f.kids()[0]) {
+		t.Fatal("потомок вне группы снят — трубу никто не держал, тест ничего не проверил")
+	}
 }

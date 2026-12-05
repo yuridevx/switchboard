@@ -5,6 +5,7 @@
 //     нажал кнопку под сообщением бота; GET /human/calls — что бот сделал, по порядку. Написанное и нажатое уходит службам вебхуком,
 //     как от Telegram: с секретом, который службы назвали в setWebhook.
 import http from "node:http";
+import { listen } from "./double.mjs";
 
 /** Токен бота коробки: его принимает двойник. */
 export const TOKEN = "100200300:box-bot-token";
@@ -78,5 +79,5 @@ export function serve(port, log = () => {}) {
       send(404, { error: `${req.method} ${url.pathname}` });
     });
   });
-  return new Promise((done) => server.listen(port, "127.0.0.1", () => done(server)));
+  return listen(server, port);
 }

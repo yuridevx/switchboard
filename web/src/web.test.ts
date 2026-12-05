@@ -36,14 +36,14 @@ describe("свёртка разговора", () => {
       peer("lead@laptop", "Найди вызовы", T, "task"),
       peer("wing@laptop", "Какую ветку брать?", T, "question", { ask: "q7" }),
       peer(".factory", "Диск занят на 91%", T, "ticket", { ticket: "site-9", on: "disk", key: "c:" }),
-      peer(".factory", "Проверь срезы", T, "ticket", { ticket: "site-7", step: "ревью" }),
+      peer(".factory", "Проверь срезы", T, "ticket", { ticket: "site-7" }),
     );
     expect(v.rows[0]).toMatchObject({ k: "in", via: "session", from: "lead@laptop", kind: "task", text: "Найди вызовы" });
     expect(v.rows[1]).toMatchObject({ k: "in", from: "wing@laptop", kind: "question", ref: "q7", text: "Какую ветку брать?" });
     // тикет, заведённый событием правила входа: в шапке — номер и имя правила
     expect(v.rows[2]).toMatchObject({ k: "in", via: "service", from: ".factory", kind: "ticket", ref: "site-9 · disk" });
-    // шаг тикета от службы «Фабрика»: номер и шаг — в шапке карточки
-    expect(v.rows[3]).toMatchObject({ k: "in", via: "service", from: ".factory", kind: "ticket", ref: "site-7 · ревью", text: "Проверь срезы" });
+    // тикет от службы «Фабрика»: номер — в шапке карточки
+    expect(v.rows[3]).toMatchObject({ k: "in", via: "service", from: ".factory", kind: "ticket", ref: "site-7", text: "Проверь срезы" });
   });
   // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — отправителя называет запись; текст страница не разбирает
   it("кто написал, решает отправитель записи: человек — пузырь, машина без отправителя — её строка или команда харнеса", () => {
@@ -93,12 +93,12 @@ describe("картина флота", () => {
     m.transport.open("page", { onFrame: (f) => (got ??= f) });
     // первый кадр мока — по часам теста
     await vi.runAllTimersAsync();
-    return applyFrame(emptyPicture, got!);
+    return applyFrame(emptyPicture, got!).picture;
   };
   it("снимок заменяет картину; изменение правит строку; null убирает сессию", async () => {
     const p = await snap();
     expect(Object.keys(p.machines)).toEqual(["laptop", "server", "anya-pc", "hub", "base2"]);
-    const next = applyFrame(p, { type: "roster.delta", rev: p.rev + 1, sessions: [{ callsign: "site@laptop", row: { ...p.sessions["site@laptop"]!, state: "idle" } }, { callsign: "docs@laptop", row: null }] });
+    const next = applyFrame(p, { type: "roster.delta", rev: p.rev + 1, sessions: [{ callsign: "site@laptop", row: { ...p.sessions["site@laptop"]!, state: "idle" } }, { callsign: "docs@laptop", row: null }] }).picture;
     expect(next.sessions["site@laptop"]).toMatchObject({ state: "idle", title: "Шапка сайта на узких экранах" });
     expect(next.sessions["docs@laptop"]).toBeUndefined();
     expect(next.rev).toBe(p.rev + 1);
@@ -122,9 +122,9 @@ describe("мок флота", () => {
     const api = createApi(m.transport);
     const calls: Array<() => Promise<unknown>> = [
       () => api.call(whoami, {}), () => api.call(peopleList, {}), () => api.call(passes, {}), () => api.call(sessionHistory, { to: "site@laptop" }), () => api.call(sessionWatch, { to: "site@laptop" }),
-      () => api.call(sessionCall, { to: "site@laptop", method: "contextUsage" }), () => api.call(accountList, { to: "@laptop" }), () => api.call(profileList, { to: "@laptop" }), () => api.call(profileView, { to: "@laptop", pieces: ["base", "web"] }),
+      () => api.call(sessionCall, { to: "site@laptop", method: "contextUsage" }), () => api.call(accountList, {}), () => api.call(profileList, { to: "@laptop" }), () => api.call(profileView, { to: "@laptop", pieces: ["base", "web"] }),
       () => api.call(machineDirs, { to: "@laptop" }), () => api.call(machineJournal, { to: "@server" }), () => api.call(keeperState, { to: ".keeper@server" }),
-      () => api.call(buildsList, {}), () => api.call(ledgerRead, {}), () => api.call(pointsList, {}), () => api.call(talkFind, {}), () => api.call(sessionHistory, { talk: "talk-site@laptop" }), () => api.call(reachDevices, {}), () => api.call(prefsGet, { scope: "me" }),
+      () => api.call(buildsList, {}), () => api.call(ledgerRead, {}), () => api.call(pointsList, {}), () => api.call(talkFind, {}), () => api.call(sessionHistory, { talk: "talk-site@laptop" }), () => api.call(reachDevices, {}), () => api.call(prefsGet, {}),
       () => api.call(keysList, {}), () => api.call(analyticsQuery, { by: "model", since: "2026-11-01", until: "2026-11-07" }), () => api.call(obsRecent, {}), () => api.call(obsStats, { since: T - 7_200_000, until: T }),
     ];
     for (const c of calls) await expect(c()).resolves.toBeDefined();
@@ -178,15 +178,17 @@ describe("мок флота", () => {
     expect(was.people.find((p) => p.person === "~anya@example.com")!.projects).toEqual(["site"]);
     expect(now.people.find((p) => p.person === "~anya@example.com")!.projects).toEqual(["site", "infra"]);
   });
-  it("записи видны сразу: документ сессии, проект человека, настройка заплаткой, приглашение и отзыв, сборка", async () => {
+  it("записи видны сразу: документ сессии, проект человека, общая область настроек закрыта, приглашение и отзыв, сборка", async () => {
     const m = quiet();
     const api = createApi(m.transport);
     await api.call(sessionUpdate, { to: "site@laptop", patch: { effort: "low" } });
     expect(m.state.sessions["site@laptop"].spec.effort).toBe("low");
     await api.call(peopleSet, { person: "~oleg@example.com", projects: ["infra", "site"] });
     expect((await api.call(peopleList, {})).projects.find((p) => p.id === "site")!.members).toContain("~oleg@example.com");
-    await api.call(prefsSet, { scope: "fleet", name: "labels", patch: { "docs@laptop": "Документация", "site@laptop": null } });
-    expect((await api.call(prefsGet, { scope: "fleet", prefix: "labels" })).values.labels).toEqual({ "docs@laptop": "Документация" });
+    await api.call(prefsSet, { name: "view", value: { work: "board" } });
+    expect((await api.call(prefsGet, { prefix: "view" })).values).toEqual({ view: { work: "board" } });
+    await api.call(prefsSet, { name: "view", value: null });
+    expect((await api.call(prefsGet, { prefix: "view" })).values).toEqual({});
     const inv = await api.call(invite, { addr: "tablet~yuri@example.com" });
     expect((await api.call(passes, {})).passes[0]).toMatchObject({ kid: inv.kid, wait: true });
     await api.call(revoke, { kid: inv.kid });
@@ -228,7 +230,7 @@ describe("мок флота", () => {
     const api = createApi(m.transport);
     await api.call(message, { to: "crawler@base2", text: "?" }).catch(() => {});
     const before = (await api.call(obsRecent, { limit: 500 })).rows.length;
-    await api.call(prefsGet, { scope: "me" });
+    await api.call(prefsGet, {});
     expect((await api.call(obsRecent, { limit: 500 })).rows).toHaveLength(before);
     const { rows } = await api.call(obsRecent, { limit: 1 });
     expect(rows[0]).toMatchObject({ type: "message", to: "crawler@base2", word: "offline" });

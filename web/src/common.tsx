@@ -1,10 +1,10 @@
 // Общее для экранов: лампа состояния, слова, строка сессии, запросы с кэшем, граница ошибки.
-import { obsReport, prefsGet, prefsSet, type InputOf, type OutputOf, type RequestDef, type SessionRow, type SessionState } from "@sb/protocol";
+import { callSession, obsReport, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { Component, type ReactNode, useLayoutEffect, useMemo } from "react";
+import { Component, type ReactNode, useLayoutEffect } from "react";
 import { create } from "zustand";
 import { act, api, quietly, sayError } from "./api.ts";
 import { ago } from "./lib/time.ts";
@@ -18,7 +18,7 @@ export const MODELS = [["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-5", "O
 export const modelWord = (id?: string) => MODELS.find(([m]) => m === id)?.[1] ?? id ?? "модель";
 export const personWord = (p: string) => p.replace(/^~/, "");
 /** Части пути запроса — по-человечески. */
-export const PART: Record<string, string> = { services: "службы", platform: "платформа", host: "Host", keeper: "Keeper", archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", fleet: "флот" };
+export const PART: Record<string, string> = { services: "службы", platform: "платформа", host: "Host", keeper: "Keeper", archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", rewrite: "правила замены", fleet: "флот" };
 export const partWord = (p: string) => PART[p] ?? p;
 
 /** Подтверждение опасного действия: страница с тем, что случится, красной кнопкой и «Отменой». */
@@ -63,15 +63,13 @@ export function SessionLine({ s, selected, onPick, sub, depth = 0, wing, lamps, 
   const me = useFleet((f) => f.you?.person ?? "");
   const offline = useFleet((f) => f.machines[machineOfCall(s.callsign)]?.online === false);
   const mark = rowMark(s, me) ?? (wing ? rowMark(wing, me) : null);
-  const labels = useLabels();
-  const label = labels.of(s.callsign);
   return (
     <div className={`row${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 4) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && onPick()}>
       <Lamp state={s.state} offline={offline} />
       <div style={{ minWidth: 0 }}>
         <div className="t trunc">
-          {label ?? s.title ?? s.spec.name}
-          {wing && <span className="pairmate"><span className="arrow"> ▸ </span><Lamp state={wing.state} offline={offline} /> {labels.of(wing.callsign) ?? wing.title ?? wing.spec.name}</span>}
+          {s.title ?? s.spec.name}
+          {wing && <span className="pairmate"><span className="arrow"> ▸ </span><Lamp state={wing.state} offline={offline} /> {wing.title ?? wing.spec.name}</span>}
         </div>
         {(parts.call || parts.doing || offline) && <div className="sub trunc">{parts.call && <span className="mono">{s.callsign}</span>}{parts.call && (wing ? "" : treeWord(s))}{parts.call && ownerWord(s, me)}{offline ? " · нет связи" : !parts.doing ? "" : sub ?? (s.doing ? ` · ${s.doing}` : s.state === "failed" ? ` · ${s.error ?? "сбой"}` : "")}{s.archiveError && !offline ? " · точка не сохранилась" : ""}</div>}
       </div>
@@ -85,28 +83,34 @@ export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D
   return useQuery({ queryKey: [def.name, input], queryFn: () => api.call(def, input as InputOf<D>), enabled: input !== null, refetchInterval: opts.refetch, retry: false });
 }
 
-/** Имена для людей: общая запись флота `labels` — позывной сессии или «@машина» → имя. of — имя, если человек его дал; name — имя, иначе сам адрес. */
-export function useLabels(): { of(addr: string): string | undefined; name(addr: string): string } {
-  const q = useCall(prefsGet, { scope: "fleet", prefix: "labels" });
-  const labels = (q.data?.values.labels as Record<string, string> | undefined) ?? NO_LABELS;
-  return useMemo(() => ({ of: (a: string) => labels[a] || undefined, name: (a: string) => labels[a] || a }), [labels]);
+/** Чтение ряда времени: окно длиной span кончается минутой запроса — опрос спрашивает своё окно, а не то, что было при открытии экрана.
+ *  Ответ несёт окно, по которому он взят: экран раскладывает точки по нему же. */
+export function useSpanCall<D extends RequestDef<any, any>>(def: D, span: number, rest: Omit<InputOf<D>, "since" | "until">, opts: { refetch: number }): UseQueryResult<OutputOf<D> & { since: number; until: number }> {
+  return useQuery({
+    queryKey: [def.name, { span, ...rest }],
+    queryFn: async () => {
+      const until = Math.ceil(Date.now() / 60_000) * 60_000, since = until - span;
+      return { ...(await api.call(def, { ...rest, since, until } as InputOf<D>)), since, until };
+    },
+    refetchInterval: opts.refetch, retry: false,
+  });
 }
-const NO_LABELS: Record<string, string> = {};
+
+/** Чтение действия над живой сессией с кэшем: тип ответа — по методу; to: null — не спрашивать. */
+export function useSessionCall<M extends SdkMethod>(to: string | null, method: M): UseQueryResult<CallReply<M>> {
+  return useQuery({ queryKey: [sessionCall.name, { to, method }], queryFn: () => callSession(api, to!, method), enabled: to !== null, retry: false });
+}
+
 /** Правка документа сессии вступит в силу после идущего хода. */
 export const AfterTurn = ({ on, brief }: { on: boolean; /** в ряду значков — точкой, слово в подсказке */ brief?: boolean }) => (!on ? null : brief ? <span className="after-turn brief" role="img" aria-label="после хода" title="после хода" /> : <span className="after-turn">после хода</span>);
-/** Имя машины для людей; нет — её имя во флоте. */
-export const useMachineName = () => {
-  const labels = useLabels();
-  return (machine: string) => labels.of("@" + machine) ?? machine;
-};
-
 /** Свои настройки человека: закреплённые сессии, порядок, вид. Запись видна сразу. */
 export function useMyPrefs() {
   const qc = useQueryClient();
-  const q = useCall(prefsGet, { scope: "me" });
+  const q = useCall(prefsGet, {});
   const save = async (name: string, value: unknown) => {
-    qc.setQueryData(["prefs.get", { scope: "me" }], (old: any) => ({ values: { ...(old?.values ?? {}), [name]: value } }));
-    await act(prefsSet, { scope: "me", name, value });
+    qc.setQueryData(["prefs.get", {}], (old: any) => ({ values: { ...(old?.values ?? {}), [name]: value } }));
+    // отказ записи: незаписанное значение в кэше не остаётся — чтение берётся заново
+    if (!(await act(prefsSet, { name, value }))) await qc.invalidateQueries({ queryKey: [prefsGet.name] });
   };
   return { values: (q.data?.values ?? {}) as Record<string, unknown>, save };
 }

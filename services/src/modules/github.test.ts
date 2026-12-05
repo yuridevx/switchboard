@@ -44,7 +44,15 @@ describe("GitHub", () => {
     await github(s);
     expect((await s.ask("github.setup", { code: "code123" })).result).toMatchObject({ installed: true, url: "https://github.com/apps/switchboard-test/installations/new" });
     expect((await s.ask("github.app", {}, "kanya1")).result).toEqual({ installed: true, name: "switchboard-test", url: "https://github.com/apps/switchboard-test/installations/new", repos: ["yuri/base", "yuri/site"], events: false });
+    // чьё: решение совета 3 дек. (2 из 3), дизайн «Служебные записи флота — у своих хозяев» — токен только репозиторию из списка флота:
+    // приложение допущено к yuri/site и yuri/base, в списке флота их ещё нет
     s.seen.net.length = 0;
+    const out = await s.ask("github.token", { repo: "yuri/site" }, "klaptop");
+    expect(out).toMatchObject({ ok: false, error: "forbidden" });
+    expect(out.why).toContain("Флот → Профили");
+    expect(s.seen.net).toHaveLength(0);
+    await s.ask("repos.set", { repos: ["yuri/site", "yuri/other"] });
+    expect(await s.ask("github.token", { repo: "yuri/base" }, "klaptop")).toMatchObject({ ok: false, error: "forbidden" });
     expect((await s.ask("github.token", { repo: "yuri/site" }, "klaptop")).result).toEqual({ token: "ghs_token", expires: Date.parse("2026-11-10T03:00:00Z") });
     const issue = s.seen.net.find((n) => n.url.endsWith("/access_tokens"))!;
     expect(JSON.parse(String(issue.init!.body))).toEqual({ repositories: ["site"], permissions: { contents: "write" } });
@@ -70,6 +78,7 @@ describe("GitHub: недоступен", () => {
     const s = stand();
     await github(s);
     await s.ask("github.setup", { code: "code123" });
+    await s.ask("repos.set", { repos: ["yuri/site"] });
     const up = s.state.net;
     // сеть оборвалась
     s.state.net = () => { throw new Error("connect ECONNRESET"); };
@@ -82,6 +91,19 @@ describe("GitHub: недоступен", () => {
     const failed = await s.ask("github.token", { repo: "yuri/site" }, "klaptop");
     expect(failed).toMatchObject({ ok: false, error: "github_failed" });
     expect(failed.result).toBeUndefined();
+  });
+
+  // факт дев-флота 4 дек.: приложение заведено без права чтения PR — «сдал» с PR получал «GitHub ответил 422» и вставал с вопросом человеку не о том
+  it("приложению не выдано запрошенное право (422 на выдаче токена) — отказ no_permission называет право", async () => {
+    const s = stand();
+    await github(s);
+    await s.ask("github.setup", { code: "code123" });
+    await s.ask("repos.set", { repos: ["yuri/site"] });
+    const up = s.state.net;
+    s.state.net = (url, init) => (url.endsWith("/access_tokens") ? new Response("{\"message\":\"The permissions requested are not granted to this installation.\"}", { status: 422 }) : up(url, init));
+    const got = await s.ask("github.token", { repo: "yuri/site" }, "klaptop");
+    expect(got).toMatchObject({ ok: false, error: "no_permission" });
+    expect(String(got.why)).toContain("contents");
   });
 });
 
@@ -96,5 +118,20 @@ describe("адрес API GitHub", () => {
     await github(other);
     await other.ask("github.setup", { code: "code123" });
     expect(other.seen.net.at(-1)!.url).toBe("http://127.0.0.1:4200/app-manifests/code123/conversions");
+  });
+});
+
+// чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140)
+describe("GitHub: кадр страницам", () => {
+  it("приложение заведено — один кадр от .github; форма создания и чтение приложения — ни одного", async () => {
+    const s = stand();
+    await github(s);
+    expect(await s.ask("github.setup", {})).toMatchObject({ ok: true, result: { installed: false } });
+    expect(await s.ask("github.setup", { code: "не код!" })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(s.pages()).toEqual([]);
+    expect(await s.ask("github.setup", { code: "code123" })).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual([{ type: "changed", from: ".github" }]);
+    expect(await s.ask("github.app")).toMatchObject({ ok: true });
+    expect(s.pages()).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
 // Договор ядра с модулями Host: что модуль отдаёт ядру и что ядро даёт модулю.
-import type { FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenCheck, OpenSource, OutPart, OutputOf, Priority, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
+import type { Changed, FileNote, Frame, InputOf, Live, Logger, MarkRecord, OpenCheck, OpenSource, OutPart, OutputOf, Priority, ProxyPair, ProxySession, RequestDef, SessionRow, SessionState, Spec, Tag, TalkRecord, Voice } from "@sb/protocol";
 import type { Clock } from "./clock.ts";
-import type { Meter } from "./meter.ts";
+import type { Meter, Window } from "./meter.ts";
 
 /** Хранилище раздела: значение таким, каким его прочтёт следующий Host. */
 export type Store<T> = { get(): T | undefined; set(v: T | undefined): void; update(fn: (v: T | undefined) => T | undefined): T | undefined };
@@ -14,8 +14,6 @@ export type QueryPart = {
   settings?: Record<string, unknown>;
   /** добавка к системному промпту */
   append?: string;
-  /** адрес прокси модели на машине: хозяин один; харнесу его ставит движок — каждый по-своему */
-  proxy?: string;
   /** окно модели документа, токены: хозяин один — хозяин пары «провайдер · модель» */
   window?: number;
   /** плагины Claude Code — папки на диске: кусочки профиля, скилы документов проекта */
@@ -58,26 +56,28 @@ export type InputOpts = {
   /** в запись разговора, процессу не идут: кто сказал и его слова без служебной обёртки; тег входящего от флота, файлы сообщения, сказано голосом */
   from?: string; words?: string; tag?: Tag; files?: FileNote[]; voice?: Voice;
 };
-/** Отметка в разговоре, которую ведёт модуль: место, время и разговор ставит ядро. */
-export type MarkOf = Pick<MarkRecord, "what" | "text" | "id" | "by" | "asked" | "upto" | "way" | "from">;
+/** Отметка в разговоре, которую ведёт модуль, — в форме своего вида: место, время, разговор и харнес ставит ядро. */
+export type MarkOf = MarkRecord extends infer M ? (M extends unknown ? Omit<M, "kind" | "talk" | "seq" | "at" | "session" | "src" | "under" | "harness"> : never) : never;
 
 /** Сессия глазами модуля. */
 export interface SessionApi {
   readonly callsign: string;
+  /** постоянный номер сессии: позывной — имя, номер — ключ */
+  readonly serial: string;
   readonly spec: Spec;
   readonly state: SessionState;
   /** разговор claude, папка, кто открыл */
-  readonly info: { sessionId: string; cwd: string; by: string; since: number; last?: number; /** разговор флота сессии и место его последней записи */ talk?: string; seq: number; /** сколько сообщений ждёт во вводе */ queue: number; /** в последнем ходе модель ответила: ход без ответа (сжатие, очистка, команда) не зовёт человека */ answered: boolean; /** причина сбоя словами, пока сессия failed */ error?: string; /** как поднят нынешний процесс: attach — процесс пережил подмену Host и ввод у него на руках */ launch?: "spawn" | "resume" | "attach" | "fork" };
+  readonly info: { sessionId: string; cwd: string; by: string; since: number; last?: number; /** разговор открыт с прошлым своей памятью харнеса (копия, перенос): чей это был разговор флота и до какого места он взят — пока процесс новой сессии ещё не поднят */ past?: { talk: string; upto?: number }; /** разговор флота сессии и место его последней записи */ talk?: string; seq: number; /** сколько сообщений ждёт во вводе */ queue: number; /** в последнем ходе модель ответила: ход без ответа (сжатие, очистка, команда) не зовёт человека */ answered: boolean; /** идущий ход: from — кто его начал (отправитель первого взятого сообщения), since — место записи разговора, с которой идут взятые им входящие; подмену Host переживает */ turn?: { from?: string; since: number }; /** причина сбоя словами, пока сессия failed */ error?: string; /** как поднят нынешний процесс, у поднимающегося — как его поднимают (названо до события starting): attach — процесс пережил подмену Host и ввод у него на руках */ launch?: "spawn" | "resume" | "attach" | "fork" };
   /** текст или блоки — в очередь ввода */
   input(content: unknown, opts?: InputOpts): void;
   /** метод query() или функция SDK о разговоре */
   sdk(name: string, ...args: unknown[]): Promise<unknown>;
-  /** вызов Host самим харнесом сессии (хук-команда): событие и ответ — в форме харнеса, их понимает только его движок */
-  hook(event: Record<string, unknown>): Promise<unknown>;
+  /** действие над разговором — сжать или начать заново: как дать его харнесу, знает движок. when — next: за идущим ходом, later: после всего
+   *  ждущего ввода. Харнес этого не умеет — отказ not_supported: во ввод ничего не идёт. Процесса в этот миг нет — действие ждёт его во вводе */
+  act(method: "compact" | "clear", when: "next" | "later"): Promise<void>;
   stop(): Promise<void>;
   start(): Promise<void>;
   restart(): Promise<void>;
-  remove(): Promise<void>;
   /** раздел этого модуля у сессии */
   store<T>(): Store<T>;
   /** строка сессии изменилась у модуля — отдать разницу в картину */
@@ -88,12 +88,15 @@ export interface SessionApi {
   tail(seq: number): TalkRecord[] | null;
   /** очередь ввода живыми кусками: сообщения, которые ход ещё не взял */
   queue(): Live[];
-  /** снять сообщение с очереди ввода: харнес его отменил — записью оно не станет, зрители видят его снятым */
-  forget(id: string): void;
+  /** отменить сообщение очереди ввода, пока ход его не взял: записью оно не станет, зрители видят его снятым. Ещё не отданное процессу
+   *  снимает ядро, отданное отменяет харнес: false — отменять нечего, отказ харнеса — ошибкой */
+  cancel(id: string): Promise<boolean>;
   /** отметка в разговоре: событие, которое ведёт модуль */
   mark(m: MarkOf): void;
-  /** итог вызова модели этой сессии — его сообщает тот, кто вёл вызов к провайдеру: аккаунт встаёт в запись ответа модели */
-  called(c: { account?: string; status: number; why?: string }): void;
+  /** итог удачного вызова модели этой сессии — его передаёт тот, кто слышит посредника: аккаунт (или ключ провайдера), которым вызов ушёл.
+   *  В запись ответа модели он встаёт, только когда связан с ответом однозначно: между двумя ответами итоги назвали один аккаунт и канал
+   *  с посредником не рвался; иначе аккаунт ответа не назван */
+  called(c: { account?: string }): void;
 }
 
 export type Ctx = {
@@ -104,7 +107,13 @@ export type Ctx = {
   signal: AbortSignal;
 };
 
-export type PermissionResult = { behavior: "allow"; updatedInput?: Record<string, unknown>; updatedPermissions?: unknown[] } | { behavior: "deny"; message: string };
+/** Решение о вызове инструмента. Отказ: why — причина словами человека, который отклонил вызов; cancelled — вопрос снят остановкой хода,
+ *  человек не отвечал; ни того ни другого — отказал не человек (модуля вопросов нет или он упал), message — причина. Что сказать харнесу, знает его движок. */
+export type PermissionResult =
+  | { behavior: "allow"; updatedInput?: Record<string, unknown>; updatedPermissions?: unknown[] }
+  | { behavior: "deny"; cancelled: true }
+  | { behavior: "deny"; by: "human"; why?: string }
+  | { behavior: "deny"; message: string };
 export type DecideOpts = { tool: string; toolUseID: string; signal: AbortSignal; title?: string; description?: string; suggestions?: unknown[]; blockedPath?: string; decisionReason?: unknown };
 
 /** Модуль Host. У имени запроса, кадра и ключа документа один хозяин: два — Host не стартует. */
@@ -139,8 +148,8 @@ export interface Module {
     state?(s: SessionApi, state: SessionState, was: SessionState): void | Promise<void>;
     /** сессии больше нет */
     removed?(callsign: string): void;
-    /** кадр «изменилось» от служб: что именно — ключи флота, настройка флота по имени */
-    changed?(what: string): void;
+    /** кадр «изменилось» от служб: вид из договора (CHANGED) и имя, если оно у вида есть, — ключ настройки, проект */
+    changed?(c: Changed): void;
     /** связь с флотом принята: объект машины ответил на приветствие — на старте и после каждого обрыва. Кадры «изменилось» за время обрыва
      *  не догоняются: то, что модуль держит из настроек флота, он перечитывает здесь */
     linked?(): void;
@@ -148,6 +157,12 @@ export interface Module {
   /** прошлое разговора, которого нет в памяти харнеса на этой машине: модуль берёт его из своего хранилища, кладёт на место и открывает сессию
    *  (host.open с memory); dry — только проверка папки. Хозяин один */
   source?(ask: OpenAsk, ctx: Ctx): Promise<{ callsign: string } | { check: OpenCheck }>;
+  /** окно счётчиков Host: take отдаёт окно и начинает новое — модуль зовёт его своим тактом. Ядро даёт take перед start; хозяин один */
+  window?(take: () => Window): void;
+  /** строка сессии в снимке посреднику — то, что о сессии знает хозяин пары «провайдер · модель»: готовая пара и место, которое помнит Host.
+   *  Синхронно и из записи сессии: снимок уходит первым делом при открытии канала. Пара ещё не известна — undefined: сессии в снимке нет.
+   *  Хозяин один */
+  proxied?(s: SessionApi): { pair: ProxyPair; seat?: ProxySession["seat"] } | undefined;
   /** что модуль отдаёт другим модулям этого Host */
   api?: unknown;
   start?(host: HostApi): void | Promise<void>;
@@ -175,21 +190,17 @@ export type OpenAsk = { source: OpenSource; spec: Partial<Spec>; dry?: boolean; 
 /** Host глазами модуля. */
 export interface HostApi {
   readonly machine: string;
-  readonly fleet: string;
-  /** адрес флота */
-  readonly base: string;
   readonly dataDir: string;
   /** папка журнала машины: строки Host, Keeper и держателей */
   readonly journalDir: string;
   readonly build: number;
-  readonly sdkVersion: string;
-  /** пропуск машины: заголовок сервера MCP и запросы службам */
-  readonly key: string;
   readonly log: Logger;
   readonly signal: AbortSignal;
-  /** Секрет, с которым прокси машины пускает названного: сессию — по позывному, разовый запуск — по его номеру, харнес с общим входом — по имени харнеса.
-   *  Вне машины он ничего не открывает; от пропуска машины не зависит. */
-  secret(name: string): string;
+  /** Адрес двери посредника машины: туда идут вызовы моделей разовых запусков. Канала с посредником нет — отказ no_proxy. */
+  door(): string;
+  /** Строка сессии в снимке посреднику изменилась (пара, место): снимок уходит заново; обещание — посредник его применил.
+   *  Канала нет или посредник не ответил за предел — отказ словом. */
+  proxied(): Promise<void>;
   session(callsign: string): SessionApi | undefined;
   sessions(): SessionApi[];
   open(spec: Spec, opts: OpenOpts): Promise<SessionApi>;
@@ -198,14 +209,13 @@ export interface HostApi {
   /** Прошлое разговора текстом — тому, кто открывает его другим харнесом (OpenOpts.history); upto — до какого места включительно.
    *  Записей нет ни на машине, ни в истории флота — отказ no_history. */
   past(talk: string, upto?: number): Promise<string>;
-  /** запрос договора: службе и объекту флота — POST, сессии и машине — у себя или через соединение. from — от чьего имени (сессия этой машины) */
+  /** запрос договора: службе и объекту флота — POST, сессии и машине — у себя или через соединение, посреднику машины — по каналу с ним.
+   *  from — от чьего имени (сессия этой машины) */
   call<D extends RequestDef<any, any>>(def: D, input: InputOf<D>, opts?: { from?: string; trace?: string }): Promise<OutputOf<D>>;
   /** кадр без ответа в соединение */
   emit(f: Frame): void;
   /** раздел модуля на машине */
   store<T>(): Store<T>;
-  /** настройка модуля из host.json */
-  config<T>(): T;
   /** команда claude */
   cli(args: string[], o?: { env?: Record<string, string>; input?: string }): Promise<{ code: number | null; out: string }>;
   /** модуль этого Host по имени: договор между модулями — его publicApi */
@@ -213,10 +223,10 @@ export interface HostApi {
   /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии (корень и пути от него; разговора ещё нет — пусто);
    *  place — место под память разговора id в рабочей папке cwd: туда её кладёт тот, кто берёт её из снимка; key — провайдер документа сессии,
    *  которая откроется на этой памяти: по нему ядро находит движок */
-  readonly memory: { of(s: SessionApi): { root: string; files: string[] }; place(id: string, cwd: string, key?: string): string };
+  readonly memory: { of(s: SessionApi): { root: string; files: string[] }; place(id: string, cwd: string, key?: string): string; drop(id: string, key?: string): void };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
-  /** счётчики Host за окно: сколько раз и сколько длилось */
+  /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает его хозяин — Module.window */
   readonly meter: Meter;
 }
 

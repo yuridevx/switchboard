@@ -1,15 +1,18 @@
 // GitHub для флота в коробке. Git — настоящий: репозиторий кусочков лежит на диске коробки, машины клонируют и отправляют как обычно —
 // адрес https://github.com/ подменяет настройка самого git (insteadOf) в его общем файле настроек, который коробка даёт машинам.
-// Токены приложения GitHub на раннере не получить, поэтому пять запросов API о них отвечает двойник; подпись приложения он сверяет по-настоящему.
+// Токены приложения GitHub на раннере не получить, поэтому на запросы API о них и о PR отвечает двойник; подпись приложения он сверяет по-настоящему.
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { listen } from "./double.mjs";
 
 /** Репозиторий кусочков коробки: владелец/имя, как на GitHub. */
 export const REPO = "box/pieces";
+/** PR этого репозитория у двойника: открытый и слитый. */
+export const PR_OPEN = 1, PR_MERGED = 2;
 /** Что в нём лежит: кусочек reviewer — ставит модель и несёт один скил; его ищут проверки «Новой сессии» и второй машины.
  *  Кусочек notes — с памятью: индекс и одна запись; его ищет проверка «память флота». */
 const FILES = {
@@ -76,11 +79,14 @@ export function serve(port, log = () => {}, state = "") {
         return send(404, { message: "Not Found" });
       }
     }
+    // PR репозитория токеном установки: открытый и слитый — их спрашивает «сдал» поста, который сдаёт работу PR
+    const pr = new RegExp(`^/repos/${REPO}/pulls/(\\d+)$`).exec(url.pathname)?.[1];
+    if (req.method === "GET" && pr && token?.startsWith("ghs_box_")) return [PR_OPEN, PR_MERGED].includes(Number(pr)) ? send(200, { number: Number(pr), merged: Number(pr) === PR_MERGED }) : send(404, { message: "Not Found" });
     if (!signedByApp(req)) return send(401, { message: "A JSON web token could not be decoded" });
     if (req.method === "GET" && url.pathname === "/app/installations") return send(200, [{ id: INSTALL }]);
     if (req.method === "GET" && url.pathname === `/repos/${REPO}/installation`) return send(200, { id: INSTALL });
     if (req.method === "POST" && url.pathname === `/app/installations/${INSTALL}/access_tokens`) return send(201, { token: "ghs_box_" + crypto.randomBytes(8).toString("hex"), expires_at: new Date(Date.now() + 3_600_000).toISOString() });
     send(404, { message: "Not Found" });
   });
-  return new Promise((done) => server.listen(port, "127.0.0.1", () => done(server)));
+  return listen(server, port);
 }

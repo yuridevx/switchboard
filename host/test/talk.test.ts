@@ -1,7 +1,8 @@
 // Эталоны записи разговора: сообщения процесса сессии становятся записями одной формы с местами подряд в файле разговора журнала машины.
 // Источник — дизайн «Gemini во флоте: один разговор, любые харнесы»: слово пользователя 2 дек. — «протокол записи истории универсальный с восстановлением».
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,6 +11,8 @@ import type { HostApi, Module } from "../src/core/contract.ts";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine, SHIP_MS, SHIP_RETRY_MS } from "../src/modules/machine/machine.ts";
 import { callEnd, stand, until, type Stand } from "../stand/index.ts";
+import { Disk } from "../src/core/store.ts";
+import { TalkLog } from "../src/core/talk.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -71,7 +74,7 @@ describe("запись разговора", () => {
     const caller: Module = { name: "stand-caller", start: (h) => void (host = h) };
     st = await stand({ modules: [chat(), caller] });
     await st.open("site");
-    const called = (account: string) => host.session("site@laptop")!.called({ account, status: 200 });
+    const called = (account: string) => host.session("site@laptop")!.called({ account });
     // ответ и конец его вызова: запись ответа встаёт, когда вызов кончился
     const answer = (n: number) => {
       st!.proc("site@laptop").send({ type: "assistant", uuid: `a${n}`, message: { id: `msg_${n}`, model: "claude-fable-5-2", content: [{ type: "text", text: `ответ ${n}` }] } });
@@ -98,7 +101,9 @@ describe("запись разговора", () => {
     const recs = st.kernel.disk.records().map((r) => ({ ...r, seq: 2 }));
     const home = st.home, holders = st.holders;
     await st.kernel.shutdown("подмена");
-    st.kernel.disk.saveRecords(recs);
+    const disk = new Disk(join(home, "store"));
+    for (const r of recs) disk.saveRecord(r);
+    disk.close();
     const next = await stand({ home, holders, modules: [chat()] });
     st = next;
     await until(() => next.kernel.sessions.get("site@laptop")?.state === "idle", "сессия поднята новым Host");
@@ -118,7 +123,7 @@ describe("запись разговора", () => {
       { type: "user", uuid: "s1", isCompactSummary: true, message: { role: "user", content: "Summary:\nговорили о шапке сайта" } },
     ], "");
     // сводка — только суть, без обёртки харнеса
-    expect(talk(st).map((r) => [r.kind, r.kind === "mark" ? r.what : "", r.kind === "mark" ? r.text : ""])).toEqual([["mark", "compact", "говорили о шапке сайта"], ["end", "", ""]]);
+    expect(talk(st).map((r) => [r.kind, r.kind === "mark" ? r.what : "", r.kind === "mark" && r.what === "compact" ? r.text : ""])).toEqual([["mark", "compact", "говорили о шапке сайта"], ["end", "", ""]]);
     const p = st.proc("site@laptop");
     p.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     await until(() => st!.kernel.sessions.get("site@laptop")!.state === "busy", "busy");
@@ -128,6 +133,24 @@ describe("запись разговора", () => {
     p.send({ type: "result", subtype: "error_max_turns", is_error: true, errors: ["предел шагов хода"], session_id: "s" });
     await until(() => talk(st!).length === 4, "конец хода с ошибкой записан");
     expect(talk(st).slice(2)).toMatchObject([{ kind: "end", stop: "interrupted" }, { kind: "end", stop: "error", why: "предел шагов хода" }]);
+  });
+
+  // чьё: факт — коробка CI, прогон 47270766285, разговор talk-175b34: сообщение «сейчас» пришло процессу, когда он уже начал следующий ход
+  // из своей очереди; процесс снял этот ход сам, итог — error_during_execution с terminal_reason aborted_streaming и текстом [ede_diagnostic]
+  it("ход, снятый самим процессом ради сообщения «сейчас», кончается «прерван»: прерывание называет итог, а не счёт запросов ядра", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site");
+    const p = st.proc("site@laptop");
+    p.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => st!.kernel.sessions.get("site@laptop")!.state === "busy", "busy");
+    // один запрос прерывания — один итог от процесса
+    expect((await st.request("session.call", { to: "site@laptop", method: "interrupt" })).ok).toBe(true);
+    await until(() => talk(st!).length === 1, "конец прерванного хода записан");
+    // следующий ход процесс начал и снял сам: ядро о втором прерывании не просило
+    p.send({ type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming", errors: ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"], session_id: "s" });
+    await until(() => talk(st!).length === 2, "конец снятого хода записан");
+    expect(p.interrupts).toBe(1);
+    expect(talk(st).map((r) => (r.kind === "end" ? [r.stop, r.why] : []))).toEqual([["interrupted", undefined], ["interrupted", undefined]]);
   });
 
   // эталон 4 дизайна: «отправка с места остановки» — чьё: слово пользователя 15 нояб. — «вся история в ClickHouse»; код — так едет журнал
@@ -203,6 +226,39 @@ describe("запись разговора", () => {
     expect(got.map((r) => (r.kind === "out" ? r.parts.map((p) => p.t).join() : r.kind))).toEqual(["think", "text"]);
     expect("usage" in got[0]!).toBe(false);
     expect(got[1]).toMatchObject({ usage: { in: 100, out: 57, cached: 5 } });
+  });
+
+  // один счёт на ответ модели — чьё: факт живой проверки 4 дек. (dev-win: 13 вызовов через прокси, 14 записей со счётом): процесс исполняет
+  // инструмент, не дожидаясь конца ответа, и результат первого вызова приходит между блоками того же ответа
+  it("результат инструмента пришёл между блоками одного ответа модели: счёт один — итоговый, у последней записи ответа; результат стоит после своего вызова", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    const begin = { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 5 };
+    const call = (n: number) => ({ type: "assistant", uuid: `a${n}`, message: { id: "msg_1", model: "claude-fable-5-2", usage: begin, content: [{ type: "tool_use", id: `toolu_${n}`, name: "Bash", input: { command: `echo ${n}` } }] } });
+    const result = (n: number) => ({ type: "user", uuid: `u${n}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${n}`, content: String(n) }] } });
+    proc.send(call(1));
+    proc.send(result(1));
+    proc.send(call(2));
+    proc.send(callEnd({ output_tokens: 57 }));
+    proc.send(result(2));
+    await proc.settle();
+    const got = talk(st);
+    expect(got.map((r) => (r.kind === "out" ? `call ${(r.parts[0] as { id: string }).id}` : r.kind === "tool" ? `tool ${r.id}` : r.kind))).toEqual(["call toolu_1", "tool toolu_1", "call toolu_2", "tool toolu_2"]);
+    expect(got.filter((r) => r.kind === "out" && r.usage).length).toBe(1);
+    expect(got[2]).toMatchObject({ usage: { in: 100, out: 57, cached: 5 } });
+  });
+
+  // то же у одиночного вызова — чьё: факт записи настоящего движка 0.3.332 (сценарий interrupt: результат раньше конца вызова)
+  it("результат инструмента пришёл раньше конца вызова модели: счёт записи ответа — итоговый, а не из начала ответа", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    proc.send({ type: "assistant", uuid: "a1", message: { id: "msg_1", model: "claude-fable-5-2", usage: { input_tokens: 100, output_tokens: 1 }, content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "echo 1" } }] } });
+    proc.send({ type: "user", uuid: "u1", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "1" }] } });
+    proc.send(callEnd({ output_tokens: 57 }));
+    await proc.settle();
+    const got = talk(st);
+    expect(got.map((r) => r.kind)).toEqual(["out", "tool"]);
+    expect(got[0]).toMatchObject({ usage: { in: 100, out: 57 } });
   });
 
   // дизайн, «Входящее»: служебные вставки харнеса — не реплики — чьё: код
@@ -406,5 +462,144 @@ describe("файл разговора и история флота", () => {
     } finally {
       await new Promise((r) => srv.close(r));
     }
+  });
+});
+
+// дизайн «Диск Host», блок «Разговор: файл — источник, индекс — производный»: эталоны «хвост», «счёт записей», «файла нет».
+// Чтение записи идёт по указателю базы Host; указатель строится из файла дня и по нему же сверяется.
+describe("индекс записей разговора", () => {
+  const CS = "site@laptop";
+  /** Файл дня разговора на машине: на стенде он один. */
+  const dayFile = (s: Stand) => join(s.home, "journal", readdirSync(join(s.home, "journal")).find((f) => TALK_FILE.test(f))!);
+  /** Один ход прошёл: в разговоре шесть записей. */
+  const turned = async () => {
+    const s = await stand({ modules: [chat()] });
+    st = s;
+    const { s: session } = await s.open("site");
+    await say(s, "раз");
+    await s.turn(CS, reply(s, 1));
+    return { s, id: session.rec.talk!, serial: session.rec.serial };
+  };
+  /** Прежний Host ушёл; между ним и новым с файлами машины делают between. */
+  const swap = async (s: Stand, between: () => void = () => {}) => {
+    const home = s.home, holders = s.holders;
+    await s.kernel.shutdown("подмена");
+    between();
+    const next = await stand({ home, holders, modules: [chat()] });
+    st = next;
+    await until(() => !!next.kernel.sessions.get(CS)?.live, "сессия поднята новым Host");
+    return next;
+  };
+
+  // эталон (е): место и длина указателя — в байтах — чьё: тикет «индекс записей разговора в базе Host»
+  it("запись с кириллицей читается по указателю: каждая запись файла — та же, что по месту в индексе", async () => {
+    const { s, id } = await turned();
+    const written = talk(s);
+    // указатель сам показывает на свою запись: чтение по нему перестройкой индекса не подменяется
+    const bytes = readFileSync(dayFile(s));
+    expect(s.kernel.disk.ptrs(id, 0).map((p) => JSON.parse(bytes.toString("utf8", p.pos, p.pos + p.len)))).toEqual(written);
+    expect(written.map((r) => s.kernel.talk.at(id, r.seq))).toEqual(written);
+    expect(s.kernel.talk.after(id, 2)).toEqual(written.slice(2));
+    expect(s.kernel.talk.find(id, (written[0] as { id: string }).id)).toBe(1);
+  });
+
+  // сверка чтения: прочитанное по указателю — не та запись — чьё: тикет
+  it("указатель показывает не на свою запись: чужая не отдаётся, индекс файла строится заново", async () => {
+    const { s, id } = await turned();
+    const [one, two] = s.kernel.disk.ptrs(id, 0);
+    s.kernel.disk.putPtr({ ...two!, seq: 1 });
+    expect(s.kernel.talk.at(id, 1)).toMatchObject({ seq: 1, kind: "in", text: "раз" });
+    expect(s.kernel.disk.ptr(id, 1)).toEqual(one);
+  });
+
+  // эталон (а) «хвост»: Host упал между записью в файл и указателем — чьё: тикет
+  it("в файл дописаны записи без указателей: после старта чтение их находит, следующая запись получает следующий номер", async () => {
+    const { s, id } = await turned();
+    const end = talk(s)[5]!;
+    const file = dayFile(s);
+    const next = await swap(s, () => appendFileSync(file, [7, 8].map((seq) => JSON.stringify({ ...end, seq, text: `хвост ${seq}` }) + "\n").join("")));
+    expect(next.kernel.talk.at(id, 8)).toMatchObject({ seq: 8, text: "хвост 8" });
+    await say(next, "два");
+    await next.turn(CS, reply(next, 2));
+    expect(talk(next).map((r) => r.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(next.kernel.talk.at(id, 9)).toMatchObject({ kind: "in", text: "два" });
+  });
+
+  // эталон (б): задача hostcore-talk-3 — оборванный хвост файла закрывается переводом строки — чьё: тикет
+  it("файл кончается недописанной строкой: следующая запись к ней не приклеивается и читается", async () => {
+    const { s, id } = await turned();
+    const file = dayFile(s);
+    const next = await swap(s, () => appendFileSync(file, `{"talk":"${id}","seq":7,"kind":"in","te`));
+    await say(next, "два");
+    await next.turn(CS, reply(next, 2));
+    // обрывок записью не стал: его номер достался следующей
+    expect(next.kernel.talk.at(id, 7)).toMatchObject({ kind: "in", text: "два" });
+    expect(next.kernel.talk.after(id, 0)!.map((r) => r.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  });
+
+  // эталон (в) «файла нет»: файл дня доставлен в историю и убран — чьё: тикет
+  it("файл дня удалён: чтение отвечает «на машине нет», строк индекса этого файла не остаётся", async () => {
+    const { s, id } = await turned();
+    expect(s.kernel.disk.ptrs(id, 0).length).toBe(6);
+    unlinkSync(dayFile(s));
+    expect(s.kernel.talk.at(id, 3)).toBeUndefined();
+    expect(s.kernel.talk.after(id, 0)).toBeNull();
+    expect(s.kernel.disk.ptrs(id, 0)).toEqual([]);
+    expect([...s.kernel.disk.talkFiles()]).toEqual([]);
+  });
+
+  // эталон (г) «счёт записей»: номер последней записи живёт в записи сессии — чьё: тикет
+  it("файл дня удалён, Host новый: следующая запись получает следующий номер, а не первый", async () => {
+    const { s, id } = await turned();
+    const file = dayFile(s);
+    const next = await swap(s, () => unlinkSync(file));
+    await say(next, "два");
+    await next.turn(CS, reply(next, 2));
+    expect(talk(next).map((r) => [r.talk, r.seq])).toEqual([7, 8, 9, 10, 11, 12].map((seq) => [id, seq]));
+  });
+
+  // эталон (д): Host упал между записью входящего в файл и операцией базы — чьё: тикет pmx6r0757-65, пункт 5: достройка восстанавливает
+  // только указатели; строку ввода снимает операция с курсором, когда кусок вывода придёт снова, — запись он узнает по источнику
+  it("входящее, найденное в хвосте файла: достройка ставит указатель с источником записи, строку ввода не трогает", async () => {
+    const { s, id, serial } = await turned();
+    const first = talk(s)[0]!;
+    s.proc(CS).send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => s.kernel.sessions.get(CS)?.state === "busy", "ход идёт");
+    const uuid = ((await s.request("message", { to: CS, text: "ещё" })).result as { uuid: string }).uuid;
+    expect(s.kernel.disk.inputs(serial).map(([i]) => i)).toEqual([uuid]);
+    const file = dayFile(s);
+    const src = { start: 1_796_300_000_000, seq: 99, i: 0 };
+    const next = await swap(s, () => appendFileSync(file, JSON.stringify({ ...first, seq: 7, id: uuid, text: "ещё", src }) + "\n"));
+    expect(next.kernel.disk.inputs(serial).map(([i]) => i)).toEqual([uuid]);
+    expect(next.kernel.talk.find(id, uuid)).toBe(7);
+    expect(next.kernel.talk.from(id, src)).toMatchObject({ seq: 7, id: uuid });
+    expect(next.kernel.talk.from(id, { ...src, i: 1 })).toBeUndefined();
+    expect(next.kernel.sessions.get(CS)!.rec.seq).toBe(7);
+  });
+});
+
+// чьё: тикет pmx6r0757-223 (hostcore-talk-4) — под хэшем лежит только целое содержимое
+describe("вложение записи", () => {
+  it("обрезанный файл под хэшем заменяется целым; обрывок оборванной записи под хэш не встаёт, повтор кладёт целое", () => {
+    const home = mkdtempSync(join(tmpdir(), "sb2-talk-"));
+    const disk = new Disk(join(home, "store"));
+    const log = new TalkLog(join(home, "journal"), disk);
+    const blobs = join(home, "journal", TALK_BLOBS);
+    mkdirSync(blobs, { recursive: true });
+    const body = Buffer.from("x".repeat(4096));
+    const hash = createHash("sha256").update(body).digest("hex");
+    // запись прежней сборки оборвалась посреди файла: под хэшем целого — обрезок
+    writeFileSync(join(blobs, hash), body.subarray(0, 100));
+    expect(log.blob(body)).toEqual({ hash, size: 4096 });
+    expect(readFileSync(join(blobs, hash)).equals(body)).toBe(true);
+    // запись оборвалась до переименования: обрывок лежит рядом, под хэшем ничего нет
+    const next = Buffer.from("y".repeat(4096));
+    const h2 = createHash("sha256").update(next).digest("hex");
+    writeFileSync(join(blobs, `${h2}.part`), next.subarray(0, 100));
+    expect(existsSync(join(blobs, h2))).toBe(false);
+    log.blob(next);
+    expect(readFileSync(join(blobs, h2)).equals(next)).toBe(true);
+    expect(readdirSync(blobs).sort()).toEqual([hash, h2].sort());
+    disk.close();
   });
 });

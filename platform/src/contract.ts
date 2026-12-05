@@ -3,22 +3,30 @@ import type { Frame, MachineRow, Reply, SessionRow, Who } from "@sb/protocol";
 
 export const ENTRYPOINT = "Platform";
 
+/** Слушатель рассылки: Host машины, её Keeper или открытая страница флота. */
+export type Audience = "host" | "keeper" | "page";
+
 export interface PlatformApi {
+  /** Флот заведён? Ответ — по списку флотов платформы; объект флота не трогается. Список не ответил — исключение, а не «нет». */
+  exists(fleet: string): Promise<boolean>;
   /** Кто пришёл. as — позывной сессии при пропуске машины: машина говорит за свои сессии. Отказ — словом. */
-  who(key: string, as?: string): Promise<Who | { error: string; why?: string }>;
+  who(key: string, as?: string): Promise<Who | { error: "bad_key" | "forbidden"; why?: string }>;
   /** Запрос объекту флота (invite, passes, revoke, whoami, people.*, project.*, fleet.list, consent; redeem — who null, флот берётся из приглашения).
    *  consent: вход платформы сам сверяет описание клиента OAuth по его адресу; адреса возврата в нём нет — отказ bad_client. */
   fleetCall(fleet: string, who: Who | null, frame: Frame): Promise<Reply>;
   /** Кадр сессии, машине или keeper: объект машины отдаёт его Host или Keeper. С id — ждёт ответ; без id — null. Машина не на связи — отказ offline. */
   deliver(fleet: string, frame: Frame): Promise<Reply | null>;
-  /** Кадр каждой машине флота: Host (role host) или Keeper. Ответ — имена машин, которым отдано. */
-  broadcast(fleet: string, frame: Frame, role: "host" | "keeper"): Promise<string[]>;
+  /** Кадр без адресата — названным слушателям флота: Host и Keeper каждой машины, открытым страницам. Только страницам — машины не трогаются.
+   *  Ответ — имена машин, которым отдано. */
+  broadcast(fleet: string, frame: Frame, to: Audience[]): Promise<string[]>;
   /** Открыта ли у человека страница. */
   online(fleet: string, person: string): Promise<boolean>;
   /** Живые из названных номеров пропусков: отозванных в ответе нет. */
   alive(fleet: string, kids: string[]): Promise<string[]>;
   /** Проход соединений /f/<флот> и /m/<флот>/<машина> от служб как есть. */
   fetch(request: Request): Promise<Response>;
+  /** Право запроса с пометкой ownerOnly: человек — владелец машины или админ флота. Годится — null; нет — причина отказа forbidden. */
+  ownerOnly(fleet: string, person: string, name: string, machine: string): Promise<string | null>;
   /** Машины флота. */
   machines(fleet: string): Promise<MachineRow[]>;
   /** Строки сессий флота: «идёт сейчас» в архиве, сессии на ключе, сводка здоровья. */

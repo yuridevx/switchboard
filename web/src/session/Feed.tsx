@@ -8,7 +8,7 @@ import {
 import { createContext, lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
 import { todoProgress, type MeState, type Part, type Row, type Task, type Todo, type Tool, type View } from "../chat/fold.ts";
-import { agentSteps, answeredWith, deniedWhy, editsOf, editStat, isAgent, isDenied, isShell, readText, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
+import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
 import { fleetTool } from "@sb/protocol";
@@ -40,7 +40,6 @@ export type FeedEnv = {
   /** номер вызова инструмента, который ждёт решения человека */
   waiting?: string;
   /** как звать отправителя: имя сессии из настроек */
-  name?(addr: string): string;
 };
 const Env = createContext<FeedEnv>({ canAct: false });
 export const FeedEnvProvider = Env.Provider;
@@ -88,7 +87,8 @@ function Asked({ tool }: { tool: Tool }) {
   return (
     <>
       {qs.map((q, i) => <Text key={i} size="sm">{q.question}</Text>)}
-      {tool.result?.error && !isDenied(tool) ? null : tool.result ? <Text size="sm" fw={600}>{isDenied(tool) ? `отклонено${deniedWhy(tool) ? `: ${deniedWhy(tool)}` : ""}` : `отвечено: ${answeredWith(tool).slice(0, 400)}`}</Text> : <Text size="sm" className="muted">ждёт ответа</Text>}
+      {tool.result?.error && !isDenied(tool) ? null : isDenied(tool) ? <Text size="sm" fw={600}>{`отклонено${tool.result?.why ? `: ${tool.result.why}` : ""}`}</Text>
+        : tool.answer ? <Text size="sm" fw={600}>{tool.answer.slice(0, 400)}</Text> : tool.result ? null : <Text size="sm" className="muted">ждёт ответа</Text>}
     </>
   );
 }
@@ -100,7 +100,8 @@ const Hint = ({ text }: { text: unknown }) => (text ? <div className="toolhint">
 function ToolBody({ tool, view }: { tool: Tool; view: View }) {
   const look = toolLook(tool);
   const input = tool.input ?? {};
-  const out = tool.result?.text;
+  // у отказа человека текст результата — слова харнеса модели, а не вывод: карточка называет отказ и причину
+  const out = isDenied(tool) ? undefined : tool.result?.text;
   const pics = tool.result?.pics ?? [];
   const [html, setHtml] = useState(false);
   let body: ReactNode;
@@ -121,13 +122,13 @@ function ToolBody({ tool, view }: { tool: Tool; view: View }) {
         <ErrorText tool={tool} />
       </>
     );
-  } else if (look.body === "read") body = out ? <Md text={"```" + (/\.(\w+)$/.exec(String(input.path ?? ""))?.[1] ?? "") + "\n" + readText(tool) + "\n```"} /> : null;
+  } else if (look.body === "read") body = out ? <Md text={"```" + (/\.(\w+)$/.exec(String(input.path ?? ""))?.[1] ?? "") + "\n" + out + "\n```"} /> : null;
   else if (look.body === "todos") body = <><TodoList todos={(input.todos as Todo[]) ?? []} /><ErrorText tool={tool} /></>;
   else if (look.body === "agent") body = <>{input.prompt && <pre>{String(input.prompt)}</pre>}<Rows rows={tool.steps} view={view} />{out && <Md text={out} />}</>;
   else if (look.body === "plan") body = <><Md text={String(input.plan ?? "")} /><ErrorText tool={tool} /></>;
   else if (look.body === "ask") body = <><Asked tool={tool} /><ErrorText tool={tool} /></>;
   else body = <>{look.body === "output" && <Hint text={input.prompt} />}{look.body === "plain" && Object.keys(input).length > 0 && <pre>{JSON.stringify(input, null, 2)}</pre>}{out && <pre>{out}</pre>}</>;
-  return <>{isDenied(tool) && look.body !== "ask" && <Text size="sm" fw={600}>Отклонено{deniedWhy(tool) ? `: ${deniedWhy(tool)}` : ""}</Text>}{body}{pics.map((f, i) => <Attachment key={i} file={f} md={(t) => <Md text={t} />} />)}</>;
+  return <>{isDenied(tool) && look.body !== "ask" && <Text size="sm" fw={600}>Отклонено{tool.result?.why ? `: ${tool.result.why}` : ""}</Text>}{body}{pics.map((f, i) => <Attachment key={i} file={f} md={(t) => <Md text={t} />} />)}</>;
 }
 
 /** Список дел. В доке над вводом он свёрнут до «N из M» и текущего дела и раскрывается списком. */
@@ -319,7 +320,7 @@ function Incoming({ r }: { r: Extract<Row, { k: "in" }> }) {
     <div className={`peer via-${r.via}`}>
       <Text size="xs" className="muted peer-from">
         {r.via === "session" ? <Icon name="messages-square" size={13} /> : null}
-        <span><span className="mono">{r.from ? (env.name?.(r.from) ?? r.from) : VIA[r.via]}</span>{r.from && r.via !== "session" ? ` · ${VIA[r.via]}` : ""}{r.at ? ` · ${r.at}` : ""}{r.state ? ` · ${QUEUE_NOTE[r.state]}` : ""}</span>
+        <span><span className="mono">{r.from ? r.from : VIA[r.via]}</span>{r.from && r.via !== "session" ? ` · ${VIA[r.via]}` : ""}{r.at ? ` · ${r.at}` : ""}{r.state ? ` · ${QUEUE_NOTE[r.state]}` : ""}</span>
       </Text>
       <div className={long && !whole ? "peer-clamp" : undefined}><Md text={r.text} /></div>
       {long && <button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "свернуть" : "показать всё"}</button>}
@@ -344,7 +345,7 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
   const env = useContext(Env);
   const [whole, setWhole] = useState(false);
   const look = PEER[r.kind ?? "message"] ?? PEER.message!;
-  const name = env.name?.(r.from) ?? r.from;
+  const name = r.from;
   const long = r.text.length > LONG;
   // вопрос отвечен, если в этом разговоре есть вызов инструмента answer с его номером
   const answered = r.kind === "question" && r.ref ? Object.values(view.tools).find((t) => fleetTool(t.name) === "answer" && t.input?.ask === r.ref) : undefined;

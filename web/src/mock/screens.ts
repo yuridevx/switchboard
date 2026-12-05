@@ -1,22 +1,22 @@
 // Мок флота — запросы экранов (кроме разговора): пропуска и люди, аккаунты, профили, архив, инциденты, правила прокси, связь с людьми, наблюдение.
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
-  type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type LogRow, type MachineRow, type ObsRow, type PassRow,
-  type PersonRow, type Piece, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, type AccountKind, type Channel } from "@sb/protocol";
+  type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, lineKind, type LogLine, type LogRow, type MachineRow, type ObsRow, type PassRow,
+  type AlertPrefs, type PersonRow, type Piece, type Prices, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, type AccountKind, type Channel } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
 export type MockCtx = {
   /** ручной порядок траты аккаунтов */ spend: { order: string[] | null };
   now: () => number; T: number; ME: string; MY_ADDR: string;
   machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; people: PersonRow[]; projects: Project[]; passes: PassRow[]; devices: DeviceRow[];
-  keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[];
+  keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[]; /** сессия архива идёт: по её постоянному номеру, как у архива */ liveOf(a: ArchSession): boolean;
   /** место точек сессии архива в разговоре флота, по точке */ places: Map<string, Array<{ talk: string; seq: number }>>;
-  prefs: Record<"me" | "fleet", Record<string, unknown>>; ledger: LedgerEvent[]; obs: ObsRow[];
-  archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => Array<{ t: number; part: string; level: "info" | "warn" | "error"; msg: string; machine: string; trace: string }>;
+  prefs: Record<string, unknown>; ledger: LedgerEvent[]; obs: ObsRow[];
+  archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => LogLine[];
   /** разговор сессии записями и запись в него: место записи ставит мок флота */
   talk: (c: string) => TalkRecord[]; /** разговор флота, который ведёт сессия */ talkOf: (c: string) => string; emit: (c: string, items: readonly Ev[]) => unknown;
   need: <T>(v: T | undefined, why: string) => T; mach: (f: Frame) => string; sess: (f: Frame) => { c: string; s: SessionRow };
-  delta: (d: object) => void; setRow: (c: string, patch: Partial<SessionRow> | null) => void;
+  delta: (d: object) => void; /** хозяин записей говорит страницам «изменилось» */ changed: (module: string) => void; setRow: (c: string, patch: Partial<SessionRow> | null) => void;
   row: (callsign: string, state: SessionRow["state"], project: string | undefined, r?: Record<string, unknown>) => SessionRow;
 };
 
@@ -55,7 +55,7 @@ export function applyRules(text: string, rules: Array<Partial<ProxyRule> & { nam
 export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> {
   /** к каким аккаунтам подключены проекты: «Исследования» — к аккаунту work, остальные берут любой */
   const routes: Array<{ project: string; accounts: string[]; strategy?: boolean }> = [{ project: "research", accounts: ["work@example.com"] }];
-  const { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, prefs, ledger, obs } = c;
+  const { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, ledger, obs } = c;
   const online = (m: string) => machines[m]?.online === true;
 
   /* ===== Данные в формах договора ===== */
@@ -65,7 +65,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
   }
   const devicesOf = (person: string) => passes.filter((p) => p.person === person).map((p) => ({ kid: p.kid, addr: p.addr, wait: p.wait, online: !!p.online, at: p.at, ...(p.seen ? { seen: p.seen } : {}) }));
   for (const k of keys) k.sessions = Object.values(sessions).filter((s) => (isAccount(k.protocol) ? s.account === k.name : s.spec.key === k.name)).length;
-  for (const a of archive) Object.assign(a, { live: !!sessions[a.callsign] && sessions[a.callsign].state !== "stopped", owner: machines[a.machine]?.owner ?? ME });
+  for (const a of archive) a.owner = machines[a.machine]?.owner ?? ME;
   const repos: Record<string, RepoClone[]> = {
     laptop: [
       { repo: "example/sb-base", state: "ok", dir: "~/.switchboard2/home/host/data/profiles/example--sb-base", at: T - 40_000 },
@@ -74,16 +74,16 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       { repo: "example/sb-research", state: "error", op: "clone", error: "нет доступа у приложения GitHub", at: T - 3 * HOUR },
     ],
   };
-  Object.assign(prefs.fleet, {
-    "proxy.rules": [
+  /** правила замены — запись службы rewrite, список целиком */
+  let rules: ProxyRule[] = [
       { name: "Внутренние адреса", on: true, scopes: ["user", "tool_result"], kind: "literal", unit: "match", action: "replace", pattern: "internal.example.com", replacement: "example.com" },
       { name: "Имена клиентов", on: true, scopes: ["user", "assistant", "tool_result"], kind: "regex", unit: "match", action: "replace", pattern: "ООО «[^»]+»", replacement: "ООО «Клиент»" },
       { name: "Номера карт", on: false, scopes: ["user", "tool_result"], kind: "regex", unit: "line", action: "delete", pattern: "\\b\\d{4} \\d{4} \\d{4} \\d{4}\\b", models: ["glm-*"] },
-    ] satisfies ProxyRule[],
-    "profiles.repos": ["example/sb-base", "example/sb-web", "example/sb-ops", "example/sb-research"],
-    prices: { "claude-fable": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 }, "claude-sonnet": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, glm: { input: 0.6, output: 2.2 } },
-    "obs.alerts": { min: 50 },
-  });
+  ];
+  /** записи служб-хозяев: репозитории кусочков — у GitHub, цены — у расхода, оповещения — у наблюдения */
+  let fleetRepos = ["example/sb-base", "example/sb-web", "example/sb-ops", "example/sb-research"];
+  let prices: Prices = { "claude-fable": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 }, "claude-sonnet": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, glm: { input: 0.6, output: 2.2 } };
+  let alerts: AlertPrefs = { min: 50 };
   let bot: { bot: string; on: boolean } = { bot: "switchboard_fleet_bot", on: true };
   const reports: Array<{ at: number; part: string; level: string; msg: string; who: string }> = [{ at: T - 26 * MIN, part: "host", level: "error", msg: "host-profiles: сведение example/sb-research не прошло: нет доступа", who: "@laptop" }];
 
@@ -193,7 +193,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     // история флота из ClickHouse: строки журналов машин, новые первыми
     "log.query": (f) => {
       const fit = moves.filter((l) => (!f.msg || l.msg.startsWith(f.msg)) && (!f.machine || l.machine === f.machine) && (!f.account || l.account === f.account) && (!f.session || l.session === f.session)).sort((x, y) => y.at - x.at);
-      return { lines: fit.slice(0, f.limit ?? 50), more: fit.length > (f.limit ?? 50) };
+      return { lines: fit.slice(0, f.limit ?? 50), cut: fit.length > (f.limit ?? 50) };
     },
         "keys.remove": (f) => {
       const on = Object.values(sessions).filter((s) => (s.spec.key === f.name || s.account === f.name) && s.state !== "stopped" && s.state !== "failed").map((s) => s.callsign);
@@ -252,7 +252,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     "points.save": (f) => {
       const { c: cs } = c.sess(f);
       if (f.move && Object.values(sessions).some((s) => s.spec.wing && s.callsign === cs)) throw new Refusal("has_wing", `${cs} ведёт ведомого: сначала снимите пару`);
-      const a = archive.find((x) => x.callsign === cs);
+      // точку кладёт сессия со своим номером: запись архива — её
+      const a = archive.find((x) => x.serial === sessions[cs]?.serial);
       // место точки в разговоре флота — его последняя запись на момент точки
       const place = { talk: c.talkOf(cs), seq: c.talk(cs).length };
       if (a) (a.points++, (a.last = now()), c.places.get(a.sid)?.push(place));
@@ -261,18 +262,18 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     },
     /** Реестр точек. С sid или talk — точки одной сессии архива и её строка; без них — сессии архива, новые первыми. Разговор сессии — тот, что она вела на последней точке. */
     "points.list": (f) => {
-      const seen = (a: ArchSession) => ({ ...a, live: !!sessions[a.callsign] && sessions[a.callsign].state !== "stopped", ...(c.places.get(a.sid)?.at(-1) ? { talk: c.places.get(a.sid)!.at(-1)!.talk } : {}) });
+      const seen = (a: ArchSession) => ({ ...a, live: c.liveOf(a), ...(c.places.get(a.sid)?.at(-1) ? { talk: c.places.get(a.sid)!.at(-1)!.talk } : {}) });
       const fresh = [...archive].sort((a, b) => b.last - a.last);
       if (f.sid || f.talk) {
         const s = f.sid ? c.need(archive.find((a) => a.sid === f.sid), `сессии ${f.sid} в архиве нет`) : fresh.find((a) => c.places.get(a.sid)?.some((p) => p.talk === f.talk));
         // у разговора сессии без архива точек нет: по talk это пустой ответ
-        if (!s) return { sessions: [], points: [], more: false };
+        if (!s) return { sessions: [], points: [], cut: false };
         const pts = c.archPoints(s);
-        return { sessions: [seen(s)], points: pts.map((p, i) => ({ ...p, ...(i < pts.length - 1 ? { until: p.at + 30 * DAY } : {}) })), more: false };
+        return { sessions: [seen(s)], points: pts.map((p, i) => ({ ...p, ...(i < pts.length - 1 ? { until: p.at + 30 * DAY } : {}) })), cut: false };
       }
       const limit = Math.min(f.limit ?? 50, 200);
       const found = fresh.filter((a) => (!f.machine || a.machine === f.machine) && (!f.since || a.last >= f.since) && (!f.before || a.last < f.before));
-      return { sessions: found.slice(0, limit).map(seen), more: found.length > limit };
+      return { sessions: found.slice(0, limit).map(seen), cut: found.length > limit };
     },
     "points.delete": (f) => {
       const i = archive.findIndex((a) => a.sid === f.sid);
@@ -284,24 +285,28 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
 
     /* журналы */
     "machine.journal": (f) => {
-      const kindOf = (l: { level: string; msg: string }) => (/сбой|вышел|failed/.test(l.msg) ? "stop" : /отказ|устарел/.test(l.msg) ? "refuse" : "note");
       const name = f.session ? String(f.session).split("@")[0] : "";
-      const all = c.journal(c.mach(f)).filter((l) => (!f.level || l.level === f.level) && (!f.part || l.part === f.part) && (!f.of || l.trace === f.of) && (!f.kind || kindOf(l) === f.kind) && (!f.since || l.t >= f.since) && (!name || l.msg.includes("сессия " + name)));
+      const all = c.journal(c.mach(f)).filter((l) => (!f.level || l.level === f.level) && (!f.part || l.part === f.part) && (!f.of || l.trace === f.of) && (!f.kind || lineKind(l) === f.kind) && (!f.since || l.t >= f.since) && (!name || l.msg.includes("сессия " + name)));
       const rest = f.before ? all.filter((l) => l.t < f.before) : all;
-      return { lines: rest.slice(0, f.limit ?? 40), more: rest.length > (f.limit ?? 40) };
+      return { lines: rest.slice(0, f.limit ?? 40), cut: rest.length > (f.limit ?? 40) };
     },
     "ledger.read": (f) => {
       const all = ledger.filter((e) => (!f.what || e.what.startsWith(f.what)) && (!f.machine || e.machine === f.machine));
-      if (f.after) return { events: all.filter((e) => e.at > f.after).reverse(), more: false };
+      if (f.after) return { events: all.filter((e) => e.at > f.after).reverse(), cut: false };
       const rest = f.before ? all.filter((e) => e.at < f.before) : all;
-      return { events: rest.slice(0, f.limit ?? 50), more: rest.length > (f.limit ?? 50) };
+      return { events: rest.slice(0, f.limit ?? 50), cut: rest.length > (f.limit ?? 50) };
     },
 
     /* правила прокси */
-    "rules.test": (f) => {
-      c.mach(f);
-      return applyRules(String(f.text), (f.rules as ProxyRule[] | undefined) ?? (prefs.fleet["proxy.rules"] as ProxyRule[]), f.scope ?? "user", f.model ?? "");
-    },
+    "repos.get": () => ({ repos: fleetRepos }),
+    "repos.set": (f) => ((fleetRepos = f.repos as string[]), {}),
+    "prices.get": () => ({ prices }),
+    "prices.set": (f) => ((prices = f.prices as Prices), {}),
+    "alerts.get": () => ({ set: alerts, defaults: { min: 50, offline: 10 } }),
+    "alerts.set": ({ type: _t, id: _i, ...set }) => ((alerts = set as AlertPrefs), {}),
+    "rewrite.get": () => ({ rules }),
+    "rewrite.set": (f) => ((rules = f.rules as ProxyRule[]), {}),
+    "rules.test": (f) => applyRules(String(f.text), (f.rules as ProxyRule[] | undefined) ?? rules, f.scope ?? "user", f.model ?? ""),
 
     /* связь с людьми */
     "reach.key": () => ({ key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" }),

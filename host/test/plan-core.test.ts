@@ -2,10 +2,10 @@
 // Источник свойств — закрытый список веток восстановления и «система ловит» из устава; «чьё: код» помечено у теста.
 import { rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Refusal, sessionStop } from "@sb/protocol";
+import { Ready, Refusal, sessionStop, shellInfo } from "@sb/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Module } from "../src/core/contract.ts";
-import { FakeHolders, stand, until, type Stand } from "../stand/index.ts";
+import { FakeHolders, serialOf, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -44,12 +44,13 @@ describe("план v2: запуск Host", () => {
   });
 
   // устав: «система ловит» — останавливает и пишет в журнал с причиной
-  it("процесс у держателя без сессии убит, в журнале orphan_kill с позывным", async () => {
+  it("процесс у держателя без сессии убит, в журнале orphan_kill с номером сессии из записи о процессе", async () => {
     const holders = new FakeHolders();
     const ghost = await holders.addProcess("ghost@laptop");
-    st = await stand({ holders });
+    // в базе есть своя сессия: пустая база при живых процессах — отказ старта, а не снятие (эталон 4 хранилища)
+    st = await stand({ holders, sessions: [{ callsign: "own@laptop", stopped: true }] });
     expect(ghost.alive).toBe(false);
-    expect(logged("orphan_kill")[0]).toMatchObject({ callsign: "ghost@laptop" });
+    expect(logged("orphan_kill")[0]).toMatchObject({ serial: serialOf("ghost@laptop") });
     expect(String(logged("orphan_kill")[0]!.why)).toContain(String(ghost.pid));
   });
 
@@ -75,6 +76,23 @@ describe("план v2: запуск Host", () => {
     expect(st.error).toBeDefined();
     expect(st.journal().filter((l) => l.word === "check_failed").some((l) => String(l.why).includes("bad") && String(l.why).includes("порт занят"))).toBe(true);
     expect(st.link.state).toBe("closed");
+    expect(st.said).toEqual([]);
+  });
+
+  // чьё: дизайн «Host и Keeper», блок «„Готов“ говорит сама часть» (совет согласен) — «готов» о самой машине, без связи с облаком
+  it("«готов»: одна строка договора с номером сборки и pid — после старта модулей, до соединения с флотом и запуска сессий", async () => {
+    let started = false;
+    const slow: Module = { name: "slow", async start() { await Promise.resolve(); started = true; } };
+    const seen: boolean[] = [];
+    const watch: Module = { name: "watch", start() { seen.push(started); } };
+    st = await stand({ modules: [slow, watch], sessions: [{ callsign: CS }] });
+    expect(seen).toEqual([true]);
+    expect(st.said).toEqual([{ line: { type: "ready", part: "host", build: 1, pid: process.pid }, linked: false, procs: [] }]);
+    expect(Ready.parse(st.said[0]!.line)).toEqual(st.said[0]!.line);
+    // сессия и соединение — после строки
+    await until(() => st!.kernel.sessions.get(CS)!.state === "idle", "site idle");
+    expect([...st.holders.procs.keys()]).toEqual([CS]);
+    expect(st.link.state).toBe("open");
   });
 
   it("вклад модуля в запуск одной сессии бросил — она failed с именем модуля в строке, вторая поднята", async () => {
@@ -95,7 +113,8 @@ describe("план v2: процесс сессии", () => {
     const opening = st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } }, PULT);
     await until(() => st!.holders.procs.get(CS)?.failInit && st!.holders.procs.get(CS)!.initializes === 1, "молчащий процесс");
     st.clock.advance(60_000);
-    expect(await opening).toMatchObject({ ok: false, error: "open_failed" });
+    // сессия создана: открытие отвечает позывным и тем, что не вышло (hostcore-kernel-7)
+    expect(await opening).toMatchObject({ ok: true, result: { callsign: CS, failed: expect.stringContaining("процесс не поднялся") } });
     expect(logged("initialize_late")[0]).toMatchObject({ callsign: CS });
     expect(st.holders.ops.some((o) => o.op === "kill" && o.id === CS)).toBe(true);
     const s = st.kernel.sessions.get(CS)!;
@@ -128,13 +147,13 @@ describe("план v2: процесс сессии", () => {
   });
 
   // устав: «процесс claude умер — один resume, второй сбой до готовности — failed»
-  it("session.open: процесс вышел до готовности — open_failed, сессия в картине делает один resume; второй сбой — failed", async () => {
+  it("session.open: процесс вышел до готовности — ответ с позывным и причиной, сессия в картине делает один resume; второй сбой — failed", async () => {
     st = await stand();
     st.holders.failInitNext = 2;
     const opening = st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } }, PULT);
     await until(() => st!.holders.procs.get(CS)?.initializes === 1, "первый процесс");
     st.holders.procs.get(CS)!.exit(1, "упал до готовности");
-    expect(await opening).toMatchObject({ ok: false, error: "open_failed" });
+    expect(await opening).toMatchObject({ ok: true, result: { callsign: CS, failed: expect.stringContaining("упал до готовности") } });
     const s = st.kernel.sessions.get(CS)!;
     await until(() => st!.holders.spawns.length === 2 && st!.holders.procs.get(CS)?.initializes === 1, "resume");
     st.holders.procs.get(CS)!.exit(1, "упал снова");
@@ -163,7 +182,7 @@ describe("план v2: стоп и старт сессии", () => {
     const sid = lead.rec.sessionId;
     expect(await st.request("session.stop", { to: "lead@laptop" }, PULT)).toMatchObject({ ok: true });
     expect([lead.state, wing.state, lead.rec.stopped]).toEqual(["stopped", "stopped", true]);
-    expect(st.holders.procs.has("lead@laptop")).toBe(false);
+    expect(st.holders.procs.get("lead@laptop")?.alive ?? false).toBe(false);
     expect(await st.request("session.start", { to: "lead@laptop" }, PULT)).toMatchObject({ ok: true });
     await until(() => lead.state === "idle" && wing.state === "idle", "пара запущена");
     expect((st.sdk.last("lead@laptop")!.options as any).resume).toBe(sid);
@@ -188,6 +207,8 @@ describe("план v2: стоп и старт сессии", () => {
     st = await stand();
     const { s } = await st.open("site");
     await st.request("session.stop", { to: CS }, PULT);
+    // держатель уходит, когда хозяин подтвердил выход
+    await until(() => !st!.holders.procs.has(CS), "держатель остановленного процесса вышел");
     st.holders.failInitNext = 2;
     const starting = st.request("session.start", { to: CS }, PULT);
     await until(() => st!.holders.procs.get(CS)?.initializes === 1, "первый процесс");
@@ -210,6 +231,49 @@ describe("план v2: стоп и старт сессии", () => {
     const ops = st.holders.ops.filter((o) => o.id === CS).map((o) => o.op);
     expect([ops.at(-1), ops.includes("kill")]).toEqual(["close_input", false]);
     expect(s.state).toBe("stopped");
+  });
+
+  // чьё: задача качества hostcore-kernel-2 — запрос модуля к своей машине начат так же, как запрос из соединения
+  it("остановка Host: запрос модуля к своей машине доведён до stop модулей", async () => {
+    const order: string[] = [];
+    let release = () => {};
+    let host: Parameters<NonNullable<Module["start"]>>[0] | undefined;
+    const slow: Module = {
+      name: "host-shell",
+      requests: { "shell.info": () => new Promise((r) => (release = () => (order.push("ответ"), r({ os: "linux", shells: [], home: "/" })))) },
+      stop: () => void order.push("stop host-shell"),
+    };
+    const asker: Module = { name: "asker", start: (h) => void (host = h), stop: () => void order.push("stop asker") };
+    st = await stand({ modules: [slow, asker] });
+    const asking = host!.call(shellInfo, { to: "@laptop" });
+    const down = st.kernel.shutdown("SIGTERM");
+    await until(() => st!.clock.pending().includes(30_000), "остановка ждёт начатое");
+    expect(order).toEqual([]);
+    release();
+    expect(await asking).toMatchObject({ os: "linux" });
+    await down;
+    expect(order).toEqual(["ответ", "stop asker", "stop host-shell"]);
+    expect(st.exits).toEqual([0]);
+  });
+
+  // чьё: задача качества hostcore-kernel-3 — остановка во время старта модулей: старт возвращается, соединение не открывается
+  it("остановка во время start модуля: start() вернулся, соединение не открыто, сессии не запущены", async () => {
+    let entered = false;
+    const slow: Module = { name: "slow", start: () => new Promise<void>(() => void (entered = true)) };
+    st = await stand({ modules: [slow], sessions: [{ callsign: CS }], start: false });
+    let connects = 0;
+    const connect = st.link.connect;
+    st.link.connect = (o) => (connects++, connect(o));
+    const starting = st.kernel.start();
+    await until(() => entered, "start модуля идёт");
+    const down = st.kernel.shutdown("SIGTERM");
+    await starting;
+    await down;
+    expect(connects).toBe(0);
+    expect(st.holders.spawns).toEqual([]);
+    expect(st.said).toEqual([]);
+    expect(logged("ready")).toEqual([]);
+    expect(st.exits).toEqual([0]);
   });
 
   // устав: «не успела — жёсткий выход, это ожидаемая ветка»

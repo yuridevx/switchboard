@@ -1,6 +1,6 @@
 // Договор машины — одно описание для Go и TypeScript: рукопожатие соединения, слова, такт, план, состояние Keeper, строка «готов»,
 // запись о процессе, кадры держателя и постоянный номер сессии. Go-код Keeper и держателя порождает из него tools/build/contract.mjs
-// (keeper/wire_gen.go); эталонные байты и сценарии для тестов обеих сторон — protocol/golden/wire.json.
+// (пакет keeper/wire); эталонные байты и сценарии для тестов обеих сторон — protocol/golden/wire.json.
 import { z } from "zod";
 import { PING_MS } from "./client.ts";
 import { MAX_FRAME, PROTO, READ_MS, STOP_WORDS, WORDS } from "./frame.ts";
@@ -17,16 +17,23 @@ export const newSerial = (): string => "s-" + crypto.randomUUID();
    Клиент первым шлёт hello; объект машины отвечает hello.ok — только после него соединение принято. Ответа нет за READ_MS — соединение
    закрыто, новое после паузы. Закрытие словом из STOP_WORDS — не переподключаться. Такт: текст "ping" раз в PING_MS, ответ "pong". */
 
-export const Hello = z.object({ type: z.literal("hello"), proto: z.int(), key: z.string(), role: z.enum(["page", "host", "keeper", "watch"]), as: z.string().optional() });
+export const Hello = z.object({ type: z.literal("hello"), proto: z.int(), key: z.string(), role: z.enum(["page", "host", "keeper", "watch"]) });
 export const HelloOk = z.object({ type: z.literal("hello.ok"), addr: z.string() });
 
 /* ===== План машины =====
-   Прежние поля (build, host, keeper) читает прежний Keeper: иначе ему нечем прочитать план и обновиться. Они уходят, когда во флоте
-   ноль машин с таким Keeper, — счёт ведёт агент. Новые: rev — ревизия назначения, от 1 (Keeper отбрасывает только ответ с rev строго
-   меньше виденной этим его запуском); parts — части машины по отпечатку, каждая называет программы,
-   которые ей нужны; programs — эти программы под ОС машины. В новых полях ссылок нет: ссылку Keeper просит в момент скачивания. */
+   Прежние поля (build, host, keeper) читает прежний Keeper: иначе ему нечем прочитать план и обновиться. Переход: Keeper, который
+   читает части, называет это в вопросе о плане (parts) — ему каталог отдаёт назначенную сборку с частями; вопрос без поля получает
+   мост — ту же сборку только прежними полями: host — её архив Host, keeper — её файл Keeper, build — номер сборки, где этот файл
+   собран (его называет сам файл, и прежний Keeper сверяет им подмену себя). Прежний Keeper ставит Host и подменяет себя; новый
+   спрашивает уже с полем и получает части. Закрепление машины на сборке без частей отдаёт план этой сборки при любом вопросе.
+   Поле parts в вопросе, мост и прежние поля плана уходят, когда во флоте ноль машин с Keeper без поля, —
+   счёт ведёт агент (машины не на связи, закреплённые на сборке без частей, — в этом счёте). Новые: rev — имя назначения, растёт при каждом назначении; Keeper называет исполненную;
+   parts — части машины по отпечатку, каждая называет программы, которые ей нужны; programs — эти программы под ОС машины. В новых полях
+   ссылок нет: ссылку Keeper просит в момент скачивания. Файл части host и файл программы — архив tar.gz (у программы в нём файл
+   <имя>[.exe]), файл части keeper — сам файл Keeper; sha256 — содержимого файла. */
 
-export const PlanFile = z.object({ url: z.string(), sha256: z.string() });
+/** sha256 не пуст: Keeper сверяет им и скачанное, и метку готовой сборки на диске — план без него он не исполняет */
+export const PlanFile = z.object({ url: z.string(), sha256: z.string().min(1) });
 export const MachinePart = z.enum(["keeper", "host", "proxy"]);
 export const ProgramName = z.enum(["node", "claude", "agy", "holder"]);
 export const PlanPart = z.object({
@@ -54,7 +61,8 @@ export type Plan = z.infer<typeof Plan>;
 /* ===== Состояние Keeper и строка «готов» ===== */
 
 export const MachinePartState = z.enum(["none", "installing", "started", "ready", "stopping", "failed"]);
-export const MachinePartStatus = z.object({ name: MachinePart, state: MachinePartState, build: z.int(), why: z.string().optional(), since: z.int(), pid: z.int().optional() });
+/** print — отпечаток кода части из плана с частями, которым она поставлена; у части, поставленной планом прежних полей, его нет */
+export const MachinePartStatus = z.object({ name: MachinePart, state: MachinePartState, build: z.int(), print: z.string().optional(), why: z.string().optional(), since: z.int(), pid: z.int().optional() });
 export const KeeperState = z.object({
   build: z.int(),
   host: z.object({ build: z.int(), state: z.enum(["running", "stopped", "failed", "updating"]), why: z.string().optional(), since: z.int().optional(), pid: z.int().optional() }),
@@ -63,22 +71,31 @@ export const KeeperState = z.object({
   plan: z.int().optional(),
   pid: z.int().optional(),
   parts: z.array(MachinePartStatus).optional(),
+  /** rev последнего плана, все части которого встали при этом запуске Keeper: Host этого плана сказал «готов». После перезапуска Keeper
+   *  её нет, пока он не исполнит план снова */
+  rev: z.int().optional(),
 });
 
 /** Строка «готов»: часть машины пишет её одной строкой JSON в свой stdout, когда готова работать; до неё часть — «запущена». */
 export const Ready = z.object({ type: z.literal("ready"), part: MachinePart, build: z.int(), pid: z.int() });
+export type Ready = z.infer<typeof Ready>;
 
 /* ===== Запись о процессе =====
-   procs/<id>.json пишет держатель о себе и убирает, когда выходит; запись — копия, источник — процесс у ОС.
+   Запись procs/<id>.json пишет держатель о себе и убирает, когда выходит; запись — копия, источник — процесс у ОС. Имена файлов — PROC_FILES.
    boot — метка загрузки ОС: непрозрачная строка, сравнивается на равенство; считает её только код Go, Host получает от Keeper при запуске.
-   start — время создания процесса держателя по ОС, мс.
-   Читают запись двояко. Кто только сверяет (Keeper перед чисткой программ): boot равен нынешнему и у ОС есть процесс holder с тем же
-   временем создания; к держателю он не подключается — подключение вытесняет хозяина. Кто забирает соединение (хозяин): boot равен
-   нынешнему, ключ принят и приветствие назвало те же pid и start. Несошедшаяся запись пропускается со строкой журнала.
+   start — метка старта держателя: время по его часам при старте, мс эпохи; непрозрачна, сравнивается только на равенство, с ОС не сверяется.
+   Замок записи — файл-сосед с меткой старта в имени: держатель берёт на нём исключительный замок ОС до записи о себе и держит до выхода;
+   имя с меткой старта — чтобы прежний держатель того же id, ждущий хозяина, не мешал новому. Свой файл замка держатель убирает при выходе.
+   Читают запись двояко. Кто только сверяет (Keeper перед чисткой): boot равен нынешнему и замок записи занят: его держит живой держатель;
+   ни pid, ни времени создания у ОС он не спрашивает и к держателю не подключается — подключение вытесняет хозяина. Кто забирает соединение
+   (хозяин): boot равен нынешнему, ключ принят и приветствие назвало те же pid и start. Несошедшаяся запись пропускается со строкой журнала.
    Свою запись убирает держатель, и только если в файле всё ещё его holder и start: под тем же id мог встать новый. Запись с чужой
-   меткой загрузки доказуемо мертва: её убирает один читатель — Keeper. Он же убирает запись нынешней загрузки, если у ОС нет
-   процесса holder с этим временем создания (держатель убит и не убрал за собой), — пока в файле те же holder и start. Папку программы держит только запись,
-   прошедшая сверку. */
+   меткой загрузки доказуемо мертва: её убирает один читатель — Keeper. Он же убирает запись нынешней загрузки, если замок записи взялся
+   (держатель убит и не убрал за собой): под взятым замком — запись, пока в файле те же holder и start, затем файл замка. Файл
+   замка без записи не трогает никто: так выглядит и держатель, который стартует. Папку программы держит только запись, прошедшая сверку. */
+
+/** Имена файлов записи о процессе в папке procs: запись и её замок; в скобках — поля записи. Имя складывает только порождённое из этой строки. */
+export const PROC_FILES = { record: "{id}.json", lock: "{id}.{start}.lock" } as const;
 
 export const ProcRecord = z.object({
   /** чья: "host", "proxy" или номер сессии */
@@ -161,7 +178,7 @@ export const HOLD_WORDS = {
 export const HoldKey = z.object({ proto: z.int(), key: z.string() });
 export const HoldGreet = z.object({
   proto: z.int(),
-  /** pid процесса, который держит, и время создания процесса держателя — те же, что в записи о процессе */
+  /** pid процесса, который держит, и метка старта держателя — те же, что в записи о процессе */
   pid: z.int(),
   start: z.int(),
   /** последний подтверждённый кусок вывода и последний кусок ввода, принятый держателем */
@@ -236,7 +253,7 @@ export function holdFrames(on: (type: string, data: Uint8Array) => void): (chunk
 
 /** Курсор хранит каждый хозяин, который переживает свой перезапуск, — и Host, и Keeper (для вывода Host): Keeper пишет {start, seen} в своё
  *  состояние до ack, иначе после его смены держатель Host назовёт acked > 0, курсора не окажется — и это lost.
- *  Курсор хозяина: start — старт держателя, чьи куски он читает; seen — последний обработанный кусок. Обработан ли кусок, решает только
+ *  Курсор хозяина: start — метка старта держателя, чьи куски он читает; seen — последний обработанный кусок. Обработан ли кусок, решает только
  *  сохранённый курсор: кусок после него приходит снова, и хозяин доделывает недописанное (записи разговора узнаёт по источнику {start, seq, i}),
  *  затем одной операцией кладёт остальные последствия и курсор — и подтверждает. */
 export type HoldCursor = { start: number; seen: number };
@@ -290,6 +307,8 @@ export const GO = {
   words: { Word: Object.keys(WORDS), HoldWord: Object.keys(HOLD_WORDS) },
   /** списки слов */
   lists: { StopWords: [...STOP_WORDS] },
+  /** имена файлов из полей структуры: функции <Группа><Имя>(запись) */
+  names: { ProcFile: { of: "ProcRecord", files: PROC_FILES } },
   structs: { Hello, HelloOk, PlanFile, PlanPart, PlanProgram, Plan, MachinePartStatus, KeeperState, Ready, ProcRecord, HoldKey, HoldGreet, HoldExit },
   enums: { MachinePart, ProgramName, MachinePartState },
 } as const;

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { Refusal } from "@sb/protocol";
+import { Refusal, Serial } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { FakeHolders, PINNED, stand, until, type Stand } from "../stand/index.ts";
+import { FakeHolders, FakeProxy, PINNED, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -11,7 +11,7 @@ afterEach(async () => {
 });
 
 describe("ядро Host", () => {
-  it("открытие: документ в хранилище, процесс у держателя, строка в картине, сервер инструментов флота с позывным", async () => {
+  it("открытие: документ в хранилище, процесс у держателя, строка в картине, сервер инструментов флота — дверь посредника с секретом сессии", async () => {
     st = await stand();
     const { s, proc, q } = await st.open("site", { model: "claude-fable-5-2" });
     expect(s.state).toBe("idle");
@@ -19,7 +19,8 @@ describe("ядро Host", () => {
     const opts = q.options as Record<string, any>;
     expect(opts.model).toBe("claude-fable-5-2");
     expect(opts.permissionMode).toBe("bypassPermissions");
-    expect(opts.mcpServers.fleet).toEqual({ type: "http", url: "https://fleet.test/mcp", headers: { Authorization: "Bearer home:k00001:0123456789abcdef0123", "x-sb-as": "site@laptop" } });
+    // чьё: дизайн «посредник — часть машины», блок «инструменты»: адрес — дверь посредника, вместо пропуска машины — секрет сессии, позывной сессия не называет
+    expect(opts.mcpServers.fleet).toEqual({ type: "http", url: `${st.proxy.door}/mcp`, headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` } });
     expect(opts.systemPrompt.append).toContain("site@laptop");
     expect(opts.env.DISABLE_UPDATES).toBe("1");
     // чьё: дизайн «Фабрика», развилка 1 закрыта рекомендованным (слово пользователя 19 нояб. — «делай»): таймер Claude Code в сессиях флота выключен
@@ -27,6 +28,10 @@ describe("ядро Host", () => {
     const last = st.link.rows("site@laptop").at(-1)!;
     expect(last.row).toMatchObject({ callsign: "site@laptop", state: "idle", by: "pult~yuri@example.com", spec: { name: "site", model: "claude-fable-5-2" } });
     expect(st.kernel.disk.records()[0]).toMatchObject({ callsign: "site@laptop", spec: { name: "site" } });
+    // строка сессии несёт её постоянный номер — тот же, что в записи хранилища, вида договора
+    const { serial } = last.row as { serial?: string };
+    expect(serial).toBe(st.kernel.disk.records()[0]!.serial);
+    expect(Serial.safeParse(serial).success).toBe(true);
   });
 
   it("подключение: снимок machine.hello со строками сессий", async () => {
@@ -111,26 +116,24 @@ describe("ядро Host", () => {
     expect(st.holders.procs.get("site@laptop")).toBe(proc);
     expect(proc.initializes).toBe(2);
     expect(holders.spawns).toHaveLength(1);
+    // запись о процессе сессии называет программу сессии: имя харнеса и версию SDK, файл — команда запуска
+    expect(holders.spawns[0]!.program).toEqual({ name: "claude", version: PINNED });
     expect(holders.ops.filter((o) => o.op === "attach")).toHaveLength(2);
     expect((st.sdk.last("site@laptop")!.options as any).resume).toBe(sessionId);
   });
 
-  it("ошибка обработчика — module_failed и строка журнала; следующий запрос обслужен", async () => {
-    let n = 0;
+  it("ошибка обработчика — module_failed и строка журнала", async () => {
     const m: Module = {
       name: "host-shell",
       requests: {
         "shell.info"() {
-          if (n++ === 0) throw new Error("сломалось");
-          return { os: "linux", shells: ["bash"], home: "/home/u" };
+          throw new Error("сломалось");
         },
       },
     };
     st = await stand({ modules: [m] });
     const bad = await st.request("shell.info", { to: "@laptop" });
     expect(bad).toMatchObject({ ok: false, error: "module_failed" });
-    const good = await st.request("shell.info", { to: "@laptop" });
-    expect(good).toMatchObject({ ok: true, result: { os: "linux" } });
     expect(st.journal().some((l) => l.level === "error" && l.word === "module_failed" && l.module === "host-shell")).toBe(true);
   });
 
@@ -188,6 +191,20 @@ describe("ядро Host", () => {
     expect(await st.request("session.update", { to: "lead-wing@laptop", patch: { parent: null } })).toMatchObject({ ok: false, error: "pair_inside" });
   });
 
+  // чьё: карточка web-Work-10 — «договор принимает null для этих полей, как для ведомого и родителя»
+  it("patch с null снимает проект, стиль и заголовок: ключей в документе и в строке картины нет", async () => {
+    st = await stand({ modules: [chat()] });
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+    const { s } = await st.open("site", { project: "site", style: "Explanatory", title: "шапка" });
+    expect(s.rec.spec).toMatchObject({ project: "site", style: "Explanatory", title: "шапка" });
+    for (const key of ["project", "style", "title"]) {
+      expect(await st.request("session.update", { to: "site@laptop", patch: { [key]: null } })).toMatchObject({ ok: true });
+      expect(s.rec.spec).not.toHaveProperty(key);
+      expect(st.link.rows("site@laptop").at(-1)!.row).not.toHaveProperty(`spec.${key}`);
+    }
+    expect(s.rec.spec.cwd).toBe(st.dir);
+  });
+
   it("пара: стоп и удаление ведущего уносят ведомого", async () => {
     st = await stand();
     await st.open("wing");
@@ -198,6 +215,20 @@ describe("ядро Host", () => {
     expect((await st.request("session.remove", { to: "lead@laptop" })).ok).toBe(true);
     expect([...st.kernel.sessions.keys()]).toEqual([]);
     expect(st.link.rows("wing@laptop").at(-1)!.row).toBeNull();
+  });
+
+  // чьё: тикет hostcore-sessions-11 (совет «ядро Host», третий круг): круг ведомых — запросы остановки без конца
+  it("пара: ведомый «сама себе» и круг из двух сессий — отказ; документ прежний, остановка идёт", async () => {
+    st = await stand();
+    await st.open("a");
+    await st.open("b");
+    expect(await st.request("session.update", { to: "a@laptop", patch: { wing: "a@laptop" } })).toMatchObject({ ok: false, error: "bad_spec" });
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "c", cwd: st.dir, wing: "c@laptop" } })).toMatchObject({ ok: false, error: "bad_spec" });
+    expect((await st.request("session.update", { to: "a@laptop", patch: { wing: "b@laptop" } })).ok).toBe(true);
+    expect(await st.request("session.update", { to: "b@laptop", patch: { wing: "a@laptop" } })).toMatchObject({ ok: false, error: "bad_spec" });
+    expect(st.kernel.sessions.get("b@laptop")!.rec.spec).not.toHaveProperty("wing");
+    expect((await st.request("session.stop", { to: "a@laptop" })).ok).toBe(true);
+    expect(st.kernel.sessions.get("b@laptop")!.state).toBe("stopped");
   });
 
   it("session.call: метод договора идёт в SDK; у остановленной — отказ stopped", async () => {

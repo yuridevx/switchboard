@@ -3,8 +3,8 @@
 // пара: ведущая читает историю ведомого, сжимает и откатывает его инструментами и получает вести; разговоры папки.
 // Части (SB2_PART): rewind — откат и очистка одной сессии; pair — ведущая и ведомый.
 import type { InRecord, TalkRecord } from "@sb/protocol";
-import { check } from "./harness.mjs";
-import { say, tool, turn as script } from "./turn.mjs";
+import { check, Failed } from "./harness.mjs";
+import { said, say, tool, turn as script } from "./turn.mjs";
 
 await check(async (t: any) => {
   const stepRewind = t.only("rewind"), stepPair = t.only("pair");
@@ -38,18 +38,18 @@ await check(async (t: any) => {
     u1 = await write("один\n", "одна строка");
     u2 = await write("один\nдва\n", "две строки");
     u3 = await write("один\nдва\nтри\n", "три строки");
-    const text = await s.file("note.txt");
-    if (!/три/.test(text)) throw new Error("файл после трёх ходов: " + JSON.stringify(text));
+    let text = "";
+    await t.wait("файл после трёх ходов на диске машины", async () => /три/.test((text = await s.file("note.txt"))), () => "файл: " + JSON.stringify(text));
     return `людских сообщений ${(await humans(s)).length}, файл: ${flat(text)}`;
   });
 
   await stepRewind("показ: записи и файлы до отката, ничего не тронуто", async () => {
     const before = (await records(s)).length;
     const r = await t.must("session.rewind", { to: s.callsign, upto: u3, files: true, dry: true });
-    if (r.nofiles) throw new Error("снимка файлов нет: " + r.nofiles);
-    if (!r.cut || !r.files?.length || r.text === undefined) throw new Error("показ: " + JSON.stringify(r));
-    if ((await records(s)).length !== before || !/три/.test(await s.file("note.txt"))) throw new Error("показ тронул разговор или файл");
-    return `уйдёт записей ${r.cut}, файлов ${r.files.length}, текст «${r.text.slice(0, 30)}…»`;
+    if (r.nofiles) throw new Failed("снимка файлов нет: " + r.nofiles);
+    if (!r.gone || !r.files?.length || r.text === undefined) throw new Failed("показ: " + JSON.stringify(r));
+    if ((await records(s)).length !== before || !/три/.test(await s.file("note.txt"))) throw new Failed("показ тронул разговор или файл");
+    return `уйдёт записей ${r.gone}, файлов ${r.files.length}, текст «${r.text.slice(0, 30)}…»`;
   });
 
   // откат отвечает после дела: файлы возвращены, сессия поднята на обрезанном разговоре, в разговоре — отметка «открыт до записи перед сообщением»
@@ -57,23 +57,23 @@ await check(async (t: any) => {
     const before = (await humans(s)).length;
     const r = await t.must("session.rewind", { to: s.callsign, upto: u3, files: true });
     const text = await s.file("note.txt");
-    if (/три/.test(text) || !/два/.test(text)) throw new Error("файл не вернулся: " + JSON.stringify(text));
+    if (/три/.test(text) || !/два/.test(text)) throw new Failed("файл не вернулся: " + JSON.stringify(text));
     const after = await humans(s);
-    if (after.length !== before - 1 || after.some((e) => e.id === u3)) throw new Error(`в разговоре людских сообщений ${after.length}, было ${before}`);
+    if (after.length !== before - 1 || after.some((e) => e.id === u3)) throw new Failed(`в разговоре людских сообщений ${after.length}, было ${before}`);
     const rs = await records(s);
     const mark = rs.find((x) => x.kind === "mark" && x.what === "open" && x.way === "own" && typeof x.upto === "number" && /Откат к/.test(x.text ?? ""));
-    if (!mark) throw new Error(`отметки отката в разговоре нет; ${kinds(rs)}`);
+    if (!mark) throw new Failed(`отметки отката в разговоре нет; ${kinds(rs)}`);
     await t.wait("сессия с тем же позывным свободна", async () => (await s.row())?.state === "idle");
-    return `ушло ${r.cut}, файл: ${flat(text)}, людских сообщений ${before} → ${after.length}`;
+    return `ушло ${r.gone}, файл: ${flat(text)}, людских сообщений ${before} → ${after.length}`;
   });
 
   await stepRewind("второй откат подряд с файлами — к более раннему сообщению: файл вернулся 2 раза из 2", async () => {
     const r = await t.must("session.rewind", { to: s.callsign, upto: u2, files: true });
     const text = await s.file("note.txt");
-    if (/два|три/.test(text) || !/один/.test(text)) throw new Error("файл не вернулся: " + JSON.stringify(text));
+    if (/два|три/.test(text) || !/один/.test(text)) throw new Failed("файл не вернулся: " + JSON.stringify(text));
     const after = await humans(s);
-    if (after.length !== 1) throw new Error(`людских сообщений ${after.length}, ждали 1`);
-    return `ушло ${r.cut}, файл: ${flat(text)}`;
+    if (after.length !== 1) throw new Failed(`людских сообщений ${after.length}, ждали 1`);
+    return `ушло ${r.gone}, файл: ${flat(text)}`;
   });
 
   await stepRewind("обрезка переживает остановку и запуск сессии до первого нового хода", async () => {
@@ -83,29 +83,33 @@ await check(async (t: any) => {
     await t.must("session.start", { to: s.callsign });
     await s.idle();
     const n = (await humans(s)).length;
-    if (n !== 1) throw new Error(`после перезапуска людских сообщений ${n}, ждали 1`);
+    if (n !== 1) throw new Failed(`после перезапуска людских сообщений ${n}, ждали 1`);
     return "людских сообщений 1";
   });
 
-  await stepRewind("сессия после отката помнит оставшееся и не помнит ушедшее", async () => {
-    // в разговоре после отката остался один вызов Write из трёх: модель считает их по тому разговору, который получила
+  // что модель помнит, называет только она сама: утверждение — за двойником, он считает вызовы по запросу, который получил.
+  // На флоте шаг утверждает состояние: ход на обрезанном разговоре принят и кончен
+  await stepRewind("ход после отката принят и кончен; за двойником модели — она помнит оставшееся и не помнит ушедшее", async () => {
+    // в разговоре после отката остался один вызов Write из трёх
     const reply = await s.turn(script(say("вызовов Write в разговоре: {вызовов Write}")));
-    if (!/разговоре: 1(?!\d)/.test(reply.text.toLowerCase())) throw new Error("ответ: " + reply.text.slice(0, 160));
+    if (reply.end.stop !== "done") throw new Failed("конец хода после отката: " + JSON.stringify(reply.end).slice(0, 160));
+    if (!t.lacks("mind")) return `ход кончен на месте ${reply.end.seq}`;
+    if (!/разговоре: 1(?!\d)/.test(reply.scripted.toLowerCase())) throw new Failed("ответ: " + reply.scripted.slice(0, 160));
     return "вызовов Write в разговоре: 1";
   });
 
   await stepRewind("откат «только разговор»: файл на диске прежний", async () => {
     const u = await write("четыре\n", "четыре");
-    if (!/четыре/.test(await s.file("note.txt"))) throw new Error("ход не записал файл");
+    await t.wait("ход записал файл на диск машины", async () => /четыре/.test(await s.file("note.txt")));
     const r = await t.must("session.rewind", { to: s.callsign, upto: u });
-    if (!/четыре/.test(await s.file("note.txt"))) throw new Error("файл изменился при откате без файлов");
-    if ((await humans(s)).some((e) => e.id === u)) throw new Error("сообщение осталось в разговоре");
-    return `ушло ${r.cut}, файл прежний`;
+    if (!/четыре/.test(await s.file("note.txt"))) throw new Failed("файл изменился при откате без файлов");
+    if ((await humans(s)).some((e) => e.id === u)) throw new Failed("сообщение осталось в разговоре");
+    return `ушло ${r.gone}, файл прежний`;
   });
 
   await stepRewind("сообщения с таким номером нет — отказ not_found, сессия работает", async () => {
     const r = await t.call("session.rewind", { to: s.callsign, upto: "00000000-0000-4000-8000-000000000000" });
-    if (r.ok || r.error !== "not_found") throw new Error("ответ: " + (r.ok ? "ok" : r.error));
+    if (r.ok || r.error !== "not_found") throw new Failed("ответ: " + (r.ok ? "ok" : r.error));
     await s.idle();
     return "idle";
   });
@@ -113,7 +117,7 @@ await check(async (t: any) => {
   await stepRewind("очистка: история пуста, сессия та же", async () => {
     await t.must("session.rewind", { to: s.callsign });
     await cleared(s);
-    if ((await humans(s)).length) throw new Error("в очищенном разговоре остались сообщения человека");
+    if ((await humans(s)).length) throw new Failed("в очищенном разговоре остались сообщения человека");
     await s.idle();
     return `записей ${(await records(s)).length}`;
   });
@@ -129,7 +133,7 @@ await check(async (t: any) => {
     await lead.turn(script(tool("mcp__fleet__message", { to: wing.callsign, text: script(say(word)) }), say("жду итога"), ...then));
     await t.wait(`ведущая приняла итог ведомого «${word}»`, async () => {
       const rs = await records(lead);
-      const at = rs.findIndex((r) => r.kind === "in" && r.from === wing.callsign && r.tag?.kind === "result" && r.text.toLowerCase().includes(word.toLowerCase()));
+      const at = rs.findIndex((r) => r.kind === "in" && r.from === wing.callsign && r.tag?.kind === "result" && said(r.text, word));
       return at >= 0 && rs.slice(at + 1).some((r) => r.kind === "end");
     });
   };
@@ -137,15 +141,15 @@ await check(async (t: any) => {
   await stepPair("пара: ведущая сжимает и откатывает ведомого инструментами и получает вести", async () => {
     lead = await t.session({ name: "rwlead", pair: true });
     wing = lead.wing;
-    await exchange("готов", say("принято", "придёт итог ведомого"));
+    await exchange("ready-" + t.tag, say("принято", "придёт итог ведомого"));
     await lead.turn(script(tool("mcp__fleet__session_history", { to: wing.callsign }), tool("mcp__fleet__session_call", { to: wing.callsign, method: "compact" }), tool("mcp__fleet__session_rewind", { to: wing.callsign }), say("ведомый прочитан, сжат и очищен")));
     await cleared(wing);
     // барьер вместо паузы: следующий итог ведомого идёт ведущей той же дорогой, что и вести, — весть об очистке, будь она, пришла бы раньше него
-    const mark = "барьер-" + t.tag;
+    const mark = "barrier-" + t.tag;
     await exchange(mark);
     const got = await fromWing();
     // ведущая сама сжала и очистила ведомого: ответ инструмента она уже получила, вестей об этом нет
-    if (got.some((p) => p.kind === "news")) throw new Error("ведущей пришла весть о том, что она сделала сама: " + got.find((p) => p.kind === "news")!.text.slice(0, 80));
+    if (got.some((p) => p.kind === "news")) throw new Failed("ведущей пришла весть о том, что она сделала сама: " + got.find((p) => p.kind === "news")!.text.slice(0, 80));
     return `от ведомого у ведущей: ${got.map((p) => p.kind).join(", ")}`;
   });
 
@@ -168,7 +172,7 @@ await check(async (t: any) => {
       return n.slice(before).some((x) => x.includes("очищен")) ? n : undefined;
     });
     const extra = got.slice(before).filter((x) => !x.includes("очищен"));
-    if (extra.length) throw new Error("сжатие ведомого дало ведущей весть: " + extra[0]!.slice(0, 80));
+    if (extra.length) throw new Failed("сжатие ведомого дало ведущей весть: " + extra[0]!.slice(0, 80));
     await cleared(wing);
     return `вестей ${got.length - before}: ${got.at(-1)!.slice(0, 60)}`;
   });
@@ -193,7 +197,7 @@ await check(async (t: any) => {
 
   await stepPair("метод вне закрытого списка от сессии — отказ; от человека — проходит", async () => {
     const r = await t.call("session.call", { to: wing.callsign, method: "permissionRules" });
-    if (!r.ok) throw new Error("человеку отказано: " + r.error);
+    if (!r.ok) throw new Failed("человеку отказано: " + r.error);
     return "человеку — ok (отказ сессии закреплён тестом Host)";
   });
 });

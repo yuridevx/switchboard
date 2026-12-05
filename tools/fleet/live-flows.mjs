@@ -2,7 +2,7 @@
 // В браузере на 1440 и 390: шаги открываются страницами с адресом, «Назад» браузера возвращает на экран, окон поверх экрана нет.
 // Части (SB2_PART): rest — флоу; people — галочка проекта в «Людях»: смена состава проекта рвёт соединения всех страниц человека, поэтому идёт одна.
 import path from "node:path";
-import { check } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 
 // окно — видимое; скрытый список выпадающего поля окном не считается
 const overlays = '[role="dialog"]:visible, .mantine-Modal-root:visible, .mantine-Drawer-root:visible, .mantine-Popover-dropdown:not(.mantine-Select-dropdown):visible';
@@ -41,36 +41,36 @@ await check(async (t) => {
       } catch (e) {
         // ожидание обвязки называет себя само; у ожидания страницы причина — в журнале действия браузера
         if (!String(e?.message ?? "").includes("\n")) throw e;
-        throw new Error(await why(e));
+        throw new Failed(await why(e));
       }
       const over = await page.locator(overlays).count();
-      if (over) throw new Error(`окон поверх экрана: ${over} · ${await page.locator(overlays).first().evaluate((e) => e.outerHTML.slice(0, 240))}`);
+      if (over) throw new Failed(`окон поверх экрана: ${over} · ${await page.locator(overlays).first().evaluate((e) => e.outerHTML.slice(0, 240))}`);
     });
     const rest = on(stepRest), people = on(stepPeople);
     const shot = (name) => page.screenshot({ path: path.join(t.shots(), `${w}-${name}.png`) });
-    const at = (re) => page.waitForFunction((s) => new RegExp(s).test(location.hash), re.source);
+    const at = (re) => t.wait(`адрес страницы — ${re.source}`, () => page.evaluate((s) => new RegExp(s).test(location.hash), re.source));
     const heading = (name) => page.getByRole("heading", { name }).first();
-    const title = (name) => heading(name).waitFor();
+    const title = (name) => t.wait(`заголовок «${name}»`, () => heading(name).isVisible());
     // страница шага закрыта: адрес от неё очищен и её самой нет
-    const closed = () => page.waitForFunction(() => !/do=/.test(location.hash) && !document.querySelector("[data-step]"));
+    const closed = () => t.wait("страница шага закрыта: адрес очищен", () => page.evaluate(() => !/do=/.test(location.hash) && !document.querySelector("[data-step]")));
     /** Переход на экран: новый экран встал (его элемент на месте) и его чтения ответили — знак aria-busy="false" у области экрана.
      *  reload — экран с загрузки страницы: без прочитанного раньше. */
     const open = async (hash, ready, reload = false) => {
       await page.goto(`${t.base}/#${hash}`);
       if (reload) await page.reload();
-      await ready.waitFor();
-      await page.locator('.screen[aria-busy="false"]').waitFor({ state: "attached" });
+      await t.wait(`экран ${hash}: его элемент на месте`, () => ready.isVisible());
+      await t.wait(`экран ${hash} прочитан`, () => page.locator('.screen[aria-busy="false"]').count());
     };
 
     await rest("новая сессия — страница", async () => {
       await page.getByRole("button", { name: "Новая сессия" }).first().click();
       await at(/^#\/new/); await title("Новая сессия"); await shot("new");
-      await page.goBack(); await page.waitForFunction(() => !location.hash.startsWith("#/new"));
+      await page.goBack(); await t.wait("адрес ушёл с новой сессии", () => page.evaluate(() => !location.hash.startsWith("#/new")));
     });
     await rest("найти — страница", async () => {
       await open("/find", heading("Найти"));
       await page.getByRole("textbox", { name: "Найти" }).fill("машин");
-      await page.getByRole("option").first().waitFor(); await shot("find");
+      await t.wait("варианты поиска", () => page.getByRole("option").first().isVisible()); await shot("find");
     });
     await rest("добавить машину — шаг и назад", async () => {
       const add = page.getByRole("button", { name: /Добавить машину/ });
@@ -83,14 +83,14 @@ await check(async (t) => {
       await open("/fleet/accounts", page.locator("[data-card=accounts]"));
       // форма — страница шага со своим адресом: на экран с кнопками возвращает «Назад» браузера
       await page.getByRole("button", { name: "Добавить аккаунт" }).first().click();
-      await at(/do=account/); await page.getByLabel("Почта аккаунта").waitFor(); await page.getByLabel("Токен", { exact: true }).waitFor(); await shot("account-new");
+      await at(/do=account/); await t.wait("поле «Почта аккаунта»", () => page.getByLabel("Почта аккаунта").isVisible()); await t.wait("поле «Токен»", () => page.getByLabel("Токен", { exact: true }).isVisible()); await shot("account-new");
       await page.goBack(); await closed();
       await open("/fleet/providers", page.locator("[data-card=providers]"));
       await page.getByRole("button", { name: "Добавить провайдера" }).first().click();
-      await at(/do=key/); await page.getByLabel("Протокол").first().waitFor(); await shot("provider-new");
+      await at(/do=key/); await t.wait("поле «Протокол»", () => page.getByLabel("Протокол").first().isVisible()); await shot("provider-new");
       await page.goBack(); await closed();
-      if (await page.getByRole("button", { name: "+ очередь" }).count()) throw new Error("на экране осталась кнопка очереди");
-      if (!page.url().endsWith("#/fleet/providers")) throw new Error("адрес экрана: " + page.url());
+      if (await page.getByRole("button", { name: "+ очередь" }).count()) throw new Failed("на экране осталась кнопка очереди");
+      if (!page.url().endsWith("#/fleet/providers")) throw new Failed("адрес экрана: " + page.url());
     });
     await rest("пригласить устройство — форма, затем ссылка", async () => {
       const name = `flowtest${w}${t.tag}`;
@@ -135,12 +135,12 @@ await check(async (t) => {
       // человека или последнюю папку машины — папку соседней проверки, — и выбор кусочков идёт за её сессией, пока та живёт
       const cwd = `${await t.tmp()}/new-${t.tag}`;
       await open(`/new?machine=${t.machine}&cwd=${encodeURIComponent(cwd)}`, page.getByLabel("Размышлять перед ответом"));
-      if (await page.getByRole("button", { name: /Скрыть настройки|Модель, аккаунт/ }).count()) throw new Error("настройки спрятаны");
+      if (await page.getByRole("button", { name: /Скрыть настройки|Модель, аккаунт/ }).count()) throw new Failed("настройки спрятаны");
       // кусочки машины берут из репозитория на GitHub
       if (!t.lacks("github")) {
-        if (await page.getByLabel("reviewer", { exact: true }).isChecked()) throw new Error("в своей папке без соседей кусочек reviewer отмечен до нажатия");
+        if (await page.getByLabel("reviewer", { exact: true }).isChecked()) throw new Failed("в своей папке без соседей кусочек reviewer отмечен до нажатия");
         await page.getByText("reviewer", { exact: true }).click();
-        await page.locator('[aria-label="Что ставят кусочки"]').getByText("claude-opus-5-5").waitFor();
+        await t.wait("модель кусочка reviewer в «Что ставят кусочки»", () => page.locator('[aria-label="Что ставят кусочки"]').getByText("claude-opus-5-5").isVisible());
       }
       await shot("new-flat");
     });
@@ -168,24 +168,24 @@ await check(async (t) => {
         await t.wait("страница снова на связи с новой картиной", () => fresh.done);
         await t.wait(`галочка ${want ? "стоит" : "снята"}`, async () => (await box.isChecked()) === want);
       }
-      if (await page.evaluate(() => window.__offline)) throw new Error("полоса «нет связи» показалась");
+      if (await page.evaluate(() => window.__offline)) throw new Failed("полоса «нет связи» показалась");
     });
     if (!t.lacks("clickhouse")) await rest("ClickHouse — состояние в «Наблюдении»", async () => {
       await open("/observe/analytics", page.getByText(/^отвечает · /));
-      await page.getByText("записей разговоров").waitFor(); await shot("clickhouse");
+      await t.wait("строка «записей разговоров»", () => page.getByText("записей разговоров").isVisible()); await shot("clickhouse");
     });
     await rest("чипы документа — под полем ввода", async () => {
       await open("/work/" + (await own()), page.locator(".composer-opts").getByRole("button", { name: "Режим" }));
-      if (await page.locator(".conv-head").getByRole("button", { name: "Модель" }).count()) throw new Error("чипы остались в шапке");
+      if (await page.locator(".conv-head").getByRole("button", { name: "Модель" }).count()) throw new Failed("чипы остались в шапке");
       await shot("chips");
     });
     if (w > 860) await rest("вид списка — окошко, список меняется сразу", async () => {
       const look = page.getByRole("button", { name: "Вид списка" });
       await open("/work", look);
       await look.click();
-      await page.getByLabel("Время").waitFor();
-      if (/do=look/.test(page.url())) throw new Error("вид списка открылся страницей");
-      await shot("look"); await look.click(); await page.getByLabel("Время").waitFor({ state: "hidden" });
+      await t.wait("окошко вида списка открыто", () => page.getByLabel("Время").isVisible());
+      if (/do=look/.test(page.url())) throw new Failed("вид списка открылся страницей");
+      await shot("look"); await look.click(); await t.wait("окошко вида списка закрыто", () => page.getByLabel("Время").isHidden());
     });
     await rest("клавиши — страница", async () => open("/keys", heading("Клавиши")));
   }

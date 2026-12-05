@@ -1,0 +1,171 @@
+// Программы машины — Node, claude, agy и держатель (holder): одно место закрепления версий и источников и один вид поставки.
+// Программа приходит на машину планом, отдельно от сборки: архив tar.gz с одним файлом <имя>[.exe], отпечаток — sha256 архива; Keeper
+// кладёт её в <папка флота>/programs/<имя>/<версия>/. Сборщик качает выпуск у издателя потоком, сверяет отпечатком издателя и
+// перекладывает в этот вид; готовые архивы лежат в кэше сборщика (SB2_PROGRAMS или ~/.cache/switchboard/programs) — второй раз издателя
+// не спрашивают. Версия claude — версия SDK из host/package.json, источник — пакет платформы по записи package-lock.json; версия agy — из
+// договора (ANTIGRAVITY.version); Node — 24.x не ниже 24.0: встроенная база Host. Держатель — наша программа: издателя нет, сборщик
+// собирает её из keeper/holder; версия — отпечаток её кода, одна на обе системы: код не менялся — файл на машинах прежний.
+import { execFile } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import zlib from "node:zlib";
+import { ANTIGRAVITY } from "@sb/protocol";
+
+/** Системы, под которые собирается поставка: платформа Node → ОС и процессор в словах каталога. */
+export const PLATFORMS = { "linux-x64": { os: "linux", arch: "amd64" }, "win32-x64": { os: "windows", arch: "amd64" } };
+/** Платформа этого компьютера. */
+export const OWN = `${process.platform}-${process.arch}`;
+
+const NODE = {
+  version: "24.23.0",
+  // https://nodejs.org/dist/v<версия>/SHASUMS256.txt
+  sha256: { "linux-x64": "87245483164e626bcc267117435d5642609c53df37a26cc51d9545cc9956b49a", "win32-x64": "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25" },
+};
+// выпуск agy: адрес несёт версию и номер выпуска — манифест официального установщика (https://antigravity.google/cli/install.sh) на 2 дек. 2026
+const AGY = {
+  release: "5241614164164608",
+  sha512: {
+    "linux-x64": "eeaee801572073a8fa8c1b9faaac62fd2d7e9b76e8b9bd27d5f14707cfa5c64ee8661e08e57ebba8a25efe0714c5fe9d029a29e0412c352eb6714c9699d1fb35",
+    "win32-x64": "635c1024383e3779f3590a0e4462bc9ff1585c2eec4d6090f60ae5652f3a3b72d176449fbb064ec303e8c5df8785f8c7296fa85744ec929af334075b55f9b824",
+  },
+};
+const FETCH_MS = 30 * 60_000; // предел скачивания выпуска: сотни мегабайт
+const GO_MS = 10 * 60_000; // предел сборки программы держателя
+const UNPACK_MS = 5 * 60_000; // предел распаковки
+
+const exe = (name, platform) => name + (platform.startsWith("win32") ? ".exe" : "");
+
+/** Версия SDK Host: она же версия программы claude. */
+export const sdkVersion = (root) => JSON.parse(fs.readFileSync(path.join(root, "host/package.json"), "utf8")).dependencies["@anthropic-ai/claude-agent-sdk"];
+
+// переводы строк исходников на Windows и Linux разные: в отпечаток идут строки, а не байты файла
+export const lines = (s) => s.replace(/\r\n/g, "\n");
+
+/** Отпечаток исходников Go: файлы names от папки dir — имя с прямой чертой и строки файла, по порядку имён. */
+export function sourcePrint(dir, names) {
+  const h = crypto.createHash("sha256");
+  for (const name of [...names].sort()) {
+    h.update(name);
+    h.update(lines(fs.readFileSync(path.join(dir, name), "utf8")));
+  }
+  return h.digest("hex");
+}
+
+/** Исходники программы держателя: пакет keeper/holder и пакеты модуля keeper, которые он ввозит, — по строкам import, вглубь; go.mod и go.sum. */
+export function holderSources(root) {
+  const keeper = path.join(root, "keeper");
+  const names = ["go.mod", "go.sum"], seen = new Set(), queue = ["holder"];
+  while (queue.length) {
+    const pkg = queue.pop();
+    if (seen.has(pkg)) continue;
+    seen.add(pkg);
+    for (const f of fs.readdirSync(path.join(keeper, pkg)).filter((n) => n.endsWith(".go") && !n.endsWith("_test.go"))) {
+      names.push(`${pkg}/${f}`);
+      for (const m of fs.readFileSync(path.join(keeper, pkg, f), "utf8").matchAll(/"switchboard\/keeper\/([\w/]+)"/g)) queue.push(m[1]);
+    }
+  }
+  return names;
+}
+
+/** Версия программы держателя: отпечаток её кода. Годится в имя папки. */
+export const holderVersion = (root) => sourcePrint(path.join(root, "keeper"), holderSources(root)).slice(0, 16);
+
+/** Закрепление: программа под каждую систему — откуда взять, чем сверить (отпечаток издателя) и какой файл архива издателя нужен
+ *  (member; нет — выпуск и есть файл программы). agy — версия и выпуск одной записью, адреса обеих систем строятся из неё.
+ *  holder — без издателя: go — папка модуля и пакет, из которых сборщик собирает файл под систему. */
+export function pins(root, agy = { version: ANTIGRAVITY.version, ...AGY }) {
+  const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8")).packages;
+  const sdk = sdkVersion(root);
+  const holder = holderVersion(root);
+  const agyBase = `https://storage.googleapis.com/antigravity-public/antigravity-cli/${agy.version}-${agy.release}`;
+  return Object.keys(PLATFORMS).flatMap((platform) => {
+    const win = platform.startsWith("win32");
+    const pkg = lock[`node_modules/@anthropic-ai/claude-agent-sdk-${platform}`];
+    if (!pkg || pkg.version !== sdk || !pkg.integrity?.startsWith("sha512-")) throw new Error(`package-lock.json: пакета claude ${sdk} под ${platform} с отпечатком sha512 нет`);
+    return [
+      { name: "node", version: NODE.version, platform, hash: { alg: "sha256", hex: NODE.sha256[platform] },
+        ...(win ? { url: `https://nodejs.org/dist/v${NODE.version}/win-x64/node.exe` } : { url: `https://nodejs.org/dist/v${NODE.version}/node-v${NODE.version}-${platform}.tar.gz`, member: `node-v${NODE.version}-${platform}/bin/node` }) },
+      { name: "claude", version: sdk, platform, url: pkg.resolved, hash: { alg: "sha512", hex: Buffer.from(pkg.integrity.slice(7), "base64").toString("hex") }, member: `package/${exe("claude", platform)}` },
+      { name: "agy", version: agy.version, platform, hash: { alg: "sha512", hex: agy.sha512[platform] },
+        ...(win ? { url: `${agyBase}/windows-x64/cli_windows_x64.exe` } : { url: `${agyBase}/linux-x64/cli_linux_x64.tar.gz`, member: "antigravity" }) },
+      { name: "holder", version: holder, platform, go: { dir: path.join(root, "keeper"), pkg: "./holder" } },
+    ];
+  });
+}
+
+/** Папка кэша сборщика. */
+export const cacheDir = () => process.env.SB2_PROGRAMS ?? path.join(os.homedir(), ".cache", "switchboard", "programs");
+const sha256File = async (file) => {
+  const h = crypto.createHash("sha256");
+  await pipeline(fs.createReadStream(file), h);
+  return h.digest("hex");
+};
+const systemTar = () => (process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe") : "tar");
+
+/** Архив одного вида: tar.gz с одним файлом name, права 0755, время 0. */
+async function packOne(file, name, out) {
+  const size = fs.statSync(file).size;
+  const head = Buffer.alloc(512);
+  const field = (at, len, text) => head.write(text, at, len, "latin1");
+  field(0, 100, name);
+  field(100, 8, "0000755\0");
+  field(108, 8, "0000000\0");
+  field(116, 8, "0000000\0");
+  field(124, 12, size.toString(8).padStart(11, "0") + "\0");
+  field(136, 12, "00000000000\0");
+  field(148, 8, "        ");
+  field(156, 1, "0");
+  field(257, 8, "ustar\x0000");
+  field(148, 8, head.reduce((a, b) => a + b, 0).toString(8).padStart(6, "0") + "\0 ");
+  await pipeline(Readable.from((async function* () {
+    yield head;
+    yield* fs.createReadStream(file);
+    yield Buffer.alloc((512 - (size % 512)) % 512 + 1024);
+  })()), zlib.createGzip(), fs.createWriteStream(out));
+}
+
+/** Файл программы без издателя: go build пакета под систему — без путей сборщика и меток репозитория, версия вшита в файл. */
+async function goBuild(pin, file) {
+  const { os: GOOS, arch: GOARCH } = PLATFORMS[pin.platform];
+  const args = ["build", "-trimpath", "-buildvcs=false", "-ldflags", `-s -w -X switchboard/keeper/hold.Version=${pin.version}`, "-o", file, pin.go.pkg];
+  await new Promise((done, fail) => execFile("go", args, { cwd: pin.go.dir, env: { ...process.env, GOOS, GOARCH, CGO_ENABLED: "0" }, timeout: GO_MS }, (e, _out, err) => (e ? fail(new Error(`${pin.name} ${pin.version} ${pin.platform}: сборка: ${err || e.message}`)) : done())));
+}
+
+/** Готовый архив программы в кэше сборщика: { file, sha256, size }. Лежит — издателя не спрашивают. Нет — выпуск качается потоком,
+ *  сверяется отпечатком издателя, нужный файл перекладывается в один вид; программа без издателя собирается.
+ *  Не скачался, не сошёлся, не распаковался, не собрался — ошибка, в кэше ничего. */
+export async function packed(pin, dir = cacheDir()) {
+  const out = path.join(dir, `${pin.name}-${pin.version}-${pin.platform}.tgz`);
+  if (!fs.existsSync(out)) {
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = fs.mkdtempSync(path.join(dir, "get-"));
+    try {
+      if (pin.go) {
+        await goBuild(pin, path.join(tmp, "built"));
+        await packOne(path.join(tmp, "built"), exe(pin.name, pin.platform), path.join(tmp, "packed"));
+        fs.renameSync(path.join(tmp, "packed"), out);
+        return { file: out, sha256: await sha256File(out), size: fs.statSync(out).size };
+      }
+      const got = path.join(tmp, "release");
+      const res = await fetch(pin.url, { signal: AbortSignal.timeout(FETCH_MS) });
+      if (!res.ok || !res.body) throw new Error(`${pin.name} ${pin.version} ${pin.platform}: издатель ответил ${res.status}`);
+      const hash = crypto.createHash(pin.hash.alg);
+      await pipeline(Readable.fromWeb(res.body), async function* (chunks) { for await (const c of chunks) { hash.update(c); yield c; } }, fs.createWriteStream(got));
+      if (hash.digest("hex") !== pin.hash.hex) throw new Error(`${pin.name} ${pin.version} ${pin.platform}: отпечаток скачанного не совпал с закреплённым`);
+      let file = got;
+      if (pin.member) {
+        await new Promise((done, fail) => execFile(systemTar(), ["-xzf", got, "-C", tmp, pin.member], { timeout: UNPACK_MS }, (e) => (e ? fail(new Error(`${pin.name} ${pin.version} ${pin.platform}: распаковка: ${e.message}`)) : done())));
+        file = path.join(tmp, pin.member);
+      }
+      await packOne(file, exe(pin.name, pin.platform), path.join(tmp, "packed"));
+      fs.renameSync(path.join(tmp, "packed"), out);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  return { file: out, sha256: await sha256File(out), size: fs.statSync(out).size };
+}

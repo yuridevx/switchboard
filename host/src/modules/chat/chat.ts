@@ -6,7 +6,7 @@ import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { findModels, kindOf, notice, personOf, reachSend, Refusal, sessionUpdate, toolLine, type FeedEvent, type FileIn, type Frame, type Kind, type Live, type Priority, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
-import type { AccountsApi } from "../accounts/contract.ts";
+import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
 import { questions } from "./ask.ts";
 
@@ -28,7 +28,7 @@ const MODELS_SHOWN = 12;
 /** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа.
  *  opens — номера принятых входящих, которые откроют задачу родителя, когда ход их возьмёт; open — задача родителя открыта: итог хода уходит ему;
  *  owed — итог хода, кончившегося, пока Host останавливался: его дошлёт следующий Host. */
-type Part = { people?: string[]; unread?: string[]; result?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string };
+type Part = { people?: string[]; unread?: string[]; result?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string; /** последний начатый ход начал человек: поле хода ядра концом хода снимается, а сосед спрашивает и между ходами */ led?: boolean };
 /** Виды входящего, взятие которых открывает задачу родителя: его задача, итог своей дочери, весть о своей работе. */
 const OPENS = new Set<Kind>(["task", "result", "news"]);
 /** Идущая работа: живые куски о ней, сложенные в один. */
@@ -45,7 +45,7 @@ export type ChatApi = {
   /** Задачу сессии callsign дал from: ему пойдут её вопросы — как вопросы дочери идут родителю. Зовёт тот, кто даёт работу не сообщением.
    *  Сессия называется позывным: хранилище сессии у каждого модуля своё. */
   asked(callsign: string, from: string): void;
-  /** Идущий или последний ход сессии начал человек: его сообщение ход взял первым. Host только что поднялся и хода ещё не видел — нет. */
+  /** Идущий ход сессии начал человек: его сообщение ход взял первым; между ходами — последний законченный. Подмену Host переживает. */
   human(callsign: string): boolean;
   /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
    *  что работа делается по слову человека, и берёт его слова из самого сообщения, а не со слов модели. */
@@ -67,7 +67,11 @@ async function files(cwd: string, q: string, signal: AbortSignal, now: () => num
   if (listed) return listed.filter(fit).slice(0, FILES_MAX);
   const until = now() + FILES_MS;
   const found: string[] = [];
-  for await (const e of await opendir(cwd, { recursive: true })) {
+  // папки сессии нет или она не читается — отказ словом: это вход запроса, а не ошибка модуля
+  const entries = await opendir(cwd, { recursive: true }).catch((e: unknown) => {
+    throw new Refusal("bad_dir", `папка сессии не читается: ${(e as Error).message}`);
+  });
+  for await (const e of entries) {
     if (signal.aborted) throw new Refusal("shutting_down", "обход папки остановлен");
     if (now() > until) throw new Refusal("timeout", `список файлов не собран за ${FILES_MS} мс`);
     if (!e.isFile()) continue;
@@ -88,15 +92,10 @@ export function make(): Module {
   const running = new Map<string, Map<string, Running>>();
   /** текст итога идущего хода */
   const results = new Map<string, string>();
-  /** слова сообщений человека, ждущих во вводе, по номеру сообщения; и сообщения человека, взятые в идущий ход, по сессии */
-  const spoken = new Map<string, string>();
-  const said = new Map<string, Array<{ who: string; words: string }>>();
   /** идущий ход уже взял своё первое сообщение */
   const begun = new Set<string>();
   /** сказанное голосом ждёт первого слова ответа: номер сообщения, когда принято и перебил ли человек; taken — ход его взял */
   const voiced = new Map<string, { id: string; at: number; cut: boolean; taken?: boolean }>();
-  /** идущий или последний ход начал человек */
-  const led = new Map<string, boolean>();
   const part = (s: SessionApi): Part => s.store<Part>().get() ?? {};
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Задача родителя, итог своей дочери и весть о своей работе запоминаются: ход, который их возьмёт, откроет задачу родителя.
@@ -123,7 +122,6 @@ export function make(): Module {
   function deliver(s: SessionApi, from: string, text: string, body: string, uuid: string, priority: Priority, more: { tag?: Tag; files?: FileIn[]; voice?: Voice } = {}): { queued: boolean; uuid: string } {
     const waits = s.state !== "idle";
     s.input(body, { priority, uuid, from, words: text, ...more });
-    if (isHuman(from)) spoken.set(uuid, text);
     return { queued: waits, uuid };
   }
 
@@ -201,7 +199,8 @@ export function make(): Module {
     report(s, whole);
     merge(s, { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])], ...(result ? { result } : {}) });
     reach(s, "done", result);
-    // заголовок разговора, как его назвал харнес, — в запись сессии: заголовком владеет ядро. Сессию, названную в её документе, харнес не переименовывает
+    // заголовок разговора, как его назвал харнес, — в запись сессии: заголовком владеет ядро. Сессию, названную в её документе, харнес не переименовывает;
+    // имя снято из документа — заголовок снова отсюда
     if (s.spec.title) return;
     void s.sdk("getSessionInfo").then(
       (info) => {
@@ -215,7 +214,7 @@ export function make(): Module {
 
   /** «/model слова»: слова → модели одним правилом договора. Одна — она встаёт в документ; несколько или ни одной — отказ словом, документ прежний. */
   async function setModel(to: string, words: string, ctx: Ctx): Promise<{ model: string }> {
-    const api = host.module<AccountsApi>("host-accounts");
+    const api = host.module<ModelApi>(MODEL_MODULE);
     if (!api) throw new Refusal("no_accounts", "модуля аккаунтов нет в этом Host");
     if (!words) throw new Refusal("bad_input", "/model: назовите модель — часть имени, семейство или провайдера");
     const found = findModels(words, await api.offers());
@@ -233,23 +232,38 @@ export function make(): Module {
     b.events.push(event);
   }
 
-  /** Ход взял сообщение: первая запись хода говорит, кто его начал; сообщение человека — его слово для этого хода. */
+  /** Ход взял сообщение: первое говорит, кто начал ход, — это остаётся в записи модуля и после конца хода. */
   function taken(s: SessionApi, r: Extract<TalkRecord, { kind: "in" }>): void {
     const cs = s.callsign;
     const id = r.id ?? "";
-    const from = r.from ?? "";
-    // сообщение человека — человек; тикет, команда, итог фоновой работы — нет
-    if (!begun.has(cs)) {
+    // первое сообщение любого хода: запись разговора ядро отдаёт раньше, чем ставит поле хода, поэтому поля на нём ещё нет.
+    // Условие по полю нужно одному случаю — Host подменён посреди хода: begun пуст, а ход идёт, и пришедшее сообщение — не первое.
+    // Кто поменяет в ядре порядок «запись → поле хода», сломает led: его держит тест «Host подменён … человек дописал после подмены».
+    if (!s.info.turn && !begun.has(cs)) {
       begun.add(cs);
-      led.set(cs, isHuman(from));
-      said.set(cs, []);
+      const led = isHuman(r.from ?? "");
+      if (led !== (part(s).led === true)) merge(s, { led });
     }
-    // и первое, и пришедшее посреди работы
-    if (isHuman(from) && spoken.has(id)) said.get(cs)!.push({ who: from, words: spoken.get(id)! });
-    spoken.delete(id);
     const v = voiced.get(cs);
     if (v?.id === id) v.taken = true;
     took(s, id);
+  }
+
+  /** Ход начал человек: сообщение человека — человек; тикет, команда, итог фоновой работы — нет. Кто начал идущий ход, помнит ядро;
+   *  между ходами — кто начал последний: его у ядра уже нет, он в записи модуля. */
+  function human(cs: string): boolean {
+    const s = host.session(cs);
+    if (!s) return false;
+    return s.info.turn ? isHuman(s.info.turn.from ?? "") : part(s).led === true;
+  }
+
+  /** Последнее сообщение человека, взятое идущим ходом, — и первое, и пришедшее посреди работы: из записей разговора с места начала хода. */
+  function word(cs: string): { who: string; words: string } | null {
+    const s = host.session(cs);
+    const turn = s?.info.turn;
+    if (!turn) return null;
+    const r = s.tail(turn.since - 1)?.findLast((x) => x.kind === "in" && !x.under && isHuman(x.from ?? ""));
+    return r?.kind === "in" ? { who: r.from!, words: r.text } : null;
   }
 
   /** Ответ модели в основном разговоре → строка сессии: чем занят ход. Строка меняется не на каждый вызов. */
@@ -269,7 +283,7 @@ export function make(): Module {
 
   return {
     name: "host-chat",
-    api: { asked: (callsign, from) => void merge(session(callsign), { asker: from }), human: (callsign) => led.get(callsign) === true, word: (callsign) => said.get(callsign)?.at(-1) ?? null } satisfies ChatApi,
+    api: { asked: (callsign, from) => void merge(session(callsign), { asker: from }), human, word } satisfies ChatApi,
     start(h) {
       host = h;
     },
@@ -319,13 +333,10 @@ export function make(): Module {
         const author = mine.from ?? "";
         // отменяет автор: тот же человек с любого своего устройства или та же сессия
         if ((personOf(author) ?? author) !== (personOf(ctx.from) ?? ctx.from)) throw new Refusal("not_owner", `${to}: сообщение ${uuid} отправил ${author} — отменяет он`);
-        const r = await s.sdk("cancelAsyncMessage", uuid).catch((e: unknown) => {
+        const cancelled = await s.cancel(uuid).catch((e: unknown) => {
           throw new Refusal("sdk_error", `${to}: отмена сообщения — ${(e as Error).message}`);
         });
-        if (r === false) return { cancelled: false };
-        spoken.delete(uuid);
-        s.forget(uuid);
-        return { cancelled: true };
+        return { cancelled };
       },
 
       async "session.files"({ to, q }: { to: string; q: string }, ctx: Ctx) {
@@ -385,8 +396,6 @@ export function make(): Module {
         if (r.kind === "end") {
           results.set(cs, r.text ?? "");
           begun.delete(cs);
-          // ход кончился — слово человека этого хода следующему не достаётся
-          said.delete(cs);
         }
       },
       live(s, l) {
@@ -413,6 +422,8 @@ export function make(): Module {
       },
       state(s, state: SessionState, was: SessionState) {
         if (state === "starting") ask.reset(s.callsign);
+        // процесс ушёл без записи конца хода: следующий ход начнётся своим первым сообщением
+        if (state === "starting" || state === "stopped" || state === "failed") begun.delete(s.callsign);
         // сессия поднялась на новом Host: итог, который прежний Host не успел отдать, уходит родителю
         const owed = was === "starting" && (state === "idle" || state === "busy") ? part(s).owed : undefined;
         if (owed && s.spec.parent) {
