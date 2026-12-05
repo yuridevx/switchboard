@@ -625,13 +625,14 @@ export class Kernel {
   }
 
   private onLink(state: LinkState): void {
-    if (this.shutting) return;
     if (state !== "open") this.accepted = false;
+    // соединение закрыто — с правом переподключения или без, до остановки или во время неё: ответа ждущие запросы уже не получат
+    if (state === "closed" || state === "stopped") for (const [id, done] of [...this.pending]) done(fail(id, "offline", "соединение оборвалось"));
+    if (this.shutting) return;
     if (state === "open") {
       this.log.info("link_open");
     } else if (state === "closed") {
       this.log.warn("link_closed");
-      for (const [id, done] of [...this.pending]) done(fail(id, "offline", "соединение оборвалось"));
     } else if (state === "stopped") {
       this.log.error("link_stopped", { why: "пропуск машины не принят или этот Host вытеснен другим — Host не переподключается" });
       void this.shutdown("соединение с флотом закрыто без права переподключения");
@@ -653,7 +654,8 @@ export class Kernel {
       // слово службы могло потеряться, пока связи не было: посредник перечитывает ключи и правила на каждую принятую связь
       this.toProxy({ kind: "keys" });
       this.toProxy({ kind: "rewrite" });
-      for (const m of this.mods) this.guard(m, "on.linked", undefined, () => m.on?.linked?.());
+      // Host останавливается: модули уже сворачиваются — принятое соединение их не будит
+      if (!this.shutting) for (const m of this.mods) this.guard(m, "on.linked", undefined, () => m.on?.linked?.());
       return;
     }
     if (f.id) {
