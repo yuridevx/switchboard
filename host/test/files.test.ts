@@ -338,7 +338,7 @@ describe("файлы: сессия поднимает сайт", () => {
       write(st!.dir, "out/site/site.css", "h1 { color: red }");
       return put(f);
     };
-    expect(await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).toMatchObject({ ok: false, error: "changed", why: expect.stringContaining("site.css") });
+    expect(await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).toMatchObject({ ok: false, error: "file_changed", why: expect.stringContaining("site.css") });
     expect(store.blobs.has(sha("h1 { color: teal }"))).toBe(false);
     for (const [hash, body] of store.blobs) expect(sha(body)).toBe(hash);
     expect(st.services.of("sites.put")).toHaveLength(0);
