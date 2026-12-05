@@ -5,7 +5,6 @@ import "@mantine/notifications/styles.css";
 import "@mantine/charts/styles.css";
 import "./styles.css";
 import "./screens/screens.css";
-import { obsReport } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -13,9 +12,10 @@ import { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { createHashRouter, Navigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
-import { api, isMock, quietly } from "./api.ts";
+import { api, isMock } from "./api.ts";
 import { Boundary } from "./common.tsx";
 import { onOpenFromPush } from "./lib/push.ts";
+import { eventText, reporter, rootErrors, toFleet } from "./lib/report.ts";
 import { reads } from "./reads.ts";
 import { Work } from "./screens/Work.tsx";
 import { Loading } from "./shell/Busy.tsx";
@@ -77,19 +77,9 @@ const router = createHashRouter([
 // клик по уведомлению при открытой странице: сервис-воркер просит перейти к сессии
 onOpenFromPush((hashPath) => void router.navigate(hashPath));
 
-// ошибки страницы вне экранов — в наблюдение; не чаще пяти в минуту, чтобы сбой не завалил флот отчётами
-let sent = 0;
-setInterval(() => (sent = 0), 60_000);
-const report = (msg: string, stack?: string) => {
-  if (sent++ >= 5 || !api) return;
-  // где это случилось: экран, приложение с экрана «Домой» или вкладка, браузер — без этого ошибку с телефона не разобрать
-  const where = `${location.hash.split("?")[0] || "#/"} · ${window.matchMedia?.("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone ? "с экрана Домой" : "вкладка"} · ${navigator.userAgent.replace("Mozilla/5.0 ", "").slice(0, 110)}`;
-  quietly(obsReport, { part: "web", level: "error", msg: `${msg.slice(0, 380)} · ${where}`, ...(stack ? { stack: stack.slice(0, 4000) } : {}) });
-};
-// у ошибки без текста сообщение события — голое «Uncaught»: тогда берём имя и текст самой ошибки
-const errorText = (message: string, error?: { name?: string; message?: string }) => (error?.message ? `${error.name ?? "Error"}: ${error.message}` : message.replace(/^Uncaught\s*/, "") || "ошибка без текста");
-// у ошибки без подробностей («Script error.») называем, откуда она: файл и строка отличают свой код от вставки браузера
-window.addEventListener("error", (e) => report(errorText(e.message, e.error) + (e.error ? "" : ` · ${e.filename || "источник не назван"}:${e.lineno ?? 0}`), e.error?.stack));
+// ошибки страницы вне экранов — в наблюдение
+const report = reporter(toFleet);
+window.addEventListener("error", (e) => report(eventText(e), e.error?.stack));
 window.addEventListener("unhandledrejection", (e) => report(String(e.reason?.message ?? e.reason), e.reason?.stack));
 
 // тестовая выкладка: комментарии к элементам страницы (Ctrl+C), пачкой — в журнал флота
@@ -100,14 +90,8 @@ const isConsent = location.pathname.replace(/\/+$/, "") === "/consent";
 
 const lacks = browserLacks();
 
-// Ошибка отрисовки вне границ экранов: React отдаёт её сюда с местом в дереве; без этого браузер показывает безымянную «Script error.»
-const said = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
-createRoot(document.getElementById("root")!, {
-  onUncaughtError: (e, info) => report("отрисовка: " + said(e), `${e instanceof Error ? e.stack : ""}
-${info.componentStack ?? ""}`),
-  onCaughtError: (e, info) => report("экран: " + said(e), `${e instanceof Error ? e.stack : ""}
-${info.componentStack ?? ""}`),
-}).render(
+// Ошибка отрисовки: React отдаёт её сюда с местом в дереве; без этого браузер показывает безымянную «Script error.»
+createRoot(document.getElementById("root")!, rootErrors(report)).render(
   lacks.length ? (
     <MantineProvider theme={theme} defaultColorScheme="auto">
       <div className="hole" role="alert" style={{ height: "100dvh", flexDirection: "column", gap: 8, padding: 24, textAlign: "center" }}>

@@ -57,6 +57,10 @@ async function show(n) {
   await self.clients.openWindow(url);
 }
 
+/** Предел ожидания флота на ответ из уведомления. */
+const ANSWER_MS = 15000;
+
+/** Ответ на вопрос сессии — запрос answer договора флота: { to, ask, answer, via }. */
 async function answer(n, label) {
   const [key, base] = await Promise.all([kv("key"), kv("base")]);
   if (!key || !base) throw new Error("нет пропуска на этом устройстве");
@@ -64,6 +68,9 @@ async function answer(n, label) {
   const res = await fetch(base + "/call", {
     method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + key },
     body: JSON.stringify({ type: "answer", id, trace: "t" + id, to: n.callsign, ask: n.ask, answer: label, via: "push" }),
+    signal: AbortSignal.timeout(ANSWER_MS),
+  }).catch((err) => {
+    throw err.name === "TimeoutError" ? new Error("флот не ответил за " + ANSWER_MS / 1000 + " с") : err;
   });
   const r = await res.json();
   if (!r.ok) throw new Error(r.error === "already_answered" ? "на вопрос уже ответили" : r.why || r.error || "отказ");
