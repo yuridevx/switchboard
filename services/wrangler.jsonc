@@ -17,7 +17,11 @@
   "queues": {
     // sb2-clock — «срок правила»: объект часов кладёт пришедшее правило, работу делает получатель; сообщение не повторяется
     "producers": [{ "binding": "CLOCK", "queue": "sb2-clock" }],
-    "consumers": [{ "queue": "sb2-clock", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 0 }]
+    // sb2-log — журнал флота: строки warn и error платформы (кладёт она); получатель пишет их в историю; сообщение не повторяется
+    "consumers": [
+      { "queue": "sb2-clock", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 0 },
+      { "queue": "sb2-log", "max_batch_size": 100, "max_batch_timeout": 5, "max_retries": 0 }
+    ]
   },
   "vars": { "FILES_BUCKET": "sb2-files", "VAPID_SUB": "mailto:fleet@example.com", "SITES_HOST": "-t.pfarm.app" },
   // Прод — отдельный Worker sb2-services-prod со своей платформой, бакетом и очередью: wrangler --env prod.
@@ -36,7 +40,10 @@
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "sb2-files-prod" }],
       "queues": {
         "producers": [{ "binding": "CLOCK", "queue": "sb2-clock-prod" }],
-        "consumers": [{ "queue": "sb2-clock-prod", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 0 }]
+        "consumers": [
+          { "queue": "sb2-clock-prod", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 0 },
+          { "queue": "sb2-log-prod", "max_batch_size": 100, "max_batch_timeout": 5, "max_retries": 0 }
+        ]
       },
       "vars": { "FILES_BUCKET": "sb2-files-prod", "VAPID_SUB": "mailto:fleet@example.com", "SITES_HOST": "-s.pfarm.app" }
     }

@@ -1,6 +1,6 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, type LogLine, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import { type Env, type Module, changed, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 
@@ -166,6 +166,16 @@ export async function line(env: Env, f: typeof fetch, fleet: string, l: Line | L
     fleet, machine: x.machine ?? "", file: x.file, pos: at, n: Math.floor(Math.random() * 0xffffffff), at: at / 1000, part: "services", level: x.level ?? "info", msg: x.msg,
     session: x.session ?? "", account: x.account ?? "", status: 0, kind: x.kind ?? "", text: x.text ?? "", data: x.data === undefined ? "" : JSON.stringify(x.data),
   })).join("\n"));
+}
+
+/** Строки журнала части, у которой своего пути в историю нет (платформа): та же форма строки, что у журнала машины, и та же раскладка по колонкам.
+ *  Флот и машина — из строки; file — часть; ключ — время строки и случайный номер. Строки одного флота идут одной вставкой.
+ *  Строка без флота не пишется: читателя у неё нет. Аналитика не подключена — строк нет. */
+export async function journal(env: Env, f: typeof fetch, lines: LogLine[]): Promise<void> {
+  const rows = lines.filter((l) => l.fleet).map((l) => logRow(l.fleet!, l.machine ?? "", l.part, l.t, Math.floor(Math.random() * 0xffffffff), JSON.stringify(l))).filter((r): r is string => r !== null);
+  if (!env.CH_URL || !rows.length) return;
+  await ensure(env, f, LOG, CREATE_LOG);
+  await ch(env, f, `INSERT INTO ${LOG} FORMAT JSONEachRow`, rows.join("\n"));
 }
 
 /** Строка журнала о вызове инструмента сервером MCP: msg tool, сессия — кто звал, машина — его машина; в data — инструмент, знаков ответа, время. */

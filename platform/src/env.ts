@@ -1,5 +1,6 @@
 // Окружение Worker'а платформы и общие мелочи двух объектов.
-import { type CloseWord, type Frame, logger, type SessionRow } from "@sb/protocol";
+import { env as bound, waitUntil } from "cloudflare:workers";
+import { type CloseWord, consoleSink, type Frame, logger, type LogLine, type SessionRow } from "@sb/protocol";
 import type { FleetObject } from "./fleet.ts";
 import type { MachineObject } from "./machine.ts";
 
@@ -8,6 +9,8 @@ export interface Env {
   MACHINE: DurableObjectNamespace<MachineObject>;
   /** список заведённых флотов: ключ — имя флота. Пишет заведение флота, читает вход платформы (listed) */
   FLEETS: KVNamespace;
+  /** очередь журнала флота: строки warn и error платформы; получатель — службы, они пишут строку в историю флота */
+  LOG: Queue<LogLine>;
   /** секрет заведения флота (`POST /boot`) */
   BOOT?: string;
   /** отпечаток кода, из которого выложен Worker: ставит выкладка, по нему она решает, тронута ли часть */
@@ -38,7 +41,14 @@ export async function s256(text: string): Promise<string> {
   return btoa(String.fromCharCode(...d)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export const log = logger("platform");
+/** Журнал платформы. Каждая строка идёт в консоль Cloudflare; warn и error с именем флота — ещё и в очередь журнала флота, откуда службы
+ *  кладут их в историю: там их находит запрос журнала. Строка без флота остаётся в консоли: в истории у строки без флота нет читателя.
+ *  Отправка не держит ответ и доставку кадров; очередь отказала — строка об этом в консоли, повторов и запаса нет. */
+export const log = logger("platform", (l) => {
+  consoleSink(l);
+  if (l.level === "info" || !l.fleet) return;
+  waitUntil((bound as unknown as Env).LOG.send(l).catch((e: unknown) => console.warn(JSON.stringify({ t: Date.now(), level: "warn", part: "platform", msg: "строка журнала не ушла в очередь", why: e instanceof Error ? e.message : String(e) }))));
+});
 
 export const fleetStub = (env: Env, fleet: string) => env.FLEET.get(env.FLEET.idFromName(fleet));
 export const machineStub = (env: Env, fleet: string, machine: string) => env.MACHINE.get(env.MACHINE.idFromName(fleet + "/" + machine));

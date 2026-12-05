@@ -40,7 +40,8 @@ export interface Logger {
   with(fields: Partial<LogLine>): Logger;
 }
 
-const consoleSink: Sink = (l) => (l.level === "error" ? console.error : l.level === "warn" ? console.warn : console.log)(JSON.stringify(l));
+/** Приёмник по умолчанию: строка — в консоль своего уровня. */
+export const consoleSink: Sink = (l) => (l.level === "error" ? console.error : l.level === "warn" ? console.warn : console.log)(JSON.stringify(l));
 
 export function logger(part: string, sink: Sink = consoleSink, base: Partial<LogLine> = {}): Logger {
   const emit = (level: Level, msg: string, fields?: Partial<LogLine>) => sink({ ...base, ...fields, t: Date.now(), level, part, msg });

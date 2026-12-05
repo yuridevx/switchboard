@@ -1,6 +1,7 @@
 // Живая проверка истории разговоров: node tools/fleet/live-history.mjs [флот] [устройство] [машина]
 // Ход сессии с вызовом инструмента доходит до истории в ClickHouse записями: слово хода находится поиском по истории (talk.find),
-// записи хода стоят в истории разговора, а расход сессии считается из тех же записей. Идёт путём машины: файл разговора журнала → отправка журнала → таблица истории.
+// записи хода стоят в истории разговора, а расход сессии считается из тех же записей; строка журнала платформы доходит до истории очередью журнала. Идёт путём машины: файл разговора журнала → отправка журнала → таблица истории.
+import { PROTO } from "@sb/protocol";
 import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
 import { said, say, turn as script } from "./turn.mjs";
 
@@ -66,5 +67,21 @@ await check(async (t) => {
       return talks.find((x) => x.talk === talk);
     }, () => `разговоров в каталоге: ${seen}`);
     return `заголовок — «${String(mine.title).slice(0, 40)}…»`;
+  });
+
+  await t.step("строка журнала платформы находится запросом журнала флота", async () => {
+    // платформа отказывает устройству во входе соединением Host машины и пишет об этом строку warn; путь строки — очередь журнала → службы → история
+    const since = Date.now();
+    const ws = new WebSocket(`${t.base.replace(/^http/, "ws")}/m/${t.fleet}/${t.machine}`);
+    ws.addEventListener("open", () => ws.send(JSON.stringify({ type: "hello", proto: PROTO, key: t.key, role: "host" })));
+    const word = await new Promise((done) => ws.addEventListener("close", (e) => done(e.reason)));
+    if (word !== "forbidden") throw new Failed(`платформа закрыла соединение словом «${word}», ждали forbidden`);
+    let seen = 0;
+    const line = await t.wait("строка отказа платформы в истории флота", async () => {
+      const { lines } = await t.must("log.query", { machine: t.machine, msg: "соединение не принято", since });
+      seen = lines.length;
+      return lines.find((l) => l.part === "platform" && l.level === "warn" && l.data?.word === "forbidden");
+    }, () => `строк «соединение не принято» с начала шага: ${seen}`);
+    return `${line.part} · ${line.level} · ${line.msg} · ${line.data.word}`;
   });
 });

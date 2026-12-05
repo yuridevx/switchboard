@@ -2,6 +2,7 @@
 // Источник — дизайн «Аккаунты и модели»: слово пользователя 15 нояб. — «вся история и весь лог должен быть в ClickHouse».
 import { describe, expect, it } from "vitest";
 import type { LogRow } from "@sb/protocol";
+import { logLines } from "../index.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
 const CH = { CH_URL: "https://ch.test:8443/", CH_USER: "sb", CH_PASSWORD: "pw" };
@@ -107,5 +108,28 @@ describe("история флота: журнал машин в ClickHouse", () 
     expect((await read(s, {}, "kanya1")).lines.map((l) => l.machine)).not.toContain("oleg-mac");
     expect((await read(s, {}, "koleg1")).lines.map((l) => l.msg)).toEqual(["account.token"]);
     expect(await s.ask("log.query", { machine: "oleg-mac" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+  });
+
+  // источник: тикет «строки журнала платформы видны в запросе журнала флота» (решение code-host 5 дек.: очередь, строка журнала как есть, пишет аналитика)
+  it("пачка очереди журнала: строки платформы ложатся в историю своей формой и находятся запросом журнала; строка без флота не пишется", async () => {
+    const s = stand(undefined, { env: CH });
+    const { rows } = clickhouse(s);
+    const bad = { t: T, level: "warn" as const, part: "platform", msg: "кадр картины от Host не принят", fleet: s.fleet, machine: "laptop", type: "machine.hello", word: "bad_frame", why: "sessions — Required" };
+    const lost = { t: T + 1, level: "error" as const, part: "platform", msg: "запрос объекту флота упал", fleet: s.fleet, why: "boom" };
+    const nameless = { t: T + 2, level: "warn" as const, part: "platform", msg: "будильник без имени объекта" };
+    let acked = false;
+    await logLines({ queue: "sb2-log", messages: [bad, lost, nameless].map((body) => ({ body })), ackAll: () => void (acked = true) } as unknown as MessageBatch<typeof bad>, s.env, s.deps);
+    expect(acked).toBe(true);
+    expect([...rows.values()].map((r) => ({ ...r, n: 0 }))).toEqual([
+      { fleet: s.fleet, machine: "laptop", file: "platform", pos: T, n: 0, at: T / 1000, part: "platform", level: "warn", msg: bad.msg, session: "", account: "", status: 0, kind: "", text: bad.why, data: JSON.stringify({ type: "machine.hello", word: "bad_frame" }) },
+      { fleet: s.fleet, machine: "", file: "platform", pos: T + 1, n: 0, at: (T + 1) / 1000, part: "platform", level: "error", msg: lost.msg, session: "", account: "", status: 0, kind: "", text: "boom", data: "" },
+    ]);
+    // строку машины видит тот, кто до машины достаёт
+    expect((await read(s, { machine: "laptop" }, "kanya1")).lines).toMatchObject([{ part: "platform", level: "warn", msg: bad.msg, machine: "laptop" }]);
+    // ClickHouse отказал — пачка подтверждена, повтора нет
+    s.state.net = () => new Response("down", { status: 503 });
+    acked = false;
+    await logLines({ queue: "sb2-log", messages: [{ body: bad }], ackAll: () => void (acked = true) } as unknown as MessageBatch<typeof bad>, s.env, s.deps);
+    expect(acked).toBe(true);
   });
 });

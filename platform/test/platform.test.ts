@@ -43,7 +43,7 @@ describe("картина флота", () => {
     const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
     const p = await page(fleet, yuri);
     const h = await host(fleet, "laptop", laptop);
-    const warn = vi.spyOn(console, "warn");
+    const warn = vi.spyOn(console, "warn"), queued = vi.spyOn(E.LOG, "send");
     h.send({ type: "machine.hello", build: 1, sessions: [row("a@laptop"), row("b@laptop")] });
     h.send({ type: "machine.hello", build: 2 });
     // годная строка следом — сигнал, что негодный снимок объект машины уже разобрал
@@ -53,7 +53,11 @@ describe("картина флота", () => {
     expect(calls(r1)).toEqual(["a@laptop", "b@laptop", "mark@laptop"]);
     expect((r1.machines as MachineRow[])[0]).toMatchObject({ build: 1 });
     expect(warn.mock.calls.map((c) => JSON.parse(c[0] as string))).toContainEqual(expect.objectContaining({ machine: "laptop", type: "machine.hello", word: "bad_frame", why: expect.stringContaining("sessions") }));
+    // строка warn с именем флота идёт и в очередь журнала флота — строкой журнала как есть; info в очередь не идёт
+    expect(queued.mock.calls.map((c) => c[0])).toContainEqual(expect.objectContaining({ part: "platform", level: "warn", fleet, machine: "laptop", type: "machine.hello", word: "bad_frame" }));
+    expect(queued.mock.calls.filter((c) => (c[0] as { level: string }).level === "info")).toEqual([]);
     warn.mockRestore();
+    queued.mockRestore();
     h.send({ type: "machine.hello", build: 3, sessions: [] });
     await p.next((f) => f.type === "roster.delta" && (f.machines as MachineRow[] | undefined)?.[0]?.build === 3);
     const r2 = await (await page(fleet, yuri)).next((f) => f.type === "roster");
