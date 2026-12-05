@@ -235,8 +235,8 @@ describe("экраны второй итерации в отрисовке", () 
     fireEvent.click(screen.getByRole("checkbox", { name: "Выбрать laptop" }));
     expect(screen.getByRole("button", { name: "Закрепить выбранные…" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "К сборке флота" })).toBeTruthy();
-    // у машины на связи есть перезапуск Host; у машины без связи — нет
-    expect(screen.getAllByRole("button", { name: "Перезапустить Host" }).length).toBe(Object.values(useFleet.getState().machines).filter((m) => m.online).length);
+    // у машины с Host на связи есть перезапуск Host; у машины без связи и у машины для скриптов — нет
+    expect(screen.getAllByRole("button", { name: "Перезапустить Host" }).length).toBe(Object.values(useFleet.getState().machines).filter((m) => m.online && m.kind !== "scripts").length);
     fireEvent.click(screen.getByRole("radio", { name: "Сборки" }));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Закрепить машину" }).length).toBeGreaterThan(0));
     expect(JSON.parse(localStorage.getItem("sb2.releases.view") ?? localStorage.getItem("releases.view") ?? "null") ?? "builds").toBe("builds");
