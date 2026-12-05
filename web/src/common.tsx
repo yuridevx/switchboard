@@ -1,12 +1,12 @@
 // Общее для экранов: лампа состояния, слова, строка сессии, запросы с кэшем, граница ошибки.
-import { callSession, obsReport, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
+import { callSession, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Component, type ReactNode, useLayoutEffect } from "react";
 import { create } from "zustand";
-import { act, api, quietly, sayError } from "./api.ts";
+import { act, api, sayError } from "./api.ts";
 import { ago } from "./lib/time.ts";
 import { openStep } from "./shell/Page.tsx";
 import { machineOfCall, useFleet } from "./store/fleet.ts";
@@ -134,14 +134,11 @@ export function Failed({ error, retry }: { error: unknown; retry?: () => void })
   );
 }
 
-/** Граница ошибки экрана: остальные экраны живут; ошибка уходит в наблюдение. */
+/** Граница ошибки экрана: остальные экраны живут. Ошибку в наблюдение отчитывает корень страницы (lib/report.ts) — здесь её только показывают. */
 export class Boundary extends Component<{ name: string; children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error) {
     return { error };
-  }
-  componentDidCatch(error: Error) {
-    quietly(obsReport, { part: "web", level: "error", msg: `${this.props.name}: ${error.message}`, stack: error.stack });
   }
   render() {
     if (!this.state.error) return this.props.children;

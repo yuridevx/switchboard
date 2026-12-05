@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  alertsGet, alertsSet, consent, createApi, fleetList, pricesSet, reposGet, reposSet, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
+  alertsGet, alertsSet, answer, consent, createApi, fleetList, pricesSet, reposGet, reposSet, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
   profileList, profileSync, profileView, ProxyRule, reachBot, reachSubscribe, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
@@ -128,11 +128,26 @@ describe("уведомления", () => {
     await w.fire("notificationclick", { action: "answer:1", notification: { data: note, close() {} } });
     expect(w.calls[0]!.url).toBe("https://fleet.example/call");
     expect(w.calls[0]!.init.headers.authorization).toBe("Bearer home:k1a2b3:secretsecretsecret");
-    expect(JSON.parse(w.calls[0]!.init.body)).toMatchObject({ type: "answer", to: "site@laptop", ask: "q-9", answer: "release" });
+    const sent = JSON.parse(w.calls[0]!.init.body);
+    expect(sent).toMatchObject({ type: "answer", to: "site@laptop", ask: "q-9", answer: "release" });
+    // кадр воркера — запрос answer договора: имя и поля те же, что у общего клиента
+    expect(sent.type).toBe(answer.name);
+    expect(answer.input.parse(sent)).toEqual({ to: "site@laptop", ask: "q-9", answer: "release", via: "push" });
+    expect(typeof sent.id + typeof sent.trace).toBe("stringstring");
     expect(w.shown.at(-1)!.title).toBe("site@laptop: отвечено «release»");
     w.setReply({ ok: false, error: "already_answered" });
     await w.fire("notificationclick", { action: "answer:0", notification: { data: note, close() {} } });
     expect(w.shown.at(-1)!.title).toBe("Ответ не ушёл: на вопрос уже ответили");
+  });
+  it("флот молчит: ответ из уведомления обрывается по своему пределу — уведомление «Ответ не ушёл»", async () => {
+    const w = worker({ key: "home:k1a2b3:secretsecretsecret", base: "https://fleet.example" });
+    w.hang();
+    const done = w.fire("notificationclick", { action: "answer:1", notification: { data: note, close() {} } });
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(w.shown.length).toBe(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await done;
+    expect(w.shown.at(-1)!.title).toBe("Ответ не ушёл: флот не ответил за 15 с");
   });
   it("клик по уведомлению без кнопки открывает сессию; без пропуска на устройстве ответ не уходит", async () => {
     const w = worker({});

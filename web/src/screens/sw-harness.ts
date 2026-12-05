@@ -25,9 +25,12 @@ export function worker(kv: Record<string, string>, windows: Array<{ url: string 
     clients: { claim: async () => {}, matchAll: async () => windows, openWindow: async (u: string) => void calls.push({ url: "open:" + u, init: null }) },
     registration: { showNotification: async (title: string, o: any) => void shown.push({ title, o }) },
   };
-  let reply: any = { ok: true };
-  const fetch = async (url: string, init: any) => (calls.push({ url, init }), { json: async () => reply });
-  new Function("self", "indexedDB", "fetch", fs.readFileSync(path.resolve(process.cwd(), "public/sw.js"), "utf8"))(self, idb, fetch);
+  let reply: any = { ok: true }, hung = false;
+  // флот молчит: запрос висит, пока его не оборвёт предел самого воркера
+  const fetch = async (url: string, init: any) => (calls.push({ url, init }), hung ? new Promise((_, no) => init.signal.addEventListener("abort", () => no(init.signal.reason))) : { json: async () => reply });
+  // предел воркера идёт по часам теста
+  const signals = { timeout: (ms: number) => { const c = new AbortController(); setTimeout(() => c.abort(new DOMException("предел вышел", "TimeoutError")), ms); return c.signal; } };
+  new Function("self", "indexedDB", "fetch", "AbortSignal", fs.readFileSync(path.resolve(process.cwd(), "public/sw.js"), "utf8"))(self, idb, fetch, signals);
   const fire = async (t: string, e: any) => { let p: Promise<unknown> | undefined; on[t]!({ ...e, waitUntil: (x: Promise<unknown>) => (p = x) }); await p; };
-  return { shown, calls, fire, kv, setReply: (r: any) => (reply = r) };
+  return { shown, calls, fire, kv, setReply: (r: any) => (reply = r), hang: () => void (hung = true) };
 }
