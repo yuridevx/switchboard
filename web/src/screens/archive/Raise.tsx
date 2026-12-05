@@ -3,7 +3,7 @@ import { sessionOpen, sessionStop, type ArchSession, type InputOf, type OpenChec
 import { Button, Group, SegmentedControl, Select, Stack, Text, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api, sayError } from "../../api.ts";
-import { ModelPicker, offerWord, useOffers } from "../../session/ModelPicker.tsx";
+import { ModelPicker, offerWord, useOffers } from "../../lib/ModelPicker.tsx";
 import { nFiles } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 

@@ -6,8 +6,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { act, sayError } from "../api.ts";
 import { EFFORTS, MODES, useCall, useMyPrefs } from "../common.tsx";
-import { useTags } from "../session/DocFields.tsx";
-import { ModelPicker, offerId, PINS, useOffers, type Offer } from "../session/ModelPicker.tsx";
+import { ModelPicker, offerId, PINS, useOffers, type Offer } from "../lib/ModelPicker.tsx";
+import { useTags } from "../lib/tags.ts";
 import { RoutePage } from "./Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 

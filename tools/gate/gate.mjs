@@ -15,6 +15,8 @@
 //    ожидания нет имени, и красный шаг не называет, чего страница не показала. Состояние страницы ждёт t.wait обвязки — с именем.
 // 11. Вход пакета договора для тестов (`@sb/protocol/testing`, папка protocol/testing/) берут только тесты, стенды и моки:
 //    боевой файл его не зовёт — образцы для тестов в сборки Host, служб и страницы не едут.
+// 12. У папки страницы с общим входом (web/src/session/index.ts) соседи берут только вход: импорт внутрь папки из другой папки
+//    страницы — нарушение. Тесты собирают части целиком — они не в счёт.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -41,6 +43,9 @@ function files(dir, out = []) {
   }
   return out;
 }
+
+/** Папки страницы с общим входом index.ts: соседи зовут только его. */
+const ENTRY_DIRS = ["web/src/session"];
 
 /** Объявленные входы пакета: ключи exports его package.json. */
 const entries = (base, pkg) => {
@@ -273,6 +278,8 @@ export function check(base = root) {
           continue;
         }
         if (toRel.startsWith(TESTING_DIR) && !rel.startsWith(TESTING_DIR) && !forTests(rel)) bad.push(`${rel}: вход для тестов ${TESTING} в боевом файле — его берут только тесты, стенды и моки`);
+        const dir = ENTRY_DIRS.find((d) => toRel.startsWith(d + "/"));
+        if (dir && !rel.startsWith(dir + "/") && !/\.test\.tsx?$/.test(rel) && !/^index(\.ts)?$/.test(toRel.slice(dir.length + 1))) bad.push(`${rel}: импорт внутрь ${dir} мимо входа (${toRel}) — зови ${dir}/index.ts`);
         const a = moduleOf(pkg, file), b = moduleOf(pkg, to);
         // список модулей (src/modules/index.ts) и тесты пакета собирают модули целиком — это их дело
         const assembles = rel === pkg + "/src/modules/index.ts" || rel.startsWith(pkg + "/test/") || /\.test\.tsx?$/.test(rel);

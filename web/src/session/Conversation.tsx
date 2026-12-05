@@ -19,7 +19,7 @@ import { Asides, Running } from "./Dock.tsx";
 import { patchDoc } from "./doc.ts";
 import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx";
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
-import { ModelPicker, useModelWord, useOffers } from "./ModelPicker.tsx";
+import { ModelPicker, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, leftAt } from "./addr.ts";
 import { type Talk, useMarkRead, useTalk } from "./talk.ts";

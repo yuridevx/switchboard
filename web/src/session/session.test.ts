@@ -10,7 +10,7 @@ import { freeName, nameOf, piecesFor, pushPlace, sortMachines, splitPath } from 
 import { actionAnswer, answeredAll, formAnswer, formFields, formReady, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
 import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
 import { mergeLater } from "./doc.ts";
-import { arrange, offersOf, offerWord } from "./ModelPicker.tsx";
+import { arrange, offersOf, offerWord } from "../lib/ModelPicker.tsx";
 import { showKind, textOf } from "./html.tsx";
 import { append, bindLocal, draft } from "./talk.ts";
 

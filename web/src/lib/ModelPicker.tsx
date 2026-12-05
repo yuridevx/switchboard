@@ -7,8 +7,8 @@ import { useQueries } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { useCall, useMyPrefs } from "../common.tsx";
-import { kilo } from "../lib/time.ts";
-import "./session.css";
+import { kilo } from "./time.ts";
+import "./model-picker.css";
 
 /** Модель в списке: провайдер (claude или имя ключа флота), имя каталога, название и семейство из каталога; group — заголовок группы. */
 export type Offer = Found & { group: string; label: string; window?: number };

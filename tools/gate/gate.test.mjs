@@ -164,3 +164,21 @@ test("вход пакета: объявленный в exports рядом с г�
   assert.deepEqual(check(base), ["host/src/b.ts: импорт внутрь пакета @sb/protocol/src/log.ts — только объявленный вход @sb/protocol"]);
   fs.rmSync(base, { recursive: true, force: true });
 });
+
+// чьё: код — граница папки session страницы: соседи берут её общий вход
+test("вход папки session: импорт внутрь папки из соседней — правило красное; через вход, изнутри папки и из теста — зелёные", () => {
+  const base = tree({
+    "web/src/session/index.ts": 'export { Rows } from "./Feed.tsx";\n',
+    "web/src/session/Feed.tsx": 'import { placed } from "./talk.ts";\nexport const Rows = placed;\n',
+    "web/src/session/talk.ts": "export const placed = 1;\n",
+    "web/src/screens/Archive.tsx": 'import { Rows } from "../session/Feed.tsx";\nexport const a = Rows;\n',
+    "web/src/screens/docs/md.tsx": 'const M = () => import("../../session/Markdown.tsx");\nexport default M;\n',
+    "web/src/screens/Work.tsx": 'import { Rows } from "../session/index.ts";\nexport const w = Rows;\n',
+    "web/src/screens/archive.test.tsx": 'import "../session/Feed.tsx";\n',
+  });
+  assert.deepEqual(check(base), [
+    "web/src/screens/Archive.tsx: импорт внутрь web/src/session мимо входа (web/src/session/Feed.tsx) — зови web/src/session/index.ts",
+    "web/src/screens/docs/md.tsx: импорт внутрь web/src/session мимо входа (web/src/session/Markdown.tsx) — зови web/src/session/index.ts",
+  ]);
+  fs.rmSync(base, { recursive: true, force: true });
+});
