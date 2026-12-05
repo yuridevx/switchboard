@@ -75,6 +75,19 @@ await check(async (t) => {
     return `${machine}: ${seen.row.os}, служба ${seen.k.build}, Host ${seen.k.host.build}`;
   });
 
+  // репозиторий кусочков коробки есть только на её диске: клон сведён с адреса file:// — служба ОС ходила к двойнику, а не в сеть
+  await t.step("кусочки профилей машина клонировала с двойника GitHub коробки", async () => {
+    let last = "клона нет";
+    const repo = await t.wait(`${machine}: клон кусочков сведён`, async () => {
+      const r = (await t.must("profile.list", { to: "@" + machine })).repos?.[0];
+      last = r ? `${r.repo}: ${r.state}${r.error ? " — " + r.error.split("\n").at(-1) : ""}` : "клона нет";
+      return r?.state === "ok" && r;
+    }, () => last);
+    const url = await t.node(machine, `const { execFileSync } = await import("node:child_process");process.stdout.write(execFileSync("git", ["-C", ${JSON.stringify(repo.dir)}, "ls-remote", "--get-url"]).toString().trim())`);
+    if (!url.startsWith("file://")) throw new Failed(`адрес клона: ${url}`);
+    return `${repo.repo} ← ${url}`;
+  });
+
   await t.step("скрипт на поставленной машине выполняется", async () => {
     const out = await t.node(machine, `console.log("sb2-" + ${JSON.stringify(t.tag)}, process.env.SB_MACHINE)`);
     if (!out.includes("sb2-" + t.tag)) throw new Failed(`вывод: ${out.slice(0, 80)}`);

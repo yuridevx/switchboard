@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { listen } from "./double.mjs";
@@ -46,6 +47,13 @@ export function seed(state, extra = {}) {
   const config = path.join(state, "gitconfig");
   fs.writeFileSync(config, `[url "${pathToFileURL(served).href}/"]\n\tinsteadOf = https://github.com/\n[safe]\n\tdirectory = *\n[receive]\n\tdenyCurrentBranch = ignore\n`);
   return config;
+}
+
+/** Служба ОС окружения коробки не наследует: машина, которую ставит проверка «установка службы машины» (keeper install), читает настройки git
+ *  пользователя. Подмена адреса подключается в них тем же файлом — строкой include; on: false — строка убирается. Только раннер CI (SB2_INSTALL=1). */
+export function share(config, on = true) {
+  const args = on ? ["--add", "include.path", config] : ["--fixed-value", "--unset-all", "include.path", config];
+  execFileSync("git", ["config", "--file", path.join(os.homedir(), ".gitconfig"), ...args], { stdio: ["ignore", "pipe", "pipe"] });
 }
 
 /** Двойник API GitHub: создание приложения, установки, токены; голова основной ветки и файл на ней — из настоящего репозитория коробки (state — её папка).
