@@ -21,6 +21,7 @@ type Tree struct {
 	job    windows.Handle
 	port   windows.Handle // сообщения задания: по ним ждём «задание пусто»
 	detach bool
+	dying  []windows.Handle // процессы задания на миг снятия: по ним ждём, что снятые вышли и отпустили свои папки и файлы
 }
 
 // PROC_THREAD_ATTRIBUTE_JOB_LIST: номер 13 с признаком «значение — вход» (ProcThreadAttributeValue(13, FALSE, TRUE, FALSE)); в x/sys его нет.
@@ -171,13 +172,33 @@ func (t *Tree) Start(p Program) (int, func() (int, string), error) {
 	}, nil
 }
 
-// Kill — снять задание целиком действием системы.
+// Kill — снять задание целиком действием системы. Перед снятием берутся описатели его процессов: «задание пусто» система сообщает раньше,
+// чем снятый процесс отпустил свою рабочую папку (замер: папка занята 28 раз из 60 ещё 7–23 мс), а описатель процесса срабатывает после.
 func (t *Tree) Kill() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.job != 0 {
-		windows.TerminateJobObject(t.job, 1)
+	if t.job == 0 {
+		return
 	}
+	for _, pid := range t.pids() {
+		if h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid); err == nil {
+			t.dying = append(t.dying, h)
+		}
+	}
+	windows.TerminateJobObject(t.job, 1)
+}
+
+// pids — номера процессов задания.
+func (t *Tree) pids() []uint32 {
+	n, _ := t.count()
+	buf := make([]uintptr, 2+n+16) // JOBOBJECT_BASIC_PROCESS_ID_LIST: два числа и номера; запас — на родившихся после подсчёта
+	windows.QueryInformationJobObject(t.job, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&buf[0])), uint32(len(buf))*uint32(unsafe.Sizeof(buf[0])), nil)
+	head := (*[2]uint32)(unsafe.Pointer(&buf[0])) // NumberOfAssignedProcesses, NumberOfProcessIdsInList
+	var ids []uint32
+	for _, id := range buf[1:][:min(int(head[1]), len(buf)-1)] {
+		ids = append(ids, uint32(id))
+	}
+	return ids
 }
 
 // count — сколько процессов в задании.
@@ -187,13 +208,17 @@ func (t *Tree) count() (int, error) {
 	return int(c.ActiveProcesses), err
 }
 
-// empty — ждать «задание пусто» не дольше d: каждое сообщение задания — повод пересчитать; возврат — сколько процессов осталось.
+// empty — ждать не дольше d, что задание пусто и снятые процессы вышли: каждое сообщение задания — повод пересчитать, выход снятого —
+// сигнал его описателя; возврат — сколько процессов осталось.
 func (t *Tree) empty(d time.Duration) int {
 	limit := time.Now().Add(d)
 	for {
 		n, _ := t.count()
 		wait := time.Until(limit)
-		if n == 0 || wait <= 0 {
+		if n == 0 {
+			return t.gone(limit)
+		}
+		if wait <= 0 {
 			return n
 		}
 		var msg uint32
@@ -204,6 +229,21 @@ func (t *Tree) empty(d time.Duration) int {
 			return n
 		}
 	}
+}
+
+// gone — снятые процессы вышли: сигнал описателя каждого, не позже limit; возврат — сколько не вышло.
+func (t *Tree) gone(limit time.Time) (left int) {
+	t.mu.Lock()
+	dying := t.dying
+	t.dying = nil
+	t.mu.Unlock()
+	for _, h := range dying {
+		if e, _ := windows.WaitForSingleObject(h, uint32(max(time.Until(limit), 0).Milliseconds())); e != windows.WAIT_OBJECT_0 {
+			left++
+		}
+		windows.CloseHandle(h)
+	}
+	return left
 }
 
 // reap — обычный выход программы: задание снято; с --detach-children оно не снимается: ушедшие держатели в нём не числятся, оставшиеся — в left
@@ -232,6 +272,10 @@ func (t *Tree) close() {
 			*h = 0
 		}
 	}
+	for _, h := range t.dying { // «пусто» не дождались: описатели снятых не держим
+		windows.CloseHandle(h)
+	}
+	t.dying = nil
 }
 
 // Detached — держатель живёт без того, кто его запустил: своя группа, без окна.

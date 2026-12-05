@@ -106,6 +106,38 @@ func children(t *testing.T) map[uint32]bool {
 	return got
 }
 
+// После «убей» рабочая папка программы свободна сразу: снятие ждёт выхода снятых процессов, а не только «задание пусто» — его система
+// сообщает раньше, чем процесс отпустил папку. Источник: замер тикета «keeper uninstall снял машину» — без ожидания выхода папка занята
+// 57 раз из 60. Снятие машины удаляет папку флота сразу после «убей» её процессам.
+func TestKillFreesFolder(t *testing.T) {
+	t.Setenv(kinEnv, "parent")
+	for i := range 20 {
+		dir := t.TempDir()
+		tree, err := NewTree("", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inR, inW, _ := os.Pipe()
+		outR, outW, _ := os.Pipe()
+		_, wait, err := tree.Start(Program{Argv: []string{os.Args[0]}, Dir: dir, Stdin: inR, Stdout: outW, Stderr: outW})
+		inR.Close()
+		outW.Close()
+		if err != nil {
+			tree.End(true)
+			t.Fatalf("запуск: %v", err)
+		}
+		line, _ := bufio.NewReader(outR).ReadString('\n') // потомок запущен
+		inW.Close()
+		wait() // программа вышла сама: в задании и в папке остался её потомок — его выхода, кроме задания, никто не ждёт
+		tree.Kill()
+		left := tree.End(true)
+		outR.Close()
+		if err := os.Remove(dir); left != 0 || err != nil {
+			t.Fatalf("круг %d (потомок %q): после снятия осталось %d, папка программы не удалена: %v", i, strings.TrimSpace(line), left, err)
+		}
+	}
+}
+
 // Программа в задании до своего первого шага: она и её первый потомок числятся в задании; «убей» снимает обоих, задание пусто — left 0.
 func TestProgramBornInJob(t *testing.T) {
 	tree, err := NewTree("", "", false)
