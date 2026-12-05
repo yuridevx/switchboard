@@ -9,7 +9,6 @@ import { DOING_GAP_MS, make as chat, WINDOW_MS } from "../src/modules/chat/chat.
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
-import { make as shell } from "../src/modules/shell/shell.ts";
 import { memoryDir, signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -400,26 +399,6 @@ describe("points", () => {
     expect(asked).toEqual(["save docs@server move=true", "start docs@server"]);
     expect(st.kernel.sessions.size).toBe(0);
   });
-});
-
-describe("shell", () => {
-  it("ввод скрипта, раздельные stdout и stderr, файлы из $SB_OUT, предел работы — timeout; оболочки с путём и версией", async () => {
-    st = await stand({ modules: [shell({ root: mkdtempSync(join(tmpdir(), "sb2-shell-")) })] });
-    const script = 'import fs from "node:fs";\nfs.writeFileSync(process.env.SB_OUT + "/r.txt", "итог");\nprocess.stderr.write("err!");\nprocess.stdin.on("data", (d) => process.stdout.write("in:" + d));';
-    const done = (await st.request("shell.run", { to: "@laptop", shell: "node", script, stdin: "привет", wait: 30 })).result as any;
-    expect(done).toMatchObject({ state: "done", code: 0, stdout: "in:привет", stderr: "err!", ms: expect.any(Number) });
-    expect(done.out).toContain("in:привет");
-    expect(done.out).toContain("err!");
-    expect(done.files).toEqual([{ name: "r.txt", size: Buffer.byteLength("итог"), base64: Buffer.from("итог").toString("base64") }]);
-    // предел запроса — по часам машины: секунда проходит, когда её двигает тест
-    const running = st.request("shell.run", { to: "@laptop", shell: "node", script: "setTimeout(() => {}, 60000)", timeout: 1, wait: 40 });
-    await st.clock.due(1000);
-    const late = (await running).result as any;
-    expect(late).toMatchObject({ state: "timeout" });
-    expect(late.code).toBeUndefined();
-    const info = (await st.request("shell.info", { to: "@laptop" })).result as any;
-    expect(info.found).toContainEqual({ shell: "node", path: process.execPath, version: expect.any(String) });
-  }, 60_000);
 });
 
 describe("machine, proxy, profiles", () => {

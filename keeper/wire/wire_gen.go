@@ -19,6 +19,7 @@ const (
 	WireHoldWriteMs   = 10000
 	WireHoldExitMs    = 60000
 	WireHoldStderrMax = 16384
+	WireRunLifeMs     = 21600000
 )
 
 const (

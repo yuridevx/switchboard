@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { make as shell } from "../src/modules/shell/shell.ts";
 import { FakeHolders, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -122,11 +121,11 @@ describe("итог хода: открытая задача", () => {
 
   // чьё: решение дизайна — конец запуска, которого сессия не дождалась, приходит вестью: событие со своей работой
   it("запуск на машине кончился без ожидания — хозяйке приходит весть видом news, и ход по ней сдаёт итог родителю", async () => {
-    st = await family({ modules: [chat(), shell()] });
+    st = await family();
     await st.turn(KID, [], "запустила скрипт, жду");
     await until(() => results(st!, BOSS, KID).length === 1, "первый итог");
-    const run = await st.request("shell.run", { to: "@laptop", script: "console.log(1)", shell: "node" }, KID);
-    expect(run.ok).toBe(true);
+    // запуск исполняет Keeper машины: о конце он говорит хозяйке запросом notice через вход служб
+    expect((await st.request("notice", { to: KID, kind: "news", text: "Запуск x1 на laptop кончился: done, код 0. Вывод — shell_wait с run x1." }, "@laptop")).ok).toBe(true);
     const news = await until(() => got(st!, KID).find((t) => t.startsWith('<fleet from="@laptop" kind="news">')), "весть о конце запуска");
     expect(news).toContain("кончился");
     await st.turn(KID, [], "скрипт вернул 1");

@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as points, toBlocks } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
-import { make as shell } from "../src/modules/shell/shell.ts";
 import { checkModules } from "../src/core/kernel.ts";
 import { modules } from "../src/modules/index.ts";
 import { memoryDir, stand, type Stand } from "../stand/index.ts";
@@ -72,25 +71,6 @@ describe("machine", () => {
     expect(r.result).toMatchObject({ dirs: ["alpha"], recent: [expect.any(String)], git: false });
     expect(await st.request("machine.dirs", { to: "@laptop", path: join(st.dir, "nope") })).toMatchObject({ ok: false, error: "not_found" });
   });
-});
-
-describe("shell", () => {
-  it("скрипт node: дождались конца — done с выводом; ненулевой код — failed", async () => {
-    st = await stand({ modules: [shell({ root: join(mkdtempSync(join(tmpdir(), "sb2-shell-"))) })] });
-    const ok = await st.request("shell.run", { to: "@laptop", shell: "node", script: 'console.log("привет из " + process.cwd().length)', cwd: st.dir, wait: 20 });
-    expect(ok.result).toMatchObject({ state: "done", code: 0, out: expect.stringContaining("привет из") });
-    const bad = await st.request("shell.run", { to: "@laptop", shell: "node", script: "process.exit(3)", wait: 20 });
-    expect(bad.result).toMatchObject({ state: "failed", code: 3 });
-    expect(await st.request("shell.wait", { to: "@laptop", run: "нет" })).toMatchObject({ ok: false, error: "no_run" });
-  });
-
-  it("без ожидания возвращается номер запуска; shell.kill снимает его", async () => {
-    st = await stand({ modules: [shell({ root: join(mkdtempSync(join(tmpdir(), "sb2-shell-"))) })] });
-    const started = await st.request("shell.run", { to: "@laptop", shell: "node", script: "setTimeout(() => {}, 60000)" });
-    expect(started.result).toMatchObject({ state: "running" });
-    const killed = await st.request("shell.kill", { to: "@laptop", run: (started.result as any).run });
-    expect(killed.result).toMatchObject({ state: "killed" });
-  }, 40_000);
 });
 
 describe("points", () => {

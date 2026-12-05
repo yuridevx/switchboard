@@ -1,5 +1,4 @@
 // Модули Host: порядок списка — порядок вызова. Модуль импортирует чужое только через договор и publicApi соседа.
-// Модуля скриптов в списке нет: скрипты на машине исполняет Keeper (запросы shell.* — его).
 import type { Module } from "../core/contract.ts";
 import { make as chat } from "./chat/chat.ts";
 import { make as docs } from "./docs/docs.ts";

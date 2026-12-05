@@ -10,19 +10,18 @@
 // Записей о тикетах модуль не держит: что тикет у сессии и чем он кончился, записано в тикете; какой тикет дан и ходом ещё не взят,
 // говорит очередь ввода ядра — она переживает подмену Host. Своей памяти у модуля нет.
 import { randomUUID } from "node:crypto";
-import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, Refusal, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet } from "@sb/protocol";
+import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, Refusal, RUN_LIFE_MS, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet } from "@sb/protocol";
 import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { type ChatApi, envelope } from "../chat/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
-import { RUN_MS } from "../shell/contract.ts";
 
 /** Работу сессии даёт только служба «Фабрика». */
 const FROM = FACTORY;
 /** Инструмент вердикта сервера fleet: у любого харнеса — по имени инструмента флота. */
 const SET_TOOL = fleetTool(TICKET_SET_TOOL);
 /** Предел проверки поста, секунды: сама проверка ограничена сроком из определения, он не больше предела запуска скрипта машины. */
-const CHECK_S = RUN_MS / 1000;
+const CHECK_S = RUN_LIFE_MS / 1000;
 /** Предел конца хода, секунды: вопрос службам «какие тикеты в работе у сессии» и «стоп» тикету; службы не успели — ход кончается как есть. */
 const END_S = 30;
 /** Сколько знаков последних слов сессии идёт в причину «стопа». */

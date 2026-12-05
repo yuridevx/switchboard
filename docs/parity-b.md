@@ -21,10 +21,10 @@
 
 | функция | в новой | где смотрел |
 |---|---|---|
-| Запустить скрипт bash, pwsh или PowerShell на машине флота: stdin, timeout, background (с timeout) | shell.run { script, cwd, shell, stdin, timeout, wait } — host/src/modules/shell/shell.ts | shell.run, SHELLS, договор shellRun |
+| Запустить скрипт bash, pwsh или PowerShell на машине флота: stdin, timeout, background (с timeout) | shell.run { script, cwd, shell, stdin, timeout, wait } — keeper/shell.go | shell.run, SHELLS, договор shellRun |
 | Дождаться конца запуска не дольше timeout (0 — посмотреть сейчас), итог живёт сутки | shell.ts shell.wait {run, wait}: wait пусто/0 — снимок сейчас; итог живёт TTL_MS = 24 ч | shell.wait, wait(), TTL_MS |
 | Убить запуск (всё дерево) | shell.ts shell.kill → kill() → os.ts killTree (дерево процессов) | shell.kill, killTree |
-| Какие шеллы есть на машине: версия и путь | shell.info found [{ shell, path, version }] — host/src/modules/shell/shell.ts | shell.info |
+| Какие шеллы есть на машине: версия и путь | shell.info found [{ shell, path, version }] — keeper/shell.go | shell.info |
 | Файлы из $SB_OUT возвращаются: картинки изображением, текст текстом, прочее файлом | файлы из $SB_OUT — в снимке запуска files (до 256 КБ — содержимое); у скрипта, запущенного моделью, картинки (png, jpg, gif, webp) идут блоками изображения в ответе инструмента — services/src/modules/mcp.ts toolContent, эталон mcp.test.ts | SB_OUT, shell.ts snapshot() |
 | Конец фонового запуска — сообщение владельцу во ввод сессии | shell.ts ended(): если запуск пустила сессия и не дождалась — host.call(message) владельцу | ended(), owner/waited |
 | Снимок запуска: state running/exit/timeout/killed/stopped, code, ms, stdout, stderr, files; слова no_shell, no_run, bad_frame | снимок: state running/done/failed/killed/timeout/stopped, code, ms, out, stdout, stderr, files — shell.ts snapshot | Run, snapshot(), Refusal в shell.ts |

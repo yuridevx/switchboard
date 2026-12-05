@@ -84,6 +84,9 @@ export type Ready = z.infer<typeof Ready>;
 /* ===== Скрипты на машине =====
    Запросы shell.run, shell.wait, shell.kill и shell.info: формы запуска и ответа — одни для того, кто исполняет скрипт на машине. */
 
+/** Предел жизни запуска: дольше скрипт на машине не идёт — исполнитель снимает его, состояние stopped. */
+export const RUN_LIFE_MS = 6 * 60 * 60 * 1000;
+
 /** Снимок запуска. state: killed — снят запросом или остановкой исполнителя, timeout — вышел предел timeout, stopped — снят пределом жизни запуска.
  *  out — stdout и stderr вместе, по порядку; stdout и stderr — они же раздельно; files — файлы, которые скрипт положил в папку $SB_OUT. */
 export const Run = z.object({
@@ -320,6 +323,7 @@ export const GO = {
     HoldWriteMs: HOLD.writeMs,
     HoldExitMs: HOLD.exitMs,
     HoldStderrMax: HOLD.stderrMax,
+    RunLifeMs: RUN_LIFE_MS,
   },
   /** буквы кадров держателя: константы-байты HoldFrame<Имя> */
   bytes: { HoldFrame: HOLD.frames },
