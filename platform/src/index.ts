@@ -160,13 +160,14 @@ export class Platform extends WorkerEntrypoint<Env> implements PlatformApi {
   }
 }
 
-/** Соединение с объектом флота или машины — только флоту из списка: имени нет — 404, список не ответил — 503; объект не трогается. */
-async function known(env: Env, fleet: string, go: () => Promise<Response>): Promise<Response> {
+/** Соединение с объектом флота или машины — только названному верно: флот — в списке, машина — в строках объекта флота (какие машины есть,
+ *  знает он). Имени нет — 404, список или объект флота не ответил — 503; объект под неподтверждённым именем не трогается. */
+async function known(env: Env, fleet: string, go: () => Promise<Response>, machine?: string): Promise<Response> {
   let yes: boolean;
   try {
-    yes = await listed(env, fleet);
+    yes = (await listed(env, fleet)) && (machine === undefined || (await within(fleetStub(env, fleet).machines(), READ_MS, "объект флота молчит")).some((m) => m.name === machine));
   } catch (e) {
-    log.error("список флотов не ответил", { fleet, ...errFields(e) });
+    log.error(machine === undefined ? "список флотов не ответил" : "список флотов или объект флота не ответил", { fleet, machine, ...errFields(e) });
     return json({ ok: false, error: "timeout" }, 503);
   }
   return yes ? go() : json({ ok: false, error: "not_found" }, 404);
@@ -177,7 +178,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     const parts = url.pathname.split("/").filter(Boolean);
     if (url.pathname === ROUTES.health) return json({ ok: true, part: "platform", digest: env.DIGEST });
     if (url.pathname.startsWith(ROUTES.fleet) && parts.length === 2) return known(env, parts[1]!, () => fleetStub(env, parts[1]!).fetch(request));
-    if (url.pathname.startsWith(ROUTES.machine) && parts.length === 3 && NAME.test(parts[2]!)) return known(env, parts[1]!, () => machineStub(env, parts[1]!, parts[2]!).fetch(request));
+    if (url.pathname.startsWith(ROUTES.machine) && parts.length === 3 && NAME.test(parts[2]!)) return known(env, parts[1]!, () => machineStub(env, parts[1]!, parts[2]!).fetch(request), parts[2]!);
     if (url.pathname === ROUTES.boot && request.method === "POST") {
       if (!env.BOOT || request.headers.get("authorization") !== "Bearer " + env.BOOT) return json({ ok: false, error: "forbidden" }, 403);
       const body = (await request.json().catch(() => null)) as { fleet?: unknown; person?: unknown } | null;
