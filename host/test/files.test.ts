@@ -187,6 +187,19 @@ describe("файлы: человек загружает файл", () => {
     expect(existsSync(join(st.dir, "uploads", "pass_wd"))).toBe(true);
   });
 
+  // чьё: карточка «качество по модулям» (гонка черновика): два сообщения с одним файлом в одну папку разом писали один черновик — отказ на целом файле
+  it("два сообщения с одним файлом в одну папку разом: оба приняты, файл один и сверен, из хранилища он взят один раз", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    const store = await storage(st);
+    await st.open("site");
+    const f = uploaded(store, "maket.png", "PNG-байты макета");
+    const both = await Promise.all([st.request("message", { to: CS, text: "раз", files: [f] }, PULT), st.request("message", { to: CS, text: "два", files: [f] }, ANYA)]);
+    expect(both.map((r) => r.ok)).toEqual([true, true]);
+    expect(readdirSync(join(st.dir, "uploads"))).toEqual(["maket.png"]);
+    expect(sha(readFileSync(join(st.dir, "uploads", "maket.png")))).toBe(f.hash);
+    expect(store.gets).toEqual([f.hash]);
+  });
+
   it("эталон 10 · хранилище не ответило — сообщение не принято, отказ словом: во ввод ничего не ушло, человек не записан в участники", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);
@@ -287,6 +300,40 @@ describe("файлы: сессия поднимает сайт", () => {
     write(st.dir, "out/site/site.css", "h1 { color: navy }");
     const dirty = (await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).result as { commit?: string; dirty?: boolean };
     expect(dirty).toMatchObject({ commit: head, dirty: true });
+  });
+
+  // чьё: карточка «качество по модулям» (гонка выкладки): хэш считался по первому чтению файла, загрузка шла по второму — под хэшем ложились чужие байты
+  it("файл изменён после хэша и до загрузки: выкладка отказана словом changed, под хэшем в хранилище чужих байтов нет, сайт не записан", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    const store = await storage(st);
+    await st.open("site");
+    site(st.dir);
+    const put = st.services.handlers["files.put"]!;
+    // служба ответила, чего в хранилище нет, — и в этот миг файл на диске переписан
+    st.services.handlers["files.put"] = (f) => {
+      write(st!.dir, "out/site/site.css", "h1 { color: red }");
+      return put(f);
+    };
+    expect(await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).toMatchObject({ ok: false, error: "changed", why: expect.stringContaining("site.css") });
+    expect(store.blobs.has(sha("h1 { color: teal }"))).toBe(false);
+    for (const [hash, body] of store.blobs) expect(sha(body)).toBe(hash);
+    expect(st.services.of("sites.put")).toHaveLength(0);
+  });
+
+  // чьё: карточка «качество по модулям» (обход): обход проходил всё дерево с node_modules и .git и лишь потом отбрасывал лишнее
+  it("папка сайта с node_modules на 10 000 файлов: обход читает только папки сайта — число прочитанных каталогов в строке журнала", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    await storage(st);
+    await st.open("site");
+    site(st.dir);
+    for (let d = 0; d < 100; d++) {
+      mkdirSync(join(st.dir, "out/site/node_modules", `pkg-${d}`, "lib"), { recursive: true });
+      for (let n = 0; n < 100; n++) writeFileSync(join(st.dir, "out/site/node_modules", `pkg-${d}`, "lib", `${n}.js`), "");
+    }
+    write(st.dir, "out/site/.git/objects/ab/cd", "объект");
+    expect((await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).result).toMatchObject({ files: 3 });
+    // каталогов сайта два: сама папка и js/
+    expect(journal("site_publish")).toMatchObject([{ files: 3, dirs: 2 }]);
   });
 
   it("эталон 13 · в папке нет index.html — отказ словом сессии", async () => {
