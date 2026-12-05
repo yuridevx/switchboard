@@ -26,7 +26,7 @@ function refuse(e: unknown): never {
 }
 
 /** Запрос к хранилищу по ссылке под пределом signal (по умолчанию — предел запроса флота): содержимого нет — слово missing; сеть или другой отказ — store_failed. */
-export async function storeFetch(url: string, init: RequestInit = {}, signal: AbortSignal = AbortSignal.timeout(CALL_MS)): Promise<Response> {
+async function storeFetch(url: string, init: RequestInit = {}, signal: AbortSignal = AbortSignal.timeout(CALL_MS)): Promise<Response> {
   const res = await fetch(url, { ...init, signal }).catch(refuse);
   if (res.status === 404) throw new Refusal("missing", "содержимого нет в хранилище");
   if (!res.ok) throw new Refusal("store_failed", `хранилище ответило ${res.status}`);

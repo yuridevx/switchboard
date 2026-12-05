@@ -4,19 +4,18 @@
 import { execFile } from "node:child_process";
 import { existsSync, renameSync, rmSync, statSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { CALL_MS, filesGet, filesPut, Refusal, sitesPut, type FileIn } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
+import { clientPath } from "../../core/paths.ts";
 import { fileHash, sha256, storeInto, storePut } from "./store.ts";
 
 /** Папка внутри папки сессии, куда встают файлы сообщений: файлы проекта не затираются. */
 const UPLOADS = "uploads";
-/** Строка уведомления в тексте сообщения — единственная запись о его файлах в разговоре. Собирает и разбирает её только этот модуль. */
+/** Строка уведомления в тексте сообщения — единственная запись о его файлах в разговоре. Собирает её только этот модуль. */
 const NOTE = "Загружены файлы в папку сессии:";
 /** Предел одного вопроса к git о папке сайта. */
 const GIT_MS = 5000;
-const LINE = /^- (.+) · (\d+) байт · sha256 ([0-9a-f]{64})$/;
 
 /** Что модуль файлов отдаёт соседям этого Host. */
 export type FilesApi = {
@@ -27,15 +26,6 @@ export type FilesApi = {
   /** Содержимое из хранилища по хэшу — в файл на диске: скачать, сверить хэш, поставить на место целым. */
   take(hash: string, file: string, signal: AbortSignal): Promise<void>;
 };
-
-/** Текст сообщения без строки уведомления и файлы из неё; строки нет — null. Лента и история получают разобранное: страница строку не разбирает. */
-export function split(text: string): { text: string; files: FileIn[] } | null {
-  const at = text.lastIndexOf(NOTE);
-  if (at < 0 || (at > 0 && !text.slice(0, at).endsWith("\n\n"))) return null;
-  const lines = text.slice(at + NOTE.length).split("\n").filter(Boolean).map((l) => LINE.exec(l));
-  if (!lines.length || lines.some((l) => !l)) return null;
-  return { text: at ? text.slice(0, at - 2) : "", files: lines.map((l) => ({ name: l![1]!.split("/").pop()!, hash: l![3]!, size: Number(l![2]) })) };
-}
 
 /** Имя файла на диске: без пути и без знаков, которых не терпит Windows. */
 const diskName = (name: string) => basename(name.replaceAll("\\", "/")).replace(/[<>:"|?*\u0000-\u001f]/g, "_").replace(/^\.+$/, "") || "file";
@@ -52,8 +42,8 @@ export function make(o: { limitMs?: number } = {}): Module {
     return host.session(to)!;
   }
 
-  /** Путь от сессии: от её папки, от домашней («~/…») или полный. */
-  const pathOf = (s: SessionApi, p: string) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : isAbsolute(p) ? p : resolve(s.info.cwd, p));
+  /** Путь от сессии: папка клиента по правилу ядра («~», «~/…», полный), остальное — от папки сессии. */
+  const pathOf = (s: SessionApi, p: string) => clientPath(p) ?? resolve(s.info.cwd, p);
 
   /** Хэши, которых в хранилище нет, — туда; read — содержимое по хэшу. Ответ — сколько загружено. */
   async function upload(files: Array<{ hash: string; size: number }>, read: (hash: string) => Buffer | Promise<Buffer>, signal: AbortSignal): Promise<number> {
@@ -79,17 +69,33 @@ export function make(o: { limitMs?: number } = {}): Module {
     return next;
   }
 
-  function take(hash: string, file: string, signal: AbortSignal): Promise<void> {
-    const part = join(dirname(file), `.${hash}.part`);
+  /** Содержимое f из хранилища — в папку dir: скачать в черновик по хэшу, сверить хэш, поставить на место, которое называет place.
+   *  Содержимое идёт в черновик и встаёт на место только целым и сверенным. Не уложилось в предел — принятое остаётся: повтор докачивает
+   *  остальное, большой файл на медленной сети приходит за несколько запросов. lies — где это содержимое уже лежит: тогда загрузки нет (have).
+   *  Размер известен — отказ обрыва называет, сколько принято. */
+  function land(dir: string, f: { name: string; hash: string; size?: number }, signal: AbortSignal, place: () => string, lies?: () => Promise<string | undefined>): Promise<{ file: string; have: boolean }> {
+    const part = join(dir, `.${f.hash}.part`);
     return alone(part, async () => {
-      const { url } = await host.call(filesGet, { hash });
-      await storeInto(url, part, limit(signal));
-      if ((await fileHash(part)) !== hash) {
+      const lying = await lies?.();
+      if (lying) return { file: lying, have: true };
+      const { url } = await host.call(filesGet, { hash: f.hash });
+      await storeInto(url, part, signal).catch((e: unknown) => {
+        if (!(e instanceof Refusal) || f.size === undefined || !existsSync(part)) throw e;
+        throw new Refusal(e.word, `${f.name}: принято ${statSync(part).size} из ${f.size} байт — повторите сообщение, файл докачается (${e.why})`);
+      });
+      if ((await fileHash(part)) !== f.hash) {
         rmSync(part);
-        throw new Refusal("bad_file", `${basename(file)}: из хранилища пришло не то содержимое — файл не записан`);
+        throw new Refusal("bad_file", `${f.name}: из хранилища пришло не то содержимое — файл не записан`);
       }
+      // место называется в том же синхронном шаге, что ставит файл: пока шла загрузка, имя мог занять файл другого сообщения
+      const file = place();
       renameSync(part, file);
+      return { file, have: false };
     });
+  }
+
+  async function take(hash: string, file: string, signal: AbortSignal): Promise<void> {
+    await land(dirname(file), { name: basename(file), hash }, limit(signal), () => file);
   }
 
   /** Диск папки сессии отказал (нет прав, на месте папки файл, черновик ушёл из-под рук) — отказ словом: папку называет вызывающий, это его вход, а не ошибка модуля. */
@@ -119,28 +125,13 @@ export function make(o: { limitMs?: number } = {}): Module {
     const lines: string[] = [];
     for (const f of files) {
       const t0 = host.clock.now();
-      // содержимое идёт в черновик по хэшу и встаёт под своим именем только целым и сверенным. Не уложилось в предел запроса —
-      // принятое остаётся: повтор сообщения докачивает остальное, большой файл на медленной сети приходит за несколько запросов
-      const part = join(dir, `.${f.hash}.part`);
-      const { file, have } = await alone(part, async () => {
-        const lies = await lying(dir, f);
-        if (lies) return { file: lies, have: true };
-        const { url } = await host.call(filesGet, { hash: f.hash });
-        await storeInto(url, part, within).catch((e: unknown) => {
-          if (!(e instanceof Refusal) || !existsSync(part)) throw e;
-          throw new Refusal(e.word, `${f.name}: принято ${statSync(part).size} из ${f.size} байт — повторите сообщение, файл докачается (${e.why})`);
-        });
-        if ((await fileHash(part)) !== f.hash) {
-          rmSync(part);
-          throw new Refusal("bad_file", `${f.name}: из хранилища пришло не то содержимое — в папку сессии не записано`);
-        }
-        // свободное имя ищется в том же синхронном шаге, что ставит файл: пока шла загрузка, имя мог занять файл другого сообщения
+      const free = () => {
         const names = slots(dir, f);
-        let free = names.next().value as string;
-        while (existsSync(free)) free = names.next().value as string;
-        renameSync(part, free);
-        return { file: free, have: false };
-      });
+        let file = names.next().value as string;
+        while (existsSync(file)) file = names.next().value as string;
+        return file;
+      };
+      const { file, have } = await land(dir, f, within, free, () => lying(dir, f));
       const path = relative(s.info.cwd, file).split(sep).join("/");
       host.log.info("file_upload", { callsign: s.callsign, name: path, hash: f.hash, size: f.size, ms: host.clock.now() - t0, ...(have ? { why: "то же содержимое уже в папке" } : {}) });
       lines.push(`- ${path} · ${f.size} байт · sha256 ${f.hash}`);
