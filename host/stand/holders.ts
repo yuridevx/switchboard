@@ -29,6 +29,8 @@ export class FakeProc extends FakeHeld {
   order: Array<"user" | "interrupt"> = [];
   /** процесс не отвечает на прерывание итогом хода */
   noInterrupt = false;
+  /** жива фоновая команда хода: с ней процесс по закрытию ввода не выходит — ждёт её конца; прерывание её снимает */
+  background = false;
   /** не отвечать на initialize: процесс выйдет до готовности */
   failInit = false;
   /** состояние хода, как его показал тест: на interrupt процесс сам отдаёт result и idle */
@@ -39,6 +41,10 @@ export class FakeProc extends FakeHeld {
   private waits = new Map<string, (r: any) => void>();
   private seq = 0;
   private listeners: Array<(w: Wire) => void> = [];
+
+  protected override held(): boolean {
+    return this.background;
+  }
 
   protected line(x: Wire): void {
     signal();
@@ -56,6 +62,7 @@ export class FakeProc extends FakeHeld {
     } else if (x.$ === "interrupt") {
       this.order.push("interrupt");
       this.interrupts++;
+      this.background = false;
       if (this.busy && !this.noInterrupt) {
         // итог прерванного хода называет прерывание сам (запись interrupt)
         this.play("interrupt", (m) => m.type === "result");

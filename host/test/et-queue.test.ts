@@ -58,6 +58,19 @@ describe("очередь сессии: остановка и запуск", () =
     expect(st.holders.spawns).toHaveLength(1);
   });
 
+  // чьё: факт — опыт с настоящим процессом claude 2.1.332: с живой фоновой командой хода он по закрытию ввода не выходит (ждёт её конца),
+  // прерывание перед закрытием её снимает; число тикета: остановка такой сессии — 30 с по часам ядра и kill → 0, без stop_late
+  it("стоп с живой фоновой командой хода: процесс выходит сам по закрытию ввода — без ожидания ступени, без kill и stop_late", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    proc.background = true;
+    const t0 = st.clock.now();
+    expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    expect([s.state, proc.alive, st.clock.now() - t0]).toEqual(["stopped", false, 0]);
+    expect(st.holders.ops.map((o) => o.op)).toEqual(["spawn", "attach", "close_input"]);
+    expect(logged(st, "stop_late")).toEqual([]);
+  });
+
   // hostcore-session-8
   it("стоп во время перезапуска: процесс снят, новый не поднят, сессия остановлена", async () => {
     const st = keep(await stand());
