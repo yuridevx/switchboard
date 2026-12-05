@@ -1,11 +1,13 @@
 // «Флот → Ресурсы»: ресурс — подписка, которую флот делит между сессиями; вид (Claude, ChatGPT, Gemini) задаёт только набор полос.
 // Строка ресурса — имя и его полосы. Полоса — одно окно, которое тратится: слово, заливка потраченного, черта темпа и недобор до неё, процент,
 // сколько до сброса, пять часов этой полосы и рычаг канала, чьи сессии её тратят. У Claude полос две — окно Fable и неделя; у Gemini — по неделе на
-// канал; у ChatGPT — неделя. Ниже — назначение: проект × ресурс; ресурс стоит под любым числом проектов; у проекта без отметок вида — любой ресурс вида.
+// канал; у ChatGPT — неделя. Два вида экрана: все ресурсы по видам — или проекты, под каждым его ресурсы. Ресурс стоит под любым числом проектов; сессия берёт ресурс только
+// из назначенных её проекту; ресурс вне проектов не берёт никто.
 // Полосы вида — из таблиц договора; темп, недобор и порядок строк считает служба: страница их только рисует.
-import { CHANNEL_WORD, channelOf, CLAUDE, KINDS, MODE_WORD, MODES, type AccountKind, type Channel, type ChannelMode, type Project, type ProjectRoute } from "@sb/protocol";
+import { CHANNEL_WORD, channelOf, CLAUDE, KINDS, MODE_WORD, MODES, type Channel, type ChannelMode, type Project, type ProjectRoute } from "@sb/protocol";
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
-import { IconArrowMerge, IconArrowUp, IconBoxMultiple, IconCalendarWeek, IconChevronsUp, IconDiamond, IconDots, IconKeyOff, IconPower, IconScale, IconSparkles, IconBrandOpenai } from "@tabler/icons-react";
+import { useState } from "react";
+import { IconArrowMerge, IconArrowUp, IconBoxMultiple, IconCalendarWeek, IconChevronsUp, IconDiamond, IconDots, IconKeyOff, IconPower, IconScale, IconSparkles, IconBrandOpenai, IconPlus } from "@tabler/icons-react";
 import { barsOf, KIND_WORD, limitTone, type Bar, type Column } from "../../lib/accounts.ts";
 import { leftWord } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
@@ -63,6 +65,9 @@ function BarLine({ c, b, now, lever }: { c: Column; b: Bar; now: number; lever: 
   );
 }
 
+/** Группа «вне проектов»: строка ресурса без проекта. */
+const NONE: Project = { id: "", name: "", members: [] };
+
 export function Resources({ cols, projects, routes, admin, manual, actions, onSave, onUp, onOrder, onRoute, onToken, onRemove }: {
   /** ресурсы всех видов */ cols: Column[]; projects: Project[]; routes: ProjectRoute[]; admin: boolean;
   /** порядок траты задан руками */ manual: boolean;
@@ -73,6 +78,8 @@ export function Resources({ cols, projects, routes, admin, manual, actions, onSa
   /** какие ресурсы назначены проекту */ onRoute: (route: ProjectRoute) => void;
   onToken: (c: Column) => void; onRemove: (c: Column) => void;
 }) {
+  /** вид экрана: все ресурсы списком по видам — или проекты, под каждым его ресурсы */
+  const [view, setView] = useState<"all" | "projects">("all");
   const sessions = useFleet((f) => f.sessions);
   const live = Object.values(sessions).filter((s) => s.account && s.state !== "stopped" && s.state !== "failed");
   const now = Date.now();
@@ -82,11 +89,11 @@ export function Resources({ cols, projects, routes, admin, manual, actions, onSa
   const typed = (c: Column) => c.kind === CLAUDE;
   const ok = cols.filter((c) => c.ok);
   const listOf = (p: Project) => routes.find((r) => r.project === p.id)?.accounts ?? [];
-  // у проекта без отметок вида — любой ресурс вида
-  const anyOf = (p: Project, kind: AccountKind) => !listOf(p).some((n) => cols.find((c) => c.name === n)?.kind === kind);
-  const row = (c: Column, i: number, list: Column[]) => (
+  // ресурс вне проектов не берёт ни одна сессия
+  const free = cols.filter((c) => !routes.some((r) => r.accounts.includes(c.name)));
+  const row = (c: Column, i: number, list: Column[], p?: Project) => (
     <div key={c.name} className={`rs-res${c.ok ? "" : " bad"}`} data-account={c.name} data-kind={c.kind}>
-      <button type="button" className="up" aria-label={`${short(c.name)}: выше`} disabled={!admin || i === 0 || !c.ok || !list[i - 1]?.ok} onClick={() => onUp(c, list[i - 1]!)}>{manual ? <b>{i + 1}</b> : <IconArrowUp size={14} />}</button>
+      {p ? <span className="chan-icon rs-kindicon" data-ch={barsOf(c).at(-1)!.ch} title={KIND_WORD[c.kind]}>{CHANNEL_ICON[barsOf(c).at(-1)!.ch]}</span> : <button type="button" className="up" aria-label={`${short(c.name)}: выше`} disabled={!admin || i === 0 || !c.ok || !list[i - 1]?.ok} onClick={() => onUp(c, list[i - 1]!)}>{manual ? <b>{i + 1}</b> : <IconArrowUp size={14} />}</button>}
       <b className="cp-name trunc" title={c.name}>{short(c.name)}</b>
       {c.ok
         ? <div className="rs-bars">{barsOf(c).map((b) => <BarLine key={b.name} c={c} b={b} now={now} lever={<ChannelLever c={c} ch={b.ch} n={count(c, b.ch)} admin={admin} onMode={(mode) => onSave(c, { channels: { [b.ch]: { mode } } })} onPull={() => onSave(c, { channels: { [b.ch]: { pull: true } } })} />} />)}</div>
@@ -96,6 +103,7 @@ export function Resources({ cols, projects, routes, admin, manual, actions, onSa
           <Menu.Target><ActionIcon variant="subtle" size="sm" aria-label={`Действия: ${c.name}`}><IconDots size={16} /></ActionIcon></Menu.Target>
           <Menu.Dropdown>
             <Menu.Label>{c.name}{c.expires !== undefined ? ` · токен до ${new Date(c.expires).toLocaleDateString("ru")}` : ""}</Menu.Label>
+            {p && p.id && <Menu.Item onClick={() => onRoute({ project: p.id, accounts: listOf(p).filter((x) => x !== c.name) })}>Убрать из проекта «{p.name}»</Menu.Item>}
             {typed(c) && <Menu.Item onClick={() => onToken(c)}>Заменить токен</Menu.Item>}
             <Menu.Item color="red" onClick={() => onRemove(c)}>Удалить…</Menu.Item>
           </Menu.Dropdown>
@@ -104,7 +112,12 @@ export function Resources({ cols, projects, routes, admin, manual, actions, onSa
     </div>
   );
   return (
-    <div className="cp" data-card="resources">
+    <div className="cp" data-card="resources" data-view={view}>
+      <span className="uselever order rs-view" role="radiogroup" aria-label="Вид">
+        <button type="button" role="radio" aria-checked={view === "all"} onClick={() => setView("all")}>Все ресурсы</button>
+        <button type="button" role="radio" aria-checked={view === "projects"} onClick={() => setView("projects")}>По проектам</button>
+      </span>
+      {view === "all" && <>
       {kinds.map((kind) => (
         <div key={kind} className="card" data-section="resources" data-kind={kind}>
           <div className="cp-head">
@@ -119,34 +132,35 @@ export function Resources({ cols, projects, routes, admin, manual, actions, onSa
               </span>
             )}
           </div>
-          {cols.filter((c) => c.kind === kind).map(row)}
+          {cols.filter((c) => c.kind === kind).map((c, i, list) => row(c, i, list))}
         </div>
       ))}
-      {projects.length > 0 && ok.length > 0 && (
-        <div className="card" data-section="projects">
-          <div className="cp-head"><b>Проекты</b></div>
-          <div className="rs-grid" data-card="routes" style={{ gridTemplateColumns: `130px repeat(${ok.length}, minmax(24px, 1fr)) 28px` }}>
-            <span />
-            {kinds.filter((k) => ok.some((c) => c.kind === k)).map((k) => <b key={k} className="rs-kind" style={{ gridColumn: `span ${ok.filter((c) => c.kind === k).length}` }}>{KIND_WORD[k]}</b>)}
-            <span />
-            <span />
-            {kinds.flatMap((k) => ok.filter((c) => c.kind === k)).map((c) => <i key={c.name} className="rs-col" title={c.name}>{short(c.name)}</i>)}
-            <span />
-            {projects.map((p) => {
-              const list = listOf(p), n = live.filter((x) => x.spec.project === p.id).length;
-              return (
-                <div key={p.id} className="rs-proj" data-project={p.id}>
-                  <span className="cp-proj trunc">{p.name}</span>
-                  {kinds.flatMap((k) => ok.filter((c) => c.kind === k)).map((c) => {
-                    const on = list.includes(c.name);
-                    return <button key={c.name} type="button" role="switch" aria-checked={on} aria-label={`${p.name} · ${short(c.name)}`} className={`rs-cell${!on && anyOf(p, c.kind) ? " any" : ""}`} data-kind={c.kind} disabled={!admin}
-                      onClick={() => onRoute({ project: p.id, accounts: on ? list.filter((x) => x !== c.name) : [...list, c.name] })}><i /></button>;
-                  })}
-                  <b className="cp-live">{n || ""}</b>
-                </div>
-              );
-            })}
+      </>}
+      {view === "projects" && projects.map((p) => {
+        const list = listOf(p), mine = cols.filter((c) => list.includes(c.name)), rest = ok.filter((c) => !list.includes(c.name)), n = live.filter((x) => x.spec.project === p.id).length;
+        return (
+          <div key={p.id} className="card" data-section="project" data-project={p.id}>
+            <div className="cp-head">
+              <b>{p.name}{n ? <i className="rs-live">{n}</i> : null}</b>
+              <span className="cp-acts">
+                {admin && rest.length > 0 && (
+                  <Menu withinPortal position="bottom-end">
+                    <Menu.Target><ActionIcon variant="default" size="sm" aria-label={`Назначить ресурс: ${p.name}`}><IconPlus size={15} /></ActionIcon></Menu.Target>
+                    <Menu.Dropdown>
+                      {kinds.filter((k) => rest.some((c) => c.kind === k)).map((k) => <div key={k}><Menu.Label>{KIND_WORD[k]}</Menu.Label>{rest.filter((c) => c.kind === k).map((c) => <Menu.Item key={c.name} onClick={() => onRoute({ project: p.id, accounts: [...list, c.name] })}>{short(c.name)}</Menu.Item>)}</div>)}
+                    </Menu.Dropdown>
+                  </Menu>
+                )}
+              </span>
+            </div>
+            {mine.map((c, i, l) => row(c, i, l, p))}
           </div>
+        );
+      })}
+      {view === "projects" && free.length > 0 && (
+        <div className="card rs-free" data-section="free">
+          <div className="cp-head"><b>Вне проектов</b></div>
+          {free.map((c, i, l) => row(c, i, l, NONE))}
         </div>
       )}
     </div>

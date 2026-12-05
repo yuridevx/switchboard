@@ -2,10 +2,10 @@
 // второй масштаб — пять недель: весь цикл подписки от платежа до платежа. Строка — ресурс любого вида, в ней его полосы — те же, что на «Ресурсах»:
 // у Claude — окно Fable и неделя, у Gemini — неделя на канал, у ChatGPT — неделя. Блок полосы — окно между двумя сбросами; у идущего окна заливка
 // стоит во времени: потрачено 40 % — залито 40 % длины окна от его начала. Заливка левее линии «сейчас» — недобор, правее — опережение.
-// У аккаунта в плане подписок на ленте — «кенсел» (час, до которого оплачено), дни без подписки и «платёж». Нажатие на блок — пояснение под календарём.
+// Переключателя «в плане» нет: на календаре все ресурсы всегда. У ресурса любого вида с записанным платежом на ленте — «кенсел» (час, до которого оплачено), дни без подписки и «платёж». Нажатие на блок — пояснение под календарём.
 // Окна считает служба плана из часа сброса, который называет провайдер; темп — служба ключей: страница их только рисует.
-import { CLAUDE, type PlanAccount } from "@sb/protocol";
-import { ActionIcon, Button, FileButton, Switch, TextInput, Tooltip } from "@mantine/core";
+import { type PlanAccount } from "@sb/protocol";
+import { ActionIcon, Button, FileButton, TextInput, Tooltip } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight, IconFileInvoice } from "@tabler/icons-react";
 import { useState } from "react";
 import { barsOf, type Bar, type Column } from "../../lib/accounts.ts";
@@ -23,6 +23,10 @@ export function spanOf(scale: Scale, shift: number, now = Date.now()): { from: n
 const short = (name: string) => name.slice(0, name.indexOf("@"));
 const pct = (x: number) => `${Math.max(0, Math.min(100, x * 100))}%`;
 const whenWord = (ms: number) => new Date(ms).toLocaleString("ru", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+/** Длина интервала словами: дни и часы, короткий — часы и минуты. */
+const spanWord = (from: number, to: number) => leftWord(to, from);
+/** Подпись наведения на блок: что это, от и до с датой и временем, длина интервала — тремя строками. */
+const tipWord = (what: string, from: number, to: number, more = "") => `${what}${more}\n${whenWord(from)} — ${whenWord(to)}\n${spanWord(from, to)}`;
 const dayWord = (ms: number) => new Date(ms).toLocaleDateString("ru", { day: "numeric", month: "short" });
 const TELL = "Конец блока — сброс: счётчик обнуляется, непотраченное сгорает. Заливка левее линии «сейчас» — ресурс недобирает, и флот берёт его раньше; залито до конца — сессии ждут сброса.";
 const TELL_CANCEL = "До этого часа подписка оплачена. Кенсел нажат сразу после платежа, поэтому здесь она кончается: последнюю неделю лимита надо выжечь к этому часу.";
@@ -37,7 +41,7 @@ type Sel = { account: string; kind: Kind; from: number; to: number; word?: strin
 /** rank — место ресурса в очереди траты своего вида: первого берёт новая сессия. */
 type Row = { c: Column; p?: PlanAccount; rank?: number };
 
-function Calendar({ rows, admin, from, to, scale, onPlan, onPaid }: { rows: Row[]; admin: boolean; from: number; to: number; scale: Scale; onPlan: (c: Column, on: boolean) => void; onPaid: (c: Column, since: number) => void }) {
+function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin: boolean; from: number; to: number; scale: Scale; onPaid: (c: Column, since: number) => void }) {
   const now = Date.now(), n = SCALES[scale].days;
   const x = (t: number) => (t - from) / (to - from);
   const days = Array.from({ length: n }, (_, i) => from + i * DAY);
@@ -61,7 +65,7 @@ function Calendar({ rows, admin, from, to, scale, onPlan, onPaid }: { rows: Row[
   const seen = now >= from && now < to;
   /** Окна одной полосы на отрезке. */
   const lane = (c: Column, p: PlanAccount | undefined, b: Bar, i: number, rank?: number) => {
-    const who = short(c.name), on = !!p?.on, used = b.row?.used ?? 0, pace = b.row?.pace;
+    const who = short(c.name), on = true, used = b.row?.used ?? 0, pace = b.row?.pace;
     return (p?.lanes?.find((l) => l.name === b.name)?.windows ?? []).filter((w) => w.to > from && w.from < to).map((w) => {
       const a = Math.max(w.from, from), z = Math.min(w.to, to), len = w.to - w.from, wide = z - a;
       // подписка кончилась — идущего окна нет: окна после платежа — прогноз
@@ -70,7 +74,7 @@ function Calendar({ rows, admin, from, to, scale, onPlan, onPaid }: { rows: Row[
       // заливка и черта темпа стоят во времени окна; видна их часть внутри отрезка
       const cut = (t: number) => (Math.max(a, Math.min(z, t)) - a) / wide;
       const fill = cut(w.from + used * len), mark = pace !== undefined ? w.from + pace * len : undefined;
-      const word = `${who} · ${b.word} · до ${whenWord(w.to)}${wait ? " · ждёт сброса" : ""}`;
+      const word = tipWord(`${who} · ${b.word}`, w.from, w.to, wait ? " · ждёт сброса" : "");
       return (
         <i key={`${b.name}-${w.from}`} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-span={b.name} data-ch={b.ch}
           className={`gl-win week${live ? " live" : ""}${wait ? " wait" : ""}${w.from < from ? " cut-l" : ""}${w.to > to ? " cut-r" : ""}${picked(c.name, w.from, "week", b.word) ? " sel" : ""}`}
@@ -95,12 +99,11 @@ function Calendar({ rows, admin, from, to, scale, onPlan, onPaid }: { rows: Row[
           </span>
         </div>
         {rows.map(({ c, p, rank }) => {
-          const who = short(c.name), on = !!p?.on, bars = barsOf(c), plan = c.kind === CLAUDE;
+          const who = short(c.name), on = true, bars = barsOf(c);
           return (
-            <div key={c.name} className={`cal-row${sel?.account === c.name ? " sel" : ""}`} data-account={c.name} data-kind={c.kind} data-plan={on ? "on" : "off"}>
+            <div key={c.name} className={`cal-row${sel?.account === c.name ? " sel" : ""}`} data-account={c.name} data-kind={c.kind} >
               <span className="cal-name">
                 <span className="cal-who">
-                  {plan ? <Switch size="xs" checked={on} disabled={!admin || !p} aria-label={`${who}: в плане подписок`} onChange={() => onPlan(c, !on)} /> : <span className="cal-nosw" />}
                   <b className="trunc" title={c.name}>{who}</b>
                   {on && <i role="button" tabIndex={0} data-pick data-paid={p?.paid ? "ok" : "none"} className={`cal-paid${p?.paid ? (p.paid <= now ? " out" : "") : " none"}${picked(c.name, 0, "paid") ? " sel" : ""}`}
                     onClick={() => pick({ account: c.name, kind: "paid", from: 0, to: p?.paid ?? 0 })}>{p?.paid ? (p.paid <= now ? "кончилась " : "до ") + dayWord(p.paid) : "нужен срок"}</i>}
@@ -111,7 +114,7 @@ function Calendar({ rows, admin, from, to, scale, onPlan, onPaid }: { rows: Row[
                 {days.map((d, i) => <i key={d} className={`cal-cell${[0, 6].includes(new Date(d).getDay()) ? " rest" : ""}`} style={{ left: pct(i / n), width: pct(1 / n) }} />)}
                 {bars.map((b, i) => lane(c, p, b, i, rank))}
                 {on && p?.paid !== undefined && p.pay !== undefined && Math.max(p.paid, from) < Math.min(p.pay, to) && (() => {
-                  const a = Math.max(p.paid, from), z = Math.min(p.pay, to), word = `${who} · нет подписки · до ${whenWord(p.pay)}`;
+                  const a = Math.max(p.paid, from), z = Math.min(p.pay, to), word = tipWord(`${who} · нет подписки`, p.paid, p.pay);
                   return <i role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-span="dark" className={`gl-dark${picked(c.name, p.paid, "dark") ? " sel" : ""}`} style={{ left: pct(x(a)), width: pct(x(z) - x(a)) }}
                     onClick={() => pick({ account: c.name, kind: "dark", from: p.paid!, to: p.pay! })} />;
                 })()}
@@ -137,13 +140,13 @@ function Calendar({ rows, admin, from, to, scale, onPlan, onPaid }: { rows: Row[
         {sel?.kind === "week" ? (
           <>
             <b>{short(sel.account)} · {sel.word}</b>
-            <span className="cal-info-when">{whenWord(sel.from)} — {whenWord(sel.to)}{sel.to > now && sel.from <= now ? ` · сброс через ${leftWord(sel.to, now)}` : ""}</span>
+            <span className="cal-info-when">{whenWord(sel.from)} — {whenWord(sel.to)} · {spanWord(sel.from, sel.to)}{sel.to > now && sel.from <= now ? ` · сброс через ${leftWord(sel.to, now)}` : ""}</span>
             <span>{TELL}</span>
           </>
         ) : sel?.kind === "cancel" ? (
           <><b>{short(sel.account)} · кенсел</b><span className="cal-info-when">оплачено до {whenWord(sel.to)}{sel.to > now ? ` · через ${leftWord(sel.to, now)}` : ""}</span><span>{TELL_CANCEL}</span></>
         ) : sel?.kind === "dark" ? (
-          <><b>{short(sel.account)} · нет подписки</b><span className="cal-info-when">{whenWord(sel.from)} — {whenWord(sel.to)}</span><span>{TELL_DARK}</span></>
+          <><b>{short(sel.account)} · нет подписки</b><span className="cal-info-when">{whenWord(sel.from)} — {whenWord(sel.to)} · {spanWord(sel.from, sel.to)}</span><span>{TELL_DARK}</span></>
         ) : sel?.kind === "pay" ? (
           <>
             <b>{short(sel.account)} · платёж $200</b>
@@ -170,10 +173,10 @@ function Calendar({ rows, admin, from, to, scale, onPlan, onPaid }: { rows: Row[
   );
 }
 
-export function PlanPage({ cols, plans, admin, scale, shift, onView, onPlan, onPaid, onBill }: {
+export function PlanPage({ cols, plans, admin, scale, shift, onView, onPaid, onBill }: {
   cols: Column[]; plans: PlanAccount[]; admin: boolean;
   /** масштаб и сдвиг отрезка от сегодня, в длинах масштаба */ scale: Scale; shift: number; onView: (scale: Scale, shift: number) => void;
-  onPlan: (c: Column, on: boolean) => void; onPaid: (c: Column, since: number) => void; onBill: (file: File) => void;
+  onPaid: (c: Column, since: number) => void; onBill: (file: File) => void;
 }) {
   const { from, to } = spanOf(scale, shift);
   // очередь траты — порядок службы внутри вида: столбцы уже стоят в нём
@@ -194,7 +197,7 @@ export function PlanPage({ cols, plans, admin, scale, shift, onView, onPlan, onP
           {admin && <FileButton accept="application/pdf" onChange={(file) => file && onBill(file)}>{(props) => <Tooltip label="Загрузить счёт"><ActionIcon variant="default" size="sm" aria-label="Загрузить счёт" {...props}><IconFileInvoice size={15} /></ActionIcon></Tooltip>}</FileButton>}
         </span>
       </div>
-      {rows.length > 0 && <Calendar rows={rows} admin={admin} from={from} to={to} scale={scale} onPlan={onPlan} onPaid={onPaid} />}
+      {rows.length > 0 && <Calendar rows={rows} admin={admin} from={from} to={to} scale={scale} onPaid={onPaid} />}
     </div>
   );
 }

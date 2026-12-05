@@ -995,3 +995,14 @@ button.lwhere:hover { color: var(--mantine-color-text); }
   .cal-who b { max-width: 60px; }
 }
 @media (max-width: 860px) { .rs-bar .chan { justify-self: start; width: max-content; } }
+/* вид экрана ресурсов и карточка проекта */
+.rs-view { align-self: flex-start; }
+.rs-live { margin-left: 8px; font-style: normal; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rs-any { padding: 1px 8px; border-radius: 5px; background: var(--surface-2); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.rs-kindicon { justify-content: center; color: var(--muted); }
+[data-section="project"] .cp-head:last-child { border-bottom: 0; padding-bottom: 0; }
+/* подпись наведения на блок: что это, от — до, длина интервала */
+.cal-tip { white-space: pre-line; margin-top: -62px; padding: 4px 8px; line-height: 17px; }
+.rs-free { opacity: .72; }
+.cal-row { grid-template-columns: 220px minmax(0, 1fr); }
+@media (max-width: 860px) { .cal-row { grid-template-columns: 64px minmax(0, 1fr); } }
