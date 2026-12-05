@@ -202,7 +202,7 @@ export function make(o: { limitMs?: number } = {}): Module {
         const read = async (hash: string) => {
           const { path, file } = byHash.get(hash)!;
           const parts: Buffer[] = [];
-          if ((await fileHash(file, (chunk) => parts.push(chunk))) !== hash) throw new Refusal("changed", `${path}: файл изменился, пока шла выкладка, — сайт не выложен`);
+          if ((await fileHash(file, (chunk) => parts.push(chunk))) !== hash) throw new Refusal("file_changed", `${path}: файл изменился, пока шла выкладка, — сайт не выложен`);
           return Buffer.concat(parts);
         };
         const sent = await upload([...byHash].map(([hash, f]) => ({ hash, size: f.size })), read, within);
