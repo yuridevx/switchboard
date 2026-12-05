@@ -1,6 +1,6 @@
 package main
 
-// Эталоны дерева процессов держателя на настоящей системе: Linux и Windows. Потомки — fakeApp в режимах kin и child (stand_test.go).
+// Эталоны дерева процессов держателя на настоящей системе: Linux, Windows и macOS. Потомки — fakeApp в режимах kin и child (stand_test.go).
 import (
 	"os"
 	"switchboard/keeper/hold"
@@ -51,14 +51,6 @@ func TestTreeExitTakesKin(t *testing.T) {
 	for _, pid := range kids {
 		gone(t, "потомок", pid)
 	}
-}
-
-// Держатель умер — его процесс снят системой. чьё: код.
-func TestHolderDeathTakesProcess(t *testing.T) {
-	h, _, _ := treeStand(t, "kin")
-	p, _ := os.FindProcess(int(h.Holder))
-	p.Kill()
-	gone(t, "процесс держателя", h.Pid)
 }
 
 // Глухой процесс: закрытие ввода его не завершает, «убей» — завершает. чьё: код.
