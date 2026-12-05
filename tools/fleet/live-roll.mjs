@@ -4,7 +4,7 @@
 // (--remake host, proxy): Host поднимает сессии и берёт их секреты у посредника — подмена обеих частей одним планом проверяет их порядок.
 // Код службы машины не менялся — сборка называет её прежний файл, и служба себя не подменяет.
 // Идёт только на флоте в коробке и одна: подменяет Host и посредника на всех машинах флота. На живой флот сборку доводит CI, проверка её туда не несёт.
-import { rollLine, rollMachines } from "../deploy/machines.mjs";
+import { rollBad, rollLine, rollMachines } from "../deploy/machines.mjs";
 import { check, Failed, local } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
 
@@ -31,7 +31,7 @@ await check(async (t) => {
     const r = await rollMachines(t.fleet, t.device, { remake: ["host", "proxy"] });
     build = r.build;
     if (r.build <= was) throw new Failed(`номер сборки не вырос: ${was} → ${r.build}`);
-    if (r.lost.length || r.failed.length) throw new Failed(`пропало: ${r.lost.join(", ") || "—"}; упало: ${r.failed.join(", ") || "—"}`);
+    if (rollBad(r)) throw new Failed(rollBad(r));
     // своя сессия — в картине флота: строка вернулась после подмены Host (упавшая сессия — отказ сразу)
     for (const s of made) await t.wait(`${s.callsign} в картине после подмены Host`, () => s.row());
     return rollLine(r);
