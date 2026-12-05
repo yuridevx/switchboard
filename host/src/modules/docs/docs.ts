@@ -213,11 +213,14 @@ export function make(): Module {
       const told = (why: string, t0: number, n: { fixed: number; gone?: number; skills: number; index: number }) => host.log.info("docs", { callsign: s.callsign, project, why, tags: tagsOf(), ...n, ms: host.clock.now() - t0 });
 
       // старт процесса: сессии ещё ничего не дано. Закреплённое встаёт в системный промпт, папка скилов называется плагином
-      // в опциях запуска; индекс уйдёт первым ходом из этого же ответа
+      // в опциях запуска; индекс уйдёт первым ходом из этого же ответа.
+      // Процесс пережил подмену Host (attach): добавка к промпту ему не применяется — «дано» остаётся тем, что записано в разделе
+      // сессии, службу вклад не спрашивает; сессия в долгу, разницу за время подмены несёт её первый ход
+      const attach = s.info.launch === "attach";
       const t0 = host.clock.now();
       const has = NOTHING(tagsOf());
       let first: Want | null = null, fixed = "";
-      try {
+      if (!attach) try {
         first = await ask();
         putSkills(project, first.skills);
         has.parts = Object.fromEntries(first.prompt.map((p) => [p.part, { at: p.at, title: p.title }]));
@@ -232,21 +235,38 @@ export function make(): Module {
       }
       // старт не сверился: сессия в долгу — сверится на первой же границе хода, без сигнала
       let owed = !first;
-      s.store<Has>().set(has);
+      if (!attach) s.store<Has>().set(has);
 
       // есть ли индекс в разговоре этого процесса: запуск процесса начинает с «нет»
       let indexed = false;
       // сколько сигналов проекта эта сессия уже отработала
       let heard = signals.get(project) ?? 0;
-      /** Индекс проекта целиком: добавок не больше BRIEF_SLOTS, страниц больше — последняя добавка говорит об этом. */
+      /** Разница из ответа службы уходит сессии: скилы перечитываются, «дано» переписывается; заметка — если есть что сказать. */
+      const settle = (want: Want, why: string, at: number): string[] => {
+        const d = diffOf(s.store<Has>().get() ?? NOTHING([]), want, tagsOf(), s.callsign, indexed);
+        if (d.skills) {
+          putSkills(project, want.skills);
+          // «перечитать плагины» — документированный вызов Claude Code; ждать его внутри точки нельзя: точка держит ход
+          void s.sdk("reloadPlugins").catch((e: unknown) => warn(e, "плагины не перечитаны"));
+        }
+        s.store<Has>().set(d.next);
+        if (d.note || d.skills) told(why, at, { fixed: d.fixed, gone: d.gone, skills: d.skills ? want.skills.length : 0, index: d.index });
+        return d.note ? [d.note] : [];
+      };
+      /** Индекс проекта целиком: добавок не больше BRIEF_SLOTS, страниц больше — последняя добавка говорит об этом. Сессия в долгу —
+       *  тот же ответ службы несёт и разницу закреплённого и скилов: второго вопроса службе нет. */
       const index = async (): Promise<string[]> => {
         try {
+          const now = signals.get(project) ?? 0, at = host.clock.now();
           const want = first ?? (await ask());
           first = null;
+          const late = owed ? settle(want, "start", at) : [];
+          if (owed) heard = now;
+          owed = false;
           indexed = true;
           s.store<Has>().update((h) => ({ ...(h ?? NOTHING(tagsOf())), docs: Object.fromEntries(want.index.flatMap((l) => (l.doc ? [[l.doc, l.rev ?? 0]] : []))) }));
           const pages = pagesOf(want.index);
-          return pages.length > BRIEF_SLOTS ? [...pages.slice(0, BRIEF_SLOTS - 1), `Индекс проекта длиннее: ещё страниц ${pages.length - BRIEF_SLOTS + 1}. Оглавление места — doc_list {place}.`] : pages;
+          return [...(pages.length > BRIEF_SLOTS ? [...pages.slice(0, BRIEF_SLOTS - 1), `Индекс проекта длиннее: ещё страниц ${pages.length - BRIEF_SLOTS + 1}. Оглавление места — doc_list {place}.`] : pages), ...late];
         } catch (e) {
           warn(e, "индекс проекта не получен");
           return [];
@@ -263,15 +283,7 @@ export function make(): Module {
           heard = now;
           const late = owed;
           owed = false;
-          const d = diffOf(given, want, tags, s.callsign, indexed);
-          if (d.skills) {
-            putSkills(project, want.skills);
-            // «перечитать плагины» — документированный вызов Claude Code; ждать его внутри точки нельзя: точка держит ход
-            void s.sdk("reloadPlugins").catch((e: unknown) => warn(e, "плагины не перечитаны"));
-          }
-          s.store<Has>().set(d.next);
-          if (d.note || d.skills) told(retag ? "tags" : late ? "start" : "changed", at, { fixed: d.fixed, gone: d.gone, skills: d.skills ? want.skills.length : 0, index: d.index });
-          return d.note ? [d.note] : [];
+          return settle(want, retag ? "tags" : late ? "start" : "changed", at);
         } catch (e) {
           warn(e, "сверка не прошла: сессия работает с тем, что ей дано");
           return [];
