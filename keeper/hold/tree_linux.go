@@ -84,16 +84,7 @@ func (t *Tree) Start(p Program) (int, func() (int, string), error) {
 		return 0, nil, err
 	}
 	t.pgid = proc.Pid
-	return proc.Pid, func() (int, string) {
-		s, err := proc.Wait()
-		if err != nil {
-			return -1, ""
-		}
-		if ws, ok := s.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			return -1, unix.SignalName(ws.Signal())
-		}
-		return s.ExitCode(), ""
-	}, nil
+	return proc.Pid, func() (int, string) { return exited(proc) }, nil
 }
 
 // Kill — снять группу целиком действием системы.
@@ -173,6 +164,3 @@ func (t *Tree) close() {
 	t.fd.Close()
 	os.Remove(t.dir)
 }
-
-// Detached — держатель живёт без того, кто его запустил: своя сессия.
-func Detached(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }

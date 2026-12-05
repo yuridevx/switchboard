@@ -53,7 +53,7 @@ export const buildsDeploy = request("builds.deploy", {
  *  та же сборка только прежними полями, build — номер сборки, где собран её файл Keeper. Поле и мост уходят вместе с прежними полями плана. */
 export const buildsPlan = request("builds.plan", {
   owner: "builds", target: "service", machineOnly: true,
-  input: z.object({ os: z.enum(["windows", "linux"]), arch: z.string().optional(), parts: z.boolean().optional() }),
+  input: z.object({ os: z.enum(["windows", "linux", "darwin"]), arch: z.string().optional(), parts: z.boolean().optional() }),
   output: Plan.nullable(),
 });
 /** Ссылка на файл плана с частями — файл части или программы — по отпечатку содержимого: Keeper просит её в момент скачивания. Живёт час. */
@@ -66,7 +66,7 @@ export const buildsLink = request("builds.link", {
 /** Файл Keeper стоящей сборки для человека, который ставит машину: ссылка на час. Команду установки собирает страница. */
 export const buildsKeeper = request("builds.keeper", {
   owner: "builds", target: "service",
-  input: z.object({ os: z.enum(["windows", "linux"]), arch: z.string().optional() }),
+  input: z.object({ os: z.enum(["windows", "linux", "darwin"]), arch: z.string().optional() }),
   output: z.object({ build: z.number(), file: z.string(), url: z.string(), sha256: z.string() }),
 });
 

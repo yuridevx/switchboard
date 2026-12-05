@@ -30,7 +30,8 @@ const fileKey = (fleet: string, build: number, name: string) => `builds/${fleet}
 /** Ключ файла части и программы: по отпечатку содержимого. */
 const contentKey = (fleet: string, sha256: string) => `builds/${fleet}/sha256/${sha256}`;
 /** Имя файла Keeper по ОС и процессору. */
-export const keeperFile = (os: string, arch = "amd64") => `keeper-${os}-${arch}${os === "windows" ? ".exe" : ""}`;
+// процессор не назван — тот, под который Keeper этой системы собирается: macOS — только Apple Silicon
+export const keeperFile = (os: string, arch = os === "darwin" ? "arm64" : "amd64") => `keeper-${os}-${arch}${os === "windows" ? ".exe" : ""}`;
 export const HOST_FILE = "host.tgz";
 /** Сборка с частями: её файлы названы по отпечатку кода. */
 const parted = (files: BuildFile[]) => files.some((f) => f.print !== undefined);
@@ -150,7 +151,8 @@ export const builds: Module = {
       const arch = i.arch ?? "amd64";
       const known = await d.all<BuildProgram>("SELECT name, version, os, arch, sha256, size FROM programs WHERE os = ? AND arch = ?", i.os, arch);
       // части плана — всё, что собрал сборщик: Keeper этой системы и каждый архив части; списка имён частей здесь нет
-      const led = files.filter((f) => f.name.endsWith(".tgz") && partOf(f));
+      // macOS — машина для скриптов: Host и его программ под неё нет, в плане один Keeper
+      const led = i.os === "darwin" ? [] : files.filter((f) => f.name.endsWith(".tgz") && partOf(f));
       const needs = [...new Map(led.flatMap((f) => f.needs ?? []).map((n) => [n.name + " " + n.version, n])).values()];
       const programs = needs.map((n) => {
         const p = known.find((x) => x.name === n.name && x.version === n.version);

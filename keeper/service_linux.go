@@ -5,20 +5,14 @@ package main
 // systemd в поддерево не вмешивается. Юнит этого имени уже известен systemd — установка отказывает: сначала keeper uninstall.
 import (
 	"bufio"
-	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"switchboard/keeper/files"
 )
-
-// serviceWait — срок одной команды менеджера служб; остановка службы ждёт выхода keeper — он укладывается в свой предел остановки.
-var serviceWait = 2 * time.Minute
 
 type systemd struct{ fleet string }
 
@@ -42,23 +36,6 @@ func (s systemd) unitPath() (string, error) {
 func unitText(bin, fleet string) string {
 	return fmt.Sprintf("[Unit]\nDescription=Switchboard keeper\nStartLimitIntervalSec=0\n\n[Service]\nExecStart=%q %s\nRestart=always\nRestartSec=1\nKillMode=process\nDelegate=yes\n\n[Install]\nWantedBy=default.target\n",
 		bin, strings.Join(runArgs(fleet), " "))
-}
-
-// command — внешняя команда установки и снятия за срок serviceWait; отказ — её вывод словами.
-func command(name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), serviceWait)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.WaitDelay = time.Second // потомок команды держит её вывод — не ждём его
-	out, err := cmd.CombinedOutput()
-	text := strings.TrimSpace(string(out))
-	if ctx.Err() != nil {
-		return text, fmt.Errorf("%s %s: не ответила за %v", name, strings.Join(args, " "), serviceWait)
-	}
-	if err != nil {
-		return text, fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, text)
-	}
-	return text, nil
 }
 
 func systemctl(args ...string) (string, error) {
@@ -134,9 +111,3 @@ func (s systemd) Remove() error {
 	_, err = systemctl("daemon-reload")
 	return err
 }
-
-// removeHome — папка флота удалена целиком; работающий файл Linux удалять даёт.
-func removeHome(home, _ string) (left string, err error) { return "", os.RemoveAll(home) }
-
-func asService() bool       { return false }
-func runService(string) int { return 1 }
