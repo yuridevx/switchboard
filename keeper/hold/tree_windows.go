@@ -154,7 +154,22 @@ func (t *Tree) Start(p Program) (int, func() (int, string), error) {
 	}
 	var pi windows.ProcessInformation
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW)
-	if err := windows.CreateProcess(app, line, nil, nil, true, flags, nil, dir, &si.StartupInfo, &pi); err != nil {
+	var env *uint16
+	if len(p.Env) > 0 {
+		// блок окружения: строки «имя=значение», каждая с нулём в конце, и ещё один ноль
+		var block []uint16
+		for _, kv := range p.Env {
+			u, err := windows.UTF16FromString(kv)
+			if err != nil {
+				return 0, nil, err
+			}
+			block = append(block, u...)
+		}
+		block = append(block, 0)
+		env = &block[0]
+		flags |= windows.CREATE_UNICODE_ENVIRONMENT
+	}
+	if err := windows.CreateProcess(app, line, nil, nil, true, flags, env, dir, &si.StartupInfo, &pi); err != nil {
 		if _, bad := t.count(); bad != nil {
 			return 0, nil, noGroup(err)
 		}
@@ -251,15 +266,28 @@ func (t *Tree) gone(limit time.Time) (left int) {
 // держателя снимают всех по-прежнему. Возврат — сколько осталось.
 func (t *Tree) reap() int {
 	if t.detach {
-		n, _ := t.count()
-		if n > 0 {
-			var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-			windows.SetInformationJobObject(t.job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
-		}
-		return n
+		return t.keep()
 	}
 	t.Kill()
 	return t.empty(emptyWait)
+}
+
+// keep — оставшиеся в задании живут дальше: с задания снят признак «закрыто — снять всех»; возврат — сколько их.
+func (t *Tree) keep() int {
+	n, _ := t.count()
+	if n > 0 {
+		var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		windows.SetInformationJobObject(t.job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)))
+	}
+	return n
+}
+
+// Leave — программа вышла сама, а её потомки живут дальше (запуск скрипта: фоновые процессы скрипта не снимаются): задание закрыто, никто
+// не снят; возврат — сколько осталось.
+func (t *Tree) Leave() int {
+	n := t.keep()
+	t.close()
+	return n
 }
 
 // close — задание закрыто.

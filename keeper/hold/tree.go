@@ -24,10 +24,11 @@ const emptyWait = 5 * time.Second
 // снимает то же, что раньше (Linux — группу процесса, Windows — задание), а остальных только считает.
 const exitKillsAll = false
 
-// Program — что запустить в группе: команда, папка, ввод и вывод. Окружение — как у запускающего.
+// Program — что запустить в группе: команда, папка, ввод и вывод. Env — окружение программы; nil — как у запускающего.
 type Program struct {
 	Argv                  []string
 	Dir                   string
+	Env                   []string
 	Stdin, Stdout, Stderr *os.File
 }
 

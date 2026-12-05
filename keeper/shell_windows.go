@@ -1,0 +1,94 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+
+	"switchboard/keeper/hold"
+)
+
+// proc — оболочка запуска в своём задании Windows: снятие гасит задание целиком.
+type proc struct {
+	pid  int
+	tree *hold.Tree
+	exit func() (int, string)
+}
+
+func startProc(argv []string, dir string, env []string, stdin, stdout, stderr *os.File) (*proc, error) {
+	tree, err := hold.NewTree("", "", false)
+	if err != nil {
+		return nil, err
+	}
+	pid, exit, err := tree.Start(hold.Program{Argv: argv, Dir: dir, Env: env, Stdin: stdin, Stdout: stdout, Stderr: stderr})
+	if err != nil {
+		tree.End(true)
+		return nil, err
+	}
+	return &proc{pid: pid, tree: tree, exit: exit}, nil
+}
+
+// wait — код выхода оболочки.
+func (p *proc) wait() int {
+	code, _ := p.exit()
+	return code
+}
+
+// kill — всё задание запуска.
+func (p *proc) kill() { p.tree.Kill() }
+
+// end — оболочка вышла: снятое задание дожидается «пусто»; после обычного выхода фоновые дети скрипта живут дальше.
+func (p *proc) end(killed bool) {
+	if killed {
+		p.tree.End(true)
+	} else {
+		p.tree.Leave()
+	}
+}
+
+// onPath — файл <имя>.exe в папках PATH; нет — пусто.
+func onPath(name string) string {
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		if d == "" {
+			continue
+		}
+		if f := filepath.Join(d, name+".exe"); exists(f) {
+			return f
+		}
+	}
+	return ""
+}
+
+func exists(f string) bool { _, err := os.Stat(f); return err == nil }
+
+// gitBash — bash из PATH на Windows бывает входом в WSL: Git Bash ищем как Claude Code — по своей переменной и рядом с git: git.exe лежит
+// в <Git>\cmd, <Git>\bin или <Git>\mingw64\bin.
+func gitBash() string {
+	if f := os.Getenv("CLAUDE_CODE_GIT_BASH_PATH"); f != "" && exists(f) {
+		return f
+	}
+	git := onPath("git")
+	if git == "" {
+		return ""
+	}
+	for up := filepath.Dir(git); filepath.Dir(up) != up; up = filepath.Dir(up) {
+		if f := filepath.Join(up, "bin", "bash.exe"); exists(f) {
+			return f
+		}
+	}
+	return ""
+}
+
+// shellPath — где оболочка; нет — пусто.
+func shellPath(name string) string {
+	switch name {
+	case "bash":
+		return gitBash()
+	case "powershell":
+		root := os.Getenv("SystemRoot")
+		if root == "" {
+			root = `C:\Windows`
+		}
+		return filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	}
+	return onPath(name)
+}

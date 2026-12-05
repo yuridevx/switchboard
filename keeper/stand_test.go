@@ -66,6 +66,10 @@ func TestMain(m *testing.M) {
 		case a == "app":
 			fakeApp()
 			return
+		case a == "said":
+			// шаг скрипта: говорит стенду слово и выходит, получив ответ (рычаг fleet.gate держит ответ)
+			say(os.Getenv("KEEPER_TEST_SAID"), os.Args[2])
+			return
 		case a == "kid":
 			depth, _ := strconv.Atoi(os.Args[2])
 			fakeKid(depth, os.Args[3] == "true")
@@ -439,6 +443,7 @@ type fleet struct {
 	asks    []map[string]any
 	auth    []string
 	ledger  []map[string]any
+	notices []map[string]any // сообщения сессиям запросом notice
 	hellos  []map[string]any
 	conns   []*linkView // соединения по порядку hello
 	said    []string    // слова процессов стенда
@@ -576,6 +581,9 @@ func (f *fleet) call(w http.ResponseWriter, r *http.Request) {
 		}
 	case "ledger.add":
 		f.ledger = append(f.ledger, in)
+		out["result"] = map[string]any{}
+	case "notice":
+		f.notices = append(f.notices, in)
 		out["result"] = map[string]any{}
 	case "redeem":
 		if f.redeem != nil {

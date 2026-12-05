@@ -195,7 +195,7 @@ func TestUnknownRequestRefused(t *testing.T) {
 	s := newStand(t)
 	s.start()
 	s.until("на связи", s.f.online)
-	r := s.f.ask(map[string]any{"type": "shell.run", "id": "q2"})
+	r := s.f.ask(map[string]any{"type": "session.open", "id": "q2"})
 	if r["ok"] != false || r["error"] != "unknown_request" {
 		t.Fatalf("ответ: %v", r)
 	}
