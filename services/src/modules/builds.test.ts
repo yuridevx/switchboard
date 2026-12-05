@@ -177,6 +177,17 @@ describe("выпуски: части и программы", () => {
     expect(plan.programs!.map((p) => p.name)).toEqual(["node", "claude"]);
   });
 
+  it("macOS: файл Keeper — под Apple Silicon; в плане один Keeper, программ нет", async () => {
+    const s = stand();
+    const mac = { name: "keeper-darwin-arm64", sha256: sha("d"), size: 25, print: "k1", build: 500 };
+    await put(s, { build: 500, files: [...parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), mac], programs: PROGRAMS });
+    await s.ask("builds.deploy", { build: 500 });
+    expect((await s.ask("builds.keeper", { os: "darwin" }, "kanya1")).result).toMatchObject({ build: 500, file: "keeper-darwin-arm64", sha256: sha("d") });
+    const plan = (await s.ask("builds.plan", { os: "darwin", arch: "arm64", parts: true }, "klaptop")).result as PlanView;
+    expect(plan.parts!.map((p) => [p.name, p.sha256])).toEqual([["keeper", sha("d")]]);
+    expect(plan.programs).toEqual([]);
+  });
+
   it("план Keeper, который читает части: части по отпечатку, программы под его ОС, ревизия растёт с каждым назначением", async () => {
     const s = stand();
     await put(s, { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }), programs: PROGRAMS });
