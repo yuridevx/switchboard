@@ -4,7 +4,8 @@ package main
 // Соединение: wss <адрес>/m/<флот>/<машина>, первым — hello с ролью keeper; флот отвечает hello.ok — только после него соединение принято
 // и Keeper спрашивает план. ping — текстом "ping" раз в такт, relay отвечает "pong"; pong не пришёл до следующего ping — соединение
 // мёртвое; обрыв или отказ при подключении — новое подключение с паузой от первой вдвое до предела, после принятого соединения — снова с
-// первой. Кадры: plan.changed — «спроси план»; keeper.state — ответ состоянием. Запросы: POST <адрес>/call с пропуском машины —
+// первой. Кадры: plan.changed — «спроси план»; keeper.state — ответ состоянием; shell.run, shell.wait, shell.kill, shell.info — скрипты
+// (shell.go). Запросы: POST <адрес>/call с пропуском машины —
 // builds.plan при каждом принятом соединении и по plan.changed, один вопрос за раз; builds.link — ссылка на файл плана с частями
 // по отпечатку, в момент скачивания; ledger.add — записи журнала флота.
 // Связь останавливается только словом остановки договора — пропуск не принят или пришёл второй Keeper этой машины: Keeper исполняет
@@ -190,7 +191,7 @@ func send(ctx context.Context, c *websocket.Conn, b []byte) {
 	c.Write(wctx, websocket.MessageText, b)
 }
 
-// frame — кадр от флота: plan.changed — спросить план; keeper.state — ответ состоянием; незнакомый запрос — отказ словом.
+// frame — кадр от флота: plan.changed — спросить план; keeper.state — ответ состоянием; shell.* — скрипты; незнакомый запрос — отказ словом.
 func (k *Keeper) frame(ctx context.Context, c *websocket.Conn, b []byte) {
 	t0 := time.Now()
 	var f struct{ Type, ID, From, Trace, Part string }
@@ -227,6 +228,20 @@ func (k *Keeper) frame(ctx context.Context, c *websocket.Conn, b []byte) {
 		} else {
 			reply(map[string]any{"ok": true, "result": map[string]any{}})
 		}
+	case "shell.run", "shell.wait", "shell.kill", "shell.info":
+		if f.ID == "" {
+			break
+		}
+		// запрос скриптов ждёт конца запуска — своей горутиной: чтение соединения и его живость не стоят
+		k.links.Add(1)
+		go func() {
+			defer k.links.Done()
+			if result, word, why := k.shellCall(f.Type, f.From, b); word != "" {
+				reply(map[string]any{"ok": false, "error": word, "why": why})
+			} else {
+				reply(map[string]any{"ok": true, "result": result})
+			}
+		}()
 	case "reply", "":
 	default:
 		if f.ID != "" {

@@ -1,6 +1,6 @@
 // Запросы машине: аккаунты, профили, точки, скрипты, сама машина, keeper.
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
-import { KeeperState, MachinePart } from "../wire.ts";
+import { KeeperState, MachinePart, Run, ShellInfo, ShellRunIn, ShellRunRef } from "../wire.ts";
 
 const toMachine = z.object({ to: MachineAddr });
 
@@ -84,25 +84,15 @@ export const pointsSave = request("points.save", {
 });
 /* ===== Скрипты (host-shell) ===== */
 
-/** Снимок запуска. state: killed — снят запросом или остановкой Host, timeout — вышел предел timeout, stopped — снят пределом жизни запуска.
- *  out — stdout и stderr вместе, по порядку; stdout и stderr — они же раздельно; files — файлы, которые скрипт положил в папку $SB_OUT. */
-export const Run = z.object({
-  run: z.string(), state: z.enum(["running", "done", "failed", "killed", "timeout", "stopped"]), code: z.number().optional(),
-  out: z.string().optional(), stdout: z.string().optional(), stderr: z.string().optional(), started: z.number(), ended: z.number().optional(), ms: z.number().optional(),
-  files: z.array(z.object({ name: z.string(), size: z.number(), base64: z.string().optional() })).optional(),
-});
 export const shellRun = request("shell.run", {
   owner: "host-shell", target: "machine",
   tool: "Выполнить скрипт на машине. Бери для команды на другой машине; на своей быстрее обычный Bash. script — текст, cwd — папка, shell — bash, powershell, pwsh или node, stdin — ввод скрипта, timeout — предел работы в секундах, wait — ждать конца до стольких секунд (иначе вернётся номер запуска, запуск идёт в фоне: о его конце придёт <fleet kind=\"news\">). Файлы, которые скрипт положит в папку из переменной SB_OUT, вернутся в ответе; картинки — изображениями. Ответ: run — номер запуска, state, code, out.", example: {"to":"@server","script":"df -h","wait":30},
-  input: z.object({
-    to: MachineAddr, script: z.string(), cwd: z.string().optional(), wait: z.number().optional(), shell: z.enum(["bash", "powershell", "pwsh", "node"]).optional(),
-    stdin: z.string().optional(), timeout: z.number().optional(),
-  }),
+  input: z.object({ to: MachineAddr, ...ShellRunIn.shape }),
   output: Run,
 });
 export const shellWait = request("shell.wait", {
   owner: "host-shell", target: "machine", tool: "Дождаться конца запуска скрипта: run — номер запуска из shell_run, wait — сколько секунд ждать. Ответ — как у shell_run.", example: {"to":"@server","run":"r3k1"}, reads: true,
-  input: z.object({ to: MachineAddr, run: z.string(), wait: z.number().optional() }), output: Run,
+  input: z.object({ to: MachineAddr, ...ShellRunRef.shape }), output: Run,
 });
 export const shellKill = request("shell.kill", {
   owner: "host-shell", target: "machine", tool: "Снять запуск скрипта: run — номер запуска из shell_run.", example: {"to":"@server","run":"r3k1"},
@@ -111,7 +101,7 @@ export const shellKill = request("shell.kill", {
 export const shellInfo = request("shell.info", {
   owner: "host-shell", target: "machine", tool: "Что это за машина: ОС, оболочки, папка пользователя.", example: {"to":"@laptop"}, reads: true,
   input: toMachine,
-  output: z.object({ os: z.string(), shells: z.array(z.string()), home: z.string(), node: z.string().optional(), found: z.array(z.object({ shell: z.string(), path: z.string(), version: z.string().nullable() })).optional() }),
+  output: ShellInfo,
 });
 
 /* ===== Машина (host-machine) ===== */

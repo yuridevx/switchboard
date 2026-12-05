@@ -305,6 +305,103 @@
     "word": "too_large",
     "left": 2
    }
+  ],
+  "Run": [
+   {
+    "run": "x3k1a9",
+    "state": "running",
+    "started": 1796400000000
+   },
+   {
+    "run": "x3k1a9",
+    "state": "done",
+    "code": 0,
+    "out": "ok\n",
+    "stdout": "ok\n",
+    "started": 1796400000000,
+    "ended": 1796400000120,
+    "ms": 120,
+    "files": [
+     {
+      "name": "a/b.txt",
+      "size": 2,
+      "base64": "b2s="
+     },
+     {
+      "name": "big.bin",
+      "size": 300000
+     }
+    ]
+   },
+   {
+    "run": "x3k1a9",
+    "state": "failed",
+    "code": 3,
+    "stderr": "нет\n",
+    "out": "нет\n",
+    "started": 1796400000000,
+    "ended": 1796400000120,
+    "ms": 120
+   }
+  ],
+  "ShellRunIn": [
+   {
+    "script": "df -h"
+   },
+   {
+    "script": "echo 1",
+    "cwd": "~/work",
+    "wait": 0.5,
+    "shell": "bash",
+    "stdin": "x",
+    "timeout": 30
+   }
+  ],
+  "ShellRunRef": [
+   {
+    "run": "x3k1a9"
+   },
+   {
+    "run": "x3k1a9",
+    "wait": 30
+   }
+  ],
+  "ShellInfo": [
+   {
+    "os": "linux amd64",
+    "shells": [
+     "bash"
+    ],
+    "home": "/home/u",
+    "found": [
+     {
+      "shell": "bash",
+      "path": "/usr/bin/bash",
+      "version": "5.2.21"
+     }
+    ]
+   },
+   {
+    "os": "windows amd64",
+    "shells": [
+     "powershell",
+     "node"
+    ],
+    "home": "C:\\Users\\u",
+    "node": "v24.1.0",
+    "found": [
+     {
+      "shell": "powershell",
+      "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "version": null
+     },
+     {
+      "shell": "node",
+      "path": "C:\\node\\node.exe",
+      "version": "24.1.0"
+     }
+    ]
+   }
   ]
  },
  "frames": [
