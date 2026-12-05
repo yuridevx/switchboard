@@ -80,6 +80,25 @@ export const KeeperState = z.object({
 export const Ready = z.object({ type: z.literal("ready"), part: MachinePart, build: z.int(), pid: z.int() });
 export type Ready = z.infer<typeof Ready>;
 
+/* ===== Скрипты на машине =====
+   Запросы shell.run, shell.wait, shell.kill и shell.info: формы запуска и ответа — одни для того, кто исполняет скрипт на машине. */
+
+/** Снимок запуска. state: killed — снят запросом или остановкой исполнителя, timeout — вышел предел timeout, stopped — снят пределом жизни запуска.
+ *  out — stdout и stderr вместе, по порядку; stdout и stderr — они же раздельно; files — файлы, которые скрипт положил в папку $SB_OUT. */
+export const Run = z.object({
+  run: z.string(), state: z.enum(["running", "done", "failed", "killed", "timeout", "stopped"]), code: z.int().optional(),
+  out: z.string().optional(), stdout: z.string().optional(), stderr: z.string().optional(), started: z.int(), ended: z.int().optional(), ms: z.int().optional(),
+  files: z.array(z.object({ name: z.string(), size: z.int(), base64: z.string().optional() })).optional(),
+});
+/** Что запустить: wait и timeout — секунды, бывают дробными. */
+export const ShellRunIn = z.object({
+  script: z.string(), cwd: z.string().optional(), wait: z.number().optional(), shell: z.enum(["bash", "powershell", "pwsh", "node"]).optional(),
+  stdin: z.string().optional(), timeout: z.number().optional(),
+});
+/** Запуск по номеру: дождаться (wait — секунды) или снять. */
+export const ShellRunRef = z.object({ run: z.string(), wait: z.number().optional() });
+export const ShellInfo = z.object({ os: z.string(), shells: z.array(z.string()), home: z.string(), node: z.string().optional(), found: z.array(z.object({ shell: z.string(), path: z.string(), version: z.string().nullable() })).optional() });
+
 /* ===== Запись о процессе =====
    Запись procs/<id>.json пишет держатель о себе и убирает, когда выходит; запись — копия, источник — процесс у ОС. Имена файлов — PROC_FILES.
    boot — метка загрузки ОС: непрозрачная строка, сравнивается на равенство; считает её только код Go, Host получает от Keeper при запуске.
@@ -309,6 +328,8 @@ export const GO = {
   lists: { StopWords: [...STOP_WORDS] },
   /** имена файлов из полей структуры: функции <Группа><Имя>(запись) */
   names: { ProcFile: { of: "ProcRecord", files: PROC_FILES } },
-  structs: { Hello, HelloOk, PlanFile, PlanPart, PlanProgram, Plan, MachinePartStatus, KeeperState, Ready, ProcRecord, HoldKey, HoldGreet, HoldExit },
+  structs: { Hello, HelloOk, PlanFile, PlanPart, PlanProgram, Plan, MachinePartStatus, KeeperState, Ready, ProcRecord, HoldKey, HoldGreet, HoldExit, Run, ShellRunIn, ShellRunRef, ShellInfo },
+  /** необязательные числа, у которых ноль значим: в Go — указатель, «поля нет» отличимо от нуля */
+  zeros: { Run: ["code"] },
   enums: { MachinePart, ProgramName, MachinePartState },
 } as const;

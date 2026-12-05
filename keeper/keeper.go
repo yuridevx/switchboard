@@ -217,6 +217,8 @@ type Keeper struct {
 	selfPrint string // отпечаток своего кода: его называет часть keeper плана, чей файл — тот, которым Keeper работает
 	selfWhy   string // почему не встал файл Keeper из плана
 
+	sh scripts // запуски скриптов
+
 	partsMu sync.Mutex // parts.json
 	asking  bool       // вопрос о плане в пути
 	again   bool       // пока он в пути, пришла весть об изменении: ответ устарел, спросить ещё раз
@@ -234,7 +236,7 @@ func newKeeper(home string, o Options) (*Keeper, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	k := &Keeper{home: home, key: key, fleet: fleet, machine: c.Machine, o: o, c: c, j: j, ctx: ctx, cancel: cancel, done: make(chan struct{}),
-		wake: make(chan struct{}, 1), barred: make(chan struct{}), parts: map[string]*part{}, shed: map[string]bool{}, began: time.Now()}
+		wake: make(chan struct{}, 1), barred: make(chan struct{}), parts: map[string]*part{}, shed: map[string]bool{}, began: time.Now(), sh: scripts{runs: map[string]*script{}}}
 	k.note("keeper_start", "build", buildNumber(), "pid", os.Getpid(), "os", osName())
 	return k, nil
 }
@@ -292,6 +294,7 @@ func (k *Keeper) Run() {
 			}
 		})
 		k.cancel()
+		k.shellStop() // остановка и подмена своего файла гасят идущие запуски скриптов
 		for _, h := range hs {
 			h.c.Close() // держатель живёт: часть остаётся у него
 			<-h.done    // чтение вывода кончено: после остановки Keeper в parts.json не пишет

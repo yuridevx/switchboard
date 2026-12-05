@@ -39,6 +39,10 @@ func TestWireGolden(t *testing.T) {
 		"HoldKey":           func() any { return new(WireHoldKey) },
 		"HoldGreet":         func() any { return new(WireHoldGreet) },
 		"HoldExit":          func() any { return new(WireHoldExit) },
+		"Run":               func() any { return new(WireRun) },
+		"ShellRunIn":        func() any { return new(WireShellRunIn) },
+		"ShellRunRef":       func() any { return new(WireShellRunRef) },
+		"ShellInfo":         func() any { return new(WireShellInfo) },
 	}
 	for name, mk := range structs {
 		if len(golden.Structs[name]) == 0 {

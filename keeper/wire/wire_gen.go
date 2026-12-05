@@ -204,6 +204,41 @@ type WireHoldExit struct {
 	Left   int64   `json:"left"`
 }
 
+type WireRun struct {
+	Run     string             `json:"run"`
+	State   string             `json:"state"`
+	Code    *int64             `json:"code,omitempty"`
+	Out     string             `json:"out,omitempty"`
+	Stdout  string             `json:"stdout,omitempty"`
+	Stderr  string             `json:"stderr,omitempty"`
+	Started int64              `json:"started"`
+	Ended   int64              `json:"ended,omitempty"`
+	Ms      int64              `json:"ms,omitempty"`
+	Files   []WireRunFilesItem `json:"files,omitzero"`
+}
+
+type WireShellRunIn struct {
+	Script  string  `json:"script"`
+	Cwd     string  `json:"cwd,omitempty"`
+	Wait    float64 `json:"wait,omitempty"`
+	Shell   string  `json:"shell,omitempty"`
+	Stdin   string  `json:"stdin,omitempty"`
+	Timeout float64 `json:"timeout,omitempty"`
+}
+
+type WireShellRunRef struct {
+	Run  string  `json:"run"`
+	Wait float64 `json:"wait,omitempty"`
+}
+
+type WireShellInfo struct {
+	Os     string                   `json:"os"`
+	Shells []string                 `json:"shells"`
+	Home   string                   `json:"home"`
+	Node   string                   `json:"node,omitempty"`
+	Found  []WireShellInfoFoundItem `json:"found,omitzero"`
+}
+
 type WirePlanPartNeedsItem struct {
 	Name    WireProgramName `json:"name"`
 	Version string          `json:"version"`
@@ -221,6 +256,18 @@ type WireProcRecordProgramsItem struct {
 	Name    WireProgramName `json:"name"`
 	Version string          `json:"version"`
 	Path    string          `json:"path"`
+}
+
+type WireRunFilesItem struct {
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	Base64 string `json:"base64,omitempty"`
+}
+
+type WireShellInfoFoundItem struct {
+	Shell   string  `json:"shell"`
+	Path    string  `json:"path"`
+	Version *string `json:"version"`
 }
 
 const (

@@ -2,8 +2,8 @@
 // Читает protocol/src/wire.ts (список GO: константы, буквы кадров, слова, списки, имена файлов, перечисления, структуры) и эталоны protocol/golden/wire.json;
 // пишет keeper/wire/wire_gen.go и keeper/wire/wire_gen_test.go. --check — ничего не пишет: порождённое в репо отличается от описания — выход 1.
 // Порождается не шире констант, слов и структур; незнакомая форма схемы — ошибка с именем поля, а не догадка.
-// Целое — int64. Необязательное поле в Go — omitempty: ноль, пустая строка и «поля нет» неразличимы, поэтому значимый ноль в договоре
-// необязательным не бывает; у необязательного списка — omitzero: пустой список остаётся списком.
+// Целое — int64, число без z.int() — float64. Необязательное поле в Go — omitempty: ноль, пустая строка и «поля нет» неразличимы; необязательное
+// число со значимым нулём договор называет в списке zeros — в Go оно указатель; у необязательного списка — omitzero: пустой список остаётся списком.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -22,6 +22,7 @@ function columns(rows) {
 
 export function generate(GO) {
   const named = new Map([...Object.entries(GO.structs), ...Object.entries(GO.enums)].map(([name, schema]) => [schema, "Wire" + name]));
+  const zeros = new Set(Object.entries(GO.zeros ?? {}).flatMap(([name, keys]) => keys.map((k) => `Wire${name}.${k}`))); // необязательные числа со значимым нулём
   const extra = []; // структуры вложенных объектов без своего имени
   const literals = []; // поля-литералы: константа <Структура><Поле>
 
@@ -38,8 +39,7 @@ export function generate(GO) {
       case "enum": return "string";
       case "boolean": return "bool";
       case "number":
-        if (d.format !== "safeint") throw new Error(`${at}: число без z.int() — в Go нужен целый тип`);
-        return "int64";
+        return d.format === "safeint" ? "int64" : "float64";
       case "array": return "[]" + typeOf(d.element, at + "Item");
       case "object": extra.push([at, schema]); return at;
       default: throw new Error(`${at}: форма ${d.type} в Go не порождается`);
@@ -55,7 +55,7 @@ export function generate(GO) {
         else break;
       }
       const t = typeOf(f, name + goName(key));
-      const ptr = nullable || (optional && f.def.type === "object");
+      const ptr = nullable || (optional && f.def.type === "object") || zeros.has(name + "." + key);
       return [goName(key), (ptr ? "*" : "") + t, "`json:\"" + key + (optional ? (f.def.type === "array" ? ",omitzero" : ",omitempty") : "") + "\"`"];
     });
     return `type ${name} struct {\n${columns(rows)}\n}\n`;
