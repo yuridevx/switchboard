@@ -1,11 +1,11 @@
 // Worker служб v2: без состояния. Вход /call, сервер MCP и вход OAuth для внешних клиентов, проход сокетов в платформу,
 // вебхук Telegram флота (/telegram/<флот>), адреса с секретом для событий снаружи (/h/<флот>/<секрет>), события приложения GitHub флота (/github/<флот>), сайты флота (свои поддомены: запрос на адрес сайта разбирает модуль сайтов),
 // файлы страницы; получатели очередей — аналитики и сроков часов.
-import { errFields, READ_MS, within } from "@sb/protocol";
-import { log } from "./env.ts";
+import { errFields, type LogLine, READ_MS, within } from "@sb/protocol";
+import { log, outbound } from "./env.ts";
 import type { Deps, Env, Module, Tick } from "./env.ts";
 import { callHttp, handlersOf } from "./entrance.ts";
-import { analytics, archive, builds, clock, ticks, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, reach, rewrite, site, sites, strategy, telegram } from "./modules/index.ts";
+import { analytics, journal, archive, builds, clock, ticks, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, reach, rewrite, site, sites, strategy, telegram } from "./modules/index.ts";
 import { oauth } from "./oauth.ts";
 
 export { Records } from "./records.ts";
@@ -94,8 +94,14 @@ async function asset(req: Request, assets: Fetcher): Promise<Response> {
   return out;
 }
 
+/** Получатель очереди журнала флота: строки журнала платформы — в историю, пишет её хозяин — аналитика. Не записалось — строка в консоли, сообщение не повторяется. */
+export async function logLines(batch: MessageBatch<LogLine>, env: Env, deps: Deps = {}): Promise<void> {
+  await journal(env, deps.fetch ?? outbound, batch.messages.map((m) => m.body)).catch((e: unknown) => log.error("строки журнала платформы не легли в историю", { n: batch.messages.length, ...errFields(e) }));
+  batch.ackAll();
+}
+
 export default {
   fetch: (req, env, exec) => serve(req, env, exec),
-  // очередей две, имя — из настройки Worker'а: «срок правила» у часов, остальное — «точка сохранена» у аналитики
-  queue: (batch, env) => ticks(batch as MessageBatch<Tick>, env),
+  // очередей две, имя — из настройки Worker'а: «срок правила» у часов и журнал флота, куда кладёт строки платформа
+  queue: (batch, env) => (batch.queue.startsWith("sb2-log") ? logLines(batch as MessageBatch<LogLine>, env) : ticks(batch as MessageBatch<Tick>, env)),
 } satisfies ExportedHandler<Env>;
