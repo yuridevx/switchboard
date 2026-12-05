@@ -13,7 +13,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { digest, hostBundle, prints, proxyBundle } from "./digest.mjs";
-import { OWN, packed, pins, PLATFORMS } from "./programs.mjs";
+import { KEEPER_ONLY, OWN, packed, pins, PLATFORMS } from "./programs.mjs";
 import { fleetEnv, pass } from "../dev.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -23,7 +23,10 @@ if (!Number.isInteger(build) || build < 1) throw new Error("нужен номе�
 const up = process.argv.indexOf("--upload");
 const fleet = up > 0 ? process.argv[up + 1] : null, device = (up > 0 && process.argv[up + 2]?.startsWith("--") === false && process.argv[up + 2]) || "cli";
 const remake = process.argv.flatMap((a, n) => (a === "--remake" ? [process.argv[n + 1]] : []));
-const platforms = Object.keys(PLATFORMS).filter((p) => !process.argv.includes("--own") || p === OWN);
+const own = (p) => !process.argv.includes("--own") || p === OWN;
+const platforms = Object.keys(PLATFORMS).filter(own);
+// файл Keeper собирается и под системы без Host
+const KEEPERS = { ...PLATFORMS, ...KEEPER_ONLY };
 const out = path.join(root, "dist", "builds", String(build));
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
@@ -44,7 +47,7 @@ const lap = (what) => {
   lapAt = now;
 };
 const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-const keeperName = (platform) => `keeper-${PLATFORMS[platform].os}-${PLATFORMS[platform].arch}${platform.startsWith("win32") ? ".exe" : ""}`;
+const keeperName = (platform) => `keeper-${KEEPERS[platform].os}-${KEEPERS[platform].arch}${platform.startsWith("win32") ? ".exe" : ""}`;
 
 // что каталог уже знает: части по отпечатку кода и программы по версии
 const catalog = fleet ? await call("builds.list") : { builds: [], programs: [] };
@@ -80,10 +83,10 @@ const packedPart = (name, title, bundle) => () => {
 part("host.tgz", print.host, { needs }, packedPart("host", "Host", hostBundle(root)));
 // посредник работает на том же Node, что Host, под тем же держателем: других программ ему не нужно
 part("proxy.tgz", print.proxy, { needs: needs.filter((n) => ["node", "holder"].includes(n.name)) }, packedPart("proxy", "Посредник", proxyBundle(root)));
-for (const platform of platforms) {
+for (const platform of Object.keys(KEEPERS).filter(own)) {
   part(keeperName(platform), print.keeper, {}, () => {
     const file = path.join(out, keeperName(platform));
-    const r = spawnSync("go", ["build", "-trimpath", "-ldflags", `-s -w -X main.build=${build}`, "-o", file, "."], { cwd: path.join(root, "keeper"), env: { ...process.env, GOOS: PLATFORMS[platform].os, GOARCH: PLATFORMS[platform].arch, CGO_ENABLED: "0" }, stdio: "pipe" });
+    const r = spawnSync("go", ["build", "-trimpath", "-ldflags", `-s -w -X main.build=${build}`, "-o", file, "."], { cwd: path.join(root, "keeper"), env: { ...process.env, GOOS: KEEPERS[platform].os, GOARCH: KEEPERS[platform].arch, CGO_ENABLED: "0" }, stdio: "pipe" });
     if (r.status !== 0) throw new Error(`keeper ${platform} не собран: ${r.stderr}`);
     return file;
   });

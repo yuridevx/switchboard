@@ -1,6 +1,6 @@
 # Проверка на каждый push в PR и в main: весь список tools/test/run.mjs, каждая часть — своей работой, и живой список на флоте в коробке; все разом.
 # Окружения проверке не нужно: ни флота, ни машин, ни ключей, ни аккаунтов — всё поднимается на раннере.
-# На Linux идут все части; на Windows — те, чей код зависит от системы: Host, посредник и служба машины.
+# На Linux идут все части; на Windows — те, чей код зависит от системы: Host, посредник и служба машины; на macOS — служба машины.
 # Сессии у себя список не гоняют: main принимает только PR с зелёной работой «проверка».
 name: ci
 on:
@@ -10,7 +10,7 @@ on:
 
 jobs:
   part:
-    name: ${{ matrix.part }} · ${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}
+    name: ${{ matrix.part }} · ${{ matrix.os == 'windows-latest' && 'windows' || matrix.os == 'macos-latest' && 'macos' || 'linux' }}
     strategy:
       fail-fast: false
       matrix:
@@ -20,6 +20,8 @@ jobs:
           - { os: windows-latest, part: host }
           - { os: windows-latest, part: proxy }
           - { os: windows-latest, part: keeper }
+          # macOS (Apple Silicon): машина для скриптов — один Keeper; раннер даёт sudo без пароля — тест ставит и снимает настоящего демона
+          - { os: macos-latest, part: keeper }
     runs-on: ${{ matrix.os }}
     # предел работы больше подготовки и предела команды вместе: подготовка на Windows — до 2 минут, предел команды — 4 (tools/test/run.mjs).
     # Иначе зависшую команду снимает работа, а не её предел, и срок тестов Go не успевает напечатать стеки

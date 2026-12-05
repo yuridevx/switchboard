@@ -17,6 +17,8 @@ import { ANTIGRAVITY } from "@sb/protocol";
 
 /** Системы, под которые собирается поставка: платформа Node → ОС и процессор в словах каталога. */
 export const PLATFORMS = { "linux-x64": { os: "linux", arch: "amd64" }, "win32-x64": { os: "windows", arch: "amd64" } };
+/** Системы, под которые собирается один файл Keeper: Host и его программ там нет — машина для скриптов. */
+export const KEEPER_ONLY = { "darwin-arm64": { os: "darwin", arch: "arm64" } };
 /** Платформа этого компьютера. */
 export const OWN = `${process.platform}-${process.arch}`;
 
