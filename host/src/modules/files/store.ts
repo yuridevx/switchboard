@@ -1,20 +1,18 @@
 // Обмен с хранилищем флота по подписанным ссылкам: один на файлы сессий и на блоки точек архива. Байты идут мимо Worker'а и мимо соединения машины.
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync, writeSync } from "node:fs";
+import { closeSync, createReadStream, existsSync, mkdirSync, openSync, statSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { CALL_MS, Refusal } from "@sb/protocol";
 
 export const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
-/** Хэш файла на диске — кусками: большой файл в память целиком не берётся. */
-export function fileHash(file: string): string {
+/** Хэш файла на диске — потоком, кусками: большой файл в память целиком не берётся, а между кусками цикл Host свободен.
+ *  each получает те же куски, по которым посчитан хэш: кому нужно содержимое или размер, берёт их отсюда, а не вторым чтением. */
+export async function fileHash(file: string, each?: (chunk: Buffer) => void): Promise<string> {
   const hash = createHash("sha256");
-  const buf = Buffer.allocUnsafe(1 << 20);
-  const fd = openSync(file, "r");
-  try {
-    for (let n = readSync(fd, buf); n > 0; n = readSync(fd, buf)) hash.update(buf.subarray(0, n));
-  } finally {
-    closeSync(fd);
+  for await (const chunk of createReadStream(file, { highWaterMark: 1 << 20 }) as AsyncIterable<Buffer>) {
+    hash.update(chunk);
+    each?.(chunk);
   }
   return hash.digest("hex");
 }

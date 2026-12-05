@@ -1,8 +1,9 @@
 // Файлы сессии: отправить человеку файл из папки (file.send), выложить папку сайтом флота (site.publish) и принять файлы сообщения в папку сессии.
 // Содержимое лежит в хранилище флота под своим хэшем; в разговоре, ленте и журнале — имя, хэш и размер. Свой шаг один: посчитать хэш →
 // спросить у службы, чего в хранилище нет → загрузить недостающее по ссылке; в обратную сторону — скачать по ссылке и сверить хэш.
-import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, renameSync, rmSync, statSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CALL_MS, filesGet, filesPut, Refusal, sitesPut, type FileIn } from "@sb/protocol";
@@ -55,9 +56,9 @@ export function make(o: { limitMs?: number } = {}): Module {
   const pathOf = (s: SessionApi, p: string) => (p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : isAbsolute(p) ? p : resolve(s.info.cwd, p));
 
   /** Хэши, которых в хранилище нет, — туда; read — содержимое по хэшу. Ответ — сколько загружено. */
-  async function upload(files: Array<{ hash: string; size: number }>, read: (hash: string) => Buffer, signal: AbortSignal): Promise<number> {
+  async function upload(files: Array<{ hash: string; size: number }>, read: (hash: string) => Buffer | Promise<Buffer>, signal: AbortSignal): Promise<number> {
     const { upload: links } = await host.call(filesPut, { files });
-    for (const [hash, url] of Object.entries(links)) await storePut(url, read(hash), signal);
+    for (const [hash, url] of Object.entries(links)) await storePut(url, await read(hash), signal);
     return Object.keys(links).length;
   }
 
@@ -67,15 +68,28 @@ export function make(o: { limitMs?: number } = {}): Module {
     return file;
   }
 
-  async function take(hash: string, file: string, signal: AbortSignal): Promise<void> {
+  /** Черновики, в которые сейчас идёт содержимое: путь черновика → его последняя загрузка. Черновик назван по хэшу, поэтому вторая загрузка
+   *  того же содержимого в ту же папку ждёт первую, а не пишет в тот же файл рядом; дождавшись, она находит готовый файл или докачивает черновик. */
+  const drafts = new Map<string, Promise<unknown>>();
+  function alone<T>(part: string, run: () => Promise<T>): Promise<T> {
+    const next = (drafts.get(part) ?? Promise.resolve()).then(run, run);
+    drafts.set(part, next);
+    const done = () => void (drafts.get(part) === next && drafts.delete(part));
+    next.then(done, done);
+    return next;
+  }
+
+  function take(hash: string, file: string, signal: AbortSignal): Promise<void> {
     const part = join(dirname(file), `.${hash}.part`);
-    const { url } = await host.call(filesGet, { hash });
-    await storeInto(url, part, limit(signal));
-    if (fileHash(part) !== hash) {
-      rmSync(part);
-      throw new Refusal("bad_file", `${basename(file)}: из хранилища пришло не то содержимое — файл не записан`);
-    }
-    renameSync(part, file);
+    return alone(part, async () => {
+      const { url } = await host.call(filesGet, { hash });
+      await storeInto(url, part, limit(signal));
+      if ((await fileHash(part)) !== hash) {
+        rmSync(part);
+        throw new Refusal("bad_file", `${basename(file)}: из хранилища пришло не то содержимое — файл не записан`);
+      }
+      renameSync(part, file);
+    });
   }
 
   /** Диск папки сессии отказал (нет прав, на месте папки файл, черновик ушёл из-под рук) — отказ словом: папку называет вызывающий, это его вход, а не ошибка модуля. */
@@ -84,14 +98,18 @@ export function make(o: { limitMs?: number } = {}): Module {
     throw new Refusal("bad_dir", `папка сессии: ${(e as Error).message}`);
   };
 
-  /** Место файла в uploads/: своё имя; занято другим содержимым — рядом, с номером; то же содержимое уже лежит — оно и есть. */
-  function slot(dir: string, f: FileIn): { file: string; have: boolean } {
+  /** Места файла в uploads/ по порядку: своё имя, дальше — рядом, с номером. */
+  function* slots(dir: string, f: FileIn): Generator<string> {
     const name = diskName(f.name);
     const ext = extname(name), stem = name.slice(0, name.length - ext.length);
-    for (let n = 1; ; n++) {
-      const file = join(dir, n === 1 ? name : `${stem}-${n}${ext}`);
-      if (!existsSync(file)) return { file, have: false };
-      if (statSync(file).isFile() && statSync(file).size === f.size && fileHash(file) === f.hash) return { file, have: true };
+    for (let n = 1; ; n++) yield join(dir, n === 1 ? name : `${stem}-${n}${ext}`);
+  }
+
+  /** Файл в uploads/, где это содержимое уже лежит под своим именем или рядом с номером; нет такого — undefined. */
+  async function lying(dir: string, f: FileIn): Promise<string | undefined> {
+    for (const file of slots(dir, f)) {
+      if (!existsSync(file)) return undefined;
+      if (statSync(file).isFile() && statSync(file).size === f.size && (await fileHash(file)) === f.hash) return file;
     }
   }
 
@@ -101,22 +119,28 @@ export function make(o: { limitMs?: number } = {}): Module {
     const lines: string[] = [];
     for (const f of files) {
       const t0 = host.clock.now();
-      const { file, have } = slot(dir, f);
-      if (!have) {
-        // содержимое идёт в черновик по хэшу и встаёт под своим именем только целым и сверенным. Не уложилось в предел запроса —
-        // принятое остаётся: повтор сообщения докачивает остальное, большой файл на медленной сети приходит за несколько запросов
-        const part = join(dir, `.${f.hash}.part`);
+      // содержимое идёт в черновик по хэшу и встаёт под своим именем только целым и сверенным. Не уложилось в предел запроса —
+      // принятое остаётся: повтор сообщения докачивает остальное, большой файл на медленной сети приходит за несколько запросов
+      const part = join(dir, `.${f.hash}.part`);
+      const { file, have } = await alone(part, async () => {
+        const lies = await lying(dir, f);
+        if (lies) return { file: lies, have: true };
         const { url } = await host.call(filesGet, { hash: f.hash });
         await storeInto(url, part, within).catch((e: unknown) => {
           if (!(e instanceof Refusal) || !existsSync(part)) throw e;
           throw new Refusal(e.word, `${f.name}: принято ${statSync(part).size} из ${f.size} байт — повторите сообщение, файл докачается (${e.why})`);
         });
-        if (fileHash(part) !== f.hash) {
+        if ((await fileHash(part)) !== f.hash) {
           rmSync(part);
           throw new Refusal("bad_file", `${f.name}: из хранилища пришло не то содержимое — в папку сессии не записано`);
         }
-        renameSync(part, file);
-      }
+        // свободное имя ищется в том же синхронном шаге, что ставит файл: пока шла загрузка, имя мог занять файл другого сообщения
+        const names = slots(dir, f);
+        let free = names.next().value as string;
+        while (existsSync(free)) free = names.next().value as string;
+        renameSync(part, free);
+        return { file: free, have: false };
+      });
       const path = relative(s.info.cwd, file).split(sep).join("/");
       host.log.info("file_upload", { callsign: s.callsign, name: path, hash: f.hash, size: f.size, ms: host.clock.now() - t0, ...(have ? { why: "то же содержимое уже в папке" } : {}) });
       lines.push(`- ${path} · ${f.size} байт · sha256 ${f.hash}`);
@@ -124,22 +148,31 @@ export function make(o: { limitMs?: number } = {}): Module {
     return `${text ? `${text}\n\n` : ""}${NOTE}\n${lines.join("\n")}`;
   }
 
-  /** Файлы папки сайта: путь через «/» от папки. Имена с точки и node_modules в сайт не идут. */
-  function walk(root: string): Array<{ path: string; file: string }> {
-    return readdirSync(root, { recursive: true, withFileTypes: true })
-      .filter((e) => e.isFile())
-      .map((e) => ({ file: join(e.parentPath, e.name), path: relative(root, join(e.parentPath, e.name)).split(sep).join("/") }))
-      .filter((f) => !f.path.split("/").some((part) => part.startsWith(".") || part === "node_modules"))
-      .sort((a, b) => (a.path < b.path ? -1 : 1));
+  /** Файлы папки сайта: путь через «/» от папки. Имена с точки и node_modules в сайт не идут — в такие папки обход и не заходит.
+   *  dirs — сколько каталогов прочитано. */
+  async function walk(root: string): Promise<{ files: Array<{ path: string; file: string }>; dirs: number }> {
+    const files: Array<{ path: string; file: string }> = [];
+    let dirs = 0;
+    const into = async (dir: string, at: string): Promise<void> => {
+      dirs++;
+      for (const e of await readdir(dir, { withFileTypes: true })) {
+        if (e.name.startsWith(".") || e.name === "node_modules") continue;
+        if (e.isDirectory()) await into(join(dir, e.name), `${at}${e.name}/`);
+        else if (e.isFile()) files.push({ file: join(dir, e.name), path: at + e.name });
+      }
+    };
+    await into(root, "");
+    return { files: files.sort((a, b) => (a.path < b.path ? -1 : 1)), dirs };
   }
 
   /** Коммит, с которого выложена папка: её репозиторий git; dirty — в папке есть правки вне коммита. Папка не в git — пусто. */
-  function commitOf(root: string): { commit?: string; dirty?: boolean } {
-    const git = (...args: string[]) => spawnSync("git", ["-C", root, ...args], { encoding: "utf8", timeout: GIT_MS, windowsHide: true });
-    const head = git("rev-parse", "--short", "HEAD");
-    if (head.status !== 0) return {};
-    const changed = git("status", "--porcelain", "--", ".");
-    return { commit: head.stdout.trim(), dirty: changed.status !== 0 || changed.stdout.trim() !== "" };
+  async function commitOf(root: string): Promise<{ commit?: string; dirty?: boolean }> {
+    const git = (...args: string[]) =>
+      new Promise<{ ok: boolean; out: string }>((done) => execFile("git", ["-C", root, ...args], { encoding: "utf8", timeout: GIT_MS, windowsHide: true }, (e, out) => done({ ok: !e, out })));
+    const head = await git("rev-parse", "--short", "HEAD");
+    if (!head.ok) return {};
+    const changed = await git("status", "--porcelain", "--", ".");
+    return { commit: head.out.trim(), dirty: !changed.ok || changed.out.trim() !== "" };
   }
 
   return {
@@ -154,7 +187,7 @@ export function make(o: { limitMs?: number } = {}): Module {
         const t0 = host.clock.now();
         const file = pathOf(s, path);
         if (!existsSync(file) || !statSync(file).isFile()) throw new Refusal("no_file", `${path}: такого файла нет`);
-        const out = await put(basename(file), readFileSync(file), ctx.signal);
+        const out = await put(basename(file), await readFile(file), ctx.signal);
         ctx.log.info("file_send", { callsign: to, ...out, ms: host.clock.now() - t0, ...(title ? { title } : {}) });
         return out;
       },
@@ -164,18 +197,28 @@ export function make(o: { limitMs?: number } = {}): Module {
         const t0 = host.clock.now();
         const root = pathOf(s, dir);
         if (!existsSync(join(root, "index.html"))) throw new Refusal("no_index", `${dir}: в папке нет index.html`);
-        const byHash = new Map<string, string>();
-        const files = walk(root).map(({ path, file }) => {
-          const body = readFileSync(file);
-          const hash = sha256(body);
-          byHash.set(hash, file);
-          return { path, hash, size: body.length };
-        });
-        const sent = await upload([...byHash.keys()].map((hash) => ({ hash, size: files.find((f) => f.hash === hash)!.size })), (hash) => readFileSync(byHash.get(hash)!), limit(ctx.signal));
-        const at = commitOf(root);
+        const within = limit(ctx.signal);
+        const found = await walk(root);
+        const byHash = new Map<string, { path: string; file: string; size: number }>();
+        const files: Array<{ path: string; hash: string; size: number }> = [];
+        for (const { path, file } of found.files) {
+          let size = 0;
+          const hash = await fileHash(file, (chunk) => (size += chunk.length));
+          byHash.set(hash, { path, file, size });
+          files.push({ path, hash, size });
+        }
+        // между хэшем и загрузкой — запрос к службе, а служба хэш не сверяет: хэш считается и по тому чтению, чьи байты идут в хранилище
+        const read = async (hash: string) => {
+          const { path, file } = byHash.get(hash)!;
+          const parts: Buffer[] = [];
+          if ((await fileHash(file, (chunk) => parts.push(chunk))) !== hash) throw new Refusal("changed", `${path}: файл изменился, пока шла выкладка, — сайт не выложен`);
+          return Buffer.concat(parts);
+        };
+        const sent = await upload([...byHash].map(([hash, f]) => ({ hash, size: f.size })), read, within);
+        const at = await commitOf(root);
         const { url, notes } = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
         const size = files.reduce((n, f) => n + f.size, 0);
-        ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, size, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
+        ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, dirs: found.dirs, size, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
         return { url, files: files.length, size, ...at, notes };
       },
     },
