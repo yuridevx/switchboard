@@ -71,17 +71,21 @@ await check(async (t) => {
 
   await t.step("строка журнала платформы находится запросом журнала флота", async () => {
     // платформа отказывает устройству во входе соединением Host машины и пишет об этом строку warn; путь строки — очередь журнала → службы → история
+    // стучится своё устройство проверки, с меткой в адресе: строка отказа называет его в data.from, и чужой отказ на той же машине в то же окно своим не засчитается
+    const inv = await t.must("invite", { addr: `history${t.tag}${(await t.must("whoami", {})).person}` });
+    t.defer(`приглашение ${inv.kid}`, (go) => go("revoke", { kid: inv.kid }));
+    const own = await t.must("redeem", { invite: inv.invite });
     const since = Date.now();
     const ws = new WebSocket(`${t.base.replace(/^http/, "ws")}/m/${t.fleet}/${t.machine}`);
-    ws.addEventListener("open", () => ws.send(JSON.stringify({ type: "hello", proto: PROTO, key: t.key, role: "host" })));
+    ws.addEventListener("open", () => ws.send(JSON.stringify({ type: "hello", proto: PROTO, key: own.key, role: "host" })));
     const word = await new Promise((done) => ws.addEventListener("close", (e) => done(e.reason)));
     if (word !== "forbidden") throw new Failed(`платформа закрыла соединение словом «${word}», ждали forbidden`);
     let seen = 0;
     const line = await t.wait("строка отказа платформы в истории флота", async () => {
       const { lines } = await t.must("log.query", { machine: t.machine, msg: "соединение не принято", since });
       seen = lines.length;
-      return lines.find((l) => l.part === "platform" && l.level === "warn" && l.data?.word === "forbidden");
-    }, () => `строк «соединение не принято» с начала шага: ${seen}`);
-    return `${line.part} · ${line.level} · ${line.msg} · ${line.data.word}`;
+      return lines.find((l) => l.part === "platform" && l.level === "warn" && l.data?.word === "forbidden" && l.data.from === own.addr);
+    }, () => `строк «соединение не принято» с начала шага: ${seen}, отказа устройству ${own.addr} среди них нет`);
+    return `${line.part} · ${line.level} · ${line.msg} · ${line.data.word} · ${line.data.from}`;
   });
 });
