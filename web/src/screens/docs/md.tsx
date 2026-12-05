@@ -2,10 +2,9 @@
 // компонентом, что лента разговора, — и по кнопке исходником, как в редакторе: моноширинно, с номерами строк (те же номера
 // называют поиск и чтение отрезком). Выбор вида один на весь экран «Документы» и помнится у зрителя.
 import { IconCode } from "@tabler/icons-react";
-import { lazy, Suspense, useMemo } from "react";
+import { Suspense, useMemo } from "react";
 import { useLocal } from "../../lib/local.ts";
-
-const Markdown = lazy(() => import("../../session/Markdown.tsx"));
+import { Markdown } from "../../session/index.ts";
 
 /** Текст службы — строками: перенос строки в нём значим. Markdown склеил бы соседние строки в абзац, поэтому вне блоков кода
  *  каждая строка кончается жёстким переносом. */

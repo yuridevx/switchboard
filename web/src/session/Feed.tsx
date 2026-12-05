@@ -16,7 +16,8 @@ import { Attachment, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, showKind, SvgView } from "./html.tsx";
 import "./session.css";
 
-const Markdown = lazy(() => import("./Markdown.tsx"));
+/** Отрисованный Markdown: грузится по первому показу. */
+export const Markdown = lazy(() => import("./Markdown.tsx"));
 export const Md = ({ text }: { text: string }) => (
   <Suspense fallback={<div className="md" style={{ whiteSpace: "pre-wrap" }}>{text}</div>}>
     <Markdown text={text} />
