@@ -1,6 +1,6 @@
 // Мок плана подписок: аккаунты Claude по договору strategy.*. Как у службы: в плане — отметка в записи ключа и час, до которого оплачена подписка;
 // окна — недели лимита от часа сброса, который у аккаунта называет машина; последнюю режет конец оплаты, за ним — дни без подписки и час платежа.
-import { CLAUDE, Refusal, type Bill, type LogRow, type PlanAccount, type PlanWindow } from "@sb/protocol";
+import { CLAUDE, Refusal, WINDOWS, type Bill, type LogRow, type PlanAccount, type PlanWindow } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
@@ -30,9 +30,10 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   /** последний счёт аккаунта: у аккаунтов с записанным сроком счёт есть с начала — период кончается днём срока; у lab и аккаунтов вне плана счёта нет */
   const bills = new Map<string, Bill>();
   const day = (t: number) => new Date(t).toISOString().slice(0, 10);
-  keys.forEach((k, i) => { if (k.paid) bills.set(k.name, { account: k.name, invoice: `MOCK${1000 + i}-0001`, tier: "10x", start: day(k.paid - 31 * DAY), end: day(k.paid), amount: 200, currency: "USD", issued: day(k.paid - 31 * DAY) }); });
-  const planOf = (name: string): PlanAccount => ({ ...layout(name), ...(bills.get(name) ? { bill: bills.get(name)! } : {}) });
-  const layout = (name: string): PlanAccount => {
+  keys.forEach((k, i) => { if (k.paid) bills.set(k.name, { account: k.name, invoice: `MOCK${1000 + i}-0001`, tier: "10x", start: day(k.paid - 31 * DAY), end: day(k.paid), amount: 200, currency: "USD", issued: day(k.paid - 31 * DAY), by: c.ME }); });
+  /** мок отдаёт недели вокруг «сейчас», какой бы отрезок ни назвали: календарь страницы — от сегодня */
+  const planOf = (name: string): PlanAccount => { const { windows, ...rest } = layout(name); return { ...rest, kind: CLAUDE, lanes: [{ name: WINDOWS.other.week, windows }], ...(bills.get(name) ? { bill: bills.get(name)! } : {}) }; };
+  const layout = (name: string): Omit<PlanAccount, "kind" | "lanes"> & { windows: PlanWindow[] } => {
     const k = keys.find((x) => x.name === name), on = !!k?.strategy, r = resets(name), end = on ? k?.paid : undefined, t = now();
     if (!r) return { account: name, on, windows: [], ...(end ? { paid: end } : {}) };
     const next = (at: number) => r + (Math.floor((at - r) / WEEK) + 1) * WEEK;
@@ -66,7 +67,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
       if (!invoice || !k) throw new Refusal("bad_bill", `счёт не распознан — не найдено: ${[!invoice && "номер (Invoice number)", !k && "почта аккаунта"].filter(Boolean).join(", ")}. Нужен весь текст счёта из PDF`);
       const tier = /max plan - 5x|claude max/i.test(text) ? ("5x" as const) : ("10x" as const);
       const end = addMonth(now());
-      const bill: Bill = { account: k.name, invoice, tier, start: day(now()), end: day(end), amount: tier === "10x" ? 200 : 100, currency: "USD", issued: day(now()) };
+      const bill: Bill = { account: k.name, invoice, tier, start: day(now()), end: day(end), amount: tier === "10x" ? 200 : 100, currency: "USD", issued: day(now()), by: c.ME };
       bills.set(k.name, bill);
       const paid = k.strategy ? Date.parse(`${bill.end}T00:00:00Z`) + DAY : undefined;
       // срок оплаты — запись ключей

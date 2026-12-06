@@ -14,7 +14,7 @@ import { confirmDanger, Failed, useCall } from "../../common.tsx";
 import { columns, type Column } from "../../lib/accounts.ts";
 import { ClaudePools, useIcon, type Patch } from "./ClaudePools.tsx";
 import { pdfText } from "../../lib/pdf.ts";
-import { PlanPage } from "./PlanPage.tsx";
+import { PlanPage, planSpan } from "./PlanPage.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 
@@ -175,7 +175,7 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
   // числа аккаунта — общие для флота: их отдаёт служба ключей
   const list = useCall(accountList, {});
   const people = useCall(peopleList, {});
-  const strategy = useCall(strategyGet, part === "plan" ? {} : null);
+  const strategy = useCall(strategyGet, part === "plan" ? planSpan() : null);
   const failed = keys.error ?? list.error ?? strategy.error;
   // аккаунты всех видов — одним списком: вид задаёт только каналы и окна строки; порядок строк — от службы: ручной либо по лестнице выбора
   const cols = columns(keys.data?.keys ?? [], list.data?.accounts ?? []);
