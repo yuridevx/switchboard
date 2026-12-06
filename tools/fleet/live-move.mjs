@@ -2,7 +2,7 @@
 // Сессия на Claude Code получает кодовое слово, переводится на agy (session.update с провайдером gemini) и обратно: каждый новый харнес
 // начинает свой разговор и знает прошлое только из истории, вложенной в первый ход. Разговор флота один, в нём по отметке на перевод.
 // Провайдер и модель второго харнеса — SB2_MOVE_KEY и SB2_MOVE_MODEL (в коробке — аккаунты Antigravity на двойнике модели).
-import { check, Failed, LIVE_PROJECT } from "./harness.mjs";
+import { check, Failed } from "./harness.mjs";
 import { said as has, say, turn as script } from "./turn.mjs";
 
 const other = { key: process.env.SB2_MOVE_KEY || "gemini", model: process.env.SB2_MOVE_MODEL || "gemini-4-hydrogen-high" };
@@ -14,8 +14,7 @@ await check(async (t) => {
   let s, home, talk;
 
   await t.step("сессия на первом харнесе знает кодовое слово", async () => {
-    // второй харнес идёт на аккаунтах флота: аккаунт сессия получает только через проект
-    s = await t.session({ name: "move", project: LIVE_PROJECT });
+    s = await t.session({ name: "move" });
     const row = await s.row();
     home = { key: row.spec.key, model: row.spec.model };
     const reply = await s.turn(script(say("кодовое слово: " + word)));
