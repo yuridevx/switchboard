@@ -25,7 +25,7 @@ await check(async (t: any) => {
   const stepToken = t.only("token");
   const stepProvider = t.only("provider");
   /** Свой негодный аккаунт проверки: токен не настоящий. */
-  const BOGUS = `bogus-${t.tag}@example.com`;
+  const BOGUS = `${KIND}/bogus-${t.tag}@example.com`;
   const machine = "@" + t.machine;
   /** Строки журнала машины о своей сессии. */
   const journal = async (msg: string, session: string): Promise<Array<Record<string, any>>> => (await t.must("machine.journal", { to: machine, session, limit: 200 })).lines.filter((l: any) => l.msg === msg);
@@ -64,7 +64,7 @@ await check(async (t: any) => {
   let real: string[] = [];
   await t.step(`каталог ${WHO} по токену аккаунта: модели с семейством и окном`, async () => {
     real = (await t.must("keys.list", {})).keys.filter((k: any) => k.protocol === KIND).map((k: any) => k.name);
-    if (!real.length) throw new Failed(`у флота нет аккаунта ${WHO}: keys.set { name: почта, protocol: ${KIND}, value: … }`);
+    if (!real.length) throw new Failed(`у флота нет аккаунта ${WHO}: keys.set { name: ${KIND}/почта, protocol: ${KIND}, value: … }`);
     models = (await t.must("keys.models", { name: KIND })).models;
     // у Antigravity модель сессий — модель пробных сессий харнеса (SB2_MODEL)
     cheap = KIND === GEMINI ? (process.env.SB2_MODEL ?? models[0]?.id ?? "") : (process.env.SB2_CLAUDE_MODEL ?? models.find((m) => /haiku/i.test(m.id))?.id ?? "");

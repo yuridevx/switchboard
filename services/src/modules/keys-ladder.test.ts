@@ -1,7 +1,7 @@
 // Эталоны лестницы аккаунтов: её считает служба ключей — одним ответом по всем аккаунтам, каналам и проектам.
 // Источник: дизайн «Посредник и ключи» (шаг «служба: лестница»), согласован советом 9/9/9; условия совета — у каждого эталона.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chooseAccount, ladderRungs, type Ladder, type LadderAccount, type Reply, type Ticket } from "@sb/protocol";
+import { channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, type Reply, type Ticket } from "@sb/protocol";
 import { appliedFleet } from "../../test/factory.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 import { lead } from "./keys/contract.ts";
@@ -9,7 +9,7 @@ import { lead } from "./keys/contract.ts";
 afterEach(() => vi.useRealTimers());
 
 const HOUR = 3_600_000;
-const A = "owl@example.com", B = "fox@example.com";
+const A = "claude/owl@example.com", B = "claude/fox@example.com";
 /** Часы теста: час, на который считается лестница. */
 const T = Math.floor(Date.now() / HOUR) * HOUR + 48 * HOUR;
 const clock = (t = T) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(t); };
@@ -30,7 +30,7 @@ describe("лестница аккаунтов — служба ключей", ()
     await accounts(s, [A]);
     await s.ask("keys.set", { name: "router", protocol: "anthropic", value: "sk-router", base: "https://api.example.com" });
     expect(await s.ask("keys.ladder", {}, "kyura1")).toMatchObject({ ok: false });
-    expect(await ladder(s)).toEqual({ at: T, routes: [], accounts: [{ name: A, kind: "claude", tail: "aaaa", ok: true, seenAt: 0, channels: { fable: { mode: "auto", pressure: 0.5, }, other: { mode: "auto", pressure: 1, behind: true } } }] });
+    expect(await ladder(s)).toEqual({ at: T, routes: [], pools: [], accounts: [{ name: A, kind: "claude", tail: "aaaa", ok: true, seenAt: 0, channels: { fable: { mode: "auto", pressure: 0.5, }, other: { mode: "auto", pressure: 1, behind: true } } }] });
   });
 
   it("2 · канал закрыт до часа сброса — until равен этому часу; окно без часа сброса — until 0; seenAt — когда флот последний раз видел ответ аккаунта", async () => {
@@ -56,7 +56,7 @@ describe("лестница аккаунтов — служба ключей", ()
     const dead = of(good(await limits(s, A, [], { dead: { tail: "aaaa" } })), A);
     expect(dead).toMatchObject({ ok: false, why: "вход не принят", tail: "aaaa", channels: { fable: { until: 0 }, other: { until: 0 } } });
     expect(told()).toBe(base + 1);
-    expect(chooseAccount(ladderRungs(await ladder(s), "other")).account).toBe(B);
+    expect(chooseAccount(channelRungs(await ladder(s), "other")).account).toBe(B);
     // второе сообщение о той же версии ничего не меняет
     await limits(s, A, [], { dead: { tail: "aaaa" } });
     expect(told()).toBe(base + 1);
@@ -109,10 +109,10 @@ describe("лестница аккаунтов — служба ключей", ()
     expect(of(l, B).channels.other!.pull).toBeUndefined();
   });
 
-  it("7 · отбор под проект: подключён к аккаунту — только он; к плану — только аккаунты под планом; без подключения и без проекта — любой", async () => {
+  it("7 · прежняя запись проекта действует, пока нет новой: подключён к аккаунту — только он; к плану — только аккаунты под планом; без записи и без проекта — никто", async () => {
     clock();
     const s = stand();
-    const C = "elk@example.com";
+    const C = "claude/elk@example.com";
     await accounts(s, [A, B, C]);
     await lead(s.env, s.fleet, { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never }, C, true);
     await s.ask("keys.route", { project: "site", accounts: [B] });
@@ -122,10 +122,10 @@ describe("лестница аккаунтов — служба ключей", ()
     const names = (project?: string) => ladderRungs(l, "other", project).map((r) => r.account);
     expect(names("site")).toEqual([B]);
     expect(names("plan")).toEqual([C]);
-    expect(names("other")).toEqual([C, A, B].sort());
-    expect(names()).toEqual([C, A, B].sort());
+    expect(names("other")).toEqual([]);
+    expect(names()).toEqual([]);
     // канала чужого вида у аккаунтов Claude нет
-    expect(ladderRungs(l, "gemini")).toEqual([]);
+    expect(channelRungs(l, "gemini")).toEqual([]);
   });
 
   it("8 · ответ keys.limits равен ответу keys.ladder на тот же час", async () => {
@@ -177,7 +177,7 @@ describe("аккаунты флота для страницы — служба �
     await limits(s, B, [{ name: "seven_day", used: 0.2, resets: T + 84 * HOUR, at: T - 1000 }]);
     const got = await list(s);
     expect(got.map((a) => a.name)).toEqual([B, A]);
-    expect(got[0]!.name).toBe(chooseAccount(ladderRungs(await ladder(s), "other"), {}).account);
+    expect(got[0]!.name).toBe(chooseAccount(channelRungs(await ladder(s), "other"), {}).account);
     const week = got[0]!.limits.find((l) => l.name === "seven_day")!;
     expect(week).toMatchObject({ used: 0.2, resets: T + 84 * HOUR, due: T + 84 * HOUR });
     expect(week.pace).toBeCloseTo(0.615, 2);

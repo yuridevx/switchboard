@@ -8,11 +8,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createApi, httpTransport, keysSet } from "@sb/protocol";
+import { createApi, GEMINI, httpTransport, keysSet, resourceName } from "@sb/protocol";
 import { dev, fleetEnv, pass } from "../dev.mjs";
 
-const [fleet = "test", device = "cli", name] = process.argv.slice(2);
-if (!name) throw new Error("назовите имя ключа — почту аккаунта: node tools/fleet/key-gemini.ts <флот> <устройство> <почта>");
+const [fleet = "test", device = "cli", mail] = process.argv.slice(2);
+if (!mail) throw new Error("назовите почту аккаунта: node tools/fleet/key-gemini.ts <флот> <устройство> <почта>");
 if (process.platform === "win32") throw new Error("на Windows вход agy лежит в хранилище ОС — запустите инструмент в WSL или на Linux");
 const key = pass(fleet, device);
 /** Файл agy: SB_AGY или команда из PATH. */
@@ -49,8 +49,8 @@ try {
   }
   if (!secret) throw new Error(`Google не принял обмен входа ни с одним из ${candidates.length} секретов клиента в программе agy: версия agy устроена иначе`);
 
-  await createApi(httpTransport({ base: fleetEnv.SB2_BASE!, key })).call(keysSet, { name, protocol: "gemini", value: JSON.stringify({ refresh_token: token.refresh_token, client_id: client, client_secret: secret }) });
-  console.log(`аккаунт ${name} записан: вид gemini, вход принят${info.email && info.email !== name ? ` (вход сделан под ${info.email})` : ""}`);
+  await createApi(httpTransport({ base: fleetEnv.SB2_BASE!, key })).call(keysSet, { name: resourceName(GEMINI, mail), protocol: GEMINI, value: JSON.stringify({ refresh_token: token.refresh_token, client_id: client, client_secret: secret }) });
+  console.log(`аккаунт ${resourceName(GEMINI, mail)} записан: вид gemini, вход принят${info.email && info.email !== mail ? ` (вход сделан под ${info.email})` : ""}`);
 } finally {
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 });
 }

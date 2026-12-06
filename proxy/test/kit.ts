@@ -1,11 +1,14 @@
 // Общее у эталонов посредника: стенд на тест, сессии снимка, вызов двери.
 import { afterEach, expect } from "vitest";
-import { proxyChanged, proxySecret, proxySessions, type Ladder, type LadderAccount, type LadderChannel, type ProxySession } from "@sb/protocol";
+import { KIND_CHANNELS, proxyChanged, proxySecret, proxySessions, type Ladder, type LadderAccount, type LadderChannel, type ProxySession } from "@sb/protocol";
 import { FakeHost, stand, T0, unmet, until, type Seen, type Stand } from "../stand/index.ts";
 
 export const S1 = "s-0a1b2c3d-0000-4000-8000-000000000001", S2 = "s-0a1b2c3d-0000-4000-8000-000000000002";
 export const pair = { key: "claude", model: "claude-fable-5-2", protocol: "claude" as const };
-export const session = (serial: string, callsign: string, extra: Partial<ProxySession> = {}): ProxySession => ({ serial, callsign, harness: "claude", pair, ...extra });
+/** Проект сессий стенда: ему даны все ресурсы флота — аккаунт сессия получает только через проект. */
+export const PROJECT = "site";
+export const ALL: Ladder["routes"] = [{ project: PROJECT, accounts: [], all: true }];
+export const session = (serial: string, callsign: string, extra: Partial<ProxySession> = {}): ProxySession => ({ serial, callsign, project: PROJECT, harness: "claude", pair, ...extra });
 
 const open: Stand[] = [];
 afterEach(async () => {
@@ -52,15 +55,15 @@ export const A = "a@fleet.test", B = "b@fleet.test";
 /** Аккаунт лестницы: факты канала — одни для всех каналов его вида; окна свежие — пробы он не просит. */
 export const rung = (name: string, c: Partial<LadderChannel> = {}, a: Partial<LadderAccount> = {}): LadderAccount => {
   const fact: LadderChannel = { mode: "auto", pressure: 1, ...c }, kind = a.kind ?? "claude";
-  return { name, kind, tail: "AAAA", ok: true, seenAt: T0 * 2, ...a, channels: kind === "claude" ? { fable: fact, other: fact } : { gemini: fact, "3p": fact } };
+  return { name, kind, tail: "AAAA", ok: true, seenAt: T0 * 2, ...a, channels: Object.fromEntries(KIND_CHANNELS[kind].map((ch) => [ch, fact])) };
 };
 /** Флот с такими аккаунтами: лестница на нынешний час и значения ключей — токен называет аккаунт и версию, адрес — поддельный провайдер. */
-export function fleetOf(s: Stand, accounts: LadderAccount[], routes: Ladder["routes"] = []): void {
-  s.fleet.ladder = { at: s.clock.now(), accounts, routes };
+export function fleetOf(s: Stand, accounts: LadderAccount[], routes: Ladder["routes"] = ALL, pools: Ladder["pools"] = []): void {
+  s.fleet.ladder = { at: s.clock.now(), accounts, routes, pools };
   for (const a of accounts) s.fleet.values[a.name] = { value: `tok:${a.name}:${a.tail}`, protocol: a.kind, base: s.provider.base };
 }
 /** Стенд с Host на канале: флот с аккаунтами заведён до открытия канала — посредник читает лестницу и правила при открытии. */
-export async function model(accounts: LadderAccount[], sessions: ProxySession[] = [session(S1, "site@laptop")], routes: Ladder["routes"] = []) {
+export async function model(accounts: LadderAccount[], sessions: ProxySession[] = [session(S1, "site@laptop")], routes: Ladder["routes"] = ALL) {
   const s = await up();
   fleetOf(s, accounts, routes);
   const host = await FakeHost.open(s.data);

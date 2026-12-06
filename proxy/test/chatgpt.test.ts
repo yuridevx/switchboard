@@ -2,8 +2,10 @@
 // Источник свойств — факты опыта 18 нояб. (бэкенд подписки читает кэш только с заголовком session_id; токен доступа живёт дни и стареет;
 // на 401 программа модели делает 2 вызова за 3 с, на 529 — 11 за 185 с) и нынешнее поведение кода посредника («чьё: код»).
 import { describe, expect, it } from "vitest";
-import { until } from "../stand/index.ts";
-import { ask, asked, frames, model, S1, sent, session } from "./kit.ts";
+import { T0, until } from "../stand/index.ts";
+import { read } from "../src/limits.ts";
+import { ROUND_MS } from "../src/probe.ts";
+import { ask, asked, frames, model, rung, S1, sent, session } from "./kit.ts";
 
 const KEY = "gpt", MODEL = "gpt-6.2-astra", SID = "9d0c7f3e-1111-4222-8333-444455556666";
 const DAY = 86_400_000;
@@ -70,5 +72,61 @@ describe("аккаунт ChatGPT", () => {
     token("at-2");
     const { q } = await call(0);
     expect(q.req.headers.authorization).toBe("Bearer at-2");
+  });
+});
+
+/** Аккаунт ChatGPT — ресурс флота: сессия называет вид (key: chatgpt), аккаунт выбирает посредник; окна — из заголовков ответа бэкенда подписки.
+ *  Зафиксированный вход — заголовки, как их читает открытый Codex CLI (codex-rs: x-codex-primary/secondary-used-percent, -window-minutes, -reset-at). */
+describe("аккаунт ChatGPT — ресурс с окнами", () => {
+  const G = "chatgpt/owl@fleet.test", MODEL = "gpt-6.2-astra";
+  const RESET_5H = 1_796_540_000, RESET_WEEK = 1_797_000_000;
+  /** Ответ бэкенда: первое место — неделя, второе — пять часов. */
+  const HEADERS = {
+    "x-codex-primary-used-percent": "58.5", "x-codex-primary-window-minutes": "10080", "x-codex-primary-reset-at": String(RESET_WEEK),
+    "x-codex-secondary-used-percent": "12", "x-codex-secondary-window-minutes": "300", "x-codex-secondary-reset-at": String(RESET_5H),
+  };
+
+  // пункт 1 решения «Ресурсы и план»: «имя окна — по его длине из заголовка, а не по порядку»; пустое второе окно — окна нет
+  it("окна читаются из заголовков ответа: имя окна — по его длине в минутах, а не по месту; пустое место и ответ без заголовков окон не дают", () => {
+    expect(read("chatgpt", HEADERS, 7)).toEqual({ "codex-weekly": { used: 0.585, resets: RESET_WEEK * 1000, at: 7 }, "codex-5h": { used: 0.12, resets: RESET_5H * 1000, at: 7 } });
+    // места поменялись — имена окон те же
+    const swapped = Object.fromEntries(Object.entries(HEADERS).map(([k, v]) => [k.includes("primary") ? k.replace("primary", "secondary") : k.replace("secondary", "primary"), v]));
+    expect(read("chatgpt", swapped, 7)).toEqual(read("chatgpt", HEADERS, 7));
+    expect(read("chatgpt", { ...HEADERS, "x-codex-secondary-used-percent": "", "x-codex-secondary-window-minutes": "" }, 7)).toEqual({ "codex-weekly": { used: 0.585, resets: RESET_WEEK * 1000, at: 7 } });
+    expect(read("chatgpt", { "content-type": "text/event-stream" }, 7)).toEqual({});
+    // заголовки Claude у аккаунта ChatGPT окон не дают, и наоборот
+    expect(read("claude", HEADERS, 7)).toEqual({});
+  });
+
+  // пункт 1 решения: «прокси читает окна ChatGPT из заголовков ответа … и шлёт существующим keys.limits»
+  it("вызов сессии вида chatgpt идёт аккаунтом лестницы: место — кадром, токен аккаунта — бэкенду, окна из заголовков ответа — службе; итог называет аккаунт", async () => {
+    const { s, host, secret } = await model([rung(G, {}, { kind: "chatgpt" })], [session(S1, "gpt@laptop", { pair: { key: "chatgpt", model: MODEL, protocol: "chatgpt", window: 272_000 } })]);
+    s.fleet.values[G] = { value: "at-owl", protocol: "chatgpt", base: `${s.provider.base}/backend-api/codex` };
+    const res = ask(s, secret, { body: JSON.stringify({ model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "привет" }] }) });
+    const q = await sent(s, 0);
+    q.res.writeHead(503, { "content-type": "application/json", ...HEADERS }).end(DOWN);
+    expect((await res).status).toBe(529);
+    expect([q.req.url, q.req.headers.authorization, (JSON.parse(q.body) as { model: string }).model]).toEqual(["/backend-api/codex/responses", "Bearer at-owl", MODEL]);
+    await until(() => asked(s, "keys.limits").length === 1, "окна сообщены службе");
+    expect(asked(s, "keys.limits")[0]!.input).toEqual({ name: G, limits: [{ name: "codex-weekly", used: 0.585, resets: RESET_WEEK * 1000, at: T0 }, { name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }] });
+    await until(() => frames(host, "proxy.called").length, "итог вызова");
+    expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: G, why: "новая сессия" }]);
+    expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: G, status: 529, model: MODEL }]);
+    expect(s.journal.filter((l) => l.msg === "call").at(-1)).toMatchObject({ callsign: "gpt@laptop", account: G, model: MODEL, status: 529 });
+  });
+
+  // пункт 4 тикета: «заголовков в ответе нет — аккаунт идёт по существующей ветке „окна не видели“»; пункт 1 решения: «своей пробы у ChatGPT нет»
+  it("ответ без заголовков окон службе ничего не сообщает; обход проб аккаунт ChatGPT пропускает — ни кадра пробы, ни своего запроса", async () => {
+    const { s, host, secret } = await model([rung(G, {}, { kind: "chatgpt", seenAt: 0 })], [session(S1, "gpt@laptop", { pair: { key: "chatgpt", model: MODEL, protocol: "chatgpt" } })]);
+    s.fleet.values[G] = { value: "at-owl", protocol: "chatgpt", base: `${s.provider.base}/backend-api/codex` };
+    const res = ask(s, secret, { body: JSON.stringify({ model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "привет" }] }) });
+    (await sent(s, 0)).res.writeHead(503, { "content-type": "application/json" }).end(DOWN);
+    await res;
+    await until(() => frames(host, "proxy.called").length, "итог вызова");
+    // обход: лестница перечитана, аккаунт флот не видел (seenAt 0) — пробовать его нечем
+    const reads = s.journal.filter((l) => l.msg === "ladder.read").length;
+    s.clock.advance(ROUND_MS);
+    await until(() => s.journal.filter((l) => l.msg === "ladder.read").length > reads, "обход перечитал лестницу");
+    expect([asked(s, "keys.limits"), frames(host, "proxy.probe"), s.provider.seen.length]).toEqual([[], [], 1]);
   });
 });

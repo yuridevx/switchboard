@@ -5,13 +5,11 @@
 // она остаётся на своём аккаунте, пока выше по лестнице нет аккаунта, на который её стоит перевести.
 // Годных аккаунтов нет — место «ждёт до часа»; час пришёл или лестница открылась — посредник сажает сессию сам и шлёт место: будит только он.
 // «Все сюда» и выключенный канал обрывают идущие вызовы сессии: программа модели повторит вызов сама, повтор получит новое место.
-import { CHANNEL_WORD, channelOf, chooseAccount, isAccount, ladderRungs, proxySeat, Refusal, steerAccount, type AccountKind, type Candidate, type Ladder, type Logger, type ProxySeat, type ProxySession, type Rung } from "@sb/protocol";
+import { CHANNEL_WORD, channelOf, chooseAccount, grantOf, isAccount, KIND_WORD, ladderRungs, proxySeat, Refusal, steerAccount, type AccountKind, type Candidate, type Ladder, type Logger, type ProxySeat, type ProxySession, type Rung } from "@sb/protocol";
 import type { Channel } from "./channel.ts";
 
 /** Тёплая сессия: столько от посадки или от последнего принятого вызова разговора — срок кэша разговора у провайдера. */
 export const WARM_MS = 3_600_000;
-/** Провайдер вида словами — для причин. */
-export const WHO: Record<AccountKind, string> = { claude: "Claude", gemini: "Antigravity" };
 
 /** Место: account — аккаунт, at — час посадки; touched — час последнего принятого вызова разговора; held — переведена человеком («все сюда»):
  *  контроллер её не уводит; waiting — годных аккаунтов нет, wait — до какого часа. */
@@ -90,8 +88,12 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     const to = pick.account;
     if (!to) {
       if (wake) return undefined;
-      const who = WHO[kindOf(s)], channel = channelFor(s);
-      const why = rungs.some((r) => r.mode !== "off") ? `годных аккаунтов ${who} нет${pick.wait ? `: ближайший сброс в ${clock(pick.wait)}` : ""}`
+      const who = KIND_WORD[kindOf(s)], channel = channelFor(s);
+      const grant = grantOf(ladder, s.project);
+      // ресурс сессия получает только через проект: что дано проекту — все ресурсы или пулы — записано у службы ключей
+      const why = grant.kind === "none" ? (s.project ? `проекту ${s.project} не дано ни одного ресурса: аккаунт ${who} сессия не получит, пока проекту не дадут все ресурсы или пул` : `у сессии нет проекта: аккаунт ${who} получает только сессия проекта`)
+        : !rungs.length ? `у проекта ${s.project} нет аккаунтов ${who}${grant.kind === "pools" ? " в его пулах" : ""}`
+        : rungs.some((r) => r.mode !== "off") ? `годных аккаунтов ${who} нет${pick.wait ? `: ближайший сброс в ${clock(pick.wait)}` : ""}`
         : `открытых аккаунтов ${who} нет: канал «${CHANNEL_WORD[channel]}» выключен на всех аккаунтах${s.project ? ` проекта ${s.project}` : ""}`;
       // кадр — на перемену: программа модели повторяет отказанный вызов сама, и каждый повтор то же место не шлёт заново
       if (!seat?.waiting || seat.wait !== pick.wait) {

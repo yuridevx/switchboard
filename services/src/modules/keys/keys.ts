@@ -1,9 +1,9 @@
 // Ключи флота — провайдеры моделей: аккаунты Claude (годовой токен), аккаунты Antigravity и ChatGPT (вход, который служба обновляет сама) и ключи API провайдеров.
-// Значение получает только машина. Настройки аккаунта — режимы каналов его вида — называет только список ключей; там же ручной порядок траты аккаунтов
-// и к каким аккаунтам подключён проект. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
+// Значение получает только машина. Настройки аккаунта — режимы каналов его вида, метку «беречь Fable» и тариф — называет только список ключей; там же
+// пулы ресурсов, что дано проектам и ручной порядок траты аккаунтов. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
-import { accountLimits, accountList, ANTIGRAVITY, changedWhat, ladderRungs, orderAccounts, keyTail, CHANNEL_WORD, CLAUDE, errFields, GEMINI, isAccount, KIND_CHANNELS, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, type AccountKind, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type ProjectRoute, type Protocol, keysList, keysSet, keysOrder, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
+import { accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KIND_WORD, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysOrder, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -17,8 +17,10 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS keyopts (name TEXT PRIMARY KEY, opts TEXT NOT NULL)",
   // окна лимитов аккаунта, одни на флот: что последней увидела любая машина
   "CREATE TABLE IF NOT EXISTS limits (name TEXT NOT NULL, win TEXT NOT NULL, used REAL NOT NULL, resets INTEGER, at INTEGER NOT NULL, PRIMARY KEY (name, win))",
-  // куда подключён проект: route — к плану целиком либо имена аккаунтов, JSON; записи нет — любой аккаунт
+  // что дано проекту: route — все ресурсы либо имена пулов, JSON (прежняя запись — к плану целиком либо имена аккаунтов); записи нет — ничего
   "CREATE TABLE IF NOT EXISTS projects (project TEXT PRIMARY KEY, route TEXT NOT NULL)",
+  // пул ресурсов: имя и состав — имена аккаунтов, JSON
+  "CREATE TABLE IF NOT EXISTS pools (name TEXT PRIMARY KEY, accounts TEXT NOT NULL)",
   // ручной порядок траты аккаунтов Claude: одна запись, имена — JSON; записи нет — порядок считает машина
   "CREATE TABLE IF NOT EXISTS spend (id INTEGER PRIMARY KEY CHECK (id = 1), names TEXT NOT NULL)",
   // «вход умер»: провайдер не принял значение версии tail; значение сменили — запись о прежней версии аккаунт не закрывает
@@ -27,10 +29,12 @@ const SCHEMA = [
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
 /** channels — режимы каналов аккаунта (канал не записан — по счёту); strategy — аккаунт Claude стоит в плане подписок; paid — до какого часа оплачена его подписка (пишет план);
- *  since — когда записано значение, мс. */
-type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: boolean; paid?: number; since?: number };
-/** Куда подключён проект — как лежит в записи. */
-type Route = { accounts: string[]; strategy?: boolean };
+ *  keep — метка «беречь Fable»; tier — тариф ресурса; since — когда записано значение, мс. */
+type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: boolean; paid?: number; keep?: true; tier?: Tier; since?: number };
+/** Что дано проекту — как лежит в записи: all — все ресурсы; pools — пулы поимённо; прежняя запись — strategy или accounts. */
+type Route = { accounts: string[]; strategy?: boolean; all?: true; pools?: string[] };
+type PoolRow = { name: string; accounts: string };
+const poolOf = (p: PoolRow): Pool => ({ name: p.name, accounts: JSON.parse(p.accounts) as string[] });
 type Stored = { name: string; provider: Protocol; value: string; base: string | null; at: number; opts: string | null };
 type Seen = { name: string; win: string; used: number; resets: number | null; at: number };
 
@@ -43,7 +47,6 @@ const CATALOG_MS = 15_000;
 
 /** Аккаунт ChatGPT: сервер входа OpenAI и его клиент Codex; бэкенд подписки. Каталог моделей — файл каталога Codex в открытом репо OpenAI:
  *  бэкенд подписки запросам из Worker'а закрыт (замер 18 нояб.: 403), репо отвечает без токена. */
-const CHATGPT = "chatgpt";
 const OPENAI_TOKEN = "https://auth.openai.com/oauth/token";
 const OPENAI_CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann";
 const CHATGPT_BASE = "https://chatgpt.com/backend-api/codex";
@@ -218,7 +221,10 @@ const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.f
 /** Аккаунт выключен: все его каналы выключены — его токеном к провайдеру не ходит никто. */
 const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode === "off");
 /** Настройки аккаунта — только в список ключей. */
-const accountOf = (s: Stored) => (kindOf(s.provider) ? { channels: channelsOf(s), ...(optsOf(s).strategy ? { strategy: true, ...(optsOf(s).paid ? { paid: optsOf(s).paid } : {}) } : {}) } : {});
+const accountOf = (s: Stored) => {
+  const o = optsOf(s);
+  return kindOf(s.provider) ? { channels: channelsOf(s), ...(o.strategy ? { strategy: true, ...(o.paid ? { paid: o.paid } : {}) } : {}), ...(o.keep ? { keep: true as const } : {}), ...(o.tier ? { tier: o.tier } : {}) } : {};
+};
 /** Версия значения ключа — его хвост: у ключа со входом — хвост токена доступа. */
 const tailOf = (s: Stored) => keyTail(hasLogin(s.provider) ? loginOf(s).access : s.value);
 const routeOf = (r: { project: string; route: string }): ProjectRoute => ({ project: r.project, ...(JSON.parse(r.route) as Route) });
@@ -233,10 +239,10 @@ async function ladder(d: Db): Promise<Ladder> {
 
 /** Аккаунты флота глазами хозяина окон и лестница из них на этот час: одно чтение — и лестнице машин, и списку аккаунтов страницы. */
 async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; ladder: Ladder }> {
-  const [rows, seen, routes, spend, dead] = await Promise.all([
+  const [rows, seen, routes, spend, dead, pools] = await Promise.all([
     d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at FROM limits"),
     d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1"),
-    d.all<{ name: string; tail: string }>("SELECT name, tail FROM dead"),
+    d.all<{ name: string; tail: string }>("SELECT name, tail FROM dead"), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
   ]);
   const accounts: Record<string, AccountSeen> = {};
   for (const s of rows) {
@@ -248,7 +254,7 @@ async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; 
       limits: Object.fromEntries(seen.filter((l) => l.name === s.name).map((l) => [l.win, { used: l.used, resets: l.resets ?? 0, at: l.at }])),
     };
   }
-  return { accounts, ladder: ladderOf(accounts, spend ? (JSON.parse(spend.names) as string[]) : undefined, routes.map(routeOf), Date.now()) };
+  return { accounts, ladder: ladderOf(accounts, spend ? (JSON.parse(spend.names) as string[]) : undefined, routes.map(routeOf), pools.map(poolOf), Date.now()) };
 }
 /** Записи ключей сменились: машины перечитывают ключи, страницы — свои чтения. */
 const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) => changed(c, NAME, changedWhat("keys"));
@@ -276,6 +282,40 @@ export async function lead(env: Env, fleet: string, w: Outside, name: string, on
   if (!!was === on && before === next) return;
   await d.run("INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...rest, ...(on ? { strategy: true, ...(next ? { paid: next } : {}) } : {}) } satisfies Opts));
   await told({ platform: w.platform, fleet });
+}
+
+/** Тариф ресурса — одна запись на флот: её зовут и ручная правка ключа (keys.set), и сосед — план подписок со счётом. null — тариф снят.
+ *  Тариф есть только у аккаунта Claude. Машинам и страницам — кадр, если запись сменилась. */
+export async function setTier(env: Env, fleet: string, w: Pick<Outside, "platform">, name: string, tier: Tier | null): Promise<void> {
+  const d = db(env, fleet);
+  const s = await d.first<Stored>(`${SELECT} WHERE keys.provider = ? AND keys.name = ?`, CLAUDE, name);
+  if (!s) throw new Refusal("not_found", `аккаунта Claude ${name} у флота нет: тариф есть только у него`);
+  const { tier: was, ...rest } = optsOf(s);
+  if ((was ?? null) === tier) return;
+  await d.run("INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...rest, ...(tier ? { tier } : {}) } satisfies Opts));
+  await told({ platform: w.platform, fleet });
+}
+
+/** Запись переезжает на новое имя одной пачкой: ключ, настройки, окна, «вход умер», порядок траты, прежние маршруты проектов и пулы.
+ *  Сессии, сидевшие на прежнем имени, выбирают аккаунт заново следующим вызовом: место сессии знает машина, и оно названо именем. */
+async function rename(d: Db, s: Stored, to: string): Promise<void> {
+  const kind = kindOf(s.provider);
+  if (isAccount(to)) throw new Refusal("bad_input", `имя ${to} занято: так в документе сессии зовутся аккаунты ${KIND_WORD[to]} флота`);
+  if (kind && !isResourceName(to, kind)) throw new Refusal("bad_input", `${to}: имя аккаунта вида ${kind} — «${kind}/почта»`);
+  if (await d.first(`${SELECT} WHERE keys.name = ?`, to)) throw new Refusal("bad_input", `имя ${to} занято другим ключом`);
+  const [routes, spend, pools] = await Promise.all([
+    d.all<{ project: string; route: string }>("SELECT project, route FROM projects"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1"), d.all<PoolRow>("SELECT name, accounts FROM pools"),
+  ]);
+  const moved = (names: string[]) => names.map((n) => (n === s.name ? to : n));
+  await d.batch([
+    ["UPDATE keys SET name = ? WHERE name = ?", to, s.name],
+    ["UPDATE keyopts SET name = ? WHERE name = ?", to, s.name],
+    ["UPDATE limits SET name = ? WHERE name = ?", to, s.name],
+    ["UPDATE dead SET name = ? WHERE name = ?", to, s.name],
+    ...routes.flatMap((r): Op[] => { const x = JSON.parse(r.route) as Route; return x.accounts.includes(s.name) ? [["UPDATE projects SET route = ? WHERE project = ?", JSON.stringify({ ...x, accounts: moved(x.accounts) }), r.project]] : []; }),
+    ...pools.flatMap((p): Op[] => { const names = JSON.parse(p.accounts) as string[]; return names.includes(s.name) ? [["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(moved(names)), p.name]] : []; }),
+    ...(spend && (JSON.parse(spend.names) as string[]).includes(s.name) ? [["UPDATE spend SET names = ? WHERE id = 1", JSON.stringify(moved(JSON.parse(spend.names) as string[]))] as Op] : []),
+  ]);
 }
 
 /** Сессии флота, которые сейчас идут на ключе: провайдер — по документу сессии, аккаунт Claude — по строке сессии. */
@@ -337,9 +377,10 @@ export const keys: Module = {
   handlers: [
     handle(keysList, async (_i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
-      const [rows, on, seen, routes, spend] = await Promise.all([
+      const [rows, on, seen, routes, spend, pools] = await Promise.all([
         d.all<Stored>(`${SELECT} ORDER BY keys.name`), sessionsOn(ctx), d.all<Seen>("SELECT name, win, used, resets, at FROM limits ORDER BY name, win"),
         d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1"),
+        d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
       ]);
       const limitsOf = (name: string) => seen.filter((l) => l.name === name).map((l) => ({ name: l.win, used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at }));
       return {
@@ -353,14 +394,26 @@ export const keys: Module = {
         }),
         ...(spend ? { order: JSON.parse(spend.names) as string[] } : {}),
         ...(routes.length ? { routes: routes.map(routeOf) } : {}),
+        ...(pools.length ? { pools: pools.map(poolOf) } : {}),
       };
     }),
 
     handle(keysSet, async (i, ctx) => {
       // эти имена заняты провайдерами «аккаунты флота»
-      if (isAccount(i.name)) throw new Refusal("bad_input", `имя ${i.name} занято: так в документе сессии зовутся аккаунты ${i.name === CLAUDE ? "Claude" : "Antigravity"} флота`);
       const d = db(ctx.env, ctx.fleet);
       const was = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
+      // новое имя записи — отдельной правкой: вместе с ним ничего не меняется
+      if (i.rename !== undefined) {
+        if (!was || was.provider !== i.protocol) throw new Refusal("not_found", `ключа ${i.name} вида ${i.protocol} нет`);
+        if (i.value !== undefined || i.channels || i.keep !== undefined || i.tier !== undefined) throw new Refusal("bad_input", `${i.name}: новое имя записывается отдельно от остальных правок`);
+        await rename(d, was, i.rename);
+        await told(ctx);
+        return {};
+      }
+      if (isAccount(i.name)) throw new Refusal("bad_input", `имя ${i.name} занято: так в документе сессии зовутся аккаунты ${KIND_WORD[i.name]} флота`);
+      // имя новой записи аккаунта — «вид/почта»: почта бывает общей у двух провайдеров
+      if (!was && isAccount(i.protocol) && !isResourceName(i.name, i.protocol)) throw new Refusal("bad_input", `${i.name}: имя аккаунта вида ${i.protocol} — «${i.protocol}/почта»`);
+      if ((i.keep !== undefined || i.tier !== undefined) && i.protocol !== CLAUDE) throw new Refusal("bad_input", `${i.name}: метка «беречь Fable» и тариф есть только у аккаунта Claude`);
       // без значения правятся свойства уже записанного ключа
       if (i.value === undefined && !was) throw new Refusal("not_found", `ключа ${i.name} нет: первому сохранению нужно значение`);
       // ключ другого вида аккаунтом ChatGPT без входа не становится: в его записи лежал бы не вход
@@ -390,10 +443,10 @@ export const keys: Module = {
         ...((i.cache ?? before.cache) ? { cache: i.cache ?? before.cache } : {}),
         // у аккаунта режим канала стоит, пока его не сменили; срок годового токена и план подписок — у аккаунта Claude
         ...(kind ? (Object.keys(channels).length ? { channels } : {}) : {}),
-        ...(i.protocol === CLAUDE ? { ...(before.strategy ? { strategy: true, ...(before.paid ? { paid: before.paid } : {}) } : {}), since: i.value !== undefined ? now : before.since } : {}),
+        ...(i.protocol === CLAUDE ? { ...(before.strategy ? { strategy: true, ...(before.paid ? { paid: before.paid } : {}) } : {}), ...((i.keep ?? before.keep) ? { keep: true as const } : {}), ...(before.tier ? { tier: before.tier } : {}), since: i.value !== undefined ? now : before.since } : {}),
       };
       // что сменилось в каналах: строки истории флота — кто и как
-      const who = i.name.split("@")[0];
+      const who = resourceLabel(i.name);
       const turns = mine.flatMap((ch) => {
         const set = i.channels?.[ch];
         if (!set) return [];
@@ -407,6 +460,8 @@ export const keys: Module = {
         Object.keys(opts).length ? ["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", i.name, JSON.stringify(opts)] : ["DELETE FROM keyopts WHERE name = ?", i.name],
       ]);
       await told(ctx);
+      // тариф — своей записью: её же зовёт план подписок
+      if (i.tier !== undefined) await setTier(ctx.env, ctx.fleet, ctx, i.name, i.tier);
       // история не ответила — режим всё равно сменён
       if (turns.length) await line(ctx.env, ctx.fetch, ctx.fleet, turns).catch((e: unknown) => ctx.log.warn("строка истории о канале аккаунта не записалась", { module: NAME, account: i.name, ...errFields(e) }));
       return {};
@@ -421,12 +476,42 @@ export const keys: Module = {
       return {};
     }),
 
-    /** Куда подключён проект: к плану целиком либо к названным аккаунтам; пустой список без плана снимает подключение. */
+    /** Что дано проекту: все ресурсы либо пулы поимённо; прежняя запись — к плану целиком либо к названным аккаунтам. Ничего не названо — запись снята. */
     handle(keysRoute, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
-      const route: Route = i.strategy ? { accounts: [], strategy: true } : { accounts: i.accounts };
-      if (i.strategy || i.accounts.length) await d.run("INSERT OR REPLACE INTO projects (project, route) VALUES (?, ?)", i.project, JSON.stringify(route));
+      if (i.all && i.pools?.length) throw new Refusal("bad_input", `${i.project}: проекту даны либо все ресурсы, либо пулы поимённо`);
+      if (i.pools?.length) {
+        const have = (await d.all<{ name: string }>("SELECT name FROM pools")).map((p) => p.name), lost = i.pools.filter((n) => !have.includes(n));
+        if (lost.length) throw new Refusal("bad_input", `${i.project}: пула ${lost.join(", ")} нет${have.length ? ` — есть: ${have.join(", ")}` : ""}`);
+      }
+      const route: Route | undefined = i.all ? { accounts: [], all: true } : i.pools?.length ? { accounts: [], pools: [...new Set(i.pools)] }
+        : i.strategy ? { accounts: [], strategy: true } : i.accounts?.length ? { accounts: i.accounts } : undefined;
+      if (route) await d.run("INSERT OR REPLACE INTO projects (project, route) VALUES (?, ?)", i.project, JSON.stringify(route));
       else await d.run("DELETE FROM projects WHERE project = ?", i.project);
+      await told(ctx);
+      return {};
+    }),
+
+    /** Пул ресурсов: имя и состав — аккаунты флота любого вида. drop — пул удалён и снят у проектов; проект без пулов остаётся без записи. */
+    handle(keysPool, async (i, ctx) => {
+      const d = db(ctx.env, ctx.fleet);
+      if (i.drop) {
+        const routes = await d.all<{ project: string; route: string }>("SELECT project, route FROM projects");
+        await d.batch([
+          ["DELETE FROM pools WHERE name = ?", i.name],
+          ...routes.flatMap((r): Op[] => {
+            const x = JSON.parse(r.route) as Route;
+            if (!x.pools?.includes(i.name)) return [];
+            const left = x.pools.filter((n) => n !== i.name);
+            return [left.length ? ["UPDATE projects SET route = ? WHERE project = ?", JSON.stringify({ ...x, pools: left }), r.project] : ["DELETE FROM projects WHERE project = ?", r.project]];
+          }),
+        ]);
+      } else {
+        const rows = await d.all<{ name: string; provider: string }>("SELECT name, provider FROM keys");
+        const lost = i.accounts.filter((n) => !rows.some((r) => r.name === n && kindOf(r.provider)));
+        if (lost.length) throw new Refusal("bad_input", `пул ${i.name}: аккаунта ${lost.join(", ")} у флота нет`);
+        await d.run("INSERT OR REPLACE INTO pools (name, accounts) VALUES (?, ?)", i.name, JSON.stringify([...new Set(i.accounts)]));
+      }
       await told(ctx);
       return {};
     }),
@@ -435,8 +520,8 @@ export const keys: Module = {
       // проба: ничего не удаляет — человек видит, какие сессии останутся без ключа
       if (i.probe) return { sessions: (await sessionsOn(ctx)).get(i.name) ?? [] };
       const d = db(ctx.env, ctx.fleet);
-      // имя уходит и из порядка траты, и из подключений проектов: проект, подключённый только к этому аккаунту, снова берёт любой
-      const [routes, spend] = await Promise.all([d.all<{ project: string; route: string }>("SELECT project, route FROM projects"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1")]);
+      // имя уходит из пулов, из порядка траты и из прежних подключений проектов: проект, подключённый только к этому аккаунту, остаётся без записи
+      const [routes, spend, pools] = await Promise.all([d.all<{ project: string; route: string }>("SELECT project, route FROM projects"), d.first<{ names: string }>("SELECT names FROM spend WHERE id = 1"), d.all<PoolRow>("SELECT name, accounts FROM pools")]);
       const without = (json: string) => (JSON.parse(json) as string[]).filter((n) => n !== i.name);
       const left = (json: string): Route => { const r = JSON.parse(json) as Route; return { ...r, accounts: r.accounts.filter((n) => n !== i.name) }; };
       await d.batch([
@@ -444,20 +529,21 @@ export const keys: Module = {
         ["DELETE FROM keyopts WHERE name = ?", i.name],
         ["DELETE FROM limits WHERE name = ?", i.name],
         ["DELETE FROM dead WHERE name = ?", i.name],
-        ...routes.filter((r) => r.route.includes(JSON.stringify(i.name))).map((r): Op => (left(r.route).accounts.length ? ["UPDATE projects SET route = ? WHERE project = ?", JSON.stringify(left(r.route)), r.project] : ["DELETE FROM projects WHERE project = ?", r.project])),
+        ...routes.filter((r) => (JSON.parse(r.route) as Route).accounts.includes(i.name)).map((r): Op => (left(r.route).accounts.length ? ["UPDATE projects SET route = ? WHERE project = ?", JSON.stringify(left(r.route)), r.project] : ["DELETE FROM projects WHERE project = ?", r.project])),
+        ...pools.filter((p) => poolOf(p).accounts.includes(i.name)).map((p): Op => ["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(without(p.accounts)), p.name]),
         ...(spend && spend.names.includes(JSON.stringify(i.name)) ? [["UPDATE spend SET names = ? WHERE id = 1", JSON.stringify(without(spend.names))] as Op] : []),
       ]);
       await told(ctx);
       return {};
     }),
 
-    /** Аккаунты флота в порядке траты: так их возьмёт новая сессия обычной модели без проекта — то же сравнение, что у посредника машины
-     *  (orderAccounts над строками лестницы), без тёплых сессий: их знает только машина. Аккаунты без этого канала — следом, по имени.
+    /** Аккаунты флота в порядке траты: так их возьмёт новая сессия обычной модели проекта, которому даны все ресурсы, — то же сравнение, что у посредника
+     *  машины (orderAccounts над строками лестницы без отбора по проекту), без тёплых сессий: их знает только машина. Аккаунты без этого канала — следом, по имени.
      *  fresh — лимиты сброшены у провайдера: машинам уходит «изменилось: limits» с часом, их посредники пробуют аккаунты заново. */
     handle(accountList, async (i, ctx) => {
       if (i.fresh) await changed(ctx, NAME, changedWhat("limits"), Date.now());
       const { accounts, ladder: l } = await seenAll(db(ctx.env, ctx.fleet));
-      const first = orderAccounts(ladderRungs(l, "other")), names = [...first, ...l.accounts.map((a) => a.name).filter((n) => !first.includes(n))];
+      const first = orderAccounts(channelRungs(l, "other")), names = [...first, ...l.accounts.map((a) => a.name).filter((n) => !first.includes(n))];
       return { accounts: names.map((name) => { const a = accounts[name]!; return { name, kind: a.kind ?? CLAUDE, ok: a.ok, ...(a.why ? { why: a.why } : {}), limits: accountLimits(a, l.at) }; }) };
     }),
 
@@ -491,7 +577,7 @@ export const keys: Module = {
       // история лимитов: число окна сменилось — строка; пишет одна служба, а не каждая машина, поэтому строка на смену одна
       const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || (w.resets ?? 0) !== (l.resets ?? 0))); });
       if (news.length) {
-        await line(ctx.env, ctx.fetch, ctx.fleet, news.map((l) => ({ file: NAME, msg: "account.limits", account: i.name, kind: l.name, text: `${i.name.split("@")[0]}: ${LIMIT_WORD[l.name] ?? l.name} ${Math.round(l.used * 100)} %`, data: { used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at } })))
+        await line(ctx.env, ctx.fetch, ctx.fleet, news.map((l) => ({ file: NAME, msg: "account.limits", account: i.name, kind: l.name, text: `${resourceLabel(i.name)}: ${LIMIT_WORD[l.name] ?? l.name} ${Math.round(l.used * 100)} %`, data: { used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at } })))
           .catch((e: unknown) => ctx.log.warn("строка истории лимитов не записалась", { module: NAME, account: i.name, ...errFields(e) }));
       }
       if (died) {
@@ -523,23 +609,25 @@ export const keys: Module = {
       return { value: s.value, protocol: s.provider, ...extras(s) };
     }),
 
-    /** Каталог провайдера — его ответ на этот запрос. Каталог аккаунтов (claude, gemini) — токеном первого включённого аккаунта этого вида, который провайдер принял. */
+    /** Каталог провайдера — его ответ на этот запрос. Каталог аккаунтов Claude и Antigravity — токеном первого включённого аккаунта этого вида, который провайдер принял;
+     *  каталог аккаунтов ChatGPT — файл открытого репо, токен ему не нужен. */
     handle(keysModels, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       if (!isAccount(i.name)) {
         const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
-        if (!s || kindOf(s.provider)) throw new Refusal("no_key", s ? `${i.name} — аккаунт ${s.provider === CLAUDE ? "Claude" : "Antigravity"}: его модели — в каталоге ${s.provider}` : `ключа ${i.name} нет`);
-        if (s.provider === CHATGPT) return chatgptCatalog(ctx, i.name);
+        const kind = s && kindOf(s.provider);
+        if (!s || kind) throw new Refusal("no_key", kind ? `${i.name} — аккаунт ${KIND_WORD[kind]}: его модели — в каталоге ${kind}` : `ключа ${i.name} нет`);
         const r = await catalog(ctx, s.base ?? ANTHROPIC, { "x-api-key": s.value, authorization: `Bearer ${s.value}` }, s.provider);
         if ("status" in r) throw new Refusal("catalog_failed", `каталог ${i.name}: ${r.why}`);
         return r;
       }
-      const who = i.name === CLAUDE ? "Claude" : "Antigravity";
+      const who = KIND_WORD[i.name];
       const all = await d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, i.name);
       if (!all.length) throw new Refusal("no_account", `аккаунтов ${who} у флота нет`);
       // токеном выключенного аккаунта к провайдеру не ходит никто
       const accounts = all.filter((a) => !isOff(a));
       if (!accounts.length) throw new Refusal("no_account", `включённых аккаунтов ${who} у флота нет: все выключены`);
+      if (i.name === CHATGPT) return chatgptCatalog(ctx, i.name);
       let why = "";
       for (const a of accounts) {
         const r = i.name === CLAUDE

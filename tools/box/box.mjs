@@ -183,13 +183,15 @@ async function up() {
   // ключи двух других языков провайдеров: тот же двойник, запрос и поток между языками переводит Host
   for (const protocol of DIALECTS) await call("keys.set", { name: `${KEY}-${protocol}`, protocol, base: `http://127.0.0.1:${pModel}/v1`, value: "box-key-0000" }, admin);
   // два аккаунта Claude: их адрес — тот же двойник модели, он узнаёт аккаунт по токену без ключа провайдера
-  for (const a of ACCOUNTS) await call("keys.set", { name: `${a}@box.test`, protocol: "claude", base: `http://127.0.0.1:${pModel}`, value: `sk-ant-oat01-box-${a}-0000000000000000` }, admin);
+  for (const a of ACCOUNTS) await call("keys.set", { name: `claude/${a}@box.test`, protocol: "claude", base: `http://127.0.0.1:${pModel}`, value: `sk-ant-oat01-box-${a}-0000000000000000` }, admin);
   // два аккаунта Antigravity: вход меняет и вызовы принимает тот же двойник (язык Antigravity), аккаунт он узнаёт по токену
-  for (const a of ACCOUNTS) await call("keys.set", { name: `${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
+  for (const a of ACCOUNTS) await call("keys.set", { name: `gemini/${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
   await call("project.set", { project: "box", name: "Коробка", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: queue.PROJECT, name: "Очередь", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: checks.PROJECT, name: "Проверяющие", members: ["~owner@fleet.test"] }, admin);
+  // аккаунт сессия получает только через проект: проектам коробки даны все ресурсы
+  for (const project of ["box", queue.PROJECT, docs.PROJECT, checks.PROJECT]) await call("keys.route", { project, all: true }, admin);
   say(`флот ${FLEET}: машины ${MACHINES.join(", ")}, для скриптов ${SCRIPTS}, ключ ${KEY}, модели ${MODELS.map((m) => m.id).join(", ")}`);
 
   return { base, dev, admin, call };

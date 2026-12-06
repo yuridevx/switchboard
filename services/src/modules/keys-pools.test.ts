@@ -1,0 +1,149 @@
+// Эталоны пулов ресурсов и отбора кандидатов сессии: служба ключей хранит пулы и что дано проектам, лестница отдаёт их машине,
+// кандидатов сессии называет правило договора (ladderRungs). Источник: дизайн «Ресурсы и план», секция «Аккаунты — в пулы, проекту — пулы»
+// (слово владельца 6 дек.) и «Решение по частям», пункты 1–4 и 6; источник свойства — над каждым эталоном.
+import { describe, expect, it } from "vitest";
+import { channelRungs, ladderRungs, type Channel, type KeyRow, type Ladder, type Pool, type ProjectRoute, type Reply } from "@sb/protocol";
+import { type Stand, stand } from "../../test/stand.ts";
+
+const b64u = (s: string) => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const A = "claude/owl@example.com", B = "claude/fox@example.com", C = "claude/elk@example.com", G = "chatgpt/owl@example.com";
+const good = <T>(r: Reply): T => { expect(r).toMatchObject({ ok: true }); return r.result as T; };
+const bad = (r: Reply, why: string) => expect(r).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining(why) });
+
+/** Флот с тремя аккаунтами Claude и аккаунтом ChatGPT на ту же почту, что у A. */
+async function fleet(): Promise<Stand> {
+  const s = stand();
+  // сервер входа OpenAI: обмен refresh-токена на вход со сроком
+  s.state.net = () => Response.json({ access_token: `h.${b64u(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 864_000 }))}.a1`, refresh_token: "rt-1" });
+  for (const n of [A, B, C]) good(await s.ask("keys.set", { name: n, protocol: "claude", value: `sk-ant-oat01-${n}-aaaa` }));
+  good(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-0" }));
+  return s;
+}
+const pool = (s: Stand, name: string, accounts: string[]) => s.ask("keys.pool", { name, accounts });
+const ladder = async (s: Stand) => good<Ladder>(await s.ask("keys.ladder", {}, "klaptop"));
+const list = async (s: Stand) => good<{ keys: KeyRow[]; routes?: ProjectRoute[]; pools?: Pool[] }>(await s.ask("keys.list", {}, "kanya1"));
+/** Кандидаты сессии канала в проекте — имена. */
+const picked = async (s: Stand, channel: Channel, project?: string) => ladderRungs(await ladder(s), channel, project).map((r) => r.account);
+
+describe("пулы ресурсов и отбор кандидатов сессии", () => {
+  // слово владельца 6 дек.: «пулы могут повторять акки»; «приоритезация происходит по всем доступным аккам … из пулов проектов»
+  it("пересечение пулов не удваивает ресурс: сессия проекта с двумя пулами видит общий аккаунт один раз", async () => {
+    const s = await fleet();
+    good(await pool(s, "main", [A, B]));
+    good(await pool(s, "night", [B, C]));
+    good(await s.ask("keys.route", { project: "site", pools: ["main", "night"] }));
+    expect(await picked(s, "other", "site")).toEqual([A, B, C].sort());
+    // пулы и что дано проектам — и в лестнице машины, и в списке ключей
+    const l = await ladder(s);
+    expect([l.pools, l.routes]).toEqual([[{ name: "main", accounts: [A, B] }, { name: "night", accounts: [B, C] }], [{ project: "site", accounts: [], pools: ["main", "night"] }]]);
+    expect((await list(s)).pools).toEqual(l.pools);
+  });
+
+  // слово владельца 6 дек.: «могут быть аккаунты вне проектов, они не трогаются»; секция: «аккаунт вне пулов достаётся только проектам с отметкой „Все“»
+  it("проект с all берёт ресурс вне пулов, проект с пулами — нет", async () => {
+    const s = await fleet();
+    good(await pool(s, "main", [A]));
+    good(await s.ask("keys.route", { project: "site", pools: ["main"] }));
+    good(await s.ask("keys.route", { project: "infra", all: true }));
+    expect(await picked(s, "other", "site")).toEqual([A]);
+    expect(await picked(s, "other", "infra")).toEqual([A, B, C].sort());
+    // «все» и пулы исключают друг друга; пула с таким именем нет — отказ
+    bad(await s.ask("keys.route", { project: "site", all: true, pools: ["main"] }), "либо все ресурсы, либо пулы");
+    bad(await s.ask("keys.route", { project: "site", pools: ["ghost"] }), "пула ghost нет");
+  });
+
+  // слово владельца 6 дек.: «сессия может получить ресурс аккаунт только внутри проекта»
+  it("сессия без проекта и проект без отметок кандидатов не имеют; порядок строк экрана считается без отбора по проекту", async () => {
+    const s = await fleet();
+    good(await pool(s, "main", [A]));
+    expect(await picked(s, "other")).toEqual([]);
+    expect(await picked(s, "other", "site")).toEqual([]);
+    expect(channelRungs(await ladder(s), "other").map((r) => r.account)).toEqual([A, B, C].sort());
+    expect(good<{ accounts: Array<{ name: string }> }>(await s.ask("account.list", {}, "kanya1")).accounts.map((a) => a.name).sort()).toEqual([A, B, C, G].sort());
+  });
+
+  // пункт 4 решения: кандидаты сессии — ресурсы её вида из объединения пулов её проекта
+  it("сессия берёт ресурс своего вида: в пуле аккаунты Claude и ChatGPT одной почты — сессии GPT только ChatGPT, сессии Claude только Claude", async () => {
+    const s = await fleet();
+    good(await pool(s, "main", [A, G]));
+    good(await s.ask("keys.route", { project: "site", pools: ["main"] }));
+    expect(await picked(s, "codex", "site")).toEqual([G]);
+    expect(await picked(s, "fable", "site")).toEqual([A]);
+    // в пулах проекта нет аккаунта вида — отбор пуст
+    good(await pool(s, "main", [A]));
+    expect(await picked(s, "codex", "site")).toEqual([]);
+  });
+
+  // пункт 3 решения: «drop — удалить, пул снимается у проектов»
+  it("удаление пула снимает его у проектов: проект с другим пулом остаётся на нём, проект без пулов — без записи", async () => {
+    const s = await fleet();
+    good(await pool(s, "main", [A]));
+    good(await pool(s, "night", [B]));
+    good(await s.ask("keys.route", { project: "site", pools: ["main", "night"] }));
+    good(await s.ask("keys.route", { project: "app", pools: ["main"] }));
+    good(await s.ask("keys.pool", { name: "main", drop: true }));
+    const now = await list(s);
+    expect([now.pools, now.routes]).toEqual([[{ name: "night", accounts: [B] }], [{ project: "site", accounts: [], pools: ["night"] }]]);
+    expect([await picked(s, "other", "site"), await picked(s, "other", "app")]).toEqual([[B], []]);
+  });
+
+  // пункт 3 решения: «удаление ресурса чистит пулы»
+  it("удалённый ресурс уходит из пулов; пул из аккаунта, которого у флота нет, не записывается", async () => {
+    const s = await fleet();
+    good(await pool(s, "main", [A, B]));
+    good(await s.ask("keys.remove", { name: A }));
+    expect((await list(s)).pools).toEqual([{ name: "main", accounts: [B] }]);
+    bad(await pool(s, "main", [B, "claude/ghost@example.com"]), "claude/ghost@example.com у флота нет");
+    // ключ провайдера ресурсом не считается
+    good(await s.ask("keys.set", { name: "router", protocol: "anthropic", value: "sk-router" }));
+    bad(await pool(s, "main", ["router"]), "router у флота нет");
+  });
+
+  // пункт 2 решения: имя ресурса — «вид/почта»; факт: счёт ChatGPT владельца выписан на почту его аккаунта Claude
+  it("имя новой записи аккаунта — от его вида: одна почта у двух провайдеров — две записи; имя без вида или от чужого вида не принято", async () => {
+    const s = await fleet();
+    bad(await s.ask("keys.set", { name: "cat@example.com", protocol: "claude", value: "sk-ant-oat01-cat-aaaa" }), "claude/почта");
+    bad(await s.ask("keys.set", { name: "chatgpt/cat@example.com", protocol: "claude", value: "sk-ant-oat01-cat-aaaa" }), "claude/почта");
+    expect((await list(s)).keys.filter((k) => k.name.endsWith("/owl@example.com")).map((k) => [k.name, k.protocol, Object.keys(k.channels ?? {})])).toEqual([[G, "chatgpt", ["codex"]], [A, "claude", ["fable", "other"]]]);
+  });
+
+  // решение сессии дизайна 6 дек.: перенос записи на имя «вид/почта» — одной правкой keys.set { rename }
+  it("rename переносит запись разом: ключ с настройками, окна, «вход умер», пулы, прежние маршруты и порядок; сессии прежнего имени аккаунт больше не видят", async () => {
+    const s = await fleet();
+    const TO = "claude/owl@new.example.com";
+    good(await s.ask("keys.set", { name: A, protocol: "claude", channels: { fable: { mode: "off" } }, keep: true }));
+    good(await s.ask("keys.limits", { name: A, limits: [{ name: "seven_day", used: 0.4, at: Date.now() }], dead: { tail: "aaaa" } }, "klaptop"));
+    good(await pool(s, "main", [A, B]));
+    good(await s.ask("keys.route", { project: "old", accounts: [A] }));
+    good(await s.ask("keys.order", { names: [B, A] }));
+    const told = s.seen.broadcasts.filter((x) => x.frame.what === "keys").length;
+    good(await s.ask("keys.set", { name: A, protocol: "claude", rename: TO }));
+    expect(s.seen.broadcasts.filter((x) => x.frame.what === "keys").length).toBe(told + 1);
+    const now = await list(s), row = now.keys.find((k) => k.name === TO)!;
+    expect(now.keys.some((k) => k.name === A)).toBe(false);
+    expect(row).toMatchObject({ protocol: "claude", tail: "aaaa", keep: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, limits: [{ name: "seven_day", used: 0.4 }] });
+    expect([now.pools, now.routes, (now as { order?: string[] }).order]).toEqual([[{ name: "main", accounts: [TO, B] }], [{ project: "old", accounts: [TO] }], [B, TO]]);
+    const l = await ladder(s);
+    expect(l.accounts.find((a) => a.name === TO)).toMatchObject({ ok: false, why: "вход не принят" });
+    expect(l.accounts.some((a) => a.name === A)).toBe(false);
+    expect(good<{ value: string }>(await s.ask("keys.value", { name: TO }, "klaptop")).value).toBe(`sk-ant-oat01-${A}-aaaa`);
+    // новое имя — тоже от вида; занятое имя не берётся; вместе с именем ничего не правится
+    bad(await s.ask("keys.set", { name: TO, protocol: "claude", rename: "owl@new.example.com" }), "claude/почта");
+    bad(await s.ask("keys.set", { name: TO, protocol: "claude", rename: B }), "занято");
+    bad(await s.ask("keys.set", { name: TO, protocol: "claude", rename: "claude/x@example.com", keep: false }), "отдельно");
+  });
+
+  // секции «Правило выбора» и «Claude 5x — тариф аккаунта в пуле»: метка и тариф — поля записи ресурса
+  it("метка «беречь Fable» и тариф — свойства аккаунта Claude в списке ключей: ставятся и снимаются, новый токен их не стирает; у другого вида их нет", async () => {
+    const s = await fleet();
+    const row = async () => (await list(s)).keys.find((k) => k.name === A)!;
+    good(await s.ask("keys.set", { name: A, protocol: "claude", keep: true, tier: "5x" }));
+    expect(await row()).toMatchObject({ keep: true, tier: "5x" });
+    good(await s.ask("keys.set", { name: A, protocol: "claude", value: "sk-ant-oat01-new-bbbb" }));
+    expect(await row()).toMatchObject({ keep: true, tier: "5x", tail: "bbbb" });
+    good(await s.ask("keys.set", { name: A, protocol: "claude", keep: false, tier: null }));
+    expect([(await row()).keep, (await row()).tier]).toEqual([undefined, undefined]);
+    bad(await s.ask("keys.set", { name: G, protocol: "chatgpt", keep: true }), "только у аккаунта Claude");
+    expect(await s.ask("keys.set", { name: A, protocol: "claude", tier: "20x" })).toMatchObject({ ok: false });
+  });
+});

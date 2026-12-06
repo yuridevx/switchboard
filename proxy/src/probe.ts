@@ -2,9 +2,10 @@
 // Аккаунт Claude называет окна заголовками любого ответа: посредник заводит разовый запуск, привязанный к аккаунту, и просит Host запустить
 // программу модели (кадр proxy.probe) — её вызов идёт через дверь названным аккаунтом и ни на какой другой не уходит.
 // Аккаунт Antigravity называет окна только ответом на запрос квоты: его посредник шлёт сам, токеном аккаунта; лимит запрос не тратит.
+// Аккаунт ChatGPT называет окна заголовками ответа на вызов модели, а вызов тратит лимит: его посредник не пробует.
 // Когда: обход раз в ROUND_MS и слово Host «обновить лимиты» (тогда — аккаунты, чьи окна старше часа нажатия).
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY, GEMINI, LIMIT_WORD, proxyProbe, fetched, READ_MS, RUN_MS, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
+import { ANTIGRAVITY, LIMIT_WORD, proxyProbe, fetched, READ_MS, RUN_MS, type AccountKind, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
 import type { Channel } from "./channel.ts";
 import type { Known } from "./door.ts";
 import { say } from "./fleet.ts";
@@ -65,7 +66,9 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
     o.clock.setTimeout(() => (o.known.runs.delete(id), going.get(name) === id && going.delete(name)), RUN_MS);
   }
 
-  const probe = (a: LadderAccount) => (a.kind === GEMINI ? void quota(a.name) : run(a.name));
+  /** Проба по виду аккаунта: у ChatGPT её нет. */
+  const PROBE: Record<AccountKind, (name: string) => void> = { claude: run, gemini: (name) => void quota(name), chatgpt: () => {} };
+  const probe = (a: LadderAccount) => PROBE[a.kind](a.name);
   /** Лестница читается заново, и пробуются аккаунты с принятым входом, чьи окна флот видел раньше часа at: что другая машина уже спросила, второй раз не спрашивается. */
   async function stale(at: number): Promise<void> {
     await o.ladder.fresh();

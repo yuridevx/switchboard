@@ -1,5 +1,6 @@
-// Окна лимитов в ответах Claude: что аккаунт назвал заголовками и какое окно он закрыл отказом 429. Имена окон — как у провайдера.
-import type { LimitWindow } from "@sb/protocol";
+// Окна лимитов в ответах провайдера: что аккаунт назвал заголовками — таблицей по виду — и какое окно Claude закрыл отказом 429.
+// Имена окон — как в таблице окон договора.
+import { WINDOWS, type AccountKind, type LimitWindow } from "@sb/protocol";
 
 export const FIVE = "five_hour", WEEK = "seven_day", FABLE = "seven_day_overage_included";
 /** Имя окна в заголовках Claude → имя окна. */
@@ -9,8 +10,27 @@ const UNIFIED = "anthropic-ratelimit-unified";
 export type Headers = Record<string, string | string[] | undefined>;
 const one = (h: Headers, name: string): string | undefined => { const v = h[name]; return Array.isArray(v) ? v[0] : v; };
 
-/** Окна из заголовков ответа Claude: что названо числом. У ответа без заголовков лимитов (count_tokens) окон нет. */
-export function read(h: Headers, at: number): Record<string, LimitWindow> {
+/** Окна ChatGPT — заголовки ответа бэкенда подписки, как их читает открытый Codex CLI: два места (primary, secondary), у каждого — потрачено
+ *  в процентах, длина окна в минутах и час сброса, секунды. Имя окна — по его длине, а не по месту: места провайдер меняет. */
+const CODEX_SLOTS = ["primary", "secondary"];
+const CODEX_MINUTES: Record<number, string> = { 300: WINDOWS.codex.five, 10080: WINDOWS.codex.week };
+function codex(h: Headers, at: number): Record<string, LimitWindow> {
+  const out: Record<string, LimitWindow> = {};
+  for (const slot of CODEX_SLOTS) {
+    const used = one(h, `x-codex-${slot}-used-percent`), name = CODEX_MINUTES[Number(one(h, `x-codex-${slot}-window-minutes`))];
+    // места нет либо оно пустое — окна нет
+    if (!used || !Number.isFinite(Number(used)) || !name) continue;
+    out[name] = { used: Number(used) / 100, resets: (Number(one(h, `x-codex-${slot}-reset-at`)) || 0) * 1000, at };
+  }
+  return out;
+}
+
+/** Окна из заголовков ответа аккаунта — по его виду: что названо числом. Antigravity окон в ответе не называет: их отдаёт запрос квоты. */
+const READ: Record<AccountKind, (h: Headers, at: number) => Record<string, LimitWindow>> = { claude, chatgpt: codex, gemini: () => ({}) };
+export const read = (kind: AccountKind, h: Headers, at: number): Record<string, LimitWindow> => READ[kind](h, at);
+
+/** Окна из заголовков ответа Claude. У ответа без заголовков лимитов (count_tokens) окон нет. */
+function claude(h: Headers, at: number): Record<string, LimitWindow> {
   const out: Record<string, LimitWindow> = {};
   for (const [short, name] of Object.entries(HEADER)) {
     const used = Number(one(h, `${UNIFIED}-${short}-utilization`));
@@ -30,4 +50,4 @@ export function closed(h: Headers): { name: string; resets: number } | undefined
 
 /** Заголовки отказа для журнала: лимиты и срок повтора. */
 export const refusalHeaders = (h: Headers): Record<string, string> =>
-  Object.fromEntries(Object.keys(h).filter((k) => k.startsWith("anthropic-ratelimit") || k === "retry-after").map((k) => [k, one(h, k) ?? ""]));
+  Object.fromEntries(Object.keys(h).filter((k) => k.startsWith("anthropic-ratelimit") || k.startsWith("x-codex-") || k === "retry-after").map((k) => [k, one(h, k) ?? ""]));

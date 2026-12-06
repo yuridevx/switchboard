@@ -913,7 +913,7 @@ export function createMock(o: MockOptions = {}) {
     "account.list": () => {
       const all = Object.values(accounts).flat();
       /** канал, по которому мок ставит строки вида в порядок траты */
-      const LEAD: Record<AccountKind, Channel> = { claude: "other", gemini: "gemini" };
+      const LEAD: Record<AccountKind, Channel> = { claude: "other", chatgpt: "codex", gemini: "gemini" };
       return {
         accounts: keys.filter((k) => isAccount(k.protocol) && all.some((a) => a.name === k.name)).map((k) => {
           const kind = k.protocol as AccountKind;

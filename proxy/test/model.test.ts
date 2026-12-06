@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { AGY, AGY_ENTRY, proxyChanged, proxySecret, proxySessions, READ_MS, type ProxyRule } from "@sb/protocol";
 import { FRESH_MS } from "../src/ladder.ts";
 import { FakeHost, T0, until } from "../stand/index.ts";
-import { A, ask, asked, B, by, fiveClosed, fleetOf, frames, model, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
+import { A, ALL, ask, asked, B, by, fiveClosed, fleetOf, frames, model, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
 
 const HOUR = 3_600_000;
 const LIMIT = '{"type":"error","error":{"type":"rate_limit_error","message":"limit reached"}}';
@@ -18,7 +18,7 @@ describe("вызов модели", () => {
     const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
     const resets = T0 + HOUR;
     // служба отвечает на сообщение об отказе свежей лестницей: B закрыт до сброса
-    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [rung(A), rung(B, { pressure: 2, until: resets })], routes: [] });
+    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [rung(A), rung(B, { pressure: 2, until: resets })], routes: ALL });
     const res = ask(s, secret);
     expect(by(await reply(s, 0, 429, fiveClosed(resets), LIMIT))).toBe(B);
     expect(by(await reply(s, 1))).toBe(A);

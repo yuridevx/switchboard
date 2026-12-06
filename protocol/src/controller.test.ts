@@ -6,11 +6,11 @@
 import { describe, expect, it } from "vitest";
 import { channelOpen as open, channelPace as pace, channelRemainder, chooseAccount, ladderOf, ladderRungs, STEER_GAP as GAP, steerAccount, type AccountSeen as Account, type Channel, type ProjectRoute } from "./index.ts";
 
-/** Чья сессия спрашивает: её канал, подключение её проекта и ручной порядок аккаунтов вне плана. */
+/** Чья сессия спрашивает: её канал, прежнее подключение её проекта (не названо — проекту даны все ресурсы) и ручной порядок аккаунтов вне плана. */
 type Ask = { channel: Channel; route?: Omit<ProjectRoute, "project">; order?: string[] };
 const PROJECT = "site";
 /** Строки лестницы службы под канал и проект сессии — вход сравнения аккаунтов. */
-const rungs = (all: Record<string, Account>, ask: Ask, now: number) => ladderRungs(ladderOf(all, ask.order, ask.route ? [{ project: PROJECT, ...ask.route }] : [], now), ask.channel, ask.route ? PROJECT : undefined);
+const rungs = (all: Record<string, Account>, ask: Ask, now: number) => ladderRungs(ladderOf(all, ask.order, [{ project: PROJECT, ...(ask.route ?? { accounts: [], all: true as const }) }], [], now), ask.channel, PROJECT);
 const choose = (all: Record<string, Account>, ask: Ask, warm: Record<string, number>, now: number) => chooseAccount(rungs(all, ask, now), warm);
 const steer = (all: Record<string, Account>, ask: Ask, bound: string, warm: Record<string, number>, now: number) => steerAccount(rungs(all, ask, now), bound, warm);
 
@@ -54,7 +54,7 @@ describe("лестница выбора аккаунта", () => {
   });
 
   // эталон 8 · слово пользователя 1 дек.: и аккаунты плана, и обычные — в порядке приоритета
-  it("давление и тёплые сессии равны, один под стратегией — сессия без проекта берёт его", () => {
+  it("давление и тёплые сессии равны, один под стратегией — сессия проекта со всеми ресурсами берёт его", () => {
     const all = { [A]: { week: 0.2 }, [B]: { week: 0.2, led: true } };
     expect(cands(all, "pressure")).toEqual([[A, 1.6], [B, 1.6]]);
     expect(pick(all)).toBe(B);
@@ -76,7 +76,7 @@ describe("лестница выбора аккаунта", () => {
     expect(r.wait).toBe(T0 + 5 * HOUR);
   });
 
-  it("проект подключён к B и C — выбор только между ними; сессия без проекта берёт любой", () => {
+  it("проект подключён к B и C — выбор только между ними; сессия проекта со всеми ресурсами берёт любой", () => {
     const all = { [A]: { week: 0.05 }, [B]: { week: 0.4 }, [C]: { week: 0.6 } };
     expect(pick(all, { channel: "other", route: { accounts: [B, C] } })).toBe(B);
     expect(pick(all)).toBe(A);

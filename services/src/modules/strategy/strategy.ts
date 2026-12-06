@@ -8,7 +8,7 @@
 // аккаунт в плане берут сессии проектов, подключённых к плану; срок траты его последней недели — конец оплаты; после него аккаунт не берут.
 // Окна и час платежа для страницы считаются на каждый запрос из часа сброса, который называет Claude, и нигде не хранятся: после платежа Claude
 // назовёт час сброса заново — и план уже стоит по нему.
-import { errFields, Refusal, type Bill, type PlanAccount, type PlanWindow, strategyGet, strategySet, strategyBill } from "@sb/protocol";
+import { errFields, Refusal, resourceMail, type Bill, type PlanAccount, type PlanWindow, strategyGet, strategySet, strategyBill } from "@sb/protocol";
 import { type Env, type Module, changed, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -115,7 +115,7 @@ export const strategy: Module = {
     /** Счёт: поля — в записи службы, страницам — кадр «изменилось» (план собран из записей ключей: о нём говорят они); у аккаунта в плане последний счёт называет «оплачено до». Счёт старее уже загруженного срок не меняет. */
     handle(strategyBill, async (i, ctx) => {
       const parsed = parse(i.text);
-      const a = (await claudeAccounts(ctx.env, ctx.fleet)).find((x) => x.name.toLowerCase() === parsed.account);
+      const a = (await claudeAccounts(ctx.env, ctx.fleet)).find((x) => resourceMail(x.name).toLowerCase() === parsed.account);
       if (!a) throw new Refusal("not_found", `счёт выписан на ${parsed.account}: такого аккаунта Claude у флота нет`);
       const bill: Bill = { ...parsed, account: a.name };
       await db(ctx.env, ctx.fleet).run(

@@ -6,7 +6,7 @@ import { AGY, AGY_ENTRY, ANTIGRAVITY, proxyChanged, proxySecret, proxySessions, 
 import { responsesHeaders } from "../src/muse/headers.ts";
 import { ROUND_MS } from "../src/probe.ts";
 import { FakeHost, T0, until, type Stand } from "../stand/index.ts";
-import { A, ask, asked, B, by, changed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
+import { A, ALL, ask, asked, B, by, changed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
 
 const HOUR = 3_600_000;
 const CS = "site@laptop";
@@ -177,7 +177,7 @@ describe("каналы аккаунта", () => {
     };
     expect(await haiku()).toBe(B);
     // служба на сообщение об отказе закрывает B только каналу Fable
-    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [rung(A, { pressure: 0.1 }), split(B, { until: resets }, {})], routes: [] });
+    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [rung(A, { pressure: 0.1 }), split(B, { until: resets }, {})], routes: ALL });
     const res = ask(s, secrets[0]!);
     const closed = { "anthropic-ratelimit-unified-representative-claim": "seven_day_overage_included", "anthropic-ratelimit-unified-7d_oi-reset": String(resets / 1000) };
     expect(by(await reply(s, 1, 429, closed, LIMIT))).toBe(B);
@@ -276,7 +276,7 @@ describe("квота Antigravity", () => {
     const { s, host } = await model([next, full], [agy]);
     const entry = (await host.call(proxySecret, { who: AGY_ENTRY })).secret;
     // служба отвечает на окна квоты свежей лестницей: аккаунт закрыт до сброса
-    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [next, rung(G, { pressure: 2, until: resets }, { kind: "gemini" })], routes: [] });
+    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [next, rung(G, { pressure: 2, until: resets }, { kind: "gemini" })], routes: ALL });
     const body = JSON.stringify({ model: "gemini-3-pro", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } });
     const res = ask(s, entry, { body }, `/agy/${S1}/v1internal:streamGenerateContent?alt=sse`);
     expect(by(await reply(s, 0, 429, {}, '{"error":{"code":429,"message":"quota","status":"RESOURCE_EXHAUSTED"}}'))).toBe(G);

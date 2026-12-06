@@ -11,7 +11,7 @@ import { addMonth, billPaid, BURN, WEEK, weeks } from "./strategy/strategy.ts";
 afterEach(() => vi.useRealTimers());
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
-const A = "owl@example.com", B = "fox@example.com";
+const A = "claude/owl@example.com", B = "claude/fox@example.com";
 /** Полночь UTC через два дня: часы теста впереди настоящих. */
 const D0 = Math.floor(Date.now() / DAY) * DAY + 2 * DAY;
 const now = (t: number) => vi.setSystemTime(t);
