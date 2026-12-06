@@ -4,7 +4,7 @@
 // стоит во времени: потрачено 40 % — залито 40 % длины окна от его начала. Заливка левее линии «сейчас» — недобор, правее — опережение.
 // Переключателя «в плане» нет: на календаре все ресурсы всегда. У ресурса любого вида с записанным платежом на ленте — «кенсел» (час, до которого оплачено), дни без подписки и «платёж». Нажатие на блок — пояснение под календарём.
 // Окна считает служба плана из часа сброса, который называет провайдер; темп — служба ключей: страница их только рисует.
-import { CLAUDE, type PlanAccount, type Pool } from "@sb/protocol";
+import { CLAUDE, type PlanAccount } from "@sb/protocol";
 import { ActionIcon, Button, FileButton, TextInput, Tooltip } from "@mantine/core";
 import { IconChevronLeft, IconChevronRight, IconFileInvoice } from "@tabler/icons-react";
 import { useState } from "react";
@@ -183,20 +183,18 @@ function Calendar({ groups, admin, from, to, scale, onPaid }: { groups: Group[];
   );
 }
 
-export function PlanPage({ cols, plans, pools, admin, scale, shift, onView, onPaid, onBill }: {
-  cols: Column[]; plans: PlanAccount[]; pools: Pool[]; admin: boolean;
+export function PlanPage({ cols, plans, admin, scale, shift, onView, onPaid, onBill }: {
+  cols: Column[]; plans: PlanAccount[]; admin: boolean;
   /** масштаб и сдвиг отрезка от сегодня, в длинах масштаба */ scale: Scale; shift: number; onView: (scale: Scale, shift: number) => void;
   onPaid: (c: Column, since: number) => void; onBill: (file: File) => void;
 }) {
   const { from, to } = spanOf(scale, shift);
   // очередь траты — порядок службы внутри вида: столбцы уже стоят в нём
   const rows = cols.filter((c) => c.ok).map((c) => ({ c, p: plans.find((p) => p.account === c.name), rank: cols.filter((x) => x.ok && x.kind === c.kind).indexOf(c) + 1 }));
-  /** вид: пулы, под каждым его ресурсы, внизу — вне пулов; или все ресурсы подряд */
-  const [view, setView] = useState<"pools" | "all">("pools");
-  const free = rows.filter((r) => !pools.some((x) => x.accounts.includes(r.c.name)));
-  const groups: Group[] = view === "all" ? [{ id: "all", rows }] : [...pools.map((x) => ({ id: x.name, title: x.name, rows: rows.filter((r) => x.accounts.includes(r.c.name)) })), ...(free.length ? [{ id: "", title: "Вне пулов", rows: free }] : [])];
+  // план — для графиков: все ресурсы одним списком, без групп
+  const groups: Group[] = [{ id: "all", rows }];
   return (
-    <div className="card planpage" data-card="plan" data-view={view}>
+    <div className="card planpage" data-card="plan">
       <div className="cp-head">
         <span className="cal-nav">
           <ActionIcon variant="default" size="sm" aria-label="Раньше" onClick={() => onView(scale, shift - 1)}><IconChevronLeft size={15} /></ActionIcon>
@@ -205,10 +203,6 @@ export function PlanPage({ cols, plans, pools, admin, scale, shift, onView, onPa
           {shift !== 0 && <Button variant="default" size="compact-xs" data-act="today" onClick={() => onView(scale, 0)}>Сегодня</Button>}
         </span>
         <span className="cp-acts">
-          <span className="uselever order" role="radiogroup" aria-label="Вид">
-            <button type="button" role="radio" aria-checked={view === "pools"} onClick={() => setView("pools")}>По пулам</button>
-            <button type="button" role="radio" aria-checked={view === "all"} onClick={() => setView("all")}>Все ресурсы</button>
-          </span>
           <span className="uselever order" role="radiogroup" aria-label="Масштаб">
             {(Object.keys(SCALES) as Scale[]).map((s) => <button key={s} type="button" role="radio" aria-checked={s === scale} onClick={() => s !== scale && onView(s, 0)}>{SCALES[s].word}</button>)}
           </span>

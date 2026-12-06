@@ -233,7 +233,7 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
         {keys.data && !cols.length && <Text size="sm" className="muted">Аккаунтов нет</Text>}
         <Page name="account" opened={!!form} onClose={() => setForm(null)} title={form?.email ? `Токен ${form.email}` : "Новый аккаунт Claude"}>{form && <TokenForm email={form.email} onDone={() => (setForm(null), void refresh())} />}</Page>
       </>}
-      {part === "plan" && <PlanPage cols={cols} plans={plans} pools={keys.data?.pools ?? []} admin={admin} scale={view.scale} shift={view.shift} onView={(scale, shift) => setView({ scale, shift })}
+      {part === "plan" && <PlanPage cols={cols} plans={plans} admin={admin} scale={view.scale} shift={view.shift} onView={(scale, shift) => setView({ scale, shift })}
         onBill={(file) => void bill(file)}
         onPaid={async (c, since) => (await act(strategySet, { account: c.name, on: true, since })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}
       {part === "providers" && <Providers keys={(keys.data?.keys ?? []).filter((k) => !isAccount(k.protocol))} machines={online} refresh={refresh} />}
