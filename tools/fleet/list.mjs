@@ -107,9 +107,9 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // подменяет Host на всех машинах флота — идёт до всех; на живой флот сборку доводит CI
   ["выкладка сборки", "live-roll.mjs", [fleet, device, machine, second], {}, "коробка", ALONE],
   // заводит и убирает негодный аккаунт Claude флота: при нём чужой ход на Claude получил бы лишний переход — идёт до всех
-  ["аккаунты: негодный токен", "live-accounts.ts", [fleet, device, machine], { SB2_PART: "token" }, "коробка руками", ALONE, ["claude"]],
+  ["аккаунты: негодный токен", "live-accounts.ts", [fleet, device, machine, second], { SB2_PART: "token" }, "коробка руками", ALONE, ["claude"]],
   // Ф16 сьюта движка на харнесе agy: те же отказы аккаунтам Antigravity и «годных нет»; меняет аккаунты флота — идёт до всех
-  ["движок agy: отказ провайдера", "live-accounts.ts", [fleet, device, machine], { SB2_PART: "token", ...AGY }, "коробка руками", ALONE, ["agy"]],
+  ["движок agy: отказ провайдера", "live-accounts.ts", [fleet, device, machine, second], { SB2_PART: "token", ...AGY }, "коробка руками", ALONE, ["agy"]],
   // Ф15 сьюта движка на харнесе agy: правило прокси флота — общее; в «сценариях» тот же шаг идёт на Claude, эта строка — до них
   ["движок agy: правило прокси", "live-steps.ts", [fleet, device, machine], { SB2_PART: "rule", ...AGY }, "коробка руками", ALONE, ["agy"]],
   // ставит аккаунт Claude флота в план подписок, пишет ему платёж и убирает: отметка и срок оплаты меняют выбор аккаунта у машин — идёт до всех
