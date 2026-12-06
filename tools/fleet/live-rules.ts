@@ -199,7 +199,12 @@ await check(async (t) => {
     });
 
   await t.step("тикеты событий сняты, сессии постов убраны", async () => {
-    for (const id of [found, drift]) if (id) await t.must("ticket.set", { ticket: id, drop: true, note: "живая проверка кончена" });
+    // вставший тикет с событиями, которых никто не читал, молча не снимается: один отказ unread с их текстом, второй drop проходит
+    for (const id of [found, drift]) if (id) {
+      const first = await t.call("ticket.set", { ticket: id, drop: true, note: "живая проверка кончена" });
+      if (!first.ok && first.error !== "unread") throw new Failed(`снять тикет ${id}: ${first.error} ${first.why ?? ""}`);
+      if (!first.ok) await t.must("ticket.set", { ticket: id, drop: true, note: "живая проверка кончена" });
+    }
     const posts = ((await t.must("fleet.list", {})).sessions as { callsign: string }[]).map((x) => x.callsign).filter((c) => [POST, STRICT].some((p) => c.startsWith(p + "@")));
     for (const cs of posts) await t.must("session.remove", { to: cs });
     return `убраны ${posts.join(", ") || "—"}`;

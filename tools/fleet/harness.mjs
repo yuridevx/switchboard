@@ -184,7 +184,10 @@ function refusedStep(records) {
 /** Снять тикет в уборке: закрытый (bad_state) снимать нечего — настоящая модель успевает сдать его сама. Только для уборки (t.defer):
  *  в теле шага отказ остаётся отказом. */
 export async function dropTicket(go, ticket) {
-  const r = await go("ticket.set", { ticket, drop: true, note: "живая проверка кончена" });
+  const once = () => go("ticket.set", { ticket, drop: true, note: "живая проверка кончена" });
+  // вставший тикет с заметками, которых никто не читал, отказывает один раз (unread): уборке их судьба не нужна — второй drop проходит
+  const first = await once();
+  const r = !first.ok && first.error === "unread" ? await once() : first;
   return r.ok || r.error === "bad_state" ? undefined : r;
 }
 

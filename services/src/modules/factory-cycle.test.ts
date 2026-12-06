@@ -510,6 +510,32 @@ describe("фабрика: событие и заметка не остаются
   });
 });
 
+describe("фабрика: вставший тикет не теряет событий", () => {
+  // эталон 95 — чьё: слово пользователя 6 дек. («Потерь в работе не должно быть»); ход — решение СТО проекта poe2 6 дек.: событие — заметкой, снять — отказ
+  it("95 · событие во вставший тикет — заметка: видно в unread; снять тикет — один отказ unread с текстом событий, второй drop проходит; без событий — снимается сразу", async () => {
+    const { s } = await appliedFleet(def((d) => void d.on.push({ name: "alarm", to: "coders", title: "Тревога" })));
+    const unread = async () => ((await s.ask("factory.get", { project: "site" })).result as { factory: FactoryState }).factory.unread;
+    const first = await event(s, "alarm", "стенд молчит");
+    expect(await set(s, "coders@laptop", first, { verdict: "stop", note: "нужен человек" })).toMatchObject({ ok: true, result: { state: "stop" } });
+    expect(await unread()).toEqual({});
+    // вставший тикет держит ключ: событие службы ложится в него заметкой, второго тикета нет
+    expect((await raised(s.env, outside(s), s.fleet, { project: "site", rule: "alarm", source: "hook", by: ".hooks", text: "стенд молчит: петля на воротах", trace: "t-a1" })).id).toBe(first);
+    expect((await unread())[first]).toMatchObject({ notes: 1 });
+    const refused = await s.ask("ticket.set", { ticket: first, drop: true });
+    expect(refused).toMatchObject({ ok: false, error: "unread" });
+    expect((refused as { why?: string }).why ?? JSON.stringify(refused)).toContain("стенд молчит: петля на воротах");
+    expect(await one(s, first)).toMatchObject({ state: "stop" });
+    // показано — непрочитанного нет; второй drop проходит
+    expect(await unread()).toEqual({});
+    expect(await s.ask("ticket.set", { ticket: first, drop: true })).toMatchObject({ ok: true, result: { state: "done" } });
+    // вставший тикет без новых заметок снимается сразу
+    const second = await event(s, "alarm", "стенд молчит снова");
+    expect(await set(s, "coders@laptop", second, { verdict: "stop", note: "нужен человек" })).toMatchObject({ ok: true, result: { state: "stop" } });
+    expect(await s.ask("ticket.set", { ticket: second, drop: true })).toMatchObject({ ok: true, result: { state: "done" } });
+    await finish(s);
+  });
+});
+
 describe("фабрика: счёт работ по этапам", () => {
   // эталон 89 — чьё: слово пользователя 4 дек. (дизайн «работа — тема одним циклом»: счёт работ по этапам отдаёт factory_get, как счёт линий)
   it("89 · счёт работ по этапам в factory_get — из открытых работ тем: цикл → этап → число; переход меняет этап счёта, обычный тикет и закрытая работа в счёт не идут", async () => {
