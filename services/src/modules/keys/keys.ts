@@ -21,8 +21,10 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS projects (project TEXT PRIMARY KEY, route TEXT NOT NULL)",
   // пул ресурсов: имя и состав — имена аккаунтов, JSON
   "CREATE TABLE IF NOT EXISTS pools (name TEXT PRIMARY KEY, accounts TEXT NOT NULL)",
-  // «вход умер»: провайдер не принял значение версии tail; значение сменили — запись о прежней версии аккаунт не закрывает
-  "CREATE TABLE IF NOT EXISTS dead (name TEXT PRIMARY KEY, tail TEXT NOT NULL, at INTEGER NOT NULL)",
+  // «вход умер»: провайдер не принял значение версии tail; значение сменили — запись о прежней версии аккаунт не закрывает;
+  // why — причина словами провайдера, если он её назвал. Таблица прежней формы (без причины) уходит: отметку вернёт следующий отказ провайдера
+  "DROP TABLE IF EXISTS dead",
+  "CREATE TABLE IF NOT EXISTS refused (name TEXT PRIMARY KEY, tail TEXT NOT NULL, why TEXT, at INTEGER NOT NULL)",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
@@ -242,15 +244,15 @@ async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; 
   const [rows, seen, routes, dead, pools] = await Promise.all([
     d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at FROM limits"),
     d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
-    d.all<{ name: string; tail: string }>("SELECT name, tail FROM dead"), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
+    d.all<{ name: string; tail: string; why: string | null }>("SELECT name, tail, why FROM refused"), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
   ]);
   const accounts: Record<string, AccountSeen> = {};
   for (const s of rows) {
     const kind = kindOf(s.provider);
     if (!kind) continue;
-    const o = optsOf(s), tail = tailOf(s), ok = !dead.some((x) => x.name === s.name && x.tail === tail);
+    const o = optsOf(s), tail = tailOf(s), mark = dead.find((x) => x.name === s.name && x.tail === tail), ok = !mark;
     accounts[s.name] = {
-      ok, ...(ok ? {} : { why: "вход не принят" }), kind, tail, channels: channelsOf(s), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true } : {}),
+      ok, ...(mark ? { why: mark.why ?? "вход не принят" } : {}), kind, tail, channels: channelsOf(s), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true } : {}),
       limits: Object.fromEntries(seen.filter((l) => l.name === s.name).map((l) => [l.win, { used: l.used, resets: l.resets ?? 0, at: l.at }])),
     };
   }
@@ -321,7 +323,7 @@ async function rename(d: Db, s: Stored, to: string): Promise<void> {
     ["UPDATE keys SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE keyopts SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE limits SET name = ? WHERE name = ?", to, s.name],
-    ["UPDATE dead SET name = ? WHERE name = ?", to, s.name],
+    ["UPDATE refused SET name = ? WHERE name = ?", to, s.name],
     ...pools.flatMap((p): Op[] => { const names = JSON.parse(p.accounts) as string[]; return names.includes(s.name) ? [["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(moved(names)), p.name]] : []; }),
   ]);
 }
@@ -525,7 +527,7 @@ export const keys: Module = {
         ["DELETE FROM keys WHERE name = ?", i.name],
         ["DELETE FROM keyopts WHERE name = ?", i.name],
         ["DELETE FROM limits WHERE name = ?", i.name],
-        ["DELETE FROM dead WHERE name = ?", i.name],
+        ["DELETE FROM refused WHERE name = ?", i.name],
         ...pools.filter((p) => poolOf(p).accounts.includes(i.name)).map((p): Op => ["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(without(p.accounts)), p.name]),
       ]);
       await told(ctx);
@@ -550,7 +552,8 @@ export const keys: Module = {
      *  ok — окна из успешного ответа аккаунта Claude: пять часов, записанные выбранными, но в нём не названные, уже не выбраны — Claude называет это окно
      *  не в каждом ответе (живой случай 3 дек.), и запись «выбрано» держала бы отвечающий аккаунт закрытым до срока сброса.
      *  dead — «вход умер» на версии tail: о прежней версии значения — не записывается; о нынешней — аккаунт закрыт каналам, машинам «изменилось»,
-     *  проекту сессии — событие правила account. */
+     *  проекту сессии — событие правила account. Причина словами провайдера лежит в той же отметке и уходит в why ресурса; событие называет её,
+     *  а совет «замените токен» даёт, только когда слов нет: отказ со словами бывает и не про токен (кончилась подписка — живой случай 5 дек.). */
     handle(keysLimits, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
@@ -563,7 +566,7 @@ export const keys: Module = {
         "INSERT INTO limits (name, win, used, resets, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, win) DO UPDATE SET used = excluded.used, resets = excluded.resets, at = excluded.at WHERE excluded.at >= limits.at",
         i.name, l.name, l.used, l.resets ?? null, l.at,
       ]));
-      const died = !!i.dead && i.dead.tail === tailOf(s) && (await d.all("INSERT INTO dead (name, tail, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET tail = excluded.tail, at = excluded.at WHERE dead.tail <> excluded.tail RETURNING name", i.name, i.dead.tail, Date.now())).length > 0;
+      const died = !!i.dead && i.dead.tail === tailOf(s) && (await d.all("INSERT INTO refused (name, tail, why, at) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET tail = excluded.tail, why = excluded.why, at = excluded.at WHERE refused.tail <> excluded.tail RETURNING name", i.name, i.dead.tail, i.dead.why ?? null, Date.now())).length > 0;
       const reopened = limits.some((l) => l.used < 1 && was.some((w) => w.win === l.name && w.used >= 1 && l.at >= w.at && (w.resets ?? 0) > l.at));
       // срок сброса окна сменился — редкая запись: страницам кадр, машинам нечего перечитывать. Сам процент окна — измерение: кадра не даёт
       const shifted = limits.some((l) => { const w = was.find((x) => x.win === l.name); return (!w || l.at >= w.at) && (w?.resets ?? 0) !== (l.resets ?? 0); });
@@ -576,7 +579,7 @@ export const keys: Module = {
           .catch((e: unknown) => ctx.log.warn("строка истории лимитов не записалась", { module: NAME, account: i.name, ...errFields(e) }));
       }
       if (died) {
-        const why = `${i.name}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; замените ${s.provider === CLAUDE ? "токен" : "вход"} во «Флоте»`;
+        const why = `${i.name}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; ${i.dead!.why ? `провайдер: «${i.dead!.why}»` : `замените ${s.provider === CLAUDE ? "токен" : "вход"} во «Флоте»`}`;
         ctx.log.error("account.token", { module: NAME, account: i.name, word: "bad_token", why });
         // проекта у сессии нет или правила у проекта нет — событие уже в журнале словом
         if (i.dead!.project) await event(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project: i.dead!.project, rule: MACHINE_RULES.account, source: "name", key: i.name, text: why, by: ctx.who.addr, trace: ctx.trace })

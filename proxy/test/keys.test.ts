@@ -17,7 +17,7 @@ describe("ключи", () => {
     await fresh;
     flying.res.writeHead(401, { "content-type": "application/json" }).end('{"type":"error","error":{"type":"authentication_error","message":"invalid bearer token"}}');
     await old;
-    expect(asked(s, "keys.limits").at(-1)!.input).toEqual({ name: A, limits: [], dead: { tail: "AAAA", project: "site" } });
+    expect(asked(s, "keys.limits").at(-1)!.input).toEqual({ name: A, limits: [], dead: { tail: "AAAA", project: "site", why: "invalid bearer token" } });
     // новая версия осталась в памяти: следующий вызов идёт ею, службу о значении никто не спрашивал
     const next = ask(s, secret);
     expect((await reply(s, 2)).req.headers.authorization).toBe(`Bearer tok:${A}:BBBB`);

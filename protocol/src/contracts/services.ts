@@ -371,13 +371,14 @@ export const keysLadder = request("keys.ladder", {
 /** Окна аккаунта от машины — из ответа Claude или из ответа Antigravity о квоте: машина сообщает их, когда числа изменились, и не реже порога свежести, пока аккаунт отвечает.
  *  Служба хранит по окну последнее по времени at; так машины не пробуют аккаунт, о котором флот уже знает свежее. Только машине.
  *  ok — окна пришли в успешном ответе аккаунта: пять часов, записанные выбранными, но в таком ответе не названные, уже не выбраны.
- *  dead — «вход умер»: провайдер не принял значение версии tail (отказ старой версии новую не закрывает); project — проект сессии, чей это был вызов.
+ *  dead — «вход умер»: провайдер не принял значение версии tail (отказ старой версии новую не закрывает); project — проект сессии, чей это был вызов;
+ *  why — причина словами провайдера: текст его отказа, если он его назвал.
  *  Ответ — свежая лестница: закрытие аккаунта машина узнаёт из ответа на своё же сообщение об отказе. */
 export const keysLimits = request("keys.limits", {
   owner: "keys", target: "service", machineOnly: true,
   input: z.object({
     name: z.string(), limits: z.array(z.object({ name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number() })),
-    ok: z.literal(true).optional(), dead: z.object({ tail: z.string(), project: z.string().optional() }).optional(),
+    ok: z.literal(true).optional(), dead: z.object({ tail: z.string(), project: z.string().optional(), why: z.string().optional() }).optional(),
   }),
   output: Ladder,
 });

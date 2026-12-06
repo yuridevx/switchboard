@@ -30,11 +30,11 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
     // номер запроса провайдера — в строке вызова: по нему вызов находят у провайдера
     const line = (kind?: string) => o.log[r.status < 400 ? "info" : "warn"]("call", { ...c.who, ...r.line, ...(typeof req === "string" ? { req } : {}), account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
     if (barred(r)) {
-      // вход не принят: версия значения забыта, служба узнаёт «вход умер» с версией, которой ушёл вызов, и проектом сессии
+      // вход не принят: версия значения забыта, служба узнаёт «вход умер» с версией, которой ушёл вызов, проектом сессии и словами отказа провайдера
       line("token");
       o.keys.refused(name, c.tail);
       o.log.error("account.token", { account: name, ...c.who, word: "bad_token", why: `${name}: ${KIND_WORD[c.kind]} не принял вход аккаунта (${r.status})${r.refusal ? `: ${r.refusal}` : ""}` });
-      await o.ladder.report(name, fresh, { dead: { tail: c.tail, ...(c.project ? { project: c.project } : {}) } });
+      await o.ladder.report(name, fresh, { dead: { tail: c.tail, ...(c.project ? { project: c.project } : {}), ...(r.refusal ? { why: r.refusal } : {}) } });
       return { act: "next" };
     }
     if (r.status === 429 && c.kind === GEMINI) {

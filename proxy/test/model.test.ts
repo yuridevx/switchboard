@@ -30,13 +30,13 @@ describe("вызов модели", () => {
     expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: A, status: 200 }]);
   });
 
-  it("негодный вход: 401 — службе «вход умер» с версией значения и проектом сессии, вызов идёт на следующий аккаунт", async () => {
+  it("негодный вход: 401 — службе «вход умер» с версией значения, проектом сессии и словами отказа провайдера, вызов идёт на следующий аккаунт", async () => {
     const { s, secret } = await model([rung(A), rung(B, { pressure: 2 }, { tail: "BBBB" })], [session(S1, "site@laptop", { project: "site" })]);
     const res = ask(s, secret);
     expect(by(await reply(s, 0, 401, {}, '{"type":"error","error":{"type":"authentication_error","message":"invalid bearer token"}}'))).toBe(B);
     expect(by(await reply(s, 1))).toBe(A);
     expect((await res).status).toBe(200);
-    expect(asked(s, "keys.limits").map((a) => a.input)).toEqual([{ name: B, limits: [], dead: { tail: "BBBB", project: "site" } }]);
+    expect(asked(s, "keys.limits").map((a) => a.input)).toEqual([{ name: B, limits: [], dead: { tail: "BBBB", project: "site", why: "invalid bearer token" } }]);
     expect(s.journal.filter((l) => l.msg === "account.token")).toMatchObject([{ level: "error", account: B, word: "bad_token" }]);
   });
 
@@ -47,7 +47,7 @@ describe("вызов модели", () => {
     expect(by(await reply(s, 0, 403, {}, '{"type":"error","error":{"type":"permission_error","message":"OAuth authentication is currently not allowed for this organization."}}'))).toBe(B);
     expect(by(await reply(s, 1))).toBe(A);
     expect((await res).status).toBe(200);
-    expect(asked(s, "keys.limits").map((a) => a.input)).toEqual([{ name: B, limits: [], dead: { tail: "BBBB", project: "site" } }]);
+    expect(asked(s, "keys.limits").map((a) => a.input)).toEqual([{ name: B, limits: [], dead: { tail: "BBBB", project: "site", why: "OAuth authentication is currently not allowed for this organization." } }]);
     expect(s.journal.filter((l) => l.msg === "account.token")).toMatchObject([{ level: "error", account: B, word: "bad_token", why: expect.stringContaining("(403): OAuth authentication is currently not allowed") }]);
     const other = ask(s, secret);
     await reply(s, 2, 403, {}, '{"type":"error","error":{"type":"permission_error","message":"Your account does not have access to this model."}}');
