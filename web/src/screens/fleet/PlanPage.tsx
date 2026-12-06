@@ -35,7 +35,7 @@ const TELL_DARK = "Подписки нет: ресурс не берёт ни о
 const TELL_PAY = "Оплатить $200 и сразу нажать кенсел. Час стоит за 36 часов до сброса недели: первая неделя нового месяца успевает сгореть целиком, и за месяц выходит шесть недель лимита.";
 const TELL_PAID = "Срок называет счёт из биллинга Claude — днём конца его периода — или час платежа: тогда оплачено до того же числа следующего месяца.";
 const money = (amount: number, currency: string) => (currency === "USD" ? `$${amount}` : `${amount} ${currency}`);
-const TIER = { "5x": "Max 5x", "10x": "Max 20x" };
+const TIER = { "5x": "Max 5x", "10x": "Max 10x" };
 
 type Kind = "week" | "cancel" | "dark" | "pay" | "paid" | "renew";
 type Sel = { account: string; kind: Kind; from: number; to: number; word?: string };
