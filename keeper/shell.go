@@ -291,11 +291,13 @@ func (k *Keeper) shellStart(in wire.WireShellRunIn, from string) (s *script, wor
 		k.sh.mu.Unlock()
 		s.p.end(killed) // снятый запуск кончен, когда кончено снятие дерева
 		// последние куски вывода приходят после выхода оболочки; потоки могут держать её фоновые дети — их закрытия ждём недолго
+		drained := true
 		select {
 		case <-s.drained:
 		case <-time.After(outDrain):
+			drained = false
 		}
-		k.shellEnded(s, code)
+		k.shellEnded(s, code, drained)
 	}()
 	return s, "", ""
 }
@@ -309,7 +311,8 @@ func cut(s string, n int) string {
 }
 
 // shellEnded — запуск кончен: состояние, срок хранения итога, сообщение сессии, которая его не дождалась.
-func (k *Keeper) shellEnded(s *script, code int) {
+// drained — вывод дочитан до конца к этому мигу: нет — в итоге может не быть его хвоста, и строка журнала это называет.
+func (k *Keeper) shellEnded(s *script, code int, drained bool) {
 	k.sh.mu.Lock()
 	for _, t := range s.timers {
 		t.Stop()
@@ -338,7 +341,7 @@ func (k *Keeper) shellEnded(s *script, code int) {
 	if st, err := os.Stat(filepath.Join(s.dir, "out")); err == nil {
 		bytes = st.Size()
 	}
-	kv := []any{"run", s.id, "state", state, "ms", s.ended - s.started, "bytes", bytes}
+	kv := []any{"run", s.id, "state", state, "ms", s.ended - s.started, "bytes", bytes, "drained", drained}
 	if s.code != nil {
 		kv = append(kv, "code", *s.code)
 	}

@@ -385,8 +385,11 @@ export function kit(o) {
   /** Своя папка на машине — во временной папке машины под её настоящим именем (на Windows os.tmpdir() бывает коротким: RUNNER~1). */
   async function tmp(machine = o.machine) {
     if (!dirs.has(machine)) {
-      const dir = `${(await node(machine, "process.stdout.write(fs.realpathSync.native(os.tmpdir()))")).trim().replaceAll("\\", "/")}/sb2-${slug}-${tag}`;
-      dirs.set(machine, dir);
+      const r = await shell(machine, { shell: "node", script: `import fs from "node:fs";import os from "node:os";process.stdout.write(fs.realpathSync.native(os.tmpdir()))` });
+      const base = String(r.out ?? "").trim().replaceAll("\\", "/");
+      // пустой ответ собрал бы папку от корня диска: сессия работала бы не там, а шаг ждал бы её файл весь бюджет
+      if (r.state !== "done" || !base) throw new Error(`временная папка ${machine} не названа: запуск ${r.run} — ${r.state}, код ${r.code ?? "нет"}, вывод ${base ? "есть" : "пуст"}${r.stderr ? ` · ${String(r.stderr).slice(0, 200)}` : ""}`);
+      dirs.set(machine, `${base}/sb2-${slug}-${tag}`);
     }
     return dirs.get(machine);
   }

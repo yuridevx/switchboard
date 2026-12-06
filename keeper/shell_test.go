@@ -177,3 +177,36 @@ func TestKeeperStopKillsRuns(t *testing.T) {
 		t.Fatalf("запуск после остановки Keeper: строк run_end killed %d, сообщения %s", s.n("run_end", "state", runKilled), notices)
 	}
 }
+
+// Запуски разом: вывод каждого доходит целиком. Скрипты проверок идут пачкой (восемь сразу на одной машине), и запуск с кодом 0
+// без вывода уводит проверку по ложному следу.
+func TestShellConcurrentRunsKeepOutput(t *testing.T) {
+	s, _ := shellStand(t)
+	const rounds, batch = 12, 12
+	for round := range rounds {
+		want := map[string]bool{}
+		for i := range batch {
+			word := fmt.Sprintf("слово-%d-%d", round, i)
+			want[word] = true
+			m := map[string]any{"shell": "node", "wait": 600, "script": fmt.Sprintf("process.stdout.write(%q)", word)}
+			m["type"], m["id"], m["from"], m["to"] = "shell.run", "q"+newID(), person, "@win"
+			s.f.push(m)
+		}
+		for range batch {
+			var r map[string]any
+			select {
+			case r = <-s.f.replies:
+			case <-testLimit(t):
+				t.Fatal("keeper не ответил на shell.run")
+			}
+			res := ran(t, r)
+			out := fmt.Sprint(res["out"])
+			if res["state"] != runDone || !want[out] || res["stdout"] != out {
+				t.Fatalf("круг %d: запуск %v кончился %v с выводом %q (stdout %q) — ждал одно из слов круга", round, res["run"], res["state"], out, res["stdout"])
+			}
+			delete(want, out)
+		}
+	}
+	// строка конца запуска называет, дочитан ли вывод: у запуска без фоновых детей — всегда дочитан
+	s.until("у каждого запуска строка run_end с drained=true", func() bool { return s.n("run_end", "drained", true) == rounds*batch })
+}
