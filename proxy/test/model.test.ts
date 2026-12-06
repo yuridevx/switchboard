@@ -200,6 +200,17 @@ describe("вызов модели", () => {
     await until(() => frames(host, "proxy.probe").filter((f) => (f as { account: string }).account === A).length === 2, "вторая проба аккаунта");
   });
 
+  // решение «Ресурсы и план» (пункт 4): ресурс, недоступный ни одному проекту, обход проб пропускает — вне пулов не трогаются
+  it("проба — только ресурсу, доступному хоть одному проекту: аккаунт вне пулов при проектах без «все ресурсы» не пробуется", async () => {
+    const old = { seenAt: T0 - 60_000 };
+    const { s, host } = await model([rung(A, {}, old), rung(B, {}, old)], [session(S1, "site@laptop")], []);
+    fleetOf(s, [rung(A, {}, old), rung(B, {}, old)], [{ project: "site", accounts: [], pools: ["main"] }], [{ name: "main", accounts: [A] }]);
+    await host.call(proxyChanged, { what: "limits", at: T0 - 30_000 });
+    await until(() => frames(host, "proxy.probe").length, "просьба о пробе");
+    await host.call(proxySecret, { who: S1 });
+    expect(frames(host, "proxy.probe")).toMatchObject([{ account: A }]);
+  });
+
   it("остановка: идущий вызов модели дорабатывает до ответа", async () => {
     const { s, secret } = await model([rung(A)]);
     const res = ask(s, secret);

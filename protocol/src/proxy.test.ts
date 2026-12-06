@@ -2,7 +2,7 @@
 // эталоны общего правила сравнения аккаунтов над фактами лестницы. Источник свойств — дизайн, согласованный советом 3 дек.; чьё у эталонов сравнения —
 // над каждым.
 import { describe, expect, it } from "vitest";
-import { chooseAccount, contract, keysLadder, keysLimits, ladderRungs, orderAccounts, proxyCalled, proxyChanged, proxyProbe, proxyRun, proxySeat, proxySecret, proxySessions, STEER_GAP, steerAccount, type Channel, type Ladder, type Rung } from "./index.ts";
+import { chooseAccount, contract, keysLadder, keysLimits, ladderRungs, orderAccounts, proxyCalled, proxyChanged, proxyProbe, proxyRun, proxySeat, proxySecret, proxySessions, type Channel, type Ladder, type Rung } from "./index.ts";
 
 const S = "s-0a1b2c3d-0000-4000-8000-000000000001", R = "r-0a1b2c3d-0000-4000-8000-000000000002";
 const A = "a@example.com", B = "b@example.com", C = "c@example.com";
@@ -66,7 +66,7 @@ describe("лестница аккаунтов: keys.ladder и ответ keys.li
   const ladder = {
     at: 100, routes: [{ project: "site", accounts: [A] }, { project: "plan", accounts: [], strategy: true }],
     accounts: [
-      { name: A, kind: "claude", tail: "…9f3a", ok: true, seenAt: 90, channels: { fable: { mode: "first", rank: 0, pressure: 1.2, behind: true, pull: 80 }, other: { mode: "auto", pressure: 0.4, until: 500 } } },
+      { name: A, kind: "claude", tail: "…9f3a", ok: true, seenAt: 90, channels: { fable: { mode: "first", rank: 0, pressure: 1.2, hotUntil: 300, pull: 80 }, other: { mode: "auto", pressure: 0.4, until: 500, kept: true } } },
       { name: B, kind: "gemini", tail: "…11aa", ok: false, why: "вход не принят", seenAt: 0, led: true, channels: { gemini: { mode: "off", pressure: 0, until: 0 } } },
     ],
   };
@@ -84,11 +84,11 @@ describe("лестница аккаунтов: keys.ladder и ответ keys.li
     // план ведёт аккаунты Claude: аккаунт вне плана сессии проекта плана закрыт
     expect(names("fable", "plan")).toEqual([]);
   });
-  it("негодная: без часа расчёта, без версии значения, без свежести окон, чужой вид, чужой режим, давление не числом", () => {
+  it("негодная: без часа расчёта, без версии значения, без свежести окон, чужой вид, чужой режим, давление не числом, «закрыт запасом» не признаком, час «остынет в» не числом", () => {
     const [a] = ladder.accounts;
     const bad = [
       { ...ladder, at: undefined }, { ...ladder, routes: undefined },
-      ...[{ tail: undefined }, { seenAt: undefined }, { kind: "openai" }, { channels: { fable: { mode: "last", pressure: 1 } } }, { channels: { fable: { mode: "auto", pressure: "1" } } }, { channels: { fable: { mode: "auto", pressure: 1, behind: false } } }]
+      ...[{ tail: undefined }, { seenAt: undefined }, { kind: "openai" }, { channels: { fable: { mode: "last", pressure: 1 } } }, { channels: { fable: { mode: "auto", pressure: "1" } } }, { channels: { fable: { mode: "auto", pressure: 1, kept: false } } }, { channels: { fable: { mode: "auto", pressure: 1, hotUntil: "300" } } }]
         .map((patch) => ({ ...ladder, accounts: [{ ...a, ...patch }] })),
     ];
     for (const b of bad) expect(takes(keysLadder.output, b), JSON.stringify(b)).toBe(false);
@@ -101,16 +101,13 @@ describe("лестница аккаунтов: keys.ladder и ответ keys.li
   });
 });
 
-describe("сравнение аккаунтов: одно правило над фактами лестницы", () => {
+describe("выбор аккаунта: одно правило над фактами лестницы", () => {
   const rung = (account: string, p: Partial<Rung> = {}): Rung => ({ account, mode: "auto", pressure: 1, ...p });
   // чьё: слово пользователя 1 дек. — ручной порядок аккаунтов сильнее счёта
   it("ручной порядок сильнее занятости: первый в порядке берётся и занятым, и с меньшим давлением", () => {
-    const rungs = [rung(A, { rank: 0, pressure: 0.3 }), rung(B, { rank: 1, pressure: 3, behind: true }), rung(C, { pressure: 5, behind: true })];
+    const rungs = [rung(A, { rank: 0, pressure: 0.3 }), rung(B, { rank: 1, pressure: 3 }), rung(C, { pressure: 5 })];
     expect(chooseAccount(rungs, { [A]: 6 }).account).toBe(A);
     expect(orderAccounts(rungs, { [A]: 6 })).toEqual([A, B, C]);
-    // тёплая на первом в порядке никуда не уходит; со второго — только на первого
-    expect(steerAccount(rungs, A, { [A]: 6 })).toBeUndefined();
-    expect(steerAccount(rungs, B, { [A]: 6 })).toEqual({ account: A, why: "выше в порядке траты" });
   });
   // чьё: код — счёт pressure² / (1 + тёплые)
   it("при равном автоматическом приоритете занятость меняет победителя; без тёплых — при равном счёте аккаунт под планом", () => {
@@ -124,19 +121,24 @@ describe("сравнение аккаунтов: одно правило над 
     // режим «первым» сильнее и счёта, и ручного порядка
     expect(chooseAccount([rung(A, { rank: 0, pressure: 9 }), rung(B, { mode: "first", pressure: 0.1 })]).account).toBe(B);
   });
-  // чьё: код — порог переноса STEER_GAP, решение агента 1 дек.
-  it("перевод тёплой — только вверх и через порог: недобирающий со счётом выше в STEER_GAP² раз", () => {
-    const over = STEER_GAP + 0.01, under = STEER_GAP - 0.01;
-    expect(steerAccount([rung(A), rung(B, { pressure: over, behind: true })], A)).toEqual({ account: B, why: "давление выше" });
-    expect(steerAccount([rung(A), rung(B, { pressure: under, behind: true })], A)).toBeUndefined();
-    // идущий по темпу сессию не забирает, как бы ни было велико давление; вниз сессия не идёт
-    expect(steerAccount([rung(A), rung(B, { pressure: 9 })], A)).toBeUndefined();
-    expect(steerAccount([rung(A, { pressure: over, behind: true }), rung(B)], A)).toBeUndefined();
-    // занятый аккаунт порог не проходит: каждая перенесённая занимает его в счёте
-    expect(steerAccount([rung(A), rung(B, { pressure: over, behind: true })], A, { [B]: 1 })).toBeUndefined();
-    expect(steerAccount([rung(A), rung(B, { mode: "first", pressure: 0.1 })], A)).toEqual({ account: B, why: "режим «первым»" });
-    // сессия на аккаунте, которого среди открытых нет, — переводить неоткуда: её рассаживает выбор
-    expect(steerAccount([rung(A, { until: 50 }), rung(B, { pressure: 9, behind: true })], A)).toBeUndefined();
+  // решение совета «Ресурсы и план» (пункт 5): горячий аккаунт новую сессию не получает; режим «первым» старше счёта, но не «горячего»
+  it("горячий аккаунт не берётся при не горячем — ни с давлением выше, ни в режиме «первым»; в порядке строк горячие идут после остальных", () => {
+    expect(chooseAccount([rung(A, { pressure: 9, hotUntil: 500 }), rung(B, { pressure: 0.2 })]).account).toBe(B);
+    expect(chooseAccount([rung(A, { mode: "first", hotUntil: 500 }), rung(B)]).account).toBe(B);
+    expect(chooseAccount([rung(A, { hotUntil: 500 }), rung(B), rung(C, { mode: "first" })]).account).toBe(C);
+    expect(orderAccounts([rung(A, { pressure: 9, hotUntil: 500 }), rung(B), rung(C, { until: 900 })])).toEqual([B, A, C]);
+  });
+  // решение совета (замечание Neon): одинокий горячий аккаунт не запирает новый разговор — защищать на нём нечей кэш
+  it("все кандидаты горячие: берётся горячий без тёплых сессий машины — тот, что остынет раньше; на каждом есть тёплая — ждать часа, когда первый остынет, причина — hot", () => {
+    const rungs = [rung(A, { pressure: 9, hotUntil: 900 }), rung(B, { hotUntil: 500 })];
+    expect(chooseAccount([rung(A, { hotUntil: 900 })]).account).toBe(A);
+    expect(chooseAccount(rungs).account).toBe(B);
+    expect(chooseAccount(rungs, { [B]: 1 }).account).toBe(A);
+    expect(chooseAccount(rungs, { [A]: 1, [B]: 2 })).toMatchObject({ wait: 500, why: "hot" });
+    expect(chooseAccount(rungs, { [A]: 1, [B]: 2 }).account).toBeUndefined();
+    // закрытый откроется раньше, чем остынет горячий, — ждут его часа
+    expect(chooseAccount([rung(A, { hotUntil: 900 }), rung(B, { until: 400 })], { [A]: 1 })).toMatchObject({ wait: 400 });
+    expect(chooseAccount([rung(A, { hotUntil: 900 }), rung(B, { until: 400 })], { [A]: 1 }).why).toBeUndefined();
   });
   it("закрытые и выключенные в выбор не идут; открытых нет — час ближайшего открытия, пропущенный вызовом ждёт вместе со всеми", () => {
     const rungs = [rung(A, { until: 900 }), rung(B, { until: 400 }), rung(C, { mode: "off", until: 0 })];
@@ -144,5 +146,7 @@ describe("сравнение аккаунтов: одно правило над 
     expect(chooseAccount([rung(A, { until: 0 })])).toEqual({ candidates: [] });
     expect(chooseAccount([rung(A), rung(B, { until: 400 })], {}, (n) => n === A)).toEqual({ candidates: [], wait: 400 });
     expect(orderAccounts([rung(A, { until: 900 }), rung(B), rung(C, { pressure: 2 })])).toEqual([C, B, A]);
+    // закрыт только запасом Fable — причина ожидания своя: это не сброс окна
+    expect(chooseAccount([rung(A, { until: 900 }), rung(B, { until: 400, kept: true })])).toEqual({ candidates: [], wait: 400, why: "kept" });
   });
 });

@@ -1,5 +1,5 @@
 // Лестница аккаунтов флота: факты, из которых посредник рассаживает сессии. Её считает служба ключей — посредник её только читает:
-// при открытии канала с Host, по слову «ключи изменились» и в час ближайшего «закрыт до». Окна лимитов из ответов провайдера посредник
+// при открытии канала с Host, по слову «ключи изменились» и в ближайший час «закрыт до» или «остынет в». Окна лимитов из ответов провайдера посредник
 // сообщает службе (keys.limits); ответ на сообщение — свежая лестница, ею он и пользуется: закрытие аккаунта он узнаёт из ответа на свой же отказ.
 // Служба молчит — посредник работает по последней лестнице, в журнале строка.
 import { keysLadder, keysLimits, Refusal, type InputOf, type Ladder, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
@@ -20,12 +20,12 @@ export function ladder(o: { fleet: Fleet; clock: Timer; now(): number; log: Logg
   /** что и когда посредник последний раз сообщал об аккаунте: по этому видно, изменились ли числа */
   const sent = new Map<string, { at: number; windows: Record<string, { used: number; resets: number }> }>();
 
-  /** Час ближайшего «закрыт до»: в этот час лестница читается заново. */
+  /** Ближайший час «закрыт до» или «остынет в»: в этот час лестница читается заново, и ждавшие сессии садятся — без новых ответов провайдера. */
   function plan(): void {
     o.clock.clearTimeout(hour);
     if (!held || stopped) return;
     const t = o.now();
-    const at = Math.min(...held.accounts.flatMap((a) => Object.values(a.channels)).filter((c) => c.mode !== "off" && (c.until ?? 0) > t).map((c) => c.until!), Infinity);
+    const at = Math.min(...held.accounts.flatMap((a) => Object.values(a.channels)).filter((c) => c.mode !== "off").flatMap((c) => [c.until ?? 0, c.hotUntil ?? 0]).filter((at) => at > t), Infinity);
     if (Number.isFinite(at)) hour = o.clock.setTimeout(read.changed, at - t);
   }
 

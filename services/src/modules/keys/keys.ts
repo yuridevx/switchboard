@@ -250,7 +250,7 @@ async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; 
     if (!kind) continue;
     const o = optsOf(s), tail = tailOf(s), ok = !dead.some((x) => x.name === s.name && x.tail === tail);
     accounts[s.name] = {
-      ok, ...(ok ? {} : { why: "вход не принят" }), kind, tail, channels: channelsOf(s), ...(o.strategy ? { strategy: true, ...(o.paid ? { paid: o.paid } : {}) } : {}),
+      ok, ...(ok ? {} : { why: "вход не принят" }), kind, tail, channels: channelsOf(s), ...(o.strategy ? { strategy: true, ...(o.paid ? { paid: o.paid } : {}) } : {}), ...(o.keep ? { keep: true } : {}),
       limits: Object.fromEntries(seen.filter((l) => l.name === s.name).map((l) => [l.win, { used: l.used, resets: l.resets ?? 0, at: l.at }])),
     };
   }

@@ -24,13 +24,13 @@ const of = (l: Ladder, name: string): LadderAccount => l.accounts.find((a) => a.
 
 describe("лестница аккаунтов — служба ключей", () => {
   // чьё: совет, условие Neon — seenAt, pull и led в лестнице, одним ответом по всем каналам и проектам
-  it("1 · лестница — только машине; аккаунт без окон: флот ответа не видел (seenAt 0), каналы его вида открыты, давление нетронутой недели — 1", async () => {
+  it("1 · лестница — только машине; аккаунт без окон: флот ответа не видел (seenAt 0), каналы его вида открыты, давление нетронутой недели и нетронутого потолка Fable — 1", async () => {
     clock();
     const s = stand();
     await accounts(s, [A]);
     await s.ask("keys.set", { name: "router", protocol: "anthropic", value: "sk-router", base: "https://api.example.com" });
     expect(await s.ask("keys.ladder", {}, "kyura1")).toMatchObject({ ok: false });
-    expect(await ladder(s)).toEqual({ at: T, routes: [], pools: [], accounts: [{ name: A, kind: "claude", tail: "aaaa", ok: true, seenAt: 0, channels: { fable: { mode: "auto", pressure: 0.5, }, other: { mode: "auto", pressure: 1, behind: true } } }] });
+    expect(await ladder(s)).toEqual({ at: T, routes: [], pools: [], accounts: [{ name: A, kind: "claude", tail: "aaaa", ok: true, seenAt: 0, channels: { fable: { mode: "auto", pressure: 1 }, other: { mode: "auto", pressure: 1 } } }] });
   });
 
   it("2 · канал закрыт до часа сброса — until равен этому часу; окно без часа сброса — until 0; seenAt — когда флот последний раз видел ответ аккаунта", async () => {
@@ -137,6 +137,31 @@ describe("лестница аккаунтов — служба ключей", ()
     expect(said).toEqual(await ladder(s));
     expect(of(said, A).channels).toMatchObject({ fable: { until: T + 20 * HOUR }, other: { mode: "auto" } });
     expect(of(said, A).channels.other!.until).toBeUndefined();
+  });
+
+  // решение совета «Ресурсы и план» (пункт 5): запас Fable, час «остынет в» и починка окна Fable — факты лестницы, их считает хозяин окон
+  it("9 · метка «беречь Fable»: остаток недели под запасом — обычным аккаунт закрыт до названного часа с пометкой kept, Fable открыт; метку сняли — открыт", async () => {
+    clock();
+    const s = stand();
+    await accounts(s, [A]);
+    await s.ask("keys.set", { name: A, protocol: "claude", keep: true });
+    const l = good(await limits(s, A, [{ name: "seven_day", used: 0.9, resets: T + 84 * HOUR, at: T - 1 }, { name: "seven_day_overage_included", used: 0.5, resets: T + 84 * HOUR, at: T - 1 }]));
+    expect(of(l, A).channels.other).toMatchObject({ until: T + 84 * HOUR - 0.1 * 336 * HOUR, kept: true });
+    expect(of(l, A).channels.fable!.until).toBeUndefined();
+    await s.ask("keys.set", { name: A, protocol: "claude", keep: false });
+    expect(of(await ladder(s), A).channels.other!.until).toBeUndefined();
+  });
+
+  it("10 · пять часов идут быстрее времени — в лестнице час «остынет в»; час прошёл — поля нет; неделя обнулилась — старая запись окна Fable канал не закрывает", async () => {
+    clock();
+    const s = stand();
+    await accounts(s, [A]);
+    await limits(s, A, [{ name: "seven_day_overage_included", used: 1, resets: T + 100 * HOUR, at: T - 10 * HOUR }]);
+    const l = good(await limits(s, A, [{ name: "seven_day", used: 0.02, resets: T + 160 * HOUR, at: T - 1 }, { name: "five_hour", used: 0.6, resets: T + 3 * HOUR, at: T - 1 }]));
+    expect(of(l, A).channels).toMatchObject({ fable: { hotUntil: T + HOUR, pressure: expect.closeTo(1.05, 2) }, other: { hotUntil: T + HOUR } });
+    expect(of(l, A).channels.fable!.until).toBeUndefined();
+    vi.setSystemTime(T + HOUR);
+    expect(of(await ladder(s), A).channels.other!.hotUntil).toBeUndefined();
   });
 });
 

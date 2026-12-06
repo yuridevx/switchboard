@@ -5,7 +5,7 @@
 // Аккаунт ChatGPT называет окна заголовками ответа на вызов модели, а вызов тратит лимит: его посредник не пробует.
 // Когда: обход раз в ROUND_MS и слово Host «обновить лимиты» (тогда — аккаунты, чьи окна старше часа нажатия).
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY, LIMIT_WORD, proxyProbe, fetched, READ_MS, RUN_MS, type AccountKind, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
+import { ANTIGRAVITY, LIMIT_WORD, proxyProbe, fetched, reachable, READ_MS, RUN_MS, type AccountKind, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
 import type { Channel } from "./channel.ts";
 import type { Known } from "./door.ts";
 import { say } from "./fleet.ts";
@@ -69,10 +69,12 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
   /** Проба по виду аккаунта: у ChatGPT её нет. */
   const PROBE: Record<AccountKind, (name: string) => void> = { claude: run, gemini: (name) => void quota(name), chatgpt: () => {} };
   const probe = (a: LadderAccount) => PROBE[a.kind](a.name);
-  /** Лестница читается заново, и пробуются аккаунты с принятым входом, чьи окна флот видел раньше часа at: что другая машина уже спросила, второй раз не спрашивается. */
+  /** Лестница читается заново, и пробуются аккаунты с принятым входом, чьи окна флот видел раньше часа at: что другая машина уже спросила, второй раз не спрашивается.
+   *  Ресурс, недоступный ни одному проекту, не пробуется: вне пулов он не трогается. */
   async function stale(at: number): Promise<void> {
     await o.ladder.fresh();
-    for (const a of o.ladder.current()?.accounts ?? []) if (a.ok && a.seenAt < at && Object.values(a.channels).some((c) => c.mode !== "off")) probe(a);
+    const l = o.ladder.current();
+    for (const a of l?.accounts ?? []) if (a.ok && reachable(l!, a.name) && a.seenAt < at && Object.values(a.channels).some((c) => c.mode !== "off")) probe(a);
   }
   function rounds(ms: number): void {
     if (stopped) return;
