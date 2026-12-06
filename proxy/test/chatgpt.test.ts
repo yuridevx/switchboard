@@ -211,6 +211,7 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
     await reply(s, 0, 200, { "anthropic-ratelimit-unified-7d-utilization": "1", "anthropic-ratelimit-unified-7d-reset": String(resets / 1000) });
     expect((await res).status).toBe(200);
     await until(() => frames(host, "proxy.called").length, "итог вызова");
+    await until(() => asked(s, "keys.limits").length === 1, "окна сообщены службе");
     expect(limits(s)).toEqual([{ name: C, limits: [{ name: "seven_day", used: 1, resets, at: T0 }], ok: true }]);
   });
 });
