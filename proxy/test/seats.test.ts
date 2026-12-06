@@ -23,28 +23,69 @@ describe("рассадка", () => {
     expect(frames(host, "proxy.called")).toMatchObject([{ serial: S1, account: B, status: 200, model: pair.model }]);
   });
 
-  it("тёплая сессия остаётся на своём аккаунте, пока другой не выше порога; выше порога — переведена, место — кадром", async () => {
+  // решение совета «Ресурсы и план» (пункт 5): тёплая сессия остаётся на своём аккаунте, пока он открыт её каналу, — перенос контроллера убран
+  it("тёплая сессия не уходит с открытого аккаунта: ни на аккаунт с давлением вдевятеро выше, ни на «первым», ни когда её аккаунт стал горячим", async () => {
     const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
     expect(await call(s, secret)).toBe(B);
-    // A недобирает, но до порога переноса не дотягивает: 2,9² < 1,5² · 2²
-    fleetOf(s, [rung(A, { pressure: 2.9, behind: true }), rung(B, { pressure: 2 })]);
+    fleetOf(s, [rung(A, { pressure: 18 }), rung(B, { pressure: 2 })]);
     await changed(s, host, "keys");
     expect(await call(s, secret)).toBe(B);
-    // выше порога: 3,1² > 1,5² · 2²
-    fleetOf(s, [rung(A, { pressure: 3.1, behind: true }), rung(B, { pressure: 2 })]);
+    fleetOf(s, [rung(A, { mode: "first" }), rung(B, { pressure: 2, hotUntil: s.clock.now() + HOUR })]);
     await changed(s, host, "keys");
-    expect(await call(s, secret)).toBe(A);
+    expect(await call(s, secret)).toBe(B);
     await until(() => frames(host, "proxy.called").length === 3, "итоги трёх вызовов");
-    expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: B, why: "новая сессия" }, { serial: S1, account: A, why: "контроллер: давление выше" }]);
+    expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: B, why: "новая сессия" }]);
+    expect(s.journal.filter((l) => JSON.stringify(l).includes("контроллер"))).toEqual([]);
   });
 
-  it("«все сюда»: идущий вызов оборван, место — с пометкой broken; повтор идёт на названный аккаунт, и контроллер сессию с него не уводит", async () => {
+  it("горячий аккаунт не получает новую сессию при не горячем, хотя его давление выше; одинокий горячий без тёплых сессий берётся", async () => {
+    const { s, host, secrets } = await model([rung(A, { pressure: 9, hotUntil: T0 + HOUR }), rung(B)], [session(S1, "site@laptop"), session(S2, "shop@laptop")]);
+    expect(await call(s, secrets[0]!)).toBe(B);
+    // B закрылся: остался один горячий A, тёплых сессий машины на нём нет — вторая сессия берёт его
+    fleetOf(s, [rung(A, { pressure: 9, hotUntil: T0 + HOUR }), rung(B, { until: T0 + 3 * HOUR })]);
+    await changed(s, host, "keys");
+    expect(await call(s, secrets[1]!)).toBe(A);
+  });
+
+  it("все аккаунты проекта горячие, и на каждом тёплая сессия машины: новая ждёт со своим словом причины; в час «остынет в» посредник сажает её сам — без новых ответов провайдера", async () => {
+    const cools = T0 + HOUR / 2;
+    const { s, host, secrets } = await model([rung(A)], [session(S1, "site@laptop"), session(S2, "shop@laptop")]);
+    expect(await call(s, secrets[0]!)).toBe(A);
+    fleetOf(s, [rung(A, { hotUntil: cools })]);
+    await changed(s, host, "keys");
+    const refused = await ask(s, secrets[1]!);
+    expect([refused.status, ((await refused.json()) as { error: { message: string } }).error.message]).toEqual([429, expect.stringMatching(/аккаунты проекта горячие, до \d\d:\d\d$/)]);
+    await until(() => frames(host, "proxy.seat").length === 2, "место «ждёт»");
+    expect(frames(host, "proxy.seat")[1]).toMatchObject({ serial: S2, wait: cools });
+    // час пришёл: лестница та же, что была, — аккаунт остыл ходом времени
+    const asked = s.provider.seen.length;
+    s.clock.advance(HOUR / 2);
+    await until(() => frames(host, "proxy.seat").length === 3, "место после ожидания");
+    expect(frames(host, "proxy.seat")[2]).toEqual({ serial: S2, account: A, why: "аккаунт открылся" });
+    expect(s.provider.seen).toHaveLength(asked);
+    expect(await call(s, secrets[1]!)).toBe(A);
+  });
+
+  it("аккаунт закрыт обычным моделям только запасом Fable: сессия ждёт с причиной «остаток сохранён для Fable» и в названный час получает его — без новых ответов провайдера", async () => {
+    const opens = T0 + HOUR, plain = session(S1, "site@laptop", { pair: { ...pair, model: "claude-opus-5-5" } });
+    const { s, host, secret } = await model([rung(A, { until: opens, kept: true })], [plain]);
+    const refused = await ask(s, secret);
+    expect([refused.status, ((await refused.json()) as { error: { message: string } }).error.message]).toEqual([429, expect.stringMatching(/остаток сохранён для Fable, до \d\d:\d\d$/)]);
+    await until(() => frames(host, "proxy.seat").length === 1, "место «ждёт»");
+    expect(frames(host, "proxy.seat")[0]).toMatchObject({ serial: S1, wait: opens });
+    s.clock.advance(HOUR);
+    await until(() => frames(host, "proxy.seat").length === 2, "место после ожидания");
+    expect(frames(host, "proxy.seat")[1]).toEqual({ serial: S1, account: A, why: "аккаунт открылся" });
+    expect(s.provider.seen).toHaveLength(0);
+  });
+
+  it("«все сюда»: идущий вызов оборван, место — с пометкой broken; повтор идёт на названный аккаунт", async () => {
     const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
     expect(await call(s, secret)).toBe(B);
     const cut = ask(s, secret).then((r) => r.status, () => "оборван");
     const flying = await sent(s, 1);
     // человек нажал «все сюда» на A; B при этом далеко выше по счёту
-    fleetOf(s, [rung(A, { pull: s.clock.now() + 1 }), rung(B, { pressure: 9, behind: true })]);
+    fleetOf(s, [rung(A, { pull: s.clock.now() + 1 }), rung(B, { pressure: 9 })]);
     await changed(s, host, "keys");
     expect(await cut).toBe("оборван");
     await until(() => flying.closed, "вызов у провайдера снят");
@@ -54,10 +95,10 @@ describe("рассадка", () => {
     expect(frames(host, "proxy.called")[1]).toMatchObject({ serial: S1, account: B, status: 499 });
   });
 
-  it("«все сюда» на аккаунте, где сессия уже сидит: место то же, Host узнаёт «переведена человеком» кадром — и контроллер её не уводит", async () => {
+  it("«все сюда» на аккаунте, где сессия уже сидит: место то же, Host узнаёт «переведена человеком» кадром", async () => {
     const { s, host, secret } = await model([rung(A, { pressure: 2 }), rung(B)]);
     expect(await call(s, secret)).toBe(A);
-    fleetOf(s, [rung(A, { pull: s.clock.now() + 1 }), rung(B, { pressure: 9, behind: true })]);
+    fleetOf(s, [rung(A, { pull: s.clock.now() + 1 }), rung(B, { pressure: 9 })]);
     await changed(s, host, "keys");
     await until(() => frames(host, "proxy.seat").length === 2, "кадр места после «все сюда»");
     expect(frames(host, "proxy.seat")[1]).toEqual({ serial: S1, account: A, held: true, why: "все сюда" });
@@ -90,11 +131,11 @@ describe("рассадка", () => {
     expect(frames(host, "proxy.seat")).toHaveLength(2);
   });
 
-  it("место из снимка берётся только для незнакомой сессии: свежий перевод посредника оно не затирает, «переведена человеком» держит сессию", async () => {
+  it("место из снимка берётся только для незнакомой сессии: свежий перевод посредника оно не затирает, пометка «переведена человеком» сохраняется", async () => {
     const held = session(S2, "shop@laptop", { seat: { account: A, at: T0, held: true } });
-    const { s, host, seats, secrets } = await model([rung(A), rung(B, { pressure: 9, behind: true })], [session(S1, "site@laptop"), held]);
+    const { s, host, seats, secrets } = await model([rung(A), rung(B, { pressure: 9 })], [session(S1, "site@laptop"), held]);
     expect(seats).toEqual([{ serial: S1 }, { serial: S2, account: A, held: true }]);
-    // S2 переведена человеком: контроллер её на B не уводит, хотя B далеко выше порога
+    // место S2 — из снимка: тёплая сессия остаётся на A, хотя давление B вдевятеро выше
     expect(await call(s, secrets[1]!)).toBe(A);
     // S1 посредник посадил сам
     expect(await call(s, secrets[0]!)).toBe(B);

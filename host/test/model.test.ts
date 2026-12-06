@@ -226,7 +226,7 @@ describe("«Продолжай»", () => {
     const { s } = await st!.open("site", claude(OPUS));
     const { s: next } = await st!.open("next", claude(OPUS));
     st!.proxy.seat({ serial: s.rec.serial, account: A });
-    st!.proxy.seat({ serial: s.rec.serial, account: B, why: "контроллер" });
+    st!.proxy.seat({ serial: s.rec.serial, account: B, why: "все сюда" });
     await busy("next@laptop");
     st!.proxy.seat({ serial: next.rec.serial, account: B, broken: true });
     await st!.turn("next@laptop");
