@@ -23,7 +23,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyFrame, emptyPicture, httpTransport, isAccount, isRecord, newId, visible } from "@sb/protocol";
+import { applyFrame, emptyPicture, httpTransport, isRecord, newId, visible } from "@sb/protocol";
 import { dev, fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, UNKNOWN } from "./steps.mjs";
@@ -48,7 +48,7 @@ export const launchBrowser =() => chromium.launch({ channel: process.platform ==
 export { local };
 
 /** Метка проверки для имён её сессий, папок и устройств. Случайная: проверки списка стартуют разом, метка из часов у них совпадала. */
-/** Проект сессий проверок на аккаунтах флота: аккаунт сессия получает только через проект, этому проекту даны все ресурсы.
+/** Проект сессий проверок: аккаунт сессия получает только через проект, этому проекту даны все ресурсы.
  *  Заводит его запуск списка (live.mjs), а не проверка: запись — общая для флота. */
 export const LIVE_PROJECT = "live";
 export const newTag = () => crypto.randomBytes(3).toString("hex");
@@ -424,9 +424,8 @@ export function kit(o) {
     const cwd = given ?? `${await tmp(machine)}/${full}`;
     const more = { ...(prompt ? { prompt } : {}), ...(pair ? { pair } : {}), ...(source ? { source } : {}) };
     const seated = extra.key && extra.model ? {} : await doc();
-    // сессия на аккаунтах флота встаёт в проект проверок: без проекта аккаунта ей не дадут
-    const project = isAccount(extra.key ?? seated.key) && !extra.project ? { project: LIVE_PROJECT } : {};
-    const r = await must("session.open", { to: "@" + machine, spec: { name: full, cwd, ...seated, ...project, ...extra }, mkdir: true, ...more });
+    // сессия встаёт в проект проверок, на каком бы ключе ни открылась: аккаунт дают только сессии проекта, а проверка переводит её на аккаунт и после открытия
+    const r = await must("session.open", { to: "@" + machine, spec: { name: full, cwd, ...seated, project: LIVE_PROJECT, ...extra }, mkdir: true, ...more });
     const s = own(r.callsign, cwd);
     // ведомый уходит вместе с ведущей: своей уборки у него нет
     if (r.wing) s.wing = handle(r.wing, cwd);
