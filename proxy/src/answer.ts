@@ -2,11 +2,11 @@
 // на следующий аккаунт; короткая пауза — один повтор на том же; остальное отдаётся программе модели как есть.
 // Закрытие аккаунта посредник узнаёт из ответа службы на своё же сообщение об отказе, поэтому перед следующим аккаунтом он этот ответ ждёт —
 // не дольше предела запроса к службе: служба молчит — вызов уходит на следующий аккаунт по последней лестнице.
-import { GEMINI, LIMIT_WORD, type AccountKind, type Logger } from "@sb/protocol";
+import { CHATGPT, GEMINI, KIND_WORD, LIMIT_WORD, type AccountKind, type Logger } from "@sb/protocol";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
 import { closed, FABLE, FIVE, read, refusalHeaders, WEEK, type Headers } from "./limits.ts";
-import { WHO, type Seats } from "./seats.ts";
+import type { Seats } from "./seats.ts";
 
 /** Что делать с ответом: отдать программе модели; послать тот же вызов на следующий аккаунт; подождать и повторить на том же. */
 export type Verdict = { act: "pass" } | { act: "next" } | { act: "wait"; ms: number };
@@ -21,7 +21,7 @@ const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(name: string): Promise<void>; now(): number; log: Logger }) {
   return async function seen(c: Sent, r: Answered): Promise<Verdict> {
-    const t = o.now(), name = c.account, fresh = read(r.headers, t);
+    const t = o.now(), name = c.account, fresh = read(c.kind, r.headers, t);
     const req = r.headers["request-id"];
     // номер запроса провайдера — в строке вызова: по нему вызов находят у провайдера
     const line = (kind?: string) => o.log[r.status < 400 ? "info" : "warn"]("call", { ...c.who, ...r.line, ...(typeof req === "string" ? { req } : {}), account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
@@ -29,7 +29,7 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
       // вход не принят: версия значения забыта, служба узнаёт «вход умер» с версией, которой ушёл вызов, и проектом сессии
       line("token");
       o.keys.refused(name, c.tail);
-      o.log.error("account.token", { account: name, ...c.who, word: "bad_token", why: `${name}: ${WHO[c.kind]} не принял вход аккаунта (401)` });
+      o.log.error("account.token", { account: name, ...c.who, word: "bad_token", why: `${name}: ${KIND_WORD[c.kind]} не принял вход аккаунта (401)` });
       await o.ladder.report(name, fresh, { dead: { tail: c.tail, ...(c.project ? { project: c.project } : {}) } });
       return { act: "next" };
     }
@@ -38,6 +38,12 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
       // следующий аккаунт выбирается по лестнице, где закрытие уже названо, — сессия переходит, а не уходит одним вызовом к соседу
       line("limit");
       await o.quota(name);
+      return { act: "next" };
+    }
+    if (r.status === 429 && c.kind === CHATGPT) {
+      // ChatGPT закрытое окно называет теми же заголовками, что и открытое: выбранное окно служба узнаёт числом; заголовков нет — окон не видели
+      line("limit");
+      await o.ladder.report(name, fresh);
       return { act: "next" };
     }
     if (r.status === 429) {

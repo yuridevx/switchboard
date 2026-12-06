@@ -12,7 +12,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
-import { lacks, local, MACHINES, newTag } from "./harness.mjs";
+import { httpTransport, newId } from "@sb/protocol";
+import { fleetEnv, pass } from "../dev.mjs";
+import { lacks, LIVE_PROJECT, local, MACHINES, newTag } from "./harness.mjs";
 import { ALONE, BOX, FLEET, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
 import { trails } from "./trace.mjs";
 import { appendSteps, causes, readSteps, sealed, stamp } from "./steps.mjs";
@@ -84,6 +86,18 @@ async function check([title, file, args, env, , laneOf]) {
   badAll += bad;
   if (r.status !== 0) (failed++, fell.push(tag));
   table.push(`| ${r.status === 0 ? "✓" : "✗"} | ${title} | ${ok} из ${ok + bad} | ${sec} с | ${steps.filter((s) => !s.ok).map((s) => s.cause).join(", ")} |`);
+}
+// проект сессий проверок на аккаунтах флота: проекту даны все ресурсы; участников у него нет — на страницах людей он не появляется. Запись общая для флота и одна на все
+// проверки, поэтому её ставит запуск списка, до первой проверки; повтор ничего не меняет
+{
+  const transport = httpTransport({ base: fleetEnv.SB2_BASE, key: pass(fleet, device) });
+  const must = async (type, fields = {}) => {
+    const r = await transport.call({ ...fields, type, id: newId("r") });
+    if (!r.ok) throw new Error(`проект проверок: ${type} — ${r.error} ${r.why ?? ""}`);
+    return r.result;
+  };
+  await must("project.set", { project: LIVE_PROJECT, name: "Живые проверки", members: [] });
+  await must("keys.route", { project: LIVE_PROJECT, all: true });
 }
 const lane = (name) => LIST.filter((c) => c[5] === name);
 const inTurn = async (checks) => { for (const c of checks) await check(c); };

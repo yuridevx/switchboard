@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
-import { Callsign, CHANNELS, Device, type Entity, KeeperAddr, type KeyRow, LIMIT_WORD, MachineAddr, type Note, type Part, Person, WINDOWS } from "./index.ts";
+import { barsOf, Callsign, CHANNELS, channelOf, Device, type Entity, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type Note, type Part, Person, resourceLabel, resourceMail, resourceName, WINDOWS } from "./index.ts";
 import { LogEntry } from "./contracts/docs.ts";
 import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
@@ -26,13 +26,29 @@ describe("protocol", () => {
     // в таблице есть строки каждого вида схем и строки, которые не принимает ни одна
     expect(new Set(rows.map(kindOf))).toEqual(new Set([...Object.keys(schemas), "service", null]));
   });
+  // дизайн «Ресурсы и план», секция «Ресурс — одна форма у трёх провайдеров»: вид задаёт только набор полос
+  it("полосы ресурса — из таблиц вида: у Claude окно Fable и неделя, у ChatGPT одна неделя, у Antigravity неделя на канал; у недели — её пять часов и канал рычага", () => {
+    expect(KINDS).toEqual(["claude", "chatgpt", "gemini"]);
+    expect(barsOf("claude")).toEqual([{ name: "seven_day_overage_included", word: "Fable", channel: "fable" }, { name: "seven_day", word: "Неделя", channel: "other", five: "five_hour" }]);
+    expect(barsOf("chatgpt")).toEqual([{ name: "codex-weekly", word: "Неделя", channel: "codex", five: "codex-5h" }]);
+    expect(barsOf("gemini")).toEqual([{ name: "gemini-weekly", word: "Gemini", channel: "gemini", five: "gemini-5h" }, { name: "3p-weekly", word: "Claude и GPT", channel: "3p", five: "3p-5h" }]);
+    // канал сессии ChatGPT — один, какой бы ни была модель
+    expect([channelOf("gpt-6.2-astra", "chatgpt"), channelOf(undefined, "chatgpt")]).toEqual(["codex", "codex"]);
+  });
+  // пункт 2 решения «Ресурсы и план»: имя ресурса — «вид/почта», формат знает одна функция договора; факт: почта владельца — и аккаунт Claude, и плательщик ChatGPT
+  it("имя ресурса — «вид/почта»: одна почта у двух видов — два имени; подпись — почта до @, и у имени прежнего вида тоже", () => {
+    const [c, g] = [resourceName("claude", "yuri@example.com"), resourceName("chatgpt", "yuri@example.com")];
+    expect([c, g]).toEqual(["claude/yuri@example.com", "chatgpt/yuri@example.com"]);
+    expect([isResourceName(c, "claude"), isResourceName(c, "chatgpt"), isResourceName("yuri@example.com", "claude"), isResourceName("claude/", "claude")]).toEqual([true, false, false, false]);
+    expect([resourceLabel(c), resourceLabel(g), resourceLabel("yuri@example.com"), resourceMail(c), resourceMail("yuri@example.com")]).toEqual(["yuri", "yuri", "yuri", "yuri@example.com", "yuri@example.com"]);
+  });
   // чьё: код — слова окон те же, что были записаны второй таблицей
   it("слова окон лимита строятся из таблицы окон каналов: у каждого окна есть слово", () => {
     const names = CHANNELS.flatMap((ch) => [WINDOWS[ch].five, WINDOWS[ch].week, ...(WINDOWS[ch].cap ? [WINDOWS[ch].cap!.name] : [])]);
     for (const name of names) expect(LIMIT_WORD[name], name).toBeTruthy();
     expect(LIMIT_WORD).toEqual({
       seven_day: "неделя", seven_day_overage_included: "окно Fable", five_hour: "пять часов",
-      "gemini-weekly": "неделя Gemini", "gemini-5h": "пять часов Gemini", "3p-weekly": "неделя Claude и GPT", "3p-5h": "пять часов Claude и GPT",
+      "gemini-weekly": "неделя Gemini", "gemini-5h": "пять часов Gemini", "3p-weekly": "неделя Claude и GPT", "3p-5h": "пять часов Claude и GPT", "codex-weekly": "неделя GPT", "codex-5h": "пять часов GPT",
     });
   });
   it("перечни договора: имя вне перечня не собирается (проверяет tsc)", () => {
@@ -183,7 +199,7 @@ describe("инструменты: одна таблица для страниц�
     // у окна лимита запаса недели больше нет
     expect(accountList.output.parse({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4, hold: 0.1 }] }] })).toEqual({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4 }] }] });
     const key = { name: "a@b.c", protocol: "claude", at: 1, tail: "1111", channels: { fable: { mode: "first", pull: 5 }, other: { mode: "auto" } }, strategy: true };
-    expect(keysList.output.parse({ keys: [{ ...key, keep: true, use: "first" }], order: ["a@b.c"], routes: [{ project: "site", accounts: ["a@b.c"] }] }))
+    expect(keysList.output.parse({ keys: [{ ...key, use: "first" }], order: ["a@b.c"], routes: [{ project: "site", accounts: ["a@b.c"] }] }))
       .toEqual({ keys: [key], order: ["a@b.c"], routes: [{ project: "site", accounts: ["a@b.c"] }] });
     expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { fable: { mode: "off" } } }).success).toBe(true);
     expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { other: { pull: true } } }).success).toBe(true);

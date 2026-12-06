@@ -206,6 +206,8 @@ export const prefsSet = request("prefs.set", {
 export const CLAUDE = "claude";
 /** Имя провайдера «аккаунты Antigravity флота» в документе сессии (key) и в keys.models: одна подписка Google несёт модели Gemini, Claude и GPT. Ключ флота так назвать нельзя. */
 export const GEMINI = "gemini";
+/** Имя провайдера «аккаунты ChatGPT флота» в документе сессии (key) и в keys.models: подписка ChatGPT несёт модели GPT. Ключ флота так назвать нельзя. */
+export const CHATGPT = "chatgpt";
 /** Закреплённый выпуск agy: версия и номер его сборки (cl). Программу этой версии качает Host; номер сборки называет user-agent выпуска. */
 const AGY_VERSION = "1.5.22", AGY_BUILD = "1034017464";
 /** Служебные запросы Antigravity, которые флот шлёт сам (каталог — служба ключей, квота — машина), — как их шлёт agy: адрес API Cloud Code,
@@ -226,19 +228,22 @@ export type Protocol = z.infer<typeof Protocol>;
 /** Дополнения ключа провайдера: settings — настройки сессии на этом ключе; env — окружение сессии;
  *  cache — сколько минут живёт кэш разговора у этого провайдера: сам он срока не называет (нет или 0 — срок неизвестен). */
 const KeyOpts = { settings: z.record(z.string(), z.unknown()).optional(), env: z.record(z.string(), z.string()).optional(), cache: z.number().nonnegative().optional() };
-/** Вид аккаунта — подписка, которую флот делит между сессиями лестницей: аккаунт Claude и аккаунт Antigravity. Имя вида — оно же вид его ключа флота
- *  и имя провайдера в документе сессии. */
-export const KINDS = [CLAUDE, GEMINI] as const;
+/** Вид аккаунта (ресурса) — подписка, которую флот делит между сессиями лестницей: аккаунт Claude, ChatGPT и Antigravity. Имя вида — оно же вид
+ *  его ключа флота и имя провайдера в документе сессии. */
+export const KINDS = [CLAUDE, CHATGPT, GEMINI] as const;
 export type AccountKind = (typeof KINDS)[number];
 export const isAccount = (protocol?: string | null): protocol is AccountKind => (KINDS as readonly string[]).includes(protocol ?? "");
 /** Канал аккаунта — группа моделей со своим счётом. У Claude: fable — сессии Fable, other — сессии обычных моделей; оба тратят одну неделю аккаунта,
- *  у Fable в ней свой потолок. У Antigravity: gemini — модели Gemini, 3p — модели Claude и GPT; у каждого канала своя неделя и свои пять часов. */
-export const CLAUDE_CHANNELS = ["fable", "other"] as const, GEMINI_CHANNELS = ["gemini", "3p"] as const;
-export const CHANNELS = [...CLAUDE_CHANNELS, ...GEMINI_CHANNELS] as const;
+ *  у Fable в ней свой потолок. У Antigravity: gemini — модели Gemini, 3p — модели Claude и GPT; у каждого канала своя неделя и свои пять часов.
+ *  У ChatGPT канал один — codex: все модели подписки тратят одну неделю и одни пять часов. */
+export const CLAUDE_CHANNELS = ["fable", "other"] as const, GEMINI_CHANNELS = ["gemini", "3p"] as const, CHATGPT_CHANNELS = ["codex"] as const;
+export const CHANNELS = [...CLAUDE_CHANNELS, ...GEMINI_CHANNELS, ...CHATGPT_CHANNELS] as const;
 export const Channel = z.enum(CHANNELS);
 export type Channel = z.infer<typeof Channel>;
 /** Вид аккаунта — таблица: его каналы. Режимы каналов, «все сюда», ручной порядок и подключение проектов от вида не зависят. */
-export const KIND_CHANNELS: Record<AccountKind, readonly Channel[]> = { claude: CLAUDE_CHANNELS, gemini: GEMINI_CHANNELS };
+export const KIND_CHANNELS: Record<AccountKind, readonly Channel[]> = { claude: CLAUDE_CHANNELS, chatgpt: CHATGPT_CHANNELS, gemini: GEMINI_CHANNELS };
+/** Вид аккаунта словами: провайдер подписки — для причин и подписей, одно на флот. */
+export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Antigravity" };
 /** Окна канала, имена — как у провайдера: five — пять часов, week — неделя; cap — свой потолок канала в неделе: его окно и доля недели
  *  (окно Fable — половина недели: заголовок fallback-percentage Claude). */
 export const WINDOWS: Record<Channel, { five: string; week: string; cap?: { name: string; share: number } }> = {
@@ -246,9 +251,31 @@ export const WINDOWS: Record<Channel, { five: string; week: string; cap?: { name
   other: { five: "five_hour", week: "seven_day" },
   gemini: { five: "gemini-5h", week: "gemini-weekly" },
   "3p": { five: "3p-5h", week: "3p-weekly" },
+  codex: { five: "codex-5h", week: "codex-weekly" },
 };
+/** Полоса ресурса — одно окно, которое тратится: name — имя окна; word — подпись; channel — канал, чьи сессии её тратят (его рычаг стоит у полосы);
+ *  five — пять часов этой полосы. Полосы вида — из таблиц каналов и окон: свой потолок канала (окно Fable) — своя полоса, неделя — своя;
+ *  у вида, где у каждого канала своя неделя (Antigravity), полоса на канал. Её зовут страница и служба плана. */
+export type Bar = { name: string; word: string; channel: Channel; five?: string };
+export function barsOf(kind: AccountKind): Bar[] {
+  const chans = KIND_CHANNELS[kind], weeks = [...new Set(chans.map((ch) => WINDOWS[ch].week))];
+  const caps = chans.filter((ch) => WINDOWS[ch].cap).map((ch): Bar => ({ name: WINDOWS[ch].cap!.name, word: CHANNEL_WORD[ch], channel: ch }));
+  return [...caps, ...weeks.map((name): Bar => {
+    const mine = chans.filter((ch) => WINDOWS[ch].week === name), ch = mine.find((x) => !WINDOWS[x].cap) ?? mine[0]!;
+    return { name, word: weeks.length === 1 ? "Неделя" : CHANNEL_WORD[ch], channel: ch, five: WINDOWS[ch].five };
+  })];
+}
+/** Имя ресурса — «вид/почта» одной строкой: ключ записи аккаунта (почта бывает общей у двух провайдеров). Формат знают только эти три функции;
+ *  вид из имени никто не разбирает — его называет запись. */
+export const resourceName = (kind: AccountKind, mail: string): string => `${kind}/${mail}`;
+/** Имя построено от этого вида: такое служба ключей принимает у новой записи аккаунта. */
+export const isResourceName = (name: string, kind: AccountKind): boolean => name.startsWith(`${kind}/`) && name.length > kind.length + 1;
+/** Имя ресурса → его почта: так её называет счёт провайдера. Имя прежнего вида — сама почта. */
+export const resourceMail = (name: string): string => name.slice(name.indexOf("/") + 1);
+/** Имя ресурса → подпись: почта до @. */
+export const resourceLabel = (name: string): string => resourceMail(name).split("@")[0]!;
 /** Канал словами — одно на флот. */
-export const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "обычные", gemini: "Gemini", "3p": "Claude и GPT" };
+export const CHANNEL_WORD: Record<Channel, string> = { fable: "Fable", other: "обычные", gemini: "Gemini", "3p": "Claude и GPT", codex: "GPT" };
 /** Имя окна лимита словами — для строк журнала: строится из таблицы окон. У аккаунта Claude окна общие для его каналов — без имени канала;
  *  свой потолок канала и окна каналов Antigravity называют канал. */
 export const LIMIT_WORD: Record<string, string> = Object.fromEntries(KINDS.flatMap((kind) => KIND_CHANNELS[kind].flatMap((ch) => {
@@ -257,7 +284,7 @@ export const LIMIT_WORD: Record<string, string> = Object.fromEntries(KINDS.flatM
 })));
 /** Канал, который тратит сессия с такой моделью, — одно правило на флот: им считают и машина, и страница. */
 export const channelOf = (model?: string | null, kind: AccountKind = CLAUDE): Channel =>
-  kind === GEMINI ? (/^gemini/i.test(model ?? "") ? "gemini" : "3p") : /fable/i.test(model ?? "") ? "fable" : "other";
+  kind === CHATGPT ? "codex" : kind === GEMINI ? (/^gemini/i.test(model ?? "") ? "gemini" : "3p") : /fable/i.test(model ?? "") ? "fable" : "other";
 /** Режим канала — ступень аккаунта в выборе сессии этого канала: off — выключен: сессии канала аккаунт не берут, идущий вызов машина обрывает;
  *  auto — по счёту; first — первым. Оба канала выключены — аккаунт выключен: ни одного вызова его токеном. */
 export const MODES = ["off", "auto", "first"] as const;
@@ -269,13 +296,17 @@ export const MODE_WORD: Record<ChannelMode, string> = { off: "выключен",
  *  переходят на этот аккаунт сразу — идущий вызов обрывается и повторяется здесь; ход, который не возобновился, получает «Продолжай». */
 export const ChannelUse = z.object({ mode: ChannelMode, pull: z.number().optional() });
 export type ChannelUse = z.infer<typeof ChannelUse>;
-export const Channels = z.object({ fable: ChannelUse.optional(), other: ChannelUse.optional(), gemini: ChannelUse.optional(), "3p": ChannelUse.optional() });
+export const Channels = z.object({ fable: ChannelUse.optional(), other: ChannelUse.optional(), gemini: ChannelUse.optional(), "3p": ChannelUse.optional(), codex: ChannelUse.optional() });
 /** Правка канала: новый режим и (или) «все сюда». */
 const ChannelSet = z.object({ mode: ChannelMode.optional(), pull: z.literal(true).optional() });
 export type Channels = z.infer<typeof Channels>;
-/** Куда подключён проект: к плану целиком (strategy — только аккаунты, которые ведёт стратегия подписок) либо только к названным аккаунтам Claude вне плана.
- *  Записи нет (и у сессии без проекта) — любой аккаунт. Пустой список без strategy снимает подключение. */
-export const ProjectRoute = z.object({ project: z.string(), accounts: z.array(z.string()), strategy: z.boolean().optional() });
+/** Пул — именованный набор ресурсов любого вида; ресурс может стоять в нескольких пулах. */
+export const Pool = z.object({ name: z.string().min(1), accounts: z.array(z.string()) });
+export type Pool = z.infer<typeof Pool>;
+/** Что дано проекту: all — все ресурсы флота; иначе pools — пулы поимённо («все» и пулы исключают друг друга). Записи нет (и у сессии без проекта) —
+ *  ничего: аккаунта сессия не получает. Прежняя запись — к плану целиком (strategy) либо к названным аккаунтам вне плана (accounts) — действует,
+ *  пока у проекта нет новой. Ни all, ни пулов, ни прежних полей — запись снята. */
+export const ProjectRoute = z.object({ project: z.string(), accounts: z.array(z.string()), strategy: z.boolean().optional(), all: z.literal(true).optional(), pools: z.array(z.string()).optional() });
 export type ProjectRoute = z.infer<typeof ProjectRoute>;
 /** Версия значения ключа — его хвост: так её называют список ключей и лестница (tail), и так же её считает машина по значению, которым ушёл вызов. */
 export const keyTail = (value: string): string => value.slice(-4);
@@ -287,6 +318,9 @@ export const Limit = z.object({
   name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number().optional(), fable: z.number().optional(),
   due: z.number().optional(), pace: z.number().optional(),
 });
+/** Тариф ресурса: 5x — половина недели и пяти часов тарифа 10x. */
+export const Tier = z.enum(["5x", "10x"]);
+export type Tier = z.infer<typeof Tier>;
 /** Ключ флота — провайдер: один ключ открывает весь каталог его моделей. protocol — вид его API: им говорят с моделями, о которых провайдер не сказал иного. */
 export const KeyRow = z.object({
   name: z.string(), protocol: Protocol, base: z.string().optional(), at: z.number(), tail: z.string(), ...KeyOpts,
@@ -294,6 +328,10 @@ export const KeyRow = z.object({
   channels: Channels.optional(),
   /** аккаунт Claude стоит в плане подписок: его берут сессии проектов, подключённых к плану; при равном счёте его берут раньше аккаунта вне плана */
   strategy: z.boolean().optional(),
+  /** метка «беречь Fable»: обычные модели не трогают остаток недели, который нужен окну Fable */
+  keep: z.literal(true).optional(),
+  /** тариф ресурса из счёта или ручной записи: от него ёмкость недели (10x — 10 единиц, 5x — 5) */
+  tier: Tier.optional(),
   /** у аккаунта Claude в плане: до какого часа оплачена подписка, мс. Кенсел нажат сразу после платежа — в этот час она кончается:
    *  к нему машины тратят лимит последней недели, после него аккаунт не берут, пока не записан новый платёж */
   paid: z.number().optional(),
@@ -319,12 +357,12 @@ export type LadderChannel = z.infer<typeof LadderChannel>;
  *  проектов, подключённых к плану; channels — каналы его вида. */
 export const LadderAccount = z.object({
   name: z.string(), kind: z.enum(KINDS), tail: z.string(), ok: z.boolean(), why: z.string().optional(), seenAt: z.number().nonnegative(), led: z.literal(true).optional(),
-  channels: z.object({ fable: LadderChannel.optional(), other: LadderChannel.optional(), gemini: LadderChannel.optional(), "3p": LadderChannel.optional() }),
+  channels: z.object({ fable: LadderChannel.optional(), other: LadderChannel.optional(), gemini: LadderChannel.optional(), "3p": LadderChannel.optional(), codex: LadderChannel.optional() }),
 });
 export type LadderAccount = z.infer<typeof LadderAccount>;
 /** Лестница аккаунтов флота — одним ответом по всем каналам и проектам: факты, из которых машина рассаживает сессии. Считает служба ключей из окон лимитов,
- *  режимов, ручного порядка и плана; сырых окон в ней нет. routes — к каким аккаунтам подключены проекты; at — час, на который она посчитана, мс. */
-export const Ladder = z.object({ at: z.number(), accounts: z.array(LadderAccount), routes: z.array(ProjectRoute) });
+ *  режимов, ручного порядка и плана; сырых окон в ней нет. routes — что дано проектам; pools — пулы ресурсов; at — час, на который она посчитана, мс. */
+export const Ladder = z.object({ at: z.number(), accounts: z.array(LadderAccount), routes: z.array(ProjectRoute), pools: z.array(Pool).optional() });
 export type Ladder = z.infer<typeof Ladder>;
 /** Лестница — только машине: её читает посредник при открытии канала с Host, по слову «изменилось» и в час ближайшего «закрыт до». */
 export const keysLadder = request("keys.ladder", {
@@ -345,13 +383,18 @@ export const keysLimits = request("keys.limits", {
   output: Ladder,
 });
 export const keysList = request("keys.list", {
-  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты Claude (protocol claude, имя — почта), аккаунты Antigravity (protocol gemini) и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта — channels (режим каждого канала: у Claude — fable и other, у Antigravity — gemini и 3p; off — выключен, auto — по счёту, first — первым). order — ручной порядок траты аккаунтов; routes — к каким аккаунтам подключены проекты. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
+  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты (ресурсы) Claude, ChatGPT и Antigravity (protocol claude, chatgpt, gemini; имя — «вид/почта») и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта — channels (режим каждого канала: у Claude — fable и other, у ChatGPT — codex, у Antigravity — gemini и 3p; off — выключен, auto — по счёту, first — первым), keep — метка «беречь Fable», tier — тариф. pools — пулы ресурсов; routes — что дано проектам: all — все ресурсы, pools — пулы поимённо; order — ручной порядок траты аккаунтов. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
   /** order — ручной порядок траты аккаунтов Claude: имена, первым тратится первый; не назван — порядок считает машина по отставанию от темпа */
-  input: Empty, output: z.object({ keys: z.array(KeyRow), order: z.array(z.string()).optional(), /** куда подключены проекты */ routes: z.array(ProjectRoute).optional() }),
+  input: Empty, output: z.object({ keys: z.array(KeyRow), order: z.array(z.string()).optional(), /** что дано проектам */ routes: z.array(ProjectRoute).optional(), /** пулы ресурсов */ pools: z.array(Pool).optional() }),
 });
 export const keysRoute = request("keys.route", {
-  owner: "keys", target: "service", admin: true, tool: "Подключить проект к аккаунтам Claude: strategy: true — к плану подписок целиком (сессии проекта выбирают только аккаунты, которые ведёт стратегия); иначе accounts — имена аккаунтов вне плана, только их выбирают сессии проекта; пустой список без strategy — снять подключение: любой аккаунт. Сессии проекта переходят со следующего вызова модели.", example: {"project":"site","accounts":["a@b.c"]},
-  input: ProjectRoute, output: Done,
+  owner: "keys", target: "service", admin: true, tool: "Что дано проекту: all: true — все ресурсы флота; иначе pools — имена пулов (сессия выбирает ресурс своего вида из всех пулов проекта разом). Ничего не названо — запись снята: сессии проекта аккаунта не получают, как и сессии без проекта. Прежняя запись (strategy: true — к плану подписок целиком; accounts — названные аккаунты вне плана) действует, пока у проекта нет новой. Сессии проекта переходят со следующего вызова модели.", example: {"project":"site","pools":["main"]},
+  input: ProjectRoute.extend({ accounts: z.array(z.string()).optional() }), output: Done,
+});
+/** Пул ресурсов одной записью: имя и состав. drop — пул удалён и снят у проектов; проект, у которого пулов не осталось, остаётся без записи. */
+export const keysPool = request("keys.pool", {
+  owner: "keys", target: "service", admin: true, tool: "Записать пул ресурсов: name — имя пула, accounts — имена его ресурсов (аккаунтов любого вида; ресурс может стоять в нескольких пулах). drop: true — удалить пул: он снимается у проектов. Проектам пулы даёт keys_route.", example: {"name":"main","accounts":["claude/a@b.c"]},
+  input: z.object({ name: z.string().trim().min(1), accounts: z.array(z.string()).default([]), drop: z.literal(true).optional() }), output: Done,
 });
 /** Порядок траты аккаунтов Claude одной записью: names — ручной порядок, первым тратится первый; null — порядок считает машина. */
 export const keysOrder = request("keys.order", {
@@ -361,8 +404,8 @@ export const keysOrder = request("keys.order", {
 /** value не задан — правятся только свойства уже записанного ключа. */
 export const keysSet = request("keys.set", {
   owner: "keys", target: "service", admin: true,
-  tool: "Записать ключ флота: name — имя (у аккаунта Claude — почта), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Antigravity: его записывает tools/fleet/key-gemini.ts), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у Antigravity — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
-  input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional(), gemini: ChannelSet.optional(), "3p": ChannelSet.optional() }).optional(), ...KeyOpts }), output: Done,
+  tool: "Записать ключ флота: name — имя (у аккаунта — «вид/почта»: claude/a@b.c), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Antigravity: его записывает tools/fleet/key-gemini.ts; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у ChatGPT — codex, у Antigravity — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём; keep — метка «беречь Fable»; tier — тариф (5x, 10x; null — снять). rename — новое имя записи: ключ со своими настройками, окнами, пулами и маршрутами переезжает на него.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
+  input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional(), gemini: ChannelSet.optional(), "3p": ChannelSet.optional(), codex: ChannelSet.optional() }).optional(), /** метка «беречь Fable» */ keep: z.boolean().optional(), /** тариф ресурса; null — снять */ tier: Tier.nullable().optional(), /** новое имя записи */ rename: z.string().trim().min(1).optional(), ...KeyOpts }), output: Done,
 });
 /** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; family — семейство (группа в списке); window — окно контекста, токены;
  *  protocol — каким API с ней говорить: что объявил о модели провайдер, иначе — вид ключа. */
@@ -370,7 +413,7 @@ export const Model = z.object({ id: z.string(), name: z.string().optional(), fam
 export type Model = z.infer<typeof Model>;
 /** Каталог моделей провайдера: служба спрашивает провайдера на каждый запрос и копии не держит. name — имя ключа; claude — каталог Claude по токену любого аккаунта. */
 export const keysModels = request("keys.models", {
-  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота, claude или gemini (модели аккаунтов Antigravity). В ответе точные имена моделей для документа сессии (key и model), семейство, окно контекста и протокол.", example: {"name":"claude"}, reads: true,
+  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt или gemini (модели аккаунтов Antigravity). В ответе точные имена моделей для документа сессии (key и model), семейство, окно контекста и протокол.", example: {"name":"claude"}, reads: true,
   input: z.object({ name: z.string() }), output: z.object({ models: z.array(Model) }),
 });
 /** Предложение списка моделей: провайдер и модель каталога. */
@@ -543,9 +586,9 @@ export function manualRank(a: Pick<AccountSeen, "strategy">, name: string, order
 }
 
 /** Лестница флота на час now — из записей хозяина окон: аккаунты по имени, каналы каждого — по его виду. */
-export function ladderOf(accounts: Record<string, AccountSeen>, order: string[] | undefined, routes: ProjectRoute[], now: number): Ladder {
+export function ladderOf(accounts: Record<string, AccountSeen>, order: string[] | undefined, routes: ProjectRoute[], pools: Pool[], now: number): Ladder {
   return {
-    at: now, routes,
+    at: now, routes, pools,
     accounts: Object.keys(accounts).sort().map((name) => {
       const a = accounts[name]!, rank = manualRank(a, name, order);
       return {
@@ -560,21 +603,42 @@ export function ladderOf(accounts: Record<string, AccountSeen>, order: string[] 
 export const routeAllows = (route: Pick<ProjectRoute, "accounts" | "strategy"> | undefined, name: string, led: boolean): boolean =>
   !route || (route.strategy ? led : !led && route.accounts.includes(name));
 
-/** Строки лестницы под канал и проект одной сессии — вход общего сравнения (chooseAccount, steerAccount, orderAccounts): аккаунты с этим каналом,
- *  открытые её проекту; у сессии без проекта и у проекта без подключения — любой. Подключение проекта действует внутри вида аккаунта: из названных
- *  аккаунтов в счёт идут только аккаунты с этим каналом, план ведёт только аккаунты Claude; ни того ни другого — подключения для этой сессии нет. */
-export function ladderRungs(ladder: Ladder, channel: Channel, project?: string): Rung[] {
-  const named = project === undefined ? undefined : ladder.routes.find((r) => r.project === project);
-  const mine = named && { accounts: named.accounts.filter((n) => ladder.accounts.some((a) => a.name === n && a.channels[channel])), strategy: !!named.strategy && (CLAUDE_CHANNELS as readonly Channel[]).includes(channel) };
-  const route = mine && (mine.strategy || mine.accounts.length) ? mine : undefined;
+/** Строки лестницы под канал — все аккаунты флота с этим каналом, без отбора по проекту: порядок строк экрана. */
+export function channelRungs(ladder: Ladder, channel: Channel): Rung[] {
   return ladder.accounts.flatMap((a) => {
     const c = a.channels[channel];
-    if (!c || !routeAllows(route, a.name, !!a.led)) return [];
+    if (!c) return [];
     return [{
       account: a.name, mode: c.mode, pressure: c.pressure, ...(c.rank !== undefined ? { rank: c.rank } : {}), ...(c.behind ? { behind: true as const } : {}),
       ...(a.led ? { led: true as const } : {}), ...(c.until !== undefined ? { until: c.until } : {}),
     }];
   });
+}
+
+/** Что дано проекту сессии — слово отбора: all — все ресурсы; pools — ресурсы его пулов; old — прежняя запись (план или названные аккаунты);
+ *  none — у сессии нет проекта либо у проекта нет записи. */
+export type Grant = { kind: "all" } | { kind: "pools"; names: Set<string> } | { kind: "old"; route: ProjectRoute } | { kind: "none" };
+export function grantOf(ladder: Pick<Ladder, "routes" | "pools">, project?: string): Grant {
+  const r = project === undefined ? undefined : ladder.routes.find((x) => x.project === project);
+  if (!r) return { kind: "none" };
+  if (r.all) return { kind: "all" };
+  // пулы проекта разом: ресурс из двух его пулов в отборе один
+  if (r.pools) return { kind: "pools", names: new Set((ladder.pools ?? []).filter((p) => r.pools!.includes(p.name)).flatMap((p) => p.accounts)) };
+  return { kind: "old", route: r };
+}
+
+/** Строки лестницы под канал и проект одной сессии — вход общего сравнения (chooseAccount, steerAccount): кандидаты сессии — ресурсы с её каналом
+ *  из объединения пулов её проекта без повторов; проекту даны все — все. Сессия без проекта и проект без записи кандидатов не имеют.
+ *  Прежняя запись проекта действует как раньше, внутри вида аккаунта: из названных аккаунтов в счёт идут только аккаунты с этим каналом, план ведёт
+ *  только аккаунты Claude; ни того ни другого — любой аккаунт с этим каналом. */
+export function ladderRungs(ladder: Ladder, channel: Channel, project?: string): Rung[] {
+  const grant = grantOf(ladder, project), rungs = channelRungs(ladder, channel);
+  if (grant.kind === "none") return [];
+  if (grant.kind === "all") return rungs;
+  if (grant.kind === "pools") return rungs.filter((r) => grant.names.has(r.account));
+  const mine = { accounts: grant.route.accounts.filter((n) => rungs.some((r) => r.account === n)), strategy: !!grant.route.strategy && (CLAUDE_CHANNELS as readonly Channel[]).includes(channel) };
+  const route = mine.strategy || mine.accounts.length ? mine : undefined;
+  return rungs.filter((r) => routeAllows(route, r.account, !!r.led));
 }
 /* ===== Аккаунты флота для страницы и сессий: окна, срок и темп — итог правила службы ===== */
 

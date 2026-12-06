@@ -97,8 +97,9 @@ export function countTokens(res: ServerResponse, anth: Json, creds: Creds): void
 /** Часы такта ping: их даёт тот, кто везёт вызов. */
 export type Ticker = { setInterval(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void };
 
-/** Вызов модели Meta. gap — что перевод не знает: строкой в журнал; clock — часы для такта ping. Ответ — текст отказа, если вызов кончился отказом. */
-export async function messages(res: ServerResponse, anth: Json, creds: Creds, signal: AbortSignal, gap: (why: string) => void, clock: Ticker): Promise<string | undefined> {
+/** Вызов модели Meta. gap — что перевод не знает: строкой в журнал; clock — часы для такта ping; heard — каждый ответ провайдера: статус и заголовки.
+ *  Ответ — текст отказа, если вызов кончился отказом. */
+export async function messages(res: ServerResponse, anth: Json, creds: Creds, signal: AbortSignal, gap: (why: string) => void, clock: Ticker, heard?: (status: number, headers: Record<string, string | string[] | undefined>) => void): Promise<string | undefined> {
   /** Отказ — claude конвертом Anthropic; его текст — вызывающему, в строку журнала. */
   const refuse = (e: ReturnType<typeof anthropicError>, headers?: Record<string, string>): string => (sendJson(res, e.status, e.body, headers), e.body.error.message);
   let meta;
@@ -145,6 +146,7 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
         tr.error = { message: why };
         break;
       }
+      heard?.(up.status, up.headers);
       if (up.status < 200 || up.status >= 300) {
         const text = await textOf(up).catch(() => "");
         const e = mapUpstreamError(up.status, text, roundBody, creds);

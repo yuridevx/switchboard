@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { proxySessions } from "@sb/protocol";
 import { T0, until, type Stand } from "../stand/index.ts";
-import { A, ask, B, by, changed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session } from "./kit.ts";
+import { A, ALL, ask, B, by, changed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session } from "./kit.ts";
 
 const HOUR = 3_600_000;
 /** Вызов сессии от двери до ответа: каким аккаунтом он пришёл к провайдеру. */
@@ -104,5 +104,45 @@ describe("рассадка", () => {
     expect(await call(s, secrets[0]!)).toBe(B);
     await until(() => frames(host, "proxy.called").length === 3, "итоги трёх вызовов");
     expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: B, why: "новая сессия" }]);
+  });
+
+  // слово владельца 6 дек.: «сессия может получить ресурс аккаунт только внутри проекта»; пункт 4 решения «Ресурсы и план»: слово причины называет проект и вид
+  it("сессия без проекта и сессия проекта без отметок аккаунта не получают: отказ и место «ждёт» со словом причины — проект и вид; проекту дали все ресурсы — посредник сажает сам", async () => {
+    const free = session(S1, "free@laptop", { project: undefined }), bare = session(S2, "bare@laptop", { project: "bare" });
+    const { s, host, secrets } = await model([rung(A)], [free, bare]);
+    const why = async (secret: string) => { const r = await ask(s, secret); return [r.status, ((await r.json()) as { error: { message: string } }).error.message]; };
+    expect(await why(secrets[0]!)).toEqual([429, expect.stringContaining("у сессии нет проекта: аккаунт Claude получает только сессия проекта")]);
+    expect(await why(secrets[1]!)).toEqual([429, expect.stringContaining("проекту bare не дано ни одного ресурса: аккаунт Claude")]);
+    await until(() => frames(host, "proxy.seat").length === 2, "места «ждёт» двух сессий");
+    expect(s.provider.seen).toHaveLength(0);
+    expect(frames(host, "proxy.seat").map((f) => (f as { serial: string }).serial)).toEqual([S1, S2]);
+    // назначение пришло: лестница сменилась — ждавшая сессия проекта посажена без её вызова; сессия без проекта ждёт дальше
+    fleetOf(s, [rung(A)], [...ALL, { project: "bare", accounts: [], all: true }]);
+    await changed(s, host, "keys");
+    await until(() => frames(host, "proxy.seat").length === 3, "место после назначения");
+    expect(frames(host, "proxy.seat")[2]).toEqual({ serial: S2, account: A, why: "аккаунт открылся" });
+  });
+
+  // пункт 4 решения «Ресурсы и план»: кандидаты — ресурсы вида сессии из объединения пулов её проекта без повторов
+  it("сессия выбирает из всех пулов проекта разом: аккаунт вне его пулов не берётся, хотя он теснее; в пулах нет аккаунта её вида — отказ называет проект и вид", async () => {
+    const gpt = session(S2, "gpt@laptop", { pair: { key: "chatgpt", model: "gpt-6.2-astra", protocol: "chatgpt" } });
+    const { s, host, secrets } = await model([rung(A), rung(B, { pressure: 9 })], [session(S1, "site@laptop"), gpt], []);
+    fleetOf(s, [rung(A), rung(B, { pressure: 9 })], [{ project: "site", accounts: [], pools: ["main", "night"] }], [{ name: "main", accounts: [A] }, { name: "night", accounts: [A] }]);
+    await changed(s, host, "keys");
+    expect(await call(s, secrets[0]!)).toBe(A);
+    const r = await ask(s, secrets[1]!);
+    expect([r.status, ((await r.json()) as { error: { message: string } }).error.message]).toEqual([429, expect.stringContaining("у проекта site нет аккаунтов ChatGPT в его пулах")]);
+  });
+
+  // решение сессии дизайна 6 дек.: запись аккаунта переезжает на имя «вид/почта» (keys.set rename) — место сессии названо именем
+  it("аккаунт переименован: место на прежнем имени не переносится — следующий вызов выбирает заново, причина — «прежний аккаунт выбыл»", async () => {
+    const { s, host, secret } = await model([rung(A)]);
+    expect(await call(s, secret)).toBe(A);
+    const renamed = "claude/a@fleet.test";
+    fleetOf(s, [rung(renamed)]);
+    await changed(s, host, "keys");
+    expect(await call(s, secret)).toBe(renamed);
+    await until(() => frames(host, "proxy.called").length === 2, "итоги двух вызовов");
+    expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: A, why: "новая сессия" }, { serial: S1, account: renamed, why: "прежний аккаунт выбыл" }]);
   });
 });

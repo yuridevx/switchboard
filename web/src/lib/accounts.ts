@@ -44,9 +44,9 @@ export const WARN = 0.7, BAD = 0.9;
 export const limitTone = (used: number): "teal" | "orange" | "red" => (used > BAD ? "red" : used > WARN ? "orange" : "teal");
 
 /** Вид аккаунта словом — заголовок его секции. */
-export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", gemini: "Gemini" };
+export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini" };
 /** Вход не принят, а причины служба не назвала. */
-const REFUSED: Record<AccountKind, string> = { claude: "Claude не принял токен", gemini: "Google не принял вход" };
+const REFUSED: Record<AccountKind, string> = { claude: "Claude не принял токен", chatgpt: "ChatGPT не принял вход", gemini: "Google не принял вход" };
 
 /** Строки экрана аккаунтов: по ключу флота на аккаунт любого вида; числа, годность и порядок — от службы ключей; негодный вход — в конце. */
 export function columns(keys: KeyRow[], accounts: Account[]): Column[] {

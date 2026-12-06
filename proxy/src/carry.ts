@@ -4,7 +4,7 @@
 // Тела ответа он не читает; у отказа провайдера читает причину — она идёт в строку журнала и в итог вызова.
 // Каждый вызов кончается кадром proxy.called: аккаунт в нём — тот, которым вызов действительно ушёл.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { ANTIGRAVITY, CLAUDE, GEMINI, isAccount, keyTail, proxyCalled, READ_MS, Refusal, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
+import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, keyTail, proxyCalled, READ_MS, Refusal, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
 import type { Answered, Sent, Verdict } from "./answer.ts";
 import type { Channel } from "./channel.ts";
 import type { enter } from "./dialect.ts";
@@ -96,6 +96,11 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
   }
   const accountRoute = async (name: string, kind: AccountKind): Promise<Omit<Route, "fly">> => {
     const v = await o.keys.take(name);
+    // аккаунт ChatGPT: вызов переводится, как у ключа провайдера, — токен идёт ключом перевода; адрес бэкенда подписки — поле записи
+    if (kind === CHATGPT) {
+      if (!v.base) throw new Refusal("no_key", `${name}: у аккаунта ChatGPT не записан адрес`);
+      return { to: v.base, protocol: kind, account: name, kind, key: v.value, name, tail: v.tail };
+    }
     return { to: v.base ?? (kind === GEMINI ? ANTIGRAVITY.base : ANTHROPIC), protocol: kind, account: name, kind, token: v.value, tail: v.tail };
   };
 
@@ -116,7 +121,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         const route = await accountRoute(d.account, pair.key);
         d.commit();
         // у Antigravity модель называет сам вызов; на пути Claude модели Claude идут как есть, чужое имя (вызов, начатый до смены модели) — на модель пары
-        return { ...route, fly: o.seats.fly(d.account, s.serial), ...(pair.key === CLAUDE && asked && !asked.startsWith(CLAUDE_NAME) ? { model: pair.model } : {}) };
+        return { ...route, fly: o.seats.fly(d.account, s.serial), ...(pair.key === CLAUDE && asked && !asked.startsWith(CLAUDE_NAME) ? { model: pair.model } : {}), ...(pair.key === CHATGPT ? { model: pair.model, ...(pair.window ? { window: pair.window } : {}) } : {}) };
       } catch (e) {
         // значение аккаунта не прочитано: в этом вызове он пропущен, место сессии не меняется
         o.log.warn("keys", { account: d.account, callsign: s.callsign, word: (e as Refusal).word ?? "offline", why: `значение ${d.account} не прочитано: ${say(e)}` });
@@ -202,8 +207,14 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           const label = meta ? "Meta" : (route.name ?? "провайдер");
           if (!call) return refuse("not_supported", `${req.method} ${path}: у ${label} только /v1/messages`);
           const creds = { key: route.key ?? "", base: chatgpt ? route.to.replace(/\/+$/, "") : versioned(route.to), version: meta ? await muse(route.to) : "", dialect: meta ? ("meta" as const) : chatgpt ? ("chatgpt" as const) : ("openai" as const), author: `${route.name ?? ""}/${route.model ?? ""}`, label, ...(route.window ? { window: route.window } : {}) };
-          const refused = await messages(res, call, creds, signal, (why) => o.log.info("gap", { ...whose, why }), ticker);
-          o.log[res.statusCode < 400 ? "info" : "warn"]("call", { ...whose, ...line(res.statusCode, o.now() - t1, refused), key: route.name });
+          /** последний ответ провайдера этому вызову: у аккаунта его заголовки несут окна лимитов */
+          let last: { status: number; headers: Answered["headers"] } | undefined;
+          const refused = await messages(res, call, creds, signal, (why) => o.log.info("gap", { ...whose, why }), ticker, (status, headers) => (last = { status, headers }));
+          if (route.account && last) {
+            // ответ уже у программы модели: вердикт «следующий аккаунт» исполнит её повтор — он выберет место по лестнице, где закрытие названо
+            await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: last.status, headers: last.headers, waited: true, line: line(res.statusCode, o.now() - t1, refused) });
+            if (res.statusCode < 400 && s) o.seats.touch(s.serial, route.account);
+          } else o.log[res.statusCode < 400 ? "info" : "warn"]("call", { ...whose, ...line(res.statusCode, o.now() - t1, refused), key: route.name });
           return called(res.statusCode, refused);
         }
         const sent = out ? out.bytes : plain;
