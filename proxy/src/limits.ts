@@ -29,6 +29,13 @@ function codex(h: Headers, at: number): Record<string, LimitWindow> {
 const READ: Record<AccountKind, (h: Headers, at: number) => Record<string, LimitWindow>> = { claude, chatgpt: codex, gemini: () => ({}) };
 export const read = (kind: AccountKind, h: Headers, at: number): Record<string, LimitWindow> => READ[kind](h, at);
 
+/** Закрывает ли аккаунт окно, названное выбранным в успешном ответе, — по виду. ChatGPT отвечает и сверх 100 % (факт дев-флота 6 дек.),
+ *  а пробы, которая поправила бы запись, у него нет: его закрывает отказ провайдера, а не число в ответе. */
+const SPENT_CLOSES: Record<AccountKind, boolean> = { claude: true, chatgpt: false, gemini: true };
+/** Окна ответа, которые идут службе: из успешного ответа — без выбранных, если у этого вида они аккаунт не закрывают; из отказа — все. */
+export const told = (kind: AccountKind, windows: Record<string, LimitWindow>, ok: boolean): Record<string, LimitWindow> =>
+  ok && !SPENT_CLOSES[kind] ? Object.fromEntries(Object.entries(windows).filter(([, w]) => w.used < 1)) : windows;
+
 /** Окна из заголовков ответа Claude. У ответа без заголовков лимитов (count_tokens) окон нет. */
 function claude(h: Headers, at: number): Record<string, LimitWindow> {
   const out: Record<string, LimitWindow> = {};

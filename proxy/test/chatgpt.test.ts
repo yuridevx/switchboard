@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { T0, until } from "../stand/index.ts";
 import { read } from "../src/limits.ts";
 import { ROUND_MS } from "../src/probe.ts";
-import { ask, asked, frames, model, rung, S1, sent, session } from "./kit.ts";
+import { ALL, ask, asked, by, frames, model, reply, rung, S1, sent, session } from "./kit.ts";
 
 const KEY = "gpt", MODEL = "gpt-6.2-astra", SID = "9d0c7f3e-1111-4222-8333-444455556666";
 const DAY = 86_400_000;
@@ -148,5 +148,70 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
     await call(1, FULL);
     expect(spent()).toMatchObject([{ level: "warn", account: G, callsign: "gpt@laptop", windows: ["codex-weekly"], headers: FULL }]);
     expect(spent()[0]!.headers).toEqual(FULL);
+  });
+
+  /** Сессия вида chatgpt на аккаунтах лестницы; вызов номер n бэкенд закрывает этим статусом и заголовками. */
+  async function resource(accounts = [rung(G, {}, { kind: "chatgpt" })]) {
+    const made = await model(accounts, [session(S1, "gpt@laptop", { pair: { key: "chatgpt", model: MODEL, protocol: "chatgpt", window: 272_000 } })]);
+    for (const a of accounts) made.s.fleet.values[a.name] = { value: `tok:${a.name}:${a.tail}`, protocol: "chatgpt", base: `${made.s.provider.base}/backend-api/codex` };
+    const call = async (n: number, headers: Record<string, string>) => {
+      const res = ask(made.s, made.secret, { body: JSON.stringify({ model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "привет" }] }) });
+      const q = await sent(made.s, n);
+      q.res.writeHead(200, { "content-type": "text/event-stream", ...headers }).end();
+      await res;
+      await until(() => frames(made.host, "proxy.called").length === n + 1, "итог вызова");
+      return by(q);
+    };
+    return { ...made, call };
+  }
+  const WEEK_FULL = { ...HEADERS, "x-codex-primary-used-percent": "100" };
+  const limits = (s: Awaited<ReturnType<typeof resource>>["s"]) => asked(s, "keys.limits").map((a) => a.input);
+
+  // чьё: слово тикета «успешный ответ ChatGPT не закрывает аккаунт» — решение сессии дизайна «Ресурсы и план», то же основание, что у
+  // закреплённого «Ответивший аккаунт не закрыт»; факт дев-флота 6 дек.: ответ 200 с неделей 100 % закрыл аккаунт до 10 дек.
+  it("ответ 200 с неделей 100 %: выбранное окно службе не сообщается — следующий вызов сессии идёт тем же аккаунтом", async () => {
+    const { s, host, call } = await resource();
+    expect(await call(0, { "x-codex-primary-used-percent": "100", "x-codex-primary-window-minutes": "10080", "x-codex-primary-reset-at": String(RESET_WEEK) })).toBe(G);
+    expect(await call(1, WEEK_FULL)).toBe(G);
+    // второй ответ назвал ещё и пять часов — службе ушли только они
+    await until(() => asked(s, "keys.limits").length === 1, "пять часов сообщены службе");
+    expect(limits(s)).toEqual([{ name: G, limits: [{ name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }], ok: true }]);
+    expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: G, why: "новая сессия" }]);
+  });
+
+  it("ответ 200 с неделей 100 % и пятью часами 40 %: пять часов сообщены, недели в сообщении нет", async () => {
+    const { s, call } = await resource();
+    await call(0, { ...WEEK_FULL, "x-codex-secondary-used-percent": "40" });
+    await until(() => asked(s, "keys.limits").length === 1, "окна сообщены службе");
+    expect(limits(s)).toEqual([{ name: G, limits: [{ name: "codex-5h", used: 0.4, resets: RESET_5H * 1000, at: T0 }], ok: true }]);
+  });
+
+  it("отказ 429 с неделей 100 %: окно сообщено службе, аккаунт закрыт до часа сброса — повтор вызова идёт следующим аккаунтом", async () => {
+    const G2 = "chatgpt/fox@fleet.test", first = rung(G, { pressure: 2 }, { kind: "chatgpt" }), second = rung(G2, {}, { kind: "chatgpt" });
+    const { s, host, secret, call } = await resource([first, second]);
+    // час сброса недели — впереди часов стенда
+    const resets = T0 + 3_600_000, REFUSED = { ...WEEK_FULL, "x-codex-primary-reset-at": String(resets / 1000) };
+    // служба отвечает на сообщение об отказе свежей лестницей: аккаунт закрыт до сброса недели
+    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [rung(G, { pressure: 2, until: resets }, { kind: "chatgpt" }), second], routes: ALL });
+    // вызов ChatGPT переводится: отказ уже у программы модели, следующий аккаунт получает её повтор
+    const res = ask(s, secret, { body: JSON.stringify({ model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "привет" }] }) });
+    expect(by(await reply(s, 0, 429, REFUSED, '{"error":{"type":"usage_limit_reached"}}'))).toBe(G);
+    expect((await res).status).toBe(429);
+    await until(() => frames(host, "proxy.called").length === 1, "итог отказа");
+    expect(await call(1, {})).toBe(G2);
+    expect(limits(s)).toEqual([{ name: G, limits: [{ name: "codex-weekly", used: 1, resets, at: T0 }, { name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }] }]);
+    expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: G, why: "новая сессия" }, { serial: S1, account: G2, why: "лимит" }]);
+  });
+
+  // чьё: код — поведение Claude прежнее: число в успешном ответе закрывает его аккаунт
+  it("Claude: ответ 200 с неделей 100 % — окно сообщено службе, как раньше", async () => {
+    const C = "c@fleet.test", resets = T0 + 3_600_000;
+    const { s, host, secret } = await model([rung(C)]);
+    const res = ask(s, secret);
+    await reply(s, 0, 200, { "anthropic-ratelimit-unified-7d-utilization": "1", "anthropic-ratelimit-unified-7d-reset": String(resets / 1000) });
+    expect((await res).status).toBe(200);
+    await until(() => frames(host, "proxy.called").length, "итог вызова");
+    await until(() => asked(s, "keys.limits").length === 1, "окна сообщены службе");
+    expect(limits(s)).toEqual([{ name: C, limits: [{ name: "seven_day", used: 1, resets, at: T0 }], ok: true }]);
   });
 });
