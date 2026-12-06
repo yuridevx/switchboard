@@ -76,7 +76,29 @@ describe("лестница аккаунтов — служба ключей", ()
     good(await limits(s, A, [], { dead: { tail: "aaaa", project: "site" } }));
     const after = await tickets();
     expect(after.length).toBe(before + 1);
-    expect(JSON.stringify(((await s.ask("ticket.list", { ticket: after[0]!.id })).result as { tickets: Ticket[] }).tickets[0])).toContain(`${A}: провайдер не принял вход аккаунта`);
+    expect(JSON.stringify(((await s.ask("ticket.list", { ticket: after[0]!.id })).result as { tickets: Ticket[] }).tickets[0])).toContain(`${A}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; замените токен во «Флоте»`);
+  });
+
+  // чьё: факт — прод, 5 дек.: Anthropic отказывает аккаунту с кончившейся подпиской 403 «OAuth authentication is currently not allowed for this organization.»;
+  // совет «замените токен» для него неверен (тикет «причина словами провайдера», дизайн «Ресурсы и план»)
+  it("4а · «вход умер» со словами провайдера: why ресурса — эти слова и в лестнице, и в account.list; событие называет их и совета «замените токен» не даёт; новый вход снимает причину вместе с отметкой", async () => {
+    const WORDS = "OAuth authentication is currently not allowed for this organization.";
+    const { s } = await appliedFleet({ project: "site", posts: { lead: { at: "@laptop", cwd: "~/work/lead", key: "claude", model: "claude-opus-5-5", for: "1d" } }, on: [{ name: "account", title: "Вход аккаунта умер", to: "lead" }], kinds: [], places: [], tags: [] });
+    await accounts(s, [A]);
+    const tickets = async () => ((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets;
+    const listed = async () => (good(await s.ask("account.list", {})) as { accounts: Array<{ name: string; ok: boolean; why?: string }> }).accounts.find((a) => a.name === A)!;
+    const before = (await tickets()).length;
+    expect(of(good(await limits(s, A, [], { dead: { tail: "aaaa", project: "site", why: WORDS } })), A)).toMatchObject({ ok: false, why: WORDS });
+    expect(await listed()).toMatchObject({ ok: false, why: WORDS });
+    const after = await tickets();
+    expect(after.length).toBe(before + 1);
+    const text = JSON.stringify(((await s.ask("ticket.list", { ticket: after[0]!.id })).result as { tickets: Ticket[] }).tickets[0]);
+    expect(text).toContain(WORDS);
+    expect(text).not.toContain("замените");
+    await s.ask("keys.set", { name: A, protocol: "claude", value: "sk-ant-oat01-new-bbbb" });
+    const fresh = await listed();
+    expect(fresh.ok).toBe(true);
+    expect(fresh.why).toBeUndefined();
   });
 
   // чьё: слово пользователя 3 дек. (живой случай: пробы обновляли неделю, пяти часов не называли) — правило перенесено из машины в службу

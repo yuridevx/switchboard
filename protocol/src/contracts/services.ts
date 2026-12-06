@@ -372,13 +372,14 @@ export const keysLadder = request("keys.ladder", {
  *  Служба хранит по окну последнее по времени at; так машины не пробуют аккаунт, о котором флот уже знает свежее. Только машине.
  *  ok — окна пришли в успешном ответе аккаунта: пять часов, записанные выбранными, но в таком ответе не названные, уже не выбраны.
  *  credits — остаток кредитов сверх подписки, как его назвал этот ответ (ChatGPT): число ресурса, службе идёт вместе с окнами.
- *  dead — «вход умер»: провайдер не принял значение версии tail (отказ старой версии новую не закрывает); project — проект сессии, чей это был вызов.
+ *  dead — «вход умер»: провайдер не принял значение версии tail (отказ старой версии новую не закрывает); project — проект сессии, чей это был вызов;
+ *  why — причина словами провайдера: текст его отказа, если он его назвал.
  *  Ответ — свежая лестница: закрытие аккаунта машина узнаёт из ответа на своё же сообщение об отказе. */
 export const keysLimits = request("keys.limits", {
   owner: "keys", target: "service", machineOnly: true,
   input: z.object({
     name: z.string(), limits: z.array(z.object({ name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number() })),
-    ok: z.literal(true).optional(), credits: z.number().optional(), dead: z.object({ tail: z.string(), project: z.string().optional() }).optional(),
+    ok: z.literal(true).optional(), credits: z.number().optional(), dead: z.object({ tail: z.string(), project: z.string().optional(), why: z.string().optional() }).optional(),
   }),
   output: Ladder,
 });
