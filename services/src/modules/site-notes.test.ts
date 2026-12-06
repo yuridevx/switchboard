@@ -11,6 +11,7 @@ const CS = "design@laptop", YURI = "~yuri@example.com";
 const signs = (n: Note[]) => n.map((x) => x.sign).sort();
 const LINE = "Уворот не прерывает удар, который уже начат: игрок видит замах до конца и получает урон в срок.";
 const TEXTY = [LINE, LINE.replace("Уворот", "Рывок"), LINE.replace("Уворот", "Прыжок"), LINE.replace("Уворот", "Блок")].map((l) => `<p>${l}</p>`).join("");
+const LONG = "Перекат длится дольше замаха, и окно неуязвимости кончается раньше анимации: игрок считает, что ушёл, а удар всё ещё идёт по нему.";
 const NODE = `<svg viewBox="0 0 360 120"><g data-tip="Сессия кладёт страницу, запись отвечает замечаниями."><rect width="100" height="40"/><text>запись</text></g></svg>`;
 const page = (body: string) => `<!doctype html><html><head><title>Отчёт</title><style>p { margin: 0 }</style></head><body>${body}</body></html>`;
 
@@ -24,7 +25,29 @@ describe("меры страницы сайта", () => {
     const notes = await siteNotes(page(`<section data-block id="why">${NODE}${TEXTY}</section><section data-block id="proof">${NODE}<details><summary>данные</summary>${TEXTY}</details></section>`), "index.html");
     expect(notes).toHaveLength(1);
     expect(notes[0]).toMatchObject({ sign: "текст", block: "why" });
-    expect(notes[0]!.text).toMatch(/страница index\.html, блок «why»: 3\d\d знаков текста при 6 на рисунке/);
+    expect(notes[0]!.text).toMatch(/^страница index\.html, блок «why»: вне рисунка 3\d\d знаков, мера 300 — убери или сверни \d\d: /);
+  });
+
+  // чьё: замер аналитика 3–6 дек. (замечание «текст» исправляют 85 из 162: автор не знает, сколько убрать, и у блока нет рисунка)
+  it("«текст» у блока с рисунком: число «убрать» — знаки вне рисунка минус мера, путь — в подписи и пояснения узлов, названо начало самого длинного абзаца", async () => {
+    const [n] = await siteNotes(page(`<section data-block id="why">${NODE}<p>Коротко.</p>${TEXTY}<p>${LONG}</p></section>`), "index.html");
+    const [, out, cut] = n!.text.match(/вне рисунка (\d+) знаков, мера 300 — убери или сверни (\d+): /)!;
+    expect(Number(cut)).toBe(Number(out) - 300);
+    expect(Number(out)).toBe(("Коротко." + TEXTY.replace(/<\/?p>/g, "") + LONG).length);
+    expect(n!.text).toContain("перенеси смысл в подписи и пояснения узлов рисунка");
+    expect(n!.text).not.toContain("нет рисунка");
+    expect(n!.text).toContain(`Держит блок: «${LONG.slice(0, 40)}…»`);
+    expect(n!.text).not.toContain("\n");
+  });
+
+  it("«текст» у блока без рисунка: сказано, что рисунка нет, и кратчайший путь — оставить до меры, остальное свернуть; после такой правки замечания нет", async () => {
+    const [n] = await siteNotes(page(`<section data-block id="three">${TEXTY}<p>${LONG}</p></section>`), "index.html");
+    const [, out, cut] = n!.text.match(/вне рисунка (\d+) знаков, мера 300 — убери или сверни (\d+): /)!;
+    expect(Number(cut)).toBe(Number(out) - 300);
+    expect(n!.text).toContain("у блока нет рисунка: оставь на виду одну-две строки сути (до 300 знаков), остальное сверни в <details>");
+    expect(n!.text).not.toContain("пояснения узлов");
+    expect(n!.text).toContain(`Держит блок: «${LONG.slice(0, 40)}…»`);
+    expect(await siteNotes(page(`<section data-block id="three"><p>${LINE}</p><details><summary>подробно</summary>${TEXTY}<p>${LONG}</p></details></section>`), "index.html")).toEqual([]);
   });
 
   it("«таблица» на виду — замечание; та же таблица в свёрнутых доказательствах — нет", async () => {
