@@ -150,6 +150,27 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
     expect(spent()[0]!.headers).toEqual(FULL);
   });
 
+  // чьё: слово тикета «писать на перемену»; факт прода 6 дек. — 17 строк warn за 80 с от двух сессий, по строке на вызов, при неделе 100 %;
+  // остаток кредитов (x-codex-credits-balance 49909 → 49886 за те же 80 с) — «числом ресурса, а не строкой журнала на каждый вызов»
+  it("серия ответов 200 с неделей 100 % — строка account.spent одна; окно открылось и выбрано снова — вторая; остаток кредитов идёт службе числом вместе с окнами", async () => {
+    const { s, call } = await resource();
+    const spent = () => s.journal.filter((l) => l.msg === "account.spent");
+    const full = (balance: string, five = "12") => ({ ...WEEK_FULL, "x-codex-secondary-used-percent": five, "x-codex-credits-balance": balance });
+    await call(0, full("49909"));
+    await call(1, full("49900"));
+    await call(2, full("49886", "13"));
+    expect(spent().length).toBe(1);
+    // кредиты сами сообщения не вызывают: второй ответ с прежними окнами службе не шёл, третий — с новым числом пяти часов и своим остатком
+    await until(() => asked(s, "keys.limits").length === 2, "окна и кредиты сообщены службе");
+    expect(limits(s).map((i) => i.credits)).toEqual([49909, 49886]);
+    // неделя сброшена — состояние сменилось молча; выбрана снова — новая строка
+    await call(3, HEADERS);
+    expect(spent().length).toBe(1);
+    await call(4, full("49000"));
+    await call(5, full("48990"));
+    expect(spent().length).toBe(2);
+  });
+
   /** Сессия вида chatgpt на аккаунтах лестницы; вызов номер n бэкенд закрывает этим статусом и заголовками. */
   async function resource(accounts = [rung(G, {}, { kind: "chatgpt" })]) {
     const made = await model(accounts, [session(S1, "gpt@laptop", { pair: { key: "chatgpt", model: MODEL, protocol: "chatgpt", window: 272_000 } })]);

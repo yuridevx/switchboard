@@ -36,6 +36,12 @@ const SPENT_CLOSES: Record<AccountKind, boolean> = { claude: true, chatgpt: fals
 export const told = (kind: AccountKind, windows: Record<string, LimitWindow>, ok: boolean): Record<string, LimitWindow> =>
   ok && !SPENT_CLOSES[kind] ? Object.fromEntries(Object.entries(windows).filter(([, w]) => w.used < 1)) : windows;
 
+/** Остаток кредитов сверх подписки из заголовков ответа — число ресурса: его называет только ChatGPT. Заголовка нет — числа нет. */
+export const credits = (kind: AccountKind, h: Headers): number | undefined => {
+  const v = kind === "chatgpt" ? one(h, "x-codex-credits-balance") : undefined;
+  return v && Number.isFinite(Number(v)) ? Number(v) : undefined;
+};
+
 /** Окна из заголовков ответа Claude. У ответа без заголовков лимитов (count_tokens) окон нет. */
 function claude(h: Headers, at: number): Record<string, LimitWindow> {
   const out: Record<string, LimitWindow> = {};

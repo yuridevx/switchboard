@@ -145,3 +145,18 @@ describe("пулы ресурсов и отбор кандидатов сесс�
     expect(await s.ask("keys.set", { name: A, protocol: "claude", tier: "20x" })).toMatchObject({ ok: false });
   });
 });
+
+// чьё: слово тикета «остаток кредитов нести числом ресурса»; факт прода 6 дек. — ChatGPT отвечает при неделе 100 % за кредиты
+describe("остаток кредитов — число ресурса", () => {
+  it("кредиты из сообщения машины видны числом у аккаунта в account.list — последнее названное; у аккаунта, о котором их не называли, поля нет; с аккаунтом число уходит", async () => {
+    const s = await fleet();
+    const credits = async (name: string) => good<{ accounts: Array<{ name: string; credits?: number }> }>(await s.ask("account.list", {}, "kanya1")).accounts.find((a) => a.name === name)!;
+    good(await s.ask("keys.limits", { name: G, limits: [{ name: "codex-5h", used: 0.12, at: Date.now() }], ok: true, credits: 49909 }, "klaptop"));
+    good(await s.ask("keys.limits", { name: G, limits: [], ok: true, credits: 49886 }, "klaptop"));
+    expect(await credits(G)).toMatchObject({ credits: 49886 });
+    expect("credits" in (await credits(A))).toBe(false);
+    good(await s.ask("keys.remove", { name: G }));
+    good(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-0" }));
+    expect("credits" in (await credits(G))).toBe(false);
+  });
+});
