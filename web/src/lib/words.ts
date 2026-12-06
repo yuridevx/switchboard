@@ -16,7 +16,7 @@ export const SAY: Record<string, string> = {
   too_long: "Разговор не входит в окно модели", no_history: "Записей разговора нет", talk_gap: "В разговоре не хватает записей",
   stopped: "Остановлено", sdk_error: "Ошибка Claude", model_refused: "Провайдер не принял модель", waiting: "Сессия ждёт ответа", not_text: "Нужен текст",
   // аккаунты и ключи
-  led: "Аккаунт ведёт план", bad_bill: "Счёт не распознан",
+  bad_bill: "Счёт не распознан",
   no_account: "Нет годного аккаунта", no_proxy: "Посредник машины не на связи", no_accounts: "Аккаунтов нет", bad_code: "Код не подошёл", catalog_failed: "Каталог моделей не получен", key_required: "Назовите провайдера", model_required: "Назовите модель", no_model: "Такой модели у провайдера нет", many_models: "Подходит несколько моделей",
   account_dir_busy: "Папка аккаунта занята", slot_dir_busy: "Папка входа занята", refresh_locked: "Вход обновляется другим процессом", no_key: "Такого ключа нет", rate_limit: "Лимит исчерпан",
   upstream: "Провайдер модели отказал", muse_version: "Версия Muse не получена", rules_unavailable: "Правила прокси не прочитаны", bad_rule: "Правило не разобрано", check_failed: "Проверка не прошла",

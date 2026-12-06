@@ -237,10 +237,9 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
           onToken={(c) => setForm({ account: c.name })} onRemove={(c) => void drop(c)} />
         <Page name="account" opened={!!form} onClose={() => setForm(null)} title={form?.account ? `Токен ${resourceMail(form.account)}` : "Новый аккаунт Claude"}>{form && <TokenForm account={form.account} onDone={() => (setForm(null), void refresh())} />}</Page>
       </>}
-      {/* час платежа Claude: пока запись срока стоит у признака «в плане», платёж ставит и его */}
       {part === "plan" && <PlanPage cols={cols} plans={strategy.data?.accounts ?? []} admin={admin} scale={view.scale} shift={view.shift} onView={(scale, shift) => setView({ scale, shift })}
         onBill={(file) => void bill(file)}
-        onPaid={async (c, since) => (await act(strategySet, { account: c.name, on: true, since })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}
+        onPaid={async (c, since) => (await act(strategySet, { account: c.name, since })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}
       {part === "providers" && <Providers keys={(keys.data?.keys ?? []).filter((k) => !isAccount(k.protocol))} machines={online} refresh={refresh} />}
     </Stack>
   );

@@ -6,7 +6,6 @@ import {
 import type { Ev } from "./convo.ts";
 
 export type MockCtx = {
-  /** ручной порядок траты аккаунтов */ spend: { order: string[] | null };
   now: () => number; T: number; ME: string; MY_ADDR: string;
   machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; people: PersonRow[]; projects: Project[]; passes: PassRow[]; devices: DeviceRow[];
   keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[]; /** сессия архива идёт: по её постоянному номеру, как у архива */ liveOf(a: ArchSession): boolean;
@@ -61,7 +60,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     { name: "опыты", accounts: E("dev", "edge", "docs", "pay", "ext", "sup", "work", "chatgpt/team@example.com") },
   ];
   /** что дано проекту: все ресурсы или пулы поимённо; у «Бота» записи нет — его сессии ресурса не получают */
-  const routes: ProjectRoute[] = [{ project: "site", accounts: [], pools: ["основной"] }, { project: "infra", accounts: [], pools: ["основной", "ночной"] }, { project: "research", accounts: [], pools: ["опыты"] }, { project: "sb", accounts: [], all: true }];
+  const routes: ProjectRoute[] = [{ project: "site", pools: ["основной"] }, { project: "infra", pools: ["основной", "ночной"] }, { project: "research", pools: ["опыты"] }, { project: "sb", all: true }];
   const { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, ledger, obs } = c;
   const online = (m: string) => machines[m]?.online === true;
 
@@ -137,9 +136,9 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     }),
 
     /* аккаунты и ключи */
-    "keys.list": () => ({ keys, ...(c.spend.order ? { order: c.spend.order } : {}), ...(routes.length ? { routes } : {}), pools }),
+    "keys.list": () => ({ keys, ...(routes.length ? { routes } : {}), pools }),
     // что дано проекту: все ресурсы либо пулы поимённо; ни того ни другого — запись снята
-    "keys.route": (f) => { const i = routes.findIndex((r) => r.project === f.project); if (i >= 0) routes.splice(i, 1); if (f.all) routes.push({ project: f.project, accounts: [], all: true }); else if (f.pools?.length) routes.push({ project: f.project, accounts: [], pools: f.pools }); return {}; },
+    "keys.route": (f) => { const i = routes.findIndex((r) => r.project === f.project); if (i >= 0) routes.splice(i, 1); if (f.all) routes.push({ project: f.project, all: true }); else if (f.pools?.length) routes.push({ project: f.project, pools: f.pools }); return {}; },
     // пул одной записью; удалённый пул снимается у проектов: проект, у которого пулов не осталось, остаётся без записи
     "keys.pool": (f) => {
       const i = pools.findIndex((x) => x.name === f.name);
@@ -150,7 +149,6 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       else pools.push({ name: f.name, accounts: f.accounts ?? [] });
       return {};
     },
-    "keys.order": (f) => ((c.spend.order = f.names), {}),
     // каталог служба не хранит: спрашивает провайдера на каждый запрос
     "keys.models": (f) => {
       // каталог вида — по входу любого его аккаунта
@@ -173,7 +171,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
         const merged = (ch: Channel) => ({ mode: f.channels?.[ch]?.mode ?? was[ch]?.mode ?? ("auto" as const), ...(f.channels?.[ch]?.pull ? { pull: now() } : was[ch]?.pull ? { pull: was[ch]!.pull } : {}) });
         const channels = Object.fromEntries(chans.map((ch) => [ch, merged(ch)]));
         // срок токена — у аккаунта Claude: год от записи значения
-        const next = { name: f.name, protocol: kind, at: k?.at ?? now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, channels, ...(k?.strategy ? { strategy: k.strategy } : {}), ...(kind === CLAUDE ? { expires: f.value ? now() + 365 * DAY : k!.expires } : {}) };
+        const next = { name: f.name, protocol: kind, at: k?.at ?? now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, channels, ...(kind === CLAUDE ? { expires: f.value ? now() + 365 * DAY : k!.expires } : {}) };
         if (k) Object.assign(k, next);
         else keys.push(next);
         // метка «беречь Fable» и тариф — свойства записи аккаунта

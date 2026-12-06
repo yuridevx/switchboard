@@ -29,7 +29,6 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   mine().filter((k) => k.protocol === CLAUDE).forEach((k) => {
     const r = resets(k.name, barsOf(CLAUDE).at(-1)!.name), i = PHASE.indexOf(who(k.name));
     if (!r || i < 0) return;
-    k.strategy = true;
     if (["lab", "crm"].includes(who(k.name))) return;
     const n = next(r, now());
     k.paid = who(k.name) === "ops" ? n - WEEK + BURN - 3 * DAY - WEEK : n + (i % 4) * WEEK - WEEK + BURN;
@@ -59,9 +58,10 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
       return (!paid || !pay ? lay(r, a, b) : [...lay(r, a, Math.min(paid, b)), ...lay(r, pay, addMonth(pay))]).filter((w) => w.to > from && w.from < to);
     };
     const lanes: PlanLane[] = bars.map((b) => ({ name: b.name, windows: lane(resets(name, b.name)) }));
-    return { account: name, kind, on: !!k?.strategy, lanes, ...(paid ? { paid } : {}), ...(pay ? { pay } : {}), ...(bill ? { bill } : {}) };
+    return { account: name, kind, lanes, ...(paid ? { paid } : {}), ...(pay ? { pay } : {}), ...(bill ? { bill } : {}) };
   };
-  /** Запись подписки ресурса — из счёта или руками: у Claude тариф 5x или 10x идёт в ресурс, аккаунту в плане запись называет «оплачено до». */
+  /** Запись подписки ресурса — из счёта или руками: у Claude тариф 5x или 10x идёт в ресурс; запись, чей период ещё идёт, называет «оплачено до»,
+   *  если срока нет или он раньше конца периода. */
   const record = (name: string, rec: Omit<Bill, "account" | "by">) => {
     const k = keys.find((x) => x.name === name)!, was = bills.get(name);
     if (was && rec.start < was.start) throw new Refusal("stale", `у ресурса ${name} действует запись с началом периода ${was.start} — позже этой (${rec.start}): запись не принята`);
@@ -69,25 +69,27 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     const bill: Bill = { account: name, ...rec, by: c.ME };
     bills.set(name, bill);
     if (k.protocol === CLAUDE) k.tier = rec.tier as "5x" | "10x";
-    const paid = k.protocol === CLAUDE && k.strategy ? billPaid(bill) : undefined;
+    const end = k.protocol === CLAUDE ? billPaid(bill) : 0;
+    const paid = end > now() && (k.paid === undefined || k.paid < end) ? end : undefined;
     if (paid) k.paid = paid;
     c.changed("keys");
     moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: name, kind: "plan", text: `${who(name)}: ${rec.invoice ? `счёт ${rec.invoice}` : "границы подписки"} · ${rec.start} — ${rec.end} · ${rec.tier} · ${rec.amount} ${rec.currency} · ${c.ME}` } as LogRow);
-    return { bill, ...(paid ? { paid } : {}) };
+    return { bill, ...(k.paid ? { paid: k.paid } : {}) };
   };
 
   return {
     "strategy.get": (f) => ({ accounts: mine().map((k) => planOf(k.name, k.protocol as AccountKind, f.from, f.to)) }),
-    // две формы: границы подписки руками — ресурсу любого вида; час платежа аккаунта Claude — оплачено до того же числа следующего месяца
+    // две формы: границы подписки руками — ресурсу любого вида; час платежа — только аккаунту Claude: оплачено до того же часа следующего месяца
     "strategy.set": (f) => {
       const k = mine().find((x) => x.name === f.account);
       if (!k) throw new Refusal("not_found", `ресурса ${f.account} у флота нет`);
       if (f.start !== undefined) return (record(k.name, { tier: f.tier, start: f.start, end: f.end, amount: f.amount, currency: f.currency }), {});
-      if (k.protocol !== CLAUDE) throw new Refusal("not_found", `аккаунта Claude ${f.account} у флота нет: в плане стоит только он`);
-      if (f.on) k.strategy = true; else (delete k.strategy, delete k.paid);
-      const until = f.on && f.since ? addMonth(f.since) : undefined;
-      if (until) k.paid = until;
-      moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.account, kind: "plan", text: `${who(k.name)}: ${!f.on ? "вне плана" : until ? `оплачено до ${new Date(until).toLocaleString("ru", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : "в плане"} · ${c.ME}` } as LogRow);
+      if (f.since === undefined) throw new Refusal("bad_input", "одним вызовом одно: границы подписки — start, end, tier, amount и currency вместе; либо час платежа аккаунта Claude — since");
+      if (k.protocol !== CLAUDE) throw new Refusal("bad_input", `${f.account} — ресурс вида ${k.protocol}: час платежа записывается только аккаунту Claude — цикл «платёж и кенсел» есть только у него`);
+      const until = addMonth(f.since);
+      k.paid = until;
+      c.changed("keys");
+      moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.account, kind: "plan", text: `${who(k.name)}: оплачено до ${new Date(until).toLocaleString("ru", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${c.ME}` } as LogRow);
       return {};
     },
     // счёт: продавец в тексте называет вид ресурса, почта — ресурс этого вида; мок берёт номер и тариф, период начинается сегодня — человек только что заплатил

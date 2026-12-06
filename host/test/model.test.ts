@@ -50,7 +50,7 @@ const row = (cs = CS) => st!.link.rows(cs).at(-1)!.row as any;
 const journal = (msg: string) => st!.journal().filter((l) => l.msg === msg) as any[];
 const serial = (cs = CS) => st!.kernel.sessions.get(cs)!.rec.serial;
 /** Запись сессии у модуля в хранилище. */
-const kept = (cs = CS) => (st!.stored(MODEL_MODULE).sessions[cs] ?? {}) as { seat?: { account: string; at: number; held?: true }; wait?: number; broken?: true };
+const kept = (cs = CS) => (st!.stored(MODEL_MODULE).sessions[cs] ?? {}) as { seat?: { account: string; at: number }; wait?: number; broken?: true };
 /** Строка сессии в последнем снимке, который получил посредник. */
 const shot = (cs = CS) => st!.proxy.sessions?.find((x) => x.callsign === cs) as ProxySession | undefined;
 /** Сессия занята ходом: её вызов модели идёт. */
@@ -132,16 +132,16 @@ describe("место сессии от посредника", () => {
   });
 
   // чьё: слово пользователя 11 нояб. — после подмены Host своё поднимается из хранилища; договор: место из снимка — для посредника, который о сессии не знает
-  it("Host и посредник перезапущены: место сессии — с часом привязки и «переведена человеком» — уходит новому посреднику в первом снимке", async () => {
+  it("Host и посредник перезапущены: место сессии — с часом привязки — уходит новому посреднику в первом снимке", async () => {
     await fleet();
     const { s } = await st!.open("site", claude(OPUS));
-    st!.proxy.seat({ serial: s.rec.serial, account: A, held: true });
-    await until(() => kept().seat?.held, "место в записи сессии");
+    st!.proxy.seat({ serial: s.rec.serial, account: A });
+    await until(() => kept().seat?.account === A, "место в записи сессии");
     const at = kept().seat!.at, home = st!.home, was = s.rec.serial;
     await st!.stop();
     await fleet({ home });
     await until(() => st!.kernel.sessions.get(CS)?.state === "idle", "site поднята новым Host");
-    expect(st!.proxy.of("proxy.sessions")[0]).toMatchObject({ sessions: [{ serial: was, callsign: CS, seat: { account: A, at, held: true } }] });
+    expect(st!.proxy.of("proxy.sessions")[0]).toMatchObject({ sessions: [{ serial: was, callsign: CS, seat: { account: A, at } }] });
     expect(row().account).toBe(A);
   });
 

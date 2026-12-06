@@ -48,12 +48,12 @@ describe("кадр «изменилось» страницам: хозяева �
       expect(s.pages()).toEqual(from(o.module));
     });
 
-  it("ключи: порядок, подключение проекта и удаление — по кадру; выкладка сборки — кадр страницам рядом с «план изменился» службам машин", async () => {
+  it("ключи: пул, что дано проекту и удаление — по кадру; выкладка сборки — кадр страницам рядом с «план изменился» службам машин", async () => {
     const s = stand();
     await s.ask("keys.set", { name: "claude/owl@example.com", protocol: "claude", value: "sk-ant-oat01-owl-aaaa" });
     await s.ask("builds.upload", { build: 412, files: FILES });
     s.pages();
-    for (const [type, input] of [["keys.order", { names: ["claude/owl@example.com"] }], ["keys.route", { project: "site", accounts: ["claude/owl@example.com"] }], ["keys.remove", { name: "claude/owl@example.com" }]] as const) {
+    for (const [type, input] of [["keys.pool", { name: "main", accounts: ["claude/owl@example.com"] }], ["keys.route", { project: "site", pools: ["main"] }], ["keys.remove", { name: "claude/owl@example.com" }]] as const) {
       expect(await s.ask(type, input), type).toMatchObject({ ok: true });
       expect(s.pages(), type).toEqual(from("keys"));
     }

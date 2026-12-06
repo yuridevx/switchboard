@@ -36,8 +36,8 @@ export type MockOptions = { now?: () => number; live?: boolean; latency?: number
 const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   fleet: ["invite", "redeem", "consent", "revoke", "people.set", "people.remove", "project.set", "project.remove"],
   prefs: ["prefs.set"],
-  // место аккаунта в плане подписок — запись ключей: о нём говорят они
-  keys: ["keys.set", "keys.remove", "keys.route", "keys.pool", "keys.order", "strategy.set"],
+  // срок оплаты и запись подписки ресурса — запись ключей: о них говорят они
+  keys: ["keys.set", "keys.remove", "keys.route", "keys.pool", "strategy.set"],
   strategy: ["strategy.bill"],
   github: ["github.setup", "repos.set"],
   rewrite: ["rewrite.set"],
@@ -273,12 +273,12 @@ export function createMock(o: MockOptions = {}) {
   startLive("wing@laptop", "поиск вызовов");
 
   /* ===== Остальные записи ===== */
-  // числа как у Claude: неделя целиком и окно Fable; у недели — доля Fable в ней и запас для него (у аккаунта с флагом «беречь Fable»).
+  // числа как у Claude: неделя целиком и окно Fable; у недели — запас для Fable (у аккаунта с флагом «беречь Fable»).
   // fable и other — сколько недели потратили Fable и остальные модели.
   const CAP = 0.5;
   const lim = (fable: number, other: number, days = 3.2): Account["limits"] => {
     const week = Math.min(1, fable + other);
-    return [{ name: "seven_day", used: week, fable, resets: T + days * DAY, at: T - 2 * MIN }, { name: "seven_day_overage_included", used: Math.min(1, fable / CAP), resets: T + days * DAY, at: T - 2 * MIN }];
+    return [{ name: "seven_day", used: week, resets: T + days * DAY, at: T - 2 * MIN }, { name: "seven_day_overage_included", used: Math.min(1, fable / CAP), resets: T + days * DAY, at: T - 2 * MIN }];
   };
   const MORE = ["lab", "core", "dev", "qa", "docs", "sales", "ml", "data", "edge", "bot", "pay", "crm", "ext", "sup", "awesomeprojectmain", "awesomeprojectnight"];
   const acct = (name: string, fable: number, other: number, days: number, more: Partial<Account> = {}): Account => ({ name, kind: CLAUDE, ok: true, limits: lim(fable, other, days), ...more });
@@ -946,13 +946,12 @@ export function createMock(o: MockOptions = {}) {
           const seen: AccountSeen = { ok: mine.ok, kind, ...(k.channels ? { channels: k.channels } : {}), ...(k.keep ? { keep: true } : {}), ...(k.paid !== undefined ? { paid: k.paid } : {}), limits: Object.fromEntries(limits.map((l) => [l.name, { used: l.used, resets: l.resets ?? 0, at: l.at ?? T }])) };
           return { ...mine, kind, limits: accountLimits(seen, now()) };
         })
-          // строки вида — рядом, в порядке траты: ручной порядок, иначе «первым», дальше — по давлению: остаток на оставшиеся часы
+          // строки вида — рядом, в порядке траты: «первым», дальше — по давлению: остаток на оставшиеся часы
           .sort((x, y) => {
-            const rank = (n: string) => { const i = spend.order?.indexOf(n) ?? -1; return i < 0 ? 1e9 : i; };
             const tier = (a: typeof x) => ({ off: -1, auto: 0, first: 1 })[keys.find((k) => k.name === a.name)?.channels?.[LEAD[a.kind]]?.mode ?? "auto"];
             const week = (a: typeof x) => a.limits.find((l) => l.name === WINDOWS[LEAD[a.kind]].week);
             const need = (a: typeof x) => ((1 - (week(a)?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, (week(a)?.due ?? 0) - now());
-            return KINDS.indexOf(x.kind) - KINDS.indexOf(y.kind) || (spend.order ? rank(x.name) - rank(y.name) : tier(y) - tier(x) || need(y) - need(x));
+            return KINDS.indexOf(x.kind) - KINDS.indexOf(y.kind) || tier(y) - tier(x) || need(y) - need(x);
           }),
       };
     },
@@ -1039,9 +1038,7 @@ export function createMock(o: MockOptions = {}) {
   };
 
   // запросы экранов (пропуска, аккаунты, профили, архив, правила, наблюдение) — в screens.ts: ложатся поверх прежних
-  /** ручной порядок траты аккаунтов: одна запись у службы ключей; машина по ней ставит строки ответа */
-  const spend: { order: string[] | null } = { order: null };
-  const screenCtx = { spend, now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, liveOf, places, prefs, ledger, obs, archPoints, journal, talk, talkOf, emit, need, mach, sess, delta, changed, setRow, row };
+  const screenCtx = { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, liveOf, places, prefs, ledger, obs, archPoints, journal, talk, talkOf, emit, need, mach, sess, delta, changed, setRow, row };
   Object.assign(H, screenHandlers(screenCtx), strategyHandlers(screenCtx));
   // запросы второй итерации экранов — поверх: iter2.ts
   Object.assign(H, iter2Handlers(screenCtx, { ...H }));

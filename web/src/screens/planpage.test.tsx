@@ -179,7 +179,7 @@ describe("экран «План»: полосы и окна", () => {
     const NOW = Date.now(), from = NOW - 60 * HOUR, to = from + 7 * DAY;
     remap({
       "account.list": (r: { accounts: Account[] }) => ({ accounts: r.accounts.map((a) => (a.name !== E("work") ? a : { ...a, limits: [{ name: WEEK, used, resets: to, due: to, pace: 0.9, ...more }, { name: FABLE, used: 0.1, resets: to }] })) }),
-      "strategy.get": (r: { accounts: PlanAccount[] }) => ({ accounts: r.accounts.map((p) => (p.account !== E("work") ? p : { account: p.account, kind: p.kind, on: false, lanes: [{ name: FABLE, windows: [{ from, to }] }, { name: WEEK, windows: [{ from: from - 7 * DAY, to: from }, { from, to }, { from: to, to: to + 7 * DAY }] }] })) }),
+      "strategy.get": (r: { accounts: PlanAccount[] }) => ({ accounts: r.accounts.map((p) => (p.account !== E("work") ? p : { account: p.account, kind: p.kind, lanes: [{ name: FABLE, windows: [{ from, to }] }, { name: WEEK, windows: [{ from: from - 7 * DAY, to: from }, { from, to }, { from: to, to: to + 7 * DAY }] }] })) }),
     });
     return { from, to, NOW };
   };
@@ -360,7 +360,7 @@ describe("экран «План»: оплата", () => {
     fireEvent.click(info().querySelector('[data-act="paid-now"]')!);
     await waitFor(() => expect(called(spy, strategySet)).toHaveLength(1));
     const sent = called(spy, strategySet)[0];
-    expect(sent).toMatchObject({ account: p.account, on: true });
+    expect(sent).toMatchObject({ account: p.account });
     expect(sent.since).toBeGreaterThanOrEqual(t0);
     expect(sent.since).toBeLessThanOrEqual(Date.now());
     await waitFor(() => expect(paidWord(p.account)!.textContent).not.toBe(before));
@@ -382,7 +382,7 @@ describe("экран «План»: оплата", () => {
     await waitFor(() => expect(save().disabled).toBe(false));
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.click(save());
-    await waitFor(() => expect(called(spy, strategySet)).toEqual([{ account: E("lab"), on: true, since: Date.parse(text) }]));
+    await waitFor(() => expect(called(spy, strategySet)).toEqual([{ account: E("lab"), since: Date.parse(text) }]));
     await waitFor(() => expect(paidWord(E("lab"))!.textContent).toMatch(/^до \d/));
     expect(mark(E("lab"), "cancel")).toBeTruthy();
   });

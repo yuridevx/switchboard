@@ -7,7 +7,7 @@ import { chooseAccount, contract, keysLadder, keysLimits, ladderRungs, orderAcco
 const S = "s-0a1b2c3d-0000-4000-8000-000000000001", R = "r-0a1b2c3d-0000-4000-8000-000000000002";
 const A = "a@example.com", B = "b@example.com", C = "c@example.com";
 const pair = { key: "claude", model: "claude-fable-5-2", protocol: "claude", window: 1_000_000 };
-const session = { serial: S, callsign: "site@laptop", project: "site", harness: "claude", pair, seat: { account: A, at: 5, held: true } };
+const session = { serial: S, callsign: "site@laptop", project: "site", harness: "claude", pair, seat: { account: A, at: 5 } };
 const takes = (schema: { safeParse(v: unknown): { success: boolean } }, v: unknown) => schema.safeParse(v).success;
 
 describe("канал Host ↔ посредник: семь сообщений", () => {
@@ -64,10 +64,10 @@ describe("канал Host ↔ посредник: семь сообщений", 
 
 describe("лестница аккаунтов: keys.ladder и ответ keys.limits — одна схема", () => {
   const ladder = {
-    at: 100, routes: [{ project: "site", accounts: [A] }, { project: "plan", accounts: [], strategy: true }],
+    at: 100, routes: [{ project: "site", pools: ["main", "night"] }, { project: "lab", all: true }], pools: [{ name: "main", accounts: [A] }, { name: "night", accounts: [A] }],
     accounts: [
-      { name: A, kind: "claude", tail: "…9f3a", ok: true, seenAt: 90, channels: { fable: { mode: "first", rank: 0, pressure: 1.2, hotUntil: 300, pull: 80 }, other: { mode: "auto", pressure: 0.4, until: 500, kept: true } } },
-      { name: B, kind: "gemini", tail: "…11aa", ok: false, why: "вход не принят", seenAt: 0, led: true, channels: { gemini: { mode: "off", pressure: 0, until: 0 } } },
+      { name: A, kind: "claude", tail: "…9f3a", ok: true, seenAt: 90, channels: { fable: { mode: "first", pressure: 1.2, hotUntil: 300, pull: 80 }, other: { mode: "auto", pressure: 0.4, until: 500, kept: true } } },
+      { name: B, kind: "gemini", tail: "…11aa", ok: false, why: "вход не принят", seenAt: 0, channels: { gemini: { mode: "off", pressure: 0, until: 0 } } },
     ],
   };
   it("годная лестница проходит обе схемы; ввод лестницы пуст", () => {
@@ -75,14 +75,13 @@ describe("лестница аккаунтов: keys.ladder и ответ keys.li
     expect(takes(keysLadder.output, ladder)).toBe(true);
     expect(takes(keysLadder.input, {})).toBe(true);
   });
-  // чьё: код — модуль аккаунтов Host (askOf): подключение проекта считается только по аккаунтам вида сессии
-  it("подключение проекта действует внутри вида аккаунта: сессии Antigravity проекта, подключённого к аккаунтам Claude или к плану, открыт любой её аккаунт", () => {
+  // решение совета «Ресурсы и план» (пункт 4): ресурс сессия получает только через проект
+  it("кандидаты сессии — ресурсы её канала из пулов её проекта, ресурс двух пулов — один раз; проекту даны все — все; проект без записи и сессия без проекта — никого", () => {
     const names = (channel: Channel, project?: string) => ladderRungs(ladder as Ladder, channel, project).map((r) => r.account);
     expect(names("fable", "site")).toEqual([A]);
-    expect(names("gemini", "site")).toEqual([B]);
-    expect(names("gemini", "plan")).toEqual([B]);
-    // план ведёт аккаунты Claude: аккаунт вне плана сессии проекта плана закрыт
-    expect(names("fable", "plan")).toEqual([]);
+    expect(names("gemini", "site")).toEqual([]);
+    expect(names("gemini", "lab")).toEqual([B]);
+    expect([names("fable", "bot"), names("fable")]).toEqual([[], []]);
   });
   it("негодная: без часа расчёта, без версии значения, без свежести окон, чужой вид, чужой режим, давление не числом, «закрыт запасом» не признаком, час «остынет в» не числом", () => {
     const [a] = ladder.accounts;
@@ -103,23 +102,15 @@ describe("лестница аккаунтов: keys.ladder и ответ keys.li
 
 describe("выбор аккаунта: одно правило над фактами лестницы", () => {
   const rung = (account: string, p: Partial<Rung> = {}): Rung => ({ account, mode: "auto", pressure: 1, ...p });
-  // чьё: слово пользователя 1 дек. — ручной порядок аккаунтов сильнее счёта
-  it("ручной порядок сильнее занятости: первый в порядке берётся и занятым, и с меньшим давлением", () => {
-    const rungs = [rung(A, { rank: 0, pressure: 0.3 }), rung(B, { rank: 1, pressure: 3 }), rung(C, { pressure: 5 })];
-    expect(chooseAccount(rungs, { [A]: 6 }).account).toBe(A);
-    expect(orderAccounts(rungs, { [A]: 6 })).toEqual([A, B, C]);
-  });
   // чьё: код — счёт pressure² / (1 + тёплые)
-  it("при равном автоматическом приоритете занятость меняет победителя; без тёплых — при равном счёте аккаунт под планом", () => {
+  it("при равном автоматическом приоритете занятость меняет победителя; режим «первым» сильнее счёта", () => {
     const rungs = [rung(A, { pressure: 2 }), rung(B, { pressure: 1.5 })];
     expect(chooseAccount(rungs).account).toBe(A);
     // 2² / (1 + 1) = 2 против 1,5² = 2,25
     const busy = chooseAccount(rungs, { [A]: 1 });
     expect(busy.account).toBe(B);
     expect(busy.candidates.map((c) => [c.account, c.warm, c.score])).toEqual([[A, 1, 2], [B, 0, 2.25]]);
-    expect(chooseAccount([rung(A), rung(B, { led: true })]).account).toBe(B);
-    // режим «первым» сильнее и счёта, и ручного порядка
-    expect(chooseAccount([rung(A, { rank: 0, pressure: 9 }), rung(B, { mode: "first", pressure: 0.1 })]).account).toBe(B);
+    expect(chooseAccount([rung(A, { pressure: 9 }), rung(B, { mode: "first", pressure: 0.1 })]).account).toBe(B);
   });
   // решение совета «Ресурсы и план» (пункт 5): горячий аккаунт новую сессию не получает; режим «первым» старше счёта, но не «горячего»
   it("горячий аккаунт не берётся при не горячем — ни с давлением выше, ни в режиме «первым»; в порядке строк горячие идут после остальных", () => {

@@ -11,9 +11,9 @@ import type { Channel } from "./channel.ts";
 /** Тёплая сессия: столько от посадки или от последнего принятого вызова разговора — срок кэша разговора у провайдера. */
 export const WARM_MS = 3_600_000;
 
-/** Место: account — аккаунт, at — час посадки; touched — час последнего принятого вызова разговора; held — переведена человеком («все сюда»);
+/** Место: account — аккаунт, at — час посадки; touched — час последнего принятого вызова разговора;
  *  waiting — годных аккаунтов нет, wait — до какого часа. */
-type Seat = { account?: string; at: number; touched?: number; held?: true; waiting?: true; wait?: number };
+type Seat = { account?: string; at: number; touched?: number; waiting?: true; wait?: number };
 /** Вызов в полёте: чей и каким аккаунтом; stop — обрыв при переводе. У пробы сессии нет. */
 export type Flying = { serial?: string; account: string; stop: AbortController };
 /** Решение о вызове: каким аккаунтом он уйдёт; commit — записать перемену места, когда значение ключа аккаунта прочитано. */
@@ -56,10 +56,10 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
   }
 
   /** Сессия посажена или переведена: место, кадр и строка журнала с причиной. */
-  function move(s: ProxySession, to: string, why: string, extra: { held?: true; broken?: true } = {}): void {
+  function move(s: ProxySession, to: string, why: string, broken = false): void {
     const from = all.get(s.serial)?.account;
-    all.set(s.serial, { account: to, at: o.now(), ...(extra.held ? { held: true } : {}) });
-    say({ serial: s.serial, account: to, why, ...(extra.broken ? { broken: true } : {}), ...(extra.held ? { held: true } : {}) });
+    all.set(s.serial, { account: to, at: o.now() });
+    say({ serial: s.serial, account: to, why, ...(broken ? { broken: true as const } : {}) });
     o.log.info(from && from !== to ? "account.moved" : "account.seated", { callsign: s.callsign, account: to, ...(from && from !== to ? { from } : {}), why: `${s.callsign}: ${from && from !== to ? `${from} → ` : ""}${to} · ${why}` });
   }
 
@@ -67,7 +67,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
   function decided(s: ProxySession, account: string | undefined, why: string, candidates: Candidate[]): void {
     o.log[account ? "info" : "warn"]("route", {
       callsign: s.callsign, ...(account ? { account } : {}), model: s.pair.model, why,
-      candidates: candidates.map((c) => ({ account: c.account, warm: c.warm, pressure: Math.round(c.pressure * 100) / 100, score: Math.round(c.score * 100) / 100, ...(c.mode !== "auto" ? { mode: c.mode } : {}), ...(c.rank !== undefined ? { rank: c.rank + 1 } : {}), ...(c.hotUntil ? { hot: clock(c.hotUntil) } : {}) })),
+      candidates: candidates.map((c) => ({ account: c.account, warm: c.warm, pressure: Math.round(c.pressure * 100) / 100, score: Math.round(c.score * 100) / 100, ...(c.mode !== "auto" ? { mode: c.mode } : {}), ...(c.hotUntil ? { hot: clock(c.hotUntil) } : {}) })),
     });
   }
 
@@ -84,7 +84,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     // тёплая сессия остаётся на своём аккаунте, пока он открыт её каналу, — и на горячем
     if (bound && stays && pick.candidates.some((c) => c.account === bound)) {
       // ждала и дождалась своего аккаунта: место то же, кадр — один
-      const back = () => seat!.waiting && (all.set(s.serial, { account: bound, at: seat!.at, ...(seat!.touched ? { touched: seat!.touched } : {}), ...(seat!.held ? { held: true } : {}) }), say({ serial: s.serial, account: bound, ...(seat!.held ? { held: true as const } : {}), why: "аккаунт открылся" }));
+      const back = () => seat!.waiting && (all.set(s.serial, { account: bound, at: seat!.at, ...(seat!.touched ? { touched: seat!.touched } : {}) }), say({ serial: s.serial, account: bound, why: "аккаунт открылся" }));
       return { account: bound, commit: () => void back() };
     }
     const to = pick.account;
@@ -126,10 +126,10 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     snapshot(sessions: ProxySession[]): ProxySeat[] {
       const live = new Set(sessions.map((s) => s.serial));
       for (const serial of all.keys()) if (!live.has(serial)) all.delete(serial);
-      for (const s of sessions) if (s.seat && !all.has(s.serial)) all.set(s.serial, { account: s.seat.account, at: s.seat.at, ...(s.seat.held ? { held: true } : {}) });
+      for (const s of sessions) if (s.seat && !all.has(s.serial)) all.set(s.serial, { account: s.seat.account, at: s.seat.at });
       return sessions.map((s) => {
         const seat = all.get(s.serial);
-        return { serial: s.serial, ...(seat?.account ? { account: seat.account } : {}), ...(seat?.waiting && seat.wait ? { wait: seat.wait } : {}), ...(seat?.account && seat.held ? { held: true as const } : {}) };
+        return { serial: s.serial, ...(seat?.account ? { account: seat.account } : {}), ...(seat?.waiting && seat.wait ? { wait: seat.wait } : {}) };
       });
     },
     decide: (s: ProxySession, skipped: Set<string>, ladder: Ladder) => decide(s, skipped, ladder)!,
@@ -171,9 +171,9 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
         const rungs = rungsOf(s, ladder, t), channel = channelFor(s);
         const pullOf = (name: string) => ladder.accounts.find((a) => a.name === name)?.channels[channel]?.pull ?? 0;
         const pulled = rungs.map((r) => r.account).filter((n) => pullOf(n) > seat.at && openTo(rungs, n)).sort((x, y) => pullOf(y) - pullOf(x))[0];
-        // нажали на её же аккаунте: место то же, но теперь её держит человек — Host узнаёт это кадром
-        if (pulled === seat.account) (Object.assign(seat, { at: t, held: true }), say({ serial: s.serial, account: pulled, held: true, why: "все сюда" }));
-        else if (pulled) move(s, pulled, "все сюда", { held: true, ...(cut(s.serial) ? { broken: true } : {}) });
+        // нажали на её же аккаунте: место то же, час посадки — час нажатия
+        if (pulled === seat.account) seat.at = t;
+        else if (pulled) move(s, pulled, "все сюда", cut(s.serial));
         else if (ladder.accounts.find((a) => a.name === seat.account)?.channels[channel]?.mode === "off" && cut(s.serial)) say({ serial: s.serial, broken: true, why: "канал выключен" });
       }
     },

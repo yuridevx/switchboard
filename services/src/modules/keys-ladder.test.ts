@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, type Reply, type Ticket } from "@sb/protocol";
 import { appliedFleet } from "../../test/factory.ts";
 import { type Stand, stand } from "../../test/stand.ts";
-import { lead } from "./keys/contract.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -23,7 +22,7 @@ const ladder = async (s: Stand) => good(await s.ask("keys.ladder", {}, "klaptop"
 const of = (l: Ladder, name: string): LadderAccount => l.accounts.find((a) => a.name === name)!;
 
 describe("лестница аккаунтов — служба ключей", () => {
-  // чьё: совет, условие Neon — seenAt, pull и led в лестнице, одним ответом по всем каналам и проектам
+  // чьё: совет, условие Neon — seenAt и pull в лестнице, одним ответом по всем каналам и проектам
   it("1 · лестница — только машине; аккаунт без окон: флот ответа не видел (seenAt 0), каналы его вида открыты, давление нетронутой недели и нетронутого потолка Fable — 1", async () => {
     clock();
     const s = stand();
@@ -94,36 +93,28 @@ describe("лестница аккаунтов — служба ключей", ()
     expect(five).toEqual({ name: "five_hour", used: 0, resets: T + 3 * HOUR, at: T - 10_000 });
   });
 
-  it("6 · ручной порядок — rank у аккаунтов, которые ведёт человек; аккаунт под планом — led и без rank; «все сюда» и режим — в канале", async () => {
+  it("6 · «все сюда» и режим — в канале, где их поставили: соседний канал аккаунта и другой аккаунт их не несут", async () => {
     clock();
     const s = stand();
     await accounts(s);
-    await s.ask("keys.order", { names: [B, A] });
-    await lead(s.env, s.fleet, { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never }, A, true);
     await s.ask("keys.set", { name: B, protocol: "claude", channels: { fable: { mode: "first", pull: true } } });
     const l = await ladder(s);
-    expect(of(l, A).led).toBe(true);
-    expect(of(l, A).channels.other!.rank).toBeUndefined();
-    expect(of(l, B).led).toBeUndefined();
-    expect(of(l, B).channels).toMatchObject({ fable: { mode: "first", rank: 0, pull: T }, other: { mode: "auto", rank: 0 } });
-    expect(of(l, B).channels.other!.pull).toBeUndefined();
+    expect(of(l, B).channels).toEqual({ fable: { mode: "first", pressure: 1, pull: T }, other: { mode: "auto", pressure: 1 } });
+    expect(of(l, A).channels).toEqual({ fable: { mode: "auto", pressure: 1 }, other: { mode: "auto", pressure: 1 } });
   });
 
-  it("7 · прежняя запись проекта действует, пока нет новой: подключён к аккаунту — только он; к плану — только аккаунты под планом; без записи и без проекта — никто", async () => {
+  // слово владельца (дизайн «Ресурсы и план»): ресурс только через проект — прежний маршрут (названные аккаунты, план целиком) ресурса не даёт
+  it("7 · запись проекта с прежними полями — accounts или strategy — не записывается: проект без записи и сессия без проекта ресурса не получают", async () => {
     clock();
     const s = stand();
-    const C = "claude/elk@example.com";
-    await accounts(s, [A, B, C]);
-    await lead(s.env, s.fleet, { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never }, C, true);
+    await accounts(s);
     await s.ask("keys.route", { project: "site", accounts: [B] });
     await s.ask("keys.route", { project: "plan", accounts: [], strategy: true });
+    await s.ask("keys.route", { project: "lab", all: true });
     const l = await ladder(s);
-    expect(l.routes).toEqual([{ project: "plan", accounts: [], strategy: true }, { project: "site", accounts: [B] }]);
+    expect(l.routes).toEqual([{ project: "lab", all: true }]);
     const names = (project?: string) => ladderRungs(l, "other", project).map((r) => r.account);
-    expect(names("site")).toEqual([B]);
-    expect(names("plan")).toEqual([C]);
-    expect(names("other")).toEqual([]);
-    expect(names()).toEqual([]);
+    expect([names("site"), names("plan"), names(), names("lab").sort()]).toEqual([[], [], [], [A, B].sort()]);
     // канала чужого вида у аккаунтов Claude нет
     expect(channelRungs(l, "gemini")).toEqual([]);
   });
@@ -132,7 +123,7 @@ describe("лестница аккаунтов — служба ключей", ()
     clock();
     const s = stand();
     await accounts(s);
-    await s.ask("keys.route", { project: "site", accounts: [B] });
+    await s.ask("keys.route", { project: "site", all: true });
     const said = good(await limits(s, A, [{ name: "seven_day", used: 0.7, resets: T + 20 * HOUR, at: T - 1000 }, { name: "seven_day_overage_included", used: 1, resets: T + 20 * HOUR, at: T - 1000 }]));
     expect(said).toEqual(await ladder(s));
     expect(of(said, A).channels).toMatchObject({ fable: { until: T + 20 * HOUR }, other: { mode: "auto" } });
@@ -186,7 +177,7 @@ describe("окна аккаунта и кадр страницам", () => {
 
 // чьё: дизайн «посредник — часть машины», шаг «Host без ключей», п. 9: account.list и «обновить лимиты» — запросы службы ключей
 describe("аккаунты флота для страницы — служба ключей", () => {
-  type Row = { name: string; kind?: string; ok: boolean; why?: string; limits: Array<{ name: string; used: number; resets?: number; at?: number; fable?: number; due?: number; pace?: number }> };
+  type Row = { name: string; kind?: string; ok: boolean; why?: string; limits: Array<{ name: string; used: number; resets?: number; at?: number; due?: number; pace?: number }> };
   const list = async (s: Stand, fields: Record<string, unknown> = {}) => {
     const r = await s.ask("account.list", fields);
     expect(r).toMatchObject({ ok: true });

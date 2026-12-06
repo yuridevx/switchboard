@@ -179,7 +179,7 @@ export class FakeProxy {
       const sessions = (f as unknown as { sessions: ProxySession[] }).sessions;
       this.sessions = sessions;
       for (const serial of [...this.seats.keys()]) if (!sessions.some((s) => s.serial === serial)) this.seats.delete(serial);
-      for (const s of sessions) if (s.seat && !this.seats.has(s.serial)) this.seats.set(s.serial, { account: s.seat.account, ...(s.seat.held ? { held: true as const } : {}) });
+      for (const s of sessions) if (s.seat && !this.seats.has(s.serial)) this.seats.set(s.serial, { account: s.seat.account });
       return { seats: sessions.map((s) => ({ serial: s.serial, ...this.seats.get(s.serial) })) };
     }
     if (f.type === "proxy.secret") return { secret: FakeProxy.secretOf(String(f.who)) };

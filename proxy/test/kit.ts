@@ -7,7 +7,7 @@ export const S1 = "s-0a1b2c3d-0000-4000-8000-000000000001", S2 = "s-0a1b2c3d-000
 export const pair = { key: "claude", model: "claude-fable-5-2", protocol: "claude" as const };
 /** Проект сессий стенда: ему даны все ресурсы флота — аккаунт сессия получает только через проект. */
 export const PROJECT = "site";
-export const ALL: Ladder["routes"] = [{ project: PROJECT, accounts: [], all: true }];
+export const ALL: Ladder["routes"] = [{ project: PROJECT, all: true }];
 export const session = (serial: string, callsign: string, extra: Partial<ProxySession> = {}): ProxySession => ({ serial, callsign, project: PROJECT, harness: "claude", pair, ...extra });
 
 const open: Stand[] = [];

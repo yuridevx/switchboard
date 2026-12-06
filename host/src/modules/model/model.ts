@@ -12,8 +12,8 @@ import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract
 import { big, cacheOf, hours, launchEnv, launchSig, procModel, wireModel, type Cache, type Pair } from "./pair.ts";
 
 export const MODEL_MODULE = "host-model";
-/** Место сессии на аккаунте, как его назвал посредник: at — час, когда аккаунт места сменился; held — на аккаунт её перевёл человек. */
-type Place = { account: string; at: number; held?: true };
+/** Место сессии на аккаунте, как его назвал посредник: at — час, когда аккаунт места сменился. */
+type Place = { account: string; at: number };
 /** Запись сессии — всё о паре «провайдер · модель» в одном месте. seat — место у посредника: Host помнит его только чтобы вернуть в снимке;
  *  wait — годных аккаунтов нет: час ближайшего сброса, мс (0 — час неизвестен); broken — её вызов оборван либо отказан без годного аккаунта:
  *  ход, возможно, прерван — удачный вызов пометку снимает, простой с пометкой получает «Продолжай».
@@ -245,8 +245,7 @@ export function make(): Module {
     const was = seatOf(s).get() ?? {};
     let next: Seat = was;
     if (p.account) {
-      const same = was.seat?.account === p.account && !!was.seat.held === !!p.held;
-      next = { ...was, seat: same ? was.seat : { account: p.account, at: now(), ...(p.held ? { held: true as const } : {}) }, wait: undefined, ...(p.broken ? { broken: true as const } : {}) };
+      next = { ...was, seat: was.seat?.account === p.account ? was.seat : { account: p.account, at: now() }, wait: undefined, ...(p.broken ? { broken: true as const } : {}) };
     } else if (p.broken) next = { ...was, broken: true };
     else if (p.wait !== undefined || p.why) next = { ...was, wait: p.wait ?? 0, broken: true };
     if (next !== was && JSON.stringify(next) !== JSON.stringify(was)) seatOf(s).set(next);

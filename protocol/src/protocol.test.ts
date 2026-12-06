@@ -198,9 +198,10 @@ describe("инструменты: одна таблица для страниц�
     expect(accountList.input.parse({ to: "@laptop", fresh: true })).toEqual({ fresh: true });
     // у окна лимита запаса недели больше нет
     expect(accountList.output.parse({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4, hold: 0.1 }] }] })).toEqual({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4 }] }] });
-    const key = { name: "a@b.c", protocol: "claude", at: 1, tail: "1111", channels: { fable: { mode: "first", pull: 5 }, other: { mode: "auto" } }, strategy: true };
-    expect(keysList.output.parse({ keys: [{ ...key, use: "first" }], order: ["a@b.c"], routes: [{ project: "site", accounts: ["a@b.c"] }] }))
-      .toEqual({ keys: [key], order: ["a@b.c"], routes: [{ project: "site", accounts: ["a@b.c"] }] });
+    const key = { name: "a@b.c", protocol: "claude", at: 1, tail: "1111", channels: { fable: { mode: "first", pull: 5 }, other: { mode: "auto" } } };
+    // признака «в плане», ручного порядка и прежнего маршрута проекта в договоре нет
+    expect(keysList.output.parse({ keys: [{ ...key, use: "first", strategy: true }], order: ["a@b.c"], routes: [{ project: "site", accounts: ["a@b.c"], strategy: true, pools: ["main"] }] }))
+      .toEqual({ keys: [key], routes: [{ project: "site", pools: ["main"] }] });
     expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { fable: { mode: "off" } } }).success).toBe(true);
     expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { other: { pull: true } } }).success).toBe(true);
     expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { fable: { mode: "last" } } }).success).toBe(false);
