@@ -10,7 +10,7 @@ import { reader, say, type Fleet } from "./fleet.ts";
 export const FRESH_MS = 120_000;
 
 export type Ladders = ReturnType<typeof ladder>;
-type Extra = Pick<InputOf<typeof keysLimits>, "ok" | "dead">;
+type Extra = Pick<InputOf<typeof keysLimits>, "ok" | "dead" | "credits">;
 
 /** turned — лестница сменилась либо пришёл её час: хозяева ключей и мест сверяют своё. was — прежняя лестница. */
 export function ladder(o: { fleet: Fleet; clock: Timer; now(): number; log: Logger; turned(next: Ladder, was: Ladder | null): void }) {
@@ -74,12 +74,13 @@ export function ladder(o: { fleet: Fleet; clock: Timer; now(): number; log: Logg
     /** Перечитать сейчас и дождаться: не удалось — лестница прежняя. */
     fresh: (): Promise<void> => (read.changed(), read.ready().catch(() => {})),
     report,
-    /** Аккаунт назвал окна в ответе: службе они идут, когда числа изменились, и не реже порога свежести. ok — ответ успешный. */
-    heard(name: string, windows: Record<string, LimitWindow>, ok: boolean): void {
-      if (!Object.keys(windows).length) return;
+    /** Аккаунт назвал окна в ответе: службе они идут, когда числа изменились, и не реже порога свежести. ok — ответ успешный.
+     *  credits — остаток кредитов из того же ответа: он меняется с каждым вызовом, поэтому сам сообщения не вызывает — едет с окнами. */
+    heard(name: string, windows: Record<string, LimitWindow>, ok: boolean, credits?: number): void {
+      if (!Object.keys(windows).length && credits === undefined) return;
       const was = sent.get(name);
       const moved = Object.entries(windows).some(([n, w]) => was?.windows[n]?.used !== w.used || was?.windows[n]?.resets !== w.resets);
-      if (moved || (was?.at ?? 0) < o.now() - FRESH_MS) void report(name, windows, ok ? { ok: true } : {});
+      if (moved || (was?.at ?? 0) < o.now() - FRESH_MS) void report(name, windows, { ...(ok ? { ok: true as const } : {}), ...(credits === undefined ? {} : { credits }) });
     },
     stop(): void {
       stopped = true;

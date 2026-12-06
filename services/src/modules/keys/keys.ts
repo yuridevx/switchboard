@@ -25,6 +25,8 @@ const SCHEMA = [
   // why — причина словами провайдера, если он её назвал. Таблица прежней формы (без причины) уходит: отметку вернёт следующий отказ провайдера
   "DROP TABLE IF EXISTS dead",
   "CREATE TABLE IF NOT EXISTS refused (name TEXT PRIMARY KEY, tail TEXT NOT NULL, why TEXT, at INTEGER NOT NULL)",
+  // остаток кредитов аккаунта сверх подписки, один на флот: что последним назвал ответ провайдера любой машине
+  "CREATE TABLE IF NOT EXISTS credits (name TEXT PRIMARY KEY, balance REAL NOT NULL, at INTEGER NOT NULL)",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
@@ -324,6 +326,7 @@ async function rename(d: Db, s: Stored, to: string): Promise<void> {
     ["UPDATE keyopts SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE limits SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE refused SET name = ? WHERE name = ?", to, s.name],
+    ["UPDATE credits SET name = ? WHERE name = ?", to, s.name],
     ...pools.flatMap((p): Op[] => { const names = JSON.parse(p.accounts) as string[]; return names.includes(s.name) ? [["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(moved(names)), p.name]] : []; }),
   ]);
 }
@@ -528,6 +531,7 @@ export const keys: Module = {
         ["DELETE FROM keyopts WHERE name = ?", i.name],
         ["DELETE FROM limits WHERE name = ?", i.name],
         ["DELETE FROM refused WHERE name = ?", i.name],
+        ["DELETE FROM credits WHERE name = ?", i.name],
         ...pools.filter((p) => poolOf(p).accounts.includes(i.name)).map((p): Op => ["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(without(p.accounts)), p.name]),
       ]);
       await told(ctx);
@@ -539,9 +543,11 @@ export const keys: Module = {
      *  fresh — лимиты сброшены у провайдера: машинам уходит «изменилось: limits» с часом, их посредники пробуют аккаунты заново. */
     handle(accountList, async (i, ctx) => {
       if (i.fresh) await changed(ctx, NAME, changedWhat("limits"), Date.now());
-      const { accounts, ladder: l } = await seenAll(db(ctx.env, ctx.fleet));
+      const d = db(ctx.env, ctx.fleet);
+      const [{ accounts, ladder: l }, credits] = await Promise.all([seenAll(d), d.all<{ name: string; balance: number }>("SELECT name, balance FROM credits")]);
+      const left = new Map(credits.map((c) => [c.name, c.balance]));
       const first = orderAccounts(channelRungs(l, "other")), names = [...first, ...l.accounts.map((a) => a.name).filter((n) => !first.includes(n))];
-      return { accounts: names.map((name) => { const a = accounts[name]!; return { name, kind: a.kind ?? CLAUDE, ok: a.ok, ...(a.why ? { why: a.why } : {}), limits: accountLimits(a, l.at) }; }) };
+      return { accounts: names.map((name) => { const a = accounts[name]!; return { name, kind: a.kind ?? CLAUDE, ok: a.ok, ...(a.why ? { why: a.why } : {}), limits: accountLimits(a, l.at), ...(left.has(name) ? { credits: left.get(name)! } : {}) }; }) };
     }),
 
     /** Лестница аккаунтов флота — машине: одним ответом по всем аккаунтам, каналам и проектам. */
@@ -566,6 +572,8 @@ export const keys: Module = {
         "INSERT INTO limits (name, win, used, resets, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, win) DO UPDATE SET used = excluded.used, resets = excluded.resets, at = excluded.at WHERE excluded.at >= limits.at",
         i.name, l.name, l.used, l.resets ?? null, l.at,
       ]));
+      // остаток кредитов — измерение, как процент окна: запись без кадра и без строки истории
+      if (i.credits !== undefined) await d.run("INSERT INTO credits (name, balance, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET balance = excluded.balance, at = excluded.at", i.name, i.credits, Date.now());
       const died = !!i.dead && i.dead.tail === tailOf(s) && (await d.all("INSERT INTO refused (name, tail, why, at) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET tail = excluded.tail, why = excluded.why, at = excluded.at WHERE refused.tail <> excluded.tail RETURNING name", i.name, i.dead.tail, i.dead.why ?? null, Date.now())).length > 0;
       const reopened = limits.some((l) => l.used < 1 && was.some((w) => w.win === l.name && w.used >= 1 && l.at >= w.at && (w.resets ?? 0) > l.at));
       // срок сброса окна сменился — редкая запись: страницам кадр, машинам нечего перечитывать. Сам процент окна — измерение: кадра не даёт

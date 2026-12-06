@@ -5,7 +5,7 @@
 import { CHATGPT, GEMINI, KIND_WORD, LIMIT_WORD, type AccountKind, type Logger } from "@sb/protocol";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
-import { closed, FABLE, FIVE, read, refusalHeaders, told, WEEK, type Headers } from "./limits.ts";
+import { closed, credits, FABLE, FIVE, read, refusalHeaders, told, WEEK, type Headers } from "./limits.ts";
 import type { Seats } from "./seats.ts";
 
 /** Что делать с ответом: отдать программе модели; послать тот же вызов на следующий аккаунт; подождать и повторить на том же. */
@@ -24,6 +24,8 @@ const barred = (r: Answered) => r.status === 401 || (r.status === 403 && /OAuth 
 const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(name: string): Promise<void>; now(): number; log: Logger }) {
+  /** Окна, которые аккаунт в последнем успешном ответе назвал выбранными: строка журнала пишется на перемену, а не на каждый ответ. */
+  const spent = new Map<string, string>();
   return async function seen(c: Sent, r: Answered): Promise<Verdict> {
     const t = o.now(), name = c.account, fresh = read(c.kind, r.headers, t);
     const req = r.headers["request-id"];
@@ -68,10 +70,15 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
       return { act: "next" };
     }
     line(r.status === 529 ? "overloaded" : undefined);
-    // провайдер ответил, а окно в этом же ответе назвал выбранным: его заголовки лимитов — в журнал; службе такое окно идёт по виду аккаунта
-    const full = Object.keys(fresh).filter((k) => fresh[k]!.used >= 1);
-    if (r.status < 400 && full.length) o.log.warn("account.spent", { account: name, ...c.who, windows: full, headers: refusalHeaders(r.headers), why: `${name}: ${full.map((k) => LIMIT_WORD[k] ?? k).join(", ")} выбрано, а провайдер ответил ${r.status}` });
-    o.ladder.heard(name, told(c.kind, fresh, r.status < 400), r.status < 400);
+    const ok = r.status < 400;
+    // провайдер ответил, а окно в этом же ответе назвал выбранным: его заголовки лимитов — в журнал, когда набор таких окон сменился;
+    // пока он прежний, строки нет. Службе такое окно идёт по виду аккаунта; остаток кредитов — числом ресурса вместе с окнами
+    if (ok) {
+      const full = Object.keys(fresh).filter((k) => fresh[k]!.used >= 1).sort(), was = spent.get(name) ?? "";
+      spent.set(name, full.join());
+      if (full.length && full.join() !== was) o.log.warn("account.spent", { account: name, ...c.who, windows: full, headers: refusalHeaders(r.headers), why: `${name}: ${full.map((k) => LIMIT_WORD[k] ?? k).join(", ")} выбрано, а провайдер ответил ${r.status}` });
+    }
+    o.ladder.heard(name, told(c.kind, fresh, ok), ok, ok ? credits(c.kind, r.headers) : undefined);
     return { act: "pass" };
   };
 }
