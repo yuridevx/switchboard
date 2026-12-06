@@ -11,7 +11,7 @@
 // инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, attached, MAX_FRAME, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import type { Hold } from "../holders.ts";
@@ -537,14 +537,6 @@ export function agyEngine(a: AgyOpts): Engine {
         return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort() };
       },
       place: () => join(a.dir, "antigravity-cli"),
-      drop(id) {
-        if (!id) throw new Error("память разговора без номера не убирается");
-        const root = join(a.dir, "antigravity-cli");
-        for (const dir of ["conversations", "annotations"]) {
-          for (const name of existsSync(join(root, dir)) ? readdirSync(join(root, dir)) : []) if (name.startsWith(`${id}.`)) rmSync(join(root, dir, name), { recursive: true, force: true });
-        }
-        rmSync(join(root, "brain", id), { recursive: true, force: true });
-      },
     },
     ask: () => undefined,
   };

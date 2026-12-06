@@ -1,6 +1,6 @@
 // Память харнеса Claude Code на диске: где лежит разговор и что к нему относится. Раскладку знает только движок:
 // модуль, который снимает память точкой и кладёт её на место, получает файлы и место от него.
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { claudeDir } from "../paths.ts";
 
@@ -37,10 +37,14 @@ export function memoryPlace(id: string, cwd: string): string {
   return target;
 }
 
-/** Убрать память разговора: его файл и разговоры субагентов в памяти любой рабочей папки, история правок файлов и окружение разговора. */
-export function memoryDrop(id: string): void {
-  if (!id) throw new Error("память разговора без номера не убирается");
-  for (const dir of projectDirs()) dropIn(dir, id);
-  gone(join(claudeDir(), "file-history", id));
-  gone(join(claudeDir(), "session-env", id));
+/** Срок, после которого Claude Code сам стирает разговоры: 100 лет. Без ключа харнес стирает разговоры старше 30 дней. */
+const KEEP_DAYS = 36500;
+
+/** Разговоры хранятся всегда (слово пользователя 6 дек.): срок очистки харнеса в настройках своей папки Claude ставит Host на каждом старте.
+ *  Остальные ключи файла не трогаются. Файл не читается как JSON — старт Host падает с причиной: молча переписать чужие настройки нельзя. */
+export function memoryForever(): void {
+  const file = join(claudeDir(), "settings.json");
+  const was = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>) : {};
+  if (was.cleanupPeriodDays === KEEP_DAYS) return;
+  writeFileSync(file, `${JSON.stringify({ ...was, cleanupPeriodDays: KEEP_DAYS }, null, 2)}\n`);
 }

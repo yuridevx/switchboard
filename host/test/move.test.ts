@@ -197,8 +197,8 @@ describe("перевод разговора между харнесами", () =
   });
 
   // чьё: устав — «система ловит и отказывает словом»; дизайн «Gemini во флоте», эталон 11
-  // тикет pmx6r0757-379: сессия осталась, разговор харнеса другой — память прежнего харнеса никто не называет
-  it("эталон «перевод» · Claude Code → agy: памяти прежнего разговора у Claude Code нет", async () => {
+  // чьё: слово пользователя 6 дек. «переписка хранилась всегда» — запись прежнего харнеса после перевода остаётся на диске
+  it("эталон «перевод» · Claude Code → agy: запись прежнего разговора у Claude Code на месте", async () => {
     await fleet();
     const { s } = await st!.open("site", CLAUDE);
     await claudeTurn("Запомни кодовое слово ГРАНАТ", "Запомнил слово ГРАНАТ");
@@ -208,7 +208,7 @@ describe("перевод разговора между харнесами", () =
     writeFileSync(file, "{}\n");
     expect((await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).ok).toBe(true);
     await until(() => s.rec.sessionId === st!.agy(CS).sid, "номер разговора agy у сессии");
-    expect(existsSync(file)).toBe(false);
+    expect(existsSync(file)).toBe(true);
     expect(s.state).not.toBe("failed");
   });
 

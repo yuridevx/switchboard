@@ -280,10 +280,6 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       ctx.log.warn("raise_project", { sid, point: got.point.point, word: "no_project", why: `проекта точки ${spec.project} во флоте нет — сессия поднята без проекта` });
       const { project: _gone, ...rest } = spec;
       return open(rest);
-    }).catch((e: unknown) => {
-      // открытие не состоялось: память, положенную под него, ядро уберёт, если её не называет ни одна сессия
-      if (!foreign) host.memory.drop(sid, given.key ?? got.session.spec?.key);
-      throw e;
     });
     // ветка линии: перенос продолжает точку своей же сессии, копия — точку чужой
     markOf(s).update((m) => ({ ...m, ...(same ? { point: got.point.point } : { origin: `${sid}/${got.point.point}` }) }));
