@@ -321,15 +321,14 @@ describe("файлы: сессия поднимает сайт", () => {
   });
 
   // чьё: карточка «качество по модулям» (обход): обход проходил всё дерево с node_modules и .git и лишь потом отбрасывал лишнее
-  it("папка сайта с node_modules на 10 000 файлов: обход читает только папки сайта — число прочитанных каталогов в строке журнала", async () => {
+  // дерево малое: свойство — число прочитанных каталогов — от числа файлов не зависит, а 10 000 файлов на раннере Windows создавались дольше срока теста
+  it("папка сайта с node_modules и .git: обход читает только папки сайта — число прочитанных каталогов в строке журнала", async () => {
     st = await stand({ modules: [chat(), files()] });
     await storage(st);
     await st.open("site");
     site(st.dir);
-    for (let d = 0; d < 100; d++) {
-      mkdirSync(join(st.dir, "out/site/node_modules", `pkg-${d}`, "lib"), { recursive: true });
-      for (let n = 0; n < 100; n++) writeFileSync(join(st.dir, "out/site/node_modules", `pkg-${d}`, "lib", `${n}.js`), "");
-    }
+    // обход всего дерева прочёл бы ещё восемь каталогов: node_modules, два пакета, их lib и .git с двумя вложенными
+    for (const pkg of ["pkg-0", "pkg-1"]) for (const n of [0, 1]) write(st.dir, `out/site/node_modules/${pkg}/lib/${n}.js`, "");
     write(st.dir, "out/site/.git/objects/ab/cd", "объект");
     expect((await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).result).toMatchObject({ files: 3 });
     // каталогов сайта два: сама папка и js/
