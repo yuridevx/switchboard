@@ -5,10 +5,12 @@
 import { describe, expect, it } from "vitest";
 import { AGY, AGY_ENTRY, proxyChanged, proxySecret, proxySessions, READ_MS, type ProxyRule } from "@sb/protocol";
 import { FRESH_MS } from "../src/ladder.ts";
+import { ROUND_MS } from "../src/probe.ts";
 import { FakeHost, T0, until } from "../stand/index.ts";
-import { A, ALL, ask, asked, B, by, fiveClosed, fleetOf, frames, model, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
+import { A, ALL, ask, asked, B, by, changed, fiveClosed, fleetOf, frames, model, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
 
 const HOUR = 3_600_000;
+const ORG = "OAuth authentication is currently not allowed for this organization.";
 const LIMIT = '{"type":"error","error":{"type":"rate_limit_error","message":"limit reached"}}';
 const WEEK = { "anthropic-ratelimit-unified-7d-utilization": "0.4", "anthropic-ratelimit-unified-7d-reset": String((T0 + 24 * HOUR) / 1000) };
 const rule = (replacement: string): ProxyRule => ({ name: "секрет", scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: "секрет", replacement });
@@ -224,6 +226,75 @@ describe("вызов модели", () => {
     await until(() => frames(host, "proxy.probe").length, "просьба о пробе");
     await host.call(proxySecret, { who: S1 });
     expect(frames(host, "proxy.probe")).toMatchObject([{ account: A }]);
+  });
+
+  // чьё: факт — прод, 6 дек.: аккаунт выбыл по 403 «…not allowed for this organization» (кончилась подписка); после оплаты тот же токен отвечал,
+  // а флот аккаунт не пробовал и обратно не брал (тикет «выбывший по 403 аккаунт не возвращается сам»)
+  it("выбывший по 403 «организация не пускает» возвращается сам: обход пробует его раз в час тем же токеном; отказал — службе час отказа; ответил — службе ok без смены токена, аккаунт снова в выборе; выбывшего по 401 обход не пробует", async () => {
+    const C = "c@fleet.test";
+    const out = (at: number) => rung(B, { pressure: 2, until: 0 }, { tail: "BBBB", ok: false, why: ORG, refusedAt: at });
+    const dead = rung(C, { pressure: 3, until: 0 }, { tail: "CCCC", ok: false, why: "invalid bearer token", refusedAt: T0 - 2 * HOUR });
+    const { s, host, secret } = await model([rung(A), out(T0 - HOUR), dead]);
+    const read = () => s.journal.filter((l) => l.msg === "ladder.read").length;
+    await until(() => read() && s.journal.some((l) => l.msg === "rules.read"), "лестница и правила прочитаны при открытии канала");
+    /** Один обход: он перечитывает лестницу и просит пробы; кадры идут по каналу по порядку — ответ на запрос приходит после них. */
+    const round = async () => {
+      const was = read();
+      s.clock.advance(ROUND_MS);
+      await until(() => read() > was, "обход перечитал лестницу");
+      await host.call(proxySecret, { who: S1 });
+      return frames(host, "proxy.probe") as Array<{ secret: string; account: string }>;
+    };
+    // час с отказа прошёл: проба — выбывшему по 403; выбывший по 401 и отвечающий аккаунт не пробуются
+    let probe = await round();
+    expect(probe.map((p) => p.account)).toEqual([B]);
+    // организацию всё ещё не пускают: службе — тот же отказ той же версии, она двигает час отказа; строка журнала — тише первой
+    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [rung(A), out(s.clock.now()), dead], routes: ALL });
+    const no = ask(s, probe[0]!.secret);
+    expect(by(await reply(s, 0, 403, {}, JSON.stringify({ type: "error", error: { type: "permission_error", message: ORG } })))).toBe(B);
+    await no;
+    expect(asked(s, "keys.limits").map((a) => a.input)).toEqual([{ name: B, limits: [], dead: { tail: "BBBB", why: ORG } }]);
+    expect(s.journal.filter((l) => l.msg === "account.token")).toMatchObject([{ level: "warn", account: B }]);
+    // часа с этого отказа не прошло — обход его не пробует
+    s.fleet.ladder = { at: s.clock.now(), accounts: [rung(A), out(s.clock.now()), dead], routes: ALL };
+    expect(await round()).toHaveLength(1);
+    // час прошёл, провайдер начал отвечать: проба тем же токеном — службе ok, аккаунт возвращается
+    s.fleet.ladder = { at: s.clock.now(), accounts: [rung(A), out(s.clock.now() - HOUR), dead], routes: ALL };
+    probe = await round();
+    expect(probe.map((p) => p.account)).toEqual([B, B]);
+    s.fleet.limits = () => ({ at: s.clock.now(), accounts: [rung(A), rung(B, { pressure: 2 }, { tail: "BBBB" }), dead], routes: ALL });
+    const yes = ask(s, probe[1]!.secret);
+    const q = await reply(s, 1, 200, WEEK);
+    expect([by(q), q.req.headers.authorization]).toEqual([B, `Bearer tok:${B}:BBBB`]);
+    expect((await yes).status).toBe(200);
+    expect(asked(s, "keys.limits")[1]!.input).toMatchObject({ name: B, ok: true, limits: [{ name: "seven_day", used: 0.4 }] });
+    expect(s.journal.filter((l) => l.msg === "account.back")).toMatchObject([{ level: "info", account: B, probe: true }]);
+    // служба ответила лестницей, где B снова в выборе: вызов сессии идёт им
+    const res = ask(s, secret);
+    expect(by(await reply(s, 2))).toBe(B);
+    expect((await res).status).toBe(200);
+  });
+
+  // чьё: тикет «выбывший по 403 аккаунт не возвращается сам», пункт 2 — account.list fresh пробует и выбывшие аккаунты
+  it("«обновить лимиты» пробует и выбывшего — с любой причиной отказа, если он отказал раньше часа нажатия", async () => {
+    const C = "c@fleet.test";
+    const { s, host } = await model([rung(A), rung(B, {}, { ok: false, why: "invalid bearer token", refusedAt: T0 - 60_000 }), rung(C, {}, { ok: false, why: ORG, refusedAt: T0 - 1_000 })]);
+    await host.call(proxyChanged, { what: "limits", at: T0 - 30_000 });
+    await until(() => frames(host, "proxy.probe").length, "просьба о пробе");
+    await host.call(proxySecret, { who: S1 });
+    expect(frames(host, "proxy.probe")).toMatchObject([{ account: B }]);
+    expect(s.provider.seen).toHaveLength(0);
+  });
+
+  // чьё: тикет «выбывший по 403 аккаунт не возвращается сам», пункт 3 — запись того же значения ключа снимает выбытие и даёт пробу
+  it("выбытие сняла запись ключа: аккаунт вернулся в лестницу, а флот после отказа его не слышал — проба сразу; вернувшийся с ответом новее отказа не пробуется", async () => {
+    const C = "c@fleet.test", gone = { ok: false, why: ORG, refusedAt: T0 - 1_000 };
+    const { s, host } = await model([rung(A), rung(B, {}, { ...gone, seenAt: T0 - 60_000 }), rung(C, {}, { ...gone, seenAt: T0 - 60_000 })]);
+    await until(() => s.journal.some((l) => l.msg === "ladder.read"), "лестница прочитана при открытии канала");
+    fleetOf(s, [rung(A), rung(B, {}, { seenAt: T0 - 60_000 }), rung(C, {}, { seenAt: T0 })]);
+    await changed(s, host, "keys");
+    await host.call(proxySecret, { who: S1 });
+    expect(frames(host, "proxy.probe")).toMatchObject([{ account: B }]);
   });
 
   it("остановка: идущий вызов модели дорабатывает до ответа", async () => {

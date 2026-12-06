@@ -18,9 +18,12 @@ export type Answered = { status: number; headers: Headers; waited: boolean; refu
 /** Короткая пауза провайдера: ждём не дольше. */
 const THROTTLE_MAX_S = 60;
 const KIND: Record<string, string> = { [WEEK]: "week", [FABLE]: "fable", [FIVE]: "five_hour" };
+/** Слова, которыми Anthropic не пускает организацию аккаунта: вход цел, закрыт сам аккаунт — кончилась подписка (факт: прод, 5–6 дек.: после оплаты
+ *  тот же токен отвечает снова). Такой выбывший аккаунт посредник пробует сам (probe.ts). */
+export const ORG_BARRED = /OAuth authentication is currently not allowed/i;
 /** Отказ «этим входом нельзя»: 401 либо 403, которым Anthropic закрывает организации вход OAuth (факт: прод, 5 дек., 223 пробы за 8 часов — других 403
  *  у аккаунтов в журнале нет). Прочие 403 — отказ вызову, а не входу: они отдаются программе модели как есть. */
-const barred = (r: Answered) => r.status === 401 || (r.status === 403 && /OAuth authentication is currently not allowed/i.test(r.refusal ?? ""));
+const barred = (r: Answered) => r.status === 401 || (r.status === 403 && ORG_BARRED.test(r.refusal ?? ""));
 const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(name: string): Promise<void>; now(): number; log: Logger }) {
@@ -31,11 +34,13 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
     const req = r.headers["request-id"];
     // номер запроса провайдера — в строке вызова: по нему вызов находят у провайдера
     const line = (kind?: string) => o.log[r.status < 400 ? "info" : "warn"]("call", { ...c.who, ...r.line, ...(typeof req === "string" ? { req } : {}), account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
+    const out = o.ladder.current()?.accounts.find((a) => a.name === name && a.tail === c.tail)?.ok === false;
     if (barred(r)) {
       // вход не принят: версия значения забыта, служба узнаёт «вход умер» с версией, которой ушёл вызов, проектом сессии и словами отказа провайдера
       line("token");
       o.keys.refused(name, c.tail);
-      o.log.error("account.token", { account: name, ...c.who, word: "bad_token", why: `${name}: ${KIND_WORD[c.kind]} не принял вход аккаунта (${r.status})${r.refusal ? `: ${r.refusal}` : ""}` });
+      // выбывший аккаунт отказал пробе тем же: происшествие уже названо — строка тише
+      o.log[out ? "warn" : "error"]("account.token", { account: name, ...c.who, word: "bad_token", why: `${name}: ${KIND_WORD[c.kind]} не принял вход аккаунта (${r.status})${r.refusal ? `: ${r.refusal}` : ""}` });
       await o.ladder.report(name, fresh, { dead: { tail: c.tail, ...(c.project ? { project: c.project } : {}), ...(r.refusal ? { why: r.refusal } : {}) } });
       return { act: "next" };
     }
@@ -78,7 +83,12 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
       spent.set(name, full.join());
       if (full.length && full.join() !== was) o.log.warn("account.spent", { account: name, ...c.who, windows: full, headers: refusalHeaders(r.headers), why: `${name}: ${full.map((k) => LIMIT_WORD[k] ?? k).join(", ")} выбрано, а провайдер ответил ${r.status}` });
     }
-    o.ladder.heard(name, told(c.kind, fresh, ok), ok, ok ? credits(c.kind, r.headers) : undefined);
+    if (ok && out) {
+      // выбывший аккаунт ответил: служба узнаёт сразу и снимает выбытие — без нового токена
+      o.log.info("account.back", { account: name, ...c.who, why: `${name}: ${KIND_WORD[c.kind]} снова принял вход аккаунта — аккаунт возвращается в выбор` });
+      const left = credits(c.kind, r.headers);
+      await o.ladder.report(name, told(c.kind, fresh, ok), { ok: true, ...(left === undefined ? {} : { credits: left }) });
+    } else o.ladder.heard(name, told(c.kind, fresh, ok), ok, ok ? credits(c.kind, r.headers) : undefined);
     return { act: "pass" };
   };
 }

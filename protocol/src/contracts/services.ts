@@ -352,10 +352,11 @@ export const LadderChannel = z.object({
 });
 export type LadderChannel = z.infer<typeof LadderChannel>;
 /** Аккаунт в лестнице: tail — версия значения его ключа («вход умер» относится к версии: отказ старой не закрывает новую); ok — вход принят, why — почему нет;
+ *  refusedAt — когда провайдер последний раз не принял вход нынешней версии, мс: есть только у выбывшего;
  *  seenAt — свежесть окон: когда флот последний раз видел ответ аккаунта, мс (0 — не видел);
  *  channels — каналы его вида. */
 export const LadderAccount = z.object({
-  name: z.string(), kind: z.enum(KINDS), tail: z.string(), ok: z.boolean(), why: z.string().optional(), seenAt: z.number().nonnegative(),
+  name: z.string(), kind: z.enum(KINDS), tail: z.string(), ok: z.boolean(), why: z.string().optional(), refusedAt: z.number().optional(), seenAt: z.number().nonnegative(),
   channels: z.object({ fable: LadderChannel.optional(), other: LadderChannel.optional(), gemini: LadderChannel.optional(), "3p": LadderChannel.optional(), codex: LadderChannel.optional() }),
 });
 export type LadderAccount = z.infer<typeof LadderAccount>;
@@ -487,7 +488,7 @@ export type LimitWindow = { used: number; resets: number; at: number };
 /** Аккаунт глазами хозяина окон; имя записи — почта. kind — вид аккаунта: не назван — Claude. tail — версия значения ключа: сменилась — вход новый.
  *  channels — режимы каналов. paid — до какого часа оплачена подписка аккаунта Claude: к нему тратится лимит последней недели, после него аккаунт
  *  закрыт, пока план не назовёт новый. keep — метка «беречь Fable»: обычные модели не трогают остаток недели, который нужен окну Fable. */
-export type AccountSeen = { ok: boolean; why?: string; kind?: AccountKind; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: boolean; limits: Record<string, LimitWindow> };
+export type AccountSeen = { ok: boolean; why?: string; refusedAt?: number; kind?: AccountKind; tail?: string; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: boolean; limits: Record<string, LimitWindow> };
 const HOUR_MS = 3_600_000;
 const FIVE_MS = 5 * HOUR_MS;
 const WEEK_MS = 168 * HOUR_MS;
@@ -602,7 +603,7 @@ export function ladderOf(accounts: Record<string, AccountSeen>, routes: ProjectR
     accounts: Object.keys(accounts).sort().map((name) => {
       const a = accounts[name]!;
       return {
-        name, kind: a.kind ?? CLAUDE, tail: a.tail ?? "", ok: a.ok, ...(a.why ? { why: a.why } : {}), seenAt: Math.max(0, ...Object.values(a.limits).map((w) => w.at)),
+        name, kind: a.kind ?? CLAUDE, tail: a.tail ?? "", ok: a.ok, ...(a.why ? { why: a.why } : {}), ...(a.refusedAt !== undefined ? { refusedAt: a.refusedAt } : {}), seenAt: Math.max(0, ...Object.values(a.limits).map((w) => w.at)),
         channels: Object.fromEntries(kindChannels(a).map((ch) => [ch, channelFact(a, ch, now)])),
       };
     }),

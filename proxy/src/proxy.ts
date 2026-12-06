@@ -67,7 +67,7 @@ export async function start(o: Options): Promise<Proxy> {
     },
   });
   const places = seats({ sessions: () => known.sessions, ladder: () => steps.current(), send: host.send, now, log: o.log });
-  const steps = ladder({ fleet: ask, clock: o.clock, now, log: o.log, turned: (next, was) => (values.renewed(next, was), places.turned(next)) });
+  const steps = ladder({ fleet: ask, clock: o.clock, now, log: o.log, turned: (next, was) => (values.renewed(next, was), places.turned(next), asked.returned(next, was)) });
   // сдвиг первого обхода проб — свой у машины: из её корня секретов
   const shift = [...sign.of(AGY_HOOK)].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) >>> 0;
   const asked = probes({ known, secrets: sign, ladder: steps, keys: values, send: host.send, clock: o.clock, now, log: o.log, shift });

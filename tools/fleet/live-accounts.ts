@@ -128,7 +128,8 @@ await check(async (t: any) => {
       return a?.ok === false && a;
     }, () => seen);
     if (!out.why) throw new Failed("аккаунт выбыл без причины");
-    // своя метка в имени аккаунта: строка о нём — только своя. Пробует аккаунт посредник той машины, что успела первой: строка — в её журнале
+    // своя метка в имени аккаунта: строка о нём — только своя. Пробуют аккаунт посредники обеих машин: строка уровня error — у той, что успела
+    // первой; вторая видит аккаунт уже выбывшим, её строка тише
     let told: any;
     await t.wait(`строка account.token о ${BOGUS} в журнале машины`, async () => {
       for (const m of [t.machine, t.second].filter(Boolean)) told ??= (await t.must("machine.journal", { to: "@" + m, level: "error", limit: 200 })).lines.find((l: any) => l.msg === "account.token" && l.account === BOGUS);
