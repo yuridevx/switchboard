@@ -12,11 +12,15 @@ import type { Seats } from "./seats.ts";
 export type Verdict = { act: "pass" } | { act: "next" } | { act: "wait"; ms: number };
 /** Вызов аккаунтом: tail — версия значения, которой он ушёл; project — проект сессии; who — чей вызов, для строки журнала. */
 export type Sent = { account: string; kind: AccountKind; tail: string; project?: string; who: Record<string, unknown> };
-export type Answered = { status: number; headers: Headers; waited: boolean; line: Record<string, unknown> };
+/** refusal — слова отказа провайдера из тела ответа. */
+export type Answered = { status: number; headers: Headers; waited: boolean; refusal?: string; line: Record<string, unknown> };
 
 /** Короткая пауза провайдера: ждём не дольше. */
 const THROTTLE_MAX_S = 60;
 const KIND: Record<string, string> = { [WEEK]: "week", [FABLE]: "fable", [FIVE]: "five_hour" };
+/** Отказ «этим входом нельзя»: 401 либо 403, которым Anthropic закрывает организации вход OAuth (факт: прод, 5 дек., 223 пробы за 8 часов — других 403
+ *  у аккаунтов в журнале нет). Прочие 403 — отказ вызову, а не входу: они отдаются программе модели как есть. */
+const barred = (r: Answered) => r.status === 401 || (r.status === 403 && /OAuth authentication is currently not allowed/i.test(r.refusal ?? ""));
 const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(name: string): Promise<void>; now(): number; log: Logger }) {
@@ -25,11 +29,11 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
     const req = r.headers["request-id"];
     // номер запроса провайдера — в строке вызова: по нему вызов находят у провайдера
     const line = (kind?: string) => o.log[r.status < 400 ? "info" : "warn"]("call", { ...c.who, ...r.line, ...(typeof req === "string" ? { req } : {}), account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
-    if (r.status === 401) {
+    if (barred(r)) {
       // вход не принят: версия значения забыта, служба узнаёт «вход умер» с версией, которой ушёл вызов, и проектом сессии
       line("token");
       o.keys.refused(name, c.tail);
-      o.log.error("account.token", { account: name, ...c.who, word: "bad_token", why: `${name}: ${KIND_WORD[c.kind]} не принял вход аккаунта (401)` });
+      o.log.error("account.token", { account: name, ...c.who, word: "bad_token", why: `${name}: ${KIND_WORD[c.kind]} не принял вход аккаунта (${r.status})${r.refusal ? `: ${r.refusal}` : ""}` });
       await o.ladder.report(name, fresh, { dead: { tail: c.tail, ...(c.project ? { project: c.project } : {}) } });
       return { act: "next" };
     }
