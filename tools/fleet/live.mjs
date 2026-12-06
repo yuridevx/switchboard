@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import os from "node:os";
 import { httpTransport, newId } from "@sb/protocol";
 import { fleetEnv, pass } from "../dev.mjs";
-import { lacks, LIVE_PROJECT, local, MACHINES, newTag } from "./harness.mjs";
+import { lacks, LIVE_PROJECT, LIVE_PROJECT_OTHER, local, MACHINES, newTag } from "./harness.mjs";
 import { ALONE, BOX, FLEET, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
 import { trails } from "./trace.mjs";
 import { appendSteps, causes, readSteps, sealed, stamp } from "./steps.mjs";
@@ -96,8 +96,11 @@ async function check([title, file, args, env, , laneOf]) {
     if (!r.ok) throw new Error(`проект проверок: ${type} — ${r.error} ${r.why ?? ""}`);
     return r.result;
   };
-  await must("project.set", { project: LIVE_PROJECT, name: "Живые проверки", members: [] });
-  await must("keys.route", { project: LIVE_PROJECT, all: true });
+  // второй проект — для сессий, чужих первому: без ресурса проекта сессия на аккаунт не встанет
+  for (const [project, name] of [[LIVE_PROJECT, "Живые проверки"], [LIVE_PROJECT_OTHER, "Живые проверки: чужие"]]) {
+    await must("project.set", { project, name, members: [] });
+    await must("keys.route", { project, all: true });
+  }
 }
 const lane = (name) => LIST.filter((c) => c[5] === name);
 const inTurn = async (checks) => { for (const c of checks) await check(c); };

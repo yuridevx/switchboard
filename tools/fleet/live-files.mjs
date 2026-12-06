@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { answerOf, callsOf, check, Failed } from "./harness.mjs";
+import { answerOf, callsOf, check, Failed, LIVE_PROJECT_OTHER } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 const BIG_MB = Number(process.env.SB2_BIG_MB ?? 100);
@@ -189,10 +189,10 @@ await check(async (t) => {
     const rows = async () => (await (await t.fetch(siteUrl + "_sb/db", { method: "POST", body: JSON.stringify({ sql: "SELECT tag FROM live" }) })).json()).rows;
     let read;
     await t.wait("страница видит строку сессии", async () => (read = await rows())?.[0]?.tag === t.tag, () => `строк базы: ${JSON.stringify(read ?? null)}`);
-    // чужие сессии — не автор сайта и не из его проекта: удаление и запрос к базе им отказаны, сайт цел.
+    // чужие сессии — не автор сайта и не из его проекта (стоят во втором проекте проверок): удаление и запрос к базе им отказаны, сайт цел.
     // У каждого отказа своя чужая сессия и свой ход: отказ читается из записи результата вызова, конца хода проверка не ждёт
     for (const [name, input] of [["site_remove", { name: siteName }], ["site_db", { name: siteName, sql: "SELECT tag FROM live" }]]) {
-      const stranger = await t.session({ name: "stranger-" + name.replace("_", "-") });
+      const stranger = await t.session({ name: "stranger-" + name.replace("_", "-"), project: LIVE_PROJECT_OTHER });
       const refusal = await stranger.refusal(tool("mcp__fleet__" + name, input));
       if (!refusal.includes("not_owner")) throw new Failed(`${name} чужой сессии отказан не словом not_owner: ${refusal.slice(0, 200)}`);
     }
