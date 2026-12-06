@@ -486,6 +486,8 @@ export const docs: Module = {
       const tags = (p.meta.keywords ?? "").split(",").map((x) => x.trim()).filter(Boolean), dict = new Set((def?.tags ?? []).map((t) => t.name));
       // что после этой версии ждёт слова человека: новое без его слова и прежние предложения, которые он этим словом не закрепил
       const asks = (said ? again.filter((x) => !(i.yes ?? []).includes(x.id)) : [...born, ...again]).map((x) => x.id);
+      // версия тронула ждущее слова: среди ждущих есть новая секция или секция с новыми словами — это читают правила-проверки с asks
+      const asked = asks.some((id) => born.some((x) => x.id === id) || reworded.some((x) => x.id === id));
       const notes = notesOf(p, {
         must: kind.must ?? [],
         known: (dest) => (dest.startsWith("page/") ? dest.slice(5) === i.doc || b.docs.some((r) => r.id === dest.slice(5)) : dest === "at/" || places.some((x) => x.path === dest.slice(3))),
@@ -536,7 +538,7 @@ export const docs: Module = {
       const ticket = await converge(ctx, project, d, fix);
       await told(ctx, project);
       // «документ положен» — событие работы автора: правила-проверки проекта дают версию своим проверяющим; замечания придут автору
-      await worked(ctx.env, outside(ctx), ctx.fleet, { project, when: "doc", author: by, key: i.doc, kind: head.kind, text: `Документ ${i.doc}, версия ${rev}: doc_get {"doc":"${i.doc}"}.`, trace: ctx.trace });
+      await worked(ctx.env, outside(ctx), ctx.fleet, { project, when: "doc", author: by, key: i.doc, kind: head.kind, asks: asked, text: `Документ ${i.doc}, версия ${rev}: doc_get {"doc":"${i.doc}"}.`, trace: ctx.trace });
       ctx.log.info("документ положен", { project, doc: i.doc, rev, by, parts: own.length, notes: notes.length, ...(said ? { word: said.who, fixed: fix.length } : {}), ...(ticket ? { ticket } : {}), ...(was ? {} : { why: "новый" }) });
       return { rev, notes: [...notes, ...queue] };
     }),
