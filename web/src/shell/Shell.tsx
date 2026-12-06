@@ -109,6 +109,7 @@ export function Shell() {
         <NavLink to="/work" className={({ isActive }) => (isActive ? "active" : "")}><IconLayoutList size={21} stroke={1.6} />Работа{waiting && <span className="dot" aria-label="ждут вас" />}</NavLink>
         <button type="button" aria-label="Новая сессия" onClick={() => go(newPath())}><IconPlus size={24} />Новая</button>
         <NavLink to="/docs" className={({ isActive }) => (isActive ? "active" : "")}><IconLock size={21} stroke={1.6} />Документы</NavLink>
+        {(() => { const [to, word, I] = NAV.find(([t]) => t === "/fleet")!; return <NavLink to={to} className={({ isActive }) => (isActive ? "active" : "")}><I size={21} stroke={1.6} />{word}</NavLink>; })()}
         {/* лампа связи на телефоне — у «Ещё»: зелёная, жёлтая при подключении, красная без связи */}
         <NavLink to="/more" className={({ isActive }) => (isActive ? "active" : "")}><IconDots size={21} />Ещё<span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(picture.link)} /></NavLink>
       </nav>
