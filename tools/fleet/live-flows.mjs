@@ -79,8 +79,8 @@ await check(async (t) => {
       await at(/do=add/); await title("Добавить машину"); await shot("add-machine");
       await page.goBack(); await closed();
     });
-    await rest("аккаунты и провайдеры — формы на месте: токен аккаунта и ключ провайдера; очередей нет", async () => {
-      await open("/fleet/accounts", page.locator("[data-card=accounts]"));
+    await rest("ресурсы и провайдеры — формы на месте: токен аккаунта и ключ провайдера; очередей нет", async () => {
+      await open("/fleet/accounts", page.locator("[data-card=resources]"));
       // форма — страница шага со своим адресом: на экран с кнопками возвращает «Назад» браузера
       await page.getByRole("button", { name: "Добавить аккаунт" }).first().click();
       await at(/do=account/); await t.wait("поле «Почта аккаунта»", () => page.getByLabel("Почта аккаунта").isVisible()); await t.wait("поле «Токен»", () => page.getByLabel("Токен", { exact: true }).isVisible()); await shot("account-new");
