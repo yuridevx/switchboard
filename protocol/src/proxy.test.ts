@@ -94,7 +94,7 @@ describe("лестница аккаунтов: keys.ladder и ответ keys.li
   });
   it("keys.limits: «вход умер» несёт версию значения и проект; ok — только признак успешного ответа", () => {
     const limits = [{ name: "seven_day", used: 0.4, at: 5 }];
-    for (const ok of [{ name: A, limits }, { name: A, limits, ok: true }, { name: A, limits: [], dead: { tail: "…9f3a", project: "site" } }, { name: A, limits: [], dead: { tail: "…9f3a" } }])
+    for (const ok of [{ name: A, limits }, { name: A, limits, ok: true }, { name: A, limits: [], dead: { tail: "…9f3a", project: "site" } }, { name: A, limits: [], dead: { tail: "…9f3a" } }, { name: A, limits: [], dead: { tail: "…9f3a", why: "OAuth authentication is currently not allowed for this organization." } }])
       expect(takes(keysLimits.input, ok)).toBe(true);
     for (const bad of [{ name: A, limits, ok: false }, { name: A, limits: [], dead: {} }, { name: A, limits: [], dead: true }]) expect(takes(keysLimits.input, bad)).toBe(false);
   });
