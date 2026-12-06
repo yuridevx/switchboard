@@ -64,6 +64,9 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
       return { act: "next" };
     }
     line(r.status === 529 ? "overloaded" : undefined);
+    // провайдер ответил, а окно в этом же ответе назвал выбранным: его заголовки лимитов — в журнал, по ним решают, закрыт ли аккаунт
+    const full = Object.keys(fresh).filter((k) => fresh[k]!.used >= 1);
+    if (r.status < 400 && full.length) o.log.warn("account.spent", { account: name, ...c.who, windows: full, headers: refusalHeaders(r.headers), why: `${name}: ${full.map((k) => LIMIT_WORD[k] ?? k).join(", ")} выбрано, а провайдер ответил ${r.status}` });
     o.ladder.heard(name, fresh, r.status < 400);
     return { act: "pass" };
   };

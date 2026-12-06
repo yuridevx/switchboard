@@ -48,6 +48,6 @@ export function closed(h: Headers): { name: string; resets: number } | undefined
   return { name: HEADER[short]!, resets: (Number(one(h, `${UNIFIED}-${short}-reset`) ?? one(h, `${UNIFIED}-reset`)) || 0) * 1000 };
 }
 
-/** Заголовки отказа для журнала: лимиты и срок повтора. */
+/** Заголовки лимитов ответа для журнала: окна и срок повтора; значений токенов в них нет. */
 export const refusalHeaders = (h: Headers): Record<string, string> =>
   Object.fromEntries(Object.keys(h).filter((k) => k.startsWith("anthropic-ratelimit") || k.startsWith("x-codex-") || k === "retry-after").map((k) => [k, one(h, k) ?? ""]));
