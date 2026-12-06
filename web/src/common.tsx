@@ -3,7 +3,7 @@ import { callSession, prefsGet, prefsSet, sessionCall, type CallReply, type Inpu
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Component, type ReactNode, useLayoutEffect } from "react";
 import { create } from "zustand";
 import { act, api, sayError } from "./api.ts";
@@ -78,9 +78,9 @@ export function SessionLine({ s, selected, onPick, sub, depth = 0, wing, lamps, 
   );
 }
 
-/** Чтение запросом договора с кэшем. */
-export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number } = {}): UseQueryResult<OutputOf<D>> {
-  return useQuery({ queryKey: [def.name, input], queryFn: () => api.call(def, input as InputOf<D>), enabled: input !== null, refetchInterval: opts.refetch, retry: false });
+/** Чтение запросом договора с кэшем. keep — пока идёт запрос с новым вводом, отдаётся прежний ответ: экран, который листают, не мигает пустым. */
+export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number; keep?: boolean } = {}): UseQueryResult<OutputOf<D>> {
+  return useQuery({ queryKey: [def.name, input], queryFn: () => api.call(def, input as InputOf<D>), enabled: input !== null, refetchInterval: opts.refetch, retry: false, ...(opts.keep ? { placeholderData: keepPreviousData } : {}) });
 }
 
 /** Чтение ряда времени: окно длиной span кончается минутой запроса — опрос спрашивает своё окно, а не то, что было при открытии экрана.

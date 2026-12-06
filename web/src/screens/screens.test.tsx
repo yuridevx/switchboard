@@ -17,7 +17,7 @@ import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
 import { dragRow, layRows } from "../test-drag.ts";
 import { pageDown, pageUp } from "../test-page.ts";
-import { columns, limitTone, meterOf } from "../lib/accounts.ts";
+import { barRows, columns } from "../lib/accounts.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
 import { deviceLabel, keyBytes, pushStateOf, subscriptionFields } from "../lib/push.ts";
 import { byDay, dayWord, leftWord, limitName, resetWord } from "../lib/time.ts";
@@ -276,16 +276,16 @@ describe("аккаунты и провайдеры", () => {
     expect(cols[0]!.limits).toEqual([{ name: "seven_day", used: 0.6, resets: 5 }]);
     expect(cols[1]).toMatchObject({ ok: false, why: "токен отозван" });
   });
-  it("страница берёт окна Claude — неделю, Fable и пять часов; окна нет — пусто; остаток до сброса коротко", () => {
+  it("страница берёт полосы Claude — окно Fable и неделю с её пятью часами; окна нет — пусто; остаток до сброса коротко", () => {
     const limits = [{ name: "five_hour", used: 0.4 }, { name: "seven_day", used: 0.47, fable: 0.37, resets: 9 }, { name: "seven_day_overage_included", used: 0.74, resets: 9 }];
-    expect(meterOf(limits)).toEqual({ week: limits[1], fable: limits[2], five: limits[0] });
-    expect(meterOf([{ name: "five_hour", used: 1 }])).toEqual({ week: undefined, fable: undefined, five: { name: "five_hour", used: 1 } });
-    expect(meterOf(limits.slice(1)).five).toBeUndefined();
+    const rows = (l: typeof limits) => barRows({ kind: CLAUDE, limits: l }).map((b) => [b.word, b.row, b.fiveRow]);
+    expect(rows(limits)).toEqual([["Fable", limits[2], undefined], ["Неделя", limits[1], limits[0]]]);
+    expect(rows([{ name: "five_hour", used: 1 }])).toEqual([["Fable", undefined, undefined], ["Неделя", undefined, { name: "five_hour", used: 1 }]]);
+    expect(rows(limits.slice(1))[1]![2]).toBeUndefined();
     const now = new Date(2026, 0, 1, 8, 0).getTime();
     expect([3 * 86_400_000 + 4 * 3_600_000, 7 * 3_600_000 + 12 * 60_000, 12 * 60_000].map((d) => leftWord(now + d, now))).toEqual(["3д 4ч", "7ч 12м", "12м"]);
   });
-  it("пороги цвета 70 и 90; имя окна — из одной таблицы; сброс не сегодня — с днём недели", () => {
-    expect([0.5, 0.71, 0.91].map(limitTone)).toEqual(["teal", "orange", "red"]);
+  it("имя окна — из одной таблицы; сброс не сегодня — с днём недели", () => {
     const now = new Date(2026, 0, 1, 8, 0).getTime();
     expect(resetWord(new Date(2026, 0, 3, 14, 0).getTime(), now)).toBe("сб 14:00");
     expect(resetWord(new Date(2026, 0, 20, 14, 0).getTime(), now)).toBe("20 янв.");

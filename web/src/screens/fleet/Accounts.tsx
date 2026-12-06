@@ -1,8 +1,8 @@
-// Экраны «Флот»: «Аккаунты» — аккаунты флота обоих видов (Claude — годовые токены, заведённые один раз на весь флот; Antigravity — вход записывает
-// инструмент флота) с рычагами каналов и подключением проектов;
-// «План» — календарь плана подписок: какие аккаунты в плане и недели их лимита;
-// «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с аккаунтами.
-import { accountList, CLAUDE, isAccount, keyCheck, keysList, keysOrder, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow } from "@sb/protocol";
+// Экраны «Флот»: «Ресурсы» — подписки флота всех видов (Claude — годовые токены, заведённые один раз на весь флот; вход ChatGPT и Antigravity
+// записывает инструмент флота): пулы, что дано проектам, полосы и рычаги каналов;
+// «План» — ресурсы на оси времени: окна между сбросами и оплата;
+// «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с ресурсами.
+import { accountList, CLAUDE, isAccount, keyCheck, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow, type Pool } from "@sb/protocol";
 import { ActionIcon, Button, CopyButton, Group, JsonInput, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { notifications } from "@mantine/notifications";
@@ -12,9 +12,9 @@ import { useState } from "react";
 import { act, api } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
 import { columns, type Column } from "../../lib/accounts.ts";
-import { ClaudePools, useIcon, type Patch } from "./ClaudePools.tsx";
+import { Resources, useIcon, type Patch } from "./Resources.tsx";
 import { pdfText } from "../../lib/pdf.ts";
-import { PlanPage, planSpan } from "./PlanPage.tsx";
+import { PlanPage, spanOf, type Scale } from "./PlanPage.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 
@@ -32,21 +32,22 @@ export const pairsText = (r?: Record<string, string>) => Object.entries(r ?? {})
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SETUP = "claude setup-token";
 
-/** Новый аккаунт или новый токен прежнего: почта и годовой токен, который печатает `claude setup-token`. Токен уходит ключом флота. */
-function TokenForm({ email, onDone }: { email?: string; onDone: () => void }) {
-  const [name, setName] = useState(email ?? "");
+/** Новый аккаунт Claude или новый токен прежнего: почта и годовой токен, который печатает `claude setup-token`. Токен уходит ключом флота;
+ *  имя новой записи — «вид/почта», у прежней — её имя как есть. */
+function TokenForm({ account, onDone }: { /** имя ресурса, чей токен меняют */ account?: string; onDone: () => void }) {
+  const [name, setName] = useState(account ? resourceMail(account) : "");
   const [token, setToken] = useState("");
   const ok = EMAIL.test(name.trim()) && token.trim().length > 20;
-  const word = email ? "Заменить токен" : "Добавить аккаунт";
+  const word = account ? "Заменить токен" : "Добавить аккаунт";
   return (
     <Stack gap="sm">
-      <TextInput aria-label="Почта аккаунта" placeholder="почта" leftSection={<IconMail size={15} />} disabled={!!email} autoFocus={!email} value={name} onChange={(e) => setName(e.currentTarget.value)} />
+      <TextInput aria-label="Почта аккаунта" placeholder="почта" leftSection={<IconMail size={15} />} disabled={!!account} autoFocus={!account} value={name} onChange={(e) => setName(e.currentTarget.value)} />
       <Group gap={6} wrap="nowrap">
         <Text size="sm" className="mono" style={{ background: "var(--surface-2)", borderRadius: 6, padding: "5px 10px" }}>{SETUP}</Text>
         <CopyButton value={SETUP}>{({ copied, copy }) => <Tooltip label="Копировать команду"><ActionIcon variant="subtle" color="gray" aria-label="Копировать команду" onClick={copy}>{copied ? <IconCheck size={16} /> : <IconCopy size={16} />}</ActionIcon></Tooltip>}</CopyButton>
       </Group>
-      <PasswordInput aria-label="Токен" placeholder="sk-ant-oat01-…" className="mono" leftSection={<IconKey size={15} />} autoFocus={!!email} value={token} onChange={(e) => setToken(e.currentTarget.value)} />
-      <Tooltip label={word}><ActionIcon size="lg" variant="filled" aria-label={word} disabled={!ok} onClick={async () => (await act(keysSet, { name: name.trim().toLowerCase(), protocol: CLAUDE, value: token.trim() }, email ? "Токен заменён" : "Аккаунт добавлен")) && onDone()}><IconCheck size={18} /></ActionIcon></Tooltip>
+      <PasswordInput aria-label="Токен" placeholder="sk-ant-oat01-…" className="mono" leftSection={<IconKey size={15} />} autoFocus={!!account} value={token} onChange={(e) => setToken(e.currentTarget.value)} />
+      <Tooltip label={word}><ActionIcon size="lg" variant="filled" aria-label={word} disabled={!ok} onClick={async () => (await act(keysSet, { name: account ?? resourceName(CLAUDE, name.trim().toLowerCase()), protocol: CLAUDE, value: token.trim() }, account ? "Токен заменён" : "Аккаунт добавлен")) && onDone()}><IconCheck size={18} /></ActionIcon></Tooltip>
     </Stack>
   );
 }
@@ -165,7 +166,7 @@ function Providers({ keys, machines, refresh }: { keys: KeyRow[]; machines: stri
   );
 }
 
-/** part — какой экран: аккаунты, план подписок, провайдеры или история. */
+/** part — какой экран: ресурсы, план, провайдеры или история. */
 export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "history" }) {
   const qc = useQueryClient();
   const admin = useFleet((f) => !!f.you?.admin);
@@ -175,9 +176,12 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
   // числа аккаунта — общие для флота: их отдаёт служба ключей
   const list = useCall(accountList, {});
   const people = useCall(peopleList, {});
-  const strategy = useCall(strategyGet, part === "plan" ? planSpan() : null);
+  // отрезок плана: масштаб и сдвиг от сегодня; окна на отрезок считает служба плана
+  const [view, setView] = useState<{ scale: Scale; shift: number }>({ scale: "week", shift: 0 });
+  // при листании строки остаются на месте: пока идёт запрос нового отрезка, календарь рисует прежний ответ
+  const strategy = useCall(strategyGet, part === "plan" ? spanOf(view.scale, view.shift) : null, { keep: true });
   const failed = keys.error ?? list.error ?? strategy.error;
-  // аккаунты всех видов — одним списком: вид задаёт только каналы и окна строки; порядок строк — от службы: ручной либо по лестнице выбора
+  // ресурсы всех видов — одним списком: вид задаёт только каналы и полосы строки; порядок строк — от службы
   const cols = columns(keys.data?.keys ?? [], list.data?.accounts ?? []);
   // записи служб перечитываются по кадру «изменилось»; числа окон и лента журнала события не несут — их экран перечитывает сам
   const refresh = () => qc.invalidateQueries({ queryKey: ["account.list"] });
@@ -186,15 +190,19 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
     const text = await pdfText(file).catch((e: unknown) => void notifications.show({ title: "PDF не прочитан", message: e instanceof Error ? e.message : String(e), color: "red", autoClose: 7000 }));
     if (text === undefined) return;
     const r = await act(strategyBill, { text });
-    if (r) (notifications.show({ message: `Счёт ${r.bill.invoice}: ${r.bill.account.split("@")[0]} · ${r.bill.start} — ${r.bill.end}`, color: "teal" }), await refresh(), void qc.invalidateQueries({ queryKey: ["log.query"] }));
+    if (r) (notifications.show({ message: `Счёт ${r.bill.invoice ?? ""}: ${resourceLabel(r.bill.account)} · ${r.bill.start} — ${r.bill.end}`, color: "teal" }), await refresh(), void qc.invalidateQueries({ queryKey: ["log.query"] }));
   };
-  const [form, setForm] = useState<{ email?: string } | null>(null);
+  const [form, setForm] = useState<{ account?: string } | null>(null);
   const [asking, setAsking] = useState(false);
   /** Запись свойств аккаунта: экран и лента перечитываются. */
   const save = async (c: Column, patch: Patch) => (await act(keysSet, { name: c.name, protocol: c.kind, ...patch })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }));
-  // порядок траты: ручной — у каждого аккаунта своё место; по стратегии — мест нет, порядок считает выбор
-  const manual = !!keys.data?.order;
-  const order = async (names: string[] | null) => (await act(keysOrder, { names })) && refresh();
+  /** Состав пула; удаление пула снимает его у проектов — с подтверждением, если он не пуст или кому-то дан. */
+  const pool = async ({ drop, ...p }: Pool & { drop?: true }) => {
+    const write = async () => (await act(keysPool, drop ? { name: p.name, accounts: [], drop } : p)) && refresh();
+    const used = (keys.data?.routes ?? []).filter((r) => r.pools?.includes(p.name)).length;
+    if (drop && (p.accounts.length || used)) confirmDanger({ title: `Удалить пул «${p.name}»?`, confirm: "Удалить", body: `В пуле ресурсов: ${p.accounts.length}; дан проектам: ${used}. У проектов он снимется; сами ресурсы остаются.`, onConfirm: write });
+    else await write();
+  };
   // лимиты сбросили у Claude руками: машины сами закрытый аккаунт до его часа не спросят — служба велит им спросить все заново
   const ask = async () => {
     setAsking(true);
@@ -210,9 +218,9 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
     if (!probe) return;
     const on = probe.sessions ?? [];
     confirmDanger({
-      title: `Удалить аккаунт ${c.name}?`, confirm: "Удалить",
-      body: on.length ? <><span>На нём идёт {nSessions(on.length)}. Они перейдут на другой аккаунт со следующего вызова модели:</span><span className="mono">{on.join(", ")}</span></> : "На этом аккаунте сейчас нет сессий.",
-      onConfirm: async () => (await act(keysRemove, { name: c.name }, "Аккаунт удалён")) && refresh(),
+      title: `Удалить ресурс ${c.name}?`, confirm: "Удалить",
+      body: on.length ? <><span>На нём идёт {nSessions(on.length)}. Они перейдут на другой ресурс со следующего вызова модели:</span><span className="mono">{on.join(", ")}</span></> : "На этом ресурсе сейчас нет сессий.",
+      onConfirm: async () => (await act(keysRemove, { name: c.name }, "Ресурс удалён")) && refresh(),
     });
   };
   return (
@@ -220,20 +228,17 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
       {failed ? <Failed error={failed} retry={() => void Promise.all([keys.refetch(), list.refetch(), strategy.refetch()])} /> : null}
       {part === "history" && <div className="card" data-card="history"><Moves /></div>}
       {part === "accounts" && <>
-        <ClaudePools cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} admin={admin} manual={manual} onSave={(c, patch) => void save(c, patch)}
+        <Resources cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} pools={keys.data?.pools ?? []} admin={admin} onSave={(c, patch) => void save(c, patch)}
           actions={<>
             <Tooltip label="Обновить лимиты"><ActionIcon variant="default" size="sm" aria-label="Обновить лимиты" loading={asking} onClick={() => void ask()}><IconRefresh size={15} /></ActionIcon></Tooltip>
             {admin && <Tooltip label="Добавить аккаунт Claude"><ActionIcon variant="default" size="sm" aria-label="Добавить аккаунт" onClick={() => setForm({})}><IconPlus size={15} /></ActionIcon></Tooltip>}
           </>}
-          onUp={(c, above) => { const names = cols.map((x) => x.name).filter((n) => n !== c.name); names.splice(names.indexOf(above.name), 0, c.name); void order(names); }}
-          onOrder={(on) => void order(on ? cols.map((c) => c.name) : null)}
-          onRoute={async (route) => (await act(keysRoute, route)) && refresh()}
-          onToken={(c) => setForm({ email: c.name })} onRemove={(c) => void drop(c)} />
-        {keys.data && !cols.length && <Text size="sm" className="muted">Аккаунтов нет</Text>}
-        <Page name="account" opened={!!form} onClose={() => setForm(null)} title={form?.email ? `Токен ${form.email}` : "Новый аккаунт Claude"}>{form && <TokenForm email={form.email} onDone={() => (setForm(null), void refresh())} />}</Page>
+          onRoute={async (route) => (await act(keysRoute, route)) && refresh()} onPool={(p) => void pool(p)}
+          onToken={(c) => setForm({ account: c.name })} onRemove={(c) => void drop(c)} />
+        <Page name="account" opened={!!form} onClose={() => setForm(null)} title={form?.account ? `Токен ${resourceMail(form.account)}` : "Новый аккаунт Claude"}>{form && <TokenForm account={form.account} onDone={() => (setForm(null), void refresh())} />}</Page>
       </>}
-      {part === "plan" && <PlanPage cols={cols.filter((c) => c.kind === CLAUDE)} plans={strategy.data?.accounts ?? []} admin={admin}
-        onPlan={async (c, on) => (await act(strategySet, { account: c.name, on })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))}
+      {/* час платежа Claude: пока запись срока стоит у признака «в плане», платёж ставит и его */}
+      {part === "plan" && <PlanPage cols={cols} plans={strategy.data?.accounts ?? []} admin={admin} scale={view.scale} shift={view.shift} onView={(scale, shift) => setView({ scale, shift })}
         onBill={(file) => void bill(file)}
         onPaid={async (c, since) => (await act(strategySet, { account: c.name, on: true, since })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}
       {part === "providers" && <Providers keys={(keys.data?.keys ?? []).filter((k) => !isAccount(k.protocol))} machines={online} refresh={refresh} />}

@@ -2,7 +2,7 @@
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
   type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, lineKind, type LogLine, type LogRow, type MachineRow, type ObsRow, type PassRow,
-  type AlertPrefs, type PersonRow, type Piece, type Prices, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, type AccountKind, type Channel } from "@sb/protocol";
+  type AlertPrefs, type PersonRow, type Piece, type Prices, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, isResourceName, resourceLabel, type AccountKind, type Channel, type Pool, type ProjectRoute } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
 export type MockCtx = {
@@ -53,8 +53,15 @@ export function applyRules(text: string, rules: Array<Partial<ProxyRule> & { nam
 }
 
 export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> {
-  /** к каким аккаунтам подключены проекты: «Исследования» — к аккаунту work, остальные берут любой */
-  const routes: Array<{ project: string; accounts: string[]; strategy?: boolean }> = [{ project: "research", accounts: ["work@example.com"] }];
+  /** пулы ресурсов: ресурс может стоять в нескольких (night, work и ChatGPT team — в двух); lab и crm — вне пулов */
+  const E = (...n: string[]) => n.map((x) => (x.includes("/") ? x : x + "@example.com"));
+  const pools: Pool[] = [
+    { name: "основной", accounts: E("yuri", "anya", "night", "work", "ops", "core", "data", "chatgpt/yuri@example.com", "yuri.g") },
+    { name: "ночной", accounts: E("night", "bot", "ml", "sales", "qa", "chatgpt/team@example.com", "lab.g") },
+    { name: "опыты", accounts: E("dev", "edge", "docs", "pay", "ext", "sup", "work", "chatgpt/team@example.com") },
+  ];
+  /** что дано проекту: все ресурсы или пулы поимённо; у «Бота» записи нет — его сессии ресурса не получают */
+  const routes: ProjectRoute[] = [{ project: "site", accounts: [], pools: ["основной"] }, { project: "infra", accounts: [], pools: ["основной", "ночной"] }, { project: "research", accounts: [], pools: ["опыты"] }, { project: "sb", accounts: [], all: true }];
   const { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, ledger, obs } = c;
   const online = (m: string) => machines[m]?.online === true;
 
@@ -64,6 +71,9 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     p.online = !p.wait && (p.addr.startsWith("@") ? online(p.addr.slice(1)) : p.addr === MY_ADDR || (p.seen ?? 0) > T - 30 * MIN);
   }
   const devicesOf = (person: string) => passes.filter((p) => p.person === person).map((p) => ({ kid: p.kid, addr: p.addr, wait: p.wait, online: !!p.online, at: p.at, ...(p.seen ? { seen: p.seen } : {}) }));
+  // метка «беречь Fable» — у четырёх аккаунтов; тариф — из счёта: у Claude 10x, у четырёх 5x; у bot счёта не было — тариф не записан
+  for (const k of keys) if (k.protocol === CLAUDE && ["yuri", "anya", "work", "core"].includes(resourceLabel(k.name))) k.keep = true;
+  for (const k of keys) if (k.protocol === CLAUDE && resourceLabel(k.name) !== "bot") k.tier = ["night", "sales", "dev", "docs"].includes(resourceLabel(k.name)) ? "5x" : "10x";
   for (const k of keys) k.sessions = Object.values(sessions).filter((s) => (isAccount(k.protocol) ? s.account === k.name : s.spec.key === k.name)).length;
   for (const a of archive) a.owner = machines[a.machine]?.owner ?? ME;
   const repos: Record<string, RepoClone[]> = {
@@ -127,8 +137,19 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     }),
 
     /* аккаунты и ключи */
-    "keys.list": () => ({ keys, ...(c.spend.order ? { order: c.spend.order } : {}), ...(routes.length ? { routes } : {}) }),
-    "keys.route": (f) => { const i = routes.findIndex((r) => r.project === f.project); if (i >= 0) routes.splice(i, 1); if (f.strategy) routes.push({ project: f.project, accounts: [], strategy: true }); else if (f.accounts.length) routes.push(f); return {}; },
+    "keys.list": () => ({ keys, ...(c.spend.order ? { order: c.spend.order } : {}), ...(routes.length ? { routes } : {}), pools }),
+    // что дано проекту: все ресурсы либо пулы поимённо; ни того ни другого — запись снята
+    "keys.route": (f) => { const i = routes.findIndex((r) => r.project === f.project); if (i >= 0) routes.splice(i, 1); if (f.all) routes.push({ project: f.project, accounts: [], all: true }); else if (f.pools?.length) routes.push({ project: f.project, accounts: [], pools: f.pools }); return {}; },
+    // пул одной записью; удалённый пул снимается у проектов: проект, у которого пулов не осталось, остаётся без записи
+    "keys.pool": (f) => {
+      const i = pools.findIndex((x) => x.name === f.name);
+      if (f.drop) {
+        if (i >= 0) pools.splice(i, 1);
+        for (const r of [...routes]) if (r.pools) { r.pools = r.pools.filter((n) => n !== f.name); if (!r.pools.length) routes.splice(routes.indexOf(r), 1); }
+      } else if (i >= 0) pools[i]!.accounts = f.accounts ?? [];
+      else pools.push({ name: f.name, accounts: f.accounts ?? [] });
+      return {};
+    },
     "keys.order": (f) => ((c.spend.order = f.names), {}),
     // каталог служба не хранит: спрашивает провайдера на каждый запрос
     "keys.models": (f) => {
@@ -141,10 +162,12 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     "keys.set": (f) => {
       const k = keys.find((x) => x.name === f.name);
       if (!k && !f.value) throw new Refusal("not_found", `ключа ${f.name} нет: первому сохранению нужно значение`);
+      // имя новой записи аккаунта — «вид/почта»: почта бывает общей у двух провайдеров
+      if (!k && isAccount(f.protocol) && !isResourceName(f.name, f.protocol)) throw new Refusal("bad_input", `${f.name}: имя аккаунта вида ${f.protocol} — «${f.protocol}/почта»`);
       if (isAccount(f.protocol)) {
         // аккаунт любого вида: вход виден каждой машине; новое значение — аккаунт снова годен. Каналы — по виду аккаунта
         const kind: AccountKind = f.protocol, chans = KIND_CHANNELS[kind];
-        const short = String(f.name).split("@")[0];
+        const short = resourceLabel(String(f.name));
         const was = k?.channels ?? {};
         // «все сюда»: час нажатия ставит служба
         const merged = (ch: Channel) => ({ mode: f.channels?.[ch]?.mode ?? was[ch]?.mode ?? ("auto" as const), ...(f.channels?.[ch]?.pull ? { pull: now() } : was[ch]?.pull ? { pull: was[ch]!.pull } : {}) });
@@ -153,9 +176,13 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
         const next = { name: f.name, protocol: kind, at: k?.at ?? now(), tail: f.value ? "…" + String(f.value).slice(-4) : k!.tail, channels, ...(k?.strategy ? { strategy: k.strategy } : {}), ...(kind === CLAUDE ? { expires: f.value ? now() + 365 * DAY : k!.expires } : {}) };
         if (k) Object.assign(k, next);
         else keys.push(next);
+        // метка «беречь Fable» и тариф — свойства записи аккаунта
+        const rec = keys.find((x) => x.name === f.name)!;
+        if (f.keep !== undefined) { if (f.keep) rec.keep = true; else delete rec.keep; }
+        if (f.tier !== undefined) { if (f.tier) rec.tier = f.tier; else delete rec.tier; }
         const live = Object.values(sessions).filter((s) => s.spec.key === kind && s.account && s.state !== "stopped" && s.state !== "failed");
         const chOf = (s: (typeof live)[number]) => channelOf(s.spec.model, kind);
-        const open = (name: string, s: (typeof live)[number]) => { const x = keys.find((y) => y.name === name), r = routes.find((y) => y.project === s.spec.project); return x?.protocol === kind && (x.channels?.[chOf(s)]?.mode ?? "auto") !== "off" && (!r || (r.strategy ? !!x.strategy : r.accounts.includes(name))); };
+        const open = (name: string, s: (typeof live)[number]) => { const x = keys.find((y) => y.name === name), r = routes.find((y) => y.project === s.spec.project); return x?.protocol === kind && (x.channels?.[chOf(s)]?.mode ?? "auto") !== "off" && !!r && (!!r.all || pools.some((p) => r.pools?.includes(p.name) && p.accounts.includes(name))); };
         const word = CHANNEL_WORD;
         for (const ch of chans) {
           const set = f.channels?.[ch];
@@ -175,7 +202,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
           const m = machineOf(s.callsign) ?? "";
           const to = accounts[m]?.find((a) => a.ok && a.name !== f.name && open(a.name, s))?.name;
           c.setRow(s.callsign, { account: to });
-          if (to) moves.push({ at: now() + 1, machine: m, part: "host", level: "info", msg: "account.moved", session: s.callsign, account: to, kind: "moved", text: `${s.callsign.split("@")[0]}: ${short} → ${to.split("@")[0]} · аккаунт закрыт` } as LogRow);
+          if (to) moves.push({ at: now() + 1, machine: m, part: "host", level: "info", msg: "account.moved", session: s.callsign, account: to, kind: "moved", text: `${s.callsign.split("@")[0]}: ${short} → ${resourceLabel(to)} · аккаунт закрыт` } as LogRow);
         }
         for (const [m, list] of Object.entries(accounts)) {
           if (!machines[m]?.online) continue;
@@ -199,6 +226,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       const on = Object.values(sessions).filter((s) => (s.spec.key === f.name || s.account === f.name) && s.state !== "stopped" && s.state !== "failed").map((s) => s.callsign);
       if (f.probe) return { sessions: on };
       keys.splice(keys.findIndex((k) => k.name === f.name), 1);
+      // удалённый ресурс уходит из пулов
+      for (const p of pools) p.accounts = p.accounts.filter((n) => n !== f.name);
       // аккаунт удалён: его сессии переходят на другой аккаунт машины того же вида
       for (const s of Object.values(sessions)) if (s.account === f.name) c.setRow(s.callsign, { account: accounts[machineOf(s.callsign) ?? ""]?.find((a) => a.ok && a.name !== f.name && (a.kind ?? CLAUDE) === s.spec.key)?.name });
       return {};

@@ -3,7 +3,7 @@ import {
   type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
   type CallReply,
-  CLAUDE, GEMINI, GEMINI_CHANNELS, KIND_CHANNELS, KINDS, WINDOWS, channelOf, isAccount, type AccountKind, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
+  accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -37,7 +37,7 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   fleet: ["invite", "redeem", "consent", "revoke", "people.set", "people.remove", "project.set", "project.remove"],
   prefs: ["prefs.set"],
   // место аккаунта в плане подписок — запись ключей: о нём говорят они
-  keys: ["keys.set", "keys.remove", "keys.route", "keys.order", "strategy.set"],
+  keys: ["keys.set", "keys.remove", "keys.route", "keys.pool", "keys.order", "strategy.set"],
   strategy: ["strategy.bill"],
   github: ["github.setup", "repos.set"],
   rewrite: ["rewrite.set"],
@@ -302,7 +302,14 @@ export function createMock(o: MockOptions = {}) {
     { name: "lab.g@example.com", kind: GEMINI, ok: true, limits: gLim({ gemini: [0.07, 2.1, 0.12, 210], "3p": [0.63, 2.1, 1, 48] }) },
     { name: "ops.g@example.com", kind: GEMINI, ok: false, why: "Google отозвал вход: invalid_grant", limits: [] },
   ];
-  for (const m of ["laptop", "server"]) accounts[m]!.push(...gAccounts.map((a) => ({ ...a })));
+  /** Аккаунты ChatGPT: один канал — модели GPT; неделя и пять часов, как их называют заголовки ответа подписки. Имя ресурса — «вид/почта»:
+   *  почта yuri — та же, что у аккаунта Claude. */
+  const cLim = (week: number, days: number, five: number, min: number): Account["limits"] => [{ name: WINDOWS.codex.week, used: week, resets: T + days * DAY, at: T - 4 * MIN }, { name: WINDOWS.codex.five, used: five, resets: T + min * MIN, at: T - 4 * MIN }];
+  const cAccounts: Account[] = [
+    { name: resourceName(CHATGPT, "yuri@example.com"), kind: CHATGPT, ok: true, limits: cLim(0.58, 2.6, 0.34, 170) },
+    { name: resourceName(CHATGPT, "team@example.com"), kind: CHATGPT, ok: true, limits: cLim(0.12, 5.1, 1, 64) },
+  ];
+  for (const m of ["laptop", "server"]) accounts[m]!.push(...gAccounts.map((a) => ({ ...a })), ...cAccounts.map((a) => ({ ...a })));
   /** Каталоги провайдеров: служба ключей спрашивает провайдера на каждый запрос списка и копии не держит. */
   const W = (id: string, window: number) => ({ id, window });
   const catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }> = {
@@ -318,6 +325,7 @@ export function createMock(o: MockOptions = {}) {
       ["gemini-4-neon-high", "Gemini 4 Neon (High)", "Gemini", 1_048_576], ["gemini-4-neon-low", "Gemini 4 Neon (Low)", "Gemini", 1_048_576], ["gemini-4-hydrogen", "Gemini 4 Hydrogen", "Gemini", 1_048_576],
       ["claude-sonnet-5-5-high", "Claude Sonnet 5.5 (Thinking)", "Claude", 1_000_000],
     ] as const).map(([id, name, family, window]) => ({ id, name, family, window })) },
+    [CHATGPT]: { models: [W("gpt-6.2-astra", 400_000), W("gpt-6.2-astra-mini", 400_000)] },
     [CLAUDE]: { models: ([
       ["claude-fable-5-2", "Fable 5.2", "Fable", 1_000_000], ["claude-fable-5-1", "Fable 5.1", "Fable", 1_000_000], ["claude-fable-5", "Fable 5", "Fable", 1_000_000],
       ["claude-opus-5-5", "Opus 5.5", "Opus", 1_000_000], ["claude-opus-5", "Opus 5", "Opus", 1_000_000], ["claude-opus-4-8", "Opus 4.8", "Opus", 1_000_000], ["claude-opus-4-7", "Opus 4.7", "Opus", 1_000_000], ["claude-opus-4-6", "Opus 4.6", "Opus", 1_000_000], ["claude-opus-4-5-20251101", "Opus 4.5", "Opus", 200_000],
@@ -341,6 +349,8 @@ export function createMock(o: MockOptions = {}) {
   for (const [c, model] of [["audit@server", "glm-5.3"], ["crawler@base2", "deepseek-v4"]] as const) if (sessions[c]) { sessions[c]!.spec = { ...sessions[c]!.spec, key: "orca", model }; delete sessions[c]!.account; }
   // сессии на Antigravity: аккаунт выбирает машина, как у Claude; канал — по модели: две на моделях Gemini, одна на модели Claude
   for (const [c, model, account] of [["shots-diff@laptop", "gemini-4-neon-high", "yuri.g@example.com"], ["ingest-check@server", "gemini-4-hydrogen", "yuri.g@example.com"], ["header-css@laptop", "claude-sonnet-5-5-high", "lab.g@example.com"]] as const) if (sessions[c]) Object.assign(sessions[c]!, { spec: { ...sessions[c]!.spec, key: GEMINI, model }, account });
+  // сессия на ChatGPT: канал у вида один
+  if (sessions["coders-3@server"]) Object.assign(sessions["coders-3@server"]!, { spec: { ...sessions["coders-3@server"]!.spec, key: CHATGPT, model: "gpt-6.2-astra" }, account: cAccounts[0]!.name });
   // каталоги собраны: занятое в контексте — доля окна модели каждой сессии
   windowOf = (spec) => catalogs[spec.key ?? CLAUDE]?.models.find((m) => m.id === (spec.model ?? ""))?.window ?? WINDOW;
   for (const s of Object.values(sessions)) s.cache = { ...s.cache!, size: Math.round((shares.get(s.callsign) ?? 0.31) * windowOf(s.spec)) };
@@ -397,6 +407,7 @@ export function createMock(o: MockOptions = {}) {
   const keys: KeyRow[] = [
     claudeKey("yuri@example.com", 40), claudeKey("work@example.com", 12), claudeKey("team@example.com", 351), claudeKey("ops@example.com", 90), claudeKey("night@example.com", 3), claudeKey("anya@example.com", 200), ...MORE.map((n, k) => claudeKey(`${n}@example.com`, 5 + k * 9)),
     ...gAccounts.map((a, i): KeyRow => ({ name: a.name, protocol: GEMINI, at: T - (4 + i * 3) * DAY, tail: "…" + a.name.slice(0, 2) + "Gx", channels: { gemini: { mode: i === 0 ? "first" : "auto" }, "3p": { mode: "auto" } } })),
+    ...cAccounts.map((a, i): KeyRow => ({ name: a.name, protocol: CHATGPT, at: T - (9 + i * 5) * DAY, tail: "…" + (i ? "tm" : "yu") + "Ox", channels: { codex: { mode: "auto" } } })),
     { name: "orca", protocol: "anthropic", base: "https://api.orca.example", at: T - 6 * DAY, tail: "…9f3c" },
     { name: "meta-muse", protocol: "meta", at: T - 2 * DAY, tail: "…a07d" },
     // провайдер, чей каталог моделей не отвечает: чтение без своего блока на экране — строкой в полосе наверху
@@ -927,17 +938,11 @@ export function createMock(o: MockOptions = {}) {
           // пятичасовое окно: в тесном окне упирается первым — night на 62%, у yuri выбрано до сброса
           const five = ({ "night@example.com": [0.62, 130], "yuri@example.com": [1, 100], "ops@example.com": [0.18, 240], "anya@example.com": [0.4, 45] } as Record<string, [number, number]>)[k.name];
           if (five) limits.push({ name: "five_hour", used: five[0], resets: T + five[1] * MIN, at: T });
-          // темп — итог правила службы: срок — сброс недели; черта темпа — сколько должно быть потрачено к этому часу,
-          // чтобы остаток шёл не быстрее обычной недели с запасом в треть
-          // срок и темп служба называет у недели каждого канала (у Claude неделя одна на оба канала); у годного аккаунта неделя есть в ответе всегда —
-          // ещё не начатая идёт с нулём; вход не принят и окон флот не видел — недели нет
-          for (const name of new Set(KIND_CHANNELS[kind].map((ch) => WINDOWS[ch].week))) {
-            const week = limits.find((l) => l.name === name) ?? (mine.ok ? (limits.push({ name, used: 0 }), limits.at(-1)!) : undefined);
-            if (!week) continue;
-            const due = week.resets ?? T + 7 * DAY;
-            Object.assign(week, { due, pace: Math.max(0, 1 - Math.max(HOUR, due - now()) / (7 * DAY) / 1.3) });
-          }
-          return { ...mine, kind, limits };
+          // срок, темп, запас Fable и час «остынет в» у недели каждого канала — правило договора, то же, что у службы ключей; у годного аккаунта
+          // неделя есть в ответе всегда — ещё не начатая идёт с нулём; вход не принят и окон флот не видел — окон нет
+          if (!mine.ok && !limits.length) return { ...mine, kind, limits };
+          const seen: AccountSeen = { ok: mine.ok, kind, ...(k.channels ? { channels: k.channels } : {}), ...(k.keep ? { keep: true } : {}), ...(k.paid !== undefined ? { paid: k.paid } : {}), limits: Object.fromEntries(limits.map((l) => [l.name, { used: l.used, resets: l.resets ?? 0, at: l.at ?? T }])) };
+          return { ...mine, kind, limits: accountLimits(seen, now()) };
         })
           // строки вида — рядом, в порядке траты: ручной порядок, иначе «первым», дальше — по давлению: остаток на оставшиеся часы
           .sort((x, y) => {

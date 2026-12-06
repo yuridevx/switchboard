@@ -313,10 +313,12 @@ export const keyTail = (value: string): string => value.slice(-4);
 /** Окно лимита аккаунта, как его назвал последний ответ провайдера любой машине флота. Доли 0..1; resets и at — мс.
  *  Имена окон и их слова — таблица окон каналов (WINDOWS, LIMIT_WORD). У недели: fable — сколько из неё потратил Fable;
  *  у недели канала — итог правила службы, страница его только рисует: due — срок, час, к которому надо потратить лимит, мс;
- *  pace — какая доля должна быть потрачена к этому часу: потрачено меньше — аккаунт недобирает. */
+ *  pace — какая доля должна быть потрачена к этому часу: потрачено меньше — аккаунт недобирает; reserve — запас Fable: доля недели, которую
+ *  обычные модели не трогают на аккаунте с меткой «беречь Fable» (поля нет — запаса нет); hotUntil — аккаунт горяч: час, когда остынет, мс
+ *  (поля нет — остыл). */
 export const Limit = z.object({
   name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number().optional(), fable: z.number().optional(),
-  due: z.number().optional(), pace: z.number().optional(),
+  due: z.number().optional(), pace: z.number().optional(), reserve: z.number().optional(), hotUntil: z.number().optional(),
 });
 /** Тариф ресурса: 5x — половина недели и пяти часов тарифа 10x. */
 export const Tier = z.enum(["5x", "10x"]);
@@ -684,16 +686,18 @@ export const Account = z.object({
 });
 export type Account = z.infer<typeof Account>;
 
-/** Окна аккаунта наружу: живые и недели каналов — у недели срок и темп; у недели, в которой у канала свой потолок, — сколько из неё этот канал потратил (fable). */
+/** Окна аккаунта наружу: живые и недели каналов — у недели срок, темп, запас Fable и час «остынет в»; у недели, в которой у канала свой потолок, — сколько из неё этот канал потратил (fable). */
 export function accountLimits(a: AccountSeen, now: number): Account["limits"] {
   const weeks = new Map(kindChannels(a).map((ch) => [WINDOWS[ch].week, ch]));
   const capped = kindChannels(a).map((ch) => WINDOWS[ch]).find((w) => w.cap);
   return [...new Set([...weeks.keys(), ...Object.keys(a.limits).filter((n) => liveWindow(a, n, now))])].map((n) => {
     const w = liveWindow(a, n, now), ch = weeks.get(n);
+    const reserve = ch ? channelReserve(a, ch, now) : 0, hot = ch ? channelHotUntil(a, ch, now) : 0;
     return {
       name: n, used: w?.used ?? 0, ...(w?.resets ? { resets: w.resets } : {}), ...(w ? { at: w.at } : {}),
       ...(capped?.cap && n === capped.week ? { fable: capped.cap.share * (liveWindow(a, capped.cap.name, now)?.used ?? 0) } : {}),
       ...(ch ? { due: channelDue(a, ch, now), pace: channelPace(a, ch, now) } : {}),
+      ...(reserve > EPS ? { reserve } : {}), ...(hot > now ? { hotUntil: hot } : {}),
     };
   });
 }
@@ -701,7 +705,7 @@ export function accountLimits(a: AccountSeen, now: number): Account["limits"] {
 /** Аккаунты флота в порядке траты — так их возьмёт новая сессия обычной модели без проекта. fresh — человек сбросил лимиты у провайдера:
  *  служба говорит машинам «изменилось: limits», их посредники пробуют аккаунты заново; новые числа — к следующему вопросу. */
 export const accountList = request("account.list", {
-  owner: "keys", target: "service", tool: "Аккаунты флота в порядке траты — сверху тот, кого возьмёт новая сессия; у недели аккаунта due — срок, к которому надо потратить лимит, pace — сколько должно быть потрачено к этому часу (потрачено меньше — аккаунт недобирает). Окна лимитов — общие для флота: последние ответы провайдера любой машине. ok: false — вход не принят, why — причина. fresh: true — лимиты сброшены у провайдера: машины пробуют аккаунты заново, новые числа — к следующему вопросу.", example: {}, reads: true,
+  owner: "keys", target: "service", tool: "Аккаунты флота в порядке траты — сверху тот, кого возьмёт новая сессия; у недели аккаунта due — срок, к которому надо потратить лимит, pace — сколько должно быть потрачено к этому часу (потрачено меньше — аккаунт недобирает), reserve — запас Fable: доля недели, которую обычные модели не трогают на аккаунте с меткой «беречь Fable», hotUntil — аккаунт горяч: час, когда остынет, мс. Окна лимитов — общие для флота: последние ответы провайдера любой машине. ok: false — вход не принят, why — причина. fresh: true — лимиты сброшены у провайдера: машины пробуют аккаунты заново, новые числа — к следующему вопросу.", example: {}, reads: true,
   input: z.object({ fresh: z.boolean().optional() }), output: z.object({ accounts: z.array(Account) }),
 });
 
