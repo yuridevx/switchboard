@@ -101,6 +101,33 @@ describe("лестница аккаунтов — служба ключей", ()
     expect(fresh.why).toBeUndefined();
   });
 
+  // чьё: факт — прод, 6 дек.: аккаунт, выбывший по 403, после оплаты отвечал тем же токеном, а отметка «вход умер» держала его вне выбора
+  // (тикет «выбывший по 403 аккаунт не возвращается сам»)
+  it("4б · выбывший возвращается без смены токена: повтор отказа той же версии двигает только час отказа; успешный ответ (ok) снимает отметку — ok снова true, машинам «ключи изменились»; запись того же значения снимает её тоже", async () => {
+    clock();
+    const s = stand();
+    await accounts(s);
+    const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
+    const WORDS = "OAuth authentication is currently not allowed for this organization.";
+    expect(of(good(await limits(s, A, [], { dead: { tail: "aaaa", why: WORDS } })), A)).toMatchObject({ ok: false, why: WORDS, refusedAt: T });
+    const base = told();
+    vi.setSystemTime(T + HOUR);
+    expect(of(good(await limits(s, A, [], { dead: { tail: "aaaa", why: WORDS } })), A)).toMatchObject({ ok: false, refusedAt: T + HOUR });
+    expect(told()).toBe(base);
+    // ok от отвечающего аккаунта ничего не снимает и никому не рассылается
+    await limits(s, B, [{ name: "seven_day", used: 0.1, at: T + HOUR }], { ok: true });
+    expect(told()).toBe(base);
+    const back = of(good(await limits(s, A, [{ name: "seven_day", used: 0.4, at: T + HOUR }], { ok: true })), A);
+    expect(back).toMatchObject({ ok: true, tail: "aaaa", seenAt: T + HOUR });
+    expect([back.why, back.refusedAt]).toEqual([undefined, undefined]);
+    expect(told()).toBe(base + 1);
+    expect(good(await s.ask("account.list", {})) as unknown as { accounts: Array<{ name: string; ok: boolean }> }).toMatchObject({ accounts: expect.arrayContaining([{ name: A, ok: true }].map((a) => expect.objectContaining(a))) });
+    // снова выбыл; запись того же значения ключа снимает выбытие
+    expect(of(good(await limits(s, A, [], { dead: { tail: "aaaa", why: WORDS } })), A).ok).toBe(false);
+    expect(await s.ask("keys.set", { name: A, protocol: "claude", value: `sk-ant-oat01-${A}-aaaa` })).toMatchObject({ ok: true });
+    expect(of(await ladder(s), A)).toMatchObject({ ok: true, tail: "aaaa" });
+  });
+
   // чьё: слово пользователя 3 дек. (живой случай: пробы обновляли неделю, пяти часов не называли) — правило перенесено из машины в службу
   it("5 · успешный ответ (ok) без five_hour — выбор пяти часов снят; без ok запись «выбрано» остаётся", async () => {
     clock();

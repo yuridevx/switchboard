@@ -237,7 +237,7 @@ describe("квота Antigravity", () => {
     const q = await reply(s, 0, 200, {}, quotaOf(0.25));
     expect([q.req.method, q.req.url, by(q), q.req.headers["user-agent"], JSON.parse(q.body)]).toEqual(["POST", QUOTA, G, ANTIGRAVITY.agent, { project: ANTIGRAVITY.project }]);
     await until(() => asked(s, "keys.limits").length === 1, "окна квоты сообщены");
-    expect(asked(s, "keys.limits")[0]!.input).toEqual({ name: G, limits: [{ name: "gemini-weekly", used: 0.25, resets, at: T0 + ROUND_MS }] });
+    expect(asked(s, "keys.limits")[0]!.input).toEqual({ name: G, limits: [{ name: "gemini-weekly", used: 0.25, resets, at: T0 + ROUND_MS }], ok: true });
     await host.call(proxySecret, { who: S1 });
     expect(frames(host, "proxy.probe")).toHaveLength(0);
   });
@@ -262,7 +262,7 @@ describe("квота Antigravity", () => {
     const q = await reply(s, 1, 200, {}, quotaOf(1));
     expect([q.req.url, by(q)]).toEqual([QUOTA, G]);
     await until(() => asked(s, "keys.limits").length === 1, "окна квоты сообщены");
-    expect(asked(s, "keys.limits")[0]!.input).toEqual({ name: G, limits: [{ name: "gemini-weekly", used: 1, resets, at: T0 }] });
+    expect(asked(s, "keys.limits")[0]!.input).toEqual({ name: G, limits: [{ name: "gemini-weekly", used: 1, resets, at: T0 }], ok: true });
     expect(lines(s, "account.closed")).toMatchObject([{ level: "warn", account: G, kind: "gemini-weekly" }]);
     // другого аккаунта нет: вызову отказ в форме Google, без повторов agy
     expect((await res).status).toBe(403);

@@ -22,7 +22,7 @@ const SCHEMA = [
   // пул ресурсов: имя и состав — имена аккаунтов, JSON
   "CREATE TABLE IF NOT EXISTS pools (name TEXT PRIMARY KEY, accounts TEXT NOT NULL)",
   // «вход умер»: провайдер не принял значение версии tail; значение сменили — запись о прежней версии аккаунт не закрывает;
-  // why — причина словами провайдера, если он её назвал. Таблица прежней формы (без причины) уходит: отметку вернёт следующий отказ провайдера
+  // why — причина словами провайдера, если он её назвал; at — час последнего отказа: по нему машины делят пробы выбывшего. Таблица прежней формы (без причины) уходит: отметку вернёт следующий отказ провайдера
   "DROP TABLE IF EXISTS dead",
   "CREATE TABLE IF NOT EXISTS refused (name TEXT PRIMARY KEY, tail TEXT NOT NULL, why TEXT, at INTEGER NOT NULL)",
   // остаток кредитов аккаунта сверх подписки, один на флот: что последним назвал ответ провайдера любой машине
@@ -246,7 +246,7 @@ async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; 
   const [rows, seen, routes, dead, pools] = await Promise.all([
     d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at FROM limits"),
     d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
-    d.all<{ name: string; tail: string; why: string | null }>("SELECT name, tail, why FROM refused"), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
+    d.all<{ name: string; tail: string; why: string | null; at: number }>("SELECT name, tail, why, at FROM refused"), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
   ]);
   const accounts: Record<string, AccountSeen> = {};
   for (const s of rows) {
@@ -254,7 +254,7 @@ async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; 
     if (!kind) continue;
     const o = optsOf(s), tail = tailOf(s), mark = dead.find((x) => x.name === s.name && x.tail === tail), ok = !mark;
     accounts[s.name] = {
-      ok, ...(mark ? { why: mark.why ?? "вход не принят" } : {}), kind, tail, channels: channelsOf(s), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true } : {}),
+      ok, ...(mark ? { why: mark.why ?? "вход не принят", refusedAt: mark.at } : {}), kind, tail, channels: channelsOf(s), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true } : {}),
       limits: Object.fromEntries(seen.filter((l) => l.name === s.name).map((l) => [l.win, { used: l.used, resets: l.resets ?? 0, at: l.at }])),
     };
   }
@@ -470,6 +470,8 @@ export const keys: Module = {
       });
       await d.batch([
         ["INSERT OR REPLACE INTO keys (name, provider, value, base, at) VALUES (?, ?, ?, ?, ?)", i.name, i.protocol, login ? JSON.stringify(login) : (i.value ?? was!.value), i.base ?? was?.base ?? (i.protocol === CHATGPT ? CHATGPT_BASE : null), now],
+        // запись значения, пусть и прежнего, снимает выбытие: человек говорит «вход годен» — посредник машины пробует аккаунт сразу
+        ...(i.value !== undefined ? [["DELETE FROM refused WHERE name = ?", i.name] as Op] : []),
         Object.keys(opts).length ? ["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", i.name, JSON.stringify(opts)] : ["DELETE FROM keyopts WHERE name = ?", i.name],
       ]);
       await told(ctx);
@@ -557,8 +559,9 @@ export const keys: Module = {
      *  Закрытое окно открылось раньше своего часа (человек сбросил лимиты у Claude) — машины перечитывают аккаунты: сами они до этого часа его не спросят.
      *  ok — окна из успешного ответа аккаунта Claude: пять часов, записанные выбранными, но в нём не названные, уже не выбраны — Claude называет это окно
      *  не в каждом ответе (живой случай 3 дек.), и запись «выбрано» держала бы отвечающий аккаунт закрытым до срока сброса.
+     *  Тот же ok от выбывшего аккаунта — он снова отвечает (проба посредника): отметка снята, аккаунт вернулся в выбор, машинам «изменилось».
      *  dead — «вход умер» на версии tail: о прежней версии значения — не записывается; о нынешней — аккаунт закрыт каналам, машинам «изменилось»,
-     *  проекту сессии — событие правила account. Причина словами провайдера лежит в той же отметке и уходит в why ресурса; событие называет её,
+     *  проекту сессии — событие правила account; повтор о нынешней версии (проба выбывшего) двигает только час отказа. Причина словами провайдера лежит в той же отметке и уходит в why ресурса; событие называет её,
      *  а совет «замените токен» даёт, только когда слов нет: отказ со словами бывает и не про токен (кончилась подписка — живой случай 5 дек.). */
     handle(keysLimits, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
@@ -575,10 +578,13 @@ export const keys: Module = {
       // остаток кредитов — измерение, как процент окна: запись без кадра и без строки истории
       if (i.credits !== undefined) await d.run("INSERT INTO credits (name, balance, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET balance = excluded.balance, at = excluded.at", i.name, i.credits, Date.now());
       const died = !!i.dead && i.dead.tail === tailOf(s) && (await d.all("INSERT INTO refused (name, tail, why, at) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET tail = excluded.tail, why = excluded.why, at = excluded.at WHERE refused.tail <> excluded.tail RETURNING name", i.name, i.dead.tail, i.dead.why ?? null, Date.now())).length > 0;
+      if (i.dead && !died) await d.run("UPDATE refused SET at = ? WHERE name = ? AND tail = ?", Date.now(), i.name, i.dead.tail);
+      const back = !!i.ok && (await d.all("DELETE FROM refused WHERE name = ? AND tail = ? RETURNING name", i.name, tailOf(s))).length > 0;
+      if (back) ctx.log.info("account.back", { module: NAME, account: i.name, why: `${i.name}: провайдер снова принял вход аккаунта — аккаунт вернулся в выбор` });
       const reopened = limits.some((l) => l.used < 1 && was.some((w) => w.win === l.name && w.used >= 1 && l.at >= w.at && (w.resets ?? 0) > l.at));
       // срок сброса окна сменился — редкая запись: страницам кадр, машинам нечего перечитывать. Сам процент окна — измерение: кадра не даёт
       const shifted = limits.some((l) => { const w = was.find((x) => x.win === l.name); return (!w || l.at >= w.at) && (w?.resets ?? 0) !== (l.resets ?? 0); });
-      if (reopened || died) await told(ctx);
+      if (reopened || died || back) await told(ctx);
       else if (shifted) await changed(ctx, NAME);
       // история лимитов: число окна сменилось — строка; пишет одна служба, а не каждая машина, поэтому строка на смену одна
       const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || (w.resets ?? 0) !== (l.resets ?? 0))); });
