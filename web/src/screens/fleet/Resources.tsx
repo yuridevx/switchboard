@@ -18,6 +18,11 @@ const CHANNEL_ICON: Record<Channel, React.ReactNode> = { fable: <IconSparkles si
 const modeWord = (m: ChannelMode) => MODE_WORD[m][0]!.toUpperCase() + MODE_WORD[m].slice(1);
 /** Значок строки истории о ресурсе: режим канала, «все сюда» или запись подписки. */
 export const useIcon = (kind: string): React.ReactNode => (kind === "pull" ? <IconArrowMerge size={14} /> : kind === "plan" ? <IconCalendarWeek size={14} /> : MODE_ICON[kind as ChannelMode]);
+/** Значок вида ресурса у его имени — на «Ресурсах» и на «Плане»: почта бывает общей у двух видов, различает их он. */
+export function KindIcon({ c }: { c: Column }) {
+  const ch = barRows(c).at(-1)!.channel;
+  return <span className="chan-icon rs-kindicon" data-ch={ch} title={KIND_WORD[c.kind]}>{CHANNEL_ICON[ch]}</span>;
+}
 /** Ресурс словами для подписей кнопок: вид и почта до @ — почта бывает общей у двух видов. */
 const whoOf = (c: Pick<Column, "kind" | "name">) => `${KIND_WORD[c.kind]} ${resourceLabel(c.name)}`;
 
@@ -119,7 +124,7 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
     const bars = barRows(c), who = whoOf(c);
     return (
       <div key={c.name} className={`rs-res${c.ok ? "" : " bad"}`} data-account={c.name} data-kind={c.kind}>
-        <span className="chan-icon rs-kindicon" data-ch={bars.at(-1)!.channel} title={KIND_WORD[c.kind]}>{CHANNEL_ICON[bars.at(-1)!.channel]}</span>
+        <KindIcon c={c} />
         <b className="rs-name trunc" title={c.name}>{resourceLabel(c.name)}{c.tier === "5x" && <i className="rs-tier">5x</i>}</b>
         {c.ok
           ? <div className="rs-bars">{bars.map((b) => <BarLine key={b.name} c={c} b={b} now={now} admin={admin} onKeep={(keep) => onSave(c, { keep })} lever={<ChannelLever c={c} ch={b.channel} n={count(c, b.channel)} admin={admin} onMode={(mode) => onSave(c, { channels: { [b.channel]: { mode } } })} onPull={() => onSave(c, { channels: { [b.channel]: { pull: true } } })} />} />)}</div>

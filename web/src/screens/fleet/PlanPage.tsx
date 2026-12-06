@@ -11,6 +11,7 @@ import { IconChevronLeft, IconChevronRight, IconFileInvoice } from "@tabler/icon
 import { useState } from "react";
 import { barRows, isCap, type BarRow, type Column } from "../../lib/accounts.ts";
 import { leftWord } from "../../lib/time.ts";
+import { KindIcon } from "./Resources.tsx";
 import { WindowMeter } from "./WindowMeter.tsx";
 
 const DAY = 24 * 60 * 60_000;
@@ -107,6 +108,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
             <div key={c.name} className={`cal-row${sel?.account === c.name ? " sel" : ""}`} data-account={c.name} data-kind={c.kind}>
               <span className="cal-name">
                 <span className="cal-who">
+                  <KindIcon c={c} />
                   <b className="trunc" title={c.name}>{who}</b>
                   {/* у Claude срок записывают и руками; у остальных день продления называет только счёт */}
                   {(cancel || p?.paid !== undefined) && <i role="button" tabIndex={0} data-pick data-paid={p?.paid ? "ok" : "none"} className={`cal-paid${p?.paid ? (cancel && p.paid <= now ? " out" : "") : " none"}${picked(c.name, 0, "paid") ? " sel" : ""}`}

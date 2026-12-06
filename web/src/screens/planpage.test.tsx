@@ -82,6 +82,9 @@ describe("экран «План»: отрезок и листание", () => {
     expect(document.querySelector(".gl-rank")).toBeNull();
     // подпись строки — почта до @; почта общая у Claude и ChatGPT — две строки
     expect([cal(E("yuri")), cal(GPT)].map((r) => r!.querySelector(".cal-who b")!.textContent)).toEqual(["yuri", "yuri"]);
+    // их различает значок вида у имени — тот же, что в строке экрана «Ресурсы»; слово замечания сессии дизайна 6 дек.
+    expect([cal(E("yuri")), cal(GPT)].map((r) => r!.querySelector<HTMLElement>(".cal-who .rs-kindicon")!.title)).toEqual(["Claude", "ChatGPT"]);
+    expect(calRows().every((r) => r.querySelectorAll(".cal-who .rs-kindicon svg").length === 1)).toBe(true);
   });
 
   it("2 · по умолчанию — неделя: семь дней, вчера и шесть вперёд; запрос плана несёт этот отрезок; стрелки листают на неделю, «Сегодня» возвращает", async () => {
