@@ -10,7 +10,7 @@
 // ключом. Тем же событием правила приходит зов по имени (ticket.new {on}) и запрос на адрес с секретом (модуль «Входы»).
 // Сессия, которая ведёт тикет, может усыпить его (место свободно) и передать другому исполнителю. Спящий тикет ждёт события, которое
 // назвал: итога каждого названного тикета (сдан, снят или встал) или своего срока — будит первое; ещё его будит resume. Заметка не будит:
-// она доходит до сессии при выдаче и отказом перед «сдал». Итог тикета ложится одной заметкой в тикет, с которого он заведён, и в тикеты,
+// она доходит до сессии при выдаче и отказом перед «сдал»; пишущему ответ называет, когда её прочтут, а закрытый тикет заметку не берёт. Итог тикета ложится одной заметкой в тикет, с которого он заведён, и в тикеты,
 // которые его ждут.
 // Правило входа с событием работы (when) — проверка: автор положил документ, выложил сайт или сказал «сдал» — тикет получает пост-проверяющий,
 // а помнит он тикет, который автор держит в работе. Проверяющий сдаёт его списком замечаний; замечания идут автору заметкой. «Сдал» автора
@@ -19,7 +19,9 @@
 // Тикет правила с циклом (тема) — работа: служба ведёт её по этапам цикла из определения. Этап-роль — тикет у поста этапа: его «сдал» —
 // следующий этап, за последним работа закрыта; «вернул» — этап возврата и следующий круг, круг сверх предела — «стоп». Этап-проверка —
 // работа спит без исполнителя: по часам идёт мера-команда, код 0 — вперёд, код «рано» — повтор через выдержку этапа до предела ожидания,
-// иначе — назад с её выводом. Срок темы запускает её меру, только пока работы нет.
+// иначе — назад с её выводом. Срок темы запускает её меру, только пока работы нет. Событие темы от сессии или человека не остаётся заметкой
+// без читателя: спящую у исполнителя работу оно будит, работу на этапе-проверке возвращает на этап возврата; мера не закрывает работу
+// поверх заметок сессий и людей, которых никто не читал.
 // Сама Фабрика ничего не чинит и не повторяет: отказ машины, второй возврат и вышедший срок ставят тикет в «стоп» с причиной.
 // «Стоп», который поставила платформа (служба или машина), идёт событием правила stop — тикетом посту-надзирателю; один раз на тикет.
 // «Стоп» по слову сессии или человека, повторный «стоп» и «стоп» тикета самого надзирателя зовут людей проекта.
@@ -270,6 +272,15 @@ function pack(id: string, notes: Fresh[]): string {
   return [`Заметки к тикету (${notes.length}):`, ...(more ? [`— ещё ${more} раньше: ticket_list {"ticket":"${id}"}`] : []), ...lines].join("\n");
 }
 
+/** Пишет сессия или человек: их слово кто-то должен прочесть. Служба и машина пишут счётчики и итоги — их судит мера. */
+const living = (a: string) => ["session", "person", "device"].includes(kindOf(a) ?? "");
+/** Заметки тикета t, которых исполнитель не читал: слово сессии или человека (не службы и не машины, чей адрес начинается с точки или
+ *  собаки), не самого ведущего, новее последней выданной ему заметки и новее последнего вердикта сессии или человека — вердикт дают,
+ *  увидев все заметки. Условие для строки заметок x рядом с тикетом t. */
+const UNREAD = `x.verdict IS NULL AND substr(x.by, 1, 1) NOT IN ('.', '@') AND x.by IS NOT coalesce(json_extract(t.runs, '$."0".s'), '')
+  AND x.rowid > coalesce(json_extract(t.runs, '$."0".seen'), 0)
+  AND x.rowid > coalesce((SELECT max(v.rowid) FROM notes v WHERE v.n = t.n AND v.verdict IS NOT NULL AND substr(v.by, 1, 1) NOT IN ('.', '@')), 0)`;
+
 /** Разбудить спящий тикет: он встаёт в очередь к своей цели, названные ожидания и срок сняты. Будят итог названных тикетов, срок и resume —
  *  заметка не будит. Ответ — проснулся ли: раздать готовое должен тот, кто звал. */
 async function wake(env: Env, w: Outside, fleet: string, project: string, n: number, by: string, now: number, from?: string): Promise<boolean> {
@@ -397,6 +408,17 @@ function body(id: string, s: Stored, last: { back?: string; notes: Fresh[]; at?:
     "",
     `Работа кончается вердиктом — инструмент ticket_set: {"ticket":"${id}","verdict":"done","note":"что сделано"}. Вернуть с замечанием — verdict "back"; нужен человек — verdict "stop" с вопросом в note. Ждёшь чужого тикета — усыпи свой: {"ticket":"${id}","after":["номер тикета"],"note":"чего ждёшь"} — он вернётся тебе с итогом; ждёшь времени — {"ticket":"${id}","in":"40m"}.`,
   ].join("\n");
+}
+
+/** Когда прочтут заметку, положенную в тикет: слово для пишущего по состоянию тикета. Спящего заметка не будит — ответ называет, чего он ждёт. */
+async function readsOf(d: Db, project: string, s: Stored): Promise<string> {
+  if (s.state === "work") return `в работе у ${s.session ?? "сессии"}: заметка дойдёт ей перед «сдал»`;
+  if (s.state === "ready") return s.dest ? "в очереди: заметка придёт исполнителю вместе с тикетом" : "в бэклоге без исполнителя: заметку прочтут, когда тикет назначат";
+  if (s.state === "stop") return "тикет стоит: заметку прочтут, когда его вернут в очередь";
+  const stage = await d.first<{ stage: string }>("SELECT stage FROM works WHERE n = ?", s.n);
+  const waits = (await d.all<{ blocker: number }>("SELECT blocker FROM waits WHERE n = ? ORDER BY blocker", s.n)).map((x) => idOf(project, x.blocker));
+  const why = (await pending(d, s.n)) ? "сдан и ждёт проверяющих" : stage && !s.dest ? `стоит на этапе ${stage.stage} без исполнителя` : [waits.length ? `ждёт ${waits.join(", ")}` : "", s.start ? `ждёт до ${new Date(s.start).toISOString()}` : ""].filter(Boolean).join(", ") || "спит";
+  return `тикет спит — ${why}: заметка его не будит, её прочтут после пробуждения. Нужно сейчас — тикет исполнителю (ticket_new) или событие темы`;
 }
 
 /** Тикет встал: кому об этом сказать. «Стоп» платформы — службы или машины — идёт событием правила stop: тикетом посту-надзирателю с ключом
@@ -812,7 +834,11 @@ async function measure(env: Env, w: Outside, fleet: string, project: string, def
       await set(env, fleet, { id: stageTimer(project, n), kind: STAGE, at: now + termMs(stage.in), input: { project, n } });
       return false;
     }
-    [step, verdict, note] = o.word === "pass" ? [ahead(at, was.round!), "done", o.text] : o.word === "early" ? [{ stop: `мера не набрала данных: этап ${stage.name}${stage.wait ? `, предел ожидания ${stage.wait}` : ""}` }, "stop", o.text] : [behind(at, was.round!), "back", o.text];
+    // зелёная мера не закрывает работу поверх слова, которого никто не читал: оно идёт исполнителю этапа возврата, круг тот же
+    const unread = o.word === "pass" ? ((await db(env, fleet, project).first<{ c: number }>(`SELECT count(*) AS c FROM notes x JOIN tickets t ON t.n = x.n WHERE x.n = ? AND ${UNREAD}`, n))?.c ?? 0) : 0;
+    const to = stageBack(at.cycle, at.stage);
+    if (unread && to !== stage) [step, verdict, note] = [{ stage: to, round: was.round! }, "back", `мера сошлась, но в работе непрочитанных заметок — ${unread}: работа возвращена на этап ${to.name}, круг тот же${o.text ? `\n${o.text}` : ""}`];
+    else [step, verdict, note] = o.word === "pass" ? [ahead(at, was.round!), "done", o.text] : o.word === "early" ? [{ stop: `мера не набрала данных: этап ${stage.name}${stage.wait ? `, предел ожидания ${stage.wait}` : ""}` }, "stop", o.text] : [behind(at, was.round!), "back", o.text];
   }
   const { s, word } = await go(env, w, fleet, project, def, was, step, { by: FACTORY, verdict, note }, now);
   await settle(env, w, fleet, project, def, was, s, word, FACTORY, note, trace);
@@ -988,15 +1014,29 @@ async function found(env: Env, w: Outside, fleet: string, project: string, def: 
 }
 
 /** Симптом в открытую работу темы уже лёг заметкой. На последнем этапе у роли или совета внешний симптом отправляет работу на этап
- *  возврата без расхода круга: «за» судьи её уже не закроет. Событие, вызванное самим исполнителем этапа, внешним не считается; на
- *  остальных этапах и вставшей работе симптом — только заметка. */
+ *  возврата без расхода круга: «за» судьи её уже не закроет. Событие сессии или человека не остаётся без читателя: работу, спящую у
+ *  исполнителя, оно будит; работу на этапе-проверке, где исполнителя нет, возвращает на этап возврата без расхода круга. Событие,
+ *  вызванное самим исполнителем этапа, внешним не считается; событие службы или машины на этих этапах, симптом работе в руках
+ *  исполнителя, на этапе-совете до суда и вставшей работе — только заметка. */
 async function symptom(env: Env, w: Outside, fleet: string, project: string, def: FactoryDef, n: number, f: Found, trace: string, now: number): Promise<void> {
   const was = await db(env, fleet, project).first<Stored>(`SELECT ${WITH} WHERE t.n = ? AND t.state IN ('ready', 'work', 'wait') AND k.n IS NOT NULL`, n);
   const at = was ? stageOf(def, was) : null;
-  if (!was || !at || "why" in at || at.i === 0 || at.i !== at.cycle.stages.length - 1 || at.stage.check !== undefined) return;
-  const by = postOf(def.posts, f.cause ?? f.by)?.name;
+  if (!was || !at || "why" in at) return;
+  const author = f.cause ?? f.by;
+  const by = postOf(def.posts, author)?.name;
   if (by !== undefined && stagePosts(at.stage).includes(by)) return;
   const to = stageBack(at.cycle, at.stage);
+  const judged = at.i > 0 && at.i === at.cycle.stages.length - 1 && at.stage.check === undefined;
+  if (!judged) {
+    if (!living(author) || was.state !== "wait") return;
+    // работа спит у исполнителя этапа: событие её будит — заметка придёт ему вместе с ней; отложенный «сдал» ждёт проверяющих
+    if (was.dest) {
+      if (!(await pending(db(env, fleet, project), n)) && (await wake(env, w, fleet, project, n, f.by, now))) await run(env, w, fleet, project, trace);
+      return;
+    }
+    // этап-совет до суда ждёт голоса; этап-проверка без исполнителя — работа идёт на этап возврата
+    if (at.stage.check === undefined || to === at.stage) return;
+  }
   const note = `внешний симптом на этапе ${at.stage.name}: работа возвращена на этап ${to.name}, круг тот же`;
   const { s, word } = await go(env, w, fleet, project, def, was, { stage: to, round: was.round! }, { by: FACTORY, verdict: "back", note }, now);
   await settle(env, w, fleet, project, def, was, s, word, FACTORY, note, trace);
@@ -1488,6 +1528,8 @@ export const factory: Module = {
         if (was.state === "wait" || was.state === "ready") (sets.push("state = ?"), params.push(sleeps ? "wait" : "ready"));
         else if (was.state === "work" && i.to !== undefined) sets.push("start = NULL");
         if (!sets.some((x) => x !== "state = ?") && !note) throw new Refusal("bad_input", "нечего менять: назовите verdict, resume, drop, in, after, to, key, for, first или note");
+        // заметку в закрытый тикет никто не прочтёт: отказ словом вместо молчаливой записи
+        if (was.state === "done" && note) throw new Refusal("closed", `тикет ${i.ticket} закрыт: заметку в нём никто не прочтёт — заведи новый тикет исполнителю (ticket_new) и сошлись на этот`);
         s = await move(sets.join(", ") || "n = n", params, null, note, more);
         if (s.state === "wait" && sleep) {
           if (i.in) await set(ctx.env, ctx.fleet, { id: startTimer(project, n), kind: START, at: s.start!, input: { project } });
@@ -1497,7 +1539,9 @@ export const factory: Module = {
         word = i.to !== undefined ? "assign" : !sleep ? "note" : s.state === "wait" ? "defer" : was.state === "wait" ? "wake" : "note";
       }
       ctx.after(settle(ctx.env, w, ctx.fleet, project, def, was, s, word, mover_, note, ctx.trace, !!i.problems).then(() => (i.problems && holds(rule) ? told(ctx.env, w, ctx.fleet, project, def!, was, note, ctx.trace) : undefined)).finally(() => said(w, ctx.fleet, ctx.trace)));
-      return { id: i.ticket, state: s.state };
+      // заметка без другой правки: пишущий узнаёт, когда её прочтут, — молчаливого «принято» у спящего тикета нет
+      const reads = word === "note" && note ? await readsOf(d, project, s) : undefined;
+      return { id: i.ticket, state: s.state, ...(reads ? { reads } : {}) };
     }),
 
     handle(factoryApply, async (i, ctx) => {
@@ -1636,9 +1680,12 @@ export const factory: Module = {
         const cycle = a.def.on.find((r) => r.name === x.rule)?.cycle;
         if (cycle !== undefined) (stages[cycle] ??= {})[x.stage] = (stages[cycle]![x.stage] ?? 0) + x.n;
       }
+      // слово сессий и людей, которого исполнитель не читал, у тикетов не в работе: сколько заметок и сколько ждёт старшая
+      const waiting = await d.all<{ n: number; notes: number; oldest: number }>(`SELECT t.n, count(*) AS notes, min(x.at) AS oldest FROM tickets t JOIN notes x ON x.n = t.n WHERE t.state IN ('ready', 'wait', 'stop') AND ${UNREAD} GROUP BY t.n ORDER BY oldest LIMIT 50`);
+      const unread = Object.fromEntries(waiting.map((x) => [idOf(project, x.n), { notes: x.notes, oldest: now - x.oldest }]));
       const base = ruleTimers(project);
       const due = Object.fromEntries((await timers(ctx.env, ctx.fleet, base)).map((t) => [t.id.slice(base.length), t.at]));
-      const state: FactoryState = { project, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused, def: a.def, load, stages, ...(top ? { blocker: { id: idOf(project, top.n), title: top.title, waiting: top.waiting } } : {}), next: due };
+      const state: FactoryState = { project, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused, def: a.def, load, stages, unread, ...(top ? { blocker: { id: idOf(project, top.n), title: top.title, waiting: top.waiting } } : {}), next: due };
       return { factory: state };
     }),
 

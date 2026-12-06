@@ -216,8 +216,8 @@ describe("фабрика: этап-проверка и срок темы", () =>
     expect(runs(s)).toEqual(["node gate.mjs"]);
     expect(await one(s, w)).toMatchObject({ state: "wait", stage: "check", round: 1, entered: t0 });
     expect(await due(s, w)).toBe(t0 + HOUR);
-    // симптом на этапе-проверке — только заметка: судит мера
-    expect(await event(s, "tests", "упал шаг Ф23")).toBe(w);
+    // симптом службы или машины на этапе-проверке — только заметка: судит мера
+    expect((await raised(s.env, outside(s), s.fleet, { project: "site", rule: "tests", source: "hook", by: ".hooks", text: "упал шаг Ф23", trace: "t-hook" })).id).toBe(w);
     expect(await one(s, w)).toMatchObject({ state: "wait", stage: "check" });
     // «рано»: этап и круг те же, {since} — вход на этап, повтор через in
     checks(s, 75, "запусков 3 из 20");
@@ -416,6 +416,96 @@ describe("фабрика: этап-совет, мера-оценка и внеш
     expect(gives(s, w).at(-1)!.text).toContain("секция нарушена: дубль вернулся");
     expect(await set(s, "analyst@laptop", w, { verdict: "done", note: "Мера: 0" })).toMatchObject({ ok: false });
     expect(await one(s, w)).toMatchObject({ state: "work", stage: "build", round: 1 });
+    await finish(s);
+  });
+});
+
+describe("фабрика: событие и заметка не остаются без читателя", () => {
+  // эталон 91 — чьё: слово пользователя 6 дек. («Потерь в работе не должно быть»; «Да, пусть sb-dev делает правку платформы»)
+  it("91 · событие темы от сессии: работу на этапе-проверке возвращает на этап возврата, круг тот же, срок меры снят; спящую у исполнителя — будит; событие самого исполнителя и службы — только заметка", async () => {
+    const { s } = await appliedFleet(def());
+    const w = await event(s, "tests", "упал шаг «молнии»");
+    // работа спит у исполнителя: событие службы и самого исполнителя её не будит, событие другой сессии — будит
+    expect(await set(s, "dev@laptop", w, { in: "2h", note: "жду прогон" })).toMatchObject({ ok: true, result: { state: "wait" } });
+    await raised(s.env, outside(s), s.fleet, { project: "site", rule: "tests", source: "hook", by: ".hooks", text: "счётчик: красных 3", trace: "t-h1" });
+    expect((await as(s, "dev@laptop", "ticket.new", { project: "site", on: "tests", text: "своя пометка" })).ok).toBe(true);
+    expect(await one(s, w)).toMatchObject({ state: "wait", stage: "do" });
+    expect((await as(s, "analyst@laptop", "ticket.new", { project: "site", on: "tests", text: "упал шаг Ф23: дверь не открывается" })).ok).toBe(true);
+    expect(await one(s, w)).toMatchObject({ state: "work", session: "dev@laptop", stage: "do", round: 1 });
+    expect(gives(s, w).at(-1)!.text).toContain("упал шаг Ф23: дверь не открывается");
+    // работа на этапе-проверке без исполнителя: событие сессии ведёт её на этап возврата, круг не потрачен
+    checks(s, 0, "сборка зелёная");
+    await set(s, "dev@laptop", w, { verdict: "done", note: "правка слита" });
+    await tick(s, (await due(s, w))!);
+    expect(await one(s, w)).toMatchObject({ state: "wait", stage: "check", round: 1 });
+    await raised(s.env, outside(s), s.fleet, { project: "site", rule: "tests", source: "hook", by: ".hooks", text: "счётчик: красных 1", trace: "t-h2" });
+    expect(await one(s, w)).toMatchObject({ state: "wait", stage: "check" });
+    expect((await as(s, "analyst@laptop", "ticket.new", { project: "site", on: "tests", text: "окно не играет: петля на воротах" })).ok).toBe(true);
+    expect(await one(s, w)).toMatchObject({ state: "work", to: "dev", session: "dev@laptop", stage: "do", round: 1 });
+    expect(gives(s, w).at(-1)!.text).toContain("окно не играет: петля на воротах");
+    expect(await due(s, w)).toBeUndefined();
+    await finish(s);
+  });
+
+  // эталон 92 — чьё: слово пользователя 6 дек. (мера не закрывает работу поверх непрочитанного)
+  it("92 · зелёная мера при заметке сессии, которую никто не читал, — этап возврата, круг тот же; прочитана — мера закрывает работу", async () => {
+    const { s } = await appliedFleet(def());
+    const w = await event(s, "tests", "упал шаг «молнии»");
+    checks(s, 0, "красных 0 из 31");
+    await set(s, "dev@laptop", w, { verdict: "done", note: "правка слита" });
+    await tick(s, (await due(s, w))!);
+    expect(await one(s, w)).toMatchObject({ state: "wait", stage: "check", round: 1 });
+    // заметка сессии в работу на этапе-проверке: ответ называет, что исполнителя нет
+    const noted = await as(s, "coders@laptop", "ticket.set", { ticket: w, note: "срез Б не выдан: выдать после проверки" });
+    expect(noted).toMatchObject({ ok: true, result: { state: "wait" } });
+    expect((noted.result as { reads: string }).reads).toContain("стоит на этапе check без исполнителя");
+    await tick(s, (await due(s, w))!);
+    const back = await one(s, w);
+    expect(back).toMatchObject({ state: "work", session: "dev@laptop", stage: "do", round: 1 });
+    expect(gives(s, w).at(-1)!.text).toContain("срез Б не выдан");
+    expect(back.notes!.at(-1)!.text).toContain("мера сошлась, но в работе непрочитанных заметок — 1");
+    // исполнитель прочёл и сдал: новых заметок нет — зелёная мера закрывает работу
+    await set(s, "dev@laptop", w, { verdict: "done", note: "срез Б выдан и слит" });
+    await tick(s, (await due(s, w))!);
+    await tick(s, (await due(s, w))!);
+    expect(await one(s, w)).toMatchObject({ state: "done", stage: "check", round: 1 });
+    await finish(s);
+  });
+
+  // эталон 93 — чьё: слово пользователя 6 дек. (у заметки есть ответ, когда её прочтут; заметка в закрытое — отказ)
+  it("93 · заметка без другой правки: ответ reads называет, когда её прочтут; закрытый тикет заметку не берёт — отказ closed", async () => {
+    const { s } = await appliedFleet(def());
+    const a = ((await s.ask("ticket.new", { project: "site", to: "coders", title: "Срез А" })).result as { id: string }).id;
+    const b = ((await s.ask("ticket.new", { project: "site", to: "eye", title: "Срез Б" })).result as { id: string }).id;
+    expect(((await as(s, "dev@laptop", "ticket.set", { ticket: a, note: "учти поле kind" })).result as { reads: string }).reads).toContain("в работе у coders@laptop");
+    expect(await set(s, "coders@laptop", a, { after: [b], note: "жду срез Б" })).toMatchObject({ ok: true, result: { state: "wait" } });
+    const asleep = await as(s, "dev@laptop", "ticket.set", { ticket: a, note: "ещё поле unit" });
+    expect((asleep.result as { reads: string }).reads).toContain(`ждёт ${b}: заметка его не будит`);
+    // вердикт и сон заметку несут сами: reads — только у заметки без другой правки
+    expect(await set(s, "eye@laptop", b, { verdict: "done", note: "готово" })).toMatchObject({ ok: true, result: { state: "done" } });
+    expect(await as(s, "dev@laptop", "ticket.set", { ticket: b, note: "и ещё одно" })).toMatchObject({ ok: false, error: "closed" });
+    expect((await one(s, b)).notes!.map((x) => x.text)).not.toContain("и ещё одно");
+    await finish(s);
+  });
+
+  // эталон 94 — чьё: слово пользователя 6 дек. (непрочитанное видно в сводке фабрики)
+  it("94 · непрочитанное в factory_get: заметки сессий и людей в тикете не в работе — число и возраст старшей; заметки службы и самого ведущего не в счёт; прочитано — пусто", async () => {
+    const { s } = await appliedFleet(def());
+    const unread = async () => ((await s.ask("factory.get", { project: "site" })).result as { factory: FactoryState }).factory.unread;
+    const a = ((await s.ask("ticket.new", { project: "site", to: "coders", title: "Срез А" })).result as { id: string }).id;
+    expect(await unread()).toEqual({});
+    expect(await set(s, "coders@laptop", a, { in: "2h", note: "жду прогон" })).toMatchObject({ ok: true, result: { state: "wait" } });
+    expect(await unread()).toEqual({});
+    await as(s, "dev@laptop", "ticket.set", { ticket: a, note: "учти поле kind" });
+    await as(s, "analyst@laptop", "ticket.set", { ticket: a, note: "и поле unit" });
+    const got = await unread();
+    expect(Object.keys(got)).toEqual([a]);
+    expect(got[a]).toMatchObject({ notes: 2 });
+    expect(got[a]!.oldest).toBeGreaterThanOrEqual(0);
+    // тикет разбужен и выдан: заметки дошли исполнителю — непрочитанного нет
+    expect(await s.ask("ticket.set", { ticket: a, resume: true })).toMatchObject({ ok: true });
+    expect(await one(s, a)).toMatchObject({ state: "work", session: "coders@laptop" });
+    expect(await unread()).toEqual({});
     await finish(s);
   });
 });

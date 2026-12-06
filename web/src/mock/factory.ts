@@ -149,7 +149,7 @@ export function factoryHandlers(c: MockCtx): H {
       const top = [...n].sort((a, b) => b[1] - a[1] || num(a[0]) - num(b[0]))[0];
       return top && { id: top[0], title: byId(top[0])!.title, waiting: top[1] };
     }
-    const state = (): FactoryState => { const top = blocker(); return { project, ...fac, def, load: load(), stages: stages(), ...(top ? { blocker: top } : {}), next }; };
+    const state = (): FactoryState => { const top = blocker(); return { project, ...fac, def, load: load(), stages: stages(), unread: {}, ...(top ? { blocker: top } : {}), next }; };
 
     return {
       project, fac, tickets, state, actsOf, view,
