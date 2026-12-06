@@ -49,7 +49,7 @@ afterEach(() => (cleanup(), pageDown(), vi.restoreAllMocks(), mock.stop()));
 
 /** Открытые чтения служб: настройки, документы, план подписок, ключи. */
 function Reads() {
-  const a = useCall(prefsGet, {}), b = useCall(docBook, { project: "bot" }), c = useCall(strategyGet, {}), d = useCall(keysList, {});
+  const a = useCall(prefsGet, {}), b = useCall(docBook, { project: "bot" }), c = useCall(strategyGet, { from: 0, to: 1 }), d = useCall(keysList, {});
   return <output data-testid="got">{[a, b, c, d].every((q) => q.data) ? "все" : ""}</output>;
 }
 

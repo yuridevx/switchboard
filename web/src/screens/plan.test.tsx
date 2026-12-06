@@ -282,7 +282,7 @@ describe("аккаунты Claude", () => {
     for (const r of rows()) expect(r.dataset.pool).toBe(led.includes(r.dataset.account!) ? "plan" : "own");
     cleanup();
     // мок без плана: каждый аккаунт плана выведен из него
-    const plan = (await waitFor(() => apiModule.api.call(strategyGet, {}))).accounts.filter((p) => p.on);
+    const plan = (await waitFor(() => apiModule.api.call(strategyGet, { from: 0, to: 1 }))).accounts.filter((p) => p.on);
     expect(plan.map((p) => p.account).sort()).toEqual(led);
     for (const p of plan) await waitFor(() => apiModule.api.call(strategySet, { account: p.account, on: false }));
     page(<Accounts part="accounts" />);

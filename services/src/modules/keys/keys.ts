@@ -3,7 +3,7 @@
 // пулы ресурсов, что дано проектам и ручной порядок траты аккаунтов. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
-import { accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KIND_WORD, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysOrder, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
+import { accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KIND_WORD, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysOrder, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -30,7 +30,9 @@ const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
 /** channels — режимы каналов аккаунта (канал не записан — по счёту); strategy — аккаунт Claude стоит в плане подписок; paid — до какого часа оплачена его подписка (пишет план);
  *  keep — метка «беречь Fable»; tier — тариф ресурса; since — когда записано значение, мс. */
-type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: boolean; paid?: number; keep?: true; tier?: Tier; since?: number };
+type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; strategy?: boolean; paid?: number; keep?: true; tier?: Tier; since?: number; sub?: Sub };
+/** Действующая запись подписки ресурса любого вида: её пишет план подписок (счёт или границы руками); at — когда записана. */
+export type Sub = Omit<Bill, "account"> & { at: number };
 /** Что дано проекту — как лежит в записи: all — все ресурсы; pools — пулы поимённо; прежняя запись — strategy или accounts. */
 type Route = { accounts: string[]; strategy?: boolean; all?: true; pools?: string[] };
 type PoolRow = { name: string; accounts: string };
@@ -261,15 +263,27 @@ const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) =
 
 /* ===== Вход для соседа: план подписок ===== */
 
-/** Аккаунт Claude глазами плана: режимы каналов, в плане ли он, до какого часа оплачен, и окно недели — как его последней назвала любая машина. */
-export type ClaudeAccount = { name: string; channels: Record<"fable" | "other", ChannelUse>; strategy?: boolean; paid?: number; week?: { used: number; resets?: number; at: number } };
-export async function claudeAccounts(env: Env, fleet: string): Promise<ClaudeAccount[]> {
+/** Ресурс глазами плана: вид, в плане ли он (Claude) и до какого часа оплачен, действующая запись подписки и часы сброса его окон —
+ *  как их последней назвала любая машина. */
+export type Resource = { name: string; kind: AccountKind; strategy?: boolean; paid?: number; sub?: Sub; resets: Record<string, number> };
+export async function resources(env: Env, fleet: string): Promise<Resource[]> {
   const d = db(env, fleet);
-  const [rows, weeks] = await Promise.all([d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, CLAUDE), d.all<Seen>("SELECT name, win, used, resets, at FROM limits WHERE win = 'seven_day'")]);
-  return rows.map((s) => {
-    const w = weeks.find((x) => x.name === s.name);
-    return { name: s.name, ...accountOf(s), channels: channelsOf(s) as ClaudeAccount["channels"], ...(w ? { week: { used: w.used, ...(w.resets ? { resets: w.resets } : {}), at: w.at } } : {}) };
+  const [rows, seen] = await Promise.all([d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at FROM limits")]);
+  return rows.flatMap((s): Resource[] => {
+    const kind = kindOf(s.provider), o = optsOf(s);
+    if (!kind) return [];
+    const resets = Object.fromEntries(seen.filter((x) => x.name === s.name && x.resets).map((x) => [x.win, x.resets!]));
+    return [{ name: s.name, kind, ...(o.strategy ? { strategy: true, ...(o.paid ? { paid: o.paid } : {}) } : {}), ...(o.sub ? { sub: o.sub } : {}), resets }];
   });
+}
+
+/** Запись подписки ресурса — одна, действующая: новая заменяет прежнюю. Старшинство записей решает план. Страницам — кадр. */
+export async function setSub(env: Env, fleet: string, w: Pick<Outside, "platform">, name: string, sub: Sub): Promise<void> {
+  const d = db(env, fleet);
+  const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, name);
+  if (!s || !kindOf(s.provider)) throw new Refusal("not_found", `ресурса ${name} у флота нет`);
+  await d.run("INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...optsOf(s), sub } satisfies Opts));
+  await told({ platform: w.platform, fleet });
 }
 
 /** Аккаунт в плане подписок или вне его; paid — до какого часа оплачена его подписка: не назван — записанный остаётся, вне плана его нет.
@@ -444,6 +458,7 @@ export const keys: Module = {
         // у аккаунта режим канала стоит, пока его не сменили; срок годового токена и план подписок — у аккаунта Claude
         ...(kind ? (Object.keys(channels).length ? { channels } : {}) : {}),
         ...(i.protocol === CLAUDE ? { ...(before.strategy ? { strategy: true, ...(before.paid ? { paid: before.paid } : {}) } : {}), ...((i.keep ?? before.keep) ? { keep: true as const } : {}), ...(before.tier ? { tier: before.tier } : {}), since: i.value !== undefined ? now : before.since } : {}),
+        ...(kind && before.sub ? { sub: before.sub } : {}),
       };
       // что сменилось в каналах: строки истории флота — кто и как
       const who = resourceLabel(i.name);

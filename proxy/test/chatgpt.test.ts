@@ -129,4 +129,24 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
     await until(() => s.journal.filter((l) => l.msg === "ladder.read").length > reads, "обход перечитал лестницу");
     expect([asked(s, "keys.limits"), frames(host, "proxy.probe"), s.provider.seen.length]).toEqual([[], [], 1]);
   });
+
+  // чьё: факт пробы на дев-флоте 6 дек. — бэкенд подписки ответил 200 и в том же ответе назвал неделю выбранной на 100 %; слово тикета:
+  // «200 + полное окно → строка есть, 200 + неполное → строки нет»
+  it("ответ 200 с полным окном — строка account.spent с заголовками лимитов этого ответа; ответ 200 с неполным окном строки не даёт", async () => {
+    const { s, host, secret } = await model([rung(G, {}, { kind: "chatgpt" })], [session(S1, "gpt@laptop", { pair: { key: "chatgpt", model: MODEL, protocol: "chatgpt", window: 272_000 } })]);
+    s.fleet.values[G] = { value: "at-owl", protocol: "chatgpt", base: `${s.provider.base}/backend-api/codex` };
+    const spent = () => s.journal.filter((l) => l.msg === "account.spent");
+    const call = async (n: number, headers: Record<string, string>) => {
+      const res = ask(s, secret, { body: JSON.stringify({ model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "привет" }] }) });
+      (await sent(s, n)).res.writeHead(200, { "content-type": "text/event-stream", ...headers }).end();
+      await res;
+      await until(() => frames(host, "proxy.called").length === n + 1, "итог вызова");
+    };
+    await call(0, HEADERS);
+    expect(spent()).toEqual([]);
+    const FULL = { ...HEADERS, "x-codex-primary-used-percent": "100", "x-codex-credits-has-credits": "true", "x-codex-credits-balance": "12.5" };
+    await call(1, FULL);
+    expect(spent()).toMatchObject([{ level: "warn", account: G, callsign: "gpt@laptop", windows: ["codex-weekly"], headers: FULL }]);
+    expect(spent()[0]!.headers).toEqual(FULL);
+  });
 });
