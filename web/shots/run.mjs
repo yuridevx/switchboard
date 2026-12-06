@@ -77,7 +77,6 @@ const SHOTS = [
   ["settings-passes-confirm", "/settings/passes", async (p) => void (await p.getByRole("button", { name: "Отозвать" }).nth(1).click())],
   ["archive-live", "/work", archiveAfter([])],
   ["new-session", "/work", key("n")],
-  ["new-session-more", "/work", async (p) => { await p.keyboard.press("n"); await p.getByText("Модель, аккаунт, кусочки, проект").click(); }],
   ["palette", "/inbox", async (p) => { await p.keyboard.press("Control+k"); await p.keyboard.type("site"); }, "wide"],
   ["keys", "/inbox", key("Shift+?"), "wide"],
   // сессия остановлена, но стоит на машине: «идёт» нет, путь в разговор и откат остались
