@@ -79,6 +79,8 @@ const SCHEMA = [
   // отложенный «сдал»: тикет спит, пока его работу читают проверяющие, — чьё слово и с какой заметкой закроет его без нового хода
   "CREATE TABLE IF NOT EXISTS held (n INTEGER PRIMARY KEY, by TEXT NOT NULL, text TEXT NOT NULL)",
   // тикет-голос совета → работа темы и вход на этап-совет, к которому он относится; say — «за» (yes) или «против» (no), снятый голос слова не несёт
+  // вставший тикет → номер последней заметки, показанной тому, кто его снимал: отказ снять приходит один раз на новые события
+  "CREATE TABLE IF NOT EXISTS shown (n INTEGER PRIMARY KEY, seen INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS votes (n INTEGER PRIMARY KEY, work INTEGER NOT NULL, entered INTEGER NOT NULL, say TEXT)",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
@@ -280,6 +282,11 @@ const living = (a: string) => ["session", "person", "device"].includes(kindOf(a)
 const UNREAD = `x.verdict IS NULL AND substr(x.by, 1, 1) NOT IN ('.', '@') AND x.by IS NOT coalesce(json_extract(t.runs, '$."0".s'), '')
   AND x.rowid > coalesce(json_extract(t.runs, '$."0".seen'), 0)
   AND x.rowid > coalesce((SELECT max(v.rowid) FROM notes v WHERE v.n = t.n AND v.verdict IS NOT NULL AND substr(v.by, 1, 1) NOT IN ('.', '@')), 0)`;
+
+/** Заметки вставшего тикета t, которых никто не читал: всё, что легло после слова, которым он встал, — события правила, итоги, слово
+ *  сессий — и не показано тому, кто его снимал. Вставший тикет держит ключ правила: событие ложится в него заметкой. */
+const STOPPED = `x.verdict IS NULL AND x.rowid > coalesce((SELECT max(v.rowid) FROM notes v WHERE v.n = t.n AND v.verdict IS NOT NULL), 0)
+  AND x.rowid > coalesce((SELECT h.seen FROM shown h WHERE h.n = t.n), 0)`;
 
 /** Разбудить спящий тикет: он встаёт в очередь к своей цели, названные ожидания и срок сняты. Будят итог названных тикетов, срок и resume —
  *  заметка не будит. Ответ — проснулся ли: раздать готовое должен тот, кто звал. */
@@ -1478,6 +1485,15 @@ export const factory: Module = {
         word = "resume";
       } else if (i.drop) {
         no("drop");
+        // вставший тикет с событиями, которых никто не читал, молча не снимают: один отказ с их текстом, второй drop пройдёт
+        if (was.state === "stop") {
+          const fresh = await d.all<Fresh>(`SELECT x.rowid, x.by, x.text FROM notes x JOIN tickets t ON t.n = x.n WHERE x.n = ? AND ${STOPPED} ORDER BY x.rowid`, n);
+          if (fresh.length) {
+            await d.run("INSERT OR REPLACE INTO shown (n, seen) VALUES (?, ?)", n, fresh.at(-1)!.rowid);
+            ctx.after(trail(ctx.env, w, ctx.fleet, project, was, "unread", by, "", { notes: fresh.length, drop: true }));
+            throw new Refusal("unread", `в тикет ${i.ticket}, пока он стоял, пришло заметок — ${fresh.length}: их никто не читал. Реши их судьбу и сними снова.\n${pack(i.ticket, fresh)}`);
+          }
+        }
         s = await move("state = 'done', until = NULL, target = NULL, dropped = 1", [], null, note || "снят");
         word = "drop";
       } else {
@@ -1679,8 +1695,9 @@ export const factory: Module = {
         const cycle = a.def.on.find((r) => r.name === x.rule)?.cycle;
         if (cycle !== undefined) (stages[cycle] ??= {})[x.stage] = (stages[cycle]![x.stage] ?? 0) + x.n;
       }
-      // слово сессий и людей, которого исполнитель не читал, у тикетов не в работе: сколько заметок и сколько ждёт старшая
-      const waiting = await d.all<{ n: number; notes: number; oldest: number }>(`SELECT t.n, count(*) AS notes, min(x.at) AS oldest FROM tickets t JOIN notes x ON x.n = t.n WHERE t.state IN ('ready', 'wait', 'stop') AND ${UNREAD} GROUP BY t.n ORDER BY oldest LIMIT 50`);
+      // слово сессий и людей, которого исполнитель не читал, у тикетов не в работе, и всё, что легло во вставший тикет после остановки:
+      // сколько заметок и сколько ждёт старшая
+      const waiting = await d.all<{ n: number; notes: number; oldest: number }>(`SELECT t.n, count(*) AS notes, min(x.at) AS oldest FROM tickets t JOIN notes x ON x.n = t.n WHERE (t.state IN ('ready', 'wait') AND ${UNREAD}) OR (t.state = 'stop' AND ${STOPPED}) GROUP BY t.n ORDER BY oldest LIMIT 50`);
       const unread = Object.fromEntries(waiting.map((x) => [idOf(project, x.n), { notes: x.notes, oldest: now - x.oldest }]));
       const base = ruleTimers(project);
       const due = Object.fromEntries((await timers(ctx.env, ctx.fleet, base)).map((t) => [t.id.slice(base.length), t.at]));
