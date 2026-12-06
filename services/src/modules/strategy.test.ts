@@ -1,4 +1,4 @@
-// Эталоны плана подписок: ресурсы всех видов на отрезке, аккаунт Claude в плане или вне его, недели окон из часа сброса, который называет провайдер,
+// Эталоны плана подписок: ресурсы всех видов на отрезке, срок оплаты аккаунта Claude, недели окон из часа сброса, который называет провайдер,
 // запись подписки из счёта трёх продавцов и границы руками.
 // Источник: слово пользователя 3 дек. 2026 — апгрейд с $100 на $200 счётчик недели не обнуляет; план — «200 + ресеты + вейт»: фазы $100,
 // счетов и шагов в биллинге у плана нет.
@@ -67,59 +67,33 @@ describe("план подписок: недели лимита", () => {
   });
 });
 
-describe("план подписок: аккаунт в плане", () => {
+describe("план подписок: ресурс в ответе плана", () => {
   // договор — strategy.set только админу флота
-  it("2 · чужой аккаунт — not_found; не админу запрос закрыт; в план аккаунт встаёт без счёта", async () => {
+  it("2 · час платежа: ресурса нет — not_found; не админу запрос закрыт; срока у аккаунта после отказов нет", async () => {
     const s = await fleet();
-    expect(await s.ask("strategy.set", { account: "nobody@example.com", on: true })).toMatchObject({ ok: false, error: "not_found" });
-    expect(await s.ask("strategy.set", { account: A, on: true }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
-    expect((await plan(s)).on).toBe(false);
-    await ok(s.ask("strategy.set", { account: A, on: true }));
-    expect((await plan(s)).on).toBe(true);
+    expect(await s.ask("strategy.set", { account: "claude/nobody@example.com", since: D0 })).toMatchObject({ ok: false, error: "not_found" });
+    expect(await s.ask("strategy.set", { account: A, since: D0 }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect((await key(s)).paid).toBeUndefined();
   });
 
-  // слово пользователя 3 дек.: «200 + ресеты + вейт» — в плане только недели лимита, шагов в биллинге нет
-  it("3 · strategy.get: у аккаунта — on и недели лимита от часа сброса, и вне плана; час сброса не назван — окон нет; тарифов, шагов и счёта в ответе нет", async () => {
+  // слово пользователя 3 дек.: «200 + ресеты + вейт» — в плане только недели лимита, шагов в биллинге нет; решение совета 6 дек.: план без групп
+  it("3 · strategy.get: у ресурса — недели лимита от часа сброса; час сброса не назван — окон нет; признака «в плане», тарифов, шагов и счёта в ответе нет", async () => {
     const s = await fleet([A, B]);
     const R = D0 + 36 * HOUR;
     await ok(week(s, R, D0));
     now(D0 + 20 * HOUR);
-    await ok(s.ask("strategy.set", { account: A, on: true }));
-    expect(await plan(s)).toEqual({ account: A, kind: "claude", on: true, lanes: lanes(around(R)) });
-    expect(await plan(s, B)).toEqual({ account: B, kind: "claude", on: false, lanes: lanes([]) });
+    expect(await plan(s)).toEqual({ account: A, kind: "claude", lanes: lanes(around(R)) });
+    expect(await plan(s, B)).toEqual({ account: B, kind: "claude", lanes: lanes([]) });
     // неделя сменилась: идущее окно — следующее
     now(R + HOUR);
     expect(lane(await plan(s)).find((w) => w.from <= R + HOUR && w.to > R + HOUR)).toEqual({ from: R, to: R + WEEK });
-    await ok(s.ask("strategy.set", { account: A, on: false }));
-    expect(await plan(s)).toEqual({ account: A, kind: "claude", on: false, lanes: lanes(around(R)) });
-  });
-
-  // слово пользователя 1 дек.: режимы каналов ставит человек — и в плане
-  it("4 · аккаунт в плане: в keys.list у него strategy: true, машинам — один кадр на смену; повтор того же кадра не шлёт; из плана — отметки нет, режимы каналов как стояли", async () => {
-    const s = await fleet([A, B]);
-    const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
-    await ok(s.ask("keys.set", { name: A, protocol: "claude", channels: { other: { mode: "first" } } }));
-    const base = told();
-    await ok(s.ask("strategy.set", { account: A, on: true }));
-    expect(told()).toBe(base + 1);
-    await ok(s.ask("strategy.set", { account: A, on: true }));
-    expect(told()).toBe(base + 1);
-    expect((await key(s)).strategy).toBe(true);
-    expect((await key(s, B)).strategy).toBeUndefined();
-    // новый токен отметку не стирает
-    await ok(s.ask("keys.set", { name: A, protocol: "claude", value: "sk-ant-oat01-new1" }));
-    expect(await key(s)).toMatchObject({ strategy: true, tail: "new1" });
-    await ok(s.ask("strategy.set", { account: A, on: false }));
-    const k = await key(s);
-    expect(k.strategy).toBeUndefined();
-    expect(k.channels).toEqual({ fable: { mode: "auto" }, other: { mode: "first" } });
   });
 
   // чьё: код — сроки окон ведёт машина: своих правил в часах флота у плана нет
-  it("5 · план не ставит будильников: аккаунт в плане, неделя названа — правил вида strategy в часах нет", async () => {
+  it("5 · план не ставит будильников: платёж записан, неделя названа — правил вида strategy в часах нет", async () => {
     const s = await fleet();
     await ok(week(s, D0 + 36 * HOUR, D0));
-    await ok(s.ask("strategy.set", { account: A, on: true }));
+    await ok(s.ask("strategy.set", { account: A, since: D0 }));
     expect(await list(s.env, s.fleet, "strategy")).toEqual([]);
   });
 });
@@ -133,7 +107,7 @@ describe("план подписок: платёж и кенсел", () => {
     const s = await fleet([A, B]);
     now(PAY + HOUR);
     await ok(week(s, R, PAY + HOUR));
-    await ok(s.ask("strategy.set", { account: A, on: true, since: PAY }));
+    await ok(s.ask("strategy.set", { account: A, since: PAY }));
     return s;
   };
 
@@ -176,33 +150,28 @@ describe("план подписок: платёж и кенсел", () => {
     expect(p.pay).toBe(first + WEEK);
     expect(p.paid).toBe(PAID);
     // новый платёж: срок и час платежа — от него
-    await ok(s.ask("strategy.set", { account: A, on: true, since: first + WEEK }));
+    await ok(s.ask("strategy.set", { account: A, since: first + WEEK }));
     const q = await plan(s);
     expect(q.paid).toBe(addMonth(first + WEEK));
     expect(q.pay).toBeGreaterThan(q.paid!);
   });
 
-  // запись аккаунта: одно новое число, его читают машины в списке ключей
-  it("9 · «оплачено до» лежит в записи аккаунта: в keys.list — paid, машинам кадр на каждый новый платёж; без since срок остаётся; новый токен его не стирает; вне плана — срока нет; в плане без платежа — недели как раньше, paid и pay нет", async () => {
+  // решение сессии дизайна 6 дек.: срок хранится у ресурса рядом с записью подписки; формы «снять срок» нет
+  it("9 · «оплачено до» лежит в записи ресурса: в keys.list — paid, машинам кадр на каждый новый срок; тот же час платежа повторно кадра не шлёт; новый токен и режим канала срок не стирают; аккаунт без платежа — недели без разрыва, paid и pay нет", async () => {
     const s = await paidFleet();
     const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
-    expect(await key(s)).toMatchObject({ strategy: true, paid: PAID });
-    const base = told();
-    await ok(s.ask("strategy.set", { account: A, on: true }));
-    expect(told()).toBe(base);
     expect((await key(s)).paid).toBe(PAID);
-    await ok(s.ask("strategy.set", { account: A, on: true, since: PAY + DAY }));
+    const base = told();
+    await ok(s.ask("strategy.set", { account: A, since: PAY }));
+    expect(told()).toBe(base);
+    await ok(s.ask("strategy.set", { account: A, since: PAY + DAY }));
     expect(told()).toBe(base + 1);
     expect((await key(s)).paid).toBe(PAID + DAY);
     await ok(s.ask("keys.set", { name: A, protocol: "claude", value: "sk-ant-oat01-new2" }));
-    expect(await key(s)).toMatchObject({ strategy: true, paid: PAID + DAY, tail: "new2" });
-    await ok(s.ask("strategy.set", { account: A, on: false }));
-    expect((await key(s)).paid).toBeUndefined();
-    await ok(s.ask("strategy.set", { account: A, on: true }));
-    expect(await plan(s)).toEqual({ account: A, kind: "claude", on: true, lanes: lanes(around(R)) });
-    // since вне плана платёж не пишет
-    await ok(s.ask("strategy.set", { account: B, on: false, since: PAY }));
-    expect((await key(s, B)).paid).toBeUndefined();
+    await ok(s.ask("keys.set", { name: A, protocol: "claude", channels: { other: { mode: "first" } } }));
+    expect(await key(s)).toMatchObject({ paid: PAID + DAY, tail: "new2", channels: { fable: { mode: "auto" }, other: { mode: "first" } } });
+    await ok(week(s, R, PAY + HOUR, B));
+    expect(await plan(s, B)).toEqual({ account: B, kind: "claude", lanes: lanes(around(R)) });
   });
 });
 
@@ -300,29 +269,27 @@ describe("план подписок: счёт называет срок опла
   };
 
   // слово пользователя: счёт распознан полностью и заполнен
-  it("13 · счёт аккаунта в плане: ответ — все поля счёта и «оплачено до» — конец дня, которым кончается период; тот же срок в keys.list и в плане; последний счёт виден в strategy.get", async () => {
+  it("13 · счёт аккаунта Claude: ответ — все поля счёта и «оплачено до» — конец дня, которым кончается период; тот же срок в keys.list и в плане; последний счёт виден в strategy.get", async () => {
     const s = await billed();
-    await ok(s.ask("strategy.set", { account: A, on: true }));
     const r = await s.ask("strategy.bill", { text: text() });
     const want: Bill = { account: A, invoice: "ABCD1234-0023", tier: "10x", start: "2026-11-10", end: "2026-12-10", amount: 200, currency: "USD", issued: "2026-11-10", by: "pult~yuri@example.com" };
     expect(r).toMatchObject({ ok: true, result: { bill: want, paid: DEC10 + DAY } });
     expect((await key(s)).paid).toBe(DEC10 + DAY);
-    expect(await plan(s)).toMatchObject({ on: true, paid: DEC10 + DAY, bill: want });
+    expect(await plan(s)).toMatchObject({ paid: DEC10 + DAY, bill: want });
     expect((await plan(s, B)).bill).toBeUndefined();
   });
 
   // чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140) — план собран из записей ключей: о нём говорят они; своих записей у плана нет
-  it("кадр страницам: аккаунт встал в план — кадр от .keys, от .strategy нет; счёт записан — кадры от .keys (запись подписки и тариф); не счёт и чтение плана — ни одного", async () => {
+  it("кадр страницам: час платежа записан — кадр от .keys, от .strategy нет; счёт записан — кадры от .keys (запись подписки, тариф и срок); не счёт и чтение плана — ни одного", async () => {
     const s = await billed();
     s.pages();
-    await ok(s.ask("strategy.set", { account: A, on: true }));
+    await ok(s.ask("strategy.set", { account: A, since: NOV10 }));
     expect(s.pages()).toEqual([{ type: "changed", from: ".keys" }]);
     expect(await s.ask("strategy.bill", { text: "не счёт" })).toMatchObject({ ok: false, error: "bad_bill" });
     await plan(s);
     expect(s.pages()).toEqual([]);
-    // счёт аккаунта вне плана срока не двигает: в записи ресурса — запись подписки и тариф из счёта
     await ok(s.ask("strategy.bill", { text: text({ email: B }) }));
-    expect(s.pages()).toEqual([{ type: "changed", from: ".keys" }, { type: "changed", from: ".keys" }]);
+    expect(s.pages()).toEqual([{ type: "changed", from: ".keys" }, { type: "changed", from: ".keys" }, { type: "changed", from: ".keys" }]);
     expect((await key(s, B)).tier).toBe("10x");
   });
 
@@ -332,7 +299,7 @@ describe("план подписок: счёт называет срок опла
     expect(billPaid({ end: "2026-12-10" }, DEC10 + 7 * HOUR)).toBe(DEC10 + 7 * HOUR);
     expect(billPaid({ end: "2026-12-10" }, DEC10 - HOUR)).toBe(DEC10 + DAY);
     const s = await billed();
-    await ok(s.ask("strategy.set", { account: A, on: true, since: NOV10 + 7 * HOUR }));
+    await ok(s.ask("strategy.set", { account: A, since: NOV10 + 7 * HOUR }));
     expect((await key(s)).paid).toBe(DEC10 + 7 * HOUR);
     expect(await s.ask("strategy.bill", { text: text() })).toMatchObject({ ok: true, result: { paid: DEC10 + 7 * HOUR } });
     expect((await key(s)).paid).toBe(DEC10 + 7 * HOUR);
@@ -341,7 +308,6 @@ describe("план подписок: счёт называет срок опла
   // пункт 8 решения дизайна: действует запись с более поздним началом периода, при равном начале — записанная позже
   it("15 · счёт с периодом раньше действующей записи — отказ stale: срок и запись прежние; счёт с тем же началом заменяет запись", async () => {
     const s = await billed();
-    await ok(s.ask("strategy.set", { account: A, on: true }));
     await ok(s.ask("strategy.bill", { text: text() }));
     expect(await s.ask("strategy.bill", { text: text({ no: "ABCD1234-0022", since: Date.UTC(2026, 9, 10), until: NOV10 }) })).toMatchObject({ ok: false, error: "stale", why: expect.stringContaining("2026-11-10") });
     expect((await key(s)).paid).toBe(DEC10 + DAY);
@@ -352,20 +318,21 @@ describe("план подписок: счёт называет срок опла
     expect((await key(s)).paid).toBe(DEC10 + 2 * DAY);
   });
 
-  // чьё: код — счёт в план не ставит; срок из счёта приходит, когда аккаунт встаёт в план
-  it("16 · счёт аккаунта вне плана: поля записаны и видны, срока в записи аккаунта нет; встал в план — срок из счёта, пока период идёт; период кончился — срока нет", async () => {
+  // решение сессии дизайна 6 дек.: счёт Claude с идущим периодом ставит срок сам, если срока нет или он раньше конца периода
+  it("16 · счёт Claude с идущим периодом ставит срок без отдельного вызова; срок позже конца периода счёт не двигает; период счёта кончился — срока нет", async () => {
     const s = await billed();
-    const r = await s.ask("strategy.bill", { text: text() });
+    expect(await s.ask("strategy.bill", { text: text() })).toMatchObject({ ok: true, result: { paid: DEC10 + DAY } });
+    expect((await key(s)).paid).toBe(DEC10 + DAY);
+    // платёж записан часом: срок позже конца периода счёта
+    const later = addMonth(NOV10 + 20 * DAY);
+    await ok(s.ask("strategy.set", { account: A, since: NOV10 + 20 * DAY }));
+    expect(await s.ask("strategy.bill", { text: text({ until: DEC10 + DAY }) })).toMatchObject({ ok: true, result: { paid: later } });
+    expect((await key(s)).paid).toBe(later);
+    // B: период счёта кончился до загрузки
+    now(DEC10 + 3 * DAY);
+    const r = await s.ask("strategy.bill", { text: text({ no: "EFGH5678-0001", email: B }) });
     expect(r.ok).toBe(true);
     expect((r.result as { paid?: number }).paid).toBeUndefined();
-    expect(await plan(s)).toMatchObject({ on: false, bill: { invoice: "ABCD1234-0023" } });
-    expect((await key(s)).paid).toBeUndefined();
-    await ok(s.ask("strategy.set", { account: A, on: true }));
-    expect((await key(s)).paid).toBe(DEC10 + DAY);
-    // B: период счёта кончился до того, как аккаунт встал в план
-    await ok(s.ask("strategy.bill", { text: text({ no: "EFGH5678-0001", email: B }) }));
-    now(DEC10 + 3 * DAY);
-    await ok(s.ask("strategy.set", { account: B, on: true }));
     expect((await key(s, B)).paid).toBeUndefined();
     expect((await plan(s, B)).bill!.invoice).toBe("EFGH5678-0001");
   });
@@ -432,11 +399,10 @@ describe("план подписок: ресурсы трёх провайдер�
   });
 
   // пункт 7 решения: у ChatGPT и Gemini «оплачено до» — день продления: срок траты и выбор не меняет, ресурс после неё не закрывается
-  it("день продления не закрывает ChatGPT и Gemini: после него ресурс остаётся кандидатом сессии, недели идут без разрыва, часа платежа нет; аккаунт Claude в плане после конца оплаты закрыт", async () => {
+  it("день продления не закрывает ChatGPT и Gemini: после него ресурс остаётся кандидатом сессии, недели идут без разрыва, часа платежа нет; аккаунт Claude после конца оплаты закрыт", async () => {
     const s = await three();
     const R = Date.UTC(2026, 10, 30, 12);
     for (const [name, win] of [[C, "seven_day"], [G, "codex-weekly"], [Y, "gemini-weekly"]] as const) await ok(s.ask("keys.limits", { name, limits: [{ name: win, used: 0.2, resets: R, at: Date.now() }] }, "klaptop"));
-    await ok(s.ask("strategy.set", { account: C, on: true }));
     for (const text of [CLAUDE_BILL, OPENAI, PLAY]) await ok(s.ask("strategy.bill", { text }));
     await ok(s.ask("keys.route", { project: "site", all: true }));
     // 27 дек.: все три периода кончились
@@ -479,27 +445,31 @@ describe("план подписок: ресурсы трёх провайдер�
   });
 
   // пункт 8 решения: «все поля явные»; пункт 6: тариф Claude — 5x или 10x, поле записи ресурса; договор — strategy.set только админу флота
-  it("границы подписки: поля называются все вместе и отдельно от «в плане»; у Claude тариф 5x или 10x идёт в ресурс, аккаунту в плане запись называет «оплачено до»; не админу закрыто", async () => {
+  it("границы подписки: поля называются все вместе и отдельно от часа платежа; у Claude тариф 5x или 10x идёт в ресурс, запись с идущим периодом называет «оплачено до»; час платежа ресурсу не Claude — отказ словами; не админу закрыто", async () => {
     const s = await three();
     const hand = { account: C, start: "2026-11-20", end: "2026-12-20", tier: "5x", amount: 100, currency: "USD" };
     const { currency: _c, ...part } = hand;
     expect(await s.ask("strategy.set", part)).toMatchObject({ ok: false, error: "bad_input" });
-    expect(await s.ask("strategy.set", { ...hand, on: true })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await s.ask("strategy.set", { ...hand, since: NOV10 })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await s.ask("strategy.set", { account: C })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await s.ask("strategy.set", { ...hand, tier: "Max" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("5x или 10x") });
     expect(await s.ask("strategy.set", { ...hand, end: "2026-11-19" })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await s.ask("strategy.set", hand, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
     expect(await s.ask("strategy.set", { ...hand, account: "claude/nobody@example.com" })).toMatchObject({ ok: false, error: "not_found" });
-    expect(await s.ask("strategy.set", { account: G, on: true })).toMatchObject({ ok: false, error: "not_found" });
-    await ok(s.ask("strategy.set", { account: C, on: true }));
+    // решение сессии дизайна 6 дек.: цикл «платёж и кенсел» есть только у Claude
+    expect(await s.ask("strategy.set", { account: G, since: NOV10 })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("только аккаунту Claude") });
+    expect((await plan(s, G)).paid).toBeUndefined();
     await ok(s.ask("strategy.set", hand));
     expect(await key(s, C)).toMatchObject({ tier: "5x", paid: Date.UTC(2026, 11, 21) });
     expect(await plan(s, C)).toMatchObject({ paid: Date.UTC(2026, 11, 21), bill: { ...hand, by: BY } });
   });
 
   // слово сессии дизайна 6 дек.: запись подписки переезжает с ресурсом при переименовании — вместе с ключом, окнами и пулами
-  it("запись подписки переезжает с ресурсом при переименовании и не стирается новым токеном", async () => {
+  it("запись подписки и срок оплаты переезжают с ресурсом при переименовании и не стираются новым токеном", async () => {
     const s = await three();
+    await ok(s.ask("strategy.bill", { text: CLAUDE_BILL }));
+    await ok(s.ask("keys.set", { name: C, protocol: "claude", rename: "claude/fox@example.com" }));
+    expect(await plan(s, "claude/fox@example.com")).toMatchObject({ paid: DEC10 + DAY, bill: { invoice: "ABCD1234-0023" } });
     await ok(s.ask("strategy.bill", { text: OPENAI }));
     await ok(s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-2" }));
     await ok(s.ask("keys.set", { name: G, protocol: "chatgpt", rename: "chatgpt/fox@example.com" }));

@@ -2,7 +2,7 @@
 // Эталоны дизайна «Страница узнаёт об изменении», шаг страницы: кэш чтений слушает кадр «изменилось» и повторный снимок картины.
 // Страница — настоящая: соединение openPage, кэш reads, экраны; флот — мок. Чьё: дизайн page-feed, тикет pmx6r0757-142.
 import { MantineProvider } from "@mantine/core";
-import { docBook, emptyPicture, keysList, keysOrder, peopleSet, prefsGet, prefsSet, CallError, strategyGet } from "@sb/protocol";
+import { docBook, emptyPicture, keysList, keysRoute, peopleSet, prefsGet, prefsSet, CallError, strategyGet } from "@sb/protocol";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -82,7 +82,7 @@ describe("кэш чтений слушает кадр «изменилось»",
     show(<Reads />);
     await waitFor(() => expect(screen.getByTestId("got").textContent).toBe("все"));
     const calls = spyCalls();
-    await elsewhere(apiModule.api.call(keysOrder, { names: null }));
+    await elsewhere(apiModule.api.call(keysRoute, { project: "site", all: true }));
     await waitFor(() => expect(calls.count("strategy.get")).toBe(1));
     await settled();
     expect([calls.count("keys.list"), calls.count("strategy.get"), calls.count("doc.book"), calls.count("prefs.get")]).toEqual([1, 1, 0, 0]);

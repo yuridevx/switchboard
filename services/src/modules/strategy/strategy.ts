@@ -12,7 +12,7 @@ import { barsOf, CLAUDE, errFields, Refusal, resourceLabel, resourceMail, Tier, 
 import { type Ctx, type Module, handle } from "../../env.ts";
 import { line } from "../analytics/contract.ts";
 import { on } from "../clock/contract.ts";
-import { lead, resources, setSub, setTier, type Resource, type Sub } from "../keys/contract.ts";
+import { resources, setPaid, setSub, setTier, type Resource, type Sub } from "../keys/contract.ts";
 import { parse } from "./bill.ts";
 
 const NAME = "strategy";
@@ -68,18 +68,19 @@ export function weeks(resets: number | undefined, from: number, to: number, cut?
 /** План ресурса на отрезке. Неделя, от сброса которой считается час платежа Claude, — его полоса недели. */
 function planOf(a: Resource, from: number, to: number, now: number): PlanAccount {
   const bars = barsOf(a.kind);
-  // у Claude срок — в записи аккаунта в плане; у остальных видов — день продления из записи подписки
+  // у Claude срок — в записи ресурса; у остальных видов — день продления из записи подписки
   const paid = a.kind === CLAUDE ? a.paid : a.sub ? billPaid(a.sub) : undefined;
   const lead = a.kind === CLAUDE ? a.resets[bars.find((x) => x.five)!.name] : undefined;
   const pay = paid && lead ? payHour(lead, paid, now) : undefined;
   const lanes = bars.map((x): PlanLane => ({ name: x.name, windows: weeks(a.resets[x.name], from, to, paid && pay ? { paid, pay } : undefined) }));
   const { at: _at, ...bill } = a.sub ?? ({} as Sub);
-  return { account: a.name, kind: a.kind, on: !!a.strategy, lanes, ...(paid ? { paid } : {}), ...(pay ? { pay } : {}), ...(a.sub ? { bill: { account: a.name, ...bill } } : {}) };
+  return { account: a.name, kind: a.kind, lanes, ...(paid ? { paid } : {}), ...(pay ? { pay } : {}), ...(a.sub ? { bill: { account: a.name, ...bill } } : {}) };
 }
 
 /** Запись подписки ресурса — из счёта или руками. Старшинство одно: действует запись с более поздним началом периода, при равном — записанная
- *  позже; запись с началом раньше действующей — отказ. У Claude тариф 5x или 10x идёт в ресурс, а аккаунту в плане запись называет «оплачено до».
- *  Строка в журнал аккаунтов — кто записал. Ответ — срок, если запись его назвала. */
+ *  позже; запись с началом раньше действующей — отказ. У Claude тариф 5x или 10x идёт в ресурс, а запись, чей период ещё идёт, называет «оплачено до»,
+ *  если срока нет или он раньше конца периода: срок двигает следующий платёж или счёт.
+ *  Строка в журнал аккаунтов — кто записал. Ответ — запись и срок аккаунта Claude после неё. */
 async function record(ctx: Ctx, a: Resource, rec: Omit<Sub, "at" | "by">): Promise<{ bill: Bill; paid?: number }> {
   if (a.sub && rec.start < a.sub.start) throw new Refusal("stale", `у ресурса ${a.name} действует запись с началом периода ${a.sub.start} — позже этой (${rec.start}): запись не принята`);
   const tier = a.kind === CLAUDE ? Tier.safeParse(rec.tier) : undefined;
@@ -88,13 +89,15 @@ async function record(ctx: Ctx, a: Resource, rec: Omit<Sub, "at" | "by">): Promi
   const sub: Sub = { ...rec, by: ctx.who.addr, at: Date.now() };
   await setSub(ctx.env, ctx.fleet, w, a.name, sub);
   if (tier) await setTier(ctx.env, ctx.fleet, w, a.name, tier.data);
-  const paid = a.strategy ? billPaid(sub, a.paid) : undefined;
-  if (paid) await lead(ctx.env, ctx.fleet, w, a.name, true, paid);
+  const end = a.kind === CLAUDE ? billPaid(sub, a.paid) : 0;
+  const paid = end > sub.at && (a.paid === undefined || a.paid < end) ? end : undefined;
+  if (paid) await setPaid(ctx.env, ctx.fleet, w, a.name, paid);
   const what = rec.invoice ? `счёт ${rec.invoice}` : "границы подписки";
   await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: a.name, kind: "plan", text: `${resourceLabel(a.name)}: ${what} · ${rec.start} — ${rec.end} · ${rec.tier} · ${rec.amount} ${rec.currency} · ${ctx.who.addr}`, data: { by: ctx.who.addr, ...(rec.invoice ? { invoice: rec.invoice } : {}), start: rec.start, end: rec.end, ...(paid ? { paid } : {}) } })
     .catch((e: unknown) => ctx.log.warn("строка истории о записи подписки не записалась", { module: NAME, account: a.name, ...errFields(e) }));
   const { at: _at, ...bill } = sub;
-  return { bill: { account: a.name, ...bill }, ...(paid ? { paid } : {}) };
+  const now = paid ?? a.paid;
+  return { bill: { account: a.name, ...bill }, ...(now ? { paid: now } : {}) };
 }
 
 // будильник прежней сборки (она вела сроки окон сама) мог остаться в часах флота: срок придёт один раз, работы у него нет
@@ -109,26 +112,23 @@ export const strategy: Module = {
       return { accounts: (await resources(ctx.env, ctx.fleet)).map((a) => planOf(a, i.from, i.to, now)) };
     }),
 
-    /** Две формы, одним вызовом одна. Границы подписки — запись руками, ресурсу любого вида. Аккаунт Claude в плане или вне его; since — час
-     *  платежа: оплачено до того же числа следующего месяца; платежа не записано — срок из действующей записи подписки, если её период ещё идёт.
-     *  Режимы каналов план не трогает. */
+    /** Две формы, одним вызовом одна. Границы подписки — запись руками, ресурсу любого вида. Час платежа since — только аккаунту Claude:
+     *  оплачено до того же часа следующего месяца; цикл «платёж и кенсел» есть только у него. */
     handle(strategySet, async (i, ctx) => {
       const a = (await resources(ctx.env, ctx.fleet)).find((x) => x.name === i.account);
       if (!a) throw new Refusal("not_found", `ресурса ${i.account} у флота нет`);
       const { start, end, tier, amount, currency } = i;
       const borders = [start, end, tier, amount, currency].filter((x) => x !== undefined).length;
-      if ((i.on === undefined) === (borders === 0) || (borders && borders < 5)) throw new Refusal("bad_input", "одним вызовом одно: границы подписки — start, end, tier, amount и currency вместе; либо аккаунт Claude в плане — on");
+      if ((i.since === undefined) === (borders === 0) || (borders && borders < 5)) throw new Refusal("bad_input", "одним вызовом одно: границы подписки — start, end, tier, amount и currency вместе; либо час платежа аккаунта Claude — since");
       if (borders) {
         if (end! < start!) throw new Refusal("bad_input", `конец периода ${end} раньше начала ${start}`);
         await record(ctx, a, { tier: tier!, start: start!, end: end!, amount: amount!, currency: currency! });
         return {};
       }
-      if (a.kind !== CLAUDE) throw new Refusal("not_found", `аккаунта Claude ${i.account} у флота нет: в плане стоит только он`);
-      const byBill = i.on && !i.since && !a.paid && a.sub && billPaid(a.sub) > Date.now() ? billPaid(a.sub) : undefined;
-      const paid = i.on && i.since ? addMonth(i.since) : byBill;
-      await lead(ctx.env, ctx.fleet, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, i.account, i.on!, paid);
-      const what = !i.on ? "вне плана" : paid ? `оплачено до ${new Date(paid).toISOString().slice(0, 16).replace("T", " ")} UTC` : "в плане";
-      await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: i.account, kind: "plan", text: `${resourceLabel(i.account)}: ${what} · ${ctx.who.addr}`, data: { by: ctx.who.addr, on: i.on!, ...(paid ? { paid } : {}) } })
+      if (a.kind !== CLAUDE) throw new Refusal("bad_input", `${i.account} — ресурс вида ${a.kind}: час платежа записывается только аккаунту Claude — цикл «платёж и кенсел» есть только у него`);
+      const paid = addMonth(i.since!);
+      await setPaid(ctx.env, ctx.fleet, ctx, i.account, paid);
+      await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: i.account, kind: "plan", text: `${resourceLabel(i.account)}: оплачено до ${new Date(paid).toISOString().slice(0, 16).replace("T", " ")} UTC · ${ctx.who.addr}`, data: { by: ctx.who.addr, paid } })
         .catch((e: unknown) => ctx.log.warn("строка истории о плане не записалась", { module: NAME, account: i.account, ...errFields(e) }));
       return {};
     }),

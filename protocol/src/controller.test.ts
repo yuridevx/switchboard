@@ -3,15 +3,15 @@
 // и проект сессии (ladderRungs), снимает прошедшие часы и выбирает аккаунт (chooseAccount). Часы — часы теста.
 // Источник свойства — над каждым эталоном. Замер правила на модели флота — docs/designs/resources-plan/model.mjs.
 import { describe, expect, it } from "vitest";
-import { accountLimits, channelOpen as open, channelPace as pace, channelRemainder, channelFact as fact, channelReserve as reserve, chooseAccount, ladderOf, ladderRungs, type AccountSeen as Account, type Channel, type ProjectRoute } from "./index.ts";
+import { accountLimits, channelOpen as open, channelPace as pace, channelRemainder, channelFact as fact, channelReserve as reserve, chooseAccount, ladderOf, ladderRungs, type AccountSeen as Account, type Channel } from "./index.ts";
 
-/** Чья сессия спрашивает: её канал, прежнее подключение её проекта (не названо — проекту даны все ресурсы) и ручной порядок аккаунтов вне плана. */
-type Ask = { channel: Channel; route?: Omit<ProjectRoute, "project">; order?: string[] };
+/** Чья сессия спрашивает: её канал и пул её проекта — имена ресурсов (не назван — проекту даны все ресурсы). */
+type Ask = { channel: Channel; pool?: string[] };
 const PROJECT = "site";
 /** Строки лестницы службы под канал и проект сессии — вход выбора. Лестница посчитана на час at (не назван — сейчас), машина читает её в час now:
  *  часы «закрыт до» и «остынет в», которые к now прошли, она снимает. */
 const rungs = (all: Record<string, Account>, ask: Ask, now: number, at = now) =>
-  ladderRungs(ladderOf(all, ask.order, [{ project: PROJECT, ...(ask.route ?? { accounts: [], all: true as const }) }], [], at), ask.channel, PROJECT)
+  ladderRungs(ladderOf(all, [{ project: PROJECT, ...(ask.pool ? { pools: ["main"] } : { all: true as const }) }], ask.pool ? [{ name: "main", accounts: ask.pool }] : [], at), ask.channel, PROJECT)
     .map(({ until, kept, hotUntil, ...r }) => ({ ...r, ...(until === undefined || (until > 0 && until <= now) ? {} : { until, ...(kept ? { kept } : {}) }), ...(hotUntil !== undefined && hotUntil > now ? { hotUntil } : {}) }));
 const choose = (all: Record<string, Account>, ask: Ask, warm: Record<string, number>, now: number) => chooseAccount(rungs(all, ask, now), warm);
 
@@ -20,10 +20,10 @@ const T0 = Date.UTC(2026, 11, 1, 12, 0, 0);
 const A = "a@example.com", B = "b@example.com", C = "c@example.com";
 type Mode = "off" | "auto" | "first";
 /** Запись аккаунта на часах T0: неделя потрачена на week, до сброса hours часов; five — пятичасовое окно; fable — окно Fable;
- *  fiveIn — через сколько часов оно сбросится (не названо — через два); led — аккаунт в плане подписок; keep — метка «беречь Fable». */
-type Preset = { week?: number; hours?: number; fable?: number; five?: number; fiveIn?: number; mode?: Mode; fableMode?: Mode; led?: boolean; keep?: boolean };
+ *  fiveIn — через сколько часов оно сбросится (не названо — через два); keep — метка «беречь Fable». */
+type Preset = { week?: number; hours?: number; fable?: number; five?: number; fiveIn?: number; mode?: Mode; fableMode?: Mode; keep?: boolean };
 const record = (p: Preset): Account => ({
-  ok: true, channels: { fable: { mode: p.fableMode ?? p.mode ?? "auto" }, other: { mode: p.mode ?? "auto" } }, ...(p.led ? { strategy: true } : {}), ...(p.keep ? { keep: true } : {}),
+  ok: true, channels: { fable: { mode: p.fableMode ?? p.mode ?? "auto" }, other: { mode: p.mode ?? "auto" } }, ...(p.keep ? { keep: true } : {}),
   limits: {
     ...(p.week !== undefined ? { seven_day: { used: p.week, resets: T0 + (p.hours ?? 84) * HOUR, at: T0 } } : {}),
     ...(p.fable !== undefined ? { seven_day_overage_included: { used: p.fable, resets: T0 + (p.hours ?? 84) * HOUR, at: T0 } } : {}),
@@ -53,32 +53,10 @@ describe("лестница выбора аккаунта", () => {
     expect(pick(all)).toBe(A);
   });
 
-  // эталон 8 · слово пользователя 1 дек.: и аккаунты плана, и обычные — в порядке приоритета
-  it("давление и тёплые сессии равны, один под стратегией — сессия проекта со всеми ресурсами берёт его", () => {
-    const all = { [A]: { week: 0.2 }, [B]: { week: 0.2, led: true } };
-    expect(cands(all, "pressure")).toEqual([[A, 1.6], [B, 1.6]]);
-    expect(pick(all)).toBe(B);
-  });
-
-  // слово пользователя 30 нояб.: сортировка — ручная либо по стратегии
-  it("ручной порядок C, A, B — берётся C, хотя давление у него ниже всех; C закрыт — A", () => {
-    const all = { [A]: { week: 0.3 }, [B]: { week: 0.1 }, [C]: { week: 0.6 } };
-    const ask: Ask = { channel: "other", order: [C, A, B] };
-    expect(pick(all, ask)).toBe(C);
-    expect(pick({ ...all, [C]: { week: 1 } }, ask)).toBe(A);
-  });
-
-  // слово пользователя 1 дек.: проект подключается к плану целиком или к аккаунтам вне плана
-  it("проект подключён к стратегии — аккаунт без неё не берётся, даже когда плановый закрыт: открытых нет, ждать сброса планового", () => {
-    const all = { [A]: { week: 0.1 }, [B]: { week: 1, hours: 5, led: true } } satisfies Record<string, Preset>;
-    const r = choose(book(all), { channel: "other", route: { strategy: true, accounts: [] } }, {}, T0);
-    expect(r.account).toBeUndefined();
-    expect(r.wait).toBe(T0 + 5 * HOUR);
-  });
-
-  it("проект подключён к B и C — выбор только между ними; сессия проекта со всеми ресурсами берёт любой", () => {
+  // решение совета «Ресурсы и план» (пункт 4): кандидаты сессии — ресурсы пулов её проекта
+  it("проекту дан пул из B и C — выбор только между ними; сессия проекта со всеми ресурсами берёт любой", () => {
     const all = { [A]: { week: 0.05 }, [B]: { week: 0.4 }, [C]: { week: 0.6 } };
-    expect(pick(all, { channel: "other", route: { accounts: [B, C] } })).toBe(B);
+    expect(pick(all, { channel: "other", pool: [B, C] })).toBe(B);
     expect(pick(all)).toBe(A);
   });
 
@@ -101,9 +79,9 @@ describe("лестница выбора аккаунта", () => {
     expect(open(record({ week: 0.2 }), "other", T0)).toBe(true);
   });
 
-  // чьё: код — давление считается от часа сброса недели и у аккаунта в плане
-  it("аккаунт в плане, до сброса недели 20 часов, потрачено 30 % — давление 0,7 × 168 ÷ 20 = 5,88", () => {
-    const r = choose(book({ [A]: { week: 0.3, hours: 20, led: true } }), OTHER, {}, T0).candidates[0]!;
+  // чьё: код — давление считается от часа сброса недели
+  it("до сброса недели 20 часов, потрачено 30 % — давление 0,7 × 168 ÷ 20 = 5,88", () => {
+    const r = choose(book({ [A]: { week: 0.3, hours: 20 } }), OTHER, {}, T0).candidates[0]!;
     expect(r.pressure).toBeCloseTo(5.88);
   });
 
@@ -116,27 +94,27 @@ describe("лестница выбора аккаунта", () => {
 describe("давление: эталоны выбора", () => {
   // эталон 1 · слово пользователя 1 дек.: длина окна не переворачивает порядок
   it("неделя с остатком 40 % на 18 ч и аккаунт под стратегией с остатком 90 % на 36 ч — давление 3,73 и 4,2: берётся второй", () => {
-    const all = { [A]: { week: 0.6, hours: 18 }, [B]: { week: 0.1, hours: 36, led: true } };
+    const all = { [A]: { week: 0.6, hours: 18 }, [B]: { week: 0.1, hours: 36 } };
     expect(cands(all, "pressure")).toEqual([[A, 3.73], [B, 4.2]]);
     expect(pick(all)).toBe(B);
   });
 
   // эталон 2 · чьё: код — короткий остаток недели
   it("нетронутый аккаунт под стратегией со сбросом через 27 ч и неделя с остатком 60 % на 60 ч — давление 6,22 против 1,68: берётся первый", () => {
-    const all = { [A]: { week: 0, hours: 27, led: true }, [B]: { week: 0.4, hours: 60 } };
+    const all = { [A]: { week: 0, hours: 27 }, [B]: { week: 0.4, hours: 60 } };
     expect(cands(all, "pressure")).toEqual([[A, 6.22], [B, 1.68]]);
     expect(pick(all)).toBe(A);
   });
 
   // эталон 3 · слово пользователя 1 дек.: дожжённое окно не держит флот
   it("под стратегией потрачено 92 % за 12 ч до срока, неделя потрачена на 15 % за 36 ч до сброса — новая сессия берёт неделю", () => {
-    const all = { [A]: { week: 0.92, hours: 12, led: true }, [B]: { week: 0.15, hours: 36 } };
+    const all = { [A]: { week: 0.92, hours: 12 }, [B]: { week: 0.15, hours: 36 } };
     expect(pick(all)).toBe(B);
   });
 
   // эталон 4 · чьё: код — остаток перед самым сбросом не сгорает
   it("остаток 40 % на 4 ч и остаток 100 % на 150 ч — давление 16,8 и 1,12: берётся первый", () => {
-    const all = { [A]: { week: 0.6, hours: 4, led: true }, [B]: { week: 0, hours: 150 } };
+    const all = { [A]: { week: 0.6, hours: 4 }, [B]: { week: 0, hours: 150 } };
     expect(cands(all, "pressure")).toEqual([[A, 16.8], [B, 1.12]]);
     expect(pick(all)).toBe(A);
   });

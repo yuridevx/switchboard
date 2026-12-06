@@ -35,7 +35,7 @@ describe("пулы ресурсов и отбор кандидатов сесс�
     expect(await picked(s, "other", "site")).toEqual([A, B, C].sort());
     // пулы и что дано проектам — и в лестнице машины, и в списке ключей
     const l = await ladder(s);
-    expect([l.pools, l.routes]).toEqual([[{ name: "main", accounts: [A, B] }, { name: "night", accounts: [B, C] }], [{ project: "site", accounts: [], pools: ["main", "night"] }]]);
+    expect([l.pools, l.routes]).toEqual([[{ name: "main", accounts: [A, B] }, { name: "night", accounts: [B, C] }], [{ project: "site", pools: ["main", "night"] }]]);
     expect((await list(s)).pools).toEqual(l.pools);
   });
 
@@ -83,7 +83,7 @@ describe("пулы ресурсов и отбор кандидатов сесс�
     good(await s.ask("keys.route", { project: "app", pools: ["main"] }));
     good(await s.ask("keys.pool", { name: "main", drop: true }));
     const now = await list(s);
-    expect([now.pools, now.routes]).toEqual([[{ name: "night", accounts: [B] }], [{ project: "site", accounts: [], pools: ["night"] }]]);
+    expect([now.pools, now.routes]).toEqual([[{ name: "night", accounts: [B] }], [{ project: "site", pools: ["night"] }]]);
     expect([await picked(s, "other", "site"), await picked(s, "other", "app")]).toEqual([[B], []]);
   });
 
@@ -108,21 +108,19 @@ describe("пулы ресурсов и отбор кандидатов сесс�
   });
 
   // решение сессии дизайна 6 дек.: перенос записи на имя «вид/почта» — одной правкой keys.set { rename }
-  it("rename переносит запись разом: ключ с настройками, окна, «вход умер», пулы, прежние маршруты и порядок; сессии прежнего имени аккаунт больше не видят", async () => {
+  it("rename переносит запись разом: ключ с настройками, окна, «вход умер» и пулы; сессии прежнего имени аккаунт больше не видят", async () => {
     const s = await fleet();
     const TO = "claude/owl@new.example.com";
     good(await s.ask("keys.set", { name: A, protocol: "claude", channels: { fable: { mode: "off" } }, keep: true }));
     good(await s.ask("keys.limits", { name: A, limits: [{ name: "seven_day", used: 0.4, at: Date.now() }], dead: { tail: "aaaa" } }, "klaptop"));
     good(await pool(s, "main", [A, B]));
-    good(await s.ask("keys.route", { project: "old", accounts: [A] }));
-    good(await s.ask("keys.order", { names: [B, A] }));
     const told = s.seen.broadcasts.filter((x) => x.frame.what === "keys").length;
     good(await s.ask("keys.set", { name: A, protocol: "claude", rename: TO }));
     expect(s.seen.broadcasts.filter((x) => x.frame.what === "keys").length).toBe(told + 1);
     const now = await list(s), row = now.keys.find((k) => k.name === TO)!;
     expect(now.keys.some((k) => k.name === A)).toBe(false);
     expect(row).toMatchObject({ protocol: "claude", tail: "aaaa", keep: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, limits: [{ name: "seven_day", used: 0.4 }] });
-    expect([now.pools, now.routes, (now as { order?: string[] }).order]).toEqual([[{ name: "main", accounts: [TO, B] }], [{ project: "old", accounts: [TO] }], [B, TO]]);
+    expect(now.pools).toEqual([{ name: "main", accounts: [TO, B] }]);
     const l = await ladder(s);
     expect(l.accounts.find((a) => a.name === TO)).toMatchObject({ ok: false, why: "вход не принят" });
     expect(l.accounts.some((a) => a.name === A)).toBe(false);

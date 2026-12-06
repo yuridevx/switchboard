@@ -219,7 +219,7 @@ describe("вызов модели", () => {
   it("проба — только ресурсу, доступному хоть одному проекту: аккаунт вне пулов при проектах без «все ресурсы» не пробуется", async () => {
     const old = { seenAt: T0 - 60_000 };
     const { s, host } = await model([rung(A, {}, old), rung(B, {}, old)], [session(S1, "site@laptop")], []);
-    fleetOf(s, [rung(A, {}, old), rung(B, {}, old)], [{ project: "site", accounts: [], pools: ["main"] }], [{ name: "main", accounts: [A] }]);
+    fleetOf(s, [rung(A, {}, old), rung(B, {}, old)], [{ project: "site", pools: ["main"] }], [{ name: "main", accounts: [A] }]);
     await host.call(proxyChanged, { what: "limits", at: T0 - 30_000 });
     await until(() => frames(host, "proxy.probe").length, "просьба о пробе");
     await host.call(proxySecret, { who: S1 });

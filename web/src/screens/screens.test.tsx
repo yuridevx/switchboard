@@ -277,7 +277,7 @@ describe("аккаунты и провайдеры", () => {
     expect(cols[1]).toMatchObject({ ok: false, why: "токен отозван" });
   });
   it("страница берёт полосы Claude — окно Fable и неделю с её пятью часами; окна нет — пусто; остаток до сброса коротко", () => {
-    const limits = [{ name: "five_hour", used: 0.4 }, { name: "seven_day", used: 0.47, fable: 0.37, resets: 9 }, { name: "seven_day_overage_included", used: 0.74, resets: 9 }];
+    const limits = [{ name: "five_hour", used: 0.4 }, { name: "seven_day", used: 0.47, resets: 9 }, { name: "seven_day_overage_included", used: 0.74, resets: 9 }];
     const rows = (l: typeof limits) => barRows({ kind: CLAUDE, limits: l }).map((b) => [b.word, b.row, b.fiveRow]);
     expect(rows(limits)).toEqual([["Fable", limits[2], undefined], ["Неделя", limits[1], limits[0]]]);
     expect(rows([{ name: "five_hour", used: 1 }])).toEqual([["Fable", undefined, undefined], ["Неделя", undefined, { name: "five_hour", used: 1 }]]);
@@ -297,12 +297,11 @@ describe("аккаунты и провайдеры", () => {
     expect(lines.map((l) => l.msg)).toEqual(["account.moved", "account.use", "account.moved"]);
     expect(lines[0]!.at).toBeGreaterThan(lines[2]!.at);
     expect((await api.call(logQuery, { msg: "account.", account: "team@example.com" })).lines.map((l) => l.msg)).toEqual(["account.token"]);
-    // режимы каналов ставит человек — и у аккаунта вне плана (work), и у аккаунта в плане (yuri)
+    // режимы каналов ставит человек: правка одного канала не трогает второй
     const channels = async (name: string) => (await api.call(keysList, {})).keys.find((k) => k.name === name)!.channels;
     expect(await channels("work@example.com")).toEqual({ fable: { mode: "auto" }, other: { mode: "auto" } });
     await api.call(keysSet, { name: "work@example.com", protocol: CLAUDE, channels: { fable: { mode: "off" } } });
     expect(await channels("work@example.com")).toEqual({ fable: { mode: "off" }, other: { mode: "auto" } });
-    expect((await api.call(keysList, {})).keys.find((k) => k.name === "yuri@example.com")!.strategy).toBeTruthy();
     await api.call(keysSet, { name: "yuri@example.com", protocol: CLAUDE, channels: { fable: { mode: "off" } } });
     expect(await channels("yuri@example.com")).toEqual({ fable: { mode: "off" }, other: { mode: "auto" } });
     const claude = (await api.call(keysModels, { name: CLAUDE })).models;

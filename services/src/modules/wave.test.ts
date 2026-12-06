@@ -2,10 +2,9 @@
 // хозяин), стоимость расхода, наблюдение (сводка здоровья, оповещения). Источник — дизайн «Switchboard с нуля» и сверка функций старой системы.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ArchPoint, type ArchSession, type HostMetrics, type KeyRow, type LedgerEvent, type ObsRow, type SessionRow, sha256hex } from "@sb/protocol";
-import type { Env, Outside } from "../env.ts";
+import type { Env } from "../env.ts";
 import { drop } from "./clock/clock.ts";
 import { type Op, records } from "../records.ts";
-import { lead } from "./keys/contract.ts";
 import { costOf } from "./analytics/analytics.ts";
 import { blockKey, expiries } from "./archive/archive.ts";
 import { gzip } from "../r2.ts";
@@ -379,89 +378,6 @@ describe("ключи флота: свойства и сессии", () => {
     expect((await list(s))[0]!.channels!.other).toEqual({ mode: "auto", pull: Date.UTC(2026, 10, 30, 13) });
   });
 
-  // слово пользователя 30 нояб.: ручной порядок траты аккаунтов
-  it("порядок траты аккаунтов: names хранится и отдаётся списком как order; null снимает порядок; машинам ушло «ключи изменились»; не админу — отказ", async () => {
-    const s = stand();
-    const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
-    const full = async () => (await s.ask("keys.list", {}, "kanya1")).result as { order?: string[] };
-    expect(await full()).not.toHaveProperty("order");
-    expect((await s.ask("keys.order", { names: ["claude/b@example.com", "claude/a@example.com"] })).ok).toBe(true);
-    expect((await full()).order).toEqual(["claude/b@example.com", "claude/a@example.com"]);
-    expect(told()).toBe(1);
-    expect((await s.ask("keys.order", { names: null })).ok).toBe(true);
-    expect(await full()).not.toHaveProperty("order");
-    expect(told()).toBe(2);
-    expect(await s.ask("keys.order", { names: ["claude/a@example.com"] }, "kanya1")).toMatchObject({ ok: false });
-    expect(await full()).not.toHaveProperty("order");
-    expect(told()).toBe(2);
-  });
-
-  // слово пользователя 30 нояб.: проект подключается к названным аккаунтам Claude
-  it("подключение проекта к аккаунтам: хранится и отдаётся списком в routes; пустой список снимает запись; машинам ушло «ключи изменились»; не админу — отказ", async () => {
-    const s = stand();
-    const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
-    const full = async () => (await s.ask("keys.list", {}, "kanya1")).result as { routes?: Array<{ project: string; accounts: string[] }> };
-    expect(await full()).not.toHaveProperty("routes");
-    expect((await s.ask("keys.route", { project: "site", accounts: ["claude/a@example.com"] })).ok).toBe(true);
-    expect((await s.ask("keys.route", { project: "app", accounts: ["claude/a@example.com", "claude/b@example.com"] })).ok).toBe(true);
-    expect((await full()).routes).toEqual([{ project: "app", accounts: ["claude/a@example.com", "claude/b@example.com"] }, { project: "site", accounts: ["claude/a@example.com"] }]);
-    expect(told()).toBe(2);
-    expect((await s.ask("keys.route", { project: "app", accounts: [] })).ok).toBe(true);
-    expect((await full()).routes).toEqual([{ project: "site", accounts: ["claude/a@example.com"] }]);
-    expect(told()).toBe(3);
-    expect(await s.ask("keys.route", { project: "site", accounts: [] }, "kanya1")).toMatchObject({ ok: false });
-    expect((await full()).routes).toEqual([{ project: "site", accounts: ["claude/a@example.com"] }]);
-    expect(told()).toBe(3);
-  });
-
-  // слово пользователя 1 дек.: «проект надо подключать или к плану в целом, или к внеплановым аккаунтам»
-  it("подключение проекта к плану: strategy хранится с пустым списком аккаунтов, названные имена не держатся; пустой список без strategy снимает подключение", async () => {
-    const s = stand();
-    const full = async () => (await s.ask("keys.list", {}, "kanya1")).result as { routes?: Array<{ project: string; accounts: string[]; strategy?: boolean }> };
-    expect((await s.ask("keys.route", { project: "site", accounts: ["claude/a@example.com"], strategy: true })).ok).toBe(true);
-    expect((await full()).routes).toEqual([{ project: "site", accounts: [], strategy: true }]);
-    expect((await s.ask("keys.route", { project: "site", accounts: [] })).ok).toBe(true);
-    expect(await full()).not.toHaveProperty("routes");
-  });
-
-  // слово пользователя 30 нояб.: проект подключается к названным аккаунтам; удалённого аккаунта в подключении нет — чьё: код
-  it("удалённый аккаунт уходит из подключений проектов: проект только с ним снова берёт любой; подключение к плану не тронуто", async () => {
-    const s = stand();
-    for (const n of ["claude/a@example.com", "claude/b@example.com"]) await s.ask("keys.set", { name: n, protocol: "claude", value: `sk-ant-oat01-${n}` });
-    await s.ask("keys.route", { project: "app", accounts: ["claude/a@example.com", "claude/b@example.com"] });
-    await s.ask("keys.route", { project: "site", accounts: ["claude/a@example.com"] });
-    await s.ask("keys.route", { project: "plan", accounts: [], strategy: true });
-    expect((await s.ask("keys.remove", { name: "claude/a@example.com" })).ok).toBe(true);
-    expect(((await s.ask("keys.list", {}, "kanya1")).result as { routes?: unknown }).routes).toEqual([{ project: "app", accounts: ["claude/b@example.com"] }, { project: "plan", accounts: [], strategy: true }]);
-  });
-
-  // слово пользователя 1 дек.: режимы каналов ставит человек — и в плане; запись прежней сборки — окно { to } — читается как «в плане» — чьё: код
-  it("аккаунт в плане: отметка strategy: true и один кадр машинам, режимы и «все сюда» не тронуты; из плана — отметки нет, режимы прежние; новый токен отметку не стирает", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.UTC(2026, 11, 1, 12));
-    const s = stand();
-    const A = "claude/a@example.com", B = "claude/b@example.com";
-    for (const n of [A, B]) await s.ask("keys.set", { name: n, protocol: "claude", value: `sk-ant-oat01-${n}` });
-    await s.ask("keys.set", { name: A, protocol: "claude", channels: { fable: { mode: "first" }, other: { pull: true } } });
-    const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
-    const row = async (name: string) => (await list(s)).find((k) => k.name === name)!;
-    const w: Outside = { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never };
-    const channelsA = { fable: { mode: "first" }, other: { mode: "auto", pull: Date.UTC(2026, 11, 1, 12) } };
-    const base = told();
-    await lead(s.env, s.fleet, w, A, true);
-    expect(told()).toBe(base + 1);
-    expect(await row(A)).toMatchObject({ strategy: true, channels: channelsA });
-    expect((await row(B)).strategy).toBeUndefined();
-    // новый токен: отметка и режимы на месте
-    await s.ask("keys.set", { name: A, protocol: "claude", value: "sk-ant-oat01-new1" });
-    expect(await row(A)).toMatchObject({ strategy: true, tail: "new1", channels: channelsA });
-    // аккаунт больше не в плане: отметки нет, режимы как стояли
-    await lead(s.env, s.fleet, w, A, false);
-    const a = await row(A);
-    expect(a.strategy).toBeUndefined();
-    expect(a.channels).toEqual(channelsA);
-    expect(told()).toBe(base + 3);
-  });
 
   // слово пользователя 1 дек.: история лимитов — расход аккаунта во времени
   it("история лимитов: строка на каждое окно, которое машина назвала новым числом; то же число и более старое сообщение строки не дают", async () => {
