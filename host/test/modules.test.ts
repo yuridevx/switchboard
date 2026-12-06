@@ -84,8 +84,8 @@ describe("points", () => {
     for (const b of blocks.values()) expect(b.toString("utf8").endsWith("\n")).toBe(true);
   });
 
-  // тикет pmx6r0757-379: память, положенную из точки под копию, никто не называет, пока копия не открыта, — и после того, как она убрана
-  it("эталон «копия из точки без хода» · открытие отказало — положенной памяти нет; копия открыта и убрана до первого хода — памяти нет", async () => {
+  // чьё: слово пользователя 6 дек. «переписка хранилась всегда» — запись разговора на диске Host не удаляет: ни после отказа открытия, ни с убранной сессией
+  it("эталон «копия из точки без хода» · открытие отказало — положенная запись разговора на месте; копия открыта и убрана до первого хода — запись на месте", async () => {
     const text = JSON.stringify({ type: "user", uuid: "u1", message: { content: "привет" } }) + "\n";
     const hash = (await import("node:crypto")).createHash("sha256").update(text).digest("hex");
     const blocks = await server(() => ({ body: gzipSync(Buffer.from(text)) }));
@@ -99,11 +99,11 @@ describe("points", () => {
     const placed = join(memoryDir(st.dir), "sid-old.jsonl");
     // имя занято: память уже легла, открытие отказало
     expect(await st.request("session.open", { to: "@laptop", spec: { name: "site" }, source: { session: "docs@server" } })).toMatchObject({ ok: false, error: "name_taken" });
-    expect(existsSync(placed)).toBe(false);
+    expect(existsSync(placed)).toBe(true);
     expect(await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy" }, source: { session: "docs@server" } })).toMatchObject({ ok: true });
     expect(existsSync(placed)).toBe(true);
     expect(await st.request("session.remove", { to: "docs-copy@laptop" })).toMatchObject({ ok: true });
-    expect(existsSync(placed)).toBe(false);
+    expect(existsSync(placed)).toBe(true);
   });
 
   it("точка: блоки названы, недостающие загружены по ссылкам, вторым шагом точка записана; подъём кладёт файлы и открывает сессию", async () => {

@@ -152,7 +152,7 @@ export interface Engine {
   readonly copies: boolean;
   /** Чьи секреты посредника, кроме секрета самой сессии, нужны запуску этого харнеса (договор SecretId): ядро спрашивает их перед запуском. */
   readonly secrets?: readonly string[];
-  /** Своя дверь харнеса на машине (события хуков agy): открыть до первого запуска и закрыть при остановке Host. */
+  /** Своё харнеса на машине до первого запуска: дверь событий хуков agy, срок хранения разговоров Claude. Дверь закрывается при остановке Host. */
   open?(): Promise<void>;
   close?(): void;
   /** Поднять процесс. Бросает, если процесса нет и не будет. */
@@ -161,7 +161,7 @@ export interface Engine {
   has(id: string): Promise<boolean>;
   /** Память харнеса на диске машины. files — файлы памяти разговора: корень и пути от него (разговора ещё нет — пусто); place — место под память
    *  разговора в рабочей папке: туда её кладёт тот, кто берёт её из снимка; drop — убрать память разговора: всё, что харнес держит под его номером. */
-  readonly memory: { files(id: string, cwd: string): { root: string; files: string[] }; place(id: string, cwd: string): string; drop(id: string): void };
+  readonly memory: { files(id: string, cwd: string): { root: string; files: string[] }; place(id: string, cwd: string): string };
   /** Ввод, которым харнес исполняет действие над разговором: процесса не требует — ядро кладёт его в очередь ввода сессии, и он уходит
    *  харнесу, когда процесс его примет. Харнес действия не умеет — отказ not_supported. */
   order(method: Order): unknown;

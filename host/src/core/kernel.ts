@@ -592,14 +592,7 @@ export class Kernel {
     ];
     await Promise.race([Promise.all(work), stopped]);
     if (this.shutting) return;
-    // память не убралась (файл держит чужой процесс) — Host стартует: запись с желаемым «убрать» остаётся, доведёт следующий старт
-    for (const rec of leaving) {
-      try {
-        this.erase(rec, "удаление, начатое прежним Host, доведено");
-      } catch (e) {
-        this.log.error("remove", { callsign: rec.callsign, word: "memory_kept", why: `память разговора не убрана: ${errFields(e).why} — запись сессии остаётся, удаление доведёт следующий старт` });
-      }
-    }
+    for (const rec of leaving) this.erase(rec, "удаление, начатое прежним Host, доведено");
     this.log.info("ready", { build: this.o.build });
   }
 
@@ -938,49 +931,19 @@ export class Kernel {
     this.core.after(s, op);
   }
 
-  /** Процесса у сессии нет — уходит её память у харнеса, строки базы последними: упавший посередине Host оставит желаемое «убрать», и старт
-   *  доведёт. Память остаётся, пока её называет другая сессия: ведёт тот же разговор или она его копия — копия до первого
-   *  хода запускается из памяти исходной. С сессией уходит и память её источника, если исходной уже нет и больше его никто не называет.
-   *  Кто кого называет, читается из базы: там и сессии, которые этот Host не поднял; раскладку памяти на диске ядро не читает. */
+  /** Процесса у сессии нет — уходят строки базы. Записи разговора у харнеса остаются на диске навсегда (слово пользователя 6 дек.:
+   *  «переписка хранилась всегда»): харнес берёт разговор только по номеру, а номер убранной сессии никто не называет. */
   private erase(rec: CoreRecord, why?: string): void {
-    const kept: string[] = [];
-    for (const id of new Set([rec.sessionId, ...(rec.fork ? [rec.fork] : [])])) {
-      const named = this.named(id, rec.serial);
-      if (named) kept.push(`память разговора ${id} оставлена: её называет ${named.callsign}`);
-      else this.engine(rec.spec).memory.drop(id);
-    }
     this.disk.dropSession(rec.serial);
-    this.log.info("remove", { callsign: rec.callsign, ...(kept.length || why ? { why: [why, ...kept].filter(Boolean).join("; ") } : {}) });
+    this.log.info("remove", { callsign: rec.callsign, ...(why ? { why } : {}) });
     // событие флота — отсюда: удаление по запросу и удаление, доведённое стартом после подмены Host, кончаются здесь; по нему выкладка
     // отличает убранную сессию от пропавшей
     quiet(this.call(ledgerAdd, { what: "session.removed", machine: this.machine, callsign: rec.callsign, text: `${rec.callsign} убрана` }).catch((e: unknown) => this.log.warn("ledger", { callsign: rec.callsign, what: "session.removed", why: `журнал событий флота не принял запись: ${(e as Error).message}` })));
   }
 
-  /** Кто называет память разговора: сессия, которая его ведёт, или его копия. Читается из базы: там и сессии, которые этот Host не поднял. */
-  private named(id: string, except?: string): CoreRecord | undefined {
-    return this.disk.records().find((x) => x.serial !== except && (x.sessionId === id || x.fork === id));
-  }
-
-  /** Разговор харнеса остался без сессии: сессия ведёт другой (очистка, перевод на другой харнес) или память положили под открытие, а оно
-   *  не состоялось. Его память уходит тем же правилом, что с сессией, — когда её не называет ни одна запись и никто прямо сейчас не открывает.
-   *  spec — документ, чей движок эту память вёл. Удаление не вышло — строка журнала: сессию это не трогает. */
-  release(id: string, spec: Pick<Spec, "key">, callsign?: string): void {
-    if (this.opening.has(id) || this.named(id)) return;
-    try {
-      this.engine(spec).memory.drop(id);
-      this.log.info("memory_drop", { ...(callsign ? { callsign } : {}), why: `память разговора ${id} убрана: её не называет ни одна сессия` });
-    } catch (e) {
-      this.log.error("memory_drop", { ...(callsign ? { callsign } : {}), word: "memory_kept", why: `память разговора ${id} не убрана: ${errFields(e).why}` });
-    }
-  }
-
-  /** Сессия убрана: памяти харнеса, записи и разделов нет, из картины снята. Память не убралась — сбой, удаление стоит: строки на месте. */
+  /** Сессия убрана: записи и разделов нет, из картины снята. Записи разговора у харнеса остаются. */
   forget(s: Session): void {
-    try {
-      this.erase(s.rec);
-    } catch (e) {
-      return s.fail(`память разговора не убрана: ${errFields(e).why} — сессия не убрана`);
-    }
+    this.erase(s.rec);
     this.sessions.delete(s.callsign);
     this.send({ type: "session.state", callsign: s.callsign, row: null });
     // уборку своего по сессии получает и выключенный в ней модуль: сессии уже нет, выключать его негде
@@ -1017,7 +980,7 @@ export class Kernel {
         cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
         module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
         // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-        memory: { of: (s) => this.engine(s.spec).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, key) => this.engine({ key }).memory.place(id, cwd), drop: (id, key) => this.release(id, { key }) },
+        memory: { of: (s) => this.engine(s.spec).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, key) => this.engine({ key }).memory.place(id, cwd) },
         clock: this.clock,
         meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
       };

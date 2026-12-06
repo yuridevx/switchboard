@@ -7,7 +7,7 @@ import { attached, Refusal, type EngineRecord, type Live, type SdkMethod, type S
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
-import { memoryDrop, memoryFiles, memoryPlace } from "./memory.ts";
+import { memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate, isKept, type Kept as Translated } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
@@ -242,6 +242,11 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     version,
     copies: true,
 
+    // до первого запуска: харнес не стирает разговоры по возрасту
+    async open() {
+      memoryForever();
+    },
+
     start(o: StartOpts): Wire {
       // память прежнего Host — своей формы или никакой: чужую движок не подбирает, процесс снимается и сессия начинает начисто
       const kept = o.kept as Kept | undefined;
@@ -460,7 +465,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     has: (id) => hasConversation(sdk.functions, id),
     // сжатие и очистка — команды самого Claude: идут вводом, как их набрал бы человек; событие сброса после очистки придёт от него
     order: (method) => `/${method}`,
-    memory: { files: memoryFiles, place: memoryPlace, drop: memoryDrop },
+    memory: { files: memoryFiles, place: memoryPlace },
 
     ask(name, id, cwd, args, upto) {
       if (name === "rewindPoint") return (this.ask("getSessionMessages", id, cwd, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));
