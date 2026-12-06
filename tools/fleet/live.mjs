@@ -87,7 +87,7 @@ async function check([title, file, args, env, , laneOf]) {
   if (r.status !== 0) (failed++, fell.push(tag));
   table.push(`| ${r.status === 0 ? "✓" : "✗"} | ${title} | ${ok} из ${ok + bad} | ${sec} с | ${steps.filter((s) => !s.ok).map((s) => s.cause).join(", ")} |`);
 }
-// проект сессий проверок на аккаунтах флота: участник — человек проверки, проекту даны все ресурсы. Запись общая для флота и одна на все
+// проект сессий проверок на аккаунтах флота: проекту даны все ресурсы; участников у него нет — на страницах людей он не появляется. Запись общая для флота и одна на все
 // проверки, поэтому её ставит запуск списка, до первой проверки; повтор ничего не меняет
 {
   const transport = httpTransport({ base: fleetEnv.SB2_BASE, key: pass(fleet, device) });
@@ -96,7 +96,7 @@ async function check([title, file, args, env, , laneOf]) {
     if (!r.ok) throw new Error(`проект проверок: ${type} — ${r.error} ${r.why ?? ""}`);
     return r.result;
   };
-  await must("project.set", { project: LIVE_PROJECT, name: "Живые проверки", members: [(await must("whoami")).person] });
+  await must("project.set", { project: LIVE_PROJECT, name: "Живые проверки", members: [] });
   await must("keys.route", { project: LIVE_PROJECT, all: true });
 }
 const lane = (name) => LIST.filter((c) => c[5] === name);
