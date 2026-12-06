@@ -142,9 +142,9 @@ describe("аккаунты", () => {
     // срок и темп машина называет у окна недели аккаунта
     const limits = [{ name: "five_hour", used: 0.1 }, { name: "seven_day", used: 0.3, due: T + 5000, pace: 0.4 }];
     const cols = columns([key("a@b.c", { channels: { fable: { mode: "off" } } }), { name: "orca", protocol: "anthropic", at: T, tail: "…" }], [acc("a@b.c", { limits }), acc("gone@b.c")]);
-    expect(cols).toEqual([{ name: "a@b.c", kind: "claude", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, led: false, limits }]);
-    // срок от стратегии в записи ключа — аккаунт ведёт план подписок
-    expect(columns([key("p@b.c", { strategy: true })], [acc("p@b.c")])[0]!.led).toBe(true);
+    expect(cols).toEqual([{ name: "a@b.c", kind: "claude", ok: true, channels: { fable: { mode: "off" }, other: { mode: "auto" } }, keep: false, limits }]);
+    // метка «беречь Fable» и тариф — из записи ключа
+    expect(columns([key("p@b.c", { keep: true, tier: "5x" })], [acc("p@b.c")])[0]).toMatchObject({ keep: true, tier: "5x" });
   });
   it("мок отдаёт через машину все аккаунты флота в порядке траты: «первым» сверху, дальше — по давлению; у каждого — срок и темп; окна недели и Fable со временем замера", async () => {
     // чьё: код — правило порядка мока

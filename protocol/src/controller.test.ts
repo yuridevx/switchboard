@@ -3,7 +3,7 @@
 // и проект сессии (ladderRungs), снимает прошедшие часы и выбирает аккаунт (chooseAccount). Часы — часы теста.
 // Источник свойства — над каждым эталоном. Замер правила на модели флота — docs/designs/resources-plan/model.mjs.
 import { describe, expect, it } from "vitest";
-import { channelOpen as open, channelPace as pace, channelRemainder, channelFact as fact, channelReserve as reserve, chooseAccount, ladderOf, ladderRungs, type AccountSeen as Account, type Channel, type ProjectRoute } from "./index.ts";
+import { accountLimits, channelOpen as open, channelPace as pace, channelRemainder, channelFact as fact, channelReserve as reserve, chooseAccount, ladderOf, ladderRungs, type AccountSeen as Account, type Channel, type ProjectRoute } from "./index.ts";
 
 /** Чья сессия спрашивает: её канал, прежнее подключение её проекта (не названо — проекту даны все ресурсы) и ручной порядок аккаунтов вне плана. */
 type Ask = { channel: Channel; route?: Omit<ProjectRoute, "project">; order?: string[] };
@@ -218,6 +218,22 @@ describe("горячий аккаунт: пять часов идут быстр
     expect(chooseAccount(rungs(all, OTHER, T0 + HOUR, T0), { [A]: 1 }).account).toBe(A);
     // одинокий горячий без тёплых сессий берётся сразу
     expect(choose(all, OTHER, {}, T0).account).toBe(A);
+  });
+});
+
+describe("окна аккаунта для страницы", () => {
+  // дизайн «Ресурсы и план», пункт 9: число запаса отдаёт служба ключей, страница не считает; горячий аккаунт страница помечает часом службы
+  it("у недели — запас Fable и час «остынет в» тем же правилом, что в лестнице; запаса нет и аккаунт остыл — полей нет", () => {
+    const kept = record({ week: 0.2, fable: 0.5, keep: true, five: 0.6, fiveIn: 3 });
+    const week = (a: Account) => accountLimits(a, T0).find((l) => l.name === "seven_day")!;
+    expect(week(kept).reserve).toBe(reserve(kept, "other", T0));
+    expect(week(kept).reserve).toBeCloseTo(0.25);
+    expect(week(kept).hotUntil).toBe(fact(kept, "other", T0).hotUntil);
+    expect(week(kept).hotUntil).toBe(T0 + HOUR);
+    const plain = week(record({ week: 0.2, fable: 0.5, five: 0.3, fiveIn: 3 }));
+    expect("reserve" in plain || "hotUntil" in plain).toBe(false);
+    // окно своего потолка и пять часов этих полей не несут
+    for (const l of accountLimits(kept, T0).filter((x) => x.name !== "seven_day")) expect("reserve" in l || "hotUntil" in l).toBe(false);
   });
 });
 
