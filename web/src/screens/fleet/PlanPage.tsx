@@ -6,7 +6,7 @@
 // Наведение: вертикальная линия через все строки, подпись рядом с указателем — время, а на блоке — что это. Нажатие — пояснение под календарём.
 // Выключатель у имени — «в плане»: аккаунт вне плана остаётся строкой на своём месте со всеми окнами, приглушённо.
 // Окна считает служба плана из часа сброса, который называет Claude; темп — машина: страница их только рисует.
-import { type PlanAccount } from "@sb/protocol";
+import { WINDOWS, type PlanAccount, type PlanWindow } from "@sb/protocol";
 import { ActionIcon, Button, FileButton, Switch, TextInput, Tooltip } from "@mantine/core";
 import { IconFileInvoice } from "@tabler/icons-react";
 import { useState } from "react";
@@ -16,6 +16,10 @@ import { leftWord } from "../../lib/time.ts";
 const DAY = 24 * 60 * 60_000;
 /** Горизонт календаря: пять недель — весь цикл подписки от платежа до платежа. */
 const DAYS = 35;
+/** Отрезок календаря — его и называет запрос плана: от начала сегодняшнего дня на DAYS дней. */
+export const planSpan = (now = Date.now()): { from: number; to: number } => { const from = new Date(now).setHours(0, 0, 0, 0); return { from, to: from + DAYS * DAY }; };
+/** Недели лимита аккаунта Claude — полоса недели его плана. */
+export const weeksOf = (p?: PlanAccount): PlanWindow[] => p?.lanes.find((l) => l.name === WINDOWS.other.week)?.windows ?? [];
 const short = (name: string) => name.slice(0, name.indexOf("@"));
 const pct = (x: number) => `${Math.max(0, Math.min(100, x * 100))}%`;
 const whenWord = (ms: number) => new Date(ms).toLocaleString("ru", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -28,7 +32,7 @@ const TELL_DARK = "Подписки нет: аккаунт не берёт ни 
 const TELL_PAY = "Оплатить $200 и сразу нажать кенсел. Час стоит за 36 часов до сброса недели: первая неделя нового месяца успевает сгореть целиком, и за месяц выходит шесть недель лимита.";
 const TELL_PAID = "Срок называет счёт из биллинга Claude — днём конца его периода — или час платежа: тогда оплачено до того же числа следующего месяца.";
 const money = (amount: number, currency: string) => (currency === "USD" ? `$${amount}` : `${amount} ${currency}`);
-const TIER = { "5x": "Max 5x", "10x": "Max 20x" };
+const TIER: Record<string, string> = { "5x": "Max 5x", "10x": "Max 20x" };
 
 type Kind = "week" | "cancel" | "dark" | "pay" | "paid";
 type Sel = { account: string; kind: Kind; from: number; to: number };
@@ -38,7 +42,7 @@ type Row = { c: Column; p?: PlanAccount; rank?: number };
 /** Календарь аккаунтов. Свой компонент: появляется вместе с данными, и замер ширины дорожки начинается с его появления. */
 function Calendar({ rows, admin, onPlan, onPaid }: { rows: Row[]; admin: boolean; onPlan: (c: Column, on: boolean) => void; onPaid: (c: Column, since: number) => void }) {
   const now = Date.now();
-  const start = new Date(now).setHours(0, 0, 0, 0), end = start + DAYS * DAY;
+  const { from: start, to: end } = planSpan(now);
   const x = (t: number) => (t - start) / (end - start);
   const days = Array.from({ length: DAYS }, (_, i) => start + i * DAY);
   /** наведение: время под указателем и, если указатель на блоке, что это */
@@ -51,7 +55,7 @@ function Calendar({ rows, admin, onPlan, onPaid }: { rows: Row[]; admin: boolean
   /** поле «оплачено до» в пояснении */
   const [until, setUntil] = useState("");
   const pick = (s: Sel) => (setSel(s), setUntil(""));
-  const first = (p?: PlanAccount) => p?.windows.find((w) => w.to > now)?.to ?? Infinity;
+  const first = (p?: PlanAccount) => weeksOf(p).find((w) => w.to > now)?.to ?? Infinity;
   // строки — по времени ближайшего сброса; «в плане» место строки не меняет
   const list = [...rows].sort((a, b) => first(a.p) - first(b.p) || a.c.name.localeCompare(b.c.name));
   const move = (e: React.PointerEvent) => {
@@ -86,7 +90,7 @@ function Calendar({ rows, admin, onPlan, onPaid }: { rows: Row[]; admin: boolean
                   </span>
                   <span className="cal-lane">
                     {days.map((d, i) => <i key={d} className={`cal-cell${[0, 6].includes(new Date(d).getDay()) ? " rest" : ""}`} style={{ left: pct(i / DAYS), width: pct(1 / DAYS) }} />)}
-                    {(p?.windows ?? []).filter((w) => w.to > start && w.from < end).map((w) => {
+                    {weeksOf(p).filter((w) => w.to > start && w.from < end).map((w) => {
                       const a = Math.max(w.from, start), b = Math.min(w.to, end);
                       // подписка кончилась — идущего окна нет: окна после платежа — прогноз
                       const live = w.from <= now && w.to > now && !(on && p?.paid !== undefined && p.paid <= now);
@@ -150,7 +154,7 @@ function Calendar({ rows, admin, onPlan, onPaid }: { rows: Row[]; admin: boolean
             ) : sel?.kind === "paid" ? (
               <>
                 <b>{short(sel.account)}{sel.to ? ` · оплачено до ${dayWord(sel.to)}` : ""}</b>
-                {selCol?.p?.bill && <span className="cal-info-when" data-bill={selCol.p.bill.invoice}>счёт {selCol.p.bill.invoice} · {TIER[selCol.p.bill.tier]} · {money(selCol.p.bill.amount, selCol.p.bill.currency)} · {dayWord(Date.parse(selCol.p.bill.start))} — {dayWord(Date.parse(selCol.p.bill.end))}</span>}
+                {selCol?.p?.bill && <span className="cal-info-when" data-bill={selCol.p.bill.invoice}>{selCol.p.bill.invoice ? `счёт ${selCol.p.bill.invoice}` : "записано руками"} · {TIER[selCol.p.bill.tier] ?? selCol.p.bill.tier} · {money(selCol.p.bill.amount, selCol.p.bill.currency)} · {dayWord(Date.parse(selCol.p.bill.start))} — {dayWord(Date.parse(selCol.p.bill.end))}</span>}
                 <b>платёж был</b>
                 <TextInput size="xs" type="datetime-local" aria-label="Платёж был" disabled={!admin} value={until} onChange={(e) => setUntil(e.currentTarget.value)} />
                 {admin && selCol && <Button size="compact-xs" data-act="paid-set" disabled={!until || Number.isNaN(Date.parse(until))} onClick={() => (onPaid(selCol.c, Date.parse(until)), setSel(null))}>Записать</Button>}

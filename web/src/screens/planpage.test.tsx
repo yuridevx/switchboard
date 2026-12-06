@@ -16,6 +16,7 @@ import { pdfText } from "../lib/pdf.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
 import { Accounts } from "./fleet/Accounts.tsx";
+import { planSpan, weeksOf } from "./fleet/PlanPage.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -56,7 +57,7 @@ const calRows = () => [...document.querySelectorAll<HTMLElement>('[data-card="ca
 const cal = (s: string) => document.querySelector<HTMLElement>(`.cal-row[data-account="${s}@example.com"]`);
 const toggle = (el: HTMLElement | null) => el!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
 const info = () => document.querySelector<HTMLElement>('[data-card="info"]')!;
-const plans = async () => (await waitFor(() => apiModule.api.call(strategyGet, {}))).accounts;
+const plans = async () => (await waitFor(() => apiModule.api.call(strategyGet, planSpan()))).accounts;
 /** Аккаунты со строкой: негодный токен (team) на странице плана не стоит. */
 const shown = (all: PlanAccount[]) => all.filter((p) => p.account !== "team@example.com");
 /** Страница дорисована: ответила машина (строки негодного токена нет) и стратегия (окна на месте). */
@@ -73,7 +74,7 @@ describe("план подписок", () => {
     // источник: чьё: код — PlanPage ставит строки по ближайшему сбросу; слово пользователя 1 дек. — аккаунт вне плана остаётся в графике
     const all = shown(await plans());
     const now = Date.now();
-    const first = (p: PlanAccount) => p.windows.find((w) => w.to > now)?.to ?? Infinity;
+    const first = (p: PlanAccount) => weeksOf(p).find((w) => w.to > now)?.to ?? Infinity;
     const want = [...all].sort((a, b) => first(a) - first(b) || a.account.localeCompare(b.account)).map((p) => p.account);
     expect(want).toHaveLength(19);
     // в строках — и аккаунты вне плана
@@ -92,7 +93,7 @@ describe("план подписок", () => {
     // у lab из ответа убрано следующее окно, у core окон нет вовсе: страница рисует то, что пришло
     remap("strategy.get", (r: { accounts: PlanAccount[] }) => {
       const t = Date.now();
-      got = r.accounts.map((p) => (p.account === "lab@example.com" ? { ...p, windows: p.windows.filter((w) => w.from <= t) } : p.account === "core@example.com" ? { ...p, windows: [] } : p));
+      got = r.accounts.map((p) => (p.account === "lab@example.com" ? { ...p, lanes: [{ name: "seven_day", windows: weeksOf(p).filter((w) => w.from <= t) }] } : p.account === "core@example.com" ? { ...p, lanes: [] } : p));
       return { accounts: got };
     });
     page();
@@ -100,7 +101,7 @@ describe("план подписок", () => {
     const { start, end } = span(), now = Date.now();
     for (const p of shown(got)) {
       const r = cal(short(p.account))!;
-      const inside = p.windows.filter((w) => w.to > start && w.from < end);
+      const inside = weeksOf(p).filter((w) => w.to > start && w.from < end);
       expect(look(r), p.account).toEqual(inside.map((w) => (w.from <= now && w.to > now && !dark(p, now) ? "week*" : "week")));
       expect(r.querySelectorAll(".gl-win.live"), p.account).toHaveLength(p.account === "core@example.com" || dark(p, now) ? 0 : 1);
     }
@@ -245,7 +246,7 @@ describe("план подписок", () => {
       expect(left(gap), p.account).toBeCloseTo(x(p.paid!), 3);
       expect(parseFloat(gap.style.width), p.account).toBeCloseTo(x(p.pay!) - x(p.paid!), 3);
       // в днях без подписки окон нет
-      expect(p.windows.some((w) => w.from < p.pay! && w.to > p.paid!), p.account).toBe(false);
+      expect(weeksOf(p).some((w) => w.from < p.pay! && w.to > p.paid!), p.account).toBe(false);
     }
     expect(paidWord("lab")!.textContent).toBe("нужен срок");
     expect(cal("lab")!.querySelector("[data-mark], [data-span=dark]")).toBeNull();

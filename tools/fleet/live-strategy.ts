@@ -4,7 +4,7 @@
 // как его читает сессия из чата; режимы каналов аккаунта ставит человек — план их не трогает; вне плана аккаунт остаётся в ответе плана.
 // Цикл аккаунта в плане — «платёж и сразу кенсел»: записанный платёж даёт «оплачено до» в списке ключей и в ответе плана; машина тратит лимит
 // аккаунта к концу оплаты, а после него аккаунт не берёт. Окна — недели лимита от часа сброса, который называет Claude.
-import { CLAUDE } from "@sb/protocol";
+import { CLAUDE, resourceMail, WINDOWS } from "@sb/protocol";
 import { check, Failed } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
 
@@ -18,15 +18,18 @@ await check(async (t) => {
     return JSON.parse(r.content[0]!.text);
   };
   const keyOf = async (name: string) => (await t.must("keys.list", {})).keys.find((k: any) => k.name === name);
-  const planOf = async (name: string) => (await tool("strategy_get", {})).accounts.find((a: any) => a.account === name);
+  /** План на отрезке: две недели назад, восемь вперёд. */
+  const planOf = async (name: string) => (await tool("strategy_get", { from: Date.now() - 2 * WEEK, to: Date.now() + 8 * WEEK })).accounts.find((a: any) => a.account === name);
+  /** Недели лимита аккаунта Claude — полоса недели его плана. */
+  const week = (p: any): any[] => p.lanes.find((l: any) => l.name === WINDOWS.other.week)?.windows ?? [];
   /** Окна плана — недели подряд; есть окна — одно из них идёт сейчас. Часа сброса у аккаунта коробки может не быть: тогда окон нет. */
   const weeks = (p: any): string => {
-    if (!p.windows.length) return "час сброса недели Claude ещё не назвал — окон нет";
+    if (!week(p).length) return "час сброса недели Claude ещё не назвал — окон нет";
     const now = Date.now();
-    for (const [i, w] of p.windows.entries()) if (w.to - w.from !== WEEK || (i && w.from !== p.windows[i - 1].to)) throw new Failed("окна не недели подряд: " + JSON.stringify(p.windows));
-    const cur = p.windows.find((w: any) => w.from <= now && w.to > now);
-    if (!cur) throw new Failed("идущего окна нет: " + JSON.stringify(p.windows));
-    return `окон ${p.windows.length}, сброс ${new Date(cur.to).toISOString().slice(0, 16)}`;
+    for (const [i, w] of week(p).entries()) if (w.to - w.from !== WEEK || (i && w.from !== week(p)[i - 1].to)) throw new Failed("окна не недели подряд: " + JSON.stringify(week(p)));
+    const cur = week(p).find((w: any) => w.from <= now && w.to > now);
+    if (!cur) throw new Failed("идущего окна нет: " + JSON.stringify(week(p)));
+    return `окон ${week(p).length}, сброс ${new Date(cur.to).toISOString().slice(0, 16)}`;
   };
   let account = "";
   const machine = "@" + t.machine;
@@ -64,10 +67,12 @@ await check(async (t) => {
     const start = new Date(Date.now() - 10 * DAY), end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, Math.min(start.getUTCDate(), 28)));
     const long = (d: Date) => `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`, brief = (d: Date) => `${MONTHS[d.getUTCMonth()]!.slice(0, 3)} ${d.getUTCDate()}`;
     const invoice = `LIVE${t.tag.toUpperCase()}-0001`;
-    const text = [`Invoice number ${invoice}`, `Date of issue ${long(start)}`, "Anthropic, PBC", "support@anthropic.com", "Bill to", account, "Max plan - 20x", `${brief(start)} - ${brief(end)}, ${end.getUTCFullYear()}`, "Amount due $200.00 USD"].join("\n");
+    const text = [`Invoice number ${invoice}`, `Date of issue ${long(start)}`, "Anthropic, PBC", "support@anthropic.com", "Bill to", resourceMail(account), "Max plan - 20x", `${brief(start)} - ${brief(end)}, ${end.getUTCFullYear()}`, "Amount due $200.00 USD"].join("\n");
     const r = await tool("strategy_bill", { text });
     const day = (d: Date) => d.toISOString().slice(0, 10), want = Date.parse(`${day(end)}T00:00:00Z`) + DAY;
-    const got = JSON.stringify(r.bill), must = JSON.stringify({ account, invoice, tier: "10x", start: day(start), end: day(end), amount: 200, currency: "USD", issued: day(start) });
+    const { by, ...fields } = r.bill;
+    const got = JSON.stringify(fields), must = JSON.stringify({ account, invoice, tier: "10x", start: day(start), end: day(end), amount: 200, currency: "USD", issued: day(start) });
+    if (!by) throw new Failed("в записи подписки не названо, кто записал: " + JSON.stringify(r.bill));
     if (got !== must) throw new Failed(`поля счёта: ${got}, ждали ${must}`);
     const k = await keyOf(account), p = await planOf(account);
     if (r.paid !== want || k.paid !== want || p.paid !== want) throw new Failed("срок по счёту: " + JSON.stringify({ reply: r.paid, key: k.paid, plan: p.paid, want }));
@@ -82,9 +87,9 @@ await check(async (t) => {
     const k = await keyOf(account), p = await planOf(account);
     if (!k.paid || k.paid !== p.paid) throw new Failed("срок оплаты расходится: " + JSON.stringify({ key: k.paid, plan: p.paid }));
     if (k.paid <= Date.now() || k.paid - since < 28 * DAY || k.paid - since > 31 * DAY) throw new Failed("оплачено не на месяц от платежа: " + new Date(k.paid).toISOString());
-    if (!p.windows.length) return `оплачено до ${new Date(p.paid).toISOString().slice(0, 16)}; час сброса недели Claude ещё не назвал — часа платежа нет`;
+    if (!week(p).length) return `оплачено до ${new Date(p.paid).toISOString().slice(0, 16)}; час сброса недели Claude ещё не назвал — часа платежа нет`;
     if (!(p.pay >= p.paid)) throw new Failed("час платежа раньше конца оплаты: " + JSON.stringify({ paid: p.paid, pay: p.pay }));
-    if (p.windows.some((w: any) => w.from < p.pay && w.to > p.paid)) throw new Failed("окно в днях без подписки: " + JSON.stringify(p.windows));
+    if (week(p).some((w: any) => w.from < p.pay && w.to > p.paid)) throw new Failed("окно в днях без подписки: " + JSON.stringify(week(p)));
     return `оплачено до ${new Date(p.paid).toISOString().slice(0, 16)}, платёж ${new Date(p.pay).toISOString().slice(0, 16)}`;
   });
 
