@@ -50,15 +50,17 @@ function edf({ skipHot = false, keep, fleetWarm = false } = {}) {
 }
 
 /** Флот как на проде: у всех пять часов (шестая часть недели за окно), сбросы разнесены по неделе, часть аккаунтов начата. */
-const fleetOf = (n) => () => Array.from({ length: n }, (_, i) => {
-  const due = ((i * 168) / n + 9) % 168 || 168, left = 10 * (0.35 + 0.65 * (((i * 7) % 10) / 10));
-  return { name: `a${i}`, size: 10, left, fleft: Math.min(left, 10 * SHARE * (0.3 + 0.7 * (((i * 3) % 10) / 10))), due: due * HOUR, cap: 10 / 6, win: -Infinity, five: 0, keep: true };
+/** small — доля аккаунтов тарифа 5x: половина недели и половина пятичасового окна (Claude Max 5x против Max 20x). */
+const fleetOf = (n, small = 0) => () => Array.from({ length: n }, (_, i) => {
+  const size = small && i % Math.round(1 / small) === 1 ? 5 : 10;
+  const due = ((i * 168) / n + 9) % 168 || 168, left = size * (0.35 + 0.65 * (((i * 7) % 10) / 10));
+  return { name: `a${i}`, size, left, fleft: Math.min(left, size * SHARE * (0.3 + 0.7 * (((i * 3) % 10) / 10))), due: due * HOUR, cap: size / 6, win: -Infinity, five: 0, keep: true };
 });
 
 function simulate(rule, o) {
   const { seed, load, busyH, idleH, days = 14, sessions, fleet, machines = 3, fable = 0.5, move = 0.01 } = o;
   const rand = rng(seed), acc = fleet(), end = days * DAY;
-  const supply = acc.reduce((s, a) => s + a.left, 0) + acc.reduce((s, a) => s + Math.max(0, (end - a.due) / WEEK) * 10, 0);
+  const supply = acc.reduce((s, a) => s + a.left, 0) + acc.reduce((s, a) => s + Math.max(0, (end - a.due) / WEEK) * a.size, 0);
   const demand = (load * supply) / (end / HOUR), rate = demand / ((sessions * busyH) / (busyH + idleH)), need = rate * (TICK / HOUR);
   const ses = Array.from({ length: sessions }, (_, i) => ({ on: rand() < busyH / (busyH + idleH), at: undefined, last: -Infinity, machine: i % machines, kind: rand() < fable ? "fable" : "other" }));
   const r = { work: 0, lost: 0, moves: 0, peak: 0, starved: 0, wanted: 0, fwant: 0, fstarved: 0, supply };
@@ -67,7 +69,7 @@ function simulate(rule, o) {
   let hourMoves = 0, hourAt = 0;
   for (let t = 0; t < end; t += TICK) {
     if (t - hourAt >= HOUR) { r.peak = Math.max(r.peak, hourMoves); hourMoves = 0; hourAt = t; }
-    for (const a of acc) if (t >= a.due) { r.lost += a.left; a.left = 10; a.fleft = 10 * SHARE; a.due += WEEK; }
+    for (const a of acc) if (t >= a.due) { r.lost += a.left; a.left = a.size; a.fleft = a.size * SHARE; a.due += WEEK; }
     for (const s of ses) if (rand() < (s.on ? TICK / HOUR / busyH : TICK / HOUR / idleH)) s.on = !s.on;
     for (const s of ses.filter((x) => x.on)) {
       r.wanted += need; if (s.kind === "fable") r.fwant += need;
@@ -93,9 +95,9 @@ const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
 const pct = (x) => `${(x * 100).toFixed(1)}%`.padStart(6);
 const rules = [cur(), cur(undefined, { name: "cur+флот", fleetWarm: true }), cur(undefined, { name: "липкие", sticky: true }), cur(undefined, { name: "липкие+флот", sticky: true, fleetWarm: true }), cur(undefined, { name: "срочные+флот", fleetWarm: true, urgent: 12 }), cur(undefined, { name: "срочные24+флот", fleetWarm: true, urgent: 24 }), cur("all", { name: "срочные+флот+keep", fleetWarm: true, urgent: 12 }), cur("36", { name: "срочные+флот+keep36", fleetWarm: true, urgent: 12 }), edf()];
 const out = [];
-for (const [fleetName, n, sessions] of [["7 аккаунтов", 7, 40], ["20 аккаунтов", 20, 110]]) for (const [word, shape] of [["часто остывают", { busyH: 2 / 3, idleH: 4 / 3 }], ["работают часами", { busyH: 3, idleH: 1 / 3 }]]) for (const load of [0.6, 0.9, 1.5]) {
+for (const [fleetName, n, sessions, small] of [["7 аккаунтов", 7, 40, 0], ["20 аккаунтов", 20, 110, 0], ["20 аккаунтов, треть 5x", 20, 95, 1 / 3]]) for (const [word, shape] of [["часто остывают", { busyH: 2 / 3, idleH: 4 / 3 }], ["работают часами", { busyH: 3, idleH: 1 / 3 }]]) for (const load of [0.6, 0.9, 1.5]) {
   for (const rule of rules) {
-    const rs = SEEDS.map((seed) => simulate(rule, { ...shape, load, seed, fleet: fleetOf(n), sessions }));
+    const rs = SEEDS.map((seed) => simulate(rule, { ...shape, load, seed, fleet: fleetOf(n, small), sessions }));
     const sum = (k) => rs.reduce((s, x) => s + x[k], 0);
     out.push({ fleet: fleetName, shape: word, load, rule: rule.name, lost: sum("lost") / sum("supply"), moves: sum("moves") / SEEDS.length / 14, peak: Math.max(...rs.map((x) => x.peak)), starved: sum("starved") / sum("wanted"), fstarved: sum("fstarved") / sum("fwant") });
   }
@@ -109,4 +111,5 @@ const show = (title, xs) => {
 };
 show("Свод: 7 аккаунтов (6 условий × 8 зёрен)", out.filter((x) => x.fleet === "7 аккаунтов"));
 show("Свод: 20 аккаунтов (6 условий × 8 зёрен)", out.filter((x) => x.fleet === "20 аккаунтов"));
+show("Свод: 20 аккаунтов, треть на тарифе 5x", out.filter((x) => x.fleet === "20 аккаунтов, треть 5x"));
 for (const load of [0.6, 0.9, 1.5]) show(`Нагрузка ${load} от лимитов, оба флота`, out.filter((x) => x.load === load));
