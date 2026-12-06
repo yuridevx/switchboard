@@ -16,7 +16,7 @@ const turnOf = () => new Promise((r) => setImmediate(r));
  *  Текст «конец <stop>: <why>» кончает ход этой записью конца; вызов инструмента сценария отвечает его именем, инструмент из refuse — отказом,
  *  и ход на нём встаёт, как у настоящей модели; asks — после отказа модель задаёт вопрос человеку: сессия ждёт ответа, конца хода нет.
  *  Ответ модели — слово сценария с заглавной буквы. journal — строки журнала машины. */
-function fleet({ mode = "instant", refuse = {}, asks = false, journal = [] } = {}) {
+function fleet({ mode = "instant", refuse = {}, asks = false, journal = [], tmpdir = "/tmp" } = {}) {
   const calls = [], sessions = {}, history = {}, files = new Set(), held = [];
   const links = new Set();
   /** Кадр всем открытым соединениям страницы. */
@@ -57,7 +57,7 @@ function fleet({ mode = "instant", refuse = {}, asks = false, journal = [] } = {
         files.add(made);
         for (const h of held.splice(0)) if (files.has(h.gate)) end(h.cs, h.k, h.text); else held.push(h);
       }
-      return { run: "run" + ++n, state: "done", out: f.script.includes("tmpdir") ? "/tmp" : "" };
+      return { run: "run" + ++n, state: "done", out: f.script.includes("tmpdir") ? tmpdir : "" };
     },
     "session.open"(f) {
       const cs = `${f.spec.name}@${f.to.slice(1)}`;
@@ -305,6 +305,16 @@ test("проверка не запустилась: до первого шага
   const refused = stand();
   await refused.finish(refused.t.run((t) => t.must("keys.models", { name: "нет" })));
   assert.deepEqual(refused.out, ["✗ проверка не запустилась · причина не установлена · keys.models: unknown_type keys.models"]);
+});
+
+// чьё: факт — прогон CI 47603357121: машина вернула запуск с кодом 0 и пустым выводом, сессия встала в папке от корня диска, шаг ждал её файл 210 с
+test("временная папка машины не названа: запуск кончился с пустым выводом — красный сразу, с номером запуска; сессия не открыта", async () => {
+  const s = stand({ tmpdir: "" });
+  const code = await s.finish(s.t.run(async (t) => {
+    await t.step("папка", () => t.tmp());
+  }));
+  assert.equal(code, 1);
+  assert.deepEqual(s.out, ["✗ папка · причина не установлена · временная папка m1 не названа: запуск run1 — done, код нет, вывод пуст"]);
 });
 
 // чьё: слово пользователя 15 нояб. — наблюдаемость первой (эталон «Строка шага»)

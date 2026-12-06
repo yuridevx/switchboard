@@ -207,4 +207,6 @@ func TestShellConcurrentRunsKeepOutput(t *testing.T) {
 			delete(want, out)
 		}
 	}
+	// строка конца запуска называет, дочитан ли вывод: у запуска без фоновых детей — всегда дочитан
+	s.until("у каждого запуска строка run_end с drained=true", func() bool { return s.n("run_end", "drained", true) == rounds*batch })
 }
