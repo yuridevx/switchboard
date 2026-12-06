@@ -88,13 +88,14 @@ export type RuleWhen = z.infer<typeof RuleWhen>;
  *  to — пост; key — ключ события (нет — имя правила): пока тикет с этим правилом и ключом открыт, следующее событие дописывается в него заметкой.
  *  Правило с when — проверка работы: его пост — проверяющий (машина, модель и роль — у поста), text — что проверять. Тикет проверки
  *  помнит тикет, который автор держит в работе: замечания лягут туда заметкой, а «сдал» автора ждёт проверяющих. kinds — виды
- *  документов (when: doc), posts — посты автора; нет — любые. shadow — ответ проверяющего только записывается: автор его не ждёт.
+ *  документов (when: doc), posts — посты автора; нет — любые. asks — правило (when: doc)
+ *  смотрит секции, которые ждут слова человека: версия, где ни одна такая не появилась и не изменилась, тикета не даёт. shadow — ответ проверяющего только записывается: автор его не ждёт.
  *  Тема — правило с cycle вместо to: его тикет — работа, которую служба ведёт по этапам названного цикла; исполнитель — у этапа.
  *  У правила ровно одно из to и cycle. Своего ключа события у темы нет: ключ — имя правила, поэтому открытая работа темы одна.
  *  События работы (when) у темы нет. check темы — её мера: команда этапов check: true её цикла; срок такой проверке не обязателен. */
 export const RuleDef = z.strictObject({
   name: Name, every: Term.optional(), cron: z.string().min(1).optional(), tz: z.string().min(1).optional(), check: RuleCheck.optional(), hook: z.literal(true).optional(),
-  when: RuleWhen.optional(), kinds: z.array(z.string().min(1)).min(1).optional(), posts: z.array(Name).min(1).optional(), shadow: z.literal(true).optional(),
+  when: RuleWhen.optional(), kinds: z.array(z.string().min(1)).min(1).optional(), posts: z.array(Name).min(1).optional(), asks: z.literal(true).optional(), shadow: z.literal(true).optional(),
   to: z.string().min(1).optional(), cycle: Name.optional(), title: z.string().optional(), text: z.string().optional(), key: z.string().optional(),
 });
 export type RuleDef = z.infer<typeof RuleDef>;
