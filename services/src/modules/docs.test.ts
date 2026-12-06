@@ -876,6 +876,36 @@ describe("документы: событие «положен»", () => {
     expect(result<Stored>(await put(bare, "plan", page(el("p1", P1)), { words: WORDS })).rev).toBe(1);
     expect(await tickets(bare)).toEqual([]);
   });
+
+  // эталон 35 — чьё: замер 6 дек. (112 сверок правила card, 19 из 28 с замечаниями — «не исправлено» на версиях, где менялся только рабочий текст)
+  it("эталон 35 · правило с asks: тикет даёт версия, где секция, ждущая слова, появилась или сменила слова; рабочий текст, закрепление словом и документ без ждущих — события нет; asks вне when: doc — отказ устава", async () => {
+    const s = await putFleet([{ ...CARD, asks: true }]);
+    const said = async () => { const [t] = await tickets(s); const full = await ticketOf(s, t!.id); return [full.text, ...(full.notes ?? []).map((n) => n.text)].join("\n"); };
+    // первая версия с ждущей секцией — тикет
+    result(await put(s, "plan", page(el("p1", P1), { work: "Заметка." })));
+    expect(await tickets(s)).toHaveLength(1);
+    expect(await said()).toContain("Документ plan, версия 1");
+    // правка только рабочего текста — события нет
+    expect(result<Stored>(await put(s, "plan", page(el("p1", P1), { work: "Заметка другая." }))).rev).toBe(2);
+    expect(await said()).not.toContain("версия 2");
+    // ждущая секция сменила слова — событие
+    result(await put(s, "plan", page(el("p1", P1 + " Всегда."), { work: "Заметка другая." })));
+    expect(await said()).toContain("Документ plan, версия 3");
+    // новая ждущая секция — событие
+    result(await put(s, "plan", page([el("p1", P1 + " Всегда."), el("p3", "Откат уворота — 1 с")], { work: "Заметка другая." })));
+    expect(await said()).toContain("Документ plan, версия 4");
+    // секции закреплены словом человека в той же версии и документ без частей: ждущих нет — события нет
+    result(await put(s, "dodge", page(el("d1", P2), { title: "Уворот", place: "fight/dodge" }), { said: { who: YURI, words: WORDS } }));
+    result(await put(s, "notes", page("<p>Текст.</p>", { title: "Заметки" })));
+    expect(await tickets(s)).toHaveLength(1);
+
+    const bad = await appliedFleet({ project: "site", posts: { lead: POST }, on: [], kinds: KINDS });
+    bad.file.text = JSON.stringify({ project: "site", posts: { lead: POST }, on: [{ name: "late", when: "done", asks: true, to: "lead" }], kinds: KINDS });
+    bad.file.sha = "c2";
+    const no = await bad.s.ask("factory.apply", { project: "site", repo: "team/roles" });
+    expect(no).toMatchObject({ ok: false, error: "bad_factory" });
+    expect(JSON.stringify(no)).toContain("asks");
+  });
 });
 
 describe("разбор файла страницы", () => {

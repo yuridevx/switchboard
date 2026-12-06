@@ -1070,19 +1070,19 @@ const holds = (r: RuleDef | undefined): boolean => !!r?.when && !r.shadow;
 
 /** Событие работы автора: положена версия документа, выложен сайт или сказано «сдал». Каждое правило с этим событием, под чей фильтр
  *  работа подходит, даёт тикет своему посту-проверяющему; ключ — предмет работы: пока проверка предмета открыта, следующая его версия
- *  ложится в неё заметкой. Тикет проверки помнит тикет, который автор держит в работе: замечания лягут туда заметкой. Работу самого
+ *  ложится в неё заметкой. Правило с asks берёт только версию, которая тронула секции, ждущие слова (asks события). Тикет проверки помнит тикет, который автор держит в работе: замечания лягут туда заметкой. Работу самого
  *  проверяющего его же пост не проверяет. Определения нет — событий нет. Ответ — номера тикетов проверок. */
 export async function worked(env: Env, w: Outside, fleet: string, e: Work): Promise<string[]> {
   const ids = await authored(env, w, fleet, e);
   if (ids.length) await said(w, fleet, e.trace);
   return ids;
 }
-type Work = { project: string; when: RuleWhen; author: string; key: string; text: string; kind?: string; trace: string };
+type Work = { project: string; when: RuleWhen; author: string; key: string; text: string; kind?: string; asks?: boolean; trace: string };
 async function authored(env: Env, w: Outside, fleet: string, e: Work): Promise<string[]> {
   const a = await applied(env, fleet, e.project);
   if (!a) return [];
   const post = postOf(a.def.posts, e.author)?.name;
-  const rules = a.def.on.filter((r) => r.when === e.when && r.to !== post && (!r.kinds || (e.kind !== undefined && r.kinds.includes(e.kind))) && (!r.posts || (post !== undefined && r.posts.includes(post))));
+  const rules = a.def.on.filter((r) => r.when === e.when && r.to !== post && (!r.kinds || (e.kind !== undefined && r.kinds.includes(e.kind))) && (!r.asks || !!e.asks) && (!r.posts || (post !== undefined && r.posts.includes(post))));
   const d = db(env, fleet, e.project);
   const now = Date.now();
   const held = kindOf(e.author) === "session" ? await d.first<Pick<Stored, "n" | "by" | "rule" | "key">>("SELECT n, by, rule, key FROM tickets WHERE state = 'work' AND session = ? LIMIT 1", e.author) : null;
@@ -1241,8 +1241,9 @@ async function check(ctx: Ctx, project: string, text: string): Promise<FactoryDe
     // вход у правила не больше чем один: срок или адрес; без входа правило зовут по имени
     if ([rule.every, rule.cron, rule.hook, rule.when].filter((x) => x !== undefined).length > 1) errors.push(`${path}: у правила не больше одного входа — every, cron, hook или when`);
     // фильтры и «только запись» — слова проверки: без события работы им не к чему относиться
-    if (!rule.when && (rule.kinds || rule.posts || rule.shadow)) errors.push(`${path}: kinds, posts и shadow бывают у правила с when`);
+    if (!rule.when && (rule.kinds || rule.posts || rule.asks || rule.shadow)) errors.push(`${path}: kinds, posts, asks и shadow бывают у правила с when`);
     if (rule.kinds && rule.when !== "doc") errors.push(`${path}.kinds: виды документов бывают у правила с when: doc`);
+    if (rule.asks && rule.when !== "doc") errors.push(`${path}.asks: секции, ждущие слова, бывают у правила с when: doc`);
     for (const k of rule.kinds ?? []) if (!def.kinds.some((x) => x.name === k)) errors.push(`${path}.kinds: вида ${k} нет в kinds`);
     for (const p of rule.posts ?? []) if (!def.posts[p]) errors.push(`${path}.posts: поста ${p} нет в posts`);
     // тема: правило с циклом вместо поста; её check — мера, команда этапов check: true её цикла, и срок ей не обязателен
