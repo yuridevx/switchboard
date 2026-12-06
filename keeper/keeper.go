@@ -878,7 +878,9 @@ func (k *Keeper) said(name string, h *held) {
 	close(x.ready)
 }
 
-// exited — процесс части вышел или связь с держателем оборвалась: при остановке цепочкой и по остановке ОС — не падение, иначе — падение.
+// exited — процесс части вышел или связь с держателем оборвалась: при остановке цепочкой — не падение, иначе — падение. Штатная остановка —
+// только та, которую начал сам Keeper: сигнал остановки, пришедший держателю части мимо Keeper, — тоже падение. Настоящую остановку ОС
+// Keeper получает сам: он уже остановлен (stopped) или цепочка встанет на его ctx.
 func (k *Keeper) exited(name string, h *held) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -893,9 +895,6 @@ func (k *Keeper) exited(name string, h *held) {
 	why := h.why()
 	switch {
 	case x.state == stStopping:
-		k.note(name+"_exit", "build", x.build, "why", why)
-	case h.exit != nil && h.exit.OsStop:
-		k.move(x, stNone)
 		k.note(name+"_exit", "build", x.build, "why", why)
 	default:
 		x.why, x.fell = why, true
