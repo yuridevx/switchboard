@@ -1061,3 +1061,12 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .gl-win .gl-lag { top: 1px; bottom: 1px; background: color-mix(in srgb, var(--st-waiting) 38%, transparent); }
 .gl-win .gl-pace { display: none; }
 .cal-legend .gl-lag { position: absolute; left: 55%; width: 30%; }
+/* остаток пула по всем моделям — в заголовке пула */
+.rs-sum { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0 auto 0 18px; font-size: 12px; color: var(--muted); }
+.rs-sum-one { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.rs-sum-one > i { font-style: normal; }
+.rs-sum-one > b { font-weight: 700; font-size: 13px; color: var(--mantine-color-text); font-variant-numeric: tabular-nums; }
+.rs-sum-one > b i { margin-left: 1px; font-size: 10.5px; font-style: normal; font-weight: 500; color: var(--muted); }
+[data-section="pool"] .cp-head { flex-wrap: wrap; row-gap: 6px; }
+@media (max-width: 860px) { .rs-sum { order: 3; width: 100%; margin: 0; } }
+.rs-sum-word { font-style: normal; }

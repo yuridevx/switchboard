@@ -89,6 +89,30 @@ function BarLine({ c, b, now, lever, admin, onKeep }: { c: Column; b: Bar; now: 
   );
 }
 
+/** Остаток пула по всем моделям: по каждой полосе — сколько в среднем осталось у ресурсов пула, у которых она есть.
+ *  Имя полосы: окно со своим потолком — его канал (Fable); неделя вида с одной неделей — вид (Claude, ChatGPT); иначе канал (Gemini, Claude и GPT). */
+function PoolLeft({ cols }: { cols: Column[] }) {
+  const sums = new Map<string, { word: string; ch: Channel; used: number; n: number }>();
+  for (const c of cols.filter((x) => x.ok)) {
+    const bars = barsOf(c), weeks = bars.filter((b) => !WINDOWS[b.ch].cap || WINDOWS[b.ch].cap!.name !== b.name);
+    for (const b of bars) {
+      if (!b.row) continue;
+      const capped = WINDOWS[b.ch].cap?.name === b.name, word = capped || weeks.length > 1 ? CHANNEL_WORD[b.ch] : KIND_WORD[c.kind];
+      const x = sums.get(b.name) ?? { word, ch: b.ch, used: 0, n: 0 };
+      sums.set(b.name, { ...x, used: x.used + Math.min(1, b.row.used), n: x.n + 1 });
+    }
+  }
+  return (
+    <span className="rs-sum" data-card="pool-left">
+      {sums.size > 0 && <i className="rs-sum-word">осталось</i>}
+      {[...sums.entries()].map(([name, x]) => {
+        const used = x.used / x.n;
+        return <span key={name} className="rs-sum-one" data-bar={name} title={`${x.word}: осталось ${Math.round((1 - used) * 100)}% у ${x.n} ресурсов`}><i>{x.word}</i><Meter small used={1 - used} ch={x.ch} word={`${x.word}: осталось ${Math.round((1 - used) * 100)}%`} /><b>{Math.round((1 - used) * 100)}<i>%</i></b></span>;
+      })}
+    </span>
+  );
+}
+
 export function Resources({ cols, projects, routes, pools, admin, actions, onSave, onRoute, onPool, onToken, onRemove }: {
   /** ресурсы всех видов */ cols: Column[]; projects: Project[]; routes: ProjectRoute[]; pools: Pool[]; admin: boolean;
   /** кнопки в заголовке секции Claude */ actions?: React.ReactNode;
@@ -180,6 +204,7 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
           <div key={x.name} className="card" data-section="pool" data-pool={x.name}>
             <div className="cp-head">
               <b>{x.name}<i className="rs-live">{mine.length}</i>{used.length > 0 && <i className="rs-used">{used.join(" · ")}</i>}</b>
+              <PoolLeft cols={mine} />
               <span className="cp-acts">
                 {admin && rest.length > 0 && (
                   <Menu withinPortal position="bottom-end">
