@@ -17,6 +17,7 @@ import * as apiModule from "../api.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Settings } from "../screens/Settings.tsx";
 import { useFleet } from "../store/fleet.ts";
+import { More } from "./Find.tsx";
 import { Shell } from "./Shell.tsx";
 
 let mock: Mock;
@@ -29,6 +30,7 @@ function shell(to: string) {
       <Routes>
         <Route path="/" element={<Shell />}>
           <Route path="settings/:tab?" element={<Settings />} />
+          <Route path="more" element={<More />} />
           <Route path="*" element={<div data-testid="screen" />} />
         </Route>
       </Routes>
@@ -50,14 +52,27 @@ beforeEach(async () => {
 afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
 
 describe("эталоны левого меню", () => {
-  it("эталон 54 · в панели ровно пять разделов: Работа, Документы, Флот, Фабрика, Настройки; внизу телефона — Работа, Документы, Ещё", async () => {
+  it("эталон 54 · в панели ровно пять разделов: Работа, Документы, Флот, Фабрика, Настройки", async () => {
     // чьё: слово пользователя 1 дек.
     shell("/work");
     await waitFor(() => expect(rail()).toHaveLength(5));
     expect(rail().map((a) => a.getAttribute("aria-label"))).toEqual(["Работа", "Документы", "Флот", "Фабрика", "Настройки"]);
     expect(rail().map((a) => a.getAttribute("href"))).toEqual(["/work", "/docs", "/fleet", "/factory", "/settings"]);
     expect(lit()).toEqual(["Работа"]);
-    expect([...document.querySelectorAll(".tabbar a")].map((a) => a.textContent)).toEqual(["Работа", "Документы", "Ещё"]);
+  });
+
+  it("эталон нижнего меню · на телефоне пять кнопок: Работа, Новая, Документы, Флот, Ещё; «Флот» ведёт в /fleet, в «Ещё» строки «Флот» нет", async () => {
+    // чьё: слово пользователя 6 дек. (дизайн «Ресурсы и план», секция «Флот — в нижнем меню телефона»)
+    shell("/more");
+    const bar = await waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>(".tabbar > *")]; expect(el).toHaveLength(5); return el; });
+    expect(bar.map((el) => el.textContent)).toEqual(["Работа", "Новая", "Документы", "Флот", "Ещё"]);
+    expect(bar[3]!.getAttribute("href")).toBe("/fleet");
+    const more = [...document.querySelectorAll(".morerow")].map((el) => el.textContent);
+    expect(more).toContain("Фабрика");
+    expect(more).not.toContain("Флот");
+    fireEvent.click(bar[3]!);
+    await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/fleet"));
+    expect(document.querySelector(".tabbar a.active")?.textContent).toBe("Флот");
   });
 
   it("эталон 55 · «Настройки» ведут в Архив, Расход и Наблюдение: ссылки в шапке страницы, ссылка открывает свой раздел", async () => {
