@@ -40,6 +40,21 @@ describe("вызов модели", () => {
     expect(s.journal.filter((l) => l.msg === "account.token")).toMatchObject([{ level: "error", account: B, word: "bad_token" }]);
   });
 
+  // чьё: факт — прод, 5 дек.: Anthropic отвечает аккаунту 403 «OAuth authentication is currently not allowed for this organization.» на каждый вызов
+  it("вход закрыт организации: 403 со словами про OAuth — тот же исход, что у 401: службе «вход умер», вызов идёт на следующий аккаунт; другой 403 отдаётся как есть", async () => {
+    const { s, secret } = await model([rung(A), rung(B, { pressure: 2 }, { tail: "BBBB" })], [session(S1, "site@laptop", { project: "site" })]);
+    const res = ask(s, secret);
+    expect(by(await reply(s, 0, 403, {}, '{"type":"error","error":{"type":"permission_error","message":"OAuth authentication is currently not allowed for this organization."}}'))).toBe(B);
+    expect(by(await reply(s, 1))).toBe(A);
+    expect((await res).status).toBe(200);
+    expect(asked(s, "keys.limits").map((a) => a.input)).toEqual([{ name: B, limits: [], dead: { tail: "BBBB", project: "site" } }]);
+    expect(s.journal.filter((l) => l.msg === "account.token")).toMatchObject([{ level: "error", account: B, word: "bad_token", why: expect.stringContaining("(403): OAuth authentication is currently not allowed") }]);
+    const other = ask(s, secret);
+    await reply(s, 2, 403, {}, '{"type":"error","error":{"type":"permission_error","message":"Your account does not have access to this model."}}');
+    expect((await other).status).toBe(403);
+    expect(asked(s, "keys.limits").filter((a) => (a.input as { dead?: unknown }).dead)).toHaveLength(1);
+  });
+
   it("короткая пауза: один повтор на том же аккаунте; вторая пауза подряд — вызов уходит на следующий", async () => {
     const { s, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
     const res = ask(s, secret);

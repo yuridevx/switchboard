@@ -212,7 +212,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           const refused = await messages(res, call, creds, signal, (why) => o.log.info("gap", { ...whose, why }), ticker, (status, headers) => (last = { status, headers }));
           if (route.account && last) {
             // ответ уже у программы модели: вердикт «следующий аккаунт» исполнит её повтор — он выберет место по лестнице, где закрытие названо
-            await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: last.status, headers: last.headers, waited: true, line: line(res.statusCode, o.now() - t1, refused) });
+            await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: last.status, headers: last.headers, waited: true, ...(refused ? { refusal: refused } : {}), line: line(res.statusCode, o.now() - t1, refused) });
             if (res.statusCode < 400 && s) o.seats.touch(s.serial, route.account);
           } else o.log[res.statusCode < 400 ? "info" : "warn"]("call", { ...whose, ...line(res.statusCode, o.now() - t1, refused), key: route.name });
           return called(res.statusCode, refused);
@@ -225,7 +225,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         const refused = up.status >= 400 ? await bytesOf(up) : null;
         const why = refused ? refusalText(up.headers, refused) : undefined;
         let verdict: Verdict = { act: "pass" };
-        if (route.account) verdict = await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: up.status, headers: up.headers, waited, line: line(up.status, ms, why) });
+        if (route.account) verdict = await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: up.status, headers: up.headers, waited, ...(why ? { refusal: why } : {}), line: line(up.status, ms, why) });
         else {
           o.log[up.status < 400 ? "info" : "warn"]("call", { ...whose, ...line(up.status, ms, why), key: route.name });
           // провайдер не принял ключ: значение забыто — следующий вызов спросит службу
