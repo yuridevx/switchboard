@@ -37,7 +37,7 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   fleet: ["invite", "redeem", "consent", "revoke", "people.set", "people.remove", "project.set", "project.remove"],
   prefs: ["prefs.set"],
   // место аккаунта в плане подписок — запись ключей: о нём говорят они
-  keys: ["keys.set", "keys.remove", "keys.route", "keys.order", "strategy.set"],
+  keys: ["keys.set", "keys.remove", "keys.route", "keys.pool", "keys.order", "strategy.set"],
   strategy: ["strategy.bill"],
   github: ["github.setup", "repos.set"],
   rewrite: ["rewrite.set"],

@@ -15,6 +15,8 @@ export type Column = {
   channels: Partial<Record<Channel, ChannelUse>>;
   /** аккаунт стоит в плане подписок */
   led: boolean;
+  /** метка «беречь Fable» */
+  keep: boolean;
   /** до какого времени действует токен, мс */
   expires?: number;
   /** окна аккаунта; у недели канала — срок и черта темпа, итог правила машины */
@@ -70,7 +72,7 @@ export function columns(keys: KeyRow[], accounts: Account[]): Column[] {
     const kind = k.protocol, a = accounts.find((x) => x.name === k.name);
     const bad = a && !a.ok;
     return [{
-      name: k.name, kind, ok: !bad, ...(bad ? { why: a.why ?? REFUSED[kind] } : {}), channels: Object.fromEntries(KIND_CHANNELS[kind].map((ch) => [ch, k.channels?.[ch] ?? { mode: "auto" }])), led: !!k.strategy,
+      name: k.name, kind, ok: !bad, ...(bad ? { why: a.why ?? REFUSED[kind] } : {}), channels: Object.fromEntries(KIND_CHANNELS[kind].map((ch) => [ch, k.channels?.[ch] ?? { mode: "auto" }])), led: !!k.strategy, keep: !!k.keep,
       ...(k.expires !== undefined ? { expires: k.expires } : {}), limits: a?.limits ?? [],
     }];
   }).sort((x, y) => Number(y.ok) - Number(x.ok) || at(x.name) - at(y.name) || x.name.localeCompare(y.name));

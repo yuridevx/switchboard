@@ -2,7 +2,7 @@
 // инструмент флота) с рычагами каналов и подключением проектов;
 // «План» — календарь плана подписок: какие аккаунты в плане и недели их лимита;
 // «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с аккаунтами.
-import { accountList, CLAUDE, isAccount, keyCheck, keysList, keysOrder, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow } from "@sb/protocol";
+import { accountList, CLAUDE, isAccount, keyCheck, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow } from "@sb/protocol";
 import { ActionIcon, Button, CopyButton, Group, JsonInput, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { notifications } from "@mantine/notifications";
@@ -197,9 +197,6 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
   const [asking, setAsking] = useState(false);
   /** Запись свойств аккаунта: экран и лента перечитываются. */
   const save = async (c: Column, patch: Patch) => (await act(keysSet, { name: c.name, protocol: c.kind, ...patch })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }));
-  // порядок траты: ручной — у каждого аккаунта своё место; по стратегии — мест нет, порядок считает выбор
-  const manual = !!keys.data?.order;
-  const order = async (names: string[] | null) => (await act(keysOrder, { names })) && refresh();
   // лимиты сбросили у Claude руками: машины сами закрытый аккаунт до его часа не спросят — служба велит им спросить все заново
   const ask = async () => {
     setAsking(true);
@@ -225,19 +222,18 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
       {failed ? <Failed error={failed} retry={() => void Promise.all([keys.refetch(), list.refetch(), strategy.refetch()])} /> : null}
       {part === "history" && <div className="card" data-card="history"><Moves /></div>}
       {part === "accounts" && <>
-        <Resources cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} admin={admin} manual={manual} onSave={(c, patch) => void save(c, patch)}
+        <Resources cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} pools={keys.data?.pools ?? []} admin={admin} onSave={(c, patch) => void save(c, patch)}
           actions={<>
             <Tooltip label="Обновить лимиты"><ActionIcon variant="default" size="sm" aria-label="Обновить лимиты" loading={asking} onClick={() => void ask()}><IconRefresh size={15} /></ActionIcon></Tooltip>
             {admin && <Tooltip label="Добавить аккаунт Claude"><ActionIcon variant="default" size="sm" aria-label="Добавить аккаунт" onClick={() => setForm({})}><IconPlus size={15} /></ActionIcon></Tooltip>}
           </>}
-          onUp={(c, above) => { const names = cols.map((x) => x.name).filter((n) => n !== c.name); names.splice(names.indexOf(above.name), 0, c.name); void order(names); }}
-          onOrder={(on) => void order(on ? cols.map((c) => c.name) : null)}
           onRoute={async (route) => (await act(keysRoute, route)) && refresh()}
+          onPool={async (pool) => (await act(keysPool, pool)) && refresh()}
           onToken={(c) => setForm({ email: c.name })} onRemove={(c) => void drop(c)} />
         {keys.data && !cols.length && <Text size="sm" className="muted">Аккаунтов нет</Text>}
         <Page name="account" opened={!!form} onClose={() => setForm(null)} title={form?.email ? `Токен ${form.email}` : "Новый аккаунт Claude"}>{form && <TokenForm email={form.email} onDone={() => (setForm(null), void refresh())} />}</Page>
       </>}
-      {part === "plan" && <PlanPage cols={cols} plans={plans} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} admin={admin} scale={view.scale} shift={view.shift} onView={(scale, shift) => setView({ scale, shift })}
+      {part === "plan" && <PlanPage cols={cols} plans={plans} pools={keys.data?.pools ?? []} admin={admin} scale={view.scale} shift={view.shift} onView={(scale, shift) => setView({ scale, shift })}
         onBill={(file) => void bill(file)}
         onPaid={async (c, since) => (await act(strategySet, { account: c.name, on: true, since })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}
       {part === "providers" && <Providers keys={(keys.data?.keys ?? []).filter((k) => !isAccount(k.protocol))} machines={online} refresh={refresh} />}

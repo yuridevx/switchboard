@@ -278,7 +278,11 @@ const ChannelSet = z.object({ mode: ChannelMode.optional(), pull: z.literal(true
 export type Channels = z.infer<typeof Channels>;
 /** Куда подключён проект: к плану целиком (strategy — только аккаунты, которые ведёт стратегия подписок) либо только к названным аккаунтам Claude вне плана.
  *  Записи нет (и у сессии без проекта) — любой аккаунт. Пустой список без strategy снимает подключение. */
-export const ProjectRoute = z.object({ project: z.string(), accounts: z.array(z.string()), strategy: z.boolean().optional() }); // прототип «Ресурсы и план»: accounts — ресурсы любого вида, strategy уходит
+/** Пул — именованный набор ресурсов любого вида; ресурс может стоять в нескольких пулах. */
+export const Pool = z.object({ name: z.string(), accounts: z.array(z.string()) });
+export type Pool = z.infer<typeof Pool>;
+/** Что дано проекту: all — все ресурсы флота; иначе pools — пулы поимённо. Записи нет — ничего. */
+export const ProjectRoute = z.object({ project: z.string(), accounts: z.array(z.string()), strategy: z.boolean().optional(), all: z.boolean().optional(), pools: z.array(z.string()).optional() }); // прототип «Ресурсы и план»: accounts — ресурсы любого вида, strategy уходит
 export type ProjectRoute = z.infer<typeof ProjectRoute>;
 /** Версия значения ключа — его хвост: так её называют список ключей и лестница (tail), и так же её считает машина по значению, которым ушёл вызов. */
 export const keyTail = (value: string): string => value.slice(-4);
@@ -297,6 +301,8 @@ export const KeyRow = z.object({
   channels: Channels.optional(),
   /** аккаунт Claude стоит в плане подписок: его берут сессии проектов, подключённых к плану; при равном счёте его берут раньше аккаунта вне плана */
   strategy: z.boolean().optional(),
+  /** метка «беречь Fable»: обычные модели не трогают остаток недели, который нужен окну Fable */
+  keep: z.boolean().optional(),
   /** у аккаунта Claude в плане: до какого часа оплачена подписка, мс. Кенсел нажат сразу после платежа — в этот час она кончается:
    *  к нему машины тратят лимит последней недели, после него аккаунт не берут, пока не записан новый платёж */
   paid: z.number().optional(),
@@ -350,11 +356,16 @@ export const keysLimits = request("keys.limits", {
 export const keysList = request("keys.list", {
   owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты Claude (protocol claude, имя — почта), аккаунты Antigravity (protocol gemini) и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта — channels (режим каждого канала: у Claude — fable и other, у Antigravity — gemini и 3p; off — выключен, auto — по счёту, first — первым). order — ручной порядок траты аккаунтов; routes — к каким аккаунтам подключены проекты. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
   /** order — ручной порядок траты аккаунтов Claude: имена, первым тратится первый; не назван — порядок считает машина по отставанию от темпа */
-  input: Empty, output: z.object({ keys: z.array(KeyRow), order: z.array(z.string()).optional(), /** куда подключены проекты */ routes: z.array(ProjectRoute).optional() }),
+  input: Empty, output: z.object({ keys: z.array(KeyRow), order: z.array(z.string()).optional(), /** куда подключены проекты */ routes: z.array(ProjectRoute).optional(), /** пулы ресурсов */ pools: z.array(Pool).optional() }),
 });
 export const keysRoute = request("keys.route", {
   owner: "keys", target: "service", admin: true, tool: "Подключить проект к аккаунтам Claude: strategy: true — к плану подписок целиком (сессии проекта выбирают только аккаунты, которые ведёт стратегия); иначе accounts — имена аккаунтов вне плана, только их выбирают сессии проекта; пустой список без strategy — снять подключение: любой аккаунт. Сессии проекта переходят со следующего вызова модели.", example: {"project":"site","accounts":["a@b.c"]},
   input: ProjectRoute, output: Done,
+});
+/** Пул ресурсов одной записью: имя и состав; пустой состав с drop — пул удалён. */
+export const keysPool = request("keys.pool", {
+  owner: "keys", target: "service", admin: true, tool: "Записать пул ресурсов: name — имя пула, accounts — его ресурсы; drop: true — удалить пул.", example: {"name":"main","accounts":["a@b.c"]},
+  input: z.object({ name: z.string(), accounts: z.array(z.string()), drop: z.boolean().optional() }), output: Done,
 });
 /** Порядок траты аккаунтов Claude одной записью: names — ручной порядок, первым тратится первый; null — порядок считает машина. */
 export const keysOrder = request("keys.order", {
@@ -365,7 +376,7 @@ export const keysOrder = request("keys.order", {
 export const keysSet = request("keys.set", {
   owner: "keys", target: "service", admin: true,
   tool: "Записать ключ флота: name — имя (у аккаунта Claude — почта), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Antigravity: его записывает tools/fleet/key-gemini.ts), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у Antigravity — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
-  input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional(), gemini: ChannelSet.optional(), "3p": ChannelSet.optional(), codex: ChannelSet.optional() }).optional(), ...KeyOpts }), output: Done,
+  input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional(), gemini: ChannelSet.optional(), "3p": ChannelSet.optional(), codex: ChannelSet.optional() }).optional(), keep: z.boolean().optional(), ...KeyOpts }), output: Done,
 });
 /** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; family — семейство (группа в списке); window — окно контекста, токены;
  *  protocol — каким API с ней говорить: что объявил о модели провайдер, иначе — вид ключа. */

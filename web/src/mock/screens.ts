@@ -54,7 +54,15 @@ export function applyRules(text: string, rules: Array<Partial<ProxyRule> & { nam
 
 export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> {
   /** к каким аккаунтам подключены проекты: «Исследования» — к аккаунту work, остальные берут любой */
-  const routes: Array<{ project: string; accounts: string[]; strategy?: boolean }> = [{ project: "infra", accounts: ["ops@example.com", "core@example.com", "data@example.com", "team.o@example.com"] }, { project: "bot", accounts: ["bot@example.com", "ml@example.com", "lab.g@example.com"] }, { project: "research", accounts: ["work@example.com", "yuri.o@example.com"] }, { project: "site", accounts: ["yuri@example.com", "night@example.com", "anya@example.com", "work@example.com", "yuri.g@example.com"] }, { project: "sb", accounts: ["yuri@example.com", "ops@example.com", "lab@example.com", "yuri.o@example.com", "team.o@example.com", "yuri.g@example.com", "lab.g@example.com"] }];
+  /** пулы ресурсов: ресурс может стоять в нескольких; lab и crm — вне пулов */
+  const E = (...n: string[]) => n.map((x) => x + "@example.com");
+  const pools: Array<{ name: string; accounts: string[] }> = [
+    { name: "основной", accounts: E("yuri", "anya", "night", "work", "ops", "core", "data", "yuri.o", "yuri.g") },
+    { name: "ночной", accounts: E("night", "bot", "ml", "sales", "qa", "team.o", "lab.g") },
+    { name: "опыты", accounts: E("dev", "edge", "docs", "pay", "ext", "sup", "work", "team.o") },
+  ];
+  /** что дано проекту: все ресурсы или пулы поимённо; у «Бота» записи нет — ничего */
+  const routes: Array<{ project: string; accounts: string[]; all?: boolean; pools?: string[] }> = [{ project: "site", accounts: [], pools: ["основной"] }, { project: "infra", accounts: [], pools: ["основной", "ночной"] }, { project: "research", accounts: [], pools: ["опыты"] }, { project: "sb", accounts: [], all: true }];
   const { now, T, ME, MY_ADDR, machines, sessions, people, projects, passes, devices, keys, accounts, catalogs, moves, pieces, archive, ledger, obs } = c;
   const online = (m: string) => machines[m]?.online === true;
 
@@ -64,6 +72,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     p.online = !p.wait && (p.addr.startsWith("@") ? online(p.addr.slice(1)) : p.addr === MY_ADDR || (p.seen ?? 0) > T - 30 * MIN);
   }
   const devicesOf = (person: string) => passes.filter((p) => p.person === person).map((p) => ({ kid: p.kid, addr: p.addr, wait: p.wait, online: !!p.online, at: p.at, ...(p.seen ? { seen: p.seen } : {}) }));
+  for (const k of keys) if (["yuri", "anya", "work", "core"].includes(k.name.split("@")[0]!)) k.keep = true;
   for (const k of keys) k.sessions = Object.values(sessions).filter((s) => (isAccount(k.protocol) ? s.account === k.name : s.spec.key === k.name)).length;
   for (const a of archive) a.owner = machines[a.machine]?.owner ?? ME;
   const repos: Record<string, RepoClone[]> = {
@@ -127,8 +136,9 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     }),
 
     /* аккаунты и ключи */
-    "keys.list": () => ({ keys, ...(c.spend.order ? { order: c.spend.order } : {}), ...(routes.length ? { routes } : {}) }),
-    "keys.route": (f) => { const i = routes.findIndex((r) => r.project === f.project); if (i >= 0) routes.splice(i, 1); if (f.accounts.length) routes.push({ project: f.project, accounts: f.accounts }); return {}; },
+    "keys.list": () => ({ keys, ...(c.spend.order ? { order: c.spend.order } : {}), ...(routes.length ? { routes } : {}), pools }),
+    "keys.route": (f) => { const i = routes.findIndex((r) => r.project === f.project); if (i >= 0) routes.splice(i, 1); if (f.all || f.pools?.length) routes.push({ project: f.project, accounts: [], ...(f.all ? { all: true } : { pools: f.pools }) }); return {}; },
+    "keys.pool": (f) => { const i = pools.findIndex((x) => x.name === f.name); if (f.drop) { if (i >= 0) pools.splice(i, 1); for (const r of routes) r.pools = r.pools?.filter((n) => n !== f.name); } else if (i >= 0) pools[i]!.accounts = f.accounts; else pools.push({ name: f.name, accounts: f.accounts }); return {}; },
     "keys.order": (f) => ((c.spend.order = f.names), {}),
     // каталог служба не хранит: спрашивает провайдера на каждый запрос
     "keys.models": (f) => {
@@ -140,6 +150,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     },
     "keys.set": (f) => {
       const k = keys.find((x) => x.name === f.name);
+      // метка «беречь Fable» — свойство записи аккаунта
+      if (k && f.keep !== undefined) { if (f.keep) k.keep = true; else delete k.keep; if (!f.channels && !f.value) return {}; }
       if (!k && !f.value) throw new Refusal("not_found", `ключа ${f.name} нет: первому сохранению нужно значение`);
       if (isAccount(f.protocol)) {
         // аккаунт любого вида: вход виден каждой машине; новое значение — аккаунт снова годен. Каналы — по виду аккаунта
@@ -155,7 +167,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
         else keys.push(next);
         const live = Object.values(sessions).filter((s) => s.spec.key === kind && s.account && s.state !== "stopped" && s.state !== "failed");
         const chOf = (s: (typeof live)[number]) => channelOf(s.spec.model, kind);
-        const open = (name: string, s: (typeof live)[number]) => { const x = keys.find((y) => y.name === name), r = routes.find((y) => y.project === s.spec.project); return x?.protocol === kind && (x.channels?.[chOf(s)]?.mode ?? "auto") !== "off" && !!r?.accounts.includes(name); };
+        const open = (name: string, s: (typeof live)[number]) => { const x = keys.find((y) => y.name === name), r = routes.find((y) => y.project === s.spec.project); return x?.protocol === kind && (x.channels?.[chOf(s)]?.mode ?? "auto") !== "off" && !!r && (!!r.all || pools.some((x) => r.pools?.includes(x.name) && x.accounts.includes(name))); };
         const word = CHANNEL_WORD;
         for (const ch of chans) {
           const set = f.channels?.[ch];
