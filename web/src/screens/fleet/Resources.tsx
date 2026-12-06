@@ -8,7 +8,7 @@ import { CHANNEL_WORD, channelOf, CLAUDE, KINDS, WINDOWS, MODE_WORD, MODES, type
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
 import { useState } from "react";
 import { IconArrowMerge, IconBoxMultiple, IconCalendarWeek, IconChevronsUp, IconDiamond, IconKeyOff, IconPower, IconScale, IconSparkles, IconBrandOpenai, IconPlus, IconFolderMinus, IconKey, IconTrash, IconShield } from "@tabler/icons-react";
-import { barsOf, KIND_WORD, limitTone, type Bar, type Column } from "../../lib/accounts.ts";
+import { barsOf, KIND_WORD, type Bar, type Column } from "../../lib/accounts.ts";
 import { leftWord } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 
@@ -43,28 +43,46 @@ function ChannelLever({ c, ch, n, admin, onMode, onPull }: { c: Column; ch: Chan
 }
 
 /** Одна полоса ресурса — одинаковая у любого вида. */
+/** Индикатор окна — один рисунок для любой полосы: дорожка — само окно на оси времени (у недели — семь дней), заливка — потрачено,
+ *  отметка «сейчас» — сколько окна прошло. Заливка не дошла до отметки — недобор: мягкая янтарная зона, это сгорит, если не взять.
+ *  Окно выбрано — красное. Запас Fable — обведённая зона у правого края. Маленький — тот же рисунок для пяти часов. */
+function Meter({ used, at, behind, held = 0, ch, off, days, small, word }: { used: number; /** сколько окна прошло или черта темпа */ at?: number; /** недобор считается */ behind?: boolean; held?: number; ch: Channel; off?: boolean; days?: boolean; small?: boolean; word: string }) {
+  const shut = used >= 1, gap = behind && at !== undefined && !shut ? Math.max(0, at - used) : 0;
+  return (
+    <span className={`mt${small ? " small" : ""}${days ? " days" : ""}${shut ? " shut" : ""}${off ? " off" : ""}`} role="img" aria-label={word} data-ch={ch} data-behind={gap > 0.005 ? "" : undefined}>
+      <i className="mt-fill" style={{ width: pct(used) }} />
+      {gap > 0.005 && <i className="mt-gap" style={{ left: pct(used), width: pct(gap) }} />}
+      {held > 0.005 && <i className="mt-held" title="запас Fable" style={{ width: pct(held) }} />}
+      {at !== undefined && !shut && <i className="mt-now" style={{ left: pct(at) }} />}
+    </span>
+  );
+}
+
+const FIVE_MS = 5 * 60 * 60_000, WEEK_MS = 7 * 24 * 60 * 60_000;
+/** Сколько окна прошло — геометрия оси времени окна: от его начала до сброса. */
+const passed = (resets: number | undefined, len: number, now: number) => (resets && resets > now ? Math.max(0, Math.min(1, 1 - (resets - now) / len)) : undefined);
+
+/** Одна полоса ресурса — одинаковая у любого вида. */
 function BarLine({ c, b, now, lever, admin, onKeep }: { c: Column; b: Bar; now: number; lever: React.ReactNode; admin: boolean; onKeep: (keep: boolean) => void }) {
   // запас Fable на полосе недели помеченного аккаунта: остаток окна Fable в долях недели — обычным моделям его не брать
   const cap = barsOf(c).find((x) => WINDOWS[x.ch].cap), share = cap && WINDOWS[cap.ch].cap!.share;
   const held = c.keep && cap && b.name !== cap.name && share ? Math.min(1 - (b.row?.used ?? 0), share * (1 - (cap.row?.used ?? 0))) : 0;
   const mark = cap?.name === b.name;
-  const used = b.row?.used ?? 0, pace = b.row?.pace, due = b.row?.due ?? b.row?.resets;
-  const lag = pace !== undefined ? Math.max(0, pace - used) : 0, behind = lag > 0.005;
+  const used = b.row?.used ?? 0, due = b.row?.due ?? b.row?.resets;
+  // у недели отметку называет служба (черта темпа); у окна со своим потолком — сколько окна прошло, недобора у него нет
+  const at = b.row?.pace ?? passed(b.row?.resets, WEEK_MS, now);
   const shut = used >= 1, five = b.five, full = !!five && five.used >= 1;
   return (
     <div className={`rs-bar${shut ? " shut" : ""}`} data-bar={b.name} data-ch={b.ch}>
       <span className="rs-word">{b.word}</span>
-      <span className="wbar" role="img" aria-label={b.row ? `${b.word}: потрачено ${Math.round(used * 100)}%${behind ? "; недобор до темпа" : ""}` : `${b.word}: замера нет`} data-behind={behind ? "" : undefined}>
-        <i className={`seg${c.channels[b.ch]?.mode === "off" ? " off" : ""}`} data-ch={b.ch} style={{ width: pct(used) }} />
-        {behind && <i className="lag" style={{ width: pct(lag) }} />}
-        {held > 0.005 && <i className="held" title="запас Fable" style={{ left: pct(1 - held), width: pct(held) }} />}
-        {pace !== undefined && <i className="pace" style={{ left: pct(pace) }} />}
-      </span>
-      <b className={`cp-num ${b.row ? limitTone(used) : ""}`}>{b.row ? Math.round(used * 100) : "—"}</b>
-      <span className="cp-left">{due && due > now ? leftWord(due, now) : ""}</span>
-      <span className={`cp-five${full ? " full" : ""}`} data-five={five ? (full ? "full" : "open") : mark ? "keep" : "none"}>
+      {b.row
+        ? <Meter used={used} at={at} behind={b.row.pace !== undefined} held={held} ch={b.ch} off={c.channels[b.ch]?.mode === "off"} days word={`${b.word}: потрачено ${Math.round(used * 100)}%`} />
+        : <span className="mt none" role="img" aria-label={`${b.word}: замера нет`} />}
+      <b className="rs-pct">{b.row ? Math.round(used * 100) : "—"}<i>%</i></b>
+      <span className={`rs-when${shut ? " shut" : ""}`}>{due && due > now ? (shut ? "закрыт " : "") + leftWord(due, now) : ""}</span>
+      <span className={`rs-five${full ? " full" : ""}`} data-five={five ? (full ? "full" : "open") : mark ? "keep" : "none"}>
         {mark && <Tooltip label="Беречь Fable: обычные модели не трогают его запас недели"><button type="button" role="switch" aria-checked={c.keep} aria-label={`${short(c.name)}: беречь Fable`} className="rs-keep" disabled={!admin} onClick={() => onKeep(!c.keep)}><IconShield size={14} />беречь</button></Tooltip>}
-        {five && <><span className="wbar thin"><i className="seg five" style={{ width: pct(five.used) }} /></span><b>{Math.round(five.used * 100)}</b>{five.resets && five.resets > now ? <i data-five-left>{leftWord(five.resets, now)}</i> : null}</>}
+        {five && <><i className="rs-five-word">5ч</i><Meter small used={five.used} at={passed(five.resets, FIVE_MS, now)} ch={b.ch} word={`Пять часов: потрачено ${Math.round(five.used * 100)}%`} />{five.resets && five.resets > now ? <i data-five-left>{full ? "закрыто " : ""}{leftWord(five.resets, now)}</i> : null}</>}
       </span>
       {lever}
     </div>

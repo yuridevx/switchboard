@@ -175,7 +175,7 @@ function Calendar({ groups, admin, from, to, scale, onPaid }: { groups: Group[];
           </>
         ) : (
           <span className="cal-legend">
-            <span><i className="gl-win week live"><b className="gl-fill" style={{ width: "55%" }} /></i>потрачено</span><span><b className="gl-rank">1</b>очередь траты</span><span><i className="gl-win week wait" />ждёт сброса</span><span><i className="gl-mark cancel"><b>✕</b></i>оплачено до</span><span><i className="gl-dark" />нет подписки</span><span><i className="gl-mark pay"><b>$</b></i>платёж</span>
+            <span><i className="gl-win week live"><b className="gl-fill" style={{ width: "55%" }} /></i>потрачено</span><span><i className="gl-win week live"><b className="gl-fill" style={{ width: "40%" }} /><b className="gl-lag" style={{ left: "40%", width: "35%" }} /></i>недобор до «сейчас»</span><span><b className="gl-rank">1</b>очередь траты</span><span><i className="gl-win week wait" />ждёт сброса</span><span><i className="gl-mark cancel"><b>✕</b></i>оплачено до</span><span><i className="gl-dark" />нет подписки</span><span><i className="gl-mark pay"><b>$</b></i>платёж</span>
           </span>
         )}
       </div>
