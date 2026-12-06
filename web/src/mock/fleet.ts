@@ -280,7 +280,7 @@ export function createMock(o: MockOptions = {}) {
     const week = Math.min(1, fable + other);
     return [{ name: "seven_day", used: week, fable, resets: T + days * DAY, at: T - 2 * MIN }, { name: "seven_day_overage_included", used: Math.min(1, fable / CAP), resets: T + days * DAY, at: T - 2 * MIN }];
   };
-  const MORE = ["lab", "core", "dev", "qa", "docs", "sales", "ml", "data", "edge", "bot", "pay", "crm", "ext", "sup"];
+  const MORE = ["lab", "core", "dev", "qa", "docs", "sales", "ml", "data", "edge", "bot", "pay", "crm", "ext", "sup", "awesomeprojectmain", "awesomeprojectnight"];
   const acct = (name: string, fable: number, other: number, days: number, more: Partial<Account> = {}): Account => ({ name, kind: CLAUDE, ok: true, limits: lim(fable, other, days), ...more });
   /** Аккаунты глазами машин: числа — из ответов провайдера каждой машине; один аккаунт у двух машин — одни и те же числа. */
   const accounts: Record<string, Account[]> = {
@@ -301,6 +301,8 @@ export function createMock(o: MockOptions = {}) {
     { name: "yuri.g@example.com", kind: GEMINI, ok: true, limits: gLim({ gemini: [0.41, 4.6, 0.72, 95], "3p": [0.08, 6.2, 0.05, 280] }) },
     { name: "lab.g@example.com", kind: GEMINI, ok: true, limits: gLim({ gemini: [0.07, 2.1, 0.12, 210], "3p": [0.63, 2.1, 1, 48] }) },
     { name: "ops.g@example.com", kind: GEMINI, ok: false, why: "Google отозвал вход: invalid_grant", limits: [] },
+    // длинные имена, как почты живого флота: два аккаунта Claude с общим началом и этот — на «Плане» имя уступает место сроку
+    { name: "researchlaboratory.g@example.com", kind: GEMINI, ok: true, limits: gLim({ gemini: [0.22, 3.4, 0.3, 140], "3p": [0.15, 5.3, 0.1, 200] }) },
   ];
   /** Аккаунты ChatGPT: один канал — модели GPT; неделя и пять часов, как их называют заголовки ответа подписки. Имя ресурса — «вид/почта»:
    *  почта yuri — та же, что у аккаунта Claude. */
