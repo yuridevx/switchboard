@@ -89,25 +89,28 @@ function BarLine({ c, b, now, lever, admin, onKeep }: { c: Column; b: Bar; now: 
   );
 }
 
-/** Остаток пула по всем моделям: по каждой полосе — сколько в среднем осталось у ресурсов пула, у которых она есть.
+/** Ёмкость недели ресурса в единицах: тариф 10x — 10, 5x — 5; у вида без тарифов — 1; тариф Claude неизвестен — ёмкости нет. */
+const sizeOf = (c: Column) => (c.kind !== CLAUDE ? 1 : c.tier === "10x" ? 10 : c.tier === "5x" ? 5 : undefined);
+/** Остаток пула по всем моделям: по каждой полосе — сумма оставшихся единиц ресурсов пула, делённая на сумму их ёмкостей (не среднее процентов:
+ *  полный 5x и пустой 10x — это 33 %, а не 50 %). Ресурс без известного тарифа в сумму не входит: число таких — знаком вопроса.
  *  Имя полосы: окно со своим потолком — его канал (Fable); неделя вида с одной неделей — вид (Claude, ChatGPT); иначе канал (Gemini, Claude и GPT). */
 function PoolLeft({ cols }: { cols: Column[] }) {
-  const sums = new Map<string, { word: string; ch: Channel; used: number; n: number }>();
+  const sums = new Map<string, { word: string; ch: Channel; left: number; size: number; n: number; blind: number }>();
   for (const c of cols.filter((x) => x.ok)) {
-    const bars = barsOf(c), weeks = bars.filter((b) => !WINDOWS[b.ch].cap || WINDOWS[b.ch].cap!.name !== b.name);
+    const bars = barsOf(c), weeks = bars.filter((b) => WINDOWS[b.ch].cap?.name !== b.name), size = sizeOf(c);
     for (const b of bars) {
       if (!b.row) continue;
       const capped = WINDOWS[b.ch].cap?.name === b.name, word = capped || weeks.length > 1 ? CHANNEL_WORD[b.ch] : KIND_WORD[c.kind];
-      const x = sums.get(b.name) ?? { word, ch: b.ch, used: 0, n: 0 };
-      sums.set(b.name, { ...x, used: x.used + Math.min(1, b.row.used), n: x.n + 1 });
+      const x = sums.get(b.name) ?? { word, ch: b.ch, left: 0, size: 0, n: 0, blind: 0 };
+      sums.set(b.name, size === undefined ? { ...x, blind: x.blind + 1 } : { ...x, left: x.left + size * (1 - Math.min(1, b.row.used)), size: x.size + size, n: x.n + 1 });
     }
   }
   return (
     <span className="rs-sum" data-card="pool-left">
       {sums.size > 0 && <i className="rs-sum-word">осталось</i>}
       {[...sums.entries()].map(([name, x]) => {
-        const used = x.used / x.n;
-        return <span key={name} className="rs-sum-one" data-bar={name} title={`${x.word}: осталось ${Math.round((1 - used) * 100)}% у ${x.n} ресурсов`}><i>{x.word}</i><Meter small used={1 - used} ch={x.ch} word={`${x.word}: осталось ${Math.round((1 - used) * 100)}%`} /><b>{Math.round((1 - used) * 100)}<i>%</i></b></span>;
+        const left = x.size ? x.left / x.size : 0, word = `${x.word}: осталось ${Math.round(left * 100)}% у ${x.n} ресурсов${x.blind ? `; без тарифа — ${x.blind}` : ""}`;
+        return <span key={name} className="rs-sum-one" data-bar={name} title={word}><i>{x.word}</i><Meter small used={left} ch={x.ch} word={word} /><b>{x.size ? Math.round(left * 100) : "—"}<i>%</i></b>{x.blind > 0 && <i className="rs-blind" title={`без тарифа: ${x.blind}`}>?{x.blind}</i>}</span>;
       })}
     </span>
   );
@@ -138,7 +141,7 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
   const row = (c: Column, pool?: Pool) => (
     <div key={c.name} className={`rs-res${c.ok ? "" : " bad"}`} data-account={c.name} data-kind={c.kind}>
       <span className="chan-icon rs-kindicon" data-ch={barsOf(c).at(-1)!.ch} title={KIND_WORD[c.kind]}>{CHANNEL_ICON[barsOf(c).at(-1)!.ch]}</span>
-      <b className="cp-name trunc" title={c.name}>{short(c.name)}</b>
+      <b className="cp-name trunc" title={c.name}>{short(c.name)}{c.tier === "5x" && <i className="rs-tier">5x</i>}</b>
       {c.ok
         ? <div className="rs-bars">{barsOf(c).map((b) => <BarLine key={b.name} c={c} b={b} now={now} admin={admin} onKeep={(keep) => onSave(c, { keep })} lever={<ChannelLever c={c} ch={b.ch} n={count(c, b.ch)} admin={admin} onMode={(mode) => onSave(c, { channels: { [b.ch]: { mode } } })} onPull={() => onSave(c, { channels: { [b.ch]: { pull: true } } })} />} />)}</div>
         : <span className="cp-bad">{typed(c) ? <Tooltip label="Заменить токен"><ActionIcon variant="light" color="red" size="sm" aria-label="Заменить токен" disabled={!admin} onClick={() => onToken(c)}><IconKeyOff size={15} /></ActionIcon></Tooltip> : <IconKeyOff size={15} aria-hidden />}{c.why}</span>}

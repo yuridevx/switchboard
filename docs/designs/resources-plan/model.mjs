@@ -67,12 +67,17 @@ function f1(keep = "b36") {
 /** Пять часов идут быстрее времени: потрачено больше, чем прошло от окна (до его конца или срока аккаунта). */
 const isHot = (v, t) => { if (v.u5 <= 0) return false; const start = t - (FIVE - v.h5), endAt = Math.min(start + FIVE, v.due); return v.u5 > (t - start) / Math.max(TICK, endAt - start) + EPS; };
 /** Пропуск горячих (Fable): новая и остывшая сессия не садится на горячий аккаунт; среди остальных — нынешний счёт; перенос — на недобирающий и не горячий.
- *  soft — горячий не пропускается, а идёт последним. */
+ *  soft — горячий не пропускается, а идёт последним; lone — все горячие: берётся горячий, на котором у машины нет тёплых сессий. */
 function hot(keep = "none", o = {}) {
   const base = cur(keep), kw = keep === "none" ? "" : keep === "all" ? "+запас" : keep === "pace" ? "+запас по темпу" : "+запас36";
   return {
     name: `горячий ${o.soft ? "последним" : "пропуск"}${kw}`, keep,
-    choose(vs, kind, t, w) { const cool = vs.filter((v) => !isHot(v, t)); return base.choose(cool.length || !o.soft ? cool : vs, kind, t, w); },
+    choose(vs, kind, t, w) {
+      const cool = vs.filter((v) => !isHot(v, t));
+      if (cool.length || (!o.soft && !o.lone)) return base.choose(cool, kind, t, w);
+      // lone — все горячие: взять горячий без тёплых сессий своей машины (защищать нечей кэш), с наибольшим остатком пяти часов
+      return o.soft ? base.choose(vs, kind, t, w) : best(vs.filter((v) => !(w[v.i] > 0)), (v) => 1 - v.u5);
+    },
     steer: (vs, mine, kind, t, w) => (o.sticky ? undefined : base.steer([mine, ...vs.filter((v) => v !== mine && !isHot(v, t))], mine, kind, t, w)),
   };
 }
@@ -100,7 +105,7 @@ function simulate(rule, o) {
   // спрос — единиц работы в час на весь флот; на занятую сессию — поровну
   const need = (demand / ((sessions * busyH) / (busyH + idleH))) * (TICK / HOUR);
   const ses = Array.from({ length: sessions }, (_, i) => ({ id: i + 1, on: rand() < busyH / (busyH + idleH), at: undefined, last: -Infinity, machine: i % machines, kind: rand() < fable ? "fable" : "other", cands: proj[i % proj.length] }));
-  const r = { start: acc.reduce((s, a) => s + a.left, 0), issued: 0, work: 0, fwork: 0, cache: 0, burnt: 0, steer: 0, forced: 0, cold: 0, peak: 0, want: 0, fwant: 0 };
+  const r = { start: acc.reduce((s, a) => s + a.left, 0), issued: 0, work: 0, fwork: 0, cache: 0, burnt: 0, steer: 0, forced: 0, cold: 0, peak: 0, want: 0, fwant: 0, waitOpen: 0, waitMax: 0 };
   const fiveLeft = (a, t) => (t - a.win >= FIVE ? a.cap : a.cap - a.five);
   const room = (a, kind, t) => Math.max(0, Math.min(kind === "fable" ? Math.min(a.left, a.fleft) : a.left - reserve(view(a, t), t, rule.keep) * a.size, fiveLeft(a, t)));
   const spend = (a, x, t, kind) => { if (t - a.win >= FIVE) { a.win = t; a.five = 0; } a.five += x; a.left -= x; if (kind === "fable") a.fleft -= x; };
@@ -120,7 +125,9 @@ function simulate(rule, o) {
       let to, why;
       if (mine) { const up = rule.steer(vs, mine, s.kind, t, w); to = up ?? mine; why = up ? "steer" : ""; }
       else { to = rule.choose(vs, s.kind, t, w, s.id); why = hot ? "forced" : "cold"; }
-      if (!to) continue;
+      // ждёт, хотя открытый аккаунт есть: цена строгого пропуска; самое долгое такое ожидание подряд у одной сессии
+      if (!to) { if (vs.length) { r.waitOpen += need; s.wait = (s.wait ?? 0) + TICK; r.waitMax = Math.max(r.waitMax, s.wait); } continue; }
+      s.wait = 0;
       const a = acc[to.i];
       w[a.i] = (w[a.i] ?? 0) + 1;
       if (a !== s.at) {
@@ -144,6 +151,8 @@ const SEEDS = [1, 2, 3, 4];
 const SHAPES = [["часто остывают", { busyH: 2 / 3, idleH: 4 / 3 }], ["работают часами", { busyH: 3, idleH: 1 / 3 }]];
 // спрос — доля от выдачи флота-образца (n аккаунтов 10x: n × 10 единиц в неделю)
 const CASES = {
+  "1": { title: "пул из одного аккаунта", n: 1, sessions: 6 },
+  "3": { title: "пул из трёх аккаунтов", n: 3, sessions: 17 },
   "7": { title: "7 аккаунтов 10x", n: 7, sessions: 40 },
   "20": { title: "20 аккаунтов 10x", n: 20, sessions: 110 },
   "20-5x": { title: "20 аккаунтов, 7 из них 5x — тот же спрос", n: 20, sessions: 110, small: 3 },
@@ -152,15 +161,18 @@ const CASES = {
 };
 const rules = [cur(), cur("all"), cur("pace"), hot(), hot("pace"), hot("pace", { sticky: true }), hot("pace", { soft: true }), rate(), rate("pace"), rate("pace", { hash: true }), f1(), edf()];
 rules[5].name = "горячий пропуск+запас по темпу, без переноса";
+rules.splice(6, 0, hot("pace", { sticky: true, lone: true }), hot("pace", { sticky: true, soft: true }));
+rules[6].name = "то же + одинокий горячий берётся"; rules[7].name = "горячий последним+запас, без переноса";
 const pct = (x) => `${(x * 100).toFixed(1)}%`.padStart(6), num = (x, n = 5) => x.toFixed(0).padStart(n);
 const pick = process.argv.slice(2);
 for (const [key, c] of Object.entries(CASES)) {
   if (pick.length && !pick.includes(key)) continue;
   console.log(`\n${c.title} (2 формы работы × 3 нагрузки × ${SEEDS.length} зерна, 14 дней)`);
   for (const rule of rules) {
+    if (process.env.RULES && !process.env.RULES.split("|").some((x) => rule.name.includes(x))) continue;
     const rs = [];
     for (const [, shape] of SHAPES) for (const load of [0.6, 0.9, 1.5]) for (const seed of SEEDS) rs.push(simulate(rule, { ...c, ...shape, seed, demand: (load * c.n * 10) / 168 }));
     const sum = (k) => rs.reduce((s, x) => s + x[k], 0), n = rs.length;
-    console.log(`${rule.name.padEnd(44)} работа ${pct(sum("work") / sum("want"))} спроса · Fable ${pct(sum("fwork") / sum("fwant"))} · сгорело ${num(sum("burnt") / n)} ед · кэш ${num(sum("cache") / n, 4)} ед · переносов/сутки ${num((sum("steer") + sum("forced")) / n / 14)} (сам ${num(sum("steer") / n / 14, 3)} / вынужд. ${num(sum("forced") / n / 14, 3)}) · пик на аккаунт за 10 мин ${String(Math.max(...rs.map((x) => x.peak))).padStart(3)} · баланс ${Math.max(...rs.map((x) => Math.abs(x.balance))).toExponential(0)}`);
+    console.log(`${rule.name.padEnd(44)} работа ${pct(sum("work") / sum("want"))} спроса · Fable ${pct(sum("fwork") / sum("fwant"))} · сгорело ${num(sum("burnt") / n)} ед · кэш ${num(sum("cache") / n, 4)} ед · переносов/сутки ${num((sum("steer") + sum("forced")) / n / 14)} (сам ${num(sum("steer") / n / 14, 3)} / вынужд. ${num(sum("forced") / n / 14, 3)}) · ждут при открытом ${pct(sum("waitOpen") / sum("want"))}, дольше всего ${num(Math.max(...rs.map((x) => x.waitMax)) / 60000, 4)} мин · пик на аккаунт за 10 мин ${String(Math.max(...rs.map((x) => x.peak))).padStart(3)} · баланс ${Math.max(...rs.map((x) => Math.abs(x.balance))).toExponential(0)}`);
   }
 }

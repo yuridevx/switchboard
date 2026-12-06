@@ -73,6 +73,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
   }
   const devicesOf = (person: string) => passes.filter((p) => p.person === person).map((p) => ({ kid: p.kid, addr: p.addr, wait: p.wait, online: !!p.online, at: p.at, ...(p.seen ? { seen: p.seen } : {}) }));
   for (const k of keys) if (["yuri", "anya", "work", "core"].includes(k.name.split("@")[0]!)) k.keep = true;
+  // тариф — из счёта: у Claude 10x, у нескольких 5x; у bot счёта нет — тариф неизвестен
+  for (const k of keys) if (k.protocol === CLAUDE && !k.name.startsWith("bot@")) k.tier = ["night", "sales", "dev", "docs"].includes(k.name.split("@")[0]!) ? "5x" : "10x";
   for (const k of keys) k.sessions = Object.values(sessions).filter((s) => (isAccount(k.protocol) ? s.account === k.name : s.spec.key === k.name)).length;
   for (const a of archive) a.owner = machines[a.machine]?.owner ?? ME;
   const repos: Record<string, RepoClone[]> = {

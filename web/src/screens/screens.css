@@ -1070,3 +1070,5 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 [data-section="pool"] .cp-head { flex-wrap: wrap; row-gap: 6px; }
 @media (max-width: 860px) { .rs-sum { order: 3; width: 100%; margin: 0; } }
 .rs-sum-word { font-style: normal; }
+.rs-tier { margin-left: 5px; padding: 0 4px; border-radius: 4px; background: var(--surface-2); font-size: 10.5px; font-style: normal; font-weight: 600; color: var(--muted); }
+.rs-blind { font-style: normal; font-size: 11px; color: var(--st-waiting); font-weight: 600; }
