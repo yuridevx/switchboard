@@ -175,6 +175,9 @@ for (const [w, h, size] of [[1440, 900, "wide"], [390, 844, "narrow"]]) {
         const inner = await page.evaluate(() => [...document.querySelectorAll("body *")].filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0 && /(auto|scroll)/.test(getComputedStyle(el).overflowX) && !el.closest("[aria-hidden=true]")).map((el) => `${el.tagName.toLowerCase()}.${String(el.className).split(" ").slice(0, 2).join(".")} ${el.scrollWidth}>${el.clientWidth}`).slice(0, 4));
         for (const x of inner) problems.push(`${name} ${w}: едет вбок ${x}`);
       }
+      // срок у имени ресурса на «Плане» не режется при любом имени: место уступает имя
+      const cut = await page.evaluate(() => [...document.querySelectorAll(".cal-paid")].filter((el) => el.getBoundingClientRect().width === 0 || el.scrollWidth > el.clientWidth).map((el) => el.textContent));
+      if (cut.length) problems.push(`${name} ${w} ${scheme}: срок режется: ${cut.slice(0, 3).join(", ")}`);
       await page.screenshot({ path: path.join(out, `${name}.${w}.${scheme}.png`) });
       n++;
       await page.close();

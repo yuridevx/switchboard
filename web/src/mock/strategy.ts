@@ -23,9 +23,9 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0]?.resets;
   const next = (r: number, at: number) => r + (Math.floor((at - r) / WEEK) + 1) * WEEK;
   const lay = (r: number, from: number, to: number) => { const out: PlanWindow[] = []; for (let a = from; a < to; ) { const b = Math.min(next(r, a), to); out.push({ from: a, to: b }); a = b; } return out; };
-  /** до какого часа оплачен аккаунт Claude — в записи ключа, как у службы: у каждого своя фаза цикла; у lab и crm платёж не записан; у ops подписка
+  /** до какого часа оплачен аккаунт Claude — в записи ключа, как у службы: у каждого своя фаза цикла; у lab, crm и awesomeprojectnight платёж не записан; у ops подписка
    *  кончилась давно */
-  const PHASE = ["night", "yuri", "ops", "anya", "lab", "core", "dev", "qa", "docs", "sales", "ml", "data", "edge", "bot", "pay", "work", "crm", "ext", "sup"];
+  const PHASE = ["night", "yuri", "ops", "anya", "lab", "core", "dev", "qa", "docs", "sales", "ml", "data", "edge", "bot", "pay", "work", "crm", "ext", "sup", "awesomeprojectmain"];
   mine().filter((k) => k.protocol === CLAUDE).forEach((k) => {
     const r = resets(k.name, barsOf(CLAUDE).at(-1)!.name), i = PHASE.indexOf(who(k.name));
     if (!r || i < 0) return;
@@ -44,6 +44,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   };
   seed(CHATGPT, "yuri@example.com", "ChatGPT Pro", 3, 200, "USD");
   seed(GEMINI, "yuri.g@example.com", "Google AI Ultra", 19, 8999.99, "TRY");
+  seed(GEMINI, "researchlaboratory.g@example.com", "Google AI Ultra", 12, 8999.99, "TRY");
   /** План ресурса на отрезке: полосы вида; у Claude с записанной оплатой неделю режет её конец, за ним — дни без подписки до платежа: он стоит
    *  за BURN до первого сброса недели после конца оплаты, который ещё не прошёл. */
   const planOf = (name: string, kind: AccountKind, from: number, to: number): PlanAccount => {

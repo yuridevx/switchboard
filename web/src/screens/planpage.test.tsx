@@ -456,6 +456,26 @@ describe("экран «План»: оплата", () => {
   });
 });
 
+describe("экран «План»: длинные имена", () => {
+  // чьё: слово сессии дизайна 6 дек. — на живом флоте имена ресурсов — почты в пятнадцать знаков и длиннее; срок у имени не режется
+  it("19 · имя в пятнадцать знаков и длиннее: срок стоит у имени целиком — «до», «нужен срок», «продление» с числом; полное имя — в подсказке имени; у двух имён общее начало", async () => {
+    page();
+    await drawn();
+    const long = calRows().filter((r) => resourceLabel(r.dataset.account!).length >= 15);
+    expect(long.length).toBeGreaterThanOrEqual(3);
+    const labels = long.map((r) => resourceLabel(r.dataset.account!));
+    expect(labels.some((a, i) => labels.some((b, j) => i !== j && a.slice(0, 10) === b.slice(0, 10)))).toBe(true);
+    for (const r of long) {
+      const name = r.querySelector<HTMLElement>(".cal-who b")!, paid = r.querySelector<HTMLElement>(".cal-who [data-paid]")!;
+      expect(name.textContent).toBe(resourceLabel(r.dataset.account!));
+      expect(name.title).toBe(r.dataset.account);
+      expect(paid.textContent).toMatch(/^(нужен срок|(до|кончилась|продление) \d{1,2} [а-я]+\.?)$/);
+    }
+    // три разных срока: у Claude — записанный и незаписанный, у Gemini — день продления из счёта
+    expect(new Set(long.map((r) => r.querySelector("[data-paid]")!.textContent!.split(" ")[0]))).toEqual(new Set(["до", "нужен", "продление"]));
+  });
+});
+
 describe("мок плана отвечает договору", () => {
   it("18 · strategy.get на отрезке: по каждому ресурсу любого вида — полосы его вида; недели — целиком каждая, что задевает отрезок, и в прошлом; граница подписки руками — strategy.set с явными полями", async () => {
     const span = { from: Date.now() - 30 * DAY, to: Date.now() - 20 * DAY };

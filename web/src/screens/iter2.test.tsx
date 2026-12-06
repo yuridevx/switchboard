@@ -159,7 +159,7 @@ describe("аккаунты", () => {
     const r = await claude();
     // аккаунты — ключи флота: машина знает все, а не только те, на которых у неё шли сессии
     expect(r.accounts.map((a) => a.name).sort()).toEqual(keys.map((k) => k.name).sort());
-    expect(r.accounts).toHaveLength(20);
+    expect(r.accounts).toHaveLength(22);
     expect(r.accounts[0]!.name).toBe(last);
     // остальные — по давлению: остаток недели на оставшиеся до срока часы, больший — выше
     const HOUR = 3_600_000, DAY = 24 * HOUR;
