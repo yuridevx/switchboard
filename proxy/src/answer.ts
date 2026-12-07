@@ -23,9 +23,9 @@ const KIND: Record<string, string> = { [WEEK]: "week", [FABLE]: "fable", [FIVE]:
  *  тот же токен отвечает снова). Такой выбывший аккаунт посредник пробует сам (probe.ts). */
 export const ORG_BARRED = /OAuth authentication is currently not allowed/i;
 /** Отказ «этим входом нельзя»: 401 либо 403, которым Anthropic закрывает организации вход OAuth (факт: прод, 5 дек., 223 пробы за 8 часов — других 403
- *  у аккаунтов в журнале нет). Прочие 403 — отказ вызову, а не входу: они отдаются программе модели как есть. 401 со словами сбоя сервера входа
- *  провайдера (AUTH_DOWN) — сбой сервера: аккаунт остаётся в выборе. */
-const barred = (r: Answered) => (r.status === 401 && !AUTH_DOWN.test(r.refusal ?? "")) || (r.status === 403 && ORG_BARRED.test(r.refusal ?? ""));
+ *  у аккаунтов в журнале нет). Прочие 403 — отказ вызову, а не входу: они отдаются программе модели как есть. 401 ChatGPT со словами сбоя сервера входа
+ *  OpenAI (AUTH_DOWN) — сбой сервера: аккаунт остаётся в выборе. */
+const barred = (kind: AccountKind, r: Answered) => (r.status === 401 && !(kind === CHATGPT && AUTH_DOWN.test(r.refusal ?? ""))) || (r.status === 403 && ORG_BARRED.test(r.refusal ?? ""));
 const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(name: string): Promise<void>; now(): number; log: Logger }) {
@@ -37,7 +37,7 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
     // номер запроса провайдера — в строке вызова: по нему вызов находят у провайдера
     const line = (kind?: string) => o.log[r.status < 400 ? "info" : "warn"]("call", { ...c.who, ...r.line, ...(typeof req === "string" ? { req } : {}), account: name, ...(kind ? { kind } : {}), ...(r.status >= 400 ? { headers: refusalHeaders(r.headers) } : {}) });
     const out = o.ladder.current()?.accounts.find((a) => a.name === name && a.tail === c.tail)?.ok === false;
-    if (barred(r)) {
+    if (barred(c.kind, r)) {
       // вход не принят: версия значения забыта, служба узнаёт «вход умер» с версией, которой ушёл вызов, проектом сессии и словами отказа провайдера
       line("token");
       o.keys.refused(name, c.tail);
