@@ -1,7 +1,7 @@
 // Эталоны лестницы аккаунтов: её считает служба ключей — одним ответом по всем аккаунтам, каналам и проектам.
 // Источник: дизайн «Посредник и ключи» (шаг «служба: лестница»), согласован советом 9/9/9; условия совета — у каждого эталона.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, type Reply, type Ticket } from "@sb/protocol";
+import { accountList, channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, type Reply, type Ticket } from "@sb/protocol";
 import { appliedFleet } from "../../test/factory.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
@@ -309,5 +309,33 @@ describe("аккаунты флота для страницы — служба �
     const got = await list(s, { fresh: true });
     expect(Object.fromEntries(got.map((a) => [a.name, a.ok]))).toEqual({ [G]: true, [A]: false });
     expect(of(await ladder(s), G)).toMatchObject({ ok: true, tail: "bbb2" });
+  });
+
+  // чьё: замечания совета 7 дек. к выкладке прода — «выключенный всё равно идёт на обмен у OpenAI»; «DELETE FROM refused без tail при гонке
+  // со сменой ключа снимет свежую отметку»; «account.list объявлен reads: true, а с fresh меняет записи»
+  it("fresh: true — выключенный выбывший ChatGPT на обмен не идёт; отметка другой версии входа обменом не снимается; запрос не объявлен «только читает»", async () => {
+    clock();
+    const s = stand(), G = "chatgpt/owl@example.com", b64u = (x: string) => btoa(x).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const login = (n: string) => Response.json({ access_token: `h.${b64u(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 864_000 }))}.${n}`, refresh_token: `rt-${n}` });
+    s.state.net = () => login("aaa1");
+    expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-0" })).toMatchObject({ ok: true });
+    await limits(s, G, [], { dead: { tail: "aaa1" } });
+    expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", channels: { codex: { mode: "off" } } })).toMatchObject({ ok: true });
+    const before = s.seen.net.length;
+    expect((await list(s, { fresh: true })).find((a) => a.name === G)!.ok).toBe(false);
+    expect(s.seen.net.length).toBe(before);
+    expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", channels: { codex: { mode: "auto" } } })).toMatchObject({ ok: true });
+    // пока идёт обмен по слову, вход сменили записью ключа, и новый вход провайдер уже не принял: отметка — новой версии
+    let raced = false;
+    s.state.net = async () => {
+      if (raced) return login("ccc3");
+      raced = true;
+      expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-9" })).toMatchObject({ ok: true });
+      await limits(s, G, [], { dead: { tail: "ccc3" } });
+      return login("bbb2");
+    };
+    expect((await list(s, { fresh: true })).find((a) => a.name === G)!.ok).toBe(false);
+    expect(of(await ladder(s), G)).toMatchObject({ ok: false, tail: "ccc3" });
+    expect((accountList as { reads?: boolean }).reads).toBeFalsy();
   });
 });

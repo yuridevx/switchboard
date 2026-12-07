@@ -230,6 +230,8 @@ const accountOf = (s: Stored) => {
   return kindOf(s.provider) ? { channels: channelsOf(s), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true as const } : {}), ...(o.tier ? { tier: o.tier } : {}) } : {};
 };
 /** Версия значения ключа — его хвост: у ключа со входом — хвост токена доступа. */
+/** Новый вход аккаунта обменом его refresh-токена — у сервера входа его вида. */
+const renew = (ctx: Ctx, s: Stored): Promise<Login> => (s.provider === CHATGPT ? exchange(ctx, s.name, loginOf(s).refresh) : exchangeGoogle(ctx, s.name, loginOf(s), s.base));
 const tailOf = (s: Stored) => keyTail(hasLogin(s.provider) ? loginOf(s).access : s.value);
 const routeOf = (r: { project: string; route: string }): ProjectRoute => { const x = JSON.parse(r.route) as Route; return { project: r.project, ...(x.all ? { all: true } : {}), ...(x.pools ? { pools: x.pools } : {}) }; };
 /** Пять часов аккаунта Claude. */
@@ -554,11 +556,14 @@ export const keys: Module = {
         for (const f of freed) ctx.log.info("account.freed", { module: NAME, account: f.name, kind: f.win, why: `${f.name}: ${LIMIT_WORD[f.win] ?? f.win} — запись «выбрано» снята словом «лимиты сброшены»` });
         // выбывший аккаунт вида без пробы: вход проверяет служба — обменом refresh-токена, лимит он не тратит. Обмен принят — у аккаунта новый вход,
         // отметка об отказе прежнему снята; отказан — вход умер, отметка остаётся; сервер входа не ответил — отметка остаётся до следующего слова
+        // Выключенный аккаунт не трогается: его токеном к провайдеру не ходит никто. Отметка снимается своей версии входа: сменили ключ, пока шёл обмен, —
+        // отметка новой версии остаётся
         const marks = await d.all<{ name: string; tail: string }>("SELECT name, tail FROM refused");
-        for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => marks.some((m) => m.name === x.name && m.tail === tailOf(x)))) {
+        for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => hasLogin(x.provider) && !isOff(x) && marks.some((m) => m.name === x.name && m.tail === tailOf(x)))) {
           try {
-            await saveLogin(d, s, await exchange(ctx, s.name, loginOf(s).refresh));
-            await d.run("DELETE FROM refused WHERE name = ?", s.name);
+            const tail = tailOf(s);
+            await saveLogin(d, s, await renew(ctx, s));
+            await d.run("DELETE FROM refused WHERE name = ? AND tail = ?", s.name, tail);
             ctx.log.info("account.back", { module: NAME, account: s.name, why: `${s.name}: сервер входа принял обмен — у аккаунта новый вход, он вернулся в выбор` });
           } catch (e) {
             ctx.log.warn("account.token", { module: NAME, account: s.name, ...errFields(e) });
