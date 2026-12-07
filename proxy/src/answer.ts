@@ -41,7 +41,7 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
       o.keys.refused(name, c.tail);
       // выбывший аккаунт отказал пробе тем же: происшествие уже названо — строка тише
       o.log[out ? "warn" : "error"]("account.token", { account: name, ...c.who, word: "bad_token", why: `${name}: ${KIND_WORD[c.kind]} не принял вход аккаунта (${r.status})${r.refusal ? `: ${r.refusal}` : ""}` });
-      await o.ladder.report(name, fresh, { dead: { tail: c.tail, ...(c.project ? { project: c.project } : {}), ...(r.refusal ? { why: r.refusal } : {}) } });
+      await o.ladder.report(name, told(c.kind, fresh, r.status), { dead: { tail: c.tail, ...(c.project ? { project: c.project } : {}), ...(r.refusal ? { why: r.refusal } : {}) } });
       return { act: "next" };
     }
     if (r.status === 429 && c.kind === GEMINI) {
@@ -54,7 +54,7 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
     if (r.status === 429 && c.kind === CHATGPT) {
       // ChatGPT закрытое окно называет теми же заголовками, что и открытое: выбранное окно служба узнаёт числом; заголовков нет — окон не видели
       line("limit");
-      await o.ladder.report(name, fresh);
+      await o.ladder.report(name, told(c.kind, fresh, r.status));
       return { act: "next" };
     }
     if (r.status === 429) {
@@ -87,8 +87,8 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
       // выбывший аккаунт ответил: служба узнаёт сразу и снимает выбытие — без нового токена
       o.log.info("account.back", { account: name, ...c.who, why: `${name}: ${KIND_WORD[c.kind]} снова принял вход аккаунта — аккаунт возвращается в выбор` });
       const left = credits(c.kind, r.headers);
-      await o.ladder.report(name, told(c.kind, fresh, ok), { ok: true, ...(left === undefined ? {} : { credits: left }) });
-    } else o.ladder.heard(name, told(c.kind, fresh, ok), ok, ok ? credits(c.kind, r.headers) : undefined);
+      await o.ladder.report(name, told(c.kind, fresh, r.status), { ok: true, ...(left === undefined ? {} : { credits: left }) });
+    } else o.ladder.heard(name, told(c.kind, fresh, r.status), ok, ok ? credits(c.kind, r.headers) : undefined);
     return { act: "pass" };
   };
 }

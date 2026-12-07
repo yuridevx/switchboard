@@ -1,6 +1,6 @@
 // Окна лимитов в ответах провайдера: что аккаунт назвал заголовками — таблицей по виду — и какое окно Claude закрыл отказом 429.
 // Имена окон — как в таблице окон договора.
-import { WINDOWS, type AccountKind, type LimitWindow } from "@sb/protocol";
+import { PROBED, WINDOWS, type AccountKind, type LimitWindow } from "@sb/protocol";
 
 export const FIVE = "five_hour", WEEK = "seven_day", FABLE = "seven_day_overage_included";
 /** Имя окна в заголовках Claude → имя окна. */
@@ -29,12 +29,11 @@ function codex(h: Headers, at: number): Record<string, LimitWindow> {
 const READ: Record<AccountKind, (h: Headers, at: number) => Record<string, LimitWindow>> = { claude, chatgpt: codex, gemini: () => ({}) };
 export const read = (kind: AccountKind, h: Headers, at: number): Record<string, LimitWindow> => READ[kind](h, at);
 
-/** Закрывает ли аккаунт окно, названное выбранным в успешном ответе, — по виду. ChatGPT отвечает и сверх 100 % (факт дев-флота 6 дек.),
- *  а пробы, которая поправила бы запись, у него нет: его закрывает отказ провайдера, а не число в ответе. */
-const SPENT_CLOSES: Record<AccountKind, boolean> = { claude: true, chatgpt: false, gemini: true };
-/** Окна ответа, которые идут службе: из успешного ответа — без выбранных, если у этого вида они аккаунт не закрывают; из отказа — все. */
-export const told = (kind: AccountKind, windows: Record<string, LimitWindow>, ok: boolean): Record<string, LimitWindow> =>
-  ok && !SPENT_CLOSES[kind] ? Object.fromEntries(Object.entries(windows).filter(([, w]) => w.used < 1)) : windows;
+/** Окна ответа, которые идут службе. У вида с пробой — все: запись «выбрано» поправит проба. У вида без пробы (ChatGPT) окно, названное выбранным,
+ *  идёт только из отказа 429: он отвечает и сверх 100 % (факт дев-флота 6 дек.), а заголовки окна ставит в любой ответ — и в отказ не о лимите
+ *  (факт прода 7 дек.: 401 «Too many concurrent requests» с неделей 100 % закрыл аккаунт до сброса недели). */
+export const told = (kind: AccountKind, windows: Record<string, LimitWindow>, status: number): Record<string, LimitWindow> =>
+  PROBED[kind] || status === 429 ? windows : Object.fromEntries(Object.entries(windows).filter(([, w]) => w.used < 1));
 
 /** Остаток кредитов сверх подписки из заголовков ответа — число ресурса: его называет только ChatGPT. Заголовка нет — числа нет. */
 export const credits = (kind: AccountKind, h: Headers): number | undefined => {

@@ -3,7 +3,7 @@
 // пулы ресурсов и что дано проектам. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
-import { accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KIND_WORD, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
+import { accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -542,10 +542,18 @@ export const keys: Module = {
 
     /** Аккаунты флота в порядке траты: так их возьмёт новая сессия обычной модели проекта, которому даны все ресурсы, — то же сравнение, что у посредника
      *  машины (orderAccounts над строками лестницы без отбора по проекту), без тёплых сессий: их знает только машина. Аккаунты без этого канала — следом, по имени.
-     *  fresh — лимиты сброшены у провайдера: машинам уходит «изменилось: limits» с часом, их посредники пробуют аккаунты заново. */
+     *  fresh — лимиты сброшены у провайдера: машинам уходит «изменилось: limits» с часом, их посредники пробуют аккаунты заново;
+     *  у аккаунта вида без пробы (PROBED) записи выбранных окон сняты — он снова в выборе. */
     handle(accountList, async (i, ctx) => {
-      if (i.fresh) await changed(ctx, NAME, changedWhat("limits"), Date.now());
       const d = db(ctx.env, ctx.fleet);
+      if (i.fresh) {
+        // вид без пробы: запись «окно выбрано» машины не поправят — вызовы закрытому аккаунту не идут, пробовать его нечем. Слово человека её снимает:
+        // следующий вызов сессии измерит окно сам, отказ 429 закроет аккаунт снова
+        const t = Date.now(), blind = KINDS.filter((k) => !PROBED[k]);
+        const freed = await d.all<{ name: string; win: string }>(`DELETE FROM limits WHERE used >= 1 AND at <= ? AND name IN (SELECT name FROM keys WHERE provider IN (${blind.map(() => "?").join()})) RETURNING name, win`, t, ...blind);
+        for (const f of freed) ctx.log.info("account.freed", { module: NAME, account: f.name, kind: f.win, why: `${f.name}: ${LIMIT_WORD[f.win] ?? f.win} — запись «выбрано» снята словом «лимиты сброшены»` });
+        await changed(ctx, NAME, changedWhat("limits"), t);
+      }
       const [{ accounts, ladder: l }, credits] = await Promise.all([seenAll(d), d.all<{ name: string; balance: number }>("SELECT name, balance FROM credits")]);
       const left = new Map(credits.map((c) => [c.name, c.balance]));
       const first = orderAccounts(channelRungs(l, "other")), names = [...first, ...l.accounts.map((a) => a.name).filter((n) => !first.includes(n))];

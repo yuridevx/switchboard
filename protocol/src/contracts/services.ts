@@ -244,6 +244,10 @@ export type Channel = z.infer<typeof Channel>;
 export const KIND_CHANNELS: Record<AccountKind, readonly Channel[]> = { claude: CLAUDE_CHANNELS, chatgpt: CHATGPT_CHANNELS, gemini: GEMINI_CHANNELS };
 /** Вид аккаунта словами: провайдер подписки — для причин и подписей, одно на флот. */
 export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Antigravity" };
+/** Пробует ли посредник машины аккаунт вида сам, не тратя лимит: Claude — разовым запуском, Antigravity — запросом квоты. ChatGPT называет окна
+ *  только в ответе на вызов модели, а вызов тратит лимит: пробы нет. У вида без пробы запись «окно выбрано» поправить некому — её пишет только
+ *  отказ 429 (посредник) и снимает слово человека «лимиты сброшены» (служба ключей). */
+export const PROBED: Record<AccountKind, boolean> = { claude: true, chatgpt: false, gemini: true };
 /** Окна канала, имена — как у провайдера: five — пять часов, week — неделя; cap — свой потолок канала в неделе: его окно и доля недели
  *  (окно Fable — половина недели: заголовок fallback-percentage Claude). */
 export const WINDOWS: Record<Channel, { five: string; week: string; cap?: { name: string; share: number } }> = {

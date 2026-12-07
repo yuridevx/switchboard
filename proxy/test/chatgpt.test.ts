@@ -224,6 +224,29 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
     expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: G, why: "новая сессия" }, { serial: S1, account: G2, why: "лимит" }]);
   });
 
+  // чьё: факт прода 7 дек. 03:07 UTC — ответ 401 «authentication failed (status=503): Too many concurrent requests» с заголовком недели 100 %
+  // записал «неделя выбрана» и закрыл единственный аккаунт ChatGPT до 10 дек.; слово тикета: «окно, названное выбранным, идёт службе только из отказа 429»
+  it("отказ 401 с неделей 100 %: службе уходит «вход умер» без выбранного окна — неделя не записана", async () => {
+    const { s, host, secret } = await resource();
+    const res = ask(s, secret, { body: JSON.stringify({ model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "привет" }] }) });
+    await reply(s, 0, 401, WEEK_FULL, '{"error":{"message":"authentication failed (status=503): {\\"error\\":\\"Too many concurrent requests\\"}"}}');
+    await res;
+    await until(() => frames(host, "proxy.called").length === 1, "итог отказа");
+    await until(() => asked(s, "keys.limits").length === 1, "отказ сообщён службе");
+    expect(limits(s)).toMatchObject([{ name: G, limits: [{ name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }], dead: { tail: expect.any(String) } }]);
+  });
+
+  it("отказ 500 с неделей 100 %: выбранное окно службе не сообщается — следующий вызов сессии идёт тем же аккаунтом", async () => {
+    const { s, host, secret, call } = await resource();
+    const res = ask(s, secret, { body: JSON.stringify({ model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "привет" }] }) });
+    await reply(s, 0, 500, WEEK_FULL, DOWN);
+    await res;
+    await until(() => frames(host, "proxy.called").length === 1, "итог отказа");
+    await until(() => asked(s, "keys.limits").length === 1, "пять часов сообщены службе");
+    expect(limits(s)).toEqual([{ name: G, limits: [{ name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }] }]);
+    expect(await call(1, HEADERS)).toBe(G);
+  });
+
   // чьё: код — поведение Claude прежнее: число в успешном ответе закрывает его аккаунт
   it("Claude: ответ 200 с неделей 100 % — окно сообщено службе, как раньше", async () => {
     const C = "c@fleet.test", resets = T0 + 3_600_000;
