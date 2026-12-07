@@ -289,4 +289,25 @@ describe("аккаунты флота для страницы — служба �
     expect(got.find((a) => a.name === G)!.limits.find((x) => x.name === "codex-5h")).toMatchObject({ used: 0.12 });
     expect(got.find((a) => a.name === G)!.limits.find((x) => x.name === "codex-weekly")?.used ?? 0).toBe(0);
   });
+
+  // чьё: факт прода 7 дек. — выбывший ChatGPT вернул только чужой идущий вызов: пробы у вида нет; слово тикета: «чем возвращается выбывший
+  // аккаунт вида без пробы, если идущего вызова нет» — решение: слово «обновить лимиты», вход проверяет служба обменом refresh-токена
+  it("fresh: true — выбывшему ChatGPT служба меняет вход обменом: принят — аккаунт в выборе с новым входом; отказан — выбывшим остаётся; выбывший Claude не тронут", async () => {
+    clock();
+    const s = stand(), G = "chatgpt/owl@example.com", b64u = (x: string) => btoa(x).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const login = (n: string) => Response.json({ access_token: `h.${b64u(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 864_000 }))}.${n}`, refresh_token: `rt-${n}` });
+    s.state.net = () => login("aaa1");
+    await accounts(s, [A]);
+    expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-0" })).toMatchObject({ ok: true });
+    await limits(s, G, [], { dead: { tail: of(await ladder(s), G).tail } });
+    await limits(s, A, [], { dead: { tail: "aaaa" } });
+    expect(of(await ladder(s), G).ok).toBe(false);
+    // сервер входа отказал обмену — вход умер: аккаунт выбывшим и остался
+    s.state.net = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+    expect((await list(s, { fresh: true })).find((a) => a.name === G)!.ok).toBe(false);
+    s.state.net = () => login("bbb2");
+    const got = await list(s, { fresh: true });
+    expect(Object.fromEntries(got.map((a) => [a.name, a.ok]))).toEqual({ [G]: true, [A]: false });
+    expect(of(await ladder(s), G)).toMatchObject({ ok: true, tail: "bbb2" });
+  });
 });

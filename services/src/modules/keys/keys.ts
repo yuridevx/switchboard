@@ -543,7 +543,7 @@ export const keys: Module = {
     /** Аккаунты флота в порядке траты: так их возьмёт новая сессия обычной модели проекта, которому даны все ресурсы, — то же сравнение, что у посредника
      *  машины (orderAccounts над строками лестницы без отбора по проекту), без тёплых сессий: их знает только машина. Аккаунты без этого канала — следом, по имени.
      *  fresh — лимиты сброшены у провайдера: машинам уходит «изменилось: limits» с часом, их посредники пробуют аккаунты заново;
-     *  у аккаунта вида без пробы (PROBED) записи выбранных окон сняты — он снова в выборе. */
+     *  у аккаунта вида без пробы (PROBED) записи выбранных окон сняты — он снова в выборе, а выбывшему служба меняет вход обменом. */
     handle(accountList, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       if (i.fresh) {
@@ -552,6 +552,18 @@ export const keys: Module = {
         const t = Date.now(), blind = KINDS.filter((k) => !PROBED[k]);
         const freed = await d.all<{ name: string; win: string }>(`DELETE FROM limits WHERE used >= 1 AND at <= ? AND name IN (SELECT name FROM keys WHERE provider IN (${blind.map(() => "?").join()})) RETURNING name, win`, t, ...blind);
         for (const f of freed) ctx.log.info("account.freed", { module: NAME, account: f.name, kind: f.win, why: `${f.name}: ${LIMIT_WORD[f.win] ?? f.win} — запись «выбрано» снята словом «лимиты сброшены»` });
+        // выбывший аккаунт вида без пробы: вход проверяет служба — обменом refresh-токена, лимит он не тратит. Обмен принят — у аккаунта новый вход,
+        // отметка об отказе прежнему снята; отказан — вход умер, отметка остаётся; сервер входа не ответил — отметка остаётся до следующего слова
+        const marks = await d.all<{ name: string; tail: string }>("SELECT name, tail FROM refused");
+        for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => marks.some((m) => m.name === x.name && m.tail === tailOf(x)))) {
+          try {
+            await saveLogin(d, s, await exchange(ctx, s.name, loginOf(s).refresh));
+            await d.run("DELETE FROM refused WHERE name = ?", s.name);
+            ctx.log.info("account.back", { module: NAME, account: s.name, why: `${s.name}: сервер входа принял обмен — у аккаунта новый вход, он вернулся в выбор` });
+          } catch (e) {
+            ctx.log.warn("account.token", { module: NAME, account: s.name, ...errFields(e) });
+          }
+        }
         await changed(ctx, NAME, changedWhat("limits"), t);
       }
       const [{ accounts, ladder: l }, credits] = await Promise.all([seenAll(d), d.all<{ name: string; balance: number }>("SELECT name, balance FROM credits")]);

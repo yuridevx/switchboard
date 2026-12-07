@@ -6,7 +6,7 @@ import { responsesHeaders } from "./headers.ts";
 import { estimateTokens, toMetaRequest } from "./request.ts";
 import { runSearch, type Creds } from "./search.ts";
 import { MessageReducer, messageId, messageStart, replayItems, StreamTranslator } from "./stream.ts";
-import { send, textOf } from "../upstream.ts";
+import { AUTH_DOWN, send, textOf } from "../upstream.ts";
 
 type Json = Record<string, any>;
 
@@ -31,6 +31,8 @@ function mapUpstreamError(status: number, text: string, metaBody: Json, creds: C
   msg = String(msg || `HTTP ${status}`).slice(0, 2000);
   if (status === 400 && /context|too long|maximum.*tokens|token limit|exceeds/i.test(msg)) return anthropicError(400, "invalid_request_error", `prompt is too long: ${estimateTokens(metaBody)} tokens > ${creds.window ?? UNKNOWN_WINDOW} maximum (${who}: ${msg})`);
   if (status === 400 || status === 422) return anthropicError(400, "invalid_request_error", `${who} rejected the request: ${msg}`);
+  // сбой сервера входа провайдера — не отказ входу: программа модели повторяет вызов, как на перегрузку
+  if (status === 401 && AUTH_DOWN.test(msg)) return anthropicError(529, "overloaded_error", msg);
   if (status === 401) return anthropicError(401, "authentication_error", `${who} API key rejected (${msg})`);
   if (status === 403) return anthropicError(403, "permission_error", msg);
   if (status === 404) return anthropicError(404, "not_found_error", msg);
