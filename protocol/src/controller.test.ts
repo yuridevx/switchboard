@@ -238,6 +238,20 @@ describe("окно over: аккаунт отвечает сверх окна", (
     expect(open(gpt(1), "codex", T0)).toBe(false);
     expect(fact(gpt(1), "codex", T0).until).toBe(T0 + 84 * HOUR);
   });
+  // чьё: решение дизайна «Ресурсы и план» 7 дек. по несогласию совета — ответ сверх пяти часов тоже кредиты: остаток канала 0 при любом окне over
+  it("два ChatGPT: неделя 30 % с пятью часами over и неделя 50 % — первым идёт второй; у первого давление 0, он открыт", () => {
+    const a = gpt(0.3, undefined, { used: 1, over: true });
+    const got = choose({ [A]: a, [B]: gpt(0.5) }, CODEX, {}, T0);
+    expect(got.account).toBe(B);
+    expect(got.candidates.find((c) => c.account === A)).toMatchObject({ pressure: 0, score: 0 });
+    expect(open(a, "codex", T0)).toBe(true);
+  });
+  // чьё: замечание совета 7 дек. — при used > 1 давление отрицательное, а квадрат в счёте поднимает аккаунт наверх
+  it("провайдер назвал 120 %: остаток не ниже нуля — счёт 0 и с over, и у закрытого окна", () => {
+    expect(choose({ [A]: gpt(1.2, true), [B]: gpt(0.9) }, CODEX, {}, T0).candidates.find((c) => c.account === A)).toMatchObject({ pressure: 0, score: 0 });
+    expect(channelRemainder(gpt(1.2), "codex", T0)).toBe(0);
+    expect(fact(gpt(1.2), "codex", T0).pressure).toBe(0);
+  });
   it("пять часов over: аккаунт не горяч и открыт; пять часов 100 % без over — закрыт", () => {
     const a = gpt(0.3, undefined, { used: 1, over: true });
     expect(fact(a, "codex", T0).hotUntil).toBeUndefined();
