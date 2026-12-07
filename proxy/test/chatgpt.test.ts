@@ -261,6 +261,19 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
     expect(await call(1, HEADERS)).toBe(G);
   });
 
+  // чьё: замечание совета 7 дек. — слова «authentication failed (status=5xx)» принадлежат OpenAI: у аккаунта другого вида 401 с ними — обычный отказ входа
+  it("Claude: отказ 401 со словами «authentication failed (status=503)» — «вход умер», как любой 401", async () => {
+    const C = "c@fleet.test";
+    const { s, host, secret } = await model([rung(C)]);
+    const res = ask(s, secret);
+    await reply(s, 0, 401, {}, '{"type":"error","error":{"type":"authentication_error","message":"authentication failed (status=503): upstream"}}');
+    await res;
+    await until(() => frames(host, "proxy.called").length, "итог вызова");
+    await until(() => asked(s, "keys.limits").length === 1, "отказ сообщён службе");
+    expect(limits(s)).toMatchObject([{ name: C, dead: { tail: expect.any(String) } }]);
+    expect(s.journal.filter((l) => l.msg === "account.token")).toMatchObject([{ account: C, word: "bad_token" }]);
+  });
+
   // чьё: код — поведение Claude прежнее: число в успешном ответе закрывает его аккаунт
   it("Claude: ответ 200 с неделей 100 % — окно сообщено службе, как раньше", async () => {
     const C = "c@fleet.test", resets = T0 + 3_600_000;

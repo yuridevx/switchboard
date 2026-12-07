@@ -50,7 +50,8 @@ export const textOf = async (r: Upstream): Promise<string> => (await bytesOf(r))
 const REFUSAL_MAX = 600;
 
 /** Слова отказа 401, которыми OpenAI называет сбой своего же сервера входа: «authentication failed (status=503): Too many concurrent requests»
- *  (факт: прод, 7 дек. 03:07 UTC — тот же вход через 40 с ответил 200). Вход цел: это сбой сервера провайдера, а не «вход не принят». */
+ *  (факт: прод, 7 дек. 03:07 UTC — тот же вход через 40 с ответил 200). Вход цел: это сбой сервера провайдера, а не «вход не принят».
+ *  Слова — OpenAI: сверяются только у отказа аккаунту ChatGPT. */
 export const AUTH_DOWN = /authentication failed \(status=5\d\d\)/i;
 
 /** Что провайдер написал в отказе: текст из тела JSON (error.message, error, message, detail), иначе начало тела. Тело — как пришло, со сжатием провайдера. */
