@@ -491,7 +491,7 @@ export function orderAccounts(rungs: Rung[], warm: Record<string, number> = {}):
 
 /** Окно лимита: used — доля; resets — час сброса, мс (0 — неизвестен); at — когда пришло. over — окно названо выбранным в ответе, которым провайдер
  *  не отказал по лимиту: аккаунт отвечает сверх окна (ChatGPT на кредитах сверх подписки). Такое окно — измерение для человека: аккаунт оно не закрывает
- *  и в счёт лестницы не идёт; закрывает отказ 429 — он приходит окном без over. Ставит посредник у вида без пробы (PROBED). */
+ *  и канал не закрывает, а в счёте лестницы остаток такого окна — 0; закрывает отказ 429 — он приходит окном без over. Ставит посредник у вида без пробы (PROBED). */
 export type LimitWindow = { used: number; resets: number; at: number; over?: true };
 /** Аккаунт глазами хозяина окон; имя записи — почта. kind — вид аккаунта: не назван — Claude. tail — версия значения ключа: сменилась — вход новый.
  *  channels — режимы каналов. paid — до какого часа оплачена подписка аккаунта Claude: к нему тратится лимит последней недели, после него аккаунт
@@ -515,8 +515,13 @@ export const liveWindow = (a: Pick<AccountSeen, "limits">, name: string, now: nu
   const cap = CAPS[name], week = cap && fresh(a.limits[cap.week]);
   return week && w && w.at < week.at && cap!.share * w.used > week.used + EPS ? undefined : fresh(w);
 };
-/** Потраченное в окне для счёта лестницы: окно, сверх которого аккаунт отвечает (over), лимитом не считается. */
-const usedOf = (a: AccountSeen, name: string, now: number) => { const w = liveWindow(a, name, now); return w && !w.over ? w.used : 0; };
+/** Два чтения одного окна. Потрачено — для счёта лестницы: число как названо, и у окна over тоже: подписки в нём не осталось, остаток и давление — 0,
+ *  аккаунт на кредитах идёт после аккаунтов с живой подпиской (решение дизайна «Ресурсы и план» 7 дек.: кредиты к сбросу недели не сгорают). */
+const usedOf = (a: AccountSeen, name: string, now: number) => liveWindow(a, name, now)?.used ?? 0;
+/** Закрыто — окно выбрано и аккаунт сверх него не отвечает: окно over канал не закрывает. */
+const shut = (a: AccountSeen, name: string, now: number) => { const w = liveWindow(a, name, now); return !!w && w.used >= 1 && !w.over; };
+/** Канал отвечает сверх своей недели или своего потолка: остатка подписки нет, а канал открыт. */
+const beyond = (a: AccountSeen, channel: Channel, now: number) => { const w = WINDOWS[channel]; return [w.week, ...(w.cap ? [w.cap.name] : [])].some((n) => !!liveWindow(a, n, now)?.over); };
 
 /** Каналы аккаунта — по его виду. */
 export const kindChannels = (a: Pick<AccountSeen, "kind">): readonly Channel[] => KIND_CHANNELS[a.kind ?? CLAUDE];
@@ -555,14 +560,14 @@ export function channelRemainder(a: AccountSeen, channel: Channel, now: number):
  *  Каналу со своим потолком нужно ещё и открытое окно потолка. */
 export function channelOpen(a: AccountSeen | undefined, channel: Channel, now: number): boolean {
   const w = WINDOWS[channel];
-  if (!a?.ok || !kindChannels(a).includes(channel) || channelUse(a, channel).mode === "off" || (a.paid !== undefined && a.paid <= now) || usedOf(a, w.five, now) >= 1 || usedOf(a, w.week, now) >= 1) return false;
-  return channelRemainder(a, channel, now) > EPS;
+  if (!a?.ok || !kindChannels(a).includes(channel) || channelUse(a, channel).mode === "off" || (a.paid !== undefined && a.paid <= now) || shut(a, w.five, now) || shut(a, w.week, now) || (w.cap && shut(a, w.cap.name, now))) return false;
+  return beyond(a, channel, now) || channelRemainder(a, channel, now) > EPS;
 }
 
 /** Закрыт только запасом Fable: окна не выбраны и подписка оплачена, а остаток недели сохранён целиком. */
 export function channelKept(a: AccountSeen, channel: Channel, now: number): boolean {
   const w = WINDOWS[channel];
-  return a.ok && channelUse(a, channel).mode !== "off" && !(a.paid !== undefined && a.paid <= now) && usedOf(a, w.five, now) < 1 && usedOf(a, w.week, now) < 1
+  return a.ok && channelUse(a, channel).mode !== "off" && !(a.paid !== undefined && a.paid <= now) && !shut(a, w.five, now) && !shut(a, w.week, now)
     && channelReserve(a, channel, now) > 0 && !channelOpen(a, channel, now);
 }
 
@@ -573,7 +578,7 @@ export function channelUsableAt(a: AccountSeen, channel: Channel, now: number): 
   if (!a.ok || !kindChannels(a).includes(channel) || channelUse(a, channel).mode === "off" || channelOpen(a, channel, now)) return 0;
   const w = WINDOWS[channel];
   if (channelKept(a, channel, now)) return channelDue(a, channel, now) - ((1 - usedOf(a, w.week, now)) * WEEK_MS) / keptCap(a, channel)!.share;
-  const at = (name: string) => (usedOf(a, name, now) >= 1 ? (liveWindow(a, name, now)?.resets ?? 0) : 0);
+  const at = (name: string) => (shut(a, name, now) ? (liveWindow(a, name, now)?.resets ?? 0) : 0);
   return Math.max(at(w.five), at(w.week), w.cap ? at(w.cap.name) : 0);
 }
 
@@ -581,7 +586,8 @@ export function channelUsableAt(a: AccountSeen, channel: Channel, now: number): 
  *  канала, что раньше; час — начало окна + потрачено × длина черты. Час уже прошёл — аккаунт остыл; конец пяти часов неизвестен — 0: не горяч. */
 export function channelHotUntil(a: AccountSeen, channel: Channel, now: number): number {
   const five = liveWindow(a, WINDOWS[channel].five, now);
-  if (!five?.resets) return 0;
+  // пять часов over: стена пройдена, а аккаунт отвечает — не горяч
+  if (!five?.resets || five.over) return 0;
   const start = five.resets - FIVE_MS;
   return start + five.used * Math.max(0, Math.min(five.resets, channelDue(a, channel, now)) - start);
 }

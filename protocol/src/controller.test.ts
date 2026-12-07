@@ -215,6 +215,37 @@ describe("окна аккаунта для страницы", () => {
   });
 });
 
+// чьё: решение дизайна «Ресурсы и план» 7 дек. по стопу совета — канал с окном over открыт, его остаток и давление — 0: кредиты к сбросу недели
+// не сгорают, аккаунт с живой подпиской идёт выше; пять часов over аккаунт горячим не делают
+describe("окно over: аккаунт отвечает сверх окна", () => {
+  const CODEX: Ask = { channel: "codex" };
+  const gpt = (week: number, over?: true, five?: { used: number; over?: true }): Account => ({
+    ok: true, kind: "chatgpt", channels: {},
+    limits: {
+      "codex-weekly": { used: week, resets: T0 + 84 * HOUR, at: T0, ...(over ? { over } : {}) },
+      ...(five ? { "codex-5h": { used: five.used, resets: T0 + 2 * HOUR, at: T0, ...(five.over ? { over: five.over } : {}) } } : {}),
+    },
+  });
+  it("два ChatGPT: неделя over и неделя 50 % — первым идёт аккаунт с остатком подписки; у over давление 0", () => {
+    const got = choose({ [A]: gpt(1, true), [B]: gpt(0.5) }, CODEX, {}, T0);
+    expect(got.account).toBe(B);
+    expect(got.candidates.map((c) => [c.account, c.pressure > 0])).toEqual([[A, false], [B, true]]);
+  });
+  it("один ChatGPT с неделей over — открыт и выдаётся сессии; та же неделя без over (отказ 429) — закрыт до сброса", () => {
+    expect(open(gpt(1, true), "codex", T0)).toBe(true);
+    expect(choose({ [A]: gpt(1, true) }, CODEX, {}, T0).account).toBe(A);
+    expect(fact(gpt(1, true), "codex", T0).until).toBeUndefined();
+    expect(open(gpt(1), "codex", T0)).toBe(false);
+    expect(fact(gpt(1), "codex", T0).until).toBe(T0 + 84 * HOUR);
+  });
+  it("пять часов over: аккаунт не горяч и открыт; пять часов 100 % без over — закрыт", () => {
+    const a = gpt(0.3, undefined, { used: 1, over: true });
+    expect(fact(a, "codex", T0).hotUntil).toBeUndefined();
+    expect(choose({ [A]: a }, CODEX, { [A]: 1 }, T0).account).toBe(A);
+    expect(open(gpt(0.3, undefined, { used: 1 }), "codex", T0)).toBe(false);
+  });
+});
+
 describe("окно Fable и неделя", () => {
   // решение совета (Neon): нетронутый аккаунт для Fable не выглядит наполовину пустым
   it("давление Fable считается в долях его потолка: у нетронутого аккаунта оно 1 — как у обычных моделей", () => {
