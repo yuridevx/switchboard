@@ -90,16 +90,46 @@ describe("запись разговора ушедшей сессии", () => {
     expect(next.services.calls.filter((f) => f.what === "session.removed")).toMatchObject([{ machine: "laptop", callsign: CS }]);
   });
 
-  it("эталон «дерево не снято» · держатель назвал оставшиеся процессы — сбой, удаление стоит: строки на месте", async () => {
+  // чьё: код. После «убей» держатель снимает группу ОС целиком: остаток — система не сняла дерево
+  it("эталон «дерево не снято» · процесс не вышел сам, после «убей» держатель назвал оставшиеся процессы — сбой, удаление стоит: строки на месте", async () => {
     const st = keep(await stand({ modules: [chat()] }));
     const { s, proc } = await st.open("site");
     (proc.wire as Held2).left = 2;
-    const r = await st.request("session.remove", { to: CS }, PULT);
-    expect(r.ok).toBe(false);
+    proc.busy = true;
+    proc.noInterrupt = true;
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => s.state === "busy", "busy");
+    const removing = st.request("session.remove", { to: CS }, PULT);
+    await until(() => proc.interrupts === 1, "прерывание ушло");
+    st.clock.advance(30_000);
+    expect((await removing).ok).toBe(false);
     expect(s.state).toBe("failed");
     expect(s.rec.error).toContain("осталось процессов: 2");
     expect(st.kernel.sessions.get(CS)).toBe(s);
     expect(rows(st, s.rec.serial)).toBeGreaterThan(0);
+  });
+
+  // чьё: факт. Прод 7 дек., тикет pmx6r0757-578: сервер инструментов idalib-mcp держит рабочий процесс в своём сеансе ОС; снятие группы
+  // процессов claude его не задевает, держатель называет left 1. За 4 дня — 8 удалений с отказом и сессией в failed; повтор удалял ту же
+  // сессию с тем же живым потомком
+  it("эталон «отделённый потомок» · процесс вышел сам, держатель назвал оставшихся в группе ОС — сессия убрана с первого запроса, без сбоя; число — в журнале", async () => {
+    const st = keep(await stand({ modules: [chat()] }));
+    const { s, proc } = await st.open("site");
+    (proc.wire as Held2).left = 1;
+    expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
+    expect(st.kernel.sessions.has(CS)).toBe(false);
+    expect(rows(st, s.rec.serial)).toBe(0);
+    expect(logged(st, "session_failed")).toEqual([]);
+    expect(logged(st, "left")).toMatchObject([{ left: 1 }]);
+  });
+
+  it("эталон «отделённый потомок» · остановка: сессия «остановлена», а не в сбое", async () => {
+    const st = keep(await stand({ modules: [chat()] }));
+    const { s, proc } = await st.open("site");
+    (proc.wire as Held2).left = 1;
+    expect(await st.request("session.stop", { to: CS }, PULT)).toMatchObject({ ok: true });
+    expect(s.state).toBe("stopped");
+    expect(logged(st, "left")).toMatchObject([{ left: 1 }]);
   });
 
   it("эталон «очистка» · харнес трижды начал разговор заново — файлы всех прежних разговоров на месте, сессия работает на новом", async () => {
