@@ -30,11 +30,18 @@ export type FilesApi = {
 /** Имя файла на диске: без пути и без знаков, которых не терпит Windows. */
 const diskName = (name: string) => basename(name.replaceAll("\\", "/")).replace(/[<>:"|?*\u0000-\u001f]/g, "_").replace(/^\.+$/, "") || "file";
 
-export function make(o: { limitMs?: number } = {}): Module {
-  const limitMs = o.limitMs ?? CALL_MS;
+export function make(): Module {
   let host: HostApi;
-  /** Предел действия с файлом — предел запроса флота; остановка Host обрывает его раньше. */
-  const limit = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(limitMs)]);
+  /** Действие с файлом под пределом запроса флота — по часам ядра, как все пределы Host; остановка Host обрывает его раньше. */
+  async function limited<T>(signal: AbortSignal, run: (within: AbortSignal) => Promise<T>): Promise<T> {
+    const late = new AbortController();
+    const timer = host.clock.setTimeout(() => late.abort(new DOMException("предел действия с файлом вышел", "TimeoutError")), CALL_MS);
+    try {
+      return await run(AbortSignal.any([signal, late.signal]));
+    } finally {
+      host.clock.clearTimeout(timer);
+    }
+  }
 
   /** Отправить и поднять сайт можно только от себя. */
   function own(to: string, ctx: Ctx): SessionApi {
@@ -54,7 +61,7 @@ export function make(o: { limitMs?: number } = {}): Module {
 
   async function put(name: string, body: Buffer, signal: AbortSignal): Promise<FileIn> {
     const file = { name, hash: sha256(body), size: body.length };
-    await upload([file], () => body, limit(signal));
+    await limited(signal, (within) => upload([file], () => body, within));
     return file;
   }
 
@@ -95,7 +102,7 @@ export function make(o: { limitMs?: number } = {}): Module {
   }
 
   async function take(hash: string, file: string, signal: AbortSignal): Promise<void> {
-    await land(dirname(file), { name: basename(file), hash }, limit(signal), () => file);
+    await limited(signal, (within) => land(dirname(file), { name: basename(file), hash }, within, () => file));
   }
 
   /** Диск папки сессии отказал (нет прав, на месте папки файл, черновик ушёл из-под рук) — отказ словом: папку называет вызывающий, это его вход, а не ошибка модуля. */
@@ -119,9 +126,10 @@ export function make(o: { limitMs?: number } = {}): Module {
     }
   }
 
-  async function attach(s: SessionApi, text: string, files: FileIn[], signal: AbortSignal): Promise<string> {
+  const attach = (s: SessionApi, text: string, files: FileIn[], signal: AbortSignal): Promise<string> => limited(signal, (within) => attachWithin(s, text, files, within));
+
+  async function attachWithin(s: SessionApi, text: string, files: FileIn[], within: AbortSignal): Promise<string> {
     const dir = join(s.info.cwd, UPLOADS);
-    const within = limit(signal);
     const lines: string[] = [];
     for (const f of files) {
       const t0 = host.clock.now();
@@ -188,7 +196,6 @@ export function make(o: { limitMs?: number } = {}): Module {
         const t0 = host.clock.now();
         const root = pathOf(s, dir);
         if (!existsSync(join(root, "index.html"))) throw new Refusal("no_index", `${dir}: в папке нет index.html`);
-        const within = limit(ctx.signal);
         const found = await walk(root);
         const byHash = new Map<string, { path: string; file: string; size: number }>();
         const files: Array<{ path: string; hash: string; size: number }> = [];
@@ -205,7 +212,7 @@ export function make(o: { limitMs?: number } = {}): Module {
           if ((await fileHash(file, (chunk) => parts.push(chunk))) !== hash) throw new Refusal("file_changed", `${path}: файл изменился, пока шла выкладка, — сайт не выложен`);
           return Buffer.concat(parts);
         };
-        const sent = await upload([...byHash].map(([hash, f]) => ({ hash, size: f.size })), read, within);
+        const sent = await limited(ctx.signal, (within) => upload([...byHash].map(([hash, f]) => ({ hash, size: f.size })), read, within));
         const at = await commitOf(root);
         const { url, notes } = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
         const size = files.reduce((n, f) => n + f.size, 0);

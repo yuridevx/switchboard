@@ -1,10 +1,11 @@
 // Эталоны машины (дизайн «Файлы сессии», 5–14, 23, 24): номер эталона — номер теста. Хранилище — локальный сервер, служба файлов — подделка стенда.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { CALL_MS } from "@sb/protocol";
 import { make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as files } from "../src/modules/files/files.ts";
 import { make as work } from "../src/modules/work/work.ts";
@@ -383,14 +384,17 @@ describe("файлы: тикет, история, предел", () => {
   });
 
   it("эталон 24 · действие с файлом дольше предела или машина останавливается: загрузка оборвана, отказ словом; повтор грузит только недостающее", async () => {
-    st = await stand({ modules: [chat(), files({ limitMs: 300 })] });
+    st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);
     await st.open("site");
     write(st.dir, "out/site/index.html", "<h1>Отчёт</h1>");
     write(st.dir, "out/site/z.css", "h1 { color: teal }");
-    // второй файл хранилище не принимает: предел действия выходит
+    // второй файл хранилище не принимает: предел действия — предел запроса флота по часам ядра — выходит
     store.hang.add(sha("h1 { color: teal }"));
-    expect(await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).toMatchObject({ ok: false, error: "timeout" });
+    const late = st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS);
+    await until(() => store.hung.includes(sha("h1 { color: teal }")), "второй файл висит в хранилище");
+    await st.clock.due(CALL_MS);
+    expect(await late).toMatchObject({ ok: false, error: "timeout" });
     expect(store.puts).toEqual([sha("<h1>Отчёт</h1>")]);
     expect(st.services.of("sites.put")).toHaveLength(0);
     // повтор: первый файл уже в хранилище — грузится только недостающий
@@ -402,9 +406,16 @@ describe("файлы: тикет, история, предел", () => {
     const body = "первая половина файла|вторая половина файла";
     const f = uploaded(store, "big.txt", body);
     store.half.add(f.hash);
-    const cut = await st.request("message", { to: "docs@laptop", text: "вот", files: [f] }, PULT);
-    expect(cut).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("повторите сообщение") });
     const part = join(st.dir, "uploads", `.${f.hash}.part`);
+    // половина дошла до диска — событие папки: перемена в uploads/ будит ожидания стенда
+    mkdirSync(join(st.dir, "uploads"), { recursive: true });
+    const seen = watch(join(st.dir, "uploads"), () => signal());
+    const cutting = st.request("message", { to: "docs@laptop", text: "вот", files: [f] }, PULT);
+    await until(() => existsSync(part) && statSync(part).size > 0, "половина файла на диске");
+    seen.close();
+    await st.clock.due(CALL_MS);
+    const cut = await cutting;
+    expect(cut).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("повторите сообщение") });
     const got = readFileSync(part).length;
     expect(got).toBeGreaterThan(0);
     expect(got).toBeLessThan(Buffer.byteLength(body));
