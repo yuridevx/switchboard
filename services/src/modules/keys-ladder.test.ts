@@ -311,6 +311,28 @@ describe("аккаунты флота для страницы — служба �
     expect(of(await ladder(s), G)).toMatchObject({ ok: true, tail: "bbb2" });
   });
 
+  // чьё: факт прода 7 дек. 09:10 UTC — account.list: codex-weekly used 0 при заголовке провайдера 100 % и ответах 200 на кредитах; слово тикета:
+  // «account.list показывает неделю 100 %, а аккаунт в лестнице остаётся открыт; отказ 429 по-прежнему закрывает»
+  it("ChatGPT: неделя 100 % с пометкой over — число на экране настоящее, аккаунт в лестнице открыт; отказ 429 (без over) закрывает; ответ после отказа открывает снова; слово fresh запись over не снимает", async () => {
+    clock();
+    const s = stand(), G = "chatgpt/owl@example.com", b64u = (x: string) => btoa(x).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    s.state.net = () => Response.json({ access_token: `h.${b64u(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 864_000 }))}.a1`, refresh_token: "rt-1" });
+    expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-0" })).toMatchObject({ ok: true });
+    const week = (at: number, over?: true) => [{ name: "codex-weekly", used: 1, resets: T + 80 * HOUR, at, ...(over ? { over } : {}) }];
+    const shown = async (more = {}) => (await list(s, more)).find((a) => a.name === G)!.limits.find((x) => x.name === "codex-weekly");
+    await limits(s, G, week(T - 3000, true), { ok: true });
+    expect(await shown()).toMatchObject({ used: 1, over: true });
+    expect(of(await ladder(s), G).channels.codex!.until).toBeUndefined();
+    await limits(s, G, week(T - 2000));
+    expect((await shown())!.over).toBeUndefined();
+    expect(of(await ladder(s), G).channels.codex!.until).toBe(T + 80 * HOUR);
+    s.seen.broadcasts.length = 0;
+    await limits(s, G, week(T - 1000, true), { ok: true });
+    expect(of(await ladder(s), G).channels.codex!.until).toBeUndefined();
+    expect(s.sent("host").map((b) => b.frame)).toMatchObject([{ type: "changed", from: ".keys" }]);
+    expect(await shown({ fresh: true })).toMatchObject({ used: 1, over: true });
+  });
+
   // чьё: замечания совета 7 дек. к выкладке прода — «выключенный всё равно идёт на обмен у OpenAI»; «DELETE FROM refused без tail при гонке
   // со сменой ключа снимет свежую отметку»; «account.list объявлен reads: true, а с fresh меняет записи»
   it("fresh: true — выключенный выбывший ChatGPT на обмен не идёт; отметка другой версии входа обменом не снимается; запрос не объявлен «только читает»", async () => {

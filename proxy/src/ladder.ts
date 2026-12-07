@@ -18,7 +18,7 @@ export function ladder(o: { fleet: Fleet; clock: Timer; now(): number; log: Logg
   let hour: unknown;
   let stopped = false;
   /** что и когда посредник последний раз сообщал об аккаунте: по этому видно, изменились ли числа */
-  const sent = new Map<string, { at: number; windows: Record<string, { used: number; resets: number }> }>();
+  const sent = new Map<string, { at: number; windows: Record<string, { used: number; resets: number; over: boolean }> }>();
 
   /** Ближайший час «закрыт до» или «остынет в»: в этот час лестница читается заново, и ждавшие сессии садятся — без новых ответов провайдера. */
   function plan(): void {
@@ -54,8 +54,8 @@ export function ladder(o: { fleet: Fleet; clock: Timer; now(): number; log: Logg
   /** Окна аккаунта — службе; ответ — свежая лестница. Кончается, когда лестница применена либо служба не ответила. */
   async function report(name: string, windows: Record<string, LimitWindow>, extra: Extra = {}): Promise<void> {
     const was = sent.get(name)?.windows;
-    sent.set(name, { at: o.now(), windows: { ...was, ...Object.fromEntries(Object.entries(windows).map(([n, w]) => [n, { used: w.used, resets: w.resets }])) } });
-    const limits = Object.entries(windows).map(([n, w]) => ({ name: n, used: w.used, ...(w.resets ? { resets: w.resets } : {}), at: w.at }));
+    sent.set(name, { at: o.now(), windows: { ...was, ...Object.fromEntries(Object.entries(windows).map(([n, w]) => [n, { used: w.used, resets: w.resets, over: !!w.over }])) } });
+    const limits = Object.entries(windows).map(([n, w]) => ({ name: n, used: w.used, ...(w.resets ? { resets: w.resets } : {}), at: w.at, ...(w.over ? { over: true as const } : {}) }));
     try {
       apply(await o.fleet(keysLimits, { name, limits, ...extra }));
     } catch (e) {
@@ -79,7 +79,7 @@ export function ladder(o: { fleet: Fleet; clock: Timer; now(): number; log: Logg
     heard(name: string, windows: Record<string, LimitWindow>, ok: boolean, credits?: number): void {
       if (!Object.keys(windows).length && credits === undefined) return;
       const was = sent.get(name);
-      const moved = Object.entries(windows).some(([n, w]) => was?.windows[n]?.used !== w.used || was?.windows[n]?.resets !== w.resets);
+      const moved = Object.entries(windows).some(([n, w]) => was?.windows[n]?.used !== w.used || was?.windows[n]?.resets !== w.resets || was?.windows[n]?.over !== !!w.over);
       if (moved || (was?.at ?? 0) < o.now() - FRESH_MS) void report(name, windows, { ...(ok ? { ok: true as const } : {}), ...(credits === undefined ? {} : { credits }) });
     },
     stop(): void {
