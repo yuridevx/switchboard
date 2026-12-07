@@ -226,7 +226,7 @@ describe("окна аккаунта и кадр страницам", () => {
 
 // чьё: дизайн «посредник — часть машины», шаг «Host без ключей», п. 9: account.list и «обновить лимиты» — запросы службы ключей
 describe("аккаунты флота для страницы — служба ключей", () => {
-  type Row = { name: string; kind?: string; ok: boolean; why?: string; limits: Array<{ name: string; used: number; resets?: number; at?: number; due?: number; pace?: number }> };
+  type Row = { name: string; kind?: string; ok: boolean; why?: string; limits: Array<{ name: string; used: number; resets?: number; at?: number; due?: number; pace?: number; over?: true }> };
   const list = async (s: Stand, fields: Record<string, unknown> = {}) => {
     const r = await s.ask("account.list", fields);
     expect(r).toMatchObject({ ok: true });
