@@ -565,8 +565,7 @@ export const keys: Module = {
           try {
             const tail = tailOf(s);
             await saveLogin(d, s, await renew(ctx, s));
-            await d.run("DELETE FROM refused WHERE name = ? AND tail = ?", s.name, tail);
-            ctx.log.info("account.back", { module: NAME, account: s.name, why: `${s.name}: сервер входа принял обмен — у аккаунта новый вход, он вернулся в выбор` });
+            if ((await d.all("DELETE FROM refused WHERE name = ? AND tail = ? RETURNING name", s.name, tail)).length) ctx.log.info("account.back", { module: NAME, account: s.name, why: `${s.name}: сервер входа принял обмен — у аккаунта новый вход, он вернулся в выбор` });
           } catch (e) {
             ctx.log.warn("account.token", { module: NAME, account: s.name, ...errFields(e) });
           }
@@ -596,8 +595,10 @@ export const keys: Module = {
       if (!s || !kindOf(s.provider)) throw new Refusal("not_found", `аккаунта ${i.name} у флота нет`);
       const was = await d.all<Seen>("SELECT name, win, used, resets, at, over FROM windows WHERE name = ?", i.name);
       const five = was.find((w) => w.win === FIVE), at = Math.max(0, ...i.limits.map((l) => l.at));
-      const limits = i.ok && s.provider === CLAUDE && i.limits.length && !i.limits.some((l) => l.name === FIVE) && five && five.used >= 1 && at >= five.at
-        ? [...i.limits, { name: FIVE, used: 0, ...(five.resets ? { resets: five.resets } : {}), at }] : i.limits;
+      // окно over — слово успешного ответа: аккаунт ответил сверх окна. Без ok оно не записывается — отказ не открывает аккаунт, закрытый отказом 429
+      const heard = i.ok ? i.limits : i.limits.filter((l) => !l.over);
+      const limits = i.ok && s.provider === CLAUDE && heard.length && !heard.some((l) => l.name === FIVE) && five && five.used >= 1 && at >= five.at
+        ? [...heard, { name: FIVE, used: 0, ...(five.resets ? { resets: five.resets } : {}), at }] : heard;
       if (limits.length) await d.batch(limits.map((l) => [
         "INSERT INTO windows (name, win, used, resets, at, over) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (name, win) DO UPDATE SET used = excluded.used, resets = excluded.resets, at = excluded.at, over = excluded.over WHERE excluded.at >= windows.at",
         i.name, l.name, l.used, l.resets ?? null, l.at, l.over ? 1 : 0,
@@ -617,7 +618,7 @@ export const keys: Module = {
       // история лимитов: число окна сменилось — строка; пишет одна служба, а не каждая машина, поэтому строка на смену одна
       const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || (w.resets ?? 0) !== (l.resets ?? 0) || !!w.over !== !!l.over)); });
       if (news.length) {
-        await line(ctx.env, ctx.fetch, ctx.fleet, news.map((l) => ({ file: NAME, msg: "account.limits", account: i.name, kind: l.name, text: `${resourceLabel(i.name)}: ${LIMIT_WORD[l.name] ?? l.name} ${Math.round(l.used * 100)} %`, data: { used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at } })))
+        await line(ctx.env, ctx.fetch, ctx.fleet, news.map((l) => ({ file: NAME, msg: "account.limits", account: i.name, kind: l.name, text: `${resourceLabel(i.name)}: ${LIMIT_WORD[l.name] ?? l.name} ${Math.round(l.used * 100)} %`, data: { used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at, ...(l.over ? { over: true } : {}) } })))
           .catch((e: unknown) => ctx.log.warn("строка истории лимитов не записалась", { module: NAME, account: i.name, ...errFields(e) }));
       }
       if (died) {

@@ -333,6 +333,26 @@ describe("аккаунты флота для страницы — служба �
     expect(await shown({ fresh: true })).toMatchObject({ used: 1, over: true });
   });
 
+  // чьё: стоп совета 7 дек. — «последовательность 429 → 500 (или 401) открывает исчерпанный аккаунт»: over — слово успешного ответа
+  it("ChatGPT закрыт отказом 429: окно over без ok (отказ не-429) не записывается — аккаунт закрыт, машинам ничего; то же окно с ok — открыт", async () => {
+    clock();
+    const s = stand(), G = "chatgpt/owl@example.com", b64u = (x: string) => btoa(x).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    s.state.net = () => Response.json({ access_token: `h.${b64u(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 864_000 }))}.a1`, refresh_token: "rt-1" });
+    expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-0" })).toMatchObject({ ok: true });
+    const week = (at: number, over?: true) => [{ name: "codex-weekly", used: 1, resets: T + 80 * HOUR, at, ...(over ? { over } : {}) }];
+    const shown = async () => (await list(s)).find((a) => a.name === G)!.limits.find((x) => x.name === "codex-weekly");
+    await limits(s, G, week(T - 3000));
+    s.seen.broadcasts.length = 0;
+    await limits(s, G, week(T - 2000, true));
+    await limits(s, G, week(T - 1500, true), { dead: { tail: "other" } });
+    expect((await shown())!.over).toBeUndefined();
+    expect(of(await ladder(s), G).channels.codex!.until).toBe(T + 80 * HOUR);
+    expect(s.sent("host")).toEqual([]);
+    await limits(s, G, week(T - 1000, true), { ok: true });
+    expect(await shown()).toMatchObject({ used: 1, over: true });
+    expect(of(await ladder(s), G).channels.codex!.until).toBeUndefined();
+  });
+
   // чьё: замечания совета 7 дек. к выкладке прода — «выключенный всё равно идёт на обмен у OpenAI»; «DELETE FROM refused без tail при гонке
   // со сменой ключа снимет свежую отметку»; «account.list объявлен reads: true, а с fresh меняет записи»
   it("fresh: true — выключенный выбывший ChatGPT на обмен не идёт; отметка другой версии входа обменом не снимается; запрос не объявлен «только читает»", async () => {

@@ -31,10 +31,12 @@ export const read = (kind: AccountKind, h: Headers, at: number): Record<string, 
 
 /** Окна ответа, которые идут службе. У вида с пробой — как названы: запись «выбрано» поправит проба. У вида без пробы (ChatGPT) окно, названное выбранным,
  *  закрывает аккаунт только из отказа 429: он отвечает и сверх 100 % (факт дев-флота 6 дек.), а заголовки окна ставит в любой ответ — и в отказ не о лимите
- *  (факт прода 7 дек.: 401 «Too many concurrent requests» с неделей 100 % закрыл аккаунт до сброса недели). Из остальных ответов такое окно идёт
- *  с пометкой over: число настоящее, аккаунт открыт. */
+ *  (факт прода 7 дек.: 401 «Too many concurrent requests» с неделей 100 % закрыл аккаунт до сброса недели). Из успешного ответа такое окно идёт
+ *  с пометкой over: число настоящее, аккаунт открыт. Из отказа не-429 оно не идёт вовсе: такой отказ о лимите не говорит — им аккаунт
+ *  ни закрыть, ни открыть после отказа 429 нельзя (стоп совета 7 дек.: 429 → 500 открывал исчерпанный аккаунт). */
 export const told = (kind: AccountKind, windows: Record<string, LimitWindow>, status: number): Record<string, LimitWindow> =>
-  PROBED[kind] || status === 429 ? windows : Object.fromEntries(Object.entries(windows).map(([n, w]) => [n, w.used >= 1 ? { ...w, over: true as const } : w]));
+  PROBED[kind] || status === 429 ? windows
+    : Object.fromEntries(Object.entries(windows).flatMap(([n, w]) => (w.used < 1 ? [[n, w]] : status < 400 ? [[n, { ...w, over: true as const }]] : [])));
 
 /** Остаток кредитов сверх подписки из заголовков ответа — число ресурса: его называет только ChatGPT. Заголовка нет — числа нет. */
 export const credits = (kind: AccountKind, h: Headers): number | undefined => {
