@@ -16,8 +16,6 @@ const SCHEMA = [
   // дополнения ключа одним объектом: настройки и окружение сессии; у аккаунта Claude — режимы каналов и когда записан токен
   "CREATE TABLE IF NOT EXISTS keyopts (name TEXT PRIMARY KEY, opts TEXT NOT NULL)",
   // окна лимитов аккаунта, одни на флот: что последней увидела любая машина; over — окно выбрано, а аккаунт отвечает сверх него (LimitWindow.over).
-  // Таблица прежней формы (limits, без over) уходит: окна вернут следующие ответы провайдера и пробы
-  "DROP TABLE IF EXISTS limits",
   "CREATE TABLE IF NOT EXISTS windows (name TEXT NOT NULL, win TEXT NOT NULL, used REAL NOT NULL, resets INTEGER, at INTEGER NOT NULL, over INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, win))",
   // что дано проекту: route — все ресурсы либо имена пулов, JSON; записи нет — ничего
   "CREATE TABLE IF NOT EXISTS projects (project TEXT PRIMARY KEY, route TEXT NOT NULL)",
