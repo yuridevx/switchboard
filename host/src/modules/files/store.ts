@@ -17,17 +17,17 @@ export async function fileHash(file: string, each?: (chunk: Buffer) => void): Pr
   return hash.digest("hex");
 }
 
-/** Сбой обмена словом: предел вышел — timeout; Host останавливается — shutting_down; остальное — store_failed. */
-function refuse(e: unknown): never {
+/** Сбой словом: предел вышел — timeout; Host останавливается — shutting_down; остальное — store_failed. what — что оборвано. */
+export function refuse(e: unknown, what = "обмен с хранилищем"): never {
   const name = (e as Error)?.name;
-  if (name === "TimeoutError") throw new Refusal("timeout", "хранилище: обмен не уложился в предел запроса");
-  if (name === "AbortError") throw new Refusal("shutting_down", "Host останавливается: обмен с хранилищем оборван");
+  if (name === "TimeoutError") throw new Refusal("timeout", `${what} не уложился в предел запроса`);
+  if (name === "AbortError") throw new Refusal("shutting_down", `Host останавливается: ${what} оборван`);
   throw new Refusal("store_failed", `хранилище: ${e}`);
 }
 
 /** Запрос к хранилищу по ссылке под пределом signal (по умолчанию — предел запроса флота): содержимого нет — слово missing; сеть или другой отказ — store_failed. */
 async function storeFetch(url: string, init: RequestInit = {}, signal: AbortSignal = AbortSignal.timeout(CALL_MS)): Promise<Response> {
-  const res = await fetch(url, { ...init, signal }).catch(refuse);
+  const res = await fetch(url, { ...init, signal }).catch((e: unknown) => refuse(e));
   if (res.status === 404) throw new Refusal("missing", "содержимого нет в хранилище");
   if (!res.ok) throw new Refusal("store_failed", `хранилище ответило ${res.status}`);
   return res;
@@ -36,14 +36,14 @@ async function storeFetch(url: string, init: RequestInit = {}, signal: AbortSign
 /** Содержимое по ссылке целиком. */
 export async function storeGet(url: string, signal?: AbortSignal): Promise<Buffer> {
   const res = await storeFetch(url, {}, signal);
-  return Buffer.from(await res.arrayBuffer().catch(refuse));
+  return Buffer.from(await res.arrayBuffer().catch((e: unknown) => refuse(e)));
 }
 
 /** Содержимое по ссылке — в файл на диске, с того места, где он кончается. Обрыв (предел запроса, остановка Host, сеть) оставляет принятое:
  *  повтор докачивает остальное, а не начинает заново — файл, который не уложился в один запрос, приходит за несколько. Сверка хэша — дело зовущего. */
 export async function storeInto(url: string, file: string, signal?: AbortSignal): Promise<void> {
   const have = existsSync(file) ? statSync(file).size : 0;
-  const res = await fetch(url, { headers: have ? { range: `bytes=${have}-` } : {}, signal: signal ?? AbortSignal.timeout(CALL_MS) }).catch(refuse);
+  const res = await fetch(url, { headers: have ? { range: `bytes=${have}-` } : {}, signal: signal ?? AbortSignal.timeout(CALL_MS) }).catch((e: unknown) => refuse(e));
   // всё содержимое уже на диске: докачивать нечего
   if (res.status === 416) return void (await res.body?.cancel());
   if (res.status === 404) throw new Refusal("missing", "содержимого нет в хранилище");

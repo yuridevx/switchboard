@@ -383,6 +383,25 @@ describe("файлы: тикет, история, предел", () => {
     expect({ text: said.kind === "in" && said.text, files: said.kind === "in" && said.files }).toEqual({ text: live.text, files: live.files });
   });
 
+  // слово пользователя 2 нояб.: «у всех операций должен быть лимит» — находка совета 7 дек.: обход и хэширование шли вне предела действия
+  it("выкладка сайта остановлена пределом на обходе папки: отказ словом, служба и хранилище не спрошены", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    const store = await storage(st);
+    await st.open("site");
+    write(st.dir, "out/site/index.html", "<h1>Отчёт</h1>");
+    write(st.dir, "out/site/js/app.js", "console.log(1)");
+    // предел действия встал до обхода: его срок настаёт, пока папка читается, — до первого вопроса службе
+    const late = st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS);
+    await st.clock.due(CALL_MS);
+    expect(await late).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("обход папки сайта") });
+    expect(st.services.of("files.put")).toHaveLength(0);
+    expect(store.puts).toEqual([]);
+    expect(st.services.of("sites.put")).toHaveLength(0);
+    // предел снят вместе с действием: повтор выкладывает сайт
+    expect(st.clock.pending()).not.toContain(CALL_MS);
+    expect((await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).ok).toBe(true);
+  });
+
   it("эталон 24 · действие с файлом дольше предела или машина останавливается: загрузка оборвана, отказ словом; повтор грузит только недостающее", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);
