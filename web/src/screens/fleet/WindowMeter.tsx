@@ -5,15 +5,16 @@ import type { Channel } from "@sb/protocol";
 
 const pct = (x: number) => `${Math.max(0, Math.min(100, x * 100))}%`;
 
-export function WindowMeter({ used, mark, lagTo, reserve = 0, channel, off, days, small, word }: {
+export function WindowMeter({ used, over, mark, lagTo, reserve = 0, channel, off, days, small, word }: {
   /** потрачено, доля окна */ used: number;
+  /** окно выбрано, а аккаунт отвечает сверх него: закрытым не рисуется */ over?: boolean;
   /** где стоит отметка, доля окна; нет — отметки нет */ mark?: number;
   /** докуда считается недобор, доля окна; нет — недобора у окна нет */ lagTo?: number;
   /** запас Fable, доля окна — число службы */ reserve?: number;
   channel: Channel; /** канал выключен */ off?: boolean; /** неделя: семь дней на дорожке */ days?: boolean; /** малый — пять часов и остаток пула */ small?: boolean;
   /** что это, словами — для чтения с экрана */ word: string;
 }) {
-  const shut = used >= 1, lag = !shut && lagTo !== undefined ? Math.max(0, lagTo - used) : 0, behind = lag > 0.005;
+  const shut = used >= 1 && !over, lag = !shut && lagTo !== undefined ? Math.max(0, lagTo - used) : 0, behind = lag > 0.005;
   return (
     <span className={`mt${small ? " small" : ""}${days ? " days" : ""}${shut ? " shut" : ""}${off ? " off" : ""}`} role="img" aria-label={word} data-ch={channel} data-behind={behind ? "" : undefined}>
       <i className="mt-fill" style={{ width: pct(used) }} />

@@ -15,8 +15,10 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, provider TEXT, value TEXT, base TEXT, at INTEGER)",
   // дополнения ключа одним объектом: настройки и окружение сессии; у аккаунта Claude — режимы каналов и когда записан токен
   "CREATE TABLE IF NOT EXISTS keyopts (name TEXT PRIMARY KEY, opts TEXT NOT NULL)",
-  // окна лимитов аккаунта, одни на флот: что последней увидела любая машина
-  "CREATE TABLE IF NOT EXISTS limits (name TEXT NOT NULL, win TEXT NOT NULL, used REAL NOT NULL, resets INTEGER, at INTEGER NOT NULL, PRIMARY KEY (name, win))",
+  // окна лимитов аккаунта, одни на флот: что последней увидела любая машина; over — окно выбрано, а аккаунт отвечает сверх него (LimitWindow.over).
+  // Таблица прежней формы (limits, без over) уходит: окна вернут следующие ответы провайдера и пробы
+  "DROP TABLE IF EXISTS limits",
+  "CREATE TABLE IF NOT EXISTS windows (name TEXT NOT NULL, win TEXT NOT NULL, used REAL NOT NULL, resets INTEGER, at INTEGER NOT NULL, over INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, win))",
   // что дано проекту: route — все ресурсы либо имена пулов, JSON; записи нет — ничего
   "CREATE TABLE IF NOT EXISTS projects (project TEXT PRIMARY KEY, route TEXT NOT NULL)",
   // пул ресурсов: имя и состав — имена аккаунтов, JSON
@@ -40,7 +42,7 @@ type Route = { all?: true; pools?: string[] };
 type PoolRow = { name: string; accounts: string };
 const poolOf = (p: PoolRow): Pool => ({ name: p.name, accounts: JSON.parse(p.accounts) as string[] });
 type Stored = { name: string; provider: Protocol; value: string; base: string | null; at: number; opts: string | null };
-type Seen = { name: string; win: string; used: number; resets: number | null; at: number };
+type Seen = { name: string; win: string; used: number; resets: number | null; at: number; over: number };
 
 const SELECT = "SELECT keys.name, keys.provider, keys.value, keys.base, keys.at, keyopts.opts AS opts FROM keys LEFT JOIN keyopts ON keyopts.name = keys.name";
 /** Токен `claude setup-token` действует год. */
@@ -246,7 +248,7 @@ async function ladder(d: Db): Promise<Ladder> {
 /** Аккаунты флота глазами хозяина окон и лестница из них на этот час: одно чтение — и лестнице машин, и списку аккаунтов страницы. */
 async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; ladder: Ladder }> {
   const [rows, seen, routes, dead, pools] = await Promise.all([
-    d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at FROM limits"),
+    d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at, over FROM windows"),
     d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
     d.all<{ name: string; tail: string; why: string | null; at: number }>("SELECT name, tail, why, at FROM refused"), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
   ]);
@@ -257,7 +259,7 @@ async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; 
     const o = optsOf(s), tail = tailOf(s), mark = dead.find((x) => x.name === s.name && x.tail === tail), ok = !mark;
     accounts[s.name] = {
       ok, ...(mark ? { why: mark.why ?? "вход не принят", refusedAt: mark.at } : {}), kind, tail, channels: channelsOf(s), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true } : {}),
-      limits: Object.fromEntries(seen.filter((l) => l.name === s.name).map((l) => [l.win, { used: l.used, resets: l.resets ?? 0, at: l.at }])),
+      limits: Object.fromEntries(seen.filter((l) => l.name === s.name).map((l) => [l.win, { used: l.used, resets: l.resets ?? 0, at: l.at, ...(l.over ? { over: true as const } : {}) }])),
     };
   }
   return { accounts, ladder: ladderOf(accounts, routes.map(routeOf), pools.map(poolOf), Date.now()) };
@@ -272,7 +274,7 @@ const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) =
 export type Resource = { name: string; kind: AccountKind; paid?: number; sub?: Sub; resets: Record<string, number> };
 export async function resources(env: Env, fleet: string): Promise<Resource[]> {
   const d = db(env, fleet);
-  const [rows, seen] = await Promise.all([d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at FROM limits")]);
+  const [rows, seen] = await Promise.all([d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at, over FROM windows")]);
   return rows.flatMap((s): Resource[] => {
     const kind = kindOf(s.provider), o = optsOf(s);
     if (!kind) return [];
@@ -326,7 +328,7 @@ async function rename(d: Db, s: Stored, to: string): Promise<void> {
   await d.batch([
     ["UPDATE keys SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE keyopts SET name = ? WHERE name = ?", to, s.name],
-    ["UPDATE limits SET name = ? WHERE name = ?", to, s.name],
+    ["UPDATE windows SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE refused SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE credits SET name = ? WHERE name = ?", to, s.name],
     ...pools.flatMap((p): Op[] => { const names = JSON.parse(p.accounts) as string[]; return names.includes(s.name) ? [["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(moved(names)), p.name]] : []; }),
@@ -393,11 +395,11 @@ export const keys: Module = {
     handle(keysList, async (_i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const [rows, on, seen, routes, pools] = await Promise.all([
-        d.all<Stored>(`${SELECT} ORDER BY keys.name`), sessionsOn(ctx), d.all<Seen>("SELECT name, win, used, resets, at FROM limits ORDER BY name, win"),
+        d.all<Stored>(`${SELECT} ORDER BY keys.name`), sessionsOn(ctx), d.all<Seen>("SELECT name, win, used, resets, at, over FROM windows ORDER BY name, win"),
         d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
         d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
       ]);
-      const limitsOf = (name: string) => seen.filter((l) => l.name === name).map((l) => ({ name: l.win, used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at }));
+      const limitsOf = (name: string) => seen.filter((l) => l.name === name).map((l) => ({ name: l.win, used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at, ...(l.over ? { over: true as const } : {}) }));
       return {
         keys: rows.map((s) => {
           const since = optsOf(s).since;
@@ -533,7 +535,7 @@ export const keys: Module = {
       await d.batch([
         ["DELETE FROM keys WHERE name = ?", i.name],
         ["DELETE FROM keyopts WHERE name = ?", i.name],
-        ["DELETE FROM limits WHERE name = ?", i.name],
+        ["DELETE FROM windows WHERE name = ?", i.name],
         ["DELETE FROM refused WHERE name = ?", i.name],
         ["DELETE FROM credits WHERE name = ?", i.name],
         ...pools.filter((p) => poolOf(p).accounts.includes(i.name)).map((p): Op => ["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(without(p.accounts)), p.name]),
@@ -549,10 +551,10 @@ export const keys: Module = {
     handle(accountList, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       if (i.fresh) {
-        // вид без пробы: запись «окно выбрано» машины не поправят — вызовы закрытому аккаунту не идут, пробовать его нечем. Слово человека её снимает:
+        // вид без пробы: запись «окно выбрано» отказом 429 машины не поправят — вызовы закрытому аккаунту не идут, пробовать его нечем. Слово человека её снимает:
         // следующий вызов сессии измерит окно сам, отказ 429 закроет аккаунт снова
         const t = Date.now(), blind = KINDS.filter((k) => !PROBED[k]);
-        const freed = await d.all<{ name: string; win: string }>(`DELETE FROM limits WHERE used >= 1 AND at <= ? AND name IN (SELECT name FROM keys WHERE provider IN (${blind.map(() => "?").join()})) RETURNING name, win`, t, ...blind);
+        const freed = await d.all<{ name: string; win: string }>(`DELETE FROM windows WHERE used >= 1 AND over = 0 AND at <= ? AND name IN (SELECT name FROM keys WHERE provider IN (${blind.map(() => "?").join()})) RETURNING name, win`, t, ...blind);
         for (const f of freed) ctx.log.info("account.freed", { module: NAME, account: f.name, kind: f.win, why: `${f.name}: ${LIMIT_WORD[f.win] ?? f.win} — запись «выбрано» снята словом «лимиты сброшены»` });
         // выбывший аккаунт вида без пробы: вход проверяет служба — обменом refresh-токена, лимит он не тратит. Обмен принят — у аккаунта новый вход,
         // отметка об отказе прежнему снята; отказан — вход умер, отметка остаётся; сервер входа не ответил — отметка остаётся до следующего слова
@@ -592,13 +594,13 @@ export const keys: Module = {
       const d = db(ctx.env, ctx.fleet);
       const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
       if (!s || !kindOf(s.provider)) throw new Refusal("not_found", `аккаунта ${i.name} у флота нет`);
-      const was = await d.all<Seen>("SELECT name, win, used, resets, at FROM limits WHERE name = ?", i.name);
+      const was = await d.all<Seen>("SELECT name, win, used, resets, at, over FROM windows WHERE name = ?", i.name);
       const five = was.find((w) => w.win === FIVE), at = Math.max(0, ...i.limits.map((l) => l.at));
       const limits = i.ok && s.provider === CLAUDE && i.limits.length && !i.limits.some((l) => l.name === FIVE) && five && five.used >= 1 && at >= five.at
         ? [...i.limits, { name: FIVE, used: 0, ...(five.resets ? { resets: five.resets } : {}), at }] : i.limits;
       if (limits.length) await d.batch(limits.map((l) => [
-        "INSERT INTO limits (name, win, used, resets, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, win) DO UPDATE SET used = excluded.used, resets = excluded.resets, at = excluded.at WHERE excluded.at >= limits.at",
-        i.name, l.name, l.used, l.resets ?? null, l.at,
+        "INSERT INTO windows (name, win, used, resets, at, over) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (name, win) DO UPDATE SET used = excluded.used, resets = excluded.resets, at = excluded.at, over = excluded.over WHERE excluded.at >= windows.at",
+        i.name, l.name, l.used, l.resets ?? null, l.at, l.over ? 1 : 0,
       ]));
       // остаток кредитов — измерение, как процент окна: запись без кадра и без строки истории
       if (i.credits !== undefined) await d.run("INSERT INTO credits (name, balance, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET balance = excluded.balance, at = excluded.at", i.name, i.credits, Date.now());
@@ -606,13 +608,14 @@ export const keys: Module = {
       if (i.dead && !died) await d.run("UPDATE refused SET at = ? WHERE name = ? AND tail = ?", Date.now(), i.name, i.dead.tail);
       const back = !!i.ok && (await d.all("DELETE FROM refused WHERE name = ? AND tail = ? RETURNING name", i.name, tailOf(s))).length > 0;
       if (back) ctx.log.info("account.back", { module: NAME, account: i.name, why: `${i.name}: провайдер снова принял вход аккаунта — аккаунт вернулся в выбор` });
-      const reopened = limits.some((l) => l.used < 1 && was.some((w) => w.win === l.name && w.used >= 1 && l.at >= w.at && (w.resets ?? 0) > l.at));
+      // открылось и окно, сверх которого аккаунт ответил (over): отказ 429 закрыл, а следующий ответ пришёл
+      const reopened = limits.some((l) => (l.used < 1 || l.over) && was.some((w) => w.win === l.name && w.used >= 1 && !w.over && l.at >= w.at && (w.resets ?? 0) > l.at));
       // срок сброса окна сменился — редкая запись: страницам кадр, машинам нечего перечитывать. Сам процент окна — измерение: кадра не даёт
       const shifted = limits.some((l) => { const w = was.find((x) => x.win === l.name); return (!w || l.at >= w.at) && (w?.resets ?? 0) !== (l.resets ?? 0); });
       if (reopened || died || back) await told(ctx);
       else if (shifted) await changed(ctx, NAME);
       // история лимитов: число окна сменилось — строка; пишет одна служба, а не каждая машина, поэтому строка на смену одна
-      const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || (w.resets ?? 0) !== (l.resets ?? 0))); });
+      const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || (w.resets ?? 0) !== (l.resets ?? 0) || !!w.over !== !!l.over)); });
       if (news.length) {
         await line(ctx.env, ctx.fetch, ctx.fleet, news.map((l) => ({ file: NAME, msg: "account.limits", account: i.name, kind: l.name, text: `${resourceLabel(i.name)}: ${LIMIT_WORD[l.name] ?? l.name} ${Math.round(l.used * 100)} %`, data: { used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at } })))
           .catch((e: unknown) => ctx.log.warn("строка истории лимитов не записалась", { module: NAME, account: i.name, ...errFields(e) }));

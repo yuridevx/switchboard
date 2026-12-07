@@ -321,6 +321,8 @@ export const keyTail = (value: string): string => value.slice(-4);
  *  (поля нет — остыл). */
 export const Limit = z.object({
   name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number().optional(),
+  /** окно выбрано, а аккаунт отвечает сверх него: оно его не закрывает */
+  over: z.literal(true).optional(),
   due: z.number().optional(), pace: z.number().optional(), reserve: z.number().optional(), hotUntil: z.number().optional(),
 });
 /** Тариф ресурса: 5x — половина недели и пяти часов тарифа 10x. */
@@ -383,7 +385,7 @@ export const keysLadder = request("keys.ladder", {
 export const keysLimits = request("keys.limits", {
   owner: "keys", target: "service", machineOnly: true,
   input: z.object({
-    name: z.string(), limits: z.array(z.object({ name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number() })),
+    name: z.string(), limits: z.array(z.object({ name: z.string(), used: z.number(), resets: z.number().optional(), at: z.number(), over: z.literal(true).optional() })),
     ok: z.literal(true).optional(), credits: z.number().optional(), dead: z.object({ tail: z.string(), project: z.string().optional(), why: z.string().optional() }).optional(),
   }),
   output: Ladder,
@@ -487,8 +489,10 @@ export function orderAccounts(rungs: Rung[], warm: Record<string, number> = {}):
 }
 /* ===== Факты лестницы из окон: одно правило на флот — его зовут служба ключей и машина ===== */
 
-/** Окно лимита: used — доля; resets — час сброса, мс (0 — неизвестен); at — когда пришло. */
-export type LimitWindow = { used: number; resets: number; at: number };
+/** Окно лимита: used — доля; resets — час сброса, мс (0 — неизвестен); at — когда пришло. over — окно названо выбранным в ответе, которым провайдер
+ *  не отказал по лимиту: аккаунт отвечает сверх окна (ChatGPT на кредитах сверх подписки). Такое окно — измерение для человека: аккаунт оно не закрывает
+ *  и в счёт лестницы не идёт; закрывает отказ 429 — он приходит окном без over. Ставит посредник у вида без пробы (PROBED). */
+export type LimitWindow = { used: number; resets: number; at: number; over?: true };
 /** Аккаунт глазами хозяина окон; имя записи — почта. kind — вид аккаунта: не назван — Claude. tail — версия значения ключа: сменилась — вход новый.
  *  channels — режимы каналов. paid — до какого часа оплачена подписка аккаунта Claude: к нему тратится лимит последней недели, после него аккаунт
  *  закрыт, пока план не назовёт новый. keep — метка «беречь Fable»: обычные модели не трогают остаток недели, который нужен окну Fable. */
@@ -511,7 +515,8 @@ export const liveWindow = (a: Pick<AccountSeen, "limits">, name: string, now: nu
   const cap = CAPS[name], week = cap && fresh(a.limits[cap.week]);
   return week && w && w.at < week.at && cap!.share * w.used > week.used + EPS ? undefined : fresh(w);
 };
-const usedOf = (a: AccountSeen, name: string, now: number) => liveWindow(a, name, now)?.used ?? 0;
+/** Потраченное в окне для счёта лестницы: окно, сверх которого аккаунт отвечает (over), лимитом не считается. */
+const usedOf = (a: AccountSeen, name: string, now: number) => { const w = liveWindow(a, name, now); return w && !w.over ? w.used : 0; };
 
 /** Каналы аккаунта — по его виду. */
 export const kindChannels = (a: Pick<AccountSeen, "kind">): readonly Channel[] => KIND_CHANNELS[a.kind ?? CLAUDE];
@@ -670,7 +675,7 @@ export function accountLimits(a: AccountSeen, now: number): Account["limits"] {
     const w = liveWindow(a, n, now), ch = weeks.get(n);
     const reserve = ch ? channelReserve(a, ch, now) : 0, hot = ch ? channelHotUntil(a, ch, now) : 0;
     return {
-      name: n, used: w?.used ?? 0, ...(w?.resets ? { resets: w.resets } : {}), ...(w ? { at: w.at } : {}),
+      name: n, used: w?.used ?? 0, ...(w?.resets ? { resets: w.resets } : {}), ...(w ? { at: w.at } : {}), ...(w?.over ? { over: true as const } : {}),
       ...(ch ? { due: channelDue(a, ch, now), pace: channelPace(a, ch, now) } : {}),
       ...(reserve > EPS ? { reserve } : {}), ...(hot > now ? { hotUntil: hot } : {}),
     };
@@ -681,7 +686,7 @@ export function accountLimits(a: AccountSeen, now: number): Account["limits"] {
  *  служба говорит машинам «изменилось: limits», их посредники пробуют аккаунты заново; новые числа — к следующему вопросу.
  *  С fresh запрос меняет записи (снимает «окно выбрано» и меняет вход у вида без пробы), поэтому «только читает» (reads) у него не объявлено. */
 export const accountList = request("account.list", {
-  owner: "keys", target: "service", tool: "Аккаунты флота в порядке траты — сверху тот, кого возьмёт новая сессия; у недели аккаунта due — срок, к которому надо потратить лимит, pace — сколько должно быть потрачено к этому часу (потрачено меньше — аккаунт недобирает), reserve — запас Fable: доля недели, которую обычные модели не трогают на аккаунте с меткой «беречь Fable», hotUntil — аккаунт горяч: час, когда остынет, мс. Окна лимитов — общие для флота: последние ответы провайдера любой машине. credits — остаток кредитов сверх подписки (ChatGPT): ими аккаунт отвечает при выбранной неделе. ok: false — вход не принят, why — причина. fresh: true — слово «лимиты сброшены у провайдера», оно меняет записи флота: машины пробуют аккаунты заново, у аккаунта без пробы (ChatGPT) записи «окно выбрано» сняты — он снова в выборе и при кредитах сверх подписки тратит их, пока провайдер не откажет 429; выбывшему аккаунту без пробы служба меняет вход у провайдера. Новые числа — к следующему вопросу. Без fresh запрос только читает.", example: {},
+  owner: "keys", target: "service", tool: "Аккаунты флота в порядке траты — сверху тот, кого возьмёт новая сессия; у недели аккаунта due — срок, к которому надо потратить лимит, pace — сколько должно быть потрачено к этому часу (потрачено меньше — аккаунт недобирает), reserve — запас Fable: доля недели, которую обычные модели не трогают на аккаунте с меткой «беречь Fable», hotUntil — аккаунт горяч: час, когда остынет, мс. Окна лимитов — общие для флота: последние ответы провайдера любой машине. credits — остаток кредитов сверх подписки (ChatGPT): ими аккаунт отвечает при выбранной неделе; over у окна — оно выбрано, а аккаунт отвечает сверх него: такое окно его не закрывает. ok: false — вход не принят, why — причина. fresh: true — слово «лимиты сброшены у провайдера», оно меняет записи флота: машины пробуют аккаунты заново, у аккаунта без пробы (ChatGPT) записи «окно выбрано» сняты — он снова в выборе и при кредитах сверх подписки тратит их, пока провайдер не откажет 429; выбывшему аккаунту без пробы служба меняет вход у провайдера. Новые числа — к следующему вопросу. Без fresh запрос только читает.", example: {},
   input: z.object({ fresh: z.boolean().optional() }), output: z.object({ accounts: z.array(Account) }),
 });
 

@@ -54,7 +54,7 @@ const passed = (resets: number | undefined, len: number, now: number) => (resets
 
 /** Одна полоса ресурса — одинаковая у любого вида. */
 function BarLine({ c, b, now, lever, admin, onKeep }: { c: Column; b: BarRow; now: number; lever: React.ReactNode; admin: boolean; onKeep: (keep: boolean) => void }) {
-  const row = b.row, used = row?.used ?? 0, due = row?.due ?? row?.resets, shut = used >= 1;
+  const row = b.row, used = row?.used ?? 0, due = row?.due ?? row?.resets, shut = used >= 1 && !row?.over;
   const five = b.fiveRow, full = !!five && five.used >= 1, hot = row?.hotUntil !== undefined && row.hotUntil > now ? row.hotUntil : undefined;
   // у недели отметку и недобор до неё называет служба (черта темпа); у окна со своим потолком отметка — сколько окна прошло, недобора у него нет
   const mark = row?.pace ?? passed(row?.resets, WEEK_MS, now);
@@ -62,7 +62,7 @@ function BarLine({ c, b, now, lever, admin, onKeep }: { c: Column; b: BarRow; no
     <div className={`rs-bar${shut ? " shut" : ""}`} data-bar={b.name} data-ch={b.channel}>
       <span className="rs-word">{b.word}</span>
       {row
-        ? <WindowMeter used={used} mark={mark} lagTo={row.pace} reserve={row.reserve} channel={b.channel} off={c.channels[b.channel]?.mode === "off"} days word={`${b.word}: потрачено ${Math.round(used * 100)}%${row.reserve ? `, запас Fable ${Math.round(row.reserve * 100)}%` : ""}`} />
+        ? <WindowMeter used={used} over={row.over} mark={mark} lagTo={row.pace} reserve={row.reserve} channel={b.channel} off={c.channels[b.channel]?.mode === "off"} days word={`${b.word}: потрачено ${Math.round(used * 100)}%${row.reserve ? `, запас Fable ${Math.round(row.reserve * 100)}%` : ""}`} />
         : <span className="mt none" role="img" aria-label={`${b.word}: замера нет`} />}
       <b className="rs-pct">{row ? Math.round(used * 100) : "—"}<i>%</i></b>
       <span className={`rs-when${shut ? " shut" : ""}`}>{due && due > now ? (shut ? "закрыт " : "") + leftWord(due, now) : ""}</span>

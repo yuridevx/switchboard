@@ -190,21 +190,22 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
 
   // чьё: слово тикета «успешный ответ ChatGPT не закрывает аккаунт» — решение сессии дизайна «Ресурсы и план», то же основание, что у
   // закреплённого «Ответивший аккаунт не закрыт»; факт дев-флота 6 дек.: ответ 200 с неделей 100 % закрыл аккаунт до 10 дек.
-  it("ответ 200 с неделей 100 %: выбранное окно службе не сообщается — следующий вызов сессии идёт тем же аккаунтом", async () => {
+  // слово тикета «у ChatGPT неделя на экране 0 %, а провайдер называет 100 %»: число идёт службе с пометкой over — измерение, а не закрытие
+  it("ответ 200 с неделей 100 %: окно идёт службе с пометкой over — следующий вызов сессии идёт тем же аккаунтом", async () => {
     const { s, host, call } = await resource();
     expect(await call(0, { "x-codex-primary-used-percent": "100", "x-codex-primary-window-minutes": "10080", "x-codex-primary-reset-at": String(RESET_WEEK) })).toBe(G);
     expect(await call(1, WEEK_FULL)).toBe(G);
-    // второй ответ назвал ещё и пять часов — службе ушли только они
-    await until(() => asked(s, "keys.limits").length === 1, "пять часов сообщены службе");
-    expect(limits(s)).toEqual([{ name: G, limits: [{ name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }], ok: true }]);
+    // второй ответ назвал ещё и пять часов — новое сообщение
+    await until(() => asked(s, "keys.limits").length === 2, "окна сообщены службе");
+    expect(limits(s)).toEqual([{ name: G, limits: [{ name: "codex-weekly", used: 1, resets: RESET_WEEK * 1000, at: T0, over: true }], ok: true }, { name: G, limits: [{ name: "codex-weekly", used: 1, resets: RESET_WEEK * 1000, at: T0, over: true }, { name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }], ok: true }]);
     expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: G, why: "новая сессия" }]);
   });
 
-  it("ответ 200 с неделей 100 % и пятью часами 40 %: пять часов сообщены, недели в сообщении нет", async () => {
+  it("ответ 200 с неделей 100 % и пятью часами 40 %: пять часов сообщены как есть, неделя — с пометкой over", async () => {
     const { s, call } = await resource();
     await call(0, { ...WEEK_FULL, "x-codex-secondary-used-percent": "40" });
     await until(() => asked(s, "keys.limits").length === 1, "окна сообщены службе");
-    expect(limits(s)).toEqual([{ name: G, limits: [{ name: "codex-5h", used: 0.4, resets: RESET_5H * 1000, at: T0 }], ok: true }]);
+    expect(limits(s)).toEqual([{ name: G, limits: [{ name: "codex-weekly", used: 1, resets: RESET_WEEK * 1000, at: T0, over: true }, { name: "codex-5h", used: 0.4, resets: RESET_5H * 1000, at: T0 }], ok: true }]);
   });
 
   it("отказ 429 с неделей 100 %: окно сообщено службе, аккаунт закрыт до часа сброса — повтор вызова идёт следующим аккаунтом", async () => {
@@ -226,14 +227,15 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
 
   // чьё: факт прода 7 дек. 03:07 UTC — ответ 401 с заголовком недели 100 % записал «неделя выбрана» и закрыл единственный аккаунт ChatGPT до 10 дек.;
   // слово тикета: «окно, названное выбранным, идёт службе только из отказа 429»; обычный 401 — «вход умер», как раньше
-  it("отказ 401 с неделей 100 %: службе уходит «вход умер» без выбранного окна — неделя не записана", async () => {
+  it("отказ 401 с неделей 100 %: службе уходит «вход умер», неделя — с пометкой over: окно аккаунт не закрывает", async () => {
     const { s, host, secret } = await resource();
     const res = ask(s, secret, { body: JSON.stringify({ model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "привет" }] }) });
     await reply(s, 0, 401, WEEK_FULL, '{"error":{"message":"Provided authentication token is expired"}}');
     expect((await res).status).toBe(401);
     await until(() => frames(host, "proxy.called").length === 1, "итог отказа");
     await until(() => asked(s, "keys.limits").length === 1, "отказ сообщён службе");
-    expect(limits(s)).toMatchObject([{ name: G, limits: [{ name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }], dead: { tail: expect.any(String) } }]);
+    expect(limits(s)).toMatchObject([{ name: G, limits: [{ name: "codex-weekly", used: 1, resets: RESET_WEEK * 1000, at: T0, over: true }, { name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }], dead: { tail: expect.any(String) } }]);
+    expect(limits(s)[0]!.limits).toHaveLength(2);
   });
 
   // чьё: факт прода 7 дек. 03:07:34 UTC — 401 со словами сбоя сервера входа OpenAI помечен bad_token, через 40 с тот же вход ответил 200;
@@ -250,14 +252,14 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
     expect(await call(1, HEADERS)).toBe(G);
   });
 
-  it("отказ 500 с неделей 100 %: выбранное окно службе не сообщается — следующий вызов сессии идёт тем же аккаунтом", async () => {
+  it("отказ 500 с неделей 100 %: окно идёт службе с пометкой over — следующий вызов сессии идёт тем же аккаунтом", async () => {
     const { s, host, secret, call } = await resource();
     const res = ask(s, secret, { body: JSON.stringify({ model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "привет" }] }) });
     await reply(s, 0, 500, WEEK_FULL, DOWN);
     await res;
     await until(() => frames(host, "proxy.called").length === 1, "итог отказа");
-    await until(() => asked(s, "keys.limits").length === 1, "пять часов сообщены службе");
-    expect(limits(s)).toEqual([{ name: G, limits: [{ name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }] }]);
+    await until(() => asked(s, "keys.limits").length === 1, "окна сообщены службе");
+    expect(limits(s)).toEqual([{ name: G, limits: [{ name: "codex-weekly", used: 1, resets: RESET_WEEK * 1000, at: T0, over: true }, { name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }] }]);
     expect(await call(1, HEADERS)).toBe(G);
   });
 

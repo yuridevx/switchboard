@@ -77,14 +77,14 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
       const a = Math.max(w.from, from), z = Math.min(w.to, to), len = w.to - w.from, wide = z - a;
       // подписка Claude кончилась — идущего окна нет: окна после платежа — прогноз
       const live = w.from <= now && w.to > now && !(c.kind === CLAUDE && p?.paid !== undefined && p.paid <= now);
-      const wait = live && used >= 1;
+      const wait = live && used >= 1 && !b.row?.over;
       const what = `${who} · ${b.word}`, word = tipWord(wait ? `${what} · ждёт сброса` : what, w.from, w.to);
       return (
         <i key={`${b.name}-${w.from}`} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-span={b.name}
           className={`gl-win${live ? " live" : ""}${wait ? " wait" : ""}${w.from < from ? " cut-l" : ""}${w.to > to ? " cut-r" : ""}${picked(c.name, w.from, "window", b.name) ? " sel" : ""}`}
           style={{ left: pct(x(a)), width: `calc(${pct(x(z) - x(a))} + 1px)`, top: 6 + i * 21 }} onClick={() => pick({ account: c.name, kind: "window", from: w.from, to: w.to, bar: b.name, word: b.word })}>
           <span className="gl-meter" style={{ left: `${((w.from - a) / wide) * 100}%`, width: `${(len / wide) * 100}%` }}>
-            <WindowMeter used={live ? used : 0} lagTo={live && !isCap(b) ? (now - w.from) / len : undefined} reserve={live ? b.row?.reserve : 0} channel={b.channel} word={what} />
+            <WindowMeter used={live ? used : 0} over={b.row?.over} lagTo={live && !isCap(b) ? (now - w.from) / len : undefined} reserve={live ? b.row?.reserve : 0} channel={b.channel} word={what} />
           </span>
           {live && <em>{wait ? `ждёт ${leftWord(w.to, now)}` : `${Math.round(used * 100)}%`}</em>}
         </i>
