@@ -517,11 +517,11 @@ export const liveWindow = (a: Pick<AccountSeen, "limits">, name: string, now: nu
 };
 /** Два чтения одного окна. Потрачено — для счёта лестницы: число как названо, и у окна over тоже: подписки в нём не осталось, остаток и давление — 0,
  *  аккаунт на кредитах идёт после аккаунтов с живой подпиской (решение дизайна «Ресурсы и план» 7 дек.: кредиты к сбросу недели не сгорают). */
-const usedOf = (a: AccountSeen, name: string, now: number) => liveWindow(a, name, now)?.used ?? 0;
+const usedOf = (a: AccountSeen, name: string, now: number) => Math.min(1, liveWindow(a, name, now)?.used ?? 0);
 /** Закрыто — окно выбрано и аккаунт сверх него не отвечает: окно over канал не закрывает. */
 const shut = (a: AccountSeen, name: string, now: number) => { const w = liveWindow(a, name, now); return !!w && w.used >= 1 && !w.over; };
-/** Канал отвечает сверх своей недели или своего потолка: остатка подписки нет, а канал открыт. */
-const beyond = (a: AccountSeen, channel: Channel, now: number) => { const w = WINDOWS[channel]; return [w.week, ...(w.cap ? [w.cap.name] : [])].some((n) => !!liveWindow(a, n, now)?.over); };
+/** Канал отвечает сверх любого своего окна — пяти часов, недели или потолка: ответ сверх окна — кредиты, остатка подписки для счёта нет, а канал открыт. */
+const beyond = (a: AccountSeen, channel: Channel, now: number) => { const w = WINDOWS[channel]; return [w.five, w.week, ...(w.cap ? [w.cap.name] : [])].some((n) => !!liveWindow(a, n, now)?.over); };
 
 /** Каналы аккаунта — по его виду. */
 export const kindChannels = (a: Pick<AccountSeen, "kind">): readonly Channel[] => KIND_CHANNELS[a.kind ?? CLAUDE];
@@ -552,6 +552,7 @@ export function channelReserve(a: AccountSeen, channel: Channel, now: number): n
  *  обычным моделям остаток недели достаётся без запаса Fable. */
 export function channelRemainder(a: AccountSeen, channel: Channel, now: number): number {
   const w = WINDOWS[channel];
+  if (beyond(a, channel, now)) return 0;
   const week = 1 - usedOf(a, w.week, now);
   return w.cap ? Math.min(week, w.cap.share * (1 - usedOf(a, w.cap.name, now))) : week - channelReserve(a, channel, now);
 }
