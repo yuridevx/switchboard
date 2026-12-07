@@ -270,4 +270,23 @@ describe("аккаунты флота для страницы — служба �
     await list(s, { fresh: true });
     expect(s.sent("host").map((b) => b.frame)).toMatchObject([{ type: "changed", from: ".keys", what: "limits", at: T }]);
   });
+
+  // чьё: факт прода 7 дек. — запись «неделя выбрана» у ChatGPT снять было нечем: пробы у вида нет, вызовы закрытому аккаунту не идут;
+  // слово тикета: «обновить лимиты» у аккаунта вида без пробы снимает записи выбранных окон; у Claude запись остаётся — его пробует посредник
+  it("fresh: true — у ChatGPT запись выбранного окна снята, аккаунт открыт в лестнице; невыбранное окно и запись Claude остаются", async () => {
+    clock();
+    const s = stand(), G = "chatgpt/owl@example.com", b64u = (x: string) => btoa(x).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    s.state.net = () => Response.json({ access_token: `h.${b64u(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 864_000 }))}.a1`, refresh_token: "rt-1" });
+    await accounts(s, [A]);
+    expect(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-0" })).toMatchObject({ ok: true });
+    await limits(s, G, [{ name: "codex-weekly", used: 1, resets: T + 80 * HOUR, at: T - 1000 }, { name: "codex-5h", used: 0.12, resets: T + HOUR, at: T - 1000 }]);
+    await limits(s, A, [{ name: "seven_day", used: 1, resets: T + 80 * HOUR, at: T - 1000 }]);
+    expect(of(await ladder(s), G).channels.codex!.until).toBe(T + 80 * HOUR);
+    const got = await list(s, { fresh: true });
+    const l = await ladder(s);
+    expect(of(l, G).channels.codex!.until).toBeUndefined();
+    expect(of(l, A).channels.other!.until).toBe(T + 80 * HOUR);
+    expect(got.find((a) => a.name === G)!.limits.find((x) => x.name === "codex-5h")).toMatchObject({ used: 0.12 });
+    expect(got.find((a) => a.name === G)!.limits.find((x) => x.name === "codex-weekly")?.used ?? 0).toBe(0);
+  });
 });
