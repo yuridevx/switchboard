@@ -7,6 +7,7 @@ import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
 import { closed, credits, FABLE, FIVE, read, refusalHeaders, told, WEEK, type Headers } from "./limits.ts";
 import type { Seats } from "./seats.ts";
+import { AUTH_DOWN } from "./upstream.ts";
 
 /** Что делать с ответом: отдать программе модели; послать тот же вызов на следующий аккаунт; подождать и повторить на том же. */
 export type Verdict = { act: "pass" } | { act: "next" } | { act: "wait"; ms: number };
@@ -22,8 +23,9 @@ const KIND: Record<string, string> = { [WEEK]: "week", [FABLE]: "fable", [FIVE]:
  *  тот же токен отвечает снова). Такой выбывший аккаунт посредник пробует сам (probe.ts). */
 export const ORG_BARRED = /OAuth authentication is currently not allowed/i;
 /** Отказ «этим входом нельзя»: 401 либо 403, которым Anthropic закрывает организации вход OAuth (факт: прод, 5 дек., 223 пробы за 8 часов — других 403
- *  у аккаунтов в журнале нет). Прочие 403 — отказ вызову, а не входу: они отдаются программе модели как есть. */
-const barred = (r: Answered) => r.status === 401 || (r.status === 403 && ORG_BARRED.test(r.refusal ?? ""));
+ *  у аккаунтов в журнале нет). Прочие 403 — отказ вызову, а не входу: они отдаются программе модели как есть. 401 со словами сбоя сервера входа
+ *  провайдера (AUTH_DOWN) — сбой сервера: аккаунт остаётся в выборе. */
+const barred = (r: Answered) => (r.status === 401 && !AUTH_DOWN.test(r.refusal ?? "")) || (r.status === 403 && ORG_BARRED.test(r.refusal ?? ""));
 const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(name: string): Promise<void>; now(): number; log: Logger }) {

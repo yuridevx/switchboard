@@ -224,16 +224,30 @@ describe("аккаунт ChatGPT — ресурс с окнами", () => {
     expect(frames(host, "proxy.seat")).toEqual([{ serial: S1, account: G, why: "новая сессия" }, { serial: S1, account: G2, why: "лимит" }]);
   });
 
-  // чьё: факт прода 7 дек. 03:07 UTC — ответ 401 «authentication failed (status=503): Too many concurrent requests» с заголовком недели 100 %
-  // записал «неделя выбрана» и закрыл единственный аккаунт ChatGPT до 10 дек.; слово тикета: «окно, названное выбранным, идёт службе только из отказа 429»
+  // чьё: факт прода 7 дек. 03:07 UTC — ответ 401 с заголовком недели 100 % записал «неделя выбрана» и закрыл единственный аккаунт ChatGPT до 10 дек.;
+  // слово тикета: «окно, названное выбранным, идёт службе только из отказа 429»; обычный 401 — «вход умер», как раньше
   it("отказ 401 с неделей 100 %: службе уходит «вход умер» без выбранного окна — неделя не записана", async () => {
     const { s, host, secret } = await resource();
     const res = ask(s, secret, { body: JSON.stringify({ model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "привет" }] }) });
-    await reply(s, 0, 401, WEEK_FULL, '{"error":{"message":"authentication failed (status=503): {\\"error\\":\\"Too many concurrent requests\\"}"}}');
-    await res;
+    await reply(s, 0, 401, WEEK_FULL, '{"error":{"message":"Provided authentication token is expired"}}');
+    expect((await res).status).toBe(401);
     await until(() => frames(host, "proxy.called").length === 1, "итог отказа");
     await until(() => asked(s, "keys.limits").length === 1, "отказ сообщён службе");
     expect(limits(s)).toMatchObject([{ name: G, limits: [{ name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }], dead: { tail: expect.any(String) } }]);
+  });
+
+  // чьё: факт прода 7 дек. 03:07:34 UTC — 401 со словами сбоя сервера входа OpenAI помечен bad_token, через 40 с тот же вход ответил 200;
+  // слово тикета: «не „вход умер“ — нет account.token bad_token и нет dead»
+  it("отказ 401 со словами «authentication failed (status=503)»: сбой сервера входа провайдера — не «вход умер»: программе 529, аккаунт в выборе", async () => {
+    const { s, host, secret, call } = await resource();
+    const res = ask(s, secret, { body: JSON.stringify({ model: MODEL, max_tokens: 100, messages: [{ role: "user", content: "привет" }] }) });
+    await reply(s, 0, 401, HEADERS, '{"error":{"message":"authentication failed (status=503): {\\"error\\":\\"Too many concurrent requests\\"}"}}');
+    expect((await res).status).toBe(529);
+    await until(() => frames(host, "proxy.called").length === 1, "итог отказа");
+    await until(() => asked(s, "keys.limits").length === 1, "окна сообщены службе");
+    expect(limits(s)).toEqual([{ name: G, limits: [{ name: "codex-weekly", used: 0.585, resets: RESET_WEEK * 1000, at: T0 }, { name: "codex-5h", used: 0.12, resets: RESET_5H * 1000, at: T0 }] }]);
+    expect(s.journal.filter((l) => l.msg === "account.token")).toEqual([]);
+    expect(await call(1, HEADERS)).toBe(G);
   });
 
   it("отказ 500 с неделей 100 %: выбранное окно службе не сообщается — следующий вызов сессии идёт тем же аккаунтом", async () => {
