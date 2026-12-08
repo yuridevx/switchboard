@@ -5,7 +5,7 @@ import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, St
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
 import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconPuzzle, IconRefresh, IconRobot, IconTag, IconUserMinus, IconUserPlus } from "@tabler/icons-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { useLocal } from "../lib/local.ts";
@@ -22,6 +22,7 @@ import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 import { ModelPicker, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, leftAt } from "./addr.ts";
+import { type Anchor, hold, mark, nearTop } from "./anchor.ts";
 import { type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 const isLive = (s: SessionRow) => s.state !== "stopped" && s.state !== "failed";
@@ -385,10 +386,27 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
     stick.current = true;
     setStuck(true);
   };
-  useEffect(() => {
+  // Лента держит место: у низа — едет за новым; иначе строка у верха окна остаётся, где была, что бы ни выросло над ней.
+  // Потом — нужна ли страница раньше: до верха меньше полутора окон. Зовётся после каждой отрисовки ленты, смены её высоты и прокрутки.
+  const rows = useRef<HTMLDivElement>(null);
+  const anchor = useRef<Anchor | null>(null);
+  const wants = talk.more && talk.older === "idle" && !talk.loading;
+  const settle = useRef((_scrolled?: boolean) => {});
+  settle.current = (scrolled) => {
     const el = box.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [talk.events, talk.loading, talk.asides]);
+    if (!el) return;
+    if (scrolled) setStuck((stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80));
+    if (stick.current) { if (!scrolled) el.scrollTop = el.scrollHeight; }
+    else if (anchor.current) hold(el, anchor.current);
+    anchor.current = mark(el, rows.current!);
+    if (wants && nearTop(el)) talk.loadMore();
+  };
+  useLayoutEffect(() => settle.current(), [talk.events, talk.loading, talk.asides, talk.older, focus]);
+  useEffect(() => {
+    const seen = new ResizeObserver(() => settle.current());
+    seen.observe(rows.current!);
+    return () => seen.disconnect();
+  }, []);
   // куда встаёт открытая лента, по порядку: на первый неотвеченный вопрос сессии (он карточками в конце ленты); иначе на место,
   // откуда человек ушёл к документу; иначе остаётся в конце. Встав на место, сама вниз больше не едет
   useEffect(() => {
@@ -419,19 +437,23 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
     <>
       <div className="feed-wrap">
         <div className={`feed${drop ? " drop" : ""}`} ref={box}
-          onScroll={(e) => { const el = e.currentTarget; const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80; stick.current = near; setStuck(near); }}
+          onScroll={() => settle.current(true)}
           onDragOver={(e) => live && e.dataTransfer.types.includes("Files") && (e.preventDefault(), setDrop(true))}
           onMouseUp={() => pair && window.getSelection()?.isCollapsed !== false && composer.current?.focus()}
           onDragLeave={() => setDrop(false)}
           onDrop={(e) => { if (!live || !e.dataTransfer.files.length) return; e.preventDefault(); setDrop(false); composer.current?.addFiles([...e.dataTransfer.files]); }}>
-          <div className="feed-in">
+          <div className="feed-in" ref={rows}>
             {offline && (
-              <div className="ban">
+              <div className="ban" data-edge>
                 <Text fw={600} size="sm">Машина {machine} без связи с {hhmm(m!.since)}</Text>
                 <Text size="sm">Сессией нельзя управлять, пока машина не вернётся. <Link to={`/machine/${machine}`}>Что известно о машине</Link></Text>
               </div>
             )}
-            {talk.more && <Button variant="subtle" size="xs" onClick={talk.loadMore} style={{ alignSelf: "center" }}>Раньше</Button>}
+            {!talk.loading && !talk.error && (
+              talk.older === "loading" ? <div className="feed-edge" data-edge="loading"><Loader size={12} /> загружаю раньше</div>
+              : talk.older !== "idle" ? <div className="feed-edge" data-edge="failed" title={talk.older.failed}>не загрузилось · <button type="button" className="linkbtn" onClick={talk.loadMore}>повторить</button></div>
+              : !talk.more && items.length > 0 && <div className="feed-edge" data-edge="start">начало разговора</div>
+            )}
             <FeedEnvProvider value={env}>
               {/* история отказала — слова отказа на её месте; что пришло живой лентой, стоит под ними */}
               {talk.loading ? <Loader size="sm" style={{ alignSelf: "center" }} /> : talk.error ? <Failed error={talk.error} /> : !items.length && live && <Text size="sm" className="muted" ta="center">Сообщений пока нет</Text>}

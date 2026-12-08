@@ -166,7 +166,9 @@ describe("разговор копии", () => {
     expect(talk.records[1]).toMatchObject({ kind: "in", text: "Продолжай с подвала", seq: 2 });
     page(<Conversation callsign={copy} />, `/work/${copy}`);
     const mark = (await screen.findByText("Копия разговора")).closest(".sysline")!;
-    const rows = [...document.querySelector(".feed-in")!.children];
+    // над первой строкой — только край ленты: «начало разговора»
+    const [edge, ...rows] = [...document.querySelector(".feed-in")!.children];
+    expect(edge!.getAttribute("data-edge")).toBe("start");
     expect(rows[0]).toBe(mark);
     expect(rows[1]!.textContent).toContain("Продолжай с подвала");
   });

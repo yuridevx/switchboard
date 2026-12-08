@@ -193,6 +193,92 @@ describe("лента страницы по местам записей", () => {
   });
 });
 
+describe("страница раньше", () => {
+  const talkAt = (callsign: string) => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/work/${callsign}`]}><Routes><Route path="/work/:c" element={<Conversation callsign={callsign} />} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+  };
+  const earlier = () => asked("session.history").filter((i) => i.before !== undefined).map((i) => i.before);
+  /** запросы страницы раньше, которые ждут ответа: тест отпускает их сам */
+  let held: Array<{ go(): void; fail(): void }>;
+  const hold = () => {
+    held = [];
+    stub = (name, input, real) => (name === "session.history" && input.before !== undefined
+      ? new Promise((ok, no) => held.push({ go: () => ok(real()), fail: () => no(new Error("ClickHouse не ответил")) }))
+      : real());
+  };
+
+  // чьё: слово владельца 8 дек. — тикет «автоподгрузка истории»: «один запрос за раз, без повторов при дрожании прокрутки»
+  it("один запрос за раз: пока страница раньше идёт, новые просьбы не уходят; пришла — встала перед лентой без повторов и дыр", async () => {
+    await grow(200);
+    hold();
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(121, 200)));
+    expect(result.current).toMatchObject({ more: true, older: "idle" });
+    act(() => { for (let i = 0; i < 5; i++) result.current.loadMore(); });
+    expect(result.current.older).toBe("loading");
+    act(() => result.current.loadMore());
+    expect(earlier()).toEqual([121]);
+    await act(() => ask(Promise.resolve(held[0]!.go())));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(41, 200)));
+    expect(result.current).toMatchObject({ more: true, older: "idle" });
+    expect(earlier()).toEqual([121]);
+  });
+
+  it("страница раньше не загрузилась: отказ словами, сам запрос не повторяется; повтор — по просьбе", async () => {
+    await grow(120);
+    hold();
+    const { result } = renderHook(() => useTalk(C));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(41, 120)));
+    act(() => result.current.loadMore());
+    await act(async () => held[0]!.fail());
+    await waitFor(() => expect(result.current.older).toEqual({ failed: "ClickHouse не ответил" }));
+    expect(places(result.current.events)).toEqual(range(41, 120));
+    expect(earlier()).toEqual([41]);
+    act(() => result.current.loadMore());
+    await act(() => ask(Promise.resolve(held[1]!.go())));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 120)));
+    expect(result.current).toMatchObject({ more: false, older: "idle" });
+  });
+
+  // лента у верха (в тесте окно выше содержимого): страницы идут сами, по одной, до начала разговора
+  it("лента у верха читает страницы раньше сама, по одной, с индикатором; у начала разговора — метка, запросов больше нет", async () => {
+    await grow(200);
+    hold();
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    talkAt(C);
+    await waitFor(() => expect(earlier()).toEqual([121]));
+    expect(document.querySelector('[data-edge="loading"]')?.textContent).toContain("загружаю раньше");
+    // дрожание прокрутки, пока страница идёт: второй запрос не уходит
+    for (let i = 0; i < 5; i++) fireEvent.scroll(document.querySelector(".feed")!);
+    expect(earlier()).toEqual([121]);
+    await act(async () => held[0]!.go());
+    await waitFor(() => expect(earlier()).toEqual([121, 41]));
+    expect(held).toHaveLength(2);
+    await act(async () => held[1]!.go());
+    await waitFor(() => expect(document.querySelector('[data-edge="start"]')?.textContent).toBe("начало разговора"));
+    for (let i = 0; i < 5; i++) fireEvent.scroll(document.querySelector(".feed")!);
+    expect(earlier()).toEqual([121, 41]);
+    expect(screen.queryByText("Раньше")).toBeNull();
+  });
+
+  it("страница раньше не загрузилась: «не загрузилось · повторить» на краю ленты, прокрутка запрос не повторяет, кнопка — повторяет", async () => {
+    await grow(120);
+    hold();
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    talkAt(C);
+    await waitFor(() => expect(earlier()).toEqual([41]));
+    await act(async () => held[0]!.fail());
+    await waitFor(() => expect(document.querySelector('[data-edge="failed"]')?.textContent).toBe("не загрузилось · повторить"));
+    for (let i = 0; i < 5; i++) fireEvent.scroll(document.querySelector(".feed")!);
+    expect(earlier()).toEqual([41]);
+    fireEvent.click(screen.getByText("повторить"));
+    expect(earlier()).toEqual([41, 41]);
+    await act(async () => held[1]!.go());
+    await waitFor(() => expect(document.querySelector('[data-edge="start"]')).toBeTruthy());
+  });
+});
+
 describe("история отказала", () => {
   const talkAt = (callsign: string) => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -49,7 +49,7 @@ beforeEach(async () => {
 afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
 
 const session = (c: string): SessionRow => mock.state.sessions[c]!;
-const fakeTalk = (): Talk => ({ view: {} as never, events: [], loading: false, error: null, more: false, loadMore() {}, send: vi.fn(async () => true), cancel: vi.fn(async () => null), resend() {}, drop() {}, asides: [], aside: vi.fn(), dropAside() {} });
+const fakeTalk = (): Talk => ({ view: {} as never, events: [], loading: false, error: null, more: false, older: "idle", loadMore() {}, send: vi.fn(async () => true), cancel: vi.fn(async () => null), resend() {}, drop() {}, asides: [], aside: vi.fn(), dropAside() {} });
 
 describe("ввод: вложения и возврат текста", () => {
   it("картинка до отправки видна превью, документ — именем; крестик убирает вложение", async () => {

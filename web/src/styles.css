@@ -89,7 +89,7 @@ body { overflow: hidden; }
 .conv { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .conv + .conv, .insp { border-left: 1px solid var(--line); }
 .insp { background: var(--surface); min-height: 0; display: flex; flex-direction: column; }
-.feed { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px 8px; }
+.feed { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: 18px 22px 8px; }
 .feed-in { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
 .me { align-self: flex-end; max-width: 86%; background: var(--surface-2); border-radius: 12px 12px 3px 12px; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .peer { border-left: 3px solid var(--st-busy); padding: 4px 0 4px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -116,6 +116,8 @@ body { overflow: hidden; }
 .tool-body pre { margin: 0; font-family: var(--mantine-font-family-monospace); font-size: 12px; background: var(--surface-2); padding: 8px 10px; border-radius: 6px; overflow: auto; max-height: 320px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool-body pre.diff-old { background: var(--st-failed-weak); }
 .tool-body pre.diff-new { background: var(--st-idle-weak); }
+/* край ленты: идёт страница раньше, она не загрузилась или это начало разговора */
+.feed-edge { color: var(--muted); font-size: 12.5px; display: flex; gap: 6px; align-items: center; justify-content: center; min-height: 22px; }
 .sysline { color: var(--muted); font-size: 12.5px; display: flex; gap: 6px; align-items: center; }
 .turn-end { color: var(--muted); font-size: 12px; border-top: 1px dashed var(--line); padding-top: 8px; }
 .ban { border-radius: 8px; padding: 9px 12px; background: var(--st-waiting-weak); }

@@ -1,0 +1,36 @@
+// Якорь ленты: строка у верха окна и её сдвиг от верха. Высота над окном изменилась — вставилась страница истории,
+// раскрылась строка, догрузилась картинка — окно встаёт так, чтобы якорь остался на месте. Якорение самого браузера
+// у ленты выключено (overflow-anchor: none): в Safari его нет, а два механизма спорили бы.
+
+/** el — строка ленты; off — её верх от верха окна при прокрутке scroll; height — высота содержимого на тот момент: по ней окно держится, если строки уже нет. */
+export type Anchor = { el: Element; off: number; scroll: number; height: number };
+
+/** Края ленты — индикатор истории и плашка машины — стоят над строками и якорем не бывают: страница встаёт между ними и первой строкой. */
+const edge = (el: Element) => el.hasAttribute("data-edge");
+
+/** Первая строка, чей низ ниже верха окна: строки идут сверху вниз — поиск делением пополам. */
+export function mark(box: HTMLElement, rows: Element): Anchor | null {
+  const top = box.getBoundingClientRect().top;
+  const all = rows.children;
+  let lo = 0, hi = all.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (all[mid]!.getBoundingClientRect().bottom > top) hi = mid;
+    else lo = mid + 1;
+  }
+  while (lo < all.length && edge(all[lo]!)) lo++;
+  const el = all[lo];
+  return el ? { el, off: el.getBoundingClientRect().top - top, scroll: box.scrollTop, height: box.scrollHeight } : null;
+}
+
+/** Вернуть якорь на его место. Где строке быть, известно и после прокрутки: прежний сдвиг минус пройденное окном; что сверх того — выросло
+ *  над ней, на это окно и сдвигается. Строки уже нет — на сколько выросло содержимое. Меньше пикселя — дробь прокрутки, а не сдвиг. */
+export function hold(box: HTMLElement, a: Anchor): void {
+  const moved = a.el.isConnected
+    ? a.el.getBoundingClientRect().top - box.getBoundingClientRect().top - (a.off - (box.scrollTop - a.scroll))
+    : box.scrollHeight - a.height;
+  if (Math.abs(moved) >= 1) box.scrollTop += moved;
+}
+
+/** До верха ленты осталось меньше полутора окон: пора читать страницу раньше. */
+export const nearTop = (box: HTMLElement): boolean => box.scrollTop < box.clientHeight * 1.5;
