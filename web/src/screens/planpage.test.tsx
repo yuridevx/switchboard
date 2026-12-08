@@ -348,20 +348,20 @@ describe("экран «План»: оплата", () => {
     expect(cal("chatgpt/team@example.com")!.querySelector("[data-mark]")).toBeNull();
   });
 
-  it("12 · сумма платежа — из счёта ресурса: у 5x — $100, у 10x — $200; тариф в подписи счёта — Max 5x и Max 10x", async () => {
+  it("12 · сумма у шага «10x» — прошлый платёж за 10x из счёта ресурса: $200; у аккаунта на 5x суммы у знака нет — счёт 5x цену повышения не называет; тариф в подписи счёта — Max 5x и Max 10x", async () => {
     page();
     await drawn();
-    const all = await plans(), span = spanOf("week", 0);
-    const due = (tier: string) => all.find((p) => p.kind === CLAUDE && p.bill?.tier === tier && ten(p) !== undefined && ten(p)! < span.to && (ten(p)! >= span.from || ten(p)! <= Date.now()));
-    for (const [tier, sum] of [["5x", "$100"], ["10x", "$200"]] as const) {
-      const p = due(tier);
-      if (!p) continue;
-      expect(mark(p.account, "10x")!.getAttribute("aria-label")).toContain(`${resourceLabel(p.account)} · повысить до 10x ${sum}`);
+    fireEvent.click(screen.getByRole("radio", { name: "5 недель" }));
+    await waitFor(() => expect(days()).toHaveLength(35));
+    const span = spanOf("month", 0), all = (await ask(strategyGet, span)).accounts;
+    const due = (tier: string) => all.find((p) => p.kind === CLAUDE && p.bill?.tier === tier && ten(p) !== undefined && ten(p)! < span.to && ten(p)! > Date.now())!;
+    for (const [tier, sum] of [["5x", ""], ["10x", " $200"]] as const) {
+      const p = due(tier), word = `${resourceLabel(p.account)} · повысить до 10x${sum}`;
+      await waitFor(() => expect(mark(p.account, "10x")).toBeTruthy());
+      expect(mark(p.account, "10x")!.getAttribute("aria-label")!.split("\n")[0]).toBe(word);
       fireEvent.click(mark(p.account, "10x")!);
-      await waitFor(() => expect(info().querySelector("b")?.textContent).toBe(`${resourceLabel(p.account)} · повысить до 10x ${sum}`));
+      await waitFor(() => expect(info().querySelector("b")?.textContent).toBe(word));
     }
-    // хотя бы один платёж в отрезке у мока есть — иначе проверка пуста
-    expect(due("5x") ?? due("10x")).toBeTruthy();
     for (const [name, word] of [[E("night"), "Max 5x"], [E("work"), "Max 10x"]] as const) {
       fireEvent.click(paidWord(name)!);
       await waitFor(() => expect(info().querySelector("[data-bill]")?.textContent).toContain(` · ${word} · `));

@@ -37,6 +37,7 @@ const TELL_STEP: Record<PlanStep["tier"], string> = {
   "5x": "Здесь кончается оплаченный 10x: последнюю неделю его лимита надо выжечь к этому часу. Купить 5x и сразу нажать кенсел: у 5x свой счётчик недели, аккаунт работает на нём до повышения.",
   "10x": "Повысить до 10x и сразу нажать кенсел: остаток 5x идёт в зачёт. Час стоит за 36 часов до сброса недели, идущей после той, где кончился прежний 10x: первая неделя нового месяца успевает сгореть целиком, и за месяц выходит шесть недель лимита.",
 };
+const sumOf = (p?: PlanAccount) => (p?.bill?.tier === "10x" ? ` ${money(p.bill.amount, p.bill.currency)}` : "");
 /** Что сделать в час шага. */
 const STEP: Record<PlanStep["tier"], string> = { "5x": "купить 5x", "10x": "повысить до 10x" };
 const TELL_PAID = "Срок называет счёт — днём конца его периода — или час платежа: тогда оплачено до того же числа следующего месяца.";
@@ -115,7 +116,8 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
         </div>
         {rows.map(({ c, p }) => {
           const who = resourceLabel(c.name), bars = barRows(c), cancel = c.kind === CLAUDE;
-          const sum = p?.bill ? ` ${money(p.bill.amount, p.bill.currency)}` : "";
+          /** ориентир суммы шага «10x» — прошлый платёж за 10x; счёт 5x цену повышения не называет */
+          const sum = sumOf(p);
           return (
             <div key={c.name} className={`cal-row${sel?.account === c.name ? " sel" : ""}`} data-account={c.name} data-kind={c.kind}>
               <span className="cal-name">
@@ -162,7 +164,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
           <><b>{resourceLabel(sel.account)} · продление подписки</b><span className="cal-info-when">{whenWord(sel.to)}{sel.to > now ? ` · через ${leftWord(sel.to, now)}` : ""}</span><span>{TELL_RENEW}</span></>
         ) : sel?.kind === "step" && sel.tier ? (
           <>
-            <b>{resourceLabel(sel.account)} · {STEP[sel.tier]}{sel.tier === "10x" && selRow?.p?.bill ? ` ${money(selRow.p.bill.amount, selRow.p.bill.currency)}` : ""}</b>
+            <b>{resourceLabel(sel.account)} · {STEP[sel.tier]}{sel.tier === "10x" ? sumOf(selRow?.p) : ""}</b>
             <span className="cal-info-when">{sel.to <= now ? "пора" : `${whenWord(sel.to)} · через ${leftWord(sel.to, now)}`} · кенсел сразу</span>
             {admin && selRow && <Button size="compact-xs" data-act="paid-now" onClick={() => (onPaid(selRow.c, Date.now(), sel.tier!), setSel(null))}>Оплатил и отменил</Button>}
             {selRow && paidForm(selRow.c, [sel.tier])}
