@@ -1,7 +1,7 @@
 // Эталоны машины (дизайн «Файлы сессии», 5–14, 23, 24): номер эталона — номер теста. Хранилище — локальный сервер, служба файлов — подделка стенда.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -427,6 +427,56 @@ describe("файлы: тикет, история, предел", () => {
     expect(journal("site_publish").at(-1)).toMatchObject({ hashed: 3, sent: 0 });
   });
 
+  // находки совета 8 дек. о записи хэшей, по которой повтор продолжает выкладку
+  it("файл подменён между попытками при тех же размере и дате правки: повтор хэширует его заново и выкладывает новое содержимое", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    await storage(st);
+    await st.open("site");
+    write(st.dir, "out/site/index.html", "<h1>Отчёт</h1>");
+    write(st.dir, "out/site/site.css", "h1 { color: teal }");
+    // дата правки — из архива сборки, а не время записи на диск
+    const css = join(st.dir, "out/site/site.css"), built = new Date("2026-12-01T10:00:00Z");
+    utimesSync(css, built, built);
+    const was = statSync(css);
+    const put = st.services.handlers["files.put"]!;
+    st.services.handlers["files.put"] = (f) => (st!.clock.advance(CALL_MS), put(f));
+    expect(await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).toMatchObject({ ok: false, error: "timeout" });
+    // распаковка сборки с сохранёнными датами: на месте файла — другой, того же размера и с той же датой правки
+    write(st.dir, "next.css", "h1 { color: navy }");
+    utimesSync(join(st.dir, "next.css"), built, built);
+    renameSync(join(st.dir, "next.css"), css);
+    expect({ size: statSync(css).size, mtimeMs: statSync(css).mtimeMs }).toEqual({ size: was.size, mtimeMs: was.mtimeMs });
+    st.services.handlers["files.put"] = put;
+    expect((await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).ok).toBe(true);
+    expect(journal("site_publish")).toMatchObject([{ files: 2, hashed: 1 }]);
+    expect((st.services.of("sites.put")[0] as any).files.map((x: { hash: string }) => x.hash)).toEqual([sha("<h1>Отчёт</h1>"), sha("h1 { color: navy }")]);
+  });
+
+  it("брошенная выкладка не копит посчитанное: у сессии одна запись — её заменяет выкладка другой папки и уносит сессия", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    await storage(st);
+    await st.open("site");
+    for (const dir of ["a", "b", "c"]) write(st.dir, `${dir}/index.html`, `<h1>${dir}</h1>`);
+    const put = st.services.handlers["files.put"]!;
+    const late = (f: Record<string, unknown>) => (st!.clock.advance(CALL_MS), put(f));
+    // три выкладки из разных папок не уложились в предел и брошены: посчитанное осталось только у последней
+    for (const dir of ["a", "b", "c"]) {
+      st.services.handlers["files.put"] = late;
+      expect(await st.request("site.publish", { to: CS, dir, name: dir }, CS)).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("хэшей посчитано 1") });
+    }
+    st.services.handlers["files.put"] = put;
+    for (const dir of ["c", "a", "b"]) expect((await st.request("site.publish", { to: CS, dir, name: dir }, CS)).ok).toBe(true);
+    expect(journal("site_publish").map((l) => [l.site, l.hashed])).toEqual([["c", 0], ["a", 1], ["b", 1]]);
+    // сессии больше нет — её записи тоже: сессия под тем же именем считает хэши заново
+    st.services.handlers["files.put"] = late;
+    expect(await st.request("site.publish", { to: CS, dir: "a", name: "a" }, CS)).toMatchObject({ ok: false, error: "timeout" });
+    expect((await st.request("session.remove", { to: CS })).ok).toBe(true);
+    await st.open("site");
+    st.services.handlers["files.put"] = put;
+    expect((await st.request("site.publish", { to: CS, dir: "a", name: "a" }, CS)).ok).toBe(true);
+    expect(journal("site_publish").at(-1)).toMatchObject({ site: "a", hashed: 1 });
+  });
+
   it("срок предела вышел, пока служба отвечала, а загружать нечего: отказ называет шаг, сайт не записан", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);
@@ -452,7 +502,8 @@ describe("файлы: тикет, история, предел", () => {
     const late = st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS);
     await until(() => store.hung.includes(sha("h1 { color: teal }")), "второй файл висит в хранилище");
     await st.clock.due(CALL_MS);
-    expect(await late).toMatchObject({ ok: false, error: "timeout" });
+    // срок вышел внутри загрузки в хранилище — та же подсказка о продолжении, что у срока на любом другом шаге
+    expect(await late).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("повторите выкладку: она продолжит с этого места") });
     expect(store.puts).toEqual([sha("<h1>Отчёт</h1>")]);
     expect(st.services.of("sites.put")).toHaveLength(0);
     // повтор: первый файл уже в хранилище — грузится только недостающий

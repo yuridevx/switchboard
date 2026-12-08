@@ -48,10 +48,13 @@ export function make(): Module {
     if (within.aborted) refuse(within.reason, step);
   };
 
-  /** Хэши файлов папки сайта, посчитанные выкладкой, которая не дошла до конца: папка → файл → размер, время правки и хэш.
+  /** Хэши файлов папки сайта, посчитанные выкладкой, которая не дошла до конца: сессия → её папка, в ней файл → отметка файла и хэш.
    *  Выкладка, не уложившаяся в предел, повтором продолжает с этого места, а не хэширует заново: большой сайт выкладывается за несколько запросов.
-   *  Запись годна, пока размер и время правки файла те же; выложенный сайт свои записи снимает. */
-  const hashed = new Map<string, Map<string, { size: number; mtimeMs: number; hash: string }>>();
+   *  Запись у сессии одна: её снимает выложенный сайт, заменяет выкладка другой папки и уносит с собой сессия. */
+  const hashed = new Map<string, { root: string; seen: Map<string, { stamp: string; size: number; hash: string }> }>();
+  /** Отметка файла, пока она та же, хэш годен: размер, время правки, время смены и номер файла. Время правки ставит и тот, кто пишет файл
+   *  (распаковка с сохранёнными датами), время смены и номер — только ОС: подменённый файл при тех же размере и дате хэшируется заново. */
+  const stampOf = (f: { size: number; mtimeMs: number; ctimeMs: number; ino: number }) => `${f.size}:${f.mtimeMs}:${f.ctimeMs}:${f.ino}`;
 
   /** Отправить и поднять сайт можно только от себя. */
   function own(to: string, ctx: Ctx): SessionApi {
@@ -193,6 +196,7 @@ export function make(): Module {
     start(h) {
       host = h;
     },
+    on: { removed: (callsign) => void hashed.delete(callsign) },
     api: { put, attach: (...a) => attach(...a).catch(onDisk), take: (...a) => take(...a).catch(onDisk) } satisfies FilesApi,
     requests: {
       async "file.send"({ to, path, title }: { to: string; path: string; title?: string }, ctx: Ctx) {
@@ -210,8 +214,9 @@ export function make(): Module {
         const t0 = host.clock.now();
         const root = pathOf(s, dir);
         if (!existsSync(join(root, "index.html"))) throw new Refusal("no_index", `${dir}: в папке нет index.html`);
-        const seen = hashed.get(root) ?? new Map<string, { size: number; mtimeMs: number; hash: string }>();
-        hashed.set(root, seen);
+        const kept = hashed.get(to);
+        const seen = kept?.root === root ? kept.seen : new Map<string, { stamp: string; size: number; hash: string }>();
+        hashed.set(to, { root, seen });
         // обход, хэширование, загрузка и запись сайта — одно действие под одним пределом и сигналом остановки: остановка — между каталогами,
         // между кусками файла и перед записью сайта. Сделанное до предела остаётся: хэши — в seen, содержимое — в хранилище
         const { found, files, fresh, sent, at, url, notes } = await limited(ctx.signal, async (within) => {
@@ -220,13 +225,13 @@ export function make(): Module {
           const files: Array<{ path: string; hash: string; size: number }> = [];
           let fresh = 0;
           for (const { path, file } of found.files) {
-            const { size: was, mtimeMs } = await stat(file);
+            const stamp = stampOf(await stat(file));
             alive(within, "хэширование файлов сайта");
             let known = seen.get(file);
-            if (!known || known.size !== was || known.mtimeMs !== mtimeMs) {
+            if (known?.stamp !== stamp) {
               let size = 0;
               const hash = await fileHash(file, (chunk) => (alive(within, "хэширование файлов сайта"), (size += chunk.length)));
-              seen.set(file, (known = { size, mtimeMs, hash }));
+              seen.set(file, (known = { stamp, size, hash }));
               fresh++;
             }
             byHash.set(known.hash, { path, file, size: known.size });
@@ -248,7 +253,7 @@ export function make(): Module {
           if (!(e instanceof Refusal) || e.word !== "timeout") throw e;
           throw new Refusal(e.word, `${e.why} — повторите выкладку: она продолжит с этого места (хэшей посчитано ${seen.size}, загруженное — в хранилище)`);
         });
-        hashed.delete(root);
+        hashed.delete(to);
         const size = files.reduce((n, f) => n + f.size, 0);
         ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, dirs: found.dirs, size, hashed: fresh, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
         return { url, files: files.length, size, ...at, notes };
