@@ -277,6 +277,29 @@ describe("страница раньше", () => {
     await act(async () => held[1]!.go());
     await waitFor(() => expect(document.querySelector('[data-edge="start"]')).toBeTruthy());
   });
+
+  // чьё: находка совета 8 дек. — лента смотрела только за высотой строк: окно сжималось под полем ввода, и низ уходил под него
+  it("окно ленты стало ниже — поле ввода выросло, встала клавиатура телефона: лента у низа остаётся у низа", async () => {
+    await grow(20);
+    const watched: Array<{ on: Element[]; changed(): void }> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      on: Element[] = [];
+      constructor(public changed: () => void) { watched.push(this); }
+      observe(el: Element) { this.on.push(el); }
+      disconnect() {}
+    });
+    talkAt(C);
+    const feed = await waitFor(() => document.querySelector<HTMLElement>(".feed")!);
+    await waitFor(() => expect(document.querySelectorAll(".feed-in > *").length).toBeGreaterThan(5));
+    const seen = watched.find((w) => w.on.includes(feed));
+    expect(seen, "за высотой окна ленты никто не смотрит").toBeTruthy();
+    // окно стало ниже на 300: до низа содержимого теперь 300
+    let top = 1400;
+    Object.defineProperties(feed, { scrollHeight: { get: () => 2000 }, clientHeight: { get: () => 300 }, scrollTop: { get: () => top, set: (v: number) => void (top = Math.min(v, 1700)) } });
+    act(() => seen!.changed());
+    expect(top).toBe(1700);
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("история отказала", () => {

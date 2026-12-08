@@ -405,6 +405,8 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   useEffect(() => {
     const seen = new ResizeObserver(() => settle.current());
     seen.observe(rows.current!);
+    // и само окно ленты: поле ввода выросло или встала клавиатура телефона — окно стало ниже, а низ ленты должен остаться над полем
+    seen.observe(box.current!);
     return () => seen.disconnect();
   }, []);
   // куда встаёт открытая лента, по порядку: на первый неотвеченный вопрос сессии (он карточками в конце ленты); иначе на место,
