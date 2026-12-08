@@ -34,6 +34,22 @@ jobs:
               - 'tools/test/**'
               - '.github/workflows/ci.yml'
 
+  probe:
+    name: проба · 20 повторов · windows
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: keeper/go.mod
+          cache-dependency-path: keeper/go.sum
+      - run: go test -run "TestShellConcurrentRunsKeepOutput|TestShellRunEndsWhileBackgroundChildHoldsOutput" -count 20 -timeout 20m -v .
+        working-directory: keeper
+
   part:
     name: ${{ matrix.part }} · ${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}
     strategy:
