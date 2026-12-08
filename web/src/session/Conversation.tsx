@@ -449,10 +449,11 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
                 <Text size="sm">Сессией нельзя управлять, пока машина не вернётся. <Link to={`/machine/${machine}`}>Что известно о машине</Link></Text>
               </div>
             )}
-            {!talk.loading && !talk.error && (
+            {/* край ленты стоит и над словами отказа истории: недочитанный разрыв не отнимает страницу раньше и её «повторить» */}
+            {!talk.loading && (
               talk.older === "loading" ? <div className="feed-edge" data-edge="loading"><Loader size={12} /> загружаю раньше</div>
               : talk.older !== "idle" ? <div className="feed-edge" data-edge="failed" title={talk.older.failed}>не загрузилось · <button type="button" className="linkbtn" onClick={talk.loadMore}>повторить</button></div>
-              : !talk.more && items.length > 0 && <div className="feed-edge" data-edge="start">начало разговора</div>
+              : !talk.error && !talk.more && items.length > 0 && <div className="feed-edge" data-edge="start">начало разговора</div>
             )}
             <FeedEnvProvider value={env}>
               {/* история отказала — слова отказа на её месте; что пришло живой лентой, стоит под ними */}

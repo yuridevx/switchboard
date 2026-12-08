@@ -277,6 +277,27 @@ describe("страница раньше", () => {
     await act(async () => held[1]!.go());
     await waitFor(() => expect(document.querySelector('[data-edge="start"]')).toBeTruthy());
   });
+
+  // чьё: находка совета 8 дек. — недочитанный разрыв прятал край ленты: отказ страницы раньше оставался без «повторить»
+  it("разрыв после подписки не дочитан, страница раньше отказала: край ленты стоит над словами отказа и повторяет запрос", async () => {
+    await grow(120);
+    hold();
+    // машина ушла на 125, а записей 121…125 у неё и у истории нет: разрыв не дочитывается
+    const paged = stub;
+    stub = (name, input, real) => (name === "session.watch" && input.after === 120 ? Promise.resolve({ seq: 125, gap: true }) : paged(name, input, real));
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    talkAt(C);
+    expect(await screen.findByText(/История разговора отстала от машины/)).toBeTruthy();
+    await waitFor(() => expect(earlier()).toEqual([41]));
+    expect(document.querySelector('[data-edge="loading"]')).toBeTruthy();
+    await act(async () => held[0]!.fail());
+    await waitFor(() => expect(document.querySelector('[data-edge="failed"]')?.textContent).toBe("не загрузилось · повторить"));
+    fireEvent.click(screen.getByText("повторить"));
+    expect(earlier()).toEqual([41, 41]);
+    await act(async () => held[1]!.go());
+    await waitFor(() => expect(document.querySelector("[data-edge]")).toBeNull());
+    expect(screen.getByText(/История разговора отстала от машины/)).toBeTruthy();
+  });
 });
 
 describe("история отказала", () => {
