@@ -22,7 +22,7 @@ import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 import { ModelPicker, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, leftAt } from "./addr.ts";
-import { type Anchor, hold, mark, nearTop } from "./anchor.ts";
+import { type Anchor, hold, mark, wantsOlder } from "./anchor.ts";
 import { type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 const isLive = (s: SessionRow) => s.state !== "stopped" && s.state !== "failed";
@@ -387,7 +387,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
     setStuck(true);
   };
   // Лента держит место: у низа — едет за новым; иначе строка у верха окна остаётся, где была, что бы ни выросло над ней.
-  // Потом — нужна ли страница раньше: до верха меньше полутора окон. Зовётся после каждой отрисовки ленты, смены её высоты и прокрутки.
+  // Потом — нужна ли страница раньше (wantsOlder). Зовётся после каждой отрисовки ленты, смены её высоты и прокрутки.
   const rows = useRef<HTMLDivElement>(null);
   const anchor = useRef<Anchor | null>(null);
   const wants = talk.more && talk.older === "idle" && !talk.loading;
@@ -399,7 +399,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
     if (stick.current) { if (!scrolled) el.scrollTop = el.scrollHeight; }
     else if (anchor.current) hold(el, anchor.current);
     anchor.current = mark(el, rows.current!);
-    if (wants && nearTop(el)) talk.loadMore();
+    if (wants && wantsOlder(el, stick.current)) talk.loadMore();
   };
   useLayoutEffect(() => settle.current(), [talk.events, talk.loading, talk.asides, talk.older, focus]);
   useEffect(() => {

@@ -32,5 +32,8 @@ export function hold(box: HTMLElement, a: Anchor): void {
   if (Math.abs(moved) >= 1) box.scrollTop += moved;
 }
 
-/** До верха ленты осталось меньше полутора окон: пора читать страницу раньше. */
-export const nearTop = (box: HTMLElement): boolean => box.scrollTop < box.clientHeight * 1.5;
+/** Пора читать страницу раньше: до верха ленты меньше полутора окон. Лента у низа (stuck) человеком не прокручена — она дочитывает, только
+ *  пока короче полутора окон: с такой от низа уже уходят, а дальше страницы читает прокрутка. Иначе разговор из свёрнутых ходов
+ *  на открытии читал бы страницу за страницей, пока не наберёт два с половиной окна. */
+export const wantsOlder = (box: HTMLElement, stuck: boolean): boolean =>
+  box.scrollTop < box.clientHeight * 1.5 && (!stuck || box.scrollHeight < box.clientHeight * 1.5);

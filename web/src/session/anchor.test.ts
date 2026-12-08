@@ -1,7 +1,7 @@
 // Якорь ленты: окно не прыгает, когда над ним растёт содержимое. Раскладки в тесте нет — её считает модель: строки с высотами
 // стоят столбцом, окно — прокрутка над ним. Настоящая раскладка — в живой проверке ленты в браузере.
 import { describe, expect, it } from "vitest";
-import { type Anchor, hold, mark, nearTop } from "./anchor.ts";
+import { type Anchor, hold, mark, wantsOlder } from "./anchor.ts";
 
 const VIEW = 600;
 /** Лента-модель: окно высотой VIEW и столбец строк; верх строки — сумма высот над ней минус прокрутка. */
@@ -93,8 +93,30 @@ describe("якорь ленты", () => {
   it("страница раньше нужна, когда до верха меньше полутора окон", () => {
     const f = feed(heights(80));
     f.box.scrollTop = VIEW * 1.5 + 1;
-    expect(nearTop(f.box)).toBe(false);
+    expect(wantsOlder(f.box, false)).toBe(false);
     f.box.scrollTop = VIEW * 1.5 - 1;
-    expect(nearTop(f.box)).toBe(true);
+    expect(wantsOlder(f.box, false)).toBe(true);
+  });
+
+  // чьё: находка совета 8 дек. — разговор из свёрнутых ходов на открытии читал страницы подряд, пока лента не наберёт 2,5 окна
+  it("открытая лента у низа дочитывает страницы, пока короче полутора окон; дальше — когда человек ушёл от низа", () => {
+    const PAGE = 100; // страница истории из одних вызовов инструментов сворачивается в строку
+    const open = (stuck: (f: ReturnType<typeof feed>) => boolean) => {
+      const f = feed([PAGE]);
+      let asked = 0;
+      for (; asked < 50 && wantsOlder(f.box, stuck(f)); asked++) {
+        f.rows.prepend(f.row(PAGE));
+        f.box.scrollTop = f.box.scrollHeight;
+      }
+      return { f, asked };
+    };
+    // без правила низа лента читала бы до 2,5 окна: 15 строк, 14 запросов
+    expect(open(() => false).asked).toBe(14);
+    const { f, asked } = open(() => true);
+    expect(asked).toBe(8);
+    expect(f.box.scrollHeight).toBe(VIEW * 1.5);
+    // человек ушёл от низа: прокрутка читает дальше
+    f.box.scrollTop -= 200;
+    expect(wantsOlder(f.box, false)).toBe(true);
   });
 });
