@@ -66,17 +66,17 @@ export function tenHour(resets: number, end: number, now: number): number {
   return reset - BURN;
 }
 
-/** Фазы цикла оплаты Claude: end — конец 10x, ten — час следующего 10x. */
-type Cycle = { end: number; ten: number };
+/** Фазы цикла оплаты Claude: end — конец 10x, five — конец окон 5x, ten — час следующего 10x. */
+type Cycle = { end: number; five: number; ten: number };
 
 /** Недели окна на отрезке: сбросы идут от названного часа resets шагом в неделю — и в прошлое; каждая неделя, что задевает отрезок, — целиком.
- *  Час не назван — окон нет. cut — цикл оплаты Claude: недели 10x до конца 10x (последнюю режет он), от него до часа 10x — окна 5x, от часа 10x
- *  на месяц — прогноз 10x. Сетка сбросов прежняя, пока провайдер после платежа не назовёт час заново. */
+ *  Час не назван — окон нет. cut — цикл оплаты Claude: недели 10x до конца 10x (последнюю режет он), от него до конца 5x — окна 5x, от часа 10x
+ *  на месяц — прогноз 10x; между концом 5x и часом 10x окон нет. Сетка сбросов прежняя, пока провайдер после платежа не назовёт час заново. */
 export function weeks(resets: number | undefined, from: number, to: number, cut?: Cycle): PlanWindow[] {
   if (!resets || to <= from) return [];
   const a = nextReset(resets, from) - WEEK, b = nextReset(resets, to - 1);
   if (!cut) return lay(resets, a, b);
-  return [...lay(resets, a, Math.min(cut.end, b)), ...lay(resets, cut.end, cut.ten, "5x"), ...lay(resets, cut.ten, addMonth(cut.ten))].filter((w) => w.to > from && w.from < to);
+  return [...lay(resets, a, Math.min(cut.end, b)), ...lay(resets, cut.end, cut.five, "5x"), ...lay(resets, cut.ten, addMonth(cut.ten))].filter((w) => w.to > from && w.from < to);
 }
 
 /** Час сброса недели аккаунта Claude — сетка его цикла оплаты. */
@@ -85,12 +85,14 @@ const leadOf = (a: Resource): number | undefined => a.resets[barsOf(CLAUDE).find
 /** Цикл аккаунта Claude — из тарифа ресурса и «оплачено до»; запись подписки не читается. Конец 10x: у аккаунта на 10x — «оплачено до»;
  *  у аккаунта на 5x — начало его оплаченного периода, «оплачено до» минус месяц: 5x покупают сразу после конца 10x, прошлых записей план не хранит.
  *  Из счёта начало выходит концом дня покупки, из часа платежа — её часом: 5x, купленный в день сброса недели после сброса, не ставит шаг
- *  в неделю, где кончился 10x. Сетка — сбросы его полосы недели. Тарифа, срока или часа сброса нет — цикла нет. */
+ *  в неделю, где кончился 10x. Сетка — сбросы его полосы недели. Окна 5x идут до часа 10x; у аккаунта на 5x, чей шаг «10x» пропущен, —
+ *  до «оплачено до»: после него аккаунт не берут. Тарифа, срока или часа сброса нет — цикла нет. */
 function cycleOf(a: Resource, now: number): Cycle | undefined {
   const lead = leadOf(a);
   if (a.kind !== CLAUDE || !a.tier || !a.paid || !lead) return undefined;
   const end = a.tier === "5x" ? subMonth(a.paid) : a.paid;
-  return { end, ten: tenHour(lead, end, now) };
+  const ten = tenHour(lead, end, now);
+  return { end, five: a.tier === "5x" ? Math.min(ten, a.paid) : ten, ten };
 }
 
 /** Шаги цикла оплаты аккаунта Claude: на 10x — «5x» в конец 10x и «10x» в час следующего 10x; на 5x — один шаг «10x». Цикла нет — шагов нет. */
