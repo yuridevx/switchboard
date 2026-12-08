@@ -472,7 +472,20 @@ export function factoryHandlers(c: MockCtx): H {
     },
   });
 
-  const floors = [infra, research, botFloor, sbFloor];
+  /* ===== «Ферма POE2»: вставшие тикеты ждут человека — у дежурной, у разговора и у поста без сессии ===== */
+  const farmFloor = floor({
+    project: "farm", repo: "example/poe2-roles", commit: "7c1e0c7a", paused: false, seq: 400, next: {},
+    def: { project: "farm", call: [ME], posts: { duty: role("Дежурная", "2h"), op: role("Оператор окон", "2h"), watch: role("Надзор", "2h") }, on: [], kinds: [], places: [], tags: [], asks: [] },
+    fill: (add) => {
+      ["Выбор цели: какой порог урона считать победой?", "Маршрут акта 2: идти через пещеру?", "Флаконы: тратить ли на толпу?", "Сведение веток: чью правку брать?", "Журнал боя: хранить ли неделю?", "Окно игры зависло: перезапускать?", "Порог смертей на акт", "Замах Геонора: размечать вручную?", "Крафт: бюджет на оружие", "Самоцветы: менять связку?", "Двери: обход или ожидание?", "Счёт побед: с какого дня?", "Отход от толпы: радиус"].forEach((t, i) =>
+        add(301 + i, t, "duty", "stop", { session: "duty-2@hub", ran: "duty-2@hub", since: T - (3 + i) * HOUR, why: "нужен выбор человека" }));
+      add(320, "Отчёт по актам: какой формат?", undefined, "stop", { session: "chat@hub", since: T - 2 * HOUR, why: "нужен выбор человека" });
+      add(321, "Надзор: спор двух правок", "watch", "stop", { session: "watch-neon@hub", ran: "watch-neon@hub", since: T - 5 * HOUR, why: "решить спор может только человек" });
+      add(322, "Окна: лицензия второго окна", "op", "stop", { since: T - 9 * HOUR, why: "нужна оплата" });
+    },
+  });
+
+  const floors = [infra, research, botFloor, sbFloor, farmFloor];
   const own = (project: unknown) => {
     const f = floors.find((x) => x.project === (project ?? HOME));
     if (!f) throw new Refusal("no_factory", `у проекта ${String(project)} определения нет: его применяет factory_apply`);

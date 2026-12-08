@@ -1,22 +1,38 @@
 // «Работа»: сессии по проектам. Свои фильтры, список или доска, закрепление, свой порядок; строка переносится в другой проект мышью и пальцем.
-import { peopleList, projectRemove, projectSet, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { factoryGet, peopleList, projectRemove, projectSet, sessionUpdate, ticketList, type SessionRow, type Ticket } from "@sb/protocol";
 import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, Popover, SegmentedControl, Stack, Switch, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconCheck, IconChevronDown, IconChevronRight, IconDots, IconFilter, IconPencil, IconPin, IconPinFilled, IconPlus, IconTrash } from "@tabler/icons-react";
+import { useQueries } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { act } from "../api.ts";
-import { confirmDanger, Lamp, personWord, ROW_PARTS, SessionLine, useCall, useMyPrefs, useWide, type RowParts } from "../common.tsx";
+import { act, api } from "../api.ts";
+import { confirmDanger, Lamp, personWord, ROW_PARTS, rowMark, SessionLine, useCall, useMyPrefs, useWide, type RowParts } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { getLocal, useLocal } from "../lib/local.ts";
 import { clampSplit, useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
-import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, projectOf, reorder, rowsOf, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
+import { BUILTIN, type Filter, foldOf, groupsByMachine, groupsOf, holderOf, isLit, litOf, mapOf, NO_PROJECT, projectOf, reorder, rowsOf, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
 import { Conversation, pairKey, type Side } from "../session/index.ts";
 import { isMine, machineOfCall, useFleet } from "../store/fleet.ts";
+
+import { needsHuman } from "../lib/factory.ts";
+
+/** Вставшие тикеты проектов, которые ждут человека: по сессии, которая их вела. Тот же запрос, что у «Фабрики». */
+function useStuck(projects: string[]): Map<string, { by: Map<string, Ticket[]>; all: Ticket[] }> {
+  return useQueries({
+    queries: projects.map((project) => ({ queryKey: [ticketList.name, { project, state: "stop" }], queryFn: () => api.call(ticketList, { project, state: "stop" }), retry: false, refetchInterval: 30_000 })),
+    combine: (qs) => new Map(projects.map((project, i) => {
+      const all = (qs[i]?.data?.tickets ?? []).filter(needsHuman);
+      const by = new Map<string, Ticket[]>();
+      for (const t of all) if (t.session) (by.get(t.session) ?? (by.set(t.session, []), by.get(t.session)!)).push(t);
+      return [project, { by, all }];
+    })),
+  });
+}
 
 const askLine = (s: SessionRow) => (s.ask ? (s.ask.kind === "plan" ? "ждёт решения по плану" : s.ask.text) : s.wait ? `ждёт сброса лимита до ${new Date(s.wait).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}` : s.doing);
 const blank = (): Filter => ({ id: "f" + Date.now().toString(36), name: "", who: "all", states: [], projects: [], machines: [], pieces: [] });
@@ -115,7 +131,21 @@ export function Work() {
   const names = Object.fromEntries((people.data?.projects ?? []).map((p) => [p.id, p.name]));
   const groups = useMemo(() => (groupBy === "machine" ? groupsByMachine(rows) : groupsOf(picture, rows, projectOrder, names)), [rows, projectOrder.join(), people.data, groupBy]); // eslint-disable-line react-hooks/exhaustive-deps
   // строки группы деревом: пара — одной строкой, дочерние — под родителем; свёрнутый родитель держит своих потомков в своей строке
-  const trees = useMemo(() => new Map(groups.map((g) => [g.project, treeOf(picture, g.rows, nested, closed)])), [groups, nested, closed.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  // вставшая работа, которая ждёт человека, — у сессии, которая её вела
+  // спрашиваются только проекты с фабрикой: у остальных тикетов нет
+  const factories = useCall(factoryGet, {});
+  const withFactory = new Set((factories.data?.projects ?? []).map((x) => x.project));
+  const stuck = useStuck(groupBy === "project" ? groups.map((g) => g.project).filter((x) => withFactory.has(x)) : []);
+  const stuckKey = [...stuck].map(([k, v]) => k + v.all.map((t) => t.id).join()).join("|");
+  const me = picture.you?.person ?? "";
+  // строкой стоит то, что требует глаз: работает, ждёт, упала, с непрочитанным, закреплённая, открытая, со вставшей работой — и головы их веток
+  const [idleOpen, setIdleOpen] = useLocal<string[]>("work.idle", []);
+  const folds = useMemo(() => new Map(groups.map((g) => {
+    const st = stuck.get(g.project)?.by;
+    const fold = foldOf(picture, g.rows, (s) => isLit(s) || !!rowMark(s, me) || pins.includes(s.callsign) || s.callsign === callsign || !!st?.has(s.callsign));
+    return [g.project, { ...fold, tree: treeOf(picture, fold.rows, nested, closed), idleTree: treeOf(picture, fold.idle, nested, closed), map: mapOf(picture, g.rows) }];
+  })), [groups, nested, closed.join(), stuckKey, callsign, pins.join(), me]); // eslint-disable-line react-hooks/exhaustive-deps
+  const trees = useMemo(() => new Map(groups.map((g) => { const f = folds.get(g.project)!; return [g.project, [...f.tree, ...(idleOpen.includes(g.project) ? f.idleTree : [])]]; })), [folds, idleOpen.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = groups.flatMap((g) => (closed.includes(g.project) ? [] : trees.get(g.project)!));
   const flat = shown.map((r) => r.s.callsign);
   // строка, в которой стоит открытая сессия: своя, строка ведущего или строка свёрнутого родителя
@@ -166,6 +196,12 @@ export function Work() {
   const admin = !!picture.you?.admin;
   const offline = (s: SessionRow) => picture.machines[machineOfCall(s.callsign)]?.online === false;
   // свёрнутое — проект или родитель — показывает лампами, что в нём работает и ждёт человека
+  // клетка карты: цвет — состояние, красная — ждёт человека или держит вставшую работу; нажатие открывает сессию
+  const cell = (s: SessionRow, kind: string, stop?: boolean) => (
+    <Tooltip key={s.callsign} label={`${s.title ?? s.spec.name} · ${s.callsign.slice(0, s.callsign.indexOf("@"))}${stop ? " · стоит работа" : s.doing ? ` · ${s.doing}` : ""}`} openDelay={150}>
+      <button type="button" className={`cell ${kind} ${offline(s) ? "off" : stop ? "failed" : s.state}${s.callsign === callsign ? " sel" : ""}`} aria-label={s.callsign} onClick={() => open(s.callsign)} />
+    </Tooltip>
+  );
   const lamps = (hidden: SessionRow[]) => { const lit = litOf(hidden); return lit.length ? <span className="lamps">{lit.map((s) => <Lamp key={s.callsign} state={s.state} offline={offline(s)} />)}</span> : null; };
 
   return (
@@ -221,13 +257,24 @@ export function Work() {
             {groups.map((g, gi) => {
               const shut = closed.includes(g.project);
               const real = g.project !== NO_PROJECT && groupBy === "project";
+              const fold = folds.get(g.project)!;
               return (
                 <div key={g.project} data-drop-group={g.project}>
                   <div className="grp">
                     <button type="button" className="grp-name" aria-expanded={!shut} onClick={() => toggle(g.project)}>
                       {shut ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}<span className="trunc">{g.name}</span>
                     </button>
-                    {shut && lamps(g.rows)}
+                    {(() => {
+                      const human = stuck.get(g.project)?.all.length ?? 0;
+                      const wait = g.rows.filter((s) => s.state === "waiting" || s.state === "failed").length + human, run = g.rows.filter((s) => s.state === "busy" || s.state === "starting").length, idle = g.rows.filter((s) => s.state === "idle").length;
+                      return (
+                        <span className="tally" aria-label={`ждут вас ${wait}, работают ${run}, свободны ${idle}`}>
+                          {wait > 0 && <Tooltip label={human ? `Ждут вас: сессий ${wait - human}, вставших работ ${human}` : "Ждут вас"}><span className="n wait" role="button" onClick={() => human && real && go(`/factory/${g.project}`)}>{wait}</span></Tooltip>}
+                          {run > 0 && <Tooltip label="Работают"><span className="n run">{run}</span></Tooltip>}
+                          <Tooltip label="Свободны"><span className="n idle">{idle}</span></Tooltip>
+                        </span>
+                      );
+                    })()}
                     <span className="grp-acts">
                       <Tooltip label={groupBy === "machine" ? "Новая сессия на машине" : "Новая сессия в проекте"}><ActionIcon size="xs" variant="subtle" aria-label={`Новая сессия: ${g.name}`} onClick={() => go(newPath(groupBy === "machine" ? { machine: g.project.slice(1) } : real ? { project: g.project } : null))}><IconPlus size={13} /></ActionIcon></Tooltip>
                       {real && (
@@ -246,9 +293,27 @@ export function Work() {
                       )}
                     </span>
                   </div>
-                  {!shut && trees.get(g.project)!.map(({ s, depth, wing, kids, folded }) => {
+                  {/* карта проекта: клетка — сессия, ветка — рядом; есть, когда не каждая сессия стоит строкой */}
+                  {!shut && (fold.idle.length > 0 || fold.cells.size > 0) && (
+                    <div className="cellmap" aria-label={`Карта: ${g.name}`}>
+                      {fold.map.map((cl) => (
+                        <span key={cl[0]!.s.callsign} className="cluster">
+                          {cl.map(({ s, kind }) => cell(s, kind, stuck.get(g.project)?.by.has(s.callsign)))}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {!shut && [...fold.tree, null, ...(idleOpen.includes(g.project) ? fold.idleTree : [])].map((r) => {
+                    if (!r) return fold.idle.length ? (
+                      <button key="idle" type="button" className="idlefold" aria-expanded={idleOpen.includes(g.project)} onClick={() => setIdleOpen(idleOpen.includes(g.project) ? idleOpen.filter((x) => x !== g.project) : [...idleOpen, g.project])}>
+                        {idleOpen.includes(g.project) ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />} Свободны · {fold.idle.length}
+                      </button>
+                    ) : null;
+                    const { s, depth, wing, kids, folded } = r;
                     const pinned = pins.includes(s.callsign);
                     const mine = isMine(picture, s);
+                    const stops = stuck.get(g.project)?.by.get(s.callsign);
+                    const mates = fold.cells.get(s.callsign);
                     return (
                       <div key={s.callsign} className={`rowwrap${drag.dragging === s.callsign ? " dragging" : ""}`} data-drag-id={s.callsign} data-drag-group={g.project} onPointerDown={groupBy === "project" ? drag.onPointerDown(s.callsign) : undefined}>
                         {/* у родителя — шеврон: дочерние сворачиваются в его строку */}
@@ -257,11 +322,13 @@ export function Work() {
                             {folded ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                           </button>
                         )}
-                        <SessionLine s={s} depth={depth} wing={wing} lamps={folded && lamps(folded)} parts={parts} why={whyMine(picture, s, pins)} selected={s.callsign === held} onPick={() => open(s.callsign)} sub={<>
+                        <SessionLine s={s} depth={depth} wing={wing} lamps={<>{stops && <span className="stopmark" role="button" title={stops.map((t) => t.title).join("\n")} onClick={(e) => { e.stopPropagation(); go(stops.length === 1 ? `/factory/${g.project}/t/${stops[0]!.id}` : `/factory/${g.project}`); }}>стоп {stops.length}</span>}{folded && lamps(folded)}</>} parts={parts} why={whyMine(picture, s, pins)} selected={s.callsign === held} onPick={() => open(s.callsign)} sub={<>
                           {askLine(s) ? <> · {askLine(s)}</> : s.state === "failed" ? <> · {s.error ?? "сбой"}</> : null}
                           {!mine && <> <span className="chip">{personWord(s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : s.by)}</span></>}
                           {(s.spec.pieces?.length ?? 0) > 1 && <> <span className="chip mono">{s.spec.pieces!.join(" + ")}</span></>}
                         </>} />
+                        {/* свободные потомки строки — клетками у неё */}
+                        {mates && !folded && <div className="rowcells" style={{ paddingLeft: 40 + Math.min(depth, 4) * 18 }}>{mates.map((m, i) => cell(m, m.lead && mates[i - 1]?.callsign === m.lead ? "wing" : m.spec.wing ? "lead" : "one"))}</div>}
                         {/* закрепление: по наведению; на телефоне — в меню разговора, закреплённая помечена значком */}
                         {(wide || pinned) && (
                           <Tooltip label={pinned ? "Открепить" : "Закрепить"}>

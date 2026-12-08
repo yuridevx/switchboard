@@ -58,7 +58,7 @@ export function createMock(o: MockOptions = {}) {
 
   /* ===== Люди, проекты, машины ===== */
   const people: PersonRow[] = [
-    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research", "bot", "sb"], at: T - 40 * DAY },
+    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research", "bot", "sb", "farm"], at: T - 40 * DAY },
     { person: ANYA, name: "Аня", admin: false, projects: ["site"], at: T - 21 * DAY },
     { person: OLEG, name: "Олег", admin: false, projects: ["infra"], at: T - 9 * DAY },
   ];
@@ -68,6 +68,7 @@ export function createMock(o: MockOptions = {}) {
     { id: "research", name: "Исследования", members: [ME] },
     { id: "bot", name: "Бот", members: [ME] },
     { id: "sb", name: "Switchboard", members: [ME] },
+    { id: "farm", name: "Ферма POE2", members: [ME] },
   ];
   const machines: Record<string, MachineRow> = {
     laptop: { name: "laptop", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "Windows 11", keeper: true },
@@ -161,6 +162,38 @@ export function createMock(o: MockOptions = {}) {
   add(row("coders-2@server", "busy", "infra", { title: "Кодер служб", doing: "Гоняет проверки архива", last: T - 2 * MIN, pieces: ["base", "ops"] }));
   add(row("coders-3@server", "busy", "infra", { title: "Кодер служб", doing: "Пишет скрипт обновления", last: T - 1 * MIN, pieces: ["base", "ops"] }));
 
+  // большой проект: ферма из 88 сессий на одной машине — хозяева показателей, под ними пары, и сессии без ветки
+  const FARM: Array<[string, string, string[], string[]]> = [
+    ["boss", "Хозяин: бой с боссом", ["ib", "ii", "bi", "bi", "bi"], ["Урон по боссу в фазе", "Уклонение от удара", "Победы над Лахланном", "Ответ на фазу Геонора", "Смерти у босса в зажиме"]],
+    ["crowd", "Хозяин: бой с толпой", ["ii", "ib", "ii"], ["Выбор цели в толпе", "Выстрелы сквозь стену", "Отход от толпы"]],
+    ["power", "Хозяин: сила героя", ["ii", "ii", "ii", "bi"], ["Подбор самоцветов", "Крафт оружия", "Флаконы", "Дерево умений"]],
+    ["measure", "Хозяин: мера и журнал", ["ii", "bi", "bi"], ["Журнал боя", "Счёт смертей", "Время на акт"]],
+    ["marks", "Хозяин: разметка ударов", ["ii", "bi"], ["Разметка замахов", "Зоны на земле"]],
+    ["route", "Хозяин: маршрут акта", ["bi"], ["Маршрут первого акта"]],
+    ["move", "Хозяин: движение", ["ii", "ii"], ["Обход препятствий", "Двери и переходы"]],
+    ["build", "Хозяин: окна и сведение", ["ii", "ii"], ["Окна игры", "Сведение веток"]],
+  ];
+  const farmDoing = ["сводит правку в общую ветку", "ждёт конца прогона", "читает журнал боя", "гоняет прогон на акте 1", "пишет сторожа", "правит разметку"];
+  let fd = 0;
+  const farmRow = (c: string, st: string, title: string, r: Parameters<typeof row>[3] = {}) => add(row(`${c}@hub`, st === "b" ? "busy" : "idle", "farm", { title, cwd: "~/projects/poe2", last: T - (st === "b" ? 1 + (fd % 4) : 40 + ((fd * 37) % 500)) * MIN, ...(st === "b" ? { doing: farmDoing[fd++ % farmDoing.length]! } : {}), ...r }));
+  for (const [slug, title, pairs, names] of FARM) {
+    farmRow(slug, "i", title);
+    pairs.forEach((st, i) => {
+      const lead = `${slug}-${i + 1}`, wing = `${lead}-w`;
+      farmRow(lead, st[0]!, names[i]!, { by: `${slug}@hub` }).spec.wing = `${wing}@hub`;
+      farmRow(wing, st[1]!, `${names[i]}: проверка`, { by: `${lead}@hub`, lead: `${lead}@hub`, model: "claude-sonnet-5-5" });
+    });
+  }
+  farmRow("arch", "i", "Архитектор кода");
+  farmRow("arch-plan-1", "i", "План: журнал боя", { by: "arch@hub" });
+  farmRow("arch-plan-2", "b", "План: сведение веток", { by: "arch@hub" });
+  farmRow("chat", "i", "Разговор с владельцем");
+  ["Сводка за ночь", "Замер побед", "Отчёт по актам", "Список правок", "Снимки боя", "Вопросы к совету", "Сверка журнала"].forEach((t, i) => farmRow(`chat-${i + 1}`, "i", t, { by: "chat@hub" }));
+  ([["council-astra", "i", "Совет: Astra"], ["council-fable", "i", "Совет: Fable"], ["council-neon", "i", "Совет: Neon"], ["cto", "i", "СТО: процесс"], ["duty-1", "i", "Дежурная"], ["duty-2", "i", "Дежурная"], ["duty-3", "i", "Дежурная"],
+    ["judge-1", "i", "Судья прогонов"], ["judge-2", "i", "Судья прогонов"], ["judge-3", "b", "Судья прогонов"], ["lead", "i", "Ведущий фермы"], ["op-1", "i", "Оператор окон"], ["op-2", "i", "Оператор окон"], ["op-3", "b", "Оператор окон"], ["op-4", "b", "Оператор окон"],
+    ["probe-1", "i", "Испытатель"], ["probe-2", "i", "Испытатель"], ["probe-3", "i", "Испытатель"], ["probe-4", "i", "Испытатель"], ["scribe", "i", "Летописец"], ["tester-1", "b", "Тесты бота"], ["tester-2", "i", "Тесты бота"], ["watch-astra", "i", "Надзор: Astra"], ["watch-fable", "i", "Надзор: Fable"], ["watch-neon", "i", "Надзор: Neon"],
+  ] as const).forEach(([c, st, t]) => farmRow(c, st, t));
+
   /* ===== Разговоры ===== */
   /** Разговор сессии записями: место записи — её номер по порядку, как у ядра Host. Откат и очистка записей не убирают — их скрывает отметка. */
   const talks = new Map<string, TalkRecord[]>();
@@ -190,6 +223,7 @@ export function createMock(o: MockOptions = {}) {
     return events;
   };
   emit("site@laptop", [...siteTurn(T - 3 * HOUR, "Шапка ломается на телефоне: меню вылезает за край. Почини и приложи снимки."), say("Теперь то же для подвала: ссылки должны складываться в столбик.", T - 2 * MIN)]);
+  emit("boss@hub", shortTurn(T - 50 * MIN, "Кто сейчас ведёт правку по фазе Геонора?", "Правку ведёт пара boss-4@hub, проверяет её `boss-4-w@hub`.\n\nСведение — у arch-plan-2@hub. Вставшее по выбору цели лежит у дежурной duty-2@hub; сессии old-pair@hub уже нет."));
   emit("site-tests@laptop", [...shortTurn(T - 40 * MIN, "Подними тестовый стенд из свежей сборки.", "Стенд поднят на сборке 412. Адрес — `https://stand.example.com`."), say("Выложи на него сайт.", T - 7 * MIN), reply([text("Перед выкладкой уточню ветку.")], T - 6 * MIN)]);
   emit("docs@laptop", [...showTurn(T - 3 * HOUR, "docs@laptop", "Покажи, как страница получает файл с машины, и время ответа за сутки."), ...shortTurn(T - 2 * HOUR, "Что у нас написано про откат сборки?", "В разделе «Выпуски» одна строка: откат делается той же командой с прежним номером. Примера нет."), ...siteTurn(T - 50 * MIN, "Допиши раздел про выкладку: шаги, откат, пример команды.").slice(0, 1),
     reply([text("Дописал раздел «Выкладка»: три шага, откат и пример.\n\n```bash\nnpm run deploy -- prod 412   # выложить\nnpm run deploy -- prod 411   # откатить\n```\n\nПроверил ссылки в разделе — 14 из 14 открываются.")], T - 15 * MIN), done(T - 14 * MIN, 96_000)]);
@@ -425,7 +459,7 @@ export function createMock(o: MockOptions = {}) {
   ] as const).map(([msg, machine, agoMs, session, account, text]) => ({ at: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(session ? { session } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), text }));
   // режим канала сменил человек: строка службы ключей, значок — новый режим
   moves.push({ at: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", text: `work · обычные: первым · ${ME}` });
-  const prefs: Record<string, unknown> = { pins: ["site@laptop"], view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
+  const prefs: Record<string, unknown> = { pins: ["site@laptop"], projects: ["farm"], view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
   const ledger: LedgerEvent[] = [
     ["builds.deployed", "pult" + ME, undefined, "Сборка 412 назначена флоту", 3 * HOUR], ["host.updated", "@laptop", "laptop", "Host 411 → 412", 3 * HOUR - 2 * MIN], ["host.updated", "@server", "server", "Host 411 → 412", 3 * HOUR - 3 * MIN],
     ["machine.left", "@base2", "base2", "Машина ушла со связи", 3 * HOUR], ["session.failed", "@laptop", "laptop", "hotfix@laptop: процесс claude дважды вышел до готовности", 50 * MIN],

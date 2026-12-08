@@ -130,3 +130,73 @@ export function groupsByMachine(rows: SessionRow[]): Array<{ project: string; na
   }
   return [...by].map(([m, list]) => ({ project: "@" + m, name: m, rows: list })).sort((a, b) => a.name.localeCompare(b.name, "ru"));
 }
+
+/** Сессия «при деле»: работает, ждёт человека или упала. Свободная и стоящая — нет. */
+export const isLit = (s: SessionRow): boolean => s.state === "waiting" || s.state === "failed" || s.state === "busy" || s.state === "starting";
+
+/** Под кем сессия стоит в проекте: ведомый — под ведущим, дочерняя — под родителем; только если тот в этом же списке. */
+const upIn = (p: Picture, here: Set<string>, s: SessionRow): string | undefined => {
+  const u = s.lead && here.has(s.lead) ? s.lead : parentOf(p, s);
+  return u && u !== s.callsign && here.has(u) ? u : undefined;
+};
+
+/** Список проекта, в котором строками стоит только то, что требует глаз: hot-сессии и предки, под которыми они стоят.
+ *  Свободный потомок строки — клеткой у неё (cells); ветка, где hot нет никого, — в idle: её держит строка «Свободны». */
+export function foldOf(p: Picture, rows: SessionRow[], hot: (s: SessionRow) => boolean): { rows: SessionRow[]; cells: Map<string, SessionRow[]>; idle: SessionRow[] } {
+  const here = new Set(rows.map((s) => s.callsign));
+  const by = new Map(rows.map((s) => [s.callsign, s]));
+  const warm = new Set<string>();
+  for (const s of rows) {
+    if (!hot(s)) continue;
+    // hot греет всех своих предков: голова ветки стоит строкой, пока под ней есть дело
+    for (let c: string | undefined = s.callsign, n = 0; c && !warm.has(c) && n < 32; c = upIn(p, here, by.get(c)!), n++) warm.add(c);
+  }
+  const cells = new Map<string, SessionRow[]>();
+  const idle: SessionRow[] = [];
+  for (const s of rows) {
+    if (warm.has(s.callsign)) continue;
+    // ведомый тёплого ведущего уже виден в его строке
+    if (s.lead && warm.has(s.lead)) continue;
+    let a = upIn(p, here, s), n = 0;
+    while (a && !warm.has(a) && n++ < 32) a = upIn(p, here, by.get(a)!);
+    if (a) (cells.get(a) ?? (cells.set(a, []), cells.get(a)!)).push(s);
+    else idle.push(s);
+  }
+  return { rows: rows.filter((s) => warm.has(s.callsign)), cells, idle };
+}
+
+/** Клетка карты проекта: сессия и её роль в ветке. */
+export type MapCell = { s: SessionRow; kind: "head" | "lead" | "wing" | "one" };
+/** Карта проекта: ветка (корень с потомками) — кластер, голова первой, пара — две клетки подряд; сессии без ветки — последним кластером.
+ *  Порядок — по позывному, от состояния не зависит: клетка стоит на своём месте, пока сессия жива. */
+export function mapOf(p: Picture, rows: SessionRow[]): MapCell[][] {
+  const here = new Set(rows.map((s) => s.callsign));
+  const kids = new Map<string, SessionRow[]>();
+  const roots: SessionRow[] = [];
+  const abc = (a: SessionRow, b: SessionRow) => a.callsign.localeCompare(b.callsign);
+  for (const s of [...rows].sort(abc)) {
+    const u = upIn(p, here, s);
+    if (u) (kids.get(u) ?? (kids.set(u, []), kids.get(u)!)).push(s);
+    else roots.push(s);
+  }
+  const out: MapCell[][] = [];
+  const loose: MapCell[] = [];
+  const seen = new Set<string>();
+  const walk = (s: SessionRow, into: MapCell[]) => {
+    for (const c of kids.get(s.callsign) ?? []) {
+      if (seen.has(c.callsign)) continue;
+      seen.add(c.callsign);
+      into.push({ s: c, kind: c.lead === s.callsign ? "wing" : c.spec.wing ? "lead" : "one" });
+      walk(c, into);
+    }
+  };
+  for (const r of roots) {
+    seen.add(r.callsign);
+    if (!kids.has(r.callsign)) { loose.push({ s: r, kind: "one" }); continue; }
+    const cl: MapCell[] = [{ s: r, kind: "head" }];
+    walk(r, cl);
+    out.push(cl);
+  }
+  if (loose.length) out.push(loose);
+  return out;
+}
