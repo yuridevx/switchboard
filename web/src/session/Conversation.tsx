@@ -22,7 +22,7 @@ import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 import { ModelPicker, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, leftAt } from "./addr.ts";
-import { type Anchor, hold, mark, wantsOlder } from "./anchor.ts";
+import { type Anchor, atEnd, hold, mark, wantsOlder } from "./anchor.ts";
 import { type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 const isLive = (s: SessionRow) => s.state !== "stopped" && s.state !== "failed";
@@ -395,7 +395,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   settle.current = (scrolled) => {
     const el = box.current;
     if (!el) return;
-    if (scrolled) setStuck((stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80));
+    if (scrolled) setStuck((stick.current = atEnd(el)));
     if (stick.current) { if (!scrolled) el.scrollTop = el.scrollHeight; }
     else if (anchor.current) hold(el, anchor.current);
     anchor.current = mark(el, rows.current!);
