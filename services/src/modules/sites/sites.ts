@@ -32,6 +32,8 @@ export type Site = {
   comments: boolean; marks: boolean; feedback?: string;
   /** by — сессия, положившая страницу документа: ей идут комментарии к этой странице */
   files: Record<string, { hash: string; size: number; by?: string }>;
+  /** замечания выкладки, которые стоят: «страница|признак|блок» → сколько выкладок подряд; исправленное из записи уходит */
+  stays?: Record<string, number>;
 };
 
 const siteKey = (label: string) => `sites/${label}.json`;
@@ -284,8 +286,21 @@ export const sites: Module = {
       // занятый адрес не перезаписывается: под ним уже лежит запись другого сайта — этого флота под другим именем или чужого
       if (!was && (await ctx.env.FILES.head(siteKey(label)))) throw new Refusal("taken", `адрес ${label}${host} занят другим сайтом`);
       const project = (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((s) => s.callsign === i.callsign)?.spec.project;
+      // страницы сайта — глазами человека: замечания автору, выкладку они не останавливают. Читаются первые страницы и не длиннее
+      // предела: мера — подсказка, а не ревизия всего сайта
+      const before = was ? ((await (await ctx.env.FILES.get(siteKey(label)))?.json<Site>())?.stays ?? {}) : {};
+      const notes: Note[] = [], stays: Record<string, number> = {};
+      for (const f of i.files.filter((x) => x.path.endsWith(".html") && x.size <= PAGE_BYTES).slice(0, PAGES_MAX)) {
+        const body = await read(ctx.env, ctx.fleet, f.hash);
+        for (const n of body ? await siteNotes(await body.text(), f.path) : []) {
+          // то же замечание из выкладки в выкладку автор перестаёт читать (замер 6–8 дек.: четыре замечания стояли пять выкладок
+          // без слова о них) — повтор назван числом и просит решения: поправить или сказать человеку
+          const key = `${f.path}|${n.sign}|${n.block ?? ""}`, times = (stays[key] = (before[key] ?? 0) + 1);
+          notes.push(times > 1 ? { ...n, text: `${n.text}. Замечание стоит выкладок подряд: ${times} — поправь сейчас или напиши человеку в ответе, почему оставляешь` } : n);
+        }
+      }
       const rec: Site = {
-        fleet: ctx.fleet, name: i.name, callsign: i.callsign, comments: i.comments ?? true, marks: i.marks ?? false,
+        fleet: ctx.fleet, name: i.name, callsign: i.callsign, comments: i.comments ?? true, marks: i.marks ?? false, ...(notes.length ? { stays } : {}),
         ...(project ? { project } : {}), ...(i.commit ? { commit: i.commit, dirty: !!i.dirty } : {}), ...(i.feedback ? { feedback: i.feedback } : {}),
         files: Object.fromEntries(i.files.map((f) => [f.path, { hash: f.hash, size: f.size }])),
       };
@@ -295,14 +310,7 @@ export const sites: Module = {
       // «сайт выложен» — событие работы автора: правила-проверки проекта дают сайт своим проверяющим
       const url = `https://${label}${host}/`;
       if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, key: i.name, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
-      // страницы сайта — глазами человека: замечания автору, выкладку они не останавливают. Читаются первые страницы и не длиннее
-      // предела: мера — подсказка, а не ревизия всего сайта
-      const notes: Note[] = [];
-      for (const f of i.files.filter((x) => x.path.endsWith(".html") && x.size <= PAGE_BYTES).slice(0, PAGES_MAX)) {
-        const body = await read(ctx.env, ctx.fleet, f.hash);
-        if (body) notes.push(...(await siteNotes(await body.text(), f.path)));
-      }
-      ctx.log.info("сайт записан", { site: i.name, label, files: i.files.length, size: i.files.reduce((n, f) => n + f.size, 0), from: i.callsign, notes: notes.length, ...(was ? {} : { why: "новый" }) });
+      ctx.log.info("сайт записан", { site: i.name, label, files: i.files.length, size: i.files.reduce((n, f) => n + f.size, 0), from: i.callsign, notes: notes.length, stay: notes.length ? Math.max(...Object.values(stays)) : 0, ...(was ? {} : { why: "новый" }) });
       return { url, notes };
     }),
 
