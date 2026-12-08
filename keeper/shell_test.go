@@ -6,10 +6,11 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 // shellStand — стенд с Keeper на связи; процессы скриптов говорят стенду по адресу флота.
@@ -179,15 +180,19 @@ func TestKeeperStopKillsRuns(t *testing.T) {
 	}
 }
 
-// Запуски разом: вывод каждого доходит целиком. Скрипты проверок идут пачкой (восемь сразу на одной машине), и запуск с кодом 0
-// без вывода уводит проверку по ложному следу.
+// Запуски разом на занятом процессоре: вывод каждого доходит целиком, и строка конца запуска называет его дочитанным. Скрипты проверок идут
+// пачкой рядом с чужой работой; Keeper дочитывает вывод позже выхода оболочки, и запуск с кодом 0 без вывода уводит проверку по ложному
+// следу. Замер на раннере Windows до правки: 242 запуска из 2880 кончились раньше, чем Keeper дочитал вывод, 11 из них — без единого байта.
 func TestShellConcurrentRunsKeepOutput(t *testing.T) {
-	// срок дочитывания здесь не решает: у запусков без фоновых детей потоки закрываются сами, и конец запуска приходит по их закрытию
-	was := outDrain
-	outDrain = 24 * time.Hour
-	defer func() { outDrain = was }()
 	s, _ := shellStand(t)
-	const rounds, batch = 12, 12
+	for range runtime.NumCPU() {
+		burn := exec.Command(self(), "burn")
+		if err := burn.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { burn.Process.Kill(); burn.Wait() })
+	}
+	const rounds, batch = 6, 12
 	defer func() {
 		if t.Failed() {
 			t.Logf("строк run_end %d из %d: drained=true %d, drained=false %d", s.n("run_end"), rounds*batch, s.n("run_end", "drained", true), s.n("run_end", "drained", false))
@@ -217,6 +222,26 @@ func TestShellConcurrentRunsKeepOutput(t *testing.T) {
 			delete(want, out)
 		}
 	}
-	// строка конца запуска называет, дочитан ли вывод: у запуска без фоновых детей — всегда дочитан
-	s.until("у каждого запуска строка run_end с drained=true", func() bool { return s.n("run_end", "drained", true) == rounds*batch })
+	// у запуска без фоновых детей вывод дочитан всегда: строка run_end пишется до ответа, ждать её не нужно
+	if n := s.n("run_end", "drained", true); n != rounds*batch {
+		t.Fatalf("строк run_end с drained=true %d из %d", n, rounds*batch)
+	}
+}
+
+// Фоновый потомок скрипта держит его вывод: запуск кончается с выходом оболочки, её вывод в ответе есть, потомок жив.
+func TestShellRunEndsWhileBackgroundChildHoldsOutput(t *testing.T) {
+	s, _ := shellStand(t)
+	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "wait": 600, "script": me() + " kid 1 false &\necho after\n"}))
+	if r["state"] != runDone || r["stdout"] != "after\n" {
+		t.Fatalf("запуск с фоновым потомком: %v", r)
+	}
+	s.until("фоновый потомок назвал себя", func() bool { return len(s.f.kids()) == 1 })
+	kid, _ := os.FindProcess(s.f.kids()[0])
+	if err := kid.Kill(); err != nil {
+		t.Fatalf("фоновый потомок не пережил конец запуска: %v", err)
+	}
+	gone(t, "фоновый потомок", s.f.kids()[0])
+	if s.n("run_end", "drained", false) != 1 {
+		t.Fatalf("строка run_end запуска с фоновым потомком: drained=false %d", s.n("run_end", "drained", false))
+	}
 }
