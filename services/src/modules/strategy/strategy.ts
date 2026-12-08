@@ -11,11 +11,13 @@
 // Запись подписки — из счёта (текст PDF распознаётся целиком, слово пользователя 3 дек. 2026) или границы, записанные руками; у ресурса она одна —
 // действующая — и лежит в записи ресурса у службы ключей: переезжает с ресурсом при переименовании. Своих записей у плана нет.
 // Окна и шаги считаются на каждый запрос из часов сброса, которые называет провайдер, и нигде не хранятся.
+// В час шага админам флота уходит уведомление: что купить и у какого аккаунта (слово пользователя 8 дек. 2026) — одно правило часов на ближайший шаг.
 import { barsOf, CLAUDE, errFields, Refusal, resourceLabel, resourceMail, Tier, type Bill, type PlanAccount, type PlanLane, type PlanStep, type PlanWindow, strategyGet, strategySet, strategyBill } from "@sb/protocol";
-import { type Ctx, type Module, handle } from "../../env.ts";
+import { type Ctx, type Env, type Module, handle } from "../../env.ts";
 import { line } from "../analytics/contract.ts";
-import { on } from "../clock/contract.ts";
+import { drop, on, set } from "../clock/contract.ts";
 import { resources, setPaid, setSub, setTier, type Resource, type Sub } from "../keys/contract.ts";
+import { sendTo } from "../reach/contract.ts";
 import { parse } from "./bill.ts";
 
 const NAME = "strategy";
@@ -77,23 +79,31 @@ export function weeks(resets: number | undefined, from: number, to: number, cut?
   return [...lay(resets, a, Math.min(cut.end, b)), ...lay(resets, cut.end, cut.ten, "5x"), ...lay(resets, cut.ten, addMonth(cut.ten))].filter((w) => w.to > from && w.from < to);
 }
 
+/** Час сброса недели аккаунта Claude — сетка его цикла оплаты. */
+const leadOf = (a: Resource): number | undefined => a.resets[barsOf(CLAUDE).find((x) => x.five)!.name];
+
 /** Цикл аккаунта Claude — из тарифа ресурса и «оплачено до»; запись подписки не читается. Конец 10x: у аккаунта на 10x — «оплачено до»;
  *  у аккаунта на 5x — начало его оплаченного периода, «оплачено до» минус месяц: 5x покупают сразу после конца 10x, прошлых записей план не хранит.
  *  Из счёта начало выходит концом дня покупки, из часа платежа — её часом: 5x, купленный в день сброса недели после сброса, не ставит шаг
  *  в неделю, где кончился 10x. Сетка — сбросы его полосы недели. Тарифа, срока или часа сброса нет — цикла нет. */
 function cycleOf(a: Resource, now: number): Cycle | undefined {
-  const lead = a.resets[barsOf(CLAUDE).find((x) => x.five)!.name];
-  if (!a.tier || !a.paid || !lead) return undefined;
+  const lead = leadOf(a);
+  if (a.kind !== CLAUDE || !a.tier || !a.paid || !lead) return undefined;
   const end = a.tier === "5x" ? subMonth(a.paid) : a.paid;
   return { end, ten: tenHour(lead, end, now) };
 }
 
-/** План ресурса на отрезке. Шаги аккаунта Claude: на 10x — «5x» в конец 10x и «10x» в час следующего 10x; на 5x — один шаг «10x». */
+/** Шаги цикла оплаты аккаунта Claude: на 10x — «5x» в конец 10x и «10x» в час следующего 10x; на 5x — один шаг «10x». Цикла нет — шагов нет. */
+function stepsOf(a: Resource, cut: Cycle | undefined): PlanStep[] | undefined {
+  return cut && [...(a.tier === "5x" ? [] : [{ at: cut.end, tier: "5x" as const }]), { at: cut.ten, tier: "10x" }];
+}
+
+/** План ресурса на отрезке. */
 function planOf(a: Resource, from: number, to: number, now: number): PlanAccount {
   // у Claude срок — в записи ресурса; у остальных видов — день продления из записи подписки
   const paid = a.kind === CLAUDE ? a.paid : a.sub ? billPaid(a.sub) : undefined;
-  const cut = a.kind === CLAUDE ? cycleOf(a, now) : undefined;
-  const steps: PlanStep[] | undefined = cut && [...(a.tier === "5x" ? [] : [{ at: cut.end, tier: "5x" as const }]), { at: cut.ten, tier: "10x" }];
+  const cut = cycleOf(a, now);
+  const steps = stepsOf(a, cut);
   const lanes = barsOf(a.kind).map((x): PlanLane => ({ name: x.name, windows: weeks(a.resets[x.name], from, to, cut) }));
   const { at: _at, ...bill } = a.sub ?? ({} as Sub);
   return { account: a.name, kind: a.kind, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(a.sub ? { bill: { account: a.name, ...bill } } : {}) };
@@ -117,13 +127,41 @@ async function record(ctx: Ctx, a: Resource, rec: Omit<Sub, "at" | "by">): Promi
   const what = rec.invoice ? `счёт ${rec.invoice}` : "границы подписки";
   await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: a.name, kind: "plan", text: `${resourceLabel(a.name)}: ${what} · ${rec.start} — ${rec.end} · ${rec.tier} · ${rec.amount} ${rec.currency} · ${ctx.who.addr}`, data: { by: ctx.who.addr, ...(rec.invoice ? { invoice: rec.invoice } : {}), start: rec.start, end: rec.end, ...(paid ? { paid } : {}) } })
     .catch((e: unknown) => ctx.log.warn("строка истории о записи подписки не записалась", { module: NAME, account: a.name, ...errFields(e) }));
+  await remind(ctx.env, ctx.fleet);
   const { at: _at, ...bill } = sub;
   const now = paid ?? a.paid;
   return { bill: { account: a.name, ...bill }, ...(now ? { paid: now } : {}) };
 }
 
-// будильник прежней сборки (она вела сроки окон сама) мог остаться в часах флота: срок придёт один раз, работы у него нет
-on(NAME, async () => {});
+const stamp = (t: number): string => `${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+/** Напоминание о шаге — одно разовое правило часов на ближайший будущий час шага всех аккаунтов Claude; у шага «10x», чей час прошёл без записи
+ *  покупки, это его час через неделю. Час шага лежит и во вводе правила: по нему срабатывание узнаёт, что шаг с тех пор сдвинулся.
+ *  Будущих шагов нет — правила нет. Зовётся после каждой записи покупки и первым делом срабатывания. */
+async function remind(env: Env, fleet: string): Promise<void> {
+  const now = Date.now();
+  const hours = (await resources(env, fleet)).flatMap((a) => stepsOf(a, cycleOf(a, now)) ?? []).map((s) => (s.at <= now && s.tier === "10x" ? s.at + WEEK : s.at)).filter((at) => at > now);
+  if (hours.length) await set(env, fleet, { id: NAME, kind: NAME, at: Math.min(...hours), input: { at: Math.min(...hours) } });
+  else await drop(env, fleet, { id: NAME });
+}
+
+// срок напоминания: правило ставится заново до отправки — часы разовое правило уже сняли и упавшую работу не повторяют. Шагам, чей час после
+// пересчёта тот же, что во вводе, — уведомление админам флота и строка журнала аккаунтов; шаг сдвинут записью покупки или новым часом сброса —
+// уведомления нет, его новый час уже в правиле.
+on(NAME, async (env, fleet, input, w) => {
+  await remind(env, fleet);
+  const at = (input as { at?: number } | undefined)?.at, now = Date.now();
+  const due = (await resources(env, fleet)).flatMap((a) => (stepsOf(a, cycleOf(a, now)) ?? []).filter((s) => s.at === at).map((s) => ({ a, s })));
+  if (!due.length) return;
+  const admins = await w.platform.admins(fleet);
+  for (const { a, s } of due) {
+    const reset = stamp(s.tier === "10x" ? s.at + BURN : nextReset(leadOf(a)!, s.at));
+    const text = `${s.tier === "5x" ? "купить 5x" : "повысить до 10x"}, кенсел сразу · сброс недели ${reset}`;
+    const sent = await Promise.all(admins.map((to) => sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to, title: resourceLabel(a.name), text, kind: "alert", subject: a.name, force: true })));
+    await line(env, w.fetch, fleet, { file: NAME, msg: "account.use", account: a.name, kind: "plan", text: `${resourceLabel(a.name)}: шаг плана — ${text} · уведомление: ${admins.join(", ")}`, data: { at: s.at, tier: s.tier, devices: sent.reduce((n, x) => n + x.devices.length, 0) } })
+      .catch((e: unknown) => w.log.warn("строка истории о шаге плана не записалась", { module: NAME, account: a.name, ...errFields(e) }));
+  }
+});
 
 export const strategy: Module = {
   name: NAME,
@@ -153,8 +191,9 @@ export const strategy: Module = {
       const paid = addMonth(i.since!);
       await setTier(ctx.env, ctx.fleet, ctx, i.account, bought.data);
       await setPaid(ctx.env, ctx.fleet, ctx, i.account, paid);
-      await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: i.account, kind: "plan", text: `${resourceLabel(i.account)}: ${bought.data} · оплачено до ${new Date(paid).toISOString().slice(0, 16).replace("T", " ")} UTC · ${ctx.who.addr}`, data: { by: ctx.who.addr, paid, tier: bought.data } })
+      await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: i.account, kind: "plan", text: `${resourceLabel(i.account)}: ${bought.data} · оплачено до ${stamp(paid)} · ${ctx.who.addr}`, data: { by: ctx.who.addr, paid, tier: bought.data } })
         .catch((e: unknown) => ctx.log.warn("строка истории о плане не записалась", { module: NAME, account: i.account, ...errFields(e) }));
+      await remind(ctx.env, ctx.fleet);
       return {};
     }),
 
