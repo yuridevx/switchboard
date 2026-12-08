@@ -458,7 +458,7 @@ describe("файлы: тикет, история, предел", () => {
     await st.open("site");
     for (const dir of ["a", "b", "c"]) write(st.dir, `${dir}/index.html`, `<h1>${dir}</h1>`);
     const put = st.services.handlers["files.put"]!;
-    const late = (f: Record<string, unknown>) => (st!.clock.advance(CALL_MS), put(f));
+    const late: typeof put = (f) => (st!.clock.advance(CALL_MS), put(f));
     // три выкладки из разных папок не уложились в предел и брошены: посчитанное осталось только у последней
     for (const dir of ["a", "b", "c"]) {
       st.services.handlers["files.put"] = late;
