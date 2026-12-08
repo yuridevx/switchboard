@@ -25,29 +25,32 @@ describe("меры страницы сайта", () => {
     const notes = await siteNotes(page(`<section data-block id="why">${NODE}${TEXTY}</section><section data-block id="proof">${NODE}<details><summary>данные</summary>${TEXTY}</details></section>`), "index.html");
     expect(notes).toHaveLength(1);
     expect(notes[0]).toMatchObject({ sign: "текст", block: "why" });
-    expect(notes[0]!.text).toMatch(/^страница index\.html, блок «why»: вне рисунка 3\d\d знаков, мера 300 — убери или сверни \d\d: /);
+    expect(notes[0]!.text).toMatch(/^страница index\.html, блок «why»: вне рисунка 3\d\d знаков, мера 300 — лишних \d\d\. /);
   });
 
-  // чьё: замер аналитика 3–6 дек. (замечание «текст» исправляют 85 из 162: автор не знает, сколько убрать, и у блока нет рисунка)
-  it("«текст» у блока с рисунком: число «убрать» — знаки вне рисунка минус мера, путь — в подписи и пояснения узлов, названо начало самого длинного абзаца", async () => {
-    const [n] = await siteNotes(page(`<section data-block id="why">${NODE}<p>Коротко.</p>${TEXTY}<p>${LONG}</p></section>`), "index.html");
-    const [, out, cut] = n!.text.match(/вне рисунка (\d+) знаков, мера 300 — убери или сверни (\d+): /)!;
-    expect(Number(cut)).toBe(Number(out) - 300);
-    expect(Number(out)).toBe(("Коротко." + TEXTY.replace(/<\/?p>/g, "") + LONG).length);
-    expect(n!.text).toContain("перенеси смысл в подписи и пояснения узлов рисунка");
-    expect(n!.text).not.toContain("нет рисунка");
-    expect(n!.text).toContain(`Держит блок: «${LONG.slice(0, 40)}…»`);
+  // чьё: замер аналитика 6–8 дек. (блоки почти на пороге исправлены в 17 из 34: замечание не называло, что и куда убрать)
+  it("«текст» у блока с рисунком на пороге: назван блок, сколько лишних и абзац, который уходит в пояснение по клику узла, — его хватает", async () => {
+    const two = `<p>${LINE}</p><p>${LINE.replace("Уворот", "Рывок")}</p>`;
+    const [n] = await siteNotes(page(`<section data-block id="why">${NODE}<p>Коротко.</p>${two}<p>${LONG}</p></section>`), "index.html");
+    const [, out, over] = n!.text.match(/блок «why»: вне рисунка (\d+) знаков, мера 300 — лишних (\d+)\. /)!;
+    expect(Number(over)).toBe(Number(out) - 300);
+    expect(Number(out)).toBe(("Коротко." + two.replace(/<\/?p>/g, "") + LONG).length);
+    expect(LONG.length).toBeGreaterThanOrEqual(Number(over));
+    expect(n!.text).toContain("Место лишнему — пояснение по клику узла рисунка (data-tip)");
+    expect(n!.text).toContain(`сократи текст на ${over} или убери в пояснение абзац «${LONG.slice(0, 40)}…» (${LONG.length} знаков) — этого хватит`);
+    expect(n!.text).not.toContain("нужен");
     expect(n!.text).not.toContain("\n");
   });
 
-  it("«текст» у блока без рисунка: сказано, что рисунка нет, и кратчайший путь — оставить до меры, остальное свернуть; после такой правки замечания нет", async () => {
-    const [n] = await siteNotes(page(`<section data-block id="three">${TEXTY}<p>${LONG}</p></section>`), "index.html");
-    const [, out, cut] = n!.text.match(/вне рисунка (\d+) знаков, мера 300 — убери или сверни (\d+): /)!;
-    expect(Number(cut)).toBe(Number(out) - 300);
-    expect(n!.text).toContain("у блока нет рисунка: оставь на виду одну-две строки сути (до 300 знаков), остальное сверни в <details>");
-    expect(n!.text).not.toContain("пояснения узлов");
-    expect(n!.text).toContain(`Держит блок: «${LONG.slice(0, 40)}…»`);
-    expect(await siteNotes(page(`<section data-block id="three"><p>${LINE}</p><details><summary>подробно</summary>${TEXTY}<p>${LONG}</p></details></section>`), "index.html")).toEqual([]);
+  it("«текст» у блока без рисунка: пояснение по клику — data-tip на строке блока; абзаца мало — остальное в <details>; после такой правки замечания нет", async () => {
+    const [n] = await siteNotes(page(`<section data-block id="three">${TEXTY}${TEXTY}<p>${LONG}</p></section>`), "index.html");
+    const [, out, over] = n!.text.match(/вне рисунка (\d+) знаков, мера 300 — лишних (\d+)\. /)!;
+    expect(Number(over)).toBe(Number(out) - 300);
+    expect(LONG.length).toBeLessThan(Number(over));
+    expect(n!.text).toContain("Место лишнему — пояснение по клику — атрибут data-tip на заголовке или строке блока, рисунок для него не нужен");
+    expect(n!.text).toContain(`убери в пояснение абзац «${LONG.slice(0, 40)}…» (${LONG.length} знаков), остальное — в пояснения других строк или в <details>`);
+    expect(n!.text).not.toContain("этого хватит");
+    expect(await siteNotes(page(`<section data-block id="three"><p data-tip="${LONG}">${LINE}</p><details><summary>подробно</summary>${TEXTY}${TEXTY}</details></section>`), "index.html")).toEqual([]);
   });
 
   it("«таблица» на виду — замечание; та же таблица в свёрнутых доказательствах — нет", async () => {
@@ -62,6 +65,18 @@ describe("меры страницы сайта", () => {
     expect(signs(notes)).toEqual(["подпись"]);
     expect(notes[0]!.text).toContain("«Ничего»");
     expect(notes[0]!.text).not.toContain("Подписка");
+  });
+
+  // чьё: замер аналитика 6–8 дек. (рисунок-таймлайн с 78 подписями вне узла прошёл шесть выкладок без правки)
+  it("«подпись»: десятки подписей рисунка вне узла — одно замечание с числом, тремя примерами и путём на весь ряд; тот же ряд в группе с пояснением — замечаний нет", async () => {
+    const ticks = Array.from({ length: 40 }, (_, n) => `<text>день ${n + 1}</text>`).join("");
+    const notes = await siteNotes(page(`<section data-block id="s"><svg viewBox="0 0 360 120">${ticks}</svg></section>`), "index.html");
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.sign).toBe("подпись");
+    expect(notes[0]!.text).toMatch(/^страница index\.html: подписи рисунка вне узла с пояснением — 40: «день 1», «день 2», «день 3» и ещё 37\. /);
+    expect(notes[0]!.text.match(/«день \d+»/g)).toHaveLength(3);
+    expect(notes[0]!.text).toContain("оберни ряд однотипных подписей");
+    expect(await siteNotes(page(`<section data-block id="s"><svg viewBox="0 0 360 120"><g data-tip="Дни опыта: по делению на день.">${ticks}</g></svg></section>`), "index.html")).toEqual([]);
   });
 
   // чьё: слово пользователя (устав: «читатель не знаком с внутренней системой» — без ссылок на файлы и внутренних имён)
