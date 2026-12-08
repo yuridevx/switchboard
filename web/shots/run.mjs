@@ -94,6 +94,7 @@ const SHOTS = [
   ["fleet-accounts-all", "/fleet/accounts", async (p) => void (await p.getByRole("radio", { name: "Все ресурсы" }).click())],
   ["fleet-plan", "/fleet/plan"],
   ["fleet-plan-month", "/fleet/plan", async (p) => void (await p.getByRole("radio", { name: "5 недель" }).click())],
+  ["fleet-plan-step", "/fleet/plan", async (p) => { await p.getByRole("radio", { name: "5 недель" }).click(); await p.locator('[data-mark="5x"]').first().click(); }],
   ["fleet-login", "/fleet/accounts", async (p) => { await p.getByRole("button", { name: "Войти", exact: true }).first().click(); await p.getByText("Получить ссылку входа").click(); }, "wide"],
   ["fleet-profiles", "/fleet/profiles"],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
