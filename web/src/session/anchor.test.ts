@@ -1,0 +1,100 @@
+// Якорь ленты: окно не прыгает, когда над ним растёт содержимое. Раскладки в тесте нет — её считает модель: строки с высотами
+// стоят столбцом, окно — прокрутка над ним. Настоящая раскладка — в живой проверке ленты в браузере.
+import { describe, expect, it } from "vitest";
+import { type Anchor, hold, mark, nearTop } from "./anchor.ts";
+
+const VIEW = 600;
+/** Лента-модель: окно высотой VIEW и столбец строк; верх строки — сумма высот над ней минус прокрутка. */
+function feed(heights: number[]) {
+  const box = document.createElement("div"), rows = document.createElement("div");
+  box.append(rows);
+  let scroll = 0;
+  const h = new Map<Element, number>();
+  const total = () => [...rows.children].reduce((n, el) => n + h.get(el)!, 0);
+  Object.defineProperties(box, {
+    scrollTop: { get: () => scroll, set: (v: number) => void (scroll = Math.max(0, Math.min(v, total() - VIEW))) },
+    scrollHeight: { get: total },
+    clientHeight: { get: () => VIEW },
+  });
+  box.getBoundingClientRect = () => ({ top: 100, bottom: 100 + VIEW }) as DOMRect;
+  const row = (height: number, edge?: string) => {
+    const el = document.createElement("div");
+    h.set(el, height);
+    if (edge) el.setAttribute("data-edge", edge);
+    el.getBoundingClientRect = () => {
+      let top = 100 - scroll;
+      for (const x of rows.children) { if (x === el) break; top += h.get(x)!; }
+      return { top, bottom: top + h.get(el)! } as DOMRect;
+    };
+    return el;
+  };
+  rows.append(...heights.map((x) => row(x)));
+  return { box, rows, row, top: (el: Element) => el.getBoundingClientRect().top, resize: (el: Element, to: number) => void h.set(el, to) };
+}
+const heights = (n: number) => Array.from({ length: n }, (_, i) => 40 + (i * 37) % 130);
+
+describe("якорь ленты", () => {
+  // чьё: слово владельца 8 дек. — «чтобы не прыгало окно, а оставалось относительно на месте»
+  it("страница раньше встала над лентой: строка у верха окна — на том же месте, ±2 px", () => {
+    const f = feed(heights(80));
+    f.box.scrollTop = 310;
+    const a = mark(f.box, f.rows)!, seen = [...f.rows.children].slice(3, 12), was = seen.map(f.top);
+    f.rows.prepend(...heights(80).map((x) => f.row(x + 11)));
+    // без якоря окно показало бы страницу раньше: строки ушли на её высоту
+    expect(Math.abs(f.top(seen[0]!) - was[0]!)).toBeGreaterThan(5000);
+    hold(f.box, a);
+    seen.forEach((el, i) => expect(Math.abs(f.top(el) - was[i]!)).toBeLessThanOrEqual(2));
+  });
+
+  it("человек крутит ленту, пока страница встаёт: окно проходит своё, выросшее над ним — не добавляется", () => {
+    const f = feed(heights(80));
+    f.box.scrollTop = 900;
+    const a = mark(f.box, f.rows)!, was = f.top(a.el);
+    f.box.scrollTop -= 250;
+    f.rows.prepend(...heights(40).map((x) => f.row(x)));
+    hold(f.box, a);
+    expect(Math.abs(f.top(a.el) - (was + 250))).toBeLessThanOrEqual(2);
+  });
+
+  it("строка над окном раскрылась и свернулась, картинка над окном догрузилась: видимое стоит", () => {
+    const f = feed(heights(80));
+    f.box.scrollTop = 2000;
+    const above = f.rows.children[2]!;
+    for (const to of [900, 20, 480]) {
+      const a = mark(f.box, f.rows)!, was = f.top(a.el);
+      f.resize(above, to);
+      hold(f.box, a);
+      expect(Math.abs(f.top(a.el) - was)).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it("у самого верха якорь — первая строка, а не индикатор над ней: страница встаёт между ними, строка стоит", () => {
+    const f = feed(heights(20));
+    const edge = f.row(22, "loading");
+    f.rows.prepend(edge);
+    const first = f.rows.children[1]!, a = mark(f.box, f.rows)!, was = f.top(first);
+    expect(a.el).toBe(first);
+    edge.after(...heights(80).map((x) => f.row(x)));
+    hold(f.box, a);
+    expect(Math.abs(f.top(first) - was)).toBeLessThanOrEqual(2);
+  });
+
+  it("строки-якоря в ленте уже нет: окно сдвигается на сколько выросло содержимое", () => {
+    const f = feed(heights(80));
+    f.box.scrollTop = 310;
+    const a: Anchor = mark(f.box, f.rows)!, below = f.rows.children[9]!, was = f.top(below);
+    const r = a.el.getBoundingClientRect();
+    a.el.replaceWith(f.row(r.bottom - r.top));
+    f.rows.prepend(f.row(200));
+    hold(f.box, a);
+    expect(Math.abs(f.top(below) - was)).toBeLessThanOrEqual(2);
+  });
+
+  it("страница раньше нужна, когда до верха меньше полутора окон", () => {
+    const f = feed(heights(80));
+    f.box.scrollTop = VIEW * 1.5 + 1;
+    expect(nearTop(f.box)).toBe(false);
+    f.box.scrollTop = VIEW * 1.5 - 1;
+    expect(nearTop(f.box)).toBe(true);
+  });
+});

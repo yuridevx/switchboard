@@ -55,7 +55,9 @@ export type { Priority };
 export type Aside = { id: string; q: string; a?: string; state: "wait" | "done" | "bad" };
 
 export type Talk = {
-  view: View; events: Event[]; loading: boolean; error: unknown; more: boolean; loadMore(): void;
+  view: View; events: Event[]; loading: boolean; error: unknown;
+  /** раньше первой записи ленты в истории есть ещё; older — что со страницей раньше: её читает один запрос за раз, отказ — словами и без повтора самим */
+  more: boolean; older: Older; loadMore(): void;
   /** отправить: сообщение сразу в ленте; отказ — оно остаётся с пометкой «не ушло» */
   send(text: string, files?: FileOut[], priority?: Priority, voice?: Voice): Promise<boolean>;
   /** снять своё сообщение с очереди сессии; снято — его текст, чтобы вернуть в поле ввода */
@@ -67,6 +69,8 @@ export type Talk = {
   asides: Aside[]; aside(q: string): void; dropAside(id: string): void;
 };
 
+export type Older = "idle" | "loading" | { failed: string };
+
 let localSeq = 0;
 const HISTORY = 80;
 /** Сколько записей берёт один запрос дочитки: предел запроса истории. */
@@ -77,6 +81,10 @@ export function useTalk(callsign: string): Talk {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [more, setMore] = useState(false);
+  const [older, setOlder] = useState<Older>("idle");
+  /** идёт запрос страницы раньше: второй не уходит; turn — который разговор открыт: ответ прежнему в ленту не встаёт */
+  const paging = useRef(false);
+  const turn = useRef(0);
   const [asides, setAsides] = useState<Aside[]>([]);
   /** лента страницы: один хозяин — эта ссылка, состояние React её показывает */
   const list = useRef<Event[]>([]);
@@ -99,6 +107,9 @@ export function useTalk(callsign: string): Talk {
     setLoading(true);
     setError(null);
     setMore(false);
+    turn.current++;
+    paging.current = false;
+    setOlder("idle");
 
     /** История: первый отрезок — с конца разговора; дочитка — после последнего места, пока отрезок не кончится. Отказ — словами на месте ленты. */
     const read = async (first: boolean): Promise<void> => {
@@ -175,12 +186,17 @@ export function useTalk(callsign: string): Talk {
 
   const loadMore = useCallback(() => {
     const first = list.current.find((e): e is TalkRecord => !isLocal(e) && isRecord(e))?.seq;
-    if (first === undefined) return;
-    void act(sessionHistory, { to: callsign, before: first, limit: HISTORY }).then((r) => {
-      if (!r) return;
+    if (first === undefined || paging.current) return;
+    const mine = turn.current;
+    paging.current = true;
+    setOlder("loading");
+    const done = (older: Older) => mine === turn.current && ((paging.current = false), setOlder(older));
+    api.call(sessionHistory, { to: callsign, before: first, limit: HISTORY }).then((r) => {
+      if (mine !== turn.current) return;
       setMore(r.cut);
       change((l) => [...placed(r.records, r.troubles), ...l]);
-    });
+      done("idle");
+    }, (e) => done({ failed: sayError(e) }));
   }, [callsign, change]);
 
   const send = useCallback(async (text: string, files?: FileOut[], priority?: Priority, voice?: Voice) => {
@@ -235,7 +251,7 @@ export function useTalk(callsign: string): Talk {
   const dropAside = useCallback((id: string) => setAsides((a) => a.filter((x) => x.id !== id)), []);
 
   const view = useMemo(() => fold(events), [events]);
-  return { view, events, loading, error, more, loadMore, send, cancel, resend, drop, asides, aside, dropAside };
+  return { view, events, loading, error, more, older, loadMore, send, cancel, resend, drop, asides, aside, dropAside };
 }
 
 /** «Прочитано»: открытый разговор снимает пометку у человека на всех устройствах. */
