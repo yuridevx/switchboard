@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // shellStand — стенд с Keeper на связи; процессы скриптов говорят стенду по адресу флота.
@@ -181,8 +182,17 @@ func TestKeeperStopKillsRuns(t *testing.T) {
 // Запуски разом: вывод каждого доходит целиком. Скрипты проверок идут пачкой (восемь сразу на одной машине), и запуск с кодом 0
 // без вывода уводит проверку по ложному следу.
 func TestShellConcurrentRunsKeepOutput(t *testing.T) {
+	// срок дочитывания здесь не решает: у запусков без фоновых детей потоки закрываются сами, и конец запуска приходит по их закрытию
+	was := outDrain
+	outDrain = 24 * time.Hour
+	defer func() { outDrain = was }()
 	s, _ := shellStand(t)
 	const rounds, batch = 12, 12
+	defer func() {
+		if t.Failed() {
+			t.Logf("строк run_end %d из %d: drained=true %d, drained=false %d", s.n("run_end"), rounds*batch, s.n("run_end", "drained", true), s.n("run_end", "drained", false))
+		}
+	}()
 	for round := range rounds {
 		want := map[string]bool{}
 		for i := range batch {
