@@ -70,6 +70,10 @@ func TestMain(m *testing.M) {
 			// шаг скрипта: говорит стенду слово и выходит, получив ответ (рычаг fleet.gate держит ответ)
 			say(os.Getenv("KEEPER_TEST_SAID"), os.Args[2])
 			return
+		case a == "burn":
+			// занимает процессор, пока не снимут
+			for {
+			}
 		case a == "kid":
 			depth, _ := strconv.Atoi(os.Args[2])
 			fakeKid(depth, os.Args[3] == "true")
