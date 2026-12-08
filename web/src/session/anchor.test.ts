@@ -1,7 +1,7 @@
 // Якорь ленты: окно не прыгает, когда над ним растёт содержимое. Раскладки в тесте нет — её считает модель: строки с высотами
 // стоят столбцом, окно — прокрутка над ним. Настоящая раскладка — в живой проверке ленты в браузере.
 import { describe, expect, it } from "vitest";
-import { type Anchor, atEnd, hold, mark, wantsOlder } from "./anchor.ts";
+import { type Anchor, atEnd, hold, mark, stuckAfter, wantsOlder } from "./anchor.ts";
 
 const VIEW = 600;
 /** Лента-модель: окно высотой view и столбец строк; верх строки — сумма высот над ней минус прокрутка. */
@@ -143,5 +143,20 @@ describe("якорь ленты", () => {
     expect(atEnd(f.box)).toBe(true);
     f.box.scrollTop -= 2;
     expect(atEnd(f.box)).toBe(false);
+  });
+
+  // чьё: находка совета 8 дек. — окно, сжатое до нуля, на прокрутке от раскладки отвечало «не у низа», и лента отлипала
+  it("окно высотой 0: прокрутка от раскладки не меняет «у низа» — лента у низа остаётся у низа, ушедшая — ушедшей", () => {
+    const f = feed(heights(80), 0);
+    f.box.scrollTop = f.box.scrollHeight;
+    expect(atEnd(f.box)).toBe(false);
+    expect(stuckAfter(f.box, true)).toBe(true);
+    expect(stuckAfter(f.box, false)).toBe(false);
+    // окно с высотой: решает место прокрутки
+    const g = feed(heights(80));
+    g.box.scrollTop = g.box.scrollHeight;
+    expect(stuckAfter(g.box, false)).toBe(true);
+    g.box.scrollTop = 0;
+    expect(stuckAfter(g.box, true)).toBe(false);
   });
 });
