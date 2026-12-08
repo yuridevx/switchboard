@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Тесты экрана «Флот → План» на моке флота: все ресурсы одним списком, неделя с листанием и масштаб «5 недель», запрос плана с отрезком,
 // полосы ресурса блоками окон тем же индикатором, заливка во времени окна и недобор до линии «сейчас», наведение и нажатие на блок,
-// оплата Claude (оплачено до, кенсел, дни без подписки, платёж с суммой из счёта), день продления у ChatGPT и Gemini, загрузка счёта любого вида.
+// оплата Claude (оплачено до, кенсел, платёж с суммой из счёта — шаг «10x» плана), день продления у ChatGPT и Gemini, загрузка счёта любого вида.
 // Источник свойств — дизайн «Ресурсы и план» (слова владельца 6 дек. 2026), если у теста не названо иное.
 import { barsOf, CHATGPT, CLAUDE, GEMINI, keysList, resourceLabel, strategyBill, strategyGet, strategySet, WINDOWS, type Account, type PlanAccount } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
@@ -273,37 +273,41 @@ describe("экран «План»: полосы и окна", () => {
 describe("экран «План»: оплата", () => {
   const mark = (name: string, kind: string) => cal(name)!.querySelector<HTMLElement>(`[data-mark="${kind}"]`);
   const paidWord = (name: string) => cal(name)!.querySelector<HTMLElement>("[data-paid]");
+  /** час платежа — шаг «10x» плана */
+  const ten = (p: PlanAccount) => p.steps?.find((s) => s.tier === "10x")?.at;
 
-  it("10 · Claude: у имени «до» и число; ✕ — в часе «оплачено до», штриховка — от него до часа платежа, $ — в часе платежа; подписка кончилась — идущего окна нет; срок не записан — «нужен срок»", async () => {
+  it("10 · Claude: у имени «до» и число; ✕ — в часе «оплачено до», $ — в часе шага «10x», между ними окна 5x встык, штриховки «нет подписки» нет; подписка кончилась — идущего окна нет; срок не записан — «нужен срок»", async () => {
     page();
     await drawn();
     const span = spanOf("week", 0), all = await plans(), x = (t: number) => ((t - span.from) / (span.to - span.from)) * 100;
     const claude = all.filter((p) => p.kind === CLAUDE && p.account !== E("team"));
-    const inside = claude.find((p) => p.paid! > Date.now() && p.paid! < span.to && p.pay! < span.to)!;
+    const inside = claude.find((p) => p.paid! > Date.now() && p.paid! < span.to && p.steps?.[0]?.tier === "5x")!;
     expect(paidWord(inside.account)!.textContent).toMatch(/^до \d/);
     expect(pctOf(mark(inside.account, "cancel"), "left")).toBeCloseTo(x(inside.paid!), 1);
-    expect(pctOf(mark(inside.account, "pay"), "left")).toBeCloseTo(x(inside.pay!), 1);
-    const dark = cal(inside.account)!.querySelector<HTMLElement>('[data-span="dark"]')!;
-    expect(pctOf(dark, "left")).toBeCloseTo(x(inside.paid!), 1);
-    expect(pctOf(dark, "left") + pctOf(dark, "width")).toBeCloseTo(x(inside.pay!), 1);
-    // окна недели не заходят в дни без подписки
-    for (const w of inside.lanes.find((l) => l.name === WEEK)!.windows) expect(w.to <= inside.paid! || w.from >= inside.pay!).toBe(true);
+    expect(inside.steps![0]!.at).toBe(inside.paid);
+    // шаг «10x» в отрезке: $ стоит в его часе
+    const due = claude.find((p) => ten(p)! >= span.from && ten(p)! < span.to)!;
+    expect(pctOf(mark(due.account, "pay"), "left")).toBeCloseTo(x(ten(due)!), 1);
+    expect(document.querySelector('[data-span="dark"], .gl-dark')).toBeNull();
+    // от конца 10x до шага «10x» — окна 5x встык (план отдаёт те, что задевают отрезок); вне фазы тарифа у окна нет
+    const five = inside.lanes.find((l) => l.name === WEEK)!.windows.filter((w) => w.to > inside.paid! && w.from < ten(inside)!);
+    expect([five[0]!.from, five.every((w, i) => w.tier === "5x" && (!i || w.from === five[i - 1]!.to))]).toEqual([inside.paid, true]);
+    for (const w of inside.lanes.find((l) => l.name === WEEK)!.windows) if (w.tier) expect(w.from >= inside.paid! && w.to <= ten(inside)!).toBe(true);
     const gone = claude.find((p) => p.paid !== undefined && p.paid <= Date.now())!;
     expect(paidWord(gone.account)!.textContent).toMatch(/^кончилась \d/);
     expect(cal(gone.account)!.querySelector(".gl-win.live")).toBeNull();
     expect(paidWord(E("lab"))!.textContent).toBe("нужен срок");
-    expect(cal(E("lab"))!.querySelector("[data-mark], [data-span='dark']")).toBeNull();
+    expect(cal(E("lab"))!.querySelector("[data-mark]")).toBeNull();
   });
 
-  it("11 · ChatGPT и Gemini: один знак дня продления из счёта, кенсела, дней без подписки и платежа нет, окна идут без разрыва; ресурс без счёта — без знака и без пометки срока", async () => {
+  it("11 · ChatGPT и Gemini: один знак дня продления из счёта, кенсела и платежа нет, окна идут без разрыва; ресурс без счёта — без знака и без пометки срока", async () => {
     page();
     await drawn();
     const all = await plans();
     const gpt = all.find((p) => p.account === GPT)!;
     expect(gpt.paid).toBeGreaterThan(Date.now());
-    expect(gpt.pay).toBeUndefined();
+    expect(gpt.steps).toBeUndefined();
     expect([...cal(GPT)!.querySelectorAll<HTMLElement>("[data-mark]")].map((m) => m.dataset.mark)).toEqual(["renew"]);
-    expect(cal(GPT)!.querySelector('[data-span="dark"]')).toBeNull();
     expect(paidWord(GPT)!.textContent).toMatch(/^продление \d/);
     // окна стоят встык и за днём продления
     const weeks = gpt.lanes[0]!.windows;
@@ -329,7 +333,7 @@ describe("экран «План»: оплата", () => {
     page();
     await drawn();
     const all = await plans(), span = spanOf("week", 0);
-    const due = (tier: string) => all.find((p) => p.kind === CLAUDE && p.bill?.tier === tier && p.pay !== undefined && p.pay < span.to && (p.pay >= span.from || p.pay <= Date.now()));
+    const due = (tier: string) => all.find((p) => p.kind === CLAUDE && p.bill?.tier === tier && ten(p) !== undefined && ten(p)! < span.to && (ten(p)! >= span.from || ten(p)! <= Date.now()));
     for (const [tier, sum] of [["5x", "$100"], ["10x", "$200"]] as const) {
       const p = due(tier);
       if (!p) continue;
@@ -351,7 +355,7 @@ describe("экран «План»: оплата", () => {
     page();
     await drawn();
     const span = spanOf("week", 0);
-    const p = (await plans()).find((a) => a.kind === CLAUDE && a.paid! > Date.now() && a.pay! < span.to)!;
+    const p = (await plans()).find((a) => a.kind === CLAUDE && a.paid! > Date.now() && ten(a)! < span.to)!;
     const before = paidWord(p.account)!.textContent;
     fireEvent.click(mark(p.account, "pay")!);
     await waitFor(() => expect(info().querySelector('[data-act="paid-now"]')).toBeTruthy());
@@ -360,7 +364,7 @@ describe("экран «План»: оплата", () => {
     fireEvent.click(info().querySelector('[data-act="paid-now"]')!);
     await waitFor(() => expect(called(spy, strategySet)).toHaveLength(1));
     const sent = called(spy, strategySet)[0];
-    expect(sent).toMatchObject({ account: p.account });
+    expect(sent).toMatchObject({ account: p.account, tier: "10x" });
     expect(sent.since).toBeGreaterThanOrEqual(t0);
     expect(sent.since).toBeLessThanOrEqual(Date.now());
     await waitFor(() => expect(paidWord(p.account)!.textContent).not.toBe(before));
@@ -382,7 +386,7 @@ describe("экран «План»: оплата", () => {
     await waitFor(() => expect(save().disabled).toBe(false));
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.click(save());
-    await waitFor(() => expect(called(spy, strategySet)).toEqual([{ account: E("lab"), since: Date.parse(text) }]));
+    await waitFor(() => expect(called(spy, strategySet)).toEqual([{ account: E("lab"), since: Date.parse(text), tier: "10x" }]));
     await waitFor(() => expect(paidWord(E("lab"))!.textContent).toMatch(/^до \d/));
     expect(mark(E("lab"), "cancel")).toBeTruthy();
   });

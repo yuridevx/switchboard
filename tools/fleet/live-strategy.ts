@@ -3,7 +3,8 @@
 // Свойство потока между частями: план читается инструментом MCP, как его читает сессия из чата; срок оплаты аккаунта Claude пишет план, хранит
 // служба ключей, читают машины; режимы каналов аккаунта ставит человек — срока они не трогают.
 // Цикл аккаунта Claude — «платёж и сразу кенсел»: записанный час платежа даёт «оплачено до» в списке ключей и в ответе плана; машина тратит лимит
-// аккаунта к концу оплаты, а после него аккаунт не берёт. Окна — недели лимита от часа сброса, который называет Claude.
+// аккаунта к концу оплаты, а после него аккаунт не берёт. Окна — недели лимита от часа сброса, который называет Claude; шаги цикла — «купить 5x»
+// в конец 10x и «повысить до 10x» за 36 часов до сброса недели после той, где 10x кончился; окна между шагами — счётчика 5x.
 import { CLAUDE, resourceMail, WINDOWS } from "@sb/protocol";
 import { check, Failed } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
@@ -22,11 +23,11 @@ await check(async (t) => {
   const planOf = async (name: string) => (await tool("strategy_get", { from: Date.now() - 2 * WEEK, to: Date.now() + 8 * WEEK })).accounts.find((a: any) => a.account === name);
   /** Недели лимита аккаунта Claude — полоса недели его плана. */
   const week = (p: any): any[] => p.lanes.find((l: any) => l.name === WINDOWS.other.week)?.windows ?? [];
-  /** Окна плана — недели подряд; есть окна — одно из них идёт сейчас. Часа сброса у аккаунта коробки может не быть: тогда окон нет. */
+  /** Окна плана — подряд, не длиннее недели (края фаз цикла оплаты режут неделю); есть окна — одно из них идёт сейчас. Часа сброса у аккаунта коробки может не быть: тогда окон нет. */
   const weeks = (p: any): string => {
     if (!week(p).length) return "час сброса недели Claude ещё не назвал — окон нет";
     const now = Date.now();
-    for (const [i, w] of week(p).entries()) if (w.to - w.from !== WEEK || (i && w.from !== week(p)[i - 1].to)) throw new Failed("окна не недели подряд: " + JSON.stringify(week(p)));
+    for (const [i, w] of week(p).entries()) if (w.to <= w.from || w.to - w.from > WEEK || (i && w.from !== week(p)[i - 1].to)) throw new Failed("окна не недели подряд: " + JSON.stringify(week(p)));
     const cur = week(p).find((w: any) => w.from <= now && w.to > now);
     if (!cur) throw new Failed("идущего окна нет: " + JSON.stringify(week(p)));
     return `окон ${week(p).length}, сброс ${new Date(cur.to).toISOString().slice(0, 16)}`;
@@ -40,10 +41,10 @@ await check(async (t) => {
     account = (await t.must("keys.list", {})).keys.find((k: any) => k.protocol === CLAUDE)?.name ?? "";
     if (!account) throw new Failed("у флота нет аккаунта Claude");
     // срока «снять» у плана нет: после проверки аккаунт оплачен на месяц от этого часа — его снова берут
-    t.defer(`аккаунт ${account} оплачен на месяц вперёд`, (go: any) => go("strategy.set", { account, since: Date.now() }));
+    t.defer(`аккаунт ${account} оплачен на месяц вперёд`, (go: any) => go("strategy.set", { account, since: Date.now(), tier: "10x" }));
     const p = await planOf(account);
     if (!p) throw new Failed(`аккаунта ${account} в ответе плана нет`);
-    if ("on" in p || "steps" in p) throw new Failed("в ответе плана признак «в плане» или шаги: " + JSON.stringify(Object.keys(p)));
+    if ("on" in p || "pay" in p) throw new Failed("в ответе плана признак «в плане» или час платежа: " + JSON.stringify(Object.keys(p)));
     return weeks(p);
   });
 
@@ -68,17 +69,20 @@ await check(async (t) => {
     return `счёт ${invoice}: ${day(start)} — ${day(end)}; оплачено до ${new Date(must2!).toISOString().slice(0, 16)}`;
   });
 
-  await t.step("платёж записан: «оплачено до» — в списке ключей и в ответе плана; час платежа — после конца оплаты, в днях между ними окон нет", async () => {
+  await t.step("платёж записан: «оплачено до» — в списке ключей и в ответе плана; шаги цикла по порядку — «5x» в конец оплаты и «10x» после него, окна между ними — с тарифом 5x", async () => {
     // платёж был 29 дней назад: оплачено ещё день-два
     const since = Date.now() - 29 * DAY;
-    await t.must("strategy.set", { account, since });
+    await t.must("strategy.set", { account, since, tier: "10x" });
     const k = await keyOf(account), p = await planOf(account);
     if (!k.paid || k.paid !== p.paid) throw new Failed("срок оплаты расходится: " + JSON.stringify({ key: k.paid, plan: p.paid }));
     if (k.paid <= Date.now() || k.paid - since < 28 * DAY || k.paid - since > 31 * DAY) throw new Failed("оплачено не на месяц от платежа: " + new Date(k.paid).toISOString());
-    if (!week(p).length) return `оплачено до ${new Date(p.paid).toISOString().slice(0, 16)}; час сброса недели Claude ещё не назвал — часа платежа нет`;
-    if (!(p.pay >= p.paid)) throw new Failed("час платежа раньше конца оплаты: " + JSON.stringify({ paid: p.paid, pay: p.pay }));
-    if (week(p).some((w: any) => w.from < p.pay && w.to > p.paid)) throw new Failed("окно в днях без подписки: " + JSON.stringify(week(p)));
-    return `оплачено до ${new Date(p.paid).toISOString().slice(0, 16)}, платёж ${new Date(p.pay).toISOString().slice(0, 16)}`;
+    if (!week(p).length) return `оплачено до ${new Date(p.paid).toISOString().slice(0, 16)}; час сброса недели Claude ещё не назвал — шагов нет`;
+    const [five, ten] = p.steps ?? [];
+    if (p.steps?.length !== 2 || five.tier !== "5x" || five.at !== p.paid || ten.tier !== "10x" || !(ten.at > five.at)) throw new Failed("шаги цикла: " + JSON.stringify({ paid: p.paid, steps: p.steps }));
+    const between = week(p).filter((w: any) => w.to > five.at && w.from < ten.at);
+    if (!between.length || between.some((w: any) => w.tier !== "5x") || between[0].from !== five.at || between.at(-1).to !== ten.at) throw new Failed("окна между шагами не окна 5x встык: " + JSON.stringify(between));
+    if (week(p).some((w: any) => w.tier && (w.to <= five.at || w.from >= ten.at))) throw new Failed("окно 5x вне фазы 5x: " + JSON.stringify(week(p)));
+    return `оплачено до ${new Date(p.paid).toISOString().slice(0, 16)}, 10x — ${new Date(ten.at).toISOString().slice(0, 16)}, окон 5x ${between.length}`;
   });
 
   await t.step("режим канала аккаунту ставит человек: «первым» записан, срок оплаты на месте", async () => {
@@ -111,7 +115,7 @@ await check(async (t) => {
     const others = (await t.must("keys.list", {})).keys.filter((k: any) => k.protocol === CLAUDE && k.name !== account).map((k: any) => k.name);
     if (!others.length) throw new Failed("у флота один аккаунт Claude: сессии некуда идти");
     // платёж был сорок дней назад: оплата кончилась
-    await t.must("strategy.set", { account, since: Date.now() - 40 * DAY });
+    await t.must("strategy.set", { account, since: Date.now() - 40 * DAY, tier: "10x" });
     const paid = (await keyOf(account)).paid;
     if (!(paid < Date.now())) throw new Failed("оплата не в прошлом: " + new Date(paid).toISOString());
     const models = (await t.must("keys.models", { name: CLAUDE })).models;

@@ -1,13 +1,13 @@
 // Эталоны плана подписок: ресурсы всех видов на отрезке, срок оплаты аккаунта Claude, недели окон из часа сброса, который называет провайдер,
 // запись подписки из счёта трёх продавцов и границы руками.
-// Источник: слово пользователя 3 дек. 2026 — апгрейд с $100 на $200 счётчик недели не обнуляет; план — «200 + ресеты + вейт»: фазы $100,
-// счетов и шагов в биллинге у плана нет.
+// Источник: слово пользователя 8 дек. 2026 — счётчики окон у пары «аккаунт и тариф» свои, сетка сбросов недели общая: цикл — месяц 10x,
+// затем 5x до следующего 10x; план называет шаги «купить 5x» и «повысить до 10x».
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ladderRungs, type Bill, type KeyRow, type Ladder, type PlanAccount, type PlanWindow } from "@sb/protocol";
 import { type Stand, stand } from "../../test/stand.ts";
 import { list } from "./clock/clock.ts";
 import { parse } from "./strategy/bill.ts";
-import { addMonth, billPaid, BURN, WEEK, weeks } from "./strategy/strategy.ts";
+import { addMonth, billPaid, BURN, subMonth, WEEK, weeks } from "./strategy/strategy.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -71,8 +71,8 @@ describe("план подписок: ресурс в ответе плана", (
   // договор — strategy.set только админу флота
   it("2 · час платежа: ресурса нет — not_found; не админу запрос закрыт; срока у аккаунта после отказов нет", async () => {
     const s = await fleet();
-    expect(await s.ask("strategy.set", { account: "claude/nobody@example.com", since: D0 })).toMatchObject({ ok: false, error: "not_found" });
-    expect(await s.ask("strategy.set", { account: A, since: D0 }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("strategy.set", { account: "claude/nobody@example.com", since: D0, tier: "10x" })).toMatchObject({ ok: false, error: "not_found" });
+    expect(await s.ask("strategy.set", { account: A, since: D0, tier: "10x" }, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
     expect((await key(s)).paid).toBeUndefined();
   });
 
@@ -93,7 +93,7 @@ describe("план подписок: ресурс в ответе плана", (
   it("5 · план не ставит будильников: платёж записан, неделя названа — правил вида strategy в часах нет", async () => {
     const s = await fleet();
     await ok(week(s, D0 + 36 * HOUR, D0));
-    await ok(s.ask("strategy.set", { account: A, since: D0 }));
+    await ok(s.ask("strategy.set", { account: A, since: D0, tier: "10x" }));
     expect(await list(s.env, s.fleet, "strategy")).toEqual([]);
   });
 });
@@ -107,7 +107,7 @@ describe("план подписок: платёж и кенсел", () => {
     const s = await fleet([A, B]);
     now(PAY + HOUR);
     await ok(week(s, R, PAY + HOUR));
-    await ok(s.ask("strategy.set", { account: A, since: PAY }));
+    await ok(s.ask("strategy.set", { account: A, since: PAY, tier: "10x" }));
     return s;
   };
 
@@ -128,43 +128,109 @@ describe("план подписок: платёж и кенсел", () => {
     expect(PAID - (R + 4 * WEEK)).toBe(BURN);
   });
 
-  // слово пользователя: где платёж — за 36 часов до сброса недели, а не в час конца оплаты
-  it("7 · конец оплаты через 36 ч после сброса: платёж через 4 дня — за 36 ч до следующего сброса; между концом оплаты и платежом окон нет; дальше — прогноз недель", async () => {
+  // чьё: слово владельца 8 дек. — секция «Цикл: месяц 10x, одиннадцать дней 5x»
+  it("7 · 10x с концом оплаты через 36 ч после сброса: шаги — «5x» в час «оплачено до» и «10x» за 36 ч до второго сброса после него; между ними окна 5x, разрыва нет", async () => {
     const s = await paidFleet();
-    const p = await plan(s);
-    expect(p.pay).toBe(PAID + 4 * DAY);
-    expect(p.pay).toBe(R + 5 * WEEK - BURN);
-    expect(lane(p).some((w) => w.from < p.pay! && w.to > PAID)).toBe(false);
-    expect(lane(p).find((w) => w.from === p.pay)).toEqual({ from: p.pay, to: R + 5 * WEEK });
-    for (const w of lane(p)) expect(w.to).toBeGreaterThan(w.from);
+    const p = await plan(s), ten = R + 6 * WEEK - BURN;
+    expect(p.steps).toEqual([{ at: PAID, tier: "5x" }, { at: ten, tier: "10x" }]);
+    expect(lane(p).filter((w) => w.to > PAID && w.from < ten)).toEqual([{ from: PAID, to: R + 5 * WEEK, tier: "5x" }, { from: R + 5 * WEEK, to: ten, tier: "5x" }]);
+    expect(lane(p).filter((w) => w.to <= PAID || w.from >= ten).some((w) => w.tier)).toBe(false);
+    for (const [i, w] of lane(p).entries()) expect([w.to > w.from, i === 0 || w.from === lane(p)[i - 1]!.to]).toEqual([true, true]);
+    // окно Fable — той же фазой цикла на своей сетке сбросов
+    await ok(s.ask("keys.limits", { name: A, limits: [{ name: "seven_day_overage_included", used: 0, resets: R + DAY, at: Date.now() }] }, "klaptop"));
+    const fable = lane(await plan(s), "seven_day_overage_included");
+    expect(fable.filter((w) => w.tier).map((w) => [w.from, w.to])).toEqual([[PAID, R + DAY + 5 * WEEK], [R + DAY + 5 * WEEK, ten]]);
   });
 
-  // решение дизайна: час платежа прошёл — отметка стоит до своего сброса, потом на неделю позже
-  it("8 · час платежа прошёл, платежа нет: до сброса час тот же; после сброса — на неделю позже; оплата кончилась — окон до неё в прошлом не больше двух недель", async () => {
+  // чьё: слово владельца 8 дек. — неделя, где 10x кончился, на его счётчике выжжена: повышение до её сброса возвращает прежние числа
+  it("7б · ни одно окно 10x после шага «10x» не лежит в неделе сетки, где кончился прежний 10x: первое — 36 ч до сброса следующей недели, дальше прогноз на месяц", async () => {
     const s = await paidFleet();
-    const first = R + 5 * WEEK - BURN;
+    const p = await plan(s), ten = p.steps!.at(-1)!.at;
+    const tail = { from: R + 4 * WEEK, to: R + 5 * WEEK };
+    expect(PAID > tail.from && PAID <= tail.to).toBe(true);
+    const next = lane(p).filter((w) => !w.tier && w.from >= PAID);
+    expect(next.filter((w) => w.from < tail.to && w.to > tail.from)).toEqual([]);
+    expect(next[0]).toEqual({ from: ten, to: R + 6 * WEEK });
+    expect(next[0]!.to - next[0]!.from).toBe(BURN);
+    const far = lane(await plan(s, A, { from: ten, to: ten + 6 * WEEK }));
+    expect(far.at(-1)!.to).toBe(addMonth(ten));
+  });
+
+  // чьё: слово владельца 8 дек. — «переходишь на 5 икс… ждать ресета плана 10 икс в окне 5 икс»; 5x покупают сразу после конца 10x
+  it("7в · ресурс на 5x: один шаг «10x» — от начала его оплаченного периода, как от конца 10x; окна от начала периода до шага — 5x, до него — без тарифа; тариф не назван — шагов нет", async () => {
+    const s = await paidFleet();
+    now(PAID + 10 * HOUR);
+    expect(await s.ask("strategy.set", { account: A, since: PAID })).toMatchObject({ ok: false, error: "bad_input" });
+    await ok(s.ask("strategy.set", { account: A, since: PAID, tier: "5x" }));
+    expect((await key(s)).paid).toBe(addMonth(PAID));
+    const p = await plan(s), ten = R + 6 * WEEK - BURN;
+    expect((await key(s)).tier).toBe("5x");
+    expect(p.steps).toEqual([{ at: ten, tier: "10x" }]);
+    expect(lane(p).filter((w) => w.tier).map((w) => [w.from, w.to])).toEqual([[PAID, R + 5 * WEEK], [R + 5 * WEEK, ten]]);
+    expect(lane(p).find((w) => w.to === PAID)).toEqual({ from: R + 4 * WEEK, to: PAID });
+    expect(lane(p).find((w) => w.from === ten)).toEqual({ from: ten, to: R + 6 * WEEK });
+    // повышение записано: аккаунт снова на 10x — шаги от нового срока
+    now(ten + HOUR);
+    await ok(s.ask("strategy.set", { account: A, start: "2027-01-19", end: "2027-02-19", tier: "10x", amount: 200, currency: "USD" }));
+    const q = await plan(s), paid = Date.UTC(2027, 1, 20);
+    expect(q.paid).toBe(paid);
+    expect(q.steps).toEqual([{ at: paid, tier: "5x" }, { at: R + 12 * WEEK - BURN, tier: "10x" }]);
+    // тариф снят: шаги считать не из чего, недели идут без разрыва
+    await ok(s.ask("keys.set", { name: A, protocol: "claude", tier: null }));
+    const bare = await plan(s);
+    expect([bare.paid, bare.steps, lane(bare).some((w) => w.tier)]).toEqual([paid, undefined, false]);
+  });
+
+  // чьё: решение дизайна 8 дек. (проход слепого архитектора) — якорь на 5x: «оплачено до» минус месяц, а не начало дня покупки
+  it("7д · 5x куплен в день сброса недели, после сброса: шаг «10x» тот же, что до покупки, — записана она часом платежа или счётом", async () => {
+    // сброс — суббота 10:00; 10x куплен 22 апр. 2027 22:00 и кончается 22 мая 22:00 — через 12 ч после сброса
+    const SAT = Date.UTC(2027, 4, 22, 10), BUY = Date.UTC(2027, 3, 22, 22), END = Date.UTC(2027, 4, 22, 22), TEN = Date.UTC(2027, 5, 3, 22);
+    expect([addMonth(BUY), subMonth(addMonth(END)), subMonth(Date.UTC(2027, 2, 31, 5))]).toEqual([END, END, Date.UTC(2027, 1, 28, 5)]);
+    for (const how of ["час платежа", "счёт"]) {
+      const s = await fleet();
+      now(BUY);
+      await ok(week(s, SAT, BUY));
+      await ok(s.ask("strategy.set", { account: A, since: BUY, tier: "10x" }));
+      const at = { from: END - WEEK, to: END + 4 * WEEK };
+      expect((await plan(s, A, at)).steps, how).toEqual([{ at: END, tier: "5x" }, { at: TEN, tier: "10x" }]);
+      now(END + HOUR);
+      if (how === "счёт") await ok(s.ask("strategy.bill", { text: stripe({ no: "ABCD1234-0031", email: A.split("/")[1]!, plan: "Claude Max", since: Date.UTC(2027, 4, 22), until: Date.UTC(2027, 5, 22), price: "$100.00" }) }));
+      else await ok(s.ask("strategy.set", { account: A, since: END, tier: "5x" }));
+      const p = await plan(s, A, at);
+      expect((await key(s)).tier, how).toBe("5x");
+      expect(p.steps, how).toEqual([{ at: TEN, tier: "10x" }]);
+      expect(TEN, how).toBe(SAT + 2 * WEEK - BURN);
+      vi.useRealTimers();
+    }
+  });
+
+  // решение дизайна: час шага прошёл — шаг стоит до своего сброса, потом на неделю позже
+  it("8 · час шага «10x» прошёл, записи нет: до сброса час тот же; после сброса — на неделю позже, окна 5x тянутся до него; шаг «5x» и срок на месте; новый платёж — шаги от него", async () => {
+    const s = await paidFleet();
+    const first = R + 6 * WEEK - BURN;
     now(first + HOUR);
-    expect((await plan(s)).pay).toBe(first);
-    now(R + 5 * WEEK + HOUR);
+    expect((await plan(s)).steps).toEqual([{ at: PAID, tier: "5x" }, { at: first, tier: "10x" }]);
+    now(R + 6 * WEEK + HOUR);
     const p = await plan(s);
-    expect(p.pay).toBe(first + WEEK);
+    expect(p.steps).toEqual([{ at: PAID, tier: "5x" }, { at: first + WEEK, tier: "10x" }]);
     expect(p.paid).toBe(PAID);
-    // новый платёж: срок и час платежа — от него
-    await ok(s.ask("strategy.set", { account: A, since: first + WEEK }));
+    expect(lane(p).filter((w) => w.tier).at(-1)).toEqual({ from: R + 6 * WEEK, to: first + WEEK, tier: "5x" });
+    await ok(s.ask("strategy.set", { account: A, since: first + WEEK, tier: "10x" }));
     const q = await plan(s);
     expect(q.paid).toBe(addMonth(first + WEEK));
-    expect(q.pay).toBeGreaterThan(q.paid!);
+    expect(q.steps![0]).toEqual({ at: q.paid, tier: "5x" });
+    expect(q.steps![1]!.at).toBeGreaterThan(q.paid! + WEEK - BURN);
   });
 
   // решение сессии дизайна 6 дек.: срок хранится у ресурса рядом с записью подписки; формы «снять срок» нет
-  it("9 · «оплачено до» лежит в записи ресурса: в keys.list — paid, машинам кадр на каждый новый срок; тот же час платежа повторно кадра не шлёт; новый токен и режим канала срок не стирают; аккаунт без платежа — недели без разрыва, paid и pay нет", async () => {
+  it("9 · «оплачено до» лежит в записи ресурса: в keys.list — paid, машинам кадр на каждый новый срок; тот же час платежа повторно кадра не шлёт; новый токен и режим канала срок не стирают; аккаунт без платежа — недели без разрыва, срока и шагов нет", async () => {
     const s = await paidFleet();
     const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
     expect((await key(s)).paid).toBe(PAID);
     const base = told();
-    await ok(s.ask("strategy.set", { account: A, since: PAY }));
+    await ok(s.ask("strategy.set", { account: A, since: PAY, tier: "10x" }));
     expect(told()).toBe(base);
-    await ok(s.ask("strategy.set", { account: A, since: PAY + DAY }));
+    await ok(s.ask("strategy.set", { account: A, since: PAY + DAY, tier: "10x" }));
     expect(told()).toBe(base + 1);
     expect((await key(s)).paid).toBe(PAID + DAY);
     await ok(s.ask("keys.set", { name: A, protocol: "claude", value: "sk-ant-oat01-new2" }));
@@ -280,11 +346,11 @@ describe("план подписок: счёт называет срок опла
   });
 
   // чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140) — план собран из записей ключей: о нём говорят они; своих записей у плана нет
-  it("кадр страницам: час платежа записан — кадр от .keys, от .strategy нет; счёт записан — кадры от .keys (запись подписки, тариф и срок); не счёт и чтение плана — ни одного", async () => {
+  it("кадр страницам: час платежа записан — кадры от .keys (тариф и срок), от .strategy нет; счёт записан — кадры от .keys (запись подписки, тариф и срок); не счёт и чтение плана — ни одного", async () => {
     const s = await billed();
     s.pages();
-    await ok(s.ask("strategy.set", { account: A, since: NOV10 }));
-    expect(s.pages()).toEqual([{ type: "changed", from: ".keys" }]);
+    await ok(s.ask("strategy.set", { account: A, since: NOV10, tier: "10x" }));
+    expect(s.pages()).toEqual([{ type: "changed", from: ".keys" }, { type: "changed", from: ".keys" }]);
     expect(await s.ask("strategy.bill", { text: "не счёт" })).toMatchObject({ ok: false, error: "bad_bill" });
     await plan(s);
     expect(s.pages()).toEqual([]);
@@ -299,7 +365,7 @@ describe("план подписок: счёт называет срок опла
     expect(billPaid({ end: "2026-12-10" }, DEC10 + 7 * HOUR)).toBe(DEC10 + 7 * HOUR);
     expect(billPaid({ end: "2026-12-10" }, DEC10 - HOUR)).toBe(DEC10 + DAY);
     const s = await billed();
-    await ok(s.ask("strategy.set", { account: A, since: NOV10 + 7 * HOUR }));
+    await ok(s.ask("strategy.set", { account: A, since: NOV10 + 7 * HOUR, tier: "10x" }));
     expect((await key(s)).paid).toBe(DEC10 + 7 * HOUR);
     expect(await s.ask("strategy.bill", { text: text() })).toMatchObject({ ok: true, result: { paid: DEC10 + 7 * HOUR } });
     expect((await key(s)).paid).toBe(DEC10 + 7 * HOUR);
@@ -325,7 +391,7 @@ describe("план подписок: счёт называет срок опла
     expect((await key(s)).paid).toBe(DEC10 + DAY);
     // платёж записан часом: срок позже конца периода счёта
     const later = addMonth(NOV10 + 20 * DAY);
-    await ok(s.ask("strategy.set", { account: A, since: NOV10 + 20 * DAY }));
+    await ok(s.ask("strategy.set", { account: A, since: NOV10 + 20 * DAY, tier: "10x" }));
     expect(await s.ask("strategy.bill", { text: text({ until: DEC10 + DAY }) })).toMatchObject({ ok: true, result: { paid: later } });
     expect((await key(s)).paid).toBe(later);
     // B: период счёта кончился до загрузки
@@ -399,7 +465,7 @@ describe("план подписок: ресурсы трёх провайдер�
   });
 
   // пункт 7 решения: у ChatGPT и Gemini «оплачено до» — день продления: срок траты и выбор не меняет, ресурс после неё не закрывается
-  it("день продления не закрывает ChatGPT и Gemini: после него ресурс остаётся кандидатом сессии, недели идут без разрыва, часа платежа нет; аккаунт Claude после конца оплаты закрыт", async () => {
+  it("день продления не закрывает ChatGPT и Gemini: после него ресурс остаётся кандидатом сессии, недели идут без разрыва, шагов нет; аккаунт Claude после конца оплаты закрыт", async () => {
     const s = await three();
     const R = Date.UTC(2026, 10, 30, 12);
     for (const [name, win] of [[C, "seven_day"], [G, "codex-weekly"], [Y, "gemini-weekly"]] as const) await ok(s.ask("keys.limits", { name, limits: [{ name: win, used: 0.2, resets: R, at: Date.now() }] }, "klaptop"));
@@ -410,7 +476,7 @@ describe("план подписок: ресурсы трёх провайдер�
     const END = { [G]: Date.UTC(2026, 11, 18), [Y]: Date.UTC(2026, 11, 26) };
     for (const [name, win] of [[G, "codex-weekly"], [Y, "gemini-weekly"]] as const) {
       const p = await plan(s, name);
-      expect([p.paid, p.pay]).toEqual([END[name], undefined]);
+      expect([p.paid, p.steps]).toEqual([END[name], undefined]);
       expect(lane(p, win)).toEqual(around(R));
       expect((await key(s, name)).paid).toBeUndefined();
     }
@@ -419,7 +485,7 @@ describe("план подписок: ресурсы трёх провайдер�
       .toEqual([[[G, true]], [[Y, true]], [[C, false]]]);
     const c = await plan(s, C);
     expect(c.paid).toBe(DEC10 + DAY);
-    expect(lane(c).some((w) => w.from < c.pay! && w.to > c.paid!)).toBe(false);
+    expect(c.steps![0]).toEqual({ at: DEC10 + DAY, tier: "5x" });
   });
 
   // пункт 8 решения: «старый счёт свежую ручную правку не затирает, и наоборот»; «при равном начале — записанная позже»
@@ -450,14 +516,14 @@ describe("план подписок: ресурсы трёх провайдер�
     const hand = { account: C, start: "2026-11-20", end: "2026-12-20", tier: "5x", amount: 100, currency: "USD" };
     const { currency: _c, ...part } = hand;
     expect(await s.ask("strategy.set", part)).toMatchObject({ ok: false, error: "bad_input" });
-    expect(await s.ask("strategy.set", { ...hand, since: NOV10 })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await s.ask("strategy.set", { ...hand, since: NOV10, tier: "10x" })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await s.ask("strategy.set", { account: C })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await s.ask("strategy.set", { ...hand, tier: "Max" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("5x или 10x") });
     expect(await s.ask("strategy.set", { ...hand, end: "2026-11-19" })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await s.ask("strategy.set", hand, "kanya1")).toMatchObject({ ok: false, error: "forbidden" });
     expect(await s.ask("strategy.set", { ...hand, account: "claude/nobody@example.com" })).toMatchObject({ ok: false, error: "not_found" });
     // решение сессии дизайна 6 дек.: цикл «платёж и кенсел» есть только у Claude
-    expect(await s.ask("strategy.set", { account: G, since: NOV10 })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("только аккаунту Claude") });
+    expect(await s.ask("strategy.set", { account: G, since: NOV10, tier: "10x" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("только аккаунту Claude") });
     expect((await plan(s, G)).paid).toBeUndefined();
     await ok(s.ask("strategy.set", hand));
     expect(await key(s, C)).toMatchObject({ tier: "5x", paid: Date.UTC(2026, 11, 21) });

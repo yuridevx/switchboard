@@ -1,14 +1,16 @@
 // Мок плана ресурсов по договору strategy.*. Как у службы: по каждому ресурсу любого вида — полосы его окон на названном отрезке (полосы вида —
 // функция договора), оплата и действующая запись подписки. Окна — недели от часа сброса, который называет провайдер, целиком каждая, что задевает
-// отрезок. Цикл «платёж и кенсел» — только у Claude: недели до конца оплаты, дни без подписки и час платежа; у ChatGPT и Antigravity «оплачено до» —
-// день продления из записи подписки, окна идут без разрыва.
-import { barsOf, CHATGPT, CLAUDE, GEMINI, isAccount, Refusal, resourceLabel, resourceMail, type AccountKind, type Bill, type LogRow, type PlanAccount, type PlanLane, type PlanWindow } from "@sb/protocol";
+// отрезок. Цикл «платёж и кенсел» — только у Claude: недели 10x до конца 10x, окна 5x до часа следующего 10x и прогноз 10x на месяц; шаги —
+// «5x» в конец 10x и «10x» за 36 часов до сброса недели после той, где 10x кончился. У ChatGPT и Antigravity «оплачено до» — день продления
+// из записи подписки, окна идут без разрыва.
+import { barsOf, CHATGPT, CLAUDE, GEMINI, isAccount, Refusal, resourceLabel, resourceMail, type AccountKind, type Bill, type LogRow, type PlanAccount, type PlanLane, type PlanStep, type PlanWindow, type Tier } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, WEEK = 7 * DAY;
-/** За сколько часов флот выжигает неделю лимита: первое окно после платежа — такой длины. */
+/** За сколько до сброса недели начинают месяц 10x: первое окно 10x после шага — такой длины. */
 const BURN = 36 * HOUR;
 /** То же число следующего месяца, тот же час. */
+const subMonth = (t: number) => { const d = new Date(t), last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 0)).getUTCDate(); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, Math.min(d.getUTCDate(), last), d.getUTCHours(), d.getUTCMinutes()); };
 const addMonth = (t: number) => { const d = new Date(t), last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 2, 0)).getUTCDate(); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, Math.min(d.getUTCDate(), last), d.getUTCHours(), d.getUTCMinutes()); };
 const day = (t: number) => new Date(t).toISOString().slice(0, 10);
 /** «Оплачено до» по записи подписки: конец дня, которым кончается её период. */
@@ -22,7 +24,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   const resets = (name: string, win: string) => Object.values(accounts).flat().filter((a) => a.name === name).flatMap((a) => a.limits).filter((l) => l.name === win && l.resets)
     .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0]?.resets;
   const next = (r: number, at: number) => r + (Math.floor((at - r) / WEEK) + 1) * WEEK;
-  const lay = (r: number, from: number, to: number) => { const out: PlanWindow[] = []; for (let a = from; a < to; ) { const b = Math.min(next(r, a), to); out.push({ from: a, to: b }); a = b; } return out; };
+  const lay = (r: number, from: number, to: number, tier?: Tier) => { const out: PlanWindow[] = []; for (let a = from; a < to; ) { const b = Math.min(next(r, a), to); out.push({ from: a, to: b, ...(tier ? { tier } : {}) }); a = b; } return out; };
   /** до какого часа оплачен аккаунт Claude — в записи ключа, как у службы: у каждого своя фаза цикла; у lab, crm и awesomeprojectnight платёж не записан; у ops подписка
    *  кончилась давно */
   const PHASE = ["night", "yuri", "ops", "anya", "lab", "core", "dev", "qa", "docs", "sales", "ml", "data", "edge", "bot", "pay", "work", "crm", "ext", "sup", "awesomeprojectmain"];
@@ -44,21 +46,23 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   seed(CHATGPT, "yuri@example.com", "ChatGPT Pro", 3, 200, "USD");
   seed(GEMINI, "yuri.g@example.com", "Google AI Ultra", 19, 8999.99, "TRY");
   seed(GEMINI, "researchlaboratory.g@example.com", "Google AI Ultra", 12, 8999.99, "TRY");
-  /** План ресурса на отрезке: полосы вида; у Claude с записанной оплатой неделю режет её конец, за ним — дни без подписки до платежа: он стоит
-   *  за BURN до первого сброса недели после конца оплаты, который ещё не прошёл. */
+  /** План ресурса на отрезке: полосы вида; у Claude неделю 10x режет конец 10x («оплачено до», у аккаунта на 5x — оно же минус месяц),
+   *  за ним — окна 5x до часа следующего 10x: за BURN до сброса недели после той, где 10x кончился; час прошёл — после своего сброса на неделю позже. */
   const planOf = (name: string, kind: AccountKind, from: number, to: number): PlanAccount => {
     const k = keys.find((x) => x.name === name), bars = barsOf(kind), t = now(), bill = bills.get(name);
     const paid = kind === CLAUDE ? k?.paid : bill ? billPaid(bill) : undefined;
     const lead = kind === CLAUDE ? resets(name, bars.find((b) => b.five)!.name) : undefined;
-    let pay: number | undefined;
-    if (paid && lead) { let reset = next(lead, paid + BURN - 1); while (reset <= t) reset += WEEK; pay = reset - BURN; }
+    const end = kind !== CLAUDE || !k?.tier || !paid ? undefined : k.tier === "5x" ? subMonth(paid) : paid;
+    let ten: number | undefined;
+    if (end && lead) { let reset = next(lead, end) + WEEK; while (reset <= t) reset += WEEK; ten = reset - BURN; }
+    const steps: PlanStep[] | undefined = end && ten ? [...(k?.tier === "5x" ? [] : [{ at: end, tier: "5x" as const }]), { at: ten, tier: "10x" }] : undefined;
     const lane = (r?: number): PlanWindow[] => {
       if (!r || to <= from) return [];
       const a = next(r, from) - WEEK, b = next(r, to - 1);
-      return (!paid || !pay ? lay(r, a, b) : [...lay(r, a, Math.min(paid, b)), ...lay(r, pay, addMonth(pay))]).filter((w) => w.to > from && w.from < to);
+      return (!end || !ten ? lay(r, a, b) : [...lay(r, a, Math.min(end, b)), ...lay(r, end, ten, "5x"), ...lay(r, ten, addMonth(ten))]).filter((w) => w.to > from && w.from < to);
     };
     const lanes: PlanLane[] = bars.map((b) => ({ name: b.name, windows: lane(resets(name, b.name)) }));
-    return { account: name, kind, lanes, ...(paid ? { paid } : {}), ...(pay ? { pay } : {}), ...(bill ? { bill } : {}) };
+    return { account: name, kind, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(bill ? { bill } : {}) };
   };
   /** Запись подписки ресурса — из счёта или руками: у Claude тариф 5x или 10x идёт в ресурс; запись, чей период ещё идёт, называет «оплачено до»,
    *  если срока нет или он раньше конца периода. */
@@ -84,10 +88,12 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
       const k = mine().find((x) => x.name === f.account);
       if (!k) throw new Refusal("not_found", `ресурса ${f.account} у флота нет`);
       if (f.start !== undefined) return (record(k.name, { tier: f.tier, start: f.start, end: f.end, amount: f.amount, currency: f.currency }), {});
-      if (f.since === undefined) throw new Refusal("bad_input", "одним вызовом одно: границы подписки — start, end, tier, amount и currency вместе; либо час платежа аккаунта Claude — since");
+      if (f.since === undefined) throw new Refusal("bad_input", "одним вызовом одно: границы подписки — start, end, tier, amount и currency вместе; либо час платежа аккаунта Claude — since и tier");
       if (k.protocol !== CLAUDE) throw new Refusal("bad_input", `${f.account} — ресурс вида ${k.protocol}: час платежа записывается только аккаунту Claude — цикл «платёж и кенсел» есть только у него`);
+      if (f.tier !== "5x" && f.tier !== "10x") throw new Refusal("bad_input", "час платежа аккаунта Claude называет, что куплено, — tier: 5x или 10x");
       const until = addMonth(f.since);
       k.paid = until;
+      k.tier = f.tier;
       c.changed("keys");
       moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.account, kind: "plan", text: `${who(k.name)}: оплачено до ${new Date(until).toLocaleString("ru", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${c.ME}` } as LogRow);
       return {};

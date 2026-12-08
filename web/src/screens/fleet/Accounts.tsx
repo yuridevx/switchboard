@@ -239,7 +239,7 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
       </>}
       {part === "plan" && <PlanPage cols={cols} plans={strategy.data?.accounts ?? []} admin={admin} scale={view.scale} shift={view.shift} onView={(scale, shift) => setView({ scale, shift })}
         onBill={(file) => void bill(file)}
-        onPaid={async (c, since) => (await act(strategySet, { account: c.name, since })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}
+        onPaid={async (c, since) => (await act(strategySet, { account: c.name, since, tier: "10x" })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}
       {part === "providers" && <Providers keys={(keys.data?.keys ?? []).filter((k) => !isAccount(k.protocol))} machines={online} refresh={refresh} />}
     </Stack>
   );
