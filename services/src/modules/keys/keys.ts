@@ -268,7 +268,7 @@ const told = (c: { platform: Ctx["platform"]; fleet: string; trace?: string }) =
 
 /** Ресурс глазами плана: вид, до какого часа оплачен аккаунт Claude, действующая запись подписки и часы сброса его окон —
  *  как их последней назвала любая машина. */
-export type Resource = { name: string; kind: AccountKind; paid?: number; sub?: Sub; resets: Record<string, number> };
+export type Resource = { name: string; kind: AccountKind; paid?: number; tier?: Tier; sub?: Sub; resets: Record<string, number> };
 export async function resources(env: Env, fleet: string): Promise<Resource[]> {
   const d = db(env, fleet);
   const [rows, seen] = await Promise.all([d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at, over FROM windows")]);
@@ -276,7 +276,7 @@ export async function resources(env: Env, fleet: string): Promise<Resource[]> {
     const kind = kindOf(s.provider), o = optsOf(s);
     if (!kind) return [];
     const resets = Object.fromEntries(seen.filter((x) => x.name === s.name && x.resets).map((x) => [x.win, x.resets!]));
-    return [{ name: s.name, kind, ...(o.paid ? { paid: o.paid } : {}), ...(o.sub ? { sub: o.sub } : {}), resets }];
+    return [{ name: s.name, kind, ...(o.paid ? { paid: o.paid } : {}), ...(o.tier ? { tier: o.tier } : {}), ...(o.sub ? { sub: o.sub } : {}), resets }];
   });
 }
 
