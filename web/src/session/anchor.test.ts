@@ -1,22 +1,22 @@
 // Якорь ленты: окно не прыгает, когда над ним растёт содержимое. Раскладки в тесте нет — её считает модель: строки с высотами
 // стоят столбцом, окно — прокрутка над ним. Настоящая раскладка — в живой проверке ленты в браузере.
 import { describe, expect, it } from "vitest";
-import { type Anchor, hold, mark, wantsOlder } from "./anchor.ts";
+import { type Anchor, atEnd, hold, mark, wantsOlder } from "./anchor.ts";
 
 const VIEW = 600;
-/** Лента-модель: окно высотой VIEW и столбец строк; верх строки — сумма высот над ней минус прокрутка. */
-function feed(heights: number[]) {
+/** Лента-модель: окно высотой view и столбец строк; верх строки — сумма высот над ней минус прокрутка. */
+function feed(heights: number[], view = VIEW) {
   const box = document.createElement("div"), rows = document.createElement("div");
   box.append(rows);
   let scroll = 0;
   const h = new Map<Element, number>();
   const total = () => [...rows.children].reduce((n, el) => n + h.get(el)!, 0);
   Object.defineProperties(box, {
-    scrollTop: { get: () => scroll, set: (v: number) => void (scroll = Math.max(0, Math.min(v, total() - VIEW))) },
+    scrollTop: { get: () => scroll, set: (v: number) => void (scroll = Math.max(0, Math.min(v, total() - view))) },
     scrollHeight: { get: total },
-    clientHeight: { get: () => VIEW },
+    clientHeight: { get: () => view },
   });
-  box.getBoundingClientRect = () => ({ top: 100, bottom: 100 + VIEW }) as DOMRect;
+  box.getBoundingClientRect = () => ({ top: 100, bottom: 100 + view }) as DOMRect;
   const row = (height: number, edge?: string) => {
     const el = document.createElement("div");
     h.set(el, height);
@@ -118,5 +118,30 @@ describe("якорь ленты", () => {
     // человек ушёл от низа: прокрутка читает дальше
     f.box.scrollTop -= 200;
     expect(wantsOlder(f.box, false)).toBe(true);
+  });
+
+  // чьё: находка совета 8 дек. — в окне ниже 160 px запас прокрутки после дочитки у низа меньше 80 px, лента у верха считалась «у низа»
+  it("низкое окно: лента, дочитанная у низа до полутора окон, у самого верха уже не у низа — прокрутка читает страницу раньше", () => {
+    for (const view of [150, 100, 60]) {
+      const f = feed([25], view);
+      f.box.scrollTop = f.box.scrollHeight;
+      for (let n = 0; n < 50 && wantsOlder(f.box, atEnd(f.box)); n++) {
+        f.rows.prepend(f.row(25));
+        f.box.scrollTop = f.box.scrollHeight;
+      }
+      expect(f.box.scrollHeight).toBeLessThanOrEqual(view * 1.5 + 25);
+      expect(atEnd(f.box)).toBe(true);
+      f.box.scrollTop = 0;
+      expect(atEnd(f.box)).toBe(false);
+      expect(wantsOlder(f.box, atEnd(f.box))).toBe(true);
+    }
+  });
+
+  it("обычное окно: лента у низа, пока до конца меньше 80 px", () => {
+    const f = feed(heights(80));
+    f.box.scrollTop = f.box.scrollHeight - VIEW - 79;
+    expect(atEnd(f.box)).toBe(true);
+    f.box.scrollTop -= 2;
+    expect(atEnd(f.box)).toBe(false);
   });
 });
