@@ -253,7 +253,8 @@ export function make(): Module {
           if (!(e instanceof Refusal) || e.word !== "timeout") throw e;
           throw new Refusal(e.word, `${e.why} — повторите выкладку: она продолжит с этого места (хэшей посчитано ${seen.size}, загруженное — в хранилище)`);
         });
-        hashed.delete(to);
+        // запись у сессии одна, и её могла заменить выкладка другой папки, начатая позже: чужую запись конец этой выкладки не снимает
+        if (hashed.get(to)?.seen === seen) hashed.delete(to);
         const size = files.reduce((n, f) => n + f.size, 0);
         ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, dirs: found.dirs, size, hashed: fresh, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
         return { url, files: files.length, size, ...at, notes };
