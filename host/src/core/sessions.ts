@@ -329,13 +329,15 @@ export function coreModule(k: Kernel): CoreModule {
   }
 
   self.requests = {
-    async "session.open"({ spec, prompt, mkdir, number, source, dry, pair }: { spec: Partial<Spec>; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource; dry?: boolean; pair?: boolean }, ctx) {
+    async "session.open"({ spec, prompt, mkdir, number, source, dry, pair }: { spec: Partial<Spec> & { parent?: string | null }; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource; dry?: boolean; pair?: boolean }, ctx) {
       if (dry && !source) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: нужен source");
       if (spec.wing && pair) throw new Refusal("bad_spec", "pair открывает нового ведомого: wing в документе при этом не называют");
       // сессия, открытая сессией, — её дочь: итог хода уйдёт родителю. Чего дочери не назвали, ставят хозяева ключей по документу родителя:
       // проект — ядро, кусочки — их модуль; выдумывать проект модели не приходится
       const bySession = kindOf(ctx.from) === "session";
-      const child = { ...spec, ...(bySession && !spec.parent ? { parent: ctx.from } : {}) };
+      // parent: null — без родителя: ключа в документе нет, итоги ходов никому не идут; проект и кусочки всё равно ставятся по документу открывшей
+      const { parent: named, ...rest } = spec;
+      const child: Partial<Spec> = { ...rest, ...(named ? { parent: named } : bySession && named !== null ? { parent: ctx.from } : {}) };
       const parent = bySession ? { parent: () => docOf(ctx.from) } : {};
       // прошлое разговора — одна операция: откуда его взять, говорит source; без него сессия начинает с чистого листа
       // сессия создана, а что-то после этого не вышло (запуск, доставка задачи, ведомый): ответ несёт позывной и причину —

@@ -1,6 +1,6 @@
 // Живая проверка «Память флота»: node tools/fleet/live-memory.mjs [флот] [устройство] [машина]
 // Память проекта — папка memory кусочка профиля. Сессии на модели вне списка пишущих запись закрыта: отказ записан, файла нет; читает она как все;
-// сессия на модели из списка пишет; смена модели закрывает запись со следующего вызова; дочерняя берёт кусочки родителя;
+// сессия на модели из списка пишет; смена модели закрывает запись со следующего вызова; дочерняя берёт кусочки родителя; сессия, открытая с parent: null, — без родителя;
 // чтение, запись и отказ видны строками следа в журнале машины и в истории флота.
 // Модели — аккаунты Claude: SB2_WEAK и SB2_STRONG (по умолчанию claude-haiku-5-5 и claude-opus-5-5). Свои сессии и файлы памяти убирает обвязка.
 import { check, Failed } from "./harness.mjs";
@@ -74,6 +74,21 @@ await check(async (t) => {
     const row = await t.wait("дочерняя в картине флота", () => kid.row());
     if (JSON.stringify(row.spec.pieces) !== JSON.stringify([piece.id]) || row.spec.parent !== strong.callsign) throw new Failed(`документ дочерней: ${JSON.stringify(row.spec)}`);
     return `${kid.callsign} · кусочки ${row.spec.pieces.join(", ")}`;
+  });
+
+  await t.step("сессия открывает сессию с parent: null — родителя у неё нет, задача пришла сообщением, итог первого хода открывшей не идёт", async () => {
+    const name = `mem-solo-${t.tag}`;
+    const solo = t.own(`${name}@${t.machine}`, strong.cwd);
+    await strong.turn(script(tool("mcp__fleet__session_open", { to: machine, spec: { name, cwd: strong.cwd, key: "claude", model: WEAK, parent: null }, prompt: script(say("сама")) }), say("готово")));
+    const row = await t.wait("сессия без родителя в картине флота", () => solo.row());
+    if ("parent" in row.spec) throw new Failed(`документ сессии без родителя: ${JSON.stringify(row.spec)}`);
+    await solo.ended();
+    // задача от сессии, которая ей не родитель, — сообщение, а не task: открытой задачи нет, итог хода слать некому
+    const first = (await solo.records()).find((r) => r.kind === "in");
+    if (first?.tag?.kind !== "message") throw new Failed(`первая задача пришла не сообщением: ${JSON.stringify(first?.tag)}`);
+    const back = (await strong.records()).filter((r) => r.kind === "in" && r.tag?.kind === "result" && JSON.stringify(r.tag).includes(solo.callsign));
+    if (back.length) throw new Failed(`итог хода ${solo.callsign} пришёл открывшей`);
+    return `${solo.callsign} · без родителя · проект ${row.spec.project ?? "—"}`;
   });
 
   await t.step("смена модели на модель вне списка закрывает запись со следующего вызова", async () => {
