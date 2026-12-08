@@ -213,6 +213,23 @@ describe("план подписок: платёж и кенсел", () => {
     expect(q.steps![1]!.at).toBeGreaterThan(q.paid! + WEEK - BURN);
   });
 
+  // чьё: решение сессии дизайна плана 8 дек. — после «оплачено до» аккаунт на 5x не берут: окон 5x там нет
+  it("8б · ресурс на 5x, шаг «10x» пропущен, часы позже «оплачено до»: окна 5x кончаются в «оплачено до», до часа шага окон нет, прогноз 10x — от часа шага", async () => {
+    const s = await paidFleet();
+    now(PAID + 10 * HOUR);
+    await ok(s.ask("strategy.set", { account: A, since: PAID, tier: "5x" }));
+    const paid = addMonth(PAID);
+    now(paid + HOUR);
+    const p = await plan(s), ten = p.steps![0]!.at;
+    expect(p.steps).toEqual([{ at: ten, tier: "10x" }]);
+    expect(ten).toBeGreaterThan(paid);
+    const five = lane(p).filter((w) => w.tier);
+    expect(five.length).toBeGreaterThan(0);
+    expect(five.at(-1)!.to).toBe(paid);
+    expect(lane(p).filter((w) => w.from < ten && w.to > paid)).toEqual([]);
+    expect(lane(p).find((w) => w.from === ten)).toMatchObject({ from: ten });
+  });
+
   // решение сессии дизайна 6 дек.: срок хранится у ресурса рядом с записью подписки; формы «снять срок» нет
   it("9 · «оплачено до» лежит в записи ресурса: в keys.list — paid, машинам кадр на каждый новый срок; тот же час платежа повторно кадра не шлёт; новый токен и режим канала срок не стирают; аккаунт без платежа — недели без разрыва, срока и шагов нет", async () => {
     const s = await paidFleet();
