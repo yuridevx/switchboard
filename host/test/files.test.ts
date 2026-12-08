@@ -402,6 +402,45 @@ describe("файлы: тикет, история, предел", () => {
     expect((await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).ok).toBe(true);
   });
 
+  // находки совета 8 дек.: обход и хэш делят предел с загрузкой — повтор хэшировал заново, и сайт, чей хэш дольше предела, не выкладывался никогда
+  it("выкладка сайта не уложилась в предел после хэширования: повтор хэширует только изменённый файл и выкладывает сайт", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    const store = await storage(st);
+    await st.open("site");
+    write(st.dir, "out/site/index.html", "<h1>Отчёт</h1>");
+    write(st.dir, "out/site/site.css", "h1 { color: teal }");
+    write(st.dir, "out/site/js/app.js", "console.log(1)");
+    const put = st.services.handlers["files.put"]!;
+    // срок предела действия настаёт, когда хэши уже посчитаны, — пока служба отвечает, чего в хранилище нет
+    st.services.handlers["files.put"] = (f) => (st!.clock.advance(CALL_MS), put(f));
+    expect(await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("повторите выкладку") });
+    expect(store.puts).toEqual([]);
+    expect(st.services.of("sites.put")).toHaveLength(0);
+    // между попытками один файл переписан: его прежний хэш не годен — размер другой
+    st.services.handlers["files.put"] = put;
+    write(st.dir, "out/site/site.css", "h1 { color: darkslateblue }");
+    expect((await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).ok).toBe(true);
+    expect(journal("site_publish")).toMatchObject([{ files: 3, hashed: 1, sent: 3 }]);
+    expect((st.services.of("sites.put")[0] as any).files.map((x: { hash: string }) => x.hash)).toEqual([sha("<h1>Отчёт</h1>"), sha("console.log(1)"), sha("h1 { color: darkslateblue }")]);
+    // сайт выложен — посчитанное снято: следующая выкладка считает хэши заново
+    expect((await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).ok).toBe(true);
+    expect(journal("site_publish").at(-1)).toMatchObject({ hashed: 3, sent: 0 });
+  });
+
+  it("срок предела вышел, пока служба отвечала, а загружать нечего: отказ называет шаг, сайт не записан", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    const store = await storage(st);
+    await st.open("site");
+    write(st.dir, "out/site/index.html", "<h1>Отчёт</h1>");
+    // всё содержимое сайта уже в хранилище: служба не даст ни одной ссылки загрузки
+    store.blobs.set(sha("<h1>Отчёт</h1>"), Buffer.from("<h1>Отчёт</h1>"));
+    const put = st.services.handlers["files.put"]!;
+    st.services.handlers["files.put"] = (f) => (st!.clock.advance(CALL_MS), put(f));
+    expect(await st.request("site.publish", { to: CS, dir: "out/site", name: "report" }, CS)).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("загрузка в хранилище") });
+    expect(store.puts).toEqual([]);
+    expect(st.services.of("sites.put")).toHaveLength(0);
+  });
+
   it("эталон 24 · действие с файлом дольше предела или машина останавливается: загрузка оборвана, отказ словом; повтор грузит только недостающее", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);
