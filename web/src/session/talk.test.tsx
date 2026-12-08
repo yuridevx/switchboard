@@ -284,7 +284,8 @@ describe("страница раньше", () => {
     const watched: Array<{ on: Element[]; changed(): void }> = [];
     vi.stubGlobal("ResizeObserver", class {
       on: Element[] = [];
-      constructor(public changed: () => void) { watched.push(this); }
+      changed: () => void;
+      constructor(changed: () => void) { this.changed = changed; watched.push(this); }
       observe(el: Element) { this.on.push(el); }
       disconnect() {}
     });
