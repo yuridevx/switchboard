@@ -86,7 +86,7 @@ await check(async (t) => {
     // задача от сессии, которая ей не родитель, — сообщение, а не task: открытой задачи нет, итог хода слать некому
     const first = (await solo.records()).find((r) => r.kind === "in");
     if (first?.tag?.kind !== "message") throw new Failed(`первая задача пришла не сообщением: ${JSON.stringify(first?.tag)}`);
-    const back = (await strong.records()).filter((r) => r.kind === "in" && r.tag?.kind === "result" && JSON.stringify(r.tag).includes(solo.callsign));
+    const back = (await strong.records()).filter((r) => r.kind === "in" && r.tag?.kind === "result" && r.from === solo.callsign);
     if (back.length) throw new Failed(`итог хода ${solo.callsign} пришёл открывшей`);
     return `${solo.callsign} · без родителя · проект ${row.spec.project ?? "—"}`;
   });
