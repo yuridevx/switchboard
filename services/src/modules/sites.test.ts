@@ -1,5 +1,5 @@
 // Эталоны службы сайтов (дизайн «Сайты флота», слово пользователя 27 нояб.): номер эталона — номер в дизайне.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ok, type SessionRow, type Ticket } from "@sb/protocol";
 import { appliedFleet } from "../../test/factory.ts";
 import { type Stand, stand } from "../../test/stand.ts";
@@ -448,5 +448,37 @@ describe("сайты: замечания выкладки", () => {
     expect((await notes(D))[0]!.text).toContain("выкладок подряд: 3");
     expect(await notes(A)).toEqual([]);
     expect(await notes(D)).toEqual(first);
+  });
+
+  // чьё: совет по выкладке прода 8 дек. — разбор страниц стоял до записи сайта: его сбой оставлял по адресу прежнюю версию
+  it("сбой замечаний выкладку не останавливает: сайт записан, новая версия по адресу, сбой назван в журнале", async () => {
+    const s = await fleet();
+    const url = (await put(s)).result!.url;
+    await stored(s, B, "body{color:red}");
+    // прежняя запись сайта не читается — счёт замечаний взять неоткуда
+    await s.env.FILES.put(`sites/${new URL(url).hostname.slice(0, -TAIL.length)}.json`, "не запись");
+    const said = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect((await put(s, { files: FILES.slice(1, 2) })).result).toEqual({ url, notes: [] });
+      expect(said.mock.calls.map(([l]) => JSON.parse(String(l))).find((l) => l.msg === "замечания выкладки не посчитаны")).toMatchObject({ site: "inbox", why: expect.any(String) });
+    } finally {
+      said.mockRestore();
+    }
+    expect((await page(s, url, "/index.html")).status).toBe(404);
+    expect(await (await page(s, url, "/site.css")).text()).toBe("body{color:red}");
+  });
+
+  // чьё: совет по выкладке прода 8 дек. — повтор выкладки после обрыва ответа завышал число на 1
+  it("повтор той же выкладки — те же файлы — счёт «выкладок подряд» не увеличивает; изменённая страница — увеличивает", async () => {
+    const s = await fleet();
+    const D = "d".repeat(64), E = "e".repeat(64);
+    await stored(s, D, `<section data-block id="t"><table><tr><td>1</td></tr></table></section>`);
+    await stored(s, E, `<section data-block id="t"><table><tr><td>2</td></tr></table></section>`);
+    const notes = async (hash: string) => ((await put(s, { files: [{ path: "index.html", hash, size: 14 }] })).result as unknown as { notes: { text: string }[] }).notes;
+    const first = await notes(D);
+    expect(await notes(D)).toEqual(first);
+    expect((await notes(E))[0]!.text).toContain("выкладок подряд: 2");
+    expect((await notes(E))[0]!.text).toContain("выкладок подряд: 2");
+    expect((await notes(D))[0]!.text).toContain("выкладок подряд: 3");
   });
 });
