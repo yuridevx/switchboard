@@ -477,6 +477,34 @@ describe("файлы: тикет, история, предел", () => {
     expect(journal("site_publish").at(-1)).toMatchObject({ site: "a", hashed: 1 });
   });
 
+  // находка совета 8 дек.: конец первой выкладки снимал запись хэшей безусловно — и уносил запись второй, начатой позже из другой папки
+  it("две выкладки разных папок от одной сессии разом: конец первой не снимает запись второй — вторая продолжает без пересчёта хэшей", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    const store = await storage(st);
+    await st.open("site");
+    for (const dir of ["a", "b"]) write(st.dir, `${dir}/index.html`, `<h1>${dir}</h1>`);
+    // первая выкладка стоит на записи сайта, пока служба не ответит
+    const sitesPut = st.services.handlers["sites.put"]!;
+    let answer!: () => void;
+    const held = new Promise<void>((r) => (answer = r));
+    st.services.handlers["sites.put"] = async (f) => (await held, sitesPut(f));
+    const first = st.request("site.publish", { to: CS, dir: "a", name: "a" }, CS);
+    await until(() => st!.services.of("sites.put").length === 1, "первая выкладка дошла до записи сайта");
+    // вторая — из другой папки: запись сессии теперь её; её файл хранилище не принимает
+    store.hang.add(sha("<h1>b</h1>"));
+    const second = st.request("site.publish", { to: CS, dir: "b", name: "b" }, CS);
+    await until(() => store.hung.includes(sha("<h1>b</h1>")), "файл второй выкладки висит в хранилище");
+    // первая кончилась, вторая не уложилась в предел
+    answer();
+    expect((await first).ok).toBe(true);
+    await st.clock.due(CALL_MS);
+    expect(await second).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("хэшей посчитано 1") });
+    // повтор второй продолжает с места: её запись на месте, хэши не считаются заново
+    store.hang.clear();
+    expect((await st.request("site.publish", { to: CS, dir: "b", name: "b" }, CS)).ok).toBe(true);
+    expect(journal("site_publish").map((l) => [l.site, l.hashed])).toEqual([["a", 1], ["b", 0]]);
+  });
+
   it("срок предела вышел, пока служба отвечала, а загружать нечего: отказ называет шаг, сайт не записан", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);
