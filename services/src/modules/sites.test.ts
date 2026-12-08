@@ -430,3 +430,23 @@ describe("сайты: кадр страницам", () => {
     expect(s.pages()).toEqual([]);
   });
 });
+
+describe("сайты: замечания выкладки", () => {
+  // чьё: замер аналитика 6–8 дек. — сайт poe2-rethink: четыре замечания стояли пять выкладок подряд, автор о них не сказал ни слова;
+  // ответ не отличал повтор от нового замечания
+  it("замечание, которое стоит не первую выкладку, называет их число; исправленное уходит, счёт начинается заново", async () => {
+    const s = await fleet();
+    const D = "d".repeat(64), E = "e".repeat(64);
+    await stored(s, D, `<section data-block id="t"><table><tr><td>1</td></tr></table></section>`);
+    await stored(s, E, `<section data-block id="t"><table><tr><td>2</td></tr></table></section>`);
+    const notes = async (hash: string) => ((await put(s, { files: [{ path: "index.html", hash, size: 14 }] })).result as unknown as { notes: { sign: string; text: string }[] }).notes;
+    const first = await notes(D);
+    expect(first.map((n) => n.sign)).toEqual(["таблица"]);
+    expect(first[0]!.text).not.toContain("подряд");
+    // страница изменилась, замечание то же — повтор назван числом и просит решения
+    expect((await notes(E))[0]!.text).toBe(`${first[0]!.text}. Замечание стоит выкладок подряд: 2 — поправь сейчас или напиши человеку в ответе, почему оставляешь`);
+    expect((await notes(D))[0]!.text).toContain("выкладок подряд: 3");
+    expect(await notes(A)).toEqual([]);
+    expect(await notes(D)).toEqual(first);
+  });
+});
