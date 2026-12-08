@@ -242,6 +242,7 @@
 .gl-win:not(.live) .mt { background-color: color-mix(in srgb, var(--surface-2) 60%, transparent); }
 .gl-win em { position: absolute; left: 3px; top: 1px; z-index: 2; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--surface) 82%, transparent); color: var(--mantine-color-text); font-size: 10.5px; font-style: normal; line-height: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .gl-win.wait em { color: var(--st-failed); font-weight: 600; }
+.gl-win.five { border-color: var(--tier-5x); } .gl-win.five .mt, .cal-legend .gl-win.five { background-color: color-mix(in srgb, var(--tier-5x) 26%, transparent); }
 .gl-win.live { z-index: 4; border-color: var(--mantine-color-text); }
 .gl-win:hover, .gl-win:focus-visible { z-index: 5; outline: 2px solid var(--st-busy); outline-offset: 0; }
 .gl-win.sel { z-index: 5; outline: 2.5px solid var(--mantine-color-text); outline-offset: 0; }
@@ -252,9 +253,12 @@
 .cal-paid:hover, .cal-paid.sel { background: var(--surface-2); color: var(--mantine-color-text); }
 .cal-paid.none, .cal-paid.out { color: var(--st-failed); font-weight: 600; }
 .gl-mark { position: absolute; top: 2px; bottom: 2px; z-index: 5; width: 0; border-left: 2px solid var(--st-failed); font-style: normal; cursor: pointer; }
-.gl-mark b { position: absolute; top: -2px; left: -9px; width: 16px; height: 16px; border-radius: 50%; background: var(--st-failed); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.gl-mark b { position: absolute; top: -2px; left: -1px; transform: translateX(-50%); min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; font-variant-numeric: tabular-nums; background: var(--st-failed); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
 .gl-mark.pay { border-left-color: var(--st-idle); } .gl-mark.pay b { background: var(--st-idle); }
-.gl-mark.pay.late b { outline: 2px solid var(--st-waiting); }
+.gl-mark.t5x { border-left-color: var(--tier-5x); } .gl-mark.t5x b { background: var(--tier-5x); }
+.gl-mark.t10x { border-left-color: var(--st-idle); } .gl-mark.t10x b { background: var(--st-idle); }
+.gl-mark.step b { color: var(--mantine-color-body); }
+.gl-mark.step.late b { outline: 2px solid var(--st-waiting); }
 .gl-mark.sel b, .gl-mark:hover b { outline: 2px solid var(--mantine-color-text); }
 /* пояснение под календарём: о нажатом блоке, иначе — легенда */
 .cal-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 30px; padding: 4px 6px; font-size: 13px; }
@@ -263,7 +267,7 @@
 .cal-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-size: 12px; color: var(--muted); }
 .cal-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .cal-legend .gl-win { position: relative; display: inline-block; width: 30px; height: 12px; cursor: default; }
-.cal-legend .gl-mark { position: relative; top: 0; display: inline-block; width: 16px; height: 16px; border: 0; cursor: default; } .cal-legend .gl-mark b { top: 0; left: 0; }
+.cal-legend .gl-mark { position: relative; top: 0; display: inline-block; width: 16px; height: 16px; border: 0; cursor: default; } .cal-legend .gl-mark { width: auto; } .cal-legend .gl-mark b { position: static; display: block; transform: none; }
 @media (max-width: 860px) {
   /* телефон: имя и срок — строкой над лентами ресурса, во всю ширину; колонки имени слева нет */
   .cal-row { grid-template-columns: minmax(0, 1fr); }

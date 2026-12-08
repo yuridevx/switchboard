@@ -33,7 +33,8 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     if (!r || i < 0) return;
     if (["lab", "crm"].includes(who(k.name))) return;
     const n = next(r, now());
-    k.paid = who(k.name) === "ops" ? n - WEEK + BURN - 3 * DAY - WEEK : n + (i % 4) * WEEK - WEEK + BURN;
+    // 10x кончается через BURN после сброса недели; аккаунт на 5x купил его в час конца 10x — одну или две недели назад: оплачено на месяц от него
+    k.paid = who(k.name) === "ops" ? n - WEEK + BURN - 3 * DAY - WEEK : k.tier === "5x" ? addMonth(n - 2 * WEEK + BURN + (i % 2) * WEEK) : n + (i % 4) * WEEK - WEEK + BURN;
   });
   /** действующая запись подписки ресурса: у аккаунтов Claude с записанным сроком счёт есть с начала — период кончается днём срока, тариф и сумма —
    *  по тарифу ресурса; у одного аккаунта ChatGPT — счёт, у одного Antigravity — квитанция Google Play в лирах; у остальных записи нет */
