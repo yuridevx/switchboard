@@ -3,7 +3,7 @@
 // спросить у службы, чего в хранилище нет → загрузить недостающее по ссылке; в обратную сторону — скачать по ссылке и сверить хэш.
 import { execFile } from "node:child_process";
 import { existsSync, renameSync, rmSync, statSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { CALL_MS, filesGet, filesPut, Refusal, sitesPut, type FileIn } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
@@ -43,10 +43,15 @@ export function make(): Module {
     }
   }
 
-  /** Шаг работы с диском под пределом действия: предел вышел или Host останавливается — отказ словом, дальше шаг не идёт. */
-  const alive = (within: AbortSignal): void => {
-    if (within.aborted) refuse(within.reason, "обход папки сайта");
+  /** Шаг действия под его пределом: предел вышел или Host останавливается — отказ словом, дальше шаг не идёт. step — какой шаг оборван. */
+  const alive = (within: AbortSignal, step: string): void => {
+    if (within.aborted) refuse(within.reason, step);
   };
+
+  /** Хэши файлов папки сайта, посчитанные выкладкой, которая не дошла до конца: папка → файл → размер, время правки и хэш.
+   *  Выкладка, не уложившаяся в предел, повтором продолжает с этого места, а не хэширует заново: большой сайт выкладывается за несколько запросов.
+   *  Запись годна, пока размер и время правки файла те же; выложенный сайт свои записи снимает. */
+  const hashed = new Map<string, Map<string, { size: number; mtimeMs: number; hash: string }>>();
 
   /** Отправить и поднять сайт можно только от себя. */
   function own(to: string, ctx: Ctx): SessionApi {
@@ -60,6 +65,8 @@ export function make(): Module {
   /** Хэши, которых в хранилище нет, — туда; read — содержимое по хэшу. Ответ — сколько загружено. */
   async function upload(files: Array<{ hash: string; size: number }>, read: (hash: string) => Buffer | Promise<Buffer>, signal: AbortSignal): Promise<number> {
     const { upload: links } = await host.call(filesPut, { files });
+    // вопрос службе идёт под своим пределом, а не под сигналом действия: срок действия мог выйти, пока она отвечала
+    alive(signal, "загрузка в хранилище");
     for (const [hash, url] of Object.entries(links)) await storePut(url, await read(hash), signal);
     return Object.keys(links).length;
   }
@@ -160,7 +167,7 @@ export function make(): Module {
     const into = async (dir: string, at: string): Promise<void> => {
       dirs++;
       const entries = await readdir(dir, { withFileTypes: true });
-      alive(within);
+      alive(within, "обход папки сайта");
       for (const e of entries) {
         if (e.name.startsWith(".") || e.name === "node_modules") continue;
         if (e.isDirectory()) await into(join(dir, e.name), `${at}${e.name}/`);
@@ -203,31 +210,47 @@ export function make(): Module {
         const t0 = host.clock.now();
         const root = pathOf(s, dir);
         if (!existsSync(join(root, "index.html"))) throw new Refusal("no_index", `${dir}: в папке нет index.html`);
-        // обход, хэширование и загрузка — одно действие под одним пределом и сигналом остановки: остановка — между каталогами и между кусками файла
-        const { found, files, sent } = await limited(ctx.signal, async (within) => {
+        const seen = hashed.get(root) ?? new Map<string, { size: number; mtimeMs: number; hash: string }>();
+        hashed.set(root, seen);
+        // обход, хэширование, загрузка и запись сайта — одно действие под одним пределом и сигналом остановки: остановка — между каталогами,
+        // между кусками файла и перед записью сайта. Сделанное до предела остаётся: хэши — в seen, содержимое — в хранилище
+        const { found, files, fresh, sent, at, url, notes } = await limited(ctx.signal, async (within) => {
           const found = await walk(root, within);
           const byHash = new Map<string, { path: string; file: string; size: number }>();
           const files: Array<{ path: string; hash: string; size: number }> = [];
+          let fresh = 0;
           for (const { path, file } of found.files) {
-            let size = 0;
-            const hash = await fileHash(file, (chunk) => (alive(within), (size += chunk.length)));
-            alive(within);
-            byHash.set(hash, { path, file, size });
-            files.push({ path, hash, size });
+            const { size: was, mtimeMs } = await stat(file);
+            alive(within, "хэширование файлов сайта");
+            let known = seen.get(file);
+            if (!known || known.size !== was || known.mtimeMs !== mtimeMs) {
+              let size = 0;
+              const hash = await fileHash(file, (chunk) => (alive(within, "хэширование файлов сайта"), (size += chunk.length)));
+              seen.set(file, (known = { size, mtimeMs, hash }));
+              fresh++;
+            }
+            byHash.set(known.hash, { path, file, size: known.size });
+            files.push({ path, hash: known.hash, size: known.size });
           }
           // между хэшем и загрузкой — запрос к службе, а служба хэш не сверяет: хэш считается и по тому чтению, чьи байты идут в хранилище
           const read = async (hash: string) => {
             const { path, file } = byHash.get(hash)!;
             const parts: Buffer[] = [];
-            if ((await fileHash(file, (chunk) => (alive(within), parts.push(chunk)))) !== hash) throw new Refusal("file_changed", `${path}: файл изменился, пока шла выкладка, — сайт не выложен`);
+            if ((await fileHash(file, (chunk) => (alive(within, "чтение файла сайта перед загрузкой"), parts.push(chunk)))) !== hash) throw new Refusal("file_changed", `${path}: файл изменился, пока шла выкладка, — сайт не выложен`);
             return Buffer.concat(parts);
           };
-          return { found, files, sent: await upload([...byHash].map(([hash, f]) => ({ hash, size: f.size })), read, within) };
+          const sent = await upload([...byHash].map(([hash, f]) => ({ hash, size: f.size })), read, within);
+          const at = await commitOf(root);
+          alive(within, "запись сайта");
+          const put = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
+          return { found, files, fresh, sent, at, ...put };
+        }).catch((e: unknown) => {
+          if (!(e instanceof Refusal) || e.word !== "timeout") throw e;
+          throw new Refusal(e.word, `${e.why} — повторите выкладку: она продолжит с этого места (хэшей посчитано ${seen.size}, загруженное — в хранилище)`);
         });
-        const at = await commitOf(root);
-        const { url, notes } = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
+        hashed.delete(root);
         const size = files.reduce((n, f) => n + f.size, 0);
-        ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, dirs: found.dirs, size, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
+        ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, dirs: found.dirs, size, hashed: fresh, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
         return { url, files: files.length, size, ...at, notes };
       },
     },
