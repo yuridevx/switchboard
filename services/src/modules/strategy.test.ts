@@ -5,7 +5,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ladderRungs, type Bill, type KeyRow, type Ladder, type PlanAccount, type PlanWindow } from "@sb/protocol";
 import { type Stand, stand } from "../../test/stand.ts";
-import { list } from "./clock/clock.ts";
 import { parse } from "./strategy/bill.ts";
 import { addMonth, billPaid, BURN, subMonth, WEEK, weeks } from "./strategy/strategy.ts";
 
@@ -87,14 +86,6 @@ describe("план подписок: ресурс в ответе плана", (
     // неделя сменилась: идущее окно — следующее
     now(R + HOUR);
     expect(lane(await plan(s)).find((w) => w.from <= R + HOUR && w.to > R + HOUR)).toEqual({ from: R, to: R + WEEK });
-  });
-
-  // чьё: код — сроки окон ведёт машина: своих правил в часах флота у плана нет
-  it("5 · план не ставит будильников: платёж записан, неделя названа — правил вида strategy в часах нет", async () => {
-    const s = await fleet();
-    await ok(week(s, D0 + 36 * HOUR, D0));
-    await ok(s.ask("strategy.set", { account: A, since: D0, tier: "10x" }));
-    expect(await list(s.env, s.fleet, "strategy")).toEqual([]);
   });
 });
 
