@@ -22,8 +22,7 @@ const SCHEMA = [
   // пул ресурсов: имя и состав — имена аккаунтов, JSON
   "CREATE TABLE IF NOT EXISTS pools (name TEXT PRIMARY KEY, accounts TEXT NOT NULL)",
   // «вход умер»: провайдер не принял значение версии tail; значение сменили — запись о прежней версии аккаунт не закрывает;
-  // why — причина словами провайдера, если он её назвал; at — час последнего отказа: по нему машины делят пробы выбывшего. Таблица прежней формы (без причины) уходит: отметку вернёт следующий отказ провайдера
-  "DROP TABLE IF EXISTS dead",
+  // why — причина словами провайдера, если он её назвал; at — час последнего отказа: по нему машины делят пробы выбывшего
   "CREATE TABLE IF NOT EXISTS refused (name TEXT PRIMARY KEY, tail TEXT NOT NULL, why TEXT, at INTEGER NOT NULL)",
   // остаток кредитов аккаунта сверх подписки, один на флот: что последним назвал ответ провайдера любой машине
   "CREATE TABLE IF NOT EXISTS credits (name TEXT PRIMARY KEY, balance REAL NOT NULL, at INTEGER NOT NULL)",
