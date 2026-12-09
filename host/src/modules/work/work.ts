@@ -9,6 +9,7 @@
 // Что проверять, знает тикет: машина спрашивает его в момент вердикта.
 // Сессия с тикетом в работе себя не убирает: вызов «убрать себя» получает отказ той же точкой — тикет, выданный за миг до вызова,
 // иначе встал бы «сессия остановлена» (слово ведущей 9 дек.: 4 таких тикета за ночь у поста одного проекта).
+// «Убрать после хода» сверяется дважды: на вызове и на конце хода; службы не назвали тикеты — отказ, сессия остаётся.
 // Записей о тикетах модуль не держит: что тикет у сессии и чем он кончился, записано в тикете; какой тикет дан и ходом ещё не взят,
 // говорит очередь ввода ядра — она переживает подмену Host. Своей памяти у модуля нет.
 import { randomUUID } from "node:crypto";
@@ -54,6 +55,19 @@ export function make(): Module {
     const project = s.spec.project;
     if (!project) return [];
     return (await host.call(ticketList, { project, session: s.callsign, state: "work" })).tickets.map((t) => t.id);
+  }
+
+  /** Отказ сессии, которая убирает себя с тикетом в работе: причина — тикет, чей бы он ни был — поста или выданный на позывной. */
+  function kept(callsign: string, open: string[]): string {
+    const ids = open.map(word).join(", ");
+    host.log.info("work", { callsign, kind: "kept", why: ids });
+    return `Сессия не убрана: у тебя в работе ${ids}. Сессия с тикетом в работе себя не убирает: он встал бы вместе с ней. Сдай его — ticket_set; только что выданный придёт следующим вводом.`;
+  }
+
+  /** Отказ сессии, которая убирает себя, когда службы не назвали её тикеты. */
+  function unsure(callsign: string, e: unknown): string {
+    failed(callsign, "unsure", "тикеты в работе не названы — сессия не убрана")(e);
+    return `Сессия не убрана: не удалось узнать, есть ли у тебя тикеты в работе, — ${(e as Error).message}. Вызови session_remove ещё раз.`;
   }
 
   /** Тикеты, чей ввод ход ещё не взял: они стоят в очереди ввода ядра сообщениями с тегом тикета и придут следующим ходом. */
@@ -126,10 +140,15 @@ export function make(): Module {
           if (fleetTool(call.tool) === REMOVE_TOOL) {
             if ((call.input as { to?: string }).to !== s.callsign) return;
             // в счёт и тикет, чей ввод ход ещё не взял: он выдан этой сессии и встал бы вместе с ней
-            const open = await held(s);
+            let open;
+            try {
+              open = await held(s);
+            } catch (e) {
+              // службы не ответили — тикеты не сверены: без сверки сессия себя не убирает
+              return unsure(s.callsign, e);
+            }
             if (!open.length) return;
-            host.log.info("work", { callsign: s.callsign, kind: "kept", why: open.map(word).join(", ") });
-            return `Сессия не убрана: у тебя в работе ${open.map(word).join(", ")}. Сдай его — ticket_set; только что выданный придёт следующим вводом. Сессию поста убирает фабрика: сама себя она не убирает.`;
+            return kept(s.callsign, open);
           }
           if (fleetTool(call.tool) !== SET_TOOL) return;
           const { ticket: id, verdict } = call.input as { ticket?: string; verdict?: string };
@@ -169,6 +188,20 @@ export function make(): Module {
         // вопрос службам; первый раз ход возвращается с напоминанием, второй подряд (о нём говорит сама точка) — тикету «стоп»
         async end(e) {
           const cs = s.callsign;
+          // сессия попросила убрать себя после хода: тикеты сверяются ещё раз здесь, перед самым удалением, — выданный за время хода
+          // встал бы вместе с ней. Тикет есть или службы не ответили — отложенное удаление снято, ход возвращается с причиной
+          if (s.info.leaving) {
+            let mine: string[];
+            try {
+              mine = await held(s);
+            } catch (x) {
+              s.stay();
+              return unsure(cs, x);
+            }
+            if (!mine.length) return;
+            s.stay();
+            return kept(cs, mine);
+          }
           if (e.pending || host.module<ChatApi>("host-chat")?.human(cs)) return;
           let open: string[];
           try {
