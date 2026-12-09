@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { existsSync, renameSync, rmSync, statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
-import { CALL_MS, filesGet, filesPut, Refusal, sitesPut, type FileIn } from "@sb/protocol";
+import { CALL_MS, filesGet, filesPut, Refusal, SITE_CHECK, sitesCheck, sitesPut, type FileIn } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { clientPath } from "../../core/paths.ts";
 import { fileHash, refuse, sha256, storeInto, storePut } from "./store.ts";
@@ -209,12 +209,11 @@ export function make(): Module {
         return out;
       },
 
-      async "site.publish"({ to, dir, name, address, title, comments, marks, feedback, dry }: { to: string; dir: string; name: string; address?: string; title?: string; comments?: boolean; marks?: boolean; feedback?: string; dry?: boolean }, ctx: Ctx) {
+      async "site.publish"({ to, dir, name, address, title, comments, marks, feedback }: { to: string; dir: string; name: string; address?: string; title?: string; comments?: boolean; marks?: boolean; feedback?: string }, ctx: Ctx) {
         const s = own(to, ctx);
         const t0 = host.clock.now();
         const root = pathOf(s, dir);
-        // dry — только замечания к страницам: сайта не будет, главной страницы ему не нужно
-        if (dry ? !existsSync(root) : !existsSync(join(root, "index.html"))) throw new Refusal("no_index", dry ? `${dir}: такой папки нет` : `${dir}: в папке нет index.html`);
+        if (!existsSync(join(root, "index.html"))) throw new Refusal("no_index", `${dir}: в папке нет index.html`);
         const kept = hashed.get(to);
         const seen = kept?.root === root ? kept.seen : new Map<string, { stamp: string; size: number; hash: string }>();
         hashed.set(to, { root, seen });
@@ -248,7 +247,7 @@ export function make(): Module {
           const sent = await upload([...byHash].map(([hash, f]) => ({ hash, size: f.size })), read, within);
           const at = await commitOf(root);
           alive(within, "запись сайта");
-          const put = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}), ...(dry ? { dry } : {}) });
+          const put = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
           return { found, files, fresh, sent, at, ...put };
         }).catch((e: unknown) => {
           if (!(e instanceof Refusal) || e.word !== "timeout") throw e;
@@ -257,8 +256,29 @@ export function make(): Module {
         // запись у сессии одна, и её могла заменить выкладка другой папки, начатая позже: чужую запись конец этой выкладки не снимает
         if (hashed.get(to)?.seen === seen) hashed.delete(to);
         const size = files.reduce((n, f) => n + f.size, 0);
-        ctx.log.info("site_publish", { callsign: to, site: name, ...(url ? { url } : {}), files: files.length, dirs: found.dirs, size, hashed: fresh, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}), ...(dry ? { why: "только замечания", notes: notes.length } : {}) });
-        return { ...(url ? { url } : {}), files: files.length, size, ...at, notes };
+        ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, dirs: found.dirs, size, hashed: fresh, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
+        return { url, files: files.length, size, ...at, notes };
+      },
+
+      // проверка страниц без выкладки: в хранилище ничего не идёт — текст первых страниц уходит службе в самом запросе
+      async "site.check"({ to, dir }: { to: string; dir: string }, ctx: Ctx) {
+        const s = own(to, ctx);
+        const t0 = host.clock.now();
+        const root = pathOf(s, dir);
+        if (!existsSync(root)) throw new Refusal("no_dir", `${dir}: такой папки нет`);
+        if (!statSync(root).isDirectory()) throw new Refusal("not_dir", `${dir}: это файл, а проверяют папку со страницами — назови папку, где он лежит`);
+        const { pages, notes } = await limited(ctx.signal, async (within) => {
+          const pages: Array<{ path: string; text: string }> = [];
+          for (const { path, file } of (await walk(root, within)).files) {
+            if (pages.length === SITE_CHECK.pages) break;
+            if (!path.endsWith(".html") || (await stat(file)).size > SITE_CHECK.bytes) continue;
+            pages.push({ path, text: await readFile(file, "utf8") });
+            alive(within, "чтение страниц");
+          }
+          return { pages, ...(await host.call(sitesCheck, { callsign: to, pages })) };
+        });
+        ctx.log.info("site_check", { callsign: to, pages: pages.length, notes: notes.length, ms: host.clock.now() - t0 });
+        return { pages: pages.length, notes };
       },
     },
   };
