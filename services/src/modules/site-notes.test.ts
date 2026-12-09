@@ -1,7 +1,7 @@
 // Эталоны дизайна «Проверки вместо просьб» (слово пользователя 3 дек.), секция «Проверка стоит там, где текст кладут»:
 // выкладка сайта отвечает замечаниями к страницам глазами человека; выкладку они не останавливают.
 import { describe, expect, it } from "vitest";
-import type { Note, Reply, SessionRow } from "@sb/protocol";
+import { SITE_CHECK, type Note, type Reply, type SessionRow } from "@sb/protocol";
 import { appliedFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
 import { store } from "./files/contract.ts";
@@ -132,6 +132,9 @@ describe("выкладка сайта отвечает замечаниями", 
     expect((await put(s, [await file(s, "why.html", html)])).result!.notes[0]!.text).toBe(first.result!.notes[0]!.text);
     // чьё: совет по выкладке прода 9 дек. — страниц больше предела договора — отказ словом
     expect(await s.ask("sites.check", { callsign: CS, pages: Array.from({ length: 11 }, (_, n) => ({ path: `p${n}.html`, text: html })) }, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
+    // страница длиннее предела договора — тот же отказ: служба её не разбирает
+    expect(await s.ask("sites.check", { callsign: CS, pages: [{ path: "long.html", text: "x".repeat(SITE_CHECK.bytes + 1) }] }, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await s.ask("sites.check", { callsign: CS, pages: [{ path: "edge.html", text: "x".repeat(SITE_CHECK.bytes) }] }, "klaptop")).toMatchObject({ ok: true });
   });
 
   // чьё: слово пользователя 2 нояб. («у всех операций должен быть лимит»): проверка читает первые страницы, остальные не трогает

@@ -923,10 +923,11 @@ export const sitesPut = request("sites.put", {
 /** Сколько страниц читает проверка страниц и какой длины, байты: у операции есть предел, сайт из сотен страниц она не обходит.
  *  Одно правило на выкладку (служба читает страницы из хранилища) и на проверку без выкладки (страницы выбирает машина). */
 export const SITE_CHECK = { pages: 10, bytes: 512 * 1024 } as const;
-/** Замечания к страницам без выкладки: текст страниц приходит в запросе, служба ничего не записывает. Зовёт машина (site.check). */
+/** Замечания к страницам без выкладки: текст страниц приходит в запросе, служба ничего не записывает. Зовёт машина (site.check).
+ *  Длина text — в знаках строки: их не больше, чем байт в файле страницы, и страницу, которую машина взяла по размеру файла, предел не режет. */
 export const sitesCheck = request("sites.check", {
   owner: "sites", target: "service", machineOnly: true,
-  input: z.object({ callsign: Callsign, pages: z.array(z.object({ path: z.string(), text: z.string() })).max(SITE_CHECK.pages) }),
+  input: z.object({ callsign: Callsign, pages: z.array(z.object({ path: z.string(), text: z.string().max(SITE_CHECK.bytes) })).max(SITE_CHECK.pages) }),
   output: z.object({ notes: z.array(Note) }),
 });
 export const siteRemove = request("site.remove", {

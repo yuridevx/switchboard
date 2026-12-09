@@ -340,7 +340,7 @@ describe("инструменты: одна таблица для страниц�
       expect(toolText(d)).toContain("Пример: {");
     }
     // пометку «читает» пишет хозяин запроса: меняющий запрос её не несёт
-    for (const name of ["fleet.list", "session.history", "keys.models", "people.list"]) expect(contract.request(name)!.reads, name).toBe(true);
+    for (const name of ["fleet.list", "session.history", "keys.models", "people.list", "site.check"]) expect(contract.request(name)!.reads, name).toBe(true);
     for (const name of ["message", "session.open", "session.remove", "shell.run", "keys.set"]) expect(contract.request(name)!.reads, name).toBeUndefined();
   });
   // эталон «версия-основание»: факт — 210 из 218 документов писали две и больше сессий, запись не называла версию, с которой файл взят

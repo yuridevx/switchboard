@@ -323,7 +323,7 @@ export const sitePublish = request("site.publish", {
 export const siteCheck = request("site.check", {
   owner: "host-files", target: "session",
   tool: "Проверить страницы папки глазами человека, ничего не выкладывая: в ответе notes — те же замечания, что даёт site_publish (текст вместо рисунка, таблица на виду, подпись без пояснения, служебные имена), и pages — сколько страниц прочитано. Бери перед показом страницы человеку любым путём — файлом, артефактом, сайтом. Сайтов не создаёт и не меняет, index.html не нужен. Читаются первые 10 страниц .html папки по алфавиту путей, каждая не длиннее 512 КБ; файлы и папки с точки и node_modules не читаются. to — свой позывной, dir — папка со страницами (не файл): страница одна — назови её папку.",
-  example: { to: "site@laptop", dir: "out/page" },
+  example: { to: "site@laptop", dir: "out/page" }, reads: true,
   input: z.object({ to: Callsign, dir: z.string().min(1) }),
   output: z.object({ pages: z.number(), notes: z.array(Note) }),
 });

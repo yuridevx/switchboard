@@ -353,6 +353,20 @@ describe("файлы: сессия поднимает сайт", () => {
     expect(await st.request("site.check", { to: CS, dir: "нет-такой" }, CS)).toMatchObject({ ok: false, error: "no_dir" });
   });
 
+  // чьё: совет по выкладке прода 9 дек. — проверка обходила всю папку и только потом брала первые страницы
+  it("site.check: страниц в папке больше предела — службе идут первые по алфавиту путей, каталоги после последней нужной страницы не читаются", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    await storage(st);
+    await st.open("site");
+    // порядок полных путей: a-b.html, a.html, a/0…a/9.html — файл «a.html» раньше каталога «a/»
+    for (const p of ["a-b.html", "a.html", ...Array.from({ length: 10 }, (_, n) => `a/${n}.html`), "b/x.html", "c/d/y.html"]) write(st.dir, `out/big/${p}`, `<p>${p}</p>`);
+    st.services.handlers["sites.check"] = () => ({ notes: [] });
+    expect(await st.request("site.check", { to: CS, dir: "out/big" }, CS)).toMatchObject({ ok: true, result: { pages: 10 } });
+    expect(st.services.of("sites.check")).toMatchObject([{ pages: ["a-b.html", "a.html", ...Array.from({ length: 8 }, (_, n) => `a/${n}.html`)].map((path) => ({ path })) }]);
+    // прочитаны сама папка и a/; обход всей папки прочёл бы ещё b/, c/ и c/d/
+    expect(journal("site_check")).toMatchObject([{ pages: 10, dirs: 2 }]);
+  });
+
   // чьё: совет по выкладке прода 9 дек. — путь к файлу давал ENOTDIR в обходе папки, и ядро выключало модуль файлов в сессии
   it("site.check с путём к файлу — отказ словом not_dir; модуль файлов в сессии жив: file.send после него работает", async () => {
     st = await stand({ modules: [chat(), files()] });
