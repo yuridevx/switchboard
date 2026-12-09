@@ -13,7 +13,7 @@
 // Записей о тикетах модуль не держит: что тикет у сессии и чем он кончился, записано в тикете; какой тикет дан и ходом ещё не взят,
 // говорит очередь ввода ядра — она переживает подмену Host. Своей памяти у модуля нет.
 import { randomUUID } from "node:crypto";
-import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, Refusal, RUN_LIFE_MS, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet } from "@sb/protocol";
+import { CALL_MS, checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, Refusal, RUN_LIFE_MS, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet } from "@sb/protocol";
 import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { type ChatApi, envelope } from "../chat/contract.ts";
@@ -27,8 +27,10 @@ const SET_TOOL = fleetTool(TICKET_SET_TOOL);
 const REMOVE_TOOL = "session_remove";
 /** Предел проверки поста, секунды: сама проверка ограничена сроком из определения, он не больше предела запуска скрипта машины. */
 const CHECK_S = RUN_LIFE_MS / 1000;
-/** Предел конца хода, секунды: вопрос службам «какие тикеты в работе у сессии» и «стоп» тикету; службы не успели — ход кончается как есть. */
-const END_S = 30;
+/** Предел конца хода, секунды: вопрос службам «какие тикеты в работе у сессии» и «стоп» тикету — два вызова служб с их пределом.
+ *  Предел точки держит харнес: вышел — ход кончается без её ответа, и отложенное самоудаление сработало бы без сверки тикетов.
+ *  Поэтому он не меньше предела вызовов, которых точка ждёт: службы молчат — вызов сам кончится отказом, и точка ответит. */
+const END_S = (2 * CALL_MS) / 1000;
 /** Сколько знаков последних слов сессии идёт в причину «стопа». */
 const SAID = 300;
 
@@ -101,6 +103,12 @@ export function make(): Module {
         } else if (s.state === "failed") throw new Refusal("failed", `${callsign}: ${s.info.error ?? "сессия остановилась со сбоем"}`);
         else if (s.state === "stopping") throw new Refusal("stopped", `${callsign} останавливается`);
         else if (s.state === "stopped") await s.start();
+        // сессия попросила убрать себя после хода, а ей выдан тикет: удаление снято сразу, до любого ожидания, — тикет встал бы вместе с ней.
+        // Конец хода её уже мог сверить: тикет пришёл после ответа точки
+        if (s.info.leaving) {
+          s.stay();
+          host.log.info("work", { callsign, kind: "kept", why: `${word(i.ticket)} выдан — удаление после хода снято` });
+        }
         // файлы тикета встают в папку сессии тем же шагом, что файлы сообщения: сессии — строка уведомления о них
         let text = i.text;
         if (i.files?.length) {
@@ -200,7 +208,10 @@ export function make(): Module {
             }
             if (!mine.length) return;
             s.stay();
-            return kept(cs, mine);
+            // этих тикетов сессия ещё не видела: их ввод ход не взял — «сдай» говорить не о чем
+            const ids = mine.map(word).join(", ");
+            host.log.info("work", { callsign: cs, kind: "kept", why: ids });
+            return `Сессия не убрана: пока шёл ход, тебе выдан ${ids}. Он придёт следующим вводом — сделай его и сдай.`;
           }
           if (e.pending || host.module<ChatApi>("host-chat")?.human(cs)) return;
           let open: string[];
