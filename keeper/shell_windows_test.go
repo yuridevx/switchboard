@@ -32,7 +32,7 @@ func init() {
 }
 
 // Вывод запуска держит процесс вне его задания: оболочка вышла, задание пусто, а труба открыта. Запуск не остаётся running навсегда —
-// shell.kill кончает его (тем же путём кончает предел жизни), строка конца называет вывод недочитанным.
+// журнал называет запуск ждущим вывода, shell.kill кончает его (тем же путём кончает предел жизни), строка конца называет вывод недочитанным.
 func TestShellKillEndsRunWhoseOutputIsHeldOutsideJob(t *testing.T) {
 	s, _ := shellStand(t)
 	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "script": fmt.Sprintf("%s lend %d\n", me(), os.Getpid())}))
@@ -47,6 +47,8 @@ func TestShellKillEndsRunWhoseOutputIsHeldOutsideJob(t *testing.T) {
 			}
 		}
 	}()
+	// оболочка вышла, вывод не кончился: запуск ждёт его без срока, и журнал это называет
+	s.until("строка журнала о запуске, который ждёт конца вывода", func() bool { return s.n("run_out_wait", "run", r["run"]) == 1 })
 	k := ran(t, s.shellAsk("shell.kill", person, map[string]any{"run": r["run"]}))
 	if k["state"] != runKilled {
 		t.Fatalf("снятый запуск: %v", k)

@@ -296,36 +296,32 @@ func (k *Keeper) shellStart(in wire.WireShellRunIn, from string) (s *script, wor
 		// Последние куски вывода Keeper дочитывает после выхода оболочки. Потоки больше никто не держит — ждём их конца: система их уже
 		// закрыла, отстаёт только сам Keeper, на занятом процессоре — на сотни миллисекунд; предел этого ожидания — снятие запуска (запрос
 		// или предел жизни): вывод может держать процесс вне дерева запуска, о котором система не скажет. Держат фоновые дети или запуск
-		// уже снят — ждём не дольше outDrain.
-		var cut <-chan struct{}
+		// уже снят — ждём не дольше outDrain. Вывод за outDrain не кончился, а держать его некому — строка журнала run_out_wait.
 		limit := time.After(outDrain)
-		if s.p.end(killed, s.pipes) { // снятый запуск кончен, когда кончено снятие дерева
-			if killed {
-				limit = time.After(outDrain)
-			} else {
-				cut, limit = s.cut, nil
-			}
+		free := s.p.end(killed, s.pipes) && !killed // снятый запуск кончен, когда кончено снятие дерева
+		drained := outDrained(s.drained, nil, limit)
+		if !drained && free {
+			k.note("run_out_wait", "run", s.id, "pid", s.p.pid)
+			drained = outDrained(s.drained, s.cut, nil)
 		}
-		drained := outDrained(s.drained, cut, limit)
 		k.shellEnded(s, code, drained)
 	}()
 	return s, "", ""
 }
 
-// outDrained — дождаться конца вывода (drained) до снятия запуска (cut) или срока (limit); возврат — вывод дочитан. Готовы оба — дочитан.
+// outDrained — дождаться конца вывода (drained) до снятия запуска (cut) или срока (limit); возврат — вывод дочитан к концу ожидания.
 func outDrained(drained, cut <-chan struct{}, limit <-chan time.Time) bool {
+	select {
+	case <-drained:
+	case <-cut:
+	case <-limit:
+	}
 	select {
 	case <-drained:
 		return true
 	default:
+		return false
 	}
-	select {
-	case <-drained:
-		return true
-	case <-cut:
-	case <-limit:
-	}
-	return false
 }
 
 // cut — не больше n знаков строки.
