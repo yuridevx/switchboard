@@ -262,3 +262,32 @@ func TestOutDrainedPrefersDrainedWhenBothReady(t *testing.T) {
 		t.Fatal("вывод не дочитан, а назван дочитанным")
 	}
 }
+
+// Срок дочитки вывода заводится после конца оболочки: конец на Windows сам ждёт до outDrain, и срок, заведённый до него, вышел бы раньше
+// дочитки. Вывод дочитан за срок — запуск не назван ждущим вывода; не дочитан, а держать его некому — назван и ждёт до снятия.
+func TestOutEndStartsLimitAfterEnd(t *testing.T) {
+	ended, waits := false, 0
+	end := func(free bool) func() bool { return func() bool { ended = true; return free } }
+	limit := func() <-chan time.Time {
+		if !ended {
+			t.Fatal("срок дочитки заведён до конца оболочки")
+		}
+		return nil // срок не выходит: ожидание кончает только сам вывод
+	}
+	wait := func() { waits++ }
+	drained, cut, late := make(chan struct{}), make(chan struct{}), make(chan time.Time)
+	close(drained)
+	close(cut)
+	close(late)
+	if !outEnd(end(true), limit, drained, nil, wait) || waits != 0 {
+		t.Fatalf("вывод дочитан за срок: строк ожидания %d", waits)
+	}
+	ended = false
+	expired := func() <-chan time.Time { limit(); return late }
+	if outEnd(end(true), expired, make(chan struct{}), cut, wait) || waits != 1 {
+		t.Fatalf("вывод не дочитан, держать некому: строк ожидания %d", waits)
+	}
+	if outEnd(end(false), expired, make(chan struct{}), nil, wait) || waits != 1 {
+		t.Fatalf("вывод держат фоновые дети: строк ожидания %d", waits)
+	}
+}
