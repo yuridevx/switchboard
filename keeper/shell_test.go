@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // shellStand — стенд с Keeper на связи; процессы скриптов говорят стенду по адресу флота.
@@ -243,5 +244,21 @@ func TestShellRunEndsWhileBackgroundChildHoldsOutput(t *testing.T) {
 	gone(t, "фоновый потомок", s.f.kids()[0])
 	if s.n("run_end", "drained", false) != 1 {
 		t.Fatalf("строка run_end запуска с фоновым потомком: drained=false %d", s.n("run_end", "drained", false))
+	}
+}
+
+// Вывод дочитан и срок ожидания вышел разом — запуск назван дочитанным: строка журнала не говорит о потерянном хвосте, которого нет.
+func TestOutDrainedPrefersDrainedWhenBothReady(t *testing.T) {
+	drained, cut, limit := make(chan struct{}), make(chan struct{}), make(chan time.Time)
+	close(drained)
+	close(cut)
+	close(limit)
+	for i := range 200 {
+		if !outDrained(drained, cut, limit) {
+			t.Fatalf("проход %d: вывод дочитан, а назван недочитанным", i)
+		}
+	}
+	if outDrained(make(chan struct{}), cut, nil) || outDrained(make(chan struct{}), nil, limit) {
+		t.Fatal("вывод не дочитан, а назван дочитанным")
 	}
 }

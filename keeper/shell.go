@@ -65,6 +65,7 @@ type script struct {
 	p              *proc
 	over           chan struct{} // закрыт: запуск кончен
 	drained        chan struct{} // закрыт: вывод дочитан, файлы вывода закрыты
+	cut            chan struct{} // закрыт: запуск снимается
 	pipes          []*os.File    // читаемые концы труб вывода
 
 	state   string
@@ -232,7 +233,7 @@ func (k *Keeper) shellStart(in wire.WireShellRunIn, from string) (s *script, wor
 		}
 		open = append(open, rd[i], wr[i])
 	}
-	s = &script{id: "x" + newID(), dir: dir, started: time.Now().UnixMilli(), state: runRunning, over: make(chan struct{}), drained: make(chan struct{}), pipes: rd[:]}
+	s = &script{id: "x" + newID(), dir: dir, started: time.Now().UnixMilli(), state: runRunning, over: make(chan struct{}), drained: make(chan struct{}), cut: make(chan struct{}), pipes: rd[:]}
 	if fromSession(from) {
 		s.owner = from
 	}
@@ -293,21 +294,38 @@ func (k *Keeper) shellStart(in wire.WireShellRunIn, from string) (s *script, wor
 		killed := s.killing != ""
 		k.sh.mu.Unlock()
 		// Последние куски вывода Keeper дочитывает после выхода оболочки. Потоки больше никто не держит — ждём их конца: система их уже
-		// закрыла, отстаёт только сам Keeper, на занятом процессоре — на сотни миллисекунд. Держат фоновые дети — ждём не дольше outDrain.
+		// закрыла, отстаёт только сам Keeper, на занятом процессоре — на сотни миллисекунд; предел этого ожидания — снятие запуска (запрос
+		// или предел жизни): вывод может держать процесс вне дерева запуска, о котором система не скажет. Держат фоновые дети или запуск
+		// уже снят — ждём не дольше outDrain.
+		var cut <-chan struct{}
 		limit := time.After(outDrain)
-		drained := s.p.end(killed, s.pipes) // снятый запуск кончен, когда кончено снятие дерева
-		if drained {
-			<-s.drained
-		} else {
-			select {
-			case <-s.drained:
-				drained = true
-			case <-limit:
+		if s.p.end(killed, s.pipes) { // снятый запуск кончен, когда кончено снятие дерева
+			if killed {
+				limit = time.After(outDrain)
+			} else {
+				cut, limit = s.cut, nil
 			}
 		}
+		drained := outDrained(s.drained, cut, limit)
 		k.shellEnded(s, code, drained)
 	}()
 	return s, "", ""
+}
+
+// outDrained — дождаться конца вывода (drained) до снятия запуска (cut) или срока (limit); возврат — вывод дочитан. Готовы оба — дочитан.
+func outDrained(drained, cut <-chan struct{}, limit <-chan time.Time) bool {
+	select {
+	case <-drained:
+		return true
+	default:
+	}
+	select {
+	case <-drained:
+		return true
+	case <-cut:
+	case <-limit:
+	}
+	return false
 }
 
 // cut — не больше n знаков строки.
@@ -386,6 +404,7 @@ func (k *Keeper) shellKill(s *script, as string) {
 		t.Stop()
 	}
 	k.sh.mu.Unlock()
+	close(s.cut)
 	s.p.kill()
 }
 
