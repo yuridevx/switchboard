@@ -209,11 +209,12 @@ export function make(): Module {
         return out;
       },
 
-      async "site.publish"({ to, dir, name, address, title, comments, marks, feedback }: { to: string; dir: string; name: string; address?: string; title?: string; comments?: boolean; marks?: boolean; feedback?: string }, ctx: Ctx) {
+      async "site.publish"({ to, dir, name, address, title, comments, marks, feedback, dry }: { to: string; dir: string; name: string; address?: string; title?: string; comments?: boolean; marks?: boolean; feedback?: string; dry?: boolean }, ctx: Ctx) {
         const s = own(to, ctx);
         const t0 = host.clock.now();
         const root = pathOf(s, dir);
-        if (!existsSync(join(root, "index.html"))) throw new Refusal("no_index", `${dir}: в папке нет index.html`);
+        // dry — только замечания к страницам: сайта не будет, главной страницы ему не нужно
+        if (dry ? !existsSync(root) : !existsSync(join(root, "index.html"))) throw new Refusal("no_index", dry ? `${dir}: такой папки нет` : `${dir}: в папке нет index.html`);
         const kept = hashed.get(to);
         const seen = kept?.root === root ? kept.seen : new Map<string, { stamp: string; size: number; hash: string }>();
         hashed.set(to, { root, seen });
@@ -247,7 +248,7 @@ export function make(): Module {
           const sent = await upload([...byHash].map(([hash, f]) => ({ hash, size: f.size })), read, within);
           const at = await commitOf(root);
           alive(within, "запись сайта");
-          const put = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}) });
+          const put = await host.call(sitesPut, { name, callsign: to, files, ...at, ...(address ? { address } : {}), ...(comments === undefined ? {} : { comments }), ...(marks === undefined ? {} : { marks }), ...(feedback ? { feedback } : {}), ...(dry ? { dry } : {}) });
           return { found, files, fresh, sent, at, ...put };
         }).catch((e: unknown) => {
           if (!(e instanceof Refusal) || e.word !== "timeout") throw e;
@@ -256,8 +257,8 @@ export function make(): Module {
         // запись у сессии одна, и её могла заменить выкладка другой папки, начатая позже: чужую запись конец этой выкладки не снимает
         if (hashed.get(to)?.seen === seen) hashed.delete(to);
         const size = files.reduce((n, f) => n + f.size, 0);
-        ctx.log.info("site_publish", { callsign: to, site: name, url, files: files.length, dirs: found.dirs, size, hashed: fresh, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}) });
-        return { url, files: files.length, size, ...at, notes };
+        ctx.log.info("site_publish", { callsign: to, site: name, ...(url ? { url } : {}), files: files.length, dirs: found.dirs, size, hashed: fresh, sent, ms: host.clock.now() - t0, ...at, ...(title ? { title } : {}), ...(dry ? { why: "только замечания", notes: notes.length } : {}) });
+        return { ...(url ? { url } : {}), files: files.length, size, ...at, notes };
       },
     },
   };

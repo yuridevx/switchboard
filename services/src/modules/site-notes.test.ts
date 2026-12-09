@@ -115,6 +115,21 @@ describe("выкладка сайта отвечает замечаниями", 
     expect(r.result!.notes[0]!.text).toContain("страница why/index.html");
   });
 
+  // чьё: слово пользователя (секция «Проверка стоит там, где текст кладут»): страница, которую покажут человеку другим путём, получает те же замечания
+  it("dry: те же замечания без выкладки — сайта под именем нет, адреса в ответе нет; повтор счёта выкладок не растит", async () => {
+    const s = await fleet();
+    const files = [await file(s, "why.html", page(`<section data-block id="why">${NODE}${TEXTY}</section>`))];
+    const dry = async () => (await s.ask("sites.put", { name: "report", callsign: CS, files, dry: true }, "klaptop")) as Reply & { result?: { url?: string; notes: Note[] } };
+    const first = await dry();
+    expect(first).toMatchObject({ ok: true });
+    expect(first.result!.url).toBeUndefined();
+    expect(first.result!.notes).toMatchObject([{ sign: "текст", block: "why" }]);
+    expect(await s.ask("site.get", { name: "report" })).toMatchObject({ ok: false });
+    // вторая проба — то же замечание без слов «стоит выкладок подряд»; настоящая выкладка после проб — первая
+    expect((await dry()).result!.notes[0]!.text).toBe(first.result!.notes[0]!.text);
+    expect((await put(s, files)).result!.notes[0]!.text).toBe(first.result!.notes[0]!.text);
+  });
+
   // чьё: слово пользователя 2 нояб. («у всех операций должен быть лимит»): проверка читает первые страницы, остальные не трогает
   it("предел: страниц с замечанием 12 — прочитаны первые 10; файла страницы нет в хранилище — выкладка проходит без замечания к нему", async () => {
     const s = await fleet();

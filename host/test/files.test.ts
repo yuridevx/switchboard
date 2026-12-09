@@ -336,6 +336,21 @@ describe("файлы: сессия поднимает сайт", () => {
     expect(journal("site_publish")).toMatchObject([{ files: 3, dirs: 2 }]);
   });
 
+  // чьё: слово пользователя (секция «Проверка стоит там, где текст кладут»): проба страницы без выкладки
+  it("dry: папка без index.html проверяется — файлы в хранилище, службе идёт dry, в ответе замечания без адреса; папки нет — отказ", async () => {
+    st = await stand({ modules: [chat(), files()] });
+    await storage(st);
+    await st.open("site");
+    write(st.dir, "out/page/report.html", "<h1>Отчёт</h1>");
+    const note = { sign: "таблица", text: "страница report.html: таблица на виду" };
+    st.services.handlers["sites.put"] = (f) => (f.dry ? { notes: [note] } : { url: "https://x-t.fleet.test/", notes: [] });
+    const r = await st.request("site.publish", { to: CS, dir: "out/page", name: "report", dry: true }, CS);
+    expect(r).toMatchObject({ ok: true, result: { files: 1, notes: [note] } });
+    expect((r.result as { url?: string }).url).toBeUndefined();
+    expect(st.services.of("sites.put")).toMatchObject([{ name: "report", dry: true, files: [{ path: "report.html" }] }]);
+    expect(await st.request("site.publish", { to: CS, dir: "нет-такой", name: "report", dry: true }, CS)).toMatchObject({ ok: false, error: "no_index" });
+  });
+
   it("эталон 13 · в папке нет index.html — отказ словом сессии", async () => {
     st = await stand({ modules: [chat(), files()] });
     const store = await storage(st);

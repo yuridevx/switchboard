@@ -909,16 +909,18 @@ export const filesGet = request("files.get", {
 /* ===== Сайты (sites) ===== */
 
 /** Записать сайт: список «путь → хэш» и настройки. Имя новое — сайту выдаётся адрес (с секретом либо названный в address), имя есть — адрес прежний,
- *  запись заменяется целиком. Зовёт машина после загрузки содержимого; callsign — сессия, которая выкладывает: по ней берётся проект и исполнитель тикетов. */
+ *  запись заменяется целиком. Зовёт машина после загрузки содержимого; callsign — сессия, которая выкладывает: по ней берётся проект и исполнитель тикетов.
+ *  dry — только замечания к страницам: сайт не записывается, адреса в ответе нет. */
 export const sitesPut = request("sites.put", {
   owner: "sites", target: "service", machineOnly: true,
   input: z.object({
     name: SiteName, address: SiteName.optional(), callsign: Callsign,
     files: z.array(z.object({ path: z.string(), hash: Hash, size: z.number() })),
     commit: z.string().optional(), dirty: z.boolean().optional(), comments: z.boolean().optional(), marks: z.boolean().optional(), feedback: z.string().optional(),
+    dry: z.boolean().optional(),
   }),
-  /** notes — замечания к страницам сайта глазами человека; выкладка прошла */
-  output: z.object({ url: z.string(), notes: z.array(Note) }),
+  /** notes — замечания к страницам сайта глазами человека; выкладка прошла. url нет только у dry */
+  output: z.object({ url: z.string().optional(), notes: z.array(Note) }),
 });
 export const siteRemove = request("site.remove", {
   owner: "sites", target: "service",
