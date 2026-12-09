@@ -272,11 +272,27 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
 /** Сколько страниц сайта читает проверка при выкладке и какой длины: у операции есть предел, сайт из сотен страниц она не обходит. */
 const PAGES_MAX = 10, PAGE_BYTES = 512 * 1024;
 
+/** Замечания к страницам из списка файлов сайта, с путём страницы: читаются первые страницы и не длиннее предела. */
+async function pageNotes(ctx: { env: Env; fleet: string }, files: Array<{ path: string; hash: string; size: number }>): Promise<Array<{ path: string; note: Note }>> {
+  const out: Array<{ path: string; note: Note }> = [];
+  for (const f of files.filter((x) => x.path.endsWith(".html") && x.size <= PAGE_BYTES).slice(0, PAGES_MAX)) {
+    const body = await read(ctx.env, ctx.fleet, f.hash);
+    for (const note of body ? await siteNotes(await body.text(), f.path) : []) out.push({ path: f.path, note });
+  }
+  return out;
+}
+
 export const sites: Module = {
   name: NAME,
   handlers: [
     handle(sitesPut, async (i, ctx) => {
       const host = tail(ctx.env);
+      // dry — те же замечания без выкладки: записи сайта, адреса, счёта повторов и события «сайт выложен» нет
+      if (i.dry) {
+        const notes = (await pageNotes(ctx, i.files)).map((p) => p.note);
+        ctx.log.info("сайт проверен", { site: i.name, files: i.files.length, from: i.callsign, notes: notes.length });
+        return { notes };
+      }
       // адрес документов проекта ведёт служба документов: папкой на него не выкладывают
       if (i.name.startsWith(DOCS_SITE)) throw new Refusal("taken", `имя ${i.name} занято документами проекта: документ кладут doc_put, а сайту дай другое имя`);
       const db = names(ctx.env, ctx.fleet);
@@ -295,14 +311,11 @@ export const sites: Module = {
         const before = (stays = old?.stays ?? {}), now: Record<string, number> = {};
         // те же файлы, что уже лежат по адресу, — повтор той же выкладки (обрыв ответа на стороне Host), а не следующая: счёт не растёт
         const repeat = !!old && Object.keys(old.files).length === i.files.length && i.files.every((f) => old.files[f.path]?.hash === f.hash);
-        for (const f of i.files.filter((x) => x.path.endsWith(".html") && x.size <= PAGE_BYTES).slice(0, PAGES_MAX)) {
-          const body = await read(ctx.env, ctx.fleet, f.hash);
-          for (const n of body ? await siteNotes(await body.text(), f.path) : []) {
-            // то же замечание из выкладки в выкладку автор перестаёт читать (замер 6–8 дек.: четыре замечания стояли пять выкладок
-            // без слова о них) — повтор назван числом и просит решения: поправить или сказать человеку
-            const key = `${f.path}|${n.sign}|${n.block ?? ""}`, times = (now[key] = repeat ? (before[key] ?? 1) : (before[key] ?? 0) + 1);
-            notes.push(times > 1 ? { ...n, text: `${n.text}. Замечание стоит выкладок подряд: ${times} — поправь сейчас или напиши человеку в ответе, почему оставляешь` } : n);
-          }
+        for (const { path, note: n } of await pageNotes(ctx, i.files)) {
+          // то же замечание из выкладки в выкладку автор перестаёт читать (замер 6–8 дек.: четыре замечания стояли пять выкладок
+          // без слова о них) — повтор назван числом и просит решения: поправить или сказать человеку
+          const key = `${path}|${n.sign}|${n.block ?? ""}`, times = (now[key] = repeat ? (before[key] ?? 1) : (before[key] ?? 0) + 1);
+          notes.push(times > 1 ? { ...n, text: `${n.text}. Замечание стоит выкладок подряд: ${times} — поправь сейчас или напиши человеку в ответе, почему оставляешь` } : n);
         }
         stays = now;
       } catch (e) {
