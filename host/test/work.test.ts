@@ -317,6 +317,22 @@ describe("дать работу сессии", () => {
     expect(stopped).toContain("Это второй возврат — больше его не сдавай.");
   }, 60_000);
 
+  // чьё: слово ведущей 9 дек. — гонка «сдал → выдан следующий → убрать себя»: 4 тикета поста встали «сессия остановлена» за ночь
+  it("сессия с тикетом в работе себя не убирает: выданный за миг до вызова тикет держит её; тикетов нет или убирают другую — вызов идёт", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    const { proc } = await post(st, "dev");
+    const remove = (to: string) => proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: { to, after_turn: true } });
+    // прежний тикет сдан, следующий уже выдан службой и стоит во вводе: ход его ещё не взял
+    ticketsAre(st, { id: "site-5", state: "done", session: "dev@laptop" }, { id: "site-6", state: "work", session: "dev@laptop" });
+    const a = await remove("dev@laptop");
+    expect(a.deny).toMatch(/^Сессия не убрана: у тебя в работе тикет site-6\./);
+    expect(lines(st).filter((l) => l.kind === "kept")).toMatchObject([{ callsign: "dev@laptop", why: "тикет site-6" }]);
+    // другую сессию убирать можно; свою — когда тикетов в работе нет
+    expect((await remove("kid@laptop")).deny).toBeUndefined();
+    ticketsAre(st, { id: "site-6", state: "done", session: "dev@laptop" });
+    expect((await remove("dev@laptop")).deny).toBeUndefined();
+  });
+
   // чьё: факт — исключение точки ядро пишет в журнал и пускает действие: «сдал» уходил без проверки
   it("проверка не запустилась — «сдал» не ушёл: сессии названа причина, возврата тикету нет", async () => {
     // Keeper машины не на связи: запуск скрипта отвечает отказом
