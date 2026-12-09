@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { fail, ok } from "@sb/protocol";
+import { fail, ok, Refusal } from "@sb/protocol";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as work } from "../src/modules/work/work.ts";
@@ -331,6 +331,51 @@ describe("дать работу сессии", () => {
     expect((await remove("kid@laptop")).deny).toBeUndefined();
     ticketsAre(st, { id: "site-6", state: "done", session: "dev@laptop" });
     expect((await remove("dev@laptop")).deny).toBeUndefined();
+  });
+
+  // чьё: совет по выкладке прода 9 дек. — отказ служб в точке ядро пишет в журнал и пускает вызов: сессия ушла бы без сверки тикетов
+  it("службы не назвали тикеты — сессия себя не убирает: отказ словом с причиной, сессия жива", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    const { proc } = await post(st, "dev");
+    st.services.handlers["ticket.list"] = () => {
+      throw new Refusal("offline", "службы не на связи");
+    };
+    const a = await proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: { to: "dev@laptop", after_turn: true } });
+    expect(a.deny).toMatch(/^Сессия не убрана: не удалось узнать, есть ли у тебя тикеты в работе, — /);
+    expect(lines(st).filter((l) => l.kind === "unsure")).toMatchObject([{ callsign: "dev@laptop" }]);
+    expect(st.kernel.sessions.has("dev@laptop")).toBe(true);
+  });
+
+  // чьё: совет по выкладке прода 9 дек. — при «после хода» тикеты сверялись в момент вызова: выданный до конца хода вставал вместе с сессией
+  it("убрать себя после хода: тикет выдан между вызовом и концом хода — отложенное удаление снято, ход возвращается с причиной, сессия жива", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    const { proc, s } = await post(st, "dev");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => s.state === "busy", "ход");
+    // в момент вызова тикетов нет: точка пускает, ядро откладывает удаление до конца хода
+    ticketsAre(st);
+    const input = { to: "dev@laptop", after_turn: true };
+    expect((await proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: input })).deny).toBeUndefined();
+    expect((await st.request("session.remove", input, "dev@laptop")).result).toEqual({ after_turn: true });
+    // до конца хода служба выдала сессии тикет
+    ticketsAre(st, { id: "site-6", state: "work", session: "dev@laptop" });
+    const end = await proc.point("Stop", { stop_hook_active: false });
+    expect(end.back).toMatch(/^Сессия не убрана: у тебя в работе тикет site-6\./);
+    proc.send({ type: "result", subtype: "success", result: "готово" });
+    proc.send({ type: "system", subtype: "session_state_changed", state: "idle" });
+    await until(() => s.state === "idle", "ход кончился");
+    expect(st.kernel.sessions.has("dev@laptop")).toBe(true);
+    expect(s.facade(st.kernel.mods[0]!).info.leaving).toBeUndefined();
+  });
+
+  // чьё: совет по выкладке прода 9 дек. — текст отказа называл пост и сессии не поста с тикетом на позывной
+  it("сессия не поста с тикетом на позывной: отказ называет причину — тикет в работе, а не пост", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    const { proc } = await post(st, "dev");
+    ticketsAre(st, { id: "site-9", state: "work", session: "dev@laptop" });
+    const a = await proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: { to: "dev@laptop" } });
+    expect(a.deny).toContain("Сессия с тикетом в работе себя не убирает");
+    expect(a.deny).not.toMatch(/пост/);
   });
 
   // чьё: факт — исключение точки ядро пишет в журнал и пускает действие: «сдал» уходил без проверки

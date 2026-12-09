@@ -193,7 +193,7 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, since, last, turn } = self.rec;
-          return { sessionId, cwd, by, since, last, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w)).length, launch: self.launched, answered: self.answered, ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}) };
+          return { sessionId, cwd, by, since, last, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w)).length, launch: self.launched, answered: self.answered, ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
@@ -207,6 +207,7 @@ export class Session {
           if (title !== self.rec.title) self.edit(() => (self.rec.title = title));
         },
         tail: (seq) => (seq >= (self.rec.seq ?? 0) ? [] : self.rec.talk ? self.k.talk.after(self.rec.talk, seq) : null),
+        stay: () => self.stay(),
         queue: () => [...self.waiting].flatMap(([id, w]) => (w.rec ? [self.queued(id, w)] : [])),
         cancel: (id) => self.unsay(id),
         mark: (m) => self.record(m.what === "open" ? { kind: "mark", harness: self.harness, ...m } : { kind: "mark", ...m }),
@@ -1020,6 +1021,16 @@ export class Session {
   /** Операция «после хода»: в запись сессии; свободная сессия исполняет её сразу. */
   later(op: Omit<After, "at">): void {
     this.post({ t: "defer", op: { ...op, at: this.k.clock.now() } });
+  }
+
+  /** Отложенное «убрать после хода» снято — через очередь сессии, раньше конца хода: сессия остаётся. */
+  stay(): void {
+    this.edit(() => {
+      if (this.rec.after?.op !== "remove") return;
+      this.rec.after = undefined;
+      this.disarm("after");
+      this.disarm("calm");
+    });
   }
 
   /** Правка записи сессии — через её очередь: запись и строка в картину одним шагом. */
