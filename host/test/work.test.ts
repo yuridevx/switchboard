@@ -7,12 +7,15 @@ import { fail, ok, Refusal } from "@sb/protocol";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as work } from "../src/modules/work/work.ts";
-import { FakeHolders, stand, until, type FakeProc, type PointAnswer, type Stand } from "../stand/index.ts";
+import { crashed, FakeHolders, stand, until, type FakeProc, type PointAnswer, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
+/** Host до подмены: стенд, который сменил другой, тоже останавливается */
+let before: Stand | undefined;
 afterEach(async () => {
+  await before?.stop();
   await st?.stop();
-  st = undefined;
+  st = before = undefined;
 });
 
 const FACTORY = ".factory";
@@ -360,12 +363,80 @@ describe("дать работу сессии", () => {
     // до конца хода служба выдала сессии тикет
     ticketsAre(st, { id: "site-6", state: "work", session: "dev@laptop" });
     const end = await proc.point("Stop", { stop_hook_active: false });
-    expect(end.back).toMatch(/^Сессия не убрана: у тебя в работе тикет site-6\./);
+    // этого тикета сессия ещё не видела: текст не просит его сдать (чьё: совет 9 дек.)
+    expect(end.back).toBe("Сессия не убрана: пока шёл ход, тебе выдан тикет site-6. Он придёт следующим вводом — сделай его и сдай.");
     proc.send({ type: "result", subtype: "success", result: "готово" });
     proc.send({ type: "system", subtype: "session_state_changed", state: "idle" });
     await until(() => s.state === "idle", "ход кончился");
     expect(st.kernel.sessions.has("dev@laptop")).toBe(true);
     expect(s.facade(st.kernel.mods[0]!).info.leaving).toBeUndefined();
+  });
+
+  // чьё: совет по выкладке прода 9 дек. — stay() снимал любое «убрать после хода», и команду человека, пришедшую, пока точка ждала службы
+  it("чужое «убрать после хода» переживает отказ сессии от своего: человек поставил удаление, пока конец хода сверял тикеты, — сессия убрана", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    const { proc, s } = await post(st, "dev");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => s.state === "busy", "ход");
+    ticketsAre(st);
+    const input = { to: "dev@laptop", after_turn: true };
+    expect((await st.request("session.remove", input, "dev@laptop")).result).toEqual({ after_turn: true });
+    // конец хода сверяет тикеты; пока службы отвечают, человек ставит своё удаление после хода
+    let asked!: () => void;
+    const asking = new Promise<void>((r) => (asked = r));
+    let answer!: () => void;
+    const held = new Promise<void>((r) => (answer = r));
+    st.services.handlers["ticket.list"] = async () => {
+      asked();
+      await held;
+      return { tickets: [{ id: "site-6", project: "site", title: "Шапка", text: "", by: "~yuri@example.com", returns: 0, since: 1, moved: 1, state: "work", session: "dev@laptop" }] };
+    };
+    const end = proc.point("Stop", { stop_hook_active: false });
+    await asking;
+    expect((await st.request("session.remove", input, PULT)).result).toEqual({ after_turn: true });
+    answer();
+    expect((await end).back).toMatch(/^Сессия не убрана: /);
+    proc.send({ type: "result", subtype: "success", result: "готово" });
+    proc.send({ type: "system", subtype: "session_state_changed", state: "idle" });
+    await until(() => !st!.kernel.sessions.has("dev@laptop"), "сессию убрал человек");
+  });
+
+  // чьё: совет по выкладке прода 9 дек. — выдача тикета не снимала отложенное самоудаление: тикет после ответа точки конца хода вставал с сессией
+  it("тикет выдан после ответа точки конца хода — отложенное самоудаление снято: ход кончился, сессия жива, тикет во вводе", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    const { proc, s } = await post(st, "dev");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => s.state === "busy", "ход");
+    ticketsAre(st);
+    expect((await st.request("session.remove", { to: "dev@laptop", after_turn: true }, "dev@laptop")).result).toEqual({ after_turn: true });
+    // конец хода: тикетов нет — точка пускает
+    expect((await proc.point("Stop", { stop_hook_active: false })).back).toBeUndefined();
+    expect((await give(st, "dev", "site-6")).ok).toBe(true);
+    expect(lines(st).filter((l) => l.kind === "kept")).toMatchObject([{ callsign: "dev@laptop", why: "тикет site-6 выдан — удаление после хода снято" }]);
+    proc.send({ type: "result", subtype: "success", result: "готово" });
+    proc.send({ type: "system", subtype: "session_state_changed", state: "idle" });
+    await until(() => s.state === "idle", "ход кончился");
+    expect(s.rec.after).toBeUndefined();
+    expect(st.kernel.sessions.has("dev@laptop")).toBe(true);
+  });
+
+  // чьё: совет по выкладке прода 9 дек. — после подмены Host сохранённое самоудаление срабатывало у свободной сессии без сверки тикетов
+  it("самоудаление после хода и подмена Host: тикет выдан до подмены — новый Host застал сессию свободной и не убрал её", async () => {
+    const first = (before = await stand({ modules: [chat(), work()] }));
+    const { proc, s } = await post(first, "dev");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => s.state === "busy", "ход");
+    ticketsAre(first);
+    expect((await first.request("session.remove", { to: "dev@laptop", after_turn: true }, "dev@laptop")).result).toEqual({ after_turn: true });
+    expect((await give(first, "dev", "site-6")).ok).toBe(true);
+    await until(() => !s.rec.after, "удаление снято");
+    // ход кончился, пока Host не было: точку конца хода никто не спросил
+    st = await crashed(first, { modules: [chat(), work()] });
+    await until(() => st!.kernel.sessions.get("dev@laptop")?.state === "busy", "подключение застало ход");
+    st.proc("dev@laptop").play("tool", (m) => m.type === "result");
+    st.proc("dev@laptop").play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+    await until(() => st!.kernel.sessions.get("dev@laptop")?.state === "idle", "ход кончился у нового Host");
+    expect(proc.alive).toBe(true);
   });
 
   // чьё: совет по выкладке прода 9 дек. — текст отказа называл пост и сессии не поста с тикетом на позывной

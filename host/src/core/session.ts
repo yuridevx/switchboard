@@ -1023,10 +1023,11 @@ export class Session {
     this.post({ t: "defer", op: { ...op, at: this.k.clock.now() } });
   }
 
-  /** Отложенное «убрать после хода» снято — через очередь сессии, раньше конца хода: сессия остаётся. */
+  /** Отложенное «убрать после хода», которое поставила сама сессия, снято — через очередь сессии, раньше конца хода: сессия остаётся.
+   *  Удаление, которое за это время поставил человек или родитель, — их команда: оно остаётся. */
   stay(): void {
     this.edit(() => {
-      if (this.rec.after?.op !== "remove") return;
+      if (this.rec.after?.op !== "remove" || this.rec.after.by !== this.callsign) return;
       this.rec.after = undefined;
       this.disarm("after");
       this.disarm("calm");
