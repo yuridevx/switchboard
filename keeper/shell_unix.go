@@ -46,6 +46,9 @@ func (p *proc) end(killed bool, pipes []*os.File) bool {
 	return true
 }
 
+// poll — вопрос системе о трубе.
+var poll = unix.Poll
+
 // hungUp — у трубы не осталось пишущих концов: так говорит система (POLLHUP), либо труба уже дочитана и закрыта.
 func hungUp(f *os.File) bool {
 	c, err := f.SyscallConn()
@@ -55,9 +58,11 @@ func hungUp(f *os.File) bool {
 	hup := false
 	err = c.Control(func(fd uintptr) {
 		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
-		if _, err := unix.Poll(fds, 0); err == nil {
-			hup = fds[0].Revents&unix.POLLHUP != 0
+		_, err := poll(fds, 0)
+		for err == unix.EINTR { // вызов прерван сигналом: ответа ещё нет
+			_, err = poll(fds, 0)
 		}
+		hup = err == nil && fds[0].Revents&unix.POLLHUP != 0
 	})
 	return err != nil || hup
 }
