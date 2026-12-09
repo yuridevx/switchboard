@@ -395,10 +395,42 @@ describe("дать работу сессии", () => {
     await asking;
     expect((await st.request("session.remove", input, PULT)).result).toEqual({ after_turn: true });
     answer();
-    expect((await end).back).toMatch(/^Сессия не убрана: /);
+    // удаление теперь человека, и оно исполнится: точка не говорит «не убрана» (чьё: совет 9 дек.)
+    expect((await end).back).toBeUndefined();
+    expect(lines(st).filter((l) => l.kind === "kept")).toEqual([]);
     proc.send({ type: "result", subtype: "success", result: "готово" });
     proc.send({ type: "system", subtype: "session_state_changed", state: "idle" });
     await until(() => !st!.kernel.sessions.has("dev@laptop"), "сессию убрал человек");
+  });
+
+  // чьё: совет по выкладке прода 9 дек. — предел точки держит харнес: при молчащих службах точка должна ответить раньше него
+  it("службы молчат на конце хода: точка отвечает раньше своего предела — уходящей сессии отказ, два тикета получают «стоп» одним шагом", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    const { proc, s } = await post(st, "dev");
+    const silent = new Promise<never>(() => {});
+    // уходящая сессия: службы не назвали тикеты за шаг — удаление снято, отказ словом
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => s.state === "busy", "ход");
+    ticketsAre(st);
+    expect((await st.request("session.remove", { to: "dev@laptop", after_turn: true }, "dev@laptop")).result).toEqual({ after_turn: true });
+    st.services.handlers["ticket.list"] = () => silent;
+    const t0 = st.clock.now();
+    const asked = st.services.of("ticket.list").length;
+    const leaving = proc.point("Stop", { stop_hook_active: false });
+    await until(() => st!.services.of("ticket.list").length > asked, "вопрос службам ушёл");
+    st.clock.advance(10_000);
+    expect((await leaving).back).toMatch(/^Сессия не убрана: не удалось узнать, есть ли у тебя тикеты в работе, — /);
+    expect(s.rec.after).toBeUndefined();
+    // обычный конец хода, второй подряд, два тикета, «стоп» службы не принимают: оба шага вместе короче предела точки
+    ticketsAre(st, { id: "site-5", state: "work", session: "dev@laptop" }, { id: "site-6", state: "work", session: "dev@laptop" });
+    st.services.handlers["ticket.set"] = () => silent;
+    const again = proc.point("Stop", { stop_hook_active: true });
+    await until(() => st!.services.of("ticket.set").length === 2, "«стоп» обоим тикетам ушёл разом");
+    st.clock.advance(10_000);
+    expect((await again).back).toBeUndefined();
+    // предел точки, который держит харнес, — 30 с
+    expect(st.clock.now() - t0).toBeLessThan(30_000);
+    expect(lines(st).filter((l) => l.kind === "stopped" && l.word === "timeout")).toHaveLength(2);
   });
 
   // чьё: совет по выкладке прода 9 дек. — выдача тикета не снимала отложенное самоудаление: тикет после ответа точки конца хода вставал с сессией

@@ -13,7 +13,7 @@
 // Записей о тикетах модуль не держит: что тикет у сессии и чем он кончился, записано в тикете; какой тикет дан и ходом ещё не взят,
 // говорит очередь ввода ядра — она переживает подмену Host. Своей памяти у модуля нет.
 import { randomUUID } from "node:crypto";
-import { CALL_MS, checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, Refusal, RUN_LIFE_MS, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet } from "@sb/protocol";
+import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, Refusal, RUN_LIFE_MS, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet, within } from "@sb/protocol";
 import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { type ChatApi, envelope } from "../chat/contract.ts";
@@ -27,10 +27,12 @@ const SET_TOOL = fleetTool(TICKET_SET_TOOL);
 const REMOVE_TOOL = "session_remove";
 /** Предел проверки поста, секунды: сама проверка ограничена сроком из определения, он не больше предела запуска скрипта машины. */
 const CHECK_S = RUN_LIFE_MS / 1000;
-/** Предел конца хода, секунды: вопрос службам «какие тикеты в работе у сессии» и «стоп» тикету — два вызова служб с их пределом.
- *  Предел точки держит харнес: вышел — ход кончается без её ответа, и отложенное самоудаление сработало бы без сверки тикетов.
- *  Поэтому он не меньше предела вызовов, которых точка ждёт: службы молчат — вызов сам кончится отказом, и точка ответит. */
-const END_S = (2 * CALL_MS) / 1000;
+/** Предел конца хода, секунды. Его держит харнес: вышел — ход кончается без ответа точки, и отложенное самоудаление сработало бы без
+ *  сверки тикетов. Поэтому точка отвечает раньше него при любом числе тикетов: на конце хода два шага к службам — вопрос «какие тикеты
+ *  в работе у сессии» и «стоп» всем названным разом, — и у каждого шага свой предел STEP_MS; молчат службы — шаг кончается отказом. */
+const END_S = 30;
+/** Предел одного шага точки конца хода к службам: два шага занимают две трети предела точки, треть — запас на ответ харнесу. */
+const STEP_MS = (END_S * 1000) / 3;
 /** Сколько знаков последних слов сессии идёт в причину «стопа». */
 const SAID = 300;
 
@@ -71,6 +73,9 @@ export function make(): Module {
     failed(callsign, "unsure", "тикеты в работе не названы — сессия не убрана")(e);
     return `Сессия не убрана: не удалось узнать, есть ли у тебя тикеты в работе, — ${(e as Error).message}. Вызови session_remove ещё раз.`;
   }
+
+  /** Шаг точки конца хода к службам — со своим пределом: точка отвечает раньше, чем харнес её бросит. */
+  const step = <T>(asked: Promise<T>): Promise<T> => within(asked, STEP_MS, `службы не ответили за ${STEP_MS / 1000} с`, host.clock);
 
   /** Тикеты, чей ввод ход ещё не взял: они стоят в очереди ввода ядра сообщениями с тегом тикета и придут следующим ходом. */
   const waits = (s: SessionApi) => new Set(s.queue().flatMap((q) => (q.t === "queue" && q.tag?.kind === "ticket" && q.tag.ticket ? [q.tag.ticket] : [])));
@@ -201,12 +206,14 @@ export function make(): Module {
           if (s.info.leaving) {
             let mine: string[];
             try {
-              mine = await held(s);
+              mine = await step(held(s));
             } catch (x) {
+              // пока службы отвечали, удаление после хода поставил человек или родитель: оно их, и оно исполнится — говорить «не убрана» не о чем
+              if (!s.info.leaving) return;
               s.stay();
               return unsure(cs, x);
             }
-            if (!mine.length) return;
+            if (!mine.length || !s.info.leaving) return;
             s.stay();
             // этих тикетов сессия ещё не видела: их ввод ход не взял — «сдай» говорить не о чем
             const ids = mine.map(word).join(", ");
@@ -218,7 +225,7 @@ export function make(): Module {
           try {
             // тикет, чей ввод ход ещё не взял, не в счёт: он придёт следующим ходом
             const wait = waits(s);
-            open = (await held(s)).filter((id) => !wait.has(id));
+            open = (await step(held(s))).filter((id) => !wait.has(id));
           } catch (x) {
             failed(cs, "held", "тикеты в работе не названы")(x);
             return;
@@ -228,7 +235,8 @@ export function make(): Module {
           if (e.again) {
             const said = (e.last ?? "").trim().slice(-SAID);
             const why = `ход кончился без вердикта${said ? `: ${said}` : ""}`;
-            for (const id of open) await host.call(ticketSet, { ticket: id, verdict: "stop", note: why }).catch(failed(cs, "stopped", `${word(id)}: «стоп» не записан`));
+            // всем тикетам разом: шаг один, сколько бы их ни было
+            await Promise.all(open.map((id) => step(host.call(ticketSet, { ticket: id, verdict: "stop", note: why })).catch(failed(cs, "stopped", `${word(id)}: «стоп» не записан`))));
             host.log.info("work", { callsign: cs, kind: "stopped", why: `${ids}: ${why}` });
             return;
           }
