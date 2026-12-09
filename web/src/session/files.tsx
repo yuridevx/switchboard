@@ -96,9 +96,7 @@ export function Sent({ call, md }: { call: Call; md: Md }) {
 export function Site({ call }: { call: Call }) {
   const dir = String(call.input?.dir ?? "");
   const title = typeof call.input?.title === "string" ? call.input.title : "";
-  // проба (dry) сайта не выкладывает: адреса в ответе нет — рамки и ссылки нет, остаётся строка с папкой
-  const got = answer<{ url?: string; files: number; size: number }>(call);
-  const site = got?.url ? { ...got, url: got.url } : null;
+  const site = answer<{ url: string; files: number; size: number }>(call);
   const [open, setOpen] = useState(false);
   const frame = (full: boolean) => site && <div className={full ? "fileframe full" : "fileframe"}><iframe className="htmlframe" title={title || dir} sandbox="allow-scripts allow-forms allow-popups allow-same-origin" referrerPolicy="no-referrer" src={site.url} /></div>;
   return (

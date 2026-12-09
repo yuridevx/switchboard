@@ -3,7 +3,7 @@
 // по ней Worker отдаёт сайт, не зная флота) и своя база SQLite (таблицы страницы, комментарии и метки панели). Содержимое файлов держит служба файлов.
 // У сайта бывает много страниц: комментарий и метка «просмотрено» помнят свою страницу — путь файла на сайте.
 // Входа у сайта нет: адрес с секретом знает тот, у кого ссылка; адрес, названный вручную, открыт каждому.
-import { CALL_MS, DOCS_SITE, kindOf, MAX_FRAME, newId, type Note, Refusal, within, sitesPut, siteRemove, siteGet, siteDb } from "@sb/protocol";
+import { CALL_MS, DOCS_SITE, kindOf, MAX_FRAME, newId, type Note, Refusal, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records, type Db } from "../../records.ts";
 import { raise, worked } from "../factory/contract.ts";
@@ -269,13 +269,10 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
   return new Response(req.method === "HEAD" ? null : whole, { headers: { ...headers, "content-length": String(whole.length) } });
 }
 
-/** Сколько страниц сайта читает проверка при выкладке и какой длины: у операции есть предел, сайт из сотен страниц она не обходит. */
-const PAGES_MAX = 10, PAGE_BYTES = 512 * 1024;
-
 /** Замечания к страницам из списка файлов сайта, с путём страницы: читаются первые страницы и не длиннее предела. */
 async function pageNotes(ctx: { env: Env; fleet: string }, files: Array<{ path: string; hash: string; size: number }>): Promise<Array<{ path: string; note: Note }>> {
   const out: Array<{ path: string; note: Note }> = [];
-  for (const f of files.filter((x) => x.path.endsWith(".html") && x.size <= PAGE_BYTES).slice(0, PAGES_MAX)) {
+  for (const f of files.filter((x) => x.path.endsWith(".html") && x.size <= SITE_CHECK.bytes).slice(0, SITE_CHECK.pages)) {
     const body = await read(ctx.env, ctx.fleet, f.hash);
     for (const note of body ? await siteNotes(await body.text(), f.path) : []) out.push({ path: f.path, note });
   }
@@ -287,12 +284,6 @@ export const sites: Module = {
   handlers: [
     handle(sitesPut, async (i, ctx) => {
       const host = tail(ctx.env);
-      // dry — те же замечания без выкладки: записи сайта, адреса, счёта повторов и события «сайт выложен» нет
-      if (i.dry) {
-        const notes = (await pageNotes(ctx, i.files)).map((p) => p.note);
-        ctx.log.info("сайт проверен", { site: i.name, files: i.files.length, from: i.callsign, notes: notes.length });
-        return { notes };
-      }
       // адрес документов проекта ведёт служба документов: папкой на него не выкладывают
       if (i.name.startsWith(DOCS_SITE)) throw new Refusal("taken", `имя ${i.name} занято документами проекта: документ кладут doc_put, а сайту дай другое имя`);
       const db = names(ctx.env, ctx.fleet);
@@ -336,6 +327,14 @@ export const sites: Module = {
       if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, key: i.name, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
       ctx.log.info("сайт записан", { site: i.name, label, files: i.files.length, size: i.files.reduce((n, f) => n + f.size, 0), from: i.callsign, notes: notes.length, stay: Math.max(0, ...Object.values(stays)), ...(was ? {} : { why: "новый" }) });
       return { url, notes };
+    }),
+
+    // те же замечания без выкладки: записи сайта, адреса, счёта повторов и события «сайт выложен» нет; текст страниц — в запросе
+    handle(sitesCheck, async (i, ctx) => {
+      const notes: Note[] = [];
+      for (const p of i.pages) notes.push(...(await siteNotes(p.text, p.path)));
+      ctx.log.info("страницы проверены", { pages: i.pages.length, from: i.callsign, notes: notes.length });
+      return { notes };
     }),
 
     handle(siteRemove, async (i, ctx) => {

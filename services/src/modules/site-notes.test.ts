@@ -116,18 +116,22 @@ describe("выкладка сайта отвечает замечаниями", 
   });
 
   // чьё: слово пользователя (секция «Проверка стоит там, где текст кладут»): страница, которую покажут человеку другим путём, получает те же замечания
-  it("dry: те же замечания без выкладки — сайта под именем нет, адреса в ответе нет; повтор счёта выкладок не растит", async () => {
+  it("sites.check: те же замечания по тексту страниц без выкладки — сайта нет, в хранилище ничего; счёта выкладок не растит; страниц больше предела — отказ", async () => {
     const s = await fleet();
-    const files = [await file(s, "why.html", page(`<section data-block id="why">${NODE}${TEXTY}</section>`))];
-    const dry = async () => (await s.ask("sites.put", { name: "report", callsign: CS, files, dry: true }, "klaptop")) as Reply & { result?: { url?: string; notes: Note[] } };
-    const first = await dry();
+    const html = page(`<section data-block id="why">${NODE}${TEXTY}</section>`);
+    const check = async () => (await s.ask("sites.check", { callsign: CS, pages: [{ path: "why.html", text: html }] }, "klaptop")) as Reply & { result?: { notes: Note[] } };
+    const stored = async () => (await s.env.FILES.list()).objects.map((o) => o.key).sort();
+    const before = await stored();
+    const first = await check();
     expect(first).toMatchObject({ ok: true });
-    expect(first.result!.url).toBeUndefined();
     expect(first.result!.notes).toMatchObject([{ sign: "текст", block: "why" }]);
     expect(await s.ask("site.get", { name: "report" })).toMatchObject({ ok: false });
-    // вторая проба — то же замечание без слов «стоит выкладок подряд»; настоящая выкладка после проб — первая
-    expect((await dry()).result!.notes[0]!.text).toBe(first.result!.notes[0]!.text);
-    expect((await put(s, files)).result!.notes[0]!.text).toBe(first.result!.notes[0]!.text);
+    expect(await stored()).toEqual(before);
+    // вторая проверка — то же замечание без слов «стоит выкладок подряд»; настоящая выкладка после проверок — первая
+    expect((await check()).result!.notes[0]!.text).toBe(first.result!.notes[0]!.text);
+    expect((await put(s, [await file(s, "why.html", html)])).result!.notes[0]!.text).toBe(first.result!.notes[0]!.text);
+    // чьё: совет по выкладке прода 9 дек. — страниц больше предела договора — отказ словом
+    expect(await s.ask("sites.check", { callsign: CS, pages: Array.from({ length: 11 }, (_, n) => ({ path: `p${n}.html`, text: html })) }, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
   });
 
   // чьё: слово пользователя 2 нояб. («у всех операций должен быть лимит»): проверка читает первые страницы, остальные не трогает
