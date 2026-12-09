@@ -162,23 +162,27 @@ export function make(): Module {
     return `${text ? `${text}\n\n` : ""}${NOTE}\n${lines.join("\n")}`;
   }
 
-  /** Файлы папки сайта: путь через «/» от папки. Имена с точки и node_modules в сайт не идут — в такие папки обход и не заходит.
-   *  dirs — сколько каталогов прочитано. Обход идёт под пределом действия: остановка — между каталогами. */
+  /** Файлы папки сайта по алфавиту путей: путь через «/» от папки. Имена с точки и node_modules в сайт не идут — в такие папки обход и не заходит.
+   *  Каталог читается, когда до него дошла очередь: кто берёт первые файлы, дальше них папку не обходит. seen.dirs — сколько каталогов прочитано.
+   *  Обход идёт под пределом действия: остановка — между каталогами. */
+  async function* tree(dir: string, within: AbortSignal, seen: { dirs: number }, at = ""): AsyncGenerator<{ path: string; file: string }> {
+    seen.dirs++;
+    const entries = await readdir(dir, { withFileTypes: true });
+    alive(within, "обход папки сайта");
+    // каталог стоит в порядке как «имя/»: так порядок записей каталога совпадает с порядком полных путей
+    const keyed = entries.filter((e) => !e.name.startsWith(".") && e.name !== "node_modules").map((e) => ({ e, key: e.isDirectory() ? `${e.name}/` : e.name }));
+    for (const { e, key } of keyed.sort((a, b) => (a.key < b.key ? -1 : 1))) {
+      if (e.isDirectory()) yield* tree(join(dir, e.name), within, seen, at + key);
+      else if (e.isFile()) yield { file: join(dir, e.name), path: at + key };
+    }
+  }
+
+  /** Все файлы папки сайта; dirs — сколько каталогов прочитано. */
   async function walk(root: string, within: AbortSignal): Promise<{ files: Array<{ path: string; file: string }>; dirs: number }> {
+    const seen = { dirs: 0 };
     const files: Array<{ path: string; file: string }> = [];
-    let dirs = 0;
-    const into = async (dir: string, at: string): Promise<void> => {
-      dirs++;
-      const entries = await readdir(dir, { withFileTypes: true });
-      alive(within, "обход папки сайта");
-      for (const e of entries) {
-        if (e.name.startsWith(".") || e.name === "node_modules") continue;
-        if (e.isDirectory()) await into(join(dir, e.name), `${at}${e.name}/`);
-        else if (e.isFile()) files.push({ file: join(dir, e.name), path: at + e.name });
-      }
-    };
-    await into(root, "");
-    return { files: files.sort((a, b) => (a.path < b.path ? -1 : 1)), dirs };
+    for await (const f of tree(root, within, seen)) files.push(f);
+    return { files, dirs: seen.dirs };
   }
 
   /** Коммит, с которого выложена папка: её репозиторий git; dirty — в папке есть правки вне коммита. Папка не в git — пусто. */
@@ -267,17 +271,19 @@ export function make(): Module {
         const root = pathOf(s, dir);
         if (!existsSync(root)) throw new Refusal("no_dir", `${dir}: такой папки нет`);
         if (!statSync(root).isDirectory()) throw new Refusal("not_dir", `${dir}: это файл, а проверяют папку со страницами — назови папку, где он лежит`);
+        const seen = { dirs: 0 };
         const { pages, notes } = await limited(ctx.signal, async (within) => {
           const pages: Array<{ path: string; text: string }> = [];
-          for (const { path, file } of (await walk(root, within)).files) {
-            if (pages.length === SITE_CHECK.pages) break;
+          // обход кончается на последней нужной странице: каталоги после неё не читаются
+          for await (const { path, file } of tree(root, within, seen)) {
             if (!path.endsWith(".html") || (await stat(file)).size > SITE_CHECK.bytes) continue;
             pages.push({ path, text: await readFile(file, "utf8") });
             alive(within, "чтение страниц");
+            if (pages.length === SITE_CHECK.pages) break;
           }
           return { pages, ...(await host.call(sitesCheck, { callsign: to, pages })) };
         });
-        ctx.log.info("site_check", { callsign: to, pages: pages.length, notes: notes.length, ms: host.clock.now() - t0 });
+        ctx.log.info("site_check", { callsign: to, pages: pages.length, dirs: seen.dirs, notes: notes.length, ms: host.clock.now() - t0 });
         return { pages: pages.length, notes };
       },
     },
