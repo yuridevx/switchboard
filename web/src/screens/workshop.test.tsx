@@ -12,17 +12,19 @@ vi.hoisted(() => {
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
+import { CallError } from "@sb/protocol";
 import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
 import { pageDown, pageUp } from "../test-page.ts";
 import type { Mock } from "../mock/fleet.ts";
+import { FailedBar } from "../shell/FailedBar.tsx";
 import { Factory, TicketPage } from "./Factory.tsx";
 
 let mock: Mock;
 function open(at: string) {
   reads.clear();
   return render(
-    <MantineProvider><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}>
+    <MantineProvider><QueryClientProvider client={reads}><FailedBar /><MemoryRouter initialEntries={[at]}>
       <Routes>
         <Route path="/factory/:project?/:tab?" element={<Factory />} />
         <Route path="/factory/:project/t/:id" element={<TicketPage />} />
@@ -58,6 +60,26 @@ describe("«Мастерская»", () => {
     open("/factory/infra");
     expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Фабрика");
     expect(document.querySelector(".wboards")).toBeNull();
+  });
+
+  // чьё: приёмка дизайна 10 дек. — проект-мастерская без применённого определения — обычное состояние, а не сбой загрузки
+  it("определение ещё не применено — строка состояния под шапкой: блока сбоя и строки полосы отказов нет; другой отказ — блок с «Повторить»", async () => {
+    const call = apiModule.api.call.bind(apiModule.api);
+    let word = "no_workshop";
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) =>
+      def.name === "board.get" || def.name === "workshop.get" ? Promise.reject(new CallError(word, "у проекта arena определение мастерской не применено: workshop_apply {project, repo}")) : call(def, input, o)) as never);
+    const page = open("/factory/arena");
+    await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
+    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
+    expect(document.querySelector(".hole")).toBeNull();
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    expect(document.body.textContent).not.toMatch(/workshop|board\./);
+    page.unmount();
+    // отказ другого рода остаётся сбоем: блок с причиной и «Повторить»
+    word = "records_failed";
+    open("/factory/arena");
+    await waitFor(() => expect(document.querySelector(".hole")).toBeTruthy());
+    expect(document.querySelector("[data-no-def]")).toBeNull();
   });
 
   it("на доске свободные стоят перед взятыми, срочный первым; доска человека — первой", async () => {
