@@ -206,7 +206,8 @@ export function make(): Module {
     },
     async compose(s) {
       const project = s.spec.project;
-      if (!project) return {};
+      // сессия на памяти проекта (ключ memory): добавки к системному промпту, точек хода и плагина скилов-документов ей не идёт
+      if (!project || s.spec.memory) return {};
       const tagsOf = () => s.spec.tags ?? [];
       const ask = (): Promise<Want> => within(host.call(docSession, { project, tags: tagsOf() }), READ_MS, "служба документов не ответила в предел", host.clock);
       const warn = (e: unknown, what: string) => host.log.warn("docs", { callsign: s.callsign, project, word: (e as Refusal).word ?? "offline", why: `${what} — ${(e as Error).message}` });

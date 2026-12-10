@@ -36,7 +36,8 @@ class Stuck extends Error {
   }
 }
 
-const auth = (token: string) => ({
+/** Окружение команды git с токеном приложения GitHub: заголовок входа — настройкой из окружения, не аргументом. */
+export const auth = (token: string): Record<string, string> => ({
   GIT_CONFIG_COUNT: "1",
   GIT_CONFIG_KEY_0: "http.https://github.com/.extraHeader",
   GIT_CONFIG_VALUE_0: `Authorization: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,

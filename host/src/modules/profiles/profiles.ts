@@ -5,7 +5,7 @@ import { join, resolve, sep } from "node:path";
 import { CALL_MS, githubToken, READ_MS, Refusal, reposGet, sessionCall, splitPiece, type Piece as PieceOut, type RepoClone, within } from "@sb/protocol";
 import type { HostApi, Module, ModulePoints, QueryPart, SessionApi } from "../../core/contract.ts";
 import { assemble, BadPieces, indexMeasure, namesIn, nearMemory, readPiece, valuesOf, type Assembly } from "./pieces.ts";
-import { gitWithin, syncRepo, unsent, type Git, type RepoState } from "./sync.ts";
+import { auth, gitWithin, syncRepo, unsent, type Git, type RepoState } from "./sync.ts";
 import { FILE_MAX, insideFile, viewOf } from "./view.ts";
 
 export type { Git, RepoState };
@@ -25,6 +25,14 @@ const NO_MEMORY: QueryPart = { settings: { autoMemoryEnabled: false } };
 const INDEX = "memory/MEMORY.md";
 /** Сравнение путей: у Windows регистр букв в пути не значит ничего. */
 const same = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+
+/** Что модуль отдаёт соседям (host.module("host-profiles")): вход в git репозитория флота и список пишущих память — у обоих хозяин один, здесь. */
+export type ProfilesApi = {
+  /** окружение команды git с токеном приложения GitHub флота для репозитория владелец/имя; токен служит до своего срока */
+  auth(repo: string): Promise<Record<string, string>>;
+  /** модель из пишущих память */
+  writes(model: string | undefined): boolean;
+};
 
 /** gone — репозитория больше нет в списке флота: токен ему не берётся, сети нет; клон без неотправленной работы убирается, с ней — остаётся. */
 type Repo = { state: RepoState; running?: Promise<void>; again?: boolean; gone?: boolean };
@@ -253,6 +261,8 @@ export function make(o: { git?: Git } = {}): Module {
     /** Сессия, открытая сессией без названных кусочков, берёт кусочки родителя — с ними память, инструкции и скилы. Пустой список назван: дочь без кусочков. */
     fill: { pieces: (_doc, parent) => parent?.pieces },
     compose(s) {
+      // сессия на памяти проекта (ключ memory): кусочков, их инструкций и настройки встроенной памяти ей не идёт — её ведёт модуль памяти
+      if (s.spec.memory) return {};
       const list = piecesOf(s);
       if (!list.length) return NO_MEMORY;
       try {
@@ -327,6 +337,7 @@ export function make(o: { git?: Git } = {}): Module {
         return { text: readFileSync(file, "utf8") };
       },
     },
+    api: { auth: async (repo) => auth(await token(repo)), writes } satisfies ProfilesApi,
     start(h) {
       host = h;
       git ??= gitWithin(host.clock, CALL_MS);

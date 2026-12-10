@@ -56,11 +56,12 @@ export function measureOutcome(c: { run: string; for: string }, r: { state: stri
  *  очереди; fresh — заново перед каждым тикетом. givers — посты, чьи сессии вправе давать этому посту работу; нет — любой.
  *  lineRoot — корень линий поста: путь места из places. Линия — место прямо под корнем, дорожка — всё, что в ключе ниже линии: тикет
  *  такому посту несёт key вида корень/линия или корень/линия/дорожка; нет — ключ свободный.
- *  tags — теги проекта у сессий поста: по ним сессия получает закреплённое, заметки и индекс документов. */
+ *  tags — теги проекта у сессий поста: по ним сессия получает закреплённое, заметки и индекс документов.
+ *  memory — сессии поста работают на памяти проекта (папка в git) вместо кусочков и документов: ключ memory их документа. */
 export const Context = z.enum(["keep", "thread", "fresh"]);
 export type Context = z.infer<typeof Context>;
 export const PostDef = z.strictObject({
-  title: z.string().optional(), at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), pieces: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), for: Term,
+  title: z.string().optional(), at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), pieces: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), memory: z.boolean().optional(), for: Term,
   size: z.number().int().min(1).optional(), check: Check.optional(), context: Context.optional(), givers: z.array(Name).min(1).optional(), lineRoot: z.string().min(1).optional(),
   /** репозиторий владелец/имя, куда пост сдаёт работу PR: «сдал» его сессии с «PR #номер» в заметке принимается только при слитом PR */
   pr: z.string().regex(/^[A-Za-z0-9-]+\/[\w.-]+$/).optional(),

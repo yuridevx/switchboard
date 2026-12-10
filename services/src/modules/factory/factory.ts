@@ -459,7 +459,7 @@ async function give(env: Env, w: Outside, fleet: string, project: string, def: F
   // линия ключа у поста с корнем линий — по живым местам определения; корня нет или ключ линию не называет — null
   const lineIn = (key: string | null | undefined) => (post?.lineRoot ? lineKey(post.lineRoot, def!.places, key) : null);
   const spec = post
-    ? ({ name, cwd: post.cwd, project, key: post.key, model: post.model, ...(post.pieces ? { pieces: post.pieces } : {}), ...(post.tags ? { tags: post.tags } : {}), ...(post.title ? { title: post.title } : {}) } as Spec)
+    ? ({ name, cwd: post.cwd, project, key: post.key, model: post.model, ...(post.pieces ? { pieces: post.pieces } : {}), ...(post.tags ? { tags: post.tags } : {}), ...(post.memory ? { memory: true } : {}), ...(post.title ? { title: post.title } : {}) } as Spec)
     : undefined;
   // заметки, которых сессия ещё не получала: после последней выданной ей, а у новой сессии тикета — после последнего вердикта.
   // Номер последней заметки тикета запоминается в записи: что придёт позже, сессия увидит до того, как тикет закроет
@@ -1620,7 +1620,7 @@ export const factory: Module = {
           const name = sessionName(callsign);
           const r = await toMachine(w, ctx.fleet, ctx.trace, {
             type: "session.open", to: p.at, mkdir: true,
-            spec: { name, cwd: p.cwd, key: p.key, model: p.model, project: i.project, ...(p.pieces ? { pieces: p.pieces } : {}), ...(p.tags ? { tags: p.tags } : {}), ...(p.title ? { title: p.title } : {}) },
+            spec: { name, cwd: p.cwd, key: p.key, model: p.model, project: i.project, ...(p.pieces ? { pieces: p.pieces } : {}), ...(p.tags ? { tags: p.tags } : {}), ...(p.memory ? { memory: true } : {}), ...(p.title ? { title: p.title } : {}) },
           });
           if (r.ok) opened.push(callsign);
           else failed.push({ post: name, why: r.why });
