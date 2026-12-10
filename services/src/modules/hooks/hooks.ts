@@ -1,14 +1,18 @@
-// Входы: адрес с секретом для событий снаружи. Дело одно — удостовериться в отправителе и отдать событие «Фабрике».
+// Входы: адрес с секретом для событий снаружи. Дело одно — удостовериться в отправителе и отдать событие системе, которая ведёт проект:
+// «Фабрике» — по правилу входа, «Мастерской» — роли с таким адресом. Какая система ведёт проект, говорит запись проекта.
 // Секрет — 32 случайных байта в самом адресе /h/<флот>/<секрет>; в записях — только его хэш. У правила один действующий адрес:
-// новый отзывает прежний. Правил модуль не знает: есть ли у проекта правило с таким именем, отвечает «Фабрика».
-// События приложения GitHub флота приходят сюда же — на /github/<флот>: подпись сверяет и событие разбирает служба GitHub, вердикт тикетам даёт «Фабрика».
+// новый отзывает прежний. Правил и ролей модуль не знает: есть ли у проекта такое имя, отвечает система проекта.
+// События приложения GitHub флота приходят сюда же — на /github/<флот>: подпись сверяет и событие разбирает служба GitHub; событие
+// о запросе на слияние идёт «Мастерской» — строкой в тикеты с этим запросом; вердикт тикетам фабрики даёт «Фабрика».
 import { errFields, type FileIn, hookUrl, MAX_FRAME, newId, Refusal, sha256hex } from "@sb/protocol";
 import { log, handle, outbound, type Deps, type Env, type Module, type Outside } from "../../env.ts";
+import { projectFor, projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { event, hookable } from "../factory/contract.ts";
 import { store } from "../files/contract.ts";
 import { eventsPath, received } from "../github/contract.ts";
+import * as workshop from "../workshop/contract.ts";
 
 const NAME = "hooks";
 /** От чьего имени событие встаёт в тикет. */
@@ -20,8 +24,8 @@ const PATH = /^\/h\/[^/]+\/([A-Za-z0-9_-]{43})$/;
 const b64u = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
 type Url = { project: string; rule: string; revoked: number | null };
-/** Тело события: текст либо JSON с ключом, текстом и файлами содержимым. */
-type Body = { key?: string; text: string; files: { name: string; base64: string }[] };
+/** Тело события: текст либо JSON с ключом, текстом, файлами содержимым и ссылками (запросы на слияние, тикеты — их читает мастерская). */
+type Body = { key?: string; text: string; files: { name: string; base64: string }[]; links?: string[] };
 
 /** Тело запроса → событие. JSON — объект {key, text, files}; всё остальное — текст как есть. */
 function parse(type: string, raw: string): Body {
@@ -32,12 +36,13 @@ function parse(type: string, raw: string): Body {
   } catch {
     throw new Refusal("bad_frame", "тело — не JSON");
   }
-  const o = x as { key?: unknown; text?: unknown; files?: unknown };
+  const o = x as { key?: unknown; text?: unknown; files?: unknown; links?: unknown };
   const files = o?.files ?? [];
   const isFile = (f: unknown) => !!f && typeof (f as { name?: unknown }).name === "string" && typeof (f as { base64?: unknown }).base64 === "string";
-  if (!o || typeof o !== "object" || Array.isArray(o) || (o.text !== undefined && typeof o.text !== "string") || (o.key !== undefined && typeof o.key !== "string") || !Array.isArray(files) || !files.every(isFile))
-    throw new Refusal("bad_frame", "тело JSON — объект: text и key — строки, files — список { name, base64 }");
-  return { key: o.key as string | undefined, text: (o.text as string | undefined) ?? "", files: files as Body["files"] };
+  if (!o || typeof o !== "object" || Array.isArray(o) || (o.text !== undefined && typeof o.text !== "string") || (o.key !== undefined && typeof o.key !== "string") || !Array.isArray(files) || !files.every(isFile)
+    || (o.links !== undefined && !(Array.isArray(o.links) && o.links.every((l) => typeof l === "string"))))
+    throw new Refusal("bad_frame", "тело JSON — объект: text и key — строки, files — список { name, base64 }, links — список строк");
+  return { key: o.key as string | undefined, text: (o.text as string | undefined) ?? "", files: files as Body["files"], ...(o.links ? { links: o.links as string[] } : {}) };
 }
 
 /** Запрос на адрес с секретом: POST /h/<флот>/<секрет>. Чужой адрес — 404, отозванный — 410, правила больше нет — 404; принято — 202 с номером тикета.
@@ -64,6 +69,11 @@ export async function hook(req: Request, env: Env, deps: Deps, fleet: string): P
     const raw = await req.text();
     if (raw.length > MAX_FRAME) throw new Refusal("too_large", `тело больше ${MAX_FRAME} байт`);
     const body = parse(req.headers.get("content-type") ?? "", raw);
+    // проект ведёт мастерская — событие идёт роли с этим адресом: тикет по ключу, строка в тикеты по ссылкам, побудка
+    if ((await projects(w, fleet)).find((p) => p.id === url.project)?.system === "workshop") {
+      const got = await workshop.hooked(env, w, fleet, { project: url.project, name: url.rule, key: body.key, text: body.text, links: body.links, by: FROM, trace: newId("t") });
+      return await done(202, got);
+    }
     const files: FileIn[] = [];
     for (const f of body.files) {
       let bytes: Uint8Array;
@@ -84,7 +94,7 @@ export async function hook(req: Request, env: Env, deps: Deps, fleet: string): P
 }
 
 /** Событие приложения GitHub флота: POST /github/<флот>. Подпись не сошлась — 401. Событие с верной подписью — строка истории «hook»: что пришло;
- *  тикетов оно не двигает. */
+ *  событие о запросе на слияние — ещё и строка в тикеты мастерских с этим запросом и побудка их держателей. */
 export async function githubHook(req: Request, env: Env, deps: Deps, fleet: string): Promise<Response> {
   const path = eventsPath(fleet);
   if (new URL(req.url).pathname !== path) return Response.json({ error: "not_found" }, { status: 404 });
@@ -94,6 +104,7 @@ export async function githubHook(req: Request, env: Env, deps: Deps, fleet: stri
     const raw = await req.text();
     if (raw.length > MAX_FRAME) throw new Refusal("too_large", `тело больше ${MAX_FRAME} байт`);
     const e = await received(env, fleet, req.headers, raw);
+    if (e) await workshop.prEvent(env, w, fleet, e, newId("t"));
     await line(env, w.fetch, fleet, { file: NAME, msg: "hook", kind: "200", text: e ? `${e.pr}: ${e.outcome}` : "", data: { path, event: kind, status: 200, ...(e ? { pr: e.pr, outcome: e.outcome } : {}) } }).catch((x: unknown) => w.log.warn("строка истории входа не записалась", errFields(x)));
     return Response.json({});
   } catch (e) {
@@ -111,7 +122,7 @@ export const hooks: Module = {
   name: NAME,
   handlers: [
     handle(hookUrl, async (i, ctx) => {
-      const project = await hookable(ctx, i.project, i.name);
+      const project = (await projectFor(ctx, i.project)).system === "workshop" ? await workshop.hookable(ctx, i.project, i.name) : await hookable(ctx, i.project, i.name);
       const secret = b64u(crypto.getRandomValues(new Uint8Array(32)));
       const now = Date.now();
       // у правила один действующий адрес: прежний отозван той же записью

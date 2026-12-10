@@ -731,4 +731,32 @@ describe("дать работу сессии", () => {
     expect(inputsFrom(fresh, 0)).toMatchObject([{ text: expect.stringContaining('ticket="site-4"') }]);
     expect(fresh.inputs).toHaveLength(1);
   });
+
+  // чьё: дизайн «Мастерская вместо фабрики», секция «Роль будят будильники и её условия» (слово владельца 10 дек.): побудка ход не рвёт,
+  // десять срабатываний — одна побудка
+  it("побудка роли: свободному — сразу новым ходом; занятому десять побудок — после хода одна сводка в десять строк; будит только «Мастерская»", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    const WORKSHOP = ".workshop";
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "workshop" }] });
+    const spec = { name: "coder", cwd: join(st.dir, "site"), project: "site" };
+    const wake = (text: string, from = WORKSHOP) => st!.request("role.wake", { to: "@laptop", name: "coder", spec, text }, from);
+    expect(await wake("— пинок", PULT)).toMatchObject({ ok: false, error: "forbidden" });
+    // работника ещё нет — машина открывает его по документу роли; свободному побудка идёт сразу
+    expect(await wake("— пинок от cto@laptop: посмотри site-w1")).toMatchObject({ ok: true, result: { callsign: "coder@laptop", queued: false } });
+    const p = st.proc("coder@laptop");
+    await until(() => p.inputs.length === 1, "побудка во вводе");
+    expect(lastInput(p)).toBe('<fleet from=".workshop" kind="wake">\n— пинок от cto@laptop: посмотри site-w1\n</fleet>');
+    p.send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => st!.kernel.sessions.get("coder@laptop")!.state === "busy", "ход идёт");
+    await take(p);
+    // ход идёт: десять событий ждут его конца в очереди ввода одной побудкой
+    for (let n = 1; n <= 10; n++) expect(await wake(`— событие ${n}`)).toMatchObject({ ok: true, result: { queued: true } });
+    expect(p.inputs).toHaveLength(1);
+    await st.turn("coder@laptop");
+    await until(() => p.inputs.length === 2, "сводка после хода");
+    const body = lastInput(p).split("\n");
+    expect(body.slice(1, -1)).toEqual(Array.from({ length: 10 }, (_, n) => `— событие ${n + 1}`));
+    await st.turn("coder@laptop");
+    expect(p.inputs).toHaveLength(2);
+  });
 });

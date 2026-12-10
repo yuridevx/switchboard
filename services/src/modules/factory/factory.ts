@@ -26,10 +26,11 @@
 // «Стоп», который поставила платформа (служба или машина), идёт событием правила stop — тикетом посту-надзирателю; один раз на тикет.
 // «Стоп» по слову сессии или человека, повторный «стоп» и «стоп» тикета самого надзирателя зовут людей проекта.
 import {
-  CALL_MS, canReach, checkOutcome, checkRun, contract, cycleEntry, type CycleDef, deliverTo, errFields, FACTORY, FACTORY_FILE, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, measureOutcome, newId, type PostDef, postOf, postSessions, type Problem, Refusal,
-  RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, type Spec, splitPiece, stageBack, type StageDef, stagePosts, termMs, type Ticket, type TicketAct, ticketList, ticketNew, type TicketNote, ticketSet, type TicketState, type Verdict, within,
+  CALL_MS, canReach, checkOutcome, checkRun, cycleEntry, type CycleDef, errFields, FACTORY, FACTORY_FILE, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, measureOutcome, newId, openSpec, type PostDef, postOf, postSessions, type Problem, Refusal,
+  RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, splitPiece, stageBack, type StageDef, stagePosts, termMs, type Ticket, type TicketAct, ticketList, ticketNew, type TicketNote, ticketSet, type TicketState, type Verdict, within,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
+import { ask } from "../../machine.ts";
 import { member, projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
@@ -110,6 +111,7 @@ const idOf = (project: string, n: number) => `${project}-${n}`;
 function parse(id: string): { project: string; n: number } {
   const cut = id.lastIndexOf("-");
   const n = Number(id.slice(cut + 1));
+  if (/-w[1-9]\d*$/.test(id)) throw new Refusal("no_ticket", `${id} — тикет мастерской, фабрика его не ведёт: прочитать — board_get {ticket}, взять, дописать и закрыть — board_do`);
   if (cut < 1 || !Number.isInteger(n) || n < 1) throw new Refusal("no_ticket", `${id} — не номер тикета: номер вида проект-число`);
   return { project: id.slice(0, cut), n };
 }
@@ -158,7 +160,7 @@ const ticket = (project: string, s: Stored, def: FactoryDef | null, busy: Set<st
 /** Проект ведёт мастерская: значение — у записи проекта, фабрика его только читает. У такого проекта она стоит, как на паузе:
  *  тикетов не выдаёт, правил входа и мер не запускает, новых тикетов не принимает; её тикеты и определение остаются на месте. */
 const workshop = async (w: Pick<Outside, "platform">, fleet: string, project: string): Promise<boolean> => (await projects(w, fleet)).find((p) => p.id === project)?.system === "workshop";
-const refuseWorkshop = (project: string, word = "workshop") => new Refusal(word, `проект ${project} — мастерская: фабрика его не ведёт; вернуть фабрику — project_set {project, system: "factory"}`);
+const refuseWorkshop = (project: string, word = "workshop") => new Refusal(word, `проект ${project} — мастерская: фабрика его не ведёт. Работа лежит на досках: смотреть — board_get, завести, взять и закрыть тикет — board_do; справка — fleet://guide/workshop. Вернуть фабрику — project_set {project, system: "factory"}`);
 
 const projectOf = async (ctx: Ctx, named?: string): Promise<string> => (await projectFor(ctx, named)).id;
 
@@ -186,16 +188,8 @@ async function call(env: Env, w: Outside, fleet: string, def: FactoryDef | null,
     await sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to, title, text, kind: "ask", force: true }).catch((e: unknown) => w.log.warn("человек не позван", { module: NAME, fleet, to, ...errFields(e) }));
 }
 
-/** Запрос машине от имени службы: ответ или слова отказа. Мимо входа служб — адрес части машины по цели запроса ставится здесь тем же правилом. */
-async function toMachine(w: Outside, fleet: string, trace: string, frame: Record<string, unknown> & { type: string; to: string }): Promise<{ ok: true; result?: unknown } | { ok: false; why: string }> {
-  try {
-    const to = deliverTo(contract.request(frame.type)?.target ?? "machine", frame.to);
-    const r = await within(w.platform.deliver(fleet, { ...frame, to, id: newId("r"), trace, from: FACTORY }), CALL_MS, "машина не ответила");
-    return r && !r.ok ? { ok: false, why: `${r.error}${r.why ? `: ${r.why}` : ""}` } : { ok: true, result: r?.result };
-  } catch (e) {
-    return { ok: false, why: e instanceof Refusal ? `${e.word}${e.why ? `: ${e.why}` : ""}` : errFields(e).why ?? String(e) };
-  }
-}
+/** Запрос машине от имени «Фабрики». */
+const toMachine = (w: Outside, fleet: string, trace: string, frame: Record<string, unknown> & { type: string; to: string }) => ask(w, fleet, trace, FACTORY, frame);
 
 /* ===== Кто ведёт тикет ===== */
 
@@ -458,9 +452,7 @@ async function give(env: Env, w: Outside, fleet: string, project: string, def: F
   const post = def?.posts ? postOf(def.posts, session)?.post : undefined;
   // линия ключа у поста с корнем линий — по живым местам определения; корня нет или ключ линию не называет — null
   const lineIn = (key: string | null | undefined) => (post?.lineRoot ? lineKey(post.lineRoot, def!.places, key) : null);
-  const spec = post
-    ? ({ name, cwd: post.cwd, project, key: post.key, model: post.model, ...(post.pieces ? { pieces: post.pieces } : {}), ...(post.tags ? { tags: post.tags } : {}), ...(post.memory ? { memory: true } : {}), ...(post.title ? { title: post.title } : {}) } as Spec)
-    : undefined;
+  const spec = post ? openSpec(name, project, post) : undefined;
   // заметки, которых сессия ещё не получала: после последней выданной ей, а у новой сессии тикета — после последнего вердикта.
   // Номер последней заметки тикета запоминается в записи: что придёт позже, сессия увидит до того, как тикет закроет
   // граница тикета: разговор сессии поста начинается заново перед каждым тикетом (fresh) или перед тикетом другого предмета (thread).
@@ -1620,7 +1612,7 @@ export const factory: Module = {
           const name = sessionName(callsign);
           const r = await toMachine(w, ctx.fleet, ctx.trace, {
             type: "session.open", to: p.at, mkdir: true,
-            spec: { name, cwd: p.cwd, key: p.key, model: p.model, project: i.project, ...(p.pieces ? { pieces: p.pieces } : {}), ...(p.tags ? { tags: p.tags } : {}), ...(p.memory ? { memory: true } : {}), ...(p.title ? { title: p.title } : {}) },
+            spec: openSpec(name, i.project, p),
           });
           if (r.ok) opened.push(callsign);
           else failed.push({ post: name, why: r.why });
