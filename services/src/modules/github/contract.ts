@@ -1,3 +1,3 @@
-// Вход модуля GitHub для соседей служб: файл репозитория на голове основной ветки; принятое событие приложения флота — подпись сверена,
+// Вход модуля GitHub для соседей служб: файл репозитория на голове основной ветки — текстом с коммитом и байтами; принятое событие приложения флота — подпись сверена,
 // событие разобрано; слит ли PR репозитория; репозитории профилей флота.
-export { eventsPath, file, fleetRepos, merged, type PrEvent, received } from "./github.ts";
+export { bytes, eventsPath, file, fleetRepos, merged, type PrEvent, received } from "./github.ts";

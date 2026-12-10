@@ -23,3 +23,13 @@ export function layout(path: string): Place {
   if (top === "sites" && rest.length) return { kind: "site", name: name!, file: rest.join("/"), page: /\.html?$/i.test(file) };
   return { kind: "other" };
 }
+
+/** Общая папка флота: подпапка репозитория рядом с папками проектов, её получает каждая сессия. */
+export const FLEET = "fleet";
+
+/** Папки памяти проекта по его адресу «владелец/репозиторий/папка»: репозиторий и папки в нём — общая папка флота, за ней папка
+ *  проекта ("" — корень репозитория). Адрес не назван или короче репозитория — null. */
+export function home(address: string): { repo: string; roots: string[] } | null {
+  const [owner, name, ...rest] = address.split("/");
+  return owner && name ? { repo: `${owner}/${name}`, roots: [...new Set([FLEET, rest.join("/")])] } : null;
+}

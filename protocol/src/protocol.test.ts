@@ -98,7 +98,7 @@ describe("protocol", () => {
     const requests = contract.all().filter((d) => d.kind === "request");
     const owners = new Set(requests.map((d) => d.owner));
     const using = requests.filter((d) => d.uses);
-    expect(using.map((d) => d.name).sort()).toEqual(["doc.book", "doc.get", "doc.list", "doc.session", "strategy.get"]);
+    expect(using.map((d) => d.name).sort()).toEqual(["doc.book", "doc.get", "doc.list", "doc.session", "site.get", "strategy.get"]);
     for (const d of using) for (const u of d.uses!) {
       expect(owners, `${d.name}: uses ${u}`).toContain(u);
       expect(u).not.toBe(d.owner);

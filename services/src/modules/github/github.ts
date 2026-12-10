@@ -26,20 +26,25 @@ const REPO = /^[A-Za-z0-9-]+\/(?!\.\.?$)[\w.-]+$/;
 const ORG = /^[A-Za-z0-9-]+$/;
 const CODE = /^[\w-]+$/;
 
-/** Запрос к API с пределом. Тело читается здесь же: обрыв на нём — тот же отказ, что обрыв на запросе. */
-async function api(ctx: Net, method: "GET" | "POST", path: string, auth?: string, body?: object, etag?: string): Promise<Answer> {
-  const headers: Record<string, string> = { "user-agent": "switchboard-github", accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
-  if (auth) headers.authorization = auth;
+/** Запрос к API с пределом. Тело читается здесь же (read): обрыв на нём — тот же отказ, что обрыв на запросе. */
+async function send<T>(ctx: Net, method: "GET" | "POST", path: string, o: { auth?: string; body?: object; etag?: string; accept?: string }, read: (r: Response) => Promise<T>): Promise<{ r: Response; got: T }> {
+  const headers: Record<string, string> = { "user-agent": "switchboard-github", accept: o.accept ?? "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
+  if (o.auth) headers.authorization = o.auth;
   // условный запрос: ответ «не изменилось» (304) в предел запросов GitHub не идёт
-  if (etag) headers["if-none-match"] = etag;
-  if (body) headers["content-type"] = "application/json";
+  if (o.etag) headers["if-none-match"] = o.etag;
+  if (o.body) headers["content-type"] = "application/json";
   try {
     // адрес API GitHub: по умолчанию — сам GitHub; GITHUB_API — другой сервер с тем же API
-    const r = await ctx.fetch(`${(ctx.env.GITHUB_API ?? "https://api.github.com").replace(/\/+$/, "")}${path}`, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(CALL_MS) });
-    return { ok: r.ok, status: r.status, text: await r.text(), ...(r.headers.get("etag") ? { etag: r.headers.get("etag")! } : {}) };
+    const r = await ctx.fetch(`${(ctx.env.GITHUB_API ?? "https://api.github.com").replace(/\/+$/, "")}${path}`, { method, headers, body: o.body && JSON.stringify(o.body), signal: AbortSignal.timeout(CALL_MS) });
+    return { r, got: await read(r) };
   } catch (e) {
     throw new Refusal("github_failed", `GitHub недоступен: ${e}`);
   }
+}
+
+async function api(ctx: Net, method: "GET" | "POST", path: string, auth?: string, body?: object, etag?: string): Promise<Answer> {
+  const { r, got } = await send(ctx, method, path, { auth, body, etag }, (x) => x.text());
+  return { ok: r.ok, status: r.status, text: got, ...(r.headers.get("etag") ? { etag: r.headers.get("etag")! } : {}) };
 }
 
 function json<T>({ ok, status, text }: Answer): T {
@@ -135,6 +140,21 @@ export async function file(ctx: Net, repo: string, path: string): Promise<{ text
   if (got.status === 404) throw new Refusal("no_file", `в ${repo} нет файла ${path}`);
   const { content, encoding } = json<{ content: string; encoding?: string }>(got);
   return { text: Buffer.from(content, encoding === "base64" ? "base64" : "utf8").toString("utf8"), commit: head.sha };
+}
+
+/** Первый из названных файлов, который есть на голове основной ветки репозитория, — соседнему модулю служб: его путь и байты как в git
+ *  (страница, картинка). Читается в момент вопроса: голову ветки называет сам GitHub, отдельного запроса о ней нет. Ни одного нет — null;
+ *  папка под таким путём — не файл. */
+export async function bytes(ctx: Net, repo: string, paths: string[]): Promise<{ path: string; body: Uint8Array } | null> {
+  const auth = `token ${await reader(ctx, repo, { contents: "read" })}`;
+  for (const path of paths) {
+    const { r, got } = await send(ctx, "GET", `/repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}`, { auth, accept: "application/vnd.github.raw+json" }, async (x) => new Uint8Array(await x.arrayBuffer()));
+    if (r.status === 404) continue;
+    if (!r.ok) throw new Refusal("github_failed", `GitHub ответил ${r.status}`);
+    // на путь папки GitHub отвечает её списком (JSON), а не содержимым
+    if ((r.headers.get("content-type") ?? "").includes("raw")) return { path, body: got };
+  }
+  return null;
 }
 
 /** Слит ли PR репозитория — соседнему модулю служб: читается у GitHub в момент вопроса. PR с таким номером нет — no_pr. */
