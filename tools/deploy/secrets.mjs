@@ -1,5 +1,5 @@
-// Секреты служб v2 из файлов ~/.switchboard-dev: ключи R2 и ключ VAPID (заводится при первом запуске). Значения идут в wrangler через stdin.
-// node tools/deploy/secrets.mjs
+// Секреты служб v2 из файлов ~/.switchboard-dev: ключи R2 и ключ VAPID. Значения идут в wrangler через stdin.
+// node tools/deploy/secrets.mjs · SB2_VAPID_NEW=1 — выпустить ключ VAPID, когда в файле его нет (первый запуск флота)
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -17,6 +17,11 @@ const envFile = prod ? "v2-prod.env" : "v2-fleet.env";
 let fleet = read(envFile);
 
 if (!fleet.SB2_VAPID_PRIVATE) {
+  // секрет службы прочесть нельзя: есть ли у неё ключ, отсюда не узнать, а новый ключ делает негодными все подписки устройств
+  if (process.env.SB2_VAPID_NEW !== "1") {
+    console.error(`ключ VAPID не задан в файле ${envFile} — перевыпуск сломает подписки; SB2_VAPID_NEW=1 чтобы выпустить`);
+    process.exit(1);
+  }
   const { privateKey } = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
   const jwk = JSON.stringify(await crypto.subtle.exportKey("jwk", privateKey));
   fs.appendFileSync(path.join(dir, envFile), "SB2_VAPID_PRIVATE=" + jwk + "\n");
