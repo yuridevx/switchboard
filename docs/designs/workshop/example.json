@@ -96,6 +96,18 @@
       "query": "numbers/urgent-free.sql",
       "goal": "= 0",
       "every": "1m"
+    },
+    "red-main": {
+      "title": "Красных запусков главной ветки за двое суток",
+      "owner": "move-owner",
+      "check": {
+        "at": "@farm-1",
+        "run": "node checks/red-main.mjs --window 2d",
+        "for": "60s"
+      },
+      "goal": "= 0",
+      "every": "6h",
+      "board": "problems"
     }
   }
 }

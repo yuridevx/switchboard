@@ -503,6 +503,18 @@ pre { font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-w
       &quot;query&quot;: &quot;numbers/urgent-free.sql&quot;,
       &quot;goal&quot;: &quot;= 0&quot;,
       &quot;every&quot;: &quot;1m&quot;
+    },
+    &quot;red-main&quot;: {
+      &quot;title&quot;: &quot;Красных запусков главной ветки за двое суток&quot;,
+      &quot;owner&quot;: &quot;move-owner&quot;,
+      &quot;check&quot;: {
+        &quot;at&quot;: &quot;@farm-1&quot;,
+        &quot;run&quot;: &quot;node checks/red-main.mjs --window 2d&quot;,
+        &quot;for&quot;: &quot;60s&quot;
+      },
+      &quot;goal&quot;: &quot;= 0&quot;,
+      &quot;every&quot;: &quot;6h&quot;,
+      &quot;board&quot;: &quot;problems&quot;
     }
   }
 }
