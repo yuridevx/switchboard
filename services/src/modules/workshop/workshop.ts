@@ -305,13 +305,15 @@ async function wake(env: Env, w: Outside, fleet: string, project: string, def: W
   return undefined;
 }
 
-/** Событие будит роль: работник — названный (держатель тикета, пинок себе) либо один свободный; в сводке — событие, новое на досках роли
+/** Событие будит роль: работник — названный (держатель тикета, пинок себе) либо один свободный; в сводке — событие, новое на досках роли (занятому названному — нет)
  *  и новые строки его тикетов. Сказать нечего — побудки нет. Ответ — кого разбудили. */
 async function rouse(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, o: { source: string; events: string[]; to?: string; sessions: SessionRow[]; trace: string }): Promise<{ to?: string; failed?: string }> {
   const workers = workersOf(role, def.roles[role]!, o.sessions);
-  const me = workers.find((x) => x.callsign === o.to) ?? pick(workers);
+  const named = workers.find((x) => x.callsign === o.to);
+  const me = named ?? pick(workers);
   const d = db(env, fleet, project);
-  const news = await digest(d, project, def, role, me, true);
+  // занятому названному — только событие и строки его тикетов: новое на досках остаётся свободному работнику роли, отметка роли не двигается
+  const news = await digest(d, project, def, role, me, !named || free(me));
   const lines = [...o.events, ...news.own, ...news.board];
   if (!lines.length) return {};
   const failed = await wake(env, w, fleet, project, def, role, me, lines, news.marks, o.source, o.trace);

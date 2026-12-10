@@ -212,6 +212,24 @@ describe("мастерская: будильники роли", () => {
     expect(refused(await s.ask("role.kick", { project: "site", text: "проверь" }))).toBe("bad_input");
   });
 
+  // чьё: приёмка code-design-4 10 дек. — будят одного свободного: новость о свободном тикете не уходит занятому держателю вместе с его событием
+  it("исход запроса занятому держателю — без нового на досках: новый свободный тикет следующим тактом получает свободный работник", async () => {
+    const { s } = await shop();
+    expect((await apply(s)).ok).toBe(true);
+    const held = await post(s, "coder@laptop", "Бот стоит у двери арены", { links: ["team/site#12"] });
+    await act(s, "coder@laptop", { do: "take", ticket: held });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    busy(s, "coder@laptop");
+    const fresh = await post(s, "move-owner@laptop", "Сборка падает на Windows");
+    wakes(s);
+    expect(await github(s, 12, true)).toBe(200);
+    const first = wakes(s);
+    expect(first.map((x) => x.to)).toEqual(["coder@laptop"]);
+    expect(first[0]!.lines.filter((l) => l.includes(fresh))).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 60 * MIN + 1);
+    expect(wakes(s)).toEqual([{ to: "coder-2@laptop", lines: [`— новый на доске «Проблемы»: ${fresh} «Сборка падает на Windows» — от move-owner@laptop`] }]);
+  });
+
   it("сессия проекта-мастерской узнаёт о досках из отказа фабрики: ticket_new, ticket_set и ticket_list называют board_do и board_get", async () => {
     const { s } = await shop();
     expect((await apply(s)).ok).toBe(true);
