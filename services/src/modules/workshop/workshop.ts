@@ -9,7 +9,7 @@
 // «Сделано» принимается только с фактом; факт пока один — тикет закрывает человек. Модуль работает только у проекта-мастерской:
 // какая система ведёт проект, говорит запись проекта у объекта флота; с фабрикой модуль не связан.
 import {
-  boardDo, boardGet, CALL_MS, HUMAN, kindOf, newId, Refusal, roleOf, type SessionRow, splitPiece, within, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet,
+  boardDo, boardGet, CALL_MS, HUMAN, kindOf, newId, Refusal, roleOf, roleWorkers, type SessionRow, splitPiece, within, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet,
   type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
@@ -41,12 +41,15 @@ type Applied = { repo: string; sha: string; at: number; json: string };
 
 const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
 
-const idOf = (project: string, n: number) => `${project}-${n}`;
-/** Номер тикета → проект и число: poe2-41. */
+// Буква w отличает номер тикета мастерской от номера тикета фабрики (проект-число): оба живут в истории флота, документах и PR,
+// и после переноса проекта один номер не должен значить два тикета.
+const idOf = (project: string, n: number) => `${project}-w${n}`;
+/** Номер тикета → проект и число: poe2-w41. */
 function parse(id: string): { project: string; n: number } {
-  const dash = id.lastIndexOf("-"), n = Number(id.slice(dash + 1));
-  if (dash < 1 || !Number.isInteger(n) || n < 1) throw new Refusal("no_ticket", `тикета ${id} нет: номер вида проект-число`);
-  return { project: id.slice(0, dash), n };
+  const m = /^(.+)-(w?)([1-9]\d*)$/.exec(id);
+  if (!m) throw new Refusal("no_ticket", `тикета ${id} нет: номер тикета мастерской — проект-wчисло`);
+  if (!m[2]) throw new Refusal("no_ticket", `тикета мастерской ${id} нет: проект-число — тикет фабрики: ticket_list; номер тикета мастерской — проект-wчисло`);
+  return { project: m[1]!, n: Number(m[3]) };
 }
 
 /** Проект запроса, и ведёт его мастерская: у проекта-фабрики модуль не работает. */
@@ -80,8 +83,8 @@ export function check(text: string, project: string, open: Record<string, number
   const workers = new Map<string, string>();
   for (const [name, role] of Object.entries(def.roles)) {
     if (name === HUMAN) errors.push(`roles.${name}: имя ${HUMAN} занято человеком`);
-    // работники роли зовутся имя, имя-2, имя-3: такое имя не должно быть занято другой ролью
-    for (const w of [name, ...Array.from({ length: (role.size ?? 1) - 1 }, (_, i) => `${name}-${i + 2}`)]) {
+    // имя работника роли не должно быть занято другой ролью
+    for (const w of roleWorkers(name, role.size)) {
       if (workers.has(w)) errors.push(`roles.${name}.size: имя работника ${w} занято ролью ${workers.get(w)}`);
       workers.set(w, name);
     }
@@ -268,11 +271,11 @@ export const workshop: Module = {
           Object.assign(sets, { state: "closed", holder: null, outcome: "dup" });
           guard = [" AND (SELECT rev FROM tickets WHERE n = ?) = ?", target.n, target.rev];
           const [done, ...mark] = passed;
-          // строки переезжают в тикет, с которым слили; часть для машин и ссылки дописываются туда же
+          // строки переезжают в тикет, с которым слили; часть для машин и ссылки — и тикета, и данные самим действием — дописываются туда же
           also.push(
             [`UPDATE lines SET n = ? WHERE n = ? AND ${done}`, target.n, was.n, ...mark],
-            [`UPDATE tickets SET machine = ?, links = ?, moved = ?, rev = ? WHERE n = ? AND ${done}`, [target.machine, was.machine].filter(Boolean).join("\n"),
-              JSON.stringify([...new Set([...(JSON.parse(target.links) as string[]), ...(JSON.parse(was.links) as string[])])]), now, rev, target.n, ...mark],
+            [`UPDATE tickets SET machine = ?, links = ?, moved = ?, rev = ? WHERE n = ? AND ${done}`, [target.machine, was.machine, i.machine].filter(Boolean).join("\n"),
+              JSON.stringify([...new Set([...(JSON.parse(target.links) as string[]), ...(JSON.parse(was.links) as string[]), ...(i.links ?? [])])]), now, rev, target.n, ...mark],
             [`INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, 1 WHERE ${done}`, target.n, now, me.addr, `слит ${id} «${was.title}» — ${i.line}`, ...mark],
           );
           sys(`слил с ${into}`);

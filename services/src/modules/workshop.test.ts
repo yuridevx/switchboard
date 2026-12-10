@@ -50,6 +50,9 @@ describe("мастерская: доски и тикет", () => {
     const { s } = await shop();
     expect(await apply(s)).toMatchObject({ ok: true, result: { commit: "c1", roles: 2, boards: 2 } });
     const id = await post(s, "Бот стоит у двери арены", { gist: "За сутки бот 14 раз стоял у закрытой двери.", ready: "застреваний у двери за сутки — 0", line: "нашёл, 14 случаев", machine: "журнал: door.log" });
+    // номер тикета мастерской — проект-wчисло; проект-число — номер тикета фабрики: отказ словом, а не чужой тикет
+    expect(id).toBe("site-w1");
+    expect(await s.ask("board.get", { ticket: "site-1" })).toMatchObject({ ok: false, error: "no_ticket", why: expect.stringContaining("тикет фабрики: ticket_list") });
     const got = await Promise.all([act(s, "coder@laptop", { do: "take", ticket: id }), act(s, "coder-2@laptop", { do: "take", ticket: id })]);
     expect(got.filter((r) => r.ok)).toHaveLength(1);
     const winner = got[0]!.ok ? "coder@laptop" : "coder-2@laptop", loser = got[0]!.ok ? "coder-2@laptop" : "coder@laptop";
@@ -87,9 +90,9 @@ describe("мастерская: доски и тикет", () => {
     // дубль — слияние: строки, часть для машин и ссылки переезжают
     expect(refused(await act(s, "coder@laptop", { do: "close", ticket: dup, outcome: "dup", line: "дубль" }))).toBe("bad_input");
     const main = await post(s, "Пёс не встаёт", { machine: "run 40" });
-    expect(await act(s, "coder@laptop", { do: "merge", ticket: dup, into: main, line: "та же причина" })).toMatchObject({ ok: true, result: { state: "closed" } });
+    expect(await act(s, "coder@laptop", { do: "merge", ticket: dup, into: main, line: "та же причина", machine: "run 42", links: ["PR #8"] })).toMatchObject({ ok: true, result: { state: "closed" } });
     expect(await ticket(s, dup)).toMatchObject({ outcome: "dup", lines: [{ text: `слил с ${main} — та же причина`, sys: true }] });
-    expect(await ticket(s, main)).toMatchObject({ state: "free", machine: "run 40\nrun 41", links: ["PR #7"], lines: [{ text: "видел дважды" }, { text: `слит ${dup} «Пёс стоит» — та же причина`, sys: true }] });
+    expect(await ticket(s, main)).toMatchObject({ state: "free", machine: "run 40\nrun 41\nrun 42", links: ["PR #7", "PR #8"], lines: [{ text: "видел дважды" }, { text: `слит ${dup} «Пёс стоит» — та же причина`, sys: true }] });
     const all = await boards(s);
     expect(all.find((b) => b.name === "problems")!.closed).toEqual({ done: 1, dropped: 1, dup: 1, false: 1 });
     // закрытый тикет правок не берёт
@@ -133,6 +136,9 @@ describe("мастерская: доски и тикет", () => {
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: "roles.judge.boards: доски review нет в boards" });
     put({ ...DEF, boards: { human: DEF.boards.human }, roles: { coder: { ...ROLE, boards: [] } }, numbers: {} }, "c3");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("boards.problems: на доске 1 открытых тикетов") });
+    // имя работника роли (coder-2 при size 2) не занимает другая роль
+    put({ ...DEF, roles: { ...DEF.roles, "coder-2": ROLE } }, "c5");
+    expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("имя работника coder-2 занято ролью coder") });
     put({ ...DEF, roles: { ...DEF.roles, coder: { ...ROLE, tags: ["fight"] } }, queue: [] }, "c4");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("queue") });
     expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ commit: "c1", def: { roles: { coder: { size: 2 } }, boards: { problems: { owner: "move-owner" } } } });

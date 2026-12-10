@@ -45,10 +45,12 @@ export const WorkshopDef = z.strictObject({
 });
 export type WorkshopDef = z.infer<typeof WorkshopDef>;
 
-/** Роль сессии по её позывному: работники роли зовутся её именем, второй и следующие — имя-2, имя-3 (до size). Не работник — undefined. */
+/** Имена работников роли: первый зовётся именем роли, второй и следующие — имя-2, имя-3 (до size; нет — один). */
+export const roleWorkers = (role: string, size = 1): string[] => [role, ...Array.from({ length: size - 1 }, (_, i) => `${role}-${i + 2}`)];
+/** Роль сессии по её позывному: сессия — работник роли, если зовётся одним из её имён. Не работник — undefined. */
 export function roleOf(roles: Record<string, RoleDef>, callsign: string): string | undefined {
   const name = sessionName(callsign);
-  return Object.entries(roles).find(([role, r]) => name === role || Array.from({ length: (r.size ?? 1) - 1 }, (_, i) => `${role}-${i + 2}`).includes(name))?.[0];
+  return Object.entries(roles).find(([role, r]) => roleWorkers(role, r.size).includes(name))?.[0];
 }
 
 /* ===== Тикет ===== */
@@ -98,7 +100,7 @@ export const workshopGet = request("workshop.get", {
 
 export const boardGet = request("board.get", {
   owner: "workshop", target: "service", reads: true,
-  tool: "Доски мастерской: открытые тикеты коротко — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён; срочные первыми, потом старшие; closed — счёт закрытых по исходам. Бери перед работой: что свободно и что уже делают. board — одна доска. ticket — один тикет целиком: суть, условие готовности, хронология, часть для машин (machine, links). project — номер проекта (сессии не нужен).",
+  tool: "Доски мастерской: открытые тикеты коротко — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён; срочные первыми, потом старшие; closed — счёт закрытых по исходам. Бери перед работой: что свободно и что уже делают. board — одна доска. ticket — один тикет целиком: суть, условие готовности, хронология, часть для машин (machine, links); номер тикета — проект-wчисло. project — номер проекта (сессии не нужен).",
   example: { board: "problems" },
   input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional() }),
   output: z.object({ boards: z.array(WsBoard).optional(), ticket: WsTicket.optional() }),
@@ -107,7 +109,7 @@ export const boardGet = request("board.get", {
 export const boardDo = request("board.do", {
   owner: "workshop", target: "service",
   tool: "Действие с тикетом доски — do. post — завести: board, title (что болит, словами человека), gist (суть: что и зачем, без «как»), ready (готово, когда…). add — дописать: line — строка хронологии, одна фраза; machine — в часть для машин (журналы, запросы, сырьё — без предела); links — ссылки (PR, число, сообщение, тикеты). take — взять: держатель один, взят другим — отказ taken с его именем. give — отдать на доску: line — что сделано и что мешает; чужой тикет возвращает человек и роль-хозяин доски. move — перенести: board. merge — слить дубль в into: строки переезжают, исход «дубль». close — закрыть: outcome done — сделано, только с фактом: сейчас факт один — закрывает человек, сессии отказ no_fact (положи вопрос на доску человека); dropped — снято, false — ложная тревога: line — кто решил и почему. urgent — срочный (urgent: false — снять). line и machine можно дать любому действию. Строки «взял», «отдал», «перенёс», «слил», «закрыл» пишет система. Назначить тикет нельзя: он никого не будит. Отказы: no_ticket, no_board, closed, not_yours, bad_input.",
-  example: { do: "take", ticket: "site-12" },
+  example: { do: "take", ticket: "site-w12" },
   input: z.object({
     do: WsDo, project: z.string().optional(), ticket: z.string().optional(), board: z.string().optional(), title: z.string().min(1).optional(), gist: z.string().optional(), ready: z.string().optional(),
     line: z.string().min(1).optional(), machine: z.string().optional(), links: z.array(z.string().min(1)).optional(), into: z.string().optional(), outcome: WsOutcome.optional(), urgent: z.boolean().optional(),
