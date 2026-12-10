@@ -1,0 +1,148 @@
+// Проверка записи в память — чистая функция: состояние папки «было» (ветка) и «стало» (итог автора после сведения), вправе ли
+// он писать и принятое слово человека → принято или отказ с причиной словами, плюс замечания. Диска, сети и часов не знает;
+// кто такой автор и как сверено слово человека, решает тот, кто зовёт.
+// Замок: закреплённое (🔒 и запись с fixed: whole) меняет только слово человека. Сравниваются слова секции — подписи, пояснения
+// и текст без различий в пробелах: перерисовать рисунок, не меняя слов, автор может сам.
+import { layout } from "./layout.ts";
+import { type Entry, line } from "./message.ts";
+import { type Note, recordNotes } from "./notes.ts";
+import { fixed, parse, type Section, sectionText, words } from "./record.ts";
+import { siteNotes } from "./site.ts";
+
+export type { Note };
+
+/** Очередь на слово человека: ждущих секций в папке не больше, чем он закрепил за неделю, и не меньше этого числа. */
+const QUEUE_MIN = 8;
+
+/** Принятое слово человека: кто сказал и что. Сверено до вызова: ядро ему верит. */
+export type Word = { who: string; words: string };
+
+export type Write = {
+  /** папка памяти на ветке и итог автора после сведения */
+  was: Entry[]; now: Entry[];
+  /** автор вправе писать память */
+  writes: boolean;
+  /** слово человека, с которым пришла запись: изменения закреплённого в ней — его слово */
+  word?: Word;
+  /** словари проекта: виды записей и теги; не названы — не сверяются */
+  types?: string[]; tags?: string[];
+  /** сколько секций человек закрепил за неделю — предел очереди на его слово растёт с этим числом */
+  agreed?: number;
+};
+
+/** Секция в исходе проверки: файл, имя (у безымянной — заголовок; у записи, закреплённой целиком, — "") и заголовок. */
+export type Mark = { path: string; name: string; title: string; held?: string };
+
+export type Refusal = {
+  /** no_writer — автору писать нельзя; conflict — в файле метки несведённой правки; no_head — у записи нет шапки или её полей;
+   *  bad_record — запись не читается как запись; whole, fixed_missing, fixed_changed — закреплённое тронуто без слова;
+   *  no_word — секция помечена закреплённой без слова человека */
+  word: "no_writer" | "conflict" | "no_head" | "bad_record" | "whole" | "fixed_missing" | "fixed_changed" | "no_word";
+  why: string;
+};
+
+export type Verdict =
+  | { ok: false; refusal: Refusal }
+  | {
+      ok: true; notes: Note[];
+      /** закреплено словом человека: новые секции и секции с новыми словами */
+      fixed: Mark[];
+      /** снято словом человека */
+      dropped: Mark[];
+      /** ждёт слова: секция появилась или сменила слова */
+      asked: Mark[];
+      /** закреплённая секция названа нарушенной: новые строки «нарушена» */
+      broken: (Mark & { broken: string[] })[];
+    };
+
+const WHOLE = "";
+const key = (s: Section) => s.name || s.title;
+const say = (l: { path: string; s: Section }[]) => l.map((x) => `«${x.s.title}» (${x.path}${x.s.name ? `#${x.s.name}` : ""})`).join("; ");
+const refuse = (word: Refusal["word"], why: string): Verdict => ({ ok: false, refusal: { word, why } });
+
+/** Закреплённое записи по ключам: секции 🔒 — по имени; запись, закреплённая целиком, — одной частью. */
+function locks(text: string | undefined): Map<string, Section> {
+  if (text === undefined) return new Map();
+  const whole = parse(text).head?.whole;
+  return new Map(fixed(text).map((s) => [whole ? WHOLE : key(s), s]));
+}
+
+export function check(w: Write): Verdict {
+  const was = new Map(w.was.map((e) => [e.path, e.text])), now = new Map(w.now.map((e) => [e.path, e.text]));
+  const touched = w.now.filter((e) => was.get(e.path) !== e.text), gone = w.was.filter((e) => !now.has(e.path));
+  if (!touched.length && !gone.length) return { ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] };
+  if (!w.writes) return refuse("no_writer", "писать в память проекта на твоей модели нельзя: запись не принята. Новое, что стоит сохранить, назови в ответе строкой «Для памяти: …» — её запишет сильная модель");
+  const torn = touched.filter((e) => /^(<{7}|>{7})( |$)/m.test(e.text));
+  if (torn.length) return refuse("conflict", `правки не свелись — в файле остались метки несведённой правки (<<<<<<< и >>>>>>>): ${torn.map((e) => e.path).join(", ")}. Открой файл, оставь один текст из двух и убери метки`);
+
+  const isRecord = (e: Entry) => layout(e.path).kind === "record";
+  const records = touched.filter(isRecord).map((e) => ({ path: e.path, text: e.text, rec: parse(e.text) }));
+  const headless = records.filter((r) => !r.rec.head?.name || !r.rec.head.description || !r.rec.head.type);
+  if (headless.length) return refuse("no_head", `у записи нет шапки или её полей: ${headless.map((r) => r.path).join(", ")}. Запись начинается строками между «---»: name, description (одна строка: по ней запись находят в индексе), type, tags`);
+  const odd = w.types ? records.filter((r) => !w.types!.includes(r.rec.head!.type)) : [];
+  if (odd.length) return refuse("bad_record", `вида записи нет в словаре проекта: ${odd.map((r) => `${r.rec.head!.type} (${r.path})`).join(", ")}; есть ${w.types!.join(", ") || "ни одного"}`);
+
+  // замок: что закреплено было и стало в каждой тронутой или убранной записи
+  type At = { path: string; s: Section; k: string };
+  const moved: At[] = [], lost: At[] = [], changed: At[] = [], born: At[] = [], broken: (Mark & { broken: string[] })[] = [];
+  const mark = ({ path, s, k }: At): Mark => ({ path, name: k, title: s.title, ...(s.held ? { held: s.held } : {}) });
+  for (const path of [...records.map((r) => r.path), ...gone.filter(isRecord).map((e) => e.path)]) {
+    const a = locks(was.get(path)), b = locks(now.get(path));
+    for (const [k, s] of a) {
+      const next = b.get(k);
+      if (!next) (k === WHOLE ? moved : lost).push({ path, s, k });
+      else if (words(next) !== words(s)) (k === WHOLE ? moved : changed).push({ path, s: next, k });
+    }
+    for (const [k, s] of b) {
+      if (!a.has(k)) born.push({ path, s, k });
+      const told = s.broken.join("\n");
+      if (told && told !== (a.get(k)?.broken.join("\n") ?? "")) broken.push({ ...mark({ path, s, k }), broken: s.broken });
+    }
+  }
+  if (!w.word) {
+    if (moved.length) return refuse("whole", `запись закреплена целиком: ${moved.map((x) => x.path).join(", ")} — её слова меняет только человек. Верни текст; замену предложи отдельной записью — она будет ждать его слова`);
+    if (lost.length) return refuse("fixed_missing", `в записи нет закреплённой секции: ${say(lost)}. Верни секцию со знаком 🔒 или предложи замену: новую секцию 🟡 с instead=имя`);
+    if (changed.length) return refuse("fixed_changed", `текст закреплённой секции изменён: ${say(changed)}. Верни текст (он в ветке) или предложи замену: новую секцию 🟡 с instead=${key(changed[0]!.s)}`);
+    if (born.length) return refuse("no_word", `секция помечена закреплённой (🔒) без слова человека: ${say(born)}. Закрепляет его слово: поставь знак 🟡 — секция будет ждать слова`);
+  }
+
+  // секции со знаком в тронутых записях: что ждёт слова, чем заменяет и есть ли у них текст
+  const asked: Mark[] = [], added: Section[] = [];
+  for (const r of records) {
+    const before = was.get(r.path), old = new Map((before === undefined ? [] : parse(before).sections).filter((s) => s.state === "ask").map((s) => [key(s), s]));
+    const held = locks(before);
+    for (const s of r.rec.sections.filter((x) => x.state !== "work")) {
+      if (s.instead && !held.has(s.instead)) return refuse("bad_record", `закреплённой секции ${s.instead} в записи ${r.path} нет: instead называет секцию, которую «${s.title}» заменит`);
+      if (!sectionText(s)) return refuse("bad_record", `у секции «${s.title}» (${r.path}) нет текста: секции со знаком нужны заголовок и содержимое`);
+      if (s.state !== "ask") continue;
+      const prev = old.get(key(s));
+      if (!prev) added.push(s);
+      if (!prev || words(prev) !== words(s)) asked.push(mark({ path: r.path, s, k: key(s) }));
+    }
+  }
+
+  const all = w.now.filter(isRecord).map((e) => ({ path: e.path, text: e.text, place: layout(e.path) as { place: string; name: string } }));
+  const known = (dest: string) => (dest.startsWith("page/") ? all.some((r) => r.place.name === dest.slice(5)) : dest === "at/" || all.some((r) => r.place.place === dest.slice(3) || r.place.place.startsWith(`${dest.slice(3)}/`)));
+  const notes: Note[] = [];
+  for (const r of records) {
+    const head = r.rec.head!;
+    notes.push(...recordNotes(r.path, { ...r.rec, head }, {
+      otherFixed: all.filter((x) => x.path !== r.path && !parse(x.text).head?.whole).flatMap((x) => fixed(x.text).map((s) => ({ path: x.path, s }))),
+      known, strange: w.tags ? head.tags.filter((t) => !w.tags!.includes(t)) : [], line: line({ path: r.path, head }),
+    }));
+  }
+  for (const e of touched) { const p = layout(e.path); if (p.kind === "site" && p.page) notes.push(...siteNotes(e.text, e.path)); }
+  // очередь на слово — по силам человека: запись, которая сама добавила ждущую секцию сверх предела, узнаёт об этом.
+  // Это свойство папки, а не записи: считаются ждущие секции всех записей
+  if (added.length) {
+    const waits = all.reduce((n, r) => n + parse(r.text).sections.filter((s) => s.state === "ask").length, 0), max = Math.max(QUEUE_MIN, w.agreed ?? 0);
+    if (waits > max) notes.push({ sign: "очередь", path: records.find((r) => r.rec.sections.includes(added[0]!))!.path, text: `слова человека в проекте ждут ${waits} секций при пределе ${max} (за неделю он закрепил ${w.agreed ?? 0}): столько он не разберёт. На слово неси цель и границы — то, что решает он; из новых секций этой записи (${added.map((s) => `«${s.title}»`).join(", ")}) оставь рабочими остальные: сними с них знак 🟡` });
+  }
+  // слово человека принято: целиком закреплённая запись с новыми словами — закреплена заново, без записи или пометки — снята
+  const stays = (x: At) => locks(now.get(x.path)).has(x.k);
+  return {
+    ok: true, notes, asked, broken,
+    fixed: w.word ? [...born, ...changed, ...moved.filter(stays).map((x) => ({ ...x, s: locks(now.get(x.path)).get(x.k)! }))].map(mark) : [],
+    dropped: w.word ? [...lost, ...moved.filter((x) => !stays(x))].map(mark) : [],
+  };
+}

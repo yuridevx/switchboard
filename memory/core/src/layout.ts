@@ -1,0 +1,25 @@
+// Раскладка папки памяти: чем является файл по его пути от корня папки. Чистая функция над путём, диска не читает.
+// Хозяин раскладки — ядро: её спрашивают проверка записи, пакет git и служба.
+
+export type Place =
+  /** запись: memory/<место>/<имя>.md; place — подпапки места ("" — корень), name — имя записи, постоянное */
+  | { kind: "record"; place: string; name: string }
+  /** файл скила: skills/<имя>/…; main — сам SKILL.md */
+  | { kind: "skill"; name: string; main: boolean }
+  /** файл сайта: sites/<имя>/<file>; page — страница (.html) */
+  | { kind: "site"; name: string; file: string; page: boolean }
+  /** инструкции проекта: CLAUDE.md в корне */
+  | { kind: "instructions" }
+  /** определение проекта: factory.json в корне */
+  | { kind: "definition" }
+  | { kind: "other" };
+
+export function layout(path: string): Place {
+  const parts = path.split("/").filter(Boolean), [top, name, ...rest] = parts;
+  if (parts.length === 1) return top === "CLAUDE.md" ? { kind: "instructions" } : top === "factory.json" ? { kind: "definition" } : { kind: "other" };
+  const file = parts.at(-1)!;
+  if (top === "memory" && file.endsWith(".md")) return { kind: "record", place: parts.slice(1, -1).join("/"), name: file.slice(0, -3) };
+  if (top === "skills" && rest.length) return { kind: "skill", name: name!, main: rest.length === 1 && file === "SKILL.md" };
+  if (top === "sites" && rest.length) return { kind: "site", name: name!, file: rest.join("/"), page: /\.html?$/i.test(file) };
+  return { kind: "other" };
+}

@@ -1,111 +1,78 @@
 // Рисунок секции — блок svg в файле записи. Узел рисунка несёт пояснение (data-tip) и подписи (text внутри него).
-// Здесь рисунок читается в строки текста: разметку разбирает проход по тегам, а не шаблон, — вложенные узлы и знак «>» в пояснении его не ломают.
+// Здесь рисунок читается в строки текста и в меры для замечаний: разметку разбирает проход по тегам, а не шаблон, — вложенные
+// узлы и знак «>» в пояснении его не ломают.
+import { decode, oneLine, walk } from "./markup.ts";
 
-const ENTITIES: { [name: string]: string } = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-const decode = (s: string) =>
-  s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (all, e: string) => {
-    if (e[0] !== "#") return ENTITIES[e] ?? all;
-    return String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
-  });
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+/** Рисунок, прочитанный из файла. */
+export type Figure = {
+  /** строки текста: пояснение узла — «  · …», подпись — своей строкой; порядок — как в файле, подписи узла идут под его пояснением */
+  lines: string[];
+  /** размер по viewBox; 0 — не назван */
+  wide: number; tall: number;
+  /** узлы с пояснением и их подписи: подпись принадлежит ближайшему узлу, внутри которого стоит */
+  nodes: { tip: string; caps: string[] }[];
+  /** подписи вне узла с пояснением */
+  loose: string[];
+  /** все подписи рисунка */
+  caps: string[];
+};
 
-type Tag = { name: string; closes: boolean; empty: boolean; tip: string | undefined; end: number };
-
-/** Тег, который начинается в позиции at (там стоит «<»): имя, вид и пояснение; end — позиция за ним. Значения атрибутов в кавычках читаются целиком. */
-function tagAt(s: string, at: number): Tag {
-  let i = at + 1;
-  const closes = s[i] === "/";
-  if (closes) i++;
-  const from = i;
-  while (i < s.length && !/[\s/>]/.test(s[i]!)) i++;
-  const name = s.slice(from, i);
-  let tip: string | undefined, empty = false;
-  while (i < s.length && s[i] !== ">") {
-    if (/\s/.test(s[i]!)) { i++; continue; }
-    if (s[i] === "/") { empty = s[i + 1] === ">"; i++; continue; }
-    const a = i;
-    while (i < s.length && !/[\s=/>]/.test(s[i]!)) i++;
-    const key = s.slice(a, i);
-    while (/\s/.test(s[i] ?? "")) i++;
-    if (s[i] !== "=") continue;
-    i++;
-    while (/\s/.test(s[i] ?? "")) i++;
-    const q = s[i];
-    let value: string;
-    if (q === '"' || q === "'") {
-      const close = s.indexOf(q, i + 1);
-      value = s.slice(i + 1, close < 0 ? s.length : close);
-      i = close < 0 ? s.length : close + 1;
-    } else {
-      const b = i;
-      while (i < s.length && !/[\s>]/.test(s[i]!)) i++;
-      value = s.slice(b, i);
-    }
-    if (key === "data-tip") tip = value;
-  }
-  return { name, closes, empty, tip, end: Math.min(i + 1, s.length) };
+/** Рисунок, который начинается в позиции at текста (там стоит «<svg»); end — позиция за его закрывающим тегом. */
+export function figure(text: string, at: number): Figure & { end: number } {
+  const fig: Figure = { lines: [], wide: 0, tall: 0, nodes: [], loose: [], caps: [] };
+  // открытые элементы: узел с пояснением (у самого рисунка пояснение — строка, но не узел) и подпись, которая ещё копится
+  const open: { node: Figure["nodes"][number] | null; label: boolean }[] = [];
+  let label = "", inText = 0;
+  const end = walk(text, at, {
+    open(tag) {
+      const root = !open.length, tip = oneLine(decode(tag.attrs.get("data-tip") ?? ""));
+      if (root) [, , fig.wide = 0, fig.tall = 0] = (tag.attrs.get("viewbox") ?? "").trim().split(/[\s,]+/).map((n) => Number(n) || 0);
+      if (tip) fig.lines.push("  · " + tip);
+      const node = tip && !root ? { tip, caps: [] } : null;
+      if (node) fig.nodes.push(node);
+      const starts = tag.name === "text" && !inText;
+      // части подписи (tspan) — одна подпись: между ними пробел
+      if (starts) inText = open.length + 1; else if (inText) label += " ";
+      open.push({ node, label: starts });
+    },
+    close() {
+      const el = open.pop();
+      if (!el?.label) return;
+      const cap = oneLine(decode(label));
+      label = "";
+      inText = 0;
+      if (!cap) return;
+      fig.lines.push(cap);
+      fig.caps.push(cap);
+      const node = open.findLast((x) => x.node)?.node;
+      if (node) node.caps.push(cap); else fig.loose.push(cap);
+    },
+    text(chunk) { if (inText) label += chunk; },
+  }, { one: true });
+  return { ...fig, end };
 }
 
-/** Служебные куски разметки без тегов и текста рисунка: комментарий, CDATA, объявления. Позиция за куском или -1. */
-function skipAt(s: string, at: number): number {
-  for (const [open, close] of [["<!--", "-->"], ["<![CDATA[", "]]>"], ["<?", "?>"], ["<!", ">"]] as const) {
-    if (!s.startsWith(open, at)) continue;
-    const end = s.indexOf(close, at + open.length);
-    return end < 0 ? s.length : end + close.length;
-  }
-  return -1;
-}
-
-/** Рисунок, который начинается в позиции at текста (там стоит «<svg»), строками: пояснение узла — «  · …», подпись — своей строкой;
- *  порядок — как в файле, так что подписи узла идут под его пояснением. end — позиция за закрывающим тегом рисунка. */
-export function figure(text: string, at: number): { lines: string[]; end: number } {
-  const lines: string[] = [];
-  let i = at, depth = 0, label = "", inText = 0;
-  while (i < text.length) {
-    if (text[i] !== "<") {
-      const next = text.indexOf("<", i);
-      const stop = next < 0 ? text.length : next;
-      if (inText) label += text.slice(i, stop);
-      i = stop;
-      continue;
-    }
-    const skipped = skipAt(text, i);
-    if (skipped >= 0) { i = skipped; continue; }
-    const tag = tagAt(text, i);
-    i = tag.end;
-    if (tag.closes) {
-      depth--;
-      if (inText && depth < inText) {
-        if (oneLine(label)) lines.push(decode(oneLine(label)));
-        label = "";
-        inText = 0;
-      }
-      if (depth <= 0) break;
-      continue;
-    }
-    if (tag.tip !== undefined && oneLine(tag.tip)) lines.push("  · " + decode(oneLine(tag.tip)));
-    if (tag.empty) continue;
-    depth++;
-    if (tag.name === "text" && !inText) inText = depth;
-    // части подписи (tspan) — одна подпись: между ними пробел
-    else if (inText) label += " ";
-  }
-  return { lines, end: i };
-}
-
-/** Текст без разметки рисунков: каждый блок svg вне ограды кода заменён своими строками, прочий текст — как есть. */
-export function plain(body: string): string {
-  let out = "", i = 0, fence = false;
+/** Тело секции кусками по порядку: текст как в файле и рисунки (блоки svg вне ограды кода). */
+export function pieces(body: string): (string | Figure)[] {
+  const out: (string | Figure)[] = [];
+  let text = "", i = 0, fence = false;
   while (i < body.length) {
     const nl = body.indexOf("\n", i);
     const end = nl < 0 ? body.length : nl + 1;
     const line = body.slice(i, end);
     if (/^\s*(```|~~~)/.test(line)) fence = !fence;
     const at = fence ? -1 : line.search(/<svg[\s>]/);
-    if (at < 0) { out += line; i = end; continue; }
+    if (at < 0) { text += line; i = end; continue; }
     const fig = figure(body, i + at);
-    out += line.slice(0, at) + fig.lines.join("\n");
+    out.push(text + line.slice(0, at), fig);
+    text = "";
     i = fig.end;
   }
-  return out.replace(/\n{3,}/g, "\n\n").trim();
+  out.push(text);
+  return out;
+}
+
+/** Текст без разметки рисунков: каждый рисунок заменён своими строками, прочий текст — как есть. */
+export function plain(body: string): string {
+  return pieces(body).map((p) => (typeof p === "string" ? p : p.lines.join("\n"))).join("").replace(/\n{3,}/g, "\n\n").trim();
 }

@@ -35,7 +35,8 @@ function listed(records: Entry[], tags: string[] | undefined): Listed[] {
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-const line = (r: Listed) => `- ${r.path} — ${r.head.name}: ${r.head.description}`;
+/** Строка записи в индексе: путь, имя и описание из шапки. */
+export const line = (r: Pick<Listed, "path" | "head">) => `- ${r.path} — ${r.head.name}: ${r.head.description}`;
 const fixedOf = (records: Listed[]) => records.flatMap((r) => fixed(r.text).map((s) => ({ path: r.path, s })));
 const fixedText = (p: { path: string; s: Section }) => `${p.s.title} (запись ${p.path})\n${sectionText(p.s)}`.trimEnd();
 
