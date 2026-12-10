@@ -15,11 +15,13 @@ export type Figure = {
   loose: string[];
   /** все подписи рисунка */
   caps: string[];
+  /** разметка рисунка как в файле: с ней он встаёт на страницу */
+  src: string;
 };
 
 /** Рисунок, который начинается в позиции at текста (там стоит «<svg»); end — позиция за его закрывающим тегом. */
 export function figure(text: string, at: number): Figure & { end: number } {
-  const fig: Figure = { lines: [], wide: 0, tall: 0, nodes: [], loose: [], caps: [] };
+  const fig: Figure = { lines: [], wide: 0, tall: 0, nodes: [], loose: [], caps: [], src: "" };
   // открытые элементы: узел с пояснением (у самого рисунка пояснение — строка, но не узел) и подпись, которая ещё копится
   const open: { node: Figure["nodes"][number] | null; label: boolean }[] = [];
   let label = "", inText = 0;
@@ -49,7 +51,7 @@ export function figure(text: string, at: number): Figure & { end: number } {
     },
     text(chunk) { if (inText) label += chunk; },
   }, { one: true });
-  return { ...fig, end };
+  return { ...fig, src: text.slice(at, end), end };
 }
 
 /** Тело секции кусками по порядку: текст как в файле и рисунки (блоки svg вне ограды кода). */
