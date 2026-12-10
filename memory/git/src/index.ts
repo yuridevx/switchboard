@@ -1,6 +1,8 @@
 // @memory/git — память проекта под git на машине: общий клон, рабочая копия на читателя, коммит, сведение, отправка, получение,
 // состояние папки на коммите. Формат записи, раскладка папки и текст сообщения памяти — дело @memory/core; этот пакет зовёт его
 // и программу git. Кто читатель, чьим именем коммит, как входить в git и кто судит запись — всё приходит параметрами.
+// Папка памяти — подпапка репозитория (root; "" — его корень): в одном репозитории лежат папки многих проектов, читателю
+// идут его. Состояние папки и её пути считаются от корня папки — раскладка и проверка ядра о репозитории не знают.
 // Состояния пакет не держит: всё лежит в git. Операции одного клона вызывающий ведёт по очереди — они делят его ссылки.
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
@@ -24,9 +26,11 @@ export type Repo = {
   limit: number;
 };
 
-/** Рабочая копия читателя: git worktree от общего клона. Всё, что в ней изменилось, — запись этого читателя. */
+/** Рабочая копия читателя: git worktree от общего клона. Всё, что изменилось в её папках памяти, — запись этого читателя. */
 export type Copy = Repo & {
   dir: string;
+  /** папки памяти читателя — подпапки репозитория ("" — его корень): копия разворачивает только их, запись идёт только из них */
+  roots: string[];
   /** чьим именем идут коммиты копии */
   author: { name: string; email: string };
 };
@@ -34,10 +38,13 @@ export type Copy = Repo & {
 /** Папка памяти по раскладке ядра — для сборки сообщения памяти. */
 export type Folder = { records: Entry[]; skills: Entry[]; instructions: Entry[] };
 
-/** Что судье дано: папка на ветке и итог автора после сведения, перед отправкой; base и head — их коммиты. */
-export type Judged = { was: Entry[]; now: Entry[]; base: string; head: string };
+/** Папка памяти в записи: состояние на ветке и итог автора после сведения, перед отправкой; paths — все изменённые между ними
+ *  пути папки, и те, что в состояние не идут (вне раскладки, картинки сайта); removed — из них убранные. Пути — от корня папки. */
+export type Judged = { root: string; was: Entry[]; now: Entry[]; paths: string[]; removed: string[] };
+/** Что судье дано: папки копии одной записью; base и head — коммиты ветки и итога. */
+export type Writing = { folders: Judged[]; base: string; head: string };
 /** Судья записи: его вердикт пакет не толкует — читает только ok и отдаёт вердикт вызывающему как есть. */
-export type Judge<V extends { ok: boolean }> = (w: Judged) => V | Promise<V>;
+export type Judge<V extends { ok: boolean }> = (w: Writing) => V | Promise<V>;
 
 export type Written<V> =
   /** отправлять нечего: правок в копии нет или они уже есть в ветке */
@@ -79,12 +86,21 @@ export function folder(entries: Entry[]): Folder {
   return f;
 }
 
+/** Вся ли это копия репозитория: среди папок есть его корень. */
+const whole = (roots: string[]) => roots.includes("");
+/** Пути папки root из путей репозитория — от корня папки. */
+const under = (root: string, paths: string[]) => (root ? paths.filter((p) => p.startsWith(`${root}/`)).map((p) => p.slice(root.length + 1)) : paths);
+const only = (root: string) => (root ? ["--", root] : []);
+
 /** Состояние папки на коммите: файлы раскладки с текстом. Диска копии не читает — только git. */
-async function state(g: Run, commit: string): Promise<Entry[]> {
+async function state(g: Run, commit: string, root: string): Promise<Entry[]> {
   // строка дерева: «режим тип хэш<TAB>путь»
-  const files = names((await g.ok(["ls-tree", "-r", "-z", commit])).out)
+  const pre = root ? `${root}/` : "";
+  const files = names((await g.ok(["ls-tree", "-r", "-z", commit, ...only(root)])).out)
     .map((l) => ({ sha: l.slice(0, l.indexOf("\t")).split(" ")[2]!, type: l.split(" ")[1], path: l.slice(l.indexOf("\t") + 1) }))
-    .filter((f) => f.type === "blob" && kept(f.path));
+    .filter((f) => f.type === "blob" && f.path.startsWith(pre))
+    .map((f) => ({ ...f, path: f.path.slice(pre.length) }))
+    .filter((f) => kept(f.path));
   if (!files.length) return [];
   // ответ на каждый хэш: «хэш тип размер\n», байты файла, «\n»
   const { raw } = await g.ok(["cat-file", "--batch"], files.map((f) => f.sha).join("\n") + "\n");
@@ -111,10 +127,17 @@ export async function fetch(r: Repo, signal?: AbortSignal): Promise<string> {
   return rev(g, tip(r));
 }
 
-/** Создать рабочую копию на ветке, какой её знает клон. Ответ — коммит копии: это и есть «что дано читателю». */
+/** Создать рабочую копию на ветке, какой её знает клон: в ней только папки читателя — остального репозитория на диске нет.
+ *  Ответ — коммит копии: это и есть «что дано читателю». */
 export async function addCopy(c: Copy, signal?: AbortSignal): Promise<string> {
-  await git(c, c.clone, signal).ok(["worktree", "add", "--detach", c.dir, tip(c)]);
-  return rev(git(c, c.dir, signal), "HEAD");
+  const g = git(c, c.dir, signal);
+  if (whole(c.roots)) await git(c, c.clone, signal).ok(["worktree", "add", "--detach", c.dir, tip(c)]);
+  else {
+    await git(c, c.clone, signal).ok(["worktree", "add", "--no-checkout", "--detach", c.dir, tip(c)]);
+    await g.ok(["sparse-checkout", "set", "--no-cone", ...c.roots.map((r) => `/${r}/`)]);
+    await g.ok(["checkout", "--detach"]);
+  }
+  return rev(g, "HEAD");
 }
 
 /** Убрать рабочую копию вместе с неотправленным в ней. */
@@ -122,18 +145,38 @@ export async function removeCopy(c: Pick<Copy, keyof Repo | "dir">, signal?: Abo
   await git(c, c.clone, signal).ok(["worktree", "remove", "--force", c.dir]);
 }
 
-/** Папка копии как она лежит на диске, с правками читателя: то, что он откроет по путям из сообщения памяти. */
-export async function readCopy(c: Pick<Copy, keyof Repo | "dir">, signal?: AbortSignal): Promise<Folder> {
-  const paths = names((await git(c, c.dir, signal).ok(["ls-files", "-co", "--exclude-standard", "-z"])).out).filter(kept);
-  // файл, убранный читателем, git ещё называет — на диске его нет
-  const entries = await Promise.all(paths.map(async (path) => ({ path, text: await readFile(join(c.dir, path), "utf8").catch(() => null) })));
-  return folder(entries.filter((e): e is Entry => e.text !== null));
+/** Папки копии как они лежат на диске, с правками читателя: то, что он откроет по путям из сообщения памяти. */
+export async function readCopy(c: Pick<Copy, keyof Repo | "dir" | "roots">, signal?: AbortSignal): Promise<(Folder & { root: string })[]> {
+  const all = names((await git(c, c.dir, signal).ok(["ls-files", "-co", "--exclude-standard", "-z", ...(whole(c.roots) ? [] : ["--", ...c.roots])])).out);
+  return Promise.all(c.roots.map(async (root) => {
+    // файл, убранный читателем, git ещё называет — на диске его нет
+    const entries = await Promise.all(under(root, all).filter(kept).map(async (path) => ({ path, text: await readFile(join(c.dir, root, path), "utf8").catch(() => null) })));
+    return { root, ...folder(entries.filter((e): e is Entry => e.text !== null)) };
+  }));
 }
 
-/** Состояния папки на двух коммитах — «было» и «стало» для memoryChanged ядра. Какой коммит дан читателю, хранит вызывающий. */
-export async function changed(r: Repo, from: string, to: string, signal?: AbortSignal): Promise<{ was: Entry[]; now: Entry[] }> {
-  const g = git(r, r.clone, signal);
-  return { was: await state(g, from), now: await state(g, to) };
+/** Состояния папок на двух коммитах — «было» и «стало» для memoryChanged ядра. Какой коммит дан читателю, хранит вызывающий. */
+export async function changed(r: Repo, roots: string[], from: string, to: string, signal?: AbortSignal): Promise<{ root: string; was: Entry[]; now: Entry[] }[]> {
+  const g = git(r, r.clone, signal), out = [];
+  for (const root of roots) out.push({ root, was: await state(g, from, root), now: await state(g, to, root) });
+  return out;
+}
+
+/** Папка в записи: состояния на двух коммитах и все изменённые между ними пути. */
+async function judged(g: Run, root: string, base: string, head: string): Promise<Judged> {
+  // строки: «знак\0путь\0»; без поиска переименований — убранный и новый файл названы оба
+  const diff = names((await g.ok(["diff", "--name-status", "--no-renames", "-z", base, head, ...only(root)])).out);
+  const paths = under(root, diff.filter((_, i) => i % 2)), removed = under(root, diff.filter((_, i) => i % 2 && diff[i - 1] === "D"));
+  return { root, was: await state(g, base, root), now: await state(g, head, root), paths, removed };
+}
+
+/** В индекс — всё изменённое в папках копии; что читатель положил мимо них, в запись не идёт. */
+async function stage(g: Run, roots: string[]) {
+  if (whole(roots)) return void (await g.ok(["add", "-A"]));
+  // папку, в которой нет ни файла, git путём не признаёт
+  const live = names((await g.ok(["ls-files", "-co", "--exclude-standard", "-z", "--", ...roots])).out);
+  const full = roots.filter((r) => live.some((p) => p.startsWith(`${r}/`)));
+  if (full.length) await g.ok(["add", "-A", "--", ...full]);
 }
 
 /** Сведение копии стоит на паузе: git ждёт, пока из файлов уберут метки. */
@@ -156,13 +199,13 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: st
     const torn: string[] = [];
     for (const path of await unmerged(g)) if (MARKS.test(await readFile(join(c.dir, path), "utf8").catch(() => ""))) torn.push(path);
     if (torn.length) return conflict(torn);
-    await g.ok(["add", "-A"]);
+    await stage(g, c.roots);
     // автор оставил текст ветки — сводить в этом коммите больше нечего
     const next = (await g(["diff", "--cached", "--quiet"])).code === 0 ? "--skip" : "--continue";
     const r = await g(["rebase", next]);
     if (r.code !== 0) return stuck(g, c.dir, `git rebase ${next}`, r.out);
   } else {
-    await g.ok(["add", "-A"]);
+    await stage(g, c.roots);
     if ((await g(["diff", "--cached", "--quiet"])).code !== 0) await g.ok(["commit", "-m", w.message]);
   }
   for (let round = 0; round < ROUNDS; round++) {
@@ -172,7 +215,9 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: st
     if (r.code !== 0) return stuck(g, c.dir, "git rebase", r.out);
     const head = await rev(g, "HEAD");
     if (head === base) return { state: "clean" };
-    const verdict = await w.judge({ was: await state(g, base), now: await state(g, head), base, head });
+    const folders: Judged[] = [];
+    for (const root of c.roots) folders.push(await judged(g, root, base, head));
+    const verdict = await w.judge({ folders, base, head });
     if (!verdict.ok) return { state: "refused", verdict };
     const push = await g(["push", "--porcelain", "origin", `HEAD:refs/heads/${c.branch}`]);
     if (push.code === 0) return { state: "sent", commit: head, base, verdict };

@@ -45,6 +45,8 @@ jobs:
           - { os: windows-latest, part: host }
           - { os: windows-latest, part: proxy }
           - { os: windows-latest, part: keeper }
+          # Host на Windows зовёт пакет git памяти с настоящим git
+          - { os: windows-latest, part: memory }
     runs-on: ${{ matrix.os }}
     # предел работы больше подготовки и предела команды вместе: подготовка на Windows — до 2 минут, предел команды — 4 (tools/test/run.mjs).
     # Иначе зависшую команду снимает работа, а не её предел, и срок тестов Go не успевает напечатать стеки
@@ -71,7 +73,7 @@ jobs:
       - run: npm ci
         if: matrix.part != 'keeper' && runner.os == 'Linux' && steps.deps.outputs.cache-hit != 'true'
       # Windows: только зависимости своей части — распаковка большого кэша там дольше установки
-      - run: npm ci --workspace ${{ matrix.part }} --workspace protocol --include-workspace-root
+      - run: npm ci ${{ matrix.part == 'memory' && '--workspace memory/core --workspace memory/git' || format('--workspace {0} --workspace protocol', matrix.part) }} --include-workspace-root
         if: matrix.part != 'keeper' && runner.os == 'Windows'
       - run: node tools/test/run.mjs ${{ matrix.part }}
         if: matrix.part != 'keeper' || runner.os != 'Linux'

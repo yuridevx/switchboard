@@ -18,7 +18,12 @@ const P1 = "Удар не прерывается уворотом", P2 = "Уво
 const at = (path: string, text: string): Entry => ({ path, text });
 const PLAN = "memory/fight/plan.md";
 const WORD = { who: "владелец", words: "да, закрепляй" };
-const put = (was: Entry[], now: Entry[], o: Partial<Write> = {}): Verdict => check({ was, now, writes: true, ...o });
+/** Изменённые пути между двумя состояниями — как их назвал бы git; extra — пути, которых в состоянии нет. */
+const put = (was: Entry[], now: Entry[], o: Partial<Write> = {}): Verdict => {
+  const removed = was.filter((e) => !now.some((n) => n.path === e.path)).map((e) => e.path);
+  const paths = [...now.filter((e) => was.find((x) => x.path === e.path)?.text !== e.text).map((e) => e.path), ...removed];
+  return check({ was, now, writes: true, ...o, paths: [...paths, ...(o.paths ?? [])], removed: [...removed, ...(o.removed ?? [])] });
+};
 const ok = (v: Verdict) => { if (!v.ok) throw new Error(`отказ ${v.refusal.word}: ${v.refusal.why}`); return v; };
 const refused = (v: Verdict) => (v.ok ? "принято" : v.refusal.word);
 const signs = (v: Verdict) => ok(v).notes.map((n) => n.sign).sort();
@@ -52,6 +57,19 @@ describe("отказы проверки записи", () => {
     expect(refused(put([...was, site], was, { writes: false }))).toBe("принято");
     expect(refused(put(was, [at(PLAN, file("Бой идёт.")), site], { writes: false }))).toBe("no_writer");
     expect(put(was, was, { writes: false })).toEqual({ ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] });
+  });
+
+  test("изменённый путь, которого в состоянии нет: файл вне раскладки тому, кому нельзя, — no_writer, и убранный тоже; картинка сайта — принято (слово code-design-3 10 дек.)", () => {
+    const was = [at(PLAN, file("Бой."))];
+    expect(refused(put(was, was, { writes: false, paths: ["notes.txt"] }))).toBe("no_writer");
+    expect(refused(put(was, was, { writes: false, paths: ["memory/pic.png"], removed: ["memory/pic.png"] }))).toBe("no_writer");
+    expect(refused(put(was, was, { writes: false, paths: ["sites/board/img/a.png"] }))).toBe("принято");
+  });
+
+  test("файл вне раскладки у того, кто пишет: запись проходит с замечанием «раскладка» у его пути; убранному файлу и картинке сайта замечания нет (слово code-design-3 10 дек.)", () => {
+    const was = [at(PLAN, file("Бой."))];
+    const v = ok(put(was, was, { paths: ["notes.txt", "docs/old.md", "sites/board/img/a.png"], removed: ["docs/old.md"] }));
+    expect(v.notes).toEqual([{ sign: "раскладка", path: "notes.txt", text: expect.stringContaining("memory/место/имя.md") }]);
   });
 
   test("метки несведённой правки в тронутом файле — conflict с его путём; те же метки в нетронутом файле проверка не судит (чьё: дизайн)", () => {
@@ -386,10 +404,10 @@ describe("замечания к странице сайта (чьё: код — 
     expect(of(block("a", `<svg viewBox="0 0 360 200"><g data-tip="Источник: services/src/page.ts, вызов doc_put > 3 раз."><text>удар</text></g></svg>`))).toEqual([]);
   });
 
-  test("проверка записи судит тронутые страницы сайта: замечание несёт путь страницы; чистая страница, не страница и файл вне папки сайтов замечаний не дают (site-notes «сайт выложен, в ответе — адрес и замечания»)", () => {
+  test("проверка записи судит тронутые страницы сайта: замечание несёт путь страницы; чистая страница и не страница замечаний не дают, страницу вне папки сайтов проверка сайта не судит — ей замечание «раскладка» (site-notes «сайт выложен, в ответе — адрес и замечания»)", () => {
     const bad = PAGE(block("a", "<table><tr><td>а</td></tr></table>"));
     const v = ok(put([], [at("sites/board/index.html", bad), at("sites/board/ok.html", PAGE(block("a", NODE))), at("sites/board/data.json", "<table>"), at("pages/x.html", bad)]));
-    expect(v.notes.map((n) => [n.sign, n.path])).toEqual([["таблица", "sites/board/index.html"]]);
+    expect(v.notes.map((n) => [n.sign, n.path])).toEqual([["раскладка", "pages/x.html"], ["таблица", "sites/board/index.html"]]);
     expect(ok(put([], [at("sites/board/index.html", bad)], { writes: false })).notes.map((n) => n.sign)).toEqual(["таблица"]);
   });
 });
