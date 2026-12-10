@@ -61,11 +61,14 @@ async function alertPrefs(env: Env, fleet: string): Promise<AlertPrefs> {
   return r ? (JSON.parse(r.value) as AlertPrefs) : {};
 }
 
-/** Позвать админов (или названных в настройке) о сбое. Та же причина в пределах получаса — молчит. */
-async function alert(env: Env, fleet: string, w: Outside, kind: string, title: string, text: string, prefs?: AlertPrefs): Promise<number> {
+/** Позвать админов (или названных в настройке) о сбое. Та же причина в пределах получаса — молчит.
+ *  once — причина названа своим началом (этот уход машины, этот сбой сессии): о ней зовут один раз, сколько бы она ни длилась;
+ *  сверка лишь отмечает, что причина ещё здесь, — запись о сказанном не уходит с чисткой старого. */
+async function alert(env: Env, fleet: string, w: Outside, kind: string, title: string, text: string, prefs?: AlertPrefs, once = false): Promise<number> {
   const p = prefs ?? (await alertPrefs(env, fleet));
   if (p.off) return 0;
   const now = Date.now();
+  if (once && (await db(env, fleet).all("UPDATE alerts SET at = ?2 WHERE kind = ?1 RETURNING kind", kind, now)).length) return 0;
   const fresh = await db(env, fleet).all("INSERT INTO alerts (kind, at) VALUES (?1, ?2) ON CONFLICT (kind) DO UPDATE SET at = excluded.at WHERE alerts.at < ?3 RETURNING kind", kind, now, now - GAP_MS);
   if (!fresh.length) return 0;
   const to = p.to?.length ? p.to : await w.platform.admins(fleet);
@@ -86,13 +89,13 @@ export async function watchFleet(env: Env, fleet: string, w: Outside): Promise<n
   if (limit > 0)
     for (const m of machines)
       if (!m.online && now - m.since >= limit)
-        told += await alert(env, fleet, w, `machine.offline/${m.name}/${m.since}`, `Машина ${m.name} без связи`, `нет связи ${Math.round((now - m.since) / 60_000)} мин`, p);
+        told += await alert(env, fleet, w, `machine.offline/${m.name}/${m.since}`, `Машина ${m.name} без связи`, `нет связи ${Math.round((now - m.since) / 60_000)} мин`, p, true);
   const gone = new Set(machines.filter((m) => !m.online).map((m) => m.name));
   if (p.failed !== false)
     for (const s of sessions)
       // сессия машины без связи — последнее известное: о ней уже сказано уходом машины
       if (s.state === "failed" && !gone.has(machineOf(s.callsign) ?? ""))
-        told += await alert(env, fleet, w, `session.failed/${s.callsign}/${s.last ?? s.since}`, `Сессия ${s.callsign}: сбой`, s.error ?? "причина не названа", p);
+        told += await alert(env, fleet, w, `session.failed/${s.callsign}/${s.last ?? s.since}`, `Сессия ${s.callsign}: сбой`, s.error ?? "причина не названа", p, true);
   return told;
 }
 
