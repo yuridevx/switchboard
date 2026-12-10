@@ -7,15 +7,19 @@
 // отметки сжатия или очистки в разговоре; «память изменилась» — когда ветка ушла вперёд (кадр «изменилось» вида memory и
 // восстановление связи): разница между коммитом, с которым память дана сессии, и нынешним, по её тегам.
 // Формат записи, раскладка папки и текст сообщения — дело @memory/core, git — @memory/git: здесь — сессии, очередь и вход в git.
-// Запись копии в ветку этот модуль не ведёт.
+// Запись: всё, что сессия изменила в папках копии, — её запись. После вызова инструмента, который мог менять файлы, и в конце хода
+// копия уходит в ветку: коммит, сведение, проверка ядра по каждой папке, отправка. Судья — здесь: кто вправе писать, словари
+// проекта, слово человека (его сессия называет инструментом memory_word). Отказ, несведённые правки и замечания — автору обычным
+// сообщением флота; о новом коммите машина говорит службе, та — машинам флота кадром «изменилось».
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { basename, join } from "node:path";
-import { home, memoryChanged, memoryMessage } from "@memory/core";
-import { addCopy, changed, clone, type Copy, type Entry, fetch, folder, readCopy, receive, removeCopy, type Repo } from "@memory/git";
-import { CALL_MS, factoryGet, READ_MS, Refusal, sessionCall, within } from "@sb/protocol";
-import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
+import { basename, join, resolve, sep } from "node:path";
+import { check, home, memoryChanged, memoryMessage, type Verdict } from "@memory/core";
+import { addCopy, agreed, changed, clone, type Copy, type Entry, fetch, folder, message as commitWords, readCopy, receive, removeCopy, type Repo, write, type Writing } from "@memory/git";
+import { CALL_MS, factoryGet, memoryPushed, message, personOf, READ_MS, Refusal, type Said, sessionCall, type TalkRecord, talkWord, within } from "@sb/protocol";
+import type { ChatApi } from "../chat/contract.ts";
+import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import type { ProfilesApi } from "../profiles/contract.ts";
 
 /** Общая папка флота — подпапка репозитория проекта с этим именем: соглашение, а не настройка. */
@@ -26,11 +30,24 @@ const CLAUDE_HARNESS = "claude";
 /** Имя вложения памяти в очереди ввода. */
 const ATTACH = "memory";
 
+/** За сколько считается, сколько человек закрепил: по этому числу растёт предел очереди на его слово. */
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** Где память проекта: репозиторий владелец/имя и папки сессии в нём — общая, затем проекта. */
 type Place = { repo: string; roots: string[] };
 /** Раздел сессии: её рабочая копия и что ей дано. at — коммит ветки, с которым сессии дана память; whole — номер вложения
  *  «память целиком», которое ход ещё мог не взять: следующее целое его снимает. */
-type Given = Place & { at: string; whole?: string };
+type Given = Place & {
+  at: string; whole?: string;
+  /** слово человека, названное сессией: действует на записи хода, который шёл, когда оно названо (turn — место начала хода) */
+  word?: Said & { turn: number };
+  /** в копии ждёт коммит, который в ветку не ушёл: судья отказал или отправку отклонила гонка */
+  held?: "refused" | "race";
+  /** ответ автору о несведённых правках: пока метки в тех же файлах, он не повторяется */
+  torn?: string;
+};
+/** Исход проверки принятой записи — по всем папкам копии; пути — от корня репозитория. */
+type Passed = Extract<Verdict, { ok: true }>;
 
 /** Счёт процессов git одной операции. */
 type Cost = { git: number };
@@ -40,6 +57,8 @@ type Branch = Cost & { cold: boolean; ms: number };
 const same = (a: Place, b: Place) => a.repo === b.repo && a.roots.join("\n") === b.roots.join("\n");
 /** Пути папки — от корня копии: по ним сессия открывает файлы. */
 const from = (root: string, entries: Entry[]): Entry[] => entries.map((e) => ({ path: root ? `${root}/${e.path}` : e.path, text: e.text }));
+/** Сравнение путей: у Windows регистр букв в пути не значит ничего. */
+const low = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
 const live = (s: SessionApi) => s.state === "idle" || s.state === "busy" || s.state === "waiting";
 
 export function make(o: { /** адрес репозитория для git; тест даёт папку */ url?: (repo: string) => string } = {}): Module {
@@ -86,7 +105,11 @@ export function make(o: { /** адрес репозитория для git; те
   const cloneOf = (repo: string) => join(host.dataDir, "memory", "clones", repo.replace("/", "__"));
   const dirOf = (s: SessionApi) => join(host.dataDir, "memory", "copies", s.serial);
   /** Репозиторий без входа в сеть: чтение копии и её снятие. cost — счёт процессов git операции. */
-  const local = (repo: string, cost?: Cost): Repo => ({ url: url(repo), branch: BRANCH, clone: cloneOf(repo), limit: CALL_MS, ...(cost ? { seen: () => void cost.git++ } : {}) });
+  const local = (repo: string, cost?: Cost): Repo => ({ url: url(repo), branch: BRANCH, clone: cloneOf(repo), limit: CALL_MS, ...(cost ? { ran: () => void cost.git++ } : {}) });
+  /** сессии, чья запись уже ждёт своей очереди у клона: второй раз в очередь она не встаёт */
+  const writing = new Set<string>();
+  /** вызовы инструментов, которые могли изменить копию и чьего результата сессия ещё ждёт: позывной → номера вызовов */
+  const calls = new Map<string, Set<string>>();
   const copyOf = async (s: SessionApi, p: Place, cost?: Cost): Promise<Copy> => ({ ...local(p.repo, cost), env: await profiles().auth(p.repo), dir: dirOf(s), roots: p.roots, author: { name: s.callsign, email: s.callsign } });
   const warn = (s: SessionApi, what: string) => (e: unknown) => host.log.warn("memory", { callsign: s.callsign, word: (e as Refusal).word ?? "error", why: `${what} — ${(e as Error).message}` });
 
@@ -182,22 +205,109 @@ export function make(o: { /** адрес репозитория для git; те
     const c = await copyOf(s, g);
     const got = await receive(c, host.signal, { fetched: true });
     if (got.why) host.log.warn("memory", { callsign: s.callsign, word: "stuck", why: `копия не свелась с веткой: ${got.why}` });
-    if (got.at === g.at) return;
-    const diff = await changed(c, g.roots, g.at, got.at, host.signal);
-    const was = diff.map((d) => ({ root: d.root, ...folder(d.was) })), now = diff.map((d) => ({ root: d.root, ...folder(d.now) }));
-    const own = host.harness(s.spec.key) === CLAUDE_HARNESS;
-    const all = (fs: typeof was, kind: "records" | "skills") => fs.flatMap((f) => from(f.root, f[kind]));
-    const text = memoryChanged({
-      was: all(was, "records"), now: all(now, "records"), ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}),
-      // скилы строками — только харнесу, который своих скилов из папки не берёт
-      ...(own ? {} : { skills: { was: all(was, "skills"), now: all(now, "skills") } }),
+    await advance(s, c, got.at);
+  }
+  /** Копия сессии стоит на коммите ветки to: что ветка прошла с того, что сессии дано, уходит ей разницей по её тегам. given — что
+   *  считать данным после этого: свой новый коммит сессии разницей не приходит. */
+  async function advance(s: SessionApi, c: Copy, to: string, given = to): Promise<void> {
+    const g = s.store<Given>().get();
+    if (!g) return;
+    if (to !== g.at) {
+      const diff = await changed(c, g.roots, g.at, to, host.signal);
+      const was = diff.map((d) => ({ root: d.root, ...folder(d.was) })), now = diff.map((d) => ({ root: d.root, ...folder(d.now) }));
+      const own = host.harness(s.spec.key) === CLAUDE_HARNESS;
+      const all = (fs: typeof was, kind: "records" | "skills") => fs.flatMap((f) => from(f.root, f[kind]));
+      const text = memoryChanged({
+        was: all(was, "records"), now: all(now, "records"), ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}),
+        // скилы строками — только харнесу, который своих скилов из папки не берёт
+        ...(own ? {} : { skills: { was: all(was, "skills"), now: all(now, "skills") } }),
+      });
+      if (text) put(s, text, false);
+      host.log.info("memory", { callsign: s.callsign, why: "changed", from: g.at, at: to, told: !!text });
+      // скилы Claude Code берёт из папки копии сам: изменились — «перечитать плагины»
+      const skills = (fs: typeof was) => JSON.stringify(fs.map((f) => f.skills));
+      if (own && skills(was) !== skills(now)) reload(s);
+    }
+    if (given !== g.at) s.store<Given>().update((cur) => cur && { ...cur, at: given });
+  }
+  const reload = (s: SessionApi) => void host.call(sessionCall, { to: s.callsign, method: "reload" }).catch(warn(s, "скилы памяти обновились, сессия не перечитала"));
+
+  /** Слово человека, которое действует на запись сейчас: названо в идущем ходе; ход кончился — на его последнюю запись. */
+  const wordOf = (s: SessionApi, g: Given): Said | undefined => (g.word && (!s.info.turn || s.info.turn.since === g.word.turn) ? { who: g.word.who, words: g.word.words } : undefined);
+
+  /** Ответ автору о его записи — обычным сообщением флота: оно приходит на границе шага, а свободную сессию будит. */
+  const answer = (s: SessionApi, text: string) => void host.call(message, { to: s.callsign, text }).catch(warn(s, "ответ о записи памяти не дошёл автору"));
+
+  /** Судья записи: проверка ядра по каждой папке копии; первый отказ — отказ, замечания и исходы складываются. Словари видов и
+   *  тегов — у папки проекта, из его определения; общая папка флота словарей не несёт. */
+  async function judge(s: SessionApi, g: Given, c: Copy, w: Writing, word: Said | undefined): Promise<Verdict> {
+    const def = (await within(host.call(factoryGet, { project: s.spec.project! }), READ_MS, "служба фабрики не ответила в предел", host.clock)).factory?.def;
+    const types = def?.kinds.map((k) => k.name) ?? [], tags = def?.tags.map((t) => t.name) ?? [];
+    const writes = profiles().writes(s.spec.model), yes = await agreed(c, g.roots, host.clock.now() - WEEK_MS, host.signal);
+    const all: Passed = { ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] };
+    for (const f of w.folders) {
+      const project = f.root === g.roots.at(-1);
+      const v = check({ was: f.was, now: f.now, paths: f.paths, removed: f.removed, writes, agreed: yes, ...(word ? { word } : {}), ...(project && types.length ? { types } : {}), ...(project && tags.length ? { tags } : {}) });
+      if (!v.ok) return { ok: false, refusal: { word: v.refusal.word, why: f.root ? `папка ${f.root}: ${v.refusal.why}` : v.refusal.why } };
+      const at = <T extends { path: string }>(x: T): T => ({ ...x, path: f.root ? `${f.root}/${x.path}` : x.path });
+      all.notes.push(...v.notes.map(at)); all.fixed.push(...v.fixed.map(at)); all.dropped.push(...v.dropped.map(at)); all.asked.push(...v.asked.map(at)); all.broken.push(...v.broken.map(at));
+    }
+    return all;
+  }
+
+  /** Запись копии сессии в ветку — в очередь клона. again — идти в ветку и без новых правок: названо слово человека, а коммит ждёт в копии. */
+  function wrote(s: SessionApi, again = false): void {
+    const g = s.store<Given>().get();
+    if (!s.spec.memory || !g || (writing.has(s.callsign) && !again)) return;
+    writing.add(s.callsign);
+    void inLine(g.repo, () => (writing.delete(s.callsign), save(s, again))).catch(warn(s, "запись копии в ветку не прошла"));
+  }
+  async function save(s: SessionApi, again: boolean): Promise<void> {
+    const g = s.store<Given>().get();
+    if (!g || !existsSync(dirOf(s))) return;
+    const t0 = host.clock.now(), word = wordOf(s, g);
+    let git = 0, paths: string[] = [];
+    const c: Copy = { ...(await copyOf(s, g)), ran: () => void git++ };
+    const r = await write(c, {
+      message: (changed) => commitWords({ by: s.callsign, paths: changed, roots: g.roots, ...(word ? { word } : {}) }),
+      judge: (w) => (paths = w.folders.flatMap((f) => f.paths.map((p) => (f.root ? `${f.root}/${p}` : p))), judge(s, g, c, w, word)),
+      signal: host.signal, held: !!g.held, again: again || g.held === "race",
     });
-    s.store<Given>().set({ ...g, at: got.at });
-    if (text) put(s, text, false);
-    host.log.info("memory", { callsign: s.callsign, why: "changed", from: g.at, at: got.at, told: !!text });
-    // скилы Claude Code берёт из папки копии сам: изменились — «перечитать плагины»
-    const skills = (fs: typeof was) => JSON.stringify(fs.map((f) => f.skills));
-    if (own && skills(was) !== skills(now)) void host.call(sessionCall, { to: s.callsign, method: "reload" }).catch(warn(s, "скилы памяти обновились, сессия не перечитала"));
+    const set = (p: Partial<Given>) => s.store<Given>().update((cur) => cur && { ...cur, ...p });
+    // копия свелась с веткой: что ветка прошла без этой сессии, она получает разницей; свой коммит — нет
+    if (r.state !== "conflict" && r.base) await advance(s, c, r.base, r.state === "sent" ? r.commit : r.base);
+    if (r.state === "clean") {
+      if (r.base) set({ held: undefined, torn: undefined });
+      return;
+    }
+    host.log.info("memory", { callsign: s.callsign, why: "write", state: r.state, git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit, notes: (r.verdict as Passed).notes.length } : {}), ...(r.state === "refused" && !r.verdict.ok ? { word: r.verdict.refusal.word } : {}), ...(word ? { by: word.who } : {}) });
+    if (r.state === "conflict") {
+      // метки в тех же файлах, что и в прошлый раз, — сессии уже сказано: копия изменена, пока она их не уберёт
+      if (g.torn === r.why) return;
+      return set({ torn: r.why }), answer(s, `Запись памяти не ушла в ветку: ${r.why}. Пути — от корня копии ${dirOf(s)}.`);
+    }
+    if (r.state === "race") return set({ held: "race" }), answer(s, `Запись памяти: ${r.why}.`);
+    if (r.state === "refused") return set({ held: "refused" }), answer(s, `Запись памяти не принята и в ветку не ушла: ${r.verdict.ok ? "" : r.verdict.refusal.why}`);
+    const v = r.verdict as Passed;
+    set({ held: undefined, torn: undefined });
+    if (host.harness(s.spec.key) === CLAUDE_HARNESS && paths.some((p) => g.roots.some((root) => p.startsWith(`${root}/skills/`)))) reload(s);
+    if (v.notes.length) answer(s, `Запись памяти принята (${r.commit.slice(0, 8)}), к ней замечания:\n${v.notes.map((n) => `- ${n.sign} · ${n.path}${n.section ? ` · ${n.section}` : ""}: ${n.text}`).join("\n")}`);
+    // о новом коммите — службе: она шлёт машинам флота «изменилось»; не дошло — машины получат ветку на восстановлении связи
+    void host.call(memoryPushed, { repo: g.repo, commit: r.commit, base: r.base, project: s.spec.project!, by: s.callsign, ...(word ? { word } : {}), paths, fixed: v.fixed, dropped: v.dropped, asked: v.asked, broken: v.broken }).catch(warn(s, "служба не узнала о новом коммите памяти"));
+  }
+
+  /** Запись разговора: вызов, который мог изменить копию (команда оболочки; правка файла в папке копии), — после его результата
+   *  копия идёт в ветку; конец хода — тоже: правку мог сделать и инструмент без общего рода. */
+  function seen(s: SessionApi, r: TalkRecord): void {
+    if (r.kind === "out") {
+      const mine = r.parts.filter((p) => p.t === "call" && (p.kind === "command" || (p.kind === "edit" && typeof p.input.path === "string" && low(resolve(s.info.cwd, p.input.path)).startsWith(low(dirOf(s) + sep)))));
+      if (mine.length) calls.set(s.callsign, new Set([...(calls.get(s.callsign) ?? []), ...mine.map((p) => (p as { id: string }).id)]));
+    } else if (r.kind === "tool") {
+      if (calls.get(s.callsign)?.delete(r.id)) wrote(s);
+    } else if (r.kind === "end") {
+      calls.delete(s.callsign);
+      wrote(s);
+    }
   }
 
   /** Сигнал о ветке: живые сессии на памяти этого репозитория (не назван — любого) получают правки по очереди клона. */
@@ -279,14 +389,16 @@ export function make(o: { /** адрес репозитория для git; те
         texts.delete(s.callsign);
         if (text !== undefined) {
           put(s, text, true);
-          host.log.info("memory", { callsign: s.callsign, why: "start", at: g?.at });
+          host.log.info("memory", { callsign: s.callsign, why: "start", at: g?.at, dir: dirOf(s) });
         }
         // процесс пережил подмену Host: что ветка прошла за это время, сессия получает разницей
         else if (g) news(s, g.repo);
       },
       // контекст модели начат заново — сжатие или очистка: о них говорит запись разговора
       record(s, r) {
-        if (s.spec.memory && r.kind === "mark" && (r.what === "compact" || r.what === "clear")) again(s, r.what);
+        if (!s.spec.memory) return;
+        if (r.kind === "mark" && (r.what === "compact" || r.what === "clear")) again(s, r.what);
+        else seen(s, r);
       },
       changed(c) {
         if (c.kind === "memory") refresh(c.name);
@@ -297,10 +409,32 @@ export function make(o: { /** адрес репозитория для git; те
       },
       removed(callsign) {
         texts.delete(callsign);
+        calls.delete(callsign);
         const c = copies.get(callsign);
         if (!c) return;
         copies.delete(callsign);
         void discard(c).catch((e: unknown) => host.log.warn("memory", { callsign, why: `копия памяти не убрана — ${(e as Error).message}`, dir: c.dir }));
+      },
+    },
+    requests: {
+      /** Слово человека для записей этого хода: его сообщение взято в идущий ход — слова из него самого; сказано другой сессии
+       *  проекта — ссылку сверяет служба по истории флота. Коммит, которому судья отказал без слова, идёт в ветку заново. */
+      async "memory.word"({ to, at }: { to: string; at?: { session: string; id: string } }, ctx: Ctx): Promise<Said> {
+        if (ctx.from !== to) throw new Refusal("not_self", `${to}: слово человека для своей записи называет сама сессия — to должен быть твоим позывным (${ctx.from})`);
+        const s = host.session(to)!, g = s.store<Given>().get(), turn = s.info.turn;
+        if (!s.spec.memory || !g) throw new Refusal("no_memory", `${to}: сессия не на памяти проекта — у неё нет ключа memory`);
+        let said: Said;
+        if (at) said = await host.call(talkWord, { project: s.spec.project!, at });
+        else {
+          const spoken = turn ? host.module<ChatApi>("host-chat")?.word(to) : null;
+          if (!spoken) throw new Refusal("no_word", "в идущий ход не взято сообщение человека: закреплённое меняет его слово. Сказал он другой сессии — at: {session, id} его сообщения; иначе предложи замену секцией 🟡 — она будет ждать слова");
+          said = { who: personOf(spoken.who) ?? spoken.who, words: spoken.words };
+        }
+        if (!turn) throw new Refusal("no_word", "слово человека называют в ходе, который пишет память: хода сейчас нет");
+        s.store<Given>().set({ ...g, word: { ...said, turn: turn.since } });
+        host.log.info("memory", { callsign: to, why: "word", by: said.who, ...(at ? { cited: `${at.session}/${at.id}` } : {}) });
+        if (g.held === "refused") wrote(s, true);
+        return said;
       },
     },
     /** Идущие операции git снимает сигнал остановки Host: здесь — дождаться их конца. */

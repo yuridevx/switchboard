@@ -25,19 +25,19 @@ function killTree(pid: number) {
 }
 
 /** git в папке cwd с окружением env; limit — предел одной команды, мс; signal снимает идущую и все следующие. */
-export function runner(o: { cwd: string; env: Record<string, string>; limit: number; signal?: AbortSignal; /** процесс git запущен */ seen?: () => void }): Run {
+export function runner(o: { cwd: string; env: Record<string, string>; limit: number; signal?: AbortSignal; /** каждая запущенная команда */ ran?: (op: string) => void }): Run {
   const run = (args: string[], input?: string) =>
     new Promise<Ran>((done, fail) => {
       const op = `git ${args[0]}`;
       const late = AbortSignal.timeout(o.limit), stop = AbortSignal.any(o.signal ? [o.signal, late] : [late]);
       const stopped = () => new GitError(op, late.aborted ? `не ответил за ${o.limit / 1000} с` : "снят");
       if (stop.aborted) return fail(stopped());
+      o.ran?.(op);
       // вывод git читается разбором: язык сообщений — один; вопросов в терминал нет
       const child = spawn("git", ["-c", "credential.interactive=never", ...args], {
         cwd: o.cwd, env: { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true", ...o.env },
         detached: process.platform !== "win32", windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
       });
-      o.seen?.();
       const out: Buffer[] = [], err: Buffer[] = [];
       const kill = () => child.pid !== undefined && killTree(child.pid);
       stop.addEventListener("abort", kill, { once: true });

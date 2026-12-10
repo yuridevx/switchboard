@@ -1,6 +1,6 @@
 // История — ClickHouse: записи разговоров и строки журналов машин. Машина шлёт свои файлы пачками с места остановки; расход считается
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
-import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, machineOf, personOf, Refusal, TALK_FILE, TalkRecord, type LogLine, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
+import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, talkWord, machineOf, personOf, Refusal, CALL_MS, within, TALK_FILE, TalkRecord, type LogLine, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import { type Env, type Module, changed, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 
@@ -103,6 +103,15 @@ export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { sess
   const r = JSON.parse(row.data) as { from?: string; text: string };
   const who = personOf(r.from ?? "");
   return who ? { who, words: r.text } : null;
+}
+
+/** Слово человека по ссылке на его сообщение — одна сверка на флот: сессия ссылки стоит в проекте project, и запись её разговора
+ *  с этим номером есть в истории. Кто и что сказал — из записи, а не из вызова. Не сошлось — отказ no_word. */
+export async function cited(c: { env: Env; fetch: typeof fetch; fleet: string }, sessions: Array<{ callsign: string; spec: { project?: string | null } }>, project: string, at: { session: string; id: string }): Promise<{ who: string; words: string }> {
+  if (sessions.find((s) => s.callsign === at.session)?.spec.project !== project) throw new Refusal("no_word", `сессии ${at.session} в этом проекте нет: слово человека принимается из разговора сессии того же проекта. Предложи замену — она будет ждать слова`);
+  const said = await spoken(c.env, c.fetch, c.fleet, at);
+  if (!said) throw new Refusal("no_word", `в истории флота нет сообщения человека с номером ${at.id} в разговоре сессии ${at.session}: закреплённое меняет его слово. Предложи замену — она будет ждать слова`);
+  return said;
 }
 
 /** Беды сессии за время отрезка: строки журнала машины о ней уровня warn и error. Беда встаёт за записью, после которой пришла; в таблице разговоров её нет.
@@ -317,6 +326,8 @@ export const analytics: Module = {
         throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
       }
     }),
+
+    handle(talkWord, async (i, ctx) => cited(ctx, await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии"), i.project, i.at)),
 
     /** Каталог разговоров и поиск слов по ним — из истории. Слово ищется в тексте записей; у найденного разговора — первая запись со словом. */
     handle(talkFind, async (i, ctx) => {

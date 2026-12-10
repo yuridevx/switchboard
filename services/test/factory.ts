@@ -26,7 +26,7 @@ export async function factoryFleet(file: DefFile, env?: Partial<Env>): Promise<S
     const path = new URL(url).pathname;
     if (path === "/app-manifests/code123/conversions") return Response.json({ id: 42, slug: "switchboard-test", owner: { login: "team" }, pem: key, webhook_secret: WEBHOOK_SECRET });
     if (path === "/repos/team/roles/installation") return Response.json({ id: 5 });
-    if (path === "/app/installations/5/access_tokens") return Response.json({ token: "ghs_token", expires_at: "2027-01-01T00:00:00Z" });
+    if (path === "/app/installations/5/access_tokens") return Response.json({ token: "ghs_token", expires_at: new Date(Date.now() + 3_600_000).toISOString() });
     if (path === "/repos/team/roles/commits/HEAD") return Response.json({ sha: file.sha });
     if (path === `/repos/team/roles/contents/${file.dir ? file.dir + "/" : ""}factory.json`) return file.text ? Response.json({ content: Buffer.from(file.text).toString("base64"), encoding: "base64" }) : new Response("{}", { status: 404 });
     if (path.startsWith("/repos/team/roles/contents/")) return new Response("{}", { status: 404 });
