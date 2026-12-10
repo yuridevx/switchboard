@@ -4,8 +4,10 @@
 #   после неё на самом тестовом флоте идут швы — проверки, чьё свойство требует настоящей службы (модель, аккаунты, хранилище, уведомления);
 #   выбор делает сам список (tools/fleet/list.mjs, слово «флот»). Красный шов — находка, метку не держит.
 #   Весь список на тестовом флоте — ручным запуском: gh workflow run deploy.yml -f fleet=test -f list=весь
-# Прод — только ручным запуском по слову человека: идёт ровно коммит fleet/test; зелёная проверка прода двигает fleet/prod.
-#   gh workflow run deploy.yml -f fleet=prod
+# Прод — только ручным запуском по решению совета: идёт ровно названный коммит — тот, что одобрен; он обязан стоять на fleet/test
+#   (сама метка или её предок), иначе отказ словом до выкладки. Метка fleet/test за время совета может уйти вперёд — её не берём.
+#   Зелёная проверка прода двигает fleet/prod.
+#   gh workflow run deploy.yml -f fleet=prod -f commit=<одобренный коммит>
 # Что где стоит, видно в git: git log origin/fleet/prod..origin/fleet/test — уйдёт в прод; origin/fleet/test..origin/main — ещё проверяется.
 # Путь у обоих флотов один — одна работа; отличаются только настройки флота и коммит.
 name: deploy
@@ -24,6 +26,9 @@ on:
         type: choice
         options: [швы, весь]
         default: швы
+      commit:
+        description: прод — одобренный коммит (стоит на fleet/test)
+        type: string
 
 permissions:
   contents: write
@@ -42,10 +47,21 @@ jobs:
       FLEET: ${{ inputs.fleet || 'test' }}
       SB2_ENV: ${{ inputs.fleet == 'prod' && 'prod' || '' }}
     steps:
-      # на прод идёт ровно то, что выложено на тест
+      # проду нужна история fleet/test: по ней сверяется названный коммит
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.fleet == 'prod' && 'fleet/test' || github.sha }}
+          fetch-depth: ${{ inputs.fleet == 'prod' && '0' || '1' }}
+      # на прод идёт ровно названный коммит, и только выложенный на тест: метка fleet/test или её предок
+      - name: прод — названный коммит
+        if: inputs.fleet == 'prod'
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          [ -n "$COMMIT" ] || { echo "::error::выкладка прода: коммит не назван — запуск с -f commit=<одобренный коммит>"; exit 1; }
+          sha=$(git rev-parse --verify --quiet "$COMMIT^{commit}") || { echo "::error::выкладка прода: коммит $COMMIT не найден"; exit 1; }
+          git merge-base --is-ancestor "$sha" HEAD || { echo "::error::выкладка прода: коммит $sha не стоит на fleet/test ($(git rev-parse HEAD))"; exit 1; }
+          git checkout --detach "$sha"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
