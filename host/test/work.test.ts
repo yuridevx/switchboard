@@ -421,6 +421,7 @@ describe("дать работу сессии", () => {
     st.clock.advance(25_000);
     expect((await leaving).back).toMatch(/^Сессия не убрана: не удалось узнать, есть ли у тебя тикеты в работе, — /);
     expect(s.rec.after).toBeUndefined();
+    expect(st.clock.now() - t0).toBeLessThan(30_000);
     // обычный конец хода, второй подряд, два тикета, на «стоп» службы молчат: срок шагов общий — точка отвечает раньше своего предела
     ticketsAre(st, { id: "site-5", state: "work", session: "dev@laptop" }, { id: "site-6", state: "work", session: "dev@laptop" });
     st.services.handlers["ticket.set"] = () => silent;
