@@ -21,6 +21,10 @@ export interface Env {
   CALL_MS?: string;
 }
 
+/** Ответ об отпечатке кода — один у Worker'а и у обоих объектов: каждый говорит за код, которым отвечает сам. После выкладки объект ещё
+ *  минуты идёт прежним кодом, когда Worker уже новый, — выкладка ждёт, пока новый отпечаток назовут все. */
+export const health = (env: Env): Response => Response.json({ ok: true, part: "platform", digest: env.DIGEST });
+
 /** Соединение, которое не представилось за это время, закрывается. */
 export const HELLO_MS = 10_000;
 

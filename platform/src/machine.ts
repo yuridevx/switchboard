@@ -2,7 +2,7 @@
 // в хранилище — только будильник сверки молчания.
 import { DurableObject } from "cloudflare:workers";
 import { CALL_MS, contract, deliverTo, fail, PING_MS, type Frame, hello, isReply, kindOf, machineAddr, machineHello, machineOf, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
-import { type Card, cardOf, type Drop, type Env, fleetStub, helloLimit, log, machineStub, send, shut } from "./env.ts";
+import { type Card, cardOf, type Drop, type Env, fleetStub, health, helloLimit, log, machineStub, send, shut } from "./env.ts";
 
 type Live = Extract<Card, { kid: string }>;
 type Waiting = { resolve: (r: Reply) => void; role: "host" | "keeper"; timer: ReturnType<typeof setTimeout> };
@@ -178,7 +178,8 @@ export class MachineObject extends DurableObject<Env> {
   }
 
   override async fetch(request: Request): Promise<Response> {
-    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("нужен WebSocket", { status: 426 });
+    // без подъёма до WebSocket объект называет отпечаток своего кода: так выкладка видит, что он уже отвечает новым
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return health(this.env);
     const [, , fleet, machine] = new URL(request.url).pathname.split("/");
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
