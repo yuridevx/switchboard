@@ -9,9 +9,10 @@ export type Line = { level: "info" | "warn" | "error"; msg: string; why: string;
 /** Вид сообщения: type, у системного — «system:subtype». */
 export const kindOf = (m: Msg): string => (m.type === "system" ? `system:${m.subtype}` : String(m.type));
 
-const first = (v: unknown) => String(v ?? "").split("\n")[0]!;
 /** Вывод хука и текст ошибки в строке журнала — не длиннее. */
 const SAID_MAX = 300;
+/** Первая строка чужого текста, не длиннее SAID_MAX: однострочный JSON ошибки целиком в журнал и ленту не идёт. */
+const first = (v: unknown) => String(v ?? "").split("\n")[0]!.slice(0, SAID_MAX);
 /** Пределы хода, о которых SDK говорит видом итога без текста. */
 const TURN_LIMITS: Record<string, string> = { error_max_turns: "предел шагов", error_max_budget_usd: "предел бюджета", error_max_structured_output_retries: "предел повторов ответа" };
 const DISK: Record<string, string> = { ENOSPC: "диск полон", EDQUOT: "квота диска выбрана" };

@@ -147,6 +147,18 @@ describe("запись разговора", () => {
     expect(talk(st)).toMatchObject([{ kind: "end", stop: "error", why: "API Error: 429 лимит выбран" }, { kind: "end", stop: "error", why: "error_max_budget_usd" }]);
   });
 
+  // чьё: совет по выкладке прода 10 дек. — причина конца хода шла без предела длины: однострочный JSON ошибки провайдера уходил в запись и в ленту целиком
+  it("причина конца хода не длиннее 300 знаков: однострочный текст итога длиннее предела обрезан, короткая причина не меняется", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site");
+    const p = st.proc("site@laptop");
+    const long = `API Error: 400 {"type":"error","error":{"message":"${"x".repeat(900)}"}}`;
+    p.send({ type: "result", subtype: "success", is_error: true, result: long, session_id: "s" });
+    p.send({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["провайдер отказал"], session_id: "s" });
+    await until(() => talk(st!).length === 2, "концы ходов записаны");
+    expect(talk(st)).toMatchObject([{ kind: "end", stop: "error", why: long.slice(0, 300) }, { kind: "end", stop: "error", why: "провайдер отказал" }]);
+  });
+
   // чьё: факт — коробка CI, прогон 47270766285, разговор talk-175b34: сообщение «сейчас» пришло процессу, когда он уже начал следующий ход
   // из своей очереди; процесс снял этот ход сам, итог — error_during_execution с terminal_reason aborted_streaming и текстом [ede_diagnostic]
   it("ход, снятый самим процессом ради сообщения «сейчас», кончается «прерван»: прерывание называет итог, а не счёт запросов ядра", async () => {

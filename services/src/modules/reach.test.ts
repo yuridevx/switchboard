@@ -70,6 +70,19 @@ describe("связь с людьми: веб-пуш", () => {
     expect(logged.find((l) => l.includes("пуш не принят"))).toContain("push subscription has unsubscribed or expired.");
   });
 
+  it("переподписка того же пропуска с новым адресом заменяет прежнюю запись; подписка другого пропуска того же человека остаётся", async () => {
+    // чьё: решение разбора 10 дек. (находка совета о выкладке): прежняя запись убирается при переподписке, а не на отказ подписи
+    const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
+    await s.ask("reach.subscribe", await subscription("https://push.example/sub/other"), "kolegm");
+    await s.ask("reach.subscribe", await subscription("https://push.example/sub/1"), "koleg1");
+    const { id } = (await s.ask("reach.subscribe", await subscription("https://push.example/sub/2"), "koleg1")).result as { id: string };
+    const rows = await devices(s, "koleg1");
+    expect(rows.filter((x) => x.kid === "koleg1").map((x) => x.id)).toEqual([id]);
+    expect(rows.filter((x) => x.kid === "kolegm")).toHaveLength(1);
+    await s.ask("reach.send", { ...NOTE, to: "~oleg@example.com" }, "klaptop");
+    expect(s.seen.net.map((n) => n.url).sort()).toEqual(["https://push.example/sub/2", "https://push.example/sub/other"]);
+  });
+
   it("пропуск отозван — подписка не получает и убирается", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
     await s.ask("reach.subscribe", await subscription(), "kanya1");

@@ -102,6 +102,23 @@ describe("беды Claude — одна таблица на машине", () => 
     expect(why("важное уведомление Claude")).toBe("Stop hook error occurred · ctrl+o to see");
     // обычный ход и обычные сообщения — не беда
     expect(troubles({ type: "result", subtype: "success", is_error: false, result: "готово" })).toEqual([]);
+  });
+
+  // чьё: совет по выкладке прода 10 дек. (сборка 90) — предел длины получила только причина конца хода, остальные чужие тексты шли целиком
+  it("длинный однострочный чужой текст в строке беды — не длиннее 300 знаков; короткий не меняется", () => {
+    const long = JSON.stringify({ error: "x".repeat(900) });
+    const said = (m: Record<string, unknown>, text: string) => {
+      const why = troubles(m)[0]!.why;
+      return why.slice(why.indexOf(text.slice(0, 20)));
+    };
+    for (const text of [long, "коротко"]) {
+      const want = text.slice(0, 300);
+      expect(said({ type: "system", subtype: "status", compact_result: "failed", compact_error: text }, text)).toBe(want);
+      expect(said({ type: "auth_status", error: text }, text)).toBe(want);
+      expect(said({ type: "system", subtype: "plugin_install", status: "failed", error: text }, text)).toBe(want);
+      expect(said({ type: "system", subtype: "permission_denied", tool_name: "Bash", decision_reason: text }, text)).toBe(want);
+      expect(said({ type: "system", subtype: "mirror_error", error: text }, text)).toBe(want);
+    }
     expect(troubles({ type: "system", subtype: "notification", text: "к сведению", priority: "low" })).toEqual([]);
     expect(troubles({ type: "system", subtype: "hook_response", hook_name: "Stop", outcome: "success", exit_code: 0 })).toEqual([]);
   });
