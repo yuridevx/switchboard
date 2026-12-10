@@ -147,6 +147,12 @@ describe("наблюдение: оповещения о машине и сесс
     expect(pushes(s)).toBe(1);
     // тот же уход — молчит
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
+    // чьё: тикет 10 дек. («machine.offline повторяется каждые 30 минут сутками»): уход длится — второго оповещения нет и через час
+    const real = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real + 61 * 60_000);
+    expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
+    clock.mockRestore();
+    expect(pushes(s)).toBe(1);
     // ушла заново — новая причина
     s.machines[3]!.since = Date.now() - 6 * 60_000;
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(1);
