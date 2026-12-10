@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
-import { ALONE, answerOf, dropTicket, Failed, kit, textOf } from "./harness.mjs";
+import { ALONE, answerOf, dropTicket, Failed, kit, Refused, textOf } from "./harness.mjs";
 import { causes } from "./steps.mjs";
 import { parse, say, tool, turn as script } from "./turn.mjs";
 
@@ -513,6 +513,39 @@ test("слово причины «провайдер» — по строкам �
   assert.match(calm.out[0], /^✗ инструменты флота · причина не установлена · ждал: итог хода/);
   assert.equal(calm.lines.at(-1).cause, "причина не установлена");
   assert.equal(calm.cases[0].cause, "причина не установлена");
+});
+
+// чьё: факт 9 дек. 2026 — три выкладки на дев-флот красные (прогоны 48330771353, 48330853144, 48335162010): аккаунты проекта горячие,
+// посредник отказал вызовам «429 no_account», все 17 красных шагов — «причина не установлена», то есть стоп выкладки на прод при верном продукте
+test("слово причины «окружение» — годных аккаунтов нет: строка account.wait журнала своей сессии либо слово no_account в отказе шага; старше 5xx; итог считает его отдельно", async () => {
+  const cs = "eng-abc123@m1", why = "аккаунты проекта горячие, до 14:30";
+  const wait = (callsign = cs) => ({ t: 0, part: "host", level: "warn", msg: "account.wait", callsign, wait: 1, why });
+  const call = (status) => ({ t: 0, part: "host", level: "warn", msg: "call", callsign: cs, status });
+  const run = async (journal, fn = (_t, x) => x.turn("пиши")) => {
+    const s = stand({ mode: "never", journal });
+    await s.finish(s.t.run(async (t) => {
+      const x = await t.session({ name: "eng" });
+      await t.step("инструменты флота", () => fn(t, x));
+    }), 5000);
+    return s;
+  };
+  const hot = await run([wait()]);
+  assert.match(hot.out[0], /^✗ инструменты флота · окружение \(аккаунты: аккаунты проекта горячие, до 14:30\) · ждал: итог хода eng-abc123@m1/);
+  assert.equal(hot.cases[0].cause, `окружение (аккаунты: ${why})`);
+  assert.equal(hot.sent("machine.journal").length, 1); // то же одно чтение журнала, что у «провайдера»
+  // вызов до провайдера не дошёл: «окружение» старше 5xx того же шага
+  const both = await run([call(503), wait()]);
+  assert.equal(both.lines.at(-1).cause, `окружение (аккаунты: ${why})`);
+  // строки нет или она чужой сессии — причина не установлена
+  const calm = await run([wait("чужая@m1")]);
+  assert.equal(calm.lines.at(-1).cause, "причина не установлена");
+  // отказ шага сам несёт слово посредника (смена модели): тот же признак, строки журнала нет
+  const refused = await run([], () => { throw new Refused("session.update", "model_refused", "box-2: 429 no_account: аккаунты проекта горячие, до 14:30"); });
+  assert.equal(refused.lines.at(-1).cause, "окружение (аккаунты)");
+  // упавшее утверждение остаётся утверждением
+  const own = await run([wait()], () => { throw new Failed("в ответе no_account"); });
+  assert.equal(own.lines.at(-1).cause, "утверждение");
+  assert.equal(causes([hot, both, calm, refused, own].flatMap((s) => s.lines)), "окружение 3 · причина не установлена 1 · утверждение 1");
 });
 
 // чьё: дизайн «Правило живых проверок», правило 2; факт 4 дек. — «база сайта одна»: после отказа not_owner настоящая модель задала вопрос

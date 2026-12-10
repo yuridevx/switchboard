@@ -144,7 +144,7 @@ export class Failed extends AssertionError {
 }
 /** Слова причины красного шага — их ставит обвязка по тому, что видит сама: конец хода, журнал машины, своё упавшее утверждение.
  *  «Проверка» или «продукт» — вердикт разбора: упавшее утверждение бывает и тем, и другим. */
-export const REFUSED = "модель отказала", PROVIDER = "провайдер", ASSERTED = "утверждение";
+export const REFUSED = "модель отказала", PROVIDER = "провайдер", ENVIRONMENT = "окружение", ASSERTED = "утверждение";
 const STOP = Symbol("первый красный шаг останавливает проверку");
 const OVER = Symbol("бюджет вышел");
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) };
@@ -647,10 +647,10 @@ export function kit(o) {
     };
     const tail = (all) => all.filter(isRecord).slice(-8).map((r) => ({ seq: r.seq, kind: r.kind, ...(r.id ? { id: r.id } : {}), text: String(r.text ?? r.why ?? textOf([r])).slice(0, 160) }));
     // слово причины ещё не названо (ожидание вышло за бюджет, ход оборвала ошибка): одно чтение журнала машины на свою сессию —
-    // строки вызовов модели с ответом 5xx за время шага. Текст ответа ради причины не разбирается
+    // строки вызовов модели с ответом 5xx и строки «годных аккаунтов нет» (account.wait) за время шага. Текст ответа ради причины не разбирается
     const codes = fallen.cause ? [] : Promise.all(mine.map(async (cs) => {
       const j = await raw("machine.journal", { to: cs.slice(cs.indexOf("@")), session: cs, level: "warn", since: fallen.from, limit: 200 });
-      return j.ok ? j.result.lines.filter((l) => l.msg === "call" && l.status >= 500).map((l) => l.status) : [];
+      return j.ok ? j.result.lines.filter((l) => l.msg === "account.wait" || (l.msg === "call" && l.status >= 500)) : [];
     }));
     const read = Promise.all([
       Promise.all(mine.map(async (cs) => {
@@ -667,9 +667,14 @@ export function kit(o) {
     const got = await Promise.race([read, late]).catch((e) => [[{ error: String(e?.message ?? e).split("\n")[0] }], ""]);
     clock.clearTimeout(limit);
     const [sessions, pagesAt, failed = []] = got ?? [[{ error: `чтения дела не ответили за ${CASE_MS / 1000} с` }], ""];
-    const status = [...new Set(failed.flat())].sort();
+    const lines = failed.flat();
+    const status = [...new Set(lines.filter((l) => l.msg === "call").map((l) => l.status))].sort();
     // шаг не дождался своего (не утверждение): отказ инструмента в разговоре его сессии — в причину; утверждение свой отказ называет само
     if (!fallen.cause) for (const x of sessions) if (x.refusal) fallen.why += ` · ${x.refusal}`;
+    // годных аккаунтов нет — вызов до провайдера не дошёл: признак — строка account.wait журнала либо слово отказа посредника no_account
+    // в причине шага; он старше ответов 5xx
+    const wait = lines.find((l) => l.msg === "account.wait");
+    if (!fallen.cause && (wait || /\bno_account\b/.test(fallen.why))) fallen.cause = `${ENVIRONMENT} (аккаунты${wait?.why ? `: ${String(wait.why).slice(0, 80)}` : ""})`;
     fallen.cause ??= status.length ? `${PROVIDER} (${status.join(", ")})` : UNKNOWN;
     leave({ check: o.title, tag, fleet: o.fleet, base: o.base, machines: [o.machine, o.second].filter(Boolean), ...fallen, sessions, pages: pagesAt });
   }
