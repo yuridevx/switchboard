@@ -15,6 +15,8 @@ export function inGoal(value: number, goal: string): boolean {
   const t = Number(n!.replace(",", "."));
   return op === ">" ? value > t : op === "<" ? value < t : op === "=" ? value === t : op === "<=" || op === "≤" ? value <= t : value >= t;
 }
+/** Единица цели словами — то, что стоит после порога: «≥ 60 %» → «%»; нет её — пусто. Значение числа читают с той же единицей. */
+export const goalUnit = (goal: string): string => goal.replace(GOAL, "").trim();
 /** Ссылка тикета на число книги — она же ключ тикета об уходе числа от цели. Тикет с такой ссылкой закрывает книга, когда число в цели. */
 export const numberLink = (name: string): string => `number:${name}`;
 

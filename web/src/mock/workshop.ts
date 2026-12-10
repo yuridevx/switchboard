@@ -1,7 +1,8 @@
 // Мок флота — «Мастерская»: проект «Арена» ведёт мастерская. Три доски с тикетами во всех состояниях и исходах:
 // свободные, срочный, взятые, со счётчиком повторов события, закрытые четырьмя исходами. Панель работы: работники ролей с фразой «сейчас»,
-// роль без сессии и сессия вне ролей, которая держит тикет. Только чтение: страница ничего не меняет.
-import { type boardGet, HUMAN, type OutputOf, type PanelRow, type panelGet, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
+// роль без сессии и сессия вне ролей, которая держит тикет. Книга: числа в цели и вне цели, с тикетом и без, мера-команда и число, чья база
+// не отвечает, — у него прошлый снимок. Только чтение: страница ничего не меняет.
+import { type boardGet, type bookGet, HUMAN, type OutputOf, type PanelRow, type panelGet, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
@@ -86,18 +87,40 @@ export function workshopHandlers(c: MockCtx): H {
   const def: WorkshopDef = {
     project: WORKSHOP_PROJECT,
     roles: {
-      "move-owner": role("Хозяин движения", "Число «время впустую»; доска проблем не стареет", ["problems", "perf"]),
-      "crowd-owner": role("Хозяин боя с толпой", "Атака в толпе и смертей в час", ["problems", "perf"]),
-      coder: role("Кодер", "Берёт тикеты кода с доски проблем, доводит до слияния", ["problems"], { model: "claude-fable-5-2", size: 2 }),
-      build: role("Сборка", "Сборка доходит до всех окон фермы", ["perf"]),
+      "move-owner": role("Хозяин движения", "Число «время впустую»; доска проблем не стареет", ["problems", "perf"], { tags: ["бот", "движение"], memory: true, wake: { every: "30m", pr: true, hook: "game", numbers: ["idle-share", "urgent-free"] } }),
+      "crowd-owner": role("Хозяин боя с толпой", "Атака в толпе и смертей в час", ["problems", "perf"], { tags: ["бот", "бой"], memory: true, wake: { every: "30m", pr: true, numbers: ["crowd-deaths"] } }),
+      coder: role("Кодер", "Берёт тикеты кода с доски проблем, доводит до слияния", ["problems"], { model: "claude-fable-5-2", size: 2, tags: ["бот"], wake: { every: "15m", pr: true } }),
+      build: role("Сборка", "Сборка доходит до всех окон фермы", ["perf"], { tags: ["бот", "сборка"], wake: { every: "1h", numbers: ["windows-play"] } }),
     },
     boards: {
       problems: { title: "Проблемы", about: "Что болит: симптом, где, сколько раз", owner: "move-owner" },
       perf: { title: "Перформанс", about: "Числа книги, ушедшие от цели", owner: "crowd-owner" },
       human: { title: "Ждёт вас", about: "Вопросы и решения человеку", owner: HUMAN },
     },
-    numbers: {}, connections: {}, kinds: [], places: [], tags: [],
+    numbers: {
+      "crowd-attack": { title: "Атака в толпе, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-attack.sql", goal: "≥ 60 %", every: "30m" },
+      "crowd-deaths": { title: "Смертей в час, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-deaths.sql", goal: "≤ 7,7", every: "30m", board: "perf" },
+      "door-stuck": { title: "Остановки у двери арены за сутки", owner: "move-owner", from: "game", query: "numbers/door-stuck.sql", goal: "= 0", every: "30m" },
+      "idle-share": { title: "Время впустую", owner: "move-owner", from: "game", query: "numbers/idle-share.sql", goal: "≤ 10 %", every: "30m" },
+      "windows-play": { title: "Окна играют", owner: "build", check: { at: M, run: "node tools/windows.mjs", for: "2m" }, goal: "≥ 95 %", every: "1h", board: "perf" },
+      "urgent-free": { title: "Срочные без хозяина на доске проблем", owner: "move-owner", from: "fleet", query: "numbers/urgent-free.sql", goal: "= 0", every: "15m" },
+      "take-time": { title: "Свободен → взят, медиана", owner: "move-owner", from: "fleet", query: "numbers/take-time.sql", goal: "≤ 30 мин", every: "30m" },
+      "route-xp": { title: "В акт 2 дошли", owner: "move-owner", from: "stats", query: "numbers/route-xp.sql", goal: "≥ 90 %", every: "1h" },
+    },
+    connections: {
+      game: { kind: "clickhouse", url: "https://game.ch.example:8443", user: "falcon_r", key: "arena-game" },
+      fleet: { kind: "clickhouse", url: "https://fleet.ch.example:8443", user: "arena_history", key: "arena-fleet" },
+      stats: { kind: "clickhouse", url: "https://stats.ch.example:8443", user: "stats_r", key: "arena-stats" },
+    },
+    kinds: [], places: [], tags: [],
   };
+  /** Снимки книги: значение, минут назад, вне цели; у route-xp мера после снимка не ответила — база stats молчит. */
+  const SNAP: Record<string, { value: number; min: number; out?: true; ticket?: number; silent?: number }> = {
+    "crowd-attack": { value: 71, min: 12 }, "crowd-deaths": { value: 8.6, min: 12, out: true, ticket: 60 }, "door-stuck": { value: 14, min: 12, out: true },
+    "idle-share": { value: 9, min: 12 }, "windows-play": { value: 68, min: 42, out: true, ticket: 61 }, "urgent-free": { value: 1, min: 1, out: true },
+    "take-time": { value: 18, min: 12 }, "route-xp": { value: 70, min: 190, silent: 10 },
+  };
+  const WHY = "база не ответила за 30 с";
   const row = ({ by: _b, gist: _g, ready: _r, lines: _l, fact: _f, machine: _m, links: _k, ...r }: WsTicket): WsRow => r;
   const shop = (project?: string) => {
     if (project !== WORKSHOP_PROJECT) throw new Refusal("factory", `проект ${project} — фабрика: мастерская его не ведёт`);
@@ -116,6 +139,23 @@ export function workshopHandlers(c: MockCtx): H {
         worker("coder", "coder-2", "busy", "чиню линию огня через двери арены", 20),
         { role: "build", tickets: [] },
       ] };
+    },
+    "book.get": (f: { project?: string }): OutputOf<typeof bookGet> => {
+      shop(f.project);
+      const numbers = Object.entries(def.numbers).map(([name, x]) => {
+        const s = SNAP[name]!, tk = tickets.find((y) => y.id === `${WORKSHOP_PROJECT}-w${s.ticket}`);
+        return {
+          name, title: x.title, owner: x.owner, goal: x.goal, every: x.every, ...(x.board ? { board: x.board } : {}), value: s.value, at: at(s.min), ...(s.out ? { out: true } : {}),
+          ...(s.silent ? { silent: { at: at(s.silent), why: WHY } } : {}), ...(tk ? { ticket: tk.id, ...(tk.holder ? { holder: tk.holder } : {}) } : {}),
+        };
+      });
+      // как у служб: подключение ответило — самый свежий снимок его чисел; последняя мера по нему молчит — silent
+      const connections = Object.entries(def.connections).map(([name, k]) => {
+        const own = Object.entries(def.numbers).filter(([, x]) => x.from === name).map(([n]) => SNAP[n]!);
+        const quiet = own.find((s) => s.silent);
+        return { name, kind: k.kind, url: k.url, user: k.user, at: at(Math.min(...own.map((s) => s.min))), ...(quiet ? { silent: { at: at(quiet.silent!), why: WHY } } : {}) };
+      });
+      return { now: T, numbers, connections };
     },
     "workshop.get": (f: { project?: string }): OutputOf<typeof workshopGet> => {
       shop(f.project);
