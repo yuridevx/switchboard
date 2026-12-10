@@ -20,6 +20,10 @@ export type Word = { who: string; words: string };
 export type Write = {
   /** папка памяти на ветке и итог автора после сведения */
   was: Entry[]; now: Entry[];
+  /** все изменённые пути папки между «было» и «стало» — и те, что в состояние не идут: файл вне раскладки, картинка сайта */
+  paths: string[];
+  /** из них убранные */
+  removed: string[];
   /** автор вправе писать память */
   writes: boolean;
   /** слово человека, с которым пришла запись: изменения закреплённого в ней — его слово */
@@ -70,9 +74,9 @@ function locks(text: string | undefined): Map<string, Section> {
 export function check(w: Write): Verdict {
   const was = new Map(w.was.map((e) => [e.path, e.text])), now = new Map(w.now.map((e) => [e.path, e.text]));
   const touched = w.now.filter((e) => was.get(e.path) !== e.text), gone = w.was.filter((e) => !now.has(e.path));
-  if (!touched.length && !gone.length) return { ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] };
+  if (!w.paths.length) return { ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] };
   // сайт — страницы для людей, в память сессий он не идёт: его собирает любой автор, замечания к страницам идут как у всех
-  if (!w.writes && [...touched, ...gone].some((e) => layout(e.path).kind !== "site")) return refuse("no_writer", "писать в память проекта на твоей модели нельзя: запись не принята. Новое, что стоит сохранить, назови в ответе строкой «Для памяти: …» — её запишет сильная модель");
+  if (!w.writes && w.paths.some((p) => layout(p).kind !== "site")) return refuse("no_writer", "писать в память проекта на твоей модели нельзя: запись не принята. Новое, что стоит сохранить, назови в ответе строкой «Для памяти: …» — её запишет сильная модель");
   const torn = touched.filter((e) => /^(<{7}|>{7})( |$)/m.test(e.text));
   if (torn.length) return refuse("conflict", `правки не свелись — в файле остались метки несведённой правки (<<<<<<< и >>>>>>>): ${torn.map((e) => e.path).join(", ")}. Открой файл, оставь один текст из двух и убери метки`);
 
@@ -127,7 +131,8 @@ export function check(w: Write): Verdict {
 
   const all = w.now.filter(isRecord).map((e) => ({ path: e.path, text: e.text, place: layout(e.path) as { place: string; name: string } }));
   const known = (dest: string) => (dest.startsWith("page/") ? all.some((r) => r.place.name === dest.slice(5)) : dest === "at/" || all.some((r) => r.place.place === dest.slice(3) || r.place.place.startsWith(`${dest.slice(3)}/`)));
-  const notes: Note[] = [];
+  // файл вне раскладки запись не держит: автор узнаёт, что читатели его не получат
+  const notes: Note[] = w.paths.filter((p) => layout(p).kind === "other" && !w.removed.includes(p)).map((path) => ({ sign: "раскладка", path, text: "файл вне раскладки: в индекс и на страницу не попадёт. Запись — memory/место/имя.md, скил — skills/имя/SKILL.md" }));
   for (const r of records) {
     const head = r.rec.head!;
     notes.push(...recordNotes(r.path, { ...r.rec, head }, {

@@ -209,13 +209,13 @@ test("нарушенная закреплённая секция в памяти
   expect(clean).toContain("### Выкладка — только через очередь (запись charter.md)\n· Очередь одна;");
 });
 
-test("«память изменилась»: новая строка «нарушена» у закреплённой секции — «Закреплённое названо нарушенным» с заметкой; без перемен и после снятия строки — молчит; чужие теги — молчит", () => {
+test("«память изменилась»: новая строка «нарушена» у закреплённой секции — «Закреплённое названо нарушенным» с заметкой; строки сняты — «Закреплённое снова держится» (слово code-design-3 10 дек.); без перемен — молчит; чужие теги — молчит", () => {
   const held = FOLDER.map((r) => ({ ...r, text: r.text.replace(/^нарушена:.*\n/gm, "") }));
   const text = memoryChanged({ was: held, now: FOLDER });
   expect(text.split("\n").slice(1, 4)).toEqual(["Память проекта изменилась:", "- Закреплённое названо нарушенным (запись charter.md): Выкладка — только через очередь", "выкладка рукой 9 дек. — code-2"]);
   expect(text).not.toContain("Очередь одна");
   expect(memoryChanged({ was: FOLDER, now: FOLDER })).toBe("");
-  expect(memoryChanged({ was: FOLDER, now: held })).toBe("");
+  expect(memoryChanged({ was: FOLDER, now: held }).split("\n").slice(1, -2)).toEqual(["Память проекта изменилась:", "- Закреплённое снова держится (запись charter.md): Выкладка — только через очередь"]);
   expect(memoryChanged({ was: held, now: FOLDER, tags: ["ops"] })).toBe("");
   const second = FOLDER.map((r) => ({ ...r, text: r.text.replace("нарушена: выкладка рукой", "нарушена: и ночью тоже — code\nнарушена: выкладка рукой") }));
   expect(memoryChanged({ was: FOLDER, now: second })).toContain("Выкладка — только через очередь\nи ночью тоже — code\n</fleet>");

@@ -1,0 +1,232 @@
+// Эталоны пакета git — на настоящем git: удалённый репозиторий-папка и два клона «машин», у каждого рабочая копия.
+// чьё: код (дизайн «память проекта — папка в git», разделы «Рабочая копия» и «Запись сессии»).
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { memoryChanged } from "@memory/core";
+import { addCopy, changed, clone, fetch, type Copy, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
+
+// настроек git машины, на которой идёт тест, эталон не читает: общие — пустой файл в папке теста
+let ENV: Record<string, string>;
+const SEED = { GIT_AUTHOR_NAME: "seed", GIT_AUTHOR_EMAIL: "seed@test", GIT_COMMITTER_NAME: "seed", GIT_COMMITTER_EMAIL: "seed@test" };
+const NOTE = "memory/code/ports.md";
+const record = (name: string, body: string) => `---\nname: ${name}\ndescription: о чём ${name}\ntype: fact\ntags: []\n---\n${body}`;
+const PORTS = record("ports", "## Стенд\nпорт 8080\n\n## Прод\nпорт 443\n");
+const yes = () => ({ ok: true });
+
+let root: string, remote: string, a: Copy, b: Copy;
+const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: { ...process.env, ...ENV, ...SEED }, encoding: "utf8", stdio: "pipe" }).trim();
+const put = (c: Copy, path: string, text: string) => { mkdirSync(join(c.dir, path, ".."), { recursive: true }); writeFileSync(join(c.dir, path), text); };
+const get = (c: Copy, path: string) => readFileSync(join(c.dir, path), "utf8");
+const remoteTip = () => sh(remote, "rev-parse", "main");
+const remoteFile = (path: string) => sh(remote, "show", `main:${path}`);
+
+async function machine(name: string, roots = [""]): Promise<Copy> {
+  const c: Copy = { url: remote, branch: "main", clone: join(root, name, "clone"), env: ENV, limit: 30_000, dir: join(root, name, "copy"), roots, author: { name, email: `${name}@test` } };
+  await clone(c);
+  await addCopy(c);
+  return c;
+}
+
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), "memory-git-"));
+  remote = join(root, "remote.git");
+  writeFileSync(join(root, "gitconfig"), "");
+  ENV = { GIT_CONFIG_GLOBAL: join(root, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" };
+  sh(root, "init", "-q", "--bare", "-b", "main", remote);
+  const seed = join(root, "seed");
+  sh(root, "clone", "-q", remote, seed);
+  mkdirSync(join(seed, "memory/code"), { recursive: true });
+  writeFileSync(join(seed, NOTE), PORTS);
+  writeFileSync(join(seed, "CLAUDE.md"), "Инструкции проекта\n");
+  // тот же репозиторий несёт папки памяти трёх проектов
+  for (const p of ["sbdev", "shared", "other"]) {
+    mkdirSync(join(seed, p, "memory"), { recursive: true });
+    writeFileSync(join(seed, p, "memory/rule.md"), record("rule", `правило ${p}\n`));
+  }
+  sh(seed, "add", "-A");
+  sh(seed, "commit", "-q", "-m", "начало");
+  sh(seed, "push", "-q", "origin", "HEAD:main");
+  a = await machine("a");
+  b = await machine("b");
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+it("запись копии A после получения видна в копии B другого клона", async () => {
+  put(a, "memory/code/stand.md", record("stand", "адрес стенда\n"));
+  put(a, "skills/report/SKILL.md", record("report", "порядок отчёта\n"));
+  put(a, "notes.txt", "вне раскладки\n");
+  const sent = await write(a, { message: "запись a", judge: yes });
+  expect(sent.state).toBe("sent");
+  expect(remoteTip()).toBe((sent as { commit: string }).commit);
+  expect(sh(remote, "log", "-1", "--format=%an: %s", "main")).toBe("a: запись a");
+
+  const got = await receive(b);
+  expect(got).toEqual({ at: remoteTip() });
+  expect(get(b, "memory/code/stand.md")).toContain("адрес стенда");
+  const [f] = await readCopy(b);
+  expect(f!.root).toBe("");
+  expect(f!.records.map((e) => e.path).sort()).toEqual([NOTE, "memory/code/stand.md"]);
+  expect(f!.skills.map((e) => e.path)).toEqual(["skills/report/SKILL.md"]);
+  expect(f!.instructions).toEqual([{ path: "CLAUDE.md", text: "Инструкции проекта\n" }]);
+  // повторная запись без правок — отправлять нечего
+  expect(await write(a, { message: "пусто", judge: yes })).toEqual({ state: "clean" });
+  await removeCopy(b);
+  expect(existsSync(b.dir)).toBe(false);
+  expect(sh(b.clone, "worktree", "list").split("\n")).toHaveLength(1);
+});
+
+it("копия с двумя папками: правка в каждой — судья видит обе и путь вне раскладки; папки третьего проекта в копии нет, запись её не меняет", async () => {
+  const c = await machine("c", ["sbdev", "shared"]);
+  expect(existsSync(join(c.dir, "sbdev/memory/rule.md"))).toBe(true);
+  expect(existsSync(join(c.dir, "other"))).toBe(false);
+  expect(existsSync(join(c.dir, "CLAUDE.md"))).toBe(false);
+  const other = sh(remote, "rev-parse", "main:other"), base = remoteTip();
+  put(c, "sbdev/memory/stand.md", record("stand", "адрес стенда\n"));
+  put(c, "sbdev/notes.txt", "вне раскладки\n");
+  put(c, "shared/memory/rule.md", record("rule", "правило общее\n"));
+  rmSync(join(c.dir, "shared/memory/rule.md"));
+  put(c, "shared/memory/rules.md", record("rules", "правила общие\n"));
+  // положенное мимо своих папок в запись не идёт
+  put(c, "other/memory/stray.md", record("stray", "мимо\n"));
+  const seen: Writing[] = [];
+  const sent = await write(c, { message: "две папки", judge: (w) => (seen.push(w), { ok: true }) });
+  expect(sent).toMatchObject({ state: "sent", base });
+  const [w] = seen;
+  expect(w!.folders.map((f) => [f.root, f.paths.sort(), f.removed])).toEqual([["sbdev", ["memory/stand.md", "notes.txt"], []], ["shared", ["memory/rule.md", "memory/rules.md"], ["memory/rule.md"]]]);
+  expect(w!.folders[0]!.was.map((e) => e.path)).toEqual(["memory/rule.md"]);
+  expect(w!.folders[0]!.now.map((e) => e.path)).toEqual(["memory/rule.md", "memory/stand.md"]);
+  expect(w!.folders[1]!.now).toEqual([{ path: "memory/rules.md", text: record("rules", "правила общие\n") }]);
+  expect(sh(remote, "rev-parse", "main:other")).toBe(other);
+  expect(remoteFile("sbdev/notes.txt")).toBe("вне раскладки");
+
+  // чтение и разница — по каждой папке, пути от её корня
+  expect((await readCopy(c)).map((f) => [f.root, f.records.map((e) => e.path)])).toEqual([["sbdev", ["memory/rule.md", "memory/stand.md"]], ["shared", ["memory/rules.md"]]]);
+  await fetch(b);
+  const diff = await changed(b, c.roots, base, remoteTip());
+  expect(diff.map((d) => d.root)).toEqual(["sbdev", "shared"]);
+  expect(memoryChanged(diff[0]!)).toContain("Новая запись: memory/stand.md — stand: о чём stand");
+  expect(memoryChanged(diff[1]!)).toContain("Новая запись: memory/rules.md — rules: о чём rules");
+});
+
+it("правки двух копий в разных местах одной записи сведены обе", async () => {
+  put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
+  put(b, NOTE, PORTS.replace("порт 443", "порт 8443"));
+  expect((await write(a, { message: "стенд", judge: yes })).state).toBe("sent");
+  const seen: Writing[] = [];
+  expect((await write(b, { message: "прод", judge: (w) => (seen.push(w), { ok: true }) })).state).toBe("sent");
+  expect(remoteFile(NOTE)).toContain("порт 9090");
+  expect(remoteFile(NOTE)).toContain("порт 8443");
+  // судья видел ветку с правкой A и итог после сведения — с обеими
+  const [f] = seen[0]!.folders;
+  expect(f!.was.find((e) => e.path === NOTE)!.text).toBe(PORTS.replace("порт 8080", "порт 9090"));
+  expect(f!.now.find((e) => e.path === NOTE)!.text).toBe(remoteFile(NOTE) + "\n");
+  expect(f!.paths).toEqual([NOTE]);
+});
+
+it("правки в одном месте: отказ со списком файлов и метки в копии; метки убраны — следующая запись отправлена", async () => {
+  put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
+  put(b, NOTE, PORTS.replace("порт 8080", "порт 7070"));
+  await write(a, { message: "стенд a", judge: yes });
+  const tip = remoteTip();
+  const torn = await write(b, { message: "стенд b", judge: yes });
+  expect(torn).toMatchObject({ state: "conflict", files: [NOTE] });
+  expect(get(b, NOTE)).toMatch(/^<{7} /m);
+  // метки на месте — тот же отказ, в ветку ничего не ушло
+  expect(await write(b, { message: "стенд b", judge: yes })).toMatchObject({ state: "conflict", files: [NOTE] });
+  expect(remoteTip()).toBe(tip);
+
+  put(b, NOTE, PORTS.replace("порт 8080", "порты 9090 и 7070"));
+  expect((await write(b, { message: "сведено", judge: yes })).state).toBe("sent");
+  expect(remoteFile(NOTE)).toContain("порты 9090 и 7070");
+  expect(sh(remote, "log", "-1", "--format=%an: %s", "main")).toBe("b: стенд b");
+});
+
+it("судья отказал: коммита нет в удалённой ветке, он есть в копии, файлы копии не тронуты", async () => {
+  const tip = remoteTip(), text = PORTS.replace("порт 8080", "порт 1");
+  put(a, NOTE, text);
+  const verdict = { ok: false, refusal: { word: "no_writer", why: "писать нельзя" } };
+  expect(await write(a, { message: "запись a", judge: () => verdict })).toEqual({ state: "refused", verdict });
+  expect(remoteTip()).toBe(tip);
+  expect(sh(a.dir, "log", "--format=%s", `${tip}..HEAD`)).toBe("запись a");
+  expect(get(a, NOTE)).toBe(text);
+  expect(sh(a.dir, "status", "--porcelain")).toBe("");
+  // чужие правки копия с отложенным коммитом получает дальше
+  put(b, "memory/code/new.md", record("new", "новое\n"));
+  await write(b, { message: "запись b", judge: yes });
+  expect(await receive(a)).toEqual({ at: remoteTip() });
+  expect(get(a, "memory/code/new.md")).toContain("новое");
+  expect(get(a, NOTE)).toBe(text);
+});
+
+/** Судья, при котором ветку успевает сдвинуть другая копия: отправка после него отклонена гонкой. */
+function racing(times: number) {
+  let calls = 0;
+  const judge = async () => {
+    if (calls++ < times) {
+      put(b, `memory/code/race-${calls}.md`, record(`race-${calls}`, "чужая правка\n"));
+      expect((await write(b, { message: `гонка ${calls}`, judge: yes })).state).toBe("sent");
+    }
+    return { ok: true };
+  };
+  return { judge, calls: () => calls };
+}
+
+it("гонка отправки: вторая попытка проходит", async () => {
+  put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
+  const race = racing(1);
+  const sent = await write(a, { message: "запись a", judge: race.judge });
+  expect(sent.state).toBe("sent");
+  expect(race.calls()).toBe(2);
+  expect(remoteFile(NOTE)).toContain("порт 9090");
+  expect(remoteFile("memory/code/race-1.md")).toContain("чужая правка");
+});
+
+it("гонка отправки: три отклонения подряд — отказ словами", async () => {
+  put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
+  const race = racing(3);
+  const out = await write(a, { message: "запись a", judge: race.judge });
+  expect(out).toMatchObject({ state: "race", why: expect.stringContaining("3 раза подряд") });
+  expect(race.calls()).toBe(3);
+  expect(remoteFile(NOTE)).toContain("порт 8080");
+});
+
+it("разница двух коммитов даёт «было» и «стало»: memoryChanged называет новую запись и изменённое закреплённое", async () => {
+  const charter = (words: string) => record("charter", `## 🔒 Правило {#rule}\n${words}\n`);
+  put(a, "memory/charter.md", charter("отвечать коротко"));
+  const first = await write(a, { message: "устав", judge: yes });
+  put(a, "memory/charter.md", charter("отвечать коротко и по делу"));
+  put(a, "memory/code/stand.md", record("stand", "адрес стенда\n"));
+  await write(a, { message: "правка устава", judge: yes });
+
+  const from = (first as { commit: string }).commit, to = await fetch(b);
+  expect(to).toBe(remoteTip());
+  const [diff] = await changed(b, [""], from, to);
+  expect(diff!.was.map((e) => e.path).sort()).toEqual(["CLAUDE.md", "memory/charter.md", NOTE]);
+  const said = memoryChanged(diff!);
+  expect(said).toContain("Закреплённое изменено (запись memory/charter.md): Правило\nотвечать коротко и по делу");
+  expect(said).toContain("Новая запись: memory/code/stand.md — stand: о чём stand");
+});
+
+it.skipIf(process.platform === "win32")("снятый сигналом вызов: процесса git не осталось", async () => {
+  // хук отправки держит открытым конец трубы и ждёт: конец закрыт — значит, ни хука, ни его потомков нет
+  const started = join(root, "started"), alive = join(root, "alive");
+  execFileSync("mkfifo", [started, alive]);
+  const hook = join(a.clone, ".git/hooks/pre-push");
+  writeFileSync(hook, `#!/bin/sh\nexec 9> "${alive}"\necho $$ > "${started}"\nsleep 600\n`);
+  chmodSync(hook, 0o755);
+  put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
+  const stop = new AbortController();
+  const dead = readFile(alive);
+  const writing = write(a, { message: "запись a", judge: yes, signal: stop.signal });
+  const pid = Number(await readFile(started, "utf8"));
+  expect(() => process.kill(pid, 0)).not.toThrow();
+  stop.abort();
+  await expect(writing).rejects.toThrow("git push: снят");
+  await dead;
+  // и следующая команда с тем же сигналом не стартует
+  await expect(fetch(a, stop.signal)).rejects.toThrow("снят");
+});

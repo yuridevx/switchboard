@@ -94,7 +94,7 @@ export function memoryMessage(m: Memory): string {
 }
 
 /** Сообщение «память изменилась»: что стало другим между двумя состояниями папки для читателя с этими тегами — новое закреплённое,
- *  закреплённое с другими словами или названное нарушенным, новые записи. Перерисованный рисунок с теми же словами изменением не считается. "" — сообщать нечего. */
+ *  закреплённое с другими словами, названное нарушенным или снова держащееся, новые записи. Перерисованный рисунок с теми же словами изменением не считается. "" — сообщать нечего. */
 export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[] }): string {
   const key = (p: { path: string; s: Section }) => `${p.path}#${p.s.name || p.s.title}`;
   const now = listed(c.now, c.tags);
@@ -107,6 +107,8 @@ export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[] }
     if (before === undefined) lines.push(`- Теперь действует (запись ${p.path}): ${p.s.title}\n${told(p.s)}`);
     else if (words(before) !== words(p.s)) lines.push(`- Закреплённое изменено (запись ${p.path}): ${p.s.title}\n${told(p.s)}`);
     else if (fresh.length) lines.push(`- Закреплённое названо нарушенным (запись ${p.path}): ${p.s.title}\n${fresh.join("\n")}`);
+    // расхождение снято: кто получил «нарушена», узнаёт об этом сейчас, а не с памятью целиком
+    else if (before.broken.length && !p.s.broken.length) lines.push(`- Закреплённое снова держится (запись ${p.path}): ${p.s.title}`);
   }
   for (const r of now) if (!had.has(r.path)) lines.push(`- Новая запись: ${line(r).slice(2)}`);
   return lines.length ? [OPEN, CHANGED, ...lines, CLOSE, END].join("\n") : "";
