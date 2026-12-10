@@ -100,11 +100,21 @@ async function shop(ctx: Ctx, named?: string): Promise<string> {
   return p.id;
 }
 
+/** Сохранённое определение проекта — единственное место, где его читают; нет — null. Форма определения меняется вместе с кодом, а
+ *  кодовых миграций нет: запись прежней формы — отказ словом, проект переводят повторным применением. */
+async function saved(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied } | null> {
+  const row = await db(env, fleet, project).first<Applied>("SELECT repo, sha, at, json FROM def WHERE one = 1");
+  if (!row) return null;
+  const parsed = WorkshopDef.safeParse(JSON.parse(row.json));
+  if (parsed.success) return { def: parsed.data, row };
+  const at = parsed.error.issues[0]!;
+  throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project, repo}`);
+}
 /** Применённое определение проекта; не применено — отказ. */
 async function applied(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied }> {
-  const row = await db(env, fleet, project).first<Applied>("SELECT repo, sha, at, json FROM def WHERE one = 1");
-  if (!row) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project, repo}`);
-  return { def: JSON.parse(row.json) as WorkshopDef, row };
+  const got = await saved(env, fleet, project);
+  if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project, repo}`);
+  return got;
 }
 
 /** Проверка определения целиком: каждая ошибка — с путём к месту. open — открытые тикеты по доскам: доску с ними убрать нельзя. */
@@ -376,10 +386,7 @@ async function rouse(env: Env, w: Outside, fleet: string, project: string, def: 
 }
 
 /** Применённое определение проекта; не применено — null. */
-async function defOf(env: Env, fleet: string, project: string): Promise<WorkshopDef | null> {
-  const row = await db(env, fleet, project).first<Applied>("SELECT repo, sha, at, json FROM def WHERE one = 1");
-  return row ? (JSON.parse(row.json) as WorkshopDef) : null;
-}
+const defOf = async (env: Env, fleet: string, project: string): Promise<WorkshopDef | null> => (await saved(env, fleet, project))?.def ?? null;
 /** Мастерская проекта, если проект ведёт она и определение применено; иначе null. */
 const live = async (env: Env, w: Pick<Outside, "platform">, fleet: string, project: string): Promise<WorkshopDef | null> =>
   (await projects(w, fleet)).find((p) => p.id === project)?.system === "workshop" ? defOf(env, fleet, project) : null;
@@ -388,7 +395,13 @@ const live = async (env: Env, w: Pick<Outside, "platform">, fleet: string, proje
 // досках роли. Сказать нечего — такт тихий: ни запроса машине, ни хода модели
 on(TICK, async (env, fleet, input, w) => {
   const { project, role } = input as { project: string; role: string };
-  const def = await live(env, w, fleet, project);
+  let def: WorkshopDef | null;
+  try {
+    def = await live(env, w, fleet, project);
+  } catch (e) {
+    if (!(e instanceof Refusal)) throw e;
+    return w.log.warn("такт роли не прошёл", { module: NAME, fleet, project, role, ...errFields(e) });
+  }
   if (!def?.roles[role]) return w.log.warn("роли такта нет в определении мастерской", { module: NAME, fleet, project, role });
   const d = db(env, fleet, project), trace = newId("t");
   let told = false;
@@ -455,7 +468,12 @@ const PR_WORD = { merged: "слит", closed: "закрыт без слияни�
  *  побудка их держателей. «Слит» и «закрыт» — исход: тикет запроса больше не ждёт. */
 export async function prEvent(env: Env, w: Outside, fleet: string, e: PrEvent, trace: string): Promise<void> {
   for (const p of await projects(w, fleet)) {
-    const def = p.system === "workshop" ? await defOf(env, fleet, p.id) : null;
+    // определение прежней формы у одного проекта событие остальным не срывает
+    const def = p.system === "workshop" ? await defOf(env, fleet, p.id).catch((x: unknown) => {
+      if (!(x instanceof Refusal)) throw x;
+      w.log.warn("событие запроса на слияние не дошло до мастерской", { module: NAME, fleet, project: p.id, ...errFields(x) });
+      return null;
+    }) : null;
     if (!def) continue;
     const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}${e.outcome === "merged" ? " — тикет можно закрыть: сделано" : ""}`;
     await linked(env, w, fleet, p.id, def, { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { word: e.outcome }), source: "pr", pr: true, trace });
@@ -530,7 +548,12 @@ export const workshop: Module = {
       const open = Object.fromEntries((await d.all<{ board: string; c: number }>("SELECT board, count(*) AS c FROM tickets WHERE state <> 'closed' GROUP BY board")).map((r) => [r.board, r.c]));
       const machines = new Map((await within(ctx.platform.machines(ctx.fleet), CALL_MS, "платформа не назвала машины")).map((m) => [m.name, canReach(ctx.who, m.name)]));
       const def = check(got.text, project, open, { repos, machines });
-      const was = await d.first<Applied>("SELECT repo, sha, at, json FROM def WHERE one = 1");
+      // прежнее определение прежней формы считается отсутствующим: останавливать по нему некого
+      const was = await saved(ctx.env, ctx.fleet, project).catch((e: unknown) => {
+        if (!(e instanceof Refusal) || e.word !== "old_workshop") throw e;
+        ctx.log.warn("прежнее определение мастерской — прежней формы: применяется как первое", { module: NAME, fleet: ctx.fleet, project, why: e.why });
+        return null;
+      });
       const now = Date.now();
       await d.run(
         "INSERT INTO def (one, repo, sha, at, by, json) VALUES (1, ?1, ?2, ?3, ?4, ?5) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5",
@@ -546,7 +569,7 @@ export const workshop: Module = {
       const toMachine = (frame: Record<string, unknown> & { type: string; to: string }) => ask(ctx, ctx.fleet, ctx.trace, WORKSHOP, frame);
       const closed: string[] = [], opened: string[] = [], failed: { worker: string; why: string }[] = [];
       const left = new Map<string, string>();
-      for (const { callsign, role } of was ? all(JSON.parse(was.json) as WorkshopDef) : []) {
+      for (const { callsign, role } of was ? all(was.def) : []) {
         if (!have.has(callsign) || want.some((x) => x.callsign === callsign)) continue;
         left.set(have.get(callsign)!, def.roles[role] ? "держатель ушёл: работник лишний по числу роли" : "держатель ушёл: роль убрана из определения");
         const r = await toMachine({ type: "session.stop", to: callsign });

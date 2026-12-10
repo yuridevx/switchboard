@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { Frame, ProjectSystem, Reply, SessionRow, WsTicket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
+import { records } from "../records.ts";
 import { factoryFleet, WEBHOOK_SECRET } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
 import { fire } from "../../test/stand.ts";
@@ -436,5 +437,25 @@ describe("мастерская: панель работы", () => {
     s.state.sessions = s.state.sessions.filter((r) => r.callsign !== "coder-2@laptop");
     expect((await panel(s)).map((r) => r.callsign)).toEqual(["coder@laptop", undefined, "design@laptop"]);
     expect(await ticket(s, other)).toMatchObject({ state: "free" });
+  });
+
+  // чьё: факт флота test 10 дек. (проба wsprobe2) и устав — кодовых миграций нет: проект переводит агент повторным применением
+  it("сохранённое определение прежней формы: чтения и такт отвечают словом с workshop_apply; применение проходит с первого вызова", async () => {
+    const { s } = await shop(DEF, []);
+    await apply(s);
+    sent(s, "session.open");
+    // запись формы до адресов работников: у ролей нет at, cwd, key
+    const old = { ...DEF, roles: Object.fromEntries(Object.entries(DEF.roles).map(([name, { at: _at, cwd: _cwd, key: _key, ...r }]) => [name, r])) };
+    await records(s.env, s.fleet, "workshop", [], "site").run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify(old));
+    const word = { ok: false, error: "old_workshop", why: expect.stringMatching(/roles\.coder\.\w+: .*workshop_apply/) };
+    expect(await s.ask("board.get", { project: "site" })).toMatchObject(word);
+    expect(await s.ask("board.do", { do: "post", project: "site", board: "problems", title: "Бот стоит у двери арены" })).toMatchObject(word);
+    const lines: [string, string, string][] = [];
+    const say = (level: string) => (msg: string, x?: { why?: string }) => void lines.push([level, msg, x?.why ?? ""]);
+    const w = { ...outside(s), log: { info() {}, warn: say("warn"), error: say("error"), with() { return this; } } as never };
+    expect(await fire(s.env, s.fleet, w, Date.now() + 30 * MIN + 1)).toBe(1);
+    expect(lines).toEqual([["warn", "такт роли не прошёл", expect.stringContaining("workshop_apply")]]);
+    expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["coder@laptop", "coder-2@laptop", "move-owner@laptop"], closed: [], failed: [] } });
+    expect(await s.ask("board.get", { project: "site" })).toMatchObject({ ok: true });
   });
 });
