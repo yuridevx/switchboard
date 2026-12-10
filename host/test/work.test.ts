@@ -441,7 +441,7 @@ describe("дать работу сессии", () => {
   it("службы отвечают медленно, но в пределах точки: напоминание есть; «стоп» — исход по каждому тикету: записан, отказ, нет подтверждения", async () => {
     st = await stand({ modules: [chat(), work()] });
     const { proc } = await post(st, "dev");
-    const all = [{ id: "site-5", state: "work", session: "dev@laptop" }, { id: "site-6", state: "work", session: "dev@laptop" }, { id: "site-7", state: "work", session: "dev@laptop" }];
+    const all = [{ id: "site-5", state: "work", session: "dev@laptop" }, { id: "site-6", state: "work", session: "dev@laptop" }, { id: "site-7", state: "work", session: "dev@laptop" }, { id: "site-8", state: "work", session: "dev@laptop" }];
     ticketsAre(st, ...all);
     const fast = st.services.handlers["ticket.list"]!;
     // службы называют тикеты через 12 с: дольше прежнего шага, в пределах точки
@@ -457,11 +457,13 @@ describe("дать работу сессии", () => {
     await until(() => st!.services.of("ticket.list").length > asked, "вопрос службам ушёл");
     st.clock.advance(12_000);
     answer();
-    expect((await first).back).toMatch(/^Тикет не сдан: site-5, site-6, site-7\./);
+    expect((await first).back).toMatch(/^Тикет не сдан: site-5, site-6, site-7, site-8\./);
     expect(st.clock.now() - t0).toBeLessThan(30_000);
-    // тот же ход кончился снова, вопрос опять 12 с: «стоп» site-5 записан, site-6 службы отказали, по site-7 молчат до срока точки
+    // тот же ход кончился снова, вопрос опять 12 с: «стоп» site-5 записан, site-6 службы отказали, по site-7 молчат до срока точки,
+    // по site-8 связь оборвалась после отправки — запрос мог дойти: это тоже «нет подтверждения», а не отказ (совет 10 дек., сборка 90)
     st.services.handlers["ticket.set"] = (f) => {
       if (f.ticket === "site-6") throw new Refusal("bad_state", "тикет уже не в работе");
+      if (f.ticket === "site-8") throw new Refusal("offline", "fetch failed");
       return f.ticket === "site-5" ? { id: f.ticket, state: "stop" } : new Promise<never>(() => {});
     };
     asked = slow();
@@ -470,7 +472,7 @@ describe("дать работу сессии", () => {
     await until(() => st!.services.of("ticket.list").length > asked, "вопрос службам ушёл");
     st.clock.advance(12_000);
     answer();
-    await until(() => st!.services.of("ticket.set").length === 3, "«стоп» трём тикетам ушёл разом");
+    await until(() => st!.services.of("ticket.set").length === 4, "«стоп» четырём тикетам ушёл разом");
     st.clock.advance(13_000);
     expect((await second).back).toBeUndefined();
     expect(st.clock.now() - t1).toBeLessThan(30_000);
@@ -479,7 +481,11 @@ describe("дать работу сессии", () => {
     expect(stopped).toHaveLength(1);
     expect(stopped[0]!.why).toMatch(/^site-5: ход кончился без вердикта/);
     expect(lines(st).filter((l) => l.kind === "stop_refused")).toMatchObject([{ word: "bad_state", why: expect.stringContaining("site-6") }]);
-    expect(lines(st).filter((l) => l.kind === "stop_unsure")).toMatchObject([{ word: "no_answer", why: expect.stringContaining("тикет site-7: нет подтверждения записи «стоп»") }]);
+    expect(lines(st).filter((l) => l.kind === "stop_unsure")).toHaveLength(2);
+    expect(lines(st).filter((l) => l.kind === "stop_unsure")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ word: "no_answer", why: expect.stringContaining("тикет site-7: нет подтверждения записи «стоп»") }),
+      expect.objectContaining({ word: "offline", why: expect.stringContaining("тикет site-8: нет подтверждения записи «стоп»") }),
+    ]));
   });
 
   // чьё: совет по выкладке прода 9 дек. — выдача тикета не снимала отложенное самоудаление: тикет после ответа точки конца хода вставал с сессией
