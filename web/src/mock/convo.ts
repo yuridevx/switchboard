@@ -65,7 +65,7 @@ export function researchTurn(t: number, ask: string): Rec[] {
   return [
     say(ask, t),
     reply([text("Сначала выясню, где ещё используется старый клиент оплаты."), use(task, "Task", "agent", { description: "Найти все вызовы старого клиента оплаты", subagent_type: "Explore", prompt: "Найди все импорты payments/legacy и места вызова charge()" })], t + 3_000),
-    reply([use(g, "Grep", "search", { query: "payments/legacy", glob: "**/*.ts" })], t + 6_000, task),
+    reply([use(g, "Grep", "search", { query: "payments/legacy", glob: "**/*.ts" })], t + 6_000, task, "claude-opus-5-5"),
     got(g, "src/checkout/pay.ts:3\nsrc/admin/refund.ts:8\nsrc/jobs/renew.ts:2", t + 7_000, task),
     reply([use(r, "Read", "read", { path: "src/jobs/renew.ts" })], t + 9_000, task),
     got(r, "import { charge } from \"../payments/legacy\";\n\nexport async function renew(sub: Subscription) {\n  return charge(sub.customer, sub.price);\n}", t + 10_000, task),

@@ -15,10 +15,10 @@ const MODEL_FAMILIES: Array<[family: string, re: RegExp, mark: typeof IconSun]> 
 /** Семейство модели по её имени; незнакомое — undefined. */
 export const modelFamily = (model: string): string | undefined => MODEL_FAMILIES.find(([, re]) => re.test(model))?.[0];
 
-/** Значок семейства модели с её именем в подсказке. */
-export function ModelIcon({ model, size = 13 }: { model?: string; size?: number }) {
+/** Значок семейства модели с её именем в подсказке; word — имя рядом словами (у субагента в ленте). */
+export function ModelIcon({ model, word, size = 13 }: { model?: string; word?: boolean; size?: number }) {
   if (!model) return null;
   const family = modelFamily(model);
   const Mark = MODEL_FAMILIES.find(([name]) => name === family)?.[2] ?? IconCpu;
-  return <span className="modelmark" data-family={family ?? ""} title={modelName(model)} role="img" aria-label={`модель ${modelName(model)}`}><Mark size={size} stroke={1.7} /></span>;
+  return <span className="modelmark" data-family={family ?? ""} title={modelName(model)} role="img" aria-label={`модель ${modelName(model)}`}><Mark size={size} stroke={1.7} />{word && <span>{modelName(model)}</span>}</span>;
 }

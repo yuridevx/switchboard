@@ -34,7 +34,9 @@ export type Row =
 export type MeState = "sending" | "queued" | "sent" | "cancelled" | "lost";
 type Draft<T = Row> = T extends Row ? Omit<T, "key"> : never;
 /** Вызов инструмента: имя у харнеса, род действия и вход в общих полях рода — из записи ответа; at — когда модель его вызвала, время машины, мс. */
-export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean; /** вызов отклонил человек; why — его причина */ denied?: true; why?: string }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа */ answer?: string; note?: string; secs?: number; task?: string; steps: Row[]; at?: number };
+export type Tool = { id: string; name?: string; kind?: Action; input?: Input; /** pics — файлы результата: картинки и текст целиком, когда в записи только его начало */ result?: { text: string; pics: FileNote[]; error: boolean; /** вызов отклонил человек; why — его причина */ denied?: true; why?: string }; /** чем кончился вопрос человеку об этом вызове — из отметки ответа */ answer?: string; note?: string; secs?: number; task?: string; steps: Row[]; at?: number; /** модель субагента из его ответов; читать — agentModel */ model?: string };
+/** Модель субагента: из его ответов; до первого ответа — из запроса, если названа. */
+export const agentModel = (t: Tool | undefined): string | undefined => t?.model ?? (typeof t?.input?.model === "string" ? t.input.model : undefined);
 /** Фоновая работа или субагент. started — когда началась на машине, мс: часы страницы началом не бывают. */
 export type Task = { id: string; tool?: string; desc: string; agent?: boolean; bg: boolean; summary?: string; last?: string; steps?: number; started?: number; end?: string };
 export type Todo = { content: string; activeForm?: string; status: string };
@@ -154,6 +156,7 @@ function answer(w: Work, r: Rec<"out">) {
       w.ctx = r.usage.in + (r.usage.cached ?? 0) + (r.usage.written ?? 0);
     }
   }
+  if (r.under && r.model) toolOf(v, r.under).model ??= r.model;
   const parts: Part[] = [];
   for (const p of r.parts) {
     if (p.t === "text") {

@@ -1,0 +1,148 @@
+// Лента: карточка сессии, открытой ходом; позывной живой сессии — ссылка; модель субагента в строке вызова.
+// чьё: дизайн «неймспейсы, поиск и переходы между сессиями» (слово владельца 10 дек.: «делай и в прод»). Мок флота с большим проектом.
+import { MantineProvider } from "@mantine/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.hoisted(() => {
+  (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still&farm");
+  if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
+});
+
+import * as apiModule from "../api.ts";
+import { agentModel, fold } from "../chat/fold.ts";
+import { done, type Ev, got, reply, say, seated, text, use } from "../mock/convo.ts";
+import type { Mock } from "../mock/fleet.ts";
+import { useFleet } from "../store/fleet.ts";
+import { AddrOpen } from "./addr.ts";
+import { Conversation } from "./Conversation.tsx";
+import { Md, Rows } from "./Feed.tsx";
+// Markdown лента грузит лениво: модуль в кэше заранее — текст встаёт по сигналу, а не по времени загрузки
+import "./Markdown.tsx";
+
+const T = Date.UTC(2026, 11, 10, 12, 30);
+const CTO = "poe2-cto-chat@server";
+let mock: Mock;
+let link: { close(): void } | null = null;
+const At = () => <output data-testid="at">{useLocation().pathname}</output>;
+const Back = () => { const go = useNavigate(); return <button onClick={() => void go(-1)}>Назад</button>; };
+const Talk = () => { const c = useParams().callsign!; return <Conversation key={c} callsign={c} />; };
+const app = (to: string) => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<MantineProvider env="test"><QueryClientProvider client={qc}><MemoryRouter initialEntries={[to]}><At /><Back />
+    <Routes><Route path="/work/:callsign" element={<Talk />} /></Routes>
+  </MemoryRouter></QueryClientProvider></MantineProvider>);
+};
+const at = () => screen.getByTestId("at").textContent;
+const inFeed = (sel: string) => waitFor(() => { const el = document.querySelector<HTMLElement>(sel); expect(el).toBeTruthy(); return el!; });
+const feed = (...events: Ev[]) => fold(seated(events, CTO));
+const rows = (v: ReturnType<typeof fold>) => render(<MantineProvider><Rows rows={v.rows} view={v} /></MantineProvider>);
+const md = (t: string, open: ((a: string) => void) | null) => render(<MantineProvider><AddrOpen value={open}><Md text={t} /></AddrOpen></MantineProvider>);
+const calls = () => [...document.querySelectorAll<HTMLAnchorElement>("a.addr")].map((a) => a.dataset.addr);
+const card = (callsign: string) => [...document.querySelectorAll<HTMLElement>(".opened")].find((x) => x.querySelector(".sub .mono")?.textContent === callsign)!;
+const drop = (callsign: string) => { const { [callsign]: _, ...rest } = useFleet.getState().sessions; useFleet.setState({ sessions: rest }); };
+
+beforeEach(async () => {
+  apiModule.connect();
+  mock = apiModule.mock!;
+  await waitFor(() => new Promise<void>((ok) => { link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), ok()) }); }));
+  localStorage.clear();
+});
+afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
+
+describe("карточка сессии, открытой ходом", () => {
+  const opened = (result: string, error = false) => feed(say("Открой судью", T),
+    reply([text("Открываю."), use("so", "mcp__fleet__session_open", "other", { to: "@server", spec: { name: "poe2-judge-boss" }, prompt: "Суди." })], T), got("so", result, T, undefined, error), done(T, 1000));
+
+  it("в моке у разговора СТО две карточки ведут в свои сессии, третья говорит «сессии уже нет»", async () => {
+    app(`/work/${CTO}`);
+    await inFeed(".feed .opened");
+    const all = [...document.querySelectorAll<HTMLElement>(".feed .opened")];
+    expect(all.map((x) => [x.tagName, x.querySelector(".sub")!.textContent])).toEqual([
+      ["A", "poe2-judge-build-opus@server · свободна"], ["A", "poe2-chat-chewbacca@server · свободна"], ["DIV", "poe2-probe@server · сессии уже нет"]]);
+    expect(all[0]!.querySelector(".t")!.textContent).toBe("Судья билда");
+    expect(all[0]!.querySelector(".modelmark")!.getAttribute("data-family")).toBe("Opus");
+    fireEvent.click(all[0]!);
+    await waitFor(() => expect(at()).toBe("/work/poe2-judge-build-opus@server"));
+  });
+  it("состояние в карточке — нынешнее из картины флота: сессия занялась — карточка говорит, чем; убрали — «сессии уже нет» без перехода", async () => {
+    rows(opened(JSON.stringify({ callsign: "poe2-judge-boss@server" })));
+    expect(card("poe2-judge-boss@server").querySelector(".sub")!.textContent).toBe("poe2-judge-boss@server · свободна");
+    const s = useFleet.getState().sessions["poe2-judge-boss@server"]!;
+    useFleet.setState({ sessions: { ...useFleet.getState().sessions, [s.callsign]: { ...s, state: "busy", doing: "читает журнал боя" } } });
+    await waitFor(() => expect(card(s.callsign).querySelector(".sub")!.textContent).toBe("poe2-judge-boss@server · работает · читает журнал боя"));
+    expect(card(s.callsign).getAttribute("href")).toBe("#/work/poe2-judge-boss@server");
+    drop(s.callsign);
+    await waitFor(() => expect(card(s.callsign).querySelector(".sub")!.textContent).toBe("poe2-judge-boss@server · сессии уже нет"));
+    expect(card(s.callsign).tagName).toBe("DIV");
+    expect(card(s.callsign).querySelector(".opened-go")).toBeNull();
+  });
+  it("сессия ждёт ответа человека — карточка говорит «ждёт вас»", () => {
+    rows(opened(JSON.stringify({ callsign: "poe2-delo-gems@server" })));
+    expect(card("poe2-delo-gems@server").querySelector(".sub")!.textContent).toContain("· ждёт вас");
+  });
+  it("неудачный вызов и вызов без ответа — обычная строка шага, карточки нет", () => {
+    rows(opened("отказ bad_dir: папки нет", true));
+    expect(document.querySelector(".opened")).toBeNull();
+    expect(document.querySelector(".tool")).toBeTruthy();
+    cleanup();
+    rows(feed(say("Открой", T), reply([use("so", "mcp__fleet__session_open", "other", { to: "@server", spec: { name: "poe2-judge-boss" } })], T)));
+    expect(document.querySelector(".opened")).toBeNull();
+  });
+});
+
+describe("позывной живой сессии в тексте — ссылка", () => {
+  it("простым текстом и в обратных кавычках — ссылка на разговор той сессии, и там, где адреса документов никто не открывает", async () => {
+    md("Застревание ведёт poe2-own-boss@server, прогон гоняет `poe2-judge-path-opus@server`. Дизайн — page/d-boss.", null);
+    await waitFor(() => expect(calls()).toEqual(["poe2-own-boss@server", "poe2-judge-path-opus@server"]));
+    expect(document.querySelector<HTMLAnchorElement>('a.addr[data-addr="poe2-own-boss@server"]')!.getAttribute("href")).toBe("#/work/poe2-own-boss@server");
+  });
+  it("в блоке кода, без такой сессии и в почтовом адресе позывной остаётся текстом", async () => {
+    md("Пробы poe2-probe@server уже нет, пишите на owner@example.com и ~poe2-arch@server.\n\n```\npoe2-own-boss@server\n```", vi.fn());
+    await waitFor(() => expect(document.querySelector(".md pre")).toBeTruthy());
+    expect(calls()).toEqual([]);
+    expect(document.querySelector(".md")!.textContent).toContain("poe2-probe@server");
+  });
+  it("сессию убрали — ссылка становится текстом", async () => {
+    md("Ведёт poe2-own-boss@server.", vi.fn());
+    await waitFor(() => expect(calls()).toEqual(["poe2-own-boss@server"]));
+    drop("poe2-own-boss@server");
+    await waitFor(() => expect(calls()).toEqual([]));
+  });
+  it("нажатие в ленте открывает разговор той сессии; «Назад» возвращает в прежнюю на то же место ленты", async () => {
+    app(`/work/${CTO}`);
+    const a = await inFeed('.feed a.addr[data-addr="poe2-own-boss@server"]');
+    // раскладки у теста нет: уходя, человек видел ответ на 200 ниже верха окна ленты; по возвращении тот же ответ лежит на 400 ниже
+    let rowTop = 300;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { top: this.matches("[data-row]") ? rowTop : this.matches(".feed") ? 100 : 0 } as DOMRect;
+    });
+    fireEvent.click(a);
+    rowTop = 500;
+    await waitFor(() => expect(at()).toBe("/work/poe2-own-boss@server"));
+    fireEvent.click(screen.getByText("Назад"));
+    await waitFor(() => expect(at()).toBe(`/work/${CTO}`));
+    await inFeed('.feed a.addr[data-addr="poe2-own-boss@server"]');
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".feed")!.scrollTop).toBe(200));
+  });
+});
+
+describe("модель субагента", () => {
+  const agent = (input: object, ...more: Ev[]) => feed(say("Найди", T), reply([use("a1", "Task", "agent", { description: "поиск", ...input })], T), ...more);
+
+  it("модель — из ответа субагента; до первого ответа — из запроса, если названа", () => {
+    expect(agentModel(agent({}).tools.a1)).toBeUndefined();
+    expect(agentModel(agent({ model: "haiku" }).tools.a1)).toBe("haiku");
+    const answered = agent({ model: "haiku" }, reply([use("g1", "Grep", "search", { query: "x" })], T, "a1", "claude-opus-5-5"), reply([text("шаг")], T, "a1", "claude-haiku-5-5"));
+    expect(agentModel(answered.tools.a1)).toBe("claude-opus-5-5");
+    // ответ субагента модель сессии не меняет
+    expect(answered.model).not.toBe("claude-opus-5-5");
+  });
+  it("строка субагента в ленте называет модель значком и словом", () => {
+    rows(agent({}, reply([use("g1", "Grep", "search", { query: "x" })], T, "a1", "claude-opus-5-5")));
+    const mark = document.querySelector<HTMLElement>(".tool .modelmark")!;
+    expect([mark.dataset.family, mark.textContent]).toEqual(["Opus", "Opus 5.5"]);
+  });
+});

@@ -2,12 +2,13 @@
 // Живой ответ идёт с кареткой, размышление сворачивается, своё сообщение показывает свой статус.
 import { CopyButton, Text } from "@mantine/core";
 import {
+  IconChevronRight,
   IconAlertTriangle, IconAnchor, IconArchive, IconBell, IconBolt, IconBook, IconBrain, IconCalendarClock, IconCheck, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
   IconGitBranch, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld, IconX,
 } from "@tabler/icons-react";
 import { createContext, lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
-import { todoProgress, type MeState, type Part, type Row, type Task, type Todo, type Tool, type View } from "../chat/fold.ts";
+import { agentModel, todoProgress, type MeState, type Part, type Row, type Task, type Todo, type Tool, type View } from "../chat/fold.ts";
 import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
@@ -15,6 +16,10 @@ import { fleetTool } from "@sb/protocol";
 import { Attachment, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, showKind, SvgView } from "./html.tsx";
 import "./session.css";
+import { Lamp, STATE_WORD } from "../common.tsx";
+import { CALLSIGN, talkHref } from "./addr.ts";
+import { ModelIcon } from "../lib/ModelIcon.tsx";
+import { useFleet } from "../store/fleet.ts";
 
 /** Отрисованный Markdown: грузится по первому показу. */
 export const Markdown = lazy(() => import("./Markdown.tsx"));
@@ -199,6 +204,7 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
           <span className="trunc muted mono">{look.sum}</span>
           {stat && (stat.plus > 0 || stat.minus > 0) && <span className="stat-pm"><b className="plus">+{stat.plus}</b> <b className="minus">−{stat.minus}</b></span>}
           {kind && <span className="toolchip">{kind}</span>}
+          {isAgent(tool) && <ModelIcon word model={agentModel(tool)} />}
           {steps > 0 && <span className="muted">{steps} {plural(steps, "шаг", "шага", "шагов")}</span>}
           {now && <span className="muted trunc">{now}</span>}
           {/* время и «в фон», «стоп» идущего субагента — в блоке «Идут сейчас»; в ленте они не повторяются */}
@@ -217,6 +223,23 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
       {open && <div className="tool-body"><ToolBody tool={tool} view={view} /></div>}
     </div>
   );
+}
+
+/** Сессия, которую открыл этот ход: карточка с её нынешним состоянием из картины флота и переходом в её разговор. Позывной — из ответа машины; сессии уже нет — карточка говорит это и не ведёт никуда.
+ *  Переход — ссылкой на разговор, как у позывного в тексте: место ленты запоминает сама лента. */
+function Opened({ call }: { call: Tool }) {
+  const spec = call.input?.spec as { name?: string } | undefined;
+  const callsign = new RegExp(CALLSIGN).exec(call.result?.text ?? "")?.[0] ?? `${spec?.name ?? ""}${String(call.input?.to ?? "")}`;
+  const s = useFleet((f) => f.sessions[callsign]);
+  const offline = useFleet((f) => f.machines[callsign.slice(callsign.indexOf("@") + 1)]?.online === false);
+  const body = (
+    <>
+      {s ? <Lamp state={s.state} offline={offline} /> : <span className="st" />}
+      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${s.ask ? "ждёт вас" : STATE_WORD[s.state]}${s.doing ? ` · ${s.doing}` : ""}` : " · сессии уже нет"}</span></span>
+      {s && <span className="opened-go"><ModelIcon model={s.spec.model} /> Открыть <IconChevronRight size={14} /></span>}
+    </>
+  );
+  return s ? <a className="opened" href={talkHref(callsign)} aria-label={`Открыть сессию ${callsign}`}>{body}</a> : <div className="opened gone">{body}</div>;
 }
 
 /** Подряд идущие вызовы — одной стопкой; длинная стопка свёрнута до последних трёх. */
@@ -258,6 +281,7 @@ function Reply({ parts, view, row }: { parts: Part[]; view: View; /** ключ �
       // отправленный файл — содержимое для человека: стоит в ленте сам, а не строкой в стопке вызовов
       const sent = fleetTool(view.tools[p.id]?.name);
       if (sent === "file_send") (flush(), out.push(<Sent key={"f" + out.length} call={view.tools[p.id]!} md={(t) => <Md text={t} />} />));
+      else if (sent === "session_open" && view.tools[p.id]!.result && !view.tools[p.id]!.result!.error) (flush(), out.push(<Opened key={"f" + out.length} call={view.tools[p.id]!} />));
       else if (sent === "site_publish") (flush(), out.push(<Site key={"f" + out.length} call={view.tools[p.id]!} />));
       else stack.push(p.id);
       continue;
@@ -355,7 +379,7 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
       <div className="pcard-head">
         <Icon name={look.icon} size={15} />
         {look.word && <b>{look.word}</b>}
-        {r.via === "session" ? <a className="pcard-from mono" href={`#/work/${r.from}`}>{name}</a> : <span className="pcard-from mono">{name}</span>}
+        {r.via === "session" ? <a className="pcard-from mono" href={talkHref(r.from)}>{name}</a> : <span className="pcard-from mono">{name}</span>}
         {r.kind === "ticket" && r.ref && <span className="pcard-ref mono">{r.ref}</span>}
         {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
         {r.via === "session" && r.uuid && env.rewind && env.canAct && <button type="button" className="pcard-act" aria-label="Откатить сюда" title="Откатить сюда" onClick={() => env.rewind!(r.uuid!)}><IconRotate size={14} stroke={1.7} /></button>}
