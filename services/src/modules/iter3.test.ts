@@ -29,7 +29,9 @@ const at = (ms: number) => {
   vi.setSystemTime(ms);
 };
 const T = Date.UTC(2026, 10, 20);
+// шпионы снимаются при любом исходе теста: упавшая проверка не оставит подменённый Date.now следующим
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -191,7 +193,6 @@ describe("наблюдение: оповещения о машине и сесс
     later(92);
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
     expect(pushes(s)).toBe(1);
-    clock.mockRestore();
   });
 
   it("сессия со сбоем — одно оповещение за этот сбой; сессия машины без связи и выключатель — молчат", async () => {
