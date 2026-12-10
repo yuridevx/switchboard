@@ -13,7 +13,7 @@ const file = (body: string, h: Head = {}) =>
   `---\nname: ${h.name ?? "План боя"}\ndescription: ${h.description ?? "Как идёт бой"}\n${h.type === "" ? "" : `type: ${h.type ?? "design"}\n`}tags: [${h.tags ?? "бой"}]\n${h.whole ? "fixed: whole\n" : ""}---\n\n${body}\n`;
 /** Секция: знак, имя и заголовок, строки под ним; рисунок по умолчанию — чистая пара «подпись и пояснение». */
 const sec = (sign: "🔒" | "🟡" | "", name: string, title: string, lines: string[] = [], o: { pic?: string; props?: string } = {}) =>
-  `## ${sign ? `${sign} ` : ""}${title} {#${name}${o.props ? ` ${o.props}` : ""}}\n${sign === "🔒" ? "слово: «да» — владелец, lead/7\n" : ""}\n${o.pic ?? PIC}\n\n${lines.join("\n\n")}\n`;
+  `## ${sign ? `${sign} ` : ""}${title} {#${name}${o.props ? ` ${o.props}` : ""}}\n\n${o.pic ?? PIC}\n\n${lines.join("\n\n")}\n`;
 const P1 = "Удар не прерывается уворотом", P2 = "Уворот даёт окно в полсекунды";
 const at = (path: string, text: string): Entry => ({ path, text });
 const PLAN = "memory/fight/plan.md";
@@ -46,6 +46,11 @@ describe("отказы проверки записи", () => {
     expect(refused(put(was, [at(PLAN, file("Бой идёт."))], { writes: false }))).toBe("no_writer");
     expect(refused(put(was, [...was, at("skills/report/SKILL.md", "---\nname: report\n---\n")], { writes: false }))).toBe("no_writer");
     expect(refused(put(was, [], { writes: false }))).toBe("no_writer");
+    // сайт — страницы для людей: его собирает любой автор; вместе с записью — отказ
+    const site = at("sites/board/index.html", "<p>Доска</p>");
+    expect(refused(put(was, [...was, site], { writes: false }))).toBe("принято");
+    expect(refused(put([...was, site], was, { writes: false }))).toBe("принято");
+    expect(refused(put(was, [at(PLAN, file("Бой идёт.")), site], { writes: false }))).toBe("no_writer");
     expect(put(was, was, { writes: false })).toEqual({ ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] });
   });
 
@@ -132,13 +137,23 @@ describe("отказы проверки записи", () => {
     expect(refused(put([], was))).toBe("no_word");
   });
 
+  test("имя записи одно в папке: тронутая запись, чьё имя уже носит другой файл, — bad_record с обоими путями; нетронутые тёзки проверку не держат (чьё: дизайн — адрес page/имя)", () => {
+    const was = [at(PLAN, file("Бой."))];
+    const v = put(was, [...was, at("memory/ops/plan.md", file("План работ.", { name: "План работ" }))]);
+    expect(refused(v)).toBe("bad_record");
+    expect(!v.ok && v.refusal.why).toContain(`memory/ops/plan.md и ${PLAN}`);
+    const twins = [...was, at("memory/ops/plan.md", file("План работ."))];
+    expect(refused(put(twins, [...twins, at("memory/a.md", file("Заметка."))]))).toBe("принято");
+    expect(refused(put(was, [...was, at("skills/plan/SKILL.md", "шаги")]))).toBe("принято");
+  });
+
   test("секция со знаком без текста — bad_record (чьё: код — «у части нет текста»)", () => {
     expect(refused(put([], [at(PLAN, file("## 🟡 Пусто {#p1}\n"))]))).toBe("bad_record");
   });
 });
 
 describe("исход принятой записи", () => {
-  const fixedPlan = (broken: string[] = []) => file(`## 🔒 Удар {#p1 held=code}\nслово: «да» — владелец, lead/7\n${broken.map((b) => `нарушена: ${b}\n`).join("")}\n${PIC}\n\n${P1}\n`);
+  const fixedPlan = (broken: string[] = []) => file(`## 🔒 Удар {#p1 held=code}\n${broken.map((b) => `нарушена: ${b}\n`).join("")}\n${PIC}\n\n${P1}\n`);
 
   test("строка «нарушена» под закреплённой секцией — событие с секцией и строкой; замок её не видит; та же строка события не повторяет, новая — новое, снятая — без события; под ждущей секцией — не событие (docs-fixed «сессия сообщила bad с заметкой», «тот же исход bad с той же заметкой события не повторяет», docs «doc.check: bad с note — у части; … предложенная часть — no_part»)", () => {
     const told = ok(put([at(PLAN, fixedPlan())], [at(PLAN, fixedPlan(["уворот прервал удар 9 дек. — code-2"]))]));
@@ -375,6 +390,6 @@ describe("замечания к странице сайта (чьё: код — 
     const bad = PAGE(block("a", "<table><tr><td>а</td></tr></table>"));
     const v = ok(put([], [at("sites/board/index.html", bad), at("sites/board/ok.html", PAGE(block("a", NODE))), at("sites/board/data.json", "<table>"), at("pages/x.html", bad)]));
     expect(v.notes.map((n) => [n.sign, n.path])).toEqual([["таблица", "sites/board/index.html"]]);
-    expect(refused(put([], [at("sites/board/index.html", bad)], { writes: false }))).toBe("no_writer");
+    expect(ok(put([], [at("sites/board/index.html", bad)], { writes: false })).notes.map((n) => n.sign)).toEqual(["таблица"]);
   });
 });

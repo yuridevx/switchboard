@@ -25,7 +25,6 @@ tags: [процесс, код]
 Вступление.
 
 ## 🔒 Выкладка — только через очередь {#deploy-queue held=code instead=deploy-old}
-слово: «только через очередь» — владелец, lead/41
 нарушена: выкладка рукой 9 дек. — code-2
 
 ${FIGURE}
@@ -74,19 +73,19 @@ test("свойства секции: held и instead читаются из ск�
 });
 
 test("fixed: whole — запись закреплена целиком, одной частью с именем записи", () => {
-  const whole = "---\nname: Правило ответа\ndescription: Как отвечать\ntype: rules\ntags: [код]\nfixed: whole\n---\nслово: «коротко» — владелец, lead/7\n\nОтвечай коротко.\n\n## Где\n\nВ чате.\n";
+  const whole = "---\nname: Правило ответа\ndescription: Как отвечать\ntype: rules\ntags: [код]\nfixed: whole\n---\n\nОтвечай коротко.\n\n## Где\n\nВ чате.\n";
   expect(head(whole).head!.whole).toBe(true);
-  expect(fixed(whole).map((s) => [s.title, s.state, s.word, sectionText(s)])).toEqual([["Правило ответа", "fixed", "«коротко» — владелец, lead/7", "Отвечай коротко.\n\n## Где\n\nВ чате."]]);
+  expect(fixed(whole).map((s) => [s.title, s.state, sectionText(s)])).toEqual([["Правило ответа", "fixed", "Отвечай коротко.\n\n## Где\n\nВ чате."]]);
   expect(fixed(CHARTER).map((s) => s.name)).toEqual(["deploy-queue"]);
 });
 
-test("строка происхождения и строка «нарушена» стоят под заголовком и текстом секции не считаются", () => {
+test("строка «нарушена» стоит под заголовком и текстом секции не считается; строки происхождения в формате нет — «слово: …» под заголовком остаётся текстом", () => {
   const s = parse(CHARTER).sections[0]!;
-  expect(s.word).toBe("«только через очередь» — владелец, lead/41");
   expect(s.broken).toEqual(["выкладка рукой 9 дек. — code-2"]);
-  expect(sectionText(s)).not.toMatch(/слово:|нарушена:/);
-  const clean = parse(CHARTER.replace(/^(слово|нарушена):.*\n/gm, "")).sections[0]!;
+  expect(sectionText(s)).not.toMatch(/нарушена:/);
+  const clean = parse(CHARTER.replace(/^нарушена:.*\n/gm, "")).sections[0]!;
   expect(words(clean)).toBe(words(s));
+  expect(sectionText(parse("## 🔒 Правило {#r}\nслово: «да» — владелец\n\nТекст.").sections[0]!)).toBe("слово: «да» — владелец\n\nТекст.");
 });
 
 test("svg → текст: пояснение узла строкой «· …», подписи строками под ним — парой, и у вложенного узла", () => {
@@ -135,7 +134,7 @@ test("память целиком для читающей модели: писа
   expect(text).toContain("Память проекта — папка /work/memory:");
   expect(text).toContain("Записывать в неё на твоей модели нельзя");
   expect(text).toContain("закончи ответ строкой «Для памяти: …»");
-  expect(text).toContain("### Выкладка — только через очередь (запись charter.md)\n· Очередь одна;");
+  expect(text).toContain("### Выкладка — только через очередь (запись charter.md)\nнарушена: выкладка рукой 9 дек. — code-2\n· Очередь одна;");
   expect(text).not.toContain("<svg");
   expect(text).not.toContain("Окно с 01:00 до 04:00.");
   expect(text).toContain("- test-report — Отчёт о прогоне тестов (файл skills/test-report/SKILL.md)");
@@ -197,4 +196,27 @@ test("папка-образец base2: разделы «Закреплено» �
   const prototype = fs.readFileSync(path.join(sample, "base2.prototype.txt"), "utf8");
   expect(cut(ours).length).toBeGreaterThan(3000);
   expect(cut(ours)).toBe(cut(prototype));
+});
+
+// чьё: код — тесты «закреплённое для сессии несёт исход проверки» службы и «промпт: … нарушенная — с заметкой, державшаяся — без»,
+// «на ходу: секция стала нарушенной» машины; что строка идёт в сообщение — решение сессии дизайна 10 дек.
+test("нарушенная закреплённая секция в памяти целиком: строки «нарушена» стоят под её заголовком перед текстом; у державшейся их нет", () => {
+  const text = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: FOLDER });
+  expect(text).toContain("### Выкладка — только через очередь (запись charter.md)\nнарушена: выкладка рукой 9 дек. — code-2\n· Очередь одна;");
+  const held = FOLDER.map((r) => ({ ...r, text: r.text.replace(/^нарушена:.*\n/gm, "") }));
+  const clean = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: held });
+  expect(clean).not.toContain("нарушена:");
+  expect(clean).toContain("### Выкладка — только через очередь (запись charter.md)\n· Очередь одна;");
+});
+
+test("«память изменилась»: новая строка «нарушена» у закреплённой секции — «Закреплённое названо нарушенным» с заметкой; без перемен и после снятия строки — молчит; чужие теги — молчит", () => {
+  const held = FOLDER.map((r) => ({ ...r, text: r.text.replace(/^нарушена:.*\n/gm, "") }));
+  const text = memoryChanged({ was: held, now: FOLDER });
+  expect(text.split("\n").slice(1, 4)).toEqual(["Память проекта изменилась:", "- Закреплённое названо нарушенным (запись charter.md): Выкладка — только через очередь", "выкладка рукой 9 дек. — code-2"]);
+  expect(text).not.toContain("Очередь одна");
+  expect(memoryChanged({ was: FOLDER, now: FOLDER })).toBe("");
+  expect(memoryChanged({ was: FOLDER, now: held })).toBe("");
+  expect(memoryChanged({ was: held, now: FOLDER, tags: ["ops"] })).toBe("");
+  const second = FOLDER.map((r) => ({ ...r, text: r.text.replace("нарушена: выкладка рукой", "нарушена: и ночью тоже — code\nнарушена: выкладка рукой") }));
+  expect(memoryChanged({ was: FOLDER, now: second })).toContain("Выкладка — только через очередь\nи ночью тоже — code\n</fleet>");
 });

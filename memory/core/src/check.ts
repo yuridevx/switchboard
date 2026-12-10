@@ -71,7 +71,8 @@ export function check(w: Write): Verdict {
   const was = new Map(w.was.map((e) => [e.path, e.text])), now = new Map(w.now.map((e) => [e.path, e.text]));
   const touched = w.now.filter((e) => was.get(e.path) !== e.text), gone = w.was.filter((e) => !now.has(e.path));
   if (!touched.length && !gone.length) return { ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] };
-  if (!w.writes) return refuse("no_writer", "писать в память проекта на твоей модели нельзя: запись не принята. Новое, что стоит сохранить, назови в ответе строкой «Для памяти: …» — её запишет сильная модель");
+  // сайт — страницы для людей, в память сессий он не идёт: его собирает любой автор, замечания к страницам идут как у всех
+  if (!w.writes && [...touched, ...gone].some((e) => layout(e.path).kind !== "site")) return refuse("no_writer", "писать в память проекта на твоей модели нельзя: запись не принята. Новое, что стоит сохранить, назови в ответе строкой «Для памяти: …» — её запишет сильная модель");
   const torn = touched.filter((e) => /^(<{7}|>{7})( |$)/m.test(e.text));
   if (torn.length) return refuse("conflict", `правки не свелись — в файле остались метки несведённой правки (<<<<<<< и >>>>>>>): ${torn.map((e) => e.path).join(", ")}. Открой файл, оставь один текст из двух и убери метки`);
 
@@ -79,6 +80,9 @@ export function check(w: Write): Verdict {
   const records = touched.filter(isRecord).map((e) => ({ path: e.path, text: e.text, rec: parse(e.text) }));
   const headless = records.filter((r) => !r.rec.head?.name || !r.rec.head.description || !r.rec.head.type);
   if (headless.length) return refuse("no_head", `у записи нет шапки или её полей: ${headless.map((r) => r.path).join(", ")}. Запись начинается строками между «---»: name, description (одна строка: по ней запись находят в индексе), type, tags`);
+  // имя записи — её адрес (page/имя): в папке оно одно
+  const twin = records.flatMap((r) => { const name = (layout(r.path) as { name: string }).name, other = w.now.find((e) => e.path !== r.path && isRecord(e) && (layout(e.path) as { name: string }).name === name); return other ? [`${r.path} и ${other.path}`] : []; });
+  if (twin.length) return refuse("bad_record", `имя записи уже носит другой файл: ${twin[0]}. Имя записи — её адрес, в папке оно одно: дай записи своё имя файла или дополни ту запись`);
   const odd = w.types ? records.filter((r) => !w.types!.includes(r.rec.head!.type)) : [];
   if (odd.length) return refuse("bad_record", `вида записи нет в словаре проекта: ${odd.map((r) => `${r.rec.head!.type} (${r.path})`).join(", ")}; есть ${w.types!.join(", ") || "ни одного"}`);
 
