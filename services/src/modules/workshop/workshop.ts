@@ -44,6 +44,9 @@ type Stored = {
   n: number; board: string; title: string; gist: string; ready: string; machine: string; links: string; state: WsState; holder: string | null;
   outcome: WsOutcome | null; fact: string | null; urgent: number; by: string; since: number; moved: number; rev: string; key: string | null; count: number;
 };
+/** Строка доски и мера похожести читают это: части для машин (machine, links) в чтении многих тикетов нет — она без предела длины. */
+const ROW = "n, board, title, gist, state, holder, outcome, urgent, since, moved, key, count";
+type Row = Pick<Stored, "n" | "board" | "title" | "gist" | "state" | "holder" | "outcome" | "urgent" | "since" | "moved" | "key" | "count">;
 type Applied = { repo: string; sha: string; at: number; json: string };
 
 const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
@@ -122,7 +125,7 @@ function actor(ctx: Ctx, sessions: SessionRow[]): { addr: string; human: boolean
 /** Держатель словами: позывной сессии с этим номером сейчас; сессии нет в картине — её номер. */
 const holderName = (holder: string, sessions: SessionRow[]): string => sessions.find((s) => s.serial === holder)?.callsign ?? holder;
 
-const rowOf = (project: string, s: Stored, sessions: SessionRow[]): WsRow => ({
+const rowOf = (project: string, s: Row, sessions: SessionRow[]): WsRow => ({
   id: idOf(project, s.n), board: s.board, title: s.title, state: s.state, ...(s.holder ? { holder: holderName(s.holder, sessions) } : {}), ...(s.urgent ? { urgent: true } : {}),
   since: s.since, moved: s.moved, ...(s.outcome ? { outcome: s.outcome } : {}), ...(s.key ? { key: s.key, count: s.count } : {}),
 });
@@ -133,7 +136,7 @@ const keyWords = (text: string): string[] => [...new Set(text.toLowerCase().matc
 const SIMILAR_MAX = 5;
 /** Похожие открытые тикеты: слова заголовка одного стоят в заголовке и сути другого — не меньше двух и не меньше половины, в любую
  *  сторону; сверяет то же правило слов, что ищет сессии. Ближе — больше общих слов. */
-function similar(title: string, gist: string, open: Stored[]): Stored[] {
+function similar(title: string, gist: string, open: Row[]): Row[] {
   const mine = keyWords(title), text = `${title} ${gist}`;
   const common = (words: string[], hay: string) => {
     const hits = wordsIn(hay, words.join(" ")).length;
@@ -208,12 +211,12 @@ export const workshop: Module = {
       const { def } = await applied(ctx.env, ctx.fleet, project);
       if (i.board !== undefined && !def.boards[i.board]) throw new Refusal("no_board", `доски ${i.board} нет; есть: ${Object.keys(def.boards).join(", ") || "досок нет"}`);
       const [open, closed] = await d.batch([
-        ["SELECT * FROM tickets WHERE state <> 'closed' ORDER BY urgent DESC, since, n"],
+        [`SELECT ${ROW} FROM tickets WHERE state <> 'closed' ORDER BY urgent DESC, since, n`],
         ["SELECT board, outcome, count(*) AS c FROM tickets WHERE state = 'closed' GROUP BY board, outcome"],
       ]);
       const boards: WsBoard[] = Object.entries(def.boards).filter(([name]) => i.board === undefined || name === i.board).map(([name, b]) => ({
         name, title: b.title, about: b.about, owner: b.owner,
-        tickets: (open as unknown as Stored[]).filter((s) => s.board === name).map((s) => rowOf(project, s, sessions)),
+        tickets: (open as unknown as Row[]).filter((s) => s.board === name).map((s) => rowOf(project, s, sessions)),
         closed: Object.fromEntries((closed as unknown as { board: string; outcome: WsOutcome; c: number }[]).filter((c) => c.board === name).map((c) => [c.outcome, c.c])),
       }));
       return { boards };
@@ -265,7 +268,7 @@ export const workshop: Module = {
           trail(again!.length ? "repeat" : "post", t, i.line ?? title, { key: i.key, count: t.count });
           return { id: idOf(project, t.n), state: t.state, board: t.board, count: t.count, ...notes };
         }
-        const open = await d.all<Stored>("SELECT * FROM tickets WHERE state <> 'closed'");
+        const open = await d.all<Row>(`SELECT ${ROW} FROM tickets WHERE state <> 'closed'`);
         const [made] = await d.batch([
           [`INSERT INTO tickets (${cols}) VALUES (?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?) RETURNING n`, ...fresh],
           ...(i.line ? [["INSERT INTO lines (n, at, by, text, sys) VALUES (last_insert_rowid(), ?, ?, ?, 0)", now, me.addr, i.line] as Op] : []),
