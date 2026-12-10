@@ -139,6 +139,22 @@ describe("уведомления", () => {
       delete (navigator as { serviceWorker?: unknown }).serviceWorker;
     }
   });
+  it("пуши выключены при данном разрешении: открытие страницы читает только список устройств, ключ флота не спрашивает", async () => {
+    // чьё: находка совета о выкладке прода 10 дек.: при выключенных пушах каждое открытие страницы звало и reach.key
+    const api = ask(quiet());
+    const called = vi.spyOn(api, "call");
+    vi.stubGlobal("PushManager", class {});
+    vi.stubGlobal("Notification", { permission: "granted" });
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription: async () => null } }) } });
+    try {
+      await renewPush(api, "k1a2b3");
+      expect(called.mock.calls.map(([def]) => def)).toEqual([reachDevices]);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    }
+  });
   it("ключ флота сменился: подписка прежним ключом снята и сделана новым; тем же ключом — остаётся", async () => {
     // чьё: тикет 10 дек. («ключ VAPID сменён»): подписки прежним ключом служба пушей отвергает, устройство чинится само при открытии страницы
     const key = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";

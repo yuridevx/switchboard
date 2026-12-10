@@ -105,9 +105,9 @@ export async function renewPush(api: Api, kid: string): Promise<void> {
   const pm = (await registration())?.pushManager;
   if (!pm) return;
   const sub = await pm.getSubscription();
-  const [{ key }, { devices }] = await Promise.all([api.call(reachKey, {}), api.call(reachDevices, {})]);
-  const mine = myPushDevices(devices, kid);
+  const mine = myPushDevices((await api.call(reachDevices, {})).devices, kid);
   if (!sub && !mine.length) return;
+  const { key } = await api.call(reachKey, {});
   if (sub && mine.length && madeBy(sub, key)) {
     if (!mine.some((d) => d.endpoint === sub.endpoint)) await record(api, sub);
     return;

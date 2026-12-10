@@ -38,8 +38,9 @@ const WAIT_MS = (END_S - 5) * 1000;
 class Late extends Error {
   readonly word = "no_answer";
 }
-/** Ответа служб нет: кончился срок точки или отказал сам провод (обрыв, не кадр) — запрос мог дойти и исполниться. */
-const silent = (e: unknown) => e instanceof Late || NO_REPLY.has((e as Refusal).word ?? "offline");
+/** Ответа служб нет: кончился срок точки или отказал сам провод (обрыв, не кадр) — запрос мог дойти и исполниться.
+ *  Ошибка без слова отказа — не молчание служб: провод называет свой отказ словом, без слова — ошибка кода. */
+const silent = (e: unknown) => e instanceof Late || NO_REPLY.has((e as Refusal).word);
 /** Сколько знаков последних слов сессии идёт в причину «стопа». */
 const SAID = 300;
 
@@ -47,7 +48,7 @@ export function make(): Module {
   let host: HostApi;
   const word = (ticket: string) => `тикет ${ticket}`;
   const failed = (callsign: string, kind: string, what: string) => (e: unknown) =>
-    host.log.warn("work", { callsign, kind, word: (e as Refusal).word ?? "offline", why: `${what} — ${(e as Error).message}` });
+    host.log.warn("work", { callsign, kind, word: (e as Refusal).word ?? "module_failed", why: `${what} — ${(e as Error).message}` });
 
   /** Тикет, если он всё ещё у этой сессии: в работе и ведёт его она. Сдан, отложен, передан, встал или тикета нет — null.
    *  Службы не ответили — отказ тому, кто спросил. */

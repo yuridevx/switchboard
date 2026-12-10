@@ -2,7 +2,8 @@
 // Таблицы и сноски; сырой HTML — через очистку; блок кода — с копированием; HTML — с просмотром в песочнице, SVG — картинкой; ссылки открываются в новой вкладке.
 import { CopyButton } from "@mantine/core";
 import { isValidElement, lazy, Suspense, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
-import { AddrOpen } from "./addr.ts";
+import { AddrOpen, CALLSIGN, talkHref } from "./addr.ts";
+import { useFleet } from "../store/fleet.ts";
 import { Sheet } from "./files.tsx";
 import { fenceHtml, HtmlFrame, showKind, SvgView, textOf } from "./html.tsx";
 import ReactMarkdown from "react-markdown";
@@ -36,8 +37,10 @@ export function safeHref(href: string | undefined): string | undefined {
 }
 
 /** Адрес документа («page/имя») или места («at/путь») в тексте. Правило одно на ленту разговора и на текст документов. */
-const ADDR = /(?<![\w/#.])(?:page\/[a-z0-9][\w-]*|at\/[\w-]+(?:\/[\w-]+)*)/g;
+const ADDR = new RegExp(`(?<![\\w/#.])(?:page\\/[a-z0-9][\\w-]*|at\\/[\\w-]+(?:\\/[\\w-]+)*)|(?<![\\w/#.~@-])${CALLSIGN}(?!\\.?[\\w@-])`, "g");
 const isAddr = (s: string) => /^(?:page|at)\//.test(s);
+/** Позывной сессии («имя@машина»): ссылкой он становится, только пока такая сессия есть в картине флота. */
+const isCall = (s: string) => new RegExp(`^${CALLSIGN}$`).test(s);
 
 type Node = { type: string; value?: string; url?: string; children?: Node[] };
 /** Адреса документов и мест становятся ссылками: в тексте и в строчном коде, если он — адрес целиком. Готовые ссылки и блоки кода не трогаются. */
@@ -66,6 +69,13 @@ function Addr({ addr, children }: { addr: string; children: ReactNode }) {
   const open = useContext(AddrOpen);
   if (!open) return <>{children}</>;
   return <a className="addr" href={addr} data-addr={addr} onClick={(e) => { e.preventDefault(); open(addr, e.currentTarget); }}>{children}</a>;
+}
+
+/** Позывной живой сессии: открывает её разговор. Сессии нет — остаётся текстом. */
+function Call({ call, children }: { call: string; children: ReactNode }) {
+  const live = useFleet((f) => !!f.sessions[call]);
+  if (!live) return <>{children}</>;
+  return <a className="addr" href={talkHref(call)} data-addr={call}>{children}</a>;
 }
 
 function toFootnote(e: MouseEvent<HTMLAnchorElement>, id: string) {
@@ -103,6 +113,7 @@ const COMPONENTS: ComponentProps<typeof ReactMarkdown>["components"] = {
       return <a {...rest} href={`#${id}`} onClick={(e) => toFootnote(e, id)}>{children}</a>;
     }
     if (href && isAddr(href)) return <Addr addr={href}>{children}</Addr>;
+    if (href && isCall(href)) return <Call call={href}>{children}</Call>;
     return <a href={safeHref(href)} target="_blank" rel="noreferrer noopener">{children}</a>;
   },
   // data: — только картинка

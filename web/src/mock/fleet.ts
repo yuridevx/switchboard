@@ -209,6 +209,11 @@ export function createMock(o: MockOptions = {}) {
     if (watched.has(c)) for (const w of watchers) if (w.machine === machineOf(c)) w.on({ type: "session.events", callsign: c, seq: talk(c).length, events });
     return events;
   };
+  // ход, который открыл сессии: карточки открытых сессий и позывные-ссылки в ответе
+  if (o.farm) emit("poe2-cto-chat@server", [say("Разберись, почему герой застревает у босса, и собери судей билда.", T - 50 * MIN),
+    reply([text("Открываю судью билда и разговор с человеком проекта."), use("so1", "mcp__fleet__session_open", "other", { to: "@server", spec: { name: "poe2-judge-build-opus" }, prompt: "Суди исполнение записи билда." }), use("so2", "mcp__fleet__session_open", "other", { to: "@server", spec: { name: "poe2-chat-chewbacca" }, prompt: "Веди разговор." }), use("so3", "mcp__fleet__session_open", "other", { to: "@server", spec: { name: "poe2-probe" }, prompt: "Разовая проба." })], T - 49 * MIN),
+    got("so1", JSON.stringify({ callsign: "poe2-judge-build-opus@server" }), T - 49 * MIN), got("so2", JSON.stringify({ callsign: "poe2-chat-chewbacca@server" }), T - 49 * MIN), got("so3", JSON.stringify({ callsign: "poe2-probe@server" }), T - 49 * MIN),
+    reply([text("Застревание у босса ведёт poe2-own-boss@server, прогон сейчас гоняет `poe2-judge-path-opus@server`.\n\nВыбор по лишним камням ждёт вас у poe2-delo-gems@server. Разовой пробы poe2-probe@server уже нет.")], T - 40 * MIN), done(T - 40 * MIN, 540_000)]);
   emit("site@laptop", [...siteTurn(T - 3 * HOUR, "Шапка ломается на телефоне: меню вылезает за край. Почини и приложи снимки."), say("Теперь то же для подвала: ссылки должны складываться в столбик.", T - 2 * MIN)]);
   emit("site-tests@laptop", [...shortTurn(T - 40 * MIN, "Подними тестовый стенд из свежей сборки.", "Стенд поднят на сборке 412. Адрес — `https://stand.example.com`."), say("Выложи на него сайт.", T - 7 * MIN), reply([text("Перед выкладкой уточню ветку.")], T - 6 * MIN)]);
   emit("docs@laptop", [...showTurn(T - 3 * HOUR, "docs@laptop", "Покажи, как страница получает файл с машины, и время ответа за сутки."), ...shortTurn(T - 2 * HOUR, "Что у нас написано про откат сборки?", "В разделе «Выпуски» одна строка: откат делается той же командой с прежним номером. Примера нет."), ...siteTurn(T - 50 * MIN, "Допиши раздел про выкладку: шаги, откат, пример команды.").slice(0, 1),

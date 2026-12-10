@@ -1,5 +1,5 @@
 // «Работа»: сессии по проектам. Свои фильтры, список или доска, закрепление, свой порядок; строка переносится в другой проект мышью и пальцем.
-import { peopleList, projectRemove, projectSet, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { found, peopleList, projectRemove, projectSet, sessionUpdate, type SessionRow, type Space, spacesOf } from "@sb/protocol";
 import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, Popover, SegmentedControl, Stack, Switch, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
@@ -14,7 +14,7 @@ import { Sortable } from "../lib/Sortable.tsx";
 import { getLocal, useLocal } from "../lib/local.ts";
 import { clampSplit, useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
-import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, projectOf, found, reorder, rowsOf, shortCall, type Space, spacesOf, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
+import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, projectOf, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
 import { Conversation, pairKey, type Side } from "../session/index.ts";
 import { isMine, machineOfCall, useFleet } from "../store/fleet.ts";
 
@@ -120,11 +120,14 @@ export function Work() {
   const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0]!;
   // доска — вид широкого экрана: на телефоне те же сессии идут списком
   const board = wide && !callsign && view === "board";
-  const rows = useMemo(() => (asked ? rowsOf(picture, BUILTIN[1]!, pins, order).filter((s) => found(s, asked)) : rowsOf(picture, filter, pins, order)), [picture.sessions, picture.you, filter, pins.join(), order.join(), asked]);
+  // все сессии в порядке человека: по ним идёт поиск и в них встаёт перетащенная строка — сохранённый порядок не теряет тех, кого фильтр не показал
+  const all = useMemo(() => rowsOf(picture, BUILTIN[1]!, pins, order), [picture.sessions, picture.you, pins.join(), order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => (asked ? all.filter((s) => found(s, asked)) : rowsOf(picture, filter, pins, order)), [all, filter, asked]); // eslint-disable-line react-hooks/exhaustive-deps
   const names = Object.fromEntries((people.data?.projects ?? []).map((p) => [p.id, p.name]));
-  const groups = useMemo(() => (groupBy === "machine" ? groupsByMachine(rows) : groupsOf(picture, rows, projectOrder, names)), [rows, projectOrder.join(), people.data, groupBy]); // eslint-disable-line react-hooks/exhaustive-deps
+  // найденное идёт одним списком: без проектов, машин, папок и отступов
+  const groups = useMemo(() => (asked ? [{ project: NO_PROJECT, name: "", rows }] : groupBy === "machine" ? groupsByMachine(rows) : groupsOf(picture, rows, projectOrder, names)), [rows, projectOrder.join(), people.data, groupBy, asked]); // eslint-disable-line react-hooks/exhaustive-deps
   // строки группы деревом: пара — одной строкой, дочерние — под родителем; свёрнутый родитель держит своих потомков в своей строке
-  const trees = useMemo(() => new Map(groups.map((g) => [g.project, treeOf(picture, g.rows, nested, asked ? [] : closed)])), [groups, nested, closed.join(), asked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const trees = useMemo(() => new Map(groups.map((g) => [g.project, treeOf(picture, g.rows, nested && !asked, asked ? [] : closed)])), [groups, nested, closed.join(), asked]); // eslint-disable-line react-hooks/exhaustive-deps
   // раскладка проекта: закреплённые сверху, дальше неймспейсы по алфавиту, одиночки — строками в конце. Ветка (корень и его дочерние) идёт целиком в неймспейс корня.
   const layouts = useMemo(() => new Map(groups.map((g) => {
     const blocks: TreeRow[][] = [];
@@ -186,7 +189,7 @@ export function Work() {
     onDrop: ({ id, before, group }) => {
       const s = picture.sessions[id];
       if (!s) return;
-      void prefs.save("order", reorder(rows.map((r) => r.callsign), id, before));
+      void prefs.save("order", reorder(all.map((r) => r.callsign), id, before));
       // строка упала в другой проект — меняется документ сессии
       if (projectOf(picture, s) !== group) void act(sessionUpdate, { to: id, patch: { project: group || null } }, `${id} → ${names[group] ?? (group || "без проекта")}`);
     },
@@ -267,8 +270,8 @@ export function Work() {
               const l = layouts.get(g.project)!;
               const real = g.project !== NO_PROJECT && groupBy === "project";
               return (
-                <div key={g.project} data-drop-group={g.project}>
-                  <div className="grp">
+                <div key={g.project} data-drop-group={asked ? undefined : g.project}>
+                  {!asked && <div className="grp">
                     <button type="button" className="grp-name" aria-expanded={!shut} onClick={() => toggle(g.project)}>
                       {shut ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}<span className="trunc">{g.name}</span>
                     </button>
@@ -290,7 +293,7 @@ export function Work() {
                         </Menu>
                       )}
                     </span>
-                  </div>
+                  </div>}
                   {!shut && l.secs.filter((sp) => !sp.over.some(isShut)).map((sp, si) => <div key={sp.id || si} className={sp.id ? "space" : undefined}>
                   {sp.id && (
                     <div className="grp sp" style={{ paddingLeft: 6 + Math.min(sp.level, 4) * 18 }}>
@@ -308,7 +311,7 @@ export function Work() {
                     // строка неймспейса стоит на шаг глубже своего заголовка; направляющие — по линии на каждый уровень выше строки
                     const d = depth + sp.level + 1;
                     return (
-                      <div key={s.callsign} className={`rowwrap${drag.dragging === s.callsign ? " dragging" : ""}`} data-drag-id={s.callsign} data-drag-group={g.project} onPointerDown={groupBy === "project" ? drag.onPointerDown(s.callsign) : undefined}>
+                      <div key={s.callsign} className={`rowwrap${drag.dragging === s.callsign ? " dragging" : ""}`} data-drag-id={s.callsign} data-drag-group={g.project} onPointerDown={groupBy === "project" && !asked ? drag.onPointerDown(s.callsign) : undefined}>
                         {Array.from({ length: Math.min(d, 4) }, (_, k) => <span key={k} className="guide" style={{ left: 12 + k * 18 }} />)}
                         {/* у родителя — шеврон: дочерние сворачиваются в его строку */}
                         {kids && (
