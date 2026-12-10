@@ -1,5 +1,5 @@
 // Уведомления этого устройства: состояние, подписка браузера ключом флота, сервис-воркер.
-import { reachKey, reachSubscribe, type Api } from "@sb/protocol";
+import { reachDevices, reachKey, reachSubscribe, type Api, type DeviceRow } from "@sb/protocol";
 
 /** Состояние уведомлений на устройстве:
  *  install — iPhone вне экрана «Домой»: пуши там не работают, нужна установка; unsupported — браузер не умеет;
@@ -59,21 +59,28 @@ export function deviceLabel(ua: string): string {
   return `${where}, ${what}`;
 }
 
+/** Подписка сделана этим ключом флота. Браузер, который ключ подписки не называет, — считается сделанной им. */
+const madeBy = (sub: PushSubscription, key: string): boolean => {
+  const made = sub.options?.applicationServerKey;
+  return !made || b64url(made) === b64url(keyBytes(key).buffer as ArrayBuffer);
+};
+
+const subscribe = (pm: PushManager, key: string) => pm.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) as BufferSource });
+
 /** Подписка браузера ключом флота. Подписка, сделанная другим ключом, снимается и делается заново: ключ флота сменился,
- *  и служба пушей прежнюю подписку с новой подписью не примет. Браузер, который ключ подписки не называет, — подписка как есть. */
+ *  и служба пушей прежнюю подписку с новой подписью не примет. */
 export async function subscriptionFor(pm: PushManager, key: string): Promise<PushSubscription> {
   const sub = await pm.getSubscription();
-  const made = sub?.options?.applicationServerKey;
-  if (sub && (!made || b64url(made) === b64url(keyBytes(key).buffer as ArrayBuffer))) return sub;
+  if (sub && madeBy(sub, key)) return sub;
   await sub?.unsubscribe();
-  return pm.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) as BufferSource });
+  return subscribe(pm, key);
 }
 
-/** Подписать браузер ключом флота и записать устройство у службы. */
-async function record(api: Api, pm: PushManager): Promise<void> {
-  const { key } = await api.call(reachKey, {});
-  await api.call(reachSubscribe, { kind: "webpush", ...subscriptionFields(await subscriptionFor(pm, key)), label: deviceLabel(navigator.userAgent) });
-}
+/** Записать устройство у службы. */
+const record = (api: Api, sub: PushSubscription) => api.call(reachSubscribe, { kind: "webpush", ...subscriptionFields(sub), label: deviceLabel(navigator.userAgent) });
+
+/** Подписки пушей этого устройства: записаны его пропуском. */
+export const myPushDevices = (devices: DeviceRow[], kid: string) => devices.filter((d) => d.kind === "webpush" && !!kid && d.kid === kid);
 
 /** Включить уведомления: разрешение браузера → подписка ключом флота → запись устройства у службы. Ответ — новое состояние. */
 export async function enablePush(api: Api): Promise<PushState> {
@@ -81,17 +88,24 @@ export async function enablePush(api: Api): Promise<PushState> {
   if (!reg || !("PushManager" in window) || typeof Notification === "undefined") return "unsupported";
   const permission = await Notification.requestPermission();
   if (permission !== "granted") return permission === "denied" ? "denied" : "off";
-  await record(api, reg.pushManager);
+  const { key } = await api.call(reachKey, {});
+  await record(api, await subscriptionFor(reg.pushManager, key));
   return "on";
 }
 
-/** Включённое устройство заново называет службе свою подписку — при каждом открытии страницы. Запись у службы — копия подписки браузера:
- *  служба убирает её сама (отказ службы пушей, отозванный пропуск), а браузер об этом не узнаёт и показывает «включены».
- *  Ключ флота сменился — здесь же устройство переподписывается новым. */
-export async function renewPush(api: Api): Promise<void> {
+/** Включённое устройство сверяет свою запись у службы — при открытии страницы и каждом её переподключении. kid — номер пропуска страницы.
+ *  Запись на месте и подписка сделана ключом флота — службе ничего не пишется. Записи нет — служба убрала её сама (служба пушей
+ *  назвала подписку снятой, пропуск отозван), а браузер об этом не узнал: прежней подписке верить нельзя — она снимается,
+ *  делается новая и записывается этим пропуском. Ключ флота сменился — так же. */
+export async function renewPush(api: Api, kid: string): Promise<void> {
   if ((await pushState()) !== "on") return;
-  const reg = await registration();
-  if (reg) await record(api, reg.pushManager);
+  const pm = (await registration())?.pushManager;
+  const sub = await pm?.getSubscription();
+  if (!pm || !sub) return;
+  const [{ key }, { devices }] = await Promise.all([api.call(reachKey, {}), api.call(reachDevices, {})]);
+  if (myPushDevices(devices, kid).length && madeBy(sub, key)) return;
+  await sub.unsubscribe();
+  await record(api, await subscribe(pm, key));
 }
 
 /** Снять подписку браузера (запись устройства убирает экран настроек запросом reach.remove). */

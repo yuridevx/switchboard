@@ -1,8 +1,9 @@
 // Полоса «Включить уведомления»: видна, пока на устройстве их можно включить и человек её не скрыл. Состояние проверяется при открытии.
+import { parsePass } from "@sb/protocol";
 import { Button, CloseButton } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useEffect, useState } from "react";
-import { api, isMock, sayError } from "../api.ts";
+import { api, isMock, keyStore, sayError } from "../api.ts";
 import { useLocal } from "../lib/local.ts";
 import { enablePush, pushState, renewPush, type PushState } from "../lib/push.ts";
 
@@ -32,7 +33,7 @@ export function PushBar() {
   useEffect(() => {
     if (isMock) return;
     void pushState().then(setState);
-    void renewPush(api).catch((e) => notifications.show({ title: "Уведомления этого устройства не записаны", message: sayError(e), color: "red", autoClose: 7000 }));
+    void renewPush(api, parsePass(keyStore.get())?.kid ?? "").catch((e) => notifications.show({ title: "Уведомления этого устройства не записаны", message: sayError(e), color: "red", autoClose: 7000 }));
   }, []);
   if (state !== "off" || hidden) return null;
   return (
