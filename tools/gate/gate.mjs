@@ -17,6 +17,8 @@
 //    боевой файл его не зовёт — образцы для тестов в сборки Host, служб и страницы не едут.
 // 12. У папки страницы с общим входом (web/src/session/index.ts) соседи берут только вход: импорт внутрь папки из другой папки
 //    страницы — нарушение. Тесты собирают части целиком — они не в счёт.
+// 13. Проект памяти (memory/) о Switchboard не знает: его файл не импортирует `@sb/*` и ничего по пути наружу из memory/.
+//    Стрелки: @memory/core ← @memory/git; host берёт оба пакета, services — @memory/core, и только по объявленным входам (exports).
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -43,6 +45,15 @@ function files(dir, out = []) {
   }
   return out;
 }
+
+/** Проект памяти: пакеты `@memory/<имя>` в папке memory/<имя> и кого из своих каждый вправе звать. */
+const MEMORY = { core: [], git: ["core"] };
+/** Части Switchboard, которые берут пакеты памяти, и какие. */
+const MEMORY_USERS = { host: ["core", "git"], services: ["core"] };
+/** Папки пакетов: части Switchboard и пакеты памяти. */
+const PACKAGES = [...Object.keys(ALLOWED), ...Object.keys(MEMORY).map((m) => "memory/" + m)];
+/** Пакет файла по пути от корня: memory/<имя> у проекта памяти, иначе первая папка. */
+const pkgOf = (rel) => (rel.startsWith("memory/") ? rel.split("/").slice(0, 2).join("/") : rel.split("/")[0]);
 
 /** Папки страницы с общим входом index.ts: соседи зовут только его. */
 const ENTRY_DIRS = ["web/src/session"];
@@ -93,7 +104,7 @@ function cycles(base, pkg) {
 /** Файлы, которые не ждут времени сами: живые проверки флота и тесты частей. Обвязка, её эталоны, стенды, моки и настройка часов теста
  *  в правило не входят: таймер — их дело. */
 const LIVE = [/^tools\/fleet\/live-[^/]+\.(mjs|ts)$/, /^tools\/fleet\/smoke\.ts$/, /^tools\/telegram\/live\.mjs$/];
-const PART = [/^(protocol|platform|services|host|proxy|web)\/.*\.test\.tsx?$/, /^(host|proxy|platform)\/test\/.*\.tsx?$/];
+const PART = [/^(protocol|platform|services|host|proxy|web|memory)\/.*\.test\.tsx?$/, /^(host|proxy|platform)\/test\/.*\.tsx?$/];
 const STAND = [/^host\/stand\//, /^proxy\/stand\//, /^platform\/test\/kit\.ts$/, /^services\/test\/stand\.ts$/, /^web\/src\/mock\//, /^web\/src\/test-clock\.ts$/];
 /** Вызовы, у которых поле timeout — предел ожидания: ожидание элемента или условия и предел самого теста. */
 /** Вход пакета договора для тестов и те, кто вправе его брать: тесты частей, стенды и моки. */
@@ -145,7 +156,7 @@ function timers(base) {
       else if (PART.some((re) => re.test(rel))) scan(rel, false);
     }
   };
-  for (const dir of ["tools", ...Object.keys(ALLOWED)]) walk(path.join(base, dir));
+  for (const dir of ["tools", "memory", ...Object.keys(ALLOWED)]) walk(path.join(base, dir));
   return bad;
 }
 
@@ -247,8 +258,9 @@ function replies(base) {
 
 export function check(base = root) {
   const bad = [...timers(base), ...replies(base)];
-  for (const pkg of Object.keys(ALLOWED)) bad.push(...cycles(base, pkg));
-  for (const pkg of Object.keys(ALLOWED)) {
+  for (const pkg of PACKAGES) bad.push(...cycles(base, pkg));
+  for (const pkg of PACKAGES) {
+    const memory = pkg.startsWith("memory/") ? pkg.slice(7) : null;
     const dir = path.join(base, pkg);
     if (!fs.existsSync(dir)) continue;
     for (const file of files(dir)) {
@@ -262,7 +274,18 @@ export function check(base = root) {
           if (pkg !== "protocol" && !ALLOWED[pkg].includes("protocol")) bad.push(`${rel}: ${pkg} не может зависеть от protocol`);
           continue;
         }
+        if (name.startsWith("@memory/")) {
+          const target = name.slice(8).split("/")[0];
+          if (name !== "@memory/" + target && !entries(base, "memory/" + target).has("." + name.slice(8 + target.length))) bad.push(`${rel}: импорт внутрь пакета ${name} — только объявленный вход @memory/${target}`);
+          const may = memory ? MEMORY[memory] : (MEMORY_USERS[pkg] ?? []);
+          if (target !== memory && !may.includes(target)) bad.push(`${rel}: ${pkg} не может зависеть от @memory/${target}`);
+          continue;
+        }
         if (name.startsWith("@sb/")) {
+          if (memory) {
+            bad.push(`${rel}: проект памяти не знает Switchboard — импорт ${name}`);
+            continue;
+          }
           const target = name.slice(4).split("/")[0];
           // вход пакета — то, что он сам объявил в exports своего package.json: главный и названные рядом (файловая часть договора — «@sb/protocol/journal»)
           if (name !== "@sb/" + target && !entries(base, target).has("." + name.slice(4 + target.length))) bad.push(`${rel}: импорт внутрь пакета ${name} — только объявленный вход @sb/${target}`);
@@ -272,9 +295,10 @@ export function check(base = root) {
         if (!name.startsWith(".")) continue;
         const to = path.resolve(path.dirname(file), name);
         const toRel = path.relative(base, to).replaceAll(path.sep, "/");
-        const toPkg = toRel.split("/")[0];
+        const toPkg = pkgOf(toRel);
         if (toPkg !== pkg) {
-          bad.push(`${rel}: относительный импорт в чужой пакет ${toRel} — зови @sb/${toPkg}`);
+          if (memory && !toRel.startsWith("memory/")) bad.push(`${rel}: проект памяти не знает Switchboard — импорт по пути наружу из memory/ (${toRel})`);
+          else bad.push(`${rel}: относительный импорт в чужой пакет ${toRel} — зови ${toPkg.startsWith("memory/") ? "@memory/" + toPkg.slice(7) : "@sb/" + toPkg}`);
           continue;
         }
         if (toRel.startsWith(TESTING_DIR) && !rel.startsWith(TESTING_DIR) && !forTests(rel)) bad.push(`${rel}: вход для тестов ${TESTING} в боевом файле — его берут только тесты, стенды и моки`);

@@ -1,6 +1,7 @@
-// Проверка частей — один список: node tools/test/run.mjs [части: protocol platform services host proxy web tools keeper]
+// Проверка частей — один список: node tools/test/run.mjs [части: protocol platform services host proxy web memory tools keeper]
 // Весь список гонит CI на каждый push: каждая часть — своей работой, все разом. Сессия у себя запускает одну свою проверку — файл теста.
 // Внутри части — по порядку: типы, тесты, у web — ещё сборка страницы.
+// memory — проект памяти (memory/): типы каждого его пакета своим tsconfig и его тесты; файлов Switchboard он не читает.
 // tools — правило импортов и эталоны инструментов выкладки; keeper — go vet и go test.
 // Части не названы — идут все, одна за другой: на одной машине чувствительные ко времени тесты страницы под общей нагрузкой падают.
 // Предел команды снимает всё её дерево процессов (tools/test/exec.mjs).
@@ -15,7 +16,7 @@ const root = fs.realpathSync.native(path.resolve(path.dirname(fileURLToPath(impo
 const LIMIT_MS = 4 * 60_000; // предел одной команды
 // срок тестов Go — на минуту раньше предела команды: зависший тест называет себя сам (имя, стеки, «не дождался: …»), а не молчит до снятия
 const GO_LIMIT = `${LIMIT_MS / 1000 - 60}s`;
-const PARTS = ["protocol", "platform", "services", "host", "proxy", "web", "tools", "keeper"];
+const PARTS = ["protocol", "platform", "services", "host", "proxy", "web", "memory", "tools", "keeper"];
 const named = process.argv.slice(2);
 const unknown = named.filter((n) => !PARTS.some((p) => p.includes(n)));
 if (unknown.length) throw new Error(`нет такой части: ${unknown.join(", ")}; есть: ${PARTS.join(", ")}`);
@@ -43,6 +44,11 @@ async function part(p) {
   if (p === "tools") return (await check(p, "правило импортов", "node", ["tools/gate/gate.mjs"], root)) && check(p, "тестов", "node", ["--test", '"tools/**/*.test.mjs"'], root, { count: /pass (\d+)/ });
   // события go test идут по ходу: имя начатого теста и стеки вышедшего срока — в журнале сразу, итог сбоя называет упавшие и не кончившиеся
   if (p === "keeper") return (await check(p, "vet", "go", ["vet", "./..."], dir)) && check(p, "тесты", "go", ["test", "-json", "-timeout", GO_LIMIT, "./..."], dir, { live: goTest() });
+  // проект памяти: ядро без среды проверяется без типов Node, его тесты и пакет git — с ними
+  if (p === "memory") {
+    for (const [what, config] of [["типы ядра", "core"], ["типы тестов ядра", "core/tsconfig.test.json"], ["типы git", "git"]]) if (!(await check(p, what, "npx", ["tsc", "--noEmit", "-p", config], dir, { tail: 30 }))) return;
+    return check(p, "тестов", "npx", ["vitest", "run"], dir, { count: /Tests\s+(\d+) passed/ });
+  }
   // типы пакета — раньше тестов: с ошибкой типов тесты не идут
   if (!(await check(p, "типы", "npx", ["tsc", "--noEmit"], dir, { tail: 30 }))) return;
   await check(p, "тестов", "npm", ["test", "--silent"], dir, { count: /Tests\s+(\d+) passed/ });
