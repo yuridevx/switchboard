@@ -233,14 +233,28 @@ export async function gitSite(env: Env, fleet: string, i: { name: string; projec
 /** Файл сайта из git по пути запроса: байты и, если это запись проекта, её имя. Сайт записей: <место>/<имя>.html и .md — файл записи
  *  memory/<место>/<имя>.md; остальные сайты — файл папки sites/<имя сайта>. Путь, который выводит из разрешённых папок, и путь,
  *  под которым файла нет, — null. */
-async function fromGit(net: { env: Env; fleet: string; fetch: Outside["fetch"] }, s: Site, path: string): Promise<{ body: Uint8Array; record?: string } | null> {
+async function fromGit(net: { env: Env; fleet: string; fetch: Outside["fetch"] }, s: Site, path: string, etag?: string): Promise<{ body: Uint8Array | null; etag: string; record?: string } | null> {
   // путь складывается с папкой как есть: кусок «..», «.» или пустой увёл бы чтение в чужую папку репозитория
   if (!s.git || path.split("/").some((p) => !p || p === "." || p === ".." || p.includes("\\"))) return null;
   const records = s.name === docsSite(s.project ?? "");
   const sub = records ? `memory/${path.replace(/\.(html|md)$/, ".md")}` : `sites/${s.name}/${path}`, at = layout(sub);
   if (records && (at.kind !== "record" || !/\.(html|md)$/.test(path))) return null;
-  const got = await bytes(net, s.git.repo, s.git.folders.map((f) => (f ? `${f}/${sub}` : sub)));
-  return got && { body: got.body, ...(records && at.kind === "record" ? { record: at.name } : {}) };
+  const got = await bytes(net, s.git.repo, s.git.folders.map((f) => (f ? `${f}/${sub}` : sub)), etag);
+  return got && { body: got.body, etag: got.etag, ...(records && at.kind === "record" ? { record: at.name } : {}) };
+}
+
+/** Версия рисовки — отпечаток того, как эта сборка рисует пробную запись со строкой панели: стиль, разметка и перевод markdown. Входит в ETag
+ *  страницы: сборка рисует иначе — браузер получает страницу заново, хотя файл в git тот же. Считается раз на экземпляр. */
+const PROBE = "---\nname: проба\ndescription: проба\ntype: design\ntags: []\n---\nТекст *пробы*.\n\n## 🔒 Часть {#part}\nнарушена: проба\n\n<svg viewBox=\"0 0 10 10\"><g data-tip=\"узел\"><rect/></g></svg>\n\n- строка\n\n## 🟡 Ждёт {#ask}\n\n`код`\n";
+let drawnAs: Promise<string> | undefined;
+const drawing = (): Promise<string> =>
+  (drawnAs ??= crypto.subtle.digest("SHA-256", new TextEncoder().encode(recordPage(PROBE, "probe").html + KIT_LINE)).then((h) => [...new Uint8Array(h)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("")));
+/** Отпечаток GitHub из ETag, который браузер вернул в if-none-match: наш ETag — «версия рисовки.отпечаток GitHub». Версия другая или
+ *  отпечаток не той формы — undefined: файл читается заново. */
+function known(asked: string | null, draw: string): string | undefined {
+  const m = /^(?:W\/)?"([0-9a-f]+)\.([\w-]+)"$/.exec(asked ?? "");
+  const gh = m?.[1] === draw ? Buffer.from(m[2]!, "base64url").toString() : "";
+  return /^(?:W\/)?"[\x21\x23-\x7e]+"$/.test(gh) ? gh : undefined;
 }
 
 /** Убрать страницу документа с адреса проекта. Адреса или страницы нет — убирать нечего. */
@@ -272,14 +286,6 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
         if (typeof q.sql !== "string" || !q.sql || (q.params !== undefined && !Array.isArray(q.params))) throw new Refusal("bad_input", "нужен sql строкой и params списком");
         return json({ rows: await within(query({ platform: w.platform, fleet: s.fleet }, base(env, s, label), q.sql, (q.params ?? []) as (string | number | null)[]), CALL_MS, "база сайта не ответила") });
       }
-      // части страницы записи из git — разбором того же файла в момент вопроса: таблицы частей у неё нет
-      if (url.pathname === "/_sb/parts" && req.method === "POST") {
-        const q = await body<{ ids?: unknown; page?: unknown }>(req);
-        const ids = Array.isArray(q.ids) ? q.ids : [], got = typeof q.page === "string" ? await fromGit({ env, fleet: s.fleet, fetch: w.fetch }, s, q.page) : null;
-        if (!got?.record) return json({ rows: [], own: null });
-        const p = recordPage(new TextDecoder().decode(got.body), got.record);
-        return json({ rows: p.parts.filter((x) => ids.includes(x.id)).map((x) => ({ ...x, doc: got.record, docTitle: p.title })), own: got.record });
-      }
       if (url.pathname === "/_sb/submit" && req.method === "POST" && s.comments) return json(await within(submit(env, w, label, s, `${url.origin}/`), CALL_MS, "тикет не завёлся в предел"));
       return text("такого адреса нет", 404);
     } catch (e) {
@@ -301,22 +307,23 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
   const type = typeOf(path);
   const page = type.startsWith("text/html");
   if (!file && s.git) {
+    // повторный запрос браузера: его отпечаток уходит GitHub условным запросом — файл тот же, значит, читать и рисовать нечего
+    const draw = await drawing();
     let got: Awaited<ReturnType<typeof fromGit>>;
     try {
-      got = await fromGit({ env, fleet: s.fleet, fetch: w.fetch }, s, path);
+      got = await fromGit({ env, fleet: s.fleet, fetch: w.fetch }, s, path, known(req.headers.get("if-none-match"), draw));
     } catch (e) {
       if (!(e instanceof Refusal)) throw e;
       w.log.warn("файл сайта из git не прочитан", { site: s.name, label, path, word: e.word, why: e.why });
       return text(`файл из git не прочитан: ${e.why ?? e.word}`, 502);
     }
     if (!got) return text("такого файла нет", 404);
+    // отпечаток — версия рисовки и отпечаток содержимого от GitHub: меняется и с файлом в git, и с рисовкой страницы; своего хранилища отпечатков нет
+    const headers = { ...HEADERS, "content-type": type, ...(got.etag ? { etag: `"${draw}.${Buffer.from(got.etag).toString("base64url")}"` } : {}) };
+    if (!got.body) return new Response(null, { status: 304, headers });
     // страница записи рисуется из её файла; странице сайта, как и ей, сервер добавляет строку панели
     const drawn = got.record && page ? recordPage(new TextDecoder().decode(got.body), got.record).html : null;
     const out = drawn === null && !page ? got.body : new TextEncoder().encode((drawn ?? new TextDecoder().decode(got.body)) + KIT_LINE);
-    // отпечаток — по тому, что уходит: меняется и с файлом в git, и с рисовкой страницы
-    const etag = `"${[...new Uint8Array(await crypto.subtle.digest("SHA-256", out))].map((b) => b.toString(16).padStart(2, "0")).join("")}"`;
-    const headers = { ...HEADERS, "content-type": type, etag };
-    if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
     return new Response(req.method === "HEAD" ? null : out, { headers: { ...headers, "content-length": String(out.length) } });
   }
   if (!file) return text("такого файла нет", 404);
