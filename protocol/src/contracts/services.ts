@@ -237,6 +237,8 @@ const KeyOpts = { settings: z.record(z.string(), z.unknown()).optional(), env: z
 export const KINDS = [CLAUDE, CHATGPT, GEMINI] as const;
 export type AccountKind = (typeof KINDS)[number];
 export const isAccount = (protocol?: string | null): protocol is AccountKind => (KINDS as readonly string[]).includes(protocol ?? "");
+/** Ключ провайдера модели: у него свой каталог моделей, и сессия зовёт его по имени. Не аккаунт и не пароль базы. */
+export const isProvider = (protocol?: string | null): boolean => !isAccount(protocol) && protocol !== DATABASE;
 /** Канал аккаунта — группа моделей со своим счётом. У Claude: fable — сессии Fable, other — сессии обычных моделей; оба тратят одну неделю аккаунта,
  *  у Fable в ней свой потолок. У Antigravity: gemini — модели Gemini, 3p — модели Claude и GPT; у каждого канала своя неделя и свои пять часов.
  *  У ChatGPT канал один — codex: все модели подписки тратят одну неделю и одни пять часов. */

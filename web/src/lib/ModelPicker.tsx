@@ -1,6 +1,6 @@
 // Выбор модели: один список на всю страницу — каталог Claude и каталоги провайдеров флота, как их отдала служба ключей.
 // Поиск — правило «слова → модели» из договора; закреплённые — сверху. Выбор называет сразу провайдера и точную модель: имя каталога — оно же имя в документе сессии.
-import { CLAUDE, findModels, GEMINI, isAccount, keysList, keysModels, KINDS, type Offer as Found } from "@sb/protocol";
+import { CLAUDE, findModels, GEMINI, isProvider, keysList, keysModels, KINDS, type Offer as Found } from "@sb/protocol";
 import { InputBase, Popover, TextInput } from "@mantine/core";
 import { IconPin, IconPinFilled, IconSearch } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
@@ -38,7 +38,7 @@ export function useOffers(): Offer[] {
   const keys = useCall(keysList, {});
   const rows = keys.data?.keys ?? [];
   // провайдеры списка: аккаунты флота одного вида — один провайдер с общим каталогом (claude, gemini); ключ провайдера — сам себе провайдер
-  const names = [...KINDS.filter((kind) => rows.some((k) => k.protocol === kind)), ...rows.filter((k) => !isAccount(k.protocol)).map((k) => k.name)];
+  const names = [...KINDS.filter((kind) => rows.some((k) => k.protocol === kind)), ...rows.filter((k) => isProvider(k.protocol)).map((k) => k.name)];
   const lists = useQueries({ queries: names.map((name) => ({ queryKey: ["keys.models", { name }], queryFn: () => api.call(keysModels, { name }), retry: false, staleTime: 60_000 })) });
   return offersOf(names.map((key, i) => ({ key, models: lists[i]?.data?.models ?? [] })));
 }
