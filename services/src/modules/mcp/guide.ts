@@ -48,7 +48,7 @@ export const RULES = [
 export const RULES_OUT = [
   "Ты подключён к флоту Switchboard от имени человека.",
   "Адреса: сессия site@laptop · машина @laptop · человек ~a@b.c.",
-  "- Что есть во флоте — fleet_list.",
+  "- Что есть во флоте — fleet_list. Первые слова имени сессии — неймспейс: неймспейсы счётом — {fold: true}, найти — {q}.",
   "- Написать сессии — message {to, text}.",
   '- Открыть сессию — session_open {to: "@машина", spec: {name, cwd, key, model}, prompt}.',
   "- Прочитать разговор сессии — session_history {to}.",
@@ -94,7 +94,7 @@ const PRACTICES = `# Практики флота
 - shell_run с wait — короткая команда: ответ сразу. Долгая — без wait: о конце придёт news, вывод — shell_wait.
 
 ## Чтобы не тратить контекст
-- fleet_list зови с отбором: project, state или machine. Полные строки (full: true) — только когда нужен документ сессии.
+- fleet_list зови с отбором: project, state, machine или q — слова из названия или позывного. Большой флот — сначала {fold: true}: неймспейсы счётом вместо строк, сессии нужного — {q: его начало}. Полные строки (full: true) — только когда нужен документ сессии.
 - session_history читай с limit и people: true, если нужна только переписка с людьми.
 `;
 
