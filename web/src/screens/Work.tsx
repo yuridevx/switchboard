@@ -14,7 +14,7 @@ import { Sortable } from "../lib/Sortable.tsx";
 import { getLocal, useLocal } from "../lib/local.ts";
 import { clampSplit, useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
-import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, projectOf, found, reorder, rowsOf, shortCall, spacesOf, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
+import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, projectOf, found, reorder, rowsOf, shortCall, type Space, spacesOf, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
 import { Conversation, pairKey, type Side } from "../session/index.ts";
 import { isMine, machineOfCall, useFleet } from "../store/fleet.ts";
 
@@ -132,10 +132,24 @@ export function Work() {
     const top = blocks.filter((b) => pins.includes(b[0]!.s.callsign));
     // в поиске неймспейсов нет: найденное идёт одним списком с полными позывными
     const { head, spaces, rest } = spaced && !asked && groupBy === "project" ? spacesOf(blocks.filter((b) => !top.includes(b)), (b) => b[0]!.s.callsign) : { head: "", spaces: [], rest: blocks.filter((b) => !top.includes(b)) };
-    return [g.project, { head, top: top.flat(), spaces: spaces.map((sp) => ({ ...sp, id: `${g.project}/${sp.prefix}`, rows: sp.items.flat() })), rest: rest.flat() }];
+    // папки — плоским списком в порядке показа: у каждой уровень, свои строки, все строки внутри и папки над ней
+    type Sec = { id: string; space: string; prefix: string; level: number; rows: TreeRow[]; all: TreeRow[]; over: string[] };
+    const secs: Sec[] = [{ id: "", space: "", prefix: "", level: -1, rows: top.flat(), all: [], over: [] }];
+    const walk = (sp: Space<TreeRow[]>, level: number, over: string[]): TreeRow[] => {
+      // как в папке файлов: сначала подпапки, потом свои строки — они идут отдельной записью без заголовка на том же уровне
+      const sec: Sec = { id: `${g.project}/${sp.prefix}`, space: sp.space, prefix: sp.prefix, level, rows: [], all: [], over };
+      secs.push(sec);
+      const own = sp.items.flat(), under = [...over, sec.id];
+      sec.all = [...sp.spaces.flatMap((x) => walk(x, level + 1, under)), ...own];
+      secs.push({ id: "", space: "", prefix: "", level, rows: own, all: [], over: under });
+      return sec.all;
+    };
+    spaces.forEach((sp) => walk(sp, 0, []));
+    secs.push({ id: "", space: "", prefix: "", level: -1, rows: rest.flat(), all: [], over: [] });
+    return [g.project, { head, secs }];
   })), [trees, spaced, groupBy, pins.join(), asked]); // eslint-disable-line react-hooks/exhaustive-deps
   const isShut = (id: string) => !asked && closed.includes(id);
-  const shown = groups.flatMap((g) => { const l = layouts.get(g.project)!; return isShut(g.project) ? [] : [...l.top, ...l.spaces.flatMap((sp) => (isShut(sp.id) ? [] : sp.rows)), ...l.rest]; });
+  const shown = groups.flatMap((g) => { const l = layouts.get(g.project)!; return isShut(g.project) ? [] : l.secs.flatMap((sp) => (sp.over.some(isShut) || (sp.id && isShut(sp.id)) ? [] : sp.rows)); });
   const flat = shown.map((r) => r.s.callsign);
   // строка, в которой стоит открытая сессия: своя, строка ведущего или строка свёрнутого родителя
   const held = callsign ? holderOf(shown, callsign) : undefined;
@@ -277,13 +291,14 @@ export function Work() {
                       )}
                     </span>
                   </div>
-                  {!shut && [{ id: "", space: "", prefix: "", rows: l.top }, ...l.spaces, { id: "", space: "", prefix: "", rows: l.rest }].map((sp, si) => <div key={sp.id || si} className={sp.id ? "space" : undefined}>
+                  {!shut && l.secs.filter((sp) => !sp.over.some(isShut)).map((sp, si) => <div key={sp.id || si} className={sp.id ? "space" : undefined}>
                   {sp.id && (
-                    <div className="grp sp">
+                    <div className="grp sp" style={{ paddingLeft: 6 + Math.min(sp.level, 4) * 18 }}>
+                      {Array.from({ length: Math.min(sp.level, 4) }, (_, k) => <span key={k} className="guide" style={{ left: 12 + k * 18 }} />)}
                       <button type="button" className="grp-name" aria-expanded={!isShut(sp.id)} onClick={() => toggle(sp.id)}>
-                        {isShut(sp.id) ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}<span className="trunc mono">{sp.space}</span><span className="n">{sp.rows.length}</span>
+                        {isShut(sp.id) ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}<span className="trunc mono">{sp.space}</span><span className="n">{sp.all.length}</span>
                       </button>
-                      {isShut(sp.id) && lamps(sp.rows.map((r) => r.s))}
+                      {isShut(sp.id) && lamps(sp.all.map((r) => r.s))}
                       <span className="grp-acts"><Tooltip label="Новая сессия в неймспейсе"><ActionIcon size="xs" variant="subtle" aria-label={`Новая сессия: ${sp.prefix}`} onClick={() => go(newPath({ project: g.project, name: sp.prefix + "-" }))}><IconPlus size={13} /></ActionIcon></Tooltip></span>
                     </div>
                   )}
@@ -291,7 +306,7 @@ export function Work() {
                     const pinned = pins.includes(s.callsign);
                     const mine = isMine(picture, s);
                     // строка неймспейса стоит на шаг глубже своего заголовка; направляющие — по линии на каждый уровень выше строки
-                    const d = depth + (sp.id ? 1 : 0);
+                    const d = depth + sp.level + 1;
                     return (
                       <div key={s.callsign} className={`rowwrap${drag.dragging === s.callsign ? " dragging" : ""}`} data-drag-id={s.callsign} data-drag-group={g.project} onPointerDown={groupBy === "project" ? drag.onPointerDown(s.callsign) : undefined}>
                         {Array.from({ length: Math.min(d, 4) }, (_, k) => <span key={k} className="guide" style={{ left: 12 + k * 18 }} />)}
