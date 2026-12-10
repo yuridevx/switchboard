@@ -3,7 +3,8 @@
 // его с веткой, проверяет и отправляет; о новом коммите он говорит службе, служба — машинам флота; сессия на другой машине получает
 // ветку и видит запись вложением «память изменилась». Автору своя запись разницей не приходит.
 // Пишет сессия на сильной модели Claude (писать память вправе только она); читает сессия Claude Code либо, когда строка называет
-// SB2_READER_KEY и SB2_READER_MODEL, — сессия другого харнеса (agy). Запись — один и тот же файл папки проекта: каждый прогон меняет его описание, память проверок не растёт.
+// SB2_READER_KEY и SB2_READER_MODEL, — сессия другого харнеса (agy). Запись каждого прогона — новый файл папки проекта: читателю идут новые записи,
+// правка описания прежней — нет. Тем же вызовом инструмента пишущая сессия убирает файл прошлого прогона — коммит один, память проверок не растёт.
 // Определение проекта и его память — в репозитории кусочков флота, как у проверки «память проекта» (tools/fleet/live-memory-git.mjs).
 import { FOLDER, KIND, PROJECT, TAG } from "../box/docs.mjs";
 import { check, Failed, HARNESS } from "./harness.mjs";
@@ -13,7 +14,8 @@ import { say, turn as script } from "./turn.mjs";
 const WRITER = { key: "claude", model: "claude-opus-5-5" };
 /** Читающая сессия на другом харнесе: провайдер и модель; не названы — как у пробных сессий. */
 const READER = process.env.SB2_READER_KEY ? { key: process.env.SB2_READER_KEY, model: process.env.SB2_READER_MODEL } : {};
-const FILE = "memory/live-write.md";
+/** Записи проверки в папке проекта: имя файла — live-write и метка прогона. */
+const PLACE = "memory", NAME = "live-write";
 
 await check(async (t) => {
   let writer, reader, sent;
@@ -37,10 +39,13 @@ await check(async (t) => {
     return `${writer.callsign} (${WRITER.model}) · ${reader.callsign}`;
   });
 
-  await t.step("запись сессии: файл копии изменён инструментом — коммит принят и отправлен в ветку", async () => {
+  await t.step("запись сессии: файл копии положен командой сессии — коммит принят и отправлен в ветку", async () => {
     const dir = String((await told(writer, "start")).dir).replaceAll("\\", "/");
-    const record = `---\nname: live-write\ndescription: ${words}, метка ${label}\ntype: ${KIND}\ntags: [${TAG}]\n---\nЗапись живой проверки флота: её меняет каждый прогон.\n`;
-    await writer.turn(script(HARNESS.claude.write(`${dir}/${FOLDER}/${FILE}`, record), say("записано")));
+    const record = `---\nname: ${NAME}-${t.tag}\ndescription: ${words}, метка ${label}\ntype: ${KIND}\ntags: [${TAG}]\n---\nЗапись живой проверки флота: её меняет каждый прогон.\n`;
+    // одна команда — один коммит: записи прошлых прогонов убраны, запись этого положена. Текст — base64: кавычек оболочке не достаётся
+    const at = `${dir}/${FOLDER}/${PLACE}`, text = Buffer.from(record).toString("base64");
+    const put = `const fs=require('fs');const d='${at}';fs.mkdirSync(d,{recursive:true});for(const f of fs.readdirSync(d))if(f.startsWith('${NAME}'))fs.rmSync(d+'/'+f);fs.writeFileSync(d+'/${NAME}-${t.tag}.md',Buffer.from('${text}','base64'))`;
+    await writer.turn(script(HARNESS.claude.command(`node -e "${put}"`), say("записано")));
     sent = await told(writer, "write", (l) => l.state === "sent" || l.state === "refused" || l.state === "conflict" || l.state === "race");
     if (sent.state !== "sent") throw new Failed(`запись не ушла в ветку: ${sent.state}${sent.word ? ` (${sent.word})` : ""}`);
     return `коммит ${String(sent.commit).slice(0, 7)} · команд git ${sent.git} · ${sent.ms} мс · замечаний ${sent.notes}`;

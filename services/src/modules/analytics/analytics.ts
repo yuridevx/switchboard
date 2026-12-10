@@ -2,6 +2,7 @@
 // прямо из записей ответа модели — отдельной таблицы вызовов нет. Его отказ ломает только отчёты и чтение истории: точки и подъём от него не зависят.
 import { analyticsQuery, analyticsState, canReach, hiddenBy, logQuery, logWrite, pricesGet, pricesSet, sessionHistory, talkFind, talkWord, machineOf, personOf, Refusal, CALL_MS, within, TALK_FILE, TalkRecord, type LogLine, type LogRow, type Prices, type TalkHit, type TroubleAt } from "@sb/protocol";
 import { type Env, type Module, changed, handle } from "../../env.ts";
+import { clickhouse, fleetBase } from "../../clickhouse.ts";
 import { records } from "../../records.ts";
 
 const NAME = "analytics";
@@ -193,24 +194,9 @@ export function toolLine(env: Env, f: typeof fetch, fleet: string, machine: stri
   return line(env, f, fleet, { file: "tools", msg: "tool", machine, session: from, level: l.ok ? "info" : "warn", data });
 }
 
-async function ch(env: Env, f: typeof fetch, query: string, body?: string, params: Record<string, string> = {}): Promise<string> {
-  const url = new URL(env.CH_URL!);
-  url.searchParams.set("query", query);
-  for (const [k, v] of Object.entries(params)) url.searchParams.set("param_" + k, v);
-  const res = await f(url, {
-    method: "POST",
-    headers: {
-      authorization: "Basic " + btoa(`${env.CH_USER ?? "default"}:${env.CH_PASSWORD ?? ""}`),
-      // ClickHouse за Cloudflare Access: служебный токен входа, если он задан
-      ...(env.CH_ACCESS_ID && env.CH_ACCESS_SECRET ? { "CF-Access-Client-Id": env.CH_ACCESS_ID, "CF-Access-Client-Secret": env.CH_ACCESS_SECRET } : {}),
-    },
-    body: body ?? "",
-    signal: AbortSignal.timeout(CH_MS),
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`ClickHouse ответил ${res.status}: ${text.slice(0, 200)}`);
-  return text;
-}
+/** Запрос к базе истории флота: запрос — в адресе, данные вставки — телом. */
+const ch = (env: Env, f: typeof fetch, query: string, body?: string, params: Record<string, string> = {}): Promise<string> =>
+  clickhouse(f, fleetBase(env)!, query, { body: body ?? "", params, ms: CH_MS });
 
 /** Разрез расхода — колонка записи ответа. Человек — хозяин машины: его называет платформа, расход складывается по машинам. */
 const KEY: Record<string, string> = { day: "toString(toDate(at))", model: "model", machine: "machine", session: "session", person: "machine", project: "project", account: "account" };

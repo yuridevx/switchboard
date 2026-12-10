@@ -2,7 +2,7 @@
 // записывает инструмент флота): пулы, что дано проектам, полосы и рычаги каналов;
 // «План» — ресурсы на оси времени: окна между сбросами и оплата;
 // «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с ресурсами.
-import { accountList, CLAUDE, isAccount, keyCheck, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow, type Pool } from "@sb/protocol";
+import { accountList, CLAUDE, isProvider, keyCheck, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow, type Pool } from "@sb/protocol";
 import { ActionIcon, Button, CopyButton, Group, JsonInput, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { notifications } from "@mantine/notifications";
@@ -81,7 +81,7 @@ function Moves() {
 const hostOf = (base: string) => { try { return new URL(base).host; } catch { return base; } };
 
 /** Виды API провайдера — из договора ключей; аккаунт Claude заводится своей формой. */
-const KEY_PROTOCOLS = PROTOCOLS.filter((p) => !isAccount(p));
+const KEY_PROTOCOLS = PROTOCOLS.filter(isProvider);
 type KeyForm = { name: string; protocol: string; value: string; base: string; settings: string; env: string; /** срок кэша разговора у провайдера, минуты */ cache: string; isNew: boolean };
 const formOf = (k?: KeyRow): KeyForm => ({ name: k?.name ?? "", protocol: k?.protocol ?? KEY_PROTOCOLS[0]!, value: "", base: k?.base ?? "", cache: k?.cache ? String(k.cache) : "", settings: k?.settings ? JSON.stringify(k.settings, null, 2) : "", env: pairsText(k?.env), isNew: !k });
 
@@ -240,7 +240,7 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
       {part === "plan" && <PlanPage cols={cols} plans={strategy.data?.accounts ?? []} admin={admin} scale={view.scale} shift={view.shift} onView={(scale, shift) => setView({ scale, shift })}
         onBill={(file) => void bill(file)}
         onPaid={async (c, since, tier) => (await act(strategySet, { account: c.name, since, tier })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}
-      {part === "providers" && <Providers keys={(keys.data?.keys ?? []).filter((k) => !isAccount(k.protocol))} machines={online} refresh={refresh} />}
+      {part === "providers" && <Providers keys={(keys.data?.keys ?? []).filter((k) => isProvider(k.protocol))} machines={online} refresh={refresh} />}
     </Stack>
   );
 }
