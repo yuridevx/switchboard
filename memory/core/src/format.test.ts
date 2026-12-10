@@ -153,6 +153,14 @@ test("память целиком для пишущей модели: что и 
   expect(text).toContain("## Индекс\n- ops/backup.md — Копии: О чём «Копии»\n</fleet>");
 });
 
+test("инструкции в памяти целиком: тексты файлов дословно под своим путём, общая папка раньше проекта, между «Как пользоваться» и «Закреплено»; не названы — раздела нет", () => {
+  const instructions: Entry[] = [{ path: "../common/CLAUDE.md", text: "# Общее\n\nСимптом — в тему.\n" }, { path: "CLAUDE.md", text: "Проект «Маяк»: отвечай по-русски.\n" }];
+  const text = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: FOLDER, instructions });
+  expect(sections(text)).toBe(`<fleet kind="memory"> | # Память проекта «Маяк» | ## Как пользоваться | ## Инструкции | # Общее | ## Закреплено | ## Индекс | </fleet>`);
+  expect(text).toContain("\n\n## Инструкции\n### ../common/CLAUDE.md\n# Общее\n\nСимптом — в тему.\n### CLAUDE.md\nПроект «Маяк»: отвечай по-русски.\n\n## Закреплено\n");
+  expect(memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: FOLDER })).not.toContain("## Инструкции");
+});
+
 test("«память изменилась»: новое закреплённое, закреплённое с другими словами и новая запись; перерисованный рисунок и чужие теги — не изменение", () => {
   const now: Entry[] = [
     ...FOLDER.filter((r) => r.path !== "charter.md"),

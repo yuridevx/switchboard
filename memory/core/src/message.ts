@@ -56,13 +56,15 @@ export type Memory = {
   writes: boolean;
   /** Файлы записей. */
   records: Entry[];
+  /** Файлы инструкций: общей папки и проекта, в этом порядке — идут дословно; не названы — раздела нет. */
+  instructions?: Entry[];
   /** Теги читателя: по ним отбираются закреплённое и индекс; не названы — вся память. */
   tags?: string[];
   /** Файлы скилов (SKILL.md) — читателю, чей харнес сам списка скилов не даёт; не названы — раздела нет. */
   skills?: Entry[];
 };
 
-/** Сообщение «память целиком»: как пользоваться, закреплённое по тегам дословно, индекс из шапок, список скилов. */
+/** Сообщение «память целиком»: как пользоваться, инструкции, закреплённое по тегам дословно, индекс из шапок, список скилов. */
 export function memoryMessage(m: Memory): string {
   const records = listed(m.records, m.tags);
   const skills = (m.skills ?? []).map((k) => ({ path: k.path, head: head(k.text).head })).filter((k) => k.head).sort((a, b) => (a.path < b.path ? -1 : 1));
@@ -75,6 +77,7 @@ export function memoryMessage(m: Memory): string {
     "## Как пользоваться",
     ...HOW,
     ...(m.writes ? [] : [FOR_MEMORY]),
+    ...(m.instructions ? ["", "## Инструкции", ...m.instructions.map((f) => `### ${f.path}\n${f.text.trim()}`)] : []),
     "",
     "## Закреплено",
     ...fixedOf(records).map((p) => "### " + fixedText(p)),
