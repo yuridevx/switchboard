@@ -117,4 +117,20 @@ describe("«Работа»", () => {
     await waitFor(() => expect(spy.mock.calls.filter(([def]) => def === prefsSet)).toHaveLength(1));
     expect(spy.mock.calls.filter(([def]) => def === sessionUpdate)).toHaveLength(0);
   });
+
+  it("4 · строка упала под фильтром «Мои» — сохранённый порядок держит все сессии флота, а не только показанные", async () => {
+    // источник: замечание совета 10 дек. — порядок сохранялся из показанных строк, остальные теряли место
+    setLocal("work.filter", "mine" as never);
+    work("/work/docs@laptop");
+    await waitFor(() => expect(groupOf("docs@laptop")).toBe("site"));
+    const everyone = Object.keys(useFleet.getState().sessions);
+    const seen = [...document.querySelectorAll('[aria-label="Работа"] [data-call]')].map((x) => x.getAttribute("data-call")!);
+    expect(seen.length).toBeLessThan(everyone.length);
+    const spy = vi.spyOn(apiModule.api, "call");
+    flush(() => dragged.drop!({ id: "docs@laptop", before: seen[0]!, group: "site" }));
+    await waitFor(() => expect(spy.mock.calls.filter(([def]) => def === prefsSet)).toHaveLength(1));
+    const saved = (spy.mock.calls.find(([def]) => def === prefsSet)![1] as { value: string[] }).value;
+    expect([...saved].sort()).toEqual([...everyone].sort());
+    expect(saved.indexOf("docs@laptop")).toBe(saved.indexOf(seen[0]!) - 1);
+  });
 });
