@@ -16,7 +16,7 @@ import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { check, home, memoryChanged, memoryMessage, type Verdict } from "@memory/core";
-import { addCopy, agreed, changed, clone, type Copy, type Entry, fetch, folder, message as commitWords, readCopy, receive, removeCopy, type Repo, write, type Writing } from "@memory/git";
+import { addCopy, agreed, changed, clone, type Copy, type Entry, fetch, folder, GitError, message as commitWords, readCopy, receive, removeCopy, type Repo, write, type Writing } from "@memory/git";
 import { CALL_MS, factoryGet, memoryPushed, message, personOf, READ_MS, Refusal, type Said, sessionCall, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
@@ -43,7 +43,7 @@ type Given = Place & {
   word?: Said & { turn: number };
   /** в копии ждёт коммит, который в ветку не ушёл: судья отказал или отправку отклонила гонка */
   held?: "refused" | "race";
-  /** ответ автору о несведённых правках: пока метки в тех же файлах, он не повторяется */
+  /** ответ автору о несведённых правках или о замке git: пока метки в тех же файлах или замок тот же, он не повторяется */
   torn?: string;
 };
 /** Исход проверки принятой записи — по всем папкам копии; пути — от корня репозитория. */
@@ -111,7 +111,16 @@ export function make(o: { /** адрес репозитория для git; те
   /** вызовы инструментов, которые могли изменить копию и чьего результата сессия ещё ждёт: позывной → номера вызовов */
   const calls = new Map<string, Set<string>>();
   const copyOf = async (s: SessionApi, p: Place, cost?: Cost): Promise<Copy> => ({ ...local(p.repo, cost), env: await profiles().auth(p.repo), dir: dirOf(s), roots: p.roots, author: { name: s.callsign, email: s.callsign } });
-  const warn = (s: SessionApi, what: string) => (e: unknown) => host.log.warn("memory", { callsign: s.callsign, word: (e as Refusal).word ?? "error", why: `${what} — ${(e as Error).message}` });
+  /** Сбой операции — в журнал словами. git не взял замок (его оставил git, оборванный выходом Host по сроку или падением) — это
+   *  не несведённые правки: слово «locked» и ответ автору с путём замка; сам замок модуль не убирает. */
+  const warn = (s: SessionApi, what: string) => (e: unknown) => {
+    const lock = e instanceof GitError ? e.lock : undefined;
+    host.log.warn("memory", { callsign: s.callsign, word: lock ? "locked" : ((e as Refusal).word ?? "error"), why: `${what} — ${(e as Error).message}` });
+    const told = `git не взял замок ${lock}`;
+    if (!lock || s.store<Given>().get()?.torn === told) return;
+    s.store<Given>().update((cur) => cur && { ...cur, torn: told });
+    answer(s, `Память проекта: ${what} — ${told}: его держит идущий git или оставил оборванный. Это не несведённые правки в твоих файлах. Убедись, что git в копии не идёт, и удали файл замка: следующая запись и получение правок пройдут.`);
+  };
 
   /** Папки памяти сессии по её проекту: адрес называет определение проекта — читается у службы фабрики в момент нужды. */
   async function placeOf(project: string | undefined): Promise<Place> {
@@ -437,7 +446,7 @@ export function make(o: { /** адрес репозитория для git; те
         return said;
       },
     },
-    /** Идущие операции git снимает сигнал остановки Host: здесь — дождаться их конца. */
+    /** Остановка Host: идущая команда git доходит до конца, следующие не начинаются (сигнал остановки) — здесь дождаться конца очередей. */
     async stop() {
       await Promise.all(lines.values());
     },
