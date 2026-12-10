@@ -3,13 +3,14 @@
 // на Windows процесс git стоит сотни миллисекунд, а подготовка — три десятка процессов.
 // чьё: код (дизайн «память проекта — папка в git», разделы «Рабочая копия» и «Запись сессии»).
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync, mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, agreed, changed, clone, fetch, type Copy, message, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
+import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, message, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
+import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — пустой файл в папке теста
 let ENV: Record<string, string>;
@@ -238,24 +239,91 @@ it("разница двух коммитов даёт «было» и «стал
   expect(said).toContain("Новая запись: memory/code/stand.md — stand: о чём stand");
 });
 
-it.skipIf(process.platform === "win32")("снятый сигналом вызов: процесса git не осталось", async () => {
+/** Хук клона, который держит команду git, пока его не отпустят файлом go; started — хук дошёл (сигнал — событие папки мира). */
+function hold(c: Copy, hook: string) {
+  const at = (name: string) => join(root, name).replaceAll("\\", "/"), path = join(c.clone, ".git/hooks", hook);
+  writeFileSync(path, `#!/bin/sh\ntouch "${at("started")}"\nwhile [ ! -f "${at("go")}" ]; do sleep 1; done\n`);
+  chmodSync(path, 0o755);
+  const started = new Promise<void>((done) => {
+    const seen = watch(root, () => existsSync(at("started")) && (seen.close(), done()));
+    if (existsSync(at("started"))) seen.close(), done();
+  });
+  return { started, go: () => writeFileSync(at("go"), "") };
+}
+const lockOf = (c: Copy) => resolve(c.dir, sh(c.dir, "rev-parse", "--git-path", "index.lock"));
+
+it("остановка посреди местной команды git: коммит дошёл, следующая команда не началась, замка нет; после запуска копия пишет", async () => {
+  const held = hold(a, "pre-commit"), stop = new AbortController(), ops: string[] = [];
+  put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
+  const head = sh(a.dir, "rev-parse", "HEAD"), tip = remoteTip();
+  const writing = write({ ...a, ran: (op) => void ops.push(op) }, { message: () => "запись a", judge: yes, signal: stop.signal });
+  await held.started;
+  stop.abort();
+  held.go();
+  // commit не убит: он кончился своим исходом; fetch после него не стартовал
+  await expect(writing).rejects.toThrow("git fetch: снят");
+  expect(ops.at(-1)).toBe("git commit");
+  expect(sh(a.dir, "log", "-1", "--format=%s")).toBe("запись a");
+  expect(sh(a.dir, "rev-parse", "HEAD")).not.toBe(head);
+  expect(existsSync(lockOf(a))).toBe(false);
+  expect(remoteTip()).toBe(tip);
+  // после запуска: коммит ждёт в копии — следующая запись уносит в ветку его и новую правку
+  put(a, "memory/code/stand.md", record("stand", "адрес стенда\n"));
+  expect((await write(a, { message: () => "ещё запись", judge: yes })).state).toBe("sent");
+  expect(remoteFile(NOTE)).toContain("порт 9090");
+  expect(remoteFile("memory/code/stand.md")).toContain("адрес стенда");
+});
+
+it("остановка посреди отправки: отправка дошла, следующая команда не началась; после запуска копия пишет", async () => {
+  const held = hold(a, "pre-push"), stop = new AbortController();
+  put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
+  const writing = write(a, { message: () => "запись a", judge: yes, signal: stop.signal });
+  await held.started;
+  stop.abort();
+  held.go();
+  // push не убит: запись кончена своим исходом, коммит в ветке
+  const sent = await writing;
+  expect(sent).toMatchObject({ state: "sent", commit: remoteTip() });
+  expect(remoteFile(NOTE)).toContain("порт 9090");
+  await expect(fetch(a, stop.signal)).rejects.toThrow("git fetch: снят");
+  put(a, "memory/code/stand.md", record("stand", "адрес стенда\n"));
+  expect((await write(a, { message: () => "ещё запись", judge: yes })).state).toBe("sent");
+  expect(remoteFile("memory/code/stand.md")).toContain("адрес стенда");
+});
+
+it("замок от прежнего процесса git: запись и получение — отказ словами git с путём замка, а не несведённые правки; замок убран — запись проходит", async () => {
+  const lock = lockOf(a);
+  writeFileSync(lock, "");
+  put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
+  const refused = await write(a, { message: () => "запись a", judge: yes }).catch((e: unknown) => e);
+  expect(refused).toBeInstanceOf(GitError);
+  expect((refused as GitError).message).toMatch(/^git add: .*index\.lock': File exists/);
+  expect(resolve((refused as GitError).lock!)).toBe(lock);
+  // ветка ушла вперёд: получение встаёт на том же замке — отказ, а не «копия осталась на прежнем»
+  put(b, "memory/code/stand.md", record("stand", "адрес стенда\n"));
+  expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
+  put(a, NOTE, PORTS);
+  const got = await receive(a).catch((e: unknown) => e);
+  expect(got).toBeInstanceOf(GitError);
+  expect((got as GitError).message).toMatch(/^git merge: [\s\S]*index\.lock': File exists/);
+  rmSync(lock);
+  put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
+  expect((await write(a, { message: () => "запись a", judge: yes })).state).toBe("sent");
+});
+
+it.skipIf(process.platform === "win32")("команда, не ответившая в предел: git убит вместе с потомками — процесса не осталось", async () => {
   // хук отправки держит открытым конец трубы и ждёт: конец закрыт — значит, ни хука, ни его потомков нет
   const started = join(root, "started"), alive = join(root, "alive");
   execFileSync("mkfifo", [started, alive]);
   const hook = join(a.clone, ".git/hooks/pre-push");
   writeFileSync(hook, `#!/bin/sh\nexec 9> "${alive}"\necho $$ > "${started}"\nsleep 600\n`);
   chmodSync(hook, 0o755);
-  put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
-  const stop = new AbortController();
   const dead = readFile(alive);
-  const writing = write(a, { message: () => "запись a", judge: yes, signal: stop.signal });
+  const pushing = runner({ cwd: a.dir, env: ENV, limit: 1000 })(["push", "origin", "HEAD:refs/heads/late"]);
   const pid = Number(await readFile(started, "utf8"));
   expect(() => process.kill(pid, 0)).not.toThrow();
-  stop.abort();
-  await expect(writing).rejects.toThrow("git push: снят");
+  await expect(pushing).rejects.toThrow("git push: не ответил за 1 с");
   await dead;
-  // и следующая команда с тем же сигналом не стартует
-  await expect(fetch(a, stop.signal)).rejects.toThrow("снят");
 });
 
 it("запись без правок сети не трогает: одна команда git; принятая запись двух папок — 14 команд", async () => {
