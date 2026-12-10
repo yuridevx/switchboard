@@ -93,7 +93,8 @@ export function Alerts() {
               <Group gap={6}><Text size="sm">{d.label ?? (d.kind === "webpush" ? "Браузер" : "Чат Telegram")}</Text>{myPushDevices([d], kid).length > 0 && <Badge color="teal">это устройство</Badge>}</Group>
               <Text size="xs" className="muted">{d.kind === "webpush" ? "пуш" : "Telegram"} · {ago(d.at)}</Text>
             </div>
-            <ActionIcon variant="subtle" color="red" aria-label={`Убрать: ${d.label ?? d.kind}`} onClick={() => void remove(d)}><IconTrash size={15} /></ActionIcon>
+            {/* чужой браузер запишет себя снова при следующем открытии страницы: его выключают на нём самом или отзывом пропуска */}
+            {(d.kind !== "webpush" || myPushDevices([d], kid).length > 0) && <ActionIcon variant="subtle" color="red" aria-label={`Убрать: ${d.label ?? d.kind}`} onClick={() => void remove(d)}><IconTrash size={15} /></ActionIcon>}
           </div>
         ))}
         {list.data && !list.data.devices.length && <Text size="sm" className="muted">Пока никуда: включите уведомления здесь или привяжите чат</Text>}
