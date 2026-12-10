@@ -20,6 +20,7 @@ import { ago, byDay, day, hhmm, leftWord } from "../lib/time.ts";
 import { RoutePage } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { FactoryMap } from "./factory/Map.tsx";
+import { Workshop, WorkshopTicket } from "./Workshop.tsx";
 
 /** Подсказка с подробностями определения — тем, что не нужно видеть каждый день: по наведению, фокусу и касанию. */
 const TIP = { hover: true, focus: true, touch: true } as const;
@@ -101,19 +102,25 @@ export function Factory() {
   // проекты, у которых применено определение, называет служба одним ответом
   const all = useCall(factoryGet, {});
   const have = all.data?.projects ?? [];
-  const pick = project ?? (have.find((p) => p.project === last) ?? have[0])?.project;
+  // какая система ведёт проект, говорит запись проекта: у мастерской раздел показывает её экран, а не фабрику
+  const shops = (people.data?.projects ?? []).filter((p) => p.system === "workshop").map((p) => p.id);
+  const both = [...have.map((p) => p.project).filter((p) => !shops.includes(p)), ...shops];
+  const pick = project ?? (both.find((p) => p === last) ?? both[0]);
   useEffect(() => {
     if (!project && pick) go(factoryPath(pick), { replace: true });
     if (project && project !== last) setLast(project);
   }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const one = useCall(factoryGet, project ? { project } : null);
-  const list = useTickets(project ?? null);
+  const isShop = !!project && shops.includes(project);
+  const mine = project && !people.isPending && !isShop ? project : null;
+  const one = useCall(factoryGet, mine ? { project: mine } : null);
+  const list = useTickets(mine);
   const f = one.data?.factory, tickets = list.tickets;
   const nameOf = (id: string) => people.data?.projects.find((p) => p.id === id)?.name ?? id;
 
+  if (isShop) return <Workshop project={project} projects={both} />;
   if (all.error) return <Failed error={all.error} retry={() => void all.refetch()} />;
   if (project && (one.error || list.error)) return <Failed error={one.error ?? list.error} retry={() => void (one.refetch(), list.refetch())} />;
-  if (!f || !project || !list.ready) return <div className="hole">{all.data && !have.length ? "Фабрик нет: ни у одного проекта нет определения." : null}</div>;
+  if (!f || !project || !list.ready) return <div className="hole">{all.data && people.data && !both.length ? "Фабрик нет: ни у одного проекта нет определения." : null}</div>;
 
   const view: View = { f, tickets, more: list.more, open: (t) => go(ticketPath(project, t.id)) };
   return (
@@ -121,8 +128,8 @@ export function Factory() {
       <div className="page factory">
         <header className={`fhead${f.paused ? " paused" : ""}`}>
           <h1>Фабрика</h1>
-          {have.length > 1
-            ? <Select size="xs" w={172} aria-label="Проект" allowDeselect={false} data={have.map((p) => ({ value: p.project, label: nameOf(p.project) }))} value={project} onChange={(v) => v && go(factoryPath(v, tab))} />
+          {both.length > 1
+            ? <Select size="xs" w={172} aria-label="Проект" allowDeselect={false} data={both.map((p) => ({ value: p, label: nameOf(p) }))} value={project} onChange={(v) => v && go(factoryPath(v, shops.includes(v) ? "" : tab))} />
             : <Text fw={600}>{nameOf(project)}</Text>}
           <nav className="subtabs ftabs" role="tablist" aria-label="Разделы фабрики">
             {TABS.map(([id, word]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => go(factoryPath(project, id))}>{word}</button>)}
@@ -295,8 +302,16 @@ function Inputs({ f, tickets, open }: View) {
   );
 }
 
-/** Страница тикета: исполнитель, состояние, кого ждёт, текст, заметки с вердиктами и то, что с ним можно сделать, — список действий называют службы. */
+/** Страница тикета проекта: у мастерской — её тикет, только показ; у фабрики — тикет с вердиктами. */
 export function TicketPage() {
+  const { project = "" } = useParams();
+  const people = useCall(peopleList, {});
+  if (people.isPending) return null;
+  return people.data?.projects.find((p) => p.id === project)?.system === "workshop" ? <WorkshopTicket /> : <FactoryTicket />;
+}
+
+/** Страница тикета: исполнитель, состояние, кого ждёт, текст, заметки с вердиктами и то, что с ним можно сделать, — список действий называют службы. */
+function FactoryTicket() {
   const { project = "", id = "" } = useParams();
   const go = useNavigate();
   const sessions = useFleet((f) => f.sessions);
