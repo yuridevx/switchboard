@@ -5,7 +5,7 @@ import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, St
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
 import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconPuzzle, IconRefresh, IconRobot, IconTag, IconUserMinus, IconUserPlus } from "@tabler/icons-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { useLocal } from "../lib/local.ts";
@@ -21,7 +21,7 @@ import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx"
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 import { ModelPicker, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
-import { AddrOpen, docsPath, type FromFeed, leftAt } from "./addr.ts";
+import { AddrOpen, docsPath, type FromFeed, leftAt, talkHref } from "./addr.ts";
 import { type Anchor, stuckAfter, hold, mark, wantsOlder } from "./anchor.ts";
 import { type Talk, useMarkRead, useTalk } from "./talk.ts";
 
@@ -374,11 +374,22 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   // адрес документа в ленте открывает «Документы» проекта сессии: документ слева, эта сессия — справа; место ленты запоминается
   const go = useNavigate();
   const project = s.spec.project;
-  const openAddr = useMemo(() => (project ? (addr: string, link: Element) => {
+  const leave = useCallback((link: Element) => {
     const el = box.current, row = link.closest<HTMLElement>("[data-row]");
     if (!slot && el && row) leftAt.set(s.callsign, { row: row.dataset.row!, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top });
+  }, [s.callsign, slot]);
+  const openAddr = useMemo(() => (project ? (addr: string, link: Element) => {
+    leave(link);
     go(docsPath(project, addr), { state: { chat: s.callsign } satisfies FromFeed });
-  } : null), [project, s.callsign, slot, go]);
+  } : null), [project, s.callsign, leave, go]);
+  // ссылка на разговор другой сессии — карточка открытой сессии, позывной в ответе, отправитель входящего: место ленты запоминается так же
+  const toTalk = (e: MouseEvent<HTMLElement>) => {
+    const link = (e.target as Element).closest<HTMLAnchorElement>(`a[href^="${talkHref("")}"]`);
+    if (!link || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    leave(link);
+    go(link.getAttribute("href")!.slice(1));
+  };
   const items = useMemo(() => (focus ? focused(talk.view) : talk.view.rows), [focus, talk.view]);
   const toLast = () => {
     const el = box.current;
@@ -438,7 +449,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   return (
     <>
       <div className="feed-wrap">
-        <div className={`feed${drop ? " drop" : ""}`} ref={box}
+        <div className={`feed${drop ? " drop" : ""}`} ref={box} onClick={toTalk}
           onScroll={() => settle.current(true)}
           onDragOver={(e) => live && e.dataTransfer.types.includes("Files") && (e.preventDefault(), setDrop(true))}
           onMouseUp={() => pair && window.getSelection()?.isCollapsed !== false && composer.current?.focus()}
