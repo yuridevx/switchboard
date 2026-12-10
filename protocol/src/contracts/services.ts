@@ -939,10 +939,10 @@ export const siteRemove = request("site.remove", {
   output: z.object({ removed: z.boolean() }),
 });
 export const siteGet = request("site.get", {
-  owner: "sites", target: "service",
-  tool: "Сайт флота по имени: адрес, кто выложил, из какого коммита и кому идут комментарии человека. Бери, чтобы дать человеку ссылку на страницу или узнать, свежая ли она. Отказ: no_site — сайта с таким именем во флоте нет.",
+  owner: "sites", target: "service", uses: ["factory"],
+  tool: "Сайт флота по имени: адрес, кто выложил, из какого коммита и кому идут комментарии человека. Бери, чтобы дать человеку ссылку на страницу или узнать, свежая ли она. Сайт из папки проекта в git выкладки не ждёт — адрес выдаётся этим запросом: docs-<проект> — страницы записей проекта (<место>/<имя>.html — страница записи, тот же путь с .md — её файл текстом); с project — сайт из папки sites/<имя> этого проекта. Отказ: no_site — сайта с таким именем во флоте нет.",
   example: { name: "report" }, reads: true,
-  input: z.object({ name: SiteName }),
+  input: z.object({ name: SiteName, project: z.string().min(1).optional() }),
   output: z.object({ url: z.string(), by: z.string(), commit: z.string().optional(), feedback: z.string().optional() }),
 });
 export const siteDb = request("site.db", {

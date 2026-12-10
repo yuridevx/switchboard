@@ -119,12 +119,17 @@ export function useMyPrefs() {
 /** Отказы, чья причина уже стоит на экране блоком: полоса отказов чтения наверху их не повторяет. */
 export const useInPlace = create<{ errors: unknown[] }>(() => ({ errors: [] }));
 
-export function Failed({ error, retry }: { error: unknown; retry?: () => void }) {
-  // причина показана здесь — у отказа один показ
+/** Причина отказа стоит на экране — у отказа один показ: полоса отказов чтения его не повторяет. Отказа нет — null. */
+export function useShown(error: unknown) {
   useLayoutEffect(() => {
+    if (!error) return;
     useInPlace.setState((s) => ({ errors: [...s.errors, error] }));
     return () => useInPlace.setState((s) => ({ errors: s.errors.filter((_, i) => i !== s.errors.indexOf(error)) }));
   }, [error]);
+}
+
+export function Failed({ error, retry }: { error: unknown; retry?: () => void }) {
+  useShown(error);
   return (
     <div className="hole">
       <Stack align="center" gap="xs">

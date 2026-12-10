@@ -1,19 +1,25 @@
-// «Мастерская» — экран проекта, который ведёт мастерская: тикеты лежат на досках, работники берут их сами. Вкладка одна — «Доски»:
-// у доски свободные тикеты и взятые с держателем, справа — чем кончились закрытые; тикет — страница со своим адресом.
+// «Мастерская» — экран проекта, который ведёт мастерская: тикеты лежат на досках, работники берут их сами. Вкладки: «Доски» —
+// у доски свободные тикеты и взятые с держателем, справа — чем кончились закрытые; «Панель» — кто что делает сейчас: строка на работника,
+// её целиком собирают службы в момент чтения — своей картины работников у страницы нет. Тикет — страница со своим адресом.
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
 // (срочные впереди, потом старшие) отдают службы; экран лишь ставит свободные перед взятыми и доску человека первой.
-import { boardGet, HUMAN, peopleList, workshopGet, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+// Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
+import { boardGet, CallError, HUMAN, panelGet, peopleList, workshopGet, type PanelRow, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Text, Tooltip } from "@mantine/core";
 import { Fragment } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { Failed, useCall } from "../common.tsx";
+import { Failed, STATE_WORD, useCall, useShown } from "../common.tsx";
 import { ago, byDay, hhmm } from "../lib/time.ts";
 import { RoutePage } from "../shell/Page.tsx";
 
 const TIP = { hover: true, focus: true, touch: true } as const;
+type Tab = "" | "panel";
+const TABS: Array<[Tab, string]> = [["", "Доски"], ["panel", "Панель"]];
 const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
 const OUTCOMES = Object.keys(OUTCOME) as WsOutcome[];
-const path = (project: string) => `/factory/${project}`;
+/** Отказ «определение не применено»: им отвечают доски, панель и определение такого проекта. */
+const bare = (e: unknown) => (e instanceof CallError && e.word === "no_workshop" ? e : null);
+const path = (project: string, tab: Tab = "") => `/factory/${project}${tab ? `/${tab}` : ""}`;
 const ticketPath = (project: string, id: string) => `/factory/${project}/t/${id}`;
 const callName = (call: string) => (call.includes("@") ? call.slice(0, call.indexOf("@")) : call);
 /** Держатель: сессия — ссылкой на её разговор, человек — словом. */
@@ -50,13 +56,49 @@ function Board({ b, def, project }: { b: WsBoard; def?: WorkshopDef; project: st
   );
 }
 
+/** «Панель»: строка на работника — роль, позывной, фраза «сейчас» (пишет сам) с её возрастом, тикеты, которые он держит, и чего они ждут.
+ *  Строка без позывного — роль, у которой сессии нет: пустое место видно. */
+function Panel({ workers, def, project }: { workers: PanelRow[]; def?: WorkshopDef; project: string }) {
+  return (
+    <div className="wlist" role="table" aria-label="Панель работы">
+      {workers.map((w) => (
+        <div key={w.callsign ?? w.role} className="wrow" role="row" data-worker={w.callsign ?? w.role}>
+          <span className={`lamp ${w.callsign ? w.state : "failed"}`} role="img" aria-label={w.state ? STATE_WORD[w.state] : "сессии нет"} />
+          <span className="wwho">
+            {w.role && <b>{def?.roles[w.role]?.title ?? w.role}</b>}
+            {w.callsign ? <Holder who={w.callsign} /> : <span className="why" data-none>сессии нет</span>}
+          </span>
+          <span className="wnow" data-now>{w.now && <>{w.now.text}<span className="fnote"> · {ago(w.now.at)}</span></>}</span>
+          <span className="wheld">
+            {w.tickets.map((t) => (
+              <Fragment key={t.id}>
+                <Link className="chip mono" to={ticketPath(project, t.id)} title={t.title} data-ticket={t.id}>{t.id}</Link>
+                {t.waits.length > 0 && <span className="fnote" data-waits>ждёт: {t.waits.join(", ")}</span>}
+              </Fragment>
+            ))}
+          </span>
+          <span className="fwhen">{w.state ? STATE_WORD[w.state] : ""}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Экран мастерской проекта. projects — все проекты раздела, фабрики и мастерские: переход между ними — тем же выбором. */
-export function Workshop({ project, projects }: { project: string; projects: string[] }) {
+export function Workshop({ project, tab: named, projects }: { project: string; tab?: string; projects: string[] }) {
+  const tab: Tab = named === "panel" ? named : "";
   const go = useNavigate();
   const people = useCall(peopleList, {});
-  const got = useCall(boardGet, { project });
-  const def = useCall(workshopGet, { project }).data?.def;
-  const boards = got.data?.boards;
+  const onBoards = useCall(boardGet, tab === "" ? { project } : null);
+  // фраза «сейчас» и состояние сессии меняются мимо записей мастерской: панель перечитывается, пока открыта
+  const onPanel = useCall(panelGet, tab === "panel" ? { project } : null, { refetch: 15_000 });
+  const got = tab === "" ? onBoards : onPanel;
+  const defRead = useCall(workshopGet, { project });
+  const def = defRead.data?.def;
+  const boards = onBoards.data?.boards, workers = onPanel.data?.workers;
+  const noDef = bare(got.error);
+  useShown(noDef);
+  useShown(bare(defRead.error));
   const nameOf = (id: string) => people.data?.projects.find((p) => p.id === id)?.name ?? id;
   return (
     <div className="scroll">
@@ -66,8 +108,11 @@ export function Workshop({ project, projects }: { project: string; projects: str
           {projects.length > 1
             ? <Select size="xs" w={172} aria-label="Проект" allowDeselect={false} data={projects.map((p) => ({ value: p, label: nameOf(p) }))} value={project} onChange={(v) => v && go(path(v))} />
             : <Text fw={600}>{nameOf(project)}</Text>}
+          <nav className="subtabs ftabs" role="tablist" aria-label="Разделы мастерской">
+            {TABS.map(([id, word]) => <Link key={id} role="tab" aria-selected={tab === id} to={path(project, id)}>{word}</Link>)}
+          </nav>
         </header>
-        {got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : boards && (
+        {noDef ? <Text className="muted" data-no-def>Определение мастерской ещё не применено</Text> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : tab === "panel" ? workers && <Panel workers={workers} def={def} project={project} /> : boards && (
           <div className="wboards">
             {[...boards.filter((b) => b.owner === HUMAN), ...boards.filter((b) => b.owner !== HUMAN)].map((b) => <Board key={b.name} b={b} def={def} project={project} />)}
           </div>
@@ -87,7 +132,7 @@ export function WorkshopTicket() {
   if (got.error) return <RoutePage title={id} home={home}><Failed error={got.error} retry={() => void got.refetch()} /></RoutePage>;
   if (!t) return <RoutePage title={id} home={home}>{null}</RoutePage>;
   return (
-    <RoutePage home={home} title={<><span className="mono">{t.id}</span> · {t.title}</>}>
+    <RoutePage home={home} whole title={<><span className="mono">{t.id}</span> · {t.title}</>}>
       <div className="wticket" data-state={t.state}>
         <div className="wstate">
           <span className={`lamp ${t.state === "taken" ? "busy" : t.outcome === "done" ? "idle" : "stopped"}`} role="img" aria-label={t.state === "free" ? "свободен" : t.state === "taken" ? "взят" : "закрыт"} />

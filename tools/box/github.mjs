@@ -92,9 +92,14 @@ export function serve(port, log = () => {}, state = "") {
     // чтение репозитория токеном установки: голова основной ветки и файл на названном коммите
     if (req.method === "GET" && url.pathname.startsWith(`/repos/${REPO}/commits/`) && token?.startsWith("ghs_box_")) return send(200, { sha: git("rev-parse", url.pathname.split("/").pop()).trim() });
     if (req.method === "GET" && url.pathname.startsWith(`/repos/${REPO}/contents/`) && token?.startsWith("ghs_box_")) {
-      const file = decodeURIComponent(url.pathname.slice(`/repos/${REPO}/contents/`.length));
+      const file = decodeURIComponent(url.pathname.slice(`/repos/${REPO}/contents/`.length)), at = `${url.searchParams.get("ref") ?? "HEAD"}:${file}`;
       try {
-        return send(200, { path: file, encoding: "base64", content: Buffer.from(git("show", `${url.searchParams.get("ref") ?? "HEAD"}:${file}`)).toString("base64") });
+        // на путь папки GitHub отвечает её списком, а не содержимым
+        if (git("cat-file", "-t", at).trim() !== "blob") return send(200, []);
+        const body = execFileSync("git", ["--git-dir", bare(state), "cat-file", "blob", at], { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+        // файл байтами — так его просит служба, которая отдаёт страницу записи и файл сайта: картинка идёт как есть
+        if (String(req.headers.accept).includes("raw")) return (log(`${req.method} ${url.pathname} → 200`), res.writeHead(200, { "content-type": "application/vnd.github.raw+json; charset=utf-8" }).end(body));
+        return send(200, { path: file, encoding: "base64", content: body.toString("base64") });
       } catch {
         return send(404, { message: "Not Found" });
       }
