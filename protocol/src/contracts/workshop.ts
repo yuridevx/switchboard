@@ -4,7 +4,7 @@
 import { Callsign, MachineAddr, Name, request, z } from "../define.ts";
 import { KindDef, Opener, PlaceDef, TagDef, Term } from "./factory.ts";
 import { Note } from "./note.ts";
-import { Spec } from "./session.ts";
+import { SessionNow, SessionState, Spec } from "./session.ts";
 
 /** Адрес службы «Мастерская»: от него работник роли получает побудку, а тикет — строки-факты. */
 export const WORKSHOP = ".workshop";
@@ -129,6 +129,25 @@ export const boardDo = request("board.do", {
     key: z.string().min(1).optional(),
   }),
   output: z.object({ id: z.string(), state: WsState, board: z.string(), count: z.number().optional(), similar: z.array(WsRow).optional(), notes: z.array(Note).optional() }),
+});
+
+/* ===== Панель работы ===== */
+
+/** Строка панели — работник: его роль (у сессии вне ролей её нет), позывной, состояние сессии, чем занят ход, фраза «сейчас» с её временем,
+ *  конец последнего хода и тикеты, которые он держит. Строка без позывного — роль, у которой нет ни одной сессии. Устарела ли фраза,
+ *  говорят её время и состояние рядом. */
+export const PanelRow = z.object({
+  role: z.string().optional(), callsign: Callsign.optional(), state: SessionState.optional(), doing: z.string().optional(), now: SessionNow.optional(), last: z.number().optional(),
+  tickets: z.array(WsRow),
+});
+export type PanelRow = z.infer<typeof PanelRow>;
+
+export const panelGet = request("panel.get", {
+  owner: "workshop", target: "service", reads: true,
+  tool: "Панель работы мастерской: кто что делает сейчас — строка на работника. Бери перед работой: не делают ли это уже. В строке: role, callsign, state, doing — чем занят ход, now — его фраза «сейчас» и её время (пишет сам — session_now), last — конец последнего хода, tickets — тикеты, которые он держит. Строка без callsign — у роли нет сессий. Сессия вне ролей видна, если держит тикет. Копии нет: всё читается из картины флота и с досок в момент вызова.",
+  example: {},
+  input: z.object({ project: z.string().optional() }),
+  output: z.object({ project: z.string(), workers: z.array(PanelRow) }),
 });
 
 /* ===== Будильники роли ===== */

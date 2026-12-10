@@ -18,11 +18,14 @@
 // помнят две отметки — роли и работника. Будят одного свободного работника; событие тикета с держателем — держателя. Тикет сам никого
 // не будит. Такт идёт без модели и тих без повода: повод — новое на досках либо свободный работник держит тикет, который ничего не ждёт.
 // Чего тикет ждёт, говорит его открытая ссылка: запрос на слияние без исхода или открытый тикет. Исход запроса — строка службы в тикете
-// с этой ссылкой и факт: «запрос слит» разрешает держателю «сделано».
+// с этой ссылкой и факт: «запрос слит» разрешает держателю «сделано». Закрытие и слияние тикета — строка службы в тикеты, которые на него ссылаются.
+// Держатель ушёл — его сессия убрана или упала — тикет снова свободен, строка «держатель ушёл»: это факт картины флота, а не срок. Таймера
+// «давно не отвечал» нет: держателей сверяет с картиной каждое чтение досок, действие, такт и панель. Остановленная сессия тикет держит.
+// Панель работы — вид: работники ролей из картины флота и тикеты с досок, сложенные в момент чтения; своей таблицы у неё нет.
 // Схему существующих таблиц (def, tickets, lines, facts, seen) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, openSpec, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitPiece, termMs, within, wordsIn, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, openSpec, type PanelRow, panelGet, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, Serial, sessionName, type SessionRow, splitPiece, termMs, within, wordsIn, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -203,6 +206,28 @@ const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fet
 const said = (w: Pick<Outside, "platform">, fleet: string, trace?: string) => changed({ platform: w.platform, fleet, trace }, NAME);
 const cut = (text: string, max = SAID) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
+/** Картина флота для досок проекта — и сверка держателей с ней: сессии держателя в картине нет (убрана) или она упала (failed) — её тикеты
+ *  снова свободны, в хронологии строка службы «держатель ушёл». Остановленная сессия и человек тикеты держат; переименованную и перенесённую
+ *  находит постоянный номер. Из двух одновременных сверок проходит одна: правка идёт по метке тикета. */
+async function crew(env: Env, w: Outside, fleet: string, project: string, trace?: string): Promise<SessionRow[]> {
+  const sessions = await sessionsOf(w, fleet);
+  const d = db(env, fleet, project), now = Date.now();
+  const gone = (await d.all<Pick<Stored, "n" | "board" | "holder" | "rev">>("SELECT n, board, holder, rev FROM tickets WHERE state = 'taken'")).flatMap((t) => {
+    if (!Serial.safeParse(t.holder).success) return [];
+    const row = sessions.find((s) => s.serial === t.holder);
+    return row && row.state !== "failed" ? [] : [{ ...t, next: newId("w"), text: row ? `держатель ушёл: сессия ${row.callsign} упала` : "держатель ушёл: сессия убрана" }];
+  });
+  if (!gone.length) return sessions;
+  const done = await d.batch(gone.flatMap((t): Op[] => [
+    ["UPDATE tickets SET state = 'free', holder = NULL, moved = ?, rev = ? WHERE n = ? AND rev = ? RETURNING n", now, t.next, t.n, t.rev],
+    ["INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, 1 WHERE (SELECT rev FROM tickets WHERE n = ?) = ?", t.n, now, WORKSHOP, t.text, t.n, t.next],
+  ]));
+  const freed = gone.filter((_, i) => done[i * 2]!.length);
+  for (const t of freed) await history(env, w, fleet, { msg: "ticket", kind: "gone", who: WORKSHOP, text: t.text, data: { ticket: idOf(project, t.n), project, board: t.board, state: "free", by: WORKSHOP, was: t.holder } });
+  if (freed.length) await said(w, fleet, trace);
+  return sessions;
+}
+
 /** Строка истории флота от мастерской. Не записалась — строка журнала службы. */
 const history = (env: Env, w: Outside, fleet: string, l: { msg: string; kind: string; who: string; text: string; data: Record<string, unknown> }): Promise<void> =>
   historyLine(env, w.fetch, fleet, { file: NAME, msg: l.msg, kind: l.kind, machine: machineOf(l.who) ?? "", session: kindOf(l.who) === "session" ? l.who : "", text: l.text.slice(0, 500), data: l.data })
@@ -337,7 +362,7 @@ on(TICK, async (env, fleet, input, w) => {
   if (!def?.roles[role]) return w.log.warn("роли такта нет в определении мастерской", { module: NAME, fleet, project, role });
   const d = db(env, fleet, project), trace = newId("t");
   let told = false;
-  for (const me of workersOf(role, def.roles[role], await sessionsOf(w, fleet)).filter(free)) {
+  for (const me of workersOf(role, def.roles[role], await crew(env, w, fleet, project, trace)).filter(free)) {
     const news = await digest(d, project, def, role, me, !told);
     const idle = me.row?.serial ? await stalled(d, project, me.row.serial) : [];
     if (!idle.length && !news.board.length) continue;
@@ -514,7 +539,7 @@ export const workshop: Module = {
     handle(boardGet, async (i, ctx) => {
       const project = await shop(ctx, i.project ?? (i.ticket !== undefined ? parse(i.ticket).project : undefined));
       const d = db(ctx.env, ctx.fleet, project);
-      const sessions = await sessionsOf(ctx, ctx.fleet);
+      const sessions = await crew(ctx.env, outside(ctx), ctx.fleet, project, ctx.trace);
       if (i.ticket !== undefined) {
         const { n } = parse(i.ticket);
         const [found, lines] = await d.batch([["SELECT * FROM tickets WHERE n = ?", n], ["SELECT at, by, text, sys FROM lines WHERE n = ? ORDER BY at, rowid", n]]);
@@ -544,7 +569,7 @@ export const workshop: Module = {
       const project = await shop(ctx, i.project ?? (i.ticket !== undefined ? parse(i.ticket).project : undefined));
       const { def } = await applied(ctx.env, ctx.fleet, project);
       const d = db(ctx.env, ctx.fleet, project);
-      const sessions = await sessionsOf(ctx, ctx.fleet);
+      const sessions = await crew(ctx.env, outside(ctx), ctx.fleet, project, ctx.trace);
       const me = actor(ctx, sessions);
       const now = Date.now();
       const need = <T>(v: T | undefined, why: string): T => {
@@ -709,7 +734,32 @@ export const workshop: Module = {
       told();
       const state = (sets.state as WsState | undefined) ?? was.state, to = (sets.board as string | undefined) ?? was.board;
       trail(i.do, { n: was.n, board: to, state, holder: "holder" in sets ? (sets.holder as string | null) : was.holder, outcome: sets.outcome as WsOutcome | undefined }, lines.map((l) => l.text).join("\n"), i.do === "merge" ? { into: i.into } : {});
+      // тикет закрыт или слит — тикеты, которые на него ссылаются, больше его не ждут: строка службы с исходом в каждый и побудка их держателей
+      if (state === "closed") {
+        const how = i.do === "merge" ? `слит с ${i.into}` : `закрыт: ${OUTCOME[sets.outcome as WsOutcome]}`;
+        const text = `тикет ${id} «${cut(was.title, 60)}» ${how} — ${cut((sets.fact as string | undefined) ?? i.line!)}`;
+        ctx.after(linked(ctx.env, outside(ctx), ctx.fleet, project, def, { links: [id], text, source: "ticket", trace: ctx.trace }).then(() => {}));
+      }
       return { id, state, board: to, ...noted(notesOf(i.do === "edit" ? i : { line: i.line })) };
+    }),
+
+    handle(panelGet, async (i, ctx) => {
+      const project = await shop(ctx, i.project);
+      const { def } = await applied(ctx.env, ctx.fleet, project);
+      const sessions = await crew(ctx.env, outside(ctx), ctx.fleet, project, ctx.trace);
+      const held = await db(ctx.env, ctx.fleet, project).all<Row>(`SELECT ${ROW} FROM tickets WHERE state = 'taken' ORDER BY urgent DESC, since, n`);
+      const row = (s: SessionRow, role?: string): PanelRow => ({
+        ...(role ? { role } : {}), callsign: s.callsign, state: s.state, ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(s.last ? { last: s.last } : {}),
+        tickets: held.filter((t) => t.holder === s.serial).map((t) => rowOf(project, t, sessions)),
+      });
+      // строка на работника роли; у роли без единой сессии — строка «сессии нет»: одна роль, без позывного
+      const workers = Object.entries(def.roles).flatMap(([role, r]): PanelRow[] => {
+        const have = workersOf(role, r, sessions).flatMap((x) => (x.row ? [row(x.row, role)] : []));
+        return have.length ? have : [{ role, tickets: [] }];
+      });
+      // сессия вне ролей видна, когда держит тикет: кто что делает, а не список сессий проекта
+      const others = sessions.filter((s) => !roleOf(def.roles, s.callsign) && held.some((t) => t.holder === s.serial)).map((s) => row(s));
+      return { project, workers: [...workers, ...others] };
     }),
 
     handle(roleKick, async (i, ctx) => {
