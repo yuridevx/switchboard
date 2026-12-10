@@ -132,8 +132,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["память проекта", "live-memory-git.mjs", [fleet, device, machine], {}, "коробка флот", QUIET, ["github"]],
   // запись памяти: сессия первой машины правит файл копии — коммит уходит в ветку, сессия второй машины получает его вложением.
   // Шумная: ей нужна вторая машина. Читатель на agy — отдельной строкой, как остальные строки этого харнеса. Строки — последние: долей прежних не сдвигают
-  ["память проекта: запись", "live-memory-write.mjs", [fleet, device, machine, second], {}, "коробка флот", NOISY, ["github"]],
-  ["память проекта: запись, читатель agy", "live-memory-write.mjs", [fleet, device, machine, second], { SB2_READER_KEY: AGY.SB2_KEY, SB2_READER_MODEL: AGY.SB2_MODEL }, "коробка руками", NOISY, ["github", "agy"]],
+  ["память проекта: запись", "live-memory-write.mjs", [fleet, device, machine, second], {}, "коробка флот", NOISY, ["claude", "github"]],
+  ["память проекта: запись, читатель agy", "live-memory-write.mjs", [fleet, device, machine, second], { SB2_READER_KEY: AGY.SB2_KEY, SB2_READER_MODEL: AGY.SB2_MODEL }, "коробка руками", NOISY, ["claude", "github", "agy"]],
 ];
 
 /** Выбор строк для места. place — коробка, флот или прод; all — на флоте весь список (ещё и «руками»); lacks(что) — у места этого нет;

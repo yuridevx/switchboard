@@ -9,8 +9,8 @@ import { FOLDER, KIND, PROJECT, TAG } from "../box/docs.mjs";
 import { check, Failed, HARNESS } from "./harness.mjs";
 import { say, turn as script } from "./turn.mjs";
 
-/** Модель из каталога провайдера пробных сессий, которой память писать можно. */
-const WRITER = /opus/;
+/** Пишущая сессия: аккаунты Claude и модель, которой память писать можно. */
+const WRITER = { key: "claude", model: "claude-opus-5-5" };
 /** Читающая сессия на другом харнесе: провайдер и модель; не названы — как у пробных сессий. */
 const READER = process.env.SB2_READER_KEY ? { key: process.env.SB2_READER_KEY, model: process.env.SB2_READER_MODEL } : {};
 const FILE = "memory/live-write.md";
@@ -31,13 +31,10 @@ await check(async (t) => {
   });
 
   await t.step("две сессии на памяти проекта: пишущая — на первой машине, читающая — на второй", async () => {
-    const key = process.env.SB2_KEY ?? "muse";
-    const model = (await t.must("keys.models", { name: key })).models.map((m) => m.id).find((id) => WRITER.test(id));
-    if (!model) throw new Failed(`у провайдера ${key} нет модели, которой можно писать память`);
     reader = await t.session({ name: "memory-reader", machine: t.second || t.machine, project: PROJECT, memory: true, tags: [TAG], ...READER });
-    writer = await t.session({ name: "memory-writer", project: PROJECT, memory: true, tags: [TAG], key, model });
+    writer = await t.session({ name: "memory-writer", project: PROJECT, memory: true, tags: [TAG], ...WRITER });
     await told(reader, "start");
-    return `${writer.callsign} (${model}) · ${reader.callsign}`;
+    return `${writer.callsign} (${WRITER.model}) · ${reader.callsign}`;
   });
 
   await t.step("запись сессии: файл копии изменён инструментом — коммит принят и отправлен в ветку", async () => {
