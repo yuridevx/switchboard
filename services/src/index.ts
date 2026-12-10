@@ -6,13 +6,13 @@ import { errFields, type LogLine, READ_MS, within } from "@sb/protocol";
 import { log, logTo, outbound } from "./env.ts";
 import type { Deps, Env, Module } from "./env.ts";
 import { callHttp, handlersOf } from "./entrance.ts";
-import { analytics, journal, archive, builds, clock, ticks, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, reach, rewrite, site, sites, strategy, telegram, workshop } from "./modules/index.ts";
+import { analytics, journal, archive, book, builds, clock, ticks, docs, docsPage, factory, files, github, githubHook, hook, hooks, keys, ledger, mcp, obs, prefs, reach, rewrite, site, sites, strategy, telegram, workshop } from "./modules/index.ts";
 import { oauth } from "./oauth.ts";
 
 export { Records } from "./records.ts";
 
 /** Модули служб: у каждого имени запроса один хозяин — двое не соберутся. */
-export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, factory, hooks, sites, docs, strategy, rewrite, workshop];
+export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, factory, hooks, sites, docs, strategy, rewrite, workshop, book];
 const handlers = handlersOf(MODULES);
 
 // Строки warn и error журнала служб с именем флота — ещё и в историю флота: там их находит запрос журнала. Пишет хозяин истории — аналитика,

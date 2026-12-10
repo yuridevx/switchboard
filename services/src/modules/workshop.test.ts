@@ -30,9 +30,13 @@ async function shop(def: unknown = DEF): Promise<{ s: Stand; file: { text: strin
     const path = new URL(url).pathname;
     if (path === "/repos/team/roles/commits/HEAD") return Response.json({ sha: file.sha });
     if (path === "/repos/team/roles/contents/workshop.json") return Response.json({ content: Buffer.from(file.text).toString("base64"), encoding: "base64" });
+    // файл запроса числа лежит рядом с определением: его при применении читает книга метрик
+    if (path === "/repos/team/roles/contents/numbers/idle-share.sql") return Response.json({ content: Buffer.from("SELECT 4").toString("base64"), encoding: "base64" });
     return net(url, init);
   };
   lead(s, "workshop");
+  // пароль базы подключения — ключ этого проекта: его при применении сверяет книга метрик
+  await s.ask("keys.set", { name: "falcon_r", protocol: "clickhouse", value: "pa55", project: "site" });
   s.state.sessions = [session("coder@laptop", 1), session("coder-2@laptop", 2), session("move-owner@laptop", 3)];
   return { s, file };
 }

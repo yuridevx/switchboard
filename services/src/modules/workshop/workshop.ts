@@ -6,8 +6,9 @@
 // другой позывной того же номера тикет не освобождает; кто это сейчас, читается из картины флота в момент вопроса.
 // Правка тикета — одна пачка записей, всё или ничего: она проходит, только если тикет не менялся с чтения, поэтому из двух
 // одновременных «взять» проходит одно. Строки «взял», «отдал», «перенёс», «слил», «закрыл» пишет служба.
-// «Сделано» принимается только с фактом; факт пока один — тикет закрывает человек. Модуль работает только у проекта-мастерской:
-// какая система ведёт проект, говорит запись проекта у объекта флота; с фабрикой модуль не связан.
+// «Сделано» принимается только с фактом: слитый запрос на слияние, слово человека, а у тикета со ссылкой на число книги метрик — число
+// в цели: его закрывает книга. Модуль работает только у проекта-мастерской: какая система ведёт проект, говорит запись проекта у объекта
+// флота; с фабрикой модуль не связан. Соседям по службам — contract.ts; о книге метрик модуль не знает: она зовёт его, он её — нет.
 // Дубль ловится на входе: ответ на пост называет похожие открытые тикеты; пост с ключом (служба, сторож) при открытом тикете этого ключа —
 // строка со счётчиком в нём, а не новый тикет. Часть для людей читает человек: длинному и служебному в ней — замечание, запись проходит.
 // Каждое действие с тикетом — строка истории флота: по ним считаются числа мастерской.
@@ -26,7 +27,7 @@
 // Схему существующих таблиц (def, tickets, lines, facts, seen) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, openSpec, type PanelRow, panelGet, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, Serial, sessionName, type SessionRow, splitPiece, termMs, within, wordsIn, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, openSpec, type PanelRow, panelGet, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, splitPiece, termMs, within, wordsIn, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -132,11 +133,15 @@ export function check(text: string, project: string, open: Record<string, number
   const errors: string[] = [];
   if (def.project !== project) errors.push(`project: в файле ${def.project}, применяется к ${project}`);
   const workers = new Map<string, string>(), hooks = new Map<string, string>();
+  /** машина по картине флота: есть и пришедший до неё достаёт */
+  const reach = (path: string, at: string) => {
+    const m = at.slice(1);
+    if (!fleet.machines.has(m)) errors.push(`${path}: машины ${m} нет во флоте`);
+    else if (!fleet.machines.get(m)) errors.push(`${path}: до машины ${m} вы не достаёте`);
+  };
   for (const [name, role] of Object.entries(def.roles)) {
     if (name === HUMAN) errors.push(`roles.${name}: имя ${HUMAN} занято человеком`);
-    const m = role.at.slice(1);
-    if (!fleet.machines.has(m)) errors.push(`roles.${name}.at: машины ${m} нет во флоте`);
-    else if (!fleet.machines.get(m)) errors.push(`roles.${name}.at: до машины ${m} вы не достаёте`);
+    reach(`roles.${name}.at`, role.at);
     for (const p of role.pieces ?? []) if (!fleet.repos.includes(splitPiece(p)?.repo ?? "")) errors.push(`roles.${name}.pieces: роли ${p} нет в списке репозиториев флота (Флот → Профили)`);
     if (role.wake?.hook) {
       if (hooks.has(role.wake.hook)) errors.push(`roles.${name}.wake.hook: адрес ${role.wake.hook} уже у роли ${hooks.get(role.wake.hook)}`);
@@ -154,7 +159,9 @@ export function check(text: string, project: string, open: Record<string, number
   for (const [name, board] of Object.entries(def.boards)) if (board.owner !== HUMAN && !def.roles[board.owner]) errors.push(`boards.${name}.owner: роли ${board.owner} нет в roles; у доски человека хозяин — ${HUMAN}`);
   for (const [name, x] of Object.entries(def.numbers)) {
     if (!def.roles[x.owner]) errors.push(`numbers.${name}.owner: роли ${x.owner} нет в roles`);
-    if ((x.run === undefined) === (x.query === undefined)) errors.push(`numbers.${name}: у числа одна мера — query (запрос к подключению from) или run (команда)`);
+    if ((x.check === undefined) === (x.query === undefined)) errors.push(`numbers.${name}: у числа одна мера — query (запрос к подключению from) или check (команда на машине)`);
+    if (x.check && termMs(x.check.for) > RULE_CHECK_MS) errors.push(`numbers.${name}.check.for: предел команды меры — не больше ${RULE_CHECK_MS / 1000}s`);
+    if (x.check) reach(`numbers.${name}.check.at`, x.check.at);
     if ((x.query === undefined) !== (x.from === undefined)) errors.push(`numbers.${name}.from: подключение называют вместе с query`);
     if (x.from !== undefined && !def.connections[x.from]) errors.push(`numbers.${name}.from: подключения ${x.from} нет в connections`);
     if (x.board !== undefined && !def.boards[x.board]) errors.push(`numbers.${name}.board: доски ${x.board} нет в boards`);
@@ -282,6 +289,46 @@ async function keyed(d: Db, key: string, f: Fresh, now: number): Promise<{ t: St
   return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length };
 }
 
+/* ===== Соседям по службам ===== */
+
+/** Пост службы по ключу — соседу по службам: тикет на доску от её адреса; пока тикет ключа открыт, событие — строка «повтор N» в нём.
+ *  Ответ — номер тикета и счёт событий ключа. Доски нет в определении — отказ no_board. */
+export async function post(env: Env, w: Outside, fleet: string, project: string, key: string, f: Fresh): Promise<{ id: string; count: number }> {
+  const { def } = await applied(env, fleet, project);
+  if (!def.boards[f.board]) throw new Refusal("no_board", `доски ${f.board} нет; есть: ${Object.keys(def.boards).join(", ") || "досок нет"}`);
+  const { t, again } = await keyed(db(env, fleet, project), key, f, Date.now());
+  const id = idOf(project, t.n);
+  await said(w, fleet);
+  await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: f.by, text: f.line ?? f.title, data: { ticket: id, project, board: t.board, state: t.state, by: f.by, key, count: t.count, ...(t.holder ? { holder: t.holder } : {}) } });
+  return { id, count: t.count };
+}
+
+/** Закрыть «сделано» с фактом открытые тикеты, которые несут ссылку link, — соседу по службам: факт называет он (число книги в цели).
+ *  line — строка хронологии: что случилось. Ответ — номера закрытых; таких тикетов нет — пусто, записи нет. */
+export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string; fact: string }): Promise<string[]> {
+  const now = Date.now(), rev = newId("w");
+  const [closed] = await db(env, fleet, project).batch([
+    [`UPDATE tickets SET state = 'closed', holder = NULL, outcome = 'done', fact = ?, moved = ?, rev = ?
+        WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) RETURNING n, board`, o.fact, now, rev, o.link],
+    ["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, by, `закрыл: ${OUTCOME.done} — ${o.line}`, rev],
+  ]);
+  const rows = closed as unknown as { n: number; board: string }[];
+  if (!rows.length) return [];
+  await said(w, fleet);
+  for (const t of rows)
+    await history(env, w, fleet, { msg: "ticket", kind: "close", who: by, text: o.line, data: { ticket: idOf(project, t.n), project, board: t.board, state: "closed", by, outcome: "done", fact: o.fact } });
+  return rows.map((t) => idOf(project, t.n));
+}
+
+/** Открытые тикеты, чья ссылка начинается с prefix, — соседу по службам, в момент вопроса: номер, кто держит сейчас и сами ссылки. */
+export async function byLink(env: Env, w: Pick<Outside, "platform">, fleet: string, project: string, prefix: string): Promise<{ id: string; holder?: string; links: string[] }[]> {
+  const rows = await db(env, fleet, project).all<{ n: number; holder: string | null; links: string }>(
+    "SELECT n, holder, links FROM tickets WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE substr(value, 1, length(?1)) = ?1) ORDER BY n", prefix);
+  if (!rows.length) return [];
+  const sessions = await sessionsOf(w, fleet);
+  return rows.map((r) => ({ id: idOf(project, r.n), ...(r.holder ? { holder: holderName(r.holder, sessions) } : {}), links: JSON.parse(r.links) as string[] }));
+}
+
 /* ===== Будильники роли ===== */
 
 /** Работник роли: имя, позывной на машине роли и строка его сессии в картине флота — нет строки, значит сессии сейчас нет.
@@ -385,8 +432,20 @@ async function rouse(env: Env, w: Outside, fleet: string, project: string, def: 
   return failed ? { failed } : { to: me.callsign };
 }
 
+/** Определение проекта — и соседу по службам, в момент вопроса: что применено, откуда и с какого коммита. Не применено — null;
+ *  прежней формы — отказ old_workshop. */
+export async function definition(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; repo: string; commit: string } | null> {
+  const got = await saved(env, fleet, project);
+  return got ? { def: got.def, repo: got.row.repo, commit: got.row.sha } : null;
+}
 /** Применённое определение проекта; не применено — null. */
 const defOf = async (env: Env, fleet: string, project: string): Promise<WorkshopDef | null> => (await saved(env, fleet, project))?.def ?? null;
+
+/** Слово соседа перед применением определения: файл проверен, запись ещё не сделана. from — репозиторий, папка определения в нём
+ *  (в корне — пустая) и коммит. Сосед заводит своё по новому определению; его отказ — определение не принято, действует прежнее. */
+export type Applying = (ctx: Ctx, project: string, def: WorkshopDef, from: { repo: string; folder: string; commit: string }) => Promise<void>;
+const APPLYING: Applying[] = [];
+export const onApply = (run: Applying): void => void APPLYING.push(run);
 /** Мастерская проекта, если проект ведёт она и определение применено; иначе null. */
 const live = async (env: Env, w: Pick<Outside, "platform">, fleet: string, project: string): Promise<WorkshopDef | null> =>
   (await projects(w, fleet)).find((p) => p.id === project)?.system === "workshop" ? defOf(env, fleet, project) : null;
@@ -548,6 +607,7 @@ export const workshop: Module = {
       const open = Object.fromEntries((await d.all<{ board: string; c: number }>("SELECT board, count(*) AS c FROM tickets WHERE state <> 'closed' GROUP BY board")).map((r) => [r.board, r.c]));
       const machines = new Map((await within(ctx.platform.machines(ctx.fleet), CALL_MS, "платформа не назвала машины")).map((m) => [m.name, canReach(ctx.who, m.name)]));
       const def = check(got.text, project, open, { repos, machines });
+      for (const run of APPLYING) await run(ctx, project, def, { repo: from.repo, folder: piece?.folder ?? "", commit: got.commit });
       // прежнее определение прежней формы считается отсутствующим: останавливать по нему некого
       const was = await saved(ctx.env, ctx.fleet, project).catch((e: unknown) => {
         if (!(e instanceof Refusal) || e.word !== "old_workshop") throw e;
@@ -762,7 +822,7 @@ export const workshop: Module = {
           let fact = `подтвердил человек ${me.addr}`;
           if (outcome === "done" && !me.human) {
             const pr = mine ? await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", was.n) : null;
-            if (!pr) throw new Refusal("no_fact", `«сделано» принимается только с фактом: у держателя это слитый запрос на слияние из links тикета (владелец/репозиторий#номер — строку «слит» напишет система), иначе закрывает человек. Допиши, что сделано (do: "add"), и положи вопрос на доску человека`);
+            if (!pr) throw new Refusal("no_fact", `«сделано» принимается только с фактом: у держателя это слитый запрос на слияние из links тикета (владелец/репозиторий#номер — строку «слит» напишет система), иначе закрывает человек, а тикет со ссылкой на число (links: number:имя) — книга метрик, когда число в цели. Допиши, что сделано (do: "add"), и положи вопрос на доску человека`);
             fact = `запрос ${pr.link} слит`;
           }
           if (outcome !== "done") why(`«${OUTCOME[outcome]}»`);
