@@ -653,7 +653,8 @@ export async function page(req: Request, env: Env): Promise<Response | null> {
   if (url.pathname !== "/_sb/parts" || req.method !== "POST") return null;
   const at = await siteAt(req, env);
   if (!at?.site) return null;
-  const s = at.site, raw = await req.text();
+  // тело читается с копии запроса: страницу записи из git спрашивает не эта служба, запрос идёт дальше целым
+  const s = at.site, raw = await req.clone().text();
   let q: { ids?: unknown; page?: unknown };
   try {
     if (raw.length > MAX_FRAME) throw new Error("запрос больше предела");
@@ -663,6 +664,8 @@ export async function page(req: Request, env: Env): Promise<Response | null> {
     return json({ error: "bad_input", why: "тело запроса — не JSON в пределе кадра" }, 400);
   }
   const ids = Array.isArray(q.ids) ? q.ids.filter((x): x is string => typeof x === "string") : [];
+  // страница не из выкладки, а из git: её части — разбор файла записи, его делает служба сайтов
+  if (s.git && typeof q.page === "string" && !s.files[q.page]) return null;
   // сайт без проекта документов не держит
   if (!s.project) return json({ rows: [], own: null });
   const d = db(env, s.fleet, s.project), b = await book(d);

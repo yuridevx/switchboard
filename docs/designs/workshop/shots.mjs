@@ -1,6 +1,7 @@
 // Жесты и снимки страниц «Мастерской»: node docs/designs/workshop/shots.mjs [адрес=http://localhost:5397]
-// Настоящий Chrome на моке флота, 1280 мышью и 390 пальцем, светлая и тёмная тема. Три жеста: открыть тикет с доски и вернуться,
-// развернуть часть для машин, сменить проект — фабрика и обратно. Жест падает, когда экран ведёт себя не так.
+// Настоящий Chrome на моке флота, 1280 мышью и 390 пальцем, светлая и тёмная тема. Жесты: открыть тикет с доски и вернуться,
+// развернуть часть для машин, сменить проект — фабрика и обратно; на вкладке «Панель» — открыть тикет из строки работника и вернуться,
+// перейти в разговор сессии по позывному; заголовок тикета в 80 знаков стоит в шапке целиком. Жест падает, когда экран ведёт себя не так.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -14,7 +15,7 @@ const out = path.join(here, "shots");
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 
-const BOARDS = "/factory/arena", TICKET = "arena-w52";
+const BOARDS = "/factory/arena", TICKET = "arena-w52", PANEL = "/factory/arena/panel", WORKER = "move-owner@server", LONG = "arena-w41";
 const browser = await chromium.launch({ channel: "chrome" });
 let bad = 0, done = 0, shots = 0;
 for (const [w, h] of [[1280, 800], [390, 844]]) for (const theme of ["light", "dark"]) {
@@ -63,6 +64,39 @@ for (const [w, h] of [[1280, 800], [390, 844]]) for (const theme of ["light", "d
     await at(BOARDS);
     await page.locator(".wboards [data-board]").first().waitFor();
     expect(await title() === "Мастерская", "после возврата не мастерская");
+  });
+  await step("панель: открыть тикет из строки работника и вернуться", async () => {
+    await tap(page.getByRole("tab", { name: "Панель" }));
+    await at(PANEL);
+    const row = page.locator(`.wlist [data-worker="${WORKER}"]`);
+    await row.waitFor();
+    await page.locator('.wlist [data-worker="build"] [data-none]').waitFor();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "панель едет вбок");
+    expect(await page.locator(".wlist button, .wlist input").count() === 0, "на панели есть кнопки");
+    await shot("panel");
+    await tap(row.locator(`[data-ticket="${TICKET}"]`));
+    await at(`${BOARDS}/t/${TICKET}`);
+    await page.locator(".wticket .wstate").waitFor();
+    await tap(page.getByRole("button", { name: "Назад" }));
+    await at(PANEL);
+    await row.waitFor();
+  });
+  await step("панель: перейти в разговор сессии по позывному", async () => {
+    await tap(page.locator(`.wlist [data-worker="${WORKER}"] a[data-holder]`));
+    await at(`/work/${WORKER}`);
+    await page.goBack();
+    await at(PANEL);
+    await page.locator(`.wlist [data-worker="${WORKER}"]`).waitFor();
+  });
+  await step("заголовок тикета в 80 знаков стоит в шапке целиком", async () => {
+    await page.goto(`${base}/?mock&still#${BOARDS}/t/${LONG}`);
+    await page.locator(".wticket .wstate").waitFor();
+    const h1 = page.locator(".steppage .pane-head h1");
+    const text = await h1.textContent();
+    expect([...text.slice(text.indexOf(" · ") + 3)].length === 80, `заголовок не в 80 знаков: ${text}`);
+    // целиком — значит, ни по ширине, ни по высоте текст не выходит за свой блок, а блок — за экран
+    expect(await h1.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight && el.getBoundingClientRect().right <= window.innerWidth && getComputedStyle(el).textOverflow !== "ellipsis"), "заголовок обрезан");
+    if (phone) await shot("title");
   });
   await page.close();
 }

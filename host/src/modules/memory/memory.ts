@@ -15,7 +15,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import { check, memoryChanged, memoryMessage, type Verdict } from "@memory/core";
+import { check, home, memoryChanged, memoryMessage, type Verdict } from "@memory/core";
 import { addCopy, agreed, changed, clone, type Copy, type Entry, fetch, folder, message as commitWords, readCopy, receive, removeCopy, type Repo, write, type Writing } from "@memory/git";
 import { CALL_MS, factoryGet, memoryPushed, message, personOf, READ_MS, Refusal, type Said, sessionCall, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
@@ -23,7 +23,6 @@ import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/con
 import type { ProfilesApi } from "../profiles/contract.ts";
 
 /** Общая папка флота — подпапка репозитория проекта с этим именем: соглашение, а не настройка. */
-const FLEET = "fleet";
 /** Ветка памяти в репозитории. */
 const BRANCH = "main";
 /** Харнес, который берёт скилы из папки сам (плагином): Claude Code — имя, каким его называет движок. Остальным скилы идут строками сообщения. */
@@ -112,9 +111,9 @@ export function make(o: { /** адрес репозитория для git; те
     const got = await within(host.call(factoryGet, { project }), READ_MS, "служба фабрики не ответила в предел", host.clock).catch((e: Refusal) => {
       throw e.word === "no_factory" ? new Refusal("no_memory_dir", `у проекта ${project} нет адреса папки памяти: его называет определение проекта (factory_apply)`) : e;
     });
-    const [owner, name, ...rest] = (got.factory?.repo ?? "").split("/");
-    if (!owner || !name) throw new Refusal("no_memory_dir", `у проекта ${project} нет адреса папки памяти: его называет определение проекта (factory_apply)`);
-    return { repo: `${owner}/${name}`, roots: [...new Set([FLEET, rest.join("/")])] };
+    const at = home(got.factory?.repo ?? "");
+    if (!at) throw new Refusal("no_memory_dir", `у проекта ${project} нет адреса папки памяти: его называет определение проекта (factory_apply)`);
+    return at;
   }
 
   /** Убрать копию с диска: её коммиты и правки уходят с ней. Клона нет — убирается папка. */
