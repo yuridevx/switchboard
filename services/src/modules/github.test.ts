@@ -135,3 +135,16 @@ describe("GitHub: кадр страницам", () => {
     expect(s.pages()).toEqual([]);
   });
 });
+
+// чьё: дизайн «память проекта — папка в git», раздел «Запись сессии» — о новом коммите машина говорит службе, та — машинам
+describe("GitHub: память проекта", () => {
+  it("memory.pushed от машины — машинам флота кадр «изменилось» вида memory с именем репозитория; не машине — отказ, кадра нет", async () => {
+    const s = stand();
+    const pushed = { repo: "yuri/site", commit: "c2", base: "c1", project: "site", by: "site@laptop", paths: ["site/memory/ports.md"], fixed: [], dropped: [], asked: [], broken: [] };
+    expect(await s.ask("memory.pushed", pushed)).toMatchObject({ ok: false, error: "forbidden" });
+    expect(s.sent("host")).toEqual([]);
+    expect(await s.ask("memory.pushed", pushed, "klaptop")).toMatchObject({ ok: true });
+    expect(s.sent("host").map((b) => b.frame)).toMatchObject([{ type: "changed", from: ".github", what: "memory/yuri/site" }]);
+    expect(s.sent("host")).toHaveLength(1);
+  });
+});
