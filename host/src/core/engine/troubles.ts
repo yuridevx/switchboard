@@ -23,8 +23,8 @@ export const aborted = (m: Msg): boolean => m.terminal_reason === "aborted_strea
 
 /** Итог хода — сбой: подтип ошибки — сбой и при is_error: false, is_error — и при подтипе success. */
 export const failed = (m: Msg): boolean => m.is_error === true || (typeof m.subtype === "string" && m.subtype !== "success");
-/** Что сказал итог-сбой: первая строка его ошибки или текста. Подтип success причиной не бывает — он говорит только, что ход дошёл до итога. */
-const said = (m: Msg): string => first(m.errors?.[0] ?? m.result);
+/** Что сказал итог-сбой: первая строка его ошибки или текста, не длиннее SAID_MAX: однострочный JSON ошибки провайдера целиком в запись end и в ленту не идёт. Подтип success причиной не бывает — он говорит только, что ход дошёл до итога. */
+const said = (m: Msg): string => first(m.errors?.[0] ?? m.result).slice(0, SAID_MAX);
 /** Причина конца хода со сбоем: слова итога; итог без слов называет подтип ошибки. */
 export const failure = (m: Msg): string => said(m) || (m.subtype !== "success" && m.subtype ? String(m.subtype) : "ошибка хода");
 
