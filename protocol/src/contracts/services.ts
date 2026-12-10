@@ -222,8 +222,11 @@ export const ANTIGRAVITY = {
 /** Виды API провайдера: claude — аккаунт Claude (имя — почта, значение — годовой токен claude setup-token); gemini — аккаунт Antigravity (имя — почта,
  *  значение — вход agy: refresh-токен Google и клиент входа, которым он выдан; служба ключей меняет его на токен доступа и обновляет сама); anthropic — Messages API по адресу base;
  *  openai — OpenAI Responses API по адресу base: запрос и поток переводит прокси машины; meta — тот же перевод с заголовками и поиском Meta;
- *  chatgpt — аккаунт ChatGPT: тот же перевод в бэкенд подписки, значение — refresh-токен входа, служба ключей меняет его на токен доступа и обновляет сама. */
-export const PROTOCOLS = ["claude", "gemini", "anthropic", "openai", "meta", "chatgpt"] as const;
+ *  chatgpt — аккаунт ChatGPT: тот же перевод в бэкенд подписки, значение — refresh-токен входа, служба ключей меняет его на токен доступа и обновляет сама;
+ *  clickhouse — не провайдер модели: пароль пользователя базы, которую называет подключение мастерской (connections); машинам и сессиям не отдаётся. */
+export const PROTOCOLS = ["claude", "gemini", "anthropic", "openai", "meta", "chatgpt", "clickhouse"] as const;
+/** Вид ключа «пароль базы»: его значение читают только службы. */
+export const DATABASE = "clickhouse";
 export const Protocol = z.enum(PROTOCOLS);
 export type Protocol = z.infer<typeof Protocol>;
 /** Дополнения ключа провайдера: settings — настройки сессии на этом ключе; env — окружение сессии;
@@ -234,6 +237,8 @@ const KeyOpts = { settings: z.record(z.string(), z.unknown()).optional(), env: z
 export const KINDS = [CLAUDE, CHATGPT, GEMINI] as const;
 export type AccountKind = (typeof KINDS)[number];
 export const isAccount = (protocol?: string | null): protocol is AccountKind => (KINDS as readonly string[]).includes(protocol ?? "");
+/** Ключ провайдера модели: у него свой каталог моделей, и сессия зовёт его по имени. Не аккаунт и не пароль базы. */
+export const isProvider = (protocol?: string | null): boolean => !isAccount(protocol) && protocol !== DATABASE;
 /** Канал аккаунта — группа моделей со своим счётом. У Claude: fable — сессии Fable, other — сессии обычных моделей; оба тратят одну неделю аккаунта,
  *  у Fable в ней свой потолок. У Antigravity: gemini — модели Gemini, 3p — модели Claude и GPT; у каждого канала своя неделя и свои пять часов.
  *  У ChatGPT канал один — codex: все модели подписки тратят одну неделю и одни пять часов. */
@@ -332,6 +337,8 @@ export type Tier = z.infer<typeof Tier>;
 /** Ключ флота — провайдер: один ключ открывает весь каталог его моделей. protocol — вид его API: им говорят с моделями, о которых провайдер не сказал иного. */
 export const KeyRow = z.object({
   name: z.string(), protocol: Protocol, base: z.string().optional(), at: z.number(), tail: z.string(), ...KeyOpts,
+  /** у пароля базы: проект, которому он принадлежит */
+  project: z.string().optional(),
   /** у аккаунта: режимы каналов его вида; канал не назван — по счёту */
   channels: Channels.optional(),
   /** метка «беречь Fable»: обычные модели не трогают остаток недели, который нужен окну Fable */
@@ -392,7 +399,7 @@ export const keysLimits = request("keys.limits", {
   output: Ladder,
 });
 export const keysList = request("keys.list", {
-  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты (ресурсы) Claude, ChatGPT и Antigravity (protocol claude, chatgpt, gemini; имя — «вид/почта») и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта — channels (режим каждого канала: у Claude — fable и other, у ChatGPT — codex, у Antigravity — gemini и 3p; off — выключен, auto — по счёту, first — первым), keep — метка «беречь Fable», tier — тариф. pools — пулы ресурсов; routes — что дано проектам: all — все ресурсы, pools — пулы поимённо. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
+  owner: "keys", target: "service", tool: "Ключи флота — провайдеры моделей: аккаунты (ресурсы) Claude, ChatGPT и Antigravity (protocol claude, chatgpt, gemini; имя — «вид/почта») и ключи API провайдеров с адресом; число сессий на ключе. У аккаунта — channels (режим каждого канала: у Claude — fable и other, у ChatGPT — codex, у Antigravity — gemini и 3p; off — выключен, auto — по счёту, first — первым), keep — метка «беречь Fable», tier — тариф. pools — пулы ресурсов; routes — что дано проектам: all — все ресурсы, pools — пулы поимённо. У пароля базы (protocol clickhouse) — project: чей он. Значений в ответе нет. Модели провайдера — keys_models.", example: {}, reads: true,
   input: Empty, output: z.object({ keys: z.array(KeyRow), /** что дано проектам */ routes: z.array(ProjectRoute).optional(), /** пулы ресурсов */ pools: z.array(Pool).optional() }),
 });
 export const keysRoute = request("keys.route", {
@@ -407,8 +414,8 @@ export const keysPool = request("keys.pool", {
 /** value не задан — правятся только свойства уже записанного ключа. */
 export const keysSet = request("keys.set", {
   owner: "keys", target: "service", admin: true,
-  tool: "Записать ключ флота: name — имя (у аккаунта — «вид/почта»: claude/a@b.c), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Antigravity: его записывает tools/fleet/key-gemini.ts; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у ChatGPT — codex, у Antigravity — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём; keep — метка «беречь Fable»; tier — тариф (5x, 10x; null — снять). rename — новое имя записи: ключ со своими настройками, окнами, пулами и маршрутами переезжает на него.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
-  input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional(), gemini: ChannelSet.optional(), "3p": ChannelSet.optional(), codex: ChannelSet.optional() }).optional(), /** метка «беречь Fable» */ keep: z.boolean().optional(), /** тариф ресурса; null — снять */ tier: Tier.nullable().optional(), /** новое имя записи */ rename: z.string().trim().min(1).optional(), ...KeyOpts }), output: Done,
+  tool: "Записать ключ флота: name — имя (у аккаунта — «вид/почта»: claude/a@b.c), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Antigravity: его записывает tools/fleet/key-gemini.ts; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; clickhouse — пароль пользователя базы для подключения мастерской, не провайдер модели: project — номер проекта, которому он принадлежит, обязателен; подключение другого проекта его не получит), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у ChatGPT — codex, у Antigravity — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём; keep — метка «беречь Fable»; tier — тариф (5x, 10x; null — снять). rename — новое имя записи: ключ со своими настройками, окнами, пулами и маршрутами переезжает на него.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
+  input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional(), gemini: ChannelSet.optional(), "3p": ChannelSet.optional(), codex: ChannelSet.optional() }).optional(), /** метка «беречь Fable» */ keep: z.boolean().optional(), /** тариф ресурса; null — снять */ tier: Tier.nullable().optional(), /** новое имя записи */ rename: z.string().trim().min(1).optional(), /** проект пароля базы */ project: z.string().min(1).optional(), ...KeyOpts }), output: Done,
 });
 /** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; family — семейство (группа в списке); window — окно контекста, токены;
  *  protocol — каким API с ней говорить: что объявил о модели провайдер, иначе — вид ключа. */

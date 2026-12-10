@@ -1,0 +1,44 @@
+// Договор «Книги метрик»: числа проекта-мастерской. У числа одна мера — запрос к подключённой базе или команда на машине, — цель,
+// роль-хозяин и снимок: значение и время. Меру снимают службы по расписанию, без модели; числа и подключения называет определение
+// мастерской (workshop.json). Уход от цели — тикет на доске числа по его ключу; возврат — закрытие «сделано» с фактом «число в цели».
+import { request, z } from "../define.ts";
+
+/** Адрес книги — от него идут её тикеты и строки на досках. */
+export const BOOK = ".book";
+
+const GOAL = /^(>=|<=|≥|≤|>|<|=)\s*(-?\d+(?:[.,]\d+)?)(?!\d)/;
+/** Цель числа: знак и порог, дальше — единица словами: «≥ 60 %», «<= 7.7 в час». */
+export const Goal = z.string().regex(GOAL, "цель — знак (≥, ≤, >, <, =) и число, дальше единица словами: «≥ 60 %»");
+/** В цели ли значение: правило одно — им судят и книга, и страница. */
+export function inGoal(value: number, goal: string): boolean {
+  const [, op, n] = GOAL.exec(goal)!;
+  const t = Number(n!.replace(",", "."));
+  return op === ">" ? value > t : op === "<" ? value < t : op === "=" ? value === t : op === "<=" || op === "≤" ? value <= t : value >= t;
+}
+/** Единица цели словами — то, что стоит после порога: «≥ 60 %» → «%»; нет её — пусто. Значение числа читают с той же единицей. */
+export const goalUnit = (goal: string): string => goal.replace(GOAL, "").trim();
+/** Ссылка тикета на число книги — она же ключ тикета об уходе числа от цели. Тикет с такой ссылкой закрывает книга, когда число в цели. */
+export const numberLink = (name: string): string => `number:${name}`;
+
+/** Число книги глазами читателя. value и at — последний снимок: значение и когда снято; out — снимок вне цели. silent — мера после
+ *  снимка не ответила или сказала «рано»: когда спрашивали и почему — значение рядом прежнее, со своим временем. ticket — открытый
+ *  тикет о числе, holder — кто его держит. */
+export const BookNumber = z.object({
+  name: z.string(), title: z.string(), owner: z.string(), goal: z.string(), every: z.string(), board: z.string().optional(),
+  value: z.number().optional(), at: z.number().optional(), out: z.boolean().optional(),
+  silent: z.object({ at: z.number(), why: z.string() }).optional(), ticket: z.string().optional(), holder: z.string().optional(),
+});
+export type BookNumber = z.infer<typeof BookNumber>;
+
+/** Подключение глазами читателя. at — когда оно последний раз ответило мере: самый свежий ответ среди его чисел; silent — последняя
+ *  мера по нему не ответила: когда и почему. Считается из записей чисел в момент чтения. */
+export const BookConnection = z.object({ name: z.string(), kind: z.string(), url: z.string(), user: z.string(), at: z.number().optional(), silent: z.object({ at: z.number(), why: z.string() }).optional() });
+export type BookConnection = z.infer<typeof BookConnection>;
+
+export const bookGet = request("book.get", {
+  owner: "book", target: "service", reads: true,
+  tool: "Книга метрик проекта: числа с хозяевами (owner — роль), целями и снимками. value и at — последний снимок: значение и когда снято (мс); out: true — вне цели; silent — мера после снимка не ответила или сказала «рано» (at, why): значение рядом — прежнее, не свежее. ticket — открытый тикет о числе, holder — кто его держит: пока он взят, число ведёт взявший. now — время ответа. Меру снимают службы по расписанию every; числа и подключения к базам задаёт workshop.json (workshop_apply): connections — kind clickhouse, url, user, key — имя ключа флота вида clickhouse с паролем; numbers — title, owner, goal («≥ 60 %»), every, board — доска тикета об уходе от цели, мера — from и query (подключение и путь файла запроса от папки определения), from и measure — готовая мера по событиям тикетов в истории флота: urgent-free {board} — свободные срочные на доске, take-time {board, hours} — медиана минут «свободен → взят», stale-taken {board, minutes} — взятое без новой строки дольше порога; либо check {at, run, for, cwd} — команда на машине. params — параметры запроса ({имя:Тип} в тексте; fleet и project книга даёт сама). Число в wake.numbers роли — её условие побудки: ушло от цели — роль будят. У подключения at — когда последний раз ответило мере, silent — последняя мера по нему не ответила. Тикет со ссылкой number:имя книга закрывает «сделано», когда число в цели. project — номер проекта (сессии не нужен).",
+  example: {},
+  input: z.object({ project: z.string().optional() }),
+  output: z.object({ now: z.number(), numbers: z.array(BookNumber), connections: z.array(BookConnection) }),
+});

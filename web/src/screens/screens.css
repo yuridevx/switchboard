@@ -959,20 +959,26 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 /* ===== Мастерская: доски и тикет — только показ ===== */
 .wboards { display: flex; flex-direction: column; gap: 18px; }
 .wboard-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
-.wboard-h h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.wboard-h h2, .wsetup h2 { font-size: 15px; font-weight: 600; margin: 0; }
 .wboard-h .grow { flex: 1; }
 .wtiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px; }
 .wtiles a.ftile { color: inherit; text-decoration: none; }
 .workshop .fnote, .wticket .fnote { font-size: 12px; color: var(--muted); }
 .wheld { display: flex; gap: 4px; flex-wrap: wrap; }
-.wlist { display: flex; flex-direction: column; }
+.wlist, .wsetup section { display: flex; flex-direction: column; }
+.wsetup { display: flex; flex-direction: column; gap: 18px; }
+.wsetup h2 { margin-bottom: 4px; }
 .wrow { display: grid; grid-template-columns: 10px 300px minmax(0, 1fr) minmax(0, auto) 104px; align-items: center; gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; font-size: 13.5px; }
-.wrow:first-child { border-top: 0; }
+.wrow:first-child, .wsetup h2 + .wrow { border-top: 0; }
+.wrow.wrole { grid-template-columns: 312px minmax(0, 1fr) minmax(0, auto) 150px; }
+.wrow.wkv { grid-template-columns: auto auto minmax(0, 1fr); }
+.wrow.wkv .fnote { overflow-wrap: anywhere; }
 .wrow .lamp { margin-top: 0; }
 .wrow .fwhen { text-align: right; }
 .wwho { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .wwho b { font-weight: 600; }
-.wnow { min-width: 0; overflow-wrap: anywhere; }
+.wnow, .wval { min-width: 0; overflow-wrap: anywhere; }
+.wok { color: var(--st-idle); }
 .wrow .wheld { justify-content: flex-end; align-items: baseline; min-width: 0; }
 .wrow .wheld .fnote { overflow-wrap: anywhere; }
 .wheld a.chip { text-decoration: none; }
@@ -994,7 +1000,11 @@ a.linkish { color: inherit; text-decoration: underline; text-underline-offset: 3
 @media (max-width: 700px) {
   .wtiles { grid-template-columns: minmax(0, 1fr); }
   .wrow { grid-template-columns: 10px minmax(0, 1fr) auto; }
-  .wrow .wnow, .wrow .wheld { grid-column: 2 / -1; justify-content: flex-start; }
+  .wrow.wrole { grid-template-columns: minmax(0, 1fr) auto; }
+  .wrow.wkv { grid-template-columns: auto minmax(0, 1fr); }
+  .wrow .wnow, .wrow .wval, .wrow .wheld { grid-column: 2 / -1; justify-content: flex-start; }
+  .wrow.wrole .wnow, .wrow.wrole .wheld, .wrow.wkv .fnote { grid-column: 1 / -1; }
+  .wrow.wrole .fwhen { grid-column: 2; }
   .wrow .fwhen { grid-column: 3; grid-row: 1; }
   .wlines li { grid-template-columns: 44px minmax(0, 1fr); }
   .wlines li span:last-child { grid-column: 1 / -1; }
