@@ -192,10 +192,10 @@ async function up() {
   await call("project.set", { project: queue.PROJECT, name: "Очередь", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: checks.PROJECT, name: "Проверяющие", members: ["~owner@fleet.test"] }, admin);
-  // пятый проект ведёт мастерская: его определение — workshop.json в папке кусочка
-  await call("project.set", { project: workshop.PROJECT, name: "Мастерская", members: ["~owner@fleet.test"], system: "workshop" }, admin);
+  // пятый проект ведёт мастерская: его определение — workshop.json в папке кусочка; папку называет запись проекта
+  await call("project.set", { project: workshop.PROJECT, name: "Мастерская", members: ["~owner@fleet.test"], system: "workshop", repo: `${github.REPO}/${workshop.FOLDER}` }, admin);
   // шестой — мастерская с числами книги метрик; пароль её подключения к ClickHouse коробки — ключ флота
-  await call("project.set", { project: book.PROJECT, name: "Книга", members: ["~owner@fleet.test"], system: "workshop" }, admin);
+  await call("project.set", { project: book.PROJECT, name: "Книга", members: ["~owner@fleet.test"], system: "workshop", repo: `${github.REPO}/${book.FOLDER}` }, admin);
   if (history) await call("keys.set", { name: book.KEY, protocol: "clickhouse", value: decodeURIComponent(history.password), project: book.PROJECT }, admin);
   // аккаунт сессия получает только через проект: проектам коробки даны все ресурсы
   for (const project of ["box", queue.PROJECT, docs.PROJECT, checks.PROJECT, workshop.PROJECT, book.PROJECT]) await call("keys.route", { project, all: true }, admin);

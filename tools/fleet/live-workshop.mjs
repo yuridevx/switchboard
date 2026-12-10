@@ -6,9 +6,8 @@
 // после его хода, ход она не прерывает.
 // Панель работы называет держателя и его тикет. Сессию держателя убирают — тикет снова свободен, в хронологии строка службы «держатель ушёл»:
 // мастерская узнаёт об этом из картины флота при чтении, срока нет.
-// Определение мастерской — в репозитории кусочков коробки.
-import { REPO } from "../box/github.mjs";
-import { BOARD, FOLDER, PROJECT, ROLE } from "../box/workshop.mjs";
+// Определение мастерской — в репозитории кусочков коробки; папку проекта в нём называет запись проекта.
+import { BOARD, PROJECT, ROLE } from "../box/workshop.mjs";
 import { answerOf, check, Failed } from "./harness.mjs";
 import { mark, say, tool, turn as script } from "./turn.mjs";
 
@@ -18,7 +17,7 @@ await check(async (t) => {
   let id, first, second;
 
   await t.step("определение мастерской применено; человек кладёт тикет на доску — он свободен", async () => {
-    await t.must("workshop.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
+    await t.must("workshop.apply", { project: PROJECT });
     id = (await t.must("board.do", { do: "post", project: PROJECT, board: BOARD, title: `Проверка мастерской ${tag}` })).id;
     t.defer(`тикет ${id}`, async (go) => {
       const r = await go("board.do", { do: "close", ticket: id, outcome: "false", line: "проверка кончилась" });

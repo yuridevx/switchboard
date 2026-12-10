@@ -172,7 +172,7 @@ export const book: Module = {
     handle(bookGet, async (i, ctx) => {
       const project = (await projectFor(ctx, i.project)).id;
       const a = await definition(ctx.env, ctx.fleet, project);
-      if (!a) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project, repo}`);
+      if (!a) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
       const [rows, open] = await Promise.all([db(ctx.env, ctx.fleet, project).all<Stored>("SELECT * FROM numbers"), byLink(ctx.env, ctx, ctx.fleet, project, numberLink(""))]);
       const numbers = Object.entries(a.def.numbers).map(([name, x]): BookNumber => {
         const s = rows.find((r) => r.name === name), t = open.find((o) => o.links.includes(numberLink(name)));
