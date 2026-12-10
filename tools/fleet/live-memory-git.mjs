@@ -29,7 +29,10 @@ await check(async (t) => {
     if (!record.has(MEMORY.stand)) throw new Failed("строки индекса с записью проекта в контексте модели нет");
     const rule = await s.turn(script(say("{в контексте Общая инструкция флота}")));
     if (!rule.has(MEMORY.fleet)) throw new Failed("инструкции общей папки флота в контексте модели нет");
-    return `${s.callsign} · коммит ${String(line.at).slice(0, 7)}`;
+    // во что обошёлся вклад памяти в запуск: число против предела вклада ядра — на Windows процесс git дорог
+    const p = await told("prepared");
+    const steps = ["clone", "fetch", "copy", "receive", "read"].filter((k) => p[k] !== undefined).map((k) => `${k} ${p[k]}`).join(", ");
+    return `${s.callsign} · коммит ${String(line.at).slice(0, 7)} · вклад памяти ${p.cold ? "холодный" : "тёплый"}: ${p.ms} мс, процессов git ${p.git} (${steps})`;
   });
 
   await t.step("скил из общей папки памяти — в списке скилов процесса Claude Code: папка идёт плагином без манифеста", async () => {

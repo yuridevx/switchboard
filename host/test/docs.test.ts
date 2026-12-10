@@ -151,7 +151,7 @@ describe("старт процесса: системный промпт, скил
 
   // эталон 22 — чьё: код — сессии без проекта документам сказать нечего
   it("эталон 22 · сессия без проекта: вопроса doc.session нет, плагина нет, точек документов нет", async () => {
-    expect(await docs().compose!({ spec: {}, callsign: "free@laptop" } as never)).toEqual({});
+    expect(await docs().compose!({ spec: {}, callsign: "free@laptop" } as never, new AbortController().signal)).toEqual({});
     const s = await fleet(byTags);
     const { q, proc } = await s.open("free", {});
     expect(s.services.of("doc.session")).toHaveLength(0);

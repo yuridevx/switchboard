@@ -138,8 +138,9 @@ export interface Module {
   fill?: Record<string, (doc: Spec, parent: Spec | undefined) => unknown | Promise<unknown>>;
   /** ключ документа изменён у живой сессии: применить без перезапуска */
   applied?(s: SessionApi, keys: string[]): void | Promise<void>;
-  /** вклад в опции запуска */
-  compose?(s: SessionApi): QueryPart | Promise<QueryPart>;
+  /** вклад в опции запуска. signal гаснет, когда ядро вклад больше не ждёт — вышел его предел или Host останавливается: что модуль
+   *  начал для этого вклада, он по сигналу останавливает и убирает за собой */
+  compose?(s: SessionApi, signal: AbortSignal): QueryPart | Promise<QueryPart>;
   /** вклад в строку сессии */
   row?(s: SessionApi): Partial<SessionRow>;
   /** решение за человека: разрешение инструмента и AskUserQuestion; хозяин один */
