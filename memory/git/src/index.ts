@@ -24,6 +24,8 @@ export type Repo = {
   env?: Record<string, string>;
   /** предел одной команды git, мс */
   limit: number;
+  /** процесс git запущен: вызывающий считает, во сколько процессов обошлась его операция */
+  seen?: () => void;
 };
 
 /** Рабочая копия читателя: git worktree от общего клона. Всё, что изменилось в её папках памяти, — запись этого читателя. */
@@ -62,7 +64,7 @@ export type Written<V> =
 const ROUNDS = 3;
 const MARKS = /^(<{7}|>{7})( |$)/m;
 
-const git = (r: Repo, cwd: string, signal?: AbortSignal, env: Record<string, string> = {}) => runner({ cwd, env: { ...r.env, ...env }, limit: r.limit, signal });
+const git = (r: Repo, cwd: string, signal?: AbortSignal, env: Record<string, string> = {}) => runner({ cwd, env: { ...r.env, ...env }, limit: r.limit, signal, seen: r.seen });
 const who = (a: Copy["author"]) => ({ GIT_AUTHOR_NAME: a.name, GIT_AUTHOR_EMAIL: a.email, GIT_COMMITTER_NAME: a.name, GIT_COMMITTER_EMAIL: a.email });
 const tip = (r: Repo) => `origin/${r.branch}`;
 const rev = async (g: Run, what: string) => (await g.ok(["rev-parse", what])).out.trim();
@@ -113,11 +115,13 @@ async function state(g: Run, commit: string, root: string): Promise<Entry[]> {
   });
 }
 
-/** Общий клон машины: создаётся, если его нет. Своих файлов не разворачивает — файлы живут в рабочих копиях. */
-export async function clone(r: Repo, signal?: AbortSignal): Promise<void> {
-  if (existsSync(join(r.clone, ".git"))) return;
+/** Общий клон машины: создаётся, если его нет. Своих файлов не разворачивает — файлы живут в рабочих копиях.
+ *  Ответ — создан ли клон этим вызовом: свежий клон уже несёт нынешнюю ветку, получать её следом (fetch) незачем. */
+export async function clone(r: Repo, signal?: AbortSignal): Promise<boolean> {
+  if (existsSync(join(r.clone, ".git"))) return false;
   await mkdir(dirname(r.clone), { recursive: true });
   await git(r, dirname(r.clone), signal).ok(["clone", "--no-checkout", "--branch", r.branch, r.url, r.clone]);
+  return true;
 }
 
 /** Получить ветку в общий клон. Ответ — её нынешний коммит. */

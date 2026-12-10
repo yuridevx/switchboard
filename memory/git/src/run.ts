@@ -25,7 +25,7 @@ function killTree(pid: number) {
 }
 
 /** git в папке cwd с окружением env; limit — предел одной команды, мс; signal снимает идущую и все следующие. */
-export function runner(o: { cwd: string; env: Record<string, string>; limit: number; signal?: AbortSignal }): Run {
+export function runner(o: { cwd: string; env: Record<string, string>; limit: number; signal?: AbortSignal; /** процесс git запущен */ seen?: () => void }): Run {
   const run = (args: string[], input?: string) =>
     new Promise<Ran>((done, fail) => {
       const op = `git ${args[0]}`;
@@ -37,6 +37,7 @@ export function runner(o: { cwd: string; env: Record<string, string>; limit: num
         cwd: o.cwd, env: { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true", ...o.env },
         detached: process.platform !== "win32", windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
       });
+      o.seen?.();
       const out: Buffer[] = [], err: Buffer[] = [];
       const kill = () => child.pid !== undefined && killTree(child.pid);
       stop.addEventListener("abort", kill, { once: true });

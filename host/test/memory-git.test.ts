@@ -5,7 +5,7 @@
 // чьё: слово пользователя 10 дек. — «У сессии должен быть переключатель работает она по старой системе или новой памятью вместо
 // старых кусков»; «Работать через сообщения на новом шагу не хуки. На антигравити и клауди».
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -331,5 +331,25 @@ describe("ключ, проект и копия", () => {
     expect(existsSync(dir)).toBe(false);
     // клон машины остаётся: он общий для сессий репозитория
     expect(existsSync(join(st!.home, "memory", "clones", "team__kit", ".git"))).toBe(true);
+  });
+
+  // чьё: слово сессии дизайна памяти 10 дек. — «compose(s, signal), гаснет по сроку ядра… по отмене модуль убирает только копию,
+  // которую создал этот вызов»; клон и получение ветки — общие для сессий репозитория — идут дальше
+  it("отказ по сроку вклада в запуск: папки копии нет, строка «подготовлено» — с числом процессов git и временем по шагам", async () => {
+    await fleet();
+    // вход в git стоит: вклад памяти ждёт его дольше предела ядра
+    let asked = false, pass!: () => void;
+    const wait = new Promise<void>((r) => (pass = r));
+    st!.services.handlers["github.token"] = async () => (((asked = true), await wait), { token: "t", expires: Number.MAX_SAFE_INTEGER });
+    const first = st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, project: "site", memory: true, tags: ["ui"], ...CLAUDE } }, PULT);
+    await until(() => asked, "вклад памяти ждёт вход в git");
+    await st!.clock.due(12_000);
+    expect(await first).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("host-memory: compose не вернулся") });
+    // вход ответил после отказа: клон доделывается, копию ничьей сессии никто не создаёт. Следующая сессия идёт в очереди клона за ней
+    pass();
+    const { s } = await st!.open("next", { project: "site", memory: true, tags: ["ui"], ...CLAUDE }, PULT);
+    expect(readdirSync(join(st!.home, "memory", "copies"))).toEqual([s.rec.serial]);
+    // холодный путь первой сессии клон создал; вторая платит тёплый: получение ветки, копия, чтение
+    expect(told("prepared")).toMatchObject([{ callsign: "next@laptop", cold: false, git: 7, fetch: expect.any(Number), copy: expect.any(Number), read: expect.any(Number) }]);
   });
 });
