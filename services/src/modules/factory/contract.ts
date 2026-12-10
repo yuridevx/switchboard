@@ -1,3 +1,3 @@
 // Вход «Фабрики» для соседних модулей служб: событие правила входа по его имени, событие работы автора (ему отвечают правила-проверки),
 // вопрос «есть ли у проекта правило с адресом» и тикет от службы.
-export { definition, event, hookable, projectFor, raise, worked } from "./factory.ts";
+export { definition, event, hookable, raise, worked } from "./factory.ts";

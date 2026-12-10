@@ -17,7 +17,8 @@ import { log, type Ctx, type Env, type Module, type Outside, changed, handle } f
 import { type Db, type Op, records } from "../../records.ts";
 import { line as history, spoken } from "../analytics/contract.ts";
 import { ensure, on } from "../clock/contract.ts";
-import { definition, event, projectFor, raise, worked } from "../factory/contract.ts";
+import { definition, event, raise, worked } from "../factory/contract.ts";
+import { projectFor } from "../../project.ts";
 import { read } from "../files/contract.ts";
 import { dropPage, placePage, siteAt } from "../sites/contract.ts";
 import { headOf, MARK, notesOf, type Page, type PagePart, readPage, restOf, same, titleOf } from "./page.ts";
