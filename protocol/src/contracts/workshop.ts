@@ -65,10 +65,10 @@ export type WsOutcome = z.infer<typeof WsOutcome>;
 export const WsLine = z.object({ at: z.number(), by: z.string(), text: z.string(), sys: z.boolean().optional() });
 export type WsLine = z.infer<typeof WsLine>;
 /** Короткая строка тикета на доске — часть для людей. holder — кто держит сейчас: позывной сессии (по её постоянному номеру) или человек.
- *  since — когда заведён, moved — когда изменился последний раз, мс. */
+ *  since — когда заведён, moved — когда изменился последний раз, мс. count — сколько раз повторилось событие, которое завело тикет. */
 export const WsRow = z.object({
   id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
-  since: z.number(), moved: z.number(), outcome: WsOutcome.optional(),
+  since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), count: z.number().optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
 /** Тикет целиком: людям — суть, условие готовности, хронология, факт исхода «сделано»; машинам — свободный текст и ссылки. */
