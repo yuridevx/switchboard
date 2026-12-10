@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   alertsGet, alertsSet, answer, consent, createApi, fleetList, pricesSet, reposGet, reposSet, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
-  profileList, profileSync, profileView, ProxyRule, reachBot, reachDevices, reachSubscribe, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
+  profileList, profileSync, profileView, ProxyRule, reachBot, reachDevices, reachKey, reachSubscribe, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
@@ -19,7 +19,7 @@ import { dragRow, layRows } from "../test-drag.ts";
 import { pageDown, pageUp } from "../test-page.ts";
 import { barRows, columns } from "../lib/accounts.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
-import { deviceLabel, keyBytes, myPushDevices, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "../lib/push.ts";
+import { deviceLabel, keyBytes, myPushDevices, pushState, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "../lib/push.ts";
 import { byDay, dayWord, leftWord, limitName, resetWord } from "../lib/time.ts";
 import { SAY, sayWord } from "../lib/words.ts";
 import { BUILTIN, dropTarget, groupsOf, matches, projectOf, reorder, rowsOf, shift } from "../lib/work.ts";
@@ -152,6 +152,46 @@ describe("уведомления", () => {
     expect(did).toEqual([]);
     expect((await subscriptionFor(manager(made(new Uint8Array(65).fill(4), "https://push.example/old")), key)).endpoint).toBe("https://push.example/new");
     expect(did).toEqual(["unsubscribe https://push.example/old", "subscribe"]);
+  });
+  it("переподписка сорвалась после снятия старой подписки: следующее открытие страницы подписывает устройство снова", async () => {
+    // чьё: находка совета о выкладке прода 10 дек.: старая подписка снята, новая не сделана — устройство оставалось «выключенным» до ручного «Включить»
+    const api = ask(quiet());
+    const key = (await api.call(reachKey, {})).key;
+    const made = (by: Uint8Array, endpoint: string) => ({ endpoint, options: { applicationServerKey: by.buffer }, getKey: () => new Uint8Array(24).fill(7).buffer, unsubscribe: async () => ((now = null), true) });
+    // подписка прежним ключом флота; запись устройства у службы на месте (мок ставит ей номер пропуска k1a2b3)
+    let now: ReturnType<typeof made> | null = made(new Uint8Array(65).fill(4), "https://fcm.googleapis.com/fcm/send/old");
+    let down = true;
+    const reg = { pushManager: { getSubscription: async () => now, subscribe: async (o: { applicationServerKey: Uint8Array }) => {
+      if (down) throw new Error("служба пушей не ответила");
+      return (now = made(o.applicationServerKey, "https://fcm.googleapis.com/fcm/send/fresh"));
+    } } };
+    vi.stubGlobal("PushManager", class {});
+    vi.stubGlobal("Notification", { permission: "granted" });
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => reg } });
+    try {
+      await api.call(reachSubscribe, { kind: "webpush", endpoint: "https://fcm.googleapis.com/fcm/send/old", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" });
+      await expect(renewPush(api, "k1a2b3")).rejects.toThrow("служба пушей не ответила");
+      expect(now).toBeNull();
+      expect(await pushState()).toBe("off");
+      down = false;
+      await renewPush(api, "k1a2b3");
+      expect(await pushState()).toBe("on");
+      expect(myPushDevices((await api.call(reachDevices, {})).devices, "k1a2b3").map((d) => d.kind)).toEqual(["webpush"]);
+      expect([...new Uint8Array(now!.options.applicationServerKey)]).toEqual([...keyBytes(key)]);
+    } finally {
+      vi.unstubAllGlobals();
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    }
+  });
+  it("браузер не называет ключ своей подписки: при сменённом ключе флота подписка остаётся как есть", async () => {
+    // чьё: код — сделана ли подписка прежним ключом, по такому браузеру не узнать; снимать её при каждой сверке — переподписка на каждое переподключение
+    const key = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
+    const unsubscribe = vi.fn(async () => true);
+    const subscribe = vi.fn();
+    const pm = { getSubscription: async () => ({ endpoint: "https://push.example/unnamed", options: {}, unsubscribe }), subscribe } as unknown as PushManager;
+    expect((await subscriptionFor(pm, key)).endpoint).toBe("https://push.example/unnamed");
+    expect(unsubscribe).not.toHaveBeenCalled();
+    expect(subscribe).not.toHaveBeenCalled();
   });
   it("мок принимает только настоящую подписку браузера: заглушка отвергнута", async () => {
     const api = ask(quiet());

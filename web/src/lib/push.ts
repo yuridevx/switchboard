@@ -93,18 +93,21 @@ export async function enablePush(api: Api): Promise<PushState> {
   return "on";
 }
 
-/** Включённое устройство сверяет свою запись у службы — при открытии страницы и каждом её переподключении. kid — номер пропуска страницы.
- *  Запись на месте и подписка сделана ключом флота — службе ничего не пишется. Записи нет — служба убрала её сама (служба пушей
- *  назвала подписку снятой, пропуск отозван), а браузер об этом не узнал: прежней подписке верить нельзя — она снимается,
- *  делается новая и записывается этим пропуском. Ключ флота сменился — так же. */
+/** Устройство сверяет свою запись у службы — при открытии страницы и каждом её переподключении. kid — номер пропуска страницы.
+ *  Запись на месте и подписка сделана ключом флота — службе ничего не пишется. Подписка есть, а записи нет — служба убрала её сама
+ *  (служба пушей назвала подписку снятой, пропуск отозван), а браузер об этом не узнал: прежней подписке верить нельзя — она снимается,
+ *  делается новая и записывается этим пропуском. Ключ флота сменился — так же. Запись есть, а подписки нет — прошлая переподписка
+ *  сняла старую и не сделала новую: делается снова. Нет ни записи, ни подписки — устройство выключено. */
 export async function renewPush(api: Api, kid: string): Promise<void> {
-  if ((await pushState()) !== "on") return;
+  const state = await pushState();
+  if (state !== "on" && !(state === "off" && Notification.permission === "granted")) return;
   const pm = (await registration())?.pushManager;
-  const sub = await pm?.getSubscription();
-  if (!pm || !sub) return;
+  if (!pm) return;
+  const sub = await pm.getSubscription();
   const [{ key }, { devices }] = await Promise.all([api.call(reachKey, {}), api.call(reachDevices, {})]);
-  if (myPushDevices(devices, kid).length && madeBy(sub, key)) return;
-  await sub.unsubscribe();
+  const mine = myPushDevices(devices, kid).length > 0;
+  if (sub ? mine && madeBy(sub, key) : !mine) return;
+  await sub?.unsubscribe();
   await record(api, await subscribe(pm, key));
 }
 
