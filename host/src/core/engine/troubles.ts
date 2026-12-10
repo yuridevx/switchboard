@@ -9,9 +9,10 @@ export type Line = { level: "info" | "warn" | "error"; msg: string; why: string;
 /** Вид сообщения: type, у системного — «system:subtype». */
 export const kindOf = (m: Msg): string => (m.type === "system" ? `system:${m.subtype}` : String(m.type));
 
-const first = (v: unknown) => String(v ?? "").split("\n")[0]!;
 /** Вывод хука и текст ошибки в строке журнала — не длиннее. */
 const SAID_MAX = 300;
+/** Первая строка чужого текста, не длиннее SAID_MAX: однострочный JSON ошибки целиком в журнал и ленту не идёт. */
+const first = (v: unknown) => String(v ?? "").split("\n")[0]!.slice(0, SAID_MAX);
 /** Пределы хода, о которых SDK говорит видом итога без текста. */
 const TURN_LIMITS: Record<string, string> = { error_max_turns: "предел шагов", error_max_budget_usd: "предел бюджета", error_max_structured_output_retries: "предел повторов ответа" };
 const DISK: Record<string, string> = { ENOSPC: "диск полон", EDQUOT: "квота диска выбрана" };
@@ -23,8 +24,8 @@ export const aborted = (m: Msg): boolean => m.terminal_reason === "aborted_strea
 
 /** Итог хода — сбой: подтип ошибки — сбой и при is_error: false, is_error — и при подтипе success. */
 export const failed = (m: Msg): boolean => m.is_error === true || (typeof m.subtype === "string" && m.subtype !== "success");
-/** Что сказал итог-сбой: первая строка его ошибки или текста, не длиннее SAID_MAX: однострочный JSON ошибки провайдера целиком в запись end и в ленту не идёт. Подтип success причиной не бывает — он говорит только, что ход дошёл до итога. */
-const said = (m: Msg): string => first(m.errors?.[0] ?? m.result).slice(0, SAID_MAX);
+/** Что сказал итог-сбой: первая строка его ошибки или текста. Подтип success причиной не бывает — он говорит только, что ход дошёл до итога. */
+const said = (m: Msg): string => first(m.errors?.[0] ?? m.result);
 /** Причина конца хода со сбоем: слова итога; итог без слов называет подтип ошибки. */
 export const failure = (m: Msg): string => said(m) || (m.subtype !== "success" && m.subtype ? String(m.subtype) : "ошибка хода");
 
