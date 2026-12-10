@@ -19,7 +19,7 @@ import { dragRow, layRows } from "../test-drag.ts";
 import { pageDown, pageUp } from "../test-page.ts";
 import { barRows, columns } from "../lib/accounts.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
-import { deviceLabel, keyBytes, pushStateOf, renewPush, subscriptionFields } from "../lib/push.ts";
+import { deviceLabel, keyBytes, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "../lib/push.ts";
 import { byDay, dayWord, leftWord, limitName, resetWord } from "../lib/time.ts";
 import { SAY, sayWord } from "../lib/words.ts";
 import { BUILTIN, dropTarget, groupsOf, matches, projectOf, reorder, rowsOf, shift } from "../lib/work.ts";
@@ -122,6 +122,20 @@ describe("уведомления", () => {
       vi.unstubAllGlobals();
       delete (navigator as { serviceWorker?: unknown }).serviceWorker;
     }
+  });
+  it("ключ флота сменился: подписка прежним ключом снята и сделана новым; тем же ключом — остаётся", async () => {
+    // чьё: тикет 10 дек. («ключ VAPID сменён»): подписки прежним ключом служба пушей отвергает, устройство чинится само при открытии страницы
+    const key = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
+    const did: string[] = [];
+    const made = (by: Uint8Array, endpoint: string) => ({ endpoint, options: { applicationServerKey: by.buffer }, unsubscribe: async () => (did.push("unsubscribe " + endpoint), true) });
+    const manager = (now: ReturnType<typeof made> | null) => ({
+      getSubscription: async () => now,
+      subscribe: async (o: { applicationServerKey: Uint8Array }) => (did.push("subscribe"), made(o.applicationServerKey, "https://push.example/new")),
+    }) as unknown as PushManager;
+    expect((await subscriptionFor(manager(made(keyBytes(key), "https://push.example/same")), key)).endpoint).toBe("https://push.example/same");
+    expect(did).toEqual([]);
+    expect((await subscriptionFor(manager(made(new Uint8Array(65).fill(4), "https://push.example/old")), key)).endpoint).toBe("https://push.example/new");
+    expect(did).toEqual(["unsubscribe https://push.example/old", "subscribe"]);
   });
   it("мок принимает только настоящую подписку браузера: заглушка отвергнута", async () => {
     const api = ask(quiet());

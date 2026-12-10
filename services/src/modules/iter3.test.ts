@@ -164,6 +164,36 @@ describe("наблюдение: оповещения о машине и сесс
     await drop(s.env, s.fleet, { id: "obs.watch" });
   });
 
+  it("уход машины сказан, когда оповещение дошло до устройства: устройств нет — следующая попытка через промежуток, дошло — молчит", async () => {
+    // чьё: стоп совета 10 дек. о выкладке прода — у админов не было ни одного устройства, и «один раз» молчал бы о длящемся уходе всегда
+    const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
+    await s.ask("alerts.set", { offline: 5 });
+    s.machines[3]!.since = Date.now() - 11 * 60_000;
+    const { watchFleet } = await import("./obs/obs.ts");
+    const lines: { sent: number }[] = [];
+    const watch = { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn(_m: string, d: { sent: number }) { lines.push(d); }, error() {}, with() { return this; } } as never };
+    const real = Date.now();
+    const clock = vi.spyOn(Date, "now");
+    const later = (min: number) => clock.mockImplementation(() => real + min * 60_000);
+    // устройств нет: попытка ушла в никуда, в пределах промежутка второй нет
+    await watchFleet(s.env, s.fleet, watch);
+    later(1);
+    await watchFleet(s.env, s.fleet, watch);
+    expect(lines.map((l) => l.sent)).toEqual([0]);
+    // устройство появилось, промежуток прошёл — сверка шлёт
+    later(0);
+    await subscribe(s, "kyura1");
+    later(31);
+    await watchFleet(s.env, s.fleet, watch);
+    expect(pushes(s)).toBe(1);
+    expect(lines.map((l) => l.sent)).toEqual([0, 1]);
+    // дошло — о том же уходе больше не зовут
+    later(92);
+    expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
+    expect(pushes(s)).toBe(1);
+    clock.mockRestore();
+  });
+
   it("сессия со сбоем — одно оповещение за этот сбой; сессия машины без связи и выключатель — молчат", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
     await subscribe(s, "kyura1");

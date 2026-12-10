@@ -18,7 +18,7 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS reports_at ON reports (at)",
   // сбои частей: Host, Keeper, аналитика
   "CREATE TABLE IF NOT EXISTS fails (id TEXT PRIMARY KEY, at INTEGER, what TEXT, who TEXT, machine TEXT, text TEXT)",
-  // когда о чём оповещали: одно оповещение на причину за промежуток
+  // когда о чём оповещали: одно оповещение на причину за промежуток; строка «said/<причина>» — о причине сказано раз и навсегда
   "CREATE TABLE IF NOT EXISTS alerts (kind TEXT PRIMARY KEY, at INTEGER)",
   // числа Host по минутам: ряд на машину
   "CREATE TABLE IF NOT EXISTS hosts (machine TEXT, at INTEGER, data TEXT NOT NULL, PRIMARY KEY (machine, at))",
@@ -61,19 +61,25 @@ async function alertPrefs(env: Env, fleet: string): Promise<AlertPrefs> {
   return r ? (JSON.parse(r.value) as AlertPrefs) : {};
 }
 
+/** Строка таблицы оповещений «об этой причине сказано». */
+const said = (kind: string) => `said/${kind}`;
+
 /** Позвать админов (или названных в настройке) о сбое. Та же причина в пределах получаса — молчит.
- *  once — причина названа своим началом (этот уход машины, этот сбой сессии): о ней зовут один раз, сколько бы она ни длилась;
- *  сверка лишь отмечает, что причина ещё здесь, — запись о сказанном не уходит с чисткой старого. */
+ *  once — причина названа своим началом (этот уход машины, этот сбой сессии): о ней зовут один раз, сколько бы она ни длилась.
+ *  Сказано — когда оповещение дошло хотя бы до одного устройства: до того попытки идут с общим промежутком.
+ *  Сверка лишь отмечает, что причина ещё здесь, — запись о сказанном не уходит с чисткой старого. */
 async function alert(env: Env, fleet: string, w: Outside, kind: string, title: string, text: string, prefs?: AlertPrefs, once = false): Promise<number> {
   const p = prefs ?? (await alertPrefs(env, fleet));
   if (p.off) return 0;
   const now = Date.now();
-  if (once && (await db(env, fleet).all("UPDATE alerts SET at = ?2 WHERE kind = ?1 RETURNING kind", kind, now)).length) return 0;
+  if (once && (await db(env, fleet).all("UPDATE alerts SET at = ?2 WHERE kind = ?1 RETURNING kind", said(kind), now)).length) return 0;
   const fresh = await db(env, fleet).all("INSERT INTO alerts (kind, at) VALUES (?1, ?2) ON CONFLICT (kind) DO UPDATE SET at = excluded.at WHERE alerts.at < ?3 RETURNING kind", kind, now, now - GAP_MS);
   if (!fresh.length) return 0;
   const to = p.to?.length ? p.to : await w.platform.admins(fleet);
   const sent = await Promise.all(to.map((person) => sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to: person, title, text, kind: "alert", subject: kind, force: true })));
-  w.log.warn("оповещение о сбое", { module: NAME, fleet, kind, to: to.join(","), sent: sent.reduce((n, s) => n + s.devices.length, 0), why: text });
+  const devices = sent.reduce((n, s) => n + s.devices.length, 0);
+  w.log.warn("оповещение о сбое", { module: NAME, fleet, kind, to: to.join(","), sent: devices, why: text });
+  if (once && devices) await db(env, fleet).run("INSERT INTO alerts (kind, at) VALUES (?1, ?2) ON CONFLICT (kind) DO UPDATE SET at = excluded.at", said(kind), now);
   return to.length;
 }
 
