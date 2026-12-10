@@ -81,14 +81,14 @@ function Open({ onClose, title, name = "step", wide, children }: Props) {
 }
 
 /** Страница раздела со своим адресом (#/new, #/find…): тот же вид, «Назад» — по истории, без истории — на главный экран или на свой раздел (home). */
-export function RoutePage({ title, wide, home, children }: { title: ReactNode; wide?: boolean; home?: string; children: ReactNode }) {
+export function RoutePage({ title, wide, whole, home, children }: { title: ReactNode; wide?: boolean; /** заголовок читают целиком: на узком экране он переносится, а не обрезается */ whole?: boolean; home?: string; children: ReactNode }) {
   const go = useNavigate();
   const back = () => ((history.state as { idx?: number } | null)?.idx ? go(-1) : go(home ?? "/"));
   return (
     <section className="steppage">
       <header className="pane-head">
         <ActionIcon variant="subtle" aria-label="Назад" onClick={back}><IconArrowLeft size={18} /></ActionIcon>
-        <h1 className="trunc">{title}</h1>
+        <h1 className={whole ? "whole" : "trunc"}>{title}</h1>
       </header>
       <div className="scroll"><div className={`page stepbody${wide ? " wide" : ""}`}>{children}</div></div>
     </section>

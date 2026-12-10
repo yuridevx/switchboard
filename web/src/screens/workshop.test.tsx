@@ -53,7 +53,7 @@ describe("«Мастерская»", () => {
     open("/factory/arena");
     expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
     await waitFor(() => expect(ids("problems").length).toBe(4));
-    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("aria-selected")])).toEqual([["Доски", "true"], ["Панель", "false"]]);
   });
 
   it("у проекта-фабрики раздел показывает «Фабрику»", async () => {
@@ -67,7 +67,7 @@ describe("«Мастерская»", () => {
     const call = apiModule.api.call.bind(apiModule.api);
     let word = "no_workshop";
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) =>
-      def.name === "board.get" || def.name === "workshop.get" ? Promise.reject(new CallError(word, "у проекта arena определение мастерской не применено: workshop_apply {project, repo}")) : call(def, input, o)) as never);
+      def.name === "board.get" || def.name === "panel.get" || def.name === "workshop.get" ? Promise.reject(new CallError(word, "у проекта arena определение мастерской не применено: workshop_apply {project, repo}")) : call(def, input, o)) as never);
     const page = open("/factory/arena");
     await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
     expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
@@ -75,6 +75,12 @@ describe("«Мастерская»", () => {
     expect(screen.queryAllByRole("alert")).toHaveLength(0);
     expect(document.body.textContent).not.toMatch(/workshop|board\./);
     page.unmount();
+    // панель такого проекта отвечает тем же отказом — и показывает ту же строку
+    const panel = open("/factory/arena/panel");
+    await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
+    expect(document.querySelector(".hole")).toBeNull();
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    panel.unmount();
     // отказ другого рода остаётся сбоем: блок с причиной и «Повторить»
     word = "records_failed";
     open("/factory/arena");
@@ -106,6 +112,56 @@ describe("«Мастерская»", () => {
       expect(controls(body)).toBe(0);
       page.unmount();
     }
+  });
+
+  /** Строка работника панели — по позывному или, у роли без сессии, по имени роли. */
+  const worker = async (who: string) => waitFor(() => { const el = document.querySelector(`.wlist [data-worker="${who}"]`); expect(el).toBeTruthy(); return el!; });
+
+  it("панель: работник с тикетами показывает их номера ссылками на страницу тикета, позывной — ссылкой в разговор", async () => {
+    open("/factory/arena/panel");
+    const row = await worker("move-owner@server");
+    expect([...row.querySelectorAll("a[data-ticket]")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["arena-w52", "/factory/arena/t/arena-w52"]]);
+    expect(row.querySelector("[data-waits]")!.textContent).toBe("ждёт: example/arena#612");
+    expect(row.querySelector("a[data-holder]")!.getAttribute("href")).toBe("/work/move-owner@server");
+    expect(row.querySelector(".wwho b")!.textContent).toBe("Хозяин движения");
+    expect(row.querySelector("[data-now]")!.textContent).toBe("жду проверок запроса #612 по двери арены · 46 мин");
+    // строка на работника, а не на роль: у кодеров две сессии — две строки
+    expect([...document.querySelectorAll(".wlist [data-worker]")].map((x) => x.getAttribute("data-worker"))).toEqual(["move-owner@server", "crowd-owner@server", "coder@server", "coder-2@server", "build"]);
+    expect(controls(document.querySelector(".wlist")!)).toBe(0);
+  });
+
+  it("панель: роль без сессии стоит строкой «сессии нет»", async () => {
+    open("/factory/arena/panel");
+    const row = await worker("build");
+    expect(row.querySelector(".wwho b")!.textContent).toBe("Сборка");
+    expect(row.querySelector("[data-none]")!.textContent).toBe("сессии нет");
+    expect(row.querySelectorAll("a")).toHaveLength(0);
+    expect(row.querySelector("[data-now]")!.textContent).toBe("");
+  });
+
+  // чьё: слово владельца 3 дек. «данные флота меняются — без слепков»: панель читает нынешнюю строку сессии, своей копии позывных у страницы нет
+  it("панель: сессию переименовали — следующее чтение показывает нынешний позывной", async () => {
+    const call = apiModule.api.call.bind(apiModule.api);
+    let name = "coder-2";
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
+      const r: any = await call(def, input, o);
+      return def.name === "panel.get" ? { ...r, workers: r.workers.map((w: any) => (w.callsign === "coder-2@server" ? { ...w, callsign: `${name}@server` } : w)) } : r;
+    }) as never);
+    open("/factory/arena/panel");
+    await worker("coder-2@server");
+    name = "door-coder";
+    await reads.invalidateQueries();
+    const row = await worker("door-coder@server");
+    expect(row.querySelector("a[data-holder]")!.textContent).toBe("door-coder");
+    expect(document.querySelector('.wlist [data-worker="coder-2@server"]')).toBeNull();
+  });
+
+  it("страница тикета: заголовок в шапке стоит целиком — без обрезки", async () => {
+    open("/factory/arena/t/arena-w41");
+    await waitFor(() => expect(document.querySelector(".wticket")).toBeTruthy());
+    const h1 = document.querySelector(".pane-head h1")!;
+    expect(h1.textContent).toBe("arena-w41 · Перекач +4 уровня перед Геонором: бой короче, а акт дольше — оставить или снять?");
+    expect(h1.classList.contains("trunc")).toBe(false);
   });
 
   it("страница тикета: строки системы выделены, часть для машин свёрнута", async () => {

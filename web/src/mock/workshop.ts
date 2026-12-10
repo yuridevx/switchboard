@@ -1,6 +1,7 @@
 // Мок флота — «Мастерская»: проект «Арена» ведёт мастерская. Три доски с тикетами во всех состояниях и исходах:
-// свободные, срочный, взятые, со счётчиком повторов события, закрытые четырьмя исходами. Только чтение: страница ничего не меняет.
-import { type boardGet, HUMAN, type OutputOf, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
+// свободные, срочный, взятые, со счётчиком повторов события, закрытые четырьмя исходами. Панель работы: работники ролей с фразой «сейчас»,
+// роль без сессии и сессия вне ролей, которая держит тикет. Только чтение: страница ничего не меняет.
+import { type boardGet, HUMAN, type OutputOf, type PanelRow, type panelGet, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
@@ -18,7 +19,7 @@ export function workshopHandlers(c: MockCtx): H {
     id: `${WORKSHOP_PROJECT}-w${n}`, board, title, state, since: at(since), moved: at(moved), by: `judge-path${M}`, gist: "", ready: "", lines: [], machine: "", links: [], ...r,
   });
   const tickets: WsTicket[] = [
-    t(41, "human", "Перекач +4 уровня перед Геонором — оставить или снять?", "free", 95, 95, {
+    t(41, "human", "Перекач +4 уровня перед Геонором: бой короче, а акт дольше — оставить или снять?", "free", 95, 95, {
       by: `move-owner${M}`,
       gist: "Герои приходят к Геонору на 4 уровня выше зоны: бой короче, но акт дольше на 39 минут.",
       ready: "ваше слово: оставить, снять или назвать цель добора",
@@ -88,6 +89,7 @@ export function workshopHandlers(c: MockCtx): H {
       "move-owner": role("Хозяин движения", "Число «время впустую»; доска проблем не стареет", ["problems", "perf"]),
       "crowd-owner": role("Хозяин боя с толпой", "Атака в толпе и смертей в час", ["problems", "perf"]),
       coder: role("Кодер", "Берёт тикеты кода с доски проблем, доводит до слияния", ["problems"], { model: "claude-fable-5-2", size: 2 }),
+      build: role("Сборка", "Сборка доходит до всех окон фермы", ["perf"]),
     },
     boards: {
       problems: { title: "Проблемы", about: "Что болит: симптом, где, сколько раз", owner: "move-owner" },
@@ -100,7 +102,21 @@ export function workshopHandlers(c: MockCtx): H {
   const shop = (project?: string) => {
     if (project !== WORKSHOP_PROJECT) throw new Refusal("factory", `проект ${project} — фабрика: мастерская его не ведёт`);
   };
+  /** как у служб: тикеты работника — взятые им с досок, у каждого — чего он ждёт: его открытые ссылки */
+  const waits: Record<string, string[]> = { [`${WORKSHOP_PROJECT}-w52`]: ["example/arena#612"] };
+  const held = (callsign: string) => tickets.filter((x) => x.state === "taken" && x.holder === callsign).map((x) => ({ ...row(x), waits: waits[x.id] ?? [] }));
+  const worker = (role: string | undefined, name: string, state: NonNullable<PanelRow["state"]>, text: string, minAgo: number): PanelRow => ({ ...(role ? { role } : {}), callsign: `${name}${M}`, state, now: { text, at: at(minAgo) }, last: at(minAgo), tickets: held(`${name}${M}`) });
   return {
+    "panel.get": (f: { project?: string }): OutputOf<typeof panelGet> => {
+      shop(f.project);
+      return { project: WORKSHOP_PROJECT, workers: [
+        worker("move-owner", "move-owner", "idle", "жду проверок запроса #612 по двери арены", 46),
+        worker("crowd-owner", "crowd-owner", "busy", "сверяю стаи Деревни Огама по сборкам до и после правки цели", 9),
+        worker("coder", "coder", "idle", "тикетов нет", 140),
+        worker("coder", "coder-2", "busy", "чиню линию огня через двери арены", 20),
+        { role: "build", tickets: [] },
+      ] };
+    },
     "workshop.get": (f: { project?: string }): OutputOf<typeof workshopGet> => {
       shop(f.project);
       return { project: WORKSHOP_PROJECT, repo: "example/arena-roles", commit: "4c1e9ab72d0f", at: T - 3 * HOUR, def };
