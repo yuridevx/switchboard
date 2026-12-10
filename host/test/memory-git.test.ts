@@ -17,6 +17,10 @@ import { make as model } from "../src/modules/model/model.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { stand, until, type FakeQuery, type Stand } from "../stand/index.ts";
 
+// Предел хука — от замера: хуки собирают и копируют мир настоящего git; на раннере Windows самый долгий тест файла — 5,0 с
+// (прогон CI 48643007687). 20 с — четыре самых долгих; предел теста — то же число в host/vitest.config.ts.
+vi.setConfig({ hookTimeout: 20_000 });
+
 let st: Stand | undefined;
 afterEach(async () => {
   await st?.stop();
