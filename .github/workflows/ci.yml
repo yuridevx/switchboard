@@ -72,8 +72,8 @@ jobs:
           key: deps-${{ runner.os }}-node24-${{ hashFiles('package-lock.json') }}
       - run: npm ci
         if: matrix.part != 'keeper' && runner.os == 'Linux' && steps.deps.outputs.cache-hit != 'true'
-      # Windows: только зависимости своей части — распаковка большого кэша там дольше установки
-      - run: npm ci ${{ matrix.part == 'memory' && '--workspace memory/core --workspace memory/git' || format('--workspace {0} --workspace protocol', matrix.part) }} --include-workspace-root
+      # Windows: только зависимости своей части — распаковка большого кэша там дольше установки; пакеты памяти берут Host и службы
+      - run: npm ci ${{ matrix.part == 'memory' && '--workspace memory/core --workspace memory/git' || format('--workspace {0} --workspace protocol --workspace memory/core --workspace memory/git', matrix.part) }} --include-workspace-root
         if: matrix.part != 'keeper' && runner.os == 'Windows'
       - run: node tools/test/run.mjs ${{ matrix.part }}
         if: matrix.part != 'keeper' || runner.os != 'Linux'

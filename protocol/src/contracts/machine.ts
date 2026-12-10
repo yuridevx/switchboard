@@ -176,6 +176,8 @@ export const CHANGED = {
   rewrite: { owner: "rewrite", named: false },
   /** человек нажал «обновить лимиты»: кадр несёт час нажатия at — посредник машины пробует аккаунты, чьи окна старше него */
   limits: { owner: "keys", named: false },
+  /** память проекта в git, имя — репозиторий вида владелец/имя: в его ветке новый коммит — машина получает ветку и отдаёт сессиям разницу */
+  memory: { owner: "github", named: true },
 } as const;
 export type ChangedKind = keyof typeof CHANGED;
 type NamedKind = { [K in ChangedKind]: (typeof CHANGED)[K]["named"] extends true ? K : never }[ChangedKind];
