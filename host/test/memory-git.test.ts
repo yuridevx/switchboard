@@ -1,13 +1,14 @@
 // Эталоны модуля памяти машины (дизайн «память проекта — папка в git», шаг 4): ключ документа сессии memory включает память
 // проекта вместо кусочков и документов. Стенд — настоящее ядро и модули, поддельные SDK, agy и службы; git — настоящий,
-// удалённый репозиторий — папка. Ожидания — по сигналам стенда: строка журнала модуля, ввод у процесса.
+// удалённый репозиторий — папка: он собирается командами git один раз на файл, каждому тесту возвращается копией папки —
+// на Windows процесс git стоит сотни миллисекунд. Ожидания — по сигналам стенда: строка журнала модуля, ввод у процесса.
 // чьё: слово пользователя 10 дек. — «У сессии должен быть переключатель работает она по старой системе или новой памятью вместо
 // старых кусков»; «Работать через сообщения на новом шагу не хуки. На антигравити и клауди».
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DOCS_BRIEF } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as docs } from "../src/modules/docs/docs.ts";
@@ -35,8 +36,11 @@ const SEED = { GIT_AUTHOR_NAME: "seed", GIT_AUTHOR_EMAIL: "seed@test", GIT_COMMI
 const record = (name: string, tags: string[], body: string, type = "fact") => `---\nname: ${name}\ndescription: о чём ${name}\ntype: ${type}\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
 const END = "Конец памяти. Дальше — сообщение, на которое нужно ответить.";
 
-let root: string, remote: string, seed: string;
-const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: { ...process.env, ...SEED }, encoding: "utf8", stdio: "pipe" }).trim();
+/** root — репозиторий теста, всегда по одному пути: клон seed помнит путь удалённого; made — каким его собрала подготовка. */
+let base: string, root: string, made: string, remote: string, seed: string;
+// настроек git машины, на которой идёт тест, эталон не читает
+const env = () => ({ GIT_CONFIG_GLOBAL: join(base, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" });
+const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: { ...process.env, ...env(), ...SEED }, encoding: "utf8", stdio: "pipe" }).trim();
 /** Чужой коммит в ветке памяти: файлы по путям репозитория. */
 function push(files: Record<string, string>, message = "правка"): string {
   for (const [path, text] of Object.entries(files)) {
@@ -49,14 +53,14 @@ function push(files: Record<string, string>, message = "правка"): string {
   return sh(seed, "rev-parse", "HEAD");
 }
 
-beforeEach(() => {
-  root = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-memory-")));
+beforeAll(() => {
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-memory-")));
+  root = join(base, "world");
+  made = join(base, "made");
   remote = join(root, "remote.git");
   seed = join(root, "seed");
-  // настроек git машины, на которой идёт тест, эталон не читает
-  writeFileSync(join(root, "gitconfig"), "");
-  vi.stubEnv("GIT_CONFIG_GLOBAL", join(root, "gitconfig"));
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  mkdirSync(root);
+  writeFileSync(join(base, "gitconfig"), "");
   sh(root, "init", "-q", "--bare", "-b", "main", remote);
   sh(root, "clone", "-q", remote, seed);
   push({
@@ -68,7 +72,14 @@ beforeEach(() => {
     "site/memory/base.md": record("base", ["db"], "База на машине db1."),
     "other/memory/secret.md": record("secret", [], "Чужой проект."),
   }, "начало");
+  cpSync(root, made, { recursive: true });
 });
+beforeEach(() => {
+  rmSync(root, { recursive: true, force: true });
+  cpSync(made, root, { recursive: true });
+  for (const [k, v] of Object.entries(env())) vi.stubEnv(k, v);
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 /** Определение проекта, каким его отдаёт служба фабрики: адрес папки проекта — repo. */
 const factory = (project: string, repo: string) => ({ factory: { project, repo, commit: "c0", at: 1, paused: false, system: "factory", def: { project, posts: {}, on: [], kinds: [], places: [], tags: [] }, load: {}, stages: {}, unread: {}, next: {} } });
