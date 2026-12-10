@@ -170,16 +170,42 @@ describe("инструменты: одна таблица для страниц�
     expect(toolLook({ name: "browser_open", kind: "other", input: { url: "https://example.com" } })).toEqual({ word: "browser_open", icon: "wrench", body: "plain", open: false, sum: "https://example.com" });
     expect([fleetTool("mcp__fleet__file_send"), fleetTool("mcp_fleet_site_publish"), fleetTool("Bash")]).toEqual(["file_send", "site_publish", undefined]);
   });
+  // чьё: факт — красный выкладки 10 дек. (шов «страница в браузере»): страница подписалась на ленту по открытию сокета зрителя, ответ модели
+  // в ленту не пришёл. Договор провода: соединение принято только после hello.ok — до него вход кадров соединению не шлёт
+  it("«на связи» — с первого кадра входа, а не с открытия сокета: вход отклонил hello — «на связи» не было вовсе", () => {
+    const made: Array<{ on: Record<string, (e: any) => void> }> = [];
+    class WS { on: Record<string, (e: any) => void> = {}; readyState = 1; constructor() { made.push(this); } send() {} close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
+    const states: string[] = [], frames: string[] = [];
+    const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: (f) => frames.push(`${f.type} при ${states.at(-1)}`), onState: (st, why) => states.push(why ? `${st} ${why}` : st), WebSocket: WS as never });
+    made[0]!.on.open!({});
+    // сокет открыт, hello ушёл: вход его ещё не принял
+    expect(states).toEqual(["connecting"]);
+    made[0]!.on.message!({ data: "pong" });
+    expect(states).toEqual(["connecting"]);
+    made[0]!.on.message!({ data: JSON.stringify({ type: "hello.ok", addr: "pult~a@b.c" }) });
+    made[0]!.on.message!({ data: JSON.stringify({ type: "session.events" }) });
+    // «на связи» — один раз и раньше, чем первый кадр дошёл до хозяина соединения
+    expect(states).toEqual(["connecting", "open"]);
+    expect(frames).toEqual(["hello.ok при open", "session.events при open"]);
+    link.close();
+    // вход отклонил hello словом остановки: «на связи» не было — подписываться было не на что
+    const refused: string[] = [];
+    socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st, why) => refused.push(why ? `${st} ${why}` : st), WebSocket: WS as never });
+    made[1]!.on.open!({});
+    made[1]!.on.close!({ reason: "forbidden" });
+    expect(refused).toEqual(["connecting", "stopped forbidden"]);
+  });
   it("соединение закрыто словом access — переподключение сразу и без «нет связи»; обычный обрыв — closed", () => {
     const made: Array<{ on: Record<string, (e: any) => void> }> = [];
     class WS { on: Record<string, (e: any) => void> = {}; readyState = 1; constructor() { made.push(this); } send() {} close() {} addEventListener(t: string, fn: (e: any) => void) { this.on[t] = fn; } }
     const states: string[] = [];
     const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), WebSocket: WS as never });
-    made[0]!.on.open!({});
+    const accept = (i: number) => (made[i]!.on.open!({}), made[i]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) }));
+    accept(0);
     made[0]!.on.close!({ reason: "access" });
     expect(made.length).toBe(2);
     expect(states).toEqual(["connecting", "open"]);
-    made[1]!.on.open!({});
+    accept(1);
     made[1]!.on.close!({});
     expect(states).toEqual(["connecting", "open", "open", "closed"]);
     link.close();
@@ -253,6 +279,7 @@ describe("инструменты: одна таблица для страниц�
       const states: string[] = [], pauses: number[] = [];
       const link = socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
       made[0]!.on.open!({});
+      made[0]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
       vi.advanceTimersByTime(PING_MS);
       expect(made[0]!.sent.at(-1)).toBe("ping");
       made[0]!.on.message!({ data: "pong" });
@@ -270,6 +297,7 @@ describe("инструменты: одна таблица для страниц�
       vi.advanceTimersByTime(pauses[0]! + 1);
       expect(made.length).toBe(2);
       made[1]!.on.open!({});
+      made[1]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
       expect(states.at(-1)).toBe("open");
       link.close();
       vi.advanceTimersByTime(PING_MS * 3);
@@ -287,6 +315,7 @@ describe("инструменты: одна таблица для страниц�
       const states: string[] = [], pauses: number[] = [];
       socketLink({ url: "ws://x", hello: { type: "hello" }, onFrame: () => {}, onState: (st) => states.push(st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
       made[0]!.on.open!({});
+      made[0]!.on.message!({ data: JSON.stringify({ type: "hello.ok" }) });
       // закрытие началось, события close ещё нет
       made[0]!.readyState = 2;
       vi.advanceTimersByTime(PING_MS);
@@ -309,6 +338,7 @@ describe("инструменты: одна таблица для страниц�
       const states: string[] = [], pauses: number[] = [];
       socketLink({ url: "ws://x", hello: { type: "hello", key: "k1", role: "page" }, onFrame: () => {}, onState: (st, why) => states.push(why ? `${st}:${why}` : st), onPause: (ms) => pauses.push(ms), WebSocket: WS as never });
       made[0]!.on.open!({});
+      made[0]!.on.message!({ data: JSON.stringify({ type: "roster" }) });
       made[0]!.on.close!({});
       expect(states).toEqual(["connecting", "open", "closed"]);
       expect(made.length).toBe(1);
@@ -316,6 +346,7 @@ describe("инструменты: одна таблица для страниц�
       vi.advanceTimersByTime(pauses[0]! + 1);
       expect(made.length).toBe(2);
       made[1]!.on.open!({});
+      made[1]!.on.message!({ data: JSON.stringify({ type: "roster" }) });
       expect(JSON.parse(made[1]!.sent[0]!)).toEqual({ type: "hello", key: "k1", role: "page" });
       expect(states.slice(3)).toEqual(["connecting", "open"]);
       made[1]!.on.close!({ reason: "revoked" });

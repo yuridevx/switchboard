@@ -82,6 +82,8 @@ export function socketLink(o: {
     if (closed) return;
     if (!quiet) o.onState?.("connecting");
     const s = (ws = new WS(o.url));
+    /** вход ответил кадром: соединение принято. Открытый сокет — ещё нет: hello может быть не разобран, отклонён или ждать ответа флота */
+    let accepted = false;
     s.addEventListener("open", () => {
       s.send(JSON.stringify(o.hello));
       heard = true;
@@ -95,7 +97,6 @@ export function socketLink(o: {
         s.close(4000, "ping");
         lost();
       }, PING_MS);
-      o.onState?.("open");
     });
     s.addEventListener("message", (e: { data: unknown }) => {
       // живость — только pong: входящие кадры доходят и тогда, когда наши пакеты до relay уже не доходят
@@ -105,6 +106,9 @@ export function socketLink(o: {
       // сервер ответил кадром — соединение принято: отсчёт пауз с начала. Открытие сокета этого не доказывает:
       // вход, который отклоняет hello сразу за открытием, иначе получал бы клиентов без паузы
       tries = 0;
+      // «на связи» — с первого кадра входа (hello.ok объекта машины, картина объекта флота), а не с открытия сокета: до него вход
+      // кадров этому соединению не шлёт — подписка зрителя, ушедшая раньше, осталась бы без ленты
+      if (!accepted) ((accepted = true), o.onState?.("open"));
       o.onFrame(f);
     });
     s.addEventListener("close", (e: { reason?: string }) => {
