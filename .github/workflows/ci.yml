@@ -281,6 +281,20 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    env:
+      # адрес с секретом роли мастерской (hook_url): на него уходит исход проверок запроса. Секрета нет — шаг отправки не идёт
+      FLEET_PR_HOOK: ${{ secrets.FLEET_PR_HOOK }}
     steps:
       - run: test "${{ needs.changes.result }}" = "success" -a "${{ needs.part.result }}" = "success" -a "${{ needs.box.result }}" = "success"
       - run: test "${{ needs.keeper-macos.result }}" = "success" -o "${{ needs.keeper-macos.result }}" = "skipped"
+      # исход проверок запроса — флоту: мастерская пишет его строкой в тикет со ссылкой на этот запрос и будит держателя.
+      # Отправка не удалась — проверку это не красит: исход виден и в GitHub
+      - name: исход проверок — флоту
+        if: always() && github.event_name == 'pull_request' && env.FLEET_PR_HOOK != ''
+        env:
+          PR: ${{ github.repository }}#${{ github.event.pull_request.number }}
+          OUTCOME: ${{ job.status }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node -e 'const { PR, OUTCOME, RUN } = process.env; process.stdout.write(JSON.stringify({ text: `проверки запроса ${PR} ${OUTCOME === "success" ? "прошли" : "упали"}: ${RUN}`, links: [PR] }))' \
+            | curl -sS --max-time 20 -o /dev/null -H 'content-type: application/json' --data-binary @- "$FLEET_PR_HOOK" || true

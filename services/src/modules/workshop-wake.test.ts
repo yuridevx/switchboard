@@ -1,0 +1,224 @@
+// Эталоны «Мастерской»: работники ролей и будильники. чьё: дизайн «Мастерская вместо фабрики», секция «Роль будят будильники
+// и её условия» (слово владельца 10 дек.): будят такт, адрес с секретом, событие запроса на слияние и пинок; тикет сам никого не будит.
+import { describe, expect, it } from "vitest";
+import type { Frame, ProjectSystem, Reply, SessionRow, WsTicket } from "@sb/protocol";
+import type { Outside } from "../env.ts";
+import { factoryFleet, WEBHOOK_SECRET } from "../../test/factory.ts";
+import type { Stand } from "../../test/stand.ts";
+import { fire } from "../../test/stand.ts";
+
+const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2" };
+/** Мастерская «site»: два кодера с тактом, адресом и будильником запросов на слияние; хозяин доски — без будильников, на новой памяти. */
+const DEF = {
+  project: "site",
+  roles: {
+    coder: { ...ROLE, size: 2, pieces: ["team/roles/coder"], wake: { every: "30m", pr: true, hook: "ci" } },
+    "move-owner": { ...ROLE, title: "Хозяин движения", duties: "Доска проблем не стареет", pieces: ["team/roles/coder"], memory: true },
+  },
+  boards: { problems: { title: "Проблемы", about: "Что болит: симптом, где, сколько раз", owner: "move-owner" }, human: { title: "Ждёт вас", about: "Вопросы человеку", owner: "human" } },
+};
+const MIN = 60_000;
+const serial = (n: number) => `s-00000000-0000-4000-8000-00000000000${n}`;
+const session = (callsign: string, n: number, state: SessionRow["state"] = "idle"): SessionRow => ({ callsign, serial: serial(n), state, spec: { name: callsign.split("@")[0]!, cwd: "~", project: "site" }, by: "~yuri@example.com", since: 1 });
+const WORKERS = [session("coder@laptop", 1), session("coder-2@laptop", 2), session("move-owner@laptop", 3)];
+
+/** Флот с проектом-мастерской «site»; sessions — сессии, которые уже есть во флоте. */
+async function shop(def: unknown = DEF, sessions: SessionRow[] = WORKERS): Promise<{ s: Stand; file: { text: string; sha: string } }> {
+  const file = { text: JSON.stringify(def), sha: "c1" };
+  const s = await factoryFleet({ text: "", sha: "c1" }, { CH_URL: "https://ch.test:8443/" });
+  const net = s.state.net;
+  s.state.net = (url, init) => {
+    const path = new URL(url).pathname;
+    if (path === "/repos/team/roles/commits/HEAD") return Response.json({ sha: file.sha });
+    if (path === "/repos/team/roles/contents/workshop.json") return Response.json({ content: Buffer.from(file.text).toString("base64"), encoding: "base64" });
+    return net(url, init);
+  };
+  s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem }));
+  s.state.sessions = sessions;
+  return { s, file };
+}
+const apply = (s: Stand) => s.ask("workshop.apply", { project: "site", repo: "team/roles" });
+const as = (s: Stand, callsign: string, type: string, fields: Record<string, unknown> = {}) => s.ask(type, fields, "klaptop", callsign);
+const act = (s: Stand, callsign: string, fields: Record<string, unknown>) => as(s, callsign, "board.do", fields);
+const post = async (s: Stand, by: string, title: string, more: Record<string, unknown> = {}) => ((await act(s, by, { do: "post", board: "problems", title, ...more })).result as { id: string }).id;
+const ticket = async (s: Stand, id: string) => ((await s.ask("board.get", { ticket: id })).result as { ticket: WsTicket }).ticket;
+const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });
+const sent = (s: Stand, type: string) => s.seen.delivered.filter((f) => f.type === type) as (Frame & { to: string; name?: string; text?: string; spec?: Record<string, unknown> })[];
+/** Побудки, ушедшие машинам, — и сброс счёта: что ушло с прошлого вызова. */
+const wakes = (s: Stand) => {
+  const got = sent(s, "role.wake").map((f) => ({ to: `${f.name}@${f.to.split("@")[1]}`, lines: f.text!.split("\n") }));
+  s.seen.delivered.length = 0;
+  return got;
+};
+const busy = (s: Stand, callsign: string, state: SessionRow["state"] = "busy") => void (s.state.sessions = s.state.sessions.map((r) => (r.callsign === callsign ? { ...r, state } : r)));
+/** Событие приложения GitHub флоту: запрос team/site#number закрыт — слит или нет. */
+async function github(s: Stand, number: number, merged: boolean): Promise<number> {
+  const raw = JSON.stringify({ action: "closed", repository: { full_name: "team/site" }, sender: { login: "octocat" }, pull_request: { number, merged } });
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(WEBHOOK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sign = "sha256=" + [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return (await s.http(`/github/${s.fleet}`, { method: "POST", headers: { "content-type": "application/json", "x-github-event": "pull_request", "x-hub-signature-256": sign }, body: raw })).status;
+}
+const hook = (s: Stand, url: string, body: object) => s.http(new URL(url).pathname, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const refused = (r: Reply) => (r.ok ? "ok" : r.error);
+
+describe("мастерская: работники ролей", () => {
+  it("применение открывает работников роли по её документу: с кусочками — с ними, на новой памяти — без; роль убрана — её сессии остановлены, тикеты на досках", async () => {
+    const { s, file } = await shop(DEF, []);
+    expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["coder@laptop", "coder-2@laptop", "move-owner@laptop"], closed: [], failed: [] } });
+    const opened = sent(s, "session.open");
+    expect(opened.map((f) => [f.to, f.from])).toEqual([["@laptop", ".workshop"], ["@laptop", ".workshop"], ["@laptop", ".workshop"]]);
+    expect(opened[1]!.spec).toEqual({ name: "coder-2", cwd: "~/work/site", project: "site", key: "claude", model: "claude-fable-5-2", pieces: ["team/roles/coder"], title: "Кодер" });
+    // роль на новой памяти кусочков не несёт
+    expect(opened[2]!.spec).toEqual({ name: "move-owner", cwd: "~/work/site", project: "site", key: "claude", model: "claude-fable-5-2", title: "Хозяин движения" });
+
+    // работники уже есть — второе применение никого не открывает
+    s.state.sessions = WORKERS;
+    s.seen.delivered.length = 0;
+    expect(await apply(s)).toMatchObject({ ok: true, result: { opened: [], closed: [] } });
+    const id = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    await act(s, "coder-2@laptop", { do: "take", ticket: id });
+    // второго кодера убрали числом, а роль хозяина — совсем (доска переходит человеку): их сессии остановлены, тикет остался
+    file.text = JSON.stringify({ ...DEF, roles: { coder: { ...DEF.roles.coder, size: 1 } }, boards: { ...DEF.boards, problems: { ...DEF.boards.problems, owner: "human" } } });
+    s.seen.delivered.length = 0;
+    expect(await apply(s)).toMatchObject({ ok: true, result: { roles: 1, opened: [], closed: ["coder-2@laptop", "move-owner@laptop"] } });
+    expect(sent(s, "session.stop").map((f) => f.to)).toEqual(["coder-2@laptop", "move-owner@laptop"]);
+    expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: "coder-2@laptop" });
+    // пинок роли, которой больше нет, — отказ словом
+    expect(await as(s, "coder@laptop", "role.kick", { role: "move-owner", text: "посмотри" })).toMatchObject({ ok: false, error: "no_role", why: expect.stringContaining("есть: coder") });
+  });
+
+  it("роль без машины или ключа аккаунтов — отказ bad_workshop с путём; машины нет во флоте — тоже; действует прежнее", async () => {
+    const { s, file } = await shop();
+    expect((await apply(s)).ok).toBe(true);
+    const { at: _a, key: _k, ...bare } = ROLE;
+    file.text = JSON.stringify({ ...DEF, roles: { coder: bare } });
+    const r = await apply(s);
+    expect(r).toMatchObject({ ok: false, error: "bad_workshop" });
+    expect((r as { why: string }).why).toContain("roles.coder.at");
+    expect((r as { why: string }).why).toContain("roles.coder.key");
+    file.text = JSON.stringify({ ...DEF, roles: { ...DEF.roles, coder: { ...ROLE, at: "@nowhere" } } });
+    expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("roles.coder.at: машины nowhere нет во флоте") });
+    expect(((await s.ask("workshop.get", { project: "site" })).result as { def: typeof DEF }).def.roles.coder.size).toBe(2);
+  });
+});
+
+describe("мастерская: будильники роли", () => {
+  it("сто тактов без изменений на досках — ни одной побудки; новое на доске — одна побудка одному свободному, следующий такт снова тих", async () => {
+    const { s } = await shop();
+    expect((await apply(s)).ok).toBe(true);
+    // тикет, который держит свободный работник, ждёт запроса на слияние: открытая ссылка — такту говорить не о чем
+    const held = await post(s, "coder@laptop", "Бот стоит у двери арены", { links: ["team/site#12"] });
+    await act(s, "coder@laptop", { do: "take", ticket: held });
+    const t0 = Date.now();
+    let fired = 0;
+    wakes(s);
+    for (let n = 1; n <= 100; n++) fired += await fire(s.env, s.fleet, outside(s), t0 + n * 30 * MIN + 1);
+    expect(fired).toBe(100);
+    expect(wakes(s)).toEqual([]);
+
+    // хозяин доски положил тикет: тикет никого не будит — будит такт, одного свободного работника
+    const fresh = await post(s, "move-owner@laptop", "Сборка падает на Windows", { urgent: true });
+    expect(wakes(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), t0 + 101 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— новый на доске «Проблемы»: ${fresh} «Сборка падает на Windows» · срочный — от move-owner@laptop`] }]);
+    await fire(s.env, s.fleet, outside(s), t0 + 102 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([]);
+
+    // запрос закрыт без слияния: ссылка больше не ждёт — свободному работнику с этим тикетом такт напоминает; занятому — нет
+    busy(s, "coder@laptop");
+    expect(await github(s, 12, false)).toBe(200);
+    expect((await ticket(s, held)).lines.at(-1)).toMatchObject({ by: ".workshop", sys: true, text: "запрос team/site#12 закрыт без слияния (octocat)" });
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), t0 + 103 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([]);
+    busy(s, "coder@laptop", "idle");
+    await fire(s.env, s.fleet, outside(s), t0 + 104 * 30 * MIN + 1);
+    expect(wakes(s)).toMatchObject([{ to: "coder@laptop", lines: [expect.stringContaining(`держишь ${held} «Бот стоит у двери арены», и он ничего не ждёт`)] }]);
+  });
+
+  it("четыре источника будят работника: такт, адрес с секретом, запрос на слияние и пинок — побудка одной формы; «сделано» держателя — с фактом «запрос слит»", async () => {
+    const { s } = await shop();
+    expect((await apply(s)).ok).toBe(true);
+    const woke: string[] = [];
+    const next = (source: string, want: { to: string; lines: unknown[] }[]) => {
+      const got = wakes(s);
+      expect(got).toMatchObject(want);
+      expect(got.map((w) => w.lines.length)).toEqual(want.map((w) => w.lines.length));
+      if (got.length) woke.push(source);
+    };
+    wakes(s);
+
+    // 1 · такт: новое на доске
+    const id = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    next("такт", [{ to: "coder@laptop", lines: [expect.stringContaining(`новый на доске «Проблемы»: ${id}`)] }]);
+
+    // 2 · пинок: будит свободного работника роли; занятого не трогает
+    busy(s, "coder@laptop");
+    expect(await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: "срочно: бот стоит", ticket: id })).toMatchObject({ ok: true, result: { to: "coder-2@laptop" } });
+    next("пинок", [{ to: "coder-2@laptop", lines: [`— пинок от move-owner@laptop о ${id}: срочно: бот стоит`] }]);
+    busy(s, "coder@laptop", "idle");
+    await act(s, "coder-2@laptop", { do: "take", ticket: id });
+    await act(s, "coder-2@laptop", { do: "add", ticket: id, links: ["https://github.com/team/site/pull/12"], line: "открыл запрос на слияние" });
+
+    // 3 · адрес с секретом: событие с ключом — тикет по ключу на первой доске роли и побудка роли; повтор — строка в нём, не второй тикет
+    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
+    const first = await hook(s, url, { key: "nightly", text: "ночная сборка упала\nжурнал: 14 ошибок" });
+    expect(first.status).toBe(202);
+    const alarm = ((await first.json()) as { id: string }).id;
+    next("вебхук", [{ to: "coder@laptop", lines: [`— новый на доске «Проблемы»: ${alarm} «ночная сборка упала» — от .hooks`] }]);
+    expect(((await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json()) as { id: string }).id).toBe(alarm);
+    expect(await ticket(s, alarm)).toMatchObject({ count: 2, machine: "ночная сборка упала\nжурнал: 14 ошибок\nночная сборка упала" });
+    next("вебхук", [{ to: "coder@laptop", lines: [`— свободный ${alarm} «ночная сборка упала»: .hooks — повтор 2 — ночная сборка упала`] }]);
+    // исход проверок запроса из CI — тем же адресом со ссылкой: строка в тикет с этим запросом, будят его держателя
+    expect(((await (await hook(s, url, { text: "проверки team/site#12: failure", links: ["team/site#12"] })).json()) as { id: string }).id).toBe(id);
+    next("вебхук", [{ to: "coder-2@laptop", lines: [`— твой ${id} «Бот стоит у двери арены»: .workshop — проверки team/site#12: failure`] }]);
+
+    // без факта «сделано» держателя не принимается
+    expect(await act(s, "coder-2@laptop", { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("слитый запрос на слияние") });
+    // 4 · запрос на слияние слит: строка-факт от системы и побудка держателя — занятому она дойдёт после хода, служба шлёт её сразу
+    busy(s, "coder-2@laptop");
+    expect(await github(s, 12, true)).toBe(200);
+    next("запрос на слияние", [{ to: "coder-2@laptop", lines: [`— твой ${id} «Бот стоит у двери арены»: .workshop — запрос team/site#12 слит (octocat) — тикет можно закрыть: сделано`] }]);
+    expect([...new Set(woke)]).toEqual(["такт", "пинок", "вебхук", "запрос на слияние"]);
+
+    // факт есть: чужой работник всё равно не закрывает, держатель — закрывает
+    expect(refused(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" }))).toBe("not_yours");
+    expect(await act(s, "coder-2@laptop", { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: true, result: { state: "closed" } });
+    expect(await ticket(s, id)).toMatchObject({ outcome: "done", fact: "запрос team/site#12 слит" });
+  });
+
+  it("десять событий занятому работнику — десять строк одной формы его машине: сводку из них после хода складывает очередь ввода; отложенный пинок себе приходит в срок", async () => {
+    const { s } = await shop({ ...DEF, roles: { ...DEF.roles, coder: { ...DEF.roles.coder, size: 1 } } }, [WORKERS[0]!, WORKERS[2]!]);
+    expect((await apply(s)).ok).toBe(true);
+    busy(s, "coder@laptop");
+    wakes(s);
+    for (let n = 1; n <= 10; n++) expect((await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: `событие ${n}` })).ok).toBe(true);
+    const got = wakes(s);
+    expect(got.map((w) => w.to)).toEqual(Array(10).fill("coder@laptop"));
+    expect(got.flatMap((w) => w.lines)).toEqual(Array.from({ length: 10 }, (_, n) => `— пинок от move-owner@laptop: событие ${n + 1}`));
+
+    // «разбуди через 20 минут»: до срока тихо, в срок — побудка тому, кто просил
+    const t0 = Date.now();
+    const r = await as(s, "coder@laptop", "role.kick", { in: "20m", text: "проверь выкладку" });
+    expect(r).toMatchObject({ ok: true });
+    expect((r.result as { at: number }).at).toBeGreaterThanOrEqual(t0 + 20 * MIN);
+    await fire(s.env, s.fleet, outside(s), t0 + 19 * MIN);
+    expect(wakes(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), (r.result as { at: number }).at + 1);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: ["— ты просила разбудить: проверь выкладку"] }]);
+    // пинок себе без роли даёт только работник роли
+    expect(refused(await s.ask("role.kick", { project: "site", text: "проверь" }))).toBe("bad_input");
+  });
+
+  it("сессия проекта-мастерской узнаёт о досках из отказа фабрики: ticket_new, ticket_set и ticket_list называют board_do и board_get", async () => {
+    const { s } = await shop();
+    expect((await apply(s)).ok).toBe(true);
+    expect(await as(s, "coder@laptop", "ticket.new", { to: "coder", title: "Шапка" })).toMatchObject({ ok: false, error: "workshop", why: expect.stringContaining("board_do") });
+    const id = await post(s, "coder@laptop", "Бот стоит у двери арены");
+    for (const r of [await as(s, "coder@laptop", "ticket.set", { ticket: id, verdict: "done", note: "готово" }), await as(s, "coder@laptop", "ticket.list", { ticket: id })]) {
+      expect(r).toMatchObject({ ok: false, error: "no_ticket", why: expect.stringContaining("board_do") });
+      expect((r as { why: string }).why).toContain("board_get");
+    }
+  });
+});

@@ -2,11 +2,13 @@
 // Поток между частями. Человек кладёт тикет на доску проекта-мастерской; две сессии проекта берут его инструментом флота: первая
 // становится держателем, второй — отказ словом с её именем. Действие с тикетом служба пишет строкой в историю флота: событие «взял»
 // с номером тикета, доской и держателем читается оттуда — этот шаг идёт, когда у места есть ClickHouse.
+// Пинок роли будит её работника — сессию, которую открыло применение определения: свободному побудка приходит новым ходом, занятому —
+// после его хода, ход она не прерывает.
 // Определение мастерской — в репозитории кусочков коробки.
 import { REPO } from "../box/github.mjs";
-import { BOARD, FOLDER, PROJECT } from "../box/workshop.mjs";
+import { BOARD, FOLDER, PROJECT, ROLE } from "../box/workshop.mjs";
 import { answerOf, check, Failed } from "./harness.mjs";
-import { say, tool, turn as script } from "./turn.mjs";
+import { mark, say, tool, turn as script } from "./turn.mjs";
 
 await check(async (t) => {
   const { tag } = t;
@@ -35,6 +37,33 @@ await check(async (t) => {
     const got = (await t.must("board.get", { ticket: id })).ticket;
     if (got.state !== "taken" || got.holder !== first.callsign) throw new Failed(`держатель не первая сессия: ${JSON.stringify({ state: got.state, holder: got.holder })}`);
     return `держит ${first.callsign} · отказ taken у ${second.callsign}`;
+  });
+
+  await t.step("пинок роли будит её свободного работника; занятого не прерывает: побудка приходит после его хода", async () => {
+    const at = (await t.must("workshop.get", { project: PROJECT })).def.roles[ROLE].at;
+    // работника открыло применение определения; файл ворот хода встаёт в свою папку проверки
+    const dir = await t.tmp(at.slice(1));
+    await t.node(at.slice(1), `fs.mkdirSync(${JSON.stringify(dir)}, { recursive: true })`);
+    const worker = t.own(`${ROLE}${at}`, dir);
+    await worker.idle();
+    const kick = async (word) => {
+      const r = await t.must("role.kick", { project: PROJECT, role: ROLE, text: script(say(word)) });
+      if (r.to !== worker.callsign) throw new Failed(`пинок роли ${ROLE} ушёл не её работнику: ${JSON.stringify(r)}`);
+    };
+    const one = mark(`wake-a-${tag}`), two = mark(`wake-b-${tag}`);
+    await kick(one);
+    if (!(await worker.after(one)).has(one)) throw new Failed("свободный работник побудку не исполнил: метки в ответе нет");
+    // работник занят: ход стоит на воротах, пинок приходит посреди него
+    const held = await worker.hold();
+    await kick(two);
+    await held.release();
+    if (!(await worker.after(two)).has(two)) throw new Failed("работник побудку после хода не исполнил: метки в ответе нет");
+    const all = await worker.records();
+    const woke = all.findLastIndex((r) => r.kind === "in" && r.text.includes(two)), start = all.findIndex((r) => r.kind === "in" && r.id === held.uuid);
+    const end = all.findIndex((r, i) => i > start && r.kind === "end");
+    if (all[woke]?.tag?.kind !== "wake") throw new Failed(`побудка пришла не тегом вида wake: ${JSON.stringify(all[woke]?.tag)}`);
+    if (!(start >= 0 && end > start && woke > end)) throw new Failed(`побудка вклинилась в идущий ход: ход ${start}…${end}, побудка на месте ${woke}`);
+    return `${worker.callsign}: свободный разбужен · занятому побудка после хода (ход ${start}…${end}, побудка ${woke})`;
   });
 
   if (!t.lacks("clickhouse")) await t.step("событие «взял» стоит в истории флота: номер тикета, проект, доска и держатель", async () => {
