@@ -117,7 +117,7 @@ export function Factory() {
   const f = one.data?.factory, tickets = list.tickets;
   const nameOf = (id: string) => people.data?.projects.find((p) => p.id === id)?.name ?? id;
 
-  if (isShop) return <Workshop project={project} projects={both} />;
+  if (isShop) return <Workshop project={project} tab={named} projects={both} />;
   if (all.error) return <Failed error={all.error} retry={() => void all.refetch()} />;
   if (project && (one.error || list.error)) return <Failed error={one.error ?? list.error} retry={() => void (one.refetch(), list.refetch())} />;
   if (!f || !project || !list.ready) return <div className="hole">{all.data && people.data && !both.length ? "Фабрик нет: ни у одного проекта нет определения." : null}</div>;

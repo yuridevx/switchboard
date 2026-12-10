@@ -37,8 +37,8 @@
 
 /* вкладки внутри карточки (профили, архив) */
 .subtabs { display: flex; gap: 2px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
-.subtabs button { border: 0; background: none; font: inherit; color: var(--muted); padding: 6px 10px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
-.subtabs button[aria-selected="true"] { color: var(--mantine-color-text); border-bottom-color: var(--mantine-color-text); font-weight: 600; }
+.subtabs button, .subtabs a { border: 0; background: none; font: inherit; text-decoration: none; color: var(--muted); padding: 6px 10px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.subtabs [aria-selected="true"] { color: var(--mantine-color-text); border-bottom-color: var(--mantine-color-text); font-weight: 600; }
 .split { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 14px; align-items: start; }
 @media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
 .tree { margin: 0; padding-left: 16px; list-style: none; }
@@ -295,7 +295,7 @@
 .fhead h1 { font-size: 20px; margin: 0; }
 .fhead .grow { flex: 1; }
 .fhead .ftabs { border-bottom: 0; margin: 0 4px; flex-wrap: nowrap; }
-.fhead .ftabs button { padding: 4px 9px; }
+.fhead .ftabs button, .fhead .ftabs a { padding: 4px 9px; }
 .fgrp { font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 0 0 6px; }
 .fnone { color: var(--muted); font-size: 13.5px; padding: 8px 2px; }
 /* потолок: деление — место под шаг, залитое — шаг идёт */
@@ -965,6 +965,18 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .wtiles a.ftile { color: inherit; text-decoration: none; }
 .workshop .fnote, .wticket .fnote { font-size: 12px; color: var(--muted); }
 .wheld { display: flex; gap: 4px; flex-wrap: wrap; }
+.wlist { display: flex; flex-direction: column; }
+.wrow { display: grid; grid-template-columns: 10px 300px minmax(0, 1fr) minmax(0, auto) 104px; align-items: center; gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; font-size: 13.5px; }
+.wrow:first-child { border-top: 0; }
+.wrow .lamp { margin-top: 0; }
+.wrow .fwhen { text-align: right; }
+.wwho { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.wwho b { font-weight: 600; }
+.wnow { min-width: 0; overflow-wrap: anywhere; }
+.wrow .wheld { justify-content: flex-end; align-items: baseline; min-width: 0; }
+.wrow .wheld .fnote { overflow-wrap: anywhere; }
+.wheld a.chip { text-decoration: none; }
+.wheld a.chip:hover { color: var(--mantine-color-text); }
 a.linkish { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .wticket { display: flex; flex-direction: column; gap: 14px; max-width: 760px; padding: 4px 2px 24px; }
 .wticket h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 0 0 2px; }
@@ -981,6 +993,9 @@ a.linkish { color: inherit; text-decoration: underline; text-underline-offset: 3
 .wmachine pre { margin: 6px 0 0; padding: 10px 12px; background: var(--surface-2); border-radius: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 700px) {
   .wtiles { grid-template-columns: minmax(0, 1fr); }
+  .wrow { grid-template-columns: 10px minmax(0, 1fr) auto; }
+  .wrow .wnow, .wrow .wheld { grid-column: 2 / -1; justify-content: flex-start; }
+  .wrow .fwhen { grid-column: 3; grid-row: 1; }
   .wlines li { grid-template-columns: 44px minmax(0, 1fr); }
   .wlines li span:last-child { grid-column: 1 / -1; }
 }
