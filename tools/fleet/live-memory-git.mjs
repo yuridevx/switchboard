@@ -1,10 +1,11 @@
-// Живая проверка «Память проекта» во флоте в коробке: node tools/fleet/live-memory-git.mjs [флот] [устройство] [машина]
+// Живая проверка «Память проекта»: node tools/fleet/live-memory-git.mjs [флот] [устройство] [машина]
 // Поток между частями. Сессия с ключом memory работает на памяти проекта — папке в git: адрес папки компьютер сессии берёт у службы
 // фабрики (определение проекта), вход в git — токеном приложения GitHub флота, клон и рабочая копия — на его диске. Память целиком
 // приходит модели вложением перед первым сообщением; скилы папки памяти Claude Code берёт сам — папка идёт ему плагином; вложение, положенное посреди идущего хода, модель видит до конца этого хода.
-// Определение проекта и его память — в репозитории кусочков коробки (tools/box/docs.mjs, tools/box/github.mjs).
+// Определение проекта и его память — в репозитории кусочков флота: его называет сам флот. В коробке файлы кладёт она (tools/box/docs.mjs,
+// tools/box/github.mjs); на дев-флоте те же файлы лежат в его репозитории кусочков — папки docs и fleet, проект docs заведён там один раз.
 import { FOLDER, PROJECT, TAG } from "../box/docs.mjs";
-import { MEMORY, REPO } from "../box/github.mjs";
+import { MEMORY } from "../box/github.mjs";
 import { check, Failed } from "./harness.mjs";
 import { say, turn as script } from "./turn.mjs";
 
@@ -14,7 +15,9 @@ await check(async (t) => {
   const told = (why) => t.wait(`строка журнала «память: ${why}» о ${s.callsign}`, async () =>
     (await t.must("machine.journal", { to: "@" + s.machine, session: s.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.why === why));
 
-  await t.step("определение проекта применено: адрес папки памяти — папка проекта в репозитории коробки", async () => {
+  await t.step("определение проекта применено: адрес папки памяти — папка проекта в репозитории кусочков флота", async () => {
+    const REPO = (await t.must("repos.get", {})).repos[0];
+    if (!REPO) throw new Failed("у флота нет репозитория кусочков: память проекта положить некуда");
     const r = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
     return `коммит ${r.commit.slice(0, 7)}: ${REPO}/${FOLDER}`;
   });
