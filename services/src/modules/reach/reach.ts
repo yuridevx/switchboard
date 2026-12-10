@@ -368,7 +368,7 @@ export const reach: Module = {
 
     handle(reachDevices, async (_i, ctx) => {
       const rows = await db(ctx.env, ctx.fleet).all<Device>("SELECT * FROM devices WHERE person = ? ORDER BY at", ctx.who.person);
-      return { devices: rows.map((x) => ({ id: x.id, kind: x.kind, person: x.person, at: x.at, ...(x.label ? { label: x.label } : {}), ...(x.kid ? { kid: x.kid } : {}) })) };
+      return { devices: rows.map((x) => ({ id: x.id, kind: x.kind, person: x.person, at: x.at, ...(x.label ? { label: x.label } : {}), ...(x.kid ? { kid: x.kid } : {}), ...(x.endpoint ? { endpoint: x.endpoint } : {}) })) };
     }),
 
     handle(reachRemove, async (i, ctx) => {

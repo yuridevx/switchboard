@@ -12,7 +12,7 @@ import { fleetEnv } from "../dev.mjs";
 import { exec, fleetCall, fleetMust, pinnedAway, rollBad, rollLine, rollMachines, standWait } from "./machines.mjs";
 import { plan } from "./plan.mjs";
 import { ensureQueues, queuesOf, wranglerConf } from "./queues.mjs";
-import { settleWait } from "./settle.mjs";
+import { named, settleWait } from "./settle.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
@@ -35,6 +35,8 @@ const call = fleetMust(fleet, device);
 // до первой выкладки отсюда служба об отпечатке не отвечает: ответа-JSON нет — отпечатка нет, часть выкладывается
 const health = async (p) => (await (await fetch(base + p, { signal: AbortSignal.timeout(30_000) })).json().catch(() => ({}))).digest;
 const HEALTH = { platform: "/health/platform", services: "/health" };
+// кто исполняет код части и называет его отпечаток: у служб — Worker; у платформы — ещё объект флота и объект каждой машины, по своим адресам
+const answering = async (part) => [HEALTH[part], ...(part === "platform" ? [`/f/${fleet}`, ...(await call("fleet.list")).machines.map((m) => `/m/${fleet}/${m.name}`)] : [])];
 /** Версия Worker'а, которая стоит сейчас: номер для отката. */
 const version = async (part) => {
   const r = await exec(process.execPath, [path.join(here, "wrangler.mjs"), part, "deployments", "status", "--json", ...(prod ? ["--env", "prod"] : [])], { cwd: root, stdio: ["ignore", "pipe", "ignore"], timeout: STEP_MS });
@@ -79,11 +81,11 @@ for (const part of todo) {
     const queue = async (verb, name) => (await exec(process.execPath, [path.join(here, "wrangler.mjs"), part, "queues", verb, name], { cwd: root, stdio: ["ignore", "ignore", "inherit"], timeout: STEP_MS })).status === 0;
     const made = await ensureQueues(queuesOf(wranglerConf(root, part), prod), { has: (name) => queue("info", name), create: (name) => queue("create", name) });
     if (made.length) console.log(`очереди созданы: ${made.join(", ")}`);
-    const back = await version(part);
+    const back = await version(part), who = await answering(part);
     await node("tools/deploy/wrangler.mjs", [part, "deploy", "--var", `DIGEST:${tree[part]}`, ...(prod ? ["--env", "prod"] : [])]);
     // новую версию Cloudflare разносит секунды, запросы в это время делят обе: следующий шаг и проверки после выкладки идут по устоявшейся.
-    // Запрос, который не дошёл, — «ещё нет», а не сбой шага
-    const volleys = await settleWait(() => health(HEALTH[part]).catch(() => undefined), tree[part]);
+    // Запрос, который не дошёл, — «ещё нет», а не сбой шага. Машины — по картине до выкладки: объекты те же
+    const volleys = await settleWait(async () => named(await Promise.all(who.map(async (p) => [p, await health(p).catch(() => undefined)]))), tree[part]);
     done.push(`${part} — версия ${await version(part)} (откат ${back}), устоялась за ${volleys} залпов`);
   }
   console.log("✓ " + done.at(-1));

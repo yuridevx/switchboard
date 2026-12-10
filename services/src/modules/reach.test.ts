@@ -23,7 +23,7 @@ describe("связь с людьми: веб-пуш", () => {
   it("человека нет на связи — один зашифрованный пуш на его подписку", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
     await s.ask("reach.subscribe", await subscription(), "kanya1");
-    expect(await devices(s)).toMatchObject([{ kind: "webpush", person: "~anya@example.com", kid: "kanya1" }]);
+    expect(await devices(s)).toMatchObject([{ kind: "webpush", person: "~anya@example.com", kid: "kanya1", endpoint: "https://push.example/sub/1" }]);
     expect((await s.ask("reach.send", NOTE, "klaptop")).result).toMatchObject({ online: false, devices: [expect.any(String)] });
     expect(s.seen.net).toHaveLength(1);
     const { url, init } = s.seen.net[0]!;

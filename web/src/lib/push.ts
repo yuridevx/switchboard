@@ -93,26 +93,33 @@ export async function enablePush(api: Api): Promise<PushState> {
   return "on";
 }
 
-/** Включённое устройство сверяет свою запись у службы — при открытии страницы и каждом её переподключении. kid — номер пропуска страницы.
- *  Запись на месте и подписка сделана ключом флота — службе ничего не пишется. Записи нет — служба убрала её сама (служба пушей
- *  назвала подписку снятой, пропуск отозван), а браузер об этом не узнал: прежней подписке верить нельзя — она снимается,
- *  делается новая и записывается этим пропуском. Ключ флота сменился — так же. */
+/** Устройство сверяет свою запись у службы — при открытии страницы и каждом её переподключении. kid — номер пропуска страницы.
+ *  Запись на месте, с адресом нынешней подписки, и подписка сделана ключом флота — службе ничего не пишется. Адрес в записи другой —
+ *  браузер сменил адрес подписки сам: нынешняя подписка записывается как есть. Подписка есть, а записи нет — служба убрала её сама
+ *  (служба пушей назвала подписку снятой, пропуск отозван), а браузер об этом не узнал: прежней подписке верить нельзя — она снимается,
+ *  делается новая и записывается этим пропуском. Ключ флота сменился — так же. Запись есть, а подписки нет — прошлая переподписка
+ *  сняла старую и не сделала новую: делается снова. Нет ни записи, ни подписки — устройство выключено. */
 export async function renewPush(api: Api, kid: string): Promise<void> {
-  if ((await pushState()) !== "on") return;
+  const state = await pushState();
+  if (state !== "on" && !(state === "off" && Notification.permission === "granted")) return;
   const pm = (await registration())?.pushManager;
-  const sub = await pm?.getSubscription();
-  if (!pm || !sub) return;
-  const [{ key }, { devices }] = await Promise.all([api.call(reachKey, {}), api.call(reachDevices, {})]);
-  if (myPushDevices(devices, kid).length && madeBy(sub, key)) return;
-  await sub.unsubscribe();
+  if (!pm) return;
+  const sub = await pm.getSubscription();
+  const mine = myPushDevices((await api.call(reachDevices, {})).devices, kid);
+  if (!sub && !mine.length) return;
+  const { key } = await api.call(reachKey, {});
+  if (sub && mine.length && madeBy(sub, key)) {
+    if (!mine.some((d) => d.endpoint === sub.endpoint)) await record(api, sub);
+    return;
+  }
+  await sub?.unsubscribe();
   await record(api, await subscribe(pm, key));
 }
 
-/** Снять подписку браузера (запись устройства убирает экран настроек запросом reach.remove). */
+/** Снять подписку браузера (запись устройства убирает экран настроек запросом reach.remove). Браузер не снял — отказ словом. */
 export async function disablePush(): Promise<void> {
-  const reg = await registration();
-  const sub = await reg?.pushManager.getSubscription().catch(() => null);
-  await sub?.unsubscribe().catch(() => {});
+  const sub = await (await registration())?.pushManager.getSubscription();
+  if (sub && !(await sub.unsubscribe())) throw new Error("браузер не снял подписку");
 }
 
 /** Сервис-воркер просит открыть сессию из уведомления: страница переходит без перезагрузки. */

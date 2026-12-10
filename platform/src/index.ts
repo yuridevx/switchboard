@@ -2,7 +2,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { errFields, fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, NAME, parsePass, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
 import { type Audience, type PlatformApi, ROUTES } from "./contract.ts";
-import { type Drop, type Env, fleetStub, log, machineStub } from "./env.ts";
+import { type Drop, type Env, fleetStub, health, log, machineStub } from "./env.ts";
 
 export { FleetObject } from "./fleet.ts";
 export { MachineObject } from "./machine.ts";
@@ -176,7 +176,7 @@ async function known(env: Env, fleet: string, go: () => Promise<Response>, machi
 async function route(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const parts = url.pathname.split("/").filter(Boolean);
-    if (url.pathname === ROUTES.health) return json({ ok: true, part: "platform", digest: env.DIGEST });
+    if (url.pathname === ROUTES.health) return health(env);
     if (url.pathname.startsWith(ROUTES.fleet) && parts.length === 2) return known(env, parts[1]!, () => fleetStub(env, parts[1]!).fetch(request));
     if (url.pathname.startsWith(ROUTES.machine) && parts.length === 3 && NAME.test(parts[2]!)) return known(env, parts[1]!, () => machineStub(env, parts[1]!, parts[2]!).fetch(request), parts[2]!);
     if (url.pathname === ROUTES.boot && request.method === "POST") {

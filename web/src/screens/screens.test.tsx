@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   alertsGet, alertsSet, answer, consent, createApi, fleetList, pricesSet, reposGet, reposSet, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
-  profileList, profileSync, profileView, ProxyRule, reachBot, reachDevices, reachSubscribe, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
+  profileList, profileSync, profileView, ProxyRule, reachBot, reachDevices, reachKey, reachRemove, reachSubscribe, revoke, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
@@ -19,7 +19,7 @@ import { dragRow, layRows } from "../test-drag.ts";
 import { pageDown, pageUp } from "../test-page.ts";
 import { barRows, columns } from "../lib/accounts.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
-import { deviceLabel, keyBytes, myPushDevices, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "../lib/push.ts";
+import { deviceLabel, keyBytes, myPushDevices, pushState, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "../lib/push.ts";
 import { byDay, dayWord, leftWord, limitName, resetWord } from "../lib/time.ts";
 import { SAY, sayWord } from "../lib/words.ts";
 import { BUILTIN, dropTarget, groupsOf, matches, projectOf, reorder, rowsOf, shift } from "../lib/work.ts";
@@ -139,6 +139,22 @@ describe("уведомления", () => {
       delete (navigator as { serviceWorker?: unknown }).serviceWorker;
     }
   });
+  it("пуши выключены при данном разрешении: открытие страницы читает только список устройств, ключ флота не спрашивает", async () => {
+    // чьё: находка совета о выкладке прода 10 дек.: при выключенных пушах каждое открытие страницы звало и reach.key
+    const api = ask(quiet());
+    const called = vi.spyOn(api, "call");
+    vi.stubGlobal("PushManager", class {});
+    vi.stubGlobal("Notification", { permission: "granted" });
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription: async () => null } }) } });
+    try {
+      await renewPush(api, "k1a2b3");
+      expect(called.mock.calls.map(([def]) => def)).toEqual([reachDevices]);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    }
+  });
   it("ключ флота сменился: подписка прежним ключом снята и сделана новым; тем же ключом — остаётся", async () => {
     // чьё: тикет 10 дек. («ключ VAPID сменён»): подписки прежним ключом служба пушей отвергает, устройство чинится само при открытии страницы
     const key = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
@@ -152,6 +168,73 @@ describe("уведомления", () => {
     expect(did).toEqual([]);
     expect((await subscriptionFor(manager(made(new Uint8Array(65).fill(4), "https://push.example/old")), key)).endpoint).toBe("https://push.example/new");
     expect(did).toEqual(["unsubscribe https://push.example/old", "subscribe"]);
+  });
+  it("переподписка сорвалась после снятия старой подписки: следующее открытие страницы подписывает устройство снова", async () => {
+    // чьё: находка совета о выкладке прода 10 дек.: старая подписка снята, новая не сделана — устройство оставалось «выключенным» до ручного «Включить»
+    const api = ask(quiet());
+    const key = (await api.call(reachKey, {})).key;
+    const made = (by: Uint8Array, endpoint: string) => ({ endpoint, options: { applicationServerKey: by.buffer }, getKey: () => new Uint8Array(24).fill(7).buffer, unsubscribe: async () => ((now = null), true) });
+    // подписка прежним ключом флота; запись устройства у службы на месте (мок ставит ей номер пропуска k1a2b3)
+    let now: ReturnType<typeof made> | null = made(new Uint8Array(65).fill(4), "https://fcm.googleapis.com/fcm/send/old");
+    let down = true;
+    const reg = { pushManager: { getSubscription: async () => now, subscribe: async (o: { applicationServerKey: Uint8Array }) => {
+      if (down) throw new Error("служба пушей не ответила");
+      return (now = made(o.applicationServerKey, "https://fcm.googleapis.com/fcm/send/fresh"));
+    } } };
+    vi.stubGlobal("PushManager", class {});
+    vi.stubGlobal("Notification", { permission: "granted" });
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => reg } });
+    try {
+      await api.call(reachSubscribe, { kind: "webpush", endpoint: "https://fcm.googleapis.com/fcm/send/old", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" });
+      await expect(renewPush(api, "k1a2b3")).rejects.toThrow("служба пушей не ответила");
+      expect(now).toBeNull();
+      expect(await pushState()).toBe("off");
+      down = false;
+      await renewPush(api, "k1a2b3");
+      expect(await pushState()).toBe("on");
+      expect(myPushDevices((await api.call(reachDevices, {})).devices, "k1a2b3").map((d) => d.kind)).toEqual(["webpush"]);
+      expect([...new Uint8Array(now!.options.applicationServerKey)]).toEqual([...keyBytes(key)]);
+    } finally {
+      vi.unstubAllGlobals();
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    }
+  });
+  it("браузер сменил адрес подписки: открытие страницы записывает у службы нынешний адрес, подписка остаётся как есть", async () => {
+    // чьё: находка совета о выкладке прода 10 дек.: сверка смотрела только, есть ли запись пропуска, — служба писала на прежний адрес до первого отказа службы пушей
+    const api = ask(quiet());
+    const key = (await api.call(reachKey, {})).key;
+    const unsubscribe = vi.fn(async () => true);
+    const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/b", options: { applicationServerKey: keyBytes(key).buffer }, getKey: () => new Uint8Array(24).fill(7).buffer, unsubscribe };
+    const subscribe = vi.fn();
+    vi.stubGlobal("PushManager", class {});
+    vi.stubGlobal("Notification", { permission: "granted" });
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription: async () => sub, subscribe } }) } });
+    try {
+      // запись пропуска k1a2b3 у службы — с прежним адресом
+      await api.call(reachSubscribe, { kind: "webpush", endpoint: "https://fcm.googleapis.com/fcm/send/a", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" });
+      await renewPush(api, "k1a2b3");
+      expect(myPushDevices((await api.call(reachDevices, {})).devices, "k1a2b3").map((d) => d.endpoint)).toEqual(["https://fcm.googleapis.com/fcm/send/b"]);
+      expect(unsubscribe).not.toHaveBeenCalled();
+      expect(subscribe).not.toHaveBeenCalled();
+      // адрес сошёлся — следующее открытие службе ничего не пишет
+      const wrote = vi.spyOn(api, "call");
+      await renewPush(api, "k1a2b3");
+      expect(wrote.mock.calls.filter(([def]) => def === reachSubscribe)).toHaveLength(0);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    }
+  });
+  it("браузер не называет ключ своей подписки: при сменённом ключе флота подписка остаётся как есть", async () => {
+    // чьё: код — сделана ли подписка прежним ключом, по такому браузеру не узнать; снимать её при каждой сверке — переподписка на каждое переподключение
+    const key = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
+    const unsubscribe = vi.fn(async () => true);
+    const subscribe = vi.fn();
+    const pm = { getSubscription: async () => ({ endpoint: "https://push.example/unnamed", options: {}, unsubscribe }), subscribe } as unknown as PushManager;
+    expect((await subscriptionFor(pm, key)).endpoint).toBe("https://push.example/unnamed");
+    expect(unsubscribe).not.toHaveBeenCalled();
+    expect(subscribe).not.toHaveBeenCalled();
   });
   it("мок принимает только настоящую подписку браузера: заглушка отвергнута", async () => {
     const api = ask(quiet());
@@ -738,20 +821,74 @@ describe("экраны в отрисовке", () => {
     }
   });
 
-  // чьё: решение разбора находки 10 дек. — убранный чужой браузер с действующим пропуском записывал себя снова при следующем открытии страницы
-  it("«Уведомления»: «Убрать» — у этого устройства и у чата Telegram, у браузера другого пропуска кнопки нет", async () => {
+  // чьё: находка совета о выкладке прода 10 дек. — служба отказала «Убрать», а подписка браузера уже была снята: карточка «Это устройство» показывала «включены» до перезагрузки
+  it("«Уведомления»: служба отказала «Убрать» у этого устройства — подписка браузера остаётся, карточка устройства говорит то же, что браузер", async () => {
     localStorage.setItem("sb2.key", "home:k1a2b3:0123456789abcdef0123");
-    // мок ставит новой записи номер пропуска k1a2b3; в списке уже есть браузер пропуска k4c5d6 и чат Telegram
-    // ответ мока идёт по часам теста: их двигает waitFor
-    let sent = false;
-    void apiModule.api.call(reachSubscribe, { kind: "webpush", endpoint: "https://fcm.googleapis.com/fcm/send/own", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" }).then(() => (sent = true));
-    await waitFor(() => expect(sent).toBe(true));
-    page(<Alerts />, "/settings/alerts");
-    const line = async (text: string) => within((await screen.findByText(text)).closest(".line") as HTMLElement);
-    expect((await line("это устройство")).queryAllByLabelText(/^Убрать/)).toHaveLength(1);
-    expect((await line("Telegram: Switchboard")).queryAllByLabelText(/^Убрать/)).toHaveLength(1);
-    expect((await line("Телефон, Chrome")).queryAllByLabelText(/^Убрать/)).toHaveLength(0);
-    expect(screen.getAllByLabelText(/^Убрать/)).toHaveLength(2);
+    const unsubscribe = vi.fn(async () => true);
+    const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/own", getKey: () => new Uint8Array(24).fill(7).buffer, unsubscribe };
+    vi.stubGlobal("PushManager", class {});
+    vi.stubGlobal("Notification", { permission: "granted" });
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription: async () => sub } }) } });
+    try {
+      let sent = false;
+      void apiModule.api.call(reachSubscribe, { kind: "webpush", endpoint: sub.endpoint, p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" }).then(() => (sent = true));
+      await waitFor(() => expect(sent).toBe(true));
+      const call = apiModule.api.call.bind(apiModule.api);
+      const refused = vi.fn();
+      vi.spyOn(apiModule.api, "call").mockImplementation(((def: unknown, i: unknown) => (def === reachRemove ? (refused(), Promise.reject(new Error("служба не ответила"))) : call(def as never, i as never))) as never);
+      page(<Alerts />, "/settings/alerts");
+      fireEvent.click(within((await screen.findByText("это устройство")).closest(".line") as HTMLElement).getByLabelText(/^Убрать/));
+      await waitFor(() => expect(refused).toHaveBeenCalledTimes(1));
+      expect(unsubscribe).not.toHaveBeenCalled();
+      expect(await pushState()).toBe("on");
+      expect(screen.getByText("Выключить")).toBeTruthy();
+      expect(screen.getByText("это устройство")).toBeTruthy();
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    }
+  });
+
+  // чьё: решение разбора находки 10 дек. — убранный чужой браузер с действующим пропуском записывал себя снова при следующем открытии страницы;
+  // находка совета о выкладке прода 10 дек. — без кнопки запись браузера, который больше не откроется, со страницы было не убрать
+  it("«Уведомления»: браузер другого пропуска убирается вместе с пропуском — записать себя снова ему нечем; пропуска уже нет — запись убирается сразу", async () => {
+    localStorage.setItem("sb2.key", "home:k1a2b3:0123456789abcdef0123");
+    // в списке мока — браузер пропуска k4c5d6 и чат Telegram; ответ мока идёт по часам теста: их двигает waitFor
+    const settled = async <T,>(p: Promise<T>) => { let done = false; void p.finally(() => (done = true)); await waitFor(() => expect(done).toBe(true)); return p; };
+    const called = vi.spyOn(apiModule.api, "call");
+    const did = () => called.mock.calls.filter(([def]) => def === revoke || def === reachRemove).map(([def, i]) => [(def as { name: string }).name, i]);
+    try {
+      page(<Alerts />, "/settings/alerts");
+      const foreign = () => within(screen.getByText("Телефон, Chrome").closest(".line") as HTMLElement).getByLabelText(/^Убрать/);
+      await screen.findByText("Телефон, Chrome");
+      expect(screen.getAllByLabelText(/^Убрать/)).toHaveLength(2);
+      fireEvent.click(foreign());
+      // до подтверждения ничего не отозвано и не убрано
+      fireEvent.click(await screen.findByText("Отозвать пропуск и убрать"));
+      await waitFor(() => expect(screen.queryByText("Телефон, Chrome")).toBeNull());
+      expect(did()).toEqual([["revoke", { kid: "k4c5d6" }], ["reach.remove", { device: "d1" }]]);
+      // тот браузер открывает страницу снова: с отозванным пропуском флот его запись не примет
+      expect((await settled(apiModule.api.call(passes, {}))).passes.some((p) => p.kid === "k4c5d6")).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+  // чьё: находка совета о выкладке прода 10 дек. — запись браузера, который больше не откроется, со страницы было не убрать
+  it("«Уведомления»: пропуск чужого браузера уже отозван — его запись убирается сразу, без вопроса", async () => {
+    localStorage.setItem("sb2.key", "home:k1a2b3:0123456789abcdef0123");
+    const settled = async <T,>(p: Promise<T>) => { let done = false; void p.finally(() => (done = true)); await waitFor(() => expect(done).toBe(true)); return p; };
+    await settled(apiModule.api.call(revoke, { kid: "k4c5d6" }));
+    const called = vi.spyOn(apiModule.api, "call");
+    try {
+      page(<Alerts />, "/settings/alerts");
+      fireEvent.click(within((await screen.findByText("Телефон, Chrome")).closest(".line") as HTMLElement).getByLabelText(/^Убрать/));
+      await waitFor(() => expect(screen.queryByText("Телефон, Chrome")).toBeNull());
+      expect(called.mock.calls.filter(([def]) => def === revoke)).toHaveLength(0);
+      expect(called.mock.calls.filter(([def]) => def === reachRemove).map(([, i]) => i)).toEqual([{ device: "d1" }]);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.) — правила замены читаются и пишутся у хозяина rewrite

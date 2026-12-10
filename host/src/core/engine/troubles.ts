@@ -50,7 +50,7 @@ const TROUBLES: Record<string, (m: Msg) => Line[]> = {
     const plugins = (m.plugin_errors ?? []) as Msg[];
     return [
       ...(mcp.length ? [{ level: "error" as const, msg: "sdk.init", word: "mcp_failed", why: `серверы инструментов не поднялись: ${mcp.join(", ")}` }] : []),
-      ...(plugins.length ? [{ level: "error" as const, msg: "sdk.init", word: "plugin_failed", why: `плагины не загрузились: ${plugins.map((p) => `${p.plugin}: ${p.type} — ${p.message}`).join(", ")}` }] : []),
+      ...(plugins.length ? [{ level: "error" as const, msg: "sdk.init", word: "plugin_failed", why: `плагины не загрузились: ${plugins.map((p) => `${p.plugin}: ${p.type} — ${first(p.message)}`).join(", ")}` }] : []),
     ];
   },
   "system:plugin_install": (m) => (m.status === "failed" ? [{ level: "error", msg: "sdk.plugin_install", why: `плагин не установился${m.name ? ` (${m.name})` : ""}${m.error ? `: ${first(m.error)}` : ""}` }] : []),
@@ -63,13 +63,13 @@ const TROUBLES: Record<string, (m: Msg) => Line[]> = {
     return [{ level: "warn", msg: "sdk.hook", why: `хук ${m.hook_name} не сработал${m.exit_code != null ? ` (код ${m.exit_code})` : ""}${said ? `: ${said}` : ""}` }];
   },
   "system:files_persisted"(m) {
-    const failed = ((m.failed ?? []) as Msg[]).map((f) => `${f.filename}: ${f.error}`);
+    const failed = ((m.failed ?? []) as Msg[]).map((f) => `${f.filename}: ${first(f.error)}`);
     return failed.length ? [{ level: "warn", msg: "sdk.files", why: `файлы не сохранились: ${failed.join(", ")}` }] : [];
   },
   "system:mirror_error": (m) => (m.error ? [{ level: "warn", msg: "sdk.mirror", why: `ошибка записи копии разговора: ${first(m.error)}` }] : []),
   /** Уведомление Claude высокой важности — его текст как есть: так приходит и сбой проверки цели, без причины. */
   "system:notification": (m) => (m.priority === "high" || m.priority === "immediate" ? [{ level: "warn", msg: "sdk.notification", why: String(m.text) }] : []),
-  "system:informational": (m) => (m.level === "warning" ? [{ level: "warn", msg: "sdk.warning", why: String(m.content) }] : []),
+  "system:informational": (m) => (m.level === "warning" ? [{ level: "warn", msg: "sdk.warning", why: first(m.content) }] : []),
   /** Повтор запроса — ход работы: причину даёт строка отказа провайдера. */
   "system:api_retry": (m) => [{ level: "info", msg: "sdk.api_retry", why: `попытка ${m.attempt} из ${m.max_retries}: ${m.error_status ?? "нет ответа"}, пауза ${m.retry_delay_ms / 1000} с` }],
 };

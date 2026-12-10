@@ -33,7 +33,10 @@ export function PushBar() {
   useEffect(() => {
     if (isMock) return;
     void pushState().then(setState);
-    void renewPush(api, parsePass(keyStore.get())?.kid ?? "").catch((e) => notifications.show({ title: "Уведомления этого устройства не записаны", message: sayError(e), color: "red", autoClose: 7000 }));
+    // сверка может вернуть подписку устройству, оставшемуся без неё, — состояние после неё читается заново
+    void renewPush(api, parsePass(keyStore.get())?.kid ?? "")
+      .catch((e) => notifications.show({ title: "Уведомления этого устройства не записаны", message: sayError(e), color: "red", autoClose: 7000 }))
+      .then(pushState).then(setState);
   }, []);
   if (state !== "off" || hidden) return null;
   return (

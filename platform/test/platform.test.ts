@@ -317,6 +317,17 @@ describe("кто пришёл и что может", () => {
     expect(await api.who(await redeem(made.invite))).toMatchObject({ person: YURI, admin: true });
     expect(await (await SELF.fetch("https://p.test/health")).json()).toEqual({ ok: true, part: "platform", digest: "d1" });
   });
+
+  // чьё: факт — выкладка прода 10 дек. (прогон 48571398210): Worker называл новый отпечаток, а объект флота ещё 5,5 мин отвечал прежним кодом
+  it("объект флота и объект машины называют отпечаток своего кода по своему адресу; машины нет во флоте — 404", async () => {
+    const fleet = newFleet();
+    const admin = await boot(fleet);
+    await pass(fleet, admin, "@laptop");
+    const said = { ok: true, part: "platform", digest: "d1" };
+    expect(await (await SELF.fetch(`https://p.test/f/${fleet}`)).json()).toEqual(said);
+    expect(await (await SELF.fetch(`https://p.test/m/${fleet}/laptop`)).json()).toEqual(said);
+    expect((await SELF.fetch(`https://p.test/m/${fleet}/ghost`)).status).toBe(404);
+  });
 });
 
 describe("доставка", () => {
