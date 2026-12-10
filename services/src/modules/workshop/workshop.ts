@@ -100,11 +100,21 @@ async function shop(ctx: Ctx, named?: string): Promise<string> {
   return p.id;
 }
 
+/** Сохранённое определение проекта — единственное место, где его читают; нет — null. Форма определения меняется вместе с кодом, а
+ *  кодовых миграций нет: запись прежней формы — отказ словом, проект переводят повторным применением. */
+async function saved(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied } | null> {
+  const row = await db(env, fleet, project).first<Applied>("SELECT repo, sha, at, json FROM def WHERE one = 1");
+  if (!row) return null;
+  const parsed = WorkshopDef.safeParse(JSON.parse(row.json));
+  if (parsed.success) return { def: parsed.data, row };
+  const at = parsed.error.issues[0]!;
+  throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project, repo}`);
+}
 /** Применённое определение проекта; не применено — отказ. */
 async function applied(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied }> {
-  const row = await db(env, fleet, project).first<Applied>("SELECT repo, sha, at, json FROM def WHERE one = 1");
-  if (!row) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project, repo}`);
-  return { def: JSON.parse(row.json) as WorkshopDef, row };
+  const got = await saved(env, fleet, project);
+  if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project, repo}`);
+  return got;
 }
 
 /** Проверка определения целиком: каждая ошибка — с путём к месту. open — открытые тикеты по доскам: доску с ними убрать нельзя. */
@@ -203,6 +213,17 @@ function notesOf(i: { title?: string; gist?: string; ready?: string; line?: stri
 }
 
 const sessionsOf = (w: Pick<Outside, "platform">, fleet: string): Promise<SessionRow[]> => within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии");
+/** Чья сессия: работник роли — сессия с позывным работника И проектом этой мастерской. Сессия с тем же позывным в другом проекте или без
+ *  проекта работником не бывает: её не останавливают, не будят и строкой роли не показывают. Правило одно — здесь; через него идут применение,
+ *  побудка, панель и «держатель — работник роли». */
+const ours = (project: string, s: SessionRow | undefined): boolean => s?.spec.project === project;
+/** Роль сессии в мастерской проекта; чужая сессия и сессия вне ролей — undefined. */
+const roleIn = (def: WorkshopDef, project: string, s: SessionRow | undefined): string | undefined => (s && ours(project, s) ? roleOf(def.roles, s.callsign) : undefined);
+/** Позывной работника занят чужой сессией — причина словами; свободен или у своей — undefined. */
+function taken(project: string, sessions: SessionRow[], callsign: string): string | undefined {
+  const s = sessions.find((x) => x.callsign === callsign);
+  return !s || ours(project, s) ? undefined : `позывной занят сессией ${s.spec.project ? `проекта ${s.spec.project}` : "без проекта"}: смените имя роли`;
+}
 const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
 const said = (w: Pick<Outside, "platform">, fleet: string, trace?: string) => changed({ platform: w.platform, fleet, trace }, NAME);
 const cut = (text: string, max = SAID) => (text.length > max ? `${text.slice(0, max)}…` : text);
@@ -263,14 +284,19 @@ async function keyed(d: Db, key: string, f: Fresh, now: number): Promise<{ t: St
 
 /* ===== Будильники роли ===== */
 
-/** Работник роли: имя, позывной на машине роли и строка его сессии в картине флота — нет строки, значит сессии сейчас нет. */
-type Worker = { name: string; callsign: string; row?: SessionRow };
-const workersOf = (role: string, r: RoleDef, sessions: SessionRow[]): Worker[] =>
-  roleSessions(role, r).map((callsign) => ({ name: sessionName(callsign), callsign, row: sessions.find((s) => s.callsign === callsign) }));
+/** Работник роли: имя, позывной на машине роли и строка его сессии в картине флота — нет строки, значит сессии сейчас нет.
+ *  taken — позывной занят чужой сессией: работника нет и открыть его нельзя. */
+type Worker = { name: string; callsign: string; row?: SessionRow; taken?: string };
+const workersOf = (project: string, role: string, r: RoleDef, sessions: SessionRow[]): Worker[] =>
+  roleSessions(role, r).map((callsign) => {
+    const row = sessions.find((s) => s.callsign === callsign), why = taken(project, sessions, callsign);
+    return { name: sessionName(callsign), callsign, ...(row && ours(project, row) ? { row } : {}), ...(why ? { taken: why } : {}) };
+  });
 /** Свободен — ход не идёт: такого будят первым. */
 const free = (x: Worker) => x.row?.state === "idle";
-/** Кого будить событием роли: свободного; все заняты — первого живого: побудка дождётся конца его хода; сессий нет — первого, машина его откроет. */
-const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => x.row && x.row.state !== "failed" && x.row.state !== "stopped") ?? workers[0]!;
+/** Кого будить событием роли: свободного; все заняты — первого живого: побудка дождётся конца его хода; сессий нет — первого, чей позывной
+ *  не занят чужой сессией: машина его откроет. */
+const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => x.row && x.row.state !== "failed" && x.row.state !== "stopped") ?? workers.find((x) => !x.taken) ?? workers[0]!;
 
 type Seen = { line: number; ticket: number };
 /** Что сказать работнику сверх события: новое на досках его роли с прошлой побудки роли (boards) и новые строки тикетов, которые он держит.
@@ -329,10 +355,11 @@ async function stalled(d: Db, project: string, serial: string): Promise<string[]
 }
 
 /** Побудка работника: строки сводки — одним запросом его машине; ушла — отметки «сказано» ложатся, в историю флота — строка «wake».
- *  Машина отказала — отметки не ложатся: новое останется новым для следующей побудки. Ответ — причина отказа или ничего. */
+ *  Машина отказала — отметки не ложатся: новое останется новым для следующей побудки. Позывной занят чужой сессией — запроса машине нет:
+ *  она адресует побудку по имени и отдала бы текст чужой сессии. Ответ — причина отказа или ничего. */
 async function wake(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, me: Worker, lines: string[], marks: Op[], source: string, trace: string): Promise<string | undefined> {
-  const r = await ask(w, fleet, trace, WORKSHOP, { type: "role.wake", to: def.roles[role]!.at, name: me.name, spec: openSpec(me.name, project, def.roles[role]!), text: lines.join("\n") });
   const data = { project, role, worker: me.callsign, source, lines: lines.length };
+  const r = me.taken ? { ok: false as const, why: me.taken } : await ask(w, fleet, trace, WORKSHOP, { type: "role.wake", to: def.roles[role]!.at, name: me.name, spec: openSpec(me.name, project, def.roles[role]!), text: lines.join("\n") });
   if (!r.ok) {
     w.log.warn("работник роли не разбужен", { module: NAME, fleet, project, role, callsign: me.callsign, why: r.why });
     await history(env, w, fleet, { msg: "wake", kind: "failed", who: me.callsign, text: r.why, data });
@@ -346,7 +373,7 @@ async function wake(env: Env, w: Outside, fleet: string, project: string, def: W
 /** Событие будит роль: работник — названный (держатель тикета, пинок себе) либо один свободный; в сводке — событие, новое на досках роли (занятому названному — нет)
  *  и новые строки его тикетов. Сказать нечего — побудки нет. Ответ — кого разбудили. */
 async function rouse(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, o: { source: string; events: string[]; to?: string; sessions: SessionRow[]; trace: string }): Promise<{ to?: string; failed?: string }> {
-  const workers = workersOf(role, def.roles[role]!, o.sessions);
+  const workers = workersOf(project, role, def.roles[role]!, o.sessions);
   const named = workers.find((x) => x.callsign === o.to);
   const me = named ?? pick(workers);
   const d = db(env, fleet, project);
@@ -359,10 +386,7 @@ async function rouse(env: Env, w: Outside, fleet: string, project: string, def: 
 }
 
 /** Применённое определение проекта; не применено — null. */
-async function defOf(env: Env, fleet: string, project: string): Promise<WorkshopDef | null> {
-  const row = await db(env, fleet, project).first<Applied>("SELECT repo, sha, at, json FROM def WHERE one = 1");
-  return row ? (JSON.parse(row.json) as WorkshopDef) : null;
-}
+const defOf = async (env: Env, fleet: string, project: string): Promise<WorkshopDef | null> => (await saved(env, fleet, project))?.def ?? null;
 /** Мастерская проекта, если проект ведёт она и определение применено; иначе null. */
 const live = async (env: Env, w: Pick<Outside, "platform">, fleet: string, project: string): Promise<WorkshopDef | null> =>
   (await projects(w, fleet)).find((p) => p.id === project)?.system === "workshop" ? defOf(env, fleet, project) : null;
@@ -371,11 +395,17 @@ const live = async (env: Env, w: Pick<Outside, "platform">, fleet: string, proje
 // досках роли. Сказать нечего — такт тихий: ни запроса машине, ни хода модели
 on(TICK, async (env, fleet, input, w) => {
   const { project, role } = input as { project: string; role: string };
-  const def = await live(env, w, fleet, project);
+  let def: WorkshopDef | null;
+  try {
+    def = await live(env, w, fleet, project);
+  } catch (e) {
+    if (!(e instanceof Refusal)) throw e;
+    return w.log.warn("такт роли не прошёл", { module: NAME, fleet, project, role, ...errFields(e) });
+  }
   if (!def?.roles[role]) return w.log.warn("роли такта нет в определении мастерской", { module: NAME, fleet, project, role });
   const d = db(env, fleet, project), trace = newId("t");
   let told = false;
-  for (const me of workersOf(role, def.roles[role], await crew(env, w, fleet, project, trace)).filter(free)) {
+  for (const me of workersOf(project, role, def.roles[role], await crew(env, w, fleet, project, trace)).filter(free)) {
     const news = await digest(d, project, def, role, me, !told);
     const idle = me.row?.serial ? await stalled(d, project, me.row.serial) : [];
     if (!idle.length && !news.board.length) continue;
@@ -393,8 +423,8 @@ async function kicked(env: Env, w: Outside, fleet: string, k: Kick, trace: strin
   let to = k.to;
   if (!to && k.ticket) {
     const holder = (await db(env, fleet, k.project).first<{ holder: string | null }>("SELECT holder FROM tickets WHERE n = ? AND state = 'taken'", parse(k.ticket).n))?.holder;
-    const callsign = sessions.find((s) => s.serial === holder)?.callsign;
-    if (callsign && roleOf(def.roles, callsign) === k.role) to = callsign;
+    const row = sessions.find((s) => s.serial === holder);
+    if (roleIn(def, k.project, row) === k.role) to = row!.callsign;
   }
   const line = k.to === k.by ? `— ты просила разбудить: ${k.text}` : `— пинок от ${k.by}${k.ticket ? ` о ${k.ticket}` : ""}: ${k.text}`;
   const r = await rouse(env, w, fleet, k.project, def, k.role, { source: "kick", events: [line], to, sessions, trace });
@@ -424,7 +454,7 @@ async function linked(env: Env, w: Outside, fleet: string, project: string, def:
     await history(env, w, fleet, { msg: "ticket", kind: "fact", who: WORKSHOP, text: o.text, data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: WORKSHOP, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}) } });
   const sessions = await sessionsOf(w, fleet);
   for (const holder of new Set(hit.map((t) => t.holder))) {
-    const to = sessions.find((s) => s.serial === holder)?.callsign, role = to ? roleOf(def.roles, to) : undefined;
+    const row = sessions.find((s) => s.serial === holder), to = row?.callsign, role = roleIn(def, project, row);
     // событие запроса на слияние будит роль, которая назвала этот будильник; строка в тикете остаётся при любом ответе
     if (!to || !role || (o.pr && !def.roles[role]!.wake?.pr)) continue;
     await rouse(env, w, fleet, project, def, role, { source: o.source, events: [], to, sessions, trace: o.trace });
@@ -438,7 +468,12 @@ const PR_WORD = { merged: "слит", closed: "закрыт без слияни�
  *  побудка их держателей. «Слит» и «закрыт» — исход: тикет запроса больше не ждёт. */
 export async function prEvent(env: Env, w: Outside, fleet: string, e: PrEvent, trace: string): Promise<void> {
   for (const p of await projects(w, fleet)) {
-    const def = p.system === "workshop" ? await defOf(env, fleet, p.id) : null;
+    // определение прежней формы у одного проекта событие остальным не срывает
+    const def = p.system === "workshop" ? await defOf(env, fleet, p.id).catch((x: unknown) => {
+      if (!(x instanceof Refusal)) throw x;
+      w.log.warn("событие запроса на слияние не дошло до мастерской", { module: NAME, fleet, project: p.id, ...errFields(x) });
+      return null;
+    }) : null;
     if (!def) continue;
     const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}${e.outcome === "merged" ? " — тикет можно закрыть: сделано" : ""}`;
     await linked(env, w, fleet, p.id, def, { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { word: e.outcome }), source: "pr", pr: true, trace });
@@ -479,8 +514,8 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
   const id = idOf(e.project, t.n);
   await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: e.by, text: first, data: { ticket: id, project: e.project, board: t.board, state: t.state, by: e.by, key: e.key, count: t.count, ...(t.holder ? { holder: t.holder } : {}) } });
   // тикет ключа уже держат — событие идёт держателю строкой его тикета; свободный и новый — роли: новым на доске
-  const holder = sessions.find((s) => s.serial === t.holder)?.callsign, mine = holder ? roleOf(def.roles, holder) : undefined;
-  await rouse(env, w, fleet, e.project, def, mine ?? role, { source: "hook", events: [], ...(mine ? { to: holder } : {}), sessions, trace: e.trace });
+  const holder = sessions.find((s) => s.serial === t.holder), mine = roleIn(def, e.project, holder);
+  await rouse(env, w, fleet, e.project, def, mine ?? role, { source: "hook", events: [], ...(mine ? { to: holder!.callsign } : {}), sessions, trace: e.trace });
   await said(w, fleet, e.trace);
   return { id };
 }
@@ -513,7 +548,12 @@ export const workshop: Module = {
       const open = Object.fromEntries((await d.all<{ board: string; c: number }>("SELECT board, count(*) AS c FROM tickets WHERE state <> 'closed' GROUP BY board")).map((r) => [r.board, r.c]));
       const machines = new Map((await within(ctx.platform.machines(ctx.fleet), CALL_MS, "платформа не назвала машины")).map((m) => [m.name, canReach(ctx.who, m.name)]));
       const def = check(got.text, project, open, { repos, machines });
-      const was = await d.first<Applied>("SELECT repo, sha, at, json FROM def WHERE one = 1");
+      // прежнее определение прежней формы считается отсутствующим: останавливать по нему некого
+      const was = await saved(ctx.env, ctx.fleet, project).catch((e: unknown) => {
+        if (!(e instanceof Refusal) || e.word !== "old_workshop") throw e;
+        ctx.log.warn("прежнее определение мастерской — прежней формы: применяется как первое", { module: NAME, fleet: ctx.fleet, project, why: e.why });
+        return null;
+      });
       const now = Date.now();
       await d.run(
         "INSERT INTO def (one, repo, sha, at, by, json) VALUES (1, ?1, ?2, ?3, ?4, ?5) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5",
@@ -521,13 +561,15 @@ export const workshop: Module = {
       );
       await schedule(ctx.env, ctx.fleet, project, def, now);
       // работники ролей: кого нет — открываются; сессии ролей, убранных из определения, и лишние по числу — останавливаются, их тикеты
-      // снова свободны: остановленного работника без роли никто не разбудит. Не открылась — причина в ответе: работника откроет его первая побудка
+      // снова свободны: остановленного работника без роли никто не разбудит. Не открылась — причина в ответе: работника откроет его первая побудка.
+      // Позывной занят сессией другого проекта — её не трогаем и работника не открываем: причина в ответе, остальные роли применяются
       const all = (x: WorkshopDef) => Object.entries(x.roles).flatMap(([role, r]) => roleSessions(role, r).map((callsign) => ({ callsign, role, r })));
-      const want = all(def), have = new Map((await sessionsOf(ctx, ctx.fleet)).map((s) => [s.callsign, s.serial]));
+      const sessions = await sessionsOf(ctx, ctx.fleet);
+      const want = all(def), have = new Map(sessions.filter((s) => ours(project, s)).map((s) => [s.callsign, s.serial]));
       const toMachine = (frame: Record<string, unknown> & { type: string; to: string }) => ask(ctx, ctx.fleet, ctx.trace, WORKSHOP, frame);
       const closed: string[] = [], opened: string[] = [], failed: { worker: string; why: string }[] = [];
       const left = new Map<string, string>();
-      for (const { callsign, role } of was ? all(JSON.parse(was.json) as WorkshopDef) : []) {
+      for (const { callsign, role } of was ? all(was.def) : []) {
         if (!have.has(callsign) || want.some((x) => x.callsign === callsign)) continue;
         left.set(have.get(callsign)!, def.roles[role] ? "держатель ушёл: работник лишний по числу роли" : "держатель ушёл: роль убрана из определения");
         const r = await toMachine({ type: "session.stop", to: callsign });
@@ -538,6 +580,8 @@ export const workshop: Module = {
         await release(ctx.env, outside(ctx), ctx.fleet, project, (await d.all<Pick<Stored, "n" | "board" | "holder" | "rev">>("SELECT n, board, holder, rev FROM tickets WHERE state = 'taken'")).flatMap((t) => (left.has(t.holder!) ? [{ ...t, text: left.get(t.holder!)! }] : [])), ctx.trace);
       for (const { callsign, r } of want) {
         if (have.has(callsign)) continue;
+        const why = taken(project, sessions, callsign);
+        if (why) { failed.push({ worker: callsign, why }); continue; }
         const got = await toMachine({ type: "session.open", to: r.at, mkdir: true, spec: openSpec(sessionName(callsign), project, r) });
         if (got.ok) opened.push(callsign);
         else failed.push({ worker: callsign, why: got.why });
@@ -639,7 +683,7 @@ export const workshop: Module = {
       const mine = was.holder !== null && was.holder === me.holder;
       // чужой взятый тикет возвращают на доску, переписывают и закрывают человек и роль-хозяин доски
       const over = () => {
-        if (was.state === "taken" && !mine && !me.human && roleOf(def.roles, me.addr) !== def.boards[was.board]?.owner)
+        if (was.state === "taken" && !mine && !me.human && roleIn(def, project, sessions.find((s) => s.callsign === me.addr)) !== def.boards[was.board]?.owner)
           throw new Refusal("not_yours", `тикет ${id} держит ${holderName(was.holder!, sessions)}: вернуть на доску, переписать и закрыть чужой тикет может человек и роль-хозяин доски (${def.boards[was.board]?.owner})`);
       };
       const why = (act: string) => need(i.line, `${act} — со строкой line: кто решил и почему`);
@@ -773,11 +817,11 @@ export const workshop: Module = {
       });
       // строка на работника роли; у роли без единой сессии — строка «сессии нет»: одна роль, без позывного
       const workers = Object.entries(def.roles).flatMap(([role, r]): PanelRow[] => {
-        const have = workersOf(role, r, sessions).flatMap((x) => (x.row ? [row(x.row, role)] : []));
+        const have = workersOf(project, role, r, sessions).flatMap((x) => (x.row ? [row(x.row, role)] : []));
         return have.length ? have : [{ role, tickets: [] }];
       });
       // сессия вне ролей видна, когда держит тикет: кто что делает, а не список сессий проекта
-      const others = sessions.filter((s) => !roleOf(def.roles, s.callsign) && held.some((t) => t.holder === s.serial)).map((s) => row(s));
+      const others = sessions.filter((s) => !roleIn(def, project, s) && held.some((t) => t.holder === s.serial)).map((s) => row(s));
       return { project, workers: [...workers, ...others] };
     }),
 

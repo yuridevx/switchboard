@@ -3,7 +3,7 @@
 // и «метки несведённой правки» — чьё: дизайн «память проекта — папка в git», раздел «Запись сессии».
 import { describe, expect, test } from "vitest";
 import { figure } from "./figure.ts";
-import { check, layout, type Entry, type Verdict, type Write } from "./index.ts";
+import { check, home, layout, type Entry, type Verdict, type Write } from "./index.ts";
 import { siteNotes } from "./site.ts";
 
 const PIC = `<svg viewBox="0 0 360 200"><g data-tip="Удар идёт первым кадром боя."><text>удар</text></g></svg>`;
@@ -42,6 +42,15 @@ describe("раскладка папки памяти", () => {
     expect(layout("CLAUDE.md")).toEqual({ kind: "instructions" });
     expect(layout("factory.json")).toEqual({ kind: "definition" });
     expect(["README.md", "memory/pic.png", "memory/fight/CLAUDE.txt", "skills/SKILL.md", "docs/a.md"].map((p) => layout(p).kind)).toEqual(["other", "other", "other", "other", "other"]);
+  });
+
+  test("папки памяти проекта по его адресу: репозиторий, общая папка флота и папка проекта (чьё: дизайн «Память проекта — папка в git»: адрес проекта — «репозиторий/папка», общая папка флота — соседняя подпапка)", () => {
+    expect(home("team/profiles/ops")).toEqual({ repo: "team/profiles", roots: ["fleet", "ops"] });
+    expect(home("team/profiles/ops/night")).toEqual({ repo: "team/profiles", roots: ["fleet", "ops/night"] });
+    // проект в корне своего репозитория; проект, чья папка — сама общая
+    expect(home("team/site")).toEqual({ repo: "team/site", roots: ["fleet", ""] });
+    expect(home("team/profiles/fleet")).toEqual({ repo: "team/profiles", roots: ["fleet"] });
+    expect([home(""), home("team")]).toEqual([null, null]);
   });
 });
 

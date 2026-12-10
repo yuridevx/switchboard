@@ -1,8 +1,9 @@
-// GitHub: приложение флота и токен на один репозиторий на час — для кусочков профилей. Ключ приложения — только в записях модуля; токенов модуль не хранит.
+// GitHub: приложение флота и токен на один репозиторий на час — для кусочков профилей. Ключ приложения — только в записях модуля; токенов модуль не хранит:
+// токен чтения живёт в памяти экземпляра Worker до своего срока, в записи и хранилище не идёт.
 // Приложение подписано на события своих репозиториев: секрет подписи лежит здесь же, подпись сверяет и событие разбирает этот модуль —
 // второго владельца секретов и формата GitHub нет.
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
-import { CALL_MS, changedWhat, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
+import { CALL_MS, changedWhat, memoryPushed, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 
@@ -26,20 +27,25 @@ const REPO = /^[A-Za-z0-9-]+\/(?!\.\.?$)[\w.-]+$/;
 const ORG = /^[A-Za-z0-9-]+$/;
 const CODE = /^[\w-]+$/;
 
-/** Запрос к API с пределом. Тело читается здесь же: обрыв на нём — тот же отказ, что обрыв на запросе. */
-async function api(ctx: Net, method: "GET" | "POST", path: string, auth?: string, body?: object, etag?: string): Promise<Answer> {
-  const headers: Record<string, string> = { "user-agent": "switchboard-github", accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
-  if (auth) headers.authorization = auth;
+/** Запрос к API с пределом. Тело читается здесь же (read): обрыв на нём — тот же отказ, что обрыв на запросе. */
+async function send<T>(ctx: Net, method: "GET" | "POST", path: string, o: { auth?: string; body?: object; etag?: string; accept?: string }, read: (r: Response) => Promise<T>): Promise<{ r: Response; got: T }> {
+  const headers: Record<string, string> = { "user-agent": "switchboard-github", accept: o.accept ?? "application/vnd.github+json", "x-github-api-version": "2022-11-28" };
+  if (o.auth) headers.authorization = o.auth;
   // условный запрос: ответ «не изменилось» (304) в предел запросов GitHub не идёт
-  if (etag) headers["if-none-match"] = etag;
-  if (body) headers["content-type"] = "application/json";
+  if (o.etag) headers["if-none-match"] = o.etag;
+  if (o.body) headers["content-type"] = "application/json";
   try {
     // адрес API GitHub: по умолчанию — сам GitHub; GITHUB_API — другой сервер с тем же API
-    const r = await ctx.fetch(`${(ctx.env.GITHUB_API ?? "https://api.github.com").replace(/\/+$/, "")}${path}`, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(CALL_MS) });
-    return { ok: r.ok, status: r.status, text: await r.text(), ...(r.headers.get("etag") ? { etag: r.headers.get("etag")! } : {}) };
+    const r = await ctx.fetch(`${(ctx.env.GITHUB_API ?? "https://api.github.com").replace(/\/+$/, "")}${path}`, { method, headers, body: o.body && JSON.stringify(o.body), signal: AbortSignal.timeout(CALL_MS) });
+    return { r, got: await read(r) };
   } catch (e) {
     throw new Refusal("github_failed", `GitHub недоступен: ${e}`);
   }
+}
+
+async function api(ctx: Net, method: "GET" | "POST", path: string, auth?: string, body?: object, etag?: string): Promise<Answer> {
+  const { r, got } = await send(ctx, method, path, { auth, body, etag }, (x) => x.text());
+  return { ok: r.ok, status: r.status, text: got, ...(r.headers.get("etag") ? { etag: r.headers.get("etag")! } : {}) };
 }
 
 function json<T>({ ok, status, text }: Answer): T {
@@ -115,15 +121,26 @@ export async function received(env: Env, fleet: string, headers: Headers, raw: s
   return null;
 }
 
+/** Токены чтения в памяти экземпляра Worker: флот, репозиторий и права → токен и его срок. GitHub даёт токен на час — до срока им читает
+ *  каждый файл, а не выпускает свой: установка и выпуск — два запроса из предела приложения на файл. Срок называет GitHub; новый экземпляр
+ *  выпускает свой токен; замена приложения флота память чистит. */
+const held = new Map<string, { token: string; until: number }>();
+/** Запас до срока токена: запрос, начатый с ним, успевает кончиться. */
+const SPARE_MS = 60_000;
+
 /** Токен чтения одного репозитория на час. Приложение флота должно быть допущено к репозиторию. */
 async function reader(ctx: Net, repo: string, permissions: Record<string, "read">): Promise<string> {
   if (!REPO.test(repo)) throw new Refusal("bad_input", "repo — не вида владелец/имя");
+  const key = `${ctx.fleet}\n${repo}\n${JSON.stringify(permissions)}`, have = held.get(key);
+  if (have && have.until > Date.now()) return have.token;
   const app = await readApp(ctx);
   if (!app) throw new Refusal("no_app", "приложения ещё нет: github.setup не делали");
   const auth = jwt(app);
   const found = await api(ctx, "GET", `/repos/${repo}/installation`, auth);
   if (found.status === 404) throw new Refusal("not_installed", `приложение не допущено к ${repo}: ${installUrl(app.slug)}`);
-  return (await issue(ctx, json<{ id: number }>(found).id, auth, { repositories: [repo.split("/")[1]], permissions })).token;
+  const { token, expires_at } = await issue(ctx, json<{ id: number }>(found).id, auth, { repositories: [repo.split("/")[1]], permissions });
+  held.set(key, { token, until: Date.parse(expires_at) - SPARE_MS });
+  return token;
 }
 
 /** Файл репозитория на голове его основной ветки — соседнему модулю служб: текст и коммит, с которого он прочитан.
@@ -135,6 +152,23 @@ export async function file(ctx: Net, repo: string, path: string): Promise<{ text
   if (got.status === 404) throw new Refusal("no_file", `в ${repo} нет файла ${path}`);
   const { content, encoding } = json<{ content: string; encoding?: string }>(got);
   return { text: Buffer.from(content, encoding === "base64" ? "base64" : "utf8").toString("utf8"), commit: head.sha };
+}
+
+/** Первый из названных файлов, который есть на голове основной ветки репозитория, — соседнему модулю служб: его путь и байты как в git
+ *  (страница, картинка). Читается в момент вопроса: голову ветки называет сам GitHub, отдельного запроса о ней нет. Ни одного нет — null;
+ *  папка под таким путём — не файл. etag — отпечаток содержимого, который назвал GitHub (нет — пустая строка). Спросивший называет отпечаток,
+ *  который у него уже есть: файл тот же — GitHub отвечает «не изменилось», в предел запросов это не идёт, и body — null. */
+export async function bytes(ctx: Net, repo: string, paths: string[], etag?: string): Promise<{ path: string; etag: string; body: Uint8Array | null } | null> {
+  const auth = `token ${await reader(ctx, repo, { contents: "read" })}`;
+  for (const path of paths) {
+    const { r, got } = await send(ctx, "GET", `/repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}`, { auth, accept: "application/vnd.github.raw+json", etag }, async (x) => new Uint8Array(await x.arrayBuffer()));
+    if (r.status === 304) return { path, etag: etag!, body: null };
+    if (r.status === 404) continue;
+    if (!r.ok) throw new Refusal("github_failed", `GitHub ответил ${r.status}`);
+    // на путь папки GitHub отвечает её списком (JSON), а не содержимым
+    if ((r.headers.get("content-type") ?? "").includes("raw")) return { path, etag: r.headers.get("etag") ?? "", body: got };
+  }
+  return null;
 }
 
 /** Слит ли PR репозитория — соседнему модулю служб: читается у GitHub в момент вопроса. PR с таким номером нет — no_pr. */
@@ -161,6 +195,13 @@ export const github: Module = {
     handle(reposSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO repos (one, list) VALUES (1, ?)", JSON.stringify(i.repos));
       await changed(ctx, NAME, changedWhat("repos"));
+      return {};
+    }),
+
+    /** Машина отправила коммит в ветку памяти: машины флота узнают кадром «изменилось» и получают ветку. Коммита служба не хранит. */
+    handle(memoryPushed, async (i, ctx) => {
+      ctx.log.info("память: новый коммит", { repo: i.repo, commit: i.commit, project: i.project, by: i.by, paths: i.paths.length, fixed: i.fixed.length, dropped: i.dropped.length, asked: i.asked.length, broken: i.broken.length, ...(i.word ? { word: i.word.who } : {}) });
+      await changed(ctx, NAME, changedWhat("memory", i.repo));
       return {};
     }),
 
@@ -195,6 +236,8 @@ export const github: Module = {
         ["DELETE FROM hook"],
         ...(webhook_secret ? [["INSERT INTO hook (one, secret) VALUES (1, ?)", webhook_secret] satisfies Op] : []),
       ]);
+      // токены прежнего приложения в памяти экземпляра — не этого приложения
+      for (const key of [...held.keys()]) if (key.startsWith(ctx.fleet + "\n")) held.delete(key);
       await changed(ctx, NAME);
       ctx.log.info("приложение GitHub заведено", { from: ctx.who.addr, app: id, slug, replaced: !!had });
       return { installed: true, url: installUrl(slug) };

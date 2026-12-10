@@ -4,5 +4,6 @@
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts" },
+  "dependencies": { "marked": "16.4.2" },
   "devDependencies": { "@types/node": "24.19.2" }
 }

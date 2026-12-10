@@ -3,11 +3,16 @@
 // по ней Worker отдаёт сайт, не зная флота) и своя база SQLite (таблицы страницы, комментарии и метки панели). Содержимое файлов держит служба файлов.
 // У сайта бывает много страниц: комментарий и метка «просмотрено» помнят свою страницу — путь файла на сайте.
 // Входа у сайта нет: адрес с секретом знает тот, у кого ссылка; адрес, названный вручную, открыт каждому.
-import { CALL_MS, DOCS_SITE, kindOf, MAX_FRAME, newId, type Note, Refusal, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb } from "@sb/protocol";
+// У сайта два источника файлов: список «путь → хэш» выкладки и папки проекта в git — оттуда файл читается в момент запроса, копии нет:
+// записал файл в git — сайт уже новый. Из git идут сайт записей проекта (страница записи рисуется из её файла .md) и сайт из папки
+// sites/<имя> проекта.
+import { FLEET, home, layout, page as recordPage } from "@memory/core";
+import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records, type Db } from "../../records.ts";
-import { raise, worked } from "../factory/contract.ts";
+import { folder, raise, worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
+import { bytes } from "../github/contract.ts";
 import { siteNotes } from "../page/contract.ts";
 
 const NAME = "sites";
@@ -32,6 +37,9 @@ export type Site = {
   comments: boolean; marks: boolean; feedback?: string;
   /** by — сессия, положившая страницу документа: ей идут комментарии к этой странице */
   files: Record<string, { hash: string; size: number; by?: string }>;
+  /** источник git: репозиторий и папки в нём, из которых сайту разрешено читать, — папка проекта и общая папка флота, как у рабочей
+   *  копии сессии; файл ищется в них по порядку. Хозяин адреса — определение проекта: запись сверяется с ним при запросе адреса сайта */
+  git?: { repo: string; folders: string[] };
   /** замечания выкладки, которые стоят: «страница|признак|блок» → сколько выкладок подряд; исправленное из записи уходит */
   stays?: Record<string, number>;
 };
@@ -129,6 +137,8 @@ async function submit(env: Env, w: Outside, label: string, s: Site, url: string)
   if (!s.project) throw new Refusal("no_project", `сайт ${s.name} выложила сессия без проекта: тикет завести негде — выложите сайт из сессии проекта`);
   // у страницы документа свой автор — сессия, положившая её версию; у остальных страниц адресат один на сайт
   const toOf = (page: string) => s.files[page]?.by ?? s.feedback ?? s.callsign;
+  // у сайта из git выложившей сессии нет: кому идут комментарии, называет запись сайта
+  if (rows.some((r) => !toOf(r.page))) throw new Refusal("no_author", `у сайта ${s.name} не назван исполнитель комментариев: отправьте их сессии из пульта`);
   let first: string | null = null;
   for (const to of new Set(rows.map((r) => toOf(r.page)))) {
     const mine = rows.filter((r) => toOf(r.page) === to);
@@ -206,6 +216,47 @@ export async function placePage(env: Env, fleet: string, i: { name: string; proj
   }, { fleet, name: i.name, callsign: i.by, project: i.project, comments: true, marks: false, files: {} });
 }
 
+/** Дать адрес сайту из git — вход для соседней службы: имя сайта, его проект, репозиторий и папки, из которых сайту разрешено читать
+ *  (файл ищется в них по порядку). Адреса ещё нет — выдаётся, с секретом; есть — остаётся прежним, запись получает названный источник.
+ *  Имя сайта записей проекта (docs-проект) отдаёт страницы записей из memory/, любое другое — файлы папки sites/<имя>. Ответ — адрес. */
+export async function gitSite(env: Env, fleet: string, i: { name: string; project: string; repo: string; folders: string[] }): Promise<string> {
+  const host = tail(env), db = names(env, fleet), git = { repo: i.repo, folders: i.folders };
+  await db.run("INSERT INTO sites (name, label) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", i.name, `${i.name}-${secret()}`);
+  const { label } = (await db.first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name))!;
+  const was = await (await env.FILES.get(siteKey(label)))?.json<Site>();
+  // источник тот же — запись не трогается: адрес спрашивают чаще, чем меняется определение проекта
+  if (was?.project !== i.project || JSON.stringify(was.git) !== JSON.stringify(git))
+    await amend(env, label, (site) => { site.git = git; site.project = i.project; }, { fleet, name: i.name, callsign: "", project: i.project, comments: true, marks: false, files: {}, git });
+  return `https://${label}${host}/`;
+}
+
+/** Файл сайта из git по пути запроса: байты и, если это запись проекта, её имя. Сайт записей: <место>/<имя>.html и .md — файл записи
+ *  memory/<место>/<имя>.md; остальные сайты — файл папки sites/<имя сайта>. Путь, который выводит из разрешённых папок, и путь,
+ *  под которым файла нет, — null. */
+async function fromGit(net: { env: Env; fleet: string; fetch: Outside["fetch"] }, s: Site, path: string, etag?: string): Promise<{ body: Uint8Array | null; etag: string; record?: string } | null> {
+  // путь складывается с папкой как есть: кусок «..», «.» или пустой увёл бы чтение в чужую папку репозитория
+  if (!s.git || path.split("/").some((p) => !p || p === "." || p === ".." || p.includes("\\"))) return null;
+  const records = s.name === docsSite(s.project ?? "");
+  const sub = records ? `memory/${path.replace(/\.(html|md)$/, ".md")}` : `sites/${s.name}/${path}`, at = layout(sub);
+  if (records && (at.kind !== "record" || !/\.(html|md)$/.test(path))) return null;
+  const got = await bytes(net, s.git.repo, s.git.folders.map((f) => (f ? `${f}/${sub}` : sub)), etag);
+  return got && { body: got.body, etag: got.etag, ...(records && at.kind === "record" ? { record: at.name } : {}) };
+}
+
+/** Версия рисовки — отпечаток того, как эта сборка рисует пробную запись со строкой панели: стиль, разметка и перевод markdown. Входит в ETag
+ *  страницы: сборка рисует иначе — браузер получает страницу заново, хотя файл в git тот же. Считается раз на экземпляр. */
+const PROBE = "---\nname: проба\ndescription: проба\ntype: design\ntags: []\n---\nТекст *пробы*.\n\n## 🔒 Часть {#part}\nнарушена: проба\n\n<svg viewBox=\"0 0 10 10\"><g data-tip=\"узел\"><rect/></g></svg>\n\n- строка\n\n## 🟡 Ждёт {#ask}\n\n`код`\n";
+let drawnAs: Promise<string> | undefined;
+const drawing = (): Promise<string> =>
+  (drawnAs ??= crypto.subtle.digest("SHA-256", new TextEncoder().encode(recordPage(PROBE, "probe").html + KIT_LINE)).then((h) => [...new Uint8Array(h)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("")));
+/** Отпечаток GitHub из ETag, который браузер вернул в if-none-match: наш ETag — «версия рисовки.отпечаток GitHub». Версия другая или
+ *  отпечаток не той формы — undefined: файл читается заново. */
+function known(asked: string | null, draw: string): string | undefined {
+  const m = /^(?:W\/)?"([0-9a-f]+)\.([\w-]+)"$/.exec(asked ?? "");
+  const gh = m?.[1] === draw ? Buffer.from(m[2]!, "base64url").toString() : "";
+  return /^(?:W\/)?"[\x21\x23-\x7e]+"$/.test(gh) ? gh : undefined;
+}
+
 /** Убрать страницу документа с адреса проекта. Адреса или страницы нет — убирать нечего. */
 export async function dropPage(env: Env, fleet: string, name: string, path: string): Promise<void> {
   const row = await names(env, fleet).first<{ label: string }>("SELECT label FROM sites WHERE name = ?", name);
@@ -253,9 +304,29 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
   }
   if (path === "" || path.endsWith("/")) path += "index.html";
   const file = s.files[path];
-  if (!file) return text("такого файла нет", 404);
   const type = typeOf(path);
   const page = type.startsWith("text/html");
+  if (!file && s.git) {
+    // повторный запрос браузера: его отпечаток уходит GitHub условным запросом — файл тот же, значит, читать и рисовать нечего
+    const draw = await drawing();
+    let got: Awaited<ReturnType<typeof fromGit>>;
+    try {
+      got = await fromGit({ env, fleet: s.fleet, fetch: w.fetch }, s, path, known(req.headers.get("if-none-match"), draw));
+    } catch (e) {
+      if (!(e instanceof Refusal)) throw e;
+      w.log.warn("файл сайта из git не прочитан", { site: s.name, label, path, word: e.word, why: e.why });
+      return text(`файл из git не прочитан: ${e.why ?? e.word}`, 502);
+    }
+    if (!got) return text("такого файла нет", 404);
+    // отпечаток — версия рисовки и отпечаток содержимого от GitHub: меняется и с файлом в git, и с рисовкой страницы; своего хранилища отпечатков нет
+    const headers = { ...HEADERS, "content-type": type, ...(got.etag ? { etag: `"${draw}.${Buffer.from(got.etag).toString("base64url")}"` } : {}) };
+    if (!got.body) return new Response(null, { status: 304, headers });
+    // страница записи рисуется из её файла; странице сайта, как и ей, сервер добавляет строку панели
+    const drawn = got.record && page ? recordPage(new TextDecoder().decode(got.body), got.record).html : null;
+    const out = drawn === null && !page ? got.body : new TextEncoder().encode((drawn ?? new TextDecoder().decode(got.body)) + KIT_LINE);
+    return new Response(req.method === "HEAD" ? null : out, { headers: { ...headers, "content-length": String(out.length) } });
+  }
+  if (!file) return text("такого файла нет", 404);
   // у страницы HTML отпечаток — хэш файла со строкой панели: строка постоянна, отпечаток меняется только с файлом
   const headers = { ...HEADERS, "content-type": type, etag: `"${file.hash}${page ? "-kit" : ""}"` };
   if (req.headers.get("if-none-match") === headers.etag) return new Response(null, { status: 304, headers });
@@ -348,6 +419,12 @@ export const sites: Module = {
     }),
 
     handle(siteGet, async (i, ctx) => {
+      // сайт из git выкладки не ждёт: адрес выдаётся при запросе — для спросившего это чтение: адрес сайта есть, как только есть его папка. Сайт записей проекта называет проект именем, сайт из папки
+      // sites/<имя> — полем project. Папки — по определению проекта на момент запроса: сменился адрес папки — запись сайта тоже
+      const project = i.name.startsWith(DOCS_SITE) ? i.name.slice(DOCS_SITE.length) : i.project;
+      const at = project ? home((await folder(ctx.env, ctx.fleet, project)) ?? "") : null;
+      // файл ищется сначала в папке проекта, потом в общей папке флота
+      if (at) await gitSite(ctx.env, ctx.fleet, { name: i.name, project: project!, repo: at.repo, folders: [...at.roots.filter((r) => r !== FLEET), FLEET] });
       const got = await published(ctx.env, ctx.fleet, i.name);
       if (!got) throw new Refusal("no_site", `сайта ${i.name} во флоте нет`);
       const s = got.site;
