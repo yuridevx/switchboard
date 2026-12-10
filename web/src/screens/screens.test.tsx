@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   alertsGet, alertsSet, answer, consent, createApi, fleetList, pricesSet, reposGet, reposSet, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
-  profileList, profileSync, profileView, ProxyRule, reachBot, reachSubscribe, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
+  profileList, profileSync, profileView, ProxyRule, reachBot, reachDevices, reachSubscribe, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
@@ -19,7 +19,7 @@ import { dragRow, layRows } from "../test-drag.ts";
 import { pageDown, pageUp } from "../test-page.ts";
 import { barRows, columns } from "../lib/accounts.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
-import { deviceLabel, keyBytes, pushStateOf, subscriptionFields } from "../lib/push.ts";
+import { deviceLabel, keyBytes, pushStateOf, renewPush, subscriptionFields } from "../lib/push.ts";
 import { byDay, dayWord, leftWord, limitName, resetWord } from "../lib/time.ts";
 import { SAY, sayWord } from "../lib/words.ts";
 import { BUILTIN, dropTarget, groupsOf, matches, projectOf, reorder, rowsOf, shift } from "../lib/work.ts";
@@ -102,6 +102,26 @@ describe("уведомления", () => {
     const sub = { endpoint: "https://push.example/abc", getKey: (n: string) => new Uint8Array(n === "auth" ? [255, 254, 253] : [1, 2, 3, 4]).buffer };
     expect(subscriptionFields(sub)).toEqual({ endpoint: "https://push.example/abc", p256dh: "AQIDBA", auth: "__79" });
     expect(deviceLabel("Mozilla/5.0 (Linux; Android 15) Chrome/140")).toBe("Android, Chrome");
+  });
+  it("открытие страницы: включённое устройство заново называет службе подписку; выключенное — нет", async () => {
+    // чьё: тикет 10 дек. («оповещения о сбое: sent 0»): запись устройства у службы убрана, браузер подписан — страница показывала «включены» и запись не возвращала
+    const api = ask(quiet());
+    const before = (await api.call(reachDevices, {})).devices.length;
+    const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/renew", getKey: () => new Uint8Array(24).fill(7).buffer };
+    const reg = { pushManager: { getSubscription: async () => sub } };
+    vi.stubGlobal("PushManager", class {});
+    vi.stubGlobal("Notification", { permission: "default" });
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => reg } });
+    try {
+      await renewPush(api);
+      expect((await api.call(reachDevices, {})).devices).toHaveLength(before);
+      vi.stubGlobal("Notification", { permission: "granted" });
+      await renewPush(api);
+      expect((await api.call(reachDevices, {})).devices).toHaveLength(before + 1);
+    } finally {
+      vi.unstubAllGlobals();
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    }
   });
   it("мок принимает только настоящую подписку браузера: заглушка отвергнута", async () => {
     const api = ask(quiet());

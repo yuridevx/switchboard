@@ -59,6 +59,9 @@ export function deviceLabel(ua: string): string {
   return `${where}, ${what}`;
 }
 
+/** Запись устройства у службы: подписка браузера и имя устройства. */
+const record = (api: Api, sub: PushSubscription) => api.call(reachSubscribe, { kind: "webpush", ...subscriptionFields(sub), label: deviceLabel(navigator.userAgent) });
+
 /** Включить уведомления: разрешение браузера → подписка ключом флота → запись устройства у службы. Ответ — новое состояние. */
 export async function enablePush(api: Api): Promise<PushState> {
   const reg = await registration();
@@ -66,9 +69,16 @@ export async function enablePush(api: Api): Promise<PushState> {
   const permission = await Notification.requestPermission();
   if (permission !== "granted") return permission === "denied" ? "denied" : "off";
   const { key } = await api.call(reachKey, {});
-  const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) as BufferSource }));
-  await api.call(reachSubscribe, { kind: "webpush", ...subscriptionFields(sub), label: deviceLabel(navigator.userAgent) });
+  await record(api, (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) as BufferSource })));
   return "on";
+}
+
+/** Включённое устройство заново называет службе свою подписку — при каждом открытии страницы. Запись у службы — копия подписки браузера:
+ *  служба убирает её сама (отказ службы пушей, отозванный пропуск), а браузер об этом не узнаёт и показывает «включены». */
+export async function renewPush(api: Api): Promise<void> {
+  if ((await pushState()) !== "on") return;
+  const sub = await (await registration())?.pushManager.getSubscription();
+  if (sub) await record(api, sub);
 }
 
 /** Снять подписку браузера (запись устройства убирает экран настроек запросом reach.remove). */

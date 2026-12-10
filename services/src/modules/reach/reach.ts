@@ -317,7 +317,10 @@ export async function sendTo(c: Sender, i: { to: string; title: string; text: st
   if (kids.length) {
     const alive = new Set(await c.platform.alive(c.fleet, kids));
     const dead = devices.filter((x) => x.kid && !alive.has(x.kid));
-    if (dead.length) await gone(c, dead.map((x) => x.id));
+    if (dead.length) {
+      await gone(c, dead.map((x) => x.id));
+      c.log.warn("устройство убрано", { module: NAME, fleet: c.fleet, person: i.to, devices: dead.map((x) => x.id).join(","), why: "пропуск отозван" });
+    }
     devices = devices.filter((x) => !x.kid || alive.has(x.kid));
   }
   const n: Note = {
