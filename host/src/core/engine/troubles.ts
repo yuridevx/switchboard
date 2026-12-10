@@ -21,13 +21,20 @@ const utc = (sec: number) => `${new Date(sec * 1000).toISOString().slice(0, 16).
 /** Итог хода, снятого прерыванием: так его называет сам процесс — и по просьбе ядра, и когда снял ход сам ради сообщения «сейчас». */
 export const aborted = (m: Msg): boolean => m.terminal_reason === "aborted_streaming" || m.terminal_reason === "aborted_tools";
 
+/** Итог хода — сбой: подтип ошибки — сбой и при is_error: false, is_error — и при подтипе success. */
+export const failed = (m: Msg): boolean => m.is_error === true || (typeof m.subtype === "string" && m.subtype !== "success");
+/** Что сказал итог-сбой: первая строка его ошибки или текста. Подтип success причиной не бывает — он говорит только, что ход дошёл до итога. */
+const said = (m: Msg): string => first(m.errors?.[0] ?? m.result);
+/** Причина конца хода со сбоем: слова итога; итог без слов называет подтип ошибки. */
+export const failure = (m: Msg): string => said(m) || (m.subtype !== "success" && m.subtype ? String(m.subtype) : "ошибка хода");
+
 const TROUBLES: Record<string, (m: Msg) => Line[]> = {
   /** Итог хода: подтип ошибки — сбой и при is_error: false. Ход, прерванный человеком, — не беда: итог сам называет прерывание. */
   result(m) {
-    if (m.subtype === "success" && !m.is_error) return [];
+    if (!failed(m)) return [];
     if (aborted(m)) return [{ level: "info", msg: "sdk.result", stop: true, word: "interrupted", why: "ход прерван" }];
-    const said = [TURN_LIMITS[m.subtype], first(m.errors?.[0] ?? m.result)].filter(Boolean).join(" — ");
-    return [{ level: "error", msg: "sdk.result", word: m.startup_failure_reason ?? (m.subtype === "success" ? "is_error" : m.subtype), why: `ход остановлен: ${said || "причина не названа"}` }];
+    const why = [TURN_LIMITS[m.subtype], said(m)].filter(Boolean).join(" — ");
+    return [{ level: "error", msg: "sdk.result", word: m.startup_failure_reason ?? (m.subtype === "success" ? "is_error" : m.subtype), why: `ход остановлен: ${why || "причина не названа"}` }];
   },
   "system:status": (m) => (m.compact_result === "failed" ? [{ level: "error", msg: "sdk.compact", why: `сжатие разговора не удалось: ${first(m.compact_error)}` }] : []),
   rate_limit_event(m) {
