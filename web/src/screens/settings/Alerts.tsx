@@ -6,13 +6,10 @@ import { IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { act, keyStore } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
-import { disablePush, pushState, type PushState } from "../../lib/push.ts";
+import { disablePush, myPushDevices, pushState, type PushState } from "../../lib/push.ts";
 import { ago } from "../../lib/time.ts";
 import { PUSH_WORD, turnOnPush } from "../../shell/PushBar.tsx";
 import { useFleet } from "../../store/fleet.ts";
-
-/** Подписки пушей этого устройства: записаны его пропуском. */
-export const myPushDevices = (devices: DeviceRow[], kid: string) => devices.filter((d) => d.kind === "webpush" && !!kid && d.kid === kid);
 
 /** Пуши на этом устройстве: состояние словами и одна кнопка. */
 export function ThisDevicePush() {
