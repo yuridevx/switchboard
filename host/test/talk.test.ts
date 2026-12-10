@@ -135,6 +135,18 @@ describe("запись разговора", () => {
     expect(talk(st).slice(2)).toMatchObject([{ kind: "end", stop: "interrupted" }, { kind: "end", stop: "error", why: "предел шагов хода" }]);
   });
 
+  // чьё: факт — выкладки 48330771353, 48330853144, 48335162010 от 9 дек.: отказ по лимиту кончал ход итогом subtype success с is_error,
+  // и причиной конца хода в ленте стояло слово подтипа — «ошибка хода: success»
+  it("итог с is_error и подтипом success: причина конца хода — первая строка текста итога, а не слово подтипа; подтип без текста своё слово сохраняет", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site");
+    const p = st.proc("site@laptop");
+    p.send({ type: "result", subtype: "success", is_error: true, result: "API Error: 429 лимит выбран\nповторов: 10", session_id: "s" });
+    p.send({ type: "result", subtype: "error_max_budget_usd", is_error: true, session_id: "s" });
+    await until(() => talk(st!).length === 2, "концы ходов записаны");
+    expect(talk(st)).toMatchObject([{ kind: "end", stop: "error", why: "API Error: 429 лимит выбран" }, { kind: "end", stop: "error", why: "error_max_budget_usd" }]);
+  });
+
   // чьё: факт — коробка CI, прогон 47270766285, разговор talk-175b34: сообщение «сейчас» пришло процессу, когда он уже начал следующий ход
   // из своей очереди; процесс снял этот ход сам, итог — error_during_execution с terminal_reason aborted_streaming и текстом [ede_diagnostic]
   it("ход, снятый самим процессом ради сообщения «сейчас», кончается «прерван»: прерывание называет итог, а не счёт запросов ядра", async () => {
