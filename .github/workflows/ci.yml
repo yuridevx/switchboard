@@ -180,7 +180,7 @@ jobs:
           if-no-files-found: ignore
       # красная коробка: журналы её частей целиком — причина находится по ним, а не повтором; ключи в коробке поддельные
       - uses: actions/upload-artifact@v4
-        if: ${{ !success() }}
+        if: always() # временно: замер session.open на зелёной доле
         with:
           name: logs-box-linux-${{ strategy.job-index }}
           # журналы частей и разговоры сессий: без сборок и клонов, которые лежат там же
