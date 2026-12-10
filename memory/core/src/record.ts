@@ -14,11 +14,9 @@ export type Section = {
   held: string;
   /** Имя закреплённой секции, которую эта заменяет; "" — никакую. */
   instead: string;
-  /** Строка происхождения «слово: …» без метки; "" — нет. */
-  word: string;
   /** Строки «нарушена: …» без метки. */
   broken: string[];
-  /** Текст секции как в файле — без строк происхождения и «нарушена». */
+  /** Текст секции как в файле — без строк «нарушена». */
   body: string;
 };
 
@@ -47,15 +45,15 @@ export function head(text: string): { head: Head | null; body: string } {
 
 const HEADING = /^## (?:(🟡|🔒)\s+)?(.*?)(?:\s*\{#([^\s}]+)([^}]*)\})?\s*$/u;
 
-/** Секция из заголовка и строк под ним: строки «слово:» и «нарушена:» сразу под заголовком уходят в свои поля. */
+/** Секция из заголовка и строк под ним: строки «нарушена:» сразу под заголовком — сообщения о расхождении, а не текст секции.
+ *  Кто и какими словами закрепил секцию, в файле не пишется: это коммит с именем и словами человека. */
 function section(heading: RegExpExecArray | null, lines: string[]): Section {
   const props = new Map((heading?.[4] ?? "").trim().split(/\s+/).filter(Boolean).map((p) => p.split("=", 2) as [string, string]));
-  const s: Section = { name: heading?.[3] ?? "", title: heading?.[2] ?? "", state: heading?.[1] === "🔒" ? "fixed" : heading?.[1] === "🟡" ? "ask" : "work", held: props.get("held") ?? "", instead: props.get("instead") ?? "", word: "", broken: [], body: "" };
+  const s: Section = { name: heading?.[3] ?? "", title: heading?.[2] ?? "", state: heading?.[1] === "🔒" ? "fixed" : heading?.[1] === "🟡" ? "ask" : "work", held: props.get("held") ?? "", instead: props.get("instead") ?? "", broken: [], body: "" };
   let i = 0;
   for (; i < lines.length; i++) {
     const line = lines[i]!.trim();
-    if (line.startsWith("слово:")) s.word = line.slice(6).trim();
-    else if (line.startsWith("нарушена:")) s.broken.push(line.slice(9).trim());
+    if (line.startsWith("нарушена:")) s.broken.push(line.slice(9).trim());
     else if (line) break;
   }
   s.body = lines.slice(i).join("\n").trim();

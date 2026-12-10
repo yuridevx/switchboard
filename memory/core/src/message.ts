@@ -35,9 +35,12 @@ function listed(records: Entry[], tags: string[] | undefined): Listed[] {
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-const line = (r: Listed) => `- ${r.path} — ${r.head.name}: ${r.head.description}`;
+/** Строка записи в индексе: путь, имя и описание из шапки. */
+export const line = (r: Pick<Listed, "path" | "head">) => `- ${r.path} — ${r.head.name}: ${r.head.description}`;
 const fixedOf = (records: Listed[]) => records.flatMap((r) => fixed(r.text).map((s) => ({ path: r.path, s })));
-const fixedText = (p: { path: string; s: Section }) => `${p.s.title} (запись ${p.path})\n${sectionText(p.s)}`.trimEnd();
+/** Текст закреплённой секции читателю: строки «нарушена» — расхождение видит каждый, кому секция приходит, — и её текст без разметки. */
+const told = (s: Section) => [...s.broken.map((b) => `нарушена: ${b}`), sectionText(s)].join("\n").trimEnd();
+const fixedText = (p: { path: string; s: Section }) => `${p.s.title} (запись ${p.path})\n${told(p.s)}`.trimEnd();
 
 /** Индекс: строка на запись из её шапки. Поправки человека — первой группой: они действуют на каждый ответ. */
 export function index(records: Entry[], tags?: string[]): string[] {
@@ -91,17 +94,19 @@ export function memoryMessage(m: Memory): string {
 }
 
 /** Сообщение «память изменилась»: что стало другим между двумя состояниями папки для читателя с этими тегами — новое закреплённое,
- *  закреплённое с другими словами, новые записи. Перерисованный рисунок с теми же словами изменением не считается. "" — сообщать нечего. */
+ *  закреплённое с другими словами или названное нарушенным, новые записи. Перерисованный рисунок с теми же словами изменением не считается. "" — сообщать нечего. */
 export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[] }): string {
   const key = (p: { path: string; s: Section }) => `${p.path}#${p.s.name || p.s.title}`;
   const now = listed(c.now, c.tags);
-  const old = new Map(fixedOf(listed(c.was, undefined)).map((p) => [key(p), words(p.s)]));
+  const old = new Map(fixedOf(listed(c.was, undefined)).map((p) => [key(p), p.s]));
   const had = new Set(c.was.map((r) => r.path));
   const lines: string[] = [];
   for (const p of fixedOf(now)) {
     const before = old.get(key(p));
-    if (before === undefined) lines.push(`- Теперь действует (запись ${p.path}): ${p.s.title}\n${sectionText(p.s)}`);
-    else if (before !== words(p.s)) lines.push(`- Закреплённое изменено (запись ${p.path}): ${p.s.title}\n${sectionText(p.s)}`);
+    const fresh = p.s.broken.filter((b) => !before?.broken.includes(b));
+    if (before === undefined) lines.push(`- Теперь действует (запись ${p.path}): ${p.s.title}\n${told(p.s)}`);
+    else if (words(before) !== words(p.s)) lines.push(`- Закреплённое изменено (запись ${p.path}): ${p.s.title}\n${told(p.s)}`);
+    else if (fresh.length) lines.push(`- Закреплённое названо нарушенным (запись ${p.path}): ${p.s.title}\n${fresh.join("\n")}`);
   }
   for (const r of now) if (!had.has(r.path)) lines.push(`- Новая запись: ${line(r).slice(2)}`);
   return lines.length ? [OPEN, CHANGED, ...lines, CLOSE, END].join("\n") : "";
