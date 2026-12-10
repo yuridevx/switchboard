@@ -1,20 +1,23 @@
 // «Мастерская» — экран проекта, который ведёт мастерская: тикеты лежат на досках, работники берут их сами. Вкладки: «Доски» —
 // у доски свободные тикеты и взятые с держателем, справа — чем кончились закрытые; «Панель» — кто что делает сейчас: строка на работника,
 // её целиком собирают службы в момент чтения — своей картины работников у страницы нет. Тикет — страница со своим адресом.
+// «Книга» — строка на число: значение и цель, кого число будит и открытый тикет о нём; «Устройство» — что настроено: проект, роли,
+// подключения к базам. Числа и подключения отдаёт книга, определение — мастерская; своей копии определения у страницы нет.
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
 // (срочные впереди, потом старшие) отдают службы; экран лишь ставит свободные перед взятыми и доску человека первой.
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
-import { boardGet, CallError, HUMAN, panelGet, peopleList, workshopGet, type PanelRow, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+import { bookGet, boardGet, CallError, goalUnit, HUMAN, panelGet, peopleList, termMs, workshopGet, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Text, Tooltip } from "@mantine/core";
 import { Fragment } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Failed, STATE_WORD, useCall, useShown } from "../common.tsx";
-import { ago, byDay, hhmm } from "../lib/time.ts";
+import { ago, byDay, day, duration, hhmm } from "../lib/time.ts";
 import { RoutePage } from "../shell/Page.tsx";
 
 const TIP = { hover: true, focus: true, touch: true } as const;
-type Tab = "" | "panel";
-const TABS: Array<[Tab, string]> = [["", "Доски"], ["panel", "Панель"]];
+type Tab = "" | "panel" | "book" | "setup";
+const TABS: Array<[Tab, string]> = [["", "Доски"], ["panel", "Панель"], ["book", "Книга"], ["setup", "Устройство"]];
+const NO_DEF = "Определение мастерской ещё не применено";
 const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
 const OUTCOMES = Object.keys(OUTCOME) as WsOutcome[];
 /** Отказ «определение не применено»: им отвечают доски, панель и определение такого проекта. */
@@ -84,21 +87,121 @@ function Panel({ workers, def, project }: { workers: PanelRow[]; def?: WorkshopD
   );
 }
 
+type Applied = OutputOf<typeof workshopGet>;
+/** Значение числа словами: с единицей его цели. */
+const valueWord = (n: BookNumber) => [n.value!.toLocaleString("ru-RU", { maximumFractionDigits: 2 }), goalUnit(n.goal)].filter(Boolean).join(" ");
+/** Снимок не свежий: мера после него не ответила либо пропущено больше такта расписания — такое значение показывается прошлым. */
+const late = (n: BookNumber, now: number) => !!n.silent || (n.at !== undefined && now - n.at > 2 * termMs(n.every));
+
+/** «Книга»: строка на число, вне цели — сверху. Значение в цели и вне цели различает знак, а не один цвет; мера не ответила —
+ *  слова и прошлое значение, возраст в конце строки — возраст снимка. */
+function Book({ numbers, now, def, project }: { numbers: BookNumber[]; now: number; def?: WorkshopDef; project: string }) {
+  const rank = (n: BookNumber) => (n.value === undefined || late(n, now) ? 1 : n.out ? 0 : 2);
+  return (
+    <div className="wlist" role="table" aria-label="Книга метрик">
+      {[...numbers].sort((a, b) => rank(a) - rank(b)).map((n) => {
+        const x = def?.numbers[n.name], old = n.value === undefined || late(n, now);
+        return (
+          <div key={n.name} className="wrow" role="row" data-number={n.name}>
+            <span className={`lamp ${old ? "waiting" : n.out ? "failed" : "idle"}`} role="img" aria-label={n.value === undefined && !n.silent ? "снимка ещё нет" : old ? "мера не ответила" : n.out ? "вне цели" : "в цели"} />
+            <span className="wwho"><b>{n.title}</b><span className="fnote">{def?.roles[n.owner]?.title ?? n.owner}{x ? ` · ${x.check ? "команда" : x.from}` : ""}</span></span>
+            <span className="wval" data-value>
+              {n.value === undefined && !n.silent ? <span className="fnote">снимка ещё нет</span>
+                : old ? <><span className="why" data-late title={n.silent?.why || undefined}>мера не ответила</span>{n.value !== undefined && <span data-was> · было {valueWord(n)}</span>}</>
+                : <b className={n.out ? "why" : "wok"} data-out={!!n.out}>{n.out ? "✕" : "✓"} {valueWord(n)}</b>}
+              <span className="fnote"> · цель {n.goal}</span>
+            </span>
+            <span className="wheld">
+              {Object.entries(def?.roles ?? {}).filter(([, r]) => r.wake?.numbers?.includes(n.name)).map(([name, r]) => <span key={name} className="chip" data-wakes>будит: {r.title}</span>)}
+              {n.ticket && <Link className="chip mono" to={ticketPath(project, n.ticket)} data-ticket={n.ticket}>{n.ticket}</Link>}
+            </span>
+            <span className="fwhen">{n.at !== undefined ? ago(n.at, now) : ""}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Чем будят роль — словами: расписание, события запросов на слияние, вебхук, числа книги. */
+const wakeWords = (def: WorkshopDef, w: NonNullable<WorkshopDef["roles"][string]["wake"]>) =>
+  [w.every && `раз в ${duration(termMs(w.every))}`, w.pr && "события PR", w.hook && "вебхук", w.numbers?.length && `числа: ${w.numbers.map((n) => def.numbers[n]?.title ?? n).join(", ")}`].filter(Boolean).join(" · ");
+
+/** «Устройство»: что настроено — проект, роли, подключения к базам. Меняет это сессия по просьбе человека: полей и кнопок нет.
+ *  Ключ подключения на страницу не выводится. Отвечает ли база, говорит книга: нет этих полей — строка без этой части. */
+function Setup({ a, name, connections, now }: { a: Applied; name: string; connections?: BookConnection[]; now?: number }) {
+  const { def } = a, uses = (c: string) => Object.values(def.numbers).filter((n) => n.from === c).length;
+  return (
+    <div className="wsetup">
+      <section aria-label="Проект">
+        <h2>Проект</h2>
+        <div className="wrow wkv" data-project><span>{name}</span><b>мастерская</b><span className="fnote"><span className="mono">{a.repo} · {a.commit.slice(0, 7)}</span> · применено {day(a.at)} {hhmm(a.at)}</span></div>
+      </section>
+      <section aria-label="Роли">
+        <h2>Роли</h2>
+        {Object.entries(def.roles).map(([role, r]) => (
+          <div key={role} className="wrow wrole" data-role={role}>
+            <span className="wwho"><b>{r.title}{(r.size ?? 1) > 1 ? ` × ${r.size}` : ""}</b><span className="fnote">{r.duties}</span></span>
+            <span className="wnow" data-wake>{r.wake ? wakeWords(def, r.wake) : ""}</span>
+            <span className="wheld">
+              {r.boards.map((b) => <span key={b} className="chip" data-board-of>{def.boards[b]?.title ?? b}</span>)}
+              {r.tags?.map((t) => <span key={t} className="fnote" data-tag>#{t}</span>)}
+              {r.memory && <span className="chip warn" data-memory>новая память</span>}
+            </span>
+            <span className="fwhen mono">{r.model}</span>
+          </div>
+        ))}
+      </section>
+      {connections && connections.length > 0 && (
+        <section aria-label="Базы">
+          <h2>Базы</h2>
+          {connections.map((c) => (
+            <div key={c.name} className="wrow" data-base={c.name}>
+              <span className={`lamp ${c.silent ? "failed" : c.at !== undefined ? "idle" : "stopped"}`} role="img" aria-label={c.silent ? "не отвечает" : c.at !== undefined ? "отвечает" : "мер ещё не было"} />
+              <span className="wwho"><b>{c.name}</b><span className="fnote">{c.kind} · {c.url}</span></span>
+              <span className="wnow mono" data-user>{c.user}</span>
+              <span className="wheld">
+                {c.silent && <span className="why" data-silent title={c.silent.why || undefined}>не отвечает · {ago(c.silent.at, now)}</span>}
+                <span className="chip" data-uses>чисел: {uses(c.name)}</span>
+              </span>
+              <span className="fwhen" data-answered>{c.at !== undefined ? `отвечала: ${ago(c.at, now)}` : ""}</span>
+            </div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}
+
 /** Экран мастерской проекта. projects — все проекты раздела, фабрики и мастерские: переход между ними — тем же выбором. */
 export function Workshop({ project, tab: named, projects }: { project: string; tab?: string; projects: string[] }) {
-  const tab: Tab = named === "panel" ? named : "";
+  const tab: Tab = named === "panel" || named === "book" || named === "setup" ? named : "";
   const go = useNavigate();
   const people = useCall(peopleList, {});
   const onBoards = useCall(boardGet, tab === "" ? { project } : null);
   // фраза «сейчас» и состояние сессии меняются мимо записей мастерской: панель перечитывается, пока открыта
   const onPanel = useCall(panelGet, tab === "panel" ? { project } : null, { refetch: 15_000 });
-  const got = tab === "" ? onBoards : onPanel;
+  // снимок числа и ответ базы меняет проход книги: она говорит «изменилось», и открытое чтение берётся заново
+  const onBook = useCall(bookGet, tab === "book" || tab === "setup" ? { project } : null);
   const defRead = useCall(workshopGet, { project });
+  const got = tab === "" ? onBoards : tab === "panel" ? onPanel : tab === "book" ? onBook : defRead;
   const def = defRead.data?.def;
   const boards = onBoards.data?.boards, workers = onPanel.data?.workers;
   const noDef = bare(got.error);
   useShown(noDef);
   useShown(bare(defRead.error));
+  // «Устройство» стоит на определении: книга молчит — строк баз нет, остальное на месте
+  useShown(tab === "setup" ? onBook.error : null);
+  const body = () => {
+    if (tab === "panel") return workers && <Panel workers={workers} def={def} project={project} />;
+    if (tab === "book") return onBook.data && <Book numbers={onBook.data.numbers} now={onBook.data.now} def={def} project={project} />;
+    if (tab === "setup") return defRead.data && <Setup a={defRead.data} name={nameOf(project)} connections={onBook.data?.connections} now={onBook.data?.now} />;
+    return boards && (
+      <div className="wboards">
+        {[...boards.filter((b) => b.owner === HUMAN), ...boards.filter((b) => b.owner !== HUMAN)].map((b) => <Board key={b.name} b={b} def={def} project={project} />)}
+      </div>
+    );
+  };
   const nameOf = (id: string) => people.data?.projects.find((p) => p.id === id)?.name ?? id;
   return (
     <div className="scroll">
@@ -112,11 +215,7 @@ export function Workshop({ project, tab: named, projects }: { project: string; t
             {TABS.map(([id, word]) => <Link key={id} role="tab" aria-selected={tab === id} to={path(project, id)}>{word}</Link>)}
           </nav>
         </header>
-        {noDef ? <Text className="muted" data-no-def>Определение мастерской ещё не применено</Text> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : tab === "panel" ? workers && <Panel workers={workers} def={def} project={project} /> : boards && (
-          <div className="wboards">
-            {[...boards.filter((b) => b.owner === HUMAN), ...boards.filter((b) => b.owner !== HUMAN)].map((b) => <Board key={b.name} b={b} def={def} project={project} />)}
-          </div>
-        )}
+        {noDef ? <Text className="muted" data-no-def>{NO_DEF}</Text> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : body()}
       </div>
     </div>
   );
