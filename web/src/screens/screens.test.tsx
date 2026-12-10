@@ -38,7 +38,7 @@ import { keyInput, parsePairs, pairsText } from "./fleet/Accounts.tsx";
 import { pieceMatches, summary, VIEW_TABS } from "./fleet/Profiles.tsx";
 import { rollState } from "./fleet/Releases.tsx";
 import { ledgerMatches, mergeLedger } from "./Observe.tsx";
-import { myPushDevices } from "./settings/Alerts.tsx";
+import { Alerts, myPushDevices } from "./settings/Alerts.tsx";
 import { pricesOfRows, rowsOfPrices } from "./settings/Fleetwide.tsx";
 import { InviteLink, linkOf, qrSvg } from "./settings/Invite.tsx";
 import { byWord } from "./settings/Passes.tsx";
@@ -689,6 +689,37 @@ describe("экраны в отрисовке", () => {
     await pageUp();
   });
   afterEach(() => (cleanup(), pageDown()));
+
+  // чьё: стоп совета о выкладке прода 10 дек. — «Убрать» у этого устройства оставляла подписку браузера, и следующее открытие страницы возвращало запись
+  it("«Уведомления»: «Убрать» у этого устройства снимает подписку браузера — следующее открытие страницы запись не возвращает", async () => {
+    localStorage.setItem("sb2.key", "home:k1a2b3:0123456789abcdef0123");
+    let sub: object | null = null;
+    const unsubscribe = vi.fn(async () => ((sub = null), true));
+    sub = { endpoint: "https://fcm.googleapis.com/fcm/send/own", getKey: () => new Uint8Array(24).fill(7).buffer, unsubscribe };
+    vi.stubGlobal("PushManager", class {});
+    vi.stubGlobal("Notification", { permission: "granted" });
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription: async () => sub } }) } });
+    // ответ мока идёт по часам теста: их двигает waitFor
+    const opened = async () => { let done = false; const p = renewPush(apiModule.api).finally(() => (done = true)); await waitFor(() => expect(done).toBe(true)); return p; };
+    try {
+      // открытие страницы записало это устройство: мок ставит записи номер пропуска k1a2b3
+      await opened();
+      const called = vi.spyOn(apiModule.api, "call");
+      page(<Alerts />, "/settings/alerts");
+      fireEvent.click(within((await screen.findByText("это устройство")).closest(".line") as HTMLElement).getByLabelText(/^Убрать/));
+      await waitFor(() => expect(screen.queryByText("это устройство")).toBeNull());
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+      // карточка устройства прочла состояние у браузера заново
+      await screen.findByText("Включить уведомления");
+      await opened();
+      expect(called.mock.calls.filter(([def]) => def === reachSubscribe)).toHaveLength(0);
+      expect(screen.queryByText("это устройство")).toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    }
+  });
 
   // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.) — правила замены читаются и пишутся у хозяина rewrite
   it("«Правила»: список — из rewrite.get, «Сохранить» пишет rewrite.set: перечитанный список равен форме", async () => {
