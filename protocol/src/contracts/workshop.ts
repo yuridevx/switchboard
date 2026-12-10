@@ -4,6 +4,7 @@
 import { Name, request, z } from "../define.ts";
 import { sessionName } from "../frame.ts";
 import { KindDef, PlaceDef, TagDef, Term } from "./factory.ts";
+import { Note } from "./note.ts";
 
 /** Имя файла определения мастерской: лежит там же, где factory.json проекта. */
 export const WORKSHOP_FILE = "workshop.json";
@@ -65,10 +66,10 @@ export type WsOutcome = z.infer<typeof WsOutcome>;
 export const WsLine = z.object({ at: z.number(), by: z.string(), text: z.string(), sys: z.boolean().optional() });
 export type WsLine = z.infer<typeof WsLine>;
 /** Короткая строка тикета на доске — часть для людей. holder — кто держит сейчас: позывной сессии (по её постоянному номеру) или человек.
- *  since — когда заведён, moved — когда изменился последний раз, мс. */
+ *  since — когда заведён, moved — когда изменился последний раз, мс. key — ключ машинного поста, count — сколько раз пришло его событие. */
 export const WsRow = z.object({
   id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
-  since: z.number(), moved: z.number(), outcome: WsOutcome.optional(),
+  since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
 /** Тикет целиком: людям — суть, условие готовности, хронология, факт исхода «сделано»; машинам — свободный текст и ссылки. */
@@ -78,9 +79,12 @@ export type WsTicket = z.infer<typeof WsTicket>;
 export const WsBoard = z.object({ name: z.string(), title: z.string(), about: z.string(), owner: z.string(), tickets: z.array(WsRow), closed: z.partialRecord(WsOutcome, z.number()) });
 export type WsBoard = z.infer<typeof WsBoard>;
 
-/** Действие с тикетом: post — завести, add — дописать, take — взять, give — отдать, move — перенести, merge — слить, close — закрыть, urgent — срочность. */
-export const WsDo = z.enum(["post", "add", "take", "give", "move", "merge", "close", "urgent"]);
+/** Действие с тикетом: post — завести, add — дописать, edit — переписать, take — взять, give — отдать, move — перенести, merge — слить, close — закрыть,
+ *  urgent — срочность. */
+export const WsDo = z.enum(["post", "add", "edit", "take", "give", "move", "merge", "close", "urgent"]);
 export type WsDo = z.infer<typeof WsDo>;
+/** Меры части тикета для людей: заголовок — знаков, суть — строк; строка — LINE_MAX, как у секции документа, которая ждёт слова. */
+export const WS_TITLE_MAX = 80, WS_GIST_LINES = 3;
 
 export const workshopApply = request("workshop.apply", {
   owner: "workshop", target: "service",
@@ -108,11 +112,12 @@ export const boardGet = request("board.get", {
 
 export const boardDo = request("board.do", {
   owner: "workshop", target: "service",
-  tool: "Действие с тикетом доски — do. post — завести: board, title (что болит, словами человека), gist (суть: что и зачем, без «как»), ready (готово, когда…). add — дописать: line — строка хронологии, одна фраза; machine — в часть для машин (журналы, запросы, сырьё — без предела); links — ссылки (PR, число, сообщение, тикеты). take — взять: держатель один, взят другим — отказ taken с его именем. give — отдать на доску: line — что сделано и что мешает; чужой тикет возвращает человек и роль-хозяин доски. move — перенести: board. merge — слить дубль в into: строки переезжают, исход «дубль». close — закрыть: outcome done — сделано, только с фактом: сейчас факт один — закрывает человек, сессии отказ no_fact (положи вопрос на доску человека); dropped — снято, false — ложная тревога: line — кто решил и почему. urgent — срочный (urgent: false — снять). line и machine можно дать любому действию. Строки «взял», «отдал», «перенёс», «слил», «закрыл» пишет система. Назначить тикет нельзя: он никого не будит. Отказы: no_ticket, no_board, closed, not_yours, bad_input.",
+  tool: "Действие с тикетом доски — do. post — завести: board, title (что болит, словами человека), gist (суть: что и зачем, без «как»), ready (готово, когда…); ответ называет similar — похожие открытые тикеты: тот же случай — допиши строку туда и слей свой (merge). Пост службы — с key: пока тикет с этим ключом открыт, событие — строка в нём и счётчик count, а не новый тикет. add — дописать: line — строка хронологии, одна фраза; machine — в часть для машин (журналы, запросы, сырьё — без предела); links — ссылки (PR, число, сообщение, тикеты). edit — переписать title, gist, ready: прежний заголовок уходит в хронологию. take — взять: держатель один, взят другим — отказ taken с его именем. give — отдать на доску: line — что сделано и что мешает. move — перенести: board. merge — слить дубль в into: строки переезжают, исход «дубль». close — закрыть: outcome done — сделано, только с фактом: сейчас факт один — закрывает человек, сессии отказ no_fact (положи вопрос на доску человека); dropped — снято, false — ложная тревога: line — кто решил и почему. urgent — срочный (urgent: false — снять). Чужой взятый тикет возвращает, переписывает и закрывает человек и роль-хозяин доски. line и machine можно дать любому действию. Строки «взял», «отдал», «перенёс», «слил», «закрыл», «переписал» пишет система. notes — замечания к части для людей, запись прошла: «длинно» — заголовок длиннее 80 знаков, суть длиннее трёх строк, строка длиннее 150; «служебное» — путь, имя инструмента или номер тикета: их место — machine и links. Назначить тикет нельзя: он никого не будит. Отказы: no_ticket, no_board, closed, not_yours, bad_input.",
   example: { do: "take", ticket: "site-w12" },
   input: z.object({
     do: WsDo, project: z.string().optional(), ticket: z.string().optional(), board: z.string().optional(), title: z.string().min(1).optional(), gist: z.string().optional(), ready: z.string().optional(),
     line: z.string().min(1).optional(), machine: z.string().optional(), links: z.array(z.string().min(1)).optional(), into: z.string().optional(), outcome: WsOutcome.optional(), urgent: z.boolean().optional(),
+    key: z.string().min(1).optional(),
   }),
-  output: z.object({ id: z.string(), state: WsState, board: z.string() }),
+  output: z.object({ id: z.string(), state: WsState, board: z.string(), count: z.number().optional(), similar: z.array(WsRow).optional(), notes: z.array(Note).optional() }),
 });
