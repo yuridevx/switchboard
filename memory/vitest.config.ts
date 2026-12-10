@@ -1,2 +1,4 @@
 import { defineConfig } from "vitest/config";
-export default defineConfig({ test: { include: ["*/src/**/*.test.ts"] } });
+// Предел теста и хука — от замера: тесты пакета git идут на настоящем git, каждая команда — процесс. На раннере Windows самый
+// долгий тест — 3,4 с, у Host с тем же git — 5,0 с (прогон CI 48643007687); 20 с — четыре самых долгих.
+export default defineConfig({ test: { include: ["*/src/**/*.test.ts"], testTimeout: 20_000, hookTimeout: 20_000 } });

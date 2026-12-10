@@ -1,11 +1,13 @@
 // Эталоны пакета git — на настоящем git: удалённый репозиторий-папка и два клона «машин», у каждого рабочая копия.
+// Этот мир git собирается командами один раз на файл; каждому тесту он возвращается копией папки, без процессов git:
+// на Windows процесс git стоит сотни миллисекунд, а подготовка — три десятка процессов.
 // чьё: код (дизайн «память проекта — папка в git», разделы «Рабочая копия» и «Запись сессии»).
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
 import { addCopy, agreed, changed, clone, fetch, type Copy, message, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
 
@@ -17,7 +19,8 @@ const record = (name: string, body: string) => `---\nname: ${name}\ndescription:
 const PORTS = record("ports", "## Стенд\nпорт 8080\n\n## Прод\nпорт 443\n");
 const yes = () => ({ ok: true });
 
-let root: string, remote: string, a: Copy, b: Copy;
+/** root — мир теста, всегда по одному пути: клоны и копии помнят пути друг друга; made — мир, каким его собрала подготовка. */
+let base: string, root: string, made: string, remote: string, a: Copy, b: Copy;
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: { ...process.env, ...ENV, ...SEED }, encoding: "utf8", stdio: "pipe" }).trim();
 const put = (c: Copy, path: string, text: string) => { mkdirSync(join(c.dir, path, ".."), { recursive: true }); writeFileSync(join(c.dir, path), text); };
 const get = (c: Copy, path: string) => readFileSync(join(c.dir, path), "utf8");
@@ -31,8 +34,11 @@ async function machine(name: string, roots = [""]): Promise<Copy> {
   return c;
 }
 
-beforeEach(async () => {
-  root = mkdtempSync(join(tmpdir(), "memory-git-"));
+beforeAll(async () => {
+  base = mkdtempSync(join(tmpdir(), "memory-git-"));
+  root = join(base, "world");
+  made = join(base, "made");
+  mkdirSync(root);
   remote = join(root, "remote.git");
   writeFileSync(join(root, "gitconfig"), "");
   ENV = { GIT_CONFIG_GLOBAL: join(root, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" };
@@ -52,8 +58,13 @@ beforeEach(async () => {
   sh(seed, "push", "-q", "origin", "HEAD:main");
   a = await machine("a");
   b = await machine("b");
+  cpSync(root, made, { recursive: true });
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+beforeEach(() => {
+  rmSync(root, { recursive: true, force: true });
+  cpSync(made, root, { recursive: true });
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 it("ветку в клон получил вызывающий: копии этого клона берут правки без своего получения", async () => {
   put(a, "memory/code/stand.md", record("stand", "адрес стенда\n"));
