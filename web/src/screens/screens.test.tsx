@@ -738,6 +738,22 @@ describe("экраны в отрисовке", () => {
     }
   });
 
+  // чьё: решение разбора находки 10 дек. — убранный чужой браузер с действующим пропуском записывал себя снова при следующем открытии страницы
+  it("«Уведомления»: «Убрать» — у этого устройства и у чата Telegram, у браузера другого пропуска кнопки нет", async () => {
+    localStorage.setItem("sb2.key", "home:k1a2b3:0123456789abcdef0123");
+    // мок ставит новой записи номер пропуска k1a2b3; в списке уже есть браузер пропуска k4c5d6 и чат Telegram
+    // ответ мока идёт по часам теста: их двигает waitFor
+    let sent = false;
+    void apiModule.api.call(reachSubscribe, { kind: "webpush", endpoint: "https://fcm.googleapis.com/fcm/send/own", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" }).then(() => (sent = true));
+    await waitFor(() => expect(sent).toBe(true));
+    page(<Alerts />, "/settings/alerts");
+    const line = async (text: string) => within((await screen.findByText(text)).closest(".line") as HTMLElement);
+    expect((await line("это устройство")).queryAllByLabelText(/^Убрать/)).toHaveLength(1);
+    expect((await line("Telegram: Switchboard")).queryAllByLabelText(/^Убрать/)).toHaveLength(1);
+    expect((await line("Телефон, Chrome")).queryAllByLabelText(/^Убрать/)).toHaveLength(0);
+    expect(screen.getAllByLabelText(/^Убрать/)).toHaveLength(2);
+  });
+
   // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.) — правила замены читаются и пишутся у хозяина rewrite
   it("«Правила»: список — из rewrite.get, «Сохранить» пишет rewrite.set: перечитанный список равен форме", async () => {
     page(<ProxyRules />, "/settings/proxy");
