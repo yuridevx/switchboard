@@ -19,7 +19,7 @@ import { dragRow, layRows } from "../test-drag.ts";
 import { pageDown, pageUp } from "../test-page.ts";
 import { barRows, columns } from "../lib/accounts.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
-import { deviceLabel, keyBytes, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "../lib/push.ts";
+import { deviceLabel, keyBytes, myPushDevices, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "../lib/push.ts";
 import { byDay, dayWord, leftWord, limitName, resetWord } from "../lib/time.ts";
 import { SAY, sayWord } from "../lib/words.ts";
 import { BUILTIN, dropTarget, groupsOf, matches, projectOf, reorder, rowsOf, shift } from "../lib/work.ts";
@@ -38,7 +38,7 @@ import { keyInput, parsePairs, pairsText } from "./fleet/Accounts.tsx";
 import { pieceMatches, summary, VIEW_TABS } from "./fleet/Profiles.tsx";
 import { rollState } from "./fleet/Releases.tsx";
 import { ledgerMatches, mergeLedger } from "./Observe.tsx";
-import { Alerts, myPushDevices } from "./settings/Alerts.tsx";
+import { Alerts } from "./settings/Alerts.tsx";
 import { pricesOfRows, rowsOfPrices } from "./settings/Fleetwide.tsx";
 import { InviteLink, linkOf, qrSvg } from "./settings/Invite.tsx";
 import { byWord } from "./settings/Passes.tsx";
@@ -103,22 +103,38 @@ describe("уведомления", () => {
     expect(subscriptionFields(sub)).toEqual({ endpoint: "https://push.example/abc", p256dh: "AQIDBA", auth: "__79" });
     expect(deviceLabel("Mozilla/5.0 (Linux; Android 15) Chrome/140")).toBe("Android, Chrome");
   });
-  it("открытие страницы: включённое устройство заново называет службе подписку; выключенное — нет", async () => {
+  it("открытие страницы: записи устройства нет — прежняя подписка снята, новая записана; запись на месте — службе ничего не пишется", async () => {
     // чьё: тикет 10 дек. («оповещения о сбое: sent 0»): запись устройства у службы убрана, браузер подписан — страница показывала «включены» и запись не возвращала
+    // чьё: находки совета о выкладке прода 10 дек.: запись убрана, потому что служба пушей назвала подписку снятой, — прежнюю подписку службе не возвращают;
+    // переподключение страницы устройство не переписывает
     const api = ask(quiet());
-    const before = (await api.call(reachDevices, {})).devices.length;
-    const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/renew", getKey: () => new Uint8Array(24).fill(7).buffer };
-    const reg = { pushManager: { getSubscription: async () => sub } };
+    const before = (await api.call(reachDevices, {})).devices;
+    const did: string[] = [];
+    const made = (endpoint: string) => ({ endpoint, getKey: () => new Uint8Array(24).fill(7).buffer, unsubscribe: async () => (did.push("unsubscribe " + endpoint), (now = null), true) });
+    let now: ReturnType<typeof made> | null = made("https://fcm.googleapis.com/fcm/send/dead");
+    const reg = { pushManager: { getSubscription: async () => now, subscribe: async () => (now = made("https://fcm.googleapis.com/fcm/send/fresh")) } };
+    const wrote = vi.spyOn(api, "call");
+    const written = () => wrote.mock.calls.filter(([def]) => def === reachSubscribe).map(([, i]) => (i as { endpoint: string }).endpoint);
     vi.stubGlobal("PushManager", class {});
     vi.stubGlobal("Notification", { permission: "default" });
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => reg } });
     try {
-      await renewPush(api);
-      expect((await api.call(reachDevices, {})).devices).toHaveLength(before);
+      // мок ставит записанному устройству номер пропуска k1a2b3
+      await renewPush(api, "k1a2b3");
+      expect(written()).toEqual([]);
       vi.stubGlobal("Notification", { permission: "granted" });
-      await renewPush(api);
-      expect((await api.call(reachDevices, {})).devices).toHaveLength(before + 1);
+      await renewPush(api, "k1a2b3");
+      expect(did).toEqual(["unsubscribe https://fcm.googleapis.com/fcm/send/dead"]);
+      expect(written()).toEqual(["https://fcm.googleapis.com/fcm/send/fresh"]);
+      const after = (await api.call(reachDevices, {})).devices;
+      expect(after).toHaveLength(before.length + 1);
+      // переподключение: запись на месте
+      await renewPush(api, "k1a2b3");
+      expect(written()).toHaveLength(1);
+      expect(did).toHaveLength(1);
+      expect((await api.call(reachDevices, {})).devices).toEqual(after);
     } finally {
+      vi.restoreAllMocks();
       vi.unstubAllGlobals();
       delete (navigator as { serviceWorker?: unknown }).serviceWorker;
     }
@@ -700,10 +716,11 @@ describe("экраны в отрисовке", () => {
     vi.stubGlobal("Notification", { permission: "granted" });
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { getRegistration: async () => ({ pushManager: { getSubscription: async () => sub } }) } });
     // ответ мока идёт по часам теста: их двигает waitFor
-    const opened = async () => { let done = false; const p = renewPush(apiModule.api).finally(() => (done = true)); await waitFor(() => expect(done).toBe(true)); return p; };
+    const settled = async (p: Promise<unknown>) => { let done = false; void p.finally(() => (done = true)); await waitFor(() => expect(done).toBe(true)); return p; };
+    const opened = () => settled(renewPush(apiModule.api, "k1a2b3"));
     try {
-      // открытие страницы записало это устройство: мок ставит записи номер пропуска k1a2b3
-      await opened();
+      // это устройство записано у службы: мок ставит записи номер пропуска k1a2b3
+      await settled(apiModule.api.call(reachSubscribe, { kind: "webpush", endpoint: "https://fcm.googleapis.com/fcm/send/own", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" }));
       const called = vi.spyOn(apiModule.api, "call");
       page(<Alerts />, "/settings/alerts");
       fireEvent.click(within((await screen.findByText("это устройство")).closest(".line") as HTMLElement).getByLabelText(/^Убрать/));
@@ -719,6 +736,22 @@ describe("экраны в отрисовке", () => {
       vi.unstubAllGlobals();
       delete (navigator as { serviceWorker?: unknown }).serviceWorker;
     }
+  });
+
+  // чьё: решение разбора находки 10 дек. — убранный чужой браузер с действующим пропуском записывал себя снова при следующем открытии страницы
+  it("«Уведомления»: «Убрать» — у этого устройства и у чата Telegram, у браузера другого пропуска кнопки нет", async () => {
+    localStorage.setItem("sb2.key", "home:k1a2b3:0123456789abcdef0123");
+    // мок ставит новой записи номер пропуска k1a2b3; в списке уже есть браузер пропуска k4c5d6 и чат Telegram
+    // ответ мока идёт по часам теста: их двигает waitFor
+    let sent = false;
+    void apiModule.api.call(reachSubscribe, { kind: "webpush", endpoint: "https://fcm.googleapis.com/fcm/send/own", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" }).then(() => (sent = true));
+    await waitFor(() => expect(sent).toBe(true));
+    page(<Alerts />, "/settings/alerts");
+    const line = async (text: string) => within((await screen.findByText(text)).closest(".line") as HTMLElement);
+    expect((await line("это устройство")).queryAllByLabelText(/^Убрать/)).toHaveLength(1);
+    expect((await line("Telegram: Switchboard")).queryAllByLabelText(/^Убрать/)).toHaveLength(1);
+    expect((await line("Телефон, Chrome")).queryAllByLabelText(/^Убрать/)).toHaveLength(0);
+    expect(screen.getAllByLabelText(/^Убрать/)).toHaveLength(2);
   });
 
   // чьё: дизайн «Служебные записи флота — у своих хозяев» (принят советом 3 дек.) — правила замены читаются и пишутся у хозяина rewrite

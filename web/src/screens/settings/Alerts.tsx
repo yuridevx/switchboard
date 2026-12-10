@@ -6,13 +6,10 @@ import { IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { act, keyStore } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
-import { disablePush, pushState, type PushState } from "../../lib/push.ts";
+import { disablePush, myPushDevices, pushState, type PushState } from "../../lib/push.ts";
 import { ago } from "../../lib/time.ts";
 import { PUSH_WORD, turnOnPush } from "../../shell/PushBar.tsx";
 import { useFleet } from "../../store/fleet.ts";
-
-/** Подписки пушей этого устройства: записаны его пропуском. */
-export const myPushDevices = (devices: DeviceRow[], kid: string) => devices.filter((d) => d.kind === "webpush" && !!kid && d.kid === kid);
 
 /** Пуши на этом устройстве: состояние словами и одна кнопка. */
 export function ThisDevicePush() {
@@ -96,7 +93,8 @@ export function Alerts() {
               <Group gap={6}><Text size="sm">{d.label ?? (d.kind === "webpush" ? "Браузер" : "Чат Telegram")}</Text>{myPushDevices([d], kid).length > 0 && <Badge color="teal">это устройство</Badge>}</Group>
               <Text size="xs" className="muted">{d.kind === "webpush" ? "пуш" : "Telegram"} · {ago(d.at)}</Text>
             </div>
-            <ActionIcon variant="subtle" color="red" aria-label={`Убрать: ${d.label ?? d.kind}`} onClick={() => void remove(d)}><IconTrash size={15} /></ActionIcon>
+            {/* чужой браузер запишет себя снова при следующем открытии страницы: его выключают на нём самом или отзывом пропуска */}
+            {(d.kind !== "webpush" || myPushDevices([d], kid).length > 0) && <ActionIcon variant="subtle" color="red" aria-label={`Убрать: ${d.label ?? d.kind}`} onClick={() => void remove(d)}><IconTrash size={15} /></ActionIcon>}
           </div>
         ))}
         {list.data && !list.data.devices.length && <Text size="sm" className="muted">Пока никуда: включите уведомления здесь или привяжите чат</Text>}

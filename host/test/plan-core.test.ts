@@ -122,6 +122,22 @@ describe("план v2: процесс сессии", () => {
   });
 
   // чьё: код — вторая попытка ничего не даст, причина прямо в строке
+  // чьё: слово ведущей линии Host 10 дек. (прод: три «Session ID … is already in use» за сутки): предел проверки памяти — «не знаю», а не «памяти нет»
+  it("процесс умер, проверка памяти разговора не ответила за предел: resume, как просили, а не spawn с занятым номером; в журнале memory_check_late", async () => {
+    st = await stand();
+    const { s, proc } = await st.open("site");
+    let asked = false;
+    (st.sdk as any).functions = new Proxy({}, { get: () => () => ((asked = true), new Promise(() => {})) });
+    proc.exit(1, "упал");
+    await until(() => asked && st!.clock.pending().includes(30_000), "проверка памяти ждёт ответа");
+    st.clock.advance(30_000);
+    await until(() => st!.holders.spawns.length === 2 && s.state === "idle", "resume");
+    const options = st.sdk.last(CS)!.options as Record<string, unknown>;
+    expect([options.resume, options.sessionId]).toEqual([s.rec.sessionId, undefined]);
+    expect(logged("memory_check_late")).toHaveLength(1);
+    expect(logged("memory_check_late")[0]).toMatchObject({ callsign: CS, level: "warn" });
+  });
+
   it("папки сессии больше нет — failed сразу с причиной в строке, resume не было", async () => {
     st = await stand();
     const cwd = join(st.dir, "gone");
