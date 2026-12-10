@@ -8,14 +8,19 @@
 // одновременных «взять» проходит одно. Строки «взял», «отдал», «перенёс», «слил», «закрыл» пишет служба.
 // «Сделано» принимается только с фактом; факт пока один — тикет закрывает человек. Модуль работает только у проекта-мастерской:
 // какая система ведёт проект, говорит запись проекта у объекта флота; с фабрикой модуль не связан.
+// Дубль ловится на входе: ответ на пост называет похожие открытые тикеты; пост с ключом (служба, сторож) при открытом тикете этого ключа —
+// строка со счётчиком в нём, а не новый тикет. Часть для людей читает человек: длинному и служебному в ней — замечание, запись проходит.
+// Каждое действие с тикетом — строка истории флота: по ним считаются числа мастерской.
 import {
-  boardDo, boardGet, CALL_MS, HUMAN, kindOf, newId, Refusal, roleOf, roleWorkers, type SessionRow, splitPiece, within, WORKSHOP_FILE, workshopApply, WorkshopDef, workshopGet,
-  type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
+  boardDo, boardGet, CALL_MS, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, Refusal, roleOf, roleWorkers, type SessionRow, splitPiece, within, wordsIn, WORKSHOP_FILE,
+  workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { projectFor } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
+import { line as historyLine } from "../analytics/contract.ts";
 import { file, fleetRepos } from "../github/contract.ts";
+import { SERVICE } from "../page/contract.ts";
 
 const NAME = "workshop";
 
@@ -23,11 +28,13 @@ const SCHEMA = [
   // применённое определение: откуда и с какого коммита
   "CREATE TABLE IF NOT EXISTS def (one INTEGER PRIMARY KEY CHECK (one = 1), repo TEXT NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, json TEXT NOT NULL)",
   // holder — постоянный номер сессии или адрес человека; rev — метка последней правки, у каждой правки своя: правка проходит, только если
-  // метка не сменилась с чтения, а её строки хронологии ложатся, только если метка тикета — её
+  // метка не сменилась с чтения, а её строки хронологии ложатся, только если метка тикета — её. key — ключ машинного поста: открытый тикет
+  // с ключом один; count — сколько раз пришло его событие
   `CREATE TABLE IF NOT EXISTS tickets (n INTEGER PRIMARY KEY AUTOINCREMENT, board TEXT NOT NULL, title TEXT NOT NULL, gist TEXT NOT NULL, ready TEXT NOT NULL,
     machine TEXT NOT NULL, links TEXT NOT NULL, state TEXT NOT NULL, holder TEXT, outcome TEXT, fact TEXT, urgent INTEGER NOT NULL, by TEXT NOT NULL,
-    since INTEGER NOT NULL, moved INTEGER NOT NULL, rev TEXT NOT NULL)`,
+    since INTEGER NOT NULL, moved INTEGER NOT NULL, rev TEXT NOT NULL, key TEXT, count INTEGER NOT NULL DEFAULT 1)`,
   "CREATE INDEX IF NOT EXISTS tickets_board ON tickets (state, board)",
+  "CREATE INDEX IF NOT EXISTS tickets_key ON tickets (key) WHERE key IS NOT NULL",
   "CREATE TABLE IF NOT EXISTS lines (n INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, text TEXT NOT NULL, sys INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS lines_n ON lines (n)",
 ];
@@ -35,7 +42,7 @@ const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAM
 
 type Stored = {
   n: number; board: string; title: string; gist: string; ready: string; machine: string; links: string; state: WsState; holder: string | null;
-  outcome: WsOutcome | null; fact: string | null; urgent: number; by: string; since: number; moved: number; rev: string;
+  outcome: WsOutcome | null; fact: string | null; urgent: number; by: string; since: number; moved: number; rev: string; key: string | null; count: number;
 };
 type Applied = { repo: string; sha: string; at: number; json: string };
 
@@ -117,8 +124,41 @@ const holderName = (holder: string, sessions: SessionRow[]): string => sessions.
 
 const rowOf = (project: string, s: Stored, sessions: SessionRow[]): WsRow => ({
   id: idOf(project, s.n), board: s.board, title: s.title, state: s.state, ...(s.holder ? { holder: holderName(s.holder, sessions) } : {}), ...(s.urgent ? { urgent: true } : {}),
-  since: s.since, moved: s.moved, ...(s.outcome ? { outcome: s.outcome } : {}),
+  since: s.since, moved: s.moved, ...(s.outcome ? { outcome: s.outcome } : {}), ...(s.key ? { key: s.key, count: s.count } : {}),
 });
+
+/** Значимые слова текста: от четырёх знаков, без повторов — предлоги и союзы сходства не дают. */
+const keyWords = (text: string): string[] => [...new Set(text.toLowerCase().match(/[\p{L}\d]{4,}/gu) ?? [])];
+/** Сколько похожих называет ответ на пост. */
+const SIMILAR_MAX = 5;
+/** Похожие открытые тикеты: слова заголовка одного стоят в заголовке и сути другого — не меньше двух и не меньше половины, в любую
+ *  сторону; сверяет то же правило слов, что ищет сессии. Ближе — больше общих слов. */
+function similar(title: string, gist: string, open: Stored[]): Stored[] {
+  const mine = keyWords(title), text = `${title} ${gist}`;
+  const common = (words: string[], hay: string) => {
+    const hits = wordsIn(hay, words.join(" ")).length;
+    return hits >= 2 && hits * 2 >= words.length ? hits : 0;
+  };
+  return open.map((s) => ({ s, hits: Math.max(common(mine, `${s.title} ${s.gist}`), common(keyWords(s.title), text)) })).filter((x) => x.hits).sort((a, b) => b.hits - a.hits).slice(0, SIMILAR_MAX).map((x) => x.s);
+}
+
+/** Замечания к части для людей — подсказка, запись прошла: человек читает заголовок, суть и строки глазами. Мера строки и шаблон
+ *  служебного — те же, что у секции документа, которая ждёт слова. */
+function notesOf(i: { title?: string; gist?: string; ready?: string; line?: string }): Note[] {
+  const notes: Note[] = [];
+  const cut = (l: string) => (l.length > 60 ? `${l.slice(0, 60)}…` : l);
+  if (i.title && i.title.length > WS_TITLE_MAX) notes.push({ sign: "длинно", text: `заголовок — ${i.title.length} знаков при мере ${WS_TITLE_MAX}: в заголовке — что болит, одной фразой; остальное — в суть (gist) и часть для машин (machine). Переписать — do: "edit"` });
+  const gist = (i.gist ?? "").split("\n").filter((l) => l.trim());
+  if (gist.length > WS_GIST_LINES) notes.push({ sign: "длинно", text: `суть — ${gist.length} строк при мере ${WS_GIST_LINES}: в сути — что и зачем; журналы, шаги и сырьё — в часть для машин (machine). Переписать — do: "edit"` });
+  const people = [i.title, ...gist, i.ready, i.line].filter((l): l is string => !!l);
+  const long = [...gist, i.ready, i.line].find((l) => l !== undefined && l.length > LINE_MAX);
+  if (long) notes.push({ sign: "длинно", text: `«${cut(long)}» — строка в ${long.length} знаков при мере ${LINE_MAX}: строка для людей — одна фраза; подробности — в часть для машин (machine)` });
+  for (const l of people) {
+    const hit = SERVICE.exec(l);
+    if (hit) { notes.push({ sign: "служебное", text: `«${hit[0]}» в строке «${cut(l)}» — путь, имя инструмента или номер тикета в части для людей: человек по ним не пойдёт. Назови вещь человеческим именем, а это перенеси в machine или links` }); break; }
+  }
+  return notes;
+}
 
 const sessionsOf = (ctx: Ctx): Promise<SessionRow[]> => within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии");
 
@@ -195,17 +235,45 @@ export const workshop: Module = {
         return name;
       };
       const said = () => ctx.after(changed(ctx, NAME));
+      /** строка истории флота о действии с тикетом: проект, доска, держатель (постоянный номер) и исход. Не записалась — строка журнала службы */
+      const trail = (kind: string, t: { n: number; board: string; state: WsState; holder?: string | null; outcome?: WsOutcome | null }, text: string, more: Record<string, unknown> = {}) =>
+        ctx.after(historyLine(ctx.env, ctx.fetch, ctx.fleet, {
+          file: NAME, msg: "ticket", kind, machine: machineOf(me.addr) ?? "", session: me.human ? "" : me.addr, text: text.slice(0, 500),
+          data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: me.addr, ...(t.holder ? { holder: t.holder } : {}), ...(t.outcome ? { outcome: t.outcome } : {}), ...more },
+        }).catch((e: unknown) => ctx.log.warn("строка истории мастерской не записалась", { module: NAME, fleet: ctx.fleet, ...errFields(e) })));
+      const noted = (notes: Note[]) => (notes.length ? { notes } : {});
 
       if (i.do === "post") {
         const to = board(need(i.board, "новому тикету нужна доска: board"));
         const title = need(i.title, "новому тикету нужен заголовок: title");
+        const notes = noted(notesOf(i));
+        const cols = "board, title, gist, ready, machine, links, state, urgent, by, since, moved, rev";
+        const fresh = [to, title, i.gist ?? "", i.ready ?? "", i.machine ?? "", JSON.stringify(i.links ?? []), i.urgent ? 1 : 0, me.addr, now, now, newId("w")];
+        if (i.key !== undefined) {
+          // пост по ключу: открытый тикет ключа получает счёт и строку «повтор N», нового тикета нет; открытого нет — тикет заводится. Одна пачка
+          const open = "key = ? AND state <> 'closed'", more = i.machine ?? "", links = JSON.stringify(i.links ?? []);
+          const [again, made] = await d.batch([
+            [`UPDATE tickets SET count = count + 1, machine = CASE WHEN ? = '' THEN machine WHEN machine = '' THEN ? ELSE machine || char(10) || ? END,
+                links = CASE WHEN ? = '[]' THEN links ELSE (SELECT json_group_array(value) FROM (SELECT value FROM json_each(tickets.links) UNION SELECT value FROM json_each(?))) END,
+                moved = ?, rev = ? WHERE ${open} RETURNING *`, more, more, more, links, links, now, newId("w"), i.key],
+            [`INSERT INTO tickets (${cols}, key) SELECT ?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM tickets WHERE ${open}) RETURNING *`, ...fresh, i.key, i.key],
+            [`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, 'повтор ' || count || ' — ' || ?, 1 FROM tickets WHERE ${open} AND count > 1`, now, me.addr, i.line ?? title, i.key],
+            ...(i.line ? [[`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 0 FROM tickets WHERE ${open} AND count = 1`, now, me.addr, i.line, i.key] as Op] : []),
+          ]);
+          const t = (again![0] ?? made![0]) as unknown as Stored;
+          said();
+          trail(again!.length ? "repeat" : "post", t, i.line ?? title, { key: i.key, count: t.count });
+          return { id: idOf(project, t.n), state: t.state, board: t.board, count: t.count, ...notes };
+        }
+        const open = await d.all<Stored>("SELECT * FROM tickets WHERE state <> 'closed'");
         const [made] = await d.batch([
-          ["INSERT INTO tickets (board, title, gist, ready, machine, links, state, urgent, by, since, moved, rev) VALUES (?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?) RETURNING n",
-            to, title, i.gist ?? "", i.ready ?? "", i.machine ?? "", JSON.stringify(i.links ?? []), i.urgent ? 1 : 0, me.addr, now, now, newId("w")],
+          [`INSERT INTO tickets (${cols}) VALUES (?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?) RETURNING n`, ...fresh],
           ...(i.line ? [["INSERT INTO lines (n, at, by, text, sys) VALUES (last_insert_rowid(), ?, ?, ?, 0)", now, me.addr, i.line] as Op] : []),
         ]);
+        const n = (made![0] as { n: number }).n, like = similar(title, i.gist ?? "", open).map((s) => rowOf(project, s, sessions));
         said();
-        return { id: idOf(project, (made![0] as { n: number }).n), state: "free" as const, board: to };
+        trail("post", { n, board: to, state: "free" }, title);
+        return { id: idOf(project, n), state: "free" as const, board: to, ...(like.length ? { similar: like } : {}), ...notes };
       }
 
       const id = need(i.ticket, "назовите тикет: ticket");
@@ -217,10 +285,10 @@ export const workshop: Module = {
       };
       const was = await load(parse(id).n, id);
       const mine = was.holder !== null && was.holder === me.holder;
-      // чужой взятый тикет возвращают на доску и закрывают человек и роль-хозяин доски
+      // чужой взятый тикет возвращают на доску, переписывают и закрывают человек и роль-хозяин доски
       const over = () => {
         if (was.state === "taken" && !mine && !me.human && roleOf(def.roles, me.addr) !== def.boards[was.board]?.owner)
-          throw new Refusal("not_yours", `тикет ${id} держит ${holderName(was.holder!, sessions)}: вернуть на доску и закрыть чужой тикет может человек и роль-хозяин доски (${def.boards[was.board]?.owner})`);
+          throw new Refusal("not_yours", `тикет ${id} держит ${holderName(was.holder!, sessions)}: вернуть на доску, переписать и закрыть чужой тикет может человек и роль-хозяин доски (${def.boards[was.board]?.owner})`);
       };
       const why = (act: string) => need(i.line, `${act} — со строкой line: кто решил и почему`);
 
@@ -241,6 +309,15 @@ export const workshop: Module = {
           if (i.line === undefined && i.machine === undefined && i.links === undefined) throw new Refusal("bad_input", "дописать нечего: line, machine или links");
           if (i.line) lines.push({ text: i.line, sys: false });
           break;
+        case "edit": {
+          const parts = ([["заголовок", "title"], ["суть", "gist"], ["условие", "ready"]] as const).filter(([, k]) => i[k] !== undefined && i[k] !== was[k]);
+          if (!parts.length) throw new Refusal("bad_input", "переписать нечего: title, gist или ready");
+          over();
+          for (const [, k] of parts) sets[k] = i[k]!;
+          // прежний заголовок уходит в строку: хронология не теряет, что было
+          sys(`переписал: ${parts.map(([word]) => word).join(" / ")}${sets.title !== undefined ? ` — было «${was.title}»` : ""}`);
+          break;
+        }
         case "take":
           if (!me.holder) throw new Refusal("bad_input", "взять тикет может сессия флота или человек");
           if (was.state === "taken") throw new Refusal("taken", `тикет ${id} уже взят: держит ${holderName(was.holder!, sessions)}`);
@@ -315,7 +392,9 @@ export const workshop: Module = {
         throw new Refusal("changed", `тикет ${id} изменился, пока шла правка: перечитай его — board_get {ticket} — и повтори`);
       }
       said();
-      return { id, state: (sets.state as WsState | undefined) ?? was.state, board: (sets.board as string | undefined) ?? was.board };
+      const state = (sets.state as WsState | undefined) ?? was.state, to = (sets.board as string | undefined) ?? was.board;
+      trail(i.do, { n: was.n, board: to, state, holder: "holder" in sets ? (sets.holder as string | null) : was.holder, outcome: sets.outcome as WsOutcome | undefined }, lines.map((l) => l.text).join("\n"), i.do === "merge" ? { into: i.into } : {});
+      return { id, state, board: to, ...noted(notesOf(i.do === "edit" ? i : { line: i.line })) };
     }),
   ],
 };
