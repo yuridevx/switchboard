@@ -68,8 +68,8 @@ describe("мастерская: работники ролей", () => {
     const opened = sent(s, "session.open");
     expect(opened.map((f) => [f.to, f.from])).toEqual([["@laptop", ".workshop"], ["@laptop", ".workshop"], ["@laptop", ".workshop"]]);
     expect(opened[1]!.spec).toEqual({ name: "coder-2", cwd: "~/work/site", project: "site", key: "claude", model: "claude-fable-5-2", pieces: ["team/roles/coder"], title: "Кодер" });
-    // роль на новой памяти кусочков не несёт
-    expect(opened[2]!.spec).toEqual({ name: "move-owner", cwd: "~/work/site", project: "site", key: "claude", model: "claude-fable-5-2", title: "Хозяин движения" });
+    // роль на памяти проекта несёт ключ memory и не несёт кусочков
+    expect(opened[2]!.spec).toEqual({ name: "move-owner", cwd: "~/work/site", project: "site", key: "claude", model: "claude-fable-5-2", memory: true, title: "Хозяин движения" });
 
     // работники уже есть — второе применение никого не открывает
     s.state.sessions = WORKERS;

@@ -23,10 +23,10 @@ export const ConnectionDef = z.strictObject({ kind: z.literal("clickhouse"), url
 export const WakeDef = z.strictObject({ every: Term.optional(), numbers: z.array(Name).optional(), pr: z.boolean().optional(), hook: Name.optional() });
 /** Роль: слово для людей, обязанности словами, доски, которые она смотрит, будильники и число работников (нет — один); чем открыть её
  *  работников — машина, папка, ключ аккаунтов, модель, кусочки и теги памяти — общей формой с постом фабрики.
- *  memory — работники роли на новой памяти вместо кусочков. */
+ *  memory общей формы — работники роли на памяти проекта вместо кусочков. */
 export const RoleDef = Opener.extend({
   title: z.string().min(1), duties: z.string().min(1), boards: z.array(Name).default([]), wake: WakeDef.optional(),
-  size: z.number().int().min(1).optional(), memory: z.boolean().optional(),
+  size: z.number().int().min(1).optional(),
 });
 export type RoleDef = z.infer<typeof RoleDef>;
 /** Доска: слово для людей, о чём она и хозяин — роль, которая отвечает, чтобы тикеты не старели; у доски человека — human. */

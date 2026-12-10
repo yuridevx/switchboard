@@ -14,6 +14,17 @@ import { listen } from "./double.mjs";
 export const REPO = "box/pieces";
 /** PR этого репозитория у двойника: открытый и слитый. */
 export const PR_OPEN = 1, PR_MERGED = 2;
+/** Память проекта «документы» коробки (его папка — docs, см. tools/box/docs.mjs) и общая папка флота: их получает сессия с ключом memory;
+ *  ищет проверка «память проекта» (tools/fleet/live-memory-git.mjs). Метки — то, что проверка ждёт в ответе модели. */
+export const MEMORY = { fleet: "box-fleet-3317", stand: "box-stand-8799", late: "box-late-5512", lateTag: "late", skill: "box-report" };
+const memoryRecord = (name, description, tags, body) => `---\nname: ${name}\ndescription: ${description}\ntype: fact\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
+const MEMORY_FILES = {
+  "fleet/CLAUDE.md": `Общая инструкция флота коробки, метка ${MEMORY.fleet}.\n`,
+  [`fleet/skills/${MEMORY.skill}/SKILL.md`]: `---\nname: ${MEMORY.skill}\ndescription: Когда пишешь итог прогона коробки\n---\n\nНазови число зелёных строк.\n`,
+  "docs/memory/stand.md": memoryRecord("stand", `Стенд коробки, метка ${MEMORY.stand}`, [], "Стенд коробки стоит на её первой машине."),
+  "docs/memory/late.md": memoryRecord("late", `Поздняя запись коробки, метка ${MEMORY.late}`, [MEMORY.lateTag], "Запись под тегом, которого у сессии сначала нет."),
+};
+
 /** Что в нём лежит: кусочек reviewer — ставит модель и несёт один скил; его ищут проверки «Новой сессии» и второй машины.
  *  Кусочек notes — с памятью: индекс и одна запись; его ищет проверка «память флота». */
 const FILES = {
@@ -25,6 +36,7 @@ const FILES = {
   "reviewer/skills/review/SKILL.md": "---\nname: review\ndescription: Пройтись по изменениям и назвать находки\n---\n\nПрочитай дифф и назови находки по убыванию важности.\n",
   "base/.claude-plugin/plugin.json": JSON.stringify({ name: "base", description: "Общие правила" }, null, 2),
   "base/CLAUDE.md": "Отвечай коротко.\n",
+  ...MEMORY_FILES,
 };
 
 /** Голый репозиторий коробки на её диске. */

@@ -1,0 +1,49 @@
+// Живая проверка «Память проекта» во флоте в коробке: node tools/fleet/live-memory-git.mjs [флот] [устройство] [машина]
+// Поток между частями. Сессия с ключом memory работает на памяти проекта — папке в git: адрес папки компьютер сессии берёт у службы
+// фабрики (определение проекта), вход в git — токеном приложения GitHub флота, клон и рабочая копия — на его диске. Память целиком
+// приходит модели вложением перед первым сообщением; скилы папки памяти Claude Code берёт сам — папка идёт ему плагином; вложение, положенное посреди идущего хода, модель видит до конца этого хода.
+// Определение проекта и его память — в репозитории кусочков коробки (tools/box/docs.mjs, tools/box/github.mjs).
+import { FOLDER, PROJECT, TAG } from "../box/docs.mjs";
+import { MEMORY, REPO } from "../box/github.mjs";
+import { check, Failed } from "./harness.mjs";
+import { say, turn as script } from "./turn.mjs";
+
+await check(async (t) => {
+  let s;
+  /** Строка журнала машины о сессии от модуля памяти: why — что он сделал. */
+  const told = (why) => t.wait(`строка журнала «память: ${why}» о ${s.callsign}`, async () =>
+    (await t.must("machine.journal", { to: "@" + s.machine, session: s.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.why === why));
+
+  await t.step("определение проекта применено: адрес папки памяти — папка проекта в репозитории коробки", async () => {
+    const r = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
+    return `коммит ${r.commit.slice(0, 7)}: ${REPO}/${FOLDER}`;
+  });
+
+  await t.step("сессия с ключом memory: память целиком пришла перед первым сообщением — запись проекта по индексу и инструкция общей папки флота", async () => {
+    s = await t.session({ name: "memory", project: PROJECT, memory: true, tags: [TAG] });
+    const line = await told("start");
+    const record = await s.turn(script(say("{в контексте Стенд коробки}")));
+    if (!record.has(MEMORY.stand)) throw new Failed("строки индекса с записью проекта в контексте модели нет");
+    const rule = await s.turn(script(say("{в контексте Общая инструкция флота}")));
+    if (!rule.has(MEMORY.fleet)) throw new Failed("инструкции общей папки флота в контексте модели нет");
+    return `${s.callsign} · коммит ${String(line.at).slice(0, 7)}`;
+  });
+
+  await t.step("скил из общей папки памяти — в списке скилов процесса Claude Code: папка идёт плагином без манифеста", async () => {
+    // список называет сам харнес (supportedCommands), а не текст ответа модели
+    const commands = await t.must("session.call", { to: s.callsign, method: "commands" });
+    const k = commands.find((c) => c.name === MEMORY.skill || c.name.endsWith(":" + MEMORY.skill));
+    if (!k) throw new Failed(`скила ${MEMORY.skill} в списке харнеса нет: ${commands.map((c) => c.name).join(", ").slice(0, 400)}`);
+    return k.name;
+  });
+
+  await t.step("вложение посреди идущего хода: память, положенная, пока ход стоит на шаге, видна модели до конца этого хода", async () => {
+    const held = await s.hold(say("{в контексте Поздняя запись коробки}"));
+    // у сессии сменили теги: память целиком встаёт во ввод заново — теперь с записью под новым тегом
+    await t.must("session.update", { to: s.callsign, patch: { tags: [TAG, MEMORY.lateTag] } });
+    await told("tags");
+    const reply = await held.release();
+    if (!reply.has(MEMORY.late)) throw new Failed("вложение, положенное посреди хода, до конца этого хода модель не увидела");
+    return "запись под новым тегом названа в том же ходе";
+  });
+});

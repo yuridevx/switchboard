@@ -382,6 +382,10 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
     modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), holders: api, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
     ready: (line) => void said.push({ line, linked, procs: [...holders.procs.keys()] }),
   });
+  // строка журнала Host — тоже событие на границе ядра: по ней ждут то, что модуль делает вне очереди ядра (git, диск)
+  const shown = kernel as unknown as { show(l: LogLine): void };
+  const show = shown.show.bind(kernel);
+  shown.show = (l) => (show(l), signal());
   sdk.who = holders.who = (serial) => [...kernel.sessions.values()].find((x) => x.rec.serial === serial)?.callsign;
   // момент «сразу после записи разговора» — для обрыва посреди обработки единицы вывода
   const append = kernel.talk.append.bind(kernel.talk);

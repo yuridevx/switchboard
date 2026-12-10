@@ -55,6 +55,22 @@ beforeEach(async () => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+it("ветку в клон получил вызывающий: копии этого клона берут правки без своего получения", async () => {
+  put(a, "memory/code/stand.md", record("stand", "адрес стенда\n"));
+  expect((await write(a, { message: "запись a", judge: yes })).state).toBe("sent");
+  // вторая копия того же клона, что у b: получение ветки одно — их два
+  const b2: Copy = { ...b, dir: join(root, "b", "copy2") };
+  await addCopy(b2);
+  const tip = await fetch(b);
+  expect(tip).toBe(remoteTip());
+  // адрес репозитория больше не отвечает: копии берут то, что уже в клоне
+  const off = { url: join(root, "нет"), env: { ...ENV, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${join(root, "нет")}.insteadOf`, GIT_CONFIG_VALUE_0: remote } };
+  expect(await receive({ ...b, ...off }, undefined, { fetched: true })).toEqual({ at: tip });
+  expect(await receive({ ...b2, ...off }, undefined, { fetched: true })).toEqual({ at: tip });
+  expect(get(b2, "memory/code/stand.md")).toContain("адрес стенда");
+  await expect(receive({ ...b, ...off })).rejects.toThrow("git fetch");
+});
+
 it("запись копии A после получения видна в копии B другого клона", async () => {
   put(a, "memory/code/stand.md", record("stand", "адрес стенда\n"));
   put(a, "skills/report/SKILL.md", record("report", "порядок отчёта\n"));

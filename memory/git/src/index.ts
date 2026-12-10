@@ -228,10 +228,10 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: st
 
 /** Получить чужие правки в клон и в копию. at — коммит ветки, который копия теперь несёт. Копия остаётся на прежнем (why — слова
  *  git), когда её сведение стоит на паузе, когда её неотправленные коммиты с веткой не сводятся или её правка в файле мешает:
- *  её доведёт следующая запись. */
-export async function receive(c: Copy, signal?: AbortSignal): Promise<{ at: string; why?: string }> {
+ *  её доведёт следующая запись. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
+export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: boolean } = {}): Promise<{ at: string; why?: string }> {
   const g = git(c, c.dir, signal, who(c.author));
-  await g.ok(["fetch", "origin", c.branch]);
+  if (!o.fetched) await g.ok(["fetch", "origin", c.branch]);
   let why = "";
   if (!(await paused(g, c.dir))) {
     const ahead = (await g.ok(["rev-list", "--count", `${tip(c)}..HEAD`])).out.trim() !== "0";

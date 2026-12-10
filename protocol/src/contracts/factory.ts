@@ -56,19 +56,20 @@ export function measureOutcome(c: { run: string; for: string }, r: { state: stri
  *  очереди; fresh — заново перед каждым тикетом. givers — посты, чьи сессии вправе давать этому посту работу; нет — любой.
  *  lineRoot — корень линий поста: путь места из places. Линия — место прямо под корнем, дорожка — всё, что в ключе ниже линии: тикет
  *  такому посту несёт key вида корень/линия или корень/линия/дорожка; нет — ключ свободный.
- *  tags — теги проекта у сессий поста: по ним сессия получает закреплённое, заметки и индекс документов. */
+ *  tags — теги проекта у сессий поста: по ним сессия получает закреплённое, заметки и индекс документов.
+ *  memory — сессии поста работают на памяти проекта (папка в git) вместо кусочков и документов: ключ memory их документа. */
 export const Context = z.enum(["keep", "thread", "fresh"]);
 export type Context = z.infer<typeof Context>;
-/** Чем открыть сессию: машина, папка, ключ аккаунтов, модель, кусочки профиля, теги проекта и заголовок. Форма одна — её расширяют
- *  пост фабрики и роль мастерской; документ сессии по ней строит openSpec. */
+/** Чем открыть сессию: машина, папка, ключ аккаунтов, модель, кусочки профиля, теги проекта, заголовок и память проекта вместо кусочков
+ *  (memory). Форма одна — её расширяют пост фабрики и роль мастерской; документ сессии по ней строит openSpec. */
 export const Opener = z.strictObject({
-  title: z.string().optional(), at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), pieces: z.array(z.string()).optional(), tags: z.array(z.string()).optional(),
+  title: z.string().optional(), at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), pieces: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), memory: z.boolean().optional(),
 });
 export type Opener = z.infer<typeof Opener>;
 /** Документ сессии name проекта project по форме «чем открыть»: так сессии открывают и фабрика (пост), и мастерская (роль).
- *  memory — сессия на новой памяти: кусочков она не несёт. */
-export const openSpec = (name: string, project: string, o: Opener & { memory?: boolean }): Spec => ({
-  name, cwd: o.cwd, project, key: o.key, model: o.model, ...(o.pieces && !o.memory ? { pieces: o.pieces } : {}), ...(o.tags ? { tags: o.tags } : {}), ...(o.title ? { title: o.title } : {}),
+ *  memory — сессия на памяти проекта: ключ memory её документа, кусочков она не несёт. */
+export const openSpec = (name: string, project: string, o: Opener): Spec => ({
+  name, cwd: o.cwd, project, key: o.key, model: o.model, ...(o.pieces && !o.memory ? { pieces: o.pieces } : {}), ...(o.tags ? { tags: o.tags } : {}), ...(o.memory ? { memory: true } : {}), ...(o.title ? { title: o.title } : {}),
 });
 export const PostDef = Opener.extend({
   for: Term,
