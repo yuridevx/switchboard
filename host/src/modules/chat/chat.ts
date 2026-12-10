@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { findModels, kindOf, notice, personOf, reachSend, Refusal, sessionUpdate, toolLine, type FeedEvent, type FileIn, type Frame, type Kind, type Live, type Priority, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { findModels, kindOf, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, type FeedEvent, type FileIn, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -28,7 +28,7 @@ const MODELS_SHOWN = 12;
 /** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа.
  *  opens — номера принятых входящих, которые откроют задачу родителя, когда ход их возьмёт; open — задача родителя открыта: итог хода уходит ему;
  *  owed — итог хода, кончившегося, пока Host останавливался: его дошлёт следующий Host. */
-type Part = { people?: string[]; unread?: string[]; result?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string; /** последний начатый ход начал человек: поле хода ядра концом хода снимается, а сосед спрашивает и между ходами */ led?: boolean };
+type Part = { people?: string[]; unread?: string[]; result?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string; /** последний начатый ход начал человек: поле хода ядра концом хода снимается, а сосед спрашивает и между ходами */ led?: boolean; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
 /** Виды входящего, взятие которых открывает задачу родителя: его задача, итог своей дочери, весть о своей работе. */
 const OPENS = new Set<Kind>(["task", "result", "news"]);
 /** Идущая работа: живые куски о ней, сложенные в один. */
@@ -292,10 +292,10 @@ export function make(): Module {
     },
     compose: () => ({ promptSuggestions: true }),
     row(s) {
-      const { unread = [], result } = part(s);
+      const { unread = [], result, now } = part(s);
       const busy = s.state === "busy" || s.state === "waiting";
-      const now = busy ? doing.get(s.callsign)?.text : undefined;
-      return { ask: ask.first(s.callsign), unread, ...(result ? { result } : {}), ...(now ? { doing: now } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
+      const step = busy ? doing.get(s.callsign)?.text : undefined;
+      return { ask: ask.first(s.callsign), unread, ...(result ? { result } : {}), ...(step ? { doing: step } : {}), ...(now ? { now } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
     },
     requests: {
       async message({ to, text, files: attached, priority = "next", voice }: { to: string; text: string; files?: FileIn[]; priority?: Priority; voice?: Voice }, ctx: Ctx) {
@@ -371,6 +371,16 @@ export function make(): Module {
         merge(s, { unread: unread.filter((p) => p !== person), people: [...new Set([...people, person])] });
         s.sync();
         return {};
+      },
+
+      /** Фраза «сейчас»: что сессия делает и чего ждёт. Пишет сама сессия; лежит в её разделе хранилища и уходит вместе с ней. */
+      "session.now"({ to, text }: { to: string; text: string }, ctx: Ctx) {
+        const s = session(to);
+        if (ctx.from !== to) throw new Refusal("not_owner", `${to}: фразу «сейчас» пишет сама сессия — to: свой позывной`);
+        const at = host.clock.now();
+        merge(s, { now: { text, at } });
+        s.sync();
+        return { at, ...(text.length > NOW_LONG ? { note: `длинно: ${text.length} знаков — панель работы читает человек, уложись в ${NOW_LONG}` } : {}) };
       },
 
       answer({ to, ask: id, answer, via }: { to: string; ask: string; answer: unknown; via?: "push" }, ctx: Ctx) {
