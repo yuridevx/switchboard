@@ -98,7 +98,10 @@ export function serve(port, log = () => {}, state = "") {
         if (git("cat-file", "-t", at).trim() !== "blob") return send(200, []);
         const body = execFileSync("git", ["--git-dir", bare(state), "cat-file", "blob", at], { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
         // файл байтами — так его просит служба, которая отдаёт страницу записи и файл сайта: картинка идёт как есть
-        if (String(req.headers.accept).includes("raw")) return (log(`${req.method} ${url.pathname} → 200`), res.writeHead(200, { "content-type": "application/vnd.github.raw+json; charset=utf-8" }).end(body));
+        // отпечаток содержимого — как у GitHub: условный запрос с ним получает «не изменилось» без тела
+        const etag = `W/"${git("rev-parse", at).trim()}"`;
+        if (req.headers["if-none-match"] === etag) return (log(`${req.method} ${url.pathname} → 304`), res.writeHead(304, { etag }).end());
+        if (String(req.headers.accept).includes("raw")) return (log(`${req.method} ${url.pathname} → 200`), res.writeHead(200, { "content-type": "application/vnd.github.raw+json; charset=utf-8", etag }).end(body));
         return send(200, { path: file, encoding: "base64", content: body.toString("base64") });
       } catch {
         return send(404, { message: "Not Found" });

@@ -218,6 +218,25 @@ describe("панель сайта: карточка разбора", () => {
     expect(whole.$<any>(".sb-pop")?.dataset.part).toBe("queue-rule");
   });
 
+  // чьё: дизайн «Память проекта — папка в git»: страницу записи служба рисует из файла, и данные частей страница несёт в себе
+  it("эталон 8г · страница записи из git: части — из самой страницы (script#sb-parts); выноски и пузырь «Да» есть, запроса /_sb/parts нет", async () => {
+    const rows = [{ id: "queue-rule", title: "Очередь поста", text: "Срочный встаёт впереди", state: "ok", doc: "d-queue", docTitle: "Очередь" }, { id: "order-rule", title: "Порядок", text: "Шаг 3", state: "ask", doc: "d-queue", docTitle: "Очередь" }];
+    const html = DOC + `<script type="application/json" id="sb-parts">${JSON.stringify({ own: "d-queue", rows }).replace(/</g, "\\u003c")}</script>`;
+    // поддельная служба частей не знает: ответила бы пусто — и выносок бы не было
+    const s = await site({ comments: true, marks: false }, html, {}, { frame: "sb-doc", parts: [] });
+    expect(s.base.calls).not.toContain("/_sb/parts");
+    expect(s.all(".sb-st")).toHaveLength(2);
+    expect(s.told("ready")).toHaveLength(1);
+    // секция, что ждёт слова: пузырь с её текстом и словом «Да»
+    s.click(s.$("#step3"));
+    expect(s.$<any>(".sb-pop")?.dataset.part).toBe("order-rule");
+    expect(s.$<any>(".sb-pop .sb-yes")?.textContent).toBe("Да");
+    // та же страница без данных в себе спрашивает службу — прежние страницы документов
+    const old = await site({ comments: true, marks: false }, DOC, {}, { frame: "sb-doc", parts: PARTS });
+    expect(old.base.calls).toContain("/_sb/parts");
+    expect(old.all(".sb-st")).toHaveLength(2);
+  });
+
   // чьё: дизайн «Карточка на слово человека», слово пользователя 3 дек.
   it("эталон 8а · несколько секций: адрес с part=а&part=б → видны обе в порядке страницы, остальное спрятано; названа одна из двух, которой нет, — видна вторая", async () => {
     const s = await site({ comments: true, marks: true }, DOC, {}, { at: "?part=order-rule&part=queue-rule", frame: "sb-card", parts: PARTS });
