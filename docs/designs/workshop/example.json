@@ -1,0 +1,36 @@
+{
+  "roles": {
+    "move-owner": {
+      "title": "Хозяин движения",
+      "duties": "Число «время впустую»; доска проблем движения не стареет",
+      "boards": ["problems", "perf"],
+      "wake": { "every": "30m", "pr": true, "hook": "stuck" },
+      "memory": ["common", "poe2/bot/move"],
+      "model": "claude-opus-5-5"
+    },
+    "coder": {
+      "title": "Кодер",
+      "duties": "Берёт тикеты кода с доски проблем, доводит до слияния",
+      "boards": ["problems"],
+      "wake": { "every": "15m", "pr": true },
+      "memory": ["common", "poe2/bot"],
+      "model": "claude-fable-5-2",
+      "size": 2
+    }
+  },
+  "boards": {
+    "problems": { "title": "Проблемы", "about": "Что болит: симптом, где, сколько раз", "owner": "move-owner" },
+    "perf": { "title": "Перформанс", "about": "Числа книги, ушедшие от цели", "owner": "move-owner" },
+    "human": { "title": "Ждёт вас", "about": "Вопросы и решения человеку", "owner": "human" }
+  },
+  "numbers": {
+    "idle-share": {
+      "title": "Время впустую",
+      "owner": "move-owner",
+      "run": "node tools/numbers.mjs idle-share",
+      "goal": "≤ 10 %",
+      "every": "30m",
+      "board": "perf"
+    }
+  }
+}
