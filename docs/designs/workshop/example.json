@@ -1,4 +1,5 @@
 {
+  "project": "poe2",
   "connections": {
     "journal": {
       "kind": "clickhouse",
@@ -30,11 +31,14 @@
         "pr": true,
         "hook": "stuck"
       },
+      "at": "@farm-1",
+      "cwd": "~/poe2/bot",
+      "key": "claude",
+      "model": "claude-opus-5-5",
       "tags": [
         "bot",
         "move"
       ],
-      "model": "claude-opus-5-5",
       "memory": true
     },
     "coder": {
@@ -47,11 +51,14 @@
         "every": "15m",
         "pr": true
       },
+      "at": "@farm-1",
+      "cwd": "~/poe2/bot",
+      "key": "claude",
+      "model": "claude-fable-5-2",
+      "size": 2,
       "tags": [
         "bot"
       ],
-      "model": "claude-fable-5-2",
-      "size": 2,
       "memory": true
     }
   },
