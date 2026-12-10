@@ -1,0 +1,125 @@
+// Мок флота — «Мастерская»: проект «Арена» ведёт мастерская. Три доски с тикетами во всех состояниях и исходах:
+// свободные, срочный, взятые, со счётчиком повторов события, закрытые четырьмя исходами. Только чтение: страница ничего не меняет.
+import { type boardGet, HUMAN, type OutputOf, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
+import type { MockCtx } from "./screens.ts";
+
+type H = Record<string, (f: any) => unknown>;
+const MIN = 60_000, HOUR = 60 * MIN;
+/** Сутки в минутах: строки хронологии тикета у двери лежат в двух днях. */
+const DAY = 24 * 60;
+export const WORKSHOP_PROJECT = "arena";
+
+export function workshopHandlers(c: MockCtx): H {
+  const { T } = c;
+  const at = (minAgo: number) => T - minAgo * MIN;
+  const M = "@server";
+  /** since — заведён (минут назад), moved — изменён последний раз */
+  const t = (n: number, board: string, title: string, state: WsRow["state"], since: number, moved: number, r: Partial<WsTicket> = {}): WsTicket => ({
+    id: `${WORKSHOP_PROJECT}-w${n}`, board, title, state, since: at(since), moved: at(moved), by: `judge-path${M}`, gist: "", ready: "", lines: [], machine: "", links: [], ...r,
+  });
+  const tickets: WsTicket[] = [
+    t(41, "human", "Перекач +4 уровня перед Геонором — оставить или снять?", "free", 95, 95, {
+      by: `move-owner${M}`,
+      gist: "Герои приходят к Геонору на 4 уровня выше зоны: бой короче, но акт дольше на 39 минут.",
+      ready: "ваше слово: оставить, снять или назвать цель добора",
+      lines: [{ at: at(95), by: `move-owner${M}`, text: "вопрос владельцу: добор опыта держит акт; число «в акт 2 дошли» — 35 из 50" }],
+      machine: "Запрос меры: numbers/route-xp.sql\nВыборка: 50 героев, 24 ч до 13:30 UTC\nВарианты: оставить (+39 мин на попытку), снять (смертей у Геонора +9 %), цель «уровень зоны +2».",
+    }),
+    t(52, "problems", "Бот стоит у двери арены", "taken", DAY + 124, 48, {
+      holder: `move-owner${M}`,
+      gist: "За сутки бот 14 раз стоял у закрытой двери арены дольше минуты.",
+      ready: "застреваний у двери за сутки — 0",
+      lines: [
+        { at: at(DAY + 124), by: `judge-path${M}`, text: "нашёл: 14 остановок у двери арены, все — после смерти героя" },
+        { at: at(DAY + 118), by: `judge-route${M}`, text: "то же у меня: ещё 3 случая на Валах поместья" },
+        { at: at(108), by: `move-owner${M}`, text: "взял", sys: true },
+        { at: at(107), by: `move-owner${M}`, text: "дверь не входит в путь, пока арена запечатана" },
+        { at: at(48), by: `move-owner${M}`, text: "запрос на слияние #612 открыт, проверки идут" },
+      ],
+      links: ["запрос на слияние #612", "число «остановки у двери»"],
+      machine: "Журнал: route_seg_w, zone G1_8, 14 строк stuck>60s\nПуть: дверь арены помечена непроходимой до события arena_open — событие приходит раньше смены клетки.\nПравка: bot/Falcon.Move/Doors.cs, сцена door-sealed-01.",
+    }),
+    t(57, "problems", "Выстрелы в стену на Валах поместья", "taken", 70, 22, {
+      by: `judge-crowd${M}`, holder: `coder-2${M}`, gist: "2,2 % выстрелов уходят в стену: линия огня считается без дверей арены.", ready: "выстрелов сквозь стену — около 0",
+      lines: [{ at: at(70), by: `judge-crowd${M}`, text: "нашёл: ≈140 выстрелов в стену за полчаса" }, { at: at(22), by: `coder-2${M}`, text: "взял", sys: true }],
+      machine: "verify/journal/fight/shot-wall.sql — 2,18 %",
+    }),
+    t(58, "problems", "Пёс Ферм не падает: бой дольше четырёх минут", "free", 12, 12, {
+      by: `judge-boss${M}`, urgent: true, gist: "Четыре боя из семи с псом Ферм идут дольше четырёх минут; героиня умирает в двух.", ready: "побед над псом — 90 % на 10 боях",
+      lines: [{ at: at(12), by: `judge-boss${M}`, text: "нашёл: 7 боёв, 2 смерти, урон 26–55 в секунду" }], machine: "boss_fight: Vargir, 7 строк",
+    }),
+    t(59, "problems", "Сундук открывается повторным заходом", "free", 206, 206, {
+      by: `judge-town${M}`, gist: "21 % сундуков бот открывает со второго захода: первый раз уходит, не дождавшись лута.", ready: "повторных заходов — не больше 5 %",
+      lines: [{ at: at(206), by: `judge-town${M}`, text: "нашёл: 21 % повторных заходов за сутки" }],
+    }),
+    t(60, "perf", "Смертей в час: 8,6 при пороге 7,7", "taken", 92, 31, {
+      by: "книга метрик", holder: `crowd-owner${M}`, count: 3,
+      gist: "Смертей в час в худшей зоне — 8,6 при пороге 7,7 (Деревня Огама).", ready: "смертей в час ≤ 7,7",
+      lines: [
+        { at: at(92), by: "книга метрик", text: "число ушло от цели: 7,4 → 8,1", sys: true },
+        { at: at(61), by: "книга метрик", text: "8,1 → 8,6", sys: true },
+        { at: at(55), by: `crowd-owner${M}`, text: "взял", sys: true },
+        { at: at(54), by: `crowd-owner${M}`, text: "рост — после правки выбора цели, смотрю стаи" },
+        { at: at(31), by: "книга метрик", text: "8,6 → 8,6", sys: true },
+      ],
+      links: ["число «смертей в час»"], machine: "tools/numbers.mjs crowd-deaths — худшая зона фермы за 24 ч",
+    }),
+    t(61, "perf", "Окна играют 68 % при цели 100 %", "free", 74, 44, {
+      by: "книга метрик", count: 2, gist: "Окна фермы играли 68 % времени за два часа.", ready: "окна играют ≥ 95 %",
+      lines: [{ at: at(74), by: "книга метрик", text: "число ушло от цели: 97 % → 81 %", sys: true }, { at: at(44), by: "книга метрик", text: "81 % → 68 %", sys: true }],
+    }),
+    t(49, "problems", "Кувырок в стену у Лахланна", "closed", 410, 160, {
+      by: `judge-boss${M}`, outcome: "done", fact: "число: попаданий при кувырке 38 → 9 из 44", gist: "Кувырок «вдоль навстречу» ведёт в стену арены.", ready: "попаданий при кувырке — вдвое меньше",
+      lines: [
+        { at: at(410), by: `judge-boss${M}`, text: "нашёл: 38 из 44 попаданий — при кувырке" },
+        { at: at(402), by: `fight-owner${M}`, text: "взял", sys: true },
+        { at: at(250), by: `fight-owner${M}`, text: "запрос на слияние #604 слит" },
+        { at: at(160), by: c.ME, text: "закрыл: сделано", sys: true },
+      ],
+    }),
+    t(50, "problems", "Мельник: урона нет", "closed", 330, 300, { outcome: "dup", lines: [{ at: at(300), by: `fight-owner${M}`, text: `слил с ${WORKSHOP_PROJECT}-w44: та же причина`, sys: true }] }),
+    t(51, "problems", "Тревога: сборка не дошла до окна 3", "closed", 290, 280, { by: `build${M}`, outcome: "false", lines: [{ at: at(280), by: `build${M}`, text: "ложная тревога: окно взяло сборку следующим тактом" }] }),
+    t(47, "problems", "Вернуть обход луж на Речном берегу", "closed", 620, 500, { outcome: "dropped", lines: [{ at: at(500), by: `move-owner${M}`, text: "снято: лужи урона не дают, 0 потерь за сутки" }] }),
+  ];
+  const role = (title: string, duties: string, boards: string[], more: Partial<WorkshopDef["roles"][string]> = {}) => ({ title, duties, boards, model: "claude-opus-5-5", ...more });
+  const def: WorkshopDef = {
+    project: WORKSHOP_PROJECT,
+    roles: {
+      "move-owner": role("Хозяин движения", "Число «время впустую»; доска проблем не стареет", ["problems", "perf"]),
+      "crowd-owner": role("Хозяин боя с толпой", "Атака в толпе и смертей в час", ["problems", "perf"]),
+      coder: role("Кодер", "Берёт тикеты кода с доски проблем, доводит до слияния", ["problems"], { model: "claude-fable-5-2", size: 2 }),
+    },
+    boards: {
+      problems: { title: "Проблемы", about: "Что болит: симптом, где, сколько раз", owner: "move-owner" },
+      perf: { title: "Перформанс", about: "Числа книги, ушедшие от цели", owner: "crowd-owner" },
+      human: { title: "Ждёт вас", about: "Вопросы и решения человеку", owner: HUMAN },
+    },
+    numbers: {}, connections: {}, kinds: [], places: [], tags: [],
+  };
+  const row = ({ by: _b, gist: _g, ready: _r, lines: _l, fact: _f, machine: _m, links: _k, ...r }: WsTicket): WsRow => r;
+  const shop = (project?: string) => {
+    if (project !== WORKSHOP_PROJECT) throw new Refusal("factory", `проект ${project} — фабрика: мастерская его не ведёт`);
+  };
+  return {
+    "workshop.get": (f: { project?: string }): OutputOf<typeof workshopGet> => {
+      shop(f.project);
+      return { project: WORKSHOP_PROJECT, repo: "example/arena-roles", commit: "4c1e9ab72d0f", at: T - 3 * HOUR, def };
+    },
+    "board.get": (f: { project?: string; board?: string; ticket?: string }): OutputOf<typeof boardGet> => {
+      shop(f.project ?? f.ticket?.replace(/-w\d+$/, ""));
+      if (f.ticket !== undefined) {
+        const ticket = tickets.find((x) => x.id === f.ticket);
+        if (!ticket) throw new Refusal("no_ticket", `тикета ${f.ticket} нет`);
+        return { ticket };
+      }
+      // как у служб: доски — в порядке определения, открытые тикеты — срочные впереди, потом старшие
+      const open = tickets.filter((x) => x.state !== "closed").sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent) || a.since - b.since);
+      const boards: WsBoard[] = Object.entries(def.boards).filter(([name]) => f.board === undefined || name === f.board).map(([name, b]) => {
+        const closed: WsBoard["closed"] = {};
+        for (const x of tickets) if (x.board === name && x.outcome) closed[x.outcome] = (closed[x.outcome] ?? 0) + 1;
+        return { name, ...b, tickets: open.filter((x) => x.board === name).map(row), closed };
+      });
+      return { boards };
+    },
+  };
+}
