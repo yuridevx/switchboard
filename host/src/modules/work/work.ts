@@ -13,7 +13,7 @@
 // Записей о тикетах модуль не держит: что тикет у сессии и чем он кончился, записано в тикете; какой тикет дан и ходом ещё не взят,
 // говорит очередь ввода ядра — она переживает подмену Host. Своей памяти у модуля нет.
 import { randomUUID } from "node:crypto";
-import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, Refusal, RUN_LIFE_MS, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet, within } from "@sb/protocol";
+import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, NO_REPLY, Refusal, RUN_LIFE_MS, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet, within } from "@sb/protocol";
 import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { type ChatApi, envelope } from "../chat/contract.ts";
@@ -38,6 +38,8 @@ const WAIT_MS = (END_S - 5) * 1000;
 class Late extends Error {
   readonly word = "no_answer";
 }
+/** Ответа служб нет: кончился срок точки или отказал сам провод (обрыв, не кадр) — запрос мог дойти и исполниться. */
+const silent = (e: unknown) => e instanceof Late || NO_REPLY.has((e as Refusal).word ?? "offline");
 /** Сколько знаков последних слов сессии идёт в причину «стопа». */
 const SAID = 300;
 
@@ -245,13 +247,13 @@ export function make(): Module {
             const said = (e.last ?? "").trim().slice(-SAID);
             const why = `ход кончился без вердикта${said ? `: ${said}` : ""}`;
             // всем тикетам разом: шаг один, сколько бы их ни было. Исход — по каждому тикету отдельно: записан, отказ служб или нет
-            // подтверждения — ожидание кончилось, а запрос мог дойти, и «стоп» мог записаться
+            // подтверждения — ожидание кончилось или связь оборвалась, а запрос мог дойти, и «стоп» мог записаться
             const set: string[] = [];
             await Promise.all(
               open.map((id) =>
                 step(host.call(ticketSet, { ticket: id, verdict: "stop", note: why })).then(
                   () => set.push(id),
-                  (x: unknown) => (x instanceof Late ? failed(cs, "stop_unsure", `${word(id)}: нет подтверждения записи «стоп»`)(x) : failed(cs, "stop_refused", `${word(id)}: «стоп» не записан`)(x)),
+                  (x: unknown) => (silent(x) ? failed(cs, "stop_unsure", `${word(id)}: нет подтверждения записи «стоп»`)(x) : failed(cs, "stop_refused", `${word(id)}: «стоп» не записан`)(x)),
                 ),
               ),
             );

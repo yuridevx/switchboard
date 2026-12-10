@@ -138,6 +138,9 @@ export function socketLink(o: {
   };
 }
 
+/** Слова отказа самого провода: вход не ответил кадром. Запрос при этом мог дойти и исполниться — это «нет ответа», а не отказ службы. */
+export const NO_REPLY: ReadonlySet<string> = new Set(["offline", "timeout", "bad_frame"]);
+
 /** Настоящий провод: POST /call и WebSocket на /f и /m/<машина> одного адреса флота. */
 export function httpTransport(o: { base: string; key: string; fetch?: typeof fetch; WebSocket?: new (url: string) => SocketLike }): Transport {
   const f = o.fetch ?? fetch;
