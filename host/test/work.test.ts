@@ -43,7 +43,7 @@ const ticketsAre = (s: Stand, ...ts: Array<{ id: string; state: string; session?
 };
 /** Сессия поста — в проекте site: тикеты в работе у неё службы называют по проекту. */
 const post = (s: Stand, name: string) => {
-  s.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+  s.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }] });
   return s.open(name, { project: "site" });
 };
 

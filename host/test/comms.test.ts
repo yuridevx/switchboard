@@ -134,7 +134,7 @@ describe("итог хода: открытая задача", () => {
 });
 
 describe("проект сессии", () => {
-  const PROJECTS = { people: [], projects: [{ id: "pmwhtprlq", name: "p1-phoenix", members: [] }, { id: "q7k2", name: "site", members: [] }] };
+  const PROJECTS = { people: [], projects: [{ id: "pmwhtprlq", name: "p1-phoenix", members: [], system: "factory" }, { id: "q7k2", name: "site", members: [], system: "factory" }] };
 
   // чьё: слово пользователя 15 нояб. — «ллм просто фантазировали проект»
   it("session.open с проектом, которого у флота нет, — отказ no_project со списком «номер — имя»; сессия не открыта; с номером — открыта", async () => {

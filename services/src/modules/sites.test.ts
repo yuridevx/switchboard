@@ -1,6 +1,6 @@
 // Эталоны службы сайтов (дизайн «Сайты флота», слово пользователя 27 нояб.): номер эталона — номер в дизайне.
 import { describe, expect, it, vi } from "vitest";
-import { ok, type SessionRow, type Ticket } from "@sb/protocol";
+import { type SessionRow, type Ticket } from "@sb/protocol";
 import { appliedFleet } from "../../test/factory.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 import { placePage } from "./sites/contract.ts";
@@ -20,7 +20,7 @@ const FILES = [{ path: "index.html", hash: A, size: 14 }, { path: "site.css", ha
 async function fleet(): Promise<Stand> {
   const s = stand();
   s.state.sessions = [session(CS, "site"), session("loner@laptop")];
-  s.state.fleetAnswer = (f) => (f.type === "people.list" ? ok(f.id!, { people: [], projects: [{ id: "site", name: "Сайт", members: ["~yuri@example.com", "~anya@example.com"] }] }) : ok(f.id!, { called: f.type }));
+  s.state.projects = [{ id: "site", name: "Сайт", members: ["~yuri@example.com", "~anya@example.com"], system: "factory" }];
   await stored(s, A, "<h1>Отчёт</h1>");
   await stored(s, B, "h1 { color: teal }");
   await stored(s, C, "console.log(1)");

@@ -48,7 +48,7 @@ const byTags: Fn = (f) => {
  *  перезапусками Host. */
 async function fleet(answer: Fn, o: { home?: string; holders?: FakeHolders; modules?: Module[] } = {}) {
   st = await stand({ modules: [...(o.modules ?? []), docs()], home: o.home, holders: o.holders, start: false });
-  st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+  st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }] });
   st.services.handlers["doc.session"] = answer as never;
   await st.kernel.start();
   return st;
@@ -407,7 +407,7 @@ async function storage(s: Stand) {
 async function machine() {
   st = await stand({ modules: [chat(), files(), docs()] });
   const blobs = await storage(st);
-  st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+  st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }] });
   st.services.handlers["doc.session"] = () => EMPTY;
   st.services.handlers["doc.store"] = () => ({ rev: 3, notes: [] });
   const opened = await st.open("design", { project: "site" });

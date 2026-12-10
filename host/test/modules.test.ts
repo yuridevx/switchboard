@@ -139,7 +139,7 @@ describe("points", () => {
       point: { point: "p1", at: 1 },
       files: [{ path: "sid-old.jsonl", size: text.length, blocks: [{ hash, url: `${blocksServer.url}/b/${hash}` }] }],
     });
-    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "pmwhtprlq", name: "p1-phoenix", members: [] }] });
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "pmwhtprlq", name: "p1-phoenix", members: [], system: "factory" }] });
     // чьё: факт переноса 15 нояб. — в документе точки прежней системы нет провайдера и точной модели: их называют при подъёме
     const raised = await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy", model: "glm-5.3" }, source: { session: "docs@server" } });
     expect(raised).toMatchObject({ ok: true, result: { callsign: "docs-copy@laptop" } });

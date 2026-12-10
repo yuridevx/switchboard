@@ -28,7 +28,7 @@ async function fleet(o: StandOptions = {}) {
   st = await stand({ ...o, modules: [model()], start: false });
   st.services.handlers["keys.list"] = () => ({ keys: [{ name: A, protocol: "claude", at: 1, tail: "tail" }] });
   st.services.handlers["keys.models"] = () => ({ models: [{ id: FABLE, window: 1_000_000 }] });
-  st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "p1", name: "Проект", members: [] }] });
+  st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "p1", name: "Проект", members: [], system: "factory" }] });
   await st.kernel.start();
   return st;
 }
@@ -133,7 +133,7 @@ describe("канал к посреднику", () => {
     st = await stand({ proxy, modules: [model()], start: false });
     st.services.handlers["keys.list"] = () => ({ keys: [{ name: A, protocol: "claude", at: 1, tail: "tail" }] });
     st.services.handlers["keys.models"] = () => ({ models: [{ id: FABLE, window: 1_000_000 }] });
-    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "p1", name: "Проект", members: [] }] });
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "p1", name: "Проект", members: [], system: "factory" }] });
     const started = st.kernel.start();
     await until(() => st!.journal().some((l) => l.msg === "proxy_down"), "первая попытка открыть канал не удалась");
     const asked = st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, key: "claude", model: FABLE } });

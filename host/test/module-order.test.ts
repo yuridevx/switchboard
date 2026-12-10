@@ -28,7 +28,7 @@ async function fleet(): Promise<Stand> {
   seed(home, "host-accounts", { machine: { accounts: { [KEY]: { ok: true, keep: false, limits: {} } } } });
   st = await stand({ home, modules: modules(), start: false });
   const h = st.services.handlers;
-  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }] });
   h["doc.session"] = () => ({ prompt: [], skills: [], index: [], unknown: [] });
   h["keys.list"] = () => ({ keys: [{ name: KEY, protocol: "claude", at: 1, tail: "tail" }] });
   h["keys.value"] = () => ({ value: "tok", protocol: "claude", base: "https://provider.test" });
