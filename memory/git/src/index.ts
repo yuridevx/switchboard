@@ -114,11 +114,13 @@ async function states(g: Run, commit: string, roots: string[]): Promise<Entry[][
   }));
 }
 
-/** Общий клон машины: создаётся, если его нет. Своих файлов не разворачивает — файлы живут в рабочих копиях. */
-export async function clone(r: Repo, signal?: AbortSignal): Promise<void> {
-  if (existsSync(join(r.clone, ".git"))) return;
+/** Общий клон машины: создаётся, если его нет. Своих файлов не разворачивает — файлы живут в рабочих копиях.
+ *  Ответ — создан ли клон этим вызовом: свежий клон уже несёт нынешнюю ветку, получать её следом (fetch) незачем. */
+export async function clone(r: Repo, signal?: AbortSignal): Promise<boolean> {
+  if (existsSync(join(r.clone, ".git"))) return false;
   await mkdir(dirname(r.clone), { recursive: true });
   await git(r, dirname(r.clone), signal).ok(["clone", "--no-checkout", "--branch", r.branch, r.url, r.clone]);
+  return true;
 }
 
 /** Получить ветку в общий клон. Ответ — её нынешний коммит. */

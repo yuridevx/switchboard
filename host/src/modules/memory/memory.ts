@@ -49,6 +49,11 @@ type Given = Place & {
 /** Исход проверки принятой записи — по всем папкам копии; пути — от корня репозитория. */
 type Passed = Extract<Verdict, { ok: true }>;
 
+/** Счёт процессов git одной операции. */
+type Cost = { git: number };
+/** Ветка в клоне получена: cold — клон создан этим получением; во что оно обошлось — процессы git и время. */
+type Branch = Cost & { cold: boolean; ms: number };
+
 const same = (a: Place, b: Place) => a.repo === b.repo && a.roots.join("\n") === b.roots.join("\n");
 /** Пути папки — от корня копии: по ним сессия открывает файлы. */
 const from = (root: string, entries: Entry[]): Entry[] => entries.map((e) => ({ path: root ? `${root}/${e.path}` : e.path, text: e.text }));
@@ -73,15 +78,18 @@ export function make(o: { /** адрес репозитория для git; те
 
   /** Получение ветки в клон — одно на всех, кто ждёт его в очереди клона: сессий у репозитория много, ветка одна. Кто пришёл, когда
    *  получение уже идёт, встаёт на следующее: коммит, о котором ему сказали, идущее могло не застать. Клона нет — он создаётся. */
-  const fetching = new Map<string, Promise<void>>();
-  function fetched(repo: string): Promise<void> {
+  const fetching = new Map<string, Promise<Branch>>();
+  function fetched(repo: string): Promise<Branch> {
     let f = fetching.get(repo);
     if (!f) {
       f = inLine(repo, async () => {
         fetching.delete(repo);
-        const r = { ...local(repo), env: await profiles().auth(repo) };
-        await clone(r, host.signal);
-        await fetch(r, host.signal);
+        const cost = { git: 0 }, from = host.clock.now();
+        const r = { ...local(repo, cost), env: await profiles().auth(repo) };
+        // свежий клон уже несёт нынешнюю ветку: получать её следом незачем
+        const cold = await clone(r, host.signal);
+        if (!cold) await fetch(r, host.signal);
+        return { cold, git: cost.git, ms: host.clock.now() - from };
       });
       fetching.set(repo, f);
       f.catch(() => {});
@@ -96,13 +104,13 @@ export function make(o: { /** адрес репозитория для git; те
   };
   const cloneOf = (repo: string) => join(host.dataDir, "memory", "clones", repo.replace("/", "__"));
   const dirOf = (s: SessionApi) => join(host.dataDir, "memory", "copies", s.serial);
-  /** Репозиторий без входа в сеть: чтение копии и её снятие. */
-  const local = (repo: string): Repo => ({ url: url(repo), branch: BRANCH, clone: cloneOf(repo), limit: CALL_MS });
+  /** Репозиторий без входа в сеть: чтение копии и её снятие. cost — счёт процессов git операции. */
+  const local = (repo: string, cost?: Cost): Repo => ({ url: url(repo), branch: BRANCH, clone: cloneOf(repo), limit: CALL_MS, ...(cost ? { ran: () => void cost.git++ } : {}) });
   /** сессии, чья запись уже ждёт своей очереди у клона: второй раз в очередь она не встаёт */
   const writing = new Set<string>();
   /** вызовы инструментов, которые могли изменить копию и чьего результата сессия ещё ждёт: позывной → номера вызовов */
   const calls = new Map<string, Set<string>>();
-  const copyOf = async (s: SessionApi, p: Place): Promise<Copy> => ({ ...local(p.repo), env: await profiles().auth(p.repo), dir: dirOf(s), roots: p.roots, author: { name: s.callsign, email: s.callsign } });
+  const copyOf = async (s: SessionApi, p: Place, cost?: Cost): Promise<Copy> => ({ ...local(p.repo, cost), env: await profiles().auth(p.repo), dir: dirOf(s), roots: p.roots, author: { name: s.callsign, email: s.callsign } });
   const warn = (s: SessionApi, what: string) => (e: unknown) => host.log.warn("memory", { callsign: s.callsign, word: (e as Refusal).word ?? "error", why: `${what} — ${(e as Error).message}` });
 
   /** Папки памяти сессии по её проекту: адрес называет определение проекта — читается у службы фабрики в момент нужды. */
@@ -126,18 +134,23 @@ export function make(o: { /** адрес репозитория для git; те
 
   /** Рабочая копия сессии к запуску процесса: нет — клон и копия на нынешней ветке; есть — получает правки ветки. Ветка недоступна,
    *  а копия есть — сессия идёт с тем, что на диске: разницу принесёт следующий сигнал. */
-  async function prepare(s: SessionApi, p: Place): Promise<Given> {
+  async function prepare(s: SessionApi, p: Place, signal: AbortSignal, cost: Cost, took: Record<string, number>): Promise<Given> {
     const kept = s.store<Given>().get(), dir = dirOf(s);
     // адрес папки проекта сменился — копия прежнего адреса убирается
     if (kept && !same(kept, p)) await discard({ repo: kept.repo, dir });
-    const branch = fetched(p.repo);
+    const branch = fetched(p.repo).then((b) => ((cost.git += b.git), (took[b.cold ? "clone" : "fetch"] = b.ms)));
     return inLine(p.repo, async () => {
-      const c = await copyOf(s, p);
+      const c = await copyOf(s, p, cost);
       let at: string;
-      if (kept && same(kept, p) && existsSync(dir)) at = await branch.then(() => receive(c, host.signal, { fetched: true })).then((r) => r.at, (e: unknown) => (warn(s, "правки ветки не получены: память — какая есть в копии")(e), kept.at));
-      else {
+      if (kept && same(kept, p) && existsSync(dir)) {
+        let from = 0;
+        at = await branch.then(() => ((from = host.clock.now()), receive(c, signal, { fetched: true }))).then((r) => r.at, (e: unknown) => (warn(s, "правки ветки не получены: память — какая есть в копии")(e), kept.at));
+        if (from) took.receive = host.clock.now() - from;
+      } else {
         await branch;
-        at = await addCopy(c, host.signal);
+        const from = host.clock.now();
+        at = await addCopy(c, signal);
+        took.copy = host.clock.now() - from;
       }
       const given: Given = { ...p, at, ...(kept?.whole ? { whole: kept.whole } : {}) };
       s.store<Given>().set(given);
@@ -147,9 +160,9 @@ export function make(o: { /** адрес репозитория для git; те
   }
 
   /** Память целиком текстом: папки копии как они лежат на диске — общая, затем проект. Индекс и закреплённое собираются из файлов сейчас. */
-  async function whole(s: SessionApi, g: Given): Promise<string> {
+  async function whole(s: SessionApi, g: Given, signal = host.signal, cost?: Cost): Promise<string> {
     const dir = dirOf(s);
-    const folders = await readCopy({ ...local(g.repo), dir, roots: g.roots }, host.signal);
+    const folders = await readCopy({ ...local(g.repo, cost), dir, roots: g.roots }, signal);
     const all = (kind: "records" | "skills" | "instructions") => folders.flatMap((f) => from(f.root, f[kind]));
     const instructions = all("instructions");
     return memoryMessage({
@@ -341,14 +354,32 @@ export function make(o: { /** адрес репозитория для git; те
         if (up) void s.restart();
       } else if (on && keys.includes("tags") && live(s)) again(s, "tags");
     },
-    async compose(s) {
+    async compose(s, signal) {
       if (!s.spec.memory) return {};
-      const kept = s.store<Given>().get();
+      const kept = s.store<Given>().get(), dir = dirOf(s);
       // процесс пережил подмену Host: память у него в контексте, копия на диске — службу и сеть вклад не спрашивает
-      if (s.info.launch === "attach" && kept) return part(dirOf(s), kept.roots);
-      const given = await prepare(s, await placeOf(s.spec.project));
-      texts.set(s.callsign, await inLine(given.repo, () => whole(s, given)));
-      return part(dirOf(s), given.roots);
+      if (s.info.launch === "attach" && kept) return part(dir, kept.roots);
+      // копии до этого вклада не было — он её создаёт и, не доведённый до конца, убирает; копию с правками сессии не трогает
+      const made = !existsSync(dir), from = host.clock.now(), cost: Cost = { git: 0 }, took: Record<string, number> = {};
+      const p = await placeOf(s.spec.project);
+      try {
+        const given = await prepare(s, p, signal, cost, took);
+        const read = host.clock.now();
+        const text = await inLine(given.repo, () => whole(s, given, signal, cost));
+        took.read = host.clock.now() - read;
+        signal.throwIfAborted();
+        texts.set(s.callsign, text);
+        // во что обошёлся вклад: процессы git и время по шагам — клон (холодный путь) или получение ветки, копия, чтение папок
+        host.log.info("memory", { callsign: s.callsign, why: "prepared", cold: took.clone !== undefined, git: cost.git, ms: host.clock.now() - from, ...took });
+        return part(dir, given.roots);
+      } catch (e) {
+        if (made) {
+          s.store<Given>().set(kept);
+          copies.delete(s.callsign);
+          await discard({ repo: p.repo, dir }).catch(warn(s, "копия памяти не убрана"));
+        }
+        throw e;
+      }
     },
     on: {
       // процесс готов: память целиком встаёт во ввод раньше, чем он возьмёт первое сообщение

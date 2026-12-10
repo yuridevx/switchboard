@@ -344,15 +344,18 @@ export class Kernel {
     /** вклады модулей, которые идут в отпечаток запуска */
     const printed: Record<string, unknown> = {};
     const got = await Promise.all(
-      live.map((m) =>
-        waitOr<QueryPart | undefined>(this.clock, Promise.resolve().then(() => m.compose!(view(m))), MODULE_MS, () => {
+      live.map((m) => {
+        // вклад, которого ядро больше не ждёт, модуль останавливает по сигналу: работы без хозяина после отказа не остаётся
+        const late = new AbortController();
+        return waitOr<QueryPart | undefined>(this.clock, Promise.resolve().then(() => m.compose!(view(m), AbortSignal.any([late.signal, this.abort.signal]))), MODULE_MS, () => {
+          late.abort();
           conflicts.push(`${m.name}: compose не вернулся за ${MODULE_MS / 1000} с`);
           return undefined;
         }).catch((e: unknown) => {
           conflicts.push(`${m.name}: ${e instanceof Refusal ? `${e.word}${e.why ? ` — ${e.why}` : ""}` : errFields(e).why}`);
           return undefined;
-        }),
-      ),
+        });
+      }),
     );
     live.forEach((m, i) => {
       const part = got[i];
