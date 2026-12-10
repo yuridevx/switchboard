@@ -161,6 +161,22 @@ describe("«Работа»: поиск в шапке списка", () => {
     await waitFor(() => expect(found().sort()).toEqual(["poe2-judge-boss-neon@server", "poe2-judge-build-neon@server", "poe2-judge-path-neon@server", "poe2-judge-town-neon@server"]));
   });
 
+  // чьё: дизайн, секция «Поиск: название или позывной» — найденное идёт одним списком, без групп
+  it("на доске найденное идёт одним списком, без колонок состояний; запрос сброшен — доска прежняя", async () => {
+    setLocal("work.view", "board" as never);
+    work("/work");
+    await waitFor(() => expect(list().querySelectorAll(".board .col .tile").length).toBeGreaterThan(0));
+    fireEvent.keyDown(document.body, { key: "/" });
+    await waitFor(() => expect(field()).toBeTruthy());
+    type("judge");
+    // судьи мока стоят в разных состояниях: на доске они легли бы в разные колонки
+    await waitFor(() => expect(found()).toHaveLength(11));
+    expect(new Set(found().map((c) => useFleet.getState().sessions[c]!.state)).size).toBeGreaterThan(1);
+    expect(list().querySelector(".board")).toBeNull();
+    fireEvent.keyDown(field()!, { key: "Escape" });
+    await waitFor(() => expect(list().querySelector(".board")).toBeTruthy());
+  });
+
   it("Enter открывает первую найденную; Esc сбрасывает запрос — список и заголовок прежние", async () => {
     work();
     await waitFor(() => expect(folder("judge")).toBeTruthy());
