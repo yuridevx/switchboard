@@ -451,4 +451,10 @@ if (errors.length) {
   process.exit(1);
 }
 fs.writeFileSync(path.join(here, "d-workshop.html"), html);
+// Сайт флота: та же страница без рабочего текста для сессий и без примера определения — их читает не человек.
+const site = html
+  .replace(/<script type="text\/markdown">[\s\S]*?<\/script>\n/, "")
+  .replace(/  <details><summary>Пример определения мастерской<\/summary>[\s\S]*?<\/details>\n/, "");
+fs.mkdirSync(path.join(here, "site"), { recursive: true });
+fs.writeFileSync(path.join(here, "site", "index.html"), site);
 console.log(`d-workshop.html: ${html.length} знаков, рисунков ${mark}`);
