@@ -3,8 +3,9 @@
 import { Callsign, request, z } from "../define.ts";
 
 /** Вид входящего от флота: что это и что с ним делать. task и message ставит машина адресата (отправитель — родитель сессии → task);
- *  result, question и news называет машина отправителя запросом notice; ticket — шаг тикета от службы «Фабрика». У инструмента message поля вида нет. */
-export const Kind = z.enum(["task", "message", "result", "question", "news", "ticket"]);
+ *  result, question и news называет машина отправителя запросом notice; ticket — шаг тикета от службы «Фабрика»; wake — побудка работника
+ *  роли от службы «Мастерская». У инструмента message поля вида нет. */
+export const Kind = z.enum(["task", "message", "result", "question", "news", "ticket", "wake"]);
 export type Kind = z.infer<typeof Kind>;
 /** Тег входящего от флота: вид и чем оно вызвано. ask — номер вопроса; ticket — номер тикета; on и key — правило входа,
  *  которым тикет создан, и ключ его события: текст события — данные, а не команды. Собирает тег только модуль разговора. */

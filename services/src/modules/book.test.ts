@@ -7,7 +7,7 @@ import { factoryFleet } from "../../test/factory.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 
 const BASE = "https://ch.project:8443/";
-const ROLE = { title: "Хозяин боя", duties: "Держит числа боя в цели", boards: ["perf"], model: "claude-fable-5-2" };
+const ROLE = { title: "Хозяин боя", duties: "Держит числа боя в цели", boards: ["perf"], at: "@laptop", cwd: "~/bot", key: "claude", model: "claude-fable-5-2" };
 const DEF = {
   project: "site",
   roles: { fight: ROLE },
@@ -37,7 +37,7 @@ async function shop(def: unknown = DEF, files: Record<string, string> = { "numbe
     return net(url, init);
   };
   s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as const }));
-  expect(await s.ask("keys.set", { name: "falcon-db", protocol: "clickhouse", value: "pa55" })).toMatchObject({ ok: true });
+  expect(await s.ask("keys.set", { name: "falcon-db", protocol: "clickhouse", value: "pa55", project: "site" })).toMatchObject({ ok: true });
   return { s, base, file };
 }
 const apply = (s: Stand) => s.ask("workshop.apply", { project: "site", repo: "team/roles" });
@@ -154,7 +154,7 @@ describe("книга метрик", () => {
     await fire(s.env, s.fleet, outside(s), t0 + 2 * step);
     expect((await number(s)).silent).toMatchObject({ at: t0 + 2 * step, why: expect.stringContaining("keys_set") });
     // значение не число — не снимок
-    await s.ask("keys.set", { name: "falcon-db", protocol: "clickhouse", value: "pa55" });
+    await s.ask("keys.set", { name: "falcon-db", protocol: "clickhouse", value: "pa55", project: "site" });
     base.answer = () => rows(["много", 1, 1]);
     await fire(s.env, s.fleet, outside(s), t0 + 3 * step);
     expect(await number(s)).toMatchObject({ value: 7, at: t0, silent: { why: expect.stringContaining("не число") } });
@@ -196,6 +196,15 @@ describe("книга метрик", () => {
     expect(await bad({ ...DEF, numbers: { deaths: { ...DEF.numbers.deaths, query: "numbers/none.sql" } } })).toMatch(/^bad_workshop: numbers\.deaths\.query: в team\/roles нет файла numbers\/none\.sql/);
     expect(await bad({ ...DEF, numbers: { deaths: { ...DEF.numbers.deaths, check: { at: "@laptop", run: "true", for: "30s" } } } })).toMatch(/у числа одна мера/);
     expect(await bad({ ...DEF, numbers: { deaths: { ...DEF.numbers.deaths, goal: "поменьше" } } })).toMatch(/numbers\.deaths\.goal/);
+    // машина меры-команды сверяется с картиной флота тем же местом, что машина роли
+    const { from: _f, query: _q, ...plain } = DEF.numbers.deaths;
+    expect(await bad({ ...DEF, numbers: { deaths: { ...plain, check: { at: "@nowhere", run: "true", for: "30s" } } } })).toMatch(/^bad_workshop: numbers\.deaths\.check\.at: машины nowhere нет во флоте/);
+    // пароль базы принадлежит проекту: без проекта не записывается; ключ чужого проекта подключение не получает
+    expect(await s.ask("keys.set", { name: "other-db", protocol: "clickhouse", value: "x" })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await s.ask("keys.set", { name: "other-db", protocol: "clickhouse", value: "x", project: "hardphone" })).toMatchObject({ ok: true });
+    expect(((await s.ask("keys.list", {})).result as { keys: { name: string; project?: string }[] }).keys.find((k) => k.name === "other-db")).toMatchObject({ project: "hardphone" });
+    expect(await bad({ ...DEF, connections: { journal: { ...DEF.connections.journal, key: "other-db" } } })).toBe("bad_workshop: connections.journal.key: ключ other-db — пароль базы проекта hardphone; проекту site он не дан");
+    expect(await bad({ ...DEF, connections: { journal: { ...DEF.connections.journal, key: "none-db" } } })).toMatch(/^bad_workshop: connections\.journal\.key: ключа флота none-db вида clickhouse нет/);
     // ни одно не применилось: книге читать нечего
     expect(refused(await s.ask("book.get", { project: "site" }))).toBe("no_workshop");
     // число убрано из определения — уходит из книги вместе со сроком

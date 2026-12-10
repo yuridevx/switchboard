@@ -5,7 +5,7 @@ import { contract, type ProjectSystem, type Reply, type Note, type SessionRow, t
 import { factoryFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
 
-const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], model: "claude-fable-5-2", tags: ["bot"] };
+const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", tags: ["bot"] };
 const DEF = {
   project: "site",
   roles: { coder: { ...ROLE, size: 2 }, "move-owner": { ...ROLE, title: "Хозяин движения", duties: "Доска проблем не стареет", wake: { every: "30m", numbers: ["idle-share"], pr: true } } },
@@ -35,6 +35,8 @@ async function shop(def: unknown = DEF): Promise<{ s: Stand; file: { text: strin
     return net(url, init);
   };
   lead(s, "workshop");
+  // пароль базы подключения — ключ этого проекта: его при применении сверяет книга метрик
+  await s.ask("keys.set", { name: "falcon_r", protocol: "clickhouse", value: "pa55", project: "site" });
   s.state.sessions = [session("coder@laptop", 1), session("coder-2@laptop", 2), session("move-owner@laptop", 3)];
   return { s, file };
 }
@@ -242,7 +244,7 @@ describe("мастерская: доски и тикет", () => {
 
   it("описания инструментов мастерской — не больше 4 000 знаков на все", () => {
     const tools = contract.tools().filter((d) => d.owner === "workshop");
-    expect(tools.map((d) => d.name).sort()).toEqual(["board.do", "board.get", "workshop.apply", "workshop.get"]);
+    expect(tools.map((d) => d.name).sort()).toEqual(["board.do", "board.get", "role.kick", "workshop.apply", "workshop.get"]);
     expect(tools.reduce((n, d) => n + toolText(d).length, 0)).toBeLessThanOrEqual(4000);
   });
 });

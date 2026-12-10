@@ -70,7 +70,7 @@ export type Memory = {
 /** Сообщение «память целиком»: как пользоваться, инструкции, закреплённое по тегам дословно, индекс из шапок, список скилов. */
 export function memoryMessage(m: Memory): string {
   const records = listed(m.records, m.tags);
-  const skills = (m.skills ?? []).map((k) => ({ path: k.path, head: head(k.text).head })).filter((k) => k.head).sort((a, b) => (a.path < b.path ? -1 : 1));
+  const skills = skillsOf(m.skills ?? []);
   return [
     OPEN,
     `# Память проекта «${m.project}»`,
@@ -87,15 +87,20 @@ export function memoryMessage(m: Memory): string {
     "",
     "## Индекс",
     ...index(m.records, m.tags),
-    ...(m.skills ? ["", "## Скилы", ...skills.map((k) => `- ${k.head!.name} — ${k.head!.description} (файл ${k.path})`)] : []),
+    ...(m.skills ? ["", "## Скилы", ...skills.map((k) => `- ${skillLine(k)}`)] : []),
     CLOSE,
     END,
   ].join("\n");
 }
 
+/** Строка скила: имя, когда его брать, и файл — из шапки SKILL.md. */
+const skillLine = (k: { path: string; head: Head }) => `${k.head.name} — ${k.head.description} (файл ${k.path})`;
+const skillsOf = (files: Entry[]) => files.map((k) => ({ path: k.path, text: k.text, head: head(k.text).head })).filter((k): k is Listed => !!k.head).sort((a, b) => (a.path < b.path ? -1 : 1));
+
 /** Сообщение «память изменилась»: что стало другим между двумя состояниями папки для читателя с этими тегами — новое закреплённое,
- *  закреплённое с другими словами, названное нарушенным или снова держащееся, новые записи. Перерисованный рисунок с теми же словами изменением не считается. "" — сообщать нечего. */
-export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[] }): string {
+ *  закреплённое с другими словами, названное нарушенным или снова держащееся, новые записи. Перерисованный рисунок с теми же словами изменением не считается.
+ *  skills — файлы скилов «было» и «стало» читателю, чей харнес сам списка скилов не даёт: новый и изменённый скил идут строкой. "" — сообщать нечего. */
+export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[]; skills?: { was: Entry[]; now: Entry[] } }): string {
   const key = (p: { path: string; s: Section }) => `${p.path}#${p.s.name || p.s.title}`;
   const now = listed(c.now, c.tags);
   const old = new Map(fixedOf(listed(c.was, undefined)).map((p) => [key(p), p.s]));
@@ -111,5 +116,10 @@ export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[] }
     else if (before.broken.length && !p.s.broken.length) lines.push(`- Закреплённое снова держится (запись ${p.path}): ${p.s.title}`);
   }
   for (const r of now) if (!had.has(r.path)) lines.push(`- Новая запись: ${line(r).slice(2)}`);
+  const before = new Map((c.skills?.was ?? []).map((k) => [k.path, k.text]));
+  for (const k of skillsOf(c.skills?.now ?? [])) {
+    if (!before.has(k.path)) lines.push(`- Новый скил: ${skillLine(k)}`);
+    else if (before.get(k.path) !== k.text) lines.push(`- Скил изменён: ${skillLine(k)}`);
+  }
   return lines.length ? [OPEN, CHANGED, ...lines, CLOSE, END].join("\n") : "";
 }

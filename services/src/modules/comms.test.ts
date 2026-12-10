@@ -69,10 +69,11 @@ describe("знание о флоте", () => {
   });
 
   // чьё: слово пользователя 15 нояб. — «MCP API с докой, архитектурой и best practice»; страница «Фабрика» — дизайн «Фабрика», слово пользователя 19 нояб. («делай»)
-  it("справка: страниц пять — практики, архитектура, память, фабрика и документы; каждый названный инструмент есть в договоре; незнакомая страница — отказ со списком", async () => {
+  // страница «Мастерская» — дизайн «Мастерская вместо фабрики», слово владельца 10 дек.
+  it("справка: страниц шесть — практики, архитектура, память, фабрика, мастерская и документы; каждый названный инструмент есть в договоре; незнакомая страница — отказ со списком", async () => {
     const s = stand();
     const list = (await rpc(s, "resources/list", {}, "klaptop", SESSION)).result.resources as { uri: string; name: string }[];
-    expect(list.map((r) => r.uri)).toEqual(["fleet://guide/practices", "fleet://guide/architecture", "fleet://guide/memory", "fleet://guide/factory", "fleet://guide/docs"]);
+    expect(list.map((r) => r.uri)).toEqual(["fleet://guide/practices", "fleet://guide/architecture", "fleet://guide/memory", "fleet://guide/factory", "fleet://guide/workshop", "fleet://guide/docs"]);
     const page = (await rpc(s, "resources/read", { uri: "fleet://guide/practices" }, "klaptop", SESSION)).result.contents[0];
     expect(page).toMatchObject({ uri: "fleet://guide/practices", mimeType: "text/markdown", text: GUIDES[0]!.text });
     expect((await rpc(s, "resources/read", { uri: "fleet://guide/tools" }, "klaptop", SESSION)).error?.message).toContain("fleet://guide/architecture");

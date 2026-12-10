@@ -220,3 +220,17 @@ test("«память изменилась»: новая строка «нару�
   const second = FOLDER.map((r) => ({ ...r, text: r.text.replace("нарушена: выкладка рукой", "нарушена: и ночью тоже — code\nнарушена: выкладка рукой") }));
   expect(memoryChanged({ was: FOLDER, now: second })).toContain("Выкладка — только через очередь\nи ночью тоже — code\n</fleet>");
 });
+
+// чьё: слово code-design-3 10 дек. (приёмка памяти 4б): кому скилы идут строками, тот узнаёт о новом и изменённом скиле строкой
+test("«память изменилась» со списками скилов: новый скил и изменённый — строкой «имя — когда брать (файл путь)»; прежний — молчит; списков нет — о скилах ни слова", () => {
+  const skill = (name: string, about: string, body = "Шаги.") => ({ path: `skills/${name}/SKILL.md`, text: `---\nname: ${name}\ndescription: ${about}\n---\n${body}\n` });
+  const was = [skill("deploy", "Когда выкладываешь"), skill("report", "Когда пишешь итог")];
+  const now = [skill("deploy", "Когда выкладываешь"), skill("report", "Когда пишешь итог", "Шаги и число."), skill("triage", "Когда пришёл красный эталон")];
+  expect(memoryChanged({ was: FOLDER, now: FOLDER, skills: { was, now } }).split("\n").slice(1, -2)).toEqual([
+    "Память проекта изменилась:",
+    "- Скил изменён: report — Когда пишешь итог (файл skills/report/SKILL.md)",
+    "- Новый скил: triage — Когда пришёл красный эталон (файл skills/triage/SKILL.md)",
+  ]);
+  expect(memoryChanged({ was: FOLDER, now: FOLDER, skills: { was, now: was } })).toBe("");
+  expect(memoryChanged({ was: FOLDER, now: FOLDER })).toBe("");
+});

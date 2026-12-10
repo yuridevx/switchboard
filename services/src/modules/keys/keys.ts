@@ -31,7 +31,7 @@ const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
 /** channels — режимы каналов аккаунта (канал не записан — по счёту); paid — до какого часа оплачена подписка аккаунта Claude (пишет план);
  *  keep — метка «беречь Fable»; tier — тариф ресурса; since — когда записано значение, мс. */
-type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: true; tier?: Tier; since?: number; sub?: Sub };
+type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: true; tier?: Tier; since?: number; sub?: Sub; /** у пароля базы: проект, которому он принадлежит */ project?: string };
 /** Действующая запись подписки ресурса любого вида: её пишет план подписок (счёт или границы руками); at — когда записана. */
 export type Sub = Omit<Bill, "account"> & { at: number };
 /** Что дано проекту — как лежит в записи: all — все ресурсы; pools — пулы поимённо. */
@@ -215,7 +215,7 @@ const optsOf = (s: Stored): Opts => (s.opts ? (JSON.parse(s.opts) as Opts) : {})
 /** Свойства ключа наружу — и в список, и машине с токеном: адрес, настройки и окружение сессии. */
 function extras(s: Stored) {
   const o = optsOf(s);
-  return { ...(s.base ? { base: s.base } : {}), ...(o.settings ? { settings: o.settings } : {}), ...(o.env ? { env: o.env } : {}), ...(o.cache ? { cache: o.cache } : {}) };
+  return { ...(s.base ? { base: s.base } : {}), ...(o.settings ? { settings: o.settings } : {}), ...(o.env ? { env: o.env } : {}), ...(o.cache ? { cache: o.cache } : {}), ...(o.project ? { project: o.project } : {}) };
 }
 /** Вид аккаунта ключа; у ключа провайдера вида нет. */
 const kindOf = (provider: string): AccountKind | undefined => (isAccount(provider) ? provider : undefined);
@@ -280,11 +280,13 @@ export async function resources(env: Env, fleet: string): Promise<Resource[]> {
   });
 }
 
-/** Пароль базы — соседу по службам (книге метрик): значение ключа вида clickhouse. Читается в момент вопроса: смена ключа действует со
- *  следующего запроса. Ключа нет или он другого вида — отказ словом. */
-export async function password(env: Env, fleet: string, name: string): Promise<string> {
+/** Пароль базы — соседу по службам (книге метрик): значение ключа вида clickhouse, только проекту, которому ключ принадлежит.
+ *  Читается в момент вопроса: смена ключа действует со следующего запроса. Ключа нет, он другого вида или чужого проекта — отказ словом. */
+export async function password(env: Env, fleet: string, name: string, project: string): Promise<string> {
   const s = await db(env, fleet).first<Stored>(`${SELECT} WHERE keys.name = ?`, name);
-  if (!s || s.provider !== DATABASE) throw new Refusal("no_key", `ключа флота ${name} вида ${DATABASE} нет: пароль базы записывает keys_set {name, protocol: "${DATABASE}", value}`);
+  if (!s || s.provider !== DATABASE) throw new Refusal("no_key", `ключа флота ${name} вида ${DATABASE} нет: пароль базы записывает keys_set {name, protocol: "${DATABASE}", value, project}`);
+  const own = optsOf(s).project;
+  if (own !== project) throw new Refusal("no_key", `ключ ${name} — пароль базы проекта ${own}; проекту ${project} он не дан`);
   return s.value;
 }
 
@@ -442,6 +444,10 @@ export const keys: Module = {
       // аккаунт ChatGPT: значение — refresh-токен входа; обмен сразу — негодный вход виден при записи, ключ не записан
       // аккаунт Antigravity без входа не становится тоже; его вход меняется у Google так же сразу
       if (i.protocol === GEMINI && i.value === undefined && was!.provider !== GEMINI) throw new Refusal("bad_input", `${i.name}: аккаунту Antigravity нужен вход agy`);
+      // пароль базы принадлежит одному проекту: без проекта его мог бы назвать подключением любой
+      const owner = i.protocol === DATABASE ? i.project ?? (was?.provider === DATABASE ? optsOf(was).project : undefined) : undefined;
+      if (i.protocol === DATABASE && !owner) throw new Refusal("bad_input", `${i.name}: паролю базы нужен проект, которому он принадлежит: project`);
+      if (i.protocol !== DATABASE && i.project !== undefined) throw new Refusal("bad_input", `${i.name}: проект есть только у пароля базы (protocol: "${DATABASE}")`);
       const login = i.value === undefined ? undefined : i.protocol === CHATGPT ? await exchange(ctx, i.name, i.value) : i.protocol === GEMINI ? await exchangeGoogle(ctx, i.name, agyLogin(i.name, i.value), i.base ?? was?.base ?? null) : undefined;
       const before = was ? optsOf(was) : {};
       const now = Date.now();
@@ -466,6 +472,7 @@ export const keys: Module = {
         ...(kind ? (Object.keys(channels).length ? { channels } : {}) : {}),
         ...(i.protocol === CLAUDE ? { ...(before.paid ? { paid: before.paid } : {}), ...((i.keep ?? before.keep) ? { keep: true as const } : {}), ...(before.tier ? { tier: before.tier } : {}), since: i.value !== undefined ? now : before.since } : {}),
         ...(kind && before.sub ? { sub: before.sub } : {}),
+        ...(owner ? { project: owner } : {}),
       };
       // что сменилось в каналах: строки истории флота — кто и как
       const who = resourceLabel(i.name);

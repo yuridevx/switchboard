@@ -81,7 +81,7 @@ export function workshopHandlers(c: MockCtx): H {
     t(51, "problems", "Тревога: сборка не дошла до окна 3", "closed", 290, 280, { by: `build${M}`, outcome: "false", lines: [{ at: at(280), by: `build${M}`, text: "ложная тревога: окно взяло сборку следующим тактом" }] }),
     t(47, "problems", "Вернуть обход луж на Речном берегу", "closed", 620, 500, { outcome: "dropped", lines: [{ at: at(500), by: `move-owner${M}`, text: "снято: лужи урона не дают, 0 потерь за сутки" }] }),
   ];
-  const role = (title: string, duties: string, boards: string[], more: Partial<WorkshopDef["roles"][string]> = {}) => ({ title, duties, boards, model: "claude-opus-5-5", ...more });
+  const role = (title: string, duties: string, boards: string[], more: Partial<WorkshopDef["roles"][string]> = {}) => ({ title, duties, boards, at: M, cwd: "~/poe2", key: "claude", model: "claude-opus-5-5", ...more });
   const def: WorkshopDef = {
     project: WORKSHOP_PROJECT,
     roles: {

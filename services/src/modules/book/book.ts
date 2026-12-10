@@ -10,14 +10,14 @@
 import { BOOK, bookGet, CHECK_EARLY, checkRun, errFields, inGoal, measureOutcome, newId, numberLink, Refusal, termMs, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
 import { accessOf, clickhouse } from "../../clickhouse.ts";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
-import { toMachine } from "../../machine.ts";
+import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { list as timers, drop, on, set } from "../clock/contract.ts";
 import { file } from "../github/contract.ts";
 import { password } from "../keys/contract.ts";
-import { definition, linked, onApply, post, settle } from "../workshop/contract.ts";
+import { byLink, definition, onApply, post, settle } from "../workshop/contract.ts";
 
 const NAME = "book";
 /** Вид правила часов: срок меры числа. */
@@ -48,12 +48,12 @@ function valueOf(first: unknown, raw: string): Measured {
 
 /** Мера-запрос: база подключения, только чтение и предел времени — её настройками. Первая колонка первой строки — значение;
  *  строк нет или там NULL — «рано». Пароль — ключ флота, читается сейчас. */
-async function ask(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: NumberDef, query: string | null): Promise<Measured> {
-  if (!query) return { failed: true, why: `текста запроса ${x.query} у книги нет: примените определение — workshop_apply` };
+async function query(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: NumberDef, sql: string | null): Promise<Measured> {
+  if (!sql) return { failed: true, why: `текста запроса ${x.query} у книги нет: примените определение — workshop_apply` };
   const conn = def.connections[x.from!]!;
   let text: string;
   try {
-    text = await clickhouse(w.fetch, { url: conn.url, user: conn.user, password: await password(env, fleet, conn.key), ...accessOf(env, conn.url) }, query, {
+    text = await clickhouse(w.fetch, { url: conn.url, user: conn.user, password: await password(env, fleet, conn.key, def.project), ...accessOf(env, conn.url) }, sql, {
       settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact" }, ms: (QUERY_SEC + 5) * 1000,
     });
   } catch (e) {
@@ -74,7 +74,7 @@ async function ask(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: Num
  *  строки вывода — значение; код «рано» — «рано»; иначе мера не ответила. */
 async function run(w: Outside, fleet: string, x: NumberDef): Promise<Measured> {
   const cmd = x.check!;
-  const r = await toMachine(w, fleet, newId("t"), BOOK, { type: "shell.run", ...checkRun(cmd, cmd.at, cmd.cwd) });
+  const r = await ask(w, fleet, newId("t"), BOOK, { type: "shell.run", ...checkRun(cmd, cmd.at, cmd.cwd) });
   if (!r.ok) return { failed: true, why: r.why };
   const got = r.result as { state: string; code?: number; out?: string };
   const o = measureOutcome(cmd, got);
@@ -94,7 +94,7 @@ on(PASS, async (env, fleet, input, w) => {
   if (!a || !x) return w.log.warn("числа нет в определении мастерской", { module: NAME, fleet, project, number: name });
   const d = db(env, fleet, project);
   const was = await d.first<Stored>("SELECT * FROM numbers WHERE name = ?", name);
-  const got = x.check ? await run(w, fleet, x) : await ask(env, w, fleet, a.def, x, was?.query ?? null);
+  const got = x.check ? await run(w, fleet, x) : await query(env, w, fleet, a.def, x, was?.query ?? null);
   const history = (kind: string, text: string, data: Record<string, unknown> = {}) =>
     historyLine(env, w.fetch, fleet, { file: NAME, msg: "number", kind, text: text.slice(0, 500), ...("failed" in got ? { level: "warn" as const } : {}), data: { project, number: name, goal: x.goal, commit: a.commit, ...data } })
       .catch((e: unknown) => w.log.warn("строка истории книги не записалась", { module: NAME, fleet, ...errFields(e) }));
@@ -105,8 +105,8 @@ on(PASS, async (env, fleet, input, w) => {
     const out = !inGoal(got.value, x.goal), words = `${shown(got.value)} при цели ${x.goal}`, link = numberLink(name);
     let ticket: string | undefined;
     if (out && !was?.out && x.board)
-      ticket = (await post(env, w, fleet, project, BOOK, {
-        board: x.board, key: link, links: [link], title: `${x.title}: ${words}`, gist: `Число книги метрик ушло от цели. Хозяин числа — роль «${a.def.roles[x.owner]?.title ?? x.owner}».`,
+      ticket = (await post(env, w, fleet, project, link, {
+        by: BOOK, board: x.board, links: [link], title: `${x.title}: ${words}`, gist: `Число книги метрик ушло от цели. Хозяин числа — роль «${a.def.roles[x.owner]?.title ?? x.owner}».`,
         ready: `число в цели: ${x.goal}`, line: `ушло от цели: ${words}`, machine: got.raw,
       })).id;
     const closed = out ? [] : await settle(env, w, fleet, project, BOOK, { link, line: `число в цели: ${words}`, fact: `число в цели: ${x.title} — ${words}` });
@@ -119,6 +119,11 @@ on(PASS, async (env, fleet, input, w) => {
 // определение мастерской применяется: тексты запросов читаются из его папки — файла нет, определение не принято; числа, которых
 // в определении больше нет, уходят со снимками и сроками; число получает срок по своему расписанию
 onApply(async (ctx, project, def, from) => {
+  // пароль подключения — ключ своего проекта: нет его, не того вида или чужой — определение не принято
+  for (const [name, c] of Object.entries(def.connections))
+    await password(ctx.env, ctx.fleet, c.key, project).catch((e: unknown) => {
+      throw e instanceof Refusal ? new Refusal("bad_workshop", `connections.${name}.key: ${e.why}`) : e;
+    });
   const names = Object.keys(def.numbers);
   const texts = new Map(await Promise.all(Object.entries(def.numbers).filter(([, x]) => x.query).map(async ([name, x]): Promise<[string, string]> => {
     const path = [from.folder, x.query!].filter(Boolean).join("/");
@@ -150,7 +155,7 @@ export const book: Module = {
       const project = (await projectFor(ctx, i.project)).id;
       const a = await definition(ctx.env, ctx.fleet, project);
       if (!a) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project, repo}`);
-      const [rows, open] = await Promise.all([db(ctx.env, ctx.fleet, project).all<Stored>("SELECT * FROM numbers"), linked(ctx.env, ctx, ctx.fleet, project, numberLink(""))]);
+      const [rows, open] = await Promise.all([db(ctx.env, ctx.fleet, project).all<Stored>("SELECT * FROM numbers"), byLink(ctx.env, ctx, ctx.fleet, project, numberLink(""))]);
       const numbers = Object.entries(a.def.numbers).map(([name, x]): BookNumber => {
         const s = rows.find((r) => r.name === name), t = open.find((o) => o.links.includes(numberLink(name)));
         return {

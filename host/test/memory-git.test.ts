@@ -1,0 +1,320 @@
+// Эталоны модуля памяти машины (дизайн «память проекта — папка в git», шаг 4): ключ документа сессии memory включает память
+// проекта вместо кусочков и документов. Стенд — настоящее ядро и модули, поддельные SDK, agy и службы; git — настоящий,
+// удалённый репозиторий — папка. Ожидания — по сигналам стенда: строка журнала модуля, ввод у процесса.
+// чьё: слово пользователя 10 дек. — «У сессии должен быть переключатель работает она по старой системе или новой памятью вместо
+// старых кусков»; «Работать через сообщения на новом шагу не хуки. На антигравити и клауди».
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DOCS_BRIEF } from "@sb/protocol";
+import { make as chat } from "../src/modules/chat/chat.ts";
+import { make as docs } from "../src/modules/docs/docs.ts";
+import { make as memory } from "../src/modules/memory/memory.ts";
+import { make as model } from "../src/modules/model/model.ts";
+import { make as profiles } from "../src/modules/profiles/profiles.ts";
+import { stand, until, type FakeQuery, type Stand } from "../stand/index.ts";
+
+let st: Stand | undefined;
+afterEach(async () => {
+  await st?.stop();
+  st = undefined;
+  vi.unstubAllEnvs();
+});
+
+const CS = "site@laptop";
+const PULT = "pult~yuri@example.com";
+const FABLE = "claude-fable-5-2";
+const NEON = "gemini-4-neon-high";
+const CLAUDE = { key: "claude", model: FABLE };
+const GEMINI = { key: "gemini", model: NEON };
+/** Репозиторий памяти флота и адрес папки проекта «site» в нём. */
+const REPO = "team/kit";
+const SEED = { GIT_AUTHOR_NAME: "seed", GIT_AUTHOR_EMAIL: "seed@test", GIT_COMMITTER_NAME: "seed", GIT_COMMITTER_EMAIL: "seed@test" };
+const record = (name: string, tags: string[], body: string, type = "fact") => `---\nname: ${name}\ndescription: о чём ${name}\ntype: ${type}\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
+const END = "Конец памяти. Дальше — сообщение, на которое нужно ответить.";
+
+let root: string, remote: string, seed: string;
+const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: { ...process.env, ...SEED }, encoding: "utf8", stdio: "pipe" }).trim();
+/** Чужой коммит в ветке памяти: файлы по путям репозитория. */
+function push(files: Record<string, string>, message = "правка"): string {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(seed, path)), { recursive: true });
+    writeFileSync(join(seed, path), text);
+  }
+  sh(seed, "add", "-A");
+  sh(seed, "commit", "-q", "-m", message);
+  sh(seed, "push", "-q", "origin", "HEAD:main");
+  return sh(seed, "rev-parse", "HEAD");
+}
+
+beforeEach(() => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-memory-")));
+  remote = join(root, "remote.git");
+  seed = join(root, "seed");
+  // настроек git машины, на которой идёт тест, эталон не читает
+  writeFileSync(join(root, "gitconfig"), "");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", join(root, "gitconfig"));
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  sh(root, "init", "-q", "--bare", "-b", "main", remote);
+  sh(root, "clone", "-q", remote, seed);
+  push({
+    "fleet/CLAUDE.md": "Общие инструкции флота\n",
+    "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."),
+    "fleet/skills/report/SKILL.md": "---\nname: report\ndescription: Когда пишешь итог выкладки\n---\nПорядок отчёта.\n",
+    "site/CLAUDE.md": "Инструкции проекта\n",
+    "site/memory/ports.md": record("ports", ["ui"], "## 🔒 Порт стенда {#port}\nпорт 8799"),
+    "site/memory/base.md": record("base", ["db"], "База на машине db1."),
+    "other/memory/secret.md": record("secret", [], "Чужой проект."),
+  }, "начало");
+});
+
+/** Определение проекта, каким его отдаёт служба фабрики: адрес папки проекта — repo. */
+const factory = (project: string, repo: string) => ({ factory: { project, repo, commit: "c0", at: 1, paused: false, system: "factory", def: { project, posts: {}, on: [], kinds: [], places: [], tags: [] }, load: {}, stages: {}, unread: {}, next: {} } });
+
+async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
+  st = await stand({ home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), docs(), memory({ url: () => remote })], start: false, ...o });
+  const h = st.services.handlers;
+  h["keys.list"] = () => ({ keys: [
+    { name: "a@example.com", protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } },
+    { name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" },
+  ] });
+  h["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }] });
+  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }, { id: "bare", name: "Без определения", members: [], system: "factory" }] });
+  h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
+  h["repos.get"] = () => ({ repos: [] });
+  h["factory.get"] = (f: any) => {
+    if (f.project !== "site") throw Object.assign(new Error("нет определения"), { word: "no_factory", why: `у проекта ${f.project} определения нет` });
+    return factory("site", `${REPO}/site`);
+  };
+  h["doc.session"] = () => ({ prompt: [{ doc: "charter", part: "p", title: "Не автор", place: "", at: 1, text: "Срез проверяет не автор" }], skills: [], index: [{ text: "- charter — Устав", doc: "charter", rev: 1, by: PULT }], unknown: [] });
+  await st.kernel.start();
+  return st;
+}
+
+const session = () => st!.kernel.sessions.get(CS)!;
+const copy = () => join(st!.home, "memory", "copies", session().rec.serial);
+/** Строки журнала модуля памяти о сессии: why — что он сделал. */
+const told = (why: string) => st!.journal().filter((l) => l.msg === "memory" && l.why === why);
+const open = (spec: Record<string, unknown>, tags: string[] = ["ui"]) => st!.open("site", { project: "site", memory: true, tags, ...spec }, PULT);
+const tell = async (text: string) => expect((await st!.request("message", { to: CS, text }, PULT)).ok).toBe(true);
+/** Сообщение принято процессом Claude Code: его содержимое блоками. */
+const said = async (text: string): Promise<Array<{ type: string; text: string }>> => {
+  const n = st!.proc(CS).inputs.length;
+  await tell(text);
+  await until(() => st!.proc(CS).inputs.length > n, `сообщение «${text}» у процесса`);
+  const c = st!.proc(CS).inputs[n]!.message.content;
+  return typeof c === "string" ? [{ type: "text", text: c }] : (c as Array<{ type: string; text: string }>);
+};
+const optsOf = (q: FakeQuery) => q.options as unknown as { plugins?: Array<{ path: string }>; settings?: Record<string, unknown>; systemPrompt: { append?: string }; hooks?: Record<string, unknown> };
+const changed = () => st!.link.deliver({ type: "changed", what: `memory/${REPO}` });
+
+describe("сессия с ключом memory: память целиком — вложением перед первым сообщением", () => {
+  it("Claude Code: память целиком пришла блоком текста перед словами первого сообщения; добавок к системному промпту от документов и кусочков нет, точек хода документов нет, встроенная память выключена", async () => {
+    await fleet();
+    const { q } = await open(CLAUDE);
+    const content = await said("привет");
+    expect(content).toHaveLength(2);
+    expect(content[1]).toEqual({ type: "text", text: "привет" });
+    const text = content[0]!.text;
+    expect(text.startsWith(`<fleet kind="memory">\n# Память проекта «site»`)).toBe(true);
+    expect(text.endsWith(END)).toBe(true);
+    // пути — от корня копии сессии; пишет — модель из списка сильных
+    expect(text).toContain(`папка ${copy()}`);
+    expect(text).toContain("Ты её читаешь и пишешь");
+    // инструкции обеих папок: общая, затем проект
+    expect(text.indexOf("### fleet/CLAUDE.md\nОбщие инструкции флота")).toBeGreaterThan(0);
+    expect(text.indexOf("### site/CLAUDE.md\nИнструкции проекта")).toBeGreaterThan(text.indexOf("### fleet/CLAUDE.md"));
+    // закреплённое и индекс — по тегам сессии: запись без тегов идёт каждому, запись чужого тега и чужого проекта — нет
+    expect(text).toContain("### Порт стенда (запись site/memory/ports.md)\nпорт 8799");
+    expect(text).toContain("- fleet/memory/queue.md — queue: о чём queue");
+    expect(text).toContain("- site/memory/ports.md — ports: о чём ports");
+    expect(text).not.toContain("base");
+    expect(text).not.toContain("secret");
+    expect(existsSync(join(copy(), "other"))).toBe(false);
+
+    const o = optsOf(q);
+    // прежний путь выключен: ни описания системы документов, ни закреплённого документов в системном промпте; службу документов не спрашивали
+    expect(o.systemPrompt.append ?? "").not.toContain(DOCS_BRIEF);
+    expect(o.systemPrompt.append ?? "").not.toContain("Не автор");
+    expect(st!.services.of("doc.session")).toHaveLength(0);
+    expect(Object.keys(o.hooks ?? {})).toEqual([]);
+    expect(o.settings).toMatchObject({ autoMemoryEnabled: false });
+    expect(o.settings).not.toHaveProperty("autoMemoryDirectory");
+
+    // память — один раз: второе сообщение её не несёт
+    await st!.turn(CS);
+    expect(await said("ещё")).toEqual([{ type: "text", text: "ещё" }]);
+  });
+
+  it("agy: память целиком пришла ресурсом перед словами первого сообщения; читающей модели — правило «Для памяти»", async () => {
+    await fleet();
+    const { s } = await open(GEMINI);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "agy готов");
+    await tell("привет");
+    await until(() => st!.agy(CS).prompts.length === 1, "ход у agy");
+    const [res, words] = st!.agy(CS).prompts[0]!.prompt as Array<{ type: string; text?: string; resource?: { uri: string; text: string } }>;
+    expect(words).toEqual({ type: "text", text: "привет" });
+    expect(res!.resource!.uri).toBe("fleet://memory");
+    const text = res!.resource!.text;
+    expect(text.startsWith(`<fleet kind="memory">\n# Память проекта «site»`)).toBe(true);
+    expect(text.endsWith(END)).toBe(true);
+    expect(text).toContain("Записывать в неё на твоей модели нельзя");
+    expect(text).toContain("«Для памяти: …»");
+    expect(text).toContain("- site/memory/ports.md — ports: о чём ports");
+  });
+
+  it("сессия без ключа: память не приходит, документы дают своё — системный промпт и точки хода", async () => {
+    await fleet();
+    const { q } = await st!.open("site", { project: "site", ...CLAUDE }, PULT);
+    expect(await said("привет")).toEqual([{ type: "text", text: "привет" }]);
+    const o = optsOf(q);
+    expect(o.systemPrompt.append).toContain(DOCS_BRIEF);
+    expect(o.systemPrompt.append).toContain("Не автор");
+    expect(Object.keys(o.hooks ?? {}).length).toBeGreaterThan(0);
+    expect(existsSync(join(st!.home, "memory"))).toBe(false);
+  });
+});
+
+describe("скилы памяти", () => {
+  it("Claude Code: раздела скилов в сообщении нет, папка памяти со скилами подключена плагином харнеса", async () => {
+    await fleet();
+    const { q } = await open(CLAUDE);
+    const [mem] = await said("привет");
+    expect(mem!.text).not.toContain("## Скилы");
+    // плагин — папка памяти, в которой есть skills: общая; у проекта скилов нет
+    expect(optsOf(q).plugins).toEqual([{ type: "local", path: join(copy(), "fleet") }]);
+    expect(existsSync(join(copy(), "fleet", "skills", "report", "SKILL.md"))).toBe(true);
+  });
+
+  it("agy: скилы — строками сообщения памяти: имя, когда брать, файл", async () => {
+    await fleet();
+    const { s } = await open(GEMINI);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "agy готов");
+    await tell("привет");
+    await until(() => st!.agy(CS).prompts.length === 1, "ход у agy");
+    const text = (st!.agy(CS).prompts[0]!.prompt[0] as unknown as { resource: { text: string } }).resource.text;
+    expect(text).toContain("## Скилы\n- report — Когда пишешь итог выкладки (файл fleet/skills/report/SKILL.md)");
+  });
+
+  it("«память изменилась» со скилами: agy получает строки «Новый скил» и «Скил изменён»", async () => {
+    const skill = (name: string, about: string, body: string) => `---\nname: ${name}\ndescription: ${about}\n---\n${body}\n`;
+    const files = { "fleet/skills/report/SKILL.md": skill("report", "Когда пишешь итог выкладки", "Порядок отчёта и число."), "fleet/skills/triage/SKILL.md": skill("triage", "Когда пришёл красный эталон", "Найти кадр.") };
+    await fleet();
+    const { s } = await open(GEMINI);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "agy готов");
+    await tell("привет");
+    await until(() => st!.agy(CS).prompts.length === 1, "ход у agy");
+    st!.agy(CS).end();
+    await until(() => s.state === "idle", "ход у agy кончен");
+    push(files);
+    changed();
+    await until(() => told("changed").length === 1, "правки ветки получены");
+    expect(told("changed")[0]).toMatchObject({ told: true });
+    await tell("что нового?");
+    await until(() => st!.agy(CS).prompts.length === 2, "второй ход у agy");
+    const text = (st!.agy(CS).prompts[1]!.prompt[0] as unknown as { resource: { text: string } }).resource.text;
+    expect(text).toBe(`<fleet kind="memory">\nПамять проекта изменилась:\n- Скил изменён: report — Когда пишешь итог выкладки (файл fleet/skills/report/SKILL.md)\n- Новый скил: triage — Когда пришёл красный эталон (файл fleet/skills/triage/SKILL.md)\n</fleet>\n${END}`);
+  });
+
+  it("«память изменилась» со скилами у Claude Code: вложения нет, позван reloadPlugins", async () => {
+    await fleet();
+    const { q } = await open(CLAUDE);
+    await said("привет");
+    await st!.turn(CS);
+    let reloads = 0;
+    (q as unknown as Record<string, unknown>).reloadPlugins = async () => (reloads++, {});
+    push({ "fleet/skills/triage/SKILL.md": "---\nname: triage\ndescription: Когда пришёл красный эталон\n---\nНайти кадр.\n" });
+    changed();
+    await until(() => reloads === 1, "плагины перечитаны");
+    expect(told("changed")[0]).toMatchObject({ told: false });
+    expect(await said("а теперь?")).toEqual([{ type: "text", text: "а теперь?" }]);
+  });
+});
+
+describe("после сжатия и когда ветка ушла вперёд", () => {
+  it("отметка сжатия в разговоре: память целиком приходит снова, со следующим сообщением", async () => {
+    await fleet();
+    await open(CLAUDE);
+    await said("привет");
+    await st!.turn(CS, [{ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", pre_tokens: 120_000, post_tokens: 9_000 } }], "");
+    await until(() => told("compact").length === 1, "память собрана после сжатия");
+    const content = await said("дальше");
+    expect(content).toHaveLength(2);
+    expect(content[0]!.text.startsWith(`<fleet kind="memory">\n# Память проекта «site»`)).toBe(true);
+    expect(content[0]!.text).toContain("- site/memory/ports.md — ports: о чём ports");
+    expect(content[1]).toEqual({ type: "text", text: "дальше" });
+  });
+
+  it("кадр «память изменилась»: новая запись по тегу сессии приходит вложением, запись чужого тега — нет; свободную сессию вложение не будит", async () => {
+    await fleet();
+    const { s } = await open(CLAUDE);
+    await said("привет");
+    await st!.turn(CS);
+    const had = st!.proc(CS).inputs.length;
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1."), "site/memory/dump.md": record("dump", ["db"], "Дамп по ночам.") });
+    changed();
+    await until(() => told("changed").length === 1, "правки ветки получены");
+    expect(told("changed")[0]).toMatchObject({ callsign: CS, at: tip, told: true });
+    // свободную сессию вложение не будит: процессу ничего не ушло, хода нет
+    expect(st!.proc(CS).inputs).toHaveLength(had);
+    expect(s.state).toBe("idle");
+    // копия получила правки: запись открывается по пути из сообщения
+    expect(existsSync(join(copy(), "site", "memory", "stand.md"))).toBe(true);
+    expect(st!.stored("host-memory").sessions[CS]).toMatchObject({ repo: REPO, roots: ["fleet", "site"], at: tip });
+
+    const content = await said("что нового?");
+    expect(content).toHaveLength(2);
+    expect(content[0]!.text).toBe(`<fleet kind="memory">\nПамять проекта изменилась:\n- Новая запись: site/memory/stand.md — stand: о чём stand\n</fleet>\n${END}`);
+    await st!.turn(CS);
+
+    // изменилось только чужое по тегам: копия на новом коммите, сессии сказать нечего
+    const next = push({ "site/memory/dump2.md": record("dump2", ["db"], "Ещё дамп.") });
+    changed();
+    await until(() => told("changed").length === 2, "вторые правки получены");
+    expect(told("changed")[1]).toMatchObject({ at: next, told: false });
+    expect(await said("а теперь?")).toEqual([{ type: "text", text: "а теперь?" }]);
+  });
+
+  it("подмена Host: «что дано» поднято из раздела сессии — на восстановлении связи сессия получает разницу с того коммита; процесс тот же, память целиком второй раз не идёт", async () => {
+    const old = await fleet();
+    await open(CLAUDE);
+    await said("привет");
+    await old.turn(CS);
+    const given = old.stored("host-memory").sessions[CS].at;
+    await old.kernel.shutdown("подмена");
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    await fleet({ home: old.home, holders: old.holders });
+    await until(() => told("changed").length === 1, "правки ветки получены после подмены");
+    expect(told("changed")[0]).toMatchObject({ from: given, at: tip, told: true });
+    const content = await said("что нового?");
+    expect(content.map((c) => c.text.split("\n")[1])).toEqual(["Память проекта изменилась:", undefined]);
+    expect(told("start")).toHaveLength(1);
+  });
+});
+
+describe("ключ, проект и копия", () => {
+  it("ключ без проекта и у проекта без адреса папки — отказ словами: при открытии и при правке", async () => {
+    await fleet();
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, memory: true, ...CLAUDE } }, PULT)).toMatchObject({ ok: false, error: "no_project" });
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, project: "bare", memory: true, ...CLAUDE } }, PULT)).toMatchObject({ ok: false, error: "no_memory_dir", why: expect.stringContaining("нет адреса папки памяти") });
+    expect(st!.kernel.sessions.size).toBe(0);
+    // сессия на прежнем пути без проекта: ключ не ставится
+    await st!.open("site", CLAUDE, PULT);
+    expect(await st!.request("session.update", { to: CS, patch: { memory: true } }, PULT)).toMatchObject({ ok: false, error: "no_project" });
+    expect(session().rec.spec.memory).toBeUndefined();
+  });
+
+  it("копия создана с запуском процесса и убрана вместе с сессией", async () => {
+    await fleet();
+    await open(CLAUDE);
+    const dir = copy();
+    expect(existsSync(join(dir, "site", "memory", "ports.md"))).toBe(true);
+    expect((await st!.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => told("copy_removed").length === 1, "копия убрана");
+    expect(existsSync(dir)).toBe(false);
+    // клон машины остаётся: он общий для сессий репозитория
+    expect(existsSync(join(st!.home, "memory", "clones", "team__kit", ".git"))).toBe(true);
+  });
+});
