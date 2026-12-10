@@ -13,11 +13,11 @@ import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, startedInBac
 import { duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
 import { fleetTool } from "@sb/protocol";
-import { Attachment, Sent, Site } from "./files.tsx";
+import { answer, Attachment, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, showKind, SvgView } from "./html.tsx";
 import "./session.css";
 import { Lamp, STATE_WORD } from "../common.tsx";
-import { CALLSIGN, talkHref } from "./addr.ts";
+import { talkHref } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { useFleet } from "../store/fleet.ts";
 
@@ -225,11 +225,13 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
   );
 }
 
-/** Сессия, которую открыл этот ход: карточка с её нынешним состоянием из картины флота и переходом в её разговор. Позывной — из ответа машины; сессии уже нет — карточка говорит это и не ведёт никуда.
+/** Позывной сессии, которую открыл вызов: поле callsign его ответа. Отказ, вызов без ответа и проверка папки (dry — в ответе check без позывного) сессии не открыли. */
+const openedBy = (call: Tool): string | undefined => answer<{ callsign?: string }>(call)?.callsign;
+
+/** Сессия, которую открыл этот ход: карточка с её нынешним состоянием из картины флота и переходом в её разговор. Позывной — поле callsign ответа машины; сессии уже нет — карточка говорит это и не ведёт никуда.
  *  Переход — ссылкой на разговор, как у позывного в тексте: место ленты запоминает сама лента. */
-function Opened({ call }: { call: Tool }) {
+function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const spec = call.input?.spec as { name?: string } | undefined;
-  const callsign = new RegExp(CALLSIGN).exec(call.result?.text ?? "")?.[0] ?? `${spec?.name ?? ""}${String(call.input?.to ?? "")}`;
   const s = useFleet((f) => f.sessions[callsign]);
   const offline = useFleet((f) => f.machines[callsign.slice(callsign.indexOf("@") + 1)]?.online === false);
   const body = (
@@ -281,7 +283,7 @@ function Reply({ parts, view, row }: { parts: Part[]; view: View; /** ключ �
       // отправленный файл — содержимое для человека: стоит в ленте сам, а не строкой в стопке вызовов
       const sent = fleetTool(view.tools[p.id]?.name);
       if (sent === "file_send") (flush(), out.push(<Sent key={"f" + out.length} call={view.tools[p.id]!} md={(t) => <Md text={t} />} />));
-      else if (sent === "session_open" && view.tools[p.id]!.result && !view.tools[p.id]!.result!.error) (flush(), out.push(<Opened key={"f" + out.length} call={view.tools[p.id]!} />));
+      else if (sent === "session_open" && openedBy(view.tools[p.id]!)) (flush(), out.push(<Opened key={"f" + out.length} call={view.tools[p.id]!} callsign={openedBy(view.tools[p.id]!)!} />));
       else if (sent === "site_publish") (flush(), out.push(<Site key={"f" + out.length} call={view.tools[p.id]!} />));
       else stack.push(p.id);
       continue;
@@ -375,7 +377,7 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
   // вопрос отвечен, если в этом разговоре есть вызов инструмента answer с его номером
   const answered = r.kind === "question" && r.ref ? Object.values(view.tools).find((t) => fleetTool(t.name) === "answer" && t.input?.ask === r.ref) : undefined;
   return (
-    <div className={`pcard pk-${r.kind ?? "message"}`} role="group" aria-label={`${look.word ?? "Сообщение"} от ${name}`}>
+    <div className={`pcard pk-${r.kind ?? "message"}`} data-row={r.key} role="group" aria-label={`${look.word ?? "Сообщение"} от ${name}`}>
       <div className="pcard-head">
         <Icon name={look.icon} size={15} />
         {look.word && <b>{look.word}</b>}
