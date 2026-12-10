@@ -173,6 +173,31 @@ await check(async (t: any) => {
     return `итог: ${short(got[0], 50)}; задач у дочери ${tasks} → ${now}; записей ${all.length}, места подряд`;
   });
 
+  await stepTalk("картина флота у сессии: инструмент fleet_list с q отдаёт только найденные сессии, с fold — их неймспейс в spaces; без них — как прежде", async () => {
+    // две сессии одного неймспейса: его слово — с меткой проверки, у чужих сессий такого нет
+    const space = "ns" + t.tag;
+    const [a, b] = await Promise.all(["a", "b"].map((x) => t.session({ name: `${space}-${x}` })));
+    const mine = [a.callsign, b.callsign].sort();
+    // три вызова одним ходом: без новых входов, с q, с fold; что вернул инструмент — из записи его результата
+    const list = { machine: t.machine };
+    const { records } = await child.turn(script(TOOLS.fleet("fleet_list", list), TOOLS.fleet("fleet_list", { q: space }), TOOLS.fleet("fleet_list", { ...list, fold: true }), say("картина прочитана")));
+    const got = (what: string, fits: (i: any) => boolean) => {
+      const r = answerOf(records, "fleet_list", fits);
+      if (r.refused) throw new Failed(`fleet_list ${what}: ${short(r.text, 160)}`);
+      return JSON.parse(r.text) as { sessions: { callsign: string }[]; spaces?: { space: string; sessions: number }[] };
+    };
+    const calls = (r: { sessions: { callsign: string }[] }) => r.sessions.map((x) => x.callsign).sort();
+    const plain = got("без новых входов", (i) => !i.q && !i.fold), found = got("с q", (i) => i.q === space), folded = got("с fold", (i) => i.fold === true);
+    // как прежде: все сессии машины строками, папок нет
+    if (plain.spaces || !mine.every((c) => calls(plain).includes(c)) || !calls(plain).includes(child.callsign)) throw new Failed(`без новых входов: spaces ${JSON.stringify(plain.spaces)}, сессии ${short(calls(plain).join(" "), 200)}`);
+    // q не дошёл службе — в ответе вся картина, а не две сессии
+    if (calls(found).join(" ") !== mine.join(" ")) throw new Failed(`q «${space}»: ждали ${mine.join(" ")}, пришло ${short(calls(found).join(" "), 200)}`);
+    // fold не дошёл — spaces нет, а сессии неймспейса стоят строками
+    const sp = folded.spaces?.find((x) => x.space === space);
+    if (sp?.sessions !== 2 || mine.some((c) => calls(folded).includes(c))) throw new Failed(`fold: неймспейс ${space} — ${JSON.stringify(sp)}, всего spaces ${folded.spaces?.length}, его сессии строками: ${mine.filter((c) => calls(folded).includes(c)).join(" ") || "нет"}`);
+    return `без входов сессий ${plain.sessions.length} · q — ${found.sessions.length} · fold — неймспейсов ${folded.spaces!.length}, строк вне их ${folded.sessions.length}`;
+  });
+
   await stepTalk("справка прочитана: сессия по просьбе читает страницу практик — инструмент вернул её текст", async () => {
     // что вернул инструмент — из записи его результата в ленте
     const a = answerOf((await child.turn(script(tool("ReadMcpResourceTool", { server: "fleet", uri: "fleet://guide/practices" }), say("прочитано")))).records, "ReadMcpResourceTool");
