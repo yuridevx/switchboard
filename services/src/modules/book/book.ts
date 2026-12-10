@@ -89,7 +89,14 @@ const shown = (v: number) => String(Number(v.toPrecision(6)));
 // срок числа: мера, тикет на переходе и снимок. Тикет раньше снимка: не лёг — снимок прежний, следующий проход повторит переход
 on(PASS, async (env, fleet, input, w) => {
   const { project, number: name } = input as { project: string; number: string };
-  const a = await definition(env, fleet, project);
+  let a: Awaited<ReturnType<typeof definition>>;
+  try {
+    a = await definition(env, fleet, project);
+  } catch (e) {
+    // определение прежней формы: отказ мастерской словом — проход тихий, срок не падает
+    if (!(e instanceof Refusal)) throw e;
+    return w.log.warn("проход числа не прошёл", { module: NAME, fleet, project, number: name, ...errFields(e) });
+  }
   const x = a?.def.numbers[name];
   if (!a || !x) return w.log.warn("числа нет в определении мастерской", { module: NAME, fleet, project, number: name });
   const d = db(env, fleet, project);

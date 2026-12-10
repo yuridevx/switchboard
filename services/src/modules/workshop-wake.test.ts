@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import type { Frame, ProjectSystem, Reply, SessionRow, WsTicket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
+import { records } from "../records.ts";
 import { factoryFleet, WEBHOOK_SECRET } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
 import { fire } from "../../test/stand.ts";
@@ -109,6 +110,56 @@ describe("мастерская: работники ролей", () => {
     file.text = JSON.stringify({ ...DEF, roles: { ...DEF.roles, coder: { ...ROLE, at: "@nowhere" } } });
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("roles.coder.at: машины nowhere нет во флоте") });
     expect(((await s.ask("workshop.get", { project: "site" })).result as { def: typeof DEF }).def.roles.coder.size).toBe(2);
+  });
+});
+
+// чьё: находка совета о выкладке (GPT Astra) и решение дизайна мастерской: работник роли — сессия с позывным работника И проектом этой
+// мастерской; сессию другого проекта с тем же позывным не останавливают, не будят и строкой роли не показывают
+describe("мастерская: позывной работника занят сессией другого проекта", () => {
+  /** Один кодер с тактом и хозяин доски; coder@laptop во флоте — сессия проекта other. */
+  const ONE = { ...DEF, roles: { ...DEF.roles, coder: { ...DEF.roles.coder, size: 1 } } };
+  const alien: SessionRow = { ...session("coder@laptop", 7), spec: { name: "coder", cwd: "~", project: "other" } };
+  const WHY = "позывной занят сессией проекта other: смените имя роли";
+  const wakeLines = (s: Stand) =>
+    s.seen.net.filter((n) => n.url.startsWith("https://ch.test:8443/") && String(n.init?.body ?? "").includes('"msg":"wake"'))
+      .map((n) => JSON.parse(String(n.init!.body)) as { kind: string; session: string; text: string }).map((l) => [l.kind, l.session, l.text]);
+
+  it("применение её не открывает заново и работником не считает: причина в failed, остальные роли открыты; роль убрана — session.stop ей не уходит", async () => {
+    const { s, file } = await shop(ONE, [alien]);
+    expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["move-owner@laptop"], closed: [], failed: [{ worker: "coder@laptop", why: WHY }] } });
+    expect(sent(s, "session.open").map((f) => f.spec!.name)).toEqual(["move-owner"]);
+    // роль кодера убрана из определения: чужая сессия с её позывным живёт дальше
+    file.text = JSON.stringify({ ...ONE, roles: { "move-owner": ONE.roles["move-owner"] } });
+    s.state.sessions = [alien, session("move-owner@laptop", 3)];
+    s.seen.delivered.length = 0;
+    expect(await apply(s)).toMatchObject({ ok: true, result: { roles: 1, opened: [], closed: [], failed: [] } });
+    expect(sent(s, "session.stop")).toEqual([]);
+  });
+
+  it("сессия того же проекта с позывным работника — работник: применение её не открывает и не называет в failed", async () => {
+    const { s } = await shop(ONE, [{ ...alien, spec: { ...alien.spec, project: "site" } }, session("move-owner@laptop", 3)]);
+    expect(await apply(s)).toMatchObject({ ok: true, result: { opened: [], closed: [], failed: [] } });
+  });
+
+  it("такт и пинок роли её не будят: запросов role.wake машине нет, в истории флота строка wake failed с причиной", async () => {
+    const { s } = await shop(ONE, [alien, session("move-owner@laptop", 3)]);
+    await apply(s);
+    await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    s.seen.delivered.length = 0;
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    expect(await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: "посмотри дверь" })).toMatchObject({ ok: false, error: "not_woken", why: expect.stringContaining(WHY) });
+    expect(sent(s, "role.wake")).toEqual([]);
+    expect(wakeLines(s)).toEqual([["failed", "coder@laptop", WHY]]);
+  });
+
+  it("панель: у роли «сессии нет»; чужая сессия, которая держит тикет, видна строкой вне ролей", async () => {
+    const { s } = await shop(ONE, [alien, session("move-owner@laptop", 3)]);
+    await apply(s);
+    const panel = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: Record<string, unknown>[] }).workers.map((r) => [r.role, r.callsign]);
+    expect(await panel()).toEqual([["coder", undefined], ["move-owner", "move-owner@laptop"]]);
+    const id = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    expect((await act(s, "coder@laptop", { do: "take", ticket: id })).ok).toBe(true);
+    expect(await panel()).toEqual([["coder", undefined], ["move-owner", "move-owner@laptop"], [undefined, "coder@laptop"]]);
   });
 });
 
@@ -386,5 +437,25 @@ describe("мастерская: панель работы", () => {
     s.state.sessions = s.state.sessions.filter((r) => r.callsign !== "coder-2@laptop");
     expect((await panel(s)).map((r) => r.callsign)).toEqual(["coder@laptop", undefined, "design@laptop"]);
     expect(await ticket(s, other)).toMatchObject({ state: "free" });
+  });
+
+  // чьё: факт флота test 10 дек. (проба wsprobe2) и устав — кодовых миграций нет: проект переводит агент повторным применением
+  it("сохранённое определение прежней формы: чтения и такт отвечают словом с workshop_apply; применение проходит с первого вызова", async () => {
+    const { s } = await shop(DEF, []);
+    await apply(s);
+    sent(s, "session.open");
+    // запись формы до адресов работников: у ролей нет at, cwd, key
+    const old = { ...DEF, roles: Object.fromEntries(Object.entries(DEF.roles).map(([name, { at: _at, cwd: _cwd, key: _key, ...r }]) => [name, r])) };
+    await records(s.env, s.fleet, "workshop", [], "site").run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify(old));
+    const word = { ok: false, error: "old_workshop", why: expect.stringMatching(/roles\.coder\.\w+: .*workshop_apply/) };
+    expect(await s.ask("board.get", { project: "site" })).toMatchObject(word);
+    expect(await s.ask("board.do", { do: "post", project: "site", board: "problems", title: "Бот стоит у двери арены" })).toMatchObject(word);
+    const lines: [string, string, string][] = [];
+    const say = (level: string) => (msg: string, x?: { why?: string }) => void lines.push([level, msg, x?.why ?? ""]);
+    const w = { ...outside(s), log: { info() {}, warn: say("warn"), error: say("error"), with() { return this; } } as never };
+    expect(await fire(s.env, s.fleet, w, Date.now() + 30 * MIN + 1)).toBe(1);
+    expect(lines).toEqual([["warn", "такт роли не прошёл", expect.stringContaining("workshop_apply")]]);
+    expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["coder@laptop", "coder-2@laptop", "move-owner@laptop"], closed: [], failed: [] } });
+    expect(await s.ask("board.get", { project: "site" })).toMatchObject({ ok: true });
   });
 });

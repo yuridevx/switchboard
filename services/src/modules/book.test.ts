@@ -5,6 +5,7 @@ import { type BookNumber, inGoal, ok, type Reply, type WsBoard, type WsTicket } 
 import type { Outside } from "../env.ts";
 import { factoryFleet } from "../../test/factory.ts";
 import { fire, type Stand } from "../../test/stand.ts";
+import { records } from "../records.ts";
 
 const BASE = "https://ch.project:8443/";
 const ROLE = { title: "Хозяин боя", duties: "Держит числа боя в цели", boards: ["perf"], at: "@laptop", cwd: "~/bot", key: "claude", model: "claude-fable-5-2" };
@@ -225,5 +226,23 @@ describe("книга метрик", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({ msg: "number", kind: "snapshot", text: "8.6 при цели ≤ 7.7 в час" });
     expect(JSON.parse(lines[0]!.data)).toEqual({ project: "site", number: "deaths", goal: "≤ 7.7 в час", commit: "c1", value: 8.6, out: true, ticket: "site-w1" });
+  });
+
+  // чьё: устав — кодовых миграций нет; замечание приёмки 10 дек.: срок числа на определении прежней формы не падает сбоем модуля
+  it("сохранённое определение прежней формы: чтение книги отвечает словом с workshop_apply, проход числа — строка warn; после применения проход идёт", async () => {
+    const { s, base } = await shop();
+    base.answer = () => rows([7.5, 15, 2]);
+    await apply(s);
+    const { at: _at, ...role } = ROLE;
+    await records(s.env, s.fleet, "workshop", [], "site").run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify({ ...DEF, roles: { fight: role } }));
+    expect(await s.ask("book.get", { project: "site" })).toMatchObject({ ok: false, error: "old_workshop", why: expect.stringContaining("workshop_apply") });
+    const lines: [string, string][] = [];
+    const w = { ...outside(s), log: { info() {}, warn: (m: string, x?: { why?: string }) => void lines.push([m, x?.why ?? ""]), error: (m: string) => { throw new Error(m); }, with() { return this; } } as never };
+    const t0 = Date.now() + STEP + 1000;
+    expect(await fire(s.env, s.fleet, w, t0)).toBe(1);
+    expect(lines).toEqual([["проход числа не прошёл", expect.stringContaining("workshop_apply")]]);
+    expect(await apply(s)).toMatchObject({ ok: true });
+    expect(await fire(s.env, s.fleet, outside(s), t0 + STEP)).toBe(1);
+    expect(await number(s)).toMatchObject({ value: 7.5, at: t0 + STEP });
   });
 });
