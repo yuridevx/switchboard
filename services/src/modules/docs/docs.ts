@@ -15,7 +15,7 @@ import {
 } from "@sb/protocol";
 import { log, type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
-import { line as history, spoken } from "../analytics/contract.ts";
+import { cited as wordAt, line as history } from "../analytics/contract.ts";
 import { ensure, on } from "../clock/contract.ts";
 import { definition, event, raise, worked } from "../factory/contract.ts";
 import { projectFor } from "../../project.ts";
@@ -410,9 +410,7 @@ export const docs: Module = {
       // сообщение хода — доказательство слова, а рядом с цитатой в нём бывают указания, которые к слову не относятся
       const one = (s: string) => s.replace(/\s+/g, " ").trim(), quote = one(i.words ?? "").replace(/^[«"“„]+|[»"”]+$/g, "");
       // слово сказано другой сессии: доказательство — запись её разговора в истории флота; кто и что сказал — из записи, а не из вызова
-      if (i.word && sessions.find((s) => s.callsign === i.word!.session)?.spec.project !== project) throw new Refusal("no_word", `сессии ${i.word.session} в этом проекте нет: слово человека принимается из разговора сессии того же проекта. Предложи замену — она будет ждать слова`);
-      const cited = i.word ? await spoken(ctx.env, ctx.fetch, ctx.fleet, i.word) : null;
-      if (i.word && !cited) throw new Refusal("no_word", `в истории флота нет сообщения человека с номером ${i.word.id} в разговоре сессии ${i.word.session}: закреплённое меняет его слово. Предложи замену — она будет ждать слова`);
+      const cited = i.word ? await wordAt(ctx, sessions, project!, i.word) : null;
       const spoke = cited ?? i.said;
       const said = spoke ? { who: spoke.who, words: quote && one(spoke.words).includes(quote) ? quote : spoke.words } : undefined;
       const by = i.callsign, now = Date.now(), rev = last + 1;

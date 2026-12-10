@@ -2,7 +2,7 @@
 // Приложение подписано на события своих репозиториев: секрет подписи лежит здесь же, подпись сверяет и событие разбирает этот модуль —
 // второго владельца секретов и формата GitHub нет.
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
-import { CALL_MS, changedWhat, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
+import { CALL_MS, changedWhat, memoryPushed, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 
@@ -181,6 +181,13 @@ export const github: Module = {
     handle(reposSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO repos (one, list) VALUES (1, ?)", JSON.stringify(i.repos));
       await changed(ctx, NAME, changedWhat("repos"));
+      return {};
+    }),
+
+    /** Машина отправила коммит в ветку памяти: машины флота узнают кадром «изменилось» и получают ветку. Коммита служба не хранит. */
+    handle(memoryPushed, async (i, ctx) => {
+      ctx.log.info("память: новый коммит", { repo: i.repo, commit: i.commit, project: i.project, by: i.by, paths: i.paths.length, fixed: i.fixed.length, dropped: i.dropped.length, asked: i.asked.length, broken: i.broken.length, ...(i.word ? { word: i.word.who } : {}) });
+      await changed(ctx, NAME, changedWhat("memory", i.repo));
       return {};
     }),
 
