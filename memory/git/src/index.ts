@@ -198,6 +198,81 @@ export function message(o: { by: string; paths: string[]; roots: string[]; word?
   return o.word ? `${subject}\n\n${WORD}${o.word.who}\n${o.word.words.split("\n").map((l) => `> ${l}`).join("\n")}` : subject;
 }
 
+/** Слово человека из слов коммита: кто сказал и что — как их положила message; коммит без слова — null. */
+export function said(words: string): { who: string; words: string } | null {
+  const lines = words.split("\n"), at = lines.findIndex((l) => l.startsWith(WORD));
+  if (at < 0) return null;
+  const quote: string[] = [];
+  for (const l of lines.slice(at + 1)) { if (!l.startsWith(">")) break; quote.push(l.replace(/^> ?/, "")); }
+  return { who: lines[at]!.slice(WORD.length).trim(), words: quote.join("\n") };
+}
+
+/** Папки на нынешней ветке клона: коммит ветки и файлы раскладки с текстом по папкам. Диска копий не читает. */
+export async function branch(r: Repo, roots: string[], signal?: AbortSignal): Promise<{ commit: string; folders: { root: string; entries: Entry[] }[] }> {
+  const g = git(r, r.clone, signal), commit = await rev(g, tip(r));
+  const all = await states(g, commit, roots);
+  return { commit, folders: roots.map((root, i) => ({ root, entries: all[i]! })) };
+}
+
+/** Нынешний коммит ветки в клоне. */
+export const head = (r: Repo, signal?: AbortSignal): Promise<string> => rev(git(r, r.clone, signal), tip(r));
+
+/** Коммит истории ветки: кто (автор), когда (мс), слова целиком и изменённые им пути репозитория; gone — файл убран. */
+export type Commit = { commit: string; at: number; name: string; email: string; words: string; files: { path: string; gone: boolean }[] };
+
+/** История путей репозитория на ветке клона, новое первым, — один проход git log. after — коммит, который вызывающий уже видел:
+ *  только то, что новее; limit — не больше стольких коммитов. Слияния своих путей не называют: ветка памяти идёт без них. */
+export async function history(r: Repo, paths: string[], o: { after?: string; limit?: number } = {}, signal?: AbortSignal): Promise<Commit[]> {
+  const out = (await git(r, r.clone, signal).ok(["log", "--format=%x01%H%x02%at%x02%an%x02%ae%x02%B%x02", "--name-status", "--no-renames", "-z", ...(o.limit ? ["-n", String(o.limit)] : []), o.after ? `${o.after}..${tip(r)}` : tip(r), "--", ...paths.map((p) => p || ".")])).out;
+  return out.split("\x01").slice(1).map((c) => {
+    const [commit, at, name, email, words, rest] = c.split("\x02") as [string, string, string, string, string, string];
+    // за словами коммита: «знак\0путь\0» на файл
+    const pairs = rest.split("\0").map((x) => x.trim()).filter(Boolean);
+    return { commit, at: Number(at) * 1000, name, email, words: words.trim(), files: pairs.flatMap((x, i) => (i % 2 ? [{ path: x, gone: pairs[i - 1] === "D" }] : [])) };
+  });
+}
+
+/** Сколько коммитов ветки клона трогали эти пути. */
+export async function count(r: Repo, paths: string[], signal?: AbortSignal): Promise<number> {
+  return Number((await git(r, r.clone, signal).ok(["rev-list", "--count", tip(r), "--", ...paths.map((p) => p || ".")])).out.trim());
+}
+
+/** Тексты файлов на коммитах — одной командой: at — «коммит:путь» (у коммита «^» — его родитель). Файла там нет — undefined. */
+export async function texts(r: Repo, at: string[], signal?: AbortSignal): Promise<(string | undefined)[]> {
+  if (!at.length) return [];
+  const { raw } = await git(r, r.clone, signal).ok(["cat-file", "--batch"], at.join("\n") + "\n");
+  let i = 0;
+  return at.map(() => {
+    const eol = raw.indexOf(10, i), head = raw.subarray(i, eol).toString().split(" ");
+    // «хэш blob размер» и байты файла; иначе строка «… missing» без байтов
+    if (head.at(-2) !== "blob") return void (i = eol + 1);
+    const size = Number(head.at(-1)), text = raw.subarray(eol + 1, eol + 1 + size).toString("utf8");
+    i = eol + 1 + size + 1;
+    return text;
+  });
+}
+
+/** Поиск по тексту записей папок на ветке клона — git grep: расширенное регулярное выражение без различия регистра. Ответ — файлы
+ *  с найденными строками парой «номер, текст»; пути — от корня папки. Шаблон не разобран — GitError. */
+export async function grep(r: Repo, roots: string[], pattern: string, signal?: AbortSignal): Promise<{ root: string; path: string; lines: [number, string][] }[]> {
+  // регистр букв вне латиницы git сводит только в локали UTF-8
+  const got = await git(r, r.clone, signal, { LC_ALL: "C.UTF-8" })(["grep", "-n", "-I", "-i", "-E", "-z", "--no-color", "-e", pattern, tip(r), "--", ...roots.map((root) => (root ? `${root}/memory` : "memory"))]);
+  // код 1 — совпадений нет
+  if (got.code > 1) throw new GitError("git grep", got.out.trim());
+  const files = new Map<string, [number, string][]>();
+  // строка: «ветка:путь\0номер\0текст»
+  for (const l of got.raw.toString("utf8").split("\n").filter(Boolean)) {
+    const [where, n, ...text] = l.split("\0") as [string, string, ...string[]];
+    const path = where.slice(tip(r).length + 1);
+    files.set(path, [...(files.get(path) ?? []), [Number(n), text.join("\0")]]);
+  }
+  return [...files].flatMap(([full, lines]) => {
+    const root = roots.find((x) => !x || full.startsWith(`${x}/`));
+    const path = root ? full.slice(root.length + 1) : full;
+    return root !== undefined && layout(path).kind === "record" ? [{ root, path, lines }] : [];
+  });
+}
+
 /** Сколько записей со словом человека ветка приняла с часа since (мс) в папках roots — по клону, сети не трогает. */
 export async function agreed(r: Repo, roots: string[], since: number, signal?: AbortSignal): Promise<number> {
   const out = await git(r, r.clone, signal).ok(["rev-list", "--count", `--since=${new Date(since).toISOString()}`, `--grep=^${WORD}`, tip(r), ...(whole(roots) ? [] : ["--", ...roots])]);

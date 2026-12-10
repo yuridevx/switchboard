@@ -1,7 +1,7 @@
 // Договор памяти проекта в git: слово человека для записи памяти, сверка слова по ссылке и сигнал машины о новом коммите ветки.
 // Формат записи, проверку и текст сообщения памяти знает проект памяти (@memory/core); здесь — только то, что ходит между частями флота.
-import { Callsign, Done, request, z } from "../define.ts";
-import { WordAt } from "./docs.ts";
+import { Callsign, Done, MachineAddr, Person, request, z } from "../define.ts";
+import { Entity, Found, LogEntry, Part, Ref, Say, WordAt } from "./docs.ts";
 import { Repo } from "./services.ts";
 
 /** Принятое слово человека: кто сказал и его слова дословно. */
@@ -35,8 +35,75 @@ const Mark = z.object({ path: z.string(), name: z.string(), title: z.string(), h
 export const memoryPushed = request("memory.pushed", {
   owner: "github", target: "service", machineOnly: true,
   input: z.object({
-    repo: Repo, commit: z.string().min(1), base: z.string().min(1), project: z.string().min(1), by: Callsign, word: Said.optional(),
+    repo: Repo, commit: z.string().min(1), base: z.string().min(1), project: z.string().min(1), /** кто писал: позывной сессии или человек ~почта */ by: z.string().min(1), word: Said.optional(),
     paths: z.array(z.string()), fixed: z.array(Mark), dropped: z.array(Mark), asked: z.array(Mark), broken: z.array(Mark.extend({ broken: z.array(z.string()) })),
   }),
   output: Done,
+});
+
+/* ===== Память проекта для экрана: машина читает и пишет свой клон по запросу. Служба реестра и копии текста не держит —
+   какую машину спросить, решает она; любая машина флота на связи отвечает одинаково, потому что читает ветку. ===== */
+
+/** Запись памяти в форме документа экрана: id — имя записи, place — её место (подпапки memory/), kind — вид из шапки, title — имя,
+ *  about — описание, page — адрес страницы «место/имя.html», hash и at — коммит и время последней правки файла, rev — сколько
+ *  коммитов его правили, state — ask: в записи есть секция, которая ждёт слова; bad — закреплённая названа нарушенной.
+ *  shared — запись общей папки флота, а не папки проекта: имена записей двух папок могут совпасть. */
+export const MemoryDoc = Entity.omit({ kind: true }).extend({ kind: z.string(), shared: z.boolean().optional() });
+export type MemoryDoc = z.infer<typeof MemoryDoc>;
+/** Секция записи со знаком — в форме части документа: id — «запись#секция» (у записи, закреплённой целиком, — имя записи и whole),
+ *  text — заголовок и текст секции строками, state — ask: ждёт слова; у закреплённой — bad: названа нарушенной (note — чем),
+ *  ok — держится проверкой held, none — на слове. instead — закреплённая секция, которую ждущая заменит. src — у закреплённой:
+ *  кто, когда и какими словами закрепил (из коммита закрепления); у ждущей — кто и когда предложил. Рабочие секции — текст записи, частями не идут. */
+export const MemoryPart = Part.extend({ name: z.string(), instead: z.string().optional(), shared: z.boolean().optional() });
+export type MemoryPart = z.infer<typeof MemoryPart>;
+
+/** Реестр памяти проекта: записи папки проекта и общей папки флота на нынешней ветке, их секции со знаком и ссылки записей
+ *  (page/имя, at/место). commit — коммит ветки, с которого реестр прочитан. Отказы: no_memory_dir — у проекта нет адреса папки памяти. */
+export const memoryBook = request("memory.book", {
+  owner: "host-memory", target: "machine", reads: true,
+  input: z.object({ to: MachineAddr, project: z.string().min(1) }),
+  output: z.object({ commit: z.string(), docs: z.array(MemoryDoc), parts: z.array(MemoryPart), refs: z.array(Ref.extend({ shared: z.boolean().optional() })) }),
+});
+
+/** Журнал памяти — история git: record — одной записи; place — записей места и ниже; без них — всего проекта (с общей папкой флота).
+ *  shared — запись или место общей папки флота. Строка: кто (автор коммита; у слова человека — он), когда, что — drew: запись положена,
+ *  gone: убрана, offer: секция предложена, yes и drop: закреплена и снята словом человека (words — его слова из коммита),
+ *  check: закреплённая названа нарушенной (text — чем). Новое сверху. after — коммит, который ты уже видел: только то, что новее;
+ *  commit — нынешний коммит ветки; more — сколько коммитов постарше не вошло. */
+export const memoryLog = request("memory.log", {
+  owner: "host-memory", target: "machine", reads: true,
+  input: z.object({ to: MachineAddr, project: z.string().min(1), record: z.string().optional(), place: z.string().optional(), shared: z.boolean().optional(), after: z.string().optional() }),
+  output: z.object({ log: z.array(LogEntry.extend({ shared: z.boolean().optional() })), commit: z.string(), more: z.number().int().positive().optional() }),
+});
+
+/** Поиск по тексту записей памяти — git grep в клоне: pattern — расширенное регулярное выражение, регистр не различается.
+ *  mode: lines — строки файла парой «номер, текст» (по умолчанию), docs — только записи с числом совпавших строк. more — ответ
+ *  упёрся в предел: сколько записей и строк не вошло. Отказ: bad_pattern — шаблон не разобран. */
+export const memoryGrep = request("memory.grep", {
+  owner: "host-memory", target: "machine", reads: true,
+  input: z.object({ to: MachineAddr, project: z.string().min(1), pattern: z.string().min(1), mode: z.enum(["lines", "docs"]).optional() }),
+  output: z.object({ found: z.array(Found.extend({ shared: z.boolean().optional() })), more: z.object({ docs: z.number(), hits: z.number() }).optional() }),
+});
+
+/** Что получит сессия проекта с этими тегами: сообщение «память целиком» текстом — тем же, что уходит сессии на её первый ход.
+ *  Теги не названы — вся память. */
+export const memoryText = request("memory.text", {
+  owner: "host-memory", target: "machine", reads: true,
+  input: z.object({ to: MachineAddr, project: z.string().min(1), tags: z.array(z.string()).optional() }),
+  output: z.object({ text: z.string(), commit: z.string() }),
+});
+
+/** Слово человека с устройства о секциях памяти: yes — ждущая секция закреплена (🟡 → 🔒; секция с instead заменяет прежнюю
+ *  закреплённую — та убирается тем же коммитом), drop — ждущая секция убрана; section не названа — все ждущие секции записи разом.
+ *  Один вызов — один коммит от имени человека: by — он сам, name — его имя для автора коммита; слова — в коммите. Коммит идёт той же
+ *  записью в ветку, что у сессии: проверка ядра, сведение, отправка, сигнал. Запрос машина принимает только от службы флота, которая
+ *  сверила, что просит устройство человека; сессии и устройству напрямую — отказ no_word. Отказы: no_record, no_part — записи или
+ *  ждущей секции уже нет; conflict, race — запись изменилась и не свелась; отказ проверки ядра — её словом. */
+export const memorySay = request("memory.say", {
+  owner: "host-memory", target: "machine",
+  input: z.object({
+    to: MachineAddr, project: z.string().min(1), by: Person, name: z.string().optional(),
+    says: z.array(z.object({ record: z.string().min(1), section: z.string().optional(), shared: z.boolean().optional(), word: Say })).min(1),
+  }),
+  output: z.object({ commit: z.string() }),
 });

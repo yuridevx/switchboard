@@ -11,13 +11,15 @@
 // копия уходит в ветку: коммит, сведение, проверка ядра по каждой папке, отправка. Судья — здесь: кто вправе писать, словари
 // проекта, слово человека (его сессия называет инструментом memory_word). Отказ, несведённые правки и замечания — автору обычным
 // сообщением флота; о новом коммите машина говорит службе, та — машинам флота кадром «изменилось».
+// Экран: реестр, журнал, поиск и «что получит сессия» машина отдаёт по запросу из своего клона — ветка получена, копий сессий
+// запрос не трогает; слово человека с устройства приходит от службы и идёт в ветку той же записью — из временной рабочей копии.
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import { check, home, memoryChanged, memoryMessage, type Verdict } from "@memory/core";
-import { addCopy, agreed, changed, clone, type Copy, type Entry, fetch, folder, message as commitWords, readCopy, receive, removeCopy, type Repo, write, type Writing } from "@memory/git";
-import { CALL_MS, factoryGet, memoryPushed, message, personOf, READ_MS, Refusal, type Said, sessionCall, type TalkRecord, talkWord, within } from "@sb/protocol";
+import { check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, type Verdict, words as wordsOf } from "@memory/core";
+import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, GitError, grep, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
+import { ANSWER_MAX, CALL_MS, factoryGet, type Found, Held, kindOf, type LogEntry, type MemoryDoc, type MemoryPart, memoryPushed, message, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import type { ProfilesApi } from "../profiles/contract.ts";
@@ -59,6 +61,16 @@ const same = (a: Place, b: Place) => a.repo === b.repo && a.roots.join("\n") ===
 const from = (root: string, entries: Entry[]): Entry[] => entries.map((e) => ({ path: root ? `${root}/${e.path}` : e.path, text: e.text }));
 /** Сравнение путей: у Windows регистр букв в пути не значит ничего. */
 const low = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+/** Сколько коммитов несёт один ответ журнала. */
+const LOG_PAGE = 100;
+/** Ключ секции: имя, у безымянной — заголовок; так же её называют проверка ядра и слово человека. */
+const keyOf = (s: Section) => s.name || s.title;
+/** Секции записи со знаком по ключам — с подписью «состояние и слова»: по ней в истории находят коммит, который секцию такой сделал.
+ *  Запись, закреплённая целиком, — одна часть с ключом "". */
+function signed(text: string): Map<string, { s: Section; sig: string }> {
+  const rec = parse(text), all = rec.head?.whole ? fixedOf(text).map((s) => ["", s] as const) : rec.sections.filter((s) => s.state !== "work").map((s) => [keyOf(s), s] as const);
+  return new Map(all.map(([k, s]) => [k, { s, sig: `${s.state} ${wordsOf(s)}` }]));
+}
 const live = (s: SessionApi) => s.state === "idle" || s.state === "busy" || s.state === "waiting";
 
 export function make(o: { /** адрес репозитория для git; тест даёт папку */ url?: (repo: string) => string } = {}): Module {
@@ -104,6 +116,8 @@ export function make(o: { /** адрес репозитория для git; те
   };
   const cloneOf = (repo: string) => join(host.dataDir, "memory", "clones", repo.replace("/", "__"));
   const dirOf = (s: SessionApi) => join(host.dataDir, "memory", "copies", s.serial);
+  /** Временные копии слов человека с устройства: живут одну запись; что осталось от прежнего Host — убирает запуск. */
+  const saysDir = () => join(host.dataDir, "memory", "says");
   /** Репозиторий без входа в сеть: чтение копии и её снятие. cost — счёт процессов git операции. */
   const local = (repo: string, cost?: Cost): Repo => ({ url: url(repo), branch: BRANCH, clone: cloneOf(repo), limit: CALL_MS, ...(cost ? { ran: () => void cost.git++ } : {}) });
   /** сессии, чья запись уже ждёт своей очереди у клона: второй раз в очередь она не встаёт */
@@ -240,10 +254,10 @@ export function make(o: { /** адрес репозитория для git; те
 
   /** Судья записи: проверка ядра по каждой папке копии; первый отказ — отказ, замечания и исходы складываются. Словари видов и
    *  тегов — у папки проекта, из его определения; общая папка флота словарей не несёт. */
-  async function judge(s: SessionApi, g: Given, c: Copy, w: Writing, word: Said | undefined): Promise<Verdict> {
-    const def = (await within(host.call(factoryGet, { project: s.spec.project! }), READ_MS, "служба фабрики не ответила в предел", host.clock)).factory?.def;
+  async function judge(by: { project: string; writes: boolean }, g: Place, c: Copy, w: Writing, word: Said | undefined): Promise<Verdict> {
+    const def = (await within(host.call(factoryGet, { project: by.project }), READ_MS, "служба фабрики не ответила в предел", host.clock)).factory?.def;
     const types = def?.kinds.map((k) => k.name) ?? [], tags = def?.tags.map((t) => t.name) ?? [];
-    const writes = profiles().writes(s.spec.model), yes = await agreed(c, g.roots, host.clock.now() - WEEK_MS, host.signal);
+    const writes = by.writes, yes = await agreed(c, g.roots, host.clock.now() - WEEK_MS, host.signal);
     const all: Passed = { ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] };
     for (const f of w.folders) {
       const project = f.root === g.roots.at(-1);
@@ -270,7 +284,7 @@ export function make(o: { /** адрес репозитория для git; те
     const c: Copy = { ...(await copyOf(s, g)), ran: () => void git++ };
     const r = await write(c, {
       message: (changed) => commitWords({ by: s.callsign, paths: changed, roots: g.roots, ...(word ? { word } : {}) }),
-      judge: (w) => (paths = w.folders.flatMap((f) => f.paths.map((p) => (f.root ? `${f.root}/${p}` : p))), judge(s, g, c, w, word)),
+      judge: (w) => (paths = w.folders.flatMap((f) => f.paths.map((p) => (f.root ? `${f.root}/${p}` : p))), judge({ project: s.spec.project!, writes: profiles().writes(s.spec.model) }, g, c, w, word)),
       signal: host.signal, held: !!g.held, again: again || g.held === "race",
     });
     const set = (p: Partial<Given>) => s.store<Given>().update((cur) => cur && { ...cur, ...p });
@@ -310,6 +324,120 @@ export function make(o: { /** адрес репозитория для git; те
     }
   }
 
+  /** Чтение ветки для экрана: ветка получена в клон (клона нет — он создан; одно получение на всех, кто ждёт), дальше — в очереди клона. */
+  async function read<T>(project: string, fn: (p: Place, r: Repo) => Promise<T>): Promise<T> {
+    const p = await placeOf(project), got = fetched(p.repo);
+    return inLine(p.repo, () => got.then(() => fn(p, local(p.repo))));
+  }
+  /** Папка — общая папка флота, а не папка проекта. */
+  const shared = (p: Place, root: string) => root === FLEET && root !== p.roots.at(-1);
+  const rootOf = (p: Place, isShared?: boolean) => (isShared ? FLEET : p.roots.at(-1)!);
+  const inRoot = (root: string, path: string) => (root ? `${root}/${path}` : path);
+  /** Автор коммита для журнала: у слова человека — он; сессия — её позывной. */
+  const author = (c: Commit) => { const w = wordIn(c.words); return { who: w?.who ?? c.name, at: c.at, ...(w ? { words: w.words } : {}), ...(kindOf(c.name) === "session" ? { session: c.name } : {}) }; };
+
+  /** Реестр памяти на ветке: записи и секции со знаком; откуда секция — коммит, с которого она несёт нынешние состояние и слова.
+   *  История — один проход git log по папкам записей и одна команда на тексты прежних версий записей со знаком. */
+  async function book(p: Place, r: Repo): Promise<{ commit: string; docs: MemoryDoc[]; parts: MemoryPart[]; refs: (Ref & { shared?: boolean })[] }> {
+    const { commit, folders } = await branch(r, p.roots, host.signal);
+    const past = new Map<string, Commit[]>();
+    for (const c of await history(r, p.roots.map((root) => inRoot(root, "memory")), {}, host.signal)) for (const f of c.files) past.set(f.path, [...(past.get(f.path) ?? []), c]);
+    const records = folders.flatMap((f) => f.entries.flatMap((e) => { const at = layout(e.path); return at.kind === "record" ? [{ root: f.root, full: inRoot(f.root, e.path), text: e.text, at, parts: signed(e.text), past: past.get(inRoot(f.root, e.path)) ?? [] }] : []; }));
+    // прежние версии — только записей со знаком: по ним ищется коммит каждой секции
+    const asked = records.filter((x) => x.parts.size).flatMap((x) => x.past.slice(1).map((c) => ({ full: x.full, c })));
+    const old = await textsAt(r, asked.map((a) => `${a.c.commit}:${a.full}`), host.signal);
+    const then = new Map(asked.map((a, i) => [`${a.c.commit}:${a.full}`, old[i] === undefined ? null : signed(old[i]!)]));
+    const docs: MemoryDoc[] = [], parts: MemoryPart[] = [], refs: (Ref & { shared?: boolean })[] = [];
+    for (const x of records) {
+      const head = parse(x.text).head, mark = shared(p, x.root) ? { shared: true } : {}, last = x.past[0];
+      const state = (s: Section) => (s.state === "ask" ? "ask" : s.broken.length ? "bad" : s.held ? "ok" : "none");
+      const mine = [...x.parts].map(([k, { s, sig }]): MemoryPart => {
+        // коммит секции — самый старый из идущих подряд от нынешнего, где она та же
+        let from = 0;
+        while (from + 1 < x.past.length && then.get(`${x.past[from + 1]!.commit}:${x.full}`)?.get(k)?.sig === sig) from++;
+        const held = Held.safeParse(s.held);
+        return {
+          id: k ? `${x.at.name}#${k}` : x.at.name, name: k, doc: x.at.name, place: x.at.place, title: s.title, text: `${s.title}\n${sectionText(s)}`.trimEnd(), state: state(s),
+          ...(held.success ? { held: held.data } : {}), ...(k ? {} : { whole: true }), ...(s.broken.length ? { note: s.broken.join("; ") } : {}), ...(s.instead ? { instead: s.instead } : {}),
+          ...(x.past[from] ? { src: author(x.past[from]!) } : {}), ...mark,
+        };
+      });
+      parts.push(...mine);
+      docs.push({
+        id: x.at.name, place: x.at.place, kind: head?.type ?? "", title: x.at.name, about: head?.description ?? null, tags: head?.tags ?? [],
+        state: mine.some((m) => m.state === "ask") ? "ask" : mine.some((m) => m.state === "bad") ? "bad" : "ok",
+        page: `${x.at.place ? `${x.at.place}/` : ""}${x.at.name}.html`, ...(last ? { hash: last.commit, at: last.at } : {}), rev: x.past.length, ...mark,
+      });
+      for (const to of new Set([...x.text.matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))) refs.push({ from: x.at.name, to, ...mark });
+    }
+    return { commit, docs, parts, refs };
+  }
+
+  /** Журнал памяти — история git путей: что каждый коммит сделал с записью, называет проверка ядра по её тексту до и после. */
+  async function journal(p: Place, r: Repo, i: { record?: string; place?: string; shared?: boolean; after?: string }): Promise<{ log: (LogEntry & { shared?: boolean })[]; commit: string; more?: number }> {
+    const roots = i.record !== undefined || i.place !== undefined || i.shared !== undefined ? [rootOf(p, i.shared)] : p.roots;
+    const paths = roots.map((root) => (i.record !== undefined ? `:(glob)${inRoot(root, "memory")}/**/${i.record}.md` : inRoot(root, i.place ? `memory/${i.place}` : "memory")));
+    const commits = await history(r, paths, { limit: LOG_PAGE, ...(i.after ? { after: i.after } : {}) }, host.signal);
+    const total = i.after ? commits.length : await count(r, paths, host.signal);
+    const tip = await head(r, host.signal);
+    const files = commits.flatMap((c) => c.files.flatMap((f) => { const root = roots.find((x) => !x || f.path.startsWith(`${x}/`)); const path = root === undefined ? f.path : root ? f.path.slice(root.length + 1) : f.path; const at = layout(path); return root !== undefined && at.kind === "record" ? [{ c, f, root, path, at }] : []; }));
+    const got = await textsAt(r, files.flatMap((x) => [`${x.c.commit}^:${x.f.path}`, `${x.c.commit}:${x.f.path}`]), host.signal);
+    const log = files.flatMap((x, n): (LogEntry & { shared?: boolean })[] => {
+      const was = got[2 * n], now = x.f.gone ? undefined : got[2 * n + 1], by = author(x.c), word = wordIn(x.c.words), doc = x.at.name;
+      const line = (what: LogEntry["what"], text: string, part?: string): LogEntry & { shared?: boolean } => ({
+        id: `${x.c.commit}:${doc}${part === undefined ? "" : `#${part}`}:${what}`, at: by.at, doc, ...(part === undefined ? {} : { part: part ? `${doc}#${part}` : doc }), who: by.who, what, text,
+        ...((what === "yes" || what === "drop") && by.words ? { words: by.words } : {}), ...(by.session ? { session: by.session } : {}), ...(shared(p, x.root) ? { shared: true } : {}),
+      });
+      const v = check({ was: was === undefined ? [] : [{ path: x.path, text: was }], now: now === undefined ? [] : [{ path: x.path, text: now }], paths: [x.path], removed: now === undefined ? [x.path] : [], writes: true, ...(word ? { word } : {}) });
+      const told = v.ok ? [...v.fixed.map((m) => line("yes", m.title, m.name)), ...v.dropped.map((m) => line("drop", m.title, m.name)), ...v.asked.map((m) => line("offer", m.title, m.name)), ...v.broken.map((m) => line("check", m.broken.join("; "), m.name))] : [];
+      return told.length ? told : [line(now === undefined ? "gone" : "drew", x.c.words.split("\n")[0]!)];
+    });
+    return { log, commit: tip, ...(total > commits.length ? { more: total - commits.length } : {}) };
+  }
+
+  /** Слово человека с устройства — запись в ветку от его имени: временная рабочая копия на нынешней ветке, правка знаков секций,
+   *  та же запись, что у сессии (сведение, судья, отправка, сигнал). Копия убирается при любом исходе. */
+  async function spoken(p: Place, i: { project: string; by: string; name?: string; says: { record: string; section?: string; shared?: boolean; word: Say }[] }): Promise<{ commit: string }> {
+    const mail = i.by.slice(1), dir = join(saysDir(), randomUUID());
+    const c: Copy = { ...local(p.repo), env: await profiles().auth(p.repo), dir, roots: p.roots, author: { name: i.name || mail, email: mail } };
+    let git = 0;
+    c.ran = () => void git++;
+    const t0 = host.clock.now();
+    await addCopy(c, host.signal);
+    try {
+      const folders = await readCopy(c, host.signal), told: string[] = [];
+      // правки одной записи идут по её тексту по очереди: два слова о двух её секциях — один файл
+      const edits = new Map<string, string>();
+      for (const one of i.says) {
+        const root = rootOf(p, one.shared), rec = folders.find((f) => f.root === root)?.records.find((e) => (layout(e.path) as { name: string }).name === one.record);
+        if (!rec) throw new Refusal("no_record", `записи ${one.record} в ${one.shared ? "общей папке флота" : "папке проекта"} нет: слово сказать не о чем`);
+        const path = join(dir, root, rec.path), text = edits.get(path) ?? rec.text, next = say(text, one.word, one.section);
+        if (next === null) throw new Refusal("no_part", one.section === undefined ? `в записи ${one.record} нет секций, которые ждут слова` : `секции ${one.section} в записи ${one.record} уже нет или она не ждёт слова`);
+        const titles = parse(text).sections.filter((s) => s.state === "ask" && (one.section === undefined || keyOf(s) === one.section)).map((s) => `«${s.title}»`).join(", ");
+        told.push(`${one.word === "yes" ? "да" : "снять"}: запись ${one.record}, ${titles}`);
+        edits.set(path, next);
+      }
+      for (const [path, text] of edits) await writeFile(path, text);
+      const word: Said = { who: i.by, words: told.join("\n") };
+      let paths: string[] = [];
+      const r = await write(c, {
+        message: (changed) => commitWords({ by: i.by, paths: changed, roots: p.roots, word }),
+        judge: (w) => (paths = w.folders.flatMap((f) => f.paths.map((x) => inRoot(f.root, x))), judge({ project: i.project, writes: true }, p, c, w, word)),
+        signal: host.signal,
+      });
+      host.log.info("memory", { why: "say", by: i.by, state: r.state, git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit } : {}) });
+      if (r.state === "refused") throw new Refusal(r.verdict.ok ? "refused" : r.verdict.refusal.word, r.verdict.ok ? "запись не принята" : r.verdict.refusal.why);
+      if (r.state === "conflict" || r.state === "race") throw new Refusal(r.state, `слово не записано: ${r.why}. Запись изменилась, пока шло слово: открой её заново`);
+      if (r.state !== "sent") throw new Refusal("no_part", "слово ничего не изменило: секции уже такие");
+      const v = r.verdict as Passed;
+      void host.call(memoryPushed, { repo: p.repo, commit: r.commit, base: r.base, project: i.project, by: i.by, word, paths, fixed: v.fixed, dropped: v.dropped, asked: v.asked, broken: v.broken }).catch((e: unknown) => host.log.warn("memory", { why: `служба не узнала о новом коммите памяти — ${(e as Error).message}` }));
+      return { commit: r.commit };
+    } finally {
+      // снятая остановкой Host операция копию не уберёт: папку слов чистит запуск
+      await removeCopy({ ...local(p.repo), dir }).catch((e: unknown) => host.log.warn("memory", { why: `копия слова не убрана — ${(e as Error).message}`, dir }));
+    }
+  }
+
   /** Сигнал о ветке: живые сессии на памяти этого репозитория (не назван — любого) получают правки по очереди клона. */
   function refresh(repo?: string): void {
     for (const s of host.sessions()) {
@@ -329,6 +457,7 @@ export function make(o: { /** адрес репозитория для git; те
     name: "host-memory",
     start(h) {
       host = h;
+      void rm(saysDir(), { recursive: true, force: true }).catch(() => {});
       for (const s of host.sessions()) {
         const g = s.store<Given>().get();
         if (g) copies.set(s.callsign, { repo: g.repo, dir: dirOf(s) });
@@ -435,6 +564,38 @@ export function make(o: { /** адрес репозитория для git; те
         host.log.info("memory", { callsign: to, why: "word", by: said.who, ...(at ? { cited: `${at.session}/${at.id}` } : {}) });
         if (g.held === "refused") wrote(s, true);
         return said;
+      },
+      /* Запросы экрана: машина читает свой клон на нынешней ветке; какую машину спросить, решает служба. */
+      "memory.book": ({ project }: { project: string }) => read(project, book),
+      "memory.log": (i: { project: string; record?: string; place?: string; shared?: boolean; after?: string }) => read(i.project, (p, r) => journal(p, r, i)),
+      "memory.grep": ({ project, pattern, mode }: { project: string; pattern: string; mode?: "lines" | "docs" }) => read(project, async (p, r) => {
+        const got = await grep(r, p.roots, pattern, host.signal).catch((e: unknown) => {
+          throw e instanceof GitError && !host.signal.aborted ? new Refusal("bad_pattern", `шаблон не разобран: ${e.message}`) : e;
+        });
+        const found: (Found & { shared?: boolean })[] = [], more = { docs: 0, hits: 0 };
+        let size = 0;
+        for (const f of got) {
+          const at = layout(f.path) as { name: string; place: string }, text = f.lines.reduce((n, l) => n + l[1].length, 0);
+          // предел ответа — по тексту строк; в режиме docs строк нет, и предела ему не нужно
+          if (mode !== "docs" && size + text > ANSWER_MAX && found.length) { more.docs++; more.hits += f.lines.length; continue; }
+          size += text;
+          found.push({ doc: at.name, place: at.place, title: at.name, hits: f.lines.length, ...(mode === "docs" ? {} : { lines: f.lines }), ...(shared(p, f.root) ? { shared: true } : {}) });
+        }
+        return { found, ...(more.docs ? { more } : {}) };
+      }),
+      /** Что получит сессия с этими тегами: то же сообщение «память целиком», пути — от корня репозитория. */
+      "memory.text": ({ project, tags }: { project: string; tags?: string[] }) => read(project, async (p, r) => {
+        const { commit, folders } = await branch(r, p.roots, host.signal);
+        const all = (kind: "records" | "instructions") => folders.flatMap((f) => from(f.root, folder(f.entries)[kind]));
+        const instructions = all("instructions");
+        return { commit, text: memoryMessage({ project: basename(p.roots.at(-1)!) || basename(p.repo), dir: p.repo, writes: true, records: all("records"), ...(instructions.length ? { instructions } : {}), ...(tags?.length ? { tags } : {}) }) };
+      }),
+      /** Слово человека с устройства: принимается только от службы флота — она сверила, что просит устройство человека. Сессия
+       *  и устройство напрямую слово так не говорят: иначе это обход замка. */
+      async "memory.say"(i: { project: string; by: string; name?: string; says: { record: string; section?: string; shared?: boolean; word: Say }[] }, ctx: Ctx) {
+        if (kindOf(ctx.from) !== "service") throw new Refusal("no_word", "слово человека о памяти машина принимает только от службы флота, которая сверила его устройство. Сессия называет слово человека инструментом memory_word");
+        const p = await placeOf(i.project), got = fetched(p.repo);
+        return inLine(p.repo, () => got.then(() => spoken(p, i)));
       },
     },
     /** Идущие операции git снимает сигнал остановки Host: здесь — дождаться их конца. */

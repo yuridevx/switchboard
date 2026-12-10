@@ -1,0 +1,273 @@
+// Эталоны памяти машины для экрана (дизайн «память проекта — папка в git», шаг 5, кусок «машина отвечает экрану»): реестр проекта,
+// журнал, поиск и «что получит сессия» машина читает из своего клона на нынешней ветке; слово человека с устройства приходит от
+// службы и уходит в ветку одним коммитом от его имени — той же записью, что у сессии.
+// Стенд — настоящее ядро и модули, поддельные службы; git — настоящий, удалённый репозиторий — папка. Сессий у проекта нет:
+// машина отвечает и без них.
+// чьё: слово пользователя 10 дек. — секции «Запись — через проверку на машине» и «Слово человека — в истории git»; форма ответов — чьё: код.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { make as chat } from "../src/modules/chat/chat.ts";
+import { make as docs } from "../src/modules/docs/docs.ts";
+import { make as memory } from "../src/modules/memory/memory.ts";
+import { make as model } from "../src/modules/model/model.ts";
+import { make as profiles } from "../src/modules/profiles/profiles.ts";
+import { stand, type Stand } from "../stand/index.ts";
+
+const stands: Stand[] = [];
+afterEach(async () => {
+  for (const s of stands.splice(0)) await s.stop();
+  vi.unstubAllEnvs();
+});
+
+const PULT = "pult~yuri@example.com";
+const YURI = "~yuri@example.com";
+/** Служба флота, которая сверила устройство человека: слово машина принимает только от неё. */
+const SERVICE = ".docs";
+const REPO = "team/kit";
+const record = (name: string, tags: string[], body: string) => `---\nname: ${name}\ndescription: о чём ${name}\ntype: fact\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
+const PORTS = record("ports", ["ui"], "## 🔒 Порт стенда {#port held=code}\nпорт 8799\n\n## Прод\nпорт 443");
+const PLAN = record("plan", ["ui"], "Порты — в записи [порты](page/ports).\n\n## 🟡 Цвет {#color}\nсиний\n\n## 🟡 Шрифт {#font}\nкрупный");
+
+let root: string, remote: string, seed: string;
+const sh = (cwd: string, args: string[], env: Record<string, string> = {}) => execFileSync("git", args, { cwd, env: { ...process.env, ...env }, encoding: "utf8", stdio: "pipe" }).trim();
+const tip = () => sh(remote, ["rev-parse", "main"]);
+const inBranch = (path: string) => sh(remote, ["show", `main:${path}`]);
+/** Коммит в ветку от имени by: файлы — путь и текст, null — убрать. Ответ — коммит. */
+function commit(by: string, words: string, files: Record<string, string | null>): string {
+  for (const [path, text] of Object.entries(files)) {
+    if (text === null) rmSync(join(seed, path));
+    else (mkdirSync(dirname(join(seed, path)), { recursive: true }), writeFileSync(join(seed, path), text));
+  }
+  const who = { GIT_AUTHOR_NAME: by, GIT_AUTHOR_EMAIL: by, GIT_COMMITTER_NAME: by, GIT_COMMITTER_EMAIL: by };
+  sh(seed, ["add", "-A"]);
+  sh(seed, ["commit", "-q", "-m", words], who);
+  sh(seed, ["push", "-q", "origin", "HEAD:main"]);
+  return sh(seed, ["rev-parse", "HEAD"]);
+}
+
+/** История ветки эталонов: начало; порт изменён словом человека; предложена замена порта; порт назван нарушенным; запись убрана. */
+let c: { start: string; word: string; offer: string; broken: string; gone: string };
+const PORT_8800 = PORTS.replace("порт 8799", "порт 8800");
+const OFFERED = PORT_8800.replace("\n\n## Прод", "\n\n## 🟡 Порт стенда из настроек {#port-env instead=port}\nпорт называет переменная PORT\n\n## Прод");
+const BROKEN = OFFERED.replace("{#port held=code}\n", "{#port held=code}\nнарушена: в коде порт 8801\n");
+
+beforeEach(() => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-memory-")));
+  remote = join(root, "remote.git");
+  seed = join(root, "seed");
+  // настроек git машины, на которой идёт тест, эталон не читает
+  writeFileSync(join(root, "gitconfig"), "");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", join(root, "gitconfig"));
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  sh(root, ["init", "-q", "--bare", "-b", "main", remote]);
+  sh(root, ["clone", "-q", remote, seed]);
+  c = {
+    start: commit("seed", "начало", { "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."), "site/memory/ports.md": PORTS, "site/memory/ui/plan.md": PLAN, "site/memory/old.md": record("old", [], "Старое.") }),
+    word: commit("design@laptop", `design@laptop: ports\n\nСлово человека: ${YURI}\n> порт стенда теперь 8800`, { "site/memory/ports.md": PORT_8800 }),
+    offer: commit("a@laptop", "a@laptop: ports", { "site/memory/ports.md": OFFERED }),
+    broken: commit("check@laptop", "check@laptop: ports", { "site/memory/ports.md": BROKEN }),
+    gone: commit("a@laptop", "a@laptop: old", { "site/memory/old.md": null }),
+  };
+});
+
+const factory = { factory: { project: "site", repo: `${REPO}/site`, commit: "c0", at: 1, paused: false, system: "factory", def: { project: "site", posts: {}, on: [], kinds: [], places: [], tags: [] }, load: {}, stages: {}, unread: {}, next: {} } };
+
+/** Машина флота без сессий: стенд Host на удалённом репозитории. */
+async function machine(): Promise<Stand> {
+  const st = await stand({ machine: "laptop", home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), docs(), memory({ url: () => remote })], start: false });
+  const h = st.services.handlers;
+  h["keys.list"] = () => ({ keys: [] });
+  h["keys.models"] = () => ({ models: [] });
+  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }] });
+  h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
+  h["repos.get"] = () => ({ repos: [] });
+  h["factory.get"] = () => factory;
+  h["memory.pushed"] = () => ({});
+  await st.kernel.start();
+  stands.push(st);
+  return st;
+}
+/** Запрос машине о памяти проекта: ответ или отказ словом. */
+async function ask<T = any>(st: Stand, type: string, fields: Record<string, unknown> = {}, from = PULT): Promise<T> {
+  const r = await st.request(type, { to: "@laptop", project: "site", ...fields }, from);
+  if (!r.ok) throw Object.assign(new Error(r.why ?? "отказ"), { word: r.error });
+  return r.result as T;
+}
+const say = (st: Stand, says: Record<string, unknown>[], from = SERVICE) => ask<{ commit: string }>(st, "memory.say", { by: YURI, name: "Юрий", says }, from);
+/** Последний коммит ветки: автор и слова. */
+const last = () => ({ author: sh(remote, ["log", "-1", "--format=%an <%ae>", "main"]), words: sh(remote, ["log", "-1", "--format=%B", "main"]) });
+/** Временных копий слова на машине не осталось. */
+const noCopies = (st: Stand) => !existsSync(join(st.home, "memory", "says")) || readdirSync(join(st.home, "memory", "says")).length === 0;
+
+describe("машина читает память проекта из клона", () => {
+  it("реестр называет записи папки проекта и общей папки флота, секции со знаком — с состояниями, ссылки записей", async () => {
+    const st = await machine();
+    const book = await ask(st, "memory.book");
+    expect(book.commit).toBe(tip());
+    expect(book.docs.map((d: any) => [d.id, d.place, d.state, d.shared ?? false])).toEqual([["queue", "", "ok", true], ["ports", "", "ask", false], ["plan", "ui", "ask", false]]);
+    // запись: вид, описание, теги, адрес страницы, коммит и время последней правки, сколько коммитов её правили
+    expect(book.docs[1]).toMatchObject({ id: "ports", kind: "fact", title: "ports", about: "о чём ports", tags: ["ui"], page: "ports.html", hash: c.broken, rev: 4 });
+    expect(book.docs[2]).toMatchObject({ page: "ui/plan.html", hash: c.start, rev: 1 });
+    expect(book.docs[1].at).toBe(Number(sh(remote, ["log", "-1", "--format=%at", c.broken])) * 1000);
+    // секции: рабочая «Прод» частью не идёт; закреплённая названа нарушенной; ждущая называет, что заменит
+    expect(book.parts.map((p: any) => [p.id, p.state])).toEqual([["ports#port", "bad"], ["ports#port-env", "ask"], ["plan#color", "ask"], ["plan#font", "ask"]]);
+    expect(book.parts[0]).toMatchObject({ doc: "ports", name: "port", place: "", title: "Порт стенда", text: "Порт стенда\nпорт 8800", held: "code", note: "в коде порт 8801" });
+    expect(book.parts[1]).toMatchObject({ instead: "port", text: "Порт стенда из настроек\nпорт называет переменная PORT" });
+    expect(book.parts[2]).toMatchObject({ doc: "plan", place: "ui" });
+    expect(book.refs).toEqual([{ from: "plan", to: "page/ports" }]);
+  });
+
+  it("закреплённая секция несёт имя и слова человека из коммита закрепления; ждущая — кто и когда её предложил", async () => {
+    const st = await machine();
+    const { parts } = await ask(st, "memory.book");
+    const at = (commit: string) => Number(sh(remote, ["log", "-1", "--format=%at", commit])) * 1000;
+    // слова секции последним менял коммит со словом человека: строка «нарушена» после него слов не меняет
+    expect(parts[0].src).toEqual({ who: YURI, at: at(c.word), words: "порт стенда теперь 8800", session: "design@laptop" });
+    expect(parts[1].src).toEqual({ who: "a@laptop", at: at(c.offer), session: "a@laptop" });
+    expect(parts[2].src).toEqual({ who: "seed", at: at(c.start) });
+  });
+
+  it("реестр читает нынешнюю ветку: коммит, положенный после первого ответа, виден во втором", async () => {
+    const st = await machine();
+    expect((await ask(st, "memory.book")).docs).toHaveLength(3);
+    const next = commit("a@laptop", "a@laptop: stand", { "site/memory/stand.md": record("stand", [], "Стенд на машине s1.") });
+    const book = await ask(st, "memory.book");
+    expect(book.commit).toBe(next);
+    expect(book.docs.map((d: any) => d.id)).toContain("stand");
+  });
+
+  it("журнал записи — история git её файла: положена, закреплено словом человека с его словами, предложена секция, названо нарушенным", async () => {
+    const st = await machine();
+    const { log, commit: at, more } = await ask(st, "memory.log", { record: "ports" });
+    expect(at).toBe(tip());
+    expect(more).toBeUndefined();
+    expect(log.map((l: any) => [l.what, l.who, l.part ?? null, l.text])).toEqual([
+      ["check", "check@laptop", "ports#port", "в коде порт 8801"],
+      ["offer", "a@laptop", "ports#port-env", "Порт стенда из настроек"],
+      ["yes", YURI, "ports#port", "Порт стенда"],
+      ["drew", "seed", null, "начало"],
+    ]);
+    expect(log[2]).toMatchObject({ id: `${c.word}:ports#port:yes`, doc: "ports", words: "порт стенда теперь 8800", session: "design@laptop" });
+    expect(log[0].words).toBeUndefined();
+  });
+
+  it("журнал проекта и места: убранная запись, общая папка флота; after — только то, что новее названного коммита", async () => {
+    const st = await machine();
+    const all = await ask(st, "memory.log");
+    expect(all.log.map((l: any) => [l.what, l.doc, l.shared ?? false])).toEqual([
+      ["gone", "old", false], ["check", "ports", false], ["offer", "ports", false], ["yes", "ports", false],
+      ["drew", "queue", true], ["drew", "old", false], ["drew", "ports", false], ["offer", "plan", false], ["offer", "plan", false],
+    ]);
+    expect((await ask(st, "memory.log", { place: "ui" })).log.map((l: any) => l.part)).toEqual(["plan#color", "plan#font"]);
+    expect((await ask(st, "memory.log", { shared: true })).log.map((l: any) => l.doc)).toEqual(["queue"]);
+    const fresh = await ask(st, "memory.log", { after: c.offer });
+    expect(fresh.log.map((l: any) => l.what)).toEqual(["gone", "check"]);
+  });
+
+  it("поиск по тексту записей — git grep: строки с номерами, режим docs — только записи; негодный шаблон — отказ словом", async () => {
+    const st = await machine();
+    const lines = await ask(st, "memory.grep", { pattern: "ПОРТ 44|синий|только ci" });
+    expect(lines.found).toEqual([
+      { doc: "queue", place: "", title: "queue", hits: 1, lines: [[7, "На флот выкладывает только CI."]], shared: true },
+      { doc: "ports", place: "", title: "ports", hits: 1, lines: [[15, "порт 443"]] },
+      { doc: "plan", place: "ui", title: "plan", hits: 1, lines: [[10, "синий"]] },
+    ]);
+    expect((await ask(st, "memory.grep", { pattern: "порт", mode: "docs" })).found).toEqual([{ doc: "ports", place: "", title: "ports", hits: 6 }, { doc: "plan", place: "ui", title: "plan", hits: 1 }]);
+    await expect(ask(st, "memory.grep", { pattern: "(" })).rejects.toMatchObject({ word: "bad_pattern" });
+  });
+
+  it("«что получит сессия»: память целиком для названных тегов — закреплённое дословно и индекс; запись чужого тега не идёт", async () => {
+    const st = await machine();
+    commit("a@laptop", "a@laptop: bills", { "site/memory/bills.md": record("bills", ["money"], "Счета приходят письмом.") });
+    const ui = await ask(st, "memory.text", { tags: ["ui"] });
+    expect(ui.commit).toBe(tip());
+    expect(ui.text).toContain("# Память проекта «site»");
+    expect(ui.text).toContain("### Порт стенда (запись site/memory/ports.md)\nнарушена: в коде порт 8801\nпорт 8800");
+    expect(ui.text).toContain("- site/memory/ui/plan.md — plan: о чём plan");
+    expect(ui.text).toContain("- fleet/memory/queue.md — queue: о чём queue");
+    expect(ui.text).not.toContain("bills");
+    expect((await ask(st, "memory.text")).text).toContain("- site/memory/bills.md — bills: о чём bills");
+  });
+
+  it("реестр проекта в сотню записей — один проход истории: записи и секции все, время ответа на тёплом клоне — в выводе", async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 100; i++) files[`site/memory/area${i % 10}/note-${i}.md`] = record(`note-${i}`, ["ui"], `Текст записи ${i}.\n\n## 🔒 Правило ${i} {#rule}\nправило ${i} действует\n\n## 🟡 Предложение ${i} {#idea}\nпредложение ${i}\n\n## Рабочее\n${"строка рабочего текста\n".repeat(40)}`);
+    commit("seed", `seed: сотня\n\nСлово человека: ${YURI}\n> закрепи`, files);
+    // у каждой записи — ещё четыре правки рабочего текста
+    for (let n = 1; n <= 4; n++) commit("a@laptop", `a@laptop: правка ${n}`, Object.fromEntries(Object.entries(files).map(([p, t]) => [p, `${t}правка ${n}\n`])));
+    const st = await machine();
+    await ask(st, "memory.book");
+    const t0 = performance.now();
+    const book = await ask(st, "memory.book");
+    const ms = Math.round(performance.now() - t0);
+    process.stderr.write(`\nреестр: ${book.docs.length} записей, ${book.parts.length} секций со знаком, тёплый клон — ${ms} мс\n`);
+    expect(book.docs).toHaveLength(103);
+    expect(book.parts).toHaveLength(204);
+    expect(book.parts.find((p: any) => p.id === "note-7#rule").src).toMatchObject({ who: YURI, words: "закрепи" });
+    expect(book.docs.find((d: any) => d.id === "note-7")).toMatchObject({ rev: 5, place: "area7" });
+  }, 60_000);
+});
+
+describe("слово человека с устройства — коммит от его имени", () => {
+  it("«да» секции: знак 🟡 → 🔒 одним коммитом с автором-человеком и его словами; службе — сигнал о коммите с исходом", async () => {
+    const st = await machine(), was = tip();
+    const { commit: made } = await say(st, [{ record: "plan", section: "color", word: "yes" }]);
+    expect(made).toBe(tip());
+    expect(sh(remote, ["rev-list", "--count", `${was}..main`])).toBe("1");
+    expect(inBranch("site/memory/ui/plan.md")).toBe(PLAN.replace("## 🟡 Цвет", "## 🔒 Цвет").trim());
+    expect(last()).toEqual({ author: "Юрий <yuri@example.com>", words: `${YURI}: plan\n\nСлово человека: ${YURI}\n> да: запись plan, «Цвет»` });
+    expect(st.services.of("memory.pushed")).toHaveLength(1);
+    expect(st.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: made, base: was, project: "site", by: YURI, word: { who: YURI }, paths: ["site/memory/ui/plan.md"], fixed: [{ path: "site/memory/ui/plan.md", name: "color", title: "Цвет" }], dropped: [] });
+    // реестр следом: секция закреплена словом этого человека
+    const part = (await ask(st, "memory.book")).parts.find((p: any) => p.id === "plan#color");
+    expect(part).toMatchObject({ state: "none", src: { who: YURI, words: "да: запись plan, «Цвет»" } });
+    expect(noCopies(st)).toBe(true);
+  });
+
+  it("«да» записи без секции — все её ждущие секции разом, один коммит", async () => {
+    const st = await machine(), was = tip();
+    await say(st, [{ record: "plan", word: "yes" }]);
+    expect(sh(remote, ["rev-list", "--count", `${was}..main`])).toBe("1");
+    expect(inBranch("site/memory/ui/plan.md")).toBe(PLAN.replaceAll("## 🟡", "## 🔒").trim());
+    expect(last().words).toContain("> да: запись plan, «Цвет», «Шрифт»");
+  });
+
+  it("«да» секции с instead: прежняя закреплённая убрана тем же коммитом, новая закреплена и instead не несёт", async () => {
+    const st = await machine(), was = tip();
+    await say(st, [{ record: "ports", section: "port-env", word: "yes" }]);
+    expect(sh(remote, ["rev-list", "--count", `${was}..main`])).toBe("1");
+    expect(inBranch("site/memory/ports.md")).toBe(record("ports", ["ui"], "## 🔒 Порт стенда из настроек {#port-env}\nпорт называет переменная PORT\n\n## Прод\nпорт 443").trim());
+    expect(st.services.of("memory.pushed")[0]).toMatchObject({ fixed: [{ name: "port-env" }], dropped: [{ name: "port" }] });
+  });
+
+  it("«снять»: ждущая секция убрана из записи; два слова о двух секциях одной записи — один коммит", async () => {
+    const st = await machine(), was = tip();
+    await say(st, [{ record: "plan", section: "font", word: "drop" }, { record: "plan", section: "color", word: "yes" }]);
+    expect(sh(remote, ["rev-list", "--count", `${was}..main`])).toBe("1");
+    expect(inBranch("site/memory/ui/plan.md")).toBe(record("plan", ["ui"], "Порты — в записи [порты](page/ports).\n\n## 🔒 Цвет {#color}\nсиний").trim());
+    expect(last().words).toContain("> снять: запись plan, «Шрифт»\n> да: запись plan, «Цвет»");
+  });
+
+  it("слово от сессии и от устройства напрямую — отказ словом: машина принимает его только от службы; в ветке ничего", async () => {
+    const st = await machine(), was = tip();
+    for (const from of ["a@laptop", PULT]) await expect(say(st, [{ record: "plan", section: "color", word: "yes" }], from)).rejects.toMatchObject({ word: "no_word" });
+    expect(tip()).toBe(was);
+    expect(st.services.of("memory.pushed")).toHaveLength(0);
+  });
+
+  it("слово о секции, которой уже нет, и о записи, которой нет, — отказ словом; коммита нет, временной копии не осталось", async () => {
+    const st = await machine();
+    // секцию убрали, пока человек смотрел на экран
+    commit("a@laptop", "a@laptop: plan", { "site/memory/ui/plan.md": PLAN.replace("\n\n## 🟡 Шрифт {#font}\nкрупный", "") });
+    const was = tip();
+    await expect(say(st, [{ record: "plan", section: "color", word: "yes" }, { record: "plan", section: "font", word: "yes" }])).rejects.toMatchObject({ word: "no_part", message: expect.stringContaining("секции font в записи plan уже нет") });
+    // закреплённая секция слова не ждёт
+    await expect(say(st, [{ record: "ports", section: "port", word: "drop" }])).rejects.toMatchObject({ word: "no_part" });
+    await expect(say(st, [{ record: "nope", word: "yes" }])).rejects.toMatchObject({ word: "no_record" });
+    expect(tip()).toBe(was);
+    expect(noCopies(st)).toBe(true);
+  });
+});
