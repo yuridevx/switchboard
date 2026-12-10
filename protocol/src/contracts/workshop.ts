@@ -34,12 +34,13 @@ export type RoleDef = z.infer<typeof RoleDef>;
 /** Доска: слово для людей, о чём она и хозяин — роль, которая отвечает, чтобы тикеты не старели; у доски человека — human. */
 export const BoardDef = z.strictObject({ title: z.string().min(1), about: z.string().min(1), owner: Name });
 export type BoardDef = z.infer<typeof BoardDef>;
-/** Число книги метрик: роль-хозяин, одна мера, цель, расписание и доска для тикета об уходе от цели. Мера — запрос к подключению
- *  (from; query — путь файла запроса от папки определения: первая колонка первой строки ответа — значение, пустой ответ и NULL — «рано»)
- *  либо команда на машине (check — как проверка правила входа: первое слово первой строки вывода — значение, код 75 — «рано»). */
+/** Число книги метрик: роль-хозяин, одна мера, цель, расписание и доска для тикета об уходе от цели. Мера — запрос к подключению from
+ *  (query — путь файла запроса от папки определения, measure — имя готовой меры мастерской: запрос к событиям тикетов в истории флота;
+ *  первая колонка первой строки ответа — значение, пустой ответ и NULL — «рано») либо команда на машине (check — как проверка правила
+ *  входа: первое слово первой строки вывода — значение, код 75 — «рано»). params — параметры запроса: {имя:Тип} в его тексте. */
 export const NumberDef = z.strictObject({
-  title: z.string().min(1), owner: Name, from: Name.optional(), query: z.string().min(1).optional(), check: RuleCheck.optional(),
-  goal: Goal, every: Term, board: Name.optional(),
+  title: z.string().min(1), owner: Name, from: Name.optional(), query: z.string().min(1).optional(), measure: Name.optional(), params: z.record(Name, z.string()).optional(),
+  check: RuleCheck.optional(), goal: Goal, every: Term, board: Name.optional(),
 });
 export type NumberDef = z.infer<typeof NumberDef>;
 /** Определение мастерской проекта. Схема принимает всё; будильники, числа и подключения исполняют свои модули. kinds, places и tags —
@@ -101,7 +102,7 @@ export const WS_TITLE_MAX = 80, WS_GIST_LINES = 3;
 
 export const workshopApply = request("workshop.apply", {
   owner: "workshop", target: "service",
-  tool: "Применить определение мастерской: службы читают workshop.json из папки проекта репозитория ролей (там же, где factory.json), проверяют целиком и применяют. Бери после push правки. repo — владелец/имя или владелец/имя/папка. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, pr, hook}), boards (title, about, owner — роль или human), numbers и connections (book_get), tags. Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты снова свободны. Ошибка в файле — отказ bad_workshop с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика (project_set).",
+  tool: "Применить определение мастерской: службы читают workshop.json из папки проекта репозитория ролей (там же, где factory.json), проверяют и применяют. Бери после push. repo — владелец/имя или владелец/имя/папка. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, numbers, pr, hook}), boards (title, about, owner — роль или human), numbers и connections (book_get), tags. Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты снова свободны. Ошибка в файле — отказ bad_workshop с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика (project_set).",
   example: { project: "site", repo: "team/roles" },
   input: z.object({ project: z.string(), repo: z.string() }),
   output: z.object({ commit: z.string(), roles: z.number(), boards: z.number(), opened: z.array(z.string()), closed: z.array(z.string()), failed: z.array(z.object({ worker: z.string(), why: z.string() })) }),
