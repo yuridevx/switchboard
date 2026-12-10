@@ -198,6 +198,35 @@ await check(async (t: any) => {
     return `без входов сессий ${plain.sessions.length} · q — ${found.sessions.length} · fold — неймспейсов ${folded.spaces!.length}, строк вне их ${folded.sessions.length}`;
   });
 
+  await stepTalk("фраза «сейчас»: сессия пишет её инструментом session_now — другая видит фразу и время в fleet_list; длинная проходит с замечанием; убранной сессии в картине нет", async () => {
+    const s = await t.session({ name: "cm-now" });
+    const text = `edits input queue ${t.tag}, waits CI`;
+    const long = `${text} ${"x".repeat(150)}`;
+    const wrote = (records: TalkRecord[], fits: (i: any) => boolean) => {
+      const r = answerOf(records, "session_now", fits);
+      if (r.refused) throw new Failed(`session_now: ${short(r.text, 160)}`);
+      return JSON.parse(r.text) as { at: number; note?: string };
+    };
+    /** Строка сессии глазами другой: вызов fleet_list сессией child, из записи его результата. */
+    const seen = async () => {
+      const { records } = await child.turn(script(TOOLS.fleet("fleet_list", { machine: t.machine }), say("картина прочитана")));
+      const r = answerOf(records, "fleet_list");
+      if (r.refused) throw new Failed(`fleet_list: ${short(r.text, 160)}`);
+      return (JSON.parse(r.text) as { sessions: { callsign: string; now?: { text: string; at: number } }[] }).sessions.find((x) => x.callsign === s.callsign);
+    };
+    const first = wrote((await s.turn(script(TOOLS.fleet("session_now", { to: s.callsign, text }), say("записано")))).records, (i) => i.text === text);
+    if (first.note) throw new Failed(`короткая фраза получила замечание: ${first.note}`);
+    const row = await seen();
+    if (row?.now?.text !== text || row.now.at !== first.at) throw new Failed(`в строке ${s.callsign} у соседа: ${JSON.stringify(row?.now)}, ждали «${text}» со временем ${first.at}`);
+    // длинная фраза записана, замечание — в ответе инструмента
+    const second = wrote((await s.turn(script(TOOLS.fleet("session_now", { to: s.callsign, text: long }), say("записано")))).records, (i) => i.text === long);
+    if (!second.note?.includes("длинно")) throw new Failed(`длинная фраза (${long.length} знаков) без замечания: ${JSON.stringify(second)}`);
+    if ((await seen())?.now?.text !== long) throw new Failed("длинная фраза в строку не встала");
+    await t.must("session.remove", { to: s.callsign });
+    await t.wait(`строки ${s.callsign} в картине нет`, async () => !(await t.must("fleet.list", { machine: t.machine })).sessions.some((x: any) => x.callsign === s.callsign));
+    return `фразу ${s.callsign} сосед видит в fleet_list: 1 из 1 · длинная с замечанием · у убранной строки нет: 1 из 1`;
+  });
+
   await stepTalk("справка прочитана: сессия по просьбе читает страницу практик — инструмент вернул её текст", async () => {
     // что вернул инструмент — из записи его результата в ленте
     const a = answerOf((await child.turn(script(tool("ReadMcpResourceTool", { server: "fleet", uri: "fleet://guide/practices" }), say("прочитано")))).records, "ReadMcpResourceTool");

@@ -8,7 +8,9 @@
     "services",
     "host",
     "proxy",
-    "web"
+    "web",
+    "memory/core",
+    "memory/git"
   ],
   "scripts": {
     "gate": "node tools/gate/gate.mjs",

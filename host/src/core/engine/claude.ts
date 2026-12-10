@@ -3,7 +3,7 @@
 // (состояние, конец хода, взятые сообщения, смена разговора). Записи и куски строит переводчик Claude Code (translate.ts);
 // здесь — то, что знает только машина: опции запуска SDK, таблица бед, строка о запуске процесса и режим.
 // Точки хода модулей движок даёт хуками Claude Code: хуки SDK в Host знает только этот файл.
-import { attached, Refusal, type EngineRecord, type Live, type SdkMethod, type SessionState } from "@sb/protocol";
+import { Refusal, type EngineRecord, type Live, type SdkMethod, type SessionState } from "@sb/protocol";
 import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../contract.ts";
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
@@ -241,6 +241,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     harness: "claude",
     version,
     copies: true,
+    steps: true,
 
     // до первого запуска: харнес не стирает разговоры по возрасту
     async open() {
@@ -284,16 +285,16 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
       };
       /** свой разговор процесса: харнес может начать его заново */
       let current = o.id;
-      /** история разговора, переведённого с другого харнеса: вложение в первое сообщение — блоком текста перед словами человека */
-      let history = o.history;
       /** строку ввода с сообщением узнаёт шлюз держателя — по номеру сообщения в ней */
       const owners = lineOwners();
       const said = async function* (input: AsyncIterable<Input>) {
-        for await (const { id, content: given, ...rest } of input) {
+        for await (const { id, content: given, attach, carry, ...rest } of input) {
           owners.expect(`"uuid":"${id}"`, id);
-          const content = history ? [{ type: "text", text: attached(history) }, ...(typeof given === "string" ? [{ type: "text", text: given }] : Array.isArray(given) ? given : [])] : given;
-          history = undefined;
-          yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...rest, uuid: id };
+          // вложения — блоками текста перед словами сообщения
+          const content = carry?.length ? [...carry.map((a) => ({ type: "text", text: a.text })), ...(typeof given === "string" ? [{ type: "text", text: given }] : Array.isArray(given) ? given : [])] : given;
+          // вложение посреди хода: процесс берёт его на границе шага (next); ход успел кончиться — shouldQuery: false кладёт его в разговор
+          // без вызова модели, и оно уходит модели со следующим сообщением
+          yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...rest, ...(attach ? { priority: "next", shouldQuery: false } : {}), uuid: id };
         }
       };
 

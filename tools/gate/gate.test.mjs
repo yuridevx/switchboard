@@ -182,3 +182,44 @@ test("вход папки session: импорт внутрь папки из с�
   ]);
   fs.rmSync(base, { recursive: true, force: true });
 });
+
+// чьё: слово владельца 10 дек. — пакеты памяти выделены в отдельный проект, чтобы взять его в другой сетап; дизайн «память проекта — папка в git»
+test("проект памяти: импорт Switchboard по имени и по пути наружу, обратная стрелка, чужая часть и путь внутрь пакета — красные; объявленные входы по стрелкам — нет", () => {
+  const pkg = (name) => JSON.stringify({ name, exports: { ".": "./src/index.ts" } });
+  const clean = {
+    "protocol/package.json": pkg("@sb/protocol"),
+    "protocol/src/index.ts": "export const frame = 1;\n",
+    "memory/core/package.json": pkg("@memory/core"),
+    "memory/core/src/index.ts": 'export { parse } from "./record.ts";\n',
+    "memory/core/src/record.ts": "export const parse = 1;\n",
+    "memory/git/package.json": pkg("@memory/git"),
+    "memory/git/src/index.ts": 'import { parse } from "@memory/core";\nexport const copy = parse;\n',
+    "host/src/modules/memory/memory.ts": 'import { parse } from "@memory/core";\nimport { copy } from "@memory/git";\nexport const m = [parse, copy];\n',
+    "services/src/modules/pages/pages.ts": 'import { parse } from "@memory/core";\nexport const p = parse;\n',
+  };
+  const base = tree(clean);
+  assert.deepEqual(check(base), []);
+  fs.rmSync(base, { recursive: true, force: true });
+  const bad = tree({
+    ...clean,
+    "memory/core/src/a.ts": 'import { frame } from "@sb/protocol";\nexport const a = frame;\n',
+    "memory/core/src/b.ts": 'import { frame } from "../../../protocol/src/index.ts";\nexport const b = frame;\n',
+    "memory/core/src/c.ts": 'import { copy } from "@memory/git";\nexport const c = copy;\n',
+    "memory/git/src/d.ts": 'import { parse } from "../../core/src/record.ts";\nexport const d = parse;\n',
+    "web/src/e.ts": 'import { parse } from "@memory/core";\nexport const e = parse;\n',
+    "services/src/f.ts": 'import { copy } from "@memory/git";\nexport const f = copy;\n',
+    "host/src/g.ts": 'import { parse } from "@memory/core/src/record.ts";\nexport const g = parse;\n',
+    "host/src/h.ts": 'import { parse } from "../../memory/core/src/record.ts";\nexport const h = parse;\n',
+  });
+  assert.deepEqual(check(bad).sort(), [
+    "host/src/g.ts: импорт внутрь пакета @memory/core/src/record.ts — только объявленный вход @memory/core",
+    "host/src/h.ts: относительный импорт в чужой пакет memory/core/src/record.ts — зови @memory/core",
+    "memory/core/src/a.ts: проект памяти не знает Switchboard — импорт @sb/protocol",
+    "memory/core/src/b.ts: проект памяти не знает Switchboard — импорт по пути наружу из memory/ (protocol/src/index.ts)",
+    "memory/core/src/c.ts: memory/core не может зависеть от @memory/git",
+    "memory/git/src/d.ts: относительный импорт в чужой пакет memory/core/src/record.ts — зови @memory/core",
+    "services/src/f.ts: services не может зависеть от @memory/git",
+    "web/src/e.ts: web не может зависеть от @memory/core",
+  ]);
+  fs.rmSync(bad, { recursive: true, force: true });
+});
