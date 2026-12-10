@@ -1,0 +1,24 @@
+// Проект запроса: кто пришёл и в какой проект. Проекты живут в записях объекта флота — службы читают их в момент вопроса.
+// Правило одно для всех модулей служб: фабрики, мастерской, документов.
+import { CALL_MS, kindOf, type Project, Refusal, within } from "@sb/protocol";
+import type { Ctx, Outside } from "./env.ts";
+
+/** Проекты флота — из записей объекта флота, в момент вопроса. */
+export const projects = (w: Pick<Outside, "platform">, fleet: string): Promise<Project[]> => within(w.platform.projects(fleet), CALL_MS, "объект флота не назвал проекты");
+
+/** Проект есть, и пришедший — его участник или админ флота. Ответ — сам проект. */
+export async function member(ctx: Ctx, project: string): Promise<Project> {
+  const all = await projects(ctx, ctx.fleet);
+  const p = all.find((x) => x.id === project);
+  if (!p) throw new Refusal("no_project", `проекта ${project} нет: ${all.map((x) => `${x.id} — ${x.name}`).join(", ") || "проектов нет"}`);
+  if (!ctx.who.admin && !p.members.includes(ctx.who.person)) throw new Refusal("forbidden", `проект ${project} — не ваш`);
+  return p;
+}
+
+/** Проект запроса: названный или проект сессии, которая пришла; пришедший — его участник. */
+export async function projectFor(ctx: Ctx, named?: string): Promise<Project> {
+  let project = named;
+  if (!project && kindOf(ctx.who.addr) === "session") project = (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((s) => s.callsign === ctx.who.addr)?.spec.project;
+  if (!project) throw new Refusal("no_project", "назовите проект: project — номер из people_list");
+  return member(ctx, project);
+}
