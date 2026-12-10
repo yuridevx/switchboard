@@ -341,7 +341,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       if (!/^https:\/\//.test(f.endpoint) || String(f.p256dh).length < 20 || String(f.auth).length < 8) throw new Refusal("bad_input", "подписка браузера не разобрана");
       // как у службы: новая подписка заменяет запись своего пропуска
       for (let i = devices.length - 1; i >= 0; i--) if (devices[i]!.kind === "webpush" && devices[i]!.kid === "k1a2b3") devices.splice(i, 1);
-      devices.push({ id: "d" + newId().slice(0, 4), kind: "webpush", person: ME, label: f.label ?? "Этот браузер", at: now(), kid: "k1a2b3" });
+      devices.push({ id: "d" + newId().slice(0, 4), kind: "webpush", person: ME, label: f.label ?? "Этот браузер", at: now(), kid: "k1a2b3", endpoint: f.endpoint });
       return { id: devices.at(-1)!.id };
     },
     "reach.bot": (f) => {

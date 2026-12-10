@@ -4,12 +4,21 @@ import { ActionIcon, Badge, Button, CopyButton, Group, PasswordInput, Stack, Tex
 import { Page } from "../../shell/Page.tsx";
 import { IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
-import { act, keyStore } from "../../api.ts";
+import { notifications } from "@mantine/notifications";
+import { act, keyStore, sayError } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
 import { disablePush, myPushDevices, pushState, type PushState } from "../../lib/push.ts";
 import { ago } from "../../lib/time.ts";
 import { PUSH_WORD, turnOnPush } from "../../shell/PushBar.tsx";
 import { useFleet } from "../../store/fleet.ts";
+
+/** Выключить пуши этого устройства: сначала записи у службы, потом подписка браузера. Служба отказала — подписка остаётся,
+ *  и устройство по-прежнему включено целиком; иначе запись без подписки страница при следующем открытии сочла бы сорванной
+ *  переподпиской и подписала бы устройство снова. mine — записи этого устройства. */
+async function turnOffPush(mine: DeviceRow[], done?: string): Promise<void> {
+  for (const d of mine) if (!(await act(reachRemove, { device: d.id }, done))) return;
+  await disablePush().catch((e) => notifications.show({ title: "Подписка браузера не снята", message: sayError(e), color: "red", autoClose: 7000 }));
+}
 
 /** Пуши на этом устройстве: состояние словами и одна кнопка. */
 export function ThisDevicePush() {
@@ -19,8 +28,7 @@ export function ThisDevicePush() {
   useEffect(() => void pushState().then(setState), [list.dataUpdatedAt]);
   const kid = parsePass(keyStore.get())?.kid ?? "";
   const off = async () => {
-    await disablePush();
-    for (const d of myPushDevices(list.data?.devices ?? [], kid)) await act(reachRemove, { device: d.id });
+    await turnOffPush(myPushDevices(list.data?.devices ?? [], kid));
     setState(await pushState());
   };
   return (
@@ -76,10 +84,7 @@ export function Alerts() {
   const list = useCall(reachDevices, {});
   const kid = parsePass(keyStore.get())?.kid ?? "";
   // запись этого устройства уходит вместе с подпиской браузера: иначе страница при следующем открытии вернёт запись сама
-  const remove = async (d: DeviceRow) => {
-    if (myPushDevices([d], kid).length) await disablePush();
-    await act(reachRemove, { device: d.id }, "Убрано");
-  };
+  const remove = async (d: DeviceRow) => (myPushDevices([d], kid).length ? turnOffPush([d], "Убрано") : void (await act(reachRemove, { device: d.id }, "Убрано")));
   return (
     <Stack>
       <ThisDevicePush />

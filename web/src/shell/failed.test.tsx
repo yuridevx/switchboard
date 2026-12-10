@@ -121,6 +121,6 @@ describe("отказ действия", () => {
     const EMPTY = /\.catch\(\(\)\s*=>\s*(\{\s*\}|null|undefined)\)|,\s*\(\)\s*=>\s*\{\s*\}\)/;
     const silent = files(src).filter((f) => !f.includes(join("src", "mock"))).flatMap((f) => readFileSync(f, "utf8").split("\n").filter((line) => EMPTY.test(line)).map(() => relative(src, f).replaceAll("\\", "/"))).sort();
     // api.ts — quietly: одно место на два молчащих запроса; lib/push.ts — подписка браузера на уведомления, не запрос к флоту
-    expect(silent).toEqual(["api.ts", "lib/push.ts", "lib/push.ts", "lib/push.ts"]);
+    expect(silent).toEqual(["api.ts", "lib/push.ts"]);
   });
 });
