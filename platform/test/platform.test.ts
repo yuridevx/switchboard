@@ -184,6 +184,30 @@ describe("кто пришёл и что может", () => {
     expect(await api.projects(fleet)).toEqual([{ id: "site", name: "Сайт 2", members: [YURI], system: "factory" }]);
   });
 
+  // чьё: слово владельца 10 дек. (папка проекта — свойство проекта, а не системы, которая его ведёт)
+  it("папка проекта в git — поле записи проекта: project.set {repo} пишет, картина людей и службы отдают; не названа — поля нет; негодная форма — bad_input", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet);
+    const list = async () => ((await ask(fleet, yuri, { type: "people.list" })).result as { projects: unknown[] }).projects;
+    expect((await ask(fleet, yuri, { type: "project.set", project: "site", name: "Сайт", members: [YURI] })).ok).toBe(true);
+    expect((await ask(fleet, yuri, { type: "project.set", project: "shop", name: "Лавка", system: "workshop" })).ok).toBe(true);
+    // без папки: поля нет, система читается как раньше
+    expect(await list()).toEqual([{ id: "shop", name: "Лавка", members: [], system: "workshop" }, { id: "site", name: "Сайт", members: [YURI], system: "factory" }]);
+    expect((await ask(fleet, yuri, { type: "project.set", project: "site", repo: "team/roles/site" })).ok).toBe(true);
+    const site = { id: "site", name: "Сайт", members: [YURI], system: "factory", repo: "team/roles/site" };
+    expect(await list()).toEqual([{ id: "shop", name: "Лавка", members: [], system: "workshop" }, site]);
+    expect((await api.projects(fleet)).find((p) => p.id === "site")).toEqual(site);
+    // негодная форма — отказ словом, прежняя папка на месте
+    for (const repo of ["roles", "team/roles/../x", "team//site", ""]) expect(await ask(fleet, yuri, { type: "project.set", project: "site", repo })).toMatchObject({ ok: false, error: "bad_input" });
+    // папку меняют на другую; имя меняется без слова о папке — она остаётся
+    expect((await ask(fleet, yuri, { type: "project.set", project: "site", repo: "team/site", name: "Сайт 2" })).ok).toBe(true);
+    expect((await ask(fleet, yuri, { type: "project.set", project: "site", name: "Сайт 3" })).ok).toBe(true);
+    expect((await api.projects(fleet)).find((p) => p.id === "site")).toMatchObject({ name: "Сайт 3", repo: "team/site" });
+    // проект убран — папка с ним: новый проект с тем же номером её не наследует
+    expect((await ask(fleet, yuri, { type: "project.remove", project: "site" })).ok).toBe(true);
+    expect((await ask(fleet, yuri, { type: "project.set", project: "site", name: "Сайт" })).ok).toBe(true);
+    expect((await api.projects(fleet)).find((p) => p.id === "site")).toEqual({ id: "site", name: "Сайт", members: [], system: "factory" });
+  });
+
   it("подключение зрителя к чужой машине — forbidden; к своей — принято", async () => {
     const t = await trio();
     const no = await watcher(t.fleet, "oleg-mac", t.anya);
