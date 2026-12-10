@@ -1,6 +1,6 @@
 // Стенд служб: подделка платформы по её договору и короткий вызов входа. Каждый тест берёт свой флот — записи не пересекаются.
 import { createExecutionContext, env as base, waitOnExecutionContext } from "cloudflare:test";
-import { contract, fail, type Frame, machineOf, type MachineRow, newId, ok, parsePass, type Reply, type SessionRow, type Who } from "@sb/protocol";
+import { contract, fail, type Frame, machineOf, type MachineRow, newId, ok, parsePass, type Project, type Reply, type SessionRow, type Who } from "@sb/protocol";
 import type { Deps, Env, Outside, Platform, Tick } from "../src/env.ts";
 import { fire as due, work } from "../src/modules/clock/clock.ts";
 import { serve } from "../src/index.ts";
@@ -49,6 +49,8 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     /** строки сессий флота в картине */
     sessions: [] as SessionRow[],
     admins: ["~yuri@example.com"],
+    /** проекты флота в записях объекта флота */
+    projects: [] as Project[],
     /** ответ объекта флота на запрос; по умолчанию — эхо имени */
     fleetAnswer: null as ((frame: Frame, who: Who | null) => Reply) | null,
     /** ответ машины на доставленный кадр */
@@ -109,6 +111,7 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     },
     machines: async () => machines,
     sessions: async () => state.sessions,
+    projects: async () => state.projects,
     admins: async () => state.admins,
     alive: async (_f, kids) => kids.filter((k) => !state.dead.has(k)),
     async fetch(req) {
