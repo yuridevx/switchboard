@@ -5,6 +5,8 @@ import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
 const MIN = 60_000, HOUR = 60 * MIN;
+/** Сутки в минутах: строки хронологии тикета у двери лежат в двух днях. */
+const DAY = 24 * 60;
 export const WORKSHOP_PROJECT = "arena";
 
 export function workshopHandlers(c: MockCtx): H {
@@ -23,13 +25,13 @@ export function workshopHandlers(c: MockCtx): H {
       lines: [{ at: at(95), by: `move-owner${M}`, text: "вопрос владельцу: добор опыта держит акт; число «в акт 2 дошли» — 35 из 50" }],
       machine: "Запрос меры: numbers/route-xp.sql\nВыборка: 50 героев, 24 ч до 13:30 UTC\nВарианты: оставить (+39 мин на попытку), снять (смертей у Геонора +9 %), цель «уровень зоны +2».",
     }),
-    t(52, "problems", "Бот стоит у двери арены", "taken", 124, 48, {
+    t(52, "problems", "Бот стоит у двери арены", "taken", DAY + 124, 48, {
       holder: `move-owner${M}`,
       gist: "За сутки бот 14 раз стоял у закрытой двери арены дольше минуты.",
       ready: "застреваний у двери за сутки — 0",
       lines: [
-        { at: at(124), by: `judge-path${M}`, text: "нашёл: 14 остановок у двери арены, все — после смерти героя" },
-        { at: at(118), by: `judge-route${M}`, text: "то же у меня: ещё 3 случая на Валах поместья" },
+        { at: at(DAY + 124), by: `judge-path${M}`, text: "нашёл: 14 остановок у двери арены, все — после смерти героя" },
+        { at: at(DAY + 118), by: `judge-route${M}`, text: "то же у меня: ещё 3 случая на Валах поместья" },
         { at: at(108), by: `move-owner${M}`, text: "взял", sys: true },
         { at: at(107), by: `move-owner${M}`, text: "дверь не входит в путь, пока арена запечатана" },
         { at: at(48), by: `move-owner${M}`, text: "запрос на слияние #612 открыт, проверки идут" },

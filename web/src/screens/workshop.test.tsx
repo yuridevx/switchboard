@@ -37,12 +37,14 @@ const ids = (board: string) => [...document.querySelectorAll(`[data-board="${boa
 const controls = (el: Element) => el.querySelectorAll("button, input, textarea, select, [role=button], [role=switch], [role=checkbox]").length;
 
 beforeEach(async () => {
+  // часы теста стоят на полудне: строки мока «минут назад» ложатся в одни и те же дни в любой час запуска
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 10, 12, 0, 0) });
   apiModule.connect();
   mock = apiModule.mock!;
   await pageUp();
   localStorage.clear();
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
+afterEach(() => (cleanup(), vi.restoreAllMocks(), vi.useRealTimers(), pageDown(), mock.stop()));
 
 describe("«Мастерская»", () => {
   it("у проекта-мастерской раздел показывает «Мастерскую»", async () => {
@@ -87,7 +89,9 @@ describe("«Мастерская»", () => {
   it("страница тикета: строки системы выделены, часть для машин свёрнута", async () => {
     open("/factory/arena/t/arena-w52");
     const body = await waitFor(() => { const el = document.querySelector(".wticket"); expect(el).toBeTruthy(); return el!; });
-    expect([...body.querySelectorAll(".wlines li")].map((li) => li.classList.contains("sys"))).toEqual([false, false, true, false, false]);
+    expect([...body.querySelectorAll(".wlines li:not(.wday)")].map((li) => li.classList.contains("sys"))).toEqual([false, false, true, false, false]);
+    // тикет живёт сутками: строки двух дней — отметок дня две, каждая перед строками своего дня
+    expect([...body.querySelectorAll(".wlines li")].map((li) => li.classList.contains("wday"))).toEqual([true, false, false, true, false, false, false]);
     expect(body.querySelector("[data-ready]")!.textContent).toBe("застреваний у двери за сутки — 0");
     expect(body.querySelector<HTMLDetailsElement>("details.wmachine")!.open).toBe(false);
   });

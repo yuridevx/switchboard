@@ -4,9 +4,10 @@
 // (срочные впереди, потом старшие) отдают службы; экран лишь ставит свободные перед взятыми и доску человека первой.
 import { boardGet, HUMAN, peopleList, workshopGet, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Text, Tooltip } from "@mantine/core";
+import { Fragment } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Failed, useCall } from "../common.tsx";
-import { ago, hhmm } from "../lib/time.ts";
+import { ago, byDay, hhmm } from "../lib/time.ts";
 import { RoutePage } from "../shell/Page.tsx";
 
 const TIP = { hover: true, focus: true, touch: true } as const;
@@ -102,7 +103,12 @@ export function WorkshopTicket() {
         <section>
           <h3>Хронология</h3>
           <ol className="wlines">
-            {t.lines.map((l, i) => <li key={i} className={l.sys ? "sys" : undefined}><time>{hhmm(l.at)}</time><span className="mono">{callName(l.by)}</span><span>{l.text}</span></li>)}
+            {byDay(t.lines, (l) => l.at).map(([word, lines]) => (
+              <Fragment key={word}>
+                <li className="wday">{word}</li>
+                {lines.map((l, i) => <li key={i} className={l.sys ? "sys" : undefined}><time>{hhmm(l.at)}</time><span className="mono">{callName(l.by)}</span><span>{l.text}</span></li>)}
+              </Fragment>
+            ))}
           </ol>
         </section>
         {t.links.length > 0 && <section><h3>Ссылки</h3><div className="wheld">{t.links.map((l) => <span key={l} className="chip">{l}</span>)}</div></section>}

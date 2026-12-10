@@ -974,6 +974,7 @@ a.linkish { color: inherit; text-decoration: underline; text-underline-offset: 3
 .wlines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .wlines li { display: grid; grid-template-columns: 44px 108px minmax(0, 1fr); gap: 0 10px; padding: 4px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
 .wlines li:first-child { border-top: 0; }
+.wlines li.wday { display: block; padding: 8px 0 2px; border-top: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 .wlines time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .wlines li.sys span:last-child { color: var(--st-idle); }
 .wmachine summary { cursor: pointer; color: var(--muted); font-size: 12px; }
