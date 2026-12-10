@@ -355,4 +355,17 @@ describe("session.history: разговор записями из истории
     expect(await ask("m5")).toBeNull();
     expect(await ask("m1", "other@laptop")).toBeNull();
   });
+
+  // чьё: дизайн «память проекта — папка в git», раздел «Запись сессии» — слово человека по ссылке сверяет служба; сверка одна
+  it("talk.word — сверка слова по ссылке для машины: сессия ссылки в проекте и запись человека в истории — кто и слова; иначе no_word; не машине — отказ", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    expect((await write(s, turn("t-1", 1, "раз"))).ok).toBe(true);
+    s.state.sessions = [{ callsign: "site@laptop", state: "idle", spec: { name: "site", cwd: "~", project: "site" }, by: "~yuri@example.com", since: 1 }];
+    const ask = (project: string, id: string, as = "klaptop") => s.ask("talk.word", { project, at: { session: "site@laptop", id } }, as);
+    expect(await ask("site", "m1")).toMatchObject({ ok: true, result: { who: "~yuri@example.com", words: "сделай раз" } });
+    expect(await ask("site", "m9")).toMatchObject({ ok: false, error: "no_word", why: expect.stringContaining("нет сообщения человека с номером m9") });
+    expect(await ask("game", "m1")).toMatchObject({ ok: false, error: "no_word", why: expect.stringContaining("в этом проекте нет") });
+    expect(await ask("site", "m1", "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
+  });
 });

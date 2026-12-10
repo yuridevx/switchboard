@@ -1,6 +1,7 @@
 // Страница записи для человека: HTML из того же файла .md, который читает сессия. Разбор — parse записи, второго нет; текст секций
 // в HTML переводит marked, рисунок секции встаёт на страницу как в файле. Страница несёт разметку, которой ждёт панель страницы:
 // секция со знаком — блок (data-block) со своим id и именем части (data-part); пояснение узла — data-tip рисунка, как в файле.
+// Данные частей для панели страница несёт в себе (script#sb-parts): они из того же разбора, второго запроса за ними панель не делает.
 import { marked } from "marked";
 import { pieces } from "./figure.ts";
 import { fixed, parse, sectionText, type Section } from "./record.ts";
@@ -64,6 +65,8 @@ export function page(text: string, name: string): Page {
   }
   const below = !work ? "" : blocks ? `<details class="work">\n<summary>Рабочий текст</summary>\n${work}</details>\n` : work;
   const about = rec.head?.description ? `<p>${esc(rec.head.description)}</p>` : "";
-  const html = `<!doctype html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${esc(title)}</title>\n<style>${STYLE}</style>\n</head>\n<body>\n<header><h1>${esc(title)}</h1>${about}</header>\n${blocks}${below}</body>\n</html>\n`;
+  // данные частей — в форме, которую панель ждёт от ответа о частях: строки с именем записи и own — запись самой страницы
+  const data = !parts.length ? "" : `<script type="application/json" id="sb-parts">${JSON.stringify({ own: name, rows: parts.map((p) => ({ ...p, doc: name, docTitle: title })) }).replace(/</g, "\\u003c")}</script>\n`;
+  const html = `<!doctype html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${esc(title)}</title>\n<style>${STYLE}</style>\n</head>\n<body>\n<header><h1>${esc(title)}</h1>${about}</header>\n${blocks}${below}${data}</body>\n</html>\n`;
   return { title, html, parts };
 }
