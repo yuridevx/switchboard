@@ -43,7 +43,7 @@ export function Sheet({ title, opened, onClose, children }: { title: ReactNode; 
 
 /** Вызов инструмента глазами ленты: ввод и ответ. */
 export type Call = { input?: Record<string, unknown>; result?: { text: string; error?: boolean } };
-function answer<T>(call: Call): T | null {
+export function answer<T>(call: Call): T | null {
   if (!call.result || call.result.error) return null;
   try { return JSON.parse(call.result.text) as T; } catch { return null; }
 }

@@ -1,7 +1,7 @@
 // Эталоны шага «версия устоялась»: node --test tools/deploy/settle.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { settleWait } from "./settle.mjs";
+import { named, settleWait } from "./settle.mjs";
 
 /** Часть-двойник: на каждый залп — свой набор ответов по кругу; последний залп повторяется. */
 const part = (volleys) => {
@@ -29,4 +29,17 @@ test("часть не ответила — это ещё не новая вер�
 test("не устоялась за предел — ошибка называет, что отвечала часть", async () => {
   const p = part([["new", "old"]]);
   await assert.rejects(settleWait(p.read, "new", { wait: p.wait, limit: -1 }), /не устоялась.*ждали отпечаток new.*new, old/);
+});
+
+// чьё: факт — выкладка прода 10 дек. (прогон 48571398210): «устоялась за 5 залпов» по отпечатку Worker'а, объект флота ещё 5,5 мин шёл прежним кодом
+test("Worker платформы уже новый, объект флота отвечает прежним кодом — версия не устоялась, пока новый отпечаток не назовёт и объект", async () => {
+  let volley = 0;
+  // объект флота первые четыре залпа называет прежний отпечаток, объект машины первые два не отвечает
+  const read = async () => named([["/health/platform", "new"], ["/f/prod", volley < 4 ? "old" : "new"], ["/m/prod/laptop", volley < 2 ? undefined : "new"]]);
+  assert.equal(await settleWait(read, "new", { wait: async () => void volley++ }), 7);
+});
+
+test("объект отстал до предела — отказ называет, кто каким кодом отвечает", async () => {
+  const read = async () => named([["/health/platform", "new"], ["/f/prod", "old"], ["/m/prod/laptop", undefined]]);
+  await assert.rejects(settleWait(read, "new", { wait: async () => {}, limit: -1 }), /не устоялась.*new — \/health\/platform; old — \/f\/prod; нет ответа — \/m\/prod\/laptop/);
 });

@@ -14,7 +14,7 @@ import { Sortable } from "../lib/Sortable.tsx";
 import { getLocal, useLocal } from "../lib/local.ts";
 import { clampSplit, useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
-import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, projectOf, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
+import { BUILTIN, type Filter, groupsByMachine, groupsOf, heldBy, holderOf, litOf, NO_PROJECT, projectOf, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
 import { Conversation, pairKey, type Side } from "../session/index.ts";
 import { isMine, machineOfCall, useFleet } from "../store/fleet.ts";
 
@@ -119,7 +119,8 @@ export function Work() {
   const filters = [...BUILTIN, ...custom];
   const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0]!;
   // доска — вид широкого экрана: на телефоне те же сессии идут списком
-  const board = wide && !callsign && view === "board";
+  // доска раскладывает по состояниям; найденное идёт одним списком и на ней
+  const board = wide && !callsign && view === "board" && !asked;
   // все сессии в порядке человека: по ним идёт поиск и в них встаёт перетащенная строка — сохранённый порядок не теряет тех, кого фильтр не показал
   const all = useMemo(() => rowsOf(picture, BUILTIN[1]!, pins, order), [picture.sessions, picture.you, pins.join(), order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => (asked ? all.filter((s) => found(s, asked)) : rowsOf(picture, filter, pins, order)), [all, filter, asked]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -136,19 +137,20 @@ export function Work() {
     // в поиске неймспейсов нет: найденное идёт одним списком с полными позывными
     const { head, spaces, rest } = spaced && !asked && groupBy === "project" ? spacesOf(blocks.filter((b) => !top.includes(b)), (b) => b[0]!.s.callsign) : { head: "", spaces: [], rest: blocks.filter((b) => !top.includes(b)) };
     // папки — плоским списком в порядке показа: у каждой уровень, свои строки, все строки внутри и папки над ней
-    type Sec = { id: string; space: string; prefix: string; level: number; rows: TreeRow[]; all: TreeRow[]; over: string[] };
-    const secs: Sec[] = [{ id: "", space: "", prefix: "", level: -1, rows: top.flat(), all: [], over: [] }];
+    type Sec = { id: string; space: string; prefix: string; level: number; rows: TreeRow[]; all: TreeRow[]; /** сессии папки: со ведомыми пар и свёрнутыми в родителя дочерними */ held: SessionRow[]; over: string[] };
+    const secs: Sec[] = [{ id: "", space: "", prefix: "", level: -1, rows: top.flat(), all: [], held: [], over: [] }];
     const walk = (sp: Space<TreeRow[]>, level: number, over: string[]): TreeRow[] => {
       // как в папке файлов: сначала подпапки, потом свои строки — они идут отдельной записью без заголовка на том же уровне
-      const sec: Sec = { id: `${g.project}/${sp.prefix}`, space: sp.space, prefix: sp.prefix, level, rows: [], all: [], over };
+      const sec: Sec = { id: `${g.project}/${sp.prefix}`, space: sp.space, prefix: sp.prefix, level, rows: [], all: [], held: [], over };
       secs.push(sec);
       const own = sp.items.flat(), under = [...over, sec.id];
       sec.all = [...sp.spaces.flatMap((x) => walk(x, level + 1, under)), ...own];
-      secs.push({ id: "", space: "", prefix: "", level, rows: own, all: [], over: under });
+      sec.held = heldBy(g.rows, sec.all);
+      secs.push({ id: "", space: "", prefix: "", level, rows: own, all: [], held: [], over: under });
       return sec.all;
     };
     spaces.forEach((sp) => walk(sp, 0, []));
-    secs.push({ id: "", space: "", prefix: "", level: -1, rows: rest.flat(), all: [], over: [] });
+    secs.push({ id: "", space: "", prefix: "", level: -1, rows: rest.flat(), all: [], held: [], over: [] });
     return [g.project, { head, secs }];
   })), [trees, spaced, groupBy, pins.join(), asked]); // eslint-disable-line react-hooks/exhaustive-deps
   const isShut = (id: string) => !asked && closed.includes(id);
@@ -189,9 +191,14 @@ export function Work() {
     onDrop: ({ id, before, group }) => {
       const s = picture.sessions[id];
       if (!s) return;
+      // папка строки читается из позывного: в чужой папке своего проекта строка не встанет — такой бросок не принимается
+      const moved = projectOf(picture, s) !== group;
+      const secs = layouts.get(group)?.secs ?? [];
+      const at = (c: string) => secs.findIndex((sp) => sp.rows.some((r) => r.s.callsign === c));
+      if (!moved && at(id) !== (before === null ? secs.findLastIndex((sp) => sp.rows.length) : at(before))) return;
       void prefs.save("order", reorder(all.map((r) => r.callsign), id, before));
       // строка упала в другой проект — меняется документ сессии
-      if (projectOf(picture, s) !== group) void act(sessionUpdate, { to: id, patch: { project: group || null } }, `${id} → ${names[group] ?? (group || "без проекта")}`);
+      if (moved) void act(sessionUpdate, { to: id, patch: { project: group || null } }, `${id} → ${names[group] ?? (group || "без проекта")}`);
     },
   });
   const pin = (c: string) => prefs.save("pins", pins.includes(c) ? pins.filter((p) => p !== c) : [...pins, c]);
@@ -299,9 +306,9 @@ export function Work() {
                     <div className="grp sp" style={{ paddingLeft: 6 + Math.min(sp.level, 4) * 18 }}>
                       {Array.from({ length: Math.min(sp.level, 4) }, (_, k) => <span key={k} className="guide" style={{ left: 12 + k * 18 }} />)}
                       <button type="button" className="grp-name" aria-expanded={!isShut(sp.id)} onClick={() => toggle(sp.id)}>
-                        {isShut(sp.id) ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}<span className="trunc mono">{sp.space}</span><span className="n">{sp.all.length}</span>
+                        {isShut(sp.id) ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}<span className="trunc mono">{sp.space}</span><span className="n">{sp.held.length}</span>
                       </button>
-                      {isShut(sp.id) && lamps(sp.all.map((r) => r.s))}
+                      {isShut(sp.id) && lamps(sp.held)}
                       <span className="grp-acts"><Tooltip label="Новая сессия в неймспейсе"><ActionIcon size="xs" variant="subtle" aria-label={`Новая сессия: ${sp.prefix}`} onClick={() => go(newPath({ project: g.project, name: sp.prefix + "-" }))}><IconPlus size={13} /></ActionIcon></Tooltip></span>
                     </div>
                   )}

@@ -4,7 +4,7 @@ import {
   contract, fail, formatPass, found, type Frame, hello, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
   type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, spaceItems, type SpaceRow, spacesOf, type Who,
 } from "@sb/protocol";
-import { type Card, cardOf, type Drop, type Env, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
+import { type Card, cardOf, type Drop, type Env, health, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
@@ -538,7 +538,8 @@ export class FleetObject extends DurableObject<Env> {
   /* ===== Соединения страниц ===== */
 
   override async fetch(request: Request): Promise<Response> {
-    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("нужен WebSocket", { status: 426 });
+    // без подъёма до WebSocket объект называет отпечаток своего кода: так выкладка видит, что он уже отвечает новым
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return health(this.env);
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
     // имя флота — из адреса входа: своего имени объект не знает, а отказ во входе пишется в журнал этого флота

@@ -4,10 +4,12 @@
 #   после неё на самом тестовом флоте идут швы — проверки, чьё свойство требует настоящей службы (модель, аккаунты, хранилище, уведомления);
 #   выбор делает сам список (tools/fleet/list.mjs, слово «флот»). Красный шов — находка, метку не держит.
 #   Весь список на тестовом флоте — ручным запуском: gh workflow run deploy.yml -f fleet=test -f list=весь
-# Прод — только ручным запуском по решению совета: идёт ровно названный коммит — тот, что одобрен; он обязан стоять на fleet/test
-#   (сама метка или её предок), иначе отказ словом до выкладки. Метка fleet/test за время совета может уйти вперёд — её не берём.
+# Прод — только ручным запуском по решению совета: идёт ровно названный коммит — тот, что одобрен. Называется полным хэшем:
+#   имя ветки или метки указывает на разное в разное время. Коммит обязан быть коммитом main до метки fleet/test (сама метка
+#   или её предок по первым родителям): коммит ветки PR, вошедший слиянием, на тесте сам не стоял. Иначе отказ словом до выкладки.
+#   Метка fleet/test за время совета может уйти вперёд — её не берём.
 #   Зелёная проверка прода двигает fleet/prod.
-#   gh workflow run deploy.yml -f fleet=prod -f commit=<одобренный коммит>
+#   gh workflow run deploy.yml -f fleet=prod -f commit=<полный хэш одобренного коммита>
 # Что где стоит, видно в git: git log origin/fleet/prod..origin/fleet/test — уйдёт в прод; origin/fleet/test..origin/main — ещё проверяется.
 # Путь у обоих флотов один — одна работа; отличаются только настройки флота и коммит.
 name: deploy
@@ -27,7 +29,7 @@ on:
         options: [швы, весь]
         default: швы
       commit:
-        description: прод — одобренный коммит (стоит на fleet/test)
+        description: прод — полный хэш одобренного коммита (стоит на fleet/test)
         type: string
 
 permissions:
@@ -38,7 +40,8 @@ jobs:
     # всегда с main: выкладок из веток нет; слияние — это тест, прод — только ручной запуск
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # шаг «версия устоялась» ждёт до 10 мин: объект платформы отвечал прежним кодом 5,5 мин после выкладки
+    timeout-minutes: 25
     # очередь на флот одна: вторая выкладка ждёт конца первой; ждёт всегда одна — самая свежая
     concurrency:
       group: fleet-${{ inputs.fleet || 'test' }}
@@ -52,16 +55,19 @@ jobs:
         with:
           ref: ${{ inputs.fleet == 'prod' && 'fleet/test' || github.sha }}
           fetch-depth: ${{ inputs.fleet == 'prod' && '0' || '1' }}
-      # на прод идёт ровно названный коммит, и только выложенный на тест: метка fleet/test или её предок
+      # на прод идёт ровно названный коммит, и только выложенный на тест: метка fleet/test или её предок по первым родителям —
+      # коммит main; имя (ветка, метка, HEAD) и коммит ветки PR, вошедший слиянием, не проходят
       - name: прод — названный коммит
         if: inputs.fleet == 'prod'
         env:
           COMMIT: ${{ inputs.commit }}
         run: |
-          [ -n "$COMMIT" ] || { echo "::error::выкладка прода: коммит не назван — запуск с -f commit=<одобренный коммит>"; exit 1; }
-          sha=$(git rev-parse --verify --quiet "$COMMIT^{commit}") || { echo "::error::выкладка прода: коммит $COMMIT не найден"; exit 1; }
-          git merge-base --is-ancestor "$sha" HEAD || { echo "::error::выкладка прода: коммит $sha не стоит на fleet/test ($(git rev-parse HEAD))"; exit 1; }
-          git checkout --detach "$sha"
+          [ -n "$COMMIT" ] || { echo "::error::выкладка прода: коммит не назван — запуск с -f commit=<полный хэш одобренного коммита>"; exit 1; }
+          case "$COMMIT" in *[!0-9a-f]*) full= ;; *) full=$COMMIT ;; esac
+          [ ${#full} -eq 40 ] || { echo "::error::выкладка прода: $COMMIT — не полный хэш коммита (40 знаков 0-9a-f); имя ветки или метки не берём"; exit 1; }
+          # grep без -q читает список до конца: rev-list не обрывается
+          git rev-list --first-parent HEAD | grep -x "$COMMIT" > /dev/null || { echo "::error::выкладка прода: коммит $COMMIT не стоял на fleet/test ($(git rev-parse HEAD)) — его нет среди коммитов main до метки"; exit 1; }
+          git checkout --detach "$COMMIT"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
