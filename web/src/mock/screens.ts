@@ -339,6 +339,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     "reach.key": () => ({ key: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U" }),
     "reach.subscribe": (f) => {
       if (!/^https:\/\//.test(f.endpoint) || String(f.p256dh).length < 20 || String(f.auth).length < 8) throw new Refusal("bad_input", "подписка браузера не разобрана");
+      // как у службы: новая подписка заменяет запись своего пропуска
+      for (let i = devices.length - 1; i >= 0; i--) if (devices[i]!.kind === "webpush" && devices[i]!.kid === "k1a2b3") devices.splice(i, 1);
       devices.push({ id: "d" + newId().slice(0, 4), kind: "webpush", person: ME, label: f.label ?? "Этот браузер", at: now(), kid: "k1a2b3" });
       return { id: devices.at(-1)!.id };
     },
