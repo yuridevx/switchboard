@@ -35,7 +35,7 @@ export async function putBytes(url: string, body: Blob): Promise<void> {
 
 export function connect(): void {
   if (isMock) {
-    mock = createMock({ live: q.get("still") === null });
+    mock = createMock({ live: q.get("still") === null, farm: q.get("farm") !== null });
     (window as any).__mock = mock;
     api = createApi(mock.transport);
   } else api = createApi(httpTransport({ base: fleetBase.replace(/\/$/, ""), key: keyStore.get() }));

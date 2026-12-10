@@ -1,0 +1,160 @@
+/// <reference types="node" />
+// «Работа» на большом проекте мока: папки неймспейсов сворачиваются и раскрываются, плюс у папки, поиск в шапке списка.
+// чьё: дизайн «неймспейсы, поиск и переходы между сессиями» (слово владельца 10 дек.: «делай и в прод»).
+import { MantineProvider } from "@mantine/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.hoisted(() => {
+  (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still&farm");
+  if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
+});
+
+import * as apiModule from "../api.ts";
+import { getLocal, setLocal } from "../lib/local.ts";
+import type { Mock } from "../mock/fleet.ts";
+import { useFleet } from "../store/fleet.ts";
+import { Work } from "./Work.tsx";
+
+let mock: Mock;
+let link: { close(): void } | null = null;
+const At = () => { const l = useLocation(); return <output data-testid="at">{l.pathname + l.search}</output>; };
+function work(at = "/work/site@laptop") {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><At /><Routes><Route path="/work/:callsign?" element={<Work />} /><Route path="*" element={null} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+}
+const list = () => document.querySelector('[aria-label="Работа"]') as HTMLElement;
+/** Строки сессий проекта на экране, по порядку. */
+const rows = (project = "farm") => [...list().querySelectorAll(`[data-drop-group="${project}"] [data-call]`)].map((x) => x.getAttribute("data-call")!);
+/** Заголовок папки по её слову. */
+const folder = (word: string) => [...list().querySelectorAll<HTMLElement>('[data-drop-group="farm"] .grp.sp')].find((g) => g.querySelector(".grp-name .mono")?.textContent === word)!;
+const folders = () => [...list().querySelectorAll('[data-drop-group="farm"] .grp.sp .grp-name .mono')].map((x) => x.textContent);
+const at = () => screen.getByTestId("at").textContent;
+const field = () => screen.queryByLabelText("Поиск сессии", { selector: "input" }) as HTMLInputElement | null;
+
+beforeEach(async () => {
+  apiModule.connect();
+  mock = apiModule.mock!;
+  await waitFor(() => new Promise<void>((done) => {
+    link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), done()) });
+  }));
+  localStorage.clear();
+  for (const [k, v] of [["work.filter", "all"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true], ["work.spaces", true]] as const) setLocal(k, v as never);
+});
+afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
+
+describe("«Работа»: неймспейсы-папки", () => {
+  it("проект POE2: 9 папок по алфавиту, подпапки — перед строками папки, позывной в строке — без общего слова проекта", async () => {
+    work();
+    await waitFor(() => expect(folder("judge")).toBeTruthy());
+    expect(folders().filter((w) => !["boss", "path", "town", "perf"].includes(w!))).toEqual(["cdesign", "cto", "delo", "duty", "job", "judge", "op", "own", "tester"]);
+    const all = rows();
+    // подпапка path стоит перед своими строками judge; одиночки — после всех папок
+    expect(all.indexOf("poe2-judge-path-neon@server")).toBeLessThan(all.indexOf("poe2-judge-crowd@server"));
+    expect(all.indexOf("poe2-arch@server")).toBeGreaterThan(all.indexOf("poe2-tester@server"));
+    expect(list().querySelector('[data-call="poe2-judge-crowd@server"] .sub .mono')!.textContent).toBe("judge-crowd@server");
+    // значок семейства модели — в строке, из записи сессии
+    expect(list().querySelector('[data-call="poe2-judge-boss-neon@server"] .modelmark')!.getAttribute("data-family")).toBe("Neon");
+    expect(list().querySelector('[data-call="poe2-judge-crowd@server"] .modelmark')!.getAttribute("data-family")).toBe("Opus");
+  });
+
+  it("папка сворачивается в одну строку с числом сессий и раскрывается; что свёрнуто, помнит устройство", async () => {
+    work();
+    await waitFor(() => expect(folder("judge")).toBeTruthy());
+    const was = rows().length;
+    expect(folder("judge").querySelector(".n")!.textContent).toBe("10");
+    fireEvent.click(folder("judge").querySelector(".grp-name")!);
+    await waitFor(() => expect(rows().length).toBe(was - 10));
+    // свёрнутая папка прячет и свои подпапки, и светит занятыми
+    expect(folders()).not.toContain("path");
+    expect(folder("judge").querySelector(".lamps")).toBeTruthy();
+    expect(getLocal<string[]>("work.closed", [])).toEqual(["farm/poe2-judge"]);
+    fireEvent.click(folder("judge").querySelector(".grp-name")!);
+    await waitFor(() => expect(rows().length).toBe(was));
+    expect(getLocal<string[]>("work.closed", [])).toEqual([]);
+  });
+
+  it("все папки свёрнуты: 51 корневая строка проекта → 9 папок и 5 одиночных строк", async () => {
+    setLocal("work.closed", ["cdesign", "cto", "delo", "duty", "job", "judge", "op", "own", "tester"].map((w) => `farm/poe2-${w}`) as never);
+    work();
+    await waitFor(() => expect(folders()).toHaveLength(9));
+    expect(rows().sort()).toEqual(["poe2-arch@server", "poe2-chat-tokens@server", "poe2-critic@server", "poe2-done-check@server", "poe2-fight-ctl@server"]);
+  });
+
+  it("плюс у папки открывает форму новой сессии с проектом и началом имени папки", async () => {
+    work();
+    await waitFor(() => expect(folder("delo")).toBeTruthy());
+    fireEvent.click(screen.getByLabelText("Новая сессия: poe2-delo"));
+    await waitFor(() => expect(at()).toBe("/new?project=farm&name=poe2-delo-"));
+  });
+
+  it("«Вид списка» без неймспейсов и группы по машинам — папок нет", async () => {
+    setLocal("work.spaces", false as never);
+    work();
+    await waitFor(() => expect(rows().length).toBeGreaterThan(40));
+    expect(folders()).toEqual([]);
+    expect(list().querySelector('[data-call="poe2-judge-crowd@server"] .sub .mono')!.textContent).toBe("poe2-judge-crowd@server");
+  });
+});
+
+describe("«Работа»: поиск в шапке списка", () => {
+  const type = (q: string) => fireEvent.change(field()!, { target: { value: q } });
+
+  it("«/» ставит поле на место заголовка; запрос ищет в названии и позывном мимо фильтра «Мои» и свёрнутого, одним списком", async () => {
+    setLocal("work.filter", "mine" as never);
+    setLocal("work.closed", ["farm", "farm/poe2-judge"] as never);
+    work();
+    await waitFor(() => expect(list().querySelector("h1")?.textContent).toBe("Работа"));
+    expect(rows()).toEqual([]);
+    expect(field()).toBeNull();
+    fireEvent.keyDown(document.body, { key: "/" });
+    await waitFor(() => expect(field()).toBeTruthy());
+    expect(list().querySelector("h1")).toBeNull();
+    expect(document.activeElement).toBe(field());
+    type("judge");
+    // все судьи мока: 10 корневых и дочерний судья билда
+    await waitFor(() => expect(rows()).toHaveLength(11));
+    expect(rows().every((c) => c.includes("judge"))).toBe(true);
+    expect(folders()).toEqual([]);
+    expect(list().querySelector(".find .n")!.textContent).toBe("11");
+    // найденное — с полными позывными
+    expect(list().querySelector('[data-call="poe2-judge-crowd@server"] .sub .mono')!.textContent).toBe("poe2-judge-crowd@server");
+    type("судья neon");
+    await waitFor(() => expect(rows().sort()).toEqual(["poe2-judge-boss-neon@server", "poe2-judge-build-neon@server", "poe2-judge-path-neon@server", "poe2-judge-town-neon@server"]));
+  });
+
+  it("Enter открывает первую найденную; Esc сбрасывает запрос — список и заголовок прежние", async () => {
+    work();
+    await waitFor(() => expect(folder("judge")).toBeTruthy());
+    const was = rows();
+    fireEvent.click(screen.getByRole("button", { name: "Поиск сессии" }));
+    await waitFor(() => expect(field()).toBeTruthy());
+    type("разметчик");
+    await waitFor(() => expect(rows()).toEqual(["poe2-judge-marker@server"]));
+    fireEvent.keyDown(field()!, { key: "Enter" });
+    await waitFor(() => expect(at()).toBe("/work/poe2-judge-marker@server"));
+    fireEvent.keyDown(field()!, { key: "Escape" });
+    await waitFor(() => expect(field()).toBeNull());
+    expect(list().querySelector("h1")?.textContent).toBe("Работа");
+    expect(rows()).toEqual(was);
+  });
+
+  it("ничего не найдено — так и сказано; крестик закрывает поиск; пустое поле уходит с потерей курсора", async () => {
+    work();
+    await waitFor(() => expect(folder("judge")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Поиск сессии" }));
+    await waitFor(() => expect(field()).toBeTruthy());
+    type("нет-такой-сессии");
+    await waitFor(() => expect(list().textContent).toContain("Ничего не найдено."));
+    fireEvent.blur(field()!);
+    expect(field()).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Закрыть поиск"));
+    await waitFor(() => expect(field()).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Поиск сессии" }));
+    await waitFor(() => expect(field()).toBeTruthy());
+    fireEvent.blur(field()!);
+    await waitFor(() => expect(field()).toBeNull());
+  });
+});
