@@ -883,7 +883,7 @@ export class Kernel {
     const title = !spec.title && o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined;
     const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
       // перенос продолжает разговор флота с его места; у новой сессии и у копии разговор свой — он заводится первой записью
-      ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}), ...(o.history ? { history: o.history } : {}) };
+      ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}) };
     const s = new Session(this, rec);
     // открыта своей памятью харнеса: кэш провайдера тот же, что у прошлого разговора — копии называет её источник, перенос продолжает свой
     const pastTalk = o.opened && o.opened.way !== "history" ? (o.opened.from ?? o.talk?.id) : undefined;
@@ -915,6 +915,8 @@ export class Kernel {
     s.save();
     this.log.info("open", { callsign, cwd, from: o.by });
     s.sync();
+    // прошлое другого харнеса — вложением в очередь ввода: уйдёт с первым сообщением
+    if (o.history) s.remember(o.history);
     // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор. Пишется до запуска процесса, вместе с записью сессии
     if (o.opened) s.record({ kind: "mark", what: "open", harness: s.harness, way: o.opened.way, ...(o.opened.was ? { was: o.opened.was } : {}), by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(o.opened.upto !== undefined ? { upto: o.opened.upto } : {}) });
     try {

@@ -13,7 +13,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, attached, MAX_FRAME, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, MAX_FRAME, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import type { Hold } from "../holders.ts";
 import { formed, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { Line } from "./troubles.ts";
@@ -217,6 +217,7 @@ export function agyEngine(a: AgyOpts): Engine {
     version: ANTIGRAVITY.version,
     // копию своей памяти под новым номером agy не делает: запуск «копия» продолжает тот же разговор
     copies: false,
+    steps: false,
     secrets: [AGY_ENTRY, AGY_HOOK],
 
     /** Дверь событий — на прежнем порту: его называет прежний файл хуков, и у живых процессов agy, переживших подмену Host, в хуках стоит он же.
@@ -292,8 +293,6 @@ export function agyEngine(a: AgyOpts): Engine {
       let closing = false;
       /** точка fresh в этом процессе уже названа */
       let begun = false;
-      /** история разговора, переведённого с другого харнеса: вложение-ресурс в первый ход (agy читает его как прошлое — опыт 2 дек.) */
-      let history = o.history;
       /** идущие вопросы о разрешении: ход кончился или процесс вышел — ждать ответа некому */
       const asking = new Set<AbortController>();
       const dropAsks = () => { for (const a of asking) a.abort(); asking.clear(); };
@@ -409,8 +408,8 @@ export function agyEngine(a: AgyOpts): Engine {
         const said = promptOf(m.content);
         // пустой ввод — не ход
         if (!said.length) return emit({ taken: [m.id] });
-        const prompt = history ? [{ type: "resource", resource: { uri: "fleet://history", mimeType: "text/plain", text: attached(history) } }, ...said] : said;
-        history = undefined;
+        // вложения — ресурсами в том же prompt, перед словами сообщения (историю agy читает так как прошлое — опыт 2 дек.)
+        const prompt = [...(m.carry ?? []).map((a) => ({ type: "resource", resource: { uri: `fleet://${a.name}`, mimeType: "text/plain", text: a.text } })), ...said];
         busy = true;
         emit({ taken: [m.id], state: "busy", moved: true });
         conn.now("session/prompt", { sessionId: sid, prompt }, { done: (r) => finish(String(r?.stopReason ?? "error"), r?.usage), fail: (e) => finish("error", undefined, e.message) }, m.id);

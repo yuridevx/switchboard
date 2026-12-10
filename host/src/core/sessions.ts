@@ -187,12 +187,14 @@ export function coreModule(k: Kernel): CoreModule {
       s.later({ op: "move", by: ctx.from, patch: given, ...(pair ? { pair } : {}), keys, ...(ctx.trace ? { trace: ctx.trace } : {}) });
       return { now: [], later: keys };
     }
-    const before = { spec: s.rec.spec, cwd: s.rec.cwd, sessionId: s.rec.sessionId, fork: s.rec.fork, upto: s.rec.upto, history: s.rec.history };
+    const before = { spec: s.rec.spec, cwd: s.rec.cwd, sessionId: s.rec.sessionId, fork: s.rec.fork, upto: s.rec.upto };
     // снятые ключи уходят из документа; без родителя итоги ходов и вести ему больше не идут: их шлют по этому ключу. Ведомый уходит ниже,
     // вместе со своей сессией — после согласия хозяев ключей
     const next = Object.fromEntries(Object.entries({ ...before.spec, ...patch }).filter(([key]) => key === "wing" || !dropped.includes(key))) as Spec;
     // историю и окно новой модели запрос берёт вне очереди сессии: документ идёт проверке аргументом
     const moved = moving ? { was: s.harness, ...(await k.past(s.rec.talk)) } : undefined;
+    /** номер вложения с историей: перевод не состоялся — оно снимается */
+    const history = randomUUID();
     if (moved) await fits(s, next, moved.context);
     const alive = live(view);
     // процесс поднимается: что он успел взять из документа, неизвестно — правка вступит в силу после хода, если набор запуска не совпадёт
@@ -209,7 +211,7 @@ export function coreModule(k: Kernel): CoreModule {
           s.rec.sessionId = randomUUID();
           s.rec.fork = undefined;
           s.rec.upto = undefined;
-          s.rec.history = moved.text || undefined;
+          if (moved.text) s.remember(moved.text, history);
         }))
       : undefined;
     // имя, данное человеком, живёт только в документе сессии (spec.title) и в разговор харнеса не пишется: снятое имя (title: null)
@@ -231,7 +233,7 @@ export function coreModule(k: Kernel): CoreModule {
       // хозяин ключа отказал применить правку: документ возвращает ядро — одной записью, одним правилом для любого хозяина; своё хозяин
       // вернул сам. Перевод не состоялся — прежние документ, номер разговора и история; прежний харнес поднимается снова на своём разговоре
       // посредник мог принять снимок с отказанной правкой: за откатом уходит снимок с прежним документом
-      const back = () => (Object.assign(s.rec, before), void quiet(k.snapshot()));
+      const back = () => (Object.assign(s.rec, before), void quiet(k.snapshot()), void (moved && quiet(s.unsay(history))));
       if (moved) await s.renew(back).catch(() => {});
       else s.edit(back);
       throw e;
