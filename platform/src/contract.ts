@@ -32,7 +32,7 @@ export interface PlatformApi {
   machines(fleet: string): Promise<MachineRow[]>;
   /** Строки сессий флота: «идёт сейчас» в архиве, сессии на ключе, сводка здоровья. */
   sessions(fleet: string): Promise<SessionRow[]>;
-  /** Проекты флота: имя, участники и какая система ведёт проект — фабрика или мастерская. */
+  /** Проекты флота: имя, участники, какая система ведёт проект — фабрика или мастерская — и папка проекта в git, если названа. */
   projects(fleet: string): Promise<Project[]>;
   /** Админы флота: получатели оповещений о сбоях. */
   admins(fleet: string): Promise<string[]>;
