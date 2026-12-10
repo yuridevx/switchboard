@@ -34,7 +34,8 @@
         "bot",
         "move"
       ],
-      "model": "claude-opus-5-5"
+      "model": "claude-opus-5-5",
+      "memory": true
     },
     "coder": {
       "title": "Кодер",
@@ -50,7 +51,8 @@
         "bot"
       ],
       "model": "claude-fable-5-2",
-      "size": 2
+      "size": 2,
+      "memory": true
     }
   },
   "boards": {
