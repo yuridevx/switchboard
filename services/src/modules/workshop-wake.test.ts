@@ -64,7 +64,7 @@ const hook = (s: Stand, url: string, body: object) => s.http(new URL(url).pathna
 const refused = (r: Reply) => (r.ok ? "ok" : r.error);
 
 describe("мастерская: работники ролей", () => {
-  it("применение открывает работников роли по её документу: с кусочками — с ними, на новой памяти — без; роль убрана — её сессии остановлены, тикеты на досках", async () => {
+  it("применение открывает работников роли по её документу: с кусочками — с ними, на новой памяти — без; роль убрана или работник лишний — сессия остановлена, её тикеты свободны", async () => {
     const { s, file } = await shop(DEF, []);
     expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["coder@laptop", "coder-2@laptop", "move-owner@laptop"], closed: [], failed: [] } });
     const opened = sent(s, "session.open");
@@ -79,12 +79,20 @@ describe("мастерская: работники ролей", () => {
     expect(await apply(s)).toMatchObject({ ok: true, result: { opened: [], closed: [] } });
     const id = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
     await act(s, "coder-2@laptop", { do: "take", ticket: id });
-    // второго кодера убрали числом, а роль хозяина — совсем (доска переходит человеку): их сессии остановлены, тикет остался
+    const own = await post(s, "coder@laptop", "Вопрос о цене аренды"), kept = await post(s, "move-owner@laptop", "Арена недоступна после полуночи");
+    await act(s, "move-owner@laptop", { do: "take", ticket: own });
+    await act(s, "coder@laptop", { do: "take", ticket: kept });
+    // второго кодера убрали числом, а роль хозяина — совсем (доска переходит человеку): их сессии остановлены, тикеты свободны сразу —
+    // остановленного работника без роли никто не разбудит
     file.text = JSON.stringify({ ...DEF, roles: { coder: { ...DEF.roles.coder, size: 1 } }, boards: { ...DEF.boards, problems: { ...DEF.boards.problems, owner: "human" } } });
     s.seen.delivered.length = 0;
     expect(await apply(s)).toMatchObject({ ok: true, result: { roles: 1, opened: [], closed: ["coder-2@laptop", "move-owner@laptop"] } });
     expect(sent(s, "session.stop").map((f) => f.to)).toEqual(["coder-2@laptop", "move-owner@laptop"]);
-    expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: "coder-2@laptop" });
+    const freed = async (t: string) => { const got = await ticket(s, t); return [got.state, got.holder, ...got.lines.filter((l) => l.sys && l.by === ".workshop").map((l) => l.text)]; };
+    expect(await freed(id)).toEqual(["free", undefined, "держатель ушёл: работник лишний по числу роли"]);
+    expect(await freed(own)).toEqual(["free", undefined, "держатель ушёл: роль убрана из определения"]);
+    // работник, оставшийся в определении, тикет держит
+    expect(await freed(kept)).toEqual(["taken", "coder@laptop"]);
     // пинок роли, которой больше нет, — отказ словом
     expect(await as(s, "coder@laptop", "role.kick", { role: "move-owner", text: "посмотри" })).toMatchObject({ ok: false, error: "no_role", why: expect.stringContaining("есть: coder") });
   });
@@ -335,11 +343,32 @@ describe("мастерская: панель работы", () => {
     s.state.sessions = s.state.sessions.map((r) => (r.callsign === "coder@laptop" ? { ...r, state: "busy" as const, doing: "Bash", now: { text: "чиню дверь арены, жду проверок", at: 5 }, last: 4 } : r));
     const rows = await panel(s);
     expect(rows.map((r) => [r.role, r.callsign])).toEqual([["coder", "coder@laptop"], ["coder", "coder-2@laptop"], ["move-owner", "move-owner@laptop"]]);
-    expect(rows[0]).toEqual({ role: "coder", callsign: "coder@laptop", state: "busy", doing: "Bash", now: { text: "чиню дверь арены, жду проверок", at: 5 }, last: 4, tickets: [expect.objectContaining({ id, title: "Бот стоит у двери арены", state: "taken", holder: "coder@laptop" })] });
+    expect(rows[0]).toEqual({ role: "coder", callsign: "coder@laptop", state: "busy", doing: "Bash", now: { text: "чиню дверь арены, жду проверок", at: 5 }, last: 4, tickets: [expect.objectContaining({ id, title: "Бот стоит у двери арены", state: "taken", holder: "coder@laptop", waits: [] })] });
     expect(rows[1]).toEqual({ role: "coder", callsign: "coder-2@laptop", state: "idle", tickets: [] });
     // копии нет: фраза сменилась в картине флота — панель отдаёт новую
     s.state.sessions = s.state.sessions.map((r) => (r.callsign === "coder@laptop" ? { ...r, state: "idle" as const, now: { text: "свободна", at: 9 } } : r));
     expect((await panel(s))[0]).toMatchObject({ state: "idle", now: { text: "свободна", at: 9 } });
+  });
+
+  it("чего ждёт взятый тикет: открытый запрос на слияние и открытый тикет из ссылок; исход пришёл — не ждёт; правило то же, что у такта", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const q = await post(s, "move-owner@laptop", "Сервер арены падает ночью");
+    const id = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: ["team/site#12", q, "https://example.com/notes"] });
+    const waits = async () => ((await panel(s))[0]!.tickets as { id: string; waits: string[] }[]).map((t) => [t.id, t.waits]);
+    expect(await waits()).toEqual([[id, ["team/site#12", q]]]);
+    // пока тикет ждёт, такт держателю о нём не напоминает: сводка — только новое на доске
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    expect(wakes(s).flatMap((x) => x.lines).filter((l) => l.includes("ничего не ждёт"))).toEqual([]);
+    expect(await github(s, 12, true)).toBe(200);
+    expect(await waits()).toEqual([[id, [q]]]);
+    await s.ask("board.do", { do: "close", ticket: q, outcome: "done" });
+    expect(await waits()).toEqual([[id, []]]);
+    wakes(s);
+    // и такт теперь напоминает: одно правило на оба места
+    await fire(s.env, s.fleet, outside(s), Date.now() + 60 * MIN + 1);
+    expect(wakes(s).flatMap((x) => x.lines).filter((l) => l.includes("ничего не ждёт"))).toHaveLength(1);
   });
 
   it("роль без единой сессии видна строкой без позывного; сессия вне ролей видна, когда держит тикет; тикет ушедшего на панели не числится", async () => {

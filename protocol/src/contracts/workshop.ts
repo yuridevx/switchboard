@@ -97,7 +97,7 @@ export const WS_TITLE_MAX = 80, WS_GIST_LINES = 3;
 
 export const workshopApply = request("workshop.apply", {
   owner: "workshop", target: "service",
-  tool: "Применить определение мастерской: службы читают workshop.json из папки проекта репозитория ролей (там же, где factory.json), проверяют целиком и применяют. Бери после push правки. repo — владелец/имя или владелец/имя/папка. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, pr, hook}), boards (title, about, owner — роль или human), numbers, connections, tags. Сессии работников ролей открываются (opened), у убранной роли — останавливаются (closed), её тикеты остаются на досках. Ошибка в файле — отказ bad_workshop с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика (project_set).",
+  tool: "Применить определение мастерской: службы читают workshop.json из папки проекта репозитория ролей (там же, где factory.json), проверяют целиком и применяют. Бери после push правки. repo — владелец/имя или владелец/имя/папка. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, pr, hook}), boards (title, about, owner — роль или human), numbers, connections, tags. Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты снова свободны. Ошибка в файле — отказ bad_workshop с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика (project_set).",
   example: { project: "site", repo: "team/roles" },
   input: z.object({ project: z.string(), repo: z.string() }),
   output: z.object({ commit: z.string(), roles: z.number(), boards: z.number(), opened: z.array(z.string()), closed: z.array(z.string()), failed: z.array(z.object({ worker: z.string(), why: z.string() })) }),
@@ -134,17 +134,17 @@ export const boardDo = request("board.do", {
 /* ===== Панель работы ===== */
 
 /** Строка панели — работник: его роль (у сессии вне ролей её нет), позывной, состояние сессии, чем занят ход, фраза «сейчас» с её временем,
- *  конец последнего хода и тикеты, которые он держит. Строка без позывного — роль, у которой нет ни одной сессии. Устарела ли фраза,
- *  говорят её время и состояние рядом. */
+ *  конец последнего хода и тикеты, которые он держит; у тикета waits — чего он ждёт: его открытые ссылки (запрос на слияние без исхода,
+ *  открытый тикет). Строка без позывного — роль, у которой нет ни одной сессии. Устарела ли фраза, говорят её время и состояние рядом. */
 export const PanelRow = z.object({
   role: z.string().optional(), callsign: Callsign.optional(), state: SessionState.optional(), doing: z.string().optional(), now: SessionNow.optional(), last: z.number().optional(),
-  tickets: z.array(WsRow),
+  tickets: z.array(WsRow.extend({ waits: z.array(z.string()) })),
 });
 export type PanelRow = z.infer<typeof PanelRow>;
 
 export const panelGet = request("panel.get", {
   owner: "workshop", target: "service", reads: true,
-  tool: "Панель работы мастерской: кто что делает сейчас — строка на работника. Бери перед работой: не делают ли это уже. В строке: role, callsign, state, doing — чем занят ход, now — его фраза «сейчас» и её время (пишет сам — session_now), last — конец последнего хода, tickets — тикеты, которые он держит. Строка без callsign — у роли нет сессий. Сессия вне ролей видна, если держит тикет. Копии нет: всё читается из картины флота и с досок в момент вызова.",
+  tool: "Панель работы мастерской: кто что делает сейчас — строка на работника. Бери перед работой: не делают ли это уже. В строке: role, callsign, state, doing — чем занят ход, now — его фраза «сейчас» и её время (пишет сам — session_now), last — конец последнего хода, tickets — тикеты, которые он держит, у каждого waits — чего он ждёт: его открытые ссылки. Строка без callsign — у роли нет сессий. Сессия вне ролей видна, если держит тикет. Копии нет: всё читается в момент вызова.",
   example: {},
   input: z.object({ project: z.string().optional() }),
   output: z.object({ project: z.string(), workers: z.array(PanelRow) }),
