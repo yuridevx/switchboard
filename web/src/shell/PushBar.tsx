@@ -4,7 +4,7 @@ import { notifications } from "@mantine/notifications";
 import { useEffect, useState } from "react";
 import { api, isMock, sayError } from "../api.ts";
 import { useLocal } from "../lib/local.ts";
-import { enablePush, pushState, type PushState } from "../lib/push.ts";
+import { enablePush, pushState, renewPush, type PushState } from "../lib/push.ts";
 
 export const PUSH_WORD: Record<PushState, string> = {
   on: "Уведомления включены на этом устройстве",
@@ -30,7 +30,9 @@ export function PushBar() {
   const [state, setState] = useState<PushState | null>(null);
   const [hidden, setHidden] = useLocal("pushBarHidden", false);
   useEffect(() => {
-    if (!isMock) void pushState().then(setState);
+    if (isMock) return;
+    void pushState().then(setState);
+    void renewPush(api).catch((e) => notifications.show({ title: "Уведомления этого устройства не записаны", message: sayError(e), color: "red", autoClose: 7000 }));
   }, []);
   if (state !== "off" || hidden) return null;
   return (

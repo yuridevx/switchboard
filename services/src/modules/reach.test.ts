@@ -74,10 +74,15 @@ describe("связь с людьми: веб-пуш", () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
     await s.ask("reach.subscribe", await subscription(), "kanya1");
     s.state.dead.add("kanya1");
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "warn").mockImplementation((...x: unknown[]) => void logged.push(x.join(" ")));
     expect((await s.ask("reach.send", NOTE, "klaptop")).result).toEqual({ online: false, devices: [] });
+    spy.mockRestore();
     expect(s.seen.net).toHaveLength(0);
     s.state.dead.clear();
     expect(await devices(s)).toHaveLength(0);
+    // чьё: тикет 10 дек. («оповещения о сбое: sent 0»): устройства владельца пропали без строки в журнале — снятие называет причину
+    expect(logged.find((l) => l.includes("устройство убрано"))).toContain("пропуск отозван");
   });
 
   // чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140)
