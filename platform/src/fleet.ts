@@ -1,8 +1,8 @@
 // Объект флота: люди, проекты, пропуска, правило «достаёт» и картина флота. Один на флот; записи — в своём SQLite.
 import { DurableObject } from "cloudflare:workers";
 import {
-  contract, fail, formatPass, type Frame, hello, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
-  type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, type Who,
+  contract, fail, formatPass, found, type Frame, hello, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
+  type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, spaceItems, type SpaceRow, spacesOf, type Who,
 } from "@sb/protocol";
 import { type Card, cardOf, type Drop, type Env, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
 
@@ -166,7 +166,7 @@ export class FleetObject extends DurableObject<Env> {
         return { result: { passes: this.passRows(rows) } };
       }
       case "fleet.list":
-        return { result: this.fleetList(who!, i.machine, i.project, i.state, i.full) };
+        return { result: this.fleetList(who!, i) };
       case "revoke":
         return this.revoke(who!, i.kid);
       case "whoami":
@@ -205,15 +205,30 @@ export class FleetObject extends DurableObject<Env> {
   }
 
   /** Картина одним ответом: машины и сессии, до которых достаёт спросивший, и люди на связи. */
-  private fleetList(who: Who, machine?: string, project?: string, state?: string, full?: boolean): { machines: MachineRow[]; sessions: Array<SessionRow | SessionBrief>; people: Array<{ person: string; name?: string; devices: string[] }> } {
+  private fleetList(who: Who, { machine, project, state, q, fold, full }: { machine?: string; project?: string; state?: string; q?: string; fold?: boolean; full?: boolean }): { machines: MachineRow[]; sessions: Array<SessionRow | SessionBrief>; spaces?: SpaceRow[]; people: Array<{ person: string; name?: string; devices: string[] }> } {
     const reach = this.reach(who.person);
     if (machine && !reach.has(machine)) throw new Refusal("forbidden", "до машины " + machine + " вы не достаёте");
     const seen = (m: string) => (machine ? m === machine : reach.has(m));
     const machines = this.machines().filter((m) => seen(m.name));
     const rows = this.q<{ machine: string; row: string }>("SELECT machine, row FROM sessions").filter((s) => seen(s.machine)).map((s) => JSON.parse(s.row) as SessionRow)
-      .filter((s) => (!project || s.spec?.project === project) && (!state || s.state === state));
+      .filter((s) => (!project || s.spec?.project === project) && (!state || s.state === state) && (!q || found(s, q)));
+    // картина неймспейсами: правило одно со страницей; считается по отобранному, в каждом проекте отдельно
+    const spaces: SpaceRow[] = [], loose: SessionRow[] = [];
+    if (fold) {
+      const by = new Map<string, SessionRow[]>();
+      for (const s of rows) by.set(s.spec?.project ?? "", [...(by.get(s.spec?.project ?? "") ?? []), s]);
+      for (const [pr, list] of by) {
+        const r = spacesOf(list, (s) => s.callsign);
+        for (const sp of r.spaces) {
+          const all = spaceItems(sp);
+          spaces.push({ space: sp.prefix, ...(pr ? { project: pr } : {}), sessions: all.length, busy: all.filter((s) => s.state === "busy").length, waiting: all.filter((s) => s.state === "waiting").length });
+        }
+        loose.push(...r.rest);
+      }
+    }
+    const shown = fold ? loose : rows;
     // картину читает модель: по умолчанию — короткая строка, чтобы найти сессию и написать ей; документ, вопрос целиком и начало ответа — по full
-    const sessions = full ? rows : rows.map(brief);
+    const sessions = full ? shown : shown.map(brief);
     // люди на связи: сам спросивший, владельцы видимых машин и те, с кем общий проект; у админа — все
     const near = new Set<string>([
       who.person, ...machines.map((m) => m.owner),
@@ -227,7 +242,7 @@ export class FleetObject extends DurableObject<Env> {
       (live.get(c.person) ?? live.set(c.person, new Set()).get(c.person)!).add(c.addr);
     }
     const people = [...live].map(([person, devices]) => ({ person, ...(names.get(person) ? { name: names.get(person)! } : {}), devices: [...devices].sort() })).sort((a, b) => a.person.localeCompare(b.person));
-    return { machines, sessions, people };
+    return { machines, sessions, ...(fold ? { spaces } : {}), people };
   }
 
   private async issue(fleet: string, addr: string, person: string, by: string, oauth?: { challenge: string; client: string; back: string }): Promise<{ kid: string; invite: string }> {

@@ -1,5 +1,5 @@
 // «Работа»: сессии по проектам. Свои фильтры, список или доска, закрепление, свой порядок; строка переносится в другой проект мышью и пальцем.
-import { peopleList, projectRemove, projectSet, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { found, peopleList, projectRemove, projectSet, sessionUpdate, type SessionRow, type Space, spacesOf } from "@sb/protocol";
 import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, Popover, SegmentedControl, Stack, Switch, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
@@ -14,7 +14,7 @@ import { Sortable } from "../lib/Sortable.tsx";
 import { getLocal, useLocal } from "../lib/local.ts";
 import { clampSplit, useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
-import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, projectOf, found, reorder, rowsOf, shortCall, type Space, spacesOf, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
+import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, projectOf, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
 import { Conversation, pairKey, type Side } from "../session/index.ts";
 import { isMine, machineOfCall, useFleet } from "../store/fleet.ts";
 

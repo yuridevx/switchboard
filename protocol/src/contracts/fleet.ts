@@ -124,12 +124,27 @@ export const SessionBrief = z.object({
 });
 export type SessionBrief = z.infer<typeof SessionBrief>;
 
+/** Неймспейс в ответе fleet.list с fold: начало имён его сессий и счёт — всего, работают, ждут человека. */
+export const SpaceRow = z.object({ space: z.string(), project: z.string().optional(), sessions: z.number(), busy: z.number(), waiting: z.number() });
+export type SpaceRow = z.infer<typeof SpaceRow>;
+
 /** Картина флота одним ответом — для модели и скриптов: машины и сессии, до которых достаёт спросивший, и люди на связи. */
 export const fleetList = request("fleet.list", {
   owner: "fleet", target: "fleet",
-  tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, parent, project, doing (чем занята), ask (ждущий вопрос и его номер). full: true — полные строки с документом. machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed.", example: {"state":"busy"}, reads: true,
-  input: z.object({ machine: Name.optional(), project: z.string().optional(), state: SessionState.optional(), /** полные строки сессий: документ, вопрос целиком, начало последнего ответа */ full: z.boolean().optional() }),
-  output: z.object({ machines: z.array(MachineRow), sessions: z.array(z.union([SessionRow, SessionBrief])), people: z.array(z.object({ person: Person, name: z.string().optional(), devices: z.array(z.string()) })) }),
+  tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, parent, project, doing (чем занята), ask (ждущий вопрос и его номер). full: true — полные строки с документом. Отборы сочетаются: machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed; q — слова запроса, каждое есть в названии или позывном. Неймспейс — первые слова имени сессии через дефис (poe2-judge-boss лежит в poe2-judge): его собирает слово, которое стоит у двух и больше сессий проекта; начало, общее всем именам проекта, пропускается. fold: true — картина неймспейсами: в spaces — неймспейсы верхнего уровня каждого проекта по отобранному: space (начало имени целиком), project, sessions (сколько сессий, со вложенными), busy, waiting; в sessions остаются только сессии без неймспейса. Неймспейс считается по имени: дочерняя сессия входит в неймспейс своего имени. Сессии неймспейса — q с его началом: {\"q\":\"poe2-judge\"}; новую сессию ставят в неймспейс, начиная её имя с него.", example: {"project":"q7k2","fold":true}, reads: true,
+  input: z.object({
+    machine: Name.optional(), project: z.string().optional(), state: SessionState.optional(),
+    /** слова запроса: каждое — в названии или позывном (правило found) */
+    q: z.string().optional(),
+    /** картина неймспейсами: сессии в неймспейсах уходят из sessions в счёт spaces */
+    fold: z.boolean().optional(),
+    /** полные строки сессий: документ, вопрос целиком, начало последнего ответа */
+    full: z.boolean().optional(),
+  }),
+  output: z.object({ machines: z.array(MachineRow), sessions: z.array(z.union([SessionRow, SessionBrief])),
+    /** только с fold: неймспейсы верхнего уровня каждого проекта; space — начало имени целиком, счёт — со вложенными */
+    spaces: z.array(SpaceRow).optional(),
+    people: z.array(z.object({ person: Person, name: z.string().optional(), devices: z.array(z.string()) })) }),
 });
 
 /** Снимок картины: приходит странице при подключении. В нём только машины, до которых человек достаёт. */
