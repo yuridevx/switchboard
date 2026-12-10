@@ -7,7 +7,7 @@
 // Тот же сервер играет Claude по аккаунту: запрос с токеном в Authorization без x-api-key — так его шлёт Host. Тогда каталог — модели Claude,
 // у ответа — заголовки недельного лимита и срок кэша, а отказ заказывает сам токен аккаунта (см. refusal).
 import http from "node:http";
-import { parse } from "../fleet/turn.mjs";
+import { HEAD, parse } from "../fleet/turn.mjs";
 import { listen } from "./double.mjs";
 
 /** Каталог ключа коробки: две модели с окном — проверкам смены модели и кольца контекста. */
@@ -199,6 +199,12 @@ function agyRefusal(token, body) {
   }
   return null;
 }
+/** Текст сообщения agy блоками: вложения (ресурсы) agy ставит в тот же текст перед словами сообщения — всё до сценария идёт
+ *  своим блоком, как вложение у Claude Code: так оно остаётся контекстом модели, а не частью сценария. */
+const split = (text) => {
+  const at = text.indexOf(HEAD);
+  return at > 0 && text.slice(0, at).trim() ? [text.slice(0, at), text.slice(at)] : [text];
+};
 /** Запрос Antigravity → вид Anthropic: части по порядку; вызов инструмента и его итог несёт один номер. */
 function fromGemini(body) {
   const r = body.request ?? {};
@@ -206,7 +212,7 @@ function fromGemini(body) {
   const messages = (r.contents ?? []).flatMap((c) => (c.parts ?? []).flatMap((p) =>
     p.functionCall ? [{ role: "assistant", content: [{ type: "tool_use", id: p.functionCall.id, name: p.functionCall.name, input: p.functionCall.args ?? {} }] }]
     : p.functionResponse ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: p.functionResponse.id, content: said(p.functionResponse.response) }] }]
-    : typeof p.text === "string" && p.text && !p.thought ? [{ role: c.role === "model" ? "assistant" : "user", content: [{ type: "text", text: p.text }] }]
+    : typeof p.text === "string" && p.text && !p.thought ? [{ role: c.role === "model" ? "assistant" : "user", content: split(p.text).map((text) => ({ type: "text", text })) }]
     : []));
   return { model: body.model, system: (r.systemInstruction?.parts ?? []).map((p) => p.text ?? "").join("\n"), messages, tools: (r.tools ?? []).flatMap((t) => t.functionDeclarations ?? []).map((t) => ({ name: t.name })) };
 }
