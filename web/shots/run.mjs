@@ -41,6 +41,7 @@ const SHOTS = [
   ["work-board", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Доска", { exact: true }).click(); await p.keyboard.press("Escape"); }, "wide"],
   ["work-view", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Список", { exact: true }).click({ timeout: 1500 }).catch(() => {}); await p.getByText("По машинам", { exact: true }).click(); }],
   ["work-tree", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("По проектам", { exact: true }).click(); await p.keyboard.press("Escape"); await p.getByLabel("Фильтр списка").click(); await p.getByRole("menuitem", { name: "Все" }).click(); }],
+  ["work-search", "/work", async (p) => { await p.getByRole("button", { name: "Поиск сессии" }).first().click(); await p.getByLabel("Поиск сессии").first().fill("e"); }],
   ["session-permission", "/work/deploy@server"],
   ["session-plan", "/work/api@server"],
   ["session-form", "/work/forms@anya-pc"],
