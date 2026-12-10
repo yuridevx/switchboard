@@ -26,10 +26,11 @@
 // «Стоп», который поставила платформа (служба или машина), идёт событием правила stop — тикетом посту-надзирателю; один раз на тикет.
 // «Стоп» по слову сессии или человека, повторный «стоп» и «стоп» тикета самого надзирателя зовут людей проекта.
 import {
-  CALL_MS, canReach, checkOutcome, checkRun, contract, cycleEntry, type CycleDef, deliverTo, errFields, FACTORY, FACTORY_FILE, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, measureOutcome, newId, type PostDef, postOf, postSessions, type Problem, type Project, Refusal,
+  CALL_MS, canReach, checkOutcome, checkRun, contract, cycleEntry, type CycleDef, deliverTo, errFields, FACTORY, FACTORY_FILE, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, measureOutcome, newId, type PostDef, postOf, postSessions, type Problem, Refusal,
   RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, type Spec, splitPiece, stageBack, type StageDef, stagePosts, termMs, type Ticket, type TicketAct, ticketList, ticketNew, type TicketNote, ticketSet, type TicketState, type Verdict, within,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
+import { member, projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { drop, list as timers, next, on, set } from "../clock/contract.ts";
@@ -154,30 +155,11 @@ const ticket = (project: string, s: Stored, def: FactoryDef | null, busy: Set<st
   };
 };
 
-/** Проекты флота — из записей объекта флота, в момент вопроса. */
-const projects = (w: Pick<Outside, "platform">, fleet: string): Promise<Project[]> => within(w.platform.projects(fleet), CALL_MS, "объект флота не назвал проекты");
-
 /** Проект ведёт мастерская: значение — у записи проекта, фабрика его только читает. У такого проекта она стоит, как на паузе:
  *  тикетов не выдаёт, правил входа и мер не запускает, новых тикетов не принимает; её тикеты и определение остаются на месте. */
 const workshop = async (w: Pick<Outside, "platform">, fleet: string, project: string): Promise<boolean> => (await projects(w, fleet)).find((p) => p.id === project)?.system === "workshop";
 const refuseWorkshop = (project: string, word = "workshop") => new Refusal(word, `проект ${project} — мастерская: фабрика его не ведёт; вернуть фабрику — project_set {project, system: "factory"}`);
 
-/** Проект есть, и пришедший — его участник или админ флота. Ответ — сам проект. */
-async function member(ctx: Ctx, project: string): Promise<Project> {
-  const all = await projects(ctx, ctx.fleet);
-  const p = all.find((x) => x.id === project);
-  if (!p) throw new Refusal("no_project", `проекта ${project} нет: ${all.map((x) => `${x.id} — ${x.name}`).join(", ") || "проектов нет"}`);
-  if (!ctx.who.admin && !p.members.includes(ctx.who.person)) throw new Refusal("forbidden", `проект ${project} — не ваш`);
-  return p;
-}
-
-/** Проект запроса: названный или проект сессии, которая пришла; пришедший — его участник. Правило одно для фабрики и соседних служб. */
-export async function projectFor(ctx: Ctx, named?: string): Promise<Project> {
-  let project = named;
-  if (!project && kindOf(ctx.who.addr) === "session") project = (await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии")).find((s) => s.callsign === ctx.who.addr)?.spec.project;
-  if (!project) throw new Refusal("no_project", "назовите проект: project — номер из people_list");
-  return member(ctx, project);
-}
 const projectOf = async (ctx: Ctx, named?: string): Promise<string> => (await projectFor(ctx, named)).id;
 
 /** Устав проекта для соседней службы: посты, правила входа, виды документов и места. Не применён — null. */

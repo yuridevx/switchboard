@@ -18,3 +18,4 @@ export { reach, telegram } from "./reach/reach.ts";
 export { rewrite } from "./rewrite/rewrite.ts";
 export { site, sites } from "./sites/sites.ts";
 export { strategy } from "./strategy/strategy.ts";
+export { workshop } from "./workshop/workshop.ts";
