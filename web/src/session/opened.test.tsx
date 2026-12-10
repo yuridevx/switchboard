@@ -91,6 +91,19 @@ describe("карточка сессии, открытой ходом", () => {
     rows(feed(say("Открой", T), reply([use("so", "mcp__fleet__session_open", "other", { to: "@server", spec: { name: "poe2-judge-boss" } })], T)));
     expect(document.querySelector(".opened")).toBeNull();
   });
+  // чьё: протокол — имя сессии и машины допускает «_» и заглавные (NAME); позывной карточки — поле callsign ответа session.open
+  it("позывной с «_» карточка берёт из ответа целиком и ведёт в ту же сессию", () => {
+    const s = useFleet.getState().sessions["poe2-judge-boss@server"]!;
+    useFleet.setState({ sessions: { ...useFleet.getState().sessions, "qa_one@server": { ...s, callsign: "qa_one@server" } } });
+    rows(opened(JSON.stringify({ callsign: "qa_one@server" })));
+    expect(card("qa_one@server").getAttribute("href")).toBe("#/work/qa_one@server");
+  });
+  // чьё: протокол — session.open с dry отвечает check без callsign: сессия не открыта
+  it("проверка папки (dry) сессию не открывает — карточки нет, вызов стоит обычной строкой шага", () => {
+    rows(opened(JSON.stringify({ check: { state: "same" } })));
+    expect(document.querySelector(".opened")).toBeNull();
+    expect(document.querySelector(".tool")).toBeTruthy();
+  });
 });
 
 describe("позывной живой сессии в тексте — ссылка", () => {
@@ -110,6 +123,27 @@ describe("позывной живой сессии в тексте — ссыл�
     await waitFor(() => expect(calls()).toEqual(["poe2-own-boss@server"]));
     drop("poe2-own-boss@server");
     await waitFor(() => expect(calls()).toEqual([]));
+  });
+  it("позывной с «_» и заглавными — ссылка целиком", async () => {
+    const s = useFleet.getState().sessions["poe2-own-boss@server"]!;
+    useFleet.setState({ sessions: { ...useFleet.getState().sessions, "QA_one@server": { ...s, callsign: "QA_one@server" } } });
+    md("Пробу ведёт QA_one@server.", null);
+    await waitFor(() => expect(calls()).toEqual(["QA_one@server"]));
+  });
+  it("отправитель входящей карточки открывает его разговор; «Назад» возвращает на то же место ленты", async () => {
+    app("/work/lead@laptop");
+    const a = await inFeed(".feed a.pcard-from");
+    let rowTop = 300;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { top: this.matches("[data-row]") ? rowTop : this.matches(".feed") ? 100 : 0 } as DOMRect;
+    });
+    fireEvent.click(a);
+    rowTop = 500;
+    await waitFor(() => expect(at()).toBe(`/work/${a.textContent}`));
+    fireEvent.click(screen.getByText("Назад"));
+    await waitFor(() => expect(at()).toBe("/work/lead@laptop"));
+    await inFeed(".feed a.pcard-from");
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".feed")!.scrollTop).toBe(200));
   });
   it("нажатие в ленте открывает разговор той сессии; «Назад» возвращает в прежнюю на то же место ленты", async () => {
     app(`/work/${CTO}`);

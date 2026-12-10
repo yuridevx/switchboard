@@ -5,8 +5,8 @@ import { createContext } from "react";
  *  Никто — адрес остаётся текстом. */
 export const AddrOpen = createContext<((addr: string, link: Element) => void) | null>(null);
 
-/** Позывной сессии: «имя@машина». Одна форма на ссылку в тексте и на карточку открытой сессии. */
-export const CALLSIGN = "[a-z0-9][a-z0-9-]*@[a-z0-9][a-z0-9-]*";
+/** Позывной сессии в тексте: «имя@машина», имена — по правилу имени протокола (NAME): буквы любого регистра, цифры, «_» и «-». */
+export const CALLSIGN = "[A-Za-z0-9][\\w-]*@[A-Za-z0-9][\\w-]*";
 /** Ссылка страницы на разговор сессии. Лента, в которой она стоит, запоминает своё место по нажатию. */
 export const talkHref = (callsign: string): string => `#/work/${callsign}`;
 
