@@ -3,7 +3,7 @@
 // пулы ресурсов и что дано проектам. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
-import { accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
+import { accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -278,6 +278,14 @@ export async function resources(env: Env, fleet: string): Promise<Resource[]> {
     const resets = Object.fromEntries(seen.filter((x) => x.name === s.name && x.resets).map((x) => [x.win, x.resets!]));
     return [{ name: s.name, kind, ...(o.paid ? { paid: o.paid } : {}), ...(o.tier ? { tier: o.tier } : {}), ...(o.sub ? { sub: o.sub } : {}), resets }];
   });
+}
+
+/** Пароль базы — соседу по службам (книге метрик): значение ключа вида clickhouse. Читается в момент вопроса: смена ключа действует со
+ *  следующего запроса. Ключа нет или он другого вида — отказ словом. */
+export async function password(env: Env, fleet: string, name: string): Promise<string> {
+  const s = await db(env, fleet).first<Stored>(`${SELECT} WHERE keys.name = ?`, name);
+  if (!s || s.provider !== DATABASE) throw new Refusal("no_key", `ключа флота ${name} вида ${DATABASE} нет: пароль базы записывает keys_set {name, protocol: "${DATABASE}", value}`);
+  return s.value;
 }
 
 /** Запись подписки ресурса — одна, действующая: новая заменяет прежнюю. Старшинство записей решает план. Страницам — кадр. */
@@ -632,6 +640,8 @@ export const keys: Module = {
       const d = db(ctx.env, ctx.fleet);
       const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
       if (!s) throw new Refusal("not_found", `ключа ${i.name} нет`);
+      // пароль базы читают только службы: машине он не нужен
+      if (s.provider === DATABASE) throw new Refusal("no_key", `${i.name} — пароль базы, а не провайдер модели`);
       if (s.provider === CHATGPT) {
         let login = loginOf(s);
         // машинам «ключи изменились» не рассылается: прежний токен работает до своего срока, каждая машина придёт по своему until
@@ -655,6 +665,7 @@ export const keys: Module = {
         const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
         const kind = s && kindOf(s.provider);
         if (!s || kind) throw new Refusal("no_key", kind ? `${i.name} — аккаунт ${KIND_WORD[kind]}: его модели — в каталоге ${kind}` : `ключа ${i.name} нет`);
+        if (s.provider === DATABASE) throw new Refusal("no_key", `${i.name} — пароль базы, а не провайдер модели: моделей у него нет`);
         const r = await catalog(ctx, s.base ?? ANTHROPIC, { "x-api-key": s.value, authorization: `Bearer ${s.value}` }, s.provider);
         if ("status" in r) throw new Refusal("catalog_failed", `каталог ${i.name}: ${r.why}`);
         return r;

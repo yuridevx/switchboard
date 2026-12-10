@@ -19,4 +19,5 @@ export * from "./contracts/services.ts";
 export * from "./contracts/proxy.ts";
 export * from "./contracts/factory.ts";
 export * from "./contracts/workshop.ts";
+export * from "./contracts/book.ts";
 export * from "./contracts/docs.ts";

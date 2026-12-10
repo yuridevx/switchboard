@@ -3,7 +3,8 @@
 // машинам — свободный текст и ссылки. Исполнителя, очереди, срока, сна и вердикта у тикета нет.
 import { Name, request, z } from "../define.ts";
 import { sessionName } from "../frame.ts";
-import { KindDef, PlaceDef, TagDef, Term } from "./factory.ts";
+import { Goal } from "./book.ts";
+import { KindDef, PlaceDef, RuleCheck, TagDef, Term } from "./factory.ts";
 import { Note } from "./note.ts";
 
 /** Имя файла определения мастерской: лежит там же, где factory.json проекта. */
@@ -13,7 +14,8 @@ export const HUMAN = "human";
 
 /* ===== Определение ===== */
 
-/** Подключение к базе: вид один — ClickHouse; key — имя ключа флота с паролем, в файле пароля нет. */
+/** Подключение к базе: вид один — ClickHouse; url — адрес его входа HTTP, key — имя ключа флота вида clickhouse с паролем
+ *  пользователя: в файле пароля нет. */
 export const ConnectionDef = z.strictObject({ kind: z.literal("clickhouse"), url: z.url(), user: z.string().min(1), key: z.string().min(1) });
 /** Будильники роли: every — такт расписания, numbers — числа книги, чей уход от цели будит роль, pr — события запросов на слияние,
  *  hook — имя адреса с секретом. */
@@ -28,12 +30,14 @@ export type RoleDef = z.infer<typeof RoleDef>;
 /** Доска: слово для людей, о чём она и хозяин — роль, которая отвечает, чтобы тикеты не старели; у доски человека — human. */
 export const BoardDef = z.strictObject({ title: z.string().min(1), about: z.string().min(1), owner: Name });
 export type BoardDef = z.infer<typeof BoardDef>;
-/** Число книги метрик: роль-хозяин, мера — запрос к подключению (from и query — путь файла запроса в папке проекта) либо команда run,
- *  цель словами, расписание и доска для тикета об уходе от цели. */
+/** Число книги метрик: роль-хозяин, одна мера, цель, расписание и доска для тикета об уходе от цели. Мера — запрос к подключению
+ *  (from; query — путь файла запроса от папки определения: первая колонка первой строки ответа — значение, пустой ответ и NULL — «рано»)
+ *  либо команда на машине (check — как проверка правила входа: первое слово первой строки вывода — значение, код 75 — «рано»). */
 export const NumberDef = z.strictObject({
-  title: z.string().min(1), owner: Name, from: Name.optional(), query: z.string().min(1).optional(), run: z.string().min(1).optional(),
-  goal: z.string().min(1), every: Term, board: Name.optional(),
+  title: z.string().min(1), owner: Name, from: Name.optional(), query: z.string().min(1).optional(), check: RuleCheck.optional(),
+  goal: Goal, every: Term, board: Name.optional(),
 });
+export type NumberDef = z.infer<typeof NumberDef>;
 /** Определение мастерской проекта. Схема принимает всё; будильники, числа и подключения исполняют свои модули. kinds, places и tags —
  *  словарь памяти проекта: мастерская сверяет по нему только теги ролей. */
 export const WorkshopDef = z.strictObject({
@@ -88,7 +92,7 @@ export const WS_TITLE_MAX = 80, WS_GIST_LINES = 3;
 
 export const workshopApply = request("workshop.apply", {
   owner: "workshop", target: "service",
-  tool: "Применить определение мастерской: службы читают workshop.json из папки проекта репозитория ролей (там же, где factory.json), проверяют целиком и применяют. Бери после push правки. repo — владелец/имя или владелец/имя/папка. В файле: roles (title, duties, boards, wake, tags, model, size), boards (title, about, owner — роль или human), numbers, connections, tags. Ошибка в файле — отказ bad_workshop с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика (project_set).",
+  tool: "Применить определение мастерской: службы читают workshop.json из папки проекта репозитория ролей (там же, где factory.json), проверяют целиком и применяют. Бери после push правки. repo — владелец/имя или владелец/имя/папка. В файле: roles (title, duties, boards, wake, tags, model, size), boards (title, about, owner — роль или human), tags; connections — базы: kind clickhouse, url, user, key — имя ключа флота вида clickhouse с паролем; numbers — числа книги: title, owner — роль, goal («≥ 60 %»), every, board — доска тикета об уходе от цели, мера — from и query (подключение и путь файла запроса от папки определения) либо check {at, run, for, cwd} — команда на машине. Ошибка в файле — отказ bad_workshop с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика (project_set).",
   example: { project: "site", repo: "team/roles" },
   input: z.object({ project: z.string(), repo: z.string() }),
   output: z.object({ commit: z.string(), roles: z.number(), boards: z.number() }),
@@ -112,7 +116,7 @@ export const boardGet = request("board.get", {
 
 export const boardDo = request("board.do", {
   owner: "workshop", target: "service",
-  tool: "Действие с тикетом доски — do. post — завести: board, title (что болит, словами человека), gist (суть: что и зачем, без «как»), ready (готово, когда…); ответ называет similar — похожие открытые тикеты: тот же случай — допиши строку туда и слей свой (merge). Пост службы — с key: пока тикет с этим ключом открыт, событие — строка в нём и счётчик count, а не новый тикет. add — дописать: line — строка хронологии, одна фраза; machine — в часть для машин (журналы, запросы, сырьё — без предела); links — ссылки (PR, число, сообщение, тикеты). edit — переписать title, gist, ready: прежний заголовок уходит в хронологию. take — взять: держатель один, взят другим — отказ taken с его именем. give — отдать на доску: line — что сделано и что мешает. move — перенести: board. merge — слить дубль в into: строки переезжают, исход «дубль». close — закрыть: outcome done — сделано, только с фактом: сейчас факт один — закрывает человек, сессии отказ no_fact (положи вопрос на доску человека); dropped — снято, false — ложная тревога: line — кто решил и почему. urgent — срочный (urgent: false — снять). Чужой взятый тикет возвращает, переписывает и закрывает человек и роль-хозяин доски. line и machine можно дать любому действию. Строки «взял», «отдал», «перенёс», «слил», «закрыл», «переписал» пишет система. notes — замечания к части для людей, запись прошла: «длинно» — заголовок длиннее 80 знаков, суть длиннее трёх строк, строка длиннее 150; «служебное» — путь, имя инструмента или номер тикета: их место — machine и links. Назначить тикет нельзя: он никого не будит. Отказы: no_ticket, no_board, closed, not_yours, bad_input.",
+  tool: "Действие с тикетом доски — do. post — завести: board, title (что болит, словами человека), gist (суть: что и зачем, без «как»), ready (готово, когда…); ответ называет similar — похожие открытые тикеты: тот же случай — допиши строку туда и слей свой (merge). Пост службы — с key: пока тикет с этим ключом открыт, событие — строка в нём и счётчик count, а не новый тикет. add — дописать: line — строка хронологии, одна фраза; machine — в часть для машин (журналы, запросы, сырьё — без предела); links — ссылки (PR, число, сообщение, тикеты). edit — переписать title, gist, ready: прежний заголовок уходит в хронологию. take — взять: держатель один, взят другим — отказ taken с его именем. give — отдать на доску: line — что сделано и что мешает. move — перенести: board. merge — слить дубль в into: строки переезжают, исход «дубль». close — закрыть: outcome done — сделано, только с фактом: закрывает человек, а тикет со ссылкой number:имя — книга метрик, когда число в цели; сессии отказ no_fact (положи вопрос на доску человека); dropped — снято, false — ложная тревога: line — кто решил и почему. urgent — срочный (urgent: false — снять). Чужой взятый тикет возвращает, переписывает и закрывает человек и роль-хозяин доски. line и machine можно дать любому действию. Строки «взял», «отдал», «перенёс», «слил», «закрыл», «переписал» пишет система. notes — замечания к части для людей, запись прошла: «длинно» — заголовок длиннее 80 знаков, суть длиннее трёх строк, строка длиннее 150; «служебное» — путь, имя инструмента или номер тикета: их место — machine и links. Назначить тикет нельзя: он никого не будит. Отказы: no_ticket, no_board, closed, not_yours, bad_input.",
   example: { do: "take", ticket: "site-w12" },
   input: z.object({
     do: WsDo, project: z.string().optional(), ticket: z.string().optional(), board: z.string().optional(), title: z.string().min(1).optional(), gist: z.string().optional(), ready: z.string().optional(),

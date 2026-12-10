@@ -6,18 +6,20 @@
 // переименование и перенос сессии тикет не освобождают; кто это сейчас, читается из картины флота в момент вопроса.
 // Правка тикета — одна пачка записей, всё или ничего: она проходит, только если тикет не менялся с чтения, поэтому из двух
 // одновременных «взять» проходит одно. Строки «взял», «отдал», «перенёс», «слил», «закрыл» пишет служба.
-// «Сделано» принимается только с фактом; факт пока один — тикет закрывает человек. Модуль работает только у проекта-мастерской:
-// какая система ведёт проект, говорит запись проекта у объекта флота; с фабрикой модуль не связан.
+// «Сделано» принимается только с фактом: тикет закрывает человек, а тикет со ссылкой на число книги метрик — книга, когда число в цели.
+// Модуль работает только у проекта-мастерской: какая система ведёт проект, говорит запись проекта у объекта флота; с фабрикой модуль не связан.
+// Соседям по службам (contract.ts): определение проекта, слово перед его применением, пост по ключу, закрытие по ссылке с фактом и
+// открытые тикеты по ссылке. О соседях модуль не знает: книга метрик зовёт его, он её — нет.
 // Дубль ловится на входе: ответ на пост называет похожие открытые тикеты; пост с ключом (служба, сторож) при открытом тикете этого ключа —
 // строка со счётчиком в нём, а не новый тикет. Часть для людей читает человек: длинному и служебному в ней — замечание, запись проходит.
 // Каждое действие с тикетом — строка истории флота: по ним считаются числа мастерской.
 import {
-  boardDo, boardGet, CALL_MS, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, Refusal, roleOf, roleWorkers, type SessionRow, splitPiece, within, wordsIn, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, errFields, HUMAN, kindOf, LINE_MAX, type Logger, machineOf, newId, type Note, Refusal, roleOf, roleWorkers, RULE_CHECK_MS, type SessionRow, splitPiece, termMs, within, wordsIn, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
-import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
+import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { projectFor } from "../../project.ts";
-import { type Op, records } from "../../records.ts";
+import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { file, fleetRepos } from "../github/contract.ts";
 import { SERVICE } from "../page/contract.ts";
@@ -76,6 +78,18 @@ async function applied(env: Env, fleet: string, project: string): Promise<{ def:
   return { def: JSON.parse(row.json) as WorkshopDef, row };
 }
 
+/** Определение проекта — соседу по службам, в момент вопроса: что применено, откуда и с какого коммита. Не применено — null. */
+export async function definition(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; repo: string; commit: string } | null> {
+  const row = await db(env, fleet, project).first<Applied>("SELECT repo, sha, at, json FROM def WHERE one = 1");
+  return row ? { def: JSON.parse(row.json) as WorkshopDef, repo: row.repo, commit: row.sha } : null;
+}
+
+/** Слово соседа перед применением определения: файл проверен, запись ещё не сделана. from — репозиторий, папка определения в нём
+ *  (в корне — пустая) и коммит. Сосед заводит своё по новому определению; его отказ — определение не принято, действует прежнее. */
+export type Applying = (ctx: Ctx, project: string, def: WorkshopDef, from: { repo: string; folder: string; commit: string }) => Promise<void>;
+const APPLYING: Applying[] = [];
+export const onApply = (run: Applying): void => void APPLYING.push(run);
+
 /** Проверка определения целиком: каждая ошибка — с путём к месту. open — открытые тикеты по доскам: доску с ними убрать нельзя. */
 export function check(text: string, project: string, open: Record<string, number>): WorkshopDef {
   const bad = (errors: string[]) => new Refusal("bad_workshop", errors.join("; "));
@@ -105,7 +119,8 @@ export function check(text: string, project: string, open: Record<string, number
   for (const [name, board] of Object.entries(def.boards)) if (board.owner !== HUMAN && !def.roles[board.owner]) errors.push(`boards.${name}.owner: роли ${board.owner} нет в roles; у доски человека хозяин — ${HUMAN}`);
   for (const [name, x] of Object.entries(def.numbers)) {
     if (!def.roles[x.owner]) errors.push(`numbers.${name}.owner: роли ${x.owner} нет в roles`);
-    if ((x.run === undefined) === (x.query === undefined)) errors.push(`numbers.${name}: у числа одна мера — query (запрос к подключению from) или run (команда)`);
+    if ((x.check === undefined) === (x.query === undefined)) errors.push(`numbers.${name}: у числа одна мера — query (запрос к подключению from) или check (команда на машине)`);
+    if (x.check && termMs(x.check.for) > RULE_CHECK_MS) errors.push(`numbers.${name}.check.for: предел команды меры — не больше ${RULE_CHECK_MS / 1000}s`);
     if ((x.query === undefined) !== (x.from === undefined)) errors.push(`numbers.${name}.from: подключение называют вместе с query`);
     if (x.from !== undefined && !def.connections[x.from]) errors.push(`numbers.${name}.from: подключения ${x.from} нет в connections`);
     if (x.board !== undefined && !def.boards[x.board]) errors.push(`numbers.${name}.board: доски ${x.board} нет в boards`);
@@ -163,6 +178,69 @@ function notesOf(i: { title?: string; gist?: string; ready?: string; line?: stri
   return notes;
 }
 
+/** Строка истории флота о действии с тикетом: проект, доска, держатель (постоянный номер) и исход. who — кто действовал: сессия,
+ *  человек или служба. Не записалась — строка журнала службы. */
+function trailLine(c: { env: Env; fetch: typeof fetch; log: Logger }, fleet: string, project: string, who: { addr: string; human: boolean }, kind: string,
+  t: { n: number; board: string; state: WsState; holder?: string | null; outcome?: WsOutcome | null }, text: string, more: Record<string, unknown> = {}): Promise<void> {
+  return historyLine(c.env, c.fetch, fleet, {
+    file: NAME, msg: "ticket", kind, machine: machineOf(who.addr) ?? "", session: who.human || kindOf(who.addr) !== "session" ? "" : who.addr, text: text.slice(0, 500),
+    data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: who.addr, ...(t.holder ? { holder: t.holder } : {}), ...(t.outcome ? { outcome: t.outcome } : {}), ...more },
+  }).catch((e: unknown) => c.log.warn("строка истории мастерской не записалась", { module: NAME, fleet, ...errFields(e) }));
+}
+
+type Keyed = { board: string; key: string; title: string; gist?: string; ready?: string; line?: string; machine?: string; links?: string[]; urgent?: boolean };
+/** Пост по ключу: открытый тикет ключа получает счёт и строку «повтор N», нового тикета нет; открытого нет — тикет заводится. Одна пачка.
+ *  again — событие легло в открытый тикет. */
+async function keyed(d: Db, by: string, now: number, i: Keyed): Promise<{ t: Stored; again: boolean }> {
+  const open = "key = ? AND state <> 'closed'", more = i.machine ?? "", links = JSON.stringify(i.links ?? []);
+  const [again, made] = await d.batch([
+    [`UPDATE tickets SET count = count + 1, machine = CASE WHEN ? = '' THEN machine WHEN machine = '' THEN ? ELSE machine || char(10) || ? END,
+        links = CASE WHEN ? = '[]' THEN links ELSE (SELECT json_group_array(value) FROM (SELECT value FROM json_each(tickets.links) UNION SELECT value FROM json_each(?))) END,
+        moved = ?, rev = ? WHERE ${open} RETURNING *`, more, more, more, links, links, now, newId("w"), i.key],
+    [`INSERT INTO tickets (board, title, gist, ready, machine, links, state, urgent, by, since, moved, rev, key) SELECT ?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM tickets WHERE ${open}) RETURNING *`, i.board, i.title, i.gist ?? "", i.ready ?? "", more, links, i.urgent ? 1 : 0, by, now, now, newId("w"), i.key, i.key],
+    [`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, 'повтор ' || count || ' — ' || ?, 1 FROM tickets WHERE ${open} AND count > 1`, now, by, i.line ?? i.title, i.key],
+    ...(i.line ? [[`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 0 FROM tickets WHERE ${open} AND count = 1`, now, by, i.line, i.key] as Op] : []),
+  ]);
+  return { t: (again![0] ?? made![0]) as unknown as Stored, again: again!.length > 0 };
+}
+
+/** Пост службы по ключу — соседу по службам: тикет на доску от её адреса; пока тикет ключа открыт, событие — строка «повтор N» в нём.
+ *  Ответ — номер тикета и счёт событий ключа. Доски нет в определении — отказ no_board. */
+export async function post(env: Env, w: Outside, fleet: string, project: string, by: string, i: Keyed): Promise<{ id: string; count: number }> {
+  const { def } = await applied(env, fleet, project);
+  if (!def.boards[i.board]) throw new Refusal("no_board", `доски ${i.board} нет; есть: ${Object.keys(def.boards).join(", ") || "досок нет"}`);
+  const { t, again } = await keyed(db(env, fleet, project), by, Date.now(), i);
+  await changed({ platform: w.platform, fleet }, NAME);
+  await trailLine({ env, fetch: w.fetch, log: w.log }, fleet, project, { addr: by, human: false }, again ? "repeat" : "post", t, i.line ?? i.title, { key: i.key, count: t.count });
+  return { id: idOf(project, t.n), count: t.count };
+}
+
+/** Закрыть «сделано» с фактом открытые тикеты, которые несут ссылку link, — соседу по службам: факт называет он (число книги в цели).
+ *  line — строка хронологии: что случилось. Ответ — номера закрытых; таких тикетов нет — пусто, записи нет. */
+export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string; fact: string }): Promise<string[]> {
+  const now = Date.now(), rev = newId("w");
+  const [closed] = await db(env, fleet, project).batch([
+    [`UPDATE tickets SET state = 'closed', holder = NULL, outcome = 'done', fact = ?, moved = ?, rev = ?
+        WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) RETURNING n, board`, o.fact, now, rev, o.link],
+    ["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, by, `закрыл: ${OUTCOME.done} — ${o.line}`, rev],
+  ]);
+  const rows = closed as unknown as { n: number; board: string }[];
+  if (!rows.length) return [];
+  await changed({ platform: w.platform, fleet }, NAME);
+  for (const t of rows) await trailLine({ env, fetch: w.fetch, log: w.log }, fleet, project, { addr: by, human: false }, "close", { ...t, state: "closed", outcome: "done" }, o.line, { fact: o.fact });
+  return rows.map((t) => idOf(project, t.n));
+}
+
+/** Открытые тикеты, чья ссылка начинается с prefix, — соседу по службам, в момент вопроса: номер, кто держит сейчас и сами ссылки. */
+export async function linked(env: Env, w: Pick<Outside, "platform">, fleet: string, project: string, prefix: string): Promise<{ id: string; holder?: string; links: string[] }[]> {
+  const rows = await db(env, fleet, project).all<{ n: number; holder: string | null; links: string }>(
+    "SELECT n, holder, links FROM tickets WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE substr(value, 1, length(?1)) = ?1) ORDER BY n", prefix);
+  if (!rows.length) return [];
+  const sessions = await within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии");
+  return rows.map((r) => ({ id: idOf(project, r.n), ...(r.holder ? { holder: holderName(r.holder, sessions) } : {}), links: JSON.parse(r.links) as string[] }));
+}
+
 const sessionsOf = (ctx: Ctx): Promise<SessionRow[]> => within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии");
 
 export const workshop: Module = {
@@ -178,6 +256,7 @@ export const workshop: Module = {
       const d = db(ctx.env, ctx.fleet, project);
       const open = Object.fromEntries((await d.all<{ board: string; c: number }>("SELECT board, count(*) AS c FROM tickets WHERE state <> 'closed' GROUP BY board")).map((r) => [r.board, r.c]));
       const def = check(got.text, project, open);
+      for (const run of APPLYING) await run(ctx, project, def, { repo: from.repo, folder: piece?.folder ?? "", commit: got.commit });
       await d.run(
         "INSERT INTO def (one, repo, sha, at, by, json) VALUES (1, ?1, ?2, ?3, ?4, ?5) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5",
         i.repo, got.commit, Date.now(), ctx.who.addr, JSON.stringify(def),
@@ -238,39 +317,25 @@ export const workshop: Module = {
         return name;
       };
       const said = () => ctx.after(changed(ctx, NAME));
-      /** строка истории флота о действии с тикетом: проект, доска, держатель (постоянный номер) и исход. Не записалась — строка журнала службы */
+      /** строка истории флота о действии с тикетом — после ответа */
       const trail = (kind: string, t: { n: number; board: string; state: WsState; holder?: string | null; outcome?: WsOutcome | null }, text: string, more: Record<string, unknown> = {}) =>
-        ctx.after(historyLine(ctx.env, ctx.fetch, ctx.fleet, {
-          file: NAME, msg: "ticket", kind, machine: machineOf(me.addr) ?? "", session: me.human ? "" : me.addr, text: text.slice(0, 500),
-          data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: me.addr, ...(t.holder ? { holder: t.holder } : {}), ...(t.outcome ? { outcome: t.outcome } : {}), ...more },
-        }).catch((e: unknown) => ctx.log.warn("строка истории мастерской не записалась", { module: NAME, fleet: ctx.fleet, ...errFields(e) })));
+        ctx.after(trailLine(ctx, ctx.fleet, project, me, kind, t, text, more));
       const noted = (notes: Note[]) => (notes.length ? { notes } : {});
 
       if (i.do === "post") {
         const to = board(need(i.board, "новому тикету нужна доска: board"));
         const title = need(i.title, "новому тикету нужен заголовок: title");
         const notes = noted(notesOf(i));
-        const cols = "board, title, gist, ready, machine, links, state, urgent, by, since, moved, rev";
-        const fresh = [to, title, i.gist ?? "", i.ready ?? "", i.machine ?? "", JSON.stringify(i.links ?? []), i.urgent ? 1 : 0, me.addr, now, now, newId("w")];
         if (i.key !== undefined) {
-          // пост по ключу: открытый тикет ключа получает счёт и строку «повтор N», нового тикета нет; открытого нет — тикет заводится. Одна пачка
-          const open = "key = ? AND state <> 'closed'", more = i.machine ?? "", links = JSON.stringify(i.links ?? []);
-          const [again, made] = await d.batch([
-            [`UPDATE tickets SET count = count + 1, machine = CASE WHEN ? = '' THEN machine WHEN machine = '' THEN ? ELSE machine || char(10) || ? END,
-                links = CASE WHEN ? = '[]' THEN links ELSE (SELECT json_group_array(value) FROM (SELECT value FROM json_each(tickets.links) UNION SELECT value FROM json_each(?))) END,
-                moved = ?, rev = ? WHERE ${open} RETURNING *`, more, more, more, links, links, now, newId("w"), i.key],
-            [`INSERT INTO tickets (${cols}, key) SELECT ?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM tickets WHERE ${open}) RETURNING *`, ...fresh, i.key, i.key],
-            [`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, 'повтор ' || count || ' — ' || ?, 1 FROM tickets WHERE ${open} AND count > 1`, now, me.addr, i.line ?? title, i.key],
-            ...(i.line ? [[`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 0 FROM tickets WHERE ${open} AND count = 1`, now, me.addr, i.line, i.key] as Op] : []),
-          ]);
-          const t = (again![0] ?? made![0]) as unknown as Stored;
+          const { t, again } = await keyed(d, me.addr, now, { ...i, board: to, title, key: i.key });
           said();
-          trail(again!.length ? "repeat" : "post", t, i.line ?? title, { key: i.key, count: t.count });
+          trail(again ? "repeat" : "post", t, i.line ?? title, { key: i.key, count: t.count });
           return { id: idOf(project, t.n), state: t.state, board: t.board, count: t.count, ...notes };
         }
         const open = await d.all<Row>(`SELECT ${ROW} FROM tickets WHERE state <> 'closed'`);
         const [made] = await d.batch([
-          [`INSERT INTO tickets (${cols}) VALUES (?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?) RETURNING n`, ...fresh],
+          ["INSERT INTO tickets (board, title, gist, ready, machine, links, state, urgent, by, since, moved, rev) VALUES (?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?) RETURNING n",
+            to, title, i.gist ?? "", i.ready ?? "", i.machine ?? "", JSON.stringify(i.links ?? []), i.urgent ? 1 : 0, me.addr, now, now, newId("w")],
           ...(i.line ? [["INSERT INTO lines (n, at, by, text, sys) VALUES (last_insert_rowid(), ?, ?, ?, 0)", now, me.addr, i.line] as Op] : []),
         ]);
         const n = (made![0] as { n: number }).n, like = similar(title, i.gist ?? "", open).map((s) => rowOf(project, s, sessions));
@@ -365,8 +430,8 @@ export const workshop: Module = {
           const outcome = need(i.outcome, "чем закрыть: outcome — done, dropped или false");
           if (outcome === "dup") throw new Refusal("bad_input", `дубль закрывает слияние: board_do {do: "merge", ticket, into}`);
           over();
-          // «сделано» — только с фактом; факт пока один — закрывает человек
-          if (outcome === "done" && !me.human) throw new Refusal("no_fact", `«сделано» принимается только с фактом: сейчас факт один — тикет закрывает человек. Допиши, что сделано (do: "add"), и положи вопрос на доску человека`);
+          // «сделано» — только с фактом: закрывает человек; тикет со ссылкой на число книги метрик закрывает она, когда число в цели
+          if (outcome === "done" && !me.human) throw new Refusal("no_fact", `«сделано» принимается только с фактом: тикет закрывает человек, а тикет со ссылкой на число (links: number:имя) — книга метрик, когда число в цели. Допиши, что сделано (do: "add"), и положи вопрос на доску человека`);
           if (outcome !== "done") why(`«${OUTCOME[outcome]}»`);
           Object.assign(sets, { state: "closed", holder: null, outcome, ...(outcome === "done" ? { fact: `подтвердил человек ${me.addr}` } : {}) });
           sys(`закрыл: ${OUTCOME[outcome]}`);
