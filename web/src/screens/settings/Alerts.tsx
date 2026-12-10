@@ -18,7 +18,8 @@ export const myPushDevices = (devices: DeviceRow[], kid: string) => devices.filt
 export function ThisDevicePush() {
   const list = useCall(reachDevices, {});
   const [state, setState] = useState<PushState | null>(null);
-  useEffect(() => void pushState().then(setState), []);
+  // состояние читается у браузера заново с каждым новым списком устройств: подписку этого браузера снимает и «Убрать» в списке
+  useEffect(() => void pushState().then(setState), [list.dataUpdatedAt]);
   const kid = parsePass(keyStore.get())?.kid ?? "";
   const off = async () => {
     await disablePush();
@@ -77,6 +78,11 @@ function Telegram() {
 export function Alerts() {
   const list = useCall(reachDevices, {});
   const kid = parsePass(keyStore.get())?.kid ?? "";
+  // запись этого устройства уходит вместе с подпиской браузера: иначе страница при следующем открытии вернёт запись сама
+  const remove = async (d: DeviceRow) => {
+    if (myPushDevices([d], kid).length) await disablePush();
+    await act(reachRemove, { device: d.id }, "Убрано");
+  };
   return (
     <Stack>
       <ThisDevicePush />
@@ -87,10 +93,10 @@ export function Alerts() {
         {(list.data?.devices ?? []).map((d) => (
           <div key={d.id} className="line">
             <div className="grow">
-              <Group gap={6}><Text size="sm">{d.label ?? (d.kind === "webpush" ? "Браузер" : "Чат Telegram")}</Text>{d.kind === "webpush" && d.kid === kid && <Badge color="teal">это устройство</Badge>}</Group>
+              <Group gap={6}><Text size="sm">{d.label ?? (d.kind === "webpush" ? "Браузер" : "Чат Telegram")}</Text>{myPushDevices([d], kid).length > 0 && <Badge color="teal">это устройство</Badge>}</Group>
               <Text size="xs" className="muted">{d.kind === "webpush" ? "пуш" : "Telegram"} · {ago(d.at)}</Text>
             </div>
-            <ActionIcon variant="subtle" color="red" aria-label={`Убрать: ${d.label ?? d.kind}`} onClick={async () => (await act(reachRemove, { device: d.id }, "Убрано"))}><IconTrash size={15} /></ActionIcon>
+            <ActionIcon variant="subtle" color="red" aria-label={`Убрать: ${d.label ?? d.kind}`} onClick={() => void remove(d)}><IconTrash size={15} /></ActionIcon>
           </div>
         ))}
         {list.data && !list.data.devices.length && <Text size="sm" className="muted">Пока никуда: включите уведомления здесь или привяжите чат</Text>}
