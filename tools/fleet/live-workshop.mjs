@@ -4,6 +4,8 @@
 // с номером тикета, доской и держателем читается оттуда — этот шаг идёт, когда у места есть ClickHouse.
 // Пинок роли будит её работника — сессию, которую открыло применение определения: свободному побудка приходит новым ходом, занятому —
 // после его хода, ход она не прерывает.
+// Панель работы называет держателя и его тикет. Сессию держателя убирают — тикет снова свободен, в хронологии строка службы «держатель ушёл»:
+// мастерская узнаёт об этом из картины флота при чтении, срока нет.
 // Определение мастерской — в репозитории кусочков коробки.
 import { REPO } from "../box/github.mjs";
 import { BOARD, FOLDER, PROJECT, ROLE } from "../box/workshop.mjs";
@@ -36,7 +38,9 @@ await check(async (t) => {
     if (!refused.includes("taken") || !refused.includes(first.callsign)) throw new Failed(`отказ второй сессии не называет держателя ${first.callsign}: ${refused.slice(0, 300)}`);
     const got = (await t.must("board.get", { ticket: id })).ticket;
     if (got.state !== "taken" || got.holder !== first.callsign) throw new Failed(`держатель не первая сессия: ${JSON.stringify({ state: got.state, holder: got.holder })}`);
-    return `держит ${first.callsign} · отказ taken у ${second.callsign}`;
+    const row = (await t.must("panel.get", { project: PROJECT })).workers.find((x) => x.callsign === first.callsign);
+    if (!row?.state || !row.tickets.some((x) => x.id === id)) throw new Failed(`панель не называет держателя ${first.callsign} с тикетом ${id}: ${JSON.stringify(row)}`);
+    return `держит ${first.callsign} · отказ taken у ${second.callsign} · на панели — с тикетом`;
   });
 
   await t.step("пинок роли будит её свободного работника; занятого не прерывает: побудка приходит после его хода", async () => {
@@ -64,6 +68,18 @@ await check(async (t) => {
     if (all[woke]?.tag?.kind !== "wake") throw new Failed(`побудка пришла не тегом вида wake: ${JSON.stringify(all[woke]?.tag)}`);
     if (!(start >= 0 && end > start && woke > end)) throw new Failed(`побудка вклинилась в идущий ход: ход ${start}…${end}, побудка на месте ${woke}`);
     return `${worker.callsign}: свободный разбужен · занятому побудка после хода (ход ${start}…${end}, побудка ${woke})`;
+  });
+
+  await t.step("сессию держателя убрали — тикет снова свободен, в хронологии строка службы «держатель ушёл»; на панели её строки нет", async () => {
+    await t.must("session.remove", { to: first.callsign });
+    await t.wait(`сессия ${first.callsign} убрана`, async () => !(await first.row()));
+    const got = (await t.must("board.get", { ticket: id })).ticket;
+    if (got.state !== "free" || got.holder) throw new Failed(`тикет ушедшего держателя не свободен: ${JSON.stringify({ state: got.state, holder: got.holder })}`);
+    const line = got.lines.filter((l) => l.sys && l.text.startsWith("держатель ушёл"));
+    if (line.length !== 1) throw new Failed(`строк «держатель ушёл» в хронологии — ${line.length}: ${JSON.stringify(got.lines.map((l) => l.text))}`);
+    const seen = (await t.must("panel.get", { project: PROJECT })).workers.filter((x) => x.callsign === first.callsign || x.tickets.some((y) => y.id === id));
+    if (seen.length) throw new Failed(`панель ещё показывает ушедшую сессию или её тикет: ${JSON.stringify(seen)}`);
+    return `${id} свободен · «${line[0].text}»`;
   });
 
   if (!t.lacks("clickhouse")) await t.step("событие «взял» стоит в истории флота: номер тикета, проект, доска и держатель", async () => {
