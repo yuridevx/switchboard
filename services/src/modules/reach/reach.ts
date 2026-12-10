@@ -357,10 +357,11 @@ export const reach: Module = {
       if (!i.endpoint.startsWith("https://") || !URL.canParse(i.endpoint)) throw new Refusal("bad_input", "в подписке нет https-адреса");
       if (!B64U.test(i.p256dh) || !B64U.test(i.auth) || unb64u(i.p256dh).length !== 65 || unb64u(i.auth).length !== 16) throw new Refusal("bad_input", "ключи подписки не того вида");
       const id = "wp" + (await sha256hex(i.endpoint)).slice(0, 20);
-      await db(ctx.env, ctx.fleet).run(
-        "INSERT OR REPLACE INTO devices (id, kind, person, label, at, kid, endpoint, p256dh, auth) VALUES (?, 'webpush', ?, ?, ?, ?, ?, ?, ?)",
-        id, ctx.who.person, i.label ?? null, Date.now(), ctx.who.kid, i.endpoint, i.p256dh, i.auth,
-      );
+      // у пропуска одна подписка: переподписка даёт браузеру новый адрес, прежняя запись того же пропуска заменяется новой
+      await db(ctx.env, ctx.fleet).batch([
+        ["DELETE FROM devices WHERE kind = 'webpush' AND person = ? AND kid = ?", ctx.who.person, ctx.who.kid],
+        ["INSERT OR REPLACE INTO devices (id, kind, person, label, at, kid, endpoint, p256dh, auth) VALUES (?, 'webpush', ?, ?, ?, ?, ?, ?, ?)", id, ctx.who.person, i.label ?? null, Date.now(), ctx.who.kid, i.endpoint, i.p256dh, i.auth],
+      ]);
       await changed(ctx, NAME);
       return { id };
     }),
