@@ -87,10 +87,10 @@ export function make(o: { /** адрес репозитория для git; те
   async function placeOf(project: string | undefined): Promise<Place> {
     if (!project) throw new Refusal("no_project", "память проекта есть у проекта: сессии с ключом memory нужен project");
     const got = await within(host.call(factoryGet, { project }), READ_MS, "служба фабрики не ответила в предел", host.clock).catch((e: Refusal) => {
-      throw e.word === "no_factory" ? new Refusal("no_memory", `у проекта ${project} нет адреса папки памяти: его называет определение проекта (factory_apply)`) : e;
+      throw e.word === "no_factory" ? new Refusal("no_memory_dir", `у проекта ${project} нет адреса папки памяти: его называет определение проекта (factory_apply)`) : e;
     });
     const [owner, name, ...rest] = (got.factory?.repo ?? "").split("/");
-    if (!owner || !name) throw new Refusal("no_memory", `у проекта ${project} нет адреса папки памяти: его называет определение проекта (factory_apply)`);
+    if (!owner || !name) throw new Refusal("no_memory_dir", `у проекта ${project} нет адреса папки памяти: его называет определение проекта (factory_apply)`);
     return { repo: `${owner}/${name}`, roots: [...new Set([FLEET, rest.join("/")])] };
   }
 
@@ -173,13 +173,19 @@ export function make(o: { /** адрес репозитория для git; те
     if (got.at === g.at) return;
     const diff = await changed(c, g.roots, g.at, got.at, host.signal);
     const was = diff.map((d) => ({ root: d.root, ...folder(d.was) })), now = diff.map((d) => ({ root: d.root, ...folder(d.now) }));
-    const text = memoryChanged({ was: was.flatMap((f) => from(f.root, f.records)), now: now.flatMap((f) => from(f.root, f.records)), ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}) });
+    const own = host.harness(s.spec.key) === CLAUDE_HARNESS;
+    const all = (fs: typeof was, kind: "records" | "skills") => fs.flatMap((f) => from(f.root, f[kind]));
+    const text = memoryChanged({
+      was: all(was, "records"), now: all(now, "records"), ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}),
+      // скилы строками — только харнесу, который своих скилов из папки не берёт
+      ...(own ? {} : { skills: { was: all(was, "skills"), now: all(now, "skills") } }),
+    });
     s.store<Given>().set({ ...g, at: got.at });
     if (text) put(s, text, false);
     host.log.info("memory", { callsign: s.callsign, why: "changed", from: g.at, at: got.at, told: !!text });
     // скилы Claude Code берёт из папки копии сам: изменились — «перечитать плагины»
     const skills = (fs: typeof was) => JSON.stringify(fs.map((f) => f.skills));
-    if (host.harness(s.spec.key) === CLAUDE_HARNESS && skills(was) !== skills(now)) void host.call(sessionCall, { to: s.callsign, method: "reload" }).catch(warn(s, "скилы памяти обновились, сессия не перечитала"));
+    if (own && skills(was) !== skills(now)) void host.call(sessionCall, { to: s.callsign, method: "reload" }).catch(warn(s, "скилы памяти обновились, сессия не перечитала"));
   }
 
   /** Сигнал о ветке: живые сессии на памяти этого репозитория (не назван — любого) получают правки по очереди клона. */

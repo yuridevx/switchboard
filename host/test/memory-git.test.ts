@@ -197,6 +197,40 @@ describe("скилы памяти", () => {
     const text = (st!.agy(CS).prompts[0]!.prompt[0] as unknown as { resource: { text: string } }).resource.text;
     expect(text).toContain("## Скилы\n- report — Когда пишешь итог выкладки (файл fleet/skills/report/SKILL.md)");
   });
+
+  it("«память изменилась» со скилами: agy получает строки «Новый скил» и «Скил изменён»", async () => {
+    const skill = (name: string, about: string, body: string) => `---\nname: ${name}\ndescription: ${about}\n---\n${body}\n`;
+    const files = { "fleet/skills/report/SKILL.md": skill("report", "Когда пишешь итог выкладки", "Порядок отчёта и число."), "fleet/skills/triage/SKILL.md": skill("triage", "Когда пришёл красный эталон", "Найти кадр.") };
+    await fleet();
+    const { s } = await open(GEMINI);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "agy готов");
+    await tell("привет");
+    await until(() => st!.agy(CS).prompts.length === 1, "ход у agy");
+    st!.agy(CS).end();
+    await until(() => s.state === "idle", "ход у agy кончен");
+    push(files);
+    changed();
+    await until(() => told("changed").length === 1, "правки ветки получены");
+    expect(told("changed")[0]).toMatchObject({ told: true });
+    await tell("что нового?");
+    await until(() => st!.agy(CS).prompts.length === 2, "второй ход у agy");
+    const text = (st!.agy(CS).prompts[1]!.prompt[0] as unknown as { resource: { text: string } }).resource.text;
+    expect(text).toBe(`<fleet kind="memory">\nПамять проекта изменилась:\n- Скил изменён: report — Когда пишешь итог выкладки (файл fleet/skills/report/SKILL.md)\n- Новый скил: triage — Когда пришёл красный эталон (файл fleet/skills/triage/SKILL.md)\n</fleet>\n${END}`);
+  });
+
+  it("«память изменилась» со скилами у Claude Code: вложения нет, позван reloadPlugins", async () => {
+    await fleet();
+    const { q } = await open(CLAUDE);
+    await said("привет");
+    await st!.turn(CS);
+    let reloads = 0;
+    (q as unknown as Record<string, unknown>).reloadPlugins = async () => (reloads++, {});
+    push({ "fleet/skills/triage/SKILL.md": "---\nname: triage\ndescription: Когда пришёл красный эталон\n---\nНайти кадр.\n" });
+    changed();
+    await until(() => reloads === 1, "плагины перечитаны");
+    expect(told("changed")[0]).toMatchObject({ told: false });
+    expect(await said("а теперь?")).toEqual([{ type: "text", text: "а теперь?" }]);
+  });
 });
 
 describe("после сжатия и когда ветка ушла вперёд", () => {
@@ -264,7 +298,7 @@ describe("ключ, проект и копия", () => {
   it("ключ без проекта и у проекта без адреса папки — отказ словами: при открытии и при правке", async () => {
     await fleet();
     expect(await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, memory: true, ...CLAUDE } }, PULT)).toMatchObject({ ok: false, error: "no_project" });
-    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, project: "bare", memory: true, ...CLAUDE } }, PULT)).toMatchObject({ ok: false, error: "no_memory", why: expect.stringContaining("нет адреса папки памяти") });
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, project: "bare", memory: true, ...CLAUDE } }, PULT)).toMatchObject({ ok: false, error: "no_memory_dir", why: expect.stringContaining("нет адреса папки памяти") });
     expect(st!.kernel.sessions.size).toBe(0);
     // сессия на прежнем пути без проекта: ключ не ставится
     await st!.open("site", CLAUDE, PULT);

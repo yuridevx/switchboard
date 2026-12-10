@@ -1,7 +1,7 @@
 // Живая проверка «Память проекта» во флоте в коробке: node tools/fleet/live-memory-git.mjs [флот] [устройство] [машина]
 // Поток между частями. Сессия с ключом memory работает на памяти проекта — папке в git: адрес папки компьютер сессии берёт у службы
 // фабрики (определение проекта), вход в git — токеном приложения GitHub флота, клон и рабочая копия — на его диске. Память целиком
-// приходит модели вложением перед первым сообщением; вложение, положенное посреди идущего хода, модель видит до конца этого хода.
+// приходит модели вложением перед первым сообщением; скилы папки памяти Claude Code берёт сам — папка идёт ему плагином; вложение, положенное посреди идущего хода, модель видит до конца этого хода.
 // Определение проекта и его память — в репозитории кусочков коробки (tools/box/docs.mjs, tools/box/github.mjs).
 import { FOLDER, PROJECT, TAG } from "../box/docs.mjs";
 import { MEMORY, REPO } from "../box/github.mjs";
@@ -27,6 +27,14 @@ await check(async (t) => {
     const rule = await s.turn(script(say("{в контексте Общая инструкция флота}")));
     if (!rule.has(MEMORY.fleet)) throw new Failed("инструкции общей папки флота в контексте модели нет");
     return `${s.callsign} · коммит ${String(line.at).slice(0, 7)}`;
+  });
+
+  await t.step("скил из общей папки памяти — в списке скилов процесса Claude Code: папка идёт плагином без манифеста", async () => {
+    // список называет сам харнес (supportedCommands), а не текст ответа модели
+    const commands = await t.must("session.call", { to: s.callsign, method: "commands" });
+    const k = commands.find((c) => c.name === MEMORY.skill || c.name.endsWith(":" + MEMORY.skill));
+    if (!k) throw new Failed(`скила ${MEMORY.skill} в списке харнеса нет: ${commands.map((c) => c.name).join(", ").slice(0, 400)}`);
+    return k.name;
   });
 
   await t.step("вложение посреди идущего хода: память, положенная, пока ход стоит на шаге, видна модели до конца этого хода", async () => {
