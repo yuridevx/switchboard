@@ -374,11 +374,15 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   // адрес документа в ленте открывает «Документы» проекта сессии: документ слева, эта сессия — справа; место ленты запоминается
   const go = useNavigate();
   const project = s.spec.project;
-  const openAddr = useMemo(() => (project ? (addr: string, link: Element) => {
+  // позывной в ленте открывает разговор той сессии; место этой ленты запоминается так же
+  const openAddr = useMemo(() => (addr: string, link: Element) => {
+    const call = addr.includes("@");
+    if (!call && !project) return;
     const el = box.current, row = link.closest<HTMLElement>("[data-row]");
     if (!slot && el && row) leftAt.set(s.callsign, { row: row.dataset.row!, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top });
-    go(docsPath(project, addr), { state: { chat: s.callsign } satisfies FromFeed });
-  } : null), [project, s.callsign, slot, go]);
+    if (call) go(`/work/${addr}`);
+    else go(docsPath(project!, addr), { state: { chat: s.callsign } satisfies FromFeed });
+  }, [project, s.callsign, slot, go]);
   const items = useMemo(() => (focus ? focused(talk.view) : talk.view.rows), [focus, talk.view]);
   const toLast = () => {
     const el = box.current;

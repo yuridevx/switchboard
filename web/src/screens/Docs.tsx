@@ -629,7 +629,7 @@ export function Docs() {
         page.current?.({ sb: "fresh" });
       })(),
       toPlace: (place) => go(place ? `${base}/at/${place}` : `${base}/at`),
-      toAddr: (addr) => go(docsPath(pick ?? "", addr)),
+      toAddr: (addr) => go(addr.includes("@") ? `/work/${addr}` : docsPath(pick ?? "", addr)),
       toPage: (id, among, sel, rev) => go(`${base}/page/${id}`, among || sel || rev ? { state: { among, sel, rev } } : undefined),
       toTag: (x) => go(`${base}/tag/${encodeURIComponent(x)}`),
       toTalk: (session) => { if (session !== chat) setPicked(session); },

@@ -2,6 +2,7 @@
 // Живой ответ идёт с кареткой, размышление сворачивается, своё сообщение показывает свой статус.
 import { CopyButton, Text } from "@mantine/core";
 import {
+  IconChevronRight,
   IconAlertTriangle, IconAnchor, IconArchive, IconBell, IconBolt, IconBook, IconBrain, IconCalendarClock, IconCheck, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
   IconGitBranch, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld, IconX,
 } from "@tabler/icons-react";
@@ -15,6 +16,8 @@ import { fleetTool } from "@sb/protocol";
 import { Attachment, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, showKind, SvgView } from "./html.tsx";
 import "./session.css";
+import { Lamp } from "../common.tsx";
+import { useFleet } from "../store/fleet.ts";
 
 /** Отрисованный Markdown: грузится по первому показу. */
 export const Markdown = lazy(() => import("./Markdown.tsx"));
@@ -219,6 +222,23 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
   );
 }
 
+const OPENED_STATE: Record<string, string> = { busy: "работает", starting: "запускается", idle: "свободна", waiting: "ждёт вас", failed: "сбой", stopped: "стоит", stopping: "останавливается" };
+/** Сессия, которую открыл этот ход: карточка с её нынешним состоянием из картины флота и переходом в её разговор. Позывной — из ответа машины; сессии уже нет — карточка говорит это и не ведёт никуда. */
+function Opened({ call }: { call: Tool }) {
+  const spec = call.input?.spec as { name?: string } | undefined;
+  const callsign = /[a-z0-9][a-z0-9-]*@[a-z0-9][a-z0-9-]*/.exec(call.result?.text ?? "")?.[0] ?? `${spec?.name ?? ""}${String(call.input?.to ?? "")}`;
+  const s = useFleet((f) => f.sessions[callsign]);
+  const offline = useFleet((f) => f.machines[callsign.slice(callsign.indexOf("@") + 1)]?.online === false);
+  const body = (
+    <>
+      {s ? <Lamp state={s.state} offline={offline} /> : <span className="st" />}
+      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${s.ask ? "ждёт вас" : OPENED_STATE[s.state] ?? s.state}${s.doing ? ` · ${s.doing}` : ""}` : " · сессии уже нет"}</span></span>
+      {s && <span className="opened-go">Открыть <IconChevronRight size={14} /></span>}
+    </>
+  );
+  return s ? <a className="opened" href={`#/work/${callsign}`} aria-label={`Открыть сессию ${callsign}`}>{body}</a> : <div className="opened gone">{body}</div>;
+}
+
 /** Подряд идущие вызовы — одной стопкой; длинная стопка свёрнута до последних трёх. */
 function ToolStack({ ids, view }: { ids: string[]; view: View }) {
   const [all, setAll] = useState(false);
@@ -258,6 +278,7 @@ function Reply({ parts, view, row }: { parts: Part[]; view: View; /** ключ �
       // отправленный файл — содержимое для человека: стоит в ленте сам, а не строкой в стопке вызовов
       const sent = fleetTool(view.tools[p.id]?.name);
       if (sent === "file_send") (flush(), out.push(<Sent key={"f" + out.length} call={view.tools[p.id]!} md={(t) => <Md text={t} />} />));
+      else if (sent === "session_open" && view.tools[p.id]!.result && !view.tools[p.id]!.result!.error) (flush(), out.push(<Opened key={"f" + out.length} call={view.tools[p.id]!} />));
       else if (sent === "site_publish") (flush(), out.push(<Site key={"f" + out.length} call={view.tools[p.id]!} />));
       else stack.push(p.id);
       continue;

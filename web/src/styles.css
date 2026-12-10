@@ -273,3 +273,11 @@ button.stat { cursor: pointer; }
 .steppage > .pane-head h1 { flex: 1; }
 .stepbody { max-width: 720px; margin-inline: auto; display: flex; flex-direction: column; gap: 12px; }
 .stepbody.wide { max-width: 1180px; }
+
+/* поиск по списку и неймспейсы внутри проекта */
+.findbar { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.findbar .n, .grp.sp .n { color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.pane.list .grp.sp { padding: 4px 12px 0 14px; min-height: 24px; text-transform: none; letter-spacing: 0; font-size: 12.5px; }
+.grp.sp .grp-name { gap: 4px; }
+.space { margin-left: 14px; border-left: 1px solid var(--line); }
+.pane.list .space .grp.sp { padding-left: 4px; }

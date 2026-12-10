@@ -3,7 +3,7 @@ import { peopleList, projectRemove, projectSet, sessionUpdate, type SessionRow }
 import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, Popover, SegmentedControl, Stack, Switch, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
-import { IconAdjustmentsHorizontal, IconCheck, IconChevronDown, IconChevronRight, IconDots, IconFilter, IconPencil, IconPin, IconPinFilled, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal, IconCheck, IconChevronDown, IconChevronRight, IconDots, IconFilter, IconPencil, IconPin, IconPinFilled, IconPlus, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
@@ -14,7 +14,7 @@ import { Sortable } from "../lib/Sortable.tsx";
 import { getLocal, useLocal } from "../lib/local.ts";
 import { clampSplit, useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
-import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, projectOf, reorder, rowsOf, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
+import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, projectOf, found, reorder, rowsOf, shortCall, spacesOf, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
 import { Conversation, pairKey, type Side } from "../session/index.ts";
 import { isMine, machineOfCall, useFleet } from "../store/fleet.ts";
 
@@ -95,6 +95,12 @@ export function Work() {
   // «Вид списка»: по чему группировать и ставить ли дочерние под родителем — помнит устройство
   const [groupBy, setGroupBy] = useLocal<"project" | "machine">("work.group", "project");
   const [nested, setNested] = useLocal("work.nested", true);
+  // неймспейсы: строки проекта собраны по первому слову позывного — помнит устройство
+  const [spaced, setSpaced] = useLocal("work.spaces", true);
+  // поиск по названию и позывному: идёт по всем сессиям, мимо фильтра и свёрнутого
+  const [q, setQ] = useState("");
+  const find = useRef<HTMLInputElement>(null);
+  const asked = q.trim();
   // состав строки списка: что в ней показывать — помнит устройство
   const [parts, setParts] = useLocal<RowParts>("work.row", ROW_PARTS);
   // последняя сессия, с которой человек работал, и ширина списка — помнит устройство
@@ -111,12 +117,22 @@ export function Work() {
   const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0]!;
   // доска — вид широкого экрана: на телефоне те же сессии идут списком
   const board = wide && !callsign && view === "board";
-  const rows = useMemo(() => rowsOf(picture, filter, pins, order), [picture.sessions, picture.you, filter, pins.join(), order.join()]);
+  const rows = useMemo(() => (asked ? rowsOf(picture, BUILTIN[1]!, pins, order).filter((s) => found(s, asked)) : rowsOf(picture, filter, pins, order)), [picture.sessions, picture.you, filter, pins.join(), order.join(), asked]);
   const names = Object.fromEntries((people.data?.projects ?? []).map((p) => [p.id, p.name]));
   const groups = useMemo(() => (groupBy === "machine" ? groupsByMachine(rows) : groupsOf(picture, rows, projectOrder, names)), [rows, projectOrder.join(), people.data, groupBy]); // eslint-disable-line react-hooks/exhaustive-deps
   // строки группы деревом: пара — одной строкой, дочерние — под родителем; свёрнутый родитель держит своих потомков в своей строке
-  const trees = useMemo(() => new Map(groups.map((g) => [g.project, treeOf(picture, g.rows, nested, closed)])), [groups, nested, closed.join()]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = groups.flatMap((g) => (closed.includes(g.project) ? [] : trees.get(g.project)!));
+  const trees = useMemo(() => new Map(groups.map((g) => [g.project, treeOf(picture, g.rows, nested, asked ? [] : closed)])), [groups, nested, closed.join(), asked]); // eslint-disable-line react-hooks/exhaustive-deps
+  // раскладка проекта: закреплённые сверху, дальше неймспейсы по алфавиту, одиночки — строками в конце. Ветка (корень и его дочерние) идёт целиком в неймспейс корня.
+  const layouts = useMemo(() => new Map(groups.map((g) => {
+    const blocks: TreeRow[][] = [];
+    for (const r of trees.get(g.project)!) r.depth ? blocks.at(-1)!.push(r) : blocks.push([r]);
+    const top = blocks.filter((b) => pins.includes(b[0]!.s.callsign));
+    // в поиске неймспейсов нет: найденное идёт одним списком с полными позывными
+    const { head, spaces, rest } = spaced && !asked && groupBy === "project" ? spacesOf(blocks.filter((b) => !top.includes(b)), (b) => b[0]!.s.callsign) : { head: "", spaces: [], rest: blocks.filter((b) => !top.includes(b)) };
+    return [g.project, { head, top: top.flat(), spaces: spaces.map((sp) => ({ ...sp, id: `${g.project}/${sp.prefix}`, rows: sp.items.flat() })), rest: rest.flat() }];
+  })), [trees, spaced, groupBy, pins.join(), asked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const isShut = (id: string) => !asked && closed.includes(id);
+  const shown = groups.flatMap((g) => { const l = layouts.get(g.project)!; return isShut(g.project) ? [] : [...l.top, ...l.spaces.flatMap((sp) => (isShut(sp.id) ? [] : sp.rows)), ...l.rest]; });
   const flat = shown.map((r) => r.s.callsign);
   // строка, в которой стоит открытая сессия: своя, строка ведущего или строка свёрнутого родителя
   const held = callsign ? holderOf(shown, callsign) : undefined;
@@ -142,7 +158,7 @@ export function Work() {
     const next = flat[Math.max(0, Math.min(flat.length - 1, at + d))];
     if (next) open(next);
   };
-  useHotkeys([["j", () => move(1)], ["k", () => move(-1)]]);
+  useHotkeys([["j", () => move(1)], ["k", () => move(-1)], ["/", () => find.current?.focus()]]);
   // открытая сессия видна в списке: прокрутка к её строке
   useEffect(() => {
     if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" });
@@ -188,6 +204,7 @@ export function Work() {
               <Stack gap="xs">
                 {wide && <SegmentedControl size="xs" fullWidth value={view} onChange={(v) => (setView(v as "list" | "board"), callsign && v === "board" && go("/work"))} data={[{ value: "list", label: "Список" }, { value: "board", label: "Доска" }]} aria-label="Вид" />}
                 <SegmentedControl size="xs" fullWidth value={groupBy} onChange={(v) => setGroupBy(v as "project" | "machine")} data={[{ value: "project", label: "По проектам" }, { value: "machine", label: "По машинам" }]} aria-label="Группы" />
+                <Switch size="xs" label="Неймспейсы" checked={spaced} onChange={(e) => setSpaced(e.currentTarget.checked)} />
                 <Switch size="xs" label="Дочерние под родителем" checked={nested} onChange={(e) => setNested(e.currentTarget.checked)} />
                 <Switch size="xs" label="Позывной и владелец" checked={parts.call} onChange={(e) => setParts({ ...parts, call: e.currentTarget.checked })} />
                 <Switch size="xs" label="Чем занята" checked={parts.doing} onChange={(e) => setParts({ ...parts, doing: e.currentTarget.checked })} />
@@ -196,6 +213,13 @@ export function Work() {
             </Popover.Dropdown>
           </Popover>
         </div>
+        {!board && (
+          <div className="findbar">
+            <TextInput ref={find} size="xs" aria-label="Поиск сессии" placeholder="Название или позывной" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => setQ(e.currentTarget.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && flat[0]) open(flat[0]); if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } }}
+              rightSection={asked ? <><span className="n">{rows.length}</span><ActionIcon size="xs" variant="subtle" aria-label="Сбросить поиск" onClick={() => setQ("")}><IconX size={13} /></ActionIcon></> : null} rightSectionWidth={asked ? 56 : undefined} />
+          </div>
+        )}
         {board ? (
           <div className="board scroll">
             {STATE_GROUPS.map(([id, word, st]) => (
@@ -216,10 +240,11 @@ export function Work() {
           </div>
         ) : (
           <div className="scroll dragbox" ref={box}>
-            {!rows.length && <div className="hole" style={{ height: "60%" }}>Сессий нет. Клавиша N открывает новую.</div>}
+            {!rows.length && <div className="hole" style={{ height: "60%" }}>{asked ? "Ничего не найдено." : "Сессий нет. Клавиша N открывает новую."}</div>}
             {drag.line !== null && <div className="dragline" style={{ top: drag.line }} />}
             {groups.map((g, gi) => {
-              const shut = closed.includes(g.project);
+              const shut = isShut(g.project);
+              const l = layouts.get(g.project)!;
               const real = g.project !== NO_PROJECT && groupBy === "project";
               return (
                 <div key={g.project} data-drop-group={g.project}>
@@ -246,7 +271,17 @@ export function Work() {
                       )}
                     </span>
                   </div>
-                  {!shut && trees.get(g.project)!.map(({ s, depth, wing, kids, folded }) => {
+                  {!shut && [{ id: "", space: "", prefix: "", rows: l.top }, ...l.spaces, { id: "", space: "", prefix: "", rows: l.rest }].map((sp, si) => <div key={sp.id || si} className={sp.id ? "space" : undefined}>
+                  {sp.id && (
+                    <div className="grp sp">
+                      <button type="button" className="grp-name" aria-expanded={!isShut(sp.id)} onClick={() => toggle(sp.id)}>
+                        {isShut(sp.id) ? <IconChevronRight size={13} /> : <IconChevronDown size={13} />}<span className="trunc mono">{sp.space}</span><span className="n">{sp.rows.length}</span>
+                      </button>
+                      {isShut(sp.id) && lamps(sp.rows.map((r) => r.s))}
+                      <span className="grp-acts"><Tooltip label="Новая сессия в неймспейсе"><ActionIcon size="xs" variant="subtle" aria-label={`Новая сессия: ${sp.prefix}`} onClick={() => go(newPath({ project: g.project, name: sp.prefix + "-" }))}><IconPlus size={13} /></ActionIcon></Tooltip></span>
+                    </div>
+                  )}
+                  {!(sp.id && isShut(sp.id)) && sp.rows.map(({ s, depth, wing, kids, folded }) => {
                     const pinned = pins.includes(s.callsign);
                     const mine = isMine(picture, s);
                     return (
@@ -257,7 +292,7 @@ export function Work() {
                             {folded ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                           </button>
                         )}
-                        <SessionLine s={s} depth={depth} wing={wing} lamps={folded && lamps(folded)} parts={parts} why={whyMine(picture, s, pins)} selected={s.callsign === held} onPick={() => open(s.callsign)} sub={<>
+                        <SessionLine s={s} depth={depth} wing={wing} call={shortCall(s.callsign, l.head)} lamps={folded && lamps(folded)} parts={parts} why={whyMine(picture, s, pins)} selected={s.callsign === held} onPick={() => open(s.callsign)} sub={<>
                           {askLine(s) ? <> · {askLine(s)}</> : s.state === "failed" ? <> · {s.error ?? "сбой"}</> : null}
                           {!mine && <> <span className="chip">{personWord(s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : s.by)}</span></>}
                           {(s.spec.pieces?.length ?? 0) > 1 && <> <span className="chip mono">{s.spec.pieces!.join(" + ")}</span></>}
@@ -273,6 +308,7 @@ export function Work() {
                       </div>
                     );
                   })}
+                  </div>)}
                 </div>
               );
             })}

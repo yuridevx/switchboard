@@ -58,7 +58,7 @@ export function createMock(o: MockOptions = {}) {
 
   /* ===== Люди, проекты, машины ===== */
   const people: PersonRow[] = [
-    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research", "bot", "sb"], at: T - 40 * DAY },
+    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research", "bot", "sb", "farm"], at: T - 40 * DAY },
     { person: ANYA, name: "Аня", admin: false, projects: ["site"], at: T - 21 * DAY },
     { person: OLEG, name: "Олег", admin: false, projects: ["infra"], at: T - 9 * DAY },
   ];
@@ -68,6 +68,7 @@ export function createMock(o: MockOptions = {}) {
     { id: "research", name: "Исследования", members: [ME] },
     { id: "bot", name: "Бот", members: [ME] },
     { id: "sb", name: "Switchboard", members: [ME] },
+    { id: "farm", name: "POE2", members: [ME] },
   ];
   const machines: Record<string, MachineRow> = {
     laptop: { name: "laptop", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "Windows 11", keeper: true },
@@ -160,6 +161,24 @@ export function createMock(o: MockOptions = {}) {
   add(row("coders@server", "busy", "infra", { title: "Кодер служб", doing: "Правит src/entrance.ts", last: T - 1 * MIN, pieces: ["base", "ops"] }));
   add(row("coders-2@server", "busy", "infra", { title: "Кодер служб", doing: "Гоняет проверки архива", last: T - 2 * MIN, pieces: ["base", "ops"] }));
   add(row("coders-3@server", "busy", "infra", { title: "Кодер служб", doing: "Пишет скрипт обновления", last: T - 1 * MIN, pieces: ["base", "ops"] }));
+  // большой проект с неймспейсами в позывных: ферма и разработка Switchboard — имена по образцу живого флота
+  const big = (c: string, st: "b" | "i" | "w", project: string, title: string, r: Parameters<typeof row>[3] = {}) => add(row(`${c}@server`, st === "b" ? "busy" : st === "w" ? "waiting" : "idle", project, { title, cwd: project === "farm" ? "~/projects/poe2" : "~/switchboard", last: T - (st === "b" ? 1 : 30 + ((c.length * 37) % 400)) * MIN, ...(st === "b" ? { doing: ["гоняет прогон на акте 1", "читает журнал боя", "сводит правку в общую ветку", "ждёт конца прогона"][c.length % 4]! } : {}), ...(st === "w" ? { ask: ask({ kind: "question", title: "Выбор", text: "Какой вариант берём?", tool: "AskUserQuestion", options: [{ label: "Первый" }, { label: "Второй" }] }, 4) } : {}), ...r }));
+  ([["own-boss", "i", "Хозяин: бой с боссом"], ["own-crowd", "b", "Хозяин: бой с толпой"], ["own-power", "i", "Хозяин: сила героя"], ["own-measure", "i", "Хозяин: мера и журнал"], ["own-marks", "i", "Хозяин: разметка ударов"], ["own-route", "b", "Хозяин: маршрут акта"], ["own-move", "i", "Хозяин: движение"], ["own-perf", "i", "Хозяин: производительность"],
+    ["judge-boss", "i", "Судья встреч: бой с боссом"], ["judge-boss-neon", "i", "Судья встреч: бой с боссом"], ["judge-build-opus", "i", "Судья билда"], ["judge-build-neon", "i", "Судья билда"], ["judge-crowd", "i", "Судья встреч: толпа"], ["judge-marker", "i", "Судья-разметчик опасностей"], ["judge-path-neon", "i", "Судья пути героя"], ["judge-path-opus", "b", "Судья пути героя"], ["judge-route", "i", "Судья встреч: маршрут"], ["judge-town-neon", "i", "Судья встреч: город и лут"], ["judge-town-opus", "b", "Судья встреч: город и лут"],
+    ["job", "b", "Дело: привязка силы"], ["job-2", "b", "Дело: исполнитель команд"], ["job-3", "b", "Дело: тесты базы"], ["job-4", "b", "Дело: память окна"], ["job-5", "i", "Дело: свободна"], ["job-6", "i", "Дело: свободна"], ["job-7", "i", "Дело: свободна"], ["job-8", "i", "Дело: свободна"], ["job-perf", "b", "Дело: такт бота"], ["job-perf-2", "i", "Дело: возраст кадра"],
+    ["delo", "i", "Левелинг"], ["delo-2", "i", "Окно дела: беда владельца"], ["delo-3", "i", "Окно дела: задание"], ["delo-gems", "w", "Окно дела: лишние камни"], ["delo-act1-full", "i", "Окно дела: акт 1 целиком"],
+    ["duty", "i", "Дежурная: бот не идёт дальше"], ["duty-2", "i", "Дежурная: бот не идёт дальше"], ["duty-3", "i", "Дежурная: бот не идёт дальше"],
+    ["tester", "i", "Испытатель: мера и журнал"], ["tester-2", "i", "Испытатель: мера и журнал"], ["tester-3", "i", "Независимый испытатель"],
+    ["cdesign-astra", "i", "Старейшина дизайна"], ["cdesign-neon", "i", "Старейшина дизайна"], ["cdesign-opus", "i", "Старейшина дизайна"],
+    ["chat-tokens", "i", "Разговор: расход подписки"], ["chat-chewbacca", "i", "Разговор с Чубакой"], ["op-1", "b", "Оператор окна показа"], ["op-2", "i", "Оператор стенда"],
+    ["cto", "i", "Оркестратор хозяев"], ["cto-chat", "i", "СТО, разговор с владельцем"], ["arch", "i", "Архитектор кода"], ["critic", "i", "Критик вне команды"], ["fight-ctl", "b", "Контроллер боя"], ["done-check", "i", "Проверка «сдал»"],
+  ] as const).forEach(([c, st, t]) => big(`poe2-${c}`, st, "farm", t));
+  ([["code", "i", "code · кодер: задачи по тикетам"], ["code-2", "b", "code · кодер: задачи по тикетам"], ["code-dev", "b", "code · разработчик: прод и дев-флот"], ["code-triage", "i", "code · разбор: находки линий"], ["code-design-list", "i", "code · дизайнер: список сессий"], ["code-design-plan", "i", "code · дизайнер: план аккаунтов"], ["code-design-bills", "w", "code · дизайнер: счета из почты"],
+    ["vizmem", "i", "vizmem · разговор с владельцем"], ["vizmem-lead", "i", "vizmem · ведущий: очередь и вопросы"], ["vizmem-analyst", "b", "vizmem · аналитик: замеры вызовов"], ["vizmem-check", "i", "vizmem · проверяющий: рисунок секции"], ["retro", "i", "Ретро недели"],
+  ] as const).forEach(([c, st, t]) => big(c, st, "sb", t));
+  sessions["poe2-chat-chewbacca@server"]!.spec.parent = "poe2-cto-chat@server";
+  sessions["poe2-judge-build-opus@server"]!.spec.parent = "poe2-cto-chat@server";
+
 
   /* ===== Разговоры ===== */
   /** Разговор сессии записями: место записи — её номер по порядку, как у ядра Host. Откат и очистка записей не убирают — их скрывает отметка. */
@@ -189,6 +208,11 @@ export function createMock(o: MockOptions = {}) {
     if (watched.has(c)) for (const w of watchers) if (w.machine === machineOf(c)) w.on({ type: "session.events", callsign: c, seq: talk(c).length, events });
     return events;
   };
+  // ход, который открыл сессии: карточки открытых сессий и позывные-ссылки в ответе
+  emit("poe2-cto-chat@server", [say("Разберись, почему герой застревает у босса, и собери судей билда.", T - 50 * MIN),
+    reply([text("Открываю судью билда и разговор с человеком проекта."), use("so1", "mcp__fleet__session_open", "other", { to: "@server", spec: { name: "poe2-judge-build-opus" }, prompt: "Суди исполнение записи билда." }), use("so2", "mcp__fleet__session_open", "other", { to: "@server", spec: { name: "poe2-chat-chewbacca" }, prompt: "Веди разговор." }), use("so3", "mcp__fleet__session_open", "other", { to: "@server", spec: { name: "poe2-probe" }, prompt: "Разовая проба." })], T - 49 * MIN),
+    got("so1", JSON.stringify({ callsign: "poe2-judge-build-opus@server" }), T - 49 * MIN), got("so2", JSON.stringify({ callsign: "poe2-chat-chewbacca@server" }), T - 49 * MIN), got("so3", JSON.stringify({ callsign: "poe2-probe@server" }), T - 49 * MIN),
+    reply([text("Застревание у босса ведёт poe2-own-boss@server, прогон сейчас гоняет `poe2-judge-path-opus@server`.\n\nВыбор по лишним камням ждёт вас у poe2-delo-gems@server. Разовой пробы poe2-probe@server уже нет.")], T - 40 * MIN), done(T - 40 * MIN, 540_000)]);
   emit("site@laptop", [...siteTurn(T - 3 * HOUR, "Шапка ломается на телефоне: меню вылезает за край. Почини и приложи снимки."), say("Теперь то же для подвала: ссылки должны складываться в столбик.", T - 2 * MIN)]);
   emit("site-tests@laptop", [...shortTurn(T - 40 * MIN, "Подними тестовый стенд из свежей сборки.", "Стенд поднят на сборке 412. Адрес — `https://stand.example.com`."), say("Выложи на него сайт.", T - 7 * MIN), reply([text("Перед выкладкой уточню ветку.")], T - 6 * MIN)]);
   emit("docs@laptop", [...showTurn(T - 3 * HOUR, "docs@laptop", "Покажи, как страница получает файл с машины, и время ответа за сутки."), ...shortTurn(T - 2 * HOUR, "Что у нас написано про откат сборки?", "В разделе «Выпуски» одна строка: откат делается той же командой с прежним номером. Примера нет."), ...siteTurn(T - 50 * MIN, "Допиши раздел про выкладку: шаги, откат, пример команды.").slice(0, 1),
@@ -425,7 +449,7 @@ export function createMock(o: MockOptions = {}) {
   ] as const).map(([msg, machine, agoMs, session, account, text]) => ({ at: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(session ? { session } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), text }));
   // режим канала сменил человек: строка службы ключей, значок — новый режим
   moves.push({ at: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", text: `work · обычные: первым · ${ME}` });
-  const prefs: Record<string, unknown> = { pins: ["site@laptop"], view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
+  const prefs: Record<string, unknown> = { pins: ["site@laptop"], projects: ["farm", "sb"], view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
   const ledger: LedgerEvent[] = [
     ["builds.deployed", "pult" + ME, undefined, "Сборка 412 назначена флоту", 3 * HOUR], ["host.updated", "@laptop", "laptop", "Host 411 → 412", 3 * HOUR - 2 * MIN], ["host.updated", "@server", "server", "Host 411 → 412", 3 * HOUR - 3 * MIN],
     ["machine.left", "@base2", "base2", "Машина ушла со связи", 3 * HOUR], ["session.failed", "@laptop", "laptop", "hotfix@laptop: процесс claude дважды вышел до готовности", 50 * MIN],

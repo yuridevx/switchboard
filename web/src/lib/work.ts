@@ -130,3 +130,32 @@ export function groupsByMachine(rows: SessionRow[]): Array<{ project: string; na
   }
   return [...by].map(([m, list]) => ({ project: "@" + m, name: m, rows: list })).sort((a, b) => a.name.localeCompare(b.name, "ru"));
 }
+
+/** Неймспейс сессии — первое слово её позывного: имя пишется словами через дефис, первое слово — чьё это дело (правило имён проекта).
+ *  Слово, общее всем именам списка, пропускается: в проекте, где все позывные начинаются с его имени, неймспейс — следующее слово.
+ *  Неймспейсом строки собирает слово, которое стоит у двух и больше; одиночки остаются строками без группы. Своей записи у неймспейса нет: он читается из позывного. */
+export function spacesOf<T>(items: T[], call: (x: T) => string): { /** общее начало имён, которое пропущено */ head: string; spaces: Array<{ space: string; prefix: string; items: T[] }>; rest: T[] } {
+  const words = new Map(items.map((x) => [x, call(x).slice(0, call(x).indexOf("@")).split("-")]));
+  let d = 0;
+  while (items.length > 1 && items.every((x) => words.get(x)!.length > d + 1 && words.get(x)![d] === words.get(items[0]!)![d])) d++;
+  const by = new Map<string, T[]>();
+  for (const x of items) {
+    const w = words.get(x)![d]!;
+    (by.get(w) ?? (by.set(w, []), by.get(w)!)).push(x);
+  }
+  const head = d ? words.get(items[0]!)!.slice(0, d).join("-") + "-" : "";
+  return {
+    head,
+    spaces: [...by].filter(([, list]) => list.length > 1).map(([space, list]) => ({ space, prefix: head + space, items: list })).sort((a, b) => a.space.localeCompare(b.space)),
+    rest: items.filter((x) => by.get(words.get(x)![d]!)!.length < 2),
+  };
+}
+
+/** Позывной в строке проекта: без начала, общего всем его именам, — оно ничего не различает. */
+export const shortCall = (callsign: string, head: string): string => (head && callsign.startsWith(head) ? callsign.slice(head.length) : callsign);
+
+/** Поиск по списку: каждое слово запроса есть в названии или в позывном. */
+export function found(s: SessionRow, q: string): boolean {
+  const hay = `${s.title ?? ""} ${s.callsign}`.toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
