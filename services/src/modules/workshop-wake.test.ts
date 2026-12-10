@@ -112,6 +112,56 @@ describe("мастерская: работники ролей", () => {
   });
 });
 
+// чьё: находка совета о выкладке (GPT Astra) и решение дизайна мастерской: работник роли — сессия с позывным работника И проектом этой
+// мастерской; сессию другого проекта с тем же позывным не останавливают, не будят и строкой роли не показывают
+describe("мастерская: позывной работника занят сессией другого проекта", () => {
+  /** Один кодер с тактом и хозяин доски; coder@laptop во флоте — сессия проекта other. */
+  const ONE = { ...DEF, roles: { ...DEF.roles, coder: { ...DEF.roles.coder, size: 1 } } };
+  const alien: SessionRow = { ...session("coder@laptop", 7), spec: { name: "coder", cwd: "~", project: "other" } };
+  const WHY = "позывной занят сессией проекта other: смените имя роли";
+  const wakeLines = (s: Stand) =>
+    s.seen.net.filter((n) => n.url.startsWith("https://ch.test:8443/") && String(n.init?.body ?? "").includes('"msg":"wake"'))
+      .map((n) => JSON.parse(String(n.init!.body)) as { kind: string; session: string; text: string }).map((l) => [l.kind, l.session, l.text]);
+
+  it("применение её не открывает заново и работником не считает: причина в failed, остальные роли открыты; роль убрана — session.stop ей не уходит", async () => {
+    const { s, file } = await shop(ONE, [alien]);
+    expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["move-owner@laptop"], closed: [], failed: [{ worker: "coder@laptop", why: WHY }] } });
+    expect(sent(s, "session.open").map((f) => f.spec!.name)).toEqual(["move-owner"]);
+    // роль кодера убрана из определения: чужая сессия с её позывным живёт дальше
+    file.text = JSON.stringify({ ...ONE, roles: { "move-owner": ONE.roles["move-owner"] } });
+    s.state.sessions = [alien, session("move-owner@laptop", 3)];
+    s.seen.delivered.length = 0;
+    expect(await apply(s)).toMatchObject({ ok: true, result: { roles: 1, opened: [], closed: [], failed: [] } });
+    expect(sent(s, "session.stop")).toEqual([]);
+  });
+
+  it("сессия того же проекта с позывным работника — работник: применение её не открывает и не называет в failed", async () => {
+    const { s } = await shop(ONE, [{ ...alien, spec: { ...alien.spec, project: "site" } }, session("move-owner@laptop", 3)]);
+    expect(await apply(s)).toMatchObject({ ok: true, result: { opened: [], closed: [], failed: [] } });
+  });
+
+  it("такт и пинок роли её не будят: запросов role.wake машине нет, в истории флота строка wake failed с причиной", async () => {
+    const { s } = await shop(ONE, [alien, session("move-owner@laptop", 3)]);
+    await apply(s);
+    await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    s.seen.delivered.length = 0;
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    expect(await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: "посмотри дверь" })).toMatchObject({ ok: false, error: "not_woken", why: expect.stringContaining(WHY) });
+    expect(sent(s, "role.wake")).toEqual([]);
+    expect(wakeLines(s)).toEqual([["failed", "coder@laptop", WHY]]);
+  });
+
+  it("панель: у роли «сессии нет»; чужая сессия, которая держит тикет, видна строкой вне ролей", async () => {
+    const { s } = await shop(ONE, [alien, session("move-owner@laptop", 3)]);
+    await apply(s);
+    const panel = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: Record<string, unknown>[] }).workers.map((r) => [r.role, r.callsign]);
+    expect(await panel()).toEqual([["coder", undefined], ["move-owner", "move-owner@laptop"]]);
+    const id = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    expect((await act(s, "coder@laptop", { do: "take", ticket: id })).ok).toBe(true);
+    expect(await panel()).toEqual([["coder", undefined], ["move-owner", "move-owner@laptop"], [undefined, "coder@laptop"]]);
+  });
+});
+
 describe("мастерская: будильники роли", () => {
   it("сто тактов без изменений на досках — ни одной побудки; новое на доске — одна побудка одному свободному, следующий такт снова тих", async () => {
     const { s } = await shop();
