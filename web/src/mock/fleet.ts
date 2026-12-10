@@ -29,7 +29,7 @@ type Task = Extract<Live, { t: "task" }>;
 /** Субагент или фоновая команда начались: кусок ленты, как его строит движок. */
 const started = (id: string, title: string, at: number, o: { call?: string; agent?: boolean; bg?: boolean } = {}): Task => ({ t: "task", id, title, at, bg: !!o.bg, ...(o.call ? { call: o.call } : {}), ...(o.agent ? { agent: true } : {}) });
 
-export type MockOptions = { now?: () => number; live?: boolean; latency?: number };
+export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean };
 
 /** Записи мока, о которых хозяин говорит страницам «изменилось», — как объект флота и службы: модуль → запросы, что пишут его записи.
  *  Документы и база сайта говорят сами, там, где пишут (docs.ts): у них запись бывает и вне запроса — в ходе сессии. */
@@ -58,7 +58,7 @@ export function createMock(o: MockOptions = {}) {
 
   /* ===== Люди, проекты, машины ===== */
   const people: PersonRow[] = [
-    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research", "bot", "sb"], at: T - 40 * DAY },
+    { person: ME, name: "Юра", admin: true, projects: ["site", "infra", "research", "bot", "sb", ...(o.farm ? ["farm"] : [])], at: T - 40 * DAY },
     { person: ANYA, name: "Аня", admin: false, projects: ["site"], at: T - 21 * DAY },
     { person: OLEG, name: "Олег", admin: false, projects: ["infra"], at: T - 9 * DAY },
   ];
@@ -68,6 +68,7 @@ export function createMock(o: MockOptions = {}) {
     { id: "research", name: "Исследования", members: [ME] },
     { id: "bot", name: "Бот", members: [ME] },
     { id: "sb", name: "Switchboard", members: [ME] },
+    ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME] }] : []),
   ];
   const machines: Record<string, MachineRow> = {
     laptop: { name: "laptop", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "Windows 11", keeper: true },
@@ -160,6 +161,25 @@ export function createMock(o: MockOptions = {}) {
   add(row("coders@server", "busy", "infra", { title: "Кодер служб", doing: "Правит src/entrance.ts", last: T - 1 * MIN, pieces: ["base", "ops"] }));
   add(row("coders-2@server", "busy", "infra", { title: "Кодер служб", doing: "Гоняет проверки архива", last: T - 2 * MIN, pieces: ["base", "ops"] }));
   add(row("coders-3@server", "busy", "infra", { title: "Кодер служб", doing: "Пишет скрипт обновления", last: T - 1 * MIN, pieces: ["base", "ops"] }));
+  // большой проект с неймспейсами в позывных: ферма и разработка Switchboard — имена по образцу живого флота
+  if (o.farm) {
+  const big = (c: string, st: "b" | "i" | "w", project: string, title: string, r: Parameters<typeof row>[3] = {}) => add(row(`${c}@server`, st === "b" ? "busy" : st === "w" ? "waiting" : "idle", project, { title, cwd: project === "farm" ? "~/projects/poe2" : "~/switchboard", last: T - (st === "b" ? 1 : 30 + ((c.length * 37) % 400)) * MIN, ...(st === "b" ? { doing: ["гоняет прогон на акте 1", "читает журнал боя", "сводит правку в общую ветку", "ждёт конца прогона"][c.length % 4]! } : {}), ...(st === "w" ? { ask: ask({ kind: "question", title: "Выбор", text: "Какой вариант берём?", tool: "AskUserQuestion", options: [{ label: "Первый" }, { label: "Второй" }] }, 4) } : {}), ...r }));
+  ([["own-boss", "i", "Хозяин: бой с боссом"], ["own-crowd", "b", "Хозяин: бой с толпой"], ["own-power", "i", "Хозяин: сила героя"], ["own-measure", "i", "Хозяин: мера и журнал"], ["own-marks", "i", "Хозяин: разметка ударов"], ["own-route", "b", "Хозяин: маршрут акта"], ["own-move", "i", "Хозяин: движение"], ["own-perf", "i", "Хозяин: производительность"],
+    ["judge-boss", "i", "Судья встреч: бой с боссом"], ["judge-boss-neon", "i", "Судья встреч: бой с боссом"], ["judge-build-opus", "i", "Судья билда"], ["judge-build-neon", "i", "Судья билда"], ["judge-crowd", "i", "Судья встреч: толпа"], ["judge-marker", "i", "Судья-разметчик опасностей"], ["judge-path-neon", "i", "Судья пути героя"], ["judge-path-opus", "b", "Судья пути героя"], ["judge-route", "i", "Судья встреч: маршрут"], ["judge-town-neon", "i", "Судья встреч: город и лут"], ["judge-town-opus", "b", "Судья встреч: город и лут"],
+    ["job", "b", "Дело: привязка силы"], ["job-2", "b", "Дело: исполнитель команд"], ["job-3", "b", "Дело: тесты базы"], ["job-4", "b", "Дело: память окна"], ["job-5", "i", "Дело: свободна"], ["job-6", "i", "Дело: свободна"], ["job-7", "i", "Дело: свободна"], ["job-8", "i", "Дело: свободна"], ["job-perf", "b", "Дело: такт бота"], ["job-perf-2", "i", "Дело: возраст кадра"],
+    ["delo", "i", "Левелинг"], ["delo-2", "i", "Окно дела: беда владельца"], ["delo-3", "i", "Окно дела: задание"], ["delo-gems", "w", "Окно дела: лишние камни"], ["delo-act1-full", "i", "Окно дела: акт 1 целиком"],
+    ["duty", "i", "Дежурная: бот не идёт дальше"], ["duty-2", "i", "Дежурная: бот не идёт дальше"], ["duty-3", "i", "Дежурная: бот не идёт дальше"],
+    ["tester", "i", "Испытатель: мера и журнал"], ["tester-2", "i", "Испытатель: мера и журнал"], ["tester-3", "i", "Независимый испытатель"],
+    ["cdesign-astra", "i", "Старейшина дизайна"], ["cdesign-neon", "i", "Старейшина дизайна"], ["cdesign-opus", "i", "Старейшина дизайна"],
+    ["chat-tokens", "i", "Разговор: расход подписки"], ["chat-chewbacca", "i", "Разговор с Чубакой"], ["op-1", "b", "Оператор окна показа"], ["op-2", "i", "Оператор стенда"],
+    ["cto", "i", "Оркестратор хозяев"], ["cto-chat", "i", "СТО, разговор с владельцем"], ["arch", "i", "Архитектор кода"], ["critic", "i", "Критик вне команды"], ["fight-ctl", "b", "Контроллер боя"], ["done-check", "i", "Проверка «сдал»"],
+  ] as const).forEach(([c, st, t]) => big(`poe2-${c}`, st, "farm", t, { model: /neon/.test(c) ? "gemini-4-neon-high" : /astra/.test(c) ? "gpt-6.2-astra" : /critic|perf/.test(c) ? "gpt-6.2-sol" : /cto|fight/.test(c) ? "claude-fable-5-2" : /duty/.test(c) ? "claude-sonnet-5-5" : /tester/.test(c) ? "claude-haiku-5-5" : /delo-2/.test(c) ? "gpt-6-luna" : /delo-3/.test(c) ? "muse-wonder-1.0" : /delo-act/.test(c) ? "orca/orcacyber-zero-1.5" : /op-2/.test(c) ? "google/gemini-4-carbon" : "claude-opus-5-5" }));
+  ([["code", "i", "code · кодер: задачи по тикетам"], ["code-2", "b", "code · кодер: задачи по тикетам"], ["code-dev", "b", "code · разработчик: прод и дев-флот"], ["code-triage", "i", "code · разбор: находки линий"], ["code-design-list", "i", "code · дизайнер: список сессий"], ["code-design-plan", "i", "code · дизайнер: план аккаунтов"], ["code-design-bills", "w", "code · дизайнер: счета из почты"],
+    ["vizmem", "i", "vizmem · разговор с владельцем"], ["vizmem-lead", "i", "vizmem · ведущий: очередь и вопросы"], ["vizmem-analyst", "b", "vizmem · аналитик: замеры вызовов"], ["vizmem-check", "i", "vizmem · проверяющий: рисунок секции"], ["retro", "i", "Ретро недели"],
+  ] as const).forEach(([c, st, t]) => big(c, st, "sb", t));
+  sessions["poe2-chat-chewbacca@server"]!.spec.parent = "poe2-cto-chat@server";
+  sessions["poe2-judge-build-opus@server"]!.spec.parent = "poe2-cto-chat@server";
+  }
 
   /* ===== Разговоры ===== */
   /** Разговор сессии записями: место записи — её номер по порядку, как у ядра Host. Откат и очистка записей не убирают — их скрывает отметка. */
@@ -425,7 +445,7 @@ export function createMock(o: MockOptions = {}) {
   ] as const).map(([msg, machine, agoMs, session, account, text]) => ({ at: T - agoMs, machine, part: "host", level: msg === "account.token" ? "error" : msg === "account.moved" ? "info" : "warn", msg, ...(session ? { session } : {}), account, kind: msg.slice(msg.indexOf(".") + 1), text }));
   // режим канала сменил человек: строка службы ключей, значок — новый режим
   moves.push({ at: T - 26 * MIN, machine: "", part: "services", level: "info", msg: "account.use", account: "work@example.com", kind: "first", text: `work · обычные: первым · ${ME}` });
-  const prefs: Record<string, unknown> = { pins: ["site@laptop"], view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
+  const prefs: Record<string, unknown> = { pins: ["site@laptop"], ...(o.farm ? { projects: ["farm", "sb"] } : {}), view: { work: "list" }, "models.pins": ["claude/claude-fable-5-2", "orca/glm-5.3", "orca/deepseek-v4"] };
   const ledger: LedgerEvent[] = [
     ["builds.deployed", "pult" + ME, undefined, "Сборка 412 назначена флоту", 3 * HOUR], ["host.updated", "@laptop", "laptop", "Host 411 → 412", 3 * HOUR - 2 * MIN], ["host.updated", "@server", "server", "Host 411 → 412", 3 * HOUR - 3 * MIN],
     ["machine.left", "@base2", "base2", "Машина ушла со связи", 3 * HOUR], ["session.failed", "@laptop", "laptop", "hotfix@laptop: процесс claude дважды вышел до готовности", 50 * MIN],

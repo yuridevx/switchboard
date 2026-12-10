@@ -84,7 +84,7 @@ export function NewForm() {
   const firstPlace = places.find((p) => machineRows[p.machine]?.online);
   const [machine, setMachine] = useState(preset?.machine ?? firstPlace?.machine ?? machines.find((m) => m.online)?.name ?? "");
   const [cwd, setCwdRaw] = useState(preset?.cwd ?? (!preset?.machine && firstPlace ? firstPlace.cwd : ""));
-  const [name, setName] = useState("");
+  const [name, setName] = useState(at.get("name") ?? "");
   const [prompt, setPrompt] = useState("");
   const [pieces, setPieces] = useState<string[] | null>(null);
   const [tags, setTags] = useState<string[]>([]);
@@ -212,7 +212,7 @@ export function NewForm() {
 }
 
 /** Адрес страницы «Новая сессия» с машиной или проектом, откуда пришли. */
-export const newPath = (preset?: { machine?: string; project?: string } | null): string => {
+export const newPath = (preset?: { machine?: string; project?: string; name?: string } | null): string => {
   const q = new URLSearchParams(Object.entries(preset ?? {}).filter(([, v]) => v) as [string, string][]).toString();
   return "/new" + (q ? "?" + q : "");
 };

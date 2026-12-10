@@ -5,7 +5,7 @@ import { IconMoon, IconSearch, IconSun } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { personWord, STATE_WORD, useCall } from "../common.tsx";
-import { projectOf } from "../lib/work.ts";
+import { hasWords, projectOf } from "../lib/work.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { linkWord } from "./link.ts";
 import { newPath } from "./NewSession.tsx";
@@ -16,11 +16,7 @@ type Found = { id: string; label: string; about?: string; words: string[]; run: 
 
 /** Что подходит под запрос: все слова запроса есть в названии, описании или ключевых словах; пустой запрос — всё. */
 export function findIn<T extends { label: string; about?: string; words: string[] }>(items: T[], q: string): T[] {
-  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-  return items.filter((x) => {
-    const hay = [x.label, x.about ?? "", ...x.words].join(" ").toLowerCase();
-    return terms.every((t) => hay.includes(t));
-  });
+  return items.filter((x) => hasWords([x.label, x.about ?? "", ...x.words].join(" "), q));
 }
 
 export function Find() {
@@ -97,7 +93,7 @@ export function More() {
 }
 
 const KEYS: Array<[string, string]> = [
-  ["Ctrl K", "Найти: сессии, машины, папки, проекты, действия"], ["N", "Новая сессия"], ["J  K", "Вниз и вверх по списку"], ["E", "Прочитано"], ["I", "Инспектор"],
+  ["Ctrl K", "Найти: сессии, машины, папки, проекты, действия"], ["N", "Новая сессия"], ["J  K", "Вниз и вверх по списку"], ["/", "Поиск в списке «Работы»: название или позывной"], ["E", "Прочитано"], ["I", "Инспектор"],
   ["G затем W A S F O T", "Разделы: Работа, Архив, Расход, Флот, Наблюдение, Настройки"], ["Enter", "Отправить сообщение"], ["Shift Enter", "Новая строка"], ["Esc", "Отменить перетаскивание"], ["?", "Этот список"],
 ];
 
