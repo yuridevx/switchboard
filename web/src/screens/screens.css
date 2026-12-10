@@ -955,3 +955,47 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .fm-fact b { font-weight: 500; overflow-wrap: anywhere; }
 .fm-made { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 @media (max-width: 860px) { .fm-fact { grid-template-columns: 1fr; gap: 0; } }
+
+/* ===== Мастерская: доски, панель, книга, устройство — только показ ===== */
+.wboards { display: flex; flex-direction: column; gap: 18px; }
+.wboard-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.wboard-h h2, .wsetup h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.wboard-h .grow { flex: 1; }
+.wtiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px; }
+.workshop .ftile.work { background: var(--surface-2); }
+.wlist, .wsetup section { display: flex; flex-direction: column; }
+.wsetup { display: flex; flex-direction: column; gap: 18px; }
+.wsetup h2 { margin-bottom: 4px; }
+.wrow { display: grid; grid-template-columns: 10px 300px minmax(0, 1fr) minmax(0, auto) 84px; align-items: center; gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--line); min-width: 0; }
+.wrow:first-child, .wsetup h2 + .wrow { border-top: 0; }
+.wrow.wrole { grid-template-columns: 322px minmax(0, 1fr) minmax(0, auto) 150px; }
+.wrow.wkv { grid-template-columns: auto auto minmax(0, 1fr); }
+.wwho { display: flex; flex-direction: column; min-width: 0; }
+.wwho b { font-weight: 600; }
+.wnow, .wval { min-width: 0; overflow-wrap: anywhere; }
+.wheld { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.wheld button.chip { border: 0; cursor: pointer; font-family: var(--mantine-font-family-monospace); }
+.wok { color: var(--st-idle); }
+.workshop .fnote, .wticket .fnote { font-size: 12px; color: var(--muted); }
+.linkish { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-align: left; }
+.wticket { display: flex; flex-direction: column; gap: 14px; max-width: 760px; padding: 4px 2px 24px; }
+.wticket h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 0 0 2px; }
+.wticket p { margin: 0; }
+.wstate { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; }
+.wlines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.wlines li { display: grid; grid-template-columns: 44px 108px minmax(0, 1fr); gap: 0 10px; padding: 4px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.wlines li:first-child { border-top: 0; }
+.wlines time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.wlines li.sys span:last-child { color: var(--st-idle); }
+.wmachine summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.wmachine pre { margin: 6px 0 0; padding: 10px 12px; background: var(--surface-2); border-radius: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .wrow, .wrow.wrole { grid-template-columns: 10px minmax(0, 1fr) auto; }
+  .wrow.wrole { grid-template-columns: minmax(0, 1fr) auto; }
+  .wrow .wnow, .wrow .wval, .wrow .wheld { grid-column: 2 / -1; justify-content: flex-start; }
+  .wrow.wrole .wnow, .wrow.wrole .wheld { grid-column: 1 / -1; }
+  .wtiles { grid-template-columns: minmax(0, 1fr); }
+  .wlines li { grid-template-columns: 44px minmax(0, 1fr); }
+  .wlines li span:last-child { grid-column: 1 / -1; }
+}
+.wticket .wheld { justify-content: flex-start; }

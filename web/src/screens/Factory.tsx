@@ -6,6 +6,7 @@
 // В цехе место отдано тикетам: то, что не меняется изо дня в день (названия дорожек, свободные посты), стоит мелко и тихо,
 // подробности — в подсказке. Пустых разделов цех не рисует. Тикет и новый тикет — страницы со своим адресом. Правил экран не считает:
 // очереди постов и то, что можно сделать с тикетом, отдают службы.
+import { workshopGet } from "@sb/protocol";
 import { factoryGet, factoryPause, peopleList, postSessions, ticketList, ticketNew, ticketSet, type FactoryDef, type FactoryState, type InputOf, type RuleDef, type Ticket } from "@sb/protocol";
 import { Badge, Button, Group, Select, Switch, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { IconClock, IconHandFinger, IconPlus, IconWebhook } from "@tabler/icons-react";
@@ -20,6 +21,7 @@ import { ago, byDay, day, hhmm, leftWord } from "../lib/time.ts";
 import { RoutePage } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { FactoryMap } from "./factory/Map.tsx";
+import { Workshop, WorkshopTicket } from "./Workshop.tsx";
 
 /** Подсказка с подробностями определения — тем, что не нужно видеть каждый день: по наведению, фокусу и касанию. */
 const TIP = { hover: true, focus: true, touch: true } as const;
@@ -101,16 +103,21 @@ export function Factory() {
   // проекты, у которых применено определение, называет служба одним ответом
   const all = useCall(factoryGet, {});
   const have = all.data?.projects ?? [];
-  const pick = project ?? (have.find((p) => p.project === last) ?? have[0])?.project;
+  // проекты-мастерские: у них раздел показывает мастерскую, а не фабрику
+  const shops = useCall(workshopGet, {}).data?.projects ?? [];
+  const both = [...have.map((p) => p.project).filter((p) => !shops.includes(p)), ...shops];
+  const pick = project ?? (both.find((p) => p === last) ?? both[0]);
   useEffect(() => {
     if (!project && pick) go(factoryPath(pick), { replace: true });
     if (project && project !== last) setLast(project);
   }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const one = useCall(factoryGet, project ? { project } : null);
-  const list = useTickets(project ?? null);
+  const isShop = !!project && shops.includes(project);
+  const one = useCall(factoryGet, project && !isShop ? { project } : null);
+  const list = useTickets(project && !isShop ? project : null);
   const f = one.data?.factory, tickets = list.tickets;
   const nameOf = (id: string) => people.data?.projects.find((p) => p.id === id)?.name ?? id;
 
+  if (isShop) return <Workshop project={project!} tab={named} projects={both} />;
   if (all.error) return <Failed error={all.error} retry={() => void all.refetch()} />;
   if (project && (one.error || list.error)) return <Failed error={one.error ?? list.error} retry={() => void (one.refetch(), list.refetch())} />;
   if (!f || !project || !list.ready) return <div className="hole">{all.data && !have.length ? "Фабрик нет: ни у одного проекта нет определения." : null}</div>;
@@ -121,8 +128,8 @@ export function Factory() {
       <div className="page factory">
         <header className={`fhead${f.paused ? " paused" : ""}`}>
           <h1>Фабрика</h1>
-          {have.length > 1
-            ? <Select size="xs" w={172} aria-label="Проект" allowDeselect={false} data={have.map((p) => ({ value: p.project, label: nameOf(p.project) }))} value={project} onChange={(v) => v && go(factoryPath(v, tab))} />
+          {both.length > 1
+            ? <Select size="xs" w={172} aria-label="Проект" allowDeselect={false} data={both.map((p) => ({ value: p, label: nameOf(p) }))} value={project} onChange={(v) => v && go(factoryPath(v, tab))} />
             : <Text fw={600}>{nameOf(project)}</Text>}
           <nav className="subtabs ftabs" role="tablist" aria-label="Разделы фабрики">
             {TABS.map(([id, word]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => go(factoryPath(project, id))}>{word}</button>)}
@@ -297,6 +304,13 @@ function Inputs({ f, tickets, open }: View) {
 
 /** Страница тикета: исполнитель, состояние, кого ждёт, текст, заметки с вердиктами и то, что с ним можно сделать, — список действий называют службы. */
 export function TicketPage() {
+  const where = useParams().project ?? "";
+  const shop = useCall(workshopGet, {}).data?.projects;
+  if (!shop) return null;
+  return shop.includes(where) ? <WorkshopTicket /> : <FactoryTicketPage />;
+}
+
+function FactoryTicketPage() {
   const { project = "", id = "" } = useParams();
   const go = useNavigate();
   const sessions = useFleet((f) => f.sessions);

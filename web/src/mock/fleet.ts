@@ -9,6 +9,7 @@ import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
 import { docsMock } from "./docs.ts";
 import { factoryHandlers } from "./factory.ts";
+import { workshopHandlers } from "./workshop.ts";
 import { screenHandlers } from "./screens.ts";
 import { strategyHandlers } from "./strategy.ts";
 import { done, type Ev, got, isRec, liveSteps, ME, MY_ADDR, peer, type Rec, reply, researchTurn, say, seated, shortTurn, siteTurn, text, trouble, uid, use } from "./convo.ts";
@@ -1073,7 +1074,7 @@ export function createMock(o: MockOptions = {}) {
   // «Документы»: документы проектов и их суть, сайты фабрик и рабочие сессии, которые рисуют страницы, — docs.ts
   const docs = docsMock(screenCtx, () => H);
   turnOf = docs.turn;
-  Object.assign(H, factoryHandlers(screenCtx), docs.handlers);
+  Object.assign(H, factoryHandlers(screenCtx), workshopHandlers(screenCtx), docs.handlers);
 
   const SPANS: Record<string, string[]> ={ session: ["services", "platform", "host"], machine: ["services", "platform", "host"], fleet: ["services", "platform"] };
   const call = async (f: Frame): Promise<Reply> => {
