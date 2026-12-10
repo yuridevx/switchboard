@@ -40,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        part: [protocol, platform, services, host, proxy, web, tools, keeper]
+        part: [protocol, platform, services, host, proxy, web, memory, tools, keeper]
         include:
           - { os: windows-latest, part: host }
           - { os: windows-latest, part: proxy }
