@@ -111,6 +111,17 @@ export const litOf = (rows: SessionRow[]): SessionRow[] => rows.filter((s) => s.
 /** Строка списка, в которой стоит сессия: её собственная; у ведомого — строка ведущего; у спрятанной под свёрнутым родителем — строка этого родителя. */
 export const holderOf = (tree: TreeRow[], callsign: string): string | undefined => tree.find((r) => r.s.callsign === callsign || r.wing?.callsign === callsign || r.folded?.some((s) => s.callsign === callsign))?.s.callsign;
 
+/** Сессии за строками дерева: сами строки, ведомые их пар и дочерние, свёрнутые в родителя, — из тех, что есть в списке pool. Так свёрнутая папка считает и светит тем же, что раскрытая. */
+export function heldBy(pool: SessionRow[], rows: TreeRow[]): SessionRow[] {
+  const by = new Map(pool.map((s) => [s.callsign, s]));
+  const held = new Set<string>();
+  for (const s of rows.flatMap((r) => [r.s, ...(r.folded ?? [])])) {
+    held.add(s.callsign);
+    if (s.spec.wing && by.get(s.spec.wing)?.lead === s.callsign) held.add(s.spec.wing);
+  }
+  return pool.filter((s) => held.has(s.callsign));
+}
+
 /** Почему сессия в «Моих»: открыл я, открыла моя сессия или я её закрепил. Чужая и не закреплённая — пусто. */
 export function whyMine(p: Picture, s: SessionRow, pins: string[]): string {
   const me = p.you;
