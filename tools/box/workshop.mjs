@@ -5,11 +5,12 @@
 /** Проект, папка кусочка с его определением, роль и её доска. */
 export const PROJECT = "shop", FOLDER = "shop", ROLE = "hand", BOARD = "problems";
 
-/** Файл определения: сессий роль не открывает — тикеты берут пробные сессии проверки. */
-export function definition({ model }) {
+/** Файл определения: работник роли — одна сессия на первой машине, её открывает применение определения; папка — в папке коробки.
+ *  Тикеты берут пробные сессии проверки, работника будит её пинок. */
+export function definition({ state, key, model, machines }) {
   return {
     project: PROJECT,
-    roles: { [ROLE]: { title: "Работник", duties: "Берёт тикеты с доски проблем", boards: [BOARD], model } },
+    roles: { [ROLE]: { title: "Работник", duties: "Берёт тикеты с доски проблем", boards: [BOARD], at: "@" + machines[0], cwd: state.replaceAll("\\", "/") + "/hand", key, model } },
     boards: { [BOARD]: { title: "Проблемы", about: "Что болит: симптом, где, сколько раз", owner: ROLE } },
   };
 }

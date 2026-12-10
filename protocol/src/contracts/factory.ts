@@ -56,11 +56,23 @@ export function measureOutcome(c: { run: string; for: string }, r: { state: stri
  *  очереди; fresh — заново перед каждым тикетом. givers — посты, чьи сессии вправе давать этому посту работу; нет — любой.
  *  lineRoot — корень линий поста: путь места из places. Линия — место прямо под корнем, дорожка — всё, что в ключе ниже линии: тикет
  *  такому посту несёт key вида корень/линия или корень/линия/дорожка; нет — ключ свободный.
- *  tags — теги проекта у сессий поста: по ним сессия получает закреплённое, заметки и индекс документов. */
+ *  tags — теги проекта у сессий поста: по ним сессия получает закреплённое, заметки и индекс документов.
+ *  memory — сессии поста работают на памяти проекта (папка в git) вместо кусочков и документов: ключ memory их документа. */
 export const Context = z.enum(["keep", "thread", "fresh"]);
 export type Context = z.infer<typeof Context>;
-export const PostDef = z.strictObject({
-  title: z.string().optional(), at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), pieces: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), for: Term,
+/** Чем открыть сессию: машина, папка, ключ аккаунтов, модель, кусочки профиля, теги проекта, заголовок и память проекта вместо кусочков
+ *  (memory). Форма одна — её расширяют пост фабрики и роль мастерской; документ сессии по ней строит openSpec. */
+export const Opener = z.strictObject({
+  title: z.string().optional(), at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), pieces: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), memory: z.boolean().optional(),
+});
+export type Opener = z.infer<typeof Opener>;
+/** Документ сессии name проекта project по форме «чем открыть»: так сессии открывают и фабрика (пост), и мастерская (роль).
+ *  memory — сессия на памяти проекта: ключ memory её документа, кусочков она не несёт. */
+export const openSpec = (name: string, project: string, o: Opener): Spec => ({
+  name, cwd: o.cwd, project, key: o.key, model: o.model, ...(o.pieces && !o.memory ? { pieces: o.pieces } : {}), ...(o.tags ? { tags: o.tags } : {}), ...(o.memory ? { memory: true } : {}), ...(o.title ? { title: o.title } : {}),
+});
+export const PostDef = Opener.extend({
+  for: Term,
   size: z.number().int().min(1).optional(), check: Check.optional(), context: Context.optional(), givers: z.array(Name).min(1).optional(), lineRoot: z.string().min(1).optional(),
   /** репозиторий владелец/имя, куда пост сдаёт работу PR: «сдал» его сессии с «PR #номер» в заметке принимается только при слитом PR */
   pr: z.string().regex(/^[A-Za-z0-9-]+\/[\w.-]+$/).optional(),
@@ -323,7 +335,7 @@ export const factoryPause = request("factory.pause", {
  *  Секрет — 32 случайных байта в самом адресе; у служб хранится его хэш. Новый адрес правила отзывает прежний: на отозванный — 410, на чужой — 404. */
 export const hookUrl = request("hook.url", {
   owner: "hooks", target: "service",
-  tool: "Выдать адрес с секретом для правила входа проекта: внешняя система шлёт на него POST — событие идёт по правилу тикетом. name — имя правила с hook: true из определения (имена — factory_get); project — номер проекта (сессии не нужен). Тело POST — текст события или JSON {key, text, files: [{name, base64}]}; key склеивает повторы в один тикет. Адрес показывается один раз: у служб остаётся только хэш секрета. Новый адрес того же правила отзывает прежний. Отказ: no_rule — правила с адресом у проекта нет.",
+  tool: "Выдать адрес с секретом для правила входа проекта: внешняя система шлёт на него POST — событие идёт по правилу тикетом. name — имя правила с hook: true из определения (имена — factory_get); project — номер проекта (сессии не нужен). Тело POST — текст события или JSON {key, text, files: [{name, base64}]}; key склеивает повторы в один тикет. У проекта-мастерской name — имя адреса роли (wake.hook в workshop_get): событие будит роль сводкой; с key — ещё и тикет по ключу на первой доске роли; links в теле — запросы на слияние и тикеты: событие ляжет строкой в открытые тикеты с такой ссылкой и разбудит их держателей. Адрес показывается один раз: у служб остаётся только хэш секрета. Новый адрес того же правила отзывает прежний. Отказ: no_rule — правила с адресом у проекта нет.",
   example: { name: "losses" },
   input: z.object({ project: z.string().optional(), name: z.string() }),
   output: z.object({ url: z.string() }),

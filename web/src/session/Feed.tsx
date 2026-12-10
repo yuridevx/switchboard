@@ -364,6 +364,7 @@ const PEER: Record<string, { word?: string; icon: string }> = {
   question: { word: "Вопрос", icon: "message-circle-question" },
   news: { word: "Весть", icon: "bell" },
   ticket: { word: "Тикет", icon: "list-checks" },
+  wake: { word: "Побудка", icon: "bell" },
 };
 
 /** Входящее от флота — карточка своего вида: что это, от кого, когда; отправитель-сессия — ссылка на её разговор.

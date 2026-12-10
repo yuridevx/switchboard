@@ -10,10 +10,12 @@
 // Сессия с тикетом в работе себя не убирает: вызов «убрать себя» получает отказ той же точкой — тикет, выданный за миг до вызова,
 // иначе встал бы «сессия остановлена» (слово ведущей 9 дек.: 4 таких тикета за ночь у поста одного проекта).
 // «Убрать после хода» сверяется дважды: на вызове и на конце хода; службы не назвали тикеты — отказ, сессия остаётся.
+// Побудка работника роли — от службы «Мастерская»: сессия открывается или поднимается так же, ввод — тегом вида wake после хода.
+// Побудка, которая ещё ждёт в очереди ввода, получает строки новой: сколько бы событий ни пришло за ход, сводка после него одна.
 // Записей о тикетах модуль не держит: что тикет у сессии и чем он кончился, записано в тикете; какой тикет дан и ходом ещё не взят,
 // говорит очередь ввода ядра — она переживает подмену Host. Своей памяти у модуля нет.
 import { randomUUID } from "node:crypto";
-import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, NO_REPLY, Refusal, RUN_LIFE_MS, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet, within } from "@sb/protocol";
+import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, NO_REPLY, Refusal, RUN_LIFE_MS, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet, within, WORKSHOP } from "@sb/protocol";
 import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { type ChatApi, envelope } from "../chat/contract.ts";
@@ -100,6 +102,21 @@ export function make(): Module {
     })().catch(failed(cs, "lost", "тикеты сессии не названы"));
   }
 
+  /** Сессия имени name на этой машине, готовая принять ввод: нет — открыть по документу; остановлена — поднять. opened — только что открыта. */
+  async function ready(name: string, spec: Spec | undefined, by: string): Promise<{ s: SessionApi; opened: boolean }> {
+    const callsign = `${name}@${host.machine}`;
+    let s = host.session(callsign);
+    const opened = !s;
+    if (!s) {
+      if (!spec) throw new Refusal("no_session", `сессии ${callsign} нет`);
+      // папку сессии называет определение: её нет — создаётся
+      s = await host.open(spec, { by, mkdir: true });
+    } else if (s.state === "failed") throw new Refusal("failed", `${callsign}: ${s.info.error ?? "сессия остановилась со сбоем"}`);
+    else if (s.state === "stopping") throw new Refusal("stopped", `${callsign} останавливается`);
+    else if (s.state === "stopped") await s.start();
+    return { s, opened };
+  }
+
   return {
     name: "host-work",
     start(h) {
@@ -109,16 +126,8 @@ export function make(): Module {
       async "work.give"(i: { name: string; spec?: Spec; ticket: string; on?: string; key?: string; text: string; files?: FileIn[]; asker?: string; clear?: boolean }, ctx: Ctx) {
         if (ctx.from !== FROM) throw new Refusal("forbidden", "работу сессии даёт служба «Фабрика»: создайте тикет — ticket.new");
         const callsign = `${i.name}@${host.machine}`;
-        let s = host.session(callsign);
         // у только что открытой сессии разговора ещё нет: на границе делать нечего
-        const opened = !s;
-        if (!s) {
-          if (!i.spec) throw new Refusal("no_session", `сессии ${callsign} нет`);
-          // папку сессии называет определение: её нет — создаётся
-          s = await host.open(i.spec, { by: FROM, mkdir: true });
-        } else if (s.state === "failed") throw new Refusal("failed", `${callsign}: ${s.info.error ?? "сессия остановилась со сбоем"}`);
-        else if (s.state === "stopping") throw new Refusal("stopped", `${callsign} останавливается`);
-        else if (s.state === "stopped") await s.start();
+        const { s, opened } = await ready(i.name, i.spec, FROM);
         // сессия попросила убрать себя после хода, а ей выдан тикет: удаление снято сразу, до любого ожидания, — тикет встал бы вместе с ней.
         // Конец хода её уже мог сверить: тикет пришёл после ответа точки
         if (s.info.leaving) {
@@ -154,6 +163,22 @@ export function make(): Module {
         s.input(envelope(FROM, "ticket", text, attrs), { priority: "later", uuid: randomUUID(), from: FROM, words: text, tag: { kind: "ticket", ...attrs } });
         host.log.info("work", { callsign, kind: "given", why: word(i.ticket) + edge });
         return { callsign };
+      },
+      async "role.wake"(i: { name: string; spec: Spec; text: string }, ctx: Ctx) {
+        if (ctx.from !== WORKSHOP) throw new Refusal("forbidden", "работника роли будит служба «Мастерская»: пинок роли — role.kick");
+        const { s } = await ready(i.name, i.spec, WORKSHOP);
+        // побудка, которую ход ещё не взял, ждёт в очереди ввода: её строки уходят в новую, прежняя снимается — сводка после хода одна.
+        // Не снялась — ход её уже взял: новая придёт следующей
+        let text = i.text;
+        for (const q of s.queue()) {
+          if (q.t !== "queue" || q.tag?.kind !== "wake" || q.status !== "queued") continue;
+          if (await s.cancel(q.id)) text = `${q.text}\n${text}`;
+        }
+        const queued = s.state !== "idle";
+        // побудка — новым ходом: ввод ждёт конца идущего хода, а не вклинивается в него
+        s.input(envelope(WORKSHOP, "wake", text), { priority: "later", uuid: randomUUID(), from: WORKSHOP, words: text, tag: { kind: "wake" } });
+        host.log.info("work", { callsign: s.callsign, kind: "woken", why: `${text.split("\n").length} строк${queued ? " · после хода" : ""}` });
+        return { callsign: s.callsign, queued };
       },
     },
     compose(s) {
