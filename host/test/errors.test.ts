@@ -118,6 +118,9 @@ describe("беды Claude — одна таблица на машине", () => 
       expect(said({ type: "system", subtype: "plugin_install", status: "failed", error: text }, text)).toBe(want);
       expect(said({ type: "system", subtype: "permission_denied", tool_name: "Bash", decision_reason: text }, text)).toBe(want);
       expect(said({ type: "system", subtype: "mirror_error", error: text }, text)).toBe(want);
+      expect(said({ type: "system", subtype: "init", plugin_errors: [{ plugin: "p", type: "load", message: text }] }, text)).toBe(want);
+      expect(said({ type: "system", subtype: "files_persisted", failed: [{ filename: "a.txt", error: text }] }, text)).toBe(want);
+      expect(said({ type: "system", subtype: "informational", level: "warning", content: text }, text)).toBe(want);
     }
     expect(troubles({ type: "system", subtype: "notification", text: "к сведению", priority: "low" })).toEqual([]);
     expect(troubles({ type: "system", subtype: "hook_response", hook_name: "Stop", outcome: "success", exit_code: 0 })).toEqual([]);
