@@ -167,6 +167,23 @@ describe("кто пришёл и что может", () => {
     expect(await reach(oleg)).toEqual(["oleg-mac"]);
   });
 
+  // чьё: слово владельца 10 дек. («у проектов переключатель они фабрики или мастерские»)
+  it("какая система ведёт проект — значение записи проекта: не названо — фабрика; project.set меняет только названное, картина людей и службы читают одно", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet);
+    const systems = async () => ((await ask(fleet, yuri, { type: "people.list" })).result as { projects: Array<{ id: string; name: string; system: string }> }).projects.map((p) => [p.id, p.name, p.system]);
+    expect(await ask(fleet, yuri, { type: "project.set", project: "site", system: "workshop" })).toMatchObject({ ok: false, error: "not_found" });
+    expect((await ask(fleet, yuri, { type: "project.set", project: "site", name: "Сайт", members: [YURI] })).ok).toBe(true);
+    expect(await systems()).toEqual([["site", "Сайт", "factory"]]);
+    expect((await ask(fleet, yuri, { type: "project.set", project: "site", system: "workshop" })).ok).toBe(true);
+    expect(await systems()).toEqual([["site", "Сайт", "workshop"]]);
+    expect(await api.projects(fleet)).toEqual([{ id: "site", name: "Сайт", members: [YURI], system: "workshop" }]);
+    // имя и участники меняются без слова о системе — она остаётся
+    expect((await ask(fleet, yuri, { type: "project.set", project: "site", name: "Сайт 2" })).ok).toBe(true);
+    expect(await systems()).toEqual([["site", "Сайт 2", "workshop"]]);
+    expect((await ask(fleet, yuri, { type: "project.set", project: "site", system: "factory" })).ok).toBe(true);
+    expect(await api.projects(fleet)).toEqual([{ id: "site", name: "Сайт 2", members: [YURI], system: "factory" }]);
+  });
+
   it("подключение зрителя к чужой машине — forbidden; к своей — принято", async () => {
     const t = await trio();
     const no = await watcher(t.fleet, "oleg-mac", t.anya);

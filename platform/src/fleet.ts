@@ -2,7 +2,7 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   contract, fail, formatPass, found, type Frame, hello, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
-  type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, spaceItems, type SpaceRow, spacesOf, type Who,
+  type Project, type ProjectSystem, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, spaceItems, type SpaceRow, spacesOf, type Who,
 } from "@sb/protocol";
 import { type Card, cardOf, type Drop, type Env, health, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
 
@@ -43,6 +43,7 @@ export class FleetObject extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS people(person TEXT PRIMARY KEY, name TEXT, admin INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS systems(project TEXT PRIMARY KEY, system TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS members(project TEXT NOT NULL, person TEXT NOT NULL, PRIMARY KEY(project, person));
       CREATE TABLE IF NOT EXISTS passes(kid TEXT PRIMARY KEY, addr TEXT NOT NULL, person TEXT NOT NULL, hash TEXT NOT NULL, wait INTEGER NOT NULL, at INTEGER NOT NULL, seen INTEGER);
       CREATE TABLE IF NOT EXISTS machines(name TEXT PRIMARY KEY, owner TEXT NOT NULL, online INTEGER NOT NULL, since INTEGER NOT NULL, build INTEGER, sdk TEXT, os TEXT, keeper INTEGER);
@@ -183,6 +184,7 @@ export class FleetObject extends DurableObject<Env> {
         const members = this.q<{ person: string }>("SELECT person FROM members WHERE project = ?", i.project).map((r) => r.person);
         this.q("DELETE FROM members WHERE project = ?", i.project);
         this.q("DELETE FROM projects WHERE id = ?", i.project);
+        this.q("DELETE FROM systems WHERE project = ?", i.project);
         return { drop: this.access(members) };
       }
     }
@@ -348,8 +350,14 @@ export class FleetObject extends DurableObject<Env> {
       online: this.online(p.person),
       devices: passes.filter((d) => d.person === p.person).map((d) => ({ kid: d.kid, addr: d.addr, wait: d.wait, online: !!d.online, at: d.at, ...(d.seen ? { seen: d.seen } : {}) })),
     }));
-    const projects = this.q<{ id: string; name: string }>("SELECT * FROM projects ORDER BY id").map((p) => ({ id: p.id, name: p.name, members: members.filter((m) => m.project === p.id).map((m) => m.person) }));
-    return { people, projects };
+    return { people, projects: this.projects() };
+  }
+
+  /** Проекты флота — службам и картине людей: имя, участники и какая система ведёт проект. Запись systems есть только у мастерской: не названо — фабрика. */
+  projects(): Project[] {
+    const members = this.q<{ project: string; person: string }>("SELECT project, person FROM members");
+    return this.q<{ id: string; name: string; system: ProjectSystem | null }>("SELECT p.id, p.name, s.system FROM projects p LEFT JOIN systems s ON s.project = p.id ORDER BY p.id")
+      .map((p) => ({ id: p.id, name: p.name, members: members.filter((m) => m.project === p.id).map((m) => m.person), system: p.system ?? "factory" }));
   }
 
   /** Смена доступа: сбросить расчёт и переподключить затронутых — они получат новую картину. */
@@ -408,10 +416,16 @@ export class FleetObject extends DurableObject<Env> {
     return { drop: { kids, persons: drop.persons } };
   }
 
-  private projectSet(i: { project: string; name: string; members?: string[] }): { drop?: Drop } {
+  private projectSet(i: { project: string; name?: string; members?: string[]; system?: ProjectSystem }): { drop?: Drop } {
     // проверки — до первой записи: отказ не оставляет созданный или переименованный проект
     for (const p of i.members ?? []) if (!this.q("SELECT 1 FROM people WHERE person = ?", p).length) throw new Refusal("not_found", "человека " + p + " нет во флоте");
-    this.q("INSERT INTO projects(id, name) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name", i.project, i.name);
+    if (i.name !== undefined) this.q("INSERT INTO projects(id, name) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name", i.project, i.name);
+    else if (!this.q("SELECT 1 FROM projects WHERE id = ?", i.project).length) throw new Refusal("not_found", "проекта " + i.project + " нет: новому проекту нужно имя — name");
+    // какая система ведёт проект: запись есть только у мастерской
+    if (i.system) {
+      this.q("DELETE FROM systems WHERE project = ?", i.project);
+      if (i.system !== "factory") this.q("INSERT INTO systems(project, system) VALUES(?, ?)", i.project, i.system);
+    }
     if (!i.members) return {};
     const old = this.q<{ person: string }>("SELECT person FROM members WHERE project = ?", i.project).map((r) => r.person);
     const same = old.length === i.members.length && old.every((p) => i.members!.includes(p));

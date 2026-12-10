@@ -154,16 +154,17 @@ const ticket = (project: string, s: Stored, def: FactoryDef | null, busy: Set<st
   };
 };
 
-/** Проекты флота глазами пришедшего: все и те, где он участник. */
-async function projects(ctx: Ctx): Promise<Project[]> {
-  const r = await within(ctx.platform.fleetCall(ctx.fleet, ctx.who, { type: "people.list", id: newId("r"), trace: ctx.trace }), CALL_MS, "объект флота не назвал проекты");
-  if (!r.ok) throw new Refusal(r.error ?? "offline", r.why ?? "объект флота не назвал проекты");
-  return (r.result as { projects?: Project[] }).projects ?? [];
-}
+/** Проекты флота — из записей объекта флота, в момент вопроса. */
+const projects = (w: Pick<Outside, "platform">, fleet: string): Promise<Project[]> => within(w.platform.projects(fleet), CALL_MS, "объект флота не назвал проекты");
+
+/** Проект ведёт мастерская: значение — у записи проекта, фабрика его только читает. У такого проекта она стоит, как на паузе:
+ *  тикетов не выдаёт, правил входа и мер не запускает, новых тикетов не принимает; её тикеты и определение остаются на месте. */
+const workshop = async (w: Pick<Outside, "platform">, fleet: string, project: string): Promise<boolean> => (await projects(w, fleet)).find((p) => p.id === project)?.system === "workshop";
+const refuseWorkshop = (project: string, word = "workshop") => new Refusal(word, `проект ${project} — мастерская: фабрика его не ведёт; вернуть фабрику — project_set {project, system: "factory"}`);
 
 /** Проект есть, и пришедший — его участник или админ флота. Ответ — сам проект. */
 async function member(ctx: Ctx, project: string): Promise<Project> {
-  const all = await projects(ctx);
+  const all = await projects(ctx, ctx.fleet);
   const p = all.find((x) => x.id === project);
   if (!p) throw new Refusal("no_project", `проекта ${project} нет: ${all.map((x) => `${x.id} — ${x.name}`).join(", ") || "проектов нет"}`);
   if (!ctx.who.admin && !p.members.includes(ctx.who.person)) throw new Refusal("forbidden", `проект ${project} — не ваш`);
@@ -540,7 +541,7 @@ async function give(env: Env, w: Outside, fleet: string, project: string, def: F
  *  Запросы не перечисляют посты и сессии: число значений в каждом от размера определения не зависит. Проект на паузе — тикеты не выдаются. */
 export async function run(env: Env, w: Outside, fleet: string, project: string, trace: string, now = Date.now()): Promise<void> {
   const a = await applied(env, fleet, project);
-  if (a?.row.paused) return;
+  if (a?.row.paused || (await workshop(w, fleet, project))) return;
   const def = a?.def ?? null;
   // посты «по предмету» — одним значением: имена читает сам запрос
   const threads = JSON.stringify(Object.entries(def?.posts ?? {}).filter(([, p]) => p.context === "thread").map(([name]) => name));
@@ -852,11 +853,11 @@ async function measure(env: Env, w: Outside, fleet: string, project: string, def
   return true;
 }
 
-// выдержка этапа-проверки вышла: мера работы. Проект на паузе — запуск ждёт её снятия
+// выдержка этапа-проверки вышла: мера работы. Проект на паузе или у мастерской — запуск ждёт снятия паузы
 on(STAGE, async (env, fleet, input, w) => {
   const { project, n } = input as { project: string; n: number };
   const a = await applied(env, fleet, project);
-  if (!a || a.row.paused) return;
+  if (!a || a.row.paused || (await workshop(w, fleet, project))) return;
   const trace = newId("t");
   if (await measure(env, w, fleet, project, a.def, n, w.now, trace)) await said(w, fleet, trace);
 });
@@ -1053,6 +1054,7 @@ type Asked = { project: string; to?: string; title: string; text?: string; key?:
 
 /** Новый тикет по просьбе: исполнитель — пост проекта или сессия флота со сроком; запись и её место. Правило одно для пришедшего и для соседней службы. */
 async function make(env: Env, w: Outside, fleet: string, i: Asked): Promise<{ def: FactoryDef | null; made: Stored }> {
+  if (await workshop(w, fleet, i.project)) throw refuseWorkshop(i.project);
   const def = (await applied(env, fleet, i.project))?.def ?? null;
   const now = Date.now();
   if (i.to !== undefined && !def?.posts?.[i.to]) {
@@ -1092,13 +1094,15 @@ async function asked(env: Env, w: Outside, fleet: string, i: Asked & { trace: st
 }
 
 /** Событие правила входа по его имени — зов ticket.new {on} и запрос на адрес с секретом. Правила нет — отказ no_rule. Проект на паузе событие
- *  не теряет: тикет встаёт в очередь и ждёт снятия паузы. */
+ *  не теряет: тикет встаёт в очередь и ждёт снятия паузы. У проекта-мастерской правила фабрики не идут — тот же отказ no_rule: соседняя
+ *  служба читает его как «правила нет». */
 export async function event(env: Env, w: Outside, fleet: string, e: Found & { project: string; rule: string; source: Source; trace: string }): Promise<{ id: string; note: boolean }> {
   const f = await happened(env, w, fleet, e);
   await said(w, fleet, e.trace);
   return f;
 }
 async function happened(env: Env, w: Outside, fleet: string, e: Found & { project: string; rule: string; source: Source; trace: string }): Promise<{ id: string; note: boolean }> {
+  if (await workshop(w, fleet, e.project)) throw refuseWorkshop(e.project, "no_rule");
   const a = await applied(env, fleet, e.project);
   const rule = a?.def.on.find((r) => r.name === e.rule);
   if (!a || !rule) throw new Refusal("no_rule", `правила входа ${e.rule} у проекта ${e.project} нет${a ? `: есть ${a.def.on.map((r) => r.name).join(", ") || "ни одного"}` : ": определение не применено"}`);
@@ -1127,7 +1131,7 @@ export async function worked(env: Env, w: Outside, fleet: string, e: Work): Prom
 type Work = { project: string; when: RuleWhen; author: string; key: string; text: string; kind?: string; asks?: boolean; trace: string };
 async function authored(env: Env, w: Outside, fleet: string, e: Work): Promise<string[]> {
   const a = await applied(env, fleet, e.project);
-  if (!a) return [];
+  if (!a || (await workshop(w, fleet, e.project))) return [];
   const post = postOf(a.def.posts, e.author)?.name;
   const rules = a.def.on.filter((r) => r.when === e.when && r.to !== post && (!r.kinds || (e.kind !== undefined && r.kinds.includes(e.kind))) && (!r.asks || !!e.asks) && (!r.posts || (post !== undefined && r.posts.includes(post))));
   const d = db(env, fleet, e.project);
@@ -1170,6 +1174,7 @@ on(RULE, async (env, fleet, input, w) => {
   if (!a || !rule) return w.log.warn("правила входа нет в определении", { module: NAME, fleet, project, rule: name });
   const line = (outcome: string, data: Record<string, unknown> = {}, text = "") => ruleLine(env, w, fleet, project, name, "time", outcome, { machine: rule.check?.at, text, data });
   if (a.row.paused) return line("paused");
+  if (await workshop(w, fleet, project)) return line("workshop");
   const trace = newId("t");
   let out = "";
   let ran: Record<string, unknown> = {};
@@ -1561,7 +1566,7 @@ export const factory: Module = {
     }),
 
     handle(factoryApply, async (i, ctx) => {
-      await member(ctx, i.project);
+      if ((await member(ctx, i.project)).system === "workshop") throw refuseWorkshop(i.project);
       const w = outside(ctx);
       const refused = (e: Refusal) => history(ctx.env, w, ctx.fleet, { msg: "factory", kind: "refused", who: ctx.who.addr, text: `${e.word}: ${e.why ?? ""}`, data: { project: i.project, repo: i.repo, by: ctx.who.addr } });
       let def: FactoryDef;
@@ -1645,11 +1650,11 @@ export const factory: Module = {
     handle(factoryGet, async (i, ctx) => {
       if (!i.project && kindOf(ctx.who.addr) !== "session") {
         // человеку без названного проекта — его проекты, у которых определение применено
-        const mine = (await projects(ctx)).filter((p) => ctx.who.admin || p.members.includes(ctx.who.person));
-        const rows = await Promise.all(mine.map(async (p) => ({ project: p.id, a: await applied(ctx.env, ctx.fleet, p.id) })));
-        return { projects: rows.flatMap(({ project, a }) => (a ? [{ project, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused }] : [])) };
+        const mine = (await projects(ctx, ctx.fleet)).filter((p) => ctx.who.admin || p.members.includes(ctx.who.person));
+        const rows = await Promise.all(mine.map(async (p) => ({ p, a: await applied(ctx.env, ctx.fleet, p.id) })));
+        return { projects: rows.flatMap(({ p, a }) => (a ? [{ project: p.id, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused, system: p.system }] : [])) };
       }
-      const project = await projectOf(ctx, i.project);
+      const { id: project, system } = await projectFor(ctx, i.project);
       const a = await applied(ctx.env, ctx.fleet, project);
       if (!a) throw new Refusal("no_factory", `у проекта ${project} определения нет: его применяет factory_apply`);
       // очереди постов: считает служба, страница и правила проекта читают готовые числа
@@ -1702,7 +1707,7 @@ export const factory: Module = {
       const unread = Object.fromEntries(waiting.map((x) => [idOf(project, x.n), { notes: x.notes, oldest: now - x.oldest }]));
       const base = ruleTimers(project);
       const due = Object.fromEntries((await timers(ctx.env, ctx.fleet, base)).map((t) => [t.id.slice(base.length), t.at]));
-      const state: FactoryState = { project, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused, def: a.def, load, stages, unread, ...(top ? { blocker: { id: idOf(project, top.n), title: top.title, waiting: top.waiting } } : {}), next: due };
+      const state: FactoryState = { project, repo: a.row.repo, commit: a.row.sha, at: a.row.at, paused: !!a.row.paused, system, def: a.def, load, stages, unread, ...(top ? { blocker: { id: idOf(project, top.n), title: top.title, waiting: top.waiting } } : {}), next: due };
       return { factory: state };
     }),
 
@@ -1713,6 +1718,8 @@ export const factory: Module = {
       const w = outside(ctx);
       // пауза снята — очередь идёт дальше, а меры этапов-проверок, чей срок пришёл на паузе, идут сразу: у такой работы срока на часах уже нет
       const resumed = async () => {
+        // у мастерской фабрика стоит и без паузы: меры и очередь ждут возврата проекта
+        if (await workshop(w, ctx.fleet, project)) return;
         const def = (await applied(ctx.env, ctx.fleet, project))!.def;
         const due = new Set((await timers(ctx.env, ctx.fleet, stageTimers(project))).map((t) => t.id));
         for (const { n } of await db(ctx.env, ctx.fleet, project).all<{ n: number }>("SELECT t.n FROM tickets t JOIN works k ON k.n = t.n WHERE t.state = 'wait' AND t.dest IS NULL"))

@@ -33,7 +33,7 @@ const raised: Array<{ project: string; on: string; key: string; text: string }> 
 
 /** Службы флота стенда: два аккаунта Claude и ключ провайдера orca в списке ключей, каталоги моделей. Значений ключей Host не читает. */
 function services(): void {
-  st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+  st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }] });
   st!.services.handlers["ticket.new"] = (f: any) => (raised.push(f), { id: "site-1" });
   st!.services.handlers["keys.list"] = () => ({
     keys: [...[A, B].map((n) => ({ name: n, protocol: "claude", at: 1, tail: "tail" })), { name: "orca", protocol: "anthropic", base: "https://orca.test", at: 1, tail: "orca" }],

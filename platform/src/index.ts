@@ -1,6 +1,6 @@
 // Вход платформы: адреса соединений, заведение флота и вход привязки для служб.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { errFields, fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, NAME, parsePass, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
+import { errFields, fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, NAME, parsePass, type Project, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
 import { type Audience, type PlatformApi, ROUTES } from "./contract.ts";
 import { type Drop, type Env, fleetStub, health, log, machineStub } from "./env.ts";
 
@@ -115,6 +115,7 @@ export function platformApi(env: Env, net: typeof fetch = fetch): PlatformApi {
     gate: async (fleet, person, name, machine) => fleetStub(env, fleet).gate(person, name, machine),
     machines: (fleet): Promise<MachineRow[]> => fleetStub(env, fleet).machines(),
     sessions: (fleet): Promise<SessionRow[]> => fleetStub(env, fleet).sessions() as Promise<SessionRow[]>,
+    projects: (fleet): Promise<Project[]> => fleetStub(env, fleet).projects(),
     admins: (fleet) => fleetStub(env, fleet).admins(),
   };
 }
@@ -154,6 +155,9 @@ export class Platform extends WorkerEntrypoint<Env> implements PlatformApi {
   }
   sessions(fleet: string) {
     return platformApi(this.env).sessions(fleet);
+  }
+  projects(fleet: string) {
+    return platformApi(this.env).projects(fleet);
   }
   admins(fleet: string) {
     return platformApi(this.env).admins(fleet);

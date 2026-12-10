@@ -63,12 +63,12 @@ export function createMock(o: MockOptions = {}) {
     { person: OLEG, name: "Олег", admin: false, projects: ["infra"], at: T - 9 * DAY },
   ];
   const projects: Project[] = [
-    { id: "site", name: "Сайт", members: [ME, ANYA] },
-    { id: "infra", name: "Инфра", members: [ME, OLEG] },
-    { id: "research", name: "Исследования", members: [ME] },
-    { id: "bot", name: "Бот", members: [ME] },
-    { id: "sb", name: "Switchboard", members: [ME] },
-    ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME] }] : []),
+    { id: "site", name: "Сайт", members: [ME, ANYA], system: "factory" },
+    { id: "infra", name: "Инфра", members: [ME, OLEG], system: "factory" },
+    { id: "research", name: "Исследования", members: [ME], system: "factory" },
+    { id: "bot", name: "Бот", members: [ME], system: "factory" },
+    { id: "sb", name: "Switchboard", members: [ME], system: "factory" },
+    ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME], system: "factory" as const }] : []),
   ];
   const machines: Record<string, MachineRow> = {
     laptop: { name: "laptop", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "Windows 11", keeper: true },
@@ -689,7 +689,7 @@ export function createMock(o: MockOptions = {}) {
     "project.set": (f) => {
       const p = projects.find((x) => x.id === f.project);
       if (p) Object.assign(p, { name: f.name, ...(f.members ? { members: f.members } : {}) });
-      else projects.push({ id: f.project, name: f.name, members: f.members ?? [ME] });
+      else projects.push({ id: f.project, name: f.name, members: f.members ?? [ME], system: "factory" });
       return {};
     },
     "project.remove": (f) => (projects.splice(projects.findIndex((p) => p.id === f.project), 1), {}),

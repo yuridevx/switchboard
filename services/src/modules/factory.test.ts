@@ -11,10 +11,7 @@ const session = (callsign: string, project = "site"): SessionRow => ({ callsign,
 function fleet(): Stand {
   const s = stand();
   s.state.sessions = [session("coder@laptop"), session("review@laptop"), session("ops@server")];
-  s.state.fleetAnswer = (f) =>
-    f.type === "people.list"
-      ? ok(f.id!, { people: [], projects: [{ id: "site", name: "Сайт", members: ["~yuri@example.com", "~anya@example.com"] }] })
-      : ok(f.id!, { called: f.type });
+  s.state.projects = [{ id: "site", name: "Сайт", members: ["~yuri@example.com", "~anya@example.com"], system: "factory" }];
   return s;
 }
 const gives = (s: Stand) => s.seen.delivered.filter((f) => f.type === "work.give");

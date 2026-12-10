@@ -194,7 +194,7 @@ describe("ядро Host", () => {
   // чьё: карточка web-Work-10 — «договор принимает null для этих полей, как для ведомого и родителя»
   it("patch с null снимает проект, стиль и заголовок: ключей в документе и в строке картины нет", async () => {
     st = await stand({ modules: [chat()] });
-    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }] });
     const { s } = await st.open("site", { project: "site", style: "Explanatory", title: "шапка" });
     expect(s.rec.spec).toMatchObject({ project: "site", style: "Explanatory", title: "шапка" });
     for (const key of ["project", "style", "title"]) {

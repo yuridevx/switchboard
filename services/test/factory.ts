@@ -1,6 +1,5 @@
 // Стенд «Фабрики»: флот с проектом «site», приложением GitHub и репозиторием ролей team/roles — определение проекта читается из него.
 import { expect } from "vitest";
-import { ok } from "@sb/protocol";
 import type { Env } from "../src/env.ts";
 import { type Stand, stand } from "./stand.ts";
 
@@ -21,8 +20,7 @@ export type DefFile = { text: string; sha: string; dir?: string };
 /** Флот с проектом «site» (участники — Юра и Аня), приложением GitHub и репозиторием ролей team/roles. */
 export async function factoryFleet(file: DefFile, env?: Partial<Env>): Promise<Stand> {
   const s = stand(undefined, env ? { env } : {});
-  s.state.fleetAnswer = (f) =>
-    f.type === "people.list" ? ok(f.id!, { people: [], projects: [{ id: "site", name: "Сайт", members: ["~yuri@example.com", "~anya@example.com"] }] }) : ok(f.id!, { called: f.type });
+  s.state.projects = [{ id: "site", name: "Сайт", members: ["~yuri@example.com", "~anya@example.com"], system: "factory" }];
   const key = await pem();
   s.state.net = (url) => {
     const path = new URL(url).pathname;
