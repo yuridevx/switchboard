@@ -1,6 +1,9 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat, type ChatApi, WINDOW_MS } from "../src/modules/chat/chat.ts";
-import { crashed, stand, until, type Stand } from "../stand/index.ts";
+import { crashed, FakeHolders, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
 /** прежний Host после подмены: держатели у него общие с новым, останавливается вторым */
@@ -399,5 +402,52 @@ describe("голос", () => {
     expect(input(st, 0)).not.toContain("<voice");
     await emit(st, take(uuidOf(r)), word("Принято"));
     expect(turns(st)).toHaveLength(0);
+  });
+
+  // чьё: слово владельца 10 дек. — дизайн «Мастерская», панель работы: фраза живёт в строке сессии и уходит вместе с ней
+  describe("фраза «сейчас»", () => {
+    const CS = "site@laptop";
+    const TEXT = "правлю очередь ввода, жду CI #412";
+
+    it("сессия пишет фразу — она и время записи стоят в её строке; чужую фразу не пишет никто; длинная проходит с замечанием", async () => {
+      st = await stand({ modules: [chat()] });
+      const { s } = await st.open("site");
+      expect(await st.request("session.now", { to: CS, text: TEXT }, "docs@server")).toMatchObject({ ok: false, error: "not_owner" });
+      expect(await st.request("session.now", { to: CS, text: TEXT }, PULT)).toMatchObject({ ok: false, error: "not_owner" });
+      expect(s.row().now).toBeUndefined();
+      const at = st.clock.now();
+      expect(await st.request("session.now", { to: CS, text: TEXT }, CS)).toEqual(expect.objectContaining({ ok: true, result: { at } }));
+      expect(st.link.rows(CS).at(-1)!.row).toMatchObject({ now: { text: TEXT, at } });
+      const long = "ж".repeat(151);
+      const r = await st.request("session.now", { to: CS, text: long }, CS);
+      expect((r.result as { note: string }).note).toMatch(/^длинно: 151 /);
+      expect(s.row().now!.text).toBe(long);
+      expect(((await st.request("session.now", { to: CS, text: "ж".repeat(150) }, CS)).result as { note?: string }).note).toBeUndefined();
+    });
+
+    it("после перезапуска Host фраза на месте — из хранилища модуля; у остановленной остаётся со своим временем", async () => {
+      const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
+      const holders = new FakeHolders();
+      old = await stand({ home, holders, modules: [chat()] });
+      await old.open("site");
+      const at = old.clock.now();
+      expect((await old.request("session.now", { to: CS, text: TEXT }, CS)).ok).toBe(true);
+      await old.kernel.shutdown("подмена");
+      st = await stand({ home, holders, modules: [chat()] });
+      await until(() => st!.kernel.sessions.get(CS)?.state === "idle", "attach");
+      expect(st.kernel.sessions.get(CS)!.row().now).toEqual({ text: TEXT, at });
+      expect((await st.request("session.stop", { to: CS })).ok).toBe(true);
+      expect(st.link.rows(CS).at(-1)!.row).toMatchObject({ state: "stopped", now: { text: TEXT, at } });
+    });
+
+    it("сессия убрана — строки в картине нет; сессия с тем же именем открывается без фразы", async () => {
+      st = await stand({ modules: [chat()] });
+      await st.open("site");
+      expect((await st.request("session.now", { to: CS, text: TEXT }, CS)).ok).toBe(true);
+      expect((await st.request("session.remove", { to: CS })).ok).toBe(true);
+      expect(st.link.rows(CS).at(-1)!.row).toBeNull();
+      const { s } = await st.open("site");
+      expect(s.row().now).toBeUndefined();
+    });
   });
 });

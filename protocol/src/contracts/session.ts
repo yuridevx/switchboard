@@ -81,6 +81,12 @@ export const Ask = z.object({
 });
 export type Ask = z.infer<typeof Ask>;
 
+/** Фраза сессии о своём деле: что делает и чего ждёт; at — когда записана, мс. */
+export const SessionNow = z.object({ text: z.string(), at: z.number() });
+export type SessionNow = z.infer<typeof SessionNow>;
+/** Фраза «сейчас» длиннее — запись проходит с замечанием: панель работы читает человек. */
+export const NOW_LONG = 150;
+
 /** Строка сессии в картине флота. Меняется со сменой состояния, вопроса, документа и пометки «непрочитано» — не на каждое событие. */
 export const SessionRow = z.object({
   callsign: Callsign,
@@ -100,6 +106,8 @@ export const SessionRow = z.object({
   unread: z.array(Person).optional(),
   /** чем занят ход — короткая строка для списка */
   doing: z.string().optional(),
+  /** что сессия делает и чего ждёт — её фраза и время записи, мс (запрос session.now). Живёт и у остановленной: устарела ли, говорят время и state рядом */
+  now: SessionNow.optional(),
   /** итог последнего хода — начало последнего ответа, для строки «Закончили» */
   result: z.string().optional(),
   /** причина failed словами */
@@ -179,6 +187,13 @@ export const sessionUpdate = request("session.update", {
   input: z.object({ to: Callsign, patch: SpecEdit, pair: z.boolean().optional() }),
   /** now — что подействовало сразу; later — что вступит в силу после хода, с новым процессом */
   output: z.object({ now: z.array(z.string()), later: z.array(z.string()), wing: Callsign.optional() }).loose(),
+});
+
+export const sessionNow = request("session.now", {
+  owner: "host-chat", target: "session",
+  tool: "Записать одной фразой, что ты делаешь сейчас и чего ждёшь. Бери, когда берёшь новое дело, меняешь его или встаёшь ждать: фразу и время записи видят соседи и люди в твоей строке fleet_list (поле now) — так двое не правят одно место. to — свой позывной: фразу пишет сама сессия; text — фраза до 150 знаков, например «правлю очередь ввода в host/src/core, жду CI #412». Новая фраза заменяет прежнюю. Ответ: at — время записи; note — замечание, если фраза длинна.", example: {"to":"site@laptop","text":"правлю очередь ввода в host/src/core, жду CI #412"},
+  input: z.object({ to: Callsign, text: z.string().trim().min(1) }),
+  output: z.object({ at: z.number(), note: z.string().optional() }),
 });
 
 export const sessionStop = request("session.stop", {

@@ -1,6 +1,6 @@
 // Объект флота: кто пришёл, люди, проекты, пропуска и картина флота.
 import { Done, Empty, frame, Name, Person, request, z } from "../define.ts";
-import { SessionRow, SessionState } from "./session.ts";
+import { SessionNow, SessionRow, SessionState } from "./session.ts";
 import { Hello, type HelloOk } from "../wire.ts";
 
 export const PassRow = z.object({
@@ -119,6 +119,8 @@ export type MachineRow = z.infer<typeof MachineRow>;
 export const SessionBrief = z.object({
   callsign: z.string(), state: z.string(), title: z.string().optional(), cwd: z.string(), key: z.string().optional(), model: z.string().optional(),
   parent: z.string().optional(), project: z.string().optional(), doing: z.string().optional(),
+  /** фраза сессии о своём деле и время записи */
+  now: SessionNow.optional(),
   /** ждущий вопрос: номер — для инструмента answer */
   ask: z.object({ id: z.string(), kind: z.string(), text: z.string() }).optional(),
 });
@@ -131,7 +133,7 @@ export type SpaceRow = z.infer<typeof SpaceRow>;
 /** Картина флота одним ответом — для модели и скриптов: машины и сессии, до которых достаёт спросивший, и люди на связи. */
 export const fleetList = request("fleet.list", {
   owner: "fleet", target: "fleet",
-  tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, parent, project, doing (чем занята), ask (ждущий вопрос и его номер). full: true — полные строки с документом. Отборы сочетаются: machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed; q — слова запроса, каждое есть в названии или позывном. Неймспейс — первые слова имени сессии через дефис (poe2-judge-boss лежит в poe2-judge): его собирает слово, которое стоит у двух и больше сессий проекта; начало, общее всем именам проекта, пропускается. fold: true — картина неймспейсами: в spaces — неймспейсы верхнего уровня каждого проекта по отобранному: space (начало имени целиком), project, sessions (сколько сессий, со вложенными), busy, waiting; в sessions остаются только сессии без неймспейса. Неймспейс считается по имени: дочерняя сессия входит в неймспейс своего имени. Сессии неймспейса — q с его началом: {\"q\":\"poe2-judge\"}; новую сессию ставят в неймспейс, начиная её имя с него.", example: {"project":"q7k2","fold":true}, reads: true,
+  tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, parent, project, doing (чем занят ход — последний вызов инструмента), now (что сессия делает и чего ждёт — её фраза text и время записи at, мс; пишет она сама инструментом session_now), ask (ждущий вопрос и его номер). full: true — полные строки с документом. Отборы сочетаются: machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed; q — слова запроса, каждое есть в названии или позывном. Неймспейс — первые слова имени сессии через дефис (poe2-judge-boss лежит в poe2-judge): его собирает слово, которое стоит у двух и больше сессий проекта; начало, общее всем именам проекта, пропускается. fold: true — картина неймспейсами: в spaces — неймспейсы верхнего уровня каждого проекта по отобранному: space (начало имени целиком), project, sessions (сколько сессий, со вложенными), busy, waiting; в sessions остаются только сессии без неймспейса. Неймспейс считается по имени: дочерняя сессия входит в неймспейс своего имени. Сессии неймспейса — q с его началом: {\"q\":\"poe2-judge\"}; новую сессию ставят в неймспейс, начиная её имя с него.", example: {"project":"q7k2","fold":true}, reads: true,
   input: z.object({
     machine: Name.optional(), project: z.string().optional(), state: SessionState.optional(),
     /** слова запроса: каждое — в названии или позывном (правило found) */
