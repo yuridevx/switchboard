@@ -16,6 +16,8 @@ import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
 import { pageDown, pageUp } from "../test-page.ts";
 import type { Mock } from "../mock/fleet.ts";
+import { CallError } from "@sb/protocol";
+import { FailedBar } from "../shell/FailedBar.tsx";
 import { Factory, TicketPage } from "./Factory.tsx";
 
 let mock: Mock;
@@ -23,6 +25,7 @@ function open(at: string) {
   reads.clear();
   return render(
     <MantineProvider><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}>
+      <FailedBar />
       <Routes>
         <Route path="/factory/:project?/:tab?" element={<Factory />} />
         <Route path="/factory/:project/t/:id" element={<TicketPage />} />
@@ -58,6 +61,21 @@ describe("«Мастерская»", () => {
     open("/factory/infra");
     expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Фабрика");
     expect(document.querySelector(".wboards")).toBeNull();
+  });
+
+  it("проекту мастерской определение ещё не применено: причина стоит на месте досок, строк полосы отказов чтения нет", async () => {
+    // чьё: работа темы «тесты», причина 5 — проект между project_set и workshop_apply исправен, обход разделов на нём не краснеет
+    const real = apiModule.api.call.bind(apiModule.api);
+    const asked: string[] = [];
+    vi.spyOn(apiModule.api, "call").mockImplementation(((d: { name: string }, i: unknown) => {
+      if (d.name !== "workshop.get" && d.name !== "board.get") return real(d as never, i as never);
+      asked.push(d.name);
+      return Promise.reject(new CallError("no_workshop", "у проекта arena определение мастерской не применено: workshop_apply {project, repo}"));
+    }) as never);
+    open("/factory/arena");
+    expect(await screen.findByText(/определение мастерской не применено: workshop_apply/)).toBeTruthy();
+    expect(asked).toEqual(["board.get"]);
+    expect(document.querySelectorAll(".banner.bad").length).toBe(0);
   });
 
   it("на доске свободные стоят перед взятыми, срочный первым; доска человека — первой", async () => {

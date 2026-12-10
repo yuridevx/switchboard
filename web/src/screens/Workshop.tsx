@@ -55,8 +55,9 @@ export function Workshop({ project, projects }: { project: string; projects: str
   const go = useNavigate();
   const people = useCall(peopleList, {});
   const got = useCall(boardGet, { project });
-  const def = useCall(workshopGet, { project }).data?.def;
   const boards = got.data?.boards;
+  // определение читается после досок: у проекта, которому оно ещё не применено, отказ один — блоком на месте досок, а не ещё и строкой полосы
+  const def = useCall(workshopGet, boards ? { project } : null).data?.def;
   const nameOf = (id: string) => people.data?.projects.find((p) => p.id === id)?.name ?? id;
   return (
     <div className="scroll">
