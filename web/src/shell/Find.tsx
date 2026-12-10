@@ -1,11 +1,11 @@
 // Разделы оболочки страницами: «Найти» (сессии, машины, папки, проекты, действия), «Ещё» на телефоне, «Клавиши».
-import { peopleList } from "@sb/protocol";
+import { hasWords, peopleList } from "@sb/protocol";
 import { Table, Text, TextInput, useMantineColorScheme } from "@mantine/core";
 import { IconMoon, IconSearch, IconSun } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { personWord, STATE_WORD, useCall } from "../common.tsx";
-import { hasWords, projectOf } from "../lib/work.ts";
+import { projectOf } from "../lib/work.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { linkWord } from "./link.ts";
 import { newPath } from "./NewSession.tsx";

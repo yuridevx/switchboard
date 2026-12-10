@@ -250,6 +250,53 @@ describe("картина для модели: фильтры", () => {
   });
 });
 
+// чьё: дизайн «неймспейсы, поиск и переходы между сессиями», секция «Сессии видят те же папки и поиск» (слово владельца 10 дек.)
+describe("картина для модели: неймспейсы и поиск", () => {
+  // проект из 58 сессий с именами по образцу живого флота: 9 неймспейсов и 8 сессий вне их
+  const NAMES = "own-boss own-crowd own-power own-measure own-marks own-route own-move own-perf own-loot judge-boss judge-boss-neon judge-build-opus judge-build-neon judge-build-astra judge-crowd judge-marker judge-path-neon judge-path-opus judge-route judge-town-neon judge-town-opus job job-2 job-3 job-4 job-5 job-6 job-7 job-8 job-9 job-perf job-perf-2 delo delo-2 delo-3 delo-gems delo-act1-full duty duty-2 duty-3 tester tester-2 tester-3 cdesign-astra cdesign-neon cdesign-opus op-1 op-2 cto cto-chat chat-tokens talk-chewbacca arch critic fight-ctl done-check retro sim-lab".split(" ");
+  const BUSY = ["judge-path-opus", "judge-town-opus", "own-crowd", "arch"], WAIT = ["judge-marker", "delo-gems"];
+  type Out = { sessions: Array<{ callsign: string; spec?: unknown }>; spaces?: Array<{ space: string; project?: string; sessions: number; busy: number; waiting: number }> };
+
+  it("fold отдаёт неймспейсы верхнего уровня со счётом и сессии вне их; q ищет по названию и позывному; прежние вызовы — как прежде", async () => {
+    const t = await trio();
+    const hl = await host(t.fleet, "laptop", t.laptop);
+    const poe = NAMES.map((n) => ({ ...row(`poe2-${n}@laptop`), state: BUSY.includes(n) ? "busy" : WAIT.includes(n) ? "waiting" : "idle", ...(n.startsWith("judge") ? { title: "Судья встреч" } : {}), spec: { name: `poe2-${n}`, cwd: "~/poe2", project: "farm", ...(n === "judge-build-opus" ? { parent: "poe2-cto-chat@laptop" } : {}) } }));
+    const other = ["code", "code-2", "retro"].map((n) => ({ ...row(`${n}@laptop`), state: "idle", spec: { name: n, cwd: "~/sb", project: "sb" } }));
+    hl.send({ type: "machine.hello", build: 1, sessions: [...poe, ...other, { ...row("lone@laptop"), state: "idle" }] });
+    const py = await page(t.fleet, t.yuri);
+    await py.next((f) => (f.type === "roster" || f.type === "roster.delta") && JSON.stringify(f).includes("lone@laptop"));
+    const list = async (f: Record<string, unknown>) => (await ask(t.fleet, t.yuri, { type: "fleet.list", ...f })).result as Out;
+
+    // прежний вызов: строки всех сессий, поля spaces нет
+    const plain = await list({ project: "farm" });
+    expect(plain.sessions).toHaveLength(58);
+    expect(plain).not.toHaveProperty("spaces");
+
+    // 58 строк → 9 неймспейсов и 8 строк; space — начало имени целиком, счёт — со вложенными и с дочерней сессией
+    const folded = await list({ project: "farm", fold: true });
+    expect(folded.spaces!.map((s) => `${s.space} ${s.sessions}`)).toEqual(["poe2-cdesign 3", "poe2-cto 2", "poe2-delo 5", "poe2-duty 3", "poe2-job 11", "poe2-judge 12", "poe2-op 2", "poe2-own 9", "poe2-tester 3"]);
+    expect(folded.spaces!.find((s) => s.space === "poe2-judge")).toEqual({ space: "poe2-judge", project: "farm", sessions: 12, busy: 2, waiting: 1 });
+    expect(folded.sessions.map((s) => s.callsign.replace("@laptop", ""))).toEqual(["poe2-chat-tokens", "poe2-talk-chewbacca", "poe2-arch", "poe2-critic", "poe2-fight-ctl", "poe2-done-check", "poe2-retro", "poe2-sim-lab"]);
+
+    // начало неймспейса в q отдаёт его сессии; слова — в названии или позывном, без регистра
+    expect((await list({ q: "poe2-judge" })).sessions).toHaveLength(12);
+    expect((await list({ q: "судья NEON" })).sessions.map((s) => s.callsign).sort()).toEqual(["poe2-judge-boss-neon@laptop", "poe2-judge-build-neon@laptop", "poe2-judge-path-neon@laptop", "poe2-judge-town-neon@laptop"]);
+
+    // входы сочетаются: неймспейсы считаются по отобранному — здесь по работающим
+    const busy = await list({ project: "farm", state: "busy", fold: true });
+    expect(busy.spaces).toEqual([{ space: "poe2-judge", project: "farm", sessions: 2, busy: 2, waiting: 0 }]);
+    expect(busy.sessions.map((s) => s.callsign)).toEqual(["poe2-own-crowd@laptop", "poe2-arch@laptop"]);
+
+    // без отбора по проекту неймспейсы идут по каждому проекту отдельно; сессия без проекта остаётся строкой, full отдаёт строки с документом
+    const all = await list({ fold: true, full: true });
+    expect(all.spaces!.filter((s) => s.project === "sb")).toEqual([{ space: "code", project: "sb", sessions: 2, busy: 0, waiting: 0 }]);
+    expect(all.spaces).toHaveLength(10);
+    expect(all.sessions.map((s) => s.callsign)).toEqual(expect.arrayContaining(["retro@laptop", "lone@laptop"]));
+    expect(all.sessions).toHaveLength(10);
+    expect(all.sessions[0]).toHaveProperty("spec");
+  });
+});
+
 // чьё: факт прода 15 нояб. — 46 311 знаков на 57 сессий, 68% знаков всех ответов инструментов
 describe("картина для модели: короткая строка", () => {
   it("fleet.list без параметров — короткая строка сессии; с full: true — полная", async () => {
