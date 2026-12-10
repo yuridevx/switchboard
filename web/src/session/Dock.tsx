@@ -1,5 +1,6 @@
 // Над вводом: вопросы сбоку и то, что идёт сейчас, — субагенты и фоновые задачи с шагами, выводом и остановкой.
 import { callSession, sessionCall, type CallReply } from "@sb/protocol";
+import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { IconChevronDown, IconChevronRight, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { act, api, sayError } from "../api.ts";
@@ -64,6 +65,7 @@ function RunRow({ callsign, run, view, now }: { callsign: string; run: Run; view
           <span className="st running" />
           {agent ? <IconRobot size={14} /> : <IconTerminal2 size={14} />}
           <span className="toolchip">{kind}</span>
+          {agent && <ModelIcon word model={tool?.model ?? (typeof tool?.input?.model === "string" ? tool.input.model : undefined)} />}
           <span className={`trunc${agent ? "" : " mono"}`} title={desc}>{desc}</span>
           {doing && <span className="trunc muted run-now">{doing}</span>}
         </button>

@@ -172,7 +172,7 @@ export function createMock(o: MockOptions = {}) {
     ["cdesign-astra", "i", "Старейшина дизайна"], ["cdesign-neon", "i", "Старейшина дизайна"], ["cdesign-opus", "i", "Старейшина дизайна"],
     ["chat-tokens", "i", "Разговор: расход подписки"], ["chat-chewbacca", "i", "Разговор с Чубакой"], ["op-1", "b", "Оператор окна показа"], ["op-2", "i", "Оператор стенда"],
     ["cto", "i", "Оркестратор хозяев"], ["cto-chat", "i", "СТО, разговор с владельцем"], ["arch", "i", "Архитектор кода"], ["critic", "i", "Критик вне команды"], ["fight-ctl", "b", "Контроллер боя"], ["done-check", "i", "Проверка «сдал»"],
-  ] as const).forEach(([c, st, t]) => big(`poe2-${c}`, st, "farm", t));
+  ] as const).forEach(([c, st, t]) => big(`poe2-${c}`, st, "farm", t, { model: /neon/.test(c) ? "gemini-4-neon-high" : /astra/.test(c) ? "gpt-6.2-astra" : /critic|perf/.test(c) ? "gpt-6.2-sol" : /cto|fight/.test(c) ? "claude-fable-5-2" : "claude-opus-5-5" }));
   ([["code", "i", "code · кодер: задачи по тикетам"], ["code-2", "b", "code · кодер: задачи по тикетам"], ["code-dev", "b", "code · разработчик: прод и дев-флот"], ["code-triage", "i", "code · разбор: находки линий"], ["code-design-list", "i", "code · дизайнер: список сессий"], ["code-design-plan", "i", "code · дизайнер: план аккаунтов"], ["code-design-bills", "w", "code · дизайнер: счета из почты"],
     ["vizmem", "i", "vizmem · разговор с владельцем"], ["vizmem-lead", "i", "vizmem · ведущий: очередь и вопросы"], ["vizmem-analyst", "b", "vizmem · аналитик: замеры вызовов"], ["vizmem-check", "i", "vizmem · проверяющий: рисунок секции"], ["retro", "i", "Ретро недели"],
   ] as const).forEach(([c, st, t]) => big(c, st, "sb", t));

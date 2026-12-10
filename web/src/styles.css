@@ -274,10 +274,16 @@ button.stat { cursor: pointer; }
 .stepbody { max-width: 720px; margin-inline: auto; display: flex; flex-direction: column; gap: 12px; }
 .stepbody.wide { max-width: 1180px; }
 
-/* поиск по списку и неймспейсы внутри проекта */
-.findbar { padding: 8px 12px; border-bottom: 1px solid var(--line); }
-.findbar .n, .grp.sp .n { color: var(--muted); font-size: 11.5px; font-weight: 400; }
-.pane.list .grp.sp { padding: 4px 12px 0 14px; min-height: 24px; text-transform: none; letter-spacing: 0; font-size: 12.5px; }
-.grp.sp .grp-name { gap: 4px; }
-.space { margin-left: 14px; border-left: 1px solid var(--line); }
-.pane.list .space .grp.sp { padding-left: 4px; }
+/* поиск в шапке списка и неймспейсы внутри проекта. Одна ось на уровень: шеврон проекта, шеврон неймспейса и шеврон родителя стоят на осях с шагом 18, направляющая уровня идёт по оси его шеврона */
+.pane-head .find { flex: 1; min-width: 0; }
+.pane-head .find .n, .grp.sp .n { color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.pane.list .dragbox .grp { padding-left: 5px; }
+.pane.list .dragbox .grp .grp-name { gap: 2px; }
+.pane.list .dragbox .grp.sp { padding: 6px 12px 2px 6px; min-height: 26px; text-transform: none; letter-spacing: 0; font-size: 12.5px; }
+.pane.list .dragbox .grp.sp .grp-name { gap: 3px; }
+.grp.sp .n { margin-left: 3px; }
+.guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); pointer-events: none; z-index: 1; }
+.space { padding-bottom: 4px; }
+.modelmark { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; vertical-align: -2px; margin-right: 6px; flex: none; }
+.pane.list .dragbox [data-drop-group] + [data-drop-group] { border-top: 1px solid var(--line); margin-top: 6px; }
+.pane.list .dragbox .grp:not(.sp) .grp-name { color: var(--mantine-color-text); }

@@ -17,6 +17,7 @@ import { Attachment, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, showKind, SvgView } from "./html.tsx";
 import "./session.css";
 import { Lamp } from "../common.tsx";
+import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { useFleet } from "../store/fleet.ts";
 
 /** Отрисованный Markdown: грузится по первому показу. */
@@ -202,6 +203,7 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
           <span className="trunc muted mono">{look.sum}</span>
           {stat && (stat.plus > 0 || stat.minus > 0) && <span className="stat-pm"><b className="plus">+{stat.plus}</b> <b className="minus">−{stat.minus}</b></span>}
           {kind && <span className="toolchip">{kind}</span>}
+          {isAgent(tool) && <ModelIcon word model={tool.model ?? (typeof tool.input?.model === "string" ? tool.input.model : undefined)} />}
           {steps > 0 && <span className="muted">{steps} {plural(steps, "шаг", "шага", "шагов")}</span>}
           {now && <span className="muted trunc">{now}</span>}
           {/* время и «в фон», «стоп» идущего субагента — в блоке «Идут сейчас»; в ленте они не повторяются */}
@@ -233,7 +235,7 @@ function Opened({ call }: { call: Tool }) {
     <>
       {s ? <Lamp state={s.state} offline={offline} /> : <span className="st" />}
       <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${s.ask ? "ждёт вас" : OPENED_STATE[s.state] ?? s.state}${s.doing ? ` · ${s.doing}` : ""}` : " · сессии уже нет"}</span></span>
-      {s && <span className="opened-go">Открыть <IconChevronRight size={14} /></span>}
+      {s && <span className="opened-go"><ModelIcon model={s.spec.model} /> Открыть <IconChevronRight size={14} /></span>}
     </>
   );
   return s ? <a className="opened" href={`#/work/${callsign}`} aria-label={`Открыть сессию ${callsign}`}>{body}</a> : <div className="opened gone">{body}</div>;

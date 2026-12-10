@@ -101,6 +101,9 @@ export function Work() {
   const [q, setQ] = useState("");
   const find = useRef<HTMLInputElement>(null);
   const asked = q.trim();
+  // поле поиска встаёт на место заголовка в шапке списка: своей строки у него нет
+  const [finding, setFinding] = useState(false);
+  useEffect(() => { if (finding) find.current?.focus(); }, [finding]);
   // состав строки списка: что в ней показывать — помнит устройство
   const [parts, setParts] = useLocal<RowParts>("work.row", ROW_PARTS);
   // последняя сессия, с которой человек работал, и ширина списка — помнит устройство
@@ -158,7 +161,7 @@ export function Work() {
     const next = flat[Math.max(0, Math.min(flat.length - 1, at + d))];
     if (next) open(next);
   };
-  useHotkeys([["j", () => move(1)], ["k", () => move(-1)], ["/", () => find.current?.focus()]]);
+  useHotkeys([["j", () => move(1)], ["k", () => move(-1)], ["/", () => setFinding(true)]]);
   // открытая сессия видна в списке: прокрутка к её строке
   useEffect(() => {
     if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" });
@@ -188,7 +191,17 @@ export function Work() {
     <div ref={split.box} className={`panes${callsign ? " has-detail" : " solo"}${split.pulling ? " pulling" : ""}`} style={split.style}>
       <section className="pane list" aria-label="Работа">
         <div className="pane-head" style={{ flexWrap: "nowrap" }}>
-          <h1>Работа</h1>
+          {finding || asked ? (
+            <TextInput ref={find} size="xs" className="find" aria-label="Поиск сессии" placeholder="Название или позывной" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => setQ(e.currentTarget.value)}
+              onBlur={() => !asked && setFinding(false)}
+              onKeyDown={(e) => { if (e.key === "Enter" && flat[0]) open(flat[0]); if (e.key === "Escape") { setQ(""); setFinding(false); } }}
+              rightSection={<><span className="n">{asked ? rows.length : ""}</span><ActionIcon size="xs" variant="subtle" aria-label="Закрыть поиск" onMouseDown={(e) => e.preventDefault()} onClick={() => { setQ(""); setFinding(false); }}><IconX size={13} /></ActionIcon></>} rightSectionWidth={56} />
+          ) : (
+            <>
+              <h1>Работа</h1>
+              <Tooltip label="Поиск: название или позывной"><ActionIcon variant="default" size="md" aria-label="Поиск сессии" onClick={() => setFinding(true)}><IconSearch size={15} /></ActionIcon></Tooltip>
+            </>
+          )}
           <Menu position="bottom-end" withinPortal>
             <Menu.Target><Button size="compact-sm" variant="default" leftSection={<IconFilter size={14} />} aria-label="Фильтр списка">{filter.name}</Button></Menu.Target>
             <Menu.Dropdown>
@@ -213,13 +226,6 @@ export function Work() {
             </Popover.Dropdown>
           </Popover>
         </div>
-        {!board && (
-          <div className="findbar">
-            <TextInput ref={find} size="xs" aria-label="Поиск сессии" placeholder="Название или позывной" leftSection={<IconSearch size={14} />} value={q} onChange={(e) => setQ(e.currentTarget.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && flat[0]) open(flat[0]); if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } }}
-              rightSection={asked ? <><span className="n">{rows.length}</span><ActionIcon size="xs" variant="subtle" aria-label="Сбросить поиск" onClick={() => setQ("")}><IconX size={13} /></ActionIcon></> : null} rightSectionWidth={asked ? 56 : undefined} />
-          </div>
-        )}
         {board ? (
           <div className="board scroll">
             {STATE_GROUPS.map(([id, word, st]) => (
@@ -275,7 +281,7 @@ export function Work() {
                   {sp.id && (
                     <div className="grp sp">
                       <button type="button" className="grp-name" aria-expanded={!isShut(sp.id)} onClick={() => toggle(sp.id)}>
-                        {isShut(sp.id) ? <IconChevronRight size={13} /> : <IconChevronDown size={13} />}<span className="trunc mono">{sp.space}</span><span className="n">{sp.rows.length}</span>
+                        {isShut(sp.id) ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}<span className="trunc mono">{sp.space}</span><span className="n">{sp.rows.length}</span>
                       </button>
                       {isShut(sp.id) && lamps(sp.rows.map((r) => r.s))}
                       <span className="grp-acts"><Tooltip label="Новая сессия в неймспейсе"><ActionIcon size="xs" variant="subtle" aria-label={`Новая сессия: ${sp.prefix}`} onClick={() => go(newPath({ project: g.project, name: sp.prefix + "-" }))}><IconPlus size={13} /></ActionIcon></Tooltip></span>
@@ -284,15 +290,18 @@ export function Work() {
                   {!(sp.id && isShut(sp.id)) && sp.rows.map(({ s, depth, wing, kids, folded }) => {
                     const pinned = pins.includes(s.callsign);
                     const mine = isMine(picture, s);
+                    // строка неймспейса стоит на шаг глубже своего заголовка; направляющие — по линии на каждый уровень выше строки
+                    const d = depth + (sp.id ? 1 : 0);
                     return (
                       <div key={s.callsign} className={`rowwrap${drag.dragging === s.callsign ? " dragging" : ""}`} data-drag-id={s.callsign} data-drag-group={g.project} onPointerDown={groupBy === "project" ? drag.onPointerDown(s.callsign) : undefined}>
+                        {Array.from({ length: Math.min(d, 4) }, (_, k) => <span key={k} className="guide" style={{ left: 12 + k * 18 }} />)}
                         {/* у родителя — шеврон: дочерние сворачиваются в его строку */}
                         {kids && (
-                          <button type="button" className="kidsbtn" style={{ left: Math.min(depth, 4) * 18 }} aria-expanded={!folded} aria-label={`${folded ? "Показать" : "Свернуть"} дочерние: ${s.callsign}`} onClick={() => toggle(s.callsign)}>
+                          <button type="button" className="kidsbtn" style={{ left: Math.min(d, 4) * 18 }} aria-expanded={!folded} aria-label={`${folded ? "Показать" : "Свернуть"} дочерние: ${s.callsign}`} onClick={() => toggle(s.callsign)}>
                             {folded ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                           </button>
                         )}
-                        <SessionLine s={s} depth={depth} wing={wing} call={shortCall(s.callsign, l.head)} lamps={folded && lamps(folded)} parts={parts} why={whyMine(picture, s, pins)} selected={s.callsign === held} onPick={() => open(s.callsign)} sub={<>
+                        <SessionLine s={s} depth={d} wing={wing} call={shortCall(s.callsign, l.head)} lamps={folded && lamps(folded)} parts={parts} why={whyMine(picture, s, pins)} selected={s.callsign === held} onPick={() => open(s.callsign)} sub={<>
                           {askLine(s) ? <> · {askLine(s)}</> : s.state === "failed" ? <> · {s.error ?? "сбой"}</> : null}
                           {!mine && <> <span className="chip">{personWord(s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : s.by)}</span></>}
                           {(s.spec.pieces?.length ?? 0) > 1 && <> <span className="chip mono">{s.spec.pieces!.join(" + ")}</span></>}
