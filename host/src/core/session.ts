@@ -569,7 +569,10 @@ export class Session {
   /** Как начать разговор: resume — только если у разговора уже есть память; до первого хода её нет, тогда тот же разговор заново или снова копия. */
   private async plan(kind: Launch): Promise<Launch> {
     if (kind === "spawn" || kind === "fork" || kind === "attach") return kind;
-    if (await waitOr(this.k.clock, this.engine.has(this.rec.sessionId), STEP_MS, () => false)) return kind;
+    // предел вышел — это «не знаю», а не «памяти нет»: идём, как просили; разговор без памяти claude откажется продолжать сам, словом
+    const has = await waitOr<boolean | undefined>(this.k.clock, this.engine.has(this.rec.sessionId), STEP_MS, () => undefined);
+    if (has === undefined) this.k.log.warn("memory_check_late", { callsign: this.callsign, why: `проверка памяти разговора не ответила за ${STEP_MS / 1000} с — запуск ${kind}, как просили` });
+    if (has !== false) return kind;
     return this.rec.fork ? "fork" : "spawn";
   }
 
