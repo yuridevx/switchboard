@@ -76,6 +76,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS seen (who TEXT PRIMARY KEY, line INTEGER NOT NULL, ticket INTEGER NOT NULL)",
   // строка, которая ждёт ближайшей побудки роли: число её условий вне цели. Одна на роль и ключ — новая заменяет прежнюю; сама не будит
   "CREATE TABLE IF NOT EXISTS pending (role TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (role, key))",
+  // о стоящем тикете держателю уже сказано: moved — каким тикет был тогда; тикет с тех пор менялся — напоминание можно повторить
+  "CREATE TABLE IF NOT EXISTS reminded (n INTEGER PRIMARY KEY, moved INTEGER NOT NULL)",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 
@@ -464,8 +466,9 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
   const [made, lines] = await d.batch([
     [`SELECT n, board, title, by, urgent FROM tickets WHERE state = 'free' AND board IN (${qs}) AND n > ? AND n <= ? AND by <> ? ORDER BY urgent DESC, n LIMIT ?`, mineBoards, was.ticket, now.ticket, me.callsign, NEWS_MAX + 1],
     [`SELECT l.n, l.by, l.text, t.title FROM lines l JOIN tickets t ON t.n = l.n WHERE t.state = 'free' AND t.board IN (${qs}) AND t.n <= ? AND l.rowid > ? AND l.rowid <= ? AND l.by <> ?
-        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = 1 AND x.text = ?), 0) ORDER BY l.rowid LIMIT ?`,
-      mineBoards, was.ticket, was.line, now.line, me.callsign, TOOK, NEWS_MAX + 1],
+        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = 1 AND x.text = ?), 0)
+        AND NOT (l.sys = 1 AND l.text LIKE 'повтор %' AND EXISTS (SELECT 1 FROM lines y WHERE y.n = l.n AND y.sys = 1 AND y.text LIKE 'повтор %' AND y.rowid > l.rowid AND y.rowid <= ?)) ORDER BY l.rowid LIMIT ?`,
+      mineBoards, was.ticket, was.line, now.line, me.callsign, TOOK, now.line, NEWS_MAX + 1],
   ]);
   const board = [
     ...more((made as unknown as { n: number; board: string; title: string; by: string; urgent: number }[]).map((t) => `— новый на доске «${def.boards[t.board]?.title ?? t.board}»: ${idOf(project, t.n)} «${t.title}»${t.urgent ? " · срочный" : ""} — от ${t.by}`)),
@@ -543,10 +546,13 @@ async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "tr
 /** Сколько первых строк вывода проверки, ответившей «нет», идёт в отказ. */
 const CHECK_LINES = 5;
 /** Тикеты, которые работник держит и которые ничего не ждут. Свободному работнику с таким тикетом такт напоминает о нём. */
-async function stalled(d: Db, project: string, serial: string): Promise<string[]> {
-  const held = await d.all<{ n: number; title: string; links: string }>("SELECT n, title, links FROM tickets WHERE state = 'taken' AND holder = ?", serial);
+async function stalled(d: Db, project: string, serial: string): Promise<{ lines: string[]; marks: Op[] }> {
+  const held = await d.all<{ n: number; title: string; links: string; moved: number }>(
+    "SELECT n, title, links, moved FROM tickets t WHERE state = 'taken' AND holder = ? AND NOT EXISTS (SELECT 1 FROM reminded r WHERE r.n = t.n AND r.moved = t.moved)", serial);
   const waits = await waiting(d, project, held);
-  return held.filter((t) => !waits.get(t.n)!.length).map((t) => `— держишь ${idOf(project, t.n)} «${t.title}», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`);
+  const idle = held.filter((t) => !waits.get(t.n)!.length);
+  // одно напоминание до нового события в тикете: отметка ложится вместе с побудкой
+  return { marks: idle.map((t): Op => ["INSERT INTO reminded (n, moved) VALUES (?1, ?2) ON CONFLICT (n) DO UPDATE SET moved = ?2", t.n, t.moved]), lines: idle.map((t) => `— держишь ${idOf(project, t.n)} «${t.title}», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`) };
 }
 
 /** Заявка на строки работника: отметка его «сказано» — с was на now, если она всё ещё was. Ответ — взята ли. */
@@ -657,11 +663,11 @@ on(TICK, async (env, fleet, input, w) => {
   for (const me of (await byLoad(d, workersOf(project, role, def.roles[role], await crew(env, w, fleet, project, trace)))).filter(free)) {
     const all = await digest(d, project, def, me, true);
     const news = !told || all.fresh > told ? all : await digest(d, project, def, me, false);
-    const idle = me.row?.serial ? await stalled(d, project, me.row.serial) : [];
-    if (!idle.length && !news.board.length) continue;
+    const idle = me.row?.serial ? await stalled(d, project, me.row.serial) : { lines: [], marks: [] };
+    if (!idle.lines.length && !news.board.length) continue;
     // заявку на строки работника взяла соседняя побудка: такт его не будит — следующий скажет, что останется
     if (!(await claimed(d, news.claim))) continue;
-    if (!(await wake(env, w, fleet, project, me, [...idle, ...news.numbers, ...news.own, ...news.board], news.marks, news.claim, "tick", trace)) && news.board.length) told++;
+    if (!(await wake(env, w, fleet, project, me, [...idle.lines, ...news.numbers, ...news.own, ...news.board], [...news.marks, ...idle.marks], news.claim, "tick", trace)) && news.board.length) told++;
   }
 });
 
@@ -805,7 +811,8 @@ async function landed(env: Env, w: Outside, fleet: string, project: string, def:
   const sessions = await sessionsOf(w, fleet);
   if (!(await toHolder(env, w, fleet, project, def, { holder: t.holder, source: o.source, events: [], sessions, trace: o.trace })) && o.role) {
     const told = def.roles[o.role]!.boards.includes(t.board) ? [] : [`— ${again ? `повтор ${t.count} на доске` : "новый на доске"} «${def.boards[t.board]?.title ?? t.board}»: ${id} «${first}» — от ${o.by}`];
-    await rouse(env, w, fleet, project, def, o.role, { source: o.source, events: told, sessions, trace: o.trace });
+    // повтор события о свободном тикете роль не будит: о тикете ей уже сказано, счётчик придёт одной строкой с ближайшей побудкой
+    if (!again) await rouse(env, w, fleet, project, def, o.role, { source: o.source, events: told, sessions, trace: o.trace });
   }
   await said(w, fleet, o.trace);
   return { id, again };
