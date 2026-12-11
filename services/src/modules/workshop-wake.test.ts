@@ -537,7 +537,12 @@ describe("мастерская: будильники роли", () => {
     const id = await post(s, "coder@laptop", "Бот стоит у двери арены");
     expect(await act(s, "coder@laptop", { do: "add", ticket: id, word: { session: "coder-2@laptop", id: "m-yes" } })).toMatchObject({ ok: true });
     for (const word of [{ session: "coder-2@laptop", id: "m-peer" }, { session: "coder-2@laptop", id: "m-none" }, { session: "gone@laptop", id: "m-yes" }])
-      expect(await act(s, "coder@laptop", { do: "add", ticket: id, line: "человек сказал: да", word })).toMatchObject({ ok: false, error: "no_word" });
+{
+      // отказ говорит о тикете: слов документа («закреплённое», «предложи замену») в нём нет
+      const r = await act(s, "coder@laptop", { do: "add", ticket: id, line: "человек сказал: да", word });
+      expect(r).toMatchObject({ ok: false, error: "no_word", why: expect.stringContaining("Строку от имени человека в тикет пишет только его сообщение") });
+      expect(r.ok ? "" : r.why).not.toMatch(/закреплённое|замену/i);
+    }
     expect((await ticket(s, id)).lines.map((l) => [l.by, l.text])).toEqual([["~yuri@example.com", "делай дверь первой (сообщение m-yes в разговоре coder-2@laptop)"]]);
   });
 

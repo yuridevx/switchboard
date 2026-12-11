@@ -16,7 +16,7 @@ import {
 } from "@sb/protocol";
 import { log, type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
-import { cited as wordAt, line as history } from "../analytics/contract.ts";
+import { cited as wordAt, FIXED_HINT, line as history } from "../analytics/contract.ts";
 import { ensure, on } from "../clock/contract.ts";
 import { dictionary, event, raise, worked } from "../work/contract.ts";
 import { projectFor } from "../../project.ts";
@@ -416,7 +416,7 @@ export const docs: Module = {
       // сообщение хода — доказательство слова, а рядом с цитатой в нём бывают указания, которые к слову не относятся
       const one = (s: string) => s.replace(/\s+/g, " ").trim(), quote = one(i.words ?? "").replace(/^[«"“„]+|[»"”]+$/g, "");
       // слово сказано другой сессии: доказательство — запись её разговора в истории флота; кто и что сказал — из записи, а не из вызова
-      const cited = i.word ? await wordAt(ctx, sessions, project!, i.word) : null;
+      const cited = i.word ? await wordAt(ctx, sessions, project!, i.word, FIXED_HINT) : null;
       const spoke = cited ?? i.said;
       const said = spoke ? { who: spoke.who, words: quote && one(spoke.words).includes(quote) ? quote : spoke.words } : undefined;
       const by = i.callsign, now = Date.now(), rev = last + 1;

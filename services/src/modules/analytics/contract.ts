@@ -1,3 +1,3 @@
 // Договор модуля истории для соседей: строка о вызове инструмента — в ту же таблицу журнала, что строки машин;
 // сообщение человека в разговоре сессии по его номеру — доказательство слова, сказанного другой сессии.
-export { cited, journal, line, toolLine } from "./analytics.ts";
+export { cited, FIXED_HINT, journal, line, toolLine } from "./analytics.ts";
