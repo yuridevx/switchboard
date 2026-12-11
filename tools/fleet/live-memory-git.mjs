@@ -36,7 +36,9 @@ await check(async (t) => {
     const record = await s.turn(script(say("{в контексте Стенд коробки}")));
     if (!record.has(MEMORY.stand)) throw new Failed("строки индекса с записью проекта в контексте модели нет");
     const rule = await s.turn(script(say("{в контексте Общая инструкция флота}")));
-    if (!rule.has(MEMORY.fleet)) throw new Failed("инструкции общей папки флота в контексте модели нет");
+    // доставку показывает любая строка блока общей инструкции: её текст с меткой или заголовок блока — путь её файла, которого в просьбе
+    // нет. Какую из них процитирует настоящая модель, шаг не меряет
+    if (!rule.has(MEMORY.fleet) && !rule.has(MEMORY.fleetFile)) throw new Failed(`инструкции общей папки флота в контексте модели нет · ${rule.quote}`);
     // во что обошёлся вклад памяти в запуск: число против предела вклада ядра — на Windows процесс git дорог
     const p = await told("prepared");
     const steps = ["clone", "fetch", "copy", "receive", "read"].filter((k) => p[k] !== undefined).map((k) => `${k} ${p[k]}`).join(", ");
