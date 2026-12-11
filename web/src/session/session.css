@@ -14,7 +14,8 @@
 .steps-body { margin: 6px 0 6px 20px; padding-left: 12px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 
 .tool .st.wait { background: var(--st-waiting); }
-.copy-reply { align-self: flex-start; font-size: 12px; color: var(--muted); opacity: 0; }
+.reply-acts { display: flex; gap: 12px; align-self: flex-start; }
+.copy-reply { font-size: 12px; color: var(--muted); opacity: 0; }
 .reply:hover .copy-reply, .copy-reply:focus-visible { opacity: 1; }
 @media (hover: none) { .copy-reply { opacity: 1; } }
 .toolrow { display: flex; align-items: center; gap: 8px; min-width: 0; }

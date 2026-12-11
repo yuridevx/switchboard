@@ -4,7 +4,7 @@ import { CopyButton, Text } from "@mantine/core";
 import {
   IconChevronRight,
   IconAlertTriangle, IconAnchor, IconArchive, IconBell, IconBolt, IconBook, IconBrain, IconCalendarClock, IconCheck, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
-  IconGitBranch, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld, IconX,
+  IconGitBranch, IconGitFork, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld, IconX,
 } from "@tabler/icons-react";
 import { createContext, lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
@@ -43,6 +43,8 @@ export type FeedEnv = {
   edit?(text: string): void;
   /** откатить разговор к этому сообщению человека */
   rewind?(uuid: string): void;
+  /** новая сессия с копией разговора до записи upto (без upto — весь); text — что поставить ей в поле ввода; from — нажатая кнопка: по ней запоминается место ленты */
+  fork?(o: { upto?: number; text?: string; from: Element }): void;
   /** номер вызова инструмента, который ждёт решения человека */
   waiting?: string;
   /** как звать отправителя: имя сессии из настроек */
@@ -271,7 +273,8 @@ function Think({ text, live }: { text: string; live?: boolean }) {
   );
 }
 
-function Reply({ parts, view, row }: { parts: Part[]; view: View; /** ключ строки ленты: по нему лента находит ответ заново */ row: string }) {
+function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** ключ строки ленты: по нему лента находит ответ заново */ row: string; /** ответ кончает ход: до какой записи брать копию разговора */ end?: { upto?: number } }) {
+  const env = useContext(Env);
   const out: ReactNode[] = [];
   let stack: string[] = [];
   const flush = () => {
@@ -299,7 +302,12 @@ function Reply({ parts, view, row }: { parts: Part[]; view: View; /** ключ �
   return (
     <div className="reply" data-row={row} style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
       {out}
-      {done && <CopyButton value={said}>{({ copied, copy }) => <button type="button" className="linkbtn copy-reply" onClick={copy}>{copied ? "скопировано" : "копировать"}</button>}</CopyButton>}
+      {done && (
+        <div className="reply-acts">
+          <CopyButton value={said}>{({ copied, copy }) => <button type="button" className="linkbtn copy-reply" onClick={copy}>{copied ? "скопировано" : "копировать"}</button>}</CopyButton>
+          {end && env.fork && env.canAct && <button type="button" className="linkbtn copy-reply" onClick={(e) => env.fork!({ ...end, from: e.currentTarget })}>Форк отсюда</button>}
+        </div>
+      )}
     </div>
   );
 }
@@ -314,6 +322,7 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   const other = r.from && env.me && !r.from.endsWith(env.me) ? r.from : "";
   const dim = state === "queued" || state === "sending" || state === "cancelled" || state === "lost";
   const rewind = (!state || state === "sent") && !!r.uuid && !!env.rewind && env.canAct;
+  const fork = r.seq !== undefined && !!env.fork && env.canAct;
   const note = !!state && !!ME_NOTE[state];
   // сказано голосом — значок в строке пометок сообщения; перебил — на каких словах ответа
   const mark = r.voice && <><IconMicrophone size={13} aria-label="Сказано голосом" />{r.voice.heard && <span>перебил на «…{r.voice.heard}»</span>}</>;
@@ -322,8 +331,14 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
       {other && <div className="me-from mono">{other.replace(/^.*~/, "")}</div>}
       <Long text={r.text} />
       {r.files?.map((f, i) => <Attachment key={i} file={f} md={(t) => <Md text={t} />} />)}
-      {mark && !rewind && !note && <div className="me-note">{mark}</div>}
-      {rewind && <div className="me-note">{mark}<button type="button" className="linkbtn" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button></div>}
+      {mark && !rewind && !fork && !note && <div className="me-note">{mark}</div>}
+      {(rewind || fork) && !note && (
+        <div className="me-note">
+          {mark}
+          {rewind && <button type="button" className="linkbtn" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button>}
+          {fork && <button type="button" className="linkbtn" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}>Форк отсюда</button>}
+        </div>
+      )}
       {note && (
         <div className="me-note">
           {mark}{ME_NOTE[state!]}{state === "lost" && r.why ? `: ${r.why}` : ""}
@@ -351,7 +366,12 @@ function Incoming({ r }: { r: Extract<Row, { k: "in" }> }) {
       </Text>
       <div className={long && !whole ? "peer-clamp" : undefined}><Md text={r.text} /></div>
       {long && <button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "свернуть" : "показать всё"}</button>}
-      {r.via === "session" && r.uuid && env.rewind && env.canAct && <div><button type="button" className="linkbtn" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button></div>}
+      {r.via === "session" && env.canAct && ((r.uuid && env.rewind) || (r.seq !== undefined && env.fork)) && (
+        <div className="me-note">
+          {r.uuid && env.rewind && <button type="button" className="linkbtn" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button>}
+          {r.seq !== undefined && env.fork && <button type="button" className="linkbtn" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}>Форк отсюда</button>}
+        </div>
+      )}
     </div>
   );
 }
@@ -386,6 +406,7 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
         {r.kind === "ticket" && r.ref && <span className="pcard-ref mono">{r.ref}</span>}
         {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
         {r.via === "session" && r.uuid && env.rewind && env.canAct && <button type="button" className="pcard-act" aria-label="Откатить сюда" title="Откатить сюда" onClick={() => env.rewind!(r.uuid!)}><IconRotate size={14} stroke={1.7} /></button>}
+        {r.via === "session" && r.seq !== undefined && env.fork && env.canAct && <button type="button" className="pcard-act" aria-label="Форк отсюда" title="Форк отсюда" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}><IconGitFork size={14} stroke={1.7} /></button>}
       </div>
       <div className={long && !whole ? "peer-clamp" : undefined}>{r.kind === "question" ? <div className="pcard-plain">{r.text}</div> : <Md text={r.text} />}</div>
       {long && <button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "свернуть" : "показать всё"}</button>}
@@ -406,7 +427,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
       // входящее от флота несёт вид — карточка вида; слова машины и сообщение без вида — строкой с отправителем
       return r.kind ? <PeerCard r={r} view={view} /> : <Incoming r={r} />;
     case "reply":
-      return <Reply parts={r.parts} view={view} row={r.key} />;
+      return <Reply parts={r.parts} view={view} row={r.key} end={r.end} />;
     case "cmd":
       return <div className="sysline"><IconTerminal2 size={14} /><span className="mono">{r.name} {r.args}</span>{r.out && <span className="trunc">— {r.out}</span>}</div>;
     case "asked":
