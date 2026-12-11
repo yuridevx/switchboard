@@ -452,12 +452,13 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
   const marks = waits.map((p): Op => ["DELETE FROM pending WHERE role = ? AND key = ? AND text = ?", role, p.key, p.text]);
   if (!boards || !r?.boards.length) return { board: [], own: more(own), numbers, marks, claim: { who: me.callsign, was: mine, now: { line: now.line, ticket: boards ? now.ticket : mine.ticket } }, fresh: 0 };
   const claim: Claim = { who: me.callsign, was: mine, now };
-  const was = mine, qs = r.boards.map(() => "?").join(", ");
+  // список — одним параметром: у базы предел связанных параметров на запрос
+  const was = mine, qs = "SELECT value FROM json_each(?)", mineBoards = JSON.stringify(r.boards);
   const [made, lines] = await d.batch([
-    [`SELECT n, board, title, by, urgent FROM tickets WHERE state = 'free' AND board IN (${qs}) AND n > ? AND n <= ? AND by <> ? ORDER BY urgent DESC, n LIMIT ?`, ...r.boards, was.ticket, now.ticket, me.callsign, NEWS_MAX + 1],
+    [`SELECT n, board, title, by, urgent FROM tickets WHERE state = 'free' AND board IN (${qs}) AND n > ? AND n <= ? AND by <> ? ORDER BY urgent DESC, n LIMIT ?`, mineBoards, was.ticket, now.ticket, me.callsign, NEWS_MAX + 1],
     [`SELECT l.n, l.by, l.text, t.title FROM lines l JOIN tickets t ON t.n = l.n WHERE t.state = 'free' AND t.board IN (${qs}) AND t.n <= ? AND l.rowid > ? AND l.rowid <= ? AND l.by <> ?
         AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = 1 AND x.text = ?), 0) ORDER BY l.rowid LIMIT ?`,
-      ...r.boards, was.ticket, was.line, now.line, me.callsign, TOOK, NEWS_MAX + 1],
+      mineBoards, was.ticket, was.line, now.line, me.callsign, TOOK, NEWS_MAX + 1],
   ]);
   const board = [
     ...more((made as unknown as { n: number; board: string; title: string; by: string; urgent: number }[]).map((t) => `— новый на доске «${def.boards[t.board]?.title ?? t.board}»: ${idOf(project, t.n)} «${t.title}»${t.urgent ? " · срочный" : ""} — от ${t.by}`)),
@@ -472,7 +473,7 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
 async function waiting(d: Db, project: string, held: { n: number; links: string }[]): Promise<Map<number, string[]>> {
   if (!held.length) return new Map();
   const [facts, open, events] = await d.batch([
-    [`SELECT n, link FROM facts WHERE n IN (${held.map(() => "?").join(", ")})`, ...held.map((t) => t.n)],
+    ["SELECT n, link FROM facts WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(held.map((t) => t.n))],
     ["SELECT n FROM tickets WHERE state <> 'closed'"],
     ["SELECT link FROM came"],
   ]);
@@ -528,7 +529,7 @@ async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "tr
   const pr = await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", t.n);
   if (pr) return `запрос ${pr.link} слит`;
   const ns = [...new Set(links.flatMap((l) => { const m = /^(.+)-w([1-9]\d*)$/.exec(l); return m && m[1] === project && Number(m[2]) !== t.n ? [Number(m[2])] : []; }))];
-  const refs = ns.length ? await d.all<Pick<Stored, "n" | "outcome">>(`SELECT n, outcome FROM tickets WHERE n IN (${ns.map(() => "?").join(", ")}) ORDER BY n`, ...ns) : [];
+  const refs = ns.length ? await d.all<Pick<Stored, "n" | "outcome">>("SELECT n, outcome FROM tickets WHERE n IN (SELECT value FROM json_each(?)) ORDER BY n", JSON.stringify(ns)) : [];
   if (refs.some((r) => r.outcome === "done")) return `тикеты из ссылок закрыты: ${refs.map((r) => `${idOf(project, r.n)} — ${OUTCOME[r.outcome!]}`).join(", ")}`;
   throw no(refs.length ? `среди тикетов из ссылок (${refs.map((r) => idOf(project, r.n)).join(", ")}) нет закрытого «сделано»` : "факта у тикета нет");
 }

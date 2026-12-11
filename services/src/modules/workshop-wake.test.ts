@@ -517,6 +517,25 @@ describe("мастерская: будильники роли", () => {
     expect(waits).toEqual([[id, ["wait:land-2"]]]);
   });
 
+  // чьё: находка 11 дек. — ферма переносит на доски 126 тикетов; у базы предел связанных параметров на запрос — сто
+  it("сто один взятый тикет: панель отвечает и называет, чего ждёт каждый; такт держателя проходит", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const t0 = Date.now();
+    const ids: string[] = [];
+    for (let n = 0; n < 101; n++) {
+      const id = await post(s, "move-owner@laptop", `Дело ${n}`);
+      expect((await act(s, "coder@laptop", { do: "take", ticket: id, ...(n ? { links: ["wait:land"] } : {}) })).ok).toBe(true);
+      ids.push(id);
+    }
+    const held = ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets;
+    expect(held.map((x) => x.id).sort()).toEqual([...ids].sort());
+    expect(held.filter((x) => x.waits.length).length).toBe(100);
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), t0 + 2 * 30 * MIN + 1);
+    expect(wakes(s).filter((w) => w.to === "coder@laptop").flatMap((w) => w.lines).filter((l) => l.includes("и он ничего не ждёт"))).toEqual([expect.stringContaining(`держишь ${ids[0]} «Дело 0»`)]);
+  });
+
   // чьё: стоп члена совета о выкладке на прод 11 дек. — слияние дубля переносило ссылки без их фактов: основной тикет ждал событие, которого второй раз не будет
   it("слияние дубля переносит факты его ссылок: основной тикет не ждёт события, которое у дубля уже пришло, и запроса, который у дубля уже слит", async () => {
     const { s } = await shop();
