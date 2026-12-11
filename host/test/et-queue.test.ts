@@ -389,7 +389,7 @@ describe("очередь сессии: отпечаток запуска", () =>
   });
 
   // чьё: слово владельца 11 дек. — перезапуск после хода убил фоновых агентов сессии: «критикал баг»
-  it("ход кончился, а фоновый агент ещё работает: перезапуск после хода ждёт его конца", async () => {
+  it("ход кончился, а фоновый агент ещё работает: перезапуск ждёт конца агента и ответа модели на его итог", async () => {
     const st = keep(await stand());
     const { s, proc } = await st.open("site");
     const dir = join(st.dir, "other");
@@ -401,9 +401,35 @@ describe("очередь сессии: отпечаток запуска", () =>
     await until(() => s.state === "idle", "ход кончился");
     await proc.settle();
     expect([st.holders.spawns.length, proc.alive, s.rec.after?.op]).toEqual([1, true, "restart"]);
+    // агент кончил: процесс отдаёт его итог модели новым ходом — перезапуск ждёт и его
     proc.send({ type: "system", subtype: "task_notification", task_id: "b1", status: "completed", summary: "готово" });
-    await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск после конца агента");
+    await busy(st);
+    st.clock.advance(30_000);
+    await proc.settle();
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.op]).toEqual([1, true, "restart"]);
+    endTurn(st);
+    await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск после ответа на итог агента");
     expect(logged(st, "restart")).toHaveLength(1);
+  });
+
+  // чьё: находка совета о выкладке на прод 11 дек. — бессрочная фоновая команда держала бы перезапуск шесть часов
+  it("фоновая команда перезапуск после хода не держит; агент, не начавший ход за ступень, — тоже", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    const dir = join(st.dir, "other");
+    mkdirSync(dir);
+    await busy(st);
+    proc.send({ type: "system", subtype: "task_started", task_id: "c1", description: "tail -f", task_type: "local_bash", is_backgrounded: true });
+    proc.send({ type: "system", subtype: "task_started", task_id: "b1", description: "разбор", task_type: "local_agent", is_backgrounded: true });
+    expect((await st.request("session.update", { to: CS, patch: { cwd: dir } }, PULT)).result).toEqual({ now: [], later: ["cwd"] });
+    endTurn(st);
+    await until(() => s.state === "idle", "ход кончился");
+    proc.send({ type: "system", subtype: "task_notification", task_id: "b1", status: "completed", summary: "готово" });
+    await proc.settle();
+    expect(st.holders.spawns).toHaveLength(1);
+    // модель на итог не ответила за ступень: команда c1 ещё идёт, перезапуск её не ждёт
+    st.clock.advance(30_000);
+    await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск");
   });
 
   // чьё: находка 11 дек. (прод) — правка набора давала два перезапуска с разницей 2–4 с: просьбу хозяина ключа и отложенную операцию правки
