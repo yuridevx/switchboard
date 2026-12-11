@@ -10,17 +10,17 @@ import { KIT_LINE } from "./sites/sites.ts";
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 255, 128]);
 const RECORD = "---\nname: Очередь выкладки\ndescription: Как сборка проходит очередь\ntype: design\ntags: []\n---\nВводное.\n\n## 🔒 Очередь одна {#one}\nнарушена: вторая очередь — check@box\n\nОчередь выкладки одна.\n\n## 🟡 Отказ {#refuse}\n\nОтказ не теряет номер.\n";
 
-/** Флот с проектом «site», определение которого лежит в папке site репозитория team/roles, и файлами этого репозитория: путь → содержимое.
+/** Флот с проектом «site», папка которого в записи проекта — site репозитория team/roles (определение не применено), и файлами этого репозитория: путь → содержимое.
  *  Файлы тест меняет на месте — так, как их меняет коммит. calls — запросы содержимого к GitHub по порядку; условный запрос, на который
  *  GitHub ответил «не изменилось» (в предел запросов он не идёт), — с пометкой «= 304». */
 async function fleet(files: Record<string, string | Uint8Array>): Promise<{ s: Stand; calls: string[]; issued: () => number }> {
   const def: DefFile = { text: JSON.stringify({ project: "site", posts: {}, on: [] }), sha: "c1", dir: "site" };
   const s = await factoryFleet(def);
-  // выпуски токена считаются с рождения флота: первый делает применение определения
+  // выпуски токена считаются с рождения флота
   let tokens = 0;
   const net = s.state.net;
   s.state.net = (url, init) => (new URL(url).pathname.endsWith("/access_tokens") && tokens++, net(url, init));
-  expect(await s.ask("factory.apply", { project: "site", repo: "team/roles/site" })).toMatchObject({ ok: true });
+  s.state.projects = s.state.projects.map((p) => (p.id === "site" ? { ...p, repo: "team/roles/site" } : p));
   const base = s.state.net, calls: string[] = [];
   s.state.net = (url, init) => {
     const path = decodeURIComponent(new URL(url).pathname), at = "/repos/team/roles/contents/";
@@ -50,6 +50,8 @@ describe("сайт записей проекта: страница записи 
     // адрес у сайта один: второй запрос называет тот же
     expect(await address(s, { name: "docs-site" })).toBe(url);
 
+    // первое открытие выпускает экземпляру токен GitHub; счёт — со второго
+    expect((await get(s, url, "/code/d-queue.html")).status).toBe(200);
     s.seen.net.length = 0;
     const page = await get(s, url, "/code/d-queue.html");
     expect([page.status, page.headers.get("content-type"), page.headers.get("cache-control")]).toEqual([200, "text/html; charset=utf-8", "no-cache, no-transform"]);
@@ -57,8 +59,8 @@ describe("сайт записей проекта: страница записи 
     expect(html).toContain("<h1>Очередь выкладки</h1>");
     expect(html).toContain('<section data-block data-part="one" id="one">');
     expect(html.endsWith(KIT_LINE)).toBe(true);
-    // чьё: код — замер тикета: открытие страницы записи — один запрос к GitHub, сам файл: токен экземпляр уже выпустил (здесь — применением
-    // определения), голову ветки отдельно не спрашивают, части страница несёт в себе
+    // чьё: код — замер тикета: открытие страницы записи — один запрос к GitHub, сам файл: токен экземпляр уже выпустил (первым
+    // открытием), голову ветки отдельно не спрашивают, части страница несёт в себе
     expect(s.seen.net.map((n) => new URL(n.url).pathname)).toEqual(["/repos/team/roles/contents/site/memory/code/d-queue.md"]);
     // копии нет: коммит сменил файл — страница уже новая
     files["site/memory/code/d-queue.md"] = RECORD.replace("Очередь выкладки одна.", "Очередей выкладки две.");
@@ -106,8 +108,8 @@ describe("сайт записей проекта: страница записи 
     s.seen.net.length = 0;
     expect((await get(s, url, "/code/d-queue.html")).status).toBe(200);
     expect((await get(s, url, "/stand.html")).status).toBe(200);
-    expect(s.seen.net.map((n) => new URL(n.url).pathname)).toEqual(["/repos/team/roles/contents/site/memory/code/d-queue.md", "/repos/team/roles/contents/site/memory/stand.md"]);
-    // определение и два файла — токен выпущен один раз
+    expect(s.seen.net.map((n) => new URL(n.url).pathname)).toEqual(["/repos/team/roles/installation", "/app/installations/5/access_tokens", "/repos/team/roles/contents/site/memory/code/d-queue.md", "/repos/team/roles/contents/site/memory/stand.md"]);
+    // два файла — токен выпущен один раз, первым из них
     expect(issued()).toBe(1);
   });
 });
@@ -192,5 +194,29 @@ describe("сайт из папки проекта в git", () => {
     s.state.net = () => new Response("{}", { status: 500 });
     const down = await get(s, url, "/");
     expect([down.status, await down.text()]).toEqual([502, "файл из git не прочитан: GitHub ответил 500\n"]);
+  });
+  // Источник свойств — находка совета о выкладке на прод (GPT Astra), сверена по коду: имя сайта общее на флот, а запрос адреса
+  // переводил чужой сайт на проект и источник спросившего
+  it("эталон 9 · запрос адреса не переводит сайт другого проекта: отказ словом, проект и источник записи прежние, сессия чужого проекта сайту не хозяин", async () => {
+    const { s } = await fleet({ "site/sites/report/index.html": "<h1>Отчёт</h1>", "other/sites/report/index.html": "<h1>Чужой</h1>" });
+    // второй проект с папкой в git: участник — только Олег
+    s.state.projects.push({ id: "other", name: "Другой", members: ["~oleg@example.com"], system: "factory", repo: "team/roles/other" });
+    s.state.sessions = [{ callsign: "b@oleg-mac", machine: "oleg-mac", spec: { name: "b", cwd: "/w", project: "other" } } as never];
+    const url = await address(s, { name: "report", project: "site" });
+    const record = async () => { const r = await (await s.env.FILES.get(`sites/${new URL(url).hostname.slice(0, -"-t.sites.test".length)}.json`))!.json<{ project: string; git: unknown }>(); return { project: r.project, git: r.git }; };
+    const was = await record();
+    expect(was).toEqual({ project: "site", git: { repo: "team/roles", folders: ["site", "fleet"] } });
+    expect(await s.ask("site.get", { name: "report", project: "other" }, "kolegm", "b@oleg-mac")).toMatchObject({ ok: false, error: "not_owner" });
+    expect(await record()).toEqual(was);
+    expect(await (await get(s, url, "/")).text()).toContain("Отчёт");
+    expect(await s.ask("site.db", { name: "report", sql: "SELECT 1" }, "kolegm", "b@oleg-mac")).toMatchObject({ ok: false, error: "not_owner" });
+  });
+
+  it("эталон 10 · проект запроса адреса — только свой: до чужого проекта спросивший не достаёт — отказ, сайт не заведён", async () => {
+    const { s } = await fleet({ "site/sites/report/index.html": "<h1>Отчёт</h1>" });
+    // Олег — не участник проекта «site»
+    expect(await s.ask("site.get", { name: "report", project: "site" }, "koleg1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("site.get", { name: "docs-site" }, "koleg1")).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await s.ask("site.get", { name: "report" })).toMatchObject({ ok: false, error: "no_site" });
   });
 });

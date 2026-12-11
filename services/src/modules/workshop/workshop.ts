@@ -24,10 +24,10 @@
 // «давно не отвечал» нет: держателей сверяет с картиной каждое чтение досок, действие, такт и панель. Остановленная сессия тикет держит;
 // работник, которого остановило применение определения (роль убрана, лишний по числу), — нет: его тикеты свободны сразу.
 // Панель работы — вид: работники ролей из картины флота и тикеты с досок, сложенные в момент чтения; своей таблицы у неё нет.
-// Схему существующих таблиц (def, tickets, lines, facts, seen) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
+// Схему существующих таблиц (def, tickets, lines, facts, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, openSpec, type PanelRow, panelGet, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, splitPiece, termMs, within, wordsIn, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, splitPiece, termMs, within, wordsIn, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -38,6 +38,7 @@ import { line as historyLine } from "../analytics/contract.ts";
 import { drop, list as timers, on, set } from "../clock/contract.ts";
 import { file, fleetRepos, type PrEvent } from "../github/contract.ts";
 import { SERVICE } from "../page/contract.ts";
+import { MEASURES } from "./measures.ts";
 
 const NAME = "workshop";
 /** Вид правила часов: такт расписания роли. */
@@ -69,6 +70,8 @@ const SCHEMA = [
   // что уже сказано побудкой: who — роль (новое на её досках) или позывной работника (строки его тикетов); line и ticket — номер последней
   // строки хронологии и последнего тикета, вошедших в сводку
   "CREATE TABLE IF NOT EXISTS seen (who TEXT PRIMARY KEY, line INTEGER NOT NULL, ticket INTEGER NOT NULL)",
+  // строка, которая ждёт ближайшей побудки роли: число её условий вне цели. Одна на роль и ключ — новая заменяет прежнюю; сама не будит
+  "CREATE TABLE IF NOT EXISTS pending (role TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (role, key))",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 
@@ -95,11 +98,12 @@ function parse(id: string): { project: string; n: number } {
 }
 
 /** Проект запроса, и ведёт его мастерская: у проекта-фабрики модуль не работает. */
-async function shop(ctx: Ctx, named?: string): Promise<string> {
+async function shopProject(ctx: Ctx, named?: string): Promise<Project> {
   const p = await projectFor(ctx, named);
   if (p.system !== "workshop") throw new Refusal("factory", `проект ${p.id} — фабрика: мастерская его не ведёт; переключить — project_set {project, system: "workshop"}`);
-  return p.id;
+  return p;
 }
+const shop = async (ctx: Ctx, named?: string): Promise<string> => (await shopProject(ctx, named)).id;
 
 /** Сохранённое определение проекта — единственное место, где его читают; нет — null. Форма определения меняется вместе с кодом, а
  *  кодовых миграций нет: запись прежней формы — отказ словом, проект переводят повторным применением. */
@@ -109,12 +113,12 @@ async function saved(env: Env, fleet: string, project: string): Promise<{ def: W
   const parsed = WorkshopDef.safeParse(JSON.parse(row.json));
   if (parsed.success) return { def: parsed.data, row };
   const at = parsed.error.issues[0]!;
-  throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project, repo}`);
+  throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project}`);
 }
 /** Применённое определение проекта; не применено — отказ. */
 async function applied(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied }> {
   const got = await saved(env, fleet, project);
-  if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project, repo}`);
+  if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
   return got;
 }
 
@@ -159,13 +163,17 @@ export function check(text: string, project: string, open: Record<string, number
   for (const [name, board] of Object.entries(def.boards)) if (board.owner !== HUMAN && !def.roles[board.owner]) errors.push(`boards.${name}.owner: роли ${board.owner} нет в roles; у доски человека хозяин — ${HUMAN}`);
   for (const [name, x] of Object.entries(def.numbers)) {
     if (!def.roles[x.owner]) errors.push(`numbers.${name}.owner: роли ${x.owner} нет в roles`);
-    if ((x.check === undefined) === (x.query === undefined)) errors.push(`numbers.${name}: у числа одна мера — query (запрос к подключению from) или check (команда на машине)`);
+    const asks = x.query !== undefined || x.measure !== undefined;
+    if ([x.check, x.query, x.measure].filter((m) => m !== undefined).length !== 1) errors.push(`numbers.${name}: у числа одна мера — query (файл запроса), measure (готовая мера) или check (команда на машине)`);
+    if (x.measure !== undefined && !MEASURES[x.measure]) errors.push(`numbers.${name}.measure: готовой меры ${x.measure} нет; есть: ${Object.keys(MEASURES).join(", ")}`);
+    if (x.params && !asks) errors.push(`numbers.${name}.params: параметры — у меры-запроса (query или measure)`);
     if (x.check && termMs(x.check.for) > RULE_CHECK_MS) errors.push(`numbers.${name}.check.for: предел команды меры — не больше ${RULE_CHECK_MS / 1000}s`);
     if (x.check) reach(`numbers.${name}.check.at`, x.check.at);
-    if ((x.query === undefined) !== (x.from === undefined)) errors.push(`numbers.${name}.from: подключение называют вместе с query`);
+    if (asks !== (x.from !== undefined)) errors.push(`numbers.${name}.from: подключение называют вместе с query или measure`);
     if (x.from !== undefined && !def.connections[x.from]) errors.push(`numbers.${name}.from: подключения ${x.from} нет в connections`);
     if (x.board !== undefined && !def.boards[x.board]) errors.push(`numbers.${name}.board: доски ${x.board} нет в boards`);
   }
+  if (def.events !== undefined && !def.boards[def.events]) errors.push(`events: доски ${def.events} нет в boards`);
   for (const [board, n] of Object.entries(open)) if (!def.boards[board]) errors.push(`boards.${board}: на доске ${n} открытых тикетов — убрать её нельзя: перенесите или закройте их`);
   if (errors.length) throw bad(errors);
   return def;
@@ -240,7 +248,7 @@ const cut = (text: string, max = SAID) => (text.length > max ? `${text.slice(0, 
  *  находит постоянный номер. Из двух одновременных сверок проходит одна: правка идёт по метке тикета. */
 async function crew(env: Env, w: Outside, fleet: string, project: string, trace?: string): Promise<SessionRow[]> {
   const sessions = await sessionsOf(w, fleet);
-  const gone = (await db(env, fleet, project).all<Pick<Stored, "n" | "board" | "holder" | "rev">>("SELECT n, board, holder, rev FROM tickets WHERE state = 'taken'")).flatMap((t): Gone[] => {
+  const gone = (await db(env, fleet, project).all<Omit<Gone, "text">>("SELECT n, board, holder, rev, urgent FROM tickets WHERE state = 'taken'")).flatMap((t): Gone[] => {
     if (!Serial.safeParse(t.holder).success) return [];
     const row = sessions.find((s) => s.serial === t.holder);
     return row && row.state !== "failed" ? [] : [{ ...t, text: row ? `держатель ушёл: сессия ${row.callsign} упала` : "держатель ушёл: сессия убрана" }];
@@ -251,7 +259,9 @@ async function crew(env: Env, w: Outside, fleet: string, project: string, trace?
 
 /** Держатель ушёл: его тикеты снова свободны, в каждом строка службы text. Из двух одновременных освобождений проходит одно — правка идёт
  *  по метке тикета, строка ложится только с ней. */
-type Gone = Pick<Stored, "n" | "board" | "holder" | "rev"> & { text: string };
+type Gone = Pick<Stored, "n" | "board" | "holder" | "rev" | "urgent"> & { text: string };
+/** Срочность тикета в строке истории флота: событие срочного тикета несёт urgent — так «срочные свободные» читаются из истории. */
+const hot = (t: { urgent?: number | boolean | null }) => (t.urgent ? { urgent: true } : {});
 async function release(env: Env, w: Outside, fleet: string, project: string, gone: Gone[], trace?: string): Promise<void> {
   if (!gone.length) return;
   const now = Date.now(), next = gone.map(() => newId("w"));
@@ -260,7 +270,7 @@ async function release(env: Env, w: Outside, fleet: string, project: string, gon
     ["INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, 1 WHERE (SELECT rev FROM tickets WHERE n = ?) = ?", t.n, now, WORKSHOP, t.text, t.n, next[i]!],
   ]));
   const freed = gone.filter((_, i) => done[i * 2]!.length);
-  for (const t of freed) await history(env, w, fleet, { msg: "ticket", kind: "gone", who: WORKSHOP, text: t.text, data: { ticket: idOf(project, t.n), project, board: t.board, state: "free", by: WORKSHOP, was: t.holder } });
+  for (const t of freed) await history(env, w, fleet, { msg: "ticket", kind: "gone", who: WORKSHOP, text: t.text, data: { ticket: idOf(project, t.n), project, board: t.board, state: "free", by: WORKSHOP, was: t.holder, ...hot(t) } });
   if (freed.length) await said(w, fleet, trace);
 }
 
@@ -299,17 +309,18 @@ export async function post(env: Env, w: Outside, fleet: string, project: string,
   const { t, again } = await keyed(db(env, fleet, project), key, f, Date.now());
   const id = idOf(project, t.n);
   await said(w, fleet);
-  await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: f.by, text: f.line ?? f.title, data: { ticket: id, project, board: t.board, state: t.state, by: f.by, key, count: t.count, ...(t.holder ? { holder: t.holder } : {}) } });
+  await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: f.by, text: f.line ?? f.title, data: { ticket: id, project, board: t.board, state: t.state, by: f.by, key, count: t.count, ...(t.holder ? { holder: t.holder } : {}), ...hot(t) } });
   return { id, count: t.count };
 }
 
 /** Закрыть «сделано» с фактом открытые тикеты, которые несут ссылку link, — соседу по службам: факт называет он (число книги в цели).
- *  line — строка хронологии: что случилось. Ответ — номера закрытых; таких тикетов нет — пусто, записи нет. */
-export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string; fact: string }): Promise<string[]> {
-  const now = Date.now(), rev = newId("w");
-  const [closed] = await db(env, fleet, project).batch([
-    [`UPDATE tickets SET state = 'closed', holder = NULL, outcome = 'done', fact = ?, moved = ?, rev = ?
-        WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) RETURNING n, board`, o.fact, now, rev, o.link],
+ *  line — строка хронологии: что случилось. Прежнего держателя — работника роли — будит строка о закрытии, источник побудки — source:
+ *  иначе он узнал бы о закрытии отказом на своём следующем действии. Ответ — номера закрытых; таких тикетов нет — пусто, записи нет. */
+export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string; fact: string; source: string }): Promise<string[]> {
+  const now = Date.now(), rev = newId("w"), open = "state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?)";
+  const [held, closed] = await db(env, fleet, project).batch([
+    [`SELECT n, holder, title FROM tickets WHERE holder IS NOT NULL AND ${open}`, o.link],
+    [`UPDATE tickets SET state = 'closed', holder = NULL, outcome = 'done', fact = ?, moved = ?, rev = ? WHERE ${open} RETURNING n, board`, o.fact, now, rev, o.link],
     ["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, by, `закрыл: ${OUTCOME.done} — ${o.line}`, rev],
   ]);
   const rows = closed as unknown as { n: number; board: string }[];
@@ -317,7 +328,33 @@ export async function settle(env: Env, w: Outside, fleet: string, project: strin
   await said(w, fleet);
   for (const t of rows)
     await history(env, w, fleet, { msg: "ticket", kind: "close", who: by, text: o.line, data: { ticket: idOf(project, t.n), project, board: t.board, state: "closed", by, outcome: "done", fact: o.fact } });
+  const holders = held as unknown as { n: number; holder: string; title: string }[];
+  if (holders.length) {
+    const { def } = await applied(env, fleet, project), sessions = await sessionsOf(w, fleet), trace = newId("t");
+    for (const t of holders) {
+      const row = sessions.find((s) => s.serial === t.holder), role = roleIn(def, project, row);
+      if (role) await rouse(env, w, fleet, project, def, role, { source: o.source, events: [`— твой ${idOf(project, t.n)} «${t.title}» закрыт: ${OUTCOME.done} — ${o.line}`], to: row!.callsign, sessions, trace });
+    }
+  }
   return rows.map((t) => idOf(project, t.n));
+}
+
+/** Число книги — ролям, которые назвали его условием побудки (wake.numbers), — соседу по службам. line — строка сводки о числе вне цели:
+ *  ждёт ближайшей побудки роли, одна на число — новая заменяет прежнюю; wake — число только что ушло от цели: роль будят сейчас, строка
+ *  уходит этой побудкой. Без line — число в цели: ждущая строка снята. Ответ — кого разбудили. Число никто не назвал — ничего не происходит. */
+export async function numberSaid(env: Env, w: Outside, fleet: string, project: string, number: string, o: { line?: string; wake?: boolean }): Promise<string[]> {
+  const { def } = await applied(env, fleet, project), d = db(env, fleet, project);
+  const roles = Object.entries(def.roles).filter(([, r]) => r.wake?.numbers?.includes(number)).map(([role]) => role);
+  if (o.line === undefined) await d.run("DELETE FROM pending WHERE key = ?", number);
+  if (o.line === undefined || !roles.length) return [];
+  await d.batch(roles.map((role): Op => ["INSERT INTO pending (role, key, text) VALUES (?1, ?2, ?3) ON CONFLICT (role, key) DO UPDATE SET text = ?3", role, number, o.line!]));
+  if (!o.wake) return [];
+  const sessions = await sessionsOf(w, fleet), trace = newId("t"), woken: string[] = [];
+  for (const role of roles) {
+    const r = await rouse(env, w, fleet, project, def, role, { source: "number", events: [], sessions, trace });
+    if (r.to) woken.push(r.to);
+  }
+  return woken;
 }
 
 /** Открытые тикеты, чья ссылка начинается с prefix, — соседу по службам, в момент вопроса: номер, кто держит сейчас и сами ссылки. */
@@ -346,9 +383,10 @@ const free = (x: Worker) => x.row?.state === "idle";
 const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => x.row && x.row.state !== "failed" && x.row.state !== "stopped") ?? workers.find((x) => !x.taken) ?? workers[0]!;
 
 type Seen = { line: number; ticket: number };
-/** Что сказать работнику сверх события: новое на досках его роли с прошлой побудки роли (boards) и новые строки тикетов, которые он держит.
- *  Своё работнику не пересказывается. marks — отметки «сказано», которые лягут, когда побудка уйдёт. */
-async function digest(d: Db, project: string, def: WorkshopDef, role: string, me: Worker, boards: boolean): Promise<{ board: string[]; own: string[]; marks: Op[] }> {
+/** Что сказать работнику сверх события: новое на досках его роли с прошлой побудки роли и ждущие строки роли — числа её условий вне
+ *  цели (boards: то и другое — роли, а не работнику), и новые строки тикетов, которые он держит. Своё работнику не пересказывается.
+ *  marks — отметки «сказано», которые лягут, когда побудка уйдёт: ждущая строка снимается, если с тех пор не сменилась. */
+async function digest(d: Db, project: string, def: WorkshopDef, role: string, me: Worker, boards: boolean): Promise<{ board: string[]; own: string[]; numbers: string[]; marks: Op[] }> {
   const r = def.roles[role]!, key = `role:${role}`;
   const [seen, top] = await d.batch([["SELECT who, line, ticket FROM seen WHERE who IN (?, ?)", key, me.callsign], ["SELECT (SELECT coalesce(max(rowid), 0) FROM lines) AS line, (SELECT coalesce(max(n), 0) FROM tickets) AS ticket"]]);
   const at = (who: string): Seen => (seen as unknown as (Seen & { who: string })[]).find((x) => x.who === who) ?? { line: 0, ticket: 0 };
@@ -363,8 +401,10 @@ async function digest(d: Db, project: string, def: WorkshopDef, role: string, me
         serial, mine.line, now.line, me.callsign, NEWS_MAX + 1,
       )).map((l) => `— твой ${idOf(project, l.n)} «${l.title}»: ${l.by} — ${cut(l.text)}`)
     : [];
-  const marks = [mark(me.callsign)];
-  if (!boards || !r.boards.length) return { board: [], own: more(own), marks };
+  const waits = boards ? await d.all<{ key: string; text: string }>("SELECT key, text FROM pending WHERE role = ? ORDER BY key", role) : [];
+  const numbers = waits.map((p) => p.text);
+  const marks = [mark(me.callsign), ...waits.map((p): Op => ["DELETE FROM pending WHERE role = ? AND key = ? AND text = ?", role, p.key, p.text])];
+  if (!boards || !r.boards.length) return { board: [], own: more(own), numbers, marks };
   const was = at(key), qs = r.boards.map(() => "?").join(", ");
   const [made, lines] = await d.batch([
     [`SELECT n, board, title, by, urgent FROM tickets WHERE state = 'free' AND board IN (${qs}) AND n > ? AND n <= ? AND by <> ? ORDER BY urgent DESC, n LIMIT ?`, ...r.boards, was.ticket, now.ticket, me.callsign, NEWS_MAX + 1],
@@ -375,7 +415,7 @@ async function digest(d: Db, project: string, def: WorkshopDef, role: string, me
     ...more((made as unknown as { n: number; board: string; title: string; by: string; urgent: number }[]).map((t) => `— новый на доске «${def.boards[t.board]?.title ?? t.board}»: ${idOf(project, t.n)} «${t.title}»${t.urgent ? " · срочный" : ""} — от ${t.by}`)),
     ...more((lines as unknown as { n: number; by: string; text: string; title: string }[]).map((l) => `— свободный ${idOf(project, l.n)} «${l.title}»: ${l.by} — ${cut(l.text)}`)),
   ];
-  return { board, own: more(own), marks: [...marks, mark(key)] };
+  return { board, own: more(own), numbers, marks: [...marks, mark(key)] };
 }
 
 /** Чего ждёт каждый из взятых тикетов: его открытые ссылки — запрос на слияние без исхода, открытый тикет. Одно правило и такту
@@ -417,8 +457,8 @@ async function wake(env: Env, w: Outside, fleet: string, project: string, def: W
   return undefined;
 }
 
-/** Событие будит роль: работник — названный (держатель тикета, пинок себе) либо один свободный; в сводке — событие, новое на досках роли (занятому названному — нет)
- *  и новые строки его тикетов. Сказать нечего — побудки нет. Ответ — кого разбудили. */
+/** Событие будит роль: работник — названный (держатель тикета, пинок себе) либо один свободный; в сводке — событие, числа условий роли
+ *  вне цели и новое на досках роли (занятому названному — нет) и новые строки его тикетов. Сказать нечего — побудки нет. Ответ — кого разбудили. */
 async function rouse(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, o: { source: string; events: string[]; to?: string; sessions: SessionRow[]; trace: string }): Promise<{ to?: string; failed?: string }> {
   const workers = workersOf(project, role, def.roles[role]!, o.sessions);
   const named = workers.find((x) => x.callsign === o.to);
@@ -426,7 +466,7 @@ async function rouse(env: Env, w: Outside, fleet: string, project: string, def: 
   const d = db(env, fleet, project);
   // занятому названному — только событие и строки его тикетов: новое на досках остаётся свободному работнику роли, отметка роли не двигается
   const news = await digest(d, project, def, role, me, !named || free(me));
-  const lines = [...o.events, ...news.own, ...news.board];
+  const lines = [...o.events, ...news.numbers, ...news.own, ...news.board];
   if (!lines.length) return {};
   const failed = await wake(env, w, fleet, project, def, role, me, lines, news.marks, o.source, o.trace);
   return failed ? { failed } : { to: me.callsign };
@@ -446,12 +486,15 @@ const defOf = async (env: Env, fleet: string, project: string): Promise<Workshop
 export type Applying = (ctx: Ctx, project: string, def: WorkshopDef, from: { repo: string; folder: string; commit: string }) => Promise<void>;
 const APPLYING: Applying[] = [];
 export const onApply = (run: Applying): void => void APPLYING.push(run);
+/** Ведёт ли проект мастерская сейчас: читается у объекта флота в момент вопроса. */
+export const leads = async (w: Pick<Outside, "platform">, fleet: string, project: string): Promise<boolean> =>
+  (await projects(w, fleet)).find((p) => p.id === project)?.system === "workshop";
 /** Мастерская проекта, если проект ведёт она и определение применено; иначе null. */
 const live = async (env: Env, w: Pick<Outside, "platform">, fleet: string, project: string): Promise<WorkshopDef | null> =>
-  (await projects(w, fleet)).find((p) => p.id === project)?.system === "workshop" ? defOf(env, fleet, project) : null;
+  (await leads(w, fleet, project)) ? defOf(env, fleet, project) : null;
 
 // такт роли: без модели. Каждому свободному работнику — тикеты, которые он держит и которые ничего не ждут; первому из них — новое на
-// досках роли. Сказать нечего — такт тихий: ни запроса машине, ни хода модели
+// досках роли и ждущие строки её чисел. Сказать нечего — такт тихий: ни запроса машине, ни хода модели; число вне цели само такт не будит
 on(TICK, async (env, fleet, input, w) => {
   const { project, role } = input as { project: string; role: string };
   let def: WorkshopDef | null;
@@ -468,7 +511,7 @@ on(TICK, async (env, fleet, input, w) => {
     const news = await digest(d, project, def, role, me, !told);
     const idle = me.row?.serial ? await stalled(d, project, me.row.serial) : [];
     if (!idle.length && !news.board.length) continue;
-    if (!(await wake(env, w, fleet, project, def, role, me, [...idle, ...news.own, ...news.board], news.marks, "tick", trace)) && news.board.length) told = true;
+    if (!(await wake(env, w, fleet, project, def, role, me, [...idle, ...news.numbers, ...news.own, ...news.board], news.marks, "tick", trace)) && news.board.length) told = true;
   }
 });
 
@@ -501,7 +544,7 @@ on(KICK, async (env, fleet, input, w) => {
 async function linked(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, o: { links: string[]; text: string; word?: "merged" | "closed"; source: string; pr?: boolean; trace: string }): Promise<string[]> {
   const d = db(env, fleet, project), now = Date.now();
   const refs = new Set(o.links.map((l) => prOf(l) ?? l));
-  const hit = (await d.all<Pick<Stored, "n" | "board" | "state" | "holder" | "links">>("SELECT n, board, state, holder, links FROM tickets WHERE state <> 'closed' AND links <> '[]'"))
+  const hit = (await d.all<Pick<Stored, "n" | "board" | "state" | "holder" | "links" | "urgent">>("SELECT n, board, state, holder, links, urgent FROM tickets WHERE state <> 'closed' AND links <> '[]'"))
     .flatMap((t) => (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)).slice(0, 1).map((link) => ({ ...t, link })));
   if (!hit.length) return [];
   await d.batch(hit.flatMap((t): Op[] => [
@@ -510,7 +553,7 @@ async function linked(env: Env, w: Outside, fleet: string, project: string, def:
     ...(o.word ? [["INSERT INTO facts (n, link, word, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (n, link) DO UPDATE SET word = ?3, at = ?4", t.n, t.link, o.word, now] as Op] : []),
   ]));
   for (const t of hit)
-    await history(env, w, fleet, { msg: "ticket", kind: "fact", who: WORKSHOP, text: o.text, data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: WORKSHOP, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}) } });
+    await history(env, w, fleet, { msg: "ticket", kind: "fact", who: WORKSHOP, text: o.text, data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: WORKSHOP, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}), ...hot(t) } });
   const sessions = await sessionsOf(w, fleet);
   for (const holder of new Set(hit.map((t) => t.holder))) {
     const row = sessions.find((s) => s.serial === holder), to = row?.callsign, role = roleIn(def, project, row);
@@ -563,20 +606,48 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
     const ids = await linked(env, w, fleet, e.project, def, { links: e.links, text: first, source: "hook", trace: e.trace });
     if (ids.length) return { id: ids[0] };
   }
-  const sessions = await sessionsOf(w, fleet);
   const board = def.roles[role]!.boards[0];
   if (!e.key || !board) {
-    await rouse(env, w, fleet, e.project, def, role, { source: "hook", events: [`— событие ${e.name}: ${cut(e.text)}`], sessions, trace: e.trace });
+    await rouse(env, w, fleet, e.project, def, role, { source: "hook", events: [`— событие ${e.name}: ${cut(e.text)}`], sessions: await sessionsOf(w, fleet), trace: e.trace });
     return {};
   }
-  const { t, again } = await keyed(db(env, fleet, e.project), e.key, { board, title: first, machine: e.text, links: e.links, by: e.by }, Date.now());
-  const id = idOf(e.project, t.n);
-  await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: e.by, text: first, data: { ticket: id, project: e.project, board: t.board, state: t.state, by: e.by, key: e.key, count: t.count, ...(t.holder ? { holder: t.holder } : {}) } });
-  // тикет ключа уже держат — событие идёт держателю строкой его тикета; свободный и новый — роли: новым на доске
-  const holder = sessions.find((s) => s.serial === t.holder), mine = roleIn(def, e.project, holder);
-  await rouse(env, w, fleet, e.project, def, mine ?? role, { source: "hook", events: [], ...(mine ? { to: holder!.callsign } : {}), sessions, trace: e.trace });
-  await said(w, fleet, e.trace);
-  return { id };
+  return { id: (await landed(env, w, fleet, e.project, def, { board, role, key: e.key, text: e.text, links: e.links, by: e.by, source: "hook", trace: e.trace })).id };
+}
+
+/** Событие легло на доску тикетом по ключу: первая строка текста — заголовок, весь текст — часть для машин; пока тикет ключа открыт,
+ *  повтор — строка со счётчиком в нём. Роль role будит новое на доске; тикет ключа уже держит работник — событие идёт ему строкой его
+ *  тикета. Роль доску не смотрит (хозяин без неё в boards) — новое на ней сводка сама не назовёт: его называет строка события. */
+async function landed(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, o: { board: string; role?: string; key: string; text: string; links?: string[]; by: string; source: string; trace: string }): Promise<{ id: string; again: boolean }> {
+  const first = cut(o.text.split("\n")[0]!.trim() || `событие ${o.key}`, WS_TITLE_MAX - 1);
+  const { t, again } = await keyed(db(env, fleet, project), o.key, { board: o.board, title: first, machine: o.text, links: o.links, by: o.by }, Date.now());
+  const id = idOf(project, t.n);
+  await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: o.by, text: first, data: { ticket: id, project, board: t.board, state: t.state, by: o.by, key: o.key, count: t.count, ...(t.holder ? { holder: t.holder } : {}), ...hot(t) } });
+  const sessions = await sessionsOf(w, fleet);
+  const holder = sessions.find((s) => s.serial === t.holder), mine = roleIn(def, project, holder), role = mine ?? o.role;
+  if (role) {
+    const told = mine || def.roles[role]!.boards.includes(t.board) ? [] : [`— ${again ? `повтор ${t.count} на доске` : "новый на доске"} «${def.boards[t.board]?.title ?? t.board}»: ${id} «${first}» — от ${o.by}`];
+    await rouse(env, w, fleet, project, def, role, { source: o.source, events: told, ...(mine ? { to: holder!.callsign } : {}), sessions, trace: o.trace });
+  }
+  await said(w, fleet, o.trace);
+  return { id, again };
+}
+
+/** Событие службы у проекта-мастерской — соседу по службам: тикет по ключу на доске событий (events определения); to — роль, которой
+ *  событие названо: тогда доска — первая её доска. Хозяина-роль доски событий будит новое на ней; у доски человека побудки нет.
+ *  Ответ — номер тикета; note — событие легло в открытый тикет ключа. Доски нет — определение не применено, прежней формы или events
+ *  в нём не названа — отказ no_rule: сосед читает его как «события некому принять». */
+export async function serviceEvent(env: Env, w: Outside, fleet: string, e: { project: string; to?: string; key: string; text: string; by: string; trace: string }): Promise<{ id: string; note: boolean }> {
+  const def = await defOf(env, fleet, e.project).catch((x: unknown) => {
+    if (!(x instanceof Refusal)) throw x;
+    throw new Refusal("no_rule", x.why);
+  });
+  if (!def) throw new Refusal("no_rule", `у проекта ${e.project} определение мастерской не применено: workshop_apply {project, repo}`);
+  const named = e.to !== undefined && def.roles[e.to]?.boards[0] ? e.to : undefined;
+  const board = named ? def.roles[named]!.boards[0]! : def.events;
+  if (!board) throw new Refusal("no_rule", `доска событий служб в определении мастерской проекта ${e.project} не названа: events — имя доски в ${WORKSHOP_FILE}`);
+  const owner = def.boards[board]!.owner;
+  const { id, again } = await landed(env, w, fleet, e.project, def, { board, ...(named ?? (owner !== HUMAN && def.roles[owner]) ? { role: named ?? owner } : {}), key: e.key, text: e.text, by: e.by, source: "event", trace: e.trace });
+  return { id, note: again };
 }
 
 /** Правила часов тактов — по ролям определения: новое и изменённое ставится, снятое убирается; такт с прежним сроком идёт как шёл. */
@@ -596,10 +667,12 @@ export const workshop: Module = {
   name: NAME,
   handlers: [
     handle(workshopApply, async (i, ctx) => {
-      const project = await shop(ctx, i.project);
+      // папка проекта в git — свойство проекта: её называет запись проекта у объекта флота, читается в момент применения
+      const { id: project, repo: place } = await shopProject(ctx, i.project);
+      if (!place) throw new Refusal("no_repo", `у проекта ${project} папка в git не названа: project_set {project, repo: "владелец/имя/папка"} — затем workshop_apply {project}`);
       // где лежит файл: репозиторий ролей — в корне; папка проекта в нём — в этой папке
-      const piece = splitPiece(i.repo);
-      const from = piece ? { repo: piece.repo, path: `${piece.folder}/${WORKSHOP_FILE}` } : { repo: i.repo, path: WORKSHOP_FILE };
+      const piece = splitPiece(place);
+      const from = piece ? { repo: piece.repo, path: `${piece.folder}/${WORKSHOP_FILE}` } : { repo: place, path: WORKSHOP_FILE };
       const repos = await fleetRepos(ctx.env, ctx.fleet);
       if (!repos.includes(from.repo)) throw new Refusal("bad_workshop", `репозитория ${from.repo} нет в списке репозиториев флота (Флот → Профили)`);
       const got = await file(ctx, from.repo, from.path);
@@ -617,8 +690,11 @@ export const workshop: Module = {
       const now = Date.now();
       await d.run(
         "INSERT INTO def (one, repo, sha, at, by, json) VALUES (1, ?1, ?2, ?3, ?4, ?5) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5",
-        i.repo, got.commit, now, ctx.who.addr, JSON.stringify(def),
+        place, got.commit, now, ctx.who.addr, JSON.stringify(def),
       );
+      // ждущие строки чисел — копия состояния книги по прежнему определению: число убрано или роль его больше не называет — строки
+      // нет; число вне цели положит свою на следующем проходе
+      await d.run("DELETE FROM pending");
       await schedule(ctx.env, ctx.fleet, project, def, now);
       // работники ролей: кого нет — открываются; сессии ролей, убранных из определения, и лишние по числу — останавливаются, их тикеты
       // снова свободны: остановленного работника без роли никто не разбудит. Не открылась — причина в ответе: работника откроет его первая побудка.
@@ -637,7 +713,7 @@ export const workshop: Module = {
         else ctx.log.warn("работник убранной роли не остановлен", { module: NAME, fleet: ctx.fleet, callsign, why: r.why });
       }
       if (left.size)
-        await release(ctx.env, outside(ctx), ctx.fleet, project, (await d.all<Pick<Stored, "n" | "board" | "holder" | "rev">>("SELECT n, board, holder, rev FROM tickets WHERE state = 'taken'")).flatMap((t) => (left.has(t.holder!) ? [{ ...t, text: left.get(t.holder!)! }] : [])), ctx.trace);
+        await release(ctx.env, outside(ctx), ctx.fleet, project, (await d.all<Omit<Gone, "text">>("SELECT n, board, holder, rev, urgent FROM tickets WHERE state = 'taken'")).flatMap((t) => (left.has(t.holder!) ? [{ ...t, text: left.get(t.holder!)! }] : [])), ctx.trace);
       for (const { callsign, r } of want) {
         if (have.has(callsign)) continue;
         const why = taken(project, sessions, callsign);
@@ -646,7 +722,7 @@ export const workshop: Module = {
         if (got.ok) opened.push(callsign);
         else failed.push({ worker: callsign, why: got.why });
       }
-      ctx.log.info("определение мастерской применено", { module: NAME, project, repo: i.repo, commit: got.commit, by: ctx.who.addr });
+      ctx.log.info("определение мастерской применено", { module: NAME, project, repo: place, commit: got.commit, by: ctx.who.addr });
       ctx.after(changed(ctx, NAME));
       return { commit: got.commit, roles: Object.keys(def.roles).length, boards: Object.keys(def.boards).length, opened, closed, failed };
     }),
@@ -703,10 +779,10 @@ export const workshop: Module = {
       };
       const told = () => ctx.after(changed(ctx, NAME));
       /** строка истории флота о действии с тикетом: проект, доска, держатель (постоянный номер) и исход. Не записалась — строка журнала службы */
-      const trail = (kind: string, t: { n: number; board: string; state: WsState; holder?: string | null; outcome?: WsOutcome | null }, text: string, more: Record<string, unknown> = {}) =>
+      const trail = (kind: string, t: { n: number; board: string; state: WsState; holder?: string | null; outcome?: WsOutcome | null; urgent?: number | boolean | null }, text: string, more: Record<string, unknown> = {}) =>
         ctx.after(historyLine(ctx.env, ctx.fetch, ctx.fleet, {
           file: NAME, msg: "ticket", kind, machine: machineOf(me.addr) ?? "", session: me.human ? "" : me.addr, text: text.slice(0, 500),
-          data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: me.addr, ...(t.holder ? { holder: t.holder } : {}), ...(t.outcome ? { outcome: t.outcome } : {}), ...more },
+          data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: me.addr, ...(t.holder ? { holder: t.holder } : {}), ...(t.outcome ? { outcome: t.outcome } : {}), ...hot(t), ...more },
         }).catch((e: unknown) => ctx.log.warn("строка истории мастерской не записалась", { module: NAME, fleet: ctx.fleet, ...errFields(e) })));
       const noted = (notes: Note[]) => (notes.length ? { notes } : {});
 
@@ -728,7 +804,7 @@ export const workshop: Module = {
         ]);
         const n = (made![0] as { n: number }).n, like = similar(title, i.gist ?? "", open).map((s) => rowOf(project, s, sessions));
         told();
-        trail("post", { n, board: to, state: "free" }, title);
+        trail("post", { n, board: to, state: "free", urgent: i.urgent }, title);
         return { id: idOf(project, n), state: "free" as const, board: to, ...(like.length ? { similar: like } : {}), ...notes };
       }
 
@@ -854,7 +930,7 @@ export const workshop: Module = {
       }
       told();
       const state = (sets.state as WsState | undefined) ?? was.state, to = (sets.board as string | undefined) ?? was.board;
-      trail(i.do, { n: was.n, board: to, state, holder: "holder" in sets ? (sets.holder as string | null) : was.holder, outcome: sets.outcome as WsOutcome | undefined }, lines.map((l) => l.text).join("\n"), i.do === "merge" ? { into: i.into } : {});
+      trail(i.do, { n: was.n, board: to, state, holder: "holder" in sets ? (sets.holder as string | null) : was.holder, outcome: sets.outcome as WsOutcome | undefined, urgent: "urgent" in sets ? (sets.urgent as number) : was.urgent }, lines.map((l) => l.text).join("\n"), i.do === "merge" ? { into: i.into } : {});
       // тикет закрыт или слит — тикеты, которые на него ссылаются, больше его не ждут: строка службы с исходом в каждый и побудка их держателей
       if (state === "closed") {
         const how = i.do === "merge" ? `слит с ${i.into}` : `закрыт: ${OUTCOME[sets.outcome as WsOutcome]}`;

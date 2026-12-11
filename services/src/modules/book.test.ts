@@ -1,11 +1,12 @@
 // Эталоны «Книги метрик»: числа проекта-мастерской. чьё: дизайн «Мастерская вместо фабрики», секции «Книга метрик: у числа одна мера
 // и хозяин» и «Базы данных: ClickHouse — первая» (слово владельца 10 дек.); правило «пост только на переходе» — уточнение приёмки 10 дек.
 import { describe, expect, it } from "vitest";
-import { type BookNumber, inGoal, ok, type Reply, type WsBoard, type WsTicket } from "@sb/protocol";
+import { type BookConnection, type BookNumber, type Frame, inGoal, ok, type Reply, type SessionRow, type WsBoard, type WsTicket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
 import { factoryFleet } from "../../test/factory.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { records } from "../records.ts";
+import { MEASURES } from "./workshop/contract.ts";
 
 const BASE = "https://ch.project:8443/";
 const ROLE = { title: "Хозяин боя", duties: "Держит числа боя в цели", boards: ["perf"], at: "@laptop", cwd: "~/bot", key: "claude", model: "claude-fable-5-2" };
@@ -37,11 +38,11 @@ async function shop(def: unknown = DEF, files: Record<string, string> = { "numbe
     if (own) return Response.json({ content: Buffer.from(own[1]).toString("base64"), encoding: "base64" });
     return net(url, init);
   };
-  s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as const }));
+  s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as const, repo: "team/roles" }));
   expect(await s.ask("keys.set", { name: "falcon-db", protocol: "clickhouse", value: "pa55", project: "site" })).toMatchObject({ ok: true });
   return { s, base, file };
 }
-const apply = (s: Stand) => s.ask("workshop.apply", { project: "site", repo: "team/roles" });
+const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
 const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error: (m: string, f: unknown) => { throw new Error(`${m}: ${JSON.stringify(f)}`); }, with() { return this; } } as never });
 /** Ответ базы в форме JSONCompact: строки значений. */
 const rows = (...data: unknown[][]) => Response.json({ meta: [{ name: "value" }, { name: "deaths" }, { name: "hours" }], data, rows: data.length });
@@ -67,7 +68,7 @@ describe("книга метрик", () => {
     expect(await fire(s.env, s.fleet, outside(s), t0)).toBe(1);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.query).toBe(SQL);
-    expect(Object.fromEntries(asked[0]!.url.searchParams)).toEqual({ readonly: "1", max_execution_time: "30", default_format: "JSONCompact" });
+    expect(Object.fromEntries(asked[0]!.url.searchParams)).toEqual({ readonly: "1", max_execution_time: "30", default_format: "JSONCompact", param_fleet: s.fleet, param_project: "site" });
     expect(asked[0]!.auth).toBe("Basic " + btoa("falcon_r:pa55"));
     expect(await number(s)).toEqual({ name: "deaths", title: "Смертей в час", owner: "fight", goal: "≤ 7.7 в час", every: "15m", board: "perf", value: 7.5, at: t0 });
     // в цели — тикета нет; следующий срок — через расписание числа
@@ -115,6 +116,19 @@ describe("книга метрик", () => {
     await fire(s.env, s.fleet, outside(s), t0 + 4 * step);
     expect((await board(s)).tickets.map((t) => t.id)).toEqual(["site-w2"]);
     expect((await board(s)).closed).toEqual({ done: 1 });
+  });
+
+  it("проект переключён на мастерскую и обратно на фабрику: проход числа тихий — ни запроса меры, ни снимка, ни тикета", async () => {
+    const { s, base } = await shop();
+    let asked = 0;
+    base.answer = () => (asked++, rows([8.6, 43, 5]));
+    await apply(s);
+    s.state.projects = s.state.projects.map((p) => ({ ...p, system: "factory" as const }));
+    expect(await fire(s.env, s.fleet, outside(s), Date.now() + STEP + 1000)).toBe(1);
+    expect(asked).toBe(0);
+    s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as const }));
+    expect((await number(s)).at).toBeUndefined();
+    expect((await board(s)).tickets).toHaveLength(0);
   });
 
   it("тикет со ссылкой на число закрывает книга, когда число в цели; «0 из 0» — «рано», а не успех", async () => {
@@ -244,5 +258,181 @@ describe("книга метрик", () => {
     expect(await apply(s)).toMatchObject({ ok: true });
     expect(await fire(s.env, s.fleet, outside(s), t0 + STEP)).toBe(1);
     expect(await number(s)).toMatchObject({ value: 7.5, at: t0 + STEP });
+  });
+});
+
+// чьё: дизайн «Мастерская вместо фабрики», секция «Роль будят будильники и её условия» (слово владельца 10 дек.: «Нужны доп условия
+// пробуждения - по тикетам и метрикам … метрики по запросам, сами запросы с провекрой результата»); добавки приёмки 10 дек.: держателя
+// закрытого тикета числа будит строка о закрытии; у подключения — когда ответило и молчит ли
+describe("книга метрик: числа — условия побудки роли", () => {
+  /** Роль назвала число «смертей в час» условием побудки. */
+  const WAKING = { ...DEF, roles: { fight: { ...ROLE, wake: { numbers: ["deaths"] } } } };
+  const worker: SessionRow = { callsign: "fight@laptop", serial: "s-00000000-0000-4000-8000-000000000001", state: "idle", spec: { name: "fight", cwd: "~", project: "site" }, by: "~yuri@example.com", since: 1 };
+  /** Побудки, ушедшие машинам, — и сброс счёта: что ушло с прошлого вызова. */
+  const wakes = (s: Stand) => {
+    const got = (s.seen.delivered.filter((f) => f.type === "role.wake") as (Frame & { to: string; name: string; text: string })[]).map((f) => ({ to: `${f.name}@${f.to.split("@")[1]}`, lines: f.text.split("\n") }));
+    s.seen.delivered.length = 0;
+    return got;
+  };
+
+  it("число в условиях роли ушло от цели — побудка одна, в сводке название, значение, цель и ответ меры; два прохода вне цели — побудок нет, строка ждёт следующей побудки; вернулось и ушло снова — новая побудка", async () => {
+    const { s, base } = await shop(WAKING);
+    s.state.sessions = [worker];
+    let value = 8.6;
+    base.answer = () => rows([value, 43, 5]);
+    await apply(s);
+    wakes(s);
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    const first = wakes(s);
+    expect(first).toHaveLength(1);
+    expect(first[0]!.to).toBe("fight@laptop");
+    expect(first[0]!.lines[0]).toBe('— число «Смертей в час» ушло от цели: 8.6 при цели ≤ 7.7 в час · ответ меры: {"columns":["value","deaths","hours"],"rows":[[8.6,43,5]]}');
+    // ещё два прохода вне цели: новых побудок нет
+    value = 9.1;
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    value = 9.4;
+    await fire(s.env, s.fleet, outside(s), t0 + 2 * STEP);
+    expect(wakes(s)).toEqual([]);
+    // следующая побудка роли любого источника несёт строку числа — одну, с последним значением; сказанная снята
+    expect(await s.ask("role.kick", { project: "site", role: "fight", text: "посмотри доску" })).toMatchObject({ ok: true });
+    expect(wakes(s).map((x) => x.lines.filter((l) => l.includes("число «")))).toEqual([[expect.stringContaining("— число «Смертей в час» вне цели: 9.4 при цели ≤ 7.7 в час · ответ меры: ")]]);
+    expect(await s.ask("role.kick", { project: "site", role: "fight", text: "ещё раз" })).toMatchObject({ ok: true });
+    expect(wakes(s).flatMap((x) => x.lines.filter((l) => l.includes("число «")))).toEqual([]);
+    // вернулось в цель: тикет свободен — будить некого; ушло снова — новая побудка
+    value = 6;
+    await fire(s.env, s.fleet, outside(s), t0 + 3 * STEP);
+    expect(wakes(s)).toEqual([]);
+    value = 9;
+    await fire(s.env, s.fleet, outside(s), t0 + 4 * STEP);
+    const again = wakes(s);
+    expect(again).toHaveLength(1);
+    expect(again[0]!.lines[0]).toContain("ушло от цели: 9 при цели");
+  });
+
+  it("строка числа, которое вернулось в цель до побудки, снята: следующая побудка её не несёт", async () => {
+    const { s, base } = await shop(WAKING);
+    s.state.sessions = [worker];
+    let value = 8.6;
+    base.answer = () => rows([value, 43, 5]);
+    await apply(s);
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    value = 6;
+    await fire(s.env, s.fleet, outside(s), t0 + 2 * STEP);
+    wakes(s);
+    await s.ask("role.kick", { project: "site", role: "fight", text: "посмотри доску" });
+    expect(wakes(s).flatMap((x) => x.lines.filter((l) => l.includes("число «")))).toEqual([]);
+  });
+
+  it("число вне цели, применено определение без этого числа в условиях роли — следующая побудка роли строки не несёт", async () => {
+    const { s, base, file } = await shop(WAKING);
+    s.state.sessions = [worker];
+    base.answer = () => rows([8.6, 43, 5]);
+    await apply(s);
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    // строка ждёт побудки; роль больше не называет число
+    file.text = JSON.stringify(DEF);
+    expect(await apply(s)).toMatchObject({ ok: true });
+    wakes(s);
+    await s.ask("role.kick", { project: "site", role: "fight", text: "посмотри доску" });
+    const got = wakes(s);
+    expect(got).toHaveLength(1);
+    expect(got[0]!.lines.filter((l) => l.includes("число «"))).toEqual([]);
+  });
+
+  it("число, не названное ни одной ролью, ушло от цели: побудок нет, тикет на доске один", async () => {
+    const { s, base } = await shop();
+    s.state.sessions = [worker];
+    base.answer = () => rows([8.6, 43, 5]);
+    await apply(s);
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), Date.now() + STEP + 1000);
+    expect(wakes(s)).toEqual([]);
+    expect((await board(s)).tickets.map((t) => t.id)).toEqual(["site-w1"]);
+  });
+
+  it("тикет числа взят работником роли; число вернулось в цель — работника будит строка о закрытии с номером тикета, в истории флота побудка с источником book", async () => {
+    const { s, base } = await shop();
+    const CH = "https://ch.fleet:8443/";
+    s.env.CH_URL = CH;
+    s.state.sessions = [worker];
+    let value = 8.6;
+    base.answer = () => rows([value, 43, 5]);
+    await apply(s);
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    expect(await s.ask("board.do", { do: "take", ticket: "site-w1" }, "klaptop", "fight@laptop")).toMatchObject({ ok: true });
+    wakes(s);
+    value = 6;
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    expect(wakes(s)).toEqual([{ to: "fight@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: сделано — число в цели: 6 при цели ≤ 7.7 в час"] }]);
+    const woke = s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"msg":"wake"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; session: string; text: string });
+    expect(woke).toEqual([expect.objectContaining({ kind: "book", session: "fight@laptop", text: expect.stringContaining("site-w1") })]);
+  });
+
+  it("готовая мера по событиям тикетов: запрос — текст меры мастерской, параметры — флот, проект и params числа; неизвестное имя и параметры у команды — определение не принято", async () => {
+    const urgent = { title: "Срочные без хозяина", owner: "fight", from: "journal", measure: "urgent-free", params: { board: "perf" }, goal: "= 0", every: "15m" };
+    const { s, base, file } = await shop({ ...WAKING, numbers: { "urgent-free": urgent }, roles: { fight: { ...ROLE, wake: { numbers: ["urgent-free"] } } } }, {});
+    s.state.sessions = [worker];
+    const asked: { query: string; params: Record<string, string> }[] = [];
+    base.answer = (query, url) => {
+      asked.push({ query, params: Object.fromEntries([...url.searchParams].filter(([k]) => k.startsWith("param_"))) });
+      return Response.json({ meta: [{ name: "value" }, { name: "tickets" }], data: [[1, ["site-w7"]]], rows: 1 });
+    };
+    expect(await apply(s)).toMatchObject({ ok: true });
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), Date.now() + STEP + 1000);
+    expect(asked).toEqual([{ query: MEASURES["urgent-free"], params: { param_board: "perf", param_fleet: s.fleet, param_project: "site" } }]);
+    expect(await number(s, "urgent-free")).toMatchObject({ value: 1, out: true });
+    // условие «по тикетам» будит роль так же, как число проекта
+    expect(wakes(s).map((x) => x.lines[0])).toEqual(['— число «Срочные без хозяина» ушло от цели: 1 при цели = 0 · ответ меры: {"columns":["value","tickets"],"rows":[[1,["site-w7"]]]}']);
+    const bad = async (number: unknown) => {
+      file.text = JSON.stringify({ ...DEF, numbers: { "urgent-free": number } });
+      const r = await apply(s);
+      return r.ok ? "ok" : `${r.error}: ${r.why}`;
+    };
+    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: urgent-free, take-time, stale-taken");
+    expect(await bad({ ...urgent, query: "numbers/deaths.sql" })).toMatch(/у числа одна мера/);
+    const { from: _f, measure: _m, ...rest } = urgent;
+    expect(await bad({ ...rest, check: { at: "@laptop", run: "true", for: "30s" } })).toMatch(/numbers\.urgent-free\.params: параметры — у меры-запроса/);
+    expect(await bad({ ...urgent, from: undefined })).toMatch(/numbers\.urgent-free\.from: подключение называют вместе с query или measure/);
+  });
+
+  it("событие срочного тикета несёт в историю флота urgent: по нему готовая мера читает «срочные свободные»", async () => {
+    const { s } = await shop();
+    const CH = "https://ch.fleet:8443/";
+    s.env.CH_URL = CH;
+    await apply(s);
+    const hot = ((await s.ask("board.do", { do: "post", project: "site", board: "perf", title: "Бот стоит", urgent: true })).result as { id: string }).id;
+    const calm = ((await s.ask("board.do", { do: "post", project: "site", board: "perf", title: "Вопрос о цене" })).result as { id: string }).id;
+    await s.ask("board.do", { do: "add", ticket: hot, line: "стоит третий час" });
+    await s.ask("board.do", { do: "urgent", ticket: calm });
+    await s.ask("board.do", { do: "urgent", ticket: hot, urgent: false });
+    const events = s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"msg":"ticket"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; data: string })
+      .map((l) => { const d = JSON.parse(l.data) as { ticket: string; urgent?: boolean }; return [l.kind, d.ticket, d.urgent ?? false]; });
+    expect(events).toEqual([["post", hot, true], ["post", calm, false], ["add", hot, true], ["urgent", calm, true], ["urgent", hot, false]]);
+  });
+
+  it("подключение: когда последний раз ответило мере; база не ответила — silent с причиной, время ответа прежнее; «рано» — ответ", async () => {
+    const { s, base } = await shop();
+    const conn = async () => ((await s.ask("book.get", { project: "site" })).result as { connections: BookConnection[] }).connections[0]!;
+    base.answer = () => rows([7, 14, 2]);
+    await apply(s);
+    expect(await conn()).toEqual({ name: "journal", kind: "clickhouse", url: BASE, user: "falcon_r" });
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    expect(await conn()).toEqual({ name: "journal", kind: "clickhouse", url: BASE, user: "falcon_r", at: t0 });
+    base.answer = () => new Response("Code: 159. DB::Exception: Timeout exceeded", { status: 500 });
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    expect(await conn()).toMatchObject({ at: t0, silent: { at: t0 + STEP, why: expect.stringContaining("Timeout exceeded") } });
+    base.answer = () => rows();
+    await fire(s.env, s.fleet, outside(s), t0 + 2 * STEP);
+    const early = await conn();
+    expect(early.at).toBe(t0 + 2 * STEP);
+    expect(early.silent).toBeUndefined();
   });
 });

@@ -1,5 +1,7 @@
-// Программа git процессом: у каждого вызова предел времени и снятие сигналом. Снятый вызов убивает git вместе с его потомками
-// (транспорт, хуки) и отвечает после их конца — процесса не остаётся. Самопочинки нет: сбой — отказ словами с выводом git.
+// Программа git процессом: у каждого вызова предел времени и сигнал остановки. По сигналу идущая команда доходит до конца и
+// отвечает своим результатом, следующая не начинается: убитый git оставляет свои замки (index.lock), и копия после этого не
+// пишет и не получает. Убивается только команда, не ответившая в предел, — вместе с потомками (транспорт, хуки), ответ после их
+// конца. Самопочинки нет: сбой — отказ словами с выводом git; чужой замок назван, но не убирается.
 import { spawn } from "node:child_process";
 
 export type Ran = { code: number; /** вывод и ошибки текстом — для слов отказа и разбора */ out: string; /** вывод байтами */ raw: Buffer };
@@ -12,9 +14,13 @@ export type Run = {
 export class GitError extends Error {
   /** команда git, на которой встало */
   readonly op: string;
+  /** файл замка, который git не смог взять: его держит идущий git или оставил оборванный (выход Host по сроку, падение) */
+  readonly lock?: string;
   constructor(op: string, words: string) {
     super(`${op}: ${words}`);
     this.op = op;
+    const lock = /Unable to create '(.+\.lock)': File exists/.exec(words)?.[1];
+    if (lock) this.lock = lock;
   }
 }
 
@@ -24,31 +30,31 @@ function killTree(pid: number) {
   else try { process.kill(-pid, "SIGKILL"); } catch { /* уже вышел */ }
 }
 
-/** git в папке cwd с окружением env; limit — предел одной команды, мс; signal снимает идущую и все следующие. */
+/** git в папке cwd с окружением env; limit — предел одной команды, мс; signal — остановка: идущая команда доходит, следующие — отказ «снят». */
 export function runner(o: { cwd: string; env: Record<string, string>; limit: number; signal?: AbortSignal; /** каждая запущенная команда */ ran?: (op: string) => void }): Run {
   const run = (args: string[], input?: string) =>
     new Promise<Ran>((done, fail) => {
       const op = `git ${args[0]}`;
-      const late = AbortSignal.timeout(o.limit), stop = AbortSignal.any(o.signal ? [o.signal, late] : [late]);
-      const stopped = () => new GitError(op, late.aborted ? `не ответил за ${o.limit / 1000} с` : "снят");
-      if (stop.aborted) return fail(stopped());
+      if (o.signal?.aborted) return fail(new GitError(op, "снят"));
       o.ran?.(op);
-      // вывод git читается разбором: язык сообщений — один; вопросов в терминал нет
+      const late = AbortSignal.timeout(o.limit);
+      // вывод git читается разбором: язык сообщений — один; вопросов в терминал нет. Замок индекса ради обновления его отметок
+      // (git status после каждого вызова оболочки) не берётся: оборванный посреди чтения git замка не оставляет
       const child = spawn("git", ["-c", "credential.interactive=never", ...args], {
-        cwd: o.cwd, env: { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true", ...o.env },
+        cwd: o.cwd, env: { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true", GIT_OPTIONAL_LOCKS: "0", ...o.env },
         detached: process.platform !== "win32", windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
       });
       const out: Buffer[] = [], err: Buffer[] = [];
       const kill = () => child.pid !== undefined && killTree(child.pid);
-      stop.addEventListener("abort", kill, { once: true });
+      late.addEventListener("abort", kill, { once: true });
       child.stdout.on("data", (b: Buffer) => out.push(b));
       child.stderr.on("data", (b: Buffer) => err.push(b));
       child.stdin.on("error", () => {});
       child.stdin.end(input ?? "");
       child.on("error", (e) => fail(new GitError(op, e.message)));
       child.on("close", (code) => {
-        stop.removeEventListener("abort", kill);
-        if (stop.aborted) return fail(stopped());
+        late.removeEventListener("abort", kill);
+        if (late.aborted) return fail(new GitError(op, `не ответил за ${o.limit / 1000} с`));
         const raw = Buffer.concat(out);
         done({ code: code ?? 1, raw, out: `${raw.toString("utf8")}${Buffer.concat(err).toString("utf8")}` });
       });

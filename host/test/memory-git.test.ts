@@ -85,7 +85,7 @@ beforeEach(() => {
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
-/** Определение проекта, каким его отдаёт служба фабрики: адрес папки проекта — repo. */
+/** Определение проекта, каким его отдаёт служба фабрики: оно есть только у проекта «site»; папку проекта называет запись проекта. */
 const factory = (project: string, repo: string) => ({ factory: { project, repo, commit: "c0", at: 1, paused: false, system: "factory", def: { project, posts: {}, on: [], kinds: [], places: [], tags: [] }, load: {}, stages: {}, unread: {}, next: {} } });
 
 async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
@@ -96,7 +96,7 @@ async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
     { name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" },
   ] });
   h["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }] });
-  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }, { id: "bare", name: "Без определения", members: [], system: "factory" }] });
+  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory", repo: `${REPO}/site` }, { id: "free", name: "Без фабрики", members: [], system: "factory", repo: `${REPO}/site` }, { id: "bare", name: "Без папки", members: [], system: "factory" }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
   h["factory.get"] = (f: any) => {
@@ -310,10 +310,22 @@ describe("после сжатия и когда ветка ушла вперёд
 });
 
 describe("ключ, проект и копия", () => {
-  it("ключ без проекта и у проекта без адреса папки — отказ словами: при открытии и при правке", async () => {
+  it("проект с папкой в записи проекта и без фабрики: сессия с ключом memory получает память целиком", async () => {
+    await fleet();
+    await open({ ...CLAUDE, project: "free" });
+    const content = await said("привет");
+    expect(content).toHaveLength(2);
+    expect(content[0]!.text.startsWith(`<fleet kind="memory">\n# Память проекта «site»`)).toBe(true);
+    expect(content[0]!.text).toContain("site/memory/ports.md");
+    expect(st!.stored("host-memory").sessions[CS]).toMatchObject({ repo: REPO, roots: ["fleet", "site"] });
+    // у фабрики адрес не спрашивали
+    expect(st!.services.of("factory.get")).toHaveLength(0);
+  });
+
+  it("ключ без проекта и у проекта без папки в записи проекта — отказ словами: при открытии и при правке", async () => {
     await fleet();
     expect(await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, memory: true, ...CLAUDE } }, PULT)).toMatchObject({ ok: false, error: "no_project" });
-    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, project: "bare", memory: true, ...CLAUDE } }, PULT)).toMatchObject({ ok: false, error: "no_memory_dir", why: expect.stringContaining("нет адреса папки памяти") });
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, project: "bare", memory: true, ...CLAUDE } }, PULT)).toMatchObject({ ok: false, error: "no_memory_dir", why: expect.stringContaining("её ставит project_set {project, repo}") });
     expect(st!.kernel.sessions.size).toBe(0);
     // сессия на прежнем пути без проекта: ключ не ставится
     await st!.open("site", CLAUDE, PULT);

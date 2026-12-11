@@ -44,6 +44,7 @@ export class FleetObject extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS people(person TEXT PRIMARY KEY, name TEXT, admin INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS systems(project TEXT PRIMARY KEY, system TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS repos(project TEXT PRIMARY KEY, repo TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS members(project TEXT NOT NULL, person TEXT NOT NULL, PRIMARY KEY(project, person));
       CREATE TABLE IF NOT EXISTS passes(kid TEXT PRIMARY KEY, addr TEXT NOT NULL, person TEXT NOT NULL, hash TEXT NOT NULL, wait INTEGER NOT NULL, at INTEGER NOT NULL, seen INTEGER);
       CREATE TABLE IF NOT EXISTS machines(name TEXT PRIMARY KEY, owner TEXT NOT NULL, online INTEGER NOT NULL, since INTEGER NOT NULL, build INTEGER, sdk TEXT, os TEXT, keeper INTEGER);
@@ -185,6 +186,7 @@ export class FleetObject extends DurableObject<Env> {
         this.q("DELETE FROM members WHERE project = ?", i.project);
         this.q("DELETE FROM projects WHERE id = ?", i.project);
         this.q("DELETE FROM systems WHERE project = ?", i.project);
+        this.q("DELETE FROM repos WHERE project = ?", i.project);
         return { drop: this.access(members) };
       }
     }
@@ -353,11 +355,11 @@ export class FleetObject extends DurableObject<Env> {
     return { people, projects: this.projects() };
   }
 
-  /** Проекты флота — службам и картине людей: имя, участники и какая система ведёт проект. Запись systems есть только у мастерской: не названо — фабрика. */
+  /** Проекты флота — службам и картине людей: имя, участники , какая система ведёт проект и папка проекта в git. Запись systems есть только у мастерской: не названо — фабрика; папка не названа — поля repo нет. */
   projects(): Project[] {
     const members = this.q<{ project: string; person: string }>("SELECT project, person FROM members");
-    return this.q<{ id: string; name: string; system: ProjectSystem | null }>("SELECT p.id, p.name, s.system FROM projects p LEFT JOIN systems s ON s.project = p.id ORDER BY p.id")
-      .map((p) => ({ id: p.id, name: p.name, members: members.filter((m) => m.project === p.id).map((m) => m.person), system: p.system ?? "factory" }));
+    return this.q<{ id: string; name: string; system: ProjectSystem | null; repo: string | null }>("SELECT p.id, p.name, s.system, r.repo FROM projects p LEFT JOIN systems s ON s.project = p.id LEFT JOIN repos r ON r.project = p.id ORDER BY p.id")
+      .map((p) => ({ id: p.id, name: p.name, members: members.filter((m) => m.project === p.id).map((m) => m.person), system: p.system ?? "factory", ...(p.repo ? { repo: p.repo } : {}) }));
   }
 
   /** Смена доступа: сбросить расчёт и переподключить затронутых — они получат новую картину. */
@@ -416,7 +418,7 @@ export class FleetObject extends DurableObject<Env> {
     return { drop: { kids, persons: drop.persons } };
   }
 
-  private projectSet(i: { project: string; name?: string; members?: string[]; system?: ProjectSystem }): { drop?: Drop } {
+  private projectSet(i: { project: string; name?: string; members?: string[]; system?: ProjectSystem; repo?: string }): { drop?: Drop } {
     // проверки — до первой записи: отказ не оставляет созданный или переименованный проект
     for (const p of i.members ?? []) if (!this.q("SELECT 1 FROM people WHERE person = ?", p).length) throw new Refusal("not_found", "человека " + p + " нет во флоте");
     if (i.name !== undefined) this.q("INSERT INTO projects(id, name) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name", i.project, i.name);
@@ -426,6 +428,7 @@ export class FleetObject extends DurableObject<Env> {
       this.q("DELETE FROM systems WHERE project = ?", i.project);
       if (i.system !== "factory") this.q("INSERT INTO systems(project, system) VALUES(?, ?)", i.project, i.system);
     }
+    if (i.repo) this.q("INSERT INTO repos(project, repo) VALUES(?, ?) ON CONFLICT(project) DO UPDATE SET repo = excluded.repo", i.project, i.repo);
     if (!i.members) return {};
     const old = this.q<{ person: string }>("SELECT person FROM members WHERE project = ?", i.project).map((r) => r.person);
     const same = old.length === i.members.length && old.every((p) => i.members!.includes(p));

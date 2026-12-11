@@ -1,7 +1,8 @@
 // Жесты и снимки страниц «Мастерской»: node docs/designs/workshop/shots.mjs [адрес=http://localhost:5397]
 // Настоящий Chrome на моке флота, 1280 мышью и 390 пальцем, светлая и тёмная тема. Жесты: открыть тикет с доски и вернуться,
 // развернуть часть для машин, сменить проект — фабрика и обратно; на вкладке «Панель» — открыть тикет из строки работника и вернуться,
-// перейти в разговор сессии по позывному; заголовок тикета в 80 знаков стоит в шапке целиком. Жест падает, когда экран ведёт себя не так.
+// перейти в разговор сессии по позывному; открыть тикет о числе из книги и вернуться; пройти четыре вкладки подряд; заголовок тикета
+// в 80 знаков стоит в шапке целиком. Жест падает, когда экран ведёт себя не так.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -15,7 +16,7 @@ const out = path.join(here, "shots");
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 
-const BOARDS = "/factory/arena", TICKET = "arena-w52", PANEL = "/factory/arena/panel", WORKER = "move-owner@server", LONG = "arena-w41";
+const BOARDS = "/factory/arena", TICKET = "arena-w52", PANEL = "/factory/arena/panel", WORKER = "move-owner@server", LONG = "arena-w41", BOOK = "/factory/arena/book", SETUP = "/factory/arena/setup", NUMBER = "crowd-deaths", ABOUT = "arena-w60";
 const browser = await chromium.launch({ channel: "chrome" });
 let bad = 0, done = 0, shots = 0;
 for (const [w, h] of [[1280, 800], [390, 844]]) for (const theme of ["light", "dark"]) {
@@ -87,6 +88,42 @@ for (const [w, h] of [[1280, 800], [390, 844]]) for (const theme of ["light", "d
     await page.goBack();
     await at(PANEL);
     await page.locator(`.wlist [data-worker="${WORKER}"]`).waitFor();
+  });
+  await step("книга: открыть тикет о числе и вернуться", async () => {
+    await tap(page.getByRole("tab", { name: "Книга" }));
+    await at(BOOK);
+    const row = page.locator(`.wlist [data-number="${NUMBER}"]`);
+    await row.waitFor();
+    await page.locator('.wlist [data-number="route-xp"] [data-late]').waitFor();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "книга едет вбок");
+    expect(await page.locator(".wlist button, .wlist input").count() === 0, "в книге есть кнопки");
+    await shot("book");
+    await tap(row.locator(`[data-ticket="${ABOUT}"]`));
+    await at(`${BOARDS}/t/${ABOUT}`);
+    await page.locator(".wticket .wstate").waitFor();
+    await tap(page.getByRole("button", { name: "Назад" }));
+    await at(BOOK);
+    await row.waitFor();
+  });
+  await step("пройти четыре вкладки подряд", async () => {
+    const tab = (name) => tap(page.getByRole("tab", { name }));
+    await tab("Доски");
+    await at(BOARDS);
+    await page.locator(".wboards [data-board]").first().waitFor();
+    await tab("Панель");
+    await at(PANEL);
+    await page.locator(".wlist [data-worker]").first().waitFor();
+    await tab("Книга");
+    await at(BOOK);
+    await page.locator(".wlist [data-number]").first().waitFor();
+    await tab("Устройство");
+    await at(SETUP);
+    await page.locator('.wsetup [data-base="stats"] [data-silent]').waitFor();
+    await page.locator(".wsetup [data-role]").first().waitFor();
+    expect(await page.getByRole("tab", { name: "Устройство" }).getAttribute("aria-selected") === "true", "вкладка «Устройство» не выбрана");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "устройство едет вбок");
+    expect(await page.locator(".wsetup button, .wsetup input, .wsetup select, .wsetup textarea").count() === 0, "на устройстве есть поля или кнопки");
+    await shot("setup");
   });
   await step("заголовок тикета в 80 знаков стоит в шапке целиком", async () => {
     await page.goto(`${base}/?mock&still#${BOARDS}/t/${LONG}`);

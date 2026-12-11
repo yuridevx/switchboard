@@ -7,7 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as docs } from "../src/modules/docs/docs.ts";
@@ -42,6 +42,8 @@ let root: string, remote: string, seed: string;
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: { ...process.env, ...SEED }, encoding: "utf8", stdio: "pipe" }).trim();
 const tip = () => sh(remote, "rev-parse", "main");
 const inBranch = (path: string) => sh(remote, "show", `main:${path}`);
+/** Файл замка индекса рабочей копии — где его кладёт git. */
+const lockOf = (dir: string) => resolve(dir, sh(dir, "rev-parse", "--git-path", "index.lock"));
 
 beforeEach(() => {
   root = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-memory-")));
@@ -70,10 +72,14 @@ async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Pr
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [{ name: "a@example.com", protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } }, { name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" }] });
   h["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: HAIKU, window: 200_000 }] });
-  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }] });
+  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory", repo: `${REPO}/site` }, { id: "free", name: "Без фабрики", members: [], system: "factory", repo: `${REPO}/site` }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
-  h["factory.get"] = () => factory;
+  // определение есть только у проекта «site»
+  h["factory.get"] = (f: any) => {
+    if (f.project !== "site") throw Object.assign(new Error("нет определения"), { word: "no_factory", why: `у проекта ${f.project} определения нет` });
+    return factory;
+  };
   h["memory.pushed"] = (f: any) => {
     for (const s of stands) s.link.deliver({ type: "changed", what: `memory/${f.repo}` });
     return {};
@@ -153,6 +159,16 @@ describe("запись сессии уходит в ветку и приходи
     expect(a.told("changed")).toHaveLength(0);
     expect(a.letters()).toHaveLength(0);
     expect(laptop.proc(a.cs).inputs.filter((i) => JSON.stringify(i.message.content).includes("Память проекта изменилась"))).toHaveLength(0);
+  });
+
+  it("проект с папкой в записи проекта и без фабрики: запись сильной сессии принята без словарей проекта и лежит в ветке", async () => {
+    const st = await machine();
+    const a = await open(st, "a", { ...CLAUDE, project: "free" });
+    await a.turn("запиши стенд");
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await written(a, "sent");
+    expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
+    expect(a.letters()).toHaveLength(0);
   });
 
   it("замечание принятой записи приходит автору сообщением флота", async () => {
@@ -264,31 +280,69 @@ describe("гонка правок и остановка", () => {
     expect(b.letters()).toHaveLength(1);
   });
 
-  it("остановка Host посреди записи: операция git снята; после запуска копия цела и следующая запись проходит", async () => {
+  it("остановка Host посреди отправки: идущий git доходит до конца, замка в копии нет; после запуска копия пишет", async () => {
     const old = await machine();
     const a = await open(old, "a");
     // удалённый репозиторий держит отправку, пока его не отпустят: запись стоит посреди git push
-    const mark = join(root, "pushing").replaceAll("\\", "/"), hook = join(remote, "hooks", "pre-receive");
-    writeFileSync(hook, `#!/bin/sh\ntouch "${mark}"\nwhile true; do sleep 1; done\n`, { mode: 0o755 });
+    const at = (name: string) => join(root, name).replaceAll("\\", "/"), hook = join(remote, "hooks", "pre-receive");
+    writeFileSync(hook, `#!/bin/sh\ntouch "${at("pushing")}"\nwhile [ ! -f "${at("go")}" ]; do sleep 1; done\n`, { mode: 0o755 });
     const was = tip();
     writeFileSync(join(a.dir, "site", "memory", "stand.md"), record("stand", ["ui"], "Стенд на машине s1."));
     await old.turn(a.cs, [called("toolu_w", "Bash", { command: "echo" }), callEnd(), result("toolu_w")]);
     // сигнал — файл, который кладёт сам удалённый репозиторий, когда отправка до него дошла
     const seen = watch(root, () => signal());
-    await until(() => existsSync(mark), "отправка стоит в удалённом репозитории");
+    await until(() => existsSync(at("pushing")), "отправка стоит в удалённом репозитории");
     seen.close();
-    await old.kernel.shutdown("подмена");
-    expect(old.journal().filter((l) => l.msg === "memory" && String(l.why).includes("запись копии в ветку не прошла — git push: снят"))).toHaveLength(1);
-    expect(tip()).toBe(was);
+    // остановка начата посреди отправки: сигнал остановки погашен до первого ожидания, отправку отпускаем после него
+    const stopped = old.kernel.shutdown("подмена");
+    writeFileSync(at("go"), "");
+    await stopped;
+    // отправка дошла: коммит в ветке, запись кончена своим исходом, git не убит — замка индекса в копии нет; запись конца хода,
+    // ждавшая в очереди клона, не началась: её первая команда отказана словом
+    expect(tip()).not.toBe(was);
+    expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
+    expect(a.told("write", { state: "sent" })).toHaveLength(1);
+    expect(old.journal().filter((l) => l.msg === "memory" && String(l.why).includes("снят")).map((l) => l.why)).toEqual(["запись копии в ветку не прошла — git status: снят"]);
+    expect(existsSync(lockOf(a.dir))).toBe(false);
     rmSync(hook);
-    // копия цела: файл на месте, коммит ждёт в ней; следующая запись уносит в ветку оба
+    // после запуска копия пишет
     const st = await machine("laptop", { home: old.home, holders: old.holders });
-    expect(readFileSync(join(a.dir, "site", "memory", "stand.md"), "utf8")).toContain("Стенд на машине s1.");
     const cs = a.cs;
     writeFileSync(join(a.dir, "site", "memory", "more.md"), record("more", ["ui"], "Ещё запись."));
     await st.turn(cs, [called("toolu_next", "Bash", { command: "echo" }), callEnd(), result("toolu_next")]);
-    await until(() => st.journal().some((l) => l.msg === "memory" && l.callsign === cs && l.why === "write" && (l as Record<string, unknown>).state === "sent"), "следующая запись ушла");
-    expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
+    await until(() => st.journal().filter((l) => l.msg === "memory" && l.callsign === cs && l.why === "write" && (l as Record<string, unknown>).state === "sent").length === 2, "следующая запись ушла");
     expect(inBranch("site/memory/more.md")).toContain("Ещё запись.");
+  });
+
+  it("замок от прежнего процесса git: отказ называет замок словами git и приходит автору один раз, копия несведённой не помечена; замок убран — запись проходит", async () => {
+    const st = await machine();
+    const a = await open(st, "a");
+    // замок индекса копии, каким его оставляет git, оборванный выходом Host по сроку
+    const lock = lockOf(a.dir);
+    writeFileSync(lock, "");
+    const locked = () => st.journal().filter((l) => l.msg === "memory" && l.callsign === a.cs && (l as Record<string, unknown>).word === "locked");
+    await a.turn("запиши стенд");
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await until(() => locked().length === 1 && a.letters().length === 1, "отказ записи с замком — в журнале и у автора");
+    expect(String(locked()[0]!.why)).toMatch(/запись копии в ветку не прошла — git add: .*index\.lock': File exists/);
+    expect(a.letters()[0]).toMatch(/git не взял замок .*index\.lock/);
+    expect(a.letters()[0]).toContain("Это не несведённые правки");
+    // получение правок ветки встаёт на том же замке: причина та же словами git, автору второй раз не пишется
+    writeFileSync(join(seed, "site", "memory", "base.md"), record("base", ["ui"], "База на машине db1."));
+    sh(seed, "add", "-A");
+    sh(seed, "commit", "-q", "-m", "чужая правка");
+    sh(seed, "push", "-q", "origin", "HEAD:main");
+    st.link.deliver({ type: "changed", what: `memory/${REPO}` });
+    await until(() => locked().length === 2, "отказ получения с замком — в журнале");
+    expect(String(locked()[1]!.why)).toMatch(/правки ветки не получены — git merge: [\s\S]*index\.lock': File exists/);
+    expect(a.letters()).toHaveLength(1);
+    expect(st.journal().filter((l) => l.msg === "memory" && (l as Record<string, unknown>).word === "stuck")).toHaveLength(0);
+    expect(a.told("write", { state: "conflict" })).toHaveLength(0);
+    // замок убран — следующая запись уносит правку в ветку поверх чужой
+    rmSync(lock);
+    a.edit("site/memory/more.md", record("more", ["ui"], "Ещё запись."));
+    await written(a, "sent");
+    expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
+    expect(inBranch("site/memory/base.md")).toContain("База на машине db1.");
   });
 });

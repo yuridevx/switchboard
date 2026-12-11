@@ -1,12 +1,15 @@
 // Определение шестого проекта коробки — «книга»: мастерская с числами книги метрик. Число «строк» меряет команда на первой машине;
 // когда коробке дан ClickHouse, к нему ведёт подключение и ещё два числа меряют запросы: «ответ» читает, «запись» пробует завести
-// таблицу — тем же подключением, и получает отказ базы. Пароль подключения — ключ флота вида clickhouse.
+// таблицу — тем же подключением, и получает отказ базы. Пароль подключения — ключ флота вида clickhouse. Четвёртое число — готовая мера
+// мастерской «срочные без хозяина» по событиям тикетов в истории флота (тот же ClickHouse): роль называет его условием побудки.
 // Лежит в папке кусочка того же репозитория (book/workshop.json, запросы — book/numbers/); рядом — определение без чисел
 // (book-off/workshop.json): им проверка «книга: мера числа» (tools/fleet/live-book.mjs) снимает сроки чисел, когда кончила.
 
 /** Проект, папки определений (с числами и без), доска, ключ с паролем базы и числа. */
 export const PROJECT = "book", FOLDER = "book", FOLDER_OFF = "book-off", ROLE = "counter", BOARD = "perf", KEY = "box-db";
-export const BY_COMMAND = "lines", BY_QUERY = "answer", BY_WRITE = "write";
+export const BY_COMMAND = "lines", BY_QUERY = "answer", BY_WRITE = "write", BY_URGENT = "urgent-free";
+/** Название числа-условия: им оно названо в сводке побудки. */
+export const URGENT_TITLE = "Срочные без хозяина";
 /** Что отдают меры: команда — 7, запрос — 42. */
 export const LINES = 7, ANSWER = 42;
 
@@ -21,11 +24,14 @@ const base = ({ state, key, model, machines }) => ({
 export function files({ history, ...defs }) {
   const { machines } = defs;
   const number = (title, measure) => ({ title, owner: ROLE, goal: "≥ 1", every: "2s", ...measure });
+  const plain = base(defs);
   const def = {
-    ...base(defs),
+    ...plain,
+    ...(history ? { roles: { [ROLE]: { ...plain.roles[ROLE], wake: { numbers: [BY_URGENT] } } } } : {}),
     numbers: {
       [BY_COMMAND]: number("Строк в выводе", { check: { at: "@" + machines[0], run: `echo "${LINES} lines"`, for: "30s" } }),
-      ...(history ? { [BY_QUERY]: number("Ответ базы", { from: "box", query: "numbers/answer.sql" }), [BY_WRITE]: number("Запись в базу", { from: "box", query: "numbers/write.sql" }) } : {}),
+      ...(history ? { [BY_QUERY]: number("Ответ базы", { from: "box", query: "numbers/answer.sql" }), [BY_WRITE]: number("Запись в базу", { from: "box", query: "numbers/write.sql" }),
+        [BY_URGENT]: { ...number(URGENT_TITLE, { from: "box", measure: BY_URGENT, params: { board: BOARD } }), goal: "= 0" } } : {}),
     },
     connections: history ? { box: { kind: "clickhouse", url: history.origin, user: decodeURIComponent(history.username) || "default", key: KEY } } : {},
   };

@@ -335,7 +335,7 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
 
 /** Получить чужие правки в клон и в копию. at — коммит ветки, который копия теперь несёт. Копия остаётся на прежнем (why — слова
  *  git), когда её сведение стоит на паузе, когда её неотправленные коммиты с веткой не сводятся или её правка в файле мешает:
- *  её доведёт следующая запись. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
+ *  её доведёт следующая запись. Замок, которого git не взял, — не это, а отказ GitError с его путём. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
 export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: boolean } = {}): Promise<{ at: string; why?: string }> {
   const g = git(c, c.dir, signal, who(c.author));
   if (!o.fetched) await g.ok(["fetch", "origin", c.branch]);
@@ -345,6 +345,9 @@ export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: bool
     const r = await g(ahead ? ["rebase", tip(c)] : ["merge", "--ff-only", tip(c)]);
     if (r.code !== 0) {
       why = r.out.trim();
+      // git не взял замок — копия не при чём: это сбой git его словами, а не правки, которые не сводятся
+      const failed = new GitError(`git ${ahead ? "rebase" : "merge"}`, why);
+      if (failed.lock) throw failed;
       // меток в копию, которая сама не писала, получение не ставит
       if (await paused(g, c.dir)) await g.ok(["rebase", "--abort"]);
     }

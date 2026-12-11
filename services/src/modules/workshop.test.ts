@@ -40,8 +40,9 @@ async function shop(def: unknown = DEF): Promise<{ s: Stand; file: { text: strin
   s.state.sessions = [session("coder@laptop", 1), session("coder-2@laptop", 2), session("move-owner@laptop", 3)];
   return { s, file };
 }
-const lead = (s: Stand, system: ProjectSystem) => void (s.state.projects = s.state.projects.map((p) => ({ ...p, system })));
-const apply = (s: Stand) => s.ask("workshop.apply", { project: "site", repo: "team/roles" });
+/** Кто ведёт проект; папка проекта в git — в его записи. */
+const lead = (s: Stand, system: ProjectSystem) => void (s.state.projects = s.state.projects.map((p) => ({ ...p, system, repo: "team/roles" })));
+const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
 /** Запрос от имени сессии проекта. */
 const as = (s: Stand, callsign: string, type: string, fields: Record<string, unknown> = {}) => s.ask(type, fields, "klaptop", callsign);
 const act = (s: Stand, callsign: string | null, fields: Record<string, unknown>) => (callsign ? as(s, callsign, "board.do", fields) : s.ask("board.do", fields));
@@ -130,7 +131,7 @@ describe("мастерская: доски и тикет", () => {
     await apply(s);
     const id = await post(s, "Первый");
     lead(s, "factory");
-    const calls: [string, Record<string, unknown>][] = [["workshop.apply", { project: "site", repo: "team/roles" }], ["workshop.get", { project: "site" }], ["board.get", { project: "site" }], ["board.do", { do: "take", ticket: id }]];
+    const calls: [string, Record<string, unknown>][] = [["workshop.apply", { project: "site" }], ["workshop.get", { project: "site" }], ["board.get", { project: "site" }], ["board.do", { do: "take", ticket: id }]];
     for (const [type, fields] of calls) expect(await s.ask(type, fields), type).toMatchObject({ ok: false, error: "factory", why: expect.stringContaining("проект site — фабрика") });
     // записи мастерской на месте: вернули мастерскую — тикет тот же
     lead(s, "workshop");
@@ -153,6 +154,23 @@ describe("мастерская: доски и тикет", () => {
     put({ ...DEF, roles: { ...DEF.roles, coder: { ...ROLE, tags: ["fight"] } }, queue: [] }, "c4");
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("queue") });
     expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ commit: "c1", def: { roles: { coder: { size: 2 } }, boards: { problems: { owner: "move-owner" } } } });
+  });
+
+  it("папку проекта называет запись проекта: без неё — отказ со следующим вызовом, действует прежнее; с папкой — применено из неё, commit назван", async () => {
+    const { s, file } = await shop();
+    expect(await apply(s)).toMatchObject({ ok: true, result: { commit: "c1" } });
+    const applied = (await s.ask("workshop.get", { project: "site" })).result;
+    // папка снята с записи проекта: новое определение не читается, прежнее действует
+    s.state.projects = s.state.projects.map(({ repo: _, ...p }) => p);
+    file.sha = "c2";
+    expect(await apply(s)).toMatchObject({ ok: false, error: "no_repo", why: expect.stringContaining("project_set {project, repo") });
+    expect((await s.ask("workshop.get", { project: "site" })).result).toEqual(applied);
+    // папка названа — папкой кусочка: файл читается из неё, в записи «откуда применено» — она и commit
+    const net = s.state.net;
+    s.state.net = (url, init) => net(url.replace("/contents/shop/", "/contents/"), init);
+    s.state.projects = s.state.projects.map((p) => ({ ...p, repo: "team/roles/shop" }));
+    expect(await apply(s)).toMatchObject({ ok: true, result: { commit: "c2" } });
+    expect((await s.ask("workshop.get", { project: "site" })).result).toMatchObject({ repo: "team/roles/shop", commit: "c2" });
   });
 
   it("при постинге назван похожий открытый тикет; на несхожий — ни одного; закрытый похожим не называется", async () => {

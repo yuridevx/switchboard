@@ -9,11 +9,13 @@
 import { FLEET, home, layout, page as recordPage } from "@memory/core";
 import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
+import { member } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
-import { folder, raise, worked } from "../factory/contract.ts";
+import { worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
 import { bytes } from "../github/contract.ts";
 import { siteNotes } from "../page/contract.ts";
+import { raise } from "../work/contract.ts";
 
 const NAME = "sites";
 /** Адрес автора у тикета с комментариями. */
@@ -38,7 +40,7 @@ export type Site = {
   /** by — сессия, положившая страницу документа: ей идут комментарии к этой странице */
   files: Record<string, { hash: string; size: number; by?: string }>;
   /** источник git: репозиторий и папки в нём, из которых сайту разрешено читать, — папка проекта и общая папка флота, как у рабочей
-   *  копии сессии; файл ищется в них по порядку. Хозяин адреса — определение проекта: запись сверяется с ним при запросе адреса сайта */
+   *  копии сессии; файл ищется в них по порядку. Хозяин адреса — запись проекта (поле repo): запись сайта сверяется с ней при запросе адреса сайта */
   git?: { repo: string; folders: string[] };
   /** замечания выкладки, которые стоят: «страница|признак|блок» → сколько выкладок подряд; исправленное из записи уходит */
   stays?: Record<string, number>;
@@ -129,25 +131,26 @@ function feedbackText(url: string, s: Site, rows: { page: string; block: string;
   return `${head}\n\n${items.join("\n\n")}`;
 }
 
-/** Все неотправленные комментарии — одним тикетом исполнителю, названному при выкладке; строки получают его номер. */
+/** Все неотправленные комментарии — исполнителю, названному при выкладке: одной просьбой службы на исполнителя; строки получают её
+ *  номер — номер тикета или сообщения — и второй раз не уходят. Чем просьба станет — тикетом, сообщением сессии или тикетом на доске
+ *  событий, — решает система, которая ведёт проект. */
 async function submit(env: Env, w: Outside, label: string, s: Site, url: string): Promise<{ ticket: string | null; comments: number }> {
   const db = base(env, s, label);
   const rows = await db.all<{ id: number; page: string; block: string; label: string; quote: string | null; text: string }>("SELECT id, page, block, label, quote, text FROM sb_comments WHERE ticket IS NULL ORDER BY id");
   if (!rows.length) return { ticket: null, comments: 0 };
   if (!s.project) throw new Refusal("no_project", `сайт ${s.name} выложила сессия без проекта: тикет завести негде — выложите сайт из сессии проекта`);
-  // у страницы документа свой автор — сессия, положившая её версию; у остальных страниц адресат один на сайт
+  // у страницы документа свой автор — сессия, положившая её версию; у остальных страниц адресат один на сайт; у сайта из git выложившей
+  // сессии нет: кому идут комментарии, называет запись сайта — не названо, решает система проекта
   const toOf = (page: string) => s.files[page]?.by ?? s.feedback ?? s.callsign;
-  // у сайта из git выложившей сессии нет: кому идут комментарии, называет запись сайта
-  if (rows.some((r) => !toOf(r.page))) throw new Refusal("no_author", `у сайта ${s.name} не назван исполнитель комментариев: отправьте их сессии из пульта`);
   let first: string | null = null;
   for (const to of new Set(rows.map((r) => toOf(r.page)))) {
     const mine = rows.filter((r) => toOf(r.page) === to);
     const { id } = await raise(env, w, s.fleet, {
-      project: s.project, to, title: `Комментарии к сайту ${s.name} · ${mine.length}`, text: feedbackText(url, s, mine), by: FROM, trace: newId("t"),
+      project: s.project, ...(to ? { to } : {}), title: `Комментарии к сайту ${s.name} · ${mine.length}`, text: feedbackText(url, s, mine), subject: `site/${s.name}`, by: FROM, trace: newId("t"),
       ...(kindOf(to) === "session" ? { for: FEEDBACK_TERM } : {}),
     });
     await db.run(`UPDATE sb_comments SET ticket = ? WHERE id IN (${mine.map(() => "?").join(",")})`, id, ...mine.map((r) => r.id));
-    w.log.info("комментарии сайта ушли тикетом", { site: s.name, label, ticket: id, comments: mine.length, to });
+    w.log.info("комментарии сайта ушли исполнителю", { site: s.name, label, ticket: id, comments: mine.length, to });
     first ??= id;
   }
   // строки комментариев получили номер тикета
@@ -224,8 +227,10 @@ export async function gitSite(env: Env, fleet: string, i: { name: string; projec
   await db.run("INSERT INTO sites (name, label) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", i.name, `${i.name}-${secret()}`);
   const { label } = (await db.first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name))!;
   const was = await (await env.FILES.get(siteKey(label)))?.json<Site>();
-  // источник тот же — запись не трогается: адрес спрашивают чаще, чем меняется определение проекта
-  if (was?.project !== i.project || JSON.stringify(was.git) !== JSON.stringify(git))
+  // имя сайта общее на флот: занятое сайтом другого проекта (или сайтом без проекта) запрос адреса не переводит на свой проект и источник
+  if (was && was.project !== i.project) throw new Refusal("not_owner", `имя ${i.name} занято сайтом ${was.project ? `проекта ${was.project}` : `сессии ${was.callsign}`}: его проект и источник запрос адреса не меняет — назовите сайт другим именем`);
+  // источник тот же — запись не трогается: адрес спрашивают чаще, чем меняется папка проекта
+  if (!was || JSON.stringify(was.git) !== JSON.stringify(git))
     await amend(env, label, (site) => { site.git = git; site.project = i.project; }, { fleet, name: i.name, callsign: "", project: i.project, comments: true, marks: false, files: {}, git });
   return `https://${label}${host}/`;
 }
@@ -420,9 +425,10 @@ export const sites: Module = {
 
     handle(siteGet, async (i, ctx) => {
       // сайт из git выкладки не ждёт: адрес выдаётся при запросе — для спросившего это чтение: адрес сайта есть, как только есть его папка. Сайт записей проекта называет проект именем, сайт из папки
-      // sites/<имя> — полем project. Папки — по определению проекта на момент запроса: сменился адрес папки — запись сайта тоже
+      // sites/<имя> — полем project. Папки — по записи проекта (поле repo) на момент запроса: сменился адрес папки — запись сайта тоже
       const project = i.name.startsWith(DOCS_SITE) ? i.name.slice(DOCS_SITE.length) : i.project;
-      const at = project ? home((await folder(ctx.env, ctx.fleet, project)) ?? "") : null;
+      // проект запроса — только свой: по нему сайт получает источник в git, а сессии проекта — его базу и удаление
+      const at = project ? home((await member(ctx, project)).repo ?? "") : null;
       // файл ищется сначала в папке проекта, потом в общей папке флота
       if (at) await gitSite(ctx.env, ctx.fleet, { name: i.name, project: project!, repo: at.repo, folders: [...at.roots.filter((r) => r !== FLEET), FLEET] });
       const got = await published(ctx.env, ctx.fleet, i.name);

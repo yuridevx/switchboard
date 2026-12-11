@@ -6,8 +6,10 @@
 // со своим временем, рядом — когда спрашивали и почему: старое число свежим не выдаётся.
 // Число перешло из цели вне цели — пост по ключу числа на его доску: один тикет на уход. Пока число вне цели, тикет не трогается:
 // значение сейчас — в снимке. Число в цели — открытые тикеты со ссылкой на него закрываются «сделано» с фактом «число в цели».
+// Число — условие побудки роли, которая назвала его в своих будильниках: на том же переходе роль будят, в сводке — название, значение,
+// цель и ответ меры; пока число вне цели, проход кладёт роли строку к её следующей побудке и сам не будит. Отдельного вида «условие» нет.
 // С досками книга говорит входом мастерской; мастерская о книге не знает. Каждый проход — строка истории флота.
-import { BOOK, bookGet, CHECK_EARLY, checkRun, errFields, inGoal, measureOutcome, newId, numberLink, Refusal, termMs, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
+import { BOOK, bookGet, CHECK_EARLY, checkRun, errFields, inGoal, measureOutcome, newId, numberLink, Refusal, termMs, type BookConnection, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
 import { accessOf, clickhouse } from "../../clickhouse.ts";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
@@ -17,7 +19,7 @@ import { line as historyLine } from "../analytics/contract.ts";
 import { list as timers, drop, on, set } from "../clock/contract.ts";
 import { file } from "../github/contract.ts";
 import { password } from "../keys/contract.ts";
-import { byLink, definition, onApply, post, settle } from "../workshop/contract.ts";
+import { byLink, definition, leads, MEASURES, numberSaid, onApply, post, settle } from "../workshop/contract.ts";
 
 const NAME = "book";
 /** Вид правила часов: срок меры числа. */
@@ -27,6 +29,8 @@ const timerBase = (project: string) => `book/${project}/`;
 const QUERY_SEC = 30;
 /** Сколько знаков ответа меры идёт в часть тикета для машин. */
 const RAW_MAX = 16_000;
+/** Сколько знаков ответа меры идёт в строку сводки роли. */
+const SAID_MAX = 300;
 
 const SCHEMA = [
   // query — текст запроса числа из файла определения (у меры-команды его нет). value, at, out — последний снимок: значение, когда снят,
@@ -47,14 +51,16 @@ function valueOf(first: unknown, raw: string): Measured {
 }
 
 /** Мера-запрос: база подключения, только чтение и предел времени — её настройками. Первая колонка первой строки — значение;
- *  строк нет или там NULL — «рано». Пароль — ключ флота, читается сейчас. */
-async function query(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: NumberDef, sql: string | null): Promise<Measured> {
-  if (!sql) return { failed: true, why: `текста запроса ${x.query} у книги нет: примените определение — workshop_apply` };
+ *  строк нет или там NULL — «рано». Пароль — ключ флота, читается сейчас. Текст — файл определения (stored) либо готовая мера
+ *  мастерской по имени, взятая сейчас; параметры запроса — флот, проект и params числа. */
+async function query(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: NumberDef, stored: string | null): Promise<Measured> {
+  const sql = x.measure ? MEASURES[x.measure] : stored;
+  if (!sql) return { failed: true, why: x.measure ? `готовой меры ${x.measure} нет: примените определение — workshop_apply` : `текста запроса ${x.query} у книги нет: примените определение — workshop_apply` };
   const conn = def.connections[x.from!]!;
   let text: string;
   try {
     text = await clickhouse(w.fetch, { url: conn.url, user: conn.user, password: await password(env, fleet, conn.key, def.project), ...accessOf(env, conn.url) }, sql, {
-      settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact" }, ms: (QUERY_SEC + 5) * 1000,
+      settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact" }, params: { ...x.params, fleet, project: def.project }, ms: (QUERY_SEC + 5) * 1000,
     });
   } catch (e) {
     return { failed: true, why: e instanceof Refusal ? e.why ?? e.word : errFields(e).why ?? String(e) };
@@ -86,9 +92,12 @@ async function run(w: Outside, fleet: string, x: NumberDef): Promise<Measured> {
 /** Значение словами: до шести значащих цифр. */
 const shown = (v: number) => String(Number(v.toPrecision(6)));
 
-// срок числа: мера, тикет на переходе и снимок. Тикет раньше снимка: не лёг — снимок прежний, следующий проход повторит переход
+// срок числа: мера, тикет и побудка на переходе и снимок. Тикет и побудка раньше снимка: не легли — снимок прежний, следующий проход
+// повторит переход
 on(PASS, async (env, fleet, input, w) => {
   const { project, number: name } = input as { project: string; number: string };
+  // проект вернулся на фабрику: мастерская его не ведёт — проход тихий, без меры, тикета и побудки
+  if (!(await leads(w, fleet, project))) return w.log.warn("проход числа пропущен: проект ведёт не мастерская", { module: NAME, fleet, project, number: name });
   let a: Awaited<ReturnType<typeof definition>>;
   try {
     a = await definition(env, fleet, project);
@@ -116,9 +125,13 @@ on(PASS, async (env, fleet, input, w) => {
         by: BOOK, board: x.board, links: [link], title: `${x.title}: ${words}`, gist: `Число книги метрик ушло от цели. Хозяин числа — роль «${a.def.roles[x.owner]?.title ?? x.owner}».`,
         ready: `число в цели: ${x.goal}`, line: `ушло от цели: ${words}`, machine: got.raw,
       })).id;
-    const closed = out ? [] : await settle(env, w, fleet, project, BOOK, { link, line: `число в цели: ${words}`, fact: `число в цели: ${x.title} — ${words}` });
+    // условие побудки: на переходе роль будят, дальше — строка к её следующей побудке; в цели — строка снята
+    const woken = out
+      ? await numberSaid(env, w, fleet, project, name, { line: `— число «${x.title}» ${was?.out ? "вне цели" : "ушло от цели"}: ${words} · ответ меры: ${got.raw.length > SAID_MAX ? `${got.raw.slice(0, SAID_MAX)}…` : got.raw}`, wake: !was?.out })
+      : was?.out ? await numberSaid(env, w, fleet, project, name, {}) : [];
+    const closed = out ? [] : await settle(env, w, fleet, project, BOOK, { link, line: `число в цели: ${words}`, fact: `число в цели: ${x.title} — ${words}`, source: NAME });
     await d.run("INSERT INTO numbers (name, value, at, out) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (name) DO UPDATE SET value = ?2, at = ?3, out = ?4, asked = NULL, why = NULL", name, got.value, w.now, out ? 1 : 0);
-    await history("snapshot", words, { value: got.value, out, ...(ticket ? { ticket } : {}), ...(closed.length ? { closed } : {}) });
+    await history("snapshot", words, { value: got.value, out, ...(ticket ? { ticket } : {}), ...(closed.length ? { closed } : {}), ...(woken.length ? { woken } : {}) });
   }
   await changed({ platform: w.platform, fleet }, NAME);
 });
@@ -161,7 +174,7 @@ export const book: Module = {
     handle(bookGet, async (i, ctx) => {
       const project = (await projectFor(ctx, i.project)).id;
       const a = await definition(ctx.env, ctx.fleet, project);
-      if (!a) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project, repo}`);
+      if (!a) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
       const [rows, open] = await Promise.all([db(ctx.env, ctx.fleet, project).all<Stored>("SELECT * FROM numbers"), byLink(ctx.env, ctx, ctx.fleet, project, numberLink(""))]);
       const numbers = Object.entries(a.def.numbers).map(([name, x]): BookNumber => {
         const s = rows.find((r) => r.name === name), t = open.find((o) => o.links.includes(numberLink(name)));
@@ -171,7 +184,15 @@ export const book: Module = {
           ...(s && s.asked !== null ? { silent: { at: s.asked, why: s.why ?? "" } } : {}), ...(t ? { ticket: t.id, ...(t.holder ? { holder: t.holder } : {}) } : {}),
         };
       });
-      return { now: Date.now(), numbers, connections: Object.entries(a.def.connections).map(([name, c]) => ({ name, kind: c.kind, url: c.url, user: c.user })) };
+      // подключение: когда последний раз ответило мере (снимок или «рано») и не молчит ли сейчас — из записей его чисел, в момент чтения
+      const connections = Object.entries(a.def.connections).map(([name, c]): BookConnection => {
+        const mine = rows.filter((r) => a.def.numbers[r.name]?.from === name);
+        const early = (r: Stored) => r.asked !== null && (r.why ?? "").startsWith(EARLY);
+        const at = Math.max(0, ...mine.map((r) => (early(r) ? r.asked! : r.at ?? 0)));
+        const quiet = mine.filter((r) => r.asked !== null && !early(r)).sort((x, y) => y.asked! - x.asked!)[0];
+        return { name, kind: c.kind, url: c.url, user: c.user, ...(at ? { at } : {}), ...(quiet && quiet.asked! > at ? { silent: { at: quiet.asked!, why: quiet.why ?? "" } } : {}) };
+      });
+      return { now: Date.now(), numbers, connections };
     }),
   ],
 };
