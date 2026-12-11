@@ -408,25 +408,33 @@ const free = (x: Worker) => x.row?.state === "idle";
 /** Кого будить событием роли: свободного; все заняты — первого живого: побудка дождётся конца его хода; сессий нет — первого, чей позывной
  *  не занят чужой сессией: машина его откроет. */
 const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => x.row && x.row.state !== "failed" && x.row.state !== "stopped") ?? workers.find((x) => !x.taken) ?? workers[0]!;
+/** Работники роли от держащего меньше тикетов: побудку получает менее занятый; при равенстве порядок прежний — по именам. */
+async function byLoad(d: Db, workers: Worker[]): Promise<Worker[]> {
+  const held = new Map((await d.all<{ holder: string; c: number }>("SELECT holder, count(*) AS c FROM tickets WHERE state = 'taken' GROUP BY holder")).map((x) => [x.holder, x.c]));
+  const load = (x: Worker) => held.get(x.row?.serial ?? "") ?? 0;
+  return workers.map((x, n) => ({ x, n })).sort((a, b) => load(a.x) - load(b.x) || a.n - b.n).map((y) => y.x);
+}
 
 type Seen = { line: number; ticket: number };
 /** Заявка побудки на строки работника: отметка «сказано» двигается с was на now до отправки и только если она всё ещё was. Две побудки
  *  одному работнику, собранные разом (закрытие тикета и событие запроса идут рядом), читают одну отметку — заявку берёт одна, вторая
  *  собирает сводку заново и уже сказанного не несёт. */
 type Claim = { who: string; was: Seen; now: Seen };
-/** Что сказать работнику сверх события: новое на досках его роли с прошлой побудки роли и ждущие строки роли — числа её условий вне
- *  цели (boards: то и другое — роли, а не работнику; у сессии вне ролей их нет), и новые строки тикетов, которые он держит. Своё
- *  работнику не пересказывается. marks — отметки «сказано», которые лягут, когда побудка уйдёт: ждущая строка снимается, если с тех пор не сменилась. */
-async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boards: boolean): Promise<{ board: string[]; own: string[]; numbers: string[]; marks: Op[]; claim: Claim }> {
-  const role = me.role ?? "", r = def.roles[role], key = `role:${role}`;
+/** Строка системы о взятии тикета: по ней сводка отличает строки нынешней свободы тикета от прежних. */
+const TOOK = "взял";
+type Digest = { board: string[]; own: string[]; numbers: string[]; marks: Op[]; claim: Claim; /** новых свободных тикетов на досках роли */ fresh: number };
+/** Что сказать работнику сверх события: новое на досках его роли — новое для него, с его прошлой побудки с досками, — ждущие строки
+ *  роли (числа её условий вне цели; boards — то и другое; у сессии вне ролей их нет) и новые строки тикетов, которые он держит. Своё
+ *  работнику не пересказывается. Строки свободного тикета — только с его последнего взятия: прежние писались, пока его держали. Без досок отметка работника о тикетах стоит на месте: новые он услышит побудкой с досками.
+ *  marks — отметки «сказано», которые лягут, когда побудка уйдёт: ждущая строка снимается, если с тех пор не сменилась. */
+async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boards: boolean): Promise<Digest> {
+  const role = me.role ?? "", r = def.roles[role];
   boards &&= !!r;
-  const [seen, top] = await d.batch([["SELECT who, line, ticket FROM seen WHERE who IN (?, ?)", key, me.callsign], ["SELECT (SELECT coalesce(max(rowid), 0) FROM lines) AS line, (SELECT coalesce(max(n), 0) FROM tickets) AS ticket"]]);
-  const at = (who: string): Seen => (seen as unknown as (Seen & { who: string })[]).find((x) => x.who === who) ?? { line: 0, ticket: 0 };
+  const [seen, top] = await d.batch([["SELECT line, ticket FROM seen WHERE who = ?", me.callsign], ["SELECT (SELECT coalesce(max(rowid), 0) FROM lines) AS line, (SELECT coalesce(max(n), 0) FROM tickets) AS ticket"]]);
   const now = top![0] as unknown as Seen;
-  const mark = (who: string): Op => ["INSERT INTO seen (who, line, ticket) VALUES (?1, ?2, ?3) ON CONFLICT (who) DO UPDATE SET line = ?2, ticket = ?3", who, now.line, now.ticket];
   const more = (rows: string[]) => (rows.length > NEWS_MAX ? [...rows.slice(0, NEWS_MAX), `— и ещё: доски — board_get`] : rows);
   const serial = me.row?.serial;
-  const mine = at(me.callsign);
+  const mine = (seen![0] as unknown as Seen | undefined) ?? { line: 0, ticket: 0 };
   const own = serial
     ? (await d.all<{ n: number; by: string; text: string; title: string }>(
         "SELECT l.n, l.by, l.text, t.title FROM lines l JOIN tickets t ON t.n = l.n WHERE t.state = 'taken' AND t.holder = ? AND l.rowid > ? AND l.rowid <= ? AND l.by <> ? ORDER BY l.rowid LIMIT ?",
@@ -436,19 +444,20 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
   const waits = boards ? await d.all<{ key: string; text: string }>("SELECT key, text FROM pending WHERE role = ? ORDER BY key", role) : [];
   const numbers = waits.map((p) => p.text);
   const marks = waits.map((p): Op => ["DELETE FROM pending WHERE role = ? AND key = ? AND text = ?", role, p.key, p.text]);
+  if (!boards || !r?.boards.length) return { board: [], own: more(own), numbers, marks, claim: { who: me.callsign, was: mine, now: { line: now.line, ticket: boards ? now.ticket : mine.ticket } }, fresh: 0 };
   const claim: Claim = { who: me.callsign, was: mine, now };
-  if (!boards || !r?.boards.length) return { board: [], own: more(own), numbers, marks, claim };
-  const was = at(key), qs = r.boards.map(() => "?").join(", ");
+  const was = mine, qs = r.boards.map(() => "?").join(", ");
   const [made, lines] = await d.batch([
     [`SELECT n, board, title, by, urgent FROM tickets WHERE state = 'free' AND board IN (${qs}) AND n > ? AND n <= ? AND by <> ? ORDER BY urgent DESC, n LIMIT ?`, ...r.boards, was.ticket, now.ticket, me.callsign, NEWS_MAX + 1],
-    [`SELECT l.n, l.by, l.text, t.title FROM lines l JOIN tickets t ON t.n = l.n WHERE t.state = 'free' AND t.board IN (${qs}) AND t.n <= ? AND l.rowid > ? AND l.rowid <= ? AND l.by <> ? ORDER BY l.rowid LIMIT ?`,
-      ...r.boards, was.ticket, was.line, now.line, me.callsign, NEWS_MAX + 1],
+    [`SELECT l.n, l.by, l.text, t.title FROM lines l JOIN tickets t ON t.n = l.n WHERE t.state = 'free' AND t.board IN (${qs}) AND t.n <= ? AND l.rowid > ? AND l.rowid <= ? AND l.by <> ?
+        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = 1 AND x.text = ?), 0) ORDER BY l.rowid LIMIT ?`,
+      ...r.boards, was.ticket, was.line, now.line, me.callsign, TOOK, NEWS_MAX + 1],
   ]);
   const board = [
     ...more((made as unknown as { n: number; board: string; title: string; by: string; urgent: number }[]).map((t) => `— новый на доске «${def.boards[t.board]?.title ?? t.board}»: ${idOf(project, t.n)} «${t.title}»${t.urgent ? " · срочный" : ""} — от ${t.by}`)),
     ...more((lines as unknown as { n: number; by: string; text: string; title: string }[]).map((l) => `— свободный ${idOf(project, l.n)} «${l.title}»: ${l.by} — ${cut(l.text)}`)),
   ];
-  return { board, own: more(own), numbers, marks: [...marks, mark(key)], claim };
+  return { board, own: more(own), numbers, marks, claim, fresh: made!.length };
 }
 
 /** Чего ждёт каждый из взятых тикетов: его открытые ссылки — запрос на слияние без исхода, открытый тикет и число книги: тикет числа
@@ -555,11 +564,11 @@ async function tell(env: Env, w: Outside, fleet: string, project: string, def: W
  *  остаётся свободному работнику роли, отметка роли не двигается. */
 const named = (env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, me: Worker, o: { source: string; events: string[]; trace: string }): Promise<Roused> =>
   tell(env, w, fleet, project, def, me, { ...o, boards: free(me) });
-/** Событие будит роль: работник — названный (пинок себе) либо один свободный. */
+/** Событие будит роль: работник — названный (пинок себе) либо один свободный, из свободных — держащий меньше тикетов. */
 async function rouse(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, o: { source: string; events: string[]; to?: string; sessions: SessionRow[]; trace: string }): Promise<Roused> {
   const workers = workersOf(project, role, def.roles[role]!, o.sessions);
   const me = workers.find((x) => x.callsign === o.to);
-  return me ? named(env, w, fleet, project, def, me, o) : tell(env, w, fleet, project, def, pick(workers), { ...o, boards: true });
+  return me ? named(env, w, fleet, project, def, me, o) : tell(env, w, fleet, project, def, pick(await byLoad(db(env, fleet, project), workers)), { ...o, boards: true });
 }
 /** Строка службы в тикете будит его держателя — правило одно, здесь: держатель — сессия своего проекта, работник роли или вне ролей;
  *  строка придёт ему сводкой как новая строка его тикета, events — то, чего в тикете уже не прочесть (тикет закрыт). Событие запроса
@@ -593,8 +602,10 @@ export const leads = async (w: Pick<Outside, "platform">, fleet: string, project
 const live = async (env: Env, w: Pick<Outside, "platform">, fleet: string, project: string): Promise<WorkshopDef | null> =>
   (await leads(w, fleet, project)) ? defOf(env, fleet, project) : null;
 
-// такт роли: без модели. Каждому свободному работнику — тикеты, которые он держит и которые ничего не ждут; первому из них — новое на
-// досках роли и ждущие строки её чисел. Сказать нечего — такт тихий: ни запроса машине, ни хода модели; число вне цели само такт не будит
+// такт роли: без модели. Каждому свободному работнику — тикеты, которые он держит и которые ничего не ждут. Новое на досках роли — по
+// работнику на новый свободный тикет, от менее занятого: очередного будят, пока новых тикетов в его списке больше, чем уже разбужено
+// ради досок; каждому — весь список. Кого доски не разбудили, отметку о тикетах не двигает: кусок остался свободным — услышит следующим
+// тактом. Ждущие строки чисел роли — первому. Сказать нечего — такт тихий: ни запроса машине, ни хода модели; число вне цели само такт не будит
 on(TICK, async (env, fleet, input, w) => {
   const { project, role } = input as { project: string; role: string };
   let def: WorkshopDef | null;
@@ -606,14 +617,15 @@ on(TICK, async (env, fleet, input, w) => {
   }
   if (!def?.roles[role]) return w.log.warn("роли такта нет в определении мастерской", { module: NAME, fleet, project, role });
   const d = db(env, fleet, project), trace = newId("t");
-  let told = false;
-  for (const me of workersOf(project, role, def.roles[role], await crew(env, w, fleet, project, trace)).filter(free)) {
-    const news = await digest(d, project, def, me, !told);
+  let told = 0;
+  for (const me of (await byLoad(d, workersOf(project, role, def.roles[role], await crew(env, w, fleet, project, trace)))).filter(free)) {
+    const all = await digest(d, project, def, me, true);
+    const news = !told || all.fresh > told ? all : await digest(d, project, def, me, false);
     const idle = me.row?.serial ? await stalled(d, project, me.row.serial) : [];
     if (!idle.length && !news.board.length) continue;
     // заявку на строки работника взяла соседняя побудка: такт его не будит — следующий скажет, что останется
     if (!(await claimed(d, news.claim))) continue;
-    if (!(await wake(env, w, fleet, project, me, [...idle, ...news.numbers, ...news.own, ...news.board], news.marks, news.claim, "tick", trace)) && news.board.length) told = true;
+    if (!(await wake(env, w, fleet, project, me, [...idle, ...news.numbers, ...news.own, ...news.board], news.marks, news.claim, "tick", trace)) && news.board.length) told++;
   }
 });
 
@@ -983,7 +995,7 @@ export const workshop: Module = {
           if (!me.holder) throw new Refusal("bad_input", "взять тикет может сессия флота или человек");
           if (was.state === "taken") throw new Refusal("taken", `тикет ${id} уже взят: держит ${holderName(was.holder!, sessions)}`);
           Object.assign(sets, { state: "taken", holder: me.holder });
-          sys("взял");
+          sys(TOOK);
           break;
         case "give":
           if (was.state !== "taken") throw new Refusal("bad_input", `тикет ${id} никто не держит: он свободен`);
