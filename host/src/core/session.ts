@@ -434,6 +434,8 @@ export class Session {
         rec.applied = parts.print;
         // новый процесс взял нынешний набор и версию: ждать больше нечего
         rec.waits = undefined;
+        // фоновые работы — прежнего процесса: он ушёл, пока Host не было, и об их конце уже никто не скажет
+        rec.tasks = undefined;
       }
       this.past = undefined;
       this.save();
@@ -1055,6 +1057,13 @@ export class Session {
     }
     // ответ модели в основном разговоре: только такой ход двигает «закончила … назад», непрочитанное и зов человека
     if (step.answered) this.answered = true;
+    // модель отвечает после итога хода: процесс сам начал новый ход — с итога фоновой работы, не назвав «свободна» между ходами.
+    // Операция «после хода» ждёт его конца: ступени прежнего итога больше не о нём
+    if (step.answered && !step.ended && this.resulted) {
+      this.resulted = false;
+      this.disarm("told");
+      this.disarm("calm");
+    }
     if (step.ended) this.post({ t: "ended", n: run.n });
     // ход взял сообщения: входящее встаёт записью перед ответом на него
     for (const id of step.taken ?? []) {
