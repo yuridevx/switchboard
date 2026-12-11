@@ -890,7 +890,8 @@ export class Kernel {
     const s = new Session(this, rec);
     // открыта своей памятью харнеса: кэш провайдера тот же, что у прошлого разговора — копии называет её источник, перенос продолжает свой
     const pastTalk = o.opened && o.opened.way !== "history" ? (o.opened.from ?? o.talk?.id) : undefined;
-    if (pastTalk) s.past = { talk: pastTalk, ...(o.opened?.upto !== undefined ? { upto: o.opened.upto } : {}) };
+    const pastUpto = o.opened?.at?.() ?? o.opened?.upto;
+    if (pastTalk) s.past = { talk: pastTalk, ...(pastUpto !== undefined ? { upto: pastUpto } : {}) };
     let parts: Parts;
     this.opening.add(callsign);
     if (talk) this.opening.add(talk);
@@ -921,7 +922,11 @@ export class Kernel {
     // прошлое другого харнеса — вложением в очередь ввода: уйдёт с первым сообщением
     if (o.history) s.remember(o.history);
     // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор. Пишется до запуска процесса, вместе с записью сессии
-    if (o.opened) s.record({ kind: "mark", what: "open", harness: s.harness, way: o.opened.way, ...(o.opened.was ? { was: o.opened.was } : {}), by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(o.opened.upto !== undefined ? { upto: o.opened.upto } : {}) });
+    if (o.opened) {
+      const upto = o.opened.at?.() ?? o.opened.upto;
+      if (s.past && upto !== undefined) s.past = { ...s.past, upto };
+      s.record({ kind: "mark", what: "open", harness: s.harness, way: o.opened.way, ...(o.opened.was ? { was: o.opened.was } : {}), by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(upto !== undefined ? { upto } : {}) });
+    }
     try {
       await s.begin(copy ? "fork" : mem ? "resume" : "spawn", { why: "open", by: o.by }, parts);
     } catch (e) {
