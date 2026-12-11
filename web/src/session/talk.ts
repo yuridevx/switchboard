@@ -5,7 +5,7 @@ import { type FeedEvent, type Frame, isRecord, message, messageCancel, type Prio
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, quietly, sayError } from "../api.ts";
-import { type Event, fold, isLocal, type Local, type View } from "../chat/fold.ts";
+import { behind, type Event, fold, isLocal, type Local, type View } from "../chat/fold.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 
 /** Отрезок истории событиями ленты: беда встаёт за записью, после которой пришла. */
@@ -71,6 +71,16 @@ export type Talk = {
 
 export type Older = "idle" | "loading" | { failed: string };
 
+/** Откуда взят разговор, чьё начало прочитано: его первая запись — отметка копии с номером разговора-источника и местом в нём.
+ *  Прошлое копии читается из истории флота у источника; в свой разговор оно не копируется. */
+export function sourceOf(first: TalkRecord | undefined): { talk: string; before?: number } | null {
+  if (first?.kind !== "mark" || first.what !== "open" || !first.from) return null;
+  return { talk: first.from, ...(first.upto !== undefined ? { before: first.upto + 1 } : {}) };
+}
+/** Отрезок прошлого: записи одного разговора-источника. */
+type Past = { talk: string; events: FeedEvent[] };
+const firstRecord = (events: readonly (Event | FeedEvent)[]) => events.find((e): e is TalkRecord => !isLocal(e as Event) && isRecord(e as FeedEvent));
+
 let localSeq = 0;
 const HISTORY = 80;
 /** Сколько записей берёт один запрос дочитки: предел запроса истории. */
@@ -82,6 +92,11 @@ export function useTalk(callsign: string): Talk {
   const [error, setError] = useState<unknown>(null);
   const [more, setMore] = useState(false);
   const [older, setOlder] = useState<Older>("idle");
+  /** прошлое копии: отрезки разговоров-источников, старший первым; ниже них — свой разговор */
+  const [past, setPast] = useState<Past[]>([]);
+  const behindRef = useRef<Past[]>([]);
+  /** начало верхнего разговора ленты прочитано, и он — копия: откуда читать дальше назад */
+  const jump = useRef<{ talk: string; before?: number } | null>(null);
   /** идёт запрос страницы раньше: второй не уходит; turn — который разговор открыт: ответ прежнему в ленту не встаёт */
   const paging = useRef(false);
   const turn = useRef(0);
@@ -110,6 +125,8 @@ export function useTalk(callsign: string): Talk {
     turn.current++;
     paging.current = false;
     setOlder("idle");
+    setPast((behindRef.current = []));
+    jump.current = null;
 
     /** История: первый отрезок — с конца разговора; дочитка — после последнего места, пока отрезок не кончится. Отказ — словами на месте ленты. */
     const read = async (first: boolean): Promise<void> => {
@@ -120,7 +137,12 @@ export function useTalk(callsign: string): Talk {
           const seg = placed(r.records, r.troubles);
           // до первого отрезка в ленте могут стоять только свои строки страницы
           change((l) => (first ? [...seg, ...l] : [...l, ...seg]));
-          if (first) setMore(r.cut);
+          if (first) {
+            // начало своего разговора прочитано, и он — копия: выше встаёт разговор-источник, первая его страница — сразу
+            jump.current = r.cut ? null : sourceOf(r.records[0]);
+            setMore(r.cut || !!jump.current);
+            if (jump.current) loadMore();
+          }
           last = Math.max(last ?? 0, r.records.at(-1)?.seq ?? 0);
           setError(null);
           rest = !first && r.cut && r.records.length > 0;
@@ -184,17 +206,26 @@ export function useTalk(callsign: string): Talk {
     };
   }, [callsign, online, change]);
 
+  /** Страница раньше: верхний разговор ленты — свой либо старший отрезок прошлого — читается назад от своей первой записи; его начало
+   *  прочитано, и он копия — следующим встаёт разговор-источник до места копии. Места записей у разговоров свои: каждый читается по своим. */
   const loadMore = useCallback(() => {
-    const first = list.current.find((e): e is TalkRecord => !isLocal(e) && isRecord(e))?.seq;
-    if (first === undefined || paging.current) return;
+    if (paging.current) return;
+    const to = jump.current, top = behindRef.current[0];
+    const first = to ? undefined : firstRecord(top ? top.events : list.current)?.seq;
+    if (!to && first === undefined) return;
     const mine = turn.current;
     paging.current = true;
     setOlder("loading");
     const done = (older: Older) => mine === turn.current && ((paging.current = false), setOlder(older));
-    api.call(sessionHistory, { to: callsign, before: first, limit: HISTORY }).then((r) => {
+    const ask = to ? { talk: to.talk, ...(to.before !== undefined ? { before: to.before } : {}) } : top ? { talk: top.talk, before: first } : { to: callsign, before: first };
+    api.call(sessionHistory, { ...ask, limit: HISTORY }).then((r) => {
       if (mine !== turn.current) return;
-      setMore(r.cut);
-      change((l) => [...placed(r.records, r.troubles), ...l]);
+      const page = placed(r.records, r.troubles);
+      if (to) setPast((behindRef.current = [{ talk: to.talk, events: page }, ...behindRef.current]));
+      else if (top) setPast((behindRef.current = [{ talk: top.talk, events: [...page, ...top.events] }, ...behindRef.current.slice(1)]));
+      else change((l) => [...page, ...l]);
+      jump.current = r.cut ? null : sourceOf(firstRecord(to || top ? behindRef.current[0]!.events : list.current));
+      setMore(r.cut || !!jump.current);
       done("idle");
     }, (e) => done({ failed: sayError(e) }));
   }, [callsign, change]);
@@ -250,7 +281,7 @@ export function useTalk(callsign: string): Talk {
   }, [callsign]);
   const dropAside = useCallback((id: string) => setAsides((a) => a.filter((x) => x.id !== id)), []);
 
-  const view = useMemo(() => fold(events), [events]);
+  const view = useMemo(() => behind(past, fold(events)), [past, events]);
   return { view, events, loading, error, more, older, loadMore, send, cancel, resend, drop, asides, aside, dropAside };
 }
 

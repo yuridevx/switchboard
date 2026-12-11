@@ -414,17 +414,23 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   const rows = useRef<HTMLDivElement>(null);
   const anchor = useRef<Anchor | null>(null);
   const wants = talk.more && talk.older === "idle" && !talk.loading;
+  /** куда лента встала сама, когда держалась у низа: по этому месту её прокрутка отличается от прокрутки человека */
+  const put = useRef(-1);
   const settle = useRef((_scrolled?: boolean) => {});
   settle.current = (scrolled) => {
     const el = box.current;
     if (!el) return;
-    if (scrolled) setStuck((stick.current = stuckAfter(el, stick.current)));
-    if (stick.current) { if (!scrolled) el.scrollTop = el.scrollHeight; }
+    // прокрутку дала сама лента, встав у низа, а до её события содержимое успело вырасти (догрузились картинки, страница прошлого
+    // копии): человек ленту не крутил — она остаётся у низа и встаёт на него снова
+    const own = !!scrolled && stick.current && Math.abs(el.scrollTop - put.current) < 1;
+    if (scrolled && !own) setStuck((stick.current = stuckAfter(el, stick.current)));
+    if (stick.current) { if (!scrolled || own) (el.scrollTop = el.scrollHeight), (put.current = el.scrollTop); }
     else if (anchor.current) hold(el, anchor.current);
     anchor.current = mark(el, rows.current!);
     if (wants && wantsOlder(el, stick.current)) talk.loadMore();
   };
-  useLayoutEffect(() => settle.current(), [talk.events, talk.loading, talk.asides, talk.older, focus]);
+  // talk.view меняется и со страницей прошлого копии: её записи стоят выше своего разговора
+  useLayoutEffect(() => settle.current(), [talk.view, talk.loading, talk.asides, talk.older, focus]);
   useEffect(() => {
     const seen = new ResizeObserver(() => settle.current());
     seen.observe(rows.current!);
