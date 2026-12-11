@@ -405,22 +405,26 @@ describe("очередь сессии: отпечаток запуска", () =>
     expect(restarts(st)).toHaveLength(1);
   });
 
-  // чьё: находка совета о выкладке на прод 11 дек. — бессрочная фоновая команда держала бы перезапуск шесть часов
-  it("фоновая команда перезапуск после хода не держит; агент, не начавший ход за ступень, — тоже", async () => {
+  // чьё: закреплённая секция «Перезапуск — просьба, и она ждёт тишины»: «ход кончен и фоновых работ нет»; 4 дек. перезапуск
+  // снял фоновые команды четырёх кодеров
+  it("просьба о перезапуске при идущей фоновой команде: новых процессов 0 до её конца, затем один", async () => {
     const st = keep(await stand());
     const { s, proc } = await st.open("site");
     await busy(st);
-    proc.send({ type: "system", subtype: "task_started", task_id: "c1", description: "tail -f", task_type: "local_bash", is_backgrounded: true });
-    proc.send({ type: "system", subtype: "task_started", task_id: "b1", description: "разбор", task_type: "local_agent", is_backgrounded: true });
+    proc.send({ type: "system", subtype: "task_started", task_id: "c1", description: "обучение", task_type: "local_bash", is_backgrounded: true });
     void s.restart().catch(() => {});
     endTurn(st);
     await until(() => s.state === "idle", "ход кончился");
-    proc.send({ type: "system", subtype: "task_notification", task_id: "b1", status: "completed", summary: "готово" });
     await proc.settle();
-    expect(st.holders.spawns).toHaveLength(1);
-    // модель на итог не ответила за ступень: команда c1 ещё идёт, перезапуск её не ждёт
+    st.clock.advance(60_000);
+    await proc.settle();
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.op, s.rec.tasks]).toEqual([1, true, "restart", ["c1"]]);
+    proc.send({ type: "system", subtype: "task_notification", task_id: "c1", status: "completed", summary: "готово" });
+    await until(() => !s.rec.tasks, "конец команды принят");
+    // модель на итог команды не ответила за ступень: просьба срабатывает
     st.clock.advance(30_000);
     await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск");
+    expect(restarts(st)).toHaveLength(1);
   });
 
   // чьё: дизайн «непрерываемый флот», секция «Смена настроек не перезапускает» (слово владельца 11 дек.)
