@@ -643,6 +643,22 @@ describe("мастерская: будильники роли", () => {
     expect(s.seen.net.filter((n) => n.url.includes("/pulls/31"))).toEqual([]);
   });
 
+  // чьё: находка совета о выкладке на прод 11 дек. — первая побудка не дошла, а повтор роль уже не будил: у роли без таймера тикет лежал
+  it("первая побудка о свободном тикете не дошла — повтор события будит роль; дошла — следующий повтор копится", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
+    const answer = s.state.answer;
+    s.state.answer = (f) => (f.id && f.type === "role.wake" ? fail(f.id, "offline", "машина не на связи") : answer ? answer(f) : null);
+    const alarm = ((await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json()) as { id: string }).id;
+    s.state.answer = answer;
+    wakes(s);
+    await hook(s, url, { key: "nightly", text: "ночная сборка упала" });
+    expect(wakes(s).flatMap((w) => w.lines)).toEqual(expect.arrayContaining([expect.stringContaining(`новый на доске «Проблемы»: ${alarm}`)]));
+    await hook(s, url, { key: "nightly", text: "ночная сборка упала" });
+    expect(wakes(s)).toEqual([]);
+  });
+
   // чьё: находка 11 дек. (ретро фермы) и устав «у всех операций есть лимит» — ожидание без предела держало тикет вечно и молча
   it("у ожидания есть предел: тикет ждёт ссылку и не менялся дольше суток — такт называет его держателю один раз", async () => {
     const { s } = await shop();
