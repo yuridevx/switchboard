@@ -5,10 +5,10 @@
 // два стенда на одном удалённом репозитории. Ожидания — по сигналам: строка журнала модуля, запрос службе, ввод у процесса.
 // чьё: слово пользователя 10 дек. — секции «Запись — через проверку на машине» и «Слово человека — в истории git».
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as docs } from "../src/modules/docs/docs.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
@@ -41,21 +41,26 @@ const PORTS = record("ports", ["ui"], "## 🔒 Порт стенда {#port}\nп
 const called = (id: string, name: string, input: Record<string, unknown>) => ({ type: "assistant", uuid: `a-${id}`, message: { id: `msg-${id}`, model: FABLE, content: [{ type: "tool_use", id, name, input }] } });
 const result = (id: string) => ({ type: "user", uuid: `u-${id}`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] } });
 
-let root: string, remote: string, seed: string;
-const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: { ...process.env, ...SEED }, encoding: "utf8", stdio: "pipe" }).trim();
+/** root — репозиторий теста, всегда по одному пути: клон seed помнит путь удалённого; made — каким его собрала подготовка. */
+let base: string, root: string, made: string, remote: string, seed: string;
+// настроек git машины, на которой идёт тест, эталон не читает
+const gitEnv = () => ({ GIT_CONFIG_GLOBAL: join(base, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" });
+const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: { ...process.env, ...gitEnv(), ...SEED }, encoding: "utf8", stdio: "pipe" }).trim();
 const tip = () => sh(remote, "rev-parse", "main");
 const inBranch = (path: string) => sh(remote, "show", `main:${path}`);
 /** Файл замка индекса рабочей копии — где его кладёт git. */
 const lockOf = (dir: string) => resolve(dir, sh(dir, "rev-parse", "--git-path", "index.lock"));
 
-beforeEach(() => {
-  root = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-memory-")));
+// репозиторий эталонов строит подготовка файла один раз; тесту он возвращается копией папки, без процессов git: на Windows процесс
+// git стоит сотни миллисекунд, и подготовка на каждый тест не укладывалась в свой предел
+beforeAll(() => {
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-memory-")));
+  root = join(base, "world");
+  made = join(base, "made");
   remote = join(root, "remote.git");
   seed = join(root, "seed");
-  // настроек git машины, на которой идёт тест, эталон не читает
-  writeFileSync(join(root, "gitconfig"), "");
-  vi.stubEnv("GIT_CONFIG_GLOBAL", join(root, "gitconfig"));
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  mkdirSync(root);
+  writeFileSync(join(base, "gitconfig"), "");
   sh(root, "init", "-q", "--bare", "-b", "main", remote);
   sh(root, "clone", "-q", remote, seed);
   for (const [path, text] of Object.entries({ "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."), "site/memory/ports.md": PORTS })) {
@@ -65,7 +70,14 @@ beforeEach(() => {
   sh(seed, "add", "-A");
   sh(seed, "commit", "-q", "-m", "начало");
   sh(seed, "push", "-q", "origin", "HEAD:main");
+  cpSync(root, made, { recursive: true });
 });
+beforeEach(() => {
+  rmSync(root, { recursive: true, force: true });
+  cpSync(made, root, { recursive: true });
+  for (const [k, v] of Object.entries(gitEnv())) vi.stubEnv(k, v);
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 /** Словарь проекта у работы проекта: у «shop» его держит мастерская; у остальных определение не применено — словарь пуст. */
 const EMPTY = { kinds: [], places: [], tags: [], asks: [] };

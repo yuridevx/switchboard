@@ -5,10 +5,10 @@
 // машина отвечает и без них.
 // чьё: слово пользователя 10 дек. — секции «Запись — через проверку на машине» и «Слово человека — в истории git»; форма ответов — чьё: код.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MEMORY } from "@sb/protocol";
 import { texts as textsAt } from "@memory/git";
 import { make as chat } from "../src/modules/chat/chat.ts";
@@ -36,8 +36,11 @@ const record = (name: string, tags: string[], body: string) => `---\nname: ${nam
 const PORTS = record("ports", ["ui"], "## 🔒 Порт стенда {#port held=code}\nпорт 8799\n\n## Прод\nпорт 443");
 const PLAN = record("plan", ["ui"], "Порты — в записи [порты](page/ports).\n\n## 🟡 Цвет {#color}\nсиний\n\n## 🟡 Шрифт {#font}\nкрупный");
 
-let root: string, remote: string, seed: string;
-const sh = (cwd: string, args: string[], env: Record<string, string> = {}) => execFileSync("git", args, { cwd, env: { ...process.env, ...env }, encoding: "utf8", stdio: "pipe" }).trim();
+/** root — репозиторий теста, всегда по одному пути: клон seed помнит путь удалённого; made — каким его собрала подготовка. */
+let base: string, root: string, made: string, remote: string, seed: string;
+// настроек git машины, на которой идёт тест, эталон не читает
+const gitEnv = () => ({ GIT_CONFIG_GLOBAL: join(base, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" });
+const sh = (cwd: string, args: string[], env: Record<string, string> = {}) => execFileSync("git", args, { cwd, env: { ...process.env, ...gitEnv(), ...env }, encoding: "utf8", stdio: "pipe" }).trim();
 const tip = () => sh(remote, ["rev-parse", "main"]);
 const inBranch = (path: string) => sh(remote, ["show", `main:${path}`]);
 /** Коммит в ветку от имени by: файлы — путь и текст, null — убрать. Ответ — коммит. */
@@ -59,14 +62,16 @@ const PORT_8800 = PORTS.replace("порт 8799", "порт 8800");
 const OFFERED = PORT_8800.replace("\n\n## Прод", "\n\n## 🟡 Порт стенда из настроек {#port-env instead=port}\nпорт называет переменная PORT\n\n## Прод");
 const BROKEN = OFFERED.replace("{#port held=code}\n", "{#port held=code}\nнарушена: в коде порт 8801\n");
 
-beforeEach(() => {
-  root = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-memory-")));
+// историю ветки эталонов строит подготовка файла один раз — два десятка процессов git; тесту она возвращается копией папки, без git:
+// на Windows процесс git стоит сотни миллисекунд, и подготовка на каждый тест не укладывалась в свой предел
+beforeAll(() => {
+  base = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-memory-")));
+  root = join(base, "world");
+  made = join(base, "made");
   remote = join(root, "remote.git");
   seed = join(root, "seed");
-  // настроек git машины, на которой идёт тест, эталон не читает
-  writeFileSync(join(root, "gitconfig"), "");
-  vi.stubEnv("GIT_CONFIG_GLOBAL", join(root, "gitconfig"));
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  mkdirSync(root);
+  writeFileSync(join(base, "gitconfig"), "");
   sh(root, ["init", "-q", "--bare", "-b", "main", remote]);
   sh(root, ["clone", "-q", remote, seed]);
   c = {
@@ -76,7 +81,14 @@ beforeEach(() => {
     broken: commit("check@laptop", "check@laptop: ports", { "site/memory/ports.md": BROKEN }),
     gone: commit("a@laptop", "a@laptop: old", { "site/memory/old.md": null }),
   };
+  cpSync(root, made, { recursive: true });
 });
+beforeEach(() => {
+  rmSync(root, { recursive: true, force: true });
+  cpSync(made, root, { recursive: true });
+  for (const [k, v] of Object.entries(gitEnv())) vi.stubEnv(k, v);
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 /** Машина флота без сессий: стенд Host на удалённом репозитории. */
 async function machine(): Promise<Stand> {
