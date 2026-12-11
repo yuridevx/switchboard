@@ -64,8 +64,8 @@ on(QUEUE, async (env, fleet, input, w) => {
   try {
     const to = await machineFor(w, fleet, project);
     const { parts } = (await relay(w, fleet, trace, FROM, { type: memoryBook.name, to, project })) as { parts: MemoryPart[] };
-    // секции общей папки флота ждут слова не у этого проекта
-    const waits = parts.filter((p) => p.state === "ask" && !p.shared).sort((a, b) => (a.src?.at ?? 0) - (b.src?.at ?? 0));
+    // секции общей папки флота ждут слова не у этого проекта; секция без времени ждёт «с этой минуты» и старшей не бывает
+    const waits = parts.filter((p) => p.state === "ask" && !p.shared).sort((a, b) => (a.src?.at ?? w.now) - (b.src?.at ?? w.now));
     if (!waits.length || w.now - (waits[0]!.src?.at ?? w.now) <= DAY) return;
     const { log } = (await relay(w, fleet, trace, FROM, { type: memoryLog.name, to, project })) as { log: (LogEntry & { shared?: boolean })[] };
     const done = log.filter((e) => e.what === "yes" && e.who.startsWith("~") && !e.shared && e.at > w.now - QUEUE_DAYS * DAY).length, max = queueMax(done);

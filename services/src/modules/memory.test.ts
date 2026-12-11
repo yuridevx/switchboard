@@ -193,4 +193,20 @@ describe("память проекта: запросы экрана — маши�
     expect(text).toContain("Очередь на слово человека: 9 секций при пределе 8");
     expect(text).toContain("9. Секция 1 (запись plan, секция s1, ждёт");
   });
+
+  // чьё: находка совета о выкладке на прод 11 дек. — секция без времени вставала старшей с возрастом ноль, и срок молчал при очереди выше предела
+  it("эталон 12 · секция без времени очередь не обрывает: девять датированных ждут дольше суток — событие есть, она в списке последней", async () => {
+    const s = await fleet();
+    const DAY = 86_400_000, now = Date.now() + 2 * DAY;
+    const part = (k: number) => ({ id: `plan#s${k}`, name: `s${k}`, doc: "plan", place: "", title: `Секция ${k}`, text: `Секция ${k}`, state: "ask", src: { who: AUTHOR, at: now - 2 * DAY - k, session: AUTHOR } });
+    const { src: _, ...undated } = part(50);
+    answers(s, { ...BOOK, parts: [undated, ...Array.from({ length: 9 }, (_, k) => part(k + 1))] });
+    await pushed(s, { asked: [MARK("s1", "Секция 1")] });
+    expect(await fire(s.env, s.fleet, outside(s), now)).toBe(1);
+    const all = await tickets(s);
+    expect(all).toMatchObject([{ on: "fixed", to: "lead" }]);
+    const text = (await one(s, all[0]!.id)).text;
+    expect(text).toContain("Очередь на слово человека: 10 секций при пределе 8");
+    expect(text).toContain("10. Секция 50 (запись plan, секция s50, ждёт 0 ч)");
+  });
 });
