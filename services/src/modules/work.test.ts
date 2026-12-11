@@ -5,6 +5,7 @@ import { fail, type Frame, ok, type ProjectSystem, type Reply, type SessionRow, 
 import { factoryFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
 import { store } from "./files/contract.ts";
+import { records } from "../records.ts";
 
 const YURI = "~yuri@example.com", CS = "design@laptop";
 const ROLE = { title: "Ведущий", duties: "Разбирает события служб проекта", boards: ["events"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", pieces: ["team/roles/lead"] };
@@ -248,6 +249,20 @@ describe("мастерская: запись документа и выклад�
     expect(got).toHaveLength(1);
     expect(got[0]!.text).toContain(`Сайт inbox: ${url}`);
     expect(history(s).map((h) => [h.kind, h.session])).toEqual([["site", "checker@laptop"]]);
+  });
+
+  // чьё: замечание совета о выкладке 11 дек. — ответ записи соответствует сделанной записи, а не побудке проверяющих
+  it("сохранённое определение прежней формы: выкладка сайта записана и отвечает адресом, побудки нет; после применения следующая выкладка будит роль", async () => {
+    const s = await shop(def([{ when: "site" }]), SESSIONS);
+    const { at: _at, ...role } = CHECKER;
+    await records(s.env, s.fleet, "workshop", [], "site").run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify({ ...def([{ when: "site" }]), roles: { lead: ROLE, checker: role } }));
+    const reply = await s.ask("sites.put", { name: "inbox", callsign: CS, files: FILES }, "klaptop");
+    expect(reply).toMatchObject({ ok: true, result: { url: expect.stringContaining("https://") } });
+    expect(wakes(s)).toEqual([]);
+    expect(await s.ask("workshop.apply", { project: "site" })).toMatchObject({ ok: true });
+    s.seen.delivered.length = 0;
+    await site(s);
+    expect(wakes(s)).toHaveLength(1);
   });
 
   it("вид не из словаря в wake.work — отказ применения называет вид", async () => {
