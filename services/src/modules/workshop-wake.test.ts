@@ -517,6 +517,19 @@ describe("мастерская: будильники роли", () => {
     expect(waits).toEqual([[id, ["wait:land-2"]]]);
   });
 
+  // чьё: находка 11 дек. (ретро фермы) — слово владельца во взятом тикете пролежало 5,5 часа: держатель узнавал о строке только с чужим событием
+  it("чужая строка во взятый тикет будит держателя; своя строка держателя его не будит", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: ["wait:land-1"] });
+    wakes(s);
+    expect((await act(s, "coder@laptop", { do: "add", ticket: id, line: "жду сведения" })).ok).toBe(true);
+    expect(wakes(s)).toEqual([]);
+    expect((await s.ask("board.do", { project: "site", do: "add", ticket: id, line: "сводить не надо: ветку сняли" })).ok).toBe(true);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringMatching(new RegExp(`твой ${id} «Свести ветку в ствол»: .* — сводить не надо: ветку сняли`))] }]);
+  });
+
   // чьё: находка 11 дек. — ферма переносит на доски 126 тикетов; у базы предел связанных параметров на запрос — сто
   it("сто один взятый тикет: панель отвечает и называет, чего ждёт каждый; такт держателя проходит", async () => {
     const { s } = await shop();

@@ -1113,6 +1113,9 @@ export const workshop: Module = {
       // тикет закрыт или слит — тикеты, которые на него ссылаются, больше его не ждут: строка службы с исходом в каждый и побудка их держателей
       // перенесён на доску человека с доски роли — вопрос человеку: зовут людей из call
       if (i.do === "move" && def.boards[was.board]?.owner !== HUMAN) ctx.after(asked(ctx.env, outside(ctx), ctx.fleet, project, def, { ...was, board: to, by: me.addr }));
+      // чужая строка во взятый тикет — держателю побудкой: иначе он узнает о ней только с чужим событием
+      if (lines.length && state === "taken" && was.holder && !mine && !("holder" in sets))
+        ctx.after(toHolder(ctx.env, outside(ctx), ctx.fleet, project, def, { holder: was.holder, source: "ticket", events: [], sessions, trace: ctx.trace }).then(() => {}));
       if (state === "closed") {
         const how = i.do === "merge" ? `слит с ${i.into}` : `закрыт: ${OUTCOME[sets.outcome as WsOutcome]}`;
         const text = `тикет ${id} «${cut(was.title, 60)}» ${how} — ${cut((sets.fact as string | undefined) ?? i.line!)}`;
