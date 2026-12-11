@@ -410,10 +410,14 @@ const free = (x: Worker) => x.row?.state === "idle";
 const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => x.row && x.row.state !== "failed" && x.row.state !== "stopped") ?? workers.find((x) => !x.taken) ?? workers[0]!;
 
 type Seen = { line: number; ticket: number };
+/** Заявка побудки на строки работника: отметка «сказано» двигается с was на now до отправки и только если она всё ещё was. Две побудки
+ *  одному работнику, собранные разом (закрытие тикета и событие запроса идут рядом), читают одну отметку — заявку берёт одна, вторая
+ *  собирает сводку заново и уже сказанного не несёт. */
+type Claim = { who: string; was: Seen; now: Seen };
 /** Что сказать работнику сверх события: новое на досках его роли с прошлой побудки роли и ждущие строки роли — числа её условий вне
  *  цели (boards: то и другое — роли, а не работнику; у сессии вне ролей их нет), и новые строки тикетов, которые он держит. Своё
  *  работнику не пересказывается. marks — отметки «сказано», которые лягут, когда побудка уйдёт: ждущая строка снимается, если с тех пор не сменилась. */
-async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boards: boolean): Promise<{ board: string[]; own: string[]; numbers: string[]; marks: Op[] }> {
+async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boards: boolean): Promise<{ board: string[]; own: string[]; numbers: string[]; marks: Op[]; claim: Claim }> {
   const role = me.role ?? "", r = def.roles[role], key = `role:${role}`;
   boards &&= !!r;
   const [seen, top] = await d.batch([["SELECT who, line, ticket FROM seen WHERE who IN (?, ?)", key, me.callsign], ["SELECT (SELECT coalesce(max(rowid), 0) FROM lines) AS line, (SELECT coalesce(max(n), 0) FROM tickets) AS ticket"]]);
@@ -431,8 +435,9 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
     : [];
   const waits = boards ? await d.all<{ key: string; text: string }>("SELECT key, text FROM pending WHERE role = ? ORDER BY key", role) : [];
   const numbers = waits.map((p) => p.text);
-  const marks = [mark(me.callsign), ...waits.map((p): Op => ["DELETE FROM pending WHERE role = ? AND key = ? AND text = ?", role, p.key, p.text])];
-  if (!boards || !r?.boards.length) return { board: [], own: more(own), numbers, marks };
+  const marks = waits.map((p): Op => ["DELETE FROM pending WHERE role = ? AND key = ? AND text = ?", role, p.key, p.text]);
+  const claim: Claim = { who: me.callsign, was: mine, now };
+  if (!boards || !r?.boards.length) return { board: [], own: more(own), numbers, marks, claim };
   const was = at(key), qs = r.boards.map(() => "?").join(", ");
   const [made, lines] = await d.batch([
     [`SELECT n, board, title, by, urgent FROM tickets WHERE state = 'free' AND board IN (${qs}) AND n > ? AND n <= ? AND by <> ? ORDER BY urgent DESC, n LIMIT ?`, ...r.boards, was.ticket, now.ticket, me.callsign, NEWS_MAX + 1],
@@ -443,7 +448,7 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
     ...more((made as unknown as { n: number; board: string; title: string; by: string; urgent: number }[]).map((t) => `— новый на доске «${def.boards[t.board]?.title ?? t.board}»: ${idOf(project, t.n)} «${t.title}»${t.urgent ? " · срочный" : ""} — от ${t.by}`)),
     ...more((lines as unknown as { n: number; by: string; text: string; title: string }[]).map((l) => `— свободный ${idOf(project, l.n)} «${l.title}»: ${l.by} — ${cut(l.text)}`)),
   ];
-  return { board, own: more(own), numbers, marks: [...marks, mark(key)] };
+  return { board, own: more(own), numbers, marks: [...marks, mark(key)], claim };
 }
 
 /** Чего ждёт каждый из взятых тикетов: его открытые ссылки — запрос на слияние без исхода, открытый тикет. Одно правило и такту
@@ -498,18 +503,32 @@ async function stalled(d: Db, project: string, serial: string): Promise<string[]
   return held.filter((t) => !waits.get(t.n)!.length).map((t) => `— держишь ${idOf(project, t.n)} «${t.title}», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`);
 }
 
-/** Побудка работника и сессии вне ролей: строки сводки — одним запросом его машине; ушла — отметки «сказано» ложатся, в историю флота — строка «wake».
- *  Машина отказала — отметки не ложатся: новое останется новым для следующей побудки. Позывной занят чужой сессией — запроса машине нет:
- *  она адресует побудку по имени и отдала бы текст чужой сессии. Ответ — причина отказа или ничего. */
-async function wake(env: Env, w: Outside, fleet: string, project: string, me: Worker, lines: string[], marks: Op[], source: string, trace: string): Promise<string | undefined> {
+/** Заявка на строки работника: отметка его «сказано» — с was на now, если она всё ещё was. Ответ — взята ли. */
+async function claimed(d: Db, c: Claim): Promise<boolean> {
+  const [got] = await d.batch([[
+    "INSERT INTO seen (who, line, ticket) VALUES (?1, ?2, ?3) ON CONFLICT (who) DO UPDATE SET line = ?2, ticket = ?3 WHERE seen.line = ?4 AND seen.ticket = ?5 RETURNING who",
+    c.who, c.now.line, c.now.ticket, c.was.line, c.was.ticket,
+  ]]);
+  // отметка уже не was — её сдвинула соседняя побудка: строка не вернулась, заявка не взята
+  return got!.length > 0;
+}
+/** Сколько раз побудка собирает сводку заново, проиграв заявку: соперник — другая побудка тому же работнику в тот же миг. */
+const CLAIM_TRIES = 3;
+
+/** Побудка работника и сессии вне ролей: строки сводки — одним запросом его машине. Отметка работника «сказано» взята заявкой до
+ *  отправки (claim); ушла — ложатся остальные отметки, в историю флота — строка «wake». Машина отказала — заявка возвращается: новое
+ *  останется новым для следующей побудки. Позывной занят чужой сессией — запроса машине нет: она адресует побудку по имени и отдала бы
+ *  текст чужой сессии. Ответ — причина отказа или ничего. */
+async function wake(env: Env, w: Outside, fleet: string, project: string, me: Worker, lines: string[], marks: Op[], claim: Claim, source: string, trace: string): Promise<string | undefined> {
   const data = { project, ...(me.role ? { role: me.role } : {}), worker: me.callsign, source, lines: lines.length };
   const r = me.taken ? { ok: false as const, why: me.taken } : await ask(w, fleet, trace, WORKSHOP, { type: "role.wake", to: me.at, name: me.name, ...(me.spec ? { spec: me.spec } : {}), text: lines.join("\n") });
   if (!r.ok) {
+    await db(env, fleet, project).batch([["UPDATE seen SET line = ?, ticket = ? WHERE who = ? AND line = ? AND ticket = ?", claim.was.line, claim.was.ticket, claim.who, claim.now.line, claim.now.ticket]]);
     w.log.warn("сессия не разбужена", { module: NAME, fleet, project, role: me.role, callsign: me.callsign, why: r.why });
     await history(env, w, fleet, { msg: "wake", kind: "failed", who: me.callsign, text: r.why, data });
     return r.why;
   }
-  await db(env, fleet, project).batch(marks);
+  if (marks.length) await db(env, fleet, project).batch(marks);
   await history(env, w, fleet, { msg: "wake", kind: source, who: me.callsign, text: lines.join("\n"), data: { ...data, ...((r.result as { queued?: boolean } | undefined)?.queued ? { queued: true } : {}) } });
   return undefined;
 }
@@ -518,11 +537,18 @@ type Roused = { to?: string; failed?: string };
 /** Сводка одному: событие, числа условий роли вне цели и новое на досках роли (boards) и новые строки его тикетов. Сказать нечего —
  *  побудки нет. Ответ — кого разбудили. */
 async function tell(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, me: Worker, o: { source: string; events: string[]; boards: boolean; trace: string }): Promise<Roused> {
-  const news = await digest(db(env, fleet, project), project, def, me, o.boards);
-  const lines = [...o.events, ...news.numbers, ...news.own, ...news.board];
-  if (!lines.length) return {};
-  const failed = await wake(env, w, fleet, project, me, lines, news.marks, o.source, o.trace);
-  return failed ? { failed } : { to: me.callsign };
+  const d = db(env, fleet, project);
+  for (let n = 0; n < CLAIM_TRIES; n++) {
+    const news = await digest(d, project, def, me, o.boards);
+    const lines = [...o.events, ...news.numbers, ...news.own, ...news.board];
+    if (!lines.length) return {};
+    // заявку взяла соседняя побудка — её сводка эти строки уже несёт: собрать заново то, чего она не несёт
+    if (!(await claimed(d, news.claim))) continue;
+    const failed = await wake(env, w, fleet, project, me, lines, news.marks, news.claim, o.source, o.trace);
+    return failed ? { failed } : { to: me.callsign };
+  }
+  w.log.warn("сессия не разбужена: заявку на её строки трижды взяла соседняя побудка", { module: NAME, fleet, project, role: me.role, callsign: me.callsign, source: o.source });
+  return { failed: "заявка занята" };
 }
 /** Названному по имени — держателю тикета, просившей разбудить: занятому — только событие и строки его тикетов: новое на досках
  *  остаётся свободному работнику роли, отметка роли не двигается. */
@@ -584,7 +610,9 @@ on(TICK, async (env, fleet, input, w) => {
     const news = await digest(d, project, def, me, !told);
     const idle = me.row?.serial ? await stalled(d, project, me.row.serial) : [];
     if (!idle.length && !news.board.length) continue;
-    if (!(await wake(env, w, fleet, project, me, [...idle, ...news.numbers, ...news.own, ...news.board], news.marks, "tick", trace)) && news.board.length) told = true;
+    // заявку на строки работника взяла соседняя побудка: такт его не будит — следующий скажет, что останется
+    if (!(await claimed(d, news.claim))) continue;
+    if (!(await wake(env, w, fleet, project, me, [...idle, ...news.numbers, ...news.own, ...news.board], news.marks, news.claim, "tick", trace)) && news.board.length) told = true;
   }
 });
 
@@ -622,9 +650,10 @@ on(KICK, async (env, fleet, input, w) => {
 /** Событие о ссылке — запросе на слияние или тикете: строка службы в каждый открытый тикет проекта с такой ссылкой; word — исход запроса,
  *  он ложится фактом. «Слит» договаривает строку по тому же правилу, что факт «сделано» (proof): тикет больше ничего не ждёт — зовёт
  *  закрыть; ждёт другую ссылку или несёт число — называет, что его держит. Держателя тикета будит эта строка: она придёт ему сводкой.
+ *  Строку о закрытом тикете пишет тот, кто его закрыл (by): держателю, который закрыл сам, она не новость и его не будит.
  *  Ответ — номера тикетов. */
-async function linked(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, o: { links: string[]; text: string; word?: "merged" | "closed"; source: string; pr?: boolean; trace: string }): Promise<string[]> {
-  const d = db(env, fleet, project), now = Date.now();
+async function linked(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, o: { links: string[]; text: string; word?: "merged" | "closed"; source: string; pr?: boolean; /** чьё действие дало событие: строка — от него */ by?: string; trace: string }): Promise<string[]> {
+  const d = db(env, fleet, project), now = Date.now(), by = o.by ?? WORKSHOP;
   const refs = new Set(o.links.map((l) => prOf(l) ?? l));
   const hit = (await d.all<Pick<Stored, "n" | "board" | "state" | "holder" | "links" | "urgent">>("SELECT n, board, state, holder, links, urgent FROM tickets WHERE state <> 'closed' AND links <> '[]'"))
     .flatMap((t) => (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)).slice(0, 1).map((link) => ({ ...t, link })));
@@ -637,12 +666,12 @@ async function linked(env: Env, w: Outside, fleet: string, project: string, def:
     return `${o.text} — ${number ? `тикет числа ${number} закроет книга метрик, когда число в цели` : rest.length ? `тикет ещё ждёт ${rest.join(", ")}` : "тикет можно закрыть: сделано"}`;
   };
   await d.batch(hit.flatMap((t): Op[] => [
-    ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, 1)", t.n, now, WORKSHOP, textOf(t)],
+    ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, 1)", t.n, now, by, textOf(t)],
     ["UPDATE tickets SET moved = ?, rev = ? WHERE n = ?", now, newId("w"), t.n],
     ...(o.word ? [["INSERT INTO facts (n, link, word, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (n, link) DO UPDATE SET word = ?3, at = ?4", t.n, t.link, o.word, now] as Op] : []),
   ]));
   for (const t of hit)
-    await history(env, w, fleet, { msg: "ticket", kind: "fact", who: WORKSHOP, text: textOf(t), data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: WORKSHOP, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}), ...hot(t) } });
+    await history(env, w, fleet, { msg: "ticket", kind: "fact", who: by, text: textOf(t), data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}), ...hot(t) } });
   const sessions = await sessionsOf(w, fleet);
   // строка в тикете остаётся при любом ответе
   for (const holder of new Set(hit.map((t) => t.holder))) await toHolder(env, w, fleet, project, def, { holder, source: o.source, events: [], pr: o.pr, sessions, trace: o.trace });
@@ -1032,7 +1061,8 @@ export const workshop: Module = {
       if (state === "closed") {
         const how = i.do === "merge" ? `слит с ${i.into}` : `закрыт: ${OUTCOME[sets.outcome as WsOutcome]}`;
         const text = `тикет ${id} «${cut(was.title, 60)}» ${how} — ${cut((sets.fact as string | undefined) ?? i.line!)}`;
-        ctx.after(linked(ctx.env, outside(ctx), ctx.fleet, project, def, { links: [id], text, source: "ticket", trace: ctx.trace }).then(() => {}));
+        // строка — от того, кто закрыл: своё действие сводка держателю не пересказывает — он сам закрыл тикет, которого ждал его другой
+        ctx.after(linked(ctx.env, outside(ctx), ctx.fleet, project, def, { links: [id], text, source: "ticket", by: me.addr, trace: ctx.trace }).then(() => {}));
       }
       return { id, state, board: to, ...noted(notesOf(i.do === "edit" ? i : { line: i.line })) };
     }),

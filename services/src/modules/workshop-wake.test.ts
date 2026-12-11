@@ -22,6 +22,8 @@ const DEF = {
   boards: { problems: { title: "Проблемы", about: "Что болит: симптом, где, сколько раз", owner: "move-owner" }, human: { title: "Ждёт вас", about: "Вопросы человеку", owner: "human" } },
 };
 const MIN = 60_000;
+/** Человек стенда, который закрывает тикеты без позывного: строка о закрытии — от него. */
+const HUMAN = "~yuri@example.com";
 const serial = (n: number) => `s-00000000-0000-4000-8000-00000000000${n}`;
 const session = (callsign: string, n: number, state: SessionRow["state"] = "idle"): SessionRow => ({ callsign, serial: serial(n), state, spec: { name: callsign.split("@")[0]!, cwd: "~", project: "site" }, by: "~yuri@example.com", since: 1 });
 const WORKERS = [session("coder@laptop", 1), session("coder-2@laptop", 2), session("move-owner@laptop", 3)];
@@ -442,7 +444,7 @@ describe("мастерская: держатель ушёл", () => {
     expect(await ticket(s, mine)).toMatchObject({ state: "taken" });
   });
 
-  it("тикет закрыт или слит — тикетам, которые на него ссылаются, строка службы с исходом, их держателю побудка", async () => {
+  it("тикет закрыт или слит — тикетам, которые на него ссылаются, строка с исходом от того, кто закрыл, их держателю побудка", async () => {
     const { s } = await shop();
     await apply(s);
     const q = await post(s, "move-owner@laptop", "Сервер арены падает ночью"), dup = await post(s, "move-owner@laptop", "Арена недоступна после полуночи");
@@ -457,12 +459,48 @@ describe("мастерская: держатель ушёл", () => {
     // свободному держателю — строка его тикета первой; следом новое на досках роли
     const woke = wakes(s);
     expect(woke.map((x) => x.to)).toEqual(["coder@laptop"]);
-    expect(woke[0]!.lines[0]).toBe(`— твой ${id} «Бот стоит у двери арены»: .workshop — ${merged}`);
+    expect(woke[0]!.lines[0]).toBe(`— твой ${id} «Бот стоит у двери арены»: move-owner@laptop — ${merged}`);
     // закрытие: строка несёт исход — факт
     await s.ask("board.do", { do: "close", ticket: q, outcome: "done" });
     const closed = `тикет ${q} «Сервер арены падает ночью» закрыт: сделано — подтвердил человек ~yuri@example.com`;
-    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Бот стоит у двери арены»: .workshop — ${closed}`] }]);
-    expect((await ticket(s, id)).lines.filter((l) => l.sys && l.by === ".workshop").map((l) => l.text)).toEqual([merged, closed]);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Бот стоит у двери арены»: ${HUMAN} — ${closed}`] }]);
+    expect((await ticket(s, id)).lines.filter((l) => l.sys && l.text.startsWith("тикет ")).map((l) => [l.by, l.text])).toEqual([["move-owner@laptop", merged], [HUMAN, closed]]);
+  });
+
+  // чьё: находка 11 дек. (прод, сборка 95): кодер сам закрыл тикет, на который ссылался его же другой, — его разбудили строкой о своём действии
+  it("держатель сам закрыл тикет, которого ждал его другой тикет: побудки нет, строка в тикете остаётся — от него", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const part = await post(s, "move-owner@laptop", "Кусок: ссылка в тикете"), id = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    await act(s, "coder@laptop", { do: "take", ticket: part });
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: [part] });
+    busy(s, "coder-2@laptop");
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    wakes(s);
+    expect(await act(s, "coder@laptop", { do: "close", ticket: part, outcome: "dropped", line: "снял сам: вошло в другой кусок" })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([]);
+    const line = `тикет ${part} «Кусок: ссылка в тикете» закрыт: снято — снял сам: вошло в другой кусок`;
+    expect((await ticket(s, id)).lines.filter((l) => l.text.startsWith("тикет ")).map((l) => [l.by, l.text])).toEqual([["coder@laptop", line]]);
+    // следующая побудка держателю свою строку тоже не несёт
+    await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: "посмотри", ticket: id });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— пинок от move-owner@laptop о ${id}: посмотри`] }]);
+  });
+
+  // чьё: та же находка — закрытие тикета и событие запроса шли рядом, занятому держателю одна строка ушла двумя побудками
+  it("две побудки занятому держателю, собранные разом, — закрытие тикета и слитый запрос: каждая строка приходит один раз", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const q = await post(s, "move-owner@laptop", "Сервер арены падает ночью"), id = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: [q, "team/site#7"] });
+    busy(s, "coder@laptop");
+    wakes(s);
+    await Promise.all([s.ask("board.do", { do: "close", ticket: q, outcome: "done" }), github(s, 7, true)]);
+    const lines = wakes(s).filter((x) => x.to === "coder@laptop").flatMap((x) => x.lines);
+    expect(lines.length).toBe(2);
+    expect(new Set(lines)).toEqual(new Set([
+      `— твой ${id} «Бот стоит у двери арены»: ${HUMAN} — тикет ${q} «Сервер арены падает ночью» закрыт: сделано — подтвердил человек ~yuri@example.com`,
+      expect.stringMatching(/^— твой .*: \.workshop — запрос team\/site#7 слит/),
+    ]));
   });
 });
 
@@ -643,7 +681,7 @@ describe("мастерская: сессия проекта вне ролей", 
     await post(s, "move-owner@laptop", "Бот стоит у двери арены");
     wakes(s);
     await s.ask("board.do", { do: "close", ticket: q, outcome: "done" });
-    expect(wakes(s)).toEqual([{ to: DESIGN, lines: [`— твой ${id} «Дизайн панели: принять код»: .workshop — тикет ${q} «Кусок кода: панель работы» закрыт: сделано — подтвердил человек ~yuri@example.com`] }]);
+    expect(wakes(s)).toEqual([{ to: DESIGN, lines: [`— твой ${id} «Дизайн панели: принять код»: ${HUMAN} — тикет ${q} «Кусок кода: панель работы» закрыт: сделано — подтвердил человек ~yuri@example.com`] }]);
   });
 
   it("«разбуди меня»: role.kick {in, text} без роли — отложенная побудка ей самой; без срока и роли — отказ bad_input", async () => {
