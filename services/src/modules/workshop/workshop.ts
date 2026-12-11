@@ -763,7 +763,7 @@ async function linked(env: Env, w: Outside, fleet: string, project: string, def:
   const waits = o.word === "merged" ? await waiting(d, project, def, hit) : null;
   const textOf = (t: (typeof hit)[number]) => {
     if (!waits) return o.text;
-    const links = JSON.parse(t.links) as string[], number = links.find((l) => l.startsWith(numberLink(""))), rest = waits.get(t.n)!.filter((l) => (prOf(l) ?? l) !== t.link);
+    const links = JSON.parse(t.links) as string[], number = links.find((l) => l.startsWith(numberLink("")) && def.numbers[l.slice(numberLink("").length)]), rest = waits.get(t.n)!.filter((l) => (prOf(l) ?? l) !== t.link);
     return `${o.text} — ${number ? `тикет числа ${number} закроет книга метрик, когда число в цели` : rest.length ? `тикет ещё ждёт ${rest.join(", ")}` : "тикет можно закрыть: сделано"}`;
   };
   await d.batch(hit.flatMap((t): Op[] => [
@@ -1120,6 +1120,9 @@ export const workshop: Module = {
           const target = await load(t.n, into);
           over();
           why("слить");
+          // ссылки, данные самим слиянием, ложатся в основной тикет — та же проверка, что при записи; ссылка дубля на основной в него не идёт
+          const had = JSON.parse(target.links) as string[], carried = (JSON.parse(was.links) as string[]).filter((l) => l !== into);
+          if (i.links) await vetted(ctx, d, project, target.n, i.links.filter((l) => !had.includes(l) && !carried.includes(l)));
           if (target.state === "taken" && target.holder !== me.holder) fellow = target.holder;
           Object.assign(sets, { state: "closed", holder: null, outcome: "dup" });
           guard = [" AND (SELECT rev FROM tickets WHERE n = ?) = ?", target.n, target.rev];
@@ -1128,7 +1131,7 @@ export const workshop: Module = {
           also.push(
             [`UPDATE lines SET n = ? WHERE n = ? AND ${done}`, target.n, was.n, ...mark],
             [`UPDATE tickets SET machine = ?, links = ?, moved = ?, rev = ? WHERE n = ? AND ${done}`, [target.machine, was.machine, i.machine].filter(Boolean).join("\n"),
-              JSON.stringify([...new Set([...(JSON.parse(target.links) as string[]), ...(JSON.parse(was.links) as string[]), ...(i.links ?? [])])]), now, rev, target.n, ...mark],
+              JSON.stringify([...new Set([...had, ...carried, ...(i.links ?? [])])]), now, rev, target.n, ...mark],
             [`INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, 1 WHERE ${done}`, target.n, now, me.addr, `слит ${id} «${was.title}» — ${i.line}`, ...mark],
             // факты ссылок дубля — исход запроса — переезжают со ссылками: иначе тикет ждал бы уже слитый запрос. Факт, который у основного тикета по этой ссылке уже есть, остаётся его
             [`INSERT OR IGNORE INTO facts (n, link, word, at) SELECT ?, link, word, at FROM facts WHERE n = ? AND ${done}`, target.n, was.n, ...mark],
