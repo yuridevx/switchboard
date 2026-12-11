@@ -612,20 +612,29 @@ on(KICK, async (env, fleet, input, w) => {
 });
 
 /** Событие о ссылке — запросе на слияние или тикете: строка службы в каждый открытый тикет проекта с такой ссылкой; word — исход запроса,
- *  он ложится фактом. Держателя тикета будит эта строка: она придёт ему сводкой. Ответ — номера тикетов. */
+ *  он ложится фактом. «Слит» договаривает строку по тому же правилу, что факт «сделано» (proof): тикет больше ничего не ждёт — зовёт
+ *  закрыть; ждёт другую ссылку или несёт число — называет, что его держит. Держателя тикета будит эта строка: она придёт ему сводкой.
+ *  Ответ — номера тикетов. */
 async function linked(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, o: { links: string[]; text: string; word?: "merged" | "closed"; source: string; pr?: boolean; trace: string }): Promise<string[]> {
   const d = db(env, fleet, project), now = Date.now();
   const refs = new Set(o.links.map((l) => prOf(l) ?? l));
   const hit = (await d.all<Pick<Stored, "n" | "board" | "state" | "holder" | "links" | "urgent">>("SELECT n, board, state, holder, links, urgent FROM tickets WHERE state <> 'closed' AND links <> '[]'"))
     .flatMap((t) => (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)).slice(0, 1).map((link) => ({ ...t, link })));
   if (!hit.length) return [];
+  // чего тикет ждёт помимо этой ссылки: её исход ложится ниже тем же пакетом
+  const waits = o.word === "merged" ? await waiting(d, project, hit) : null;
+  const textOf = (t: (typeof hit)[number]) => {
+    if (!waits) return o.text;
+    const links = JSON.parse(t.links) as string[], number = links.find((l) => l.startsWith(numberLink(""))), rest = waits.get(t.n)!.filter((l) => (prOf(l) ?? l) !== t.link);
+    return `${o.text} — ${number ? `тикет числа ${number} закроет книга метрик, когда число в цели` : rest.length ? `тикет ещё ждёт ${rest.join(", ")}` : "тикет можно закрыть: сделано"}`;
+  };
   await d.batch(hit.flatMap((t): Op[] => [
-    ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, 1)", t.n, now, WORKSHOP, o.text],
+    ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, 1)", t.n, now, WORKSHOP, textOf(t)],
     ["UPDATE tickets SET moved = ?, rev = ? WHERE n = ?", now, newId("w"), t.n],
     ...(o.word ? [["INSERT INTO facts (n, link, word, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (n, link) DO UPDATE SET word = ?3, at = ?4", t.n, t.link, o.word, now] as Op] : []),
   ]));
   for (const t of hit)
-    await history(env, w, fleet, { msg: "ticket", kind: "fact", who: WORKSHOP, text: o.text, data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: WORKSHOP, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}), ...hot(t) } });
+    await history(env, w, fleet, { msg: "ticket", kind: "fact", who: WORKSHOP, text: textOf(t), data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: WORKSHOP, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}), ...hot(t) } });
   const sessions = await sessionsOf(w, fleet);
   // строка в тикете остаётся при любом ответе
   for (const holder of new Set(hit.map((t) => t.holder))) await toHolder(env, w, fleet, project, def, { holder, source: o.source, events: [], pr: o.pr, sessions, trace: o.trace });
@@ -645,7 +654,7 @@ export async function prEvent(env: Env, w: Outside, fleet: string, e: PrEvent, t
       return null;
     }) : null;
     if (!def) continue;
-    const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}${e.outcome === "merged" ? " — тикет можно закрыть: сделано" : ""}`;
+    const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`;
     await linked(env, w, fleet, p.id, def, { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { word: e.outcome }), source: "pr", pr: true, trace });
   }
 }

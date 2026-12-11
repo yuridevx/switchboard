@@ -564,6 +564,19 @@ describe("мастерская: сессия проекта вне ролей", 
     expect(woke).toEqual([{ kind: "pr", session: DESIGN, data: { project: "site", worker: DESIGN, source: "pr", lines: 1 } }]);
   });
 
+  // чьё: находка сессии дизайна мастерской 11 дек. 2026 (прод, проект shop): строка «слит» звала закрыть тикет, который ждал ещё кусок, — «сделано» получало отказ
+  it("запрос слит, а тикет ждёт ещё открытый тикет из ссылок: строка называет, чего он ждёт, и закрыть не зовёт", async () => {
+    const { s } = await shop(DEF, [...WORKERS, design]);
+    await apply(s);
+    const piece = await post(s, DESIGN, "Кусок: порог панели");
+    const id = await post(s, DESIGN, "Дизайн панели: код слит?");
+    await act(s, DESIGN, { do: "take", ticket: id, links: ["team/site#12", piece] });
+    s.seen.delivered.length = 0;
+    expect(await github(s, 12, true)).toBe(200);
+    expect(wakes(s)).toEqual([{ to: DESIGN, lines: [`— твой ${id} «Дизайн панели: код слит?»: .workshop — запрос team/site#12 слит (octocat) — тикет ещё ждёт ${piece}`] }]);
+    expect(await act(s, DESIGN, { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: false, error: "no_fact" });
+  });
+
   // чьё: находка совета о выкладке (тикет pmx6r0757-826): сессию, которую человек остановил или убрал, событие заново не поднимает
   it("остановлена человеком: побудка идёт без документа, машина отказывает — в истории wake failed, строка тикета остаётся новой; убрана — запроса машине нет; работнику роли документ идёт", async () => {
     const { s } = await shop(DEF, [...WORKERS, design]);
