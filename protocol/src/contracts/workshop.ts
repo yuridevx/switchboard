@@ -44,11 +44,14 @@ export const NumberDef = z.strictObject({
 });
 export type NumberDef = z.infer<typeof NumberDef>;
 /** Определение мастерской проекта. Схема принимает всё; будильники, числа и подключения исполняют свои модули. kinds, places и tags —
- *  словарь памяти проекта: мастерская сверяет по нему только теги ролей. */
+ *  словарь памяти проекта: мастерская сверяет по нему только теги ролей. events — имя доски, на которую ложатся события служб проекта
+ *  (расхождение с закреплённым, очередь на слово, умерший вход аккаунта, комментарии к сайту без адресата): тикет по ключу, хозяина-роль
+ *  доски будит новое на ней; не названа — такое событие остаётся строкой журнала. */
 export const WorkshopDef = z.strictObject({
   project: Name,
   roles: z.record(Name, RoleDef).default({}),
   boards: z.record(Name, BoardDef).default({}),
+  events: Name.optional(),
   numbers: z.record(Name, NumberDef).default({}),
   connections: z.record(Name, ConnectionDef).default({}),
   kinds: z.array(KindDef).default([]), places: z.array(PlaceDef).default([]), tags: z.array(TagDef).default([]),
@@ -102,7 +105,7 @@ export const WS_TITLE_MAX = 80, WS_GIST_LINES = 3;
 
 export const workshopApply = request("workshop.apply", {
   owner: "workshop", target: "service",
-  tool: "Применить определение мастерской: службы читают workshop.json из папки проекта репозитория ролей (там же, где factory.json), проверяют и применяют. Бери после push. repo — владелец/имя или владелец/имя/папка. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, numbers, pr, hook}), boards (title, about, owner — роль или human), numbers и connections (book_get), tags. Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты снова свободны. Ошибка в файле — отказ bad_workshop с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика (project_set).",
+  tool: "Применить определение мастерской: службы читают workshop.json из папки проекта репозитория ролей (рядом с factory.json) и применяют. Бери после push. repo — владелец/имя или владелец/имя/папка. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, numbers, pr, hook}), boards (title, about, owner — роль или human), events (доска событий служб), numbers и connections (book_get), tags. Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты свободны. Ошибка в файле — отказ bad_workshop с путём, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика (project_set).",
   example: { project: "site", repo: "team/roles" },
   input: z.object({ project: z.string(), repo: z.string() }),
   output: z.object({ commit: z.string(), roles: z.number(), boards: z.number(), opened: z.array(z.string()), closed: z.array(z.string()), failed: z.array(z.object({ worker: z.string(), why: z.string() })) }),

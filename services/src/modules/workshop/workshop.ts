@@ -172,6 +172,7 @@ export function check(text: string, project: string, open: Record<string, number
     if (x.from !== undefined && !def.connections[x.from]) errors.push(`numbers.${name}.from: подключения ${x.from} нет в connections`);
     if (x.board !== undefined && !def.boards[x.board]) errors.push(`numbers.${name}.board: доски ${x.board} нет в boards`);
   }
+  if (def.events !== undefined && !def.boards[def.events]) errors.push(`events: доски ${def.events} нет в boards`);
   for (const [board, n] of Object.entries(open)) if (!def.boards[board]) errors.push(`boards.${board}: на доске ${n} открытых тикетов — убрать её нельзя: перенесите или закройте их`);
   if (errors.length) throw bad(errors);
   return def;
@@ -601,20 +602,48 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
     const ids = await linked(env, w, fleet, e.project, def, { links: e.links, text: first, source: "hook", trace: e.trace });
     if (ids.length) return { id: ids[0] };
   }
-  const sessions = await sessionsOf(w, fleet);
   const board = def.roles[role]!.boards[0];
   if (!e.key || !board) {
-    await rouse(env, w, fleet, e.project, def, role, { source: "hook", events: [`— событие ${e.name}: ${cut(e.text)}`], sessions, trace: e.trace });
+    await rouse(env, w, fleet, e.project, def, role, { source: "hook", events: [`— событие ${e.name}: ${cut(e.text)}`], sessions: await sessionsOf(w, fleet), trace: e.trace });
     return {};
   }
-  const { t, again } = await keyed(db(env, fleet, e.project), e.key, { board, title: first, machine: e.text, links: e.links, by: e.by }, Date.now());
-  const id = idOf(e.project, t.n);
-  await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: e.by, text: first, data: { ticket: id, project: e.project, board: t.board, state: t.state, by: e.by, key: e.key, count: t.count, ...(t.holder ? { holder: t.holder } : {}), ...hot(t) } });
-  // тикет ключа уже держат — событие идёт держателю строкой его тикета; свободный и новый — роли: новым на доске
-  const holder = sessions.find((s) => s.serial === t.holder), mine = roleIn(def, e.project, holder);
-  await rouse(env, w, fleet, e.project, def, mine ?? role, { source: "hook", events: [], ...(mine ? { to: holder!.callsign } : {}), sessions, trace: e.trace });
-  await said(w, fleet, e.trace);
-  return { id };
+  return { id: (await landed(env, w, fleet, e.project, def, { board, role, key: e.key, text: e.text, links: e.links, by: e.by, source: "hook", trace: e.trace })).id };
+}
+
+/** Событие легло на доску тикетом по ключу: первая строка текста — заголовок, весь текст — часть для машин; пока тикет ключа открыт,
+ *  повтор — строка со счётчиком в нём. Роль role будит новое на доске; тикет ключа уже держит работник — событие идёт ему строкой его
+ *  тикета. Роль доску не смотрит (хозяин без неё в boards) — новое на ней сводка сама не назовёт: его называет строка события. */
+async function landed(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, o: { board: string; role?: string; key: string; text: string; links?: string[]; by: string; source: string; trace: string }): Promise<{ id: string; again: boolean }> {
+  const first = cut(o.text.split("\n")[0]!.trim() || `событие ${o.key}`, WS_TITLE_MAX - 1);
+  const { t, again } = await keyed(db(env, fleet, project), o.key, { board: o.board, title: first, machine: o.text, links: o.links, by: o.by }, Date.now());
+  const id = idOf(project, t.n);
+  await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: o.by, text: first, data: { ticket: id, project, board: t.board, state: t.state, by: o.by, key: o.key, count: t.count, ...(t.holder ? { holder: t.holder } : {}), ...hot(t) } });
+  const sessions = await sessionsOf(w, fleet);
+  const holder = sessions.find((s) => s.serial === t.holder), mine = roleIn(def, project, holder), role = mine ?? o.role;
+  if (role) {
+    const told = mine || def.roles[role]!.boards.includes(t.board) ? [] : [`— ${again ? `повтор ${t.count} на доске` : "новый на доске"} «${def.boards[t.board]?.title ?? t.board}»: ${id} «${first}» — от ${o.by}`];
+    await rouse(env, w, fleet, project, def, role, { source: o.source, events: told, ...(mine ? { to: holder!.callsign } : {}), sessions, trace: o.trace });
+  }
+  await said(w, fleet, o.trace);
+  return { id, again };
+}
+
+/** Событие службы у проекта-мастерской — соседу по службам: тикет по ключу на доске событий (events определения); to — роль, которой
+ *  событие названо: тогда доска — первая её доска. Хозяина-роль доски событий будит новое на ней; у доски человека побудки нет.
+ *  Ответ — номер тикета; note — событие легло в открытый тикет ключа. Доски нет — определение не применено, прежней формы или events
+ *  в нём не названа — отказ no_rule: сосед читает его как «события некому принять». */
+export async function serviceEvent(env: Env, w: Outside, fleet: string, e: { project: string; to?: string; key: string; text: string; by: string; trace: string }): Promise<{ id: string; note: boolean }> {
+  const def = await defOf(env, fleet, e.project).catch((x: unknown) => {
+    if (!(x instanceof Refusal)) throw x;
+    throw new Refusal("no_rule", x.why);
+  });
+  if (!def) throw new Refusal("no_rule", `у проекта ${e.project} определение мастерской не применено: workshop_apply {project, repo}`);
+  const named = e.to !== undefined && def.roles[e.to]?.boards[0] ? e.to : undefined;
+  const board = named ? def.roles[named]!.boards[0]! : def.events;
+  if (!board) throw new Refusal("no_rule", `доска событий служб в определении мастерской проекта ${e.project} не названа: events — имя доски в ${WORKSHOP_FILE}`);
+  const owner = def.boards[board]!.owner;
+  const { id, again } = await landed(env, w, fleet, e.project, def, { board, ...(named ?? (owner !== HUMAN && def.roles[owner]) ? { role: named ?? owner } : {}), key: e.key, text: e.text, by: e.by, source: "event", trace: e.trace });
+  return { id, note: again };
 }
 
 /** Правила часов тактов — по ролям определения: новое и изменённое ставится, снятое убирается; такт с прежним сроком идёт как шёл. */

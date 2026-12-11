@@ -17,7 +17,8 @@ import { log, type Ctx, type Env, type Module, type Outside, changed, handle } f
 import { type Db, type Op, records } from "../../records.ts";
 import { cited as wordAt, line as history } from "../analytics/contract.ts";
 import { ensure, on } from "../clock/contract.ts";
-import { definition, event, raise, worked } from "../factory/contract.ts";
+import { definition, worked } from "../factory/contract.ts";
+import { event, raise } from "../work/contract.ts";
 import { projectFor } from "../../project.ts";
 import { read } from "../files/contract.ts";
 import { dropPage, placePage, siteAt } from "../sites/contract.ts";
@@ -41,6 +42,8 @@ const QUEUE_MIN = 8, QUEUE_DAYS = 7;
 /** Вид правила часов «очередь на слово» и его срок: раз в сутки служба считает ждущие секции проекта сама — авторы узнают об очереди
  *  только с записью, а пока они не пишут, она стоит молча. Правило — на проект, имя — вид и проект. */
 const QUEUE = "docs.queue", DAY = 86_400_000;
+/** Предметы событий службы — ключи тикетов на доске событий проекта-мастерской: расхождение и сведение закреплённого; очередь на слово. */
+const FIXED = "docs/fixed", QUEUE_SUBJECT = "docs/queue";
 const HOUR = 3_600_000;
 /** Предел очереди на слово в момент now: done — сколько секций человек закрепил за QUEUE_DAYS дней. */
 async function limit(d: Db, now: number): Promise<{ done: number; max: number }> {
@@ -216,7 +219,7 @@ const fresh = (held: Held | null | undefined): PartState => (held ? "work" : "no
 async function converge(ctx: Ctx, project: string, d: Db, fix: Array<{ id: string; doc: string; text: string; held?: Held | null; /** нарушена: что и где расходится */ broken?: string }>): Promise<string | undefined> {
   if (!fix.length) return undefined;
   try {
-    const { id } = await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.fixed, source: "name", by: FROM, cause: ctx.who.addr, trace: ctx.trace, text: fix.map((p, n) => `${n + 1}. ${titleOf(p.text)}${p.broken !== undefined ? ` — ${PART_WORD.bad}${p.broken ? `: ${p.broken}` : ""}` : p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`).join("\n") });
+    const { id } = await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.fixed, subject: FIXED, by: FROM, cause: ctx.who.addr, trace: ctx.trace, text: fix.map((p, n) => `${n + 1}. ${titleOf(p.text)}${p.broken !== undefined ? ` — ${PART_WORD.bad}${p.broken ? `: ${p.broken}` : ""}` : p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`).join("\n") });
     await d.run(`UPDATE parts SET ticket = ? WHERE id IN (${fix.map(() => "?").join(",")})`, id, ...fix.map((p) => p.id));
     return id;
   } catch (e) {
@@ -244,14 +247,14 @@ on(QUEUE, async (env, fleet, input, w) => {
   const trace = newId("t");
   try {
     try {
-      const { id, note } = await event(env, w, fleet, { project, rule: MACHINE_RULES.fixed, source: "name", by: FROM, trace, text: `${title}\n${text}` });
+      const { id, note } = await event(env, w, fleet, { project, rule: MACHINE_RULES.fixed, subject: QUEUE_SUBJECT, by: FROM, trace, text: `${title}\n${text}` });
       return w.log.info("очередь на слово выше предела: событие правила fixed", { ...fields, ticket: id, note });
     } catch (e) {
       if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;
     }
     const lead = waits.findLast((p) => kindOf(p.who) === "session")?.who;
     if (!lead) return w.log.info("очередь на слово выше предела, тикета нет: правила fixed нет, и ждущие секции предложила не сессия", fields);
-    const { id, note } = await raise(env, w, fleet, { project, to: lead, for: "1d", title, text, key: QUEUE, once: true, by: FROM, trace });
+    const { id, note } = await raise(env, w, fleet, { project, to: lead, for: "1d", title, text, subject: QUEUE_SUBJECT, key: QUEUE, once: true, by: FROM, trace });
     w.log.info("очередь на слово выше предела: тикет последнему автору", { ...fields, ticket: id, note, lead });
   } catch (e) {
     // исполнителю негде встать (сессии автора уже нет, пост не принял ключ) — отказ словом в журнал: завтра срок придёт снова

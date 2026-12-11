@@ -7,7 +7,7 @@ import { accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, ord
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
-import { event } from "../factory/contract.ts";
+import { event } from "../work/contract.ts";
 
 const NAME = "keys";
 const SCHEMA = [
@@ -637,7 +637,7 @@ export const keys: Module = {
         const why = `${i.name}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; ${i.dead!.why ? `провайдер: «${i.dead!.why}»` : `замените ${s.provider === CLAUDE ? "токен" : "вход"} во «Флоте»`}`;
         ctx.log.error("account.token", { module: NAME, account: i.name, word: "bad_token", why });
         // проекта у сессии нет или правила у проекта нет — событие уже в журнале словом
-        if (i.dead!.project) await event(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project: i.dead!.project, rule: MACHINE_RULES.account, source: "name", key: i.name, text: why, by: ctx.who.addr, trace: ctx.trace })
+        if (i.dead!.project) await event(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project: i.dead!.project, rule: MACHINE_RULES.account, subject: `account/${i.name}`, key: i.name, text: why, by: ctx.who.addr, trace: ctx.trace })
           .catch((e: unknown) => ctx.log.warn("событие «вход умер» проект не принял", { module: NAME, account: i.name, project: i.dead!.project, ...errFields(e) }));
       }
       return ladder(d);

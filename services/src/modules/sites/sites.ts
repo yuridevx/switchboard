@@ -10,10 +10,11 @@ import { FLEET, home, layout, page as recordPage } from "@memory/core";
 import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records, type Db } from "../../records.ts";
-import { folder, raise, worked } from "../factory/contract.ts";
+import { folder, worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
 import { bytes } from "../github/contract.ts";
 import { siteNotes } from "../page/contract.ts";
+import { raise } from "../work/contract.ts";
 
 const NAME = "sites";
 /** Адрес автора у тикета с комментариями. */
@@ -129,25 +130,26 @@ function feedbackText(url: string, s: Site, rows: { page: string; block: string;
   return `${head}\n\n${items.join("\n\n")}`;
 }
 
-/** Все неотправленные комментарии — одним тикетом исполнителю, названному при выкладке; строки получают его номер. */
+/** Все неотправленные комментарии — исполнителю, названному при выкладке: одной просьбой службы на исполнителя; строки получают её
+ *  номер — номер тикета или сообщения — и второй раз не уходят. Чем просьба станет — тикетом, сообщением сессии или тикетом на доске
+ *  событий, — решает система, которая ведёт проект. */
 async function submit(env: Env, w: Outside, label: string, s: Site, url: string): Promise<{ ticket: string | null; comments: number }> {
   const db = base(env, s, label);
   const rows = await db.all<{ id: number; page: string; block: string; label: string; quote: string | null; text: string }>("SELECT id, page, block, label, quote, text FROM sb_comments WHERE ticket IS NULL ORDER BY id");
   if (!rows.length) return { ticket: null, comments: 0 };
   if (!s.project) throw new Refusal("no_project", `сайт ${s.name} выложила сессия без проекта: тикет завести негде — выложите сайт из сессии проекта`);
-  // у страницы документа свой автор — сессия, положившая её версию; у остальных страниц адресат один на сайт
+  // у страницы документа свой автор — сессия, положившая её версию; у остальных страниц адресат один на сайт; у сайта из git выложившей
+  // сессии нет: кому идут комментарии, называет запись сайта — не названо, решает система проекта
   const toOf = (page: string) => s.files[page]?.by ?? s.feedback ?? s.callsign;
-  // у сайта из git выложившей сессии нет: кому идут комментарии, называет запись сайта
-  if (rows.some((r) => !toOf(r.page))) throw new Refusal("no_author", `у сайта ${s.name} не назван исполнитель комментариев: отправьте их сессии из пульта`);
   let first: string | null = null;
   for (const to of new Set(rows.map((r) => toOf(r.page)))) {
     const mine = rows.filter((r) => toOf(r.page) === to);
     const { id } = await raise(env, w, s.fleet, {
-      project: s.project, to, title: `Комментарии к сайту ${s.name} · ${mine.length}`, text: feedbackText(url, s, mine), by: FROM, trace: newId("t"),
+      project: s.project, ...(to ? { to } : {}), title: `Комментарии к сайту ${s.name} · ${mine.length}`, text: feedbackText(url, s, mine), subject: `site/${s.name}`, by: FROM, trace: newId("t"),
       ...(kindOf(to) === "session" ? { for: FEEDBACK_TERM } : {}),
     });
     await db.run(`UPDATE sb_comments SET ticket = ? WHERE id IN (${mine.map(() => "?").join(",")})`, id, ...mine.map((r) => r.id));
-    w.log.info("комментарии сайта ушли тикетом", { site: s.name, label, ticket: id, comments: mine.length, to });
+    w.log.info("комментарии сайта ушли исполнителю", { site: s.name, label, ticket: id, comments: mine.length, to });
     first ??= id;
   }
   // строки комментариев получили номер тикета
