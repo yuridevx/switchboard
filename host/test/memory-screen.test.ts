@@ -9,12 +9,16 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { texts as textsAt } from "@memory/git";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as docs } from "../src/modules/docs/docs.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { stand, type Stand } from "../stand/index.ts";
+
+// чтение прежних версий записей — настоящее, со счётом: сколько версий реестр прочёл
+vi.mock("@memory/git", async (real) => { const m = await real<typeof import("@memory/git")>(); return { ...m, texts: vi.fn(m.texts) }; });
 
 const stands: Stand[] = [];
 afterEach(async () => {
@@ -170,7 +174,8 @@ describe("машина читает память проекта из клона"
     expect(readdirSync(dir)).toEqual([]);
     await expect(ask(st, "memory.log", { after: c.offer.slice(0, 12) })).rejects.toMatchObject({ word: "bad_input" });
     // имя записи и место из папки памяти проекта не выводят: отказ словом, а не ошибка git
-    for (const bad of [{ record: "../../fleet/memory/queue" }, { record: ".." }, { place: "../../fleet/memory" }, { place: "ui/../.." }, { place: "ui\\.." }])
+    // и шаблоном путей git не читаются: «*» вместо имени журнал всех записей не отдаёт; пустое имя — не «все» (чьё: находка совета 11 дек. 2026)
+    for (const bad of [{ record: "../../fleet/memory/queue" }, { record: ".." }, { place: "../../fleet/memory" }, { place: "ui/../.." }, { place: "ui\\.." }, { record: "*" }, { record: "por?s" }, { record: "[op]orts" }, { record: "" }, { place: "u*" }, { place: "" }])
       await expect(ask(st, "memory.log", bad), JSON.stringify(bad)).rejects.toMatchObject({ word: "bad_input" });
   });
 
@@ -187,6 +192,34 @@ describe("машина читает память проекта из клона"
     expect([fresh.log.length, fresh.more]).toEqual([100, 30]);
     // всё новое вошло в страницу — more нет
     expect((await ask(st, "memory.log", { after: sh(remote, ["rev-parse", "main~5"]) })).more).toBeUndefined();
+  });
+
+  // чьё: находка совета 11 дек. 2026 — реестр читал тексты всех прежних версий каждой записи со знаком
+  it("реестр на длинной истории записи читает прежние версии, пока ищет коммит секции, — не всю историю", async () => {
+    const st = await machine();
+    // 40 коммитов одной записи: рабочая строка меняется в каждом, закреплённая секция — один раз, в коммите 30
+    const text = (n: number) => record("long", [], `## 🔒 Правило {#rule}\nслова ${n < 30 ? 1 : 2}\n\n## Ход\nправка ${n}`), data = (t: string) => `data ${Buffer.byteLength(t)}\n${t}\n`;
+    const stream = Array.from({ length: 40 }, (_, n) => `commit refs/heads/main\ncommitter a@laptop <a@laptop> ${1_800_000_000 + n} +0000\n${data(`a@laptop: правка ${n}`)}${n ? "" : "from refs/heads/main^0\n"}M 100644 inline site/memory/long.md\n${data(text(n))}`).join("");
+    execFileSync("git", ["fast-import", "--quiet"], { cwd: remote, input: stream, stdio: ["pipe", "pipe", "pipe"] });
+    vi.mocked(textsAt).mockClear();
+    const book = await ask(st, "memory.book");
+    expect(book.docs.find((d: any) => d.id === "long")).toMatchObject({ rev: 40, hash: tip() });
+    // коммит секции — тот, где её слова стали нынешними: десятый от конца
+    expect(book.parts.find((p: any) => p.id === "long#rule").src.at).toBe((1_800_000_000 + 30) * 1000);
+    // версии читаются порциями 1, 2, 4, 8: версия с прежними словами — в четвёртой; остальные 24 не прочитаны
+    const read = vi.mocked(textsAt).mock.calls.flatMap((x) => x[1]).filter((at) => at.endsWith(":site/memory/long.md"));
+    expect(read).toHaveLength(15);
+  });
+
+  // чьё: находка совета 11 дек. 2026 — шаблон исполнялся в потоке Host без предела времени
+  it("шаблон с перебором без конца: поиск отвечает отказом в свой предел, Host отвечает дальше", async () => {
+    const st = await machine();
+    commit("a@laptop", "a@laptop: trap", { "site/memory/trap.md": record("trap", [], `${"a".repeat(64)}!`) });
+    const slow = ask(st, "memory.grep", { pattern: "^(a+)+$" });
+    const refused = expect(slow).rejects.toMatchObject({ word: "bad_pattern" });
+    await st.clock.due(2_000);
+    await refused;
+    expect((await ask(st, "memory.grep", { pattern: "синий", mode: "docs" })).found).toEqual([{ doc: "plan", place: "ui", title: "plan", hits: 1 }]);
   });
 
   it("поиск по тексту записей: строки с номерами, режим docs — только записи; негодный шаблон — отказ словом", async () => {
