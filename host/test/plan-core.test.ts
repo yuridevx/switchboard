@@ -29,18 +29,17 @@ describe("план v2: запуск Host", () => {
     expect(logged("ready")).toHaveLength(1);
   });
 
-  // чьё: код — новый SDK вступает в силу перезапуском процесса на том же разговоре
-  it("версия SDK сменилась: процесс подхвачен, затем перезапущен на том же разговоре; в записи — новая версия", async () => {
+  // чьё: дизайн «непрерываемый флот» — другая версия движка у Host при прежней у процесса — знак, а не перезапуск
+  it("версия SDK сменилась: процесс подхвачен и остаётся; в записи — прежняя версия и что ждёт нового процесса", async () => {
     const holders = new FakeHolders();
     const first = await stand({ holders, sdkVersion: "0.3.320" });
-    const { s } = await first.open("site");
-    const sid = s.rec.sessionId;
+    await first.open("site");
     await first.kernel.shutdown("подмена");
     st = await stand({ holders, home: first.home, sdkVersion: "0.3.321" });
     const again = st.kernel.sessions.get(CS)!;
-    await until(() => holders.spawns.length === 2 && again.state === "idle" && again.rec.sdk === "0.3.321", "перезапуск на новом SDK");
+    await until(() => again.state === "idle" && !!again.rec.waits, "подключение");
     expect(holders.ops.filter((o) => o.op === "attach").length).toBeGreaterThan(0);
-    expect((st.sdk.last(CS)!.options as any).resume).toBe(sid);
+    expect([holders.spawns.length, again.rec.sdk, again.rec.waits]).toEqual([1, "0.3.320", ["sdk"]]);
   });
 
   // устав: «система ловит» — останавливает и пишет в журнал с причиной

@@ -38,8 +38,8 @@ export type Parts = { launch: Launching; options: Record<string, unknown>; confl
 /** Причина запуска процесса — закрытый список, поле строки журнала launch: open — сессия открыта; asked — попросили (запуск после
  *  остановки, откат, перевод на другой харнес), by — кто; died — процесс вышел сам; boot — подъём при старте Host без живого процесса;
  *  dropped — процесс снят Host (держатель не принят, поток шагов сломан); attach — подключение к пережившему процессу, не новый процесс;
- *  settings — правка настроек, keys — каких; host — набор запуска новой сборки Host. */
-export type Cause = { why: "open" | "asked" | "died" | "boot" | "dropped" | "attach" | "settings" | "host"; by?: string; keys?: string[] };
+ *  settings — правка настроек, keys — каких. */
+export type Cause = { why: "open" | "asked" | "died" | "boot" | "dropped" | "attach" | "settings"; by?: string; keys?: string[] };
 type Ev = (
   | { t: "start"; kind?: Launch; parts?: Parts; cause: Cause }
   | { t: "stop" }
@@ -62,8 +62,10 @@ type Ev = (
 
 type Handler = "want" | "renew" | "patch" | "edit" | "defer" | "built" | "unbuilt" | "ready" | "unready" | "named" | "ended" | "exited" | "late";
 /** в любом состоянии: желаемое записывается всегда, правка записи и пределы часов — тоже */
-/** Причина перезапуска «после хода»: набор запуска новой сборки Host либо правка настроек с её ключами. */
-const restartCause = (a: After): Cause => (a.host ? { why: "host" } : { why: "settings", ...(a.keys?.length ? { keys: a.keys } : {}) });
+/** Причина перезапуска «после хода»: правка настроек с её ключами. */
+const restartCause = (a: After): Cause => ({ why: "settings", ...(a.keys?.length ? { keys: a.keys } : {}) });
+/** Что ждёт нового процесса помимо правок настроек: набор запуска новой сборки Host и версия движка. */
+export const WAITS = { build: "build", sdk: "sdk" } as const;
 const ANY = { start: "want", stop: "want", remove: "want", edit: "edit", defer: "defer", late: "late" } as const;
 /** пока процесс есть */
 const PROC = { state: "named", ended: "ended", exit: "exited" } as const;
@@ -247,7 +249,7 @@ export class Session {
     return {
       serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(lead ? { lead } : {}), ...(error && this.state === "failed" ? { error } : {}),
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
-      ...(this.rec.after?.keys?.length ? { later: this.rec.after.keys } : {}),
+      ...(this.rec.waits?.length || this.rec.after?.keys?.length ? { later: [...(this.rec.after?.keys ?? []), ...(this.rec.waits ?? [])] } : {}),
       ...this.k.rowsOf(this),
     };
   }
@@ -419,6 +421,8 @@ export class Session {
       if (kind !== "attach") {
         rec.sdk = k.version;
         rec.applied = parts.print;
+        // новый процесс взял нынешний набор и версию: ждать больше нечего
+        rec.waits = undefined;
       }
       this.past = undefined;
       this.save();
@@ -498,8 +502,16 @@ export class Session {
       run.open();
       this.rising?.ok();
       this.setState(run.seen ?? (run.kind === "attach" && isBusy(rec.state) ? rec.state! : "idle"));
-      // набор запуска у пережившего процесса не тот, что собрал бы новый Host: после хода — новый процесс
-      if (run.kind === "attach" && (rec.sdk !== k.version || rec.applied !== run.print)) this.post({ t: "defer", op: { op: "restart", at: k.clock.now(), host: true } });
+      // набор запуска или версия движка у пережившего процесса не те, что собрал бы новый Host: процесс работает на прежних — что ждёт
+      // нового процесса, стоит в записи сессии; перезапуска нет
+      if (run.kind === "attach") {
+        const waits = [...(rec.applied !== run.print ? [WAITS.build] : []), ...(rec.sdk !== k.version ? [WAITS.sdk] : [])];
+        if (waits.join() !== (rec.waits ?? []).join()) {
+          rec.waits = waits.length ? waits : undefined;
+          this.save();
+          this.sync();
+        }
+      }
     },
 
     /** Движок отказал запуску: процесс, если он есть, снимается — его выход ведёт ветку сбоя; держателя не брали — сбой сразу. */
