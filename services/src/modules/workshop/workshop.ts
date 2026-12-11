@@ -464,19 +464,20 @@ async function waiting(d: Db, project: string, held: { n: number; links: string 
 
 /** Факт, с которым сессия закрывает тикет «сделано», — только держателю: слитый запрос на слияние из ссылок либо закрытые тикеты из
  *  ссылок, хотя бы один — «сделано»; исход читается у самих тикетов, копии его нет. Пока тикет чего-то ждёт (waiting — запроса без исхода,
- *  открытого тикета), факта нет. Слово сессии фактом не бывает: не держателю — отказ при любой роли. Тикет числа закрывает книга. Факта
+ *  открытого тикета), факта нет — и при слитом запросе. Слово сессии фактом не бывает: не держателю — отказ при любой роли. Тикет числа
+ *  закрывает книга, слитый запрос его не закрывает. Факта
  *  нет — отказ называет, чего не хватило, и все пути. */
 async function proof(d: Db, project: string, t: Stored, mine: boolean): Promise<string> {
-  const no = (why: string) => new Refusal("no_fact", `${why}. «Сделано» принимается только с фактом: слитый запрос на слияние из links (строку «слит» напишет система); закрытые тикеты из links — все закрыты и хотя бы один «сделано»; число книги в цели (links: number:имя — закроет книга метрик); человек. Допиши, что сделано (do: "add"), и перенеси тикет на доску человека (do: "move") либо свяжи его с тикетом или числом книги (links)`);
+  const no = (why: string) => new Refusal("no_fact", `${why}. «Сделано» принимается только с фактом: слитый запрос на слияние из links (строку «слит» напишет система) — когда тикет больше ничего не ждёт и не несёт числа; закрытые тикеты из links — все закрыты и хотя бы один «сделано»; число книги в цели (links: number:имя — закроет книга метрик); человек. Допиши, что сделано (do: "add"), и перенеси тикет на доску человека (do: "move") либо свяжи его с тикетом или числом книги (links)`);
   const links = JSON.parse(t.links) as string[];
   const number = links.find((l) => l.startsWith(numberLink("")));
   const book = () => no(`тикет числа ${number} закрывает книга метрик, когда число в цели`);
   if (!mine) throw number ? book() : no(`тикет ${idOf(project, t.n)} ты не держишь: «сделано» от сессии — только его держателю`);
-  const pr = await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", t.n);
-  if (pr) return `запрос ${pr.link} слит`;
   if (number) throw book();
   const waits = (await waiting(d, project, [t])).get(t.n)!;
   if (waits.length) throw no(`тикет ждёт ${waits.join(", ")}: запрос на слияние без исхода и открытый тикет «сделано» держат`);
+  const pr = await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", t.n);
+  if (pr) return `запрос ${pr.link} слит`;
   const ns = [...new Set(links.flatMap((l) => { const m = /^(.+)-w([1-9]\d*)$/.exec(l); return m && m[1] === project && Number(m[2]) !== t.n ? [Number(m[2])] : []; }))];
   const refs = ns.length ? await d.all<Pick<Stored, "n" | "outcome">>(`SELECT n, outcome FROM tickets WHERE n IN (${ns.map(() => "?").join(", ")}) ORDER BY n`, ...ns) : [];
   if (refs.some((r) => r.outcome === "done")) return `тикеты из ссылок закрыты: ${refs.map((r) => `${idOf(project, r.n)} — ${OUTCOME[r.outcome!]}`).join(", ")}`;

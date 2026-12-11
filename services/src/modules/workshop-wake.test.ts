@@ -275,6 +275,39 @@ describe("мастерская: будильники роли", () => {
     expect((await ticket(s, c)).fact).toBe("запрос team/site#8 слит");
   });
 
+  // чьё: замечание совета о выкладке 11 дек. — слитый запрос не закрывает тикет раньше остальных его ожиданий
+  it("запрос слит, а тикет ещё ждёт: второго запроса без исхода или открытого тикета из ссылок — «сделано» держателя no_fact называет ожидание; дождался — принято по слитому запросу", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const close = (id: string) => act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" });
+    const held = async (links: string[]) => {
+      const id = await post(s, "coder@laptop", "Разбор находок арены", { links });
+      await act(s, "coder@laptop", { do: "take", ticket: id });
+      return id;
+    };
+    // два запроса: первый слит, второй без исхода
+    const two = await held(["team/site#7", "team/site#8"]);
+    await github(s, 7, true);
+    expect(await close(two)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("тикет ждёт team/site#8:") });
+    expect((await ticket(s, two)).state).toBe("taken");
+    await github(s, 8, false);
+    expect(refused(await close(two))).toBe("ok");
+    expect((await ticket(s, two)).fact).toBe("запрос team/site#7 слит");
+    // запрос слит, тикет из ссылок открыт
+    const piece = await post(s, "coder@laptop", "Кусок: дверь арены");
+    const mixed = await held(["team/site#9", piece]);
+    await github(s, 9, true);
+    expect(await close(mixed)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining(`тикет ждёт ${piece}:`) });
+    await s.ask("board.do", { do: "close", ticket: piece, outcome: "done" });
+    expect(refused(await close(mixed))).toBe("ok");
+    expect((await ticket(s, mixed)).fact).toBe("запрос team/site#9 слит");
+    // запрос слит, тикет несёт число книги: закрывает книга, когда число в цели
+    const number = await held(["team/site#10", "number:deaths"]);
+    await github(s, 10, true);
+    expect(await close(number)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("тикет числа number:deaths закрывает книга метрик") });
+    expect((await ticket(s, number)).state).toBe("taken");
+  });
+
   it("строка истории close с исходом «сделано» несёт fact: слитый запрос, закрытые тикеты из ссылок, человек", async () => {
     const { s } = await shop();
     await apply(s);
