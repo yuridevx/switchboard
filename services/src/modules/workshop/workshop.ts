@@ -1157,7 +1157,8 @@ export const workshop: Module = {
         // снятая ссылка больше не держит и не служит основанием: её факт уходит с ней
         if (gone.length) {
           lines.push({ text: `снял ссылки: ${gone.join(", ")}`, sys: true });
-          also.push(["DELETE FROM facts WHERE n = ? AND link IN (SELECT value FROM json_each(?))", was.n, JSON.stringify(gone.map((l) => prOf(l) ?? l))]);
+          // только если правка прошла: при отказе «изменился» ссылка остаётся — и её факт с ней
+          also.push([`DELETE FROM facts WHERE n = ? AND link IN (SELECT value FROM json_each(?)) AND ${passed[0]}`, was.n, JSON.stringify(gone.map((l) => prOf(l) ?? l)), ...passed.slice(1)]);
         }
       }
 
