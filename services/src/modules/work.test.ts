@@ -1,4 +1,4 @@
-// Эталоны «Работы проекта» у проекта-мастерской: события служб. чьё: дизайн «Мастерская вместо фабрики» («Адресного тикета нет. То, что
+// Эталоны «Работы проекта» у проекта-мастерской: события служб и словарь документов (тикет pmx6r0757-806). чьё: дизайн «Мастерская вместо фабрики» («Адресного тикета нет. То, что
 // службы слали тикетом на позывной, идёт сообщением сессии; не должно потеряться — пост по ключу на доску»), тикет pmx6r0757-794.
 import { describe, expect, it, vi } from "vitest";
 import { fail, type Frame, ok, type ProjectSystem, type Reply, type SessionRow, type WsBoard, type WsTicket } from "@sb/protocol";
@@ -9,20 +9,21 @@ import { store } from "./files/contract.ts";
 const YURI = "~yuri@example.com", CS = "design@laptop";
 const ROLE = { title: "Ведущий", duties: "Разбирает события служб проекта", boards: ["events"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", pieces: ["team/roles/lead"] };
 const KINDS = [{ name: "design", title: "Дизайны", one: "дизайн" }];
+const PLACES = [{ path: "code", title: "Код" }], TAGS = [{ name: "process", title: "Процесс" }], ASKS = ["Что ждёт моего слова?"];
 /** Мастерская «site»: ведущий — хозяин доски событий; events — она. */
 const DEF = {
-  project: "site", events: "events", kinds: KINDS,
+  project: "site", events: "events", kinds: KINDS, places: PLACES, tags: TAGS, asks: ASKS,
   roles: { lead: ROLE },
   boards: { events: { title: "События служб", about: "Что сказали службы проекта", owner: "lead" }, human: { title: "Ждёт вас", about: "Вопросы человеку", owner: "human" } },
 };
 const session = (callsign: string, n: number): SessionRow => ({ callsign, serial: `s-00000000-0000-4000-8000-00000000000${n}`, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", project: "site" }, by: YURI, since: 1 });
 const LEAD = session("lead@laptop", 1), AUTHOR = session(CS, 2);
 
-/** Флот с проектом-мастерской «site» и применённым определением def. */
-async function shop(def: unknown = DEF, sessions: SessionRow[] = [LEAD, AUTHOR]): Promise<Stand> {
-  // виды документов проекта служба документов читает из применённого устава фабрики: он остаётся и после смены системы
-  const s = await factoryFleet({ text: JSON.stringify({ project: "site", posts: {}, on: [], kinds: KINDS, places: [], tags: [] }), sha: "c1" }, { CH_URL: "https://ch.test:8443/" });
-  expect(await s.ask("factory.apply", { project: "site", repo: "team/roles" })).toMatchObject({ ok: true });
+/** Флот с проектом-мастерской «site» и применённым определением def. factory — определение фабрики, применённое до переноса проекта
+ *  на мастерскую; нет его — проект родился мастерской. */
+async function shop(def: unknown = DEF, sessions: SessionRow[] = [LEAD, AUTHOR], factory?: unknown): Promise<Stand> {
+  const s = await factoryFleet({ text: factory ? JSON.stringify(factory) : "", sha: "c1" }, { CH_URL: "https://ch.test:8443/" });
+  if (factory) expect(await s.ask("factory.apply", { project: "site", repo: "team/roles" })).toMatchObject({ ok: true });
   const net = s.state.net;
   s.state.net = (url, init) => {
     const path = new URL(url).pathname;
@@ -154,5 +155,39 @@ describe("мастерская: доска событий в определен�
     s.state.net = (url, init) => (new URL(url).pathname === "/repos/team/roles/contents/workshop.json" ? Response.json({ content: Buffer.from(JSON.stringify({ ...DEF, events: "alarms" })).toString("base64"), encoding: "base64" }) : net(url, init));
     s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem, repo: "team/roles" }));
     expect(await s.ask("workshop.apply", { project: "site" })).toMatchObject({ ok: false, error: "bad_workshop", why: "events: доски alarms нет в boards" });
+  });
+});
+
+describe("словарь документов проекта — у системы, которая его ведёт", () => {
+  const dictionary = (s: Stand) => s.ask("work.dictionary", { project: "site" });
+  const put = async (s: Stand, doc: string, html: string) => {
+    const f = await store(s.env, s.fleet, `${doc}.html`, new TextEncoder().encode(html));
+    return s.ask("doc.store", { callsign: CS, doc, hash: f.hash, size: f.size, why: "версия" }, "klaptop");
+  };
+
+  it("проект родился мастерской: документ с видом и местом из её определения принят, с видом не из словаря — bad_page", async () => {
+    const s = await shop();
+    result(await put(s, "plan", PLAN.replace('name="doc-place" content=""', 'name="doc-place" content="code"')));
+    expect(await put(s, "rules", PLAN.replace('content="design"', 'content="rules"'))).toMatchObject({ ok: false, error: "bad_page", why: expect.stringContaining("вида rules в определении проекта нет: есть design") });
+  });
+
+  it("запрос чтения словаря отдаёт виды, места, теги и просьбы определения мастерской и system", async () => {
+    const s = await shop();
+    expect(result(await dictionary(s))).toEqual({ system: "workshop", kinds: KINDS, places: PLACES, tags: TAGS, asks: ASKS });
+  });
+
+  it("перенесённый проект: читается словарь мастерской; вернули фабрику — словарь её определения", async () => {
+    const old = { project: "site", posts: {}, on: [], kinds: [{ name: "note", title: "Заметки", one: "заметка" }], places: [], tags: [{ name: "old" }], asks: ["Старое"] };
+    const s = await shop(DEF, [LEAD, AUTHOR], old);
+    expect(result(await dictionary(s))).toMatchObject({ system: "workshop", kinds: KINDS, tags: TAGS, asks: ASKS });
+    s.state.projects = s.state.projects.map((p) => ({ ...p, system: "factory" as ProjectSystem }));
+    expect(result(await dictionary(s))).toEqual({ system: "factory", kinds: old.kinds, places: [], tags: old.tags, asks: old.asks });
+  });
+
+  it("определение у ведущей системы не применено: словарь пуст, отказа нет", async () => {
+    const s = await factoryFleet({ text: "", sha: "c1" });
+    expect(result(await dictionary(s))).toEqual({ system: "factory", kinds: [], places: [], tags: [], asks: [] });
+    s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem }));
+    expect(result(await dictionary(s))).toEqual({ system: "workshop", kinds: [], places: [], tags: [], asks: [] });
   });
 });

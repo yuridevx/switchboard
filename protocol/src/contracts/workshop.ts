@@ -43,8 +43,8 @@ export const NumberDef = z.strictObject({
   check: RuleCheck.optional(), goal: Goal, every: Term, board: Name.optional(),
 });
 export type NumberDef = z.infer<typeof NumberDef>;
-/** Определение мастерской проекта. Схема принимает всё; будильники, числа и подключения исполняют свои модули. kinds, places и tags —
- *  словарь памяти проекта: мастерская сверяет по нему только теги ролей. events — имя доски, на которую ложатся события служб проекта
+/** Определение мастерской проекта. Схема принимает всё; будильники, числа и подключения исполняют свои модули. kinds, places, tags и asks —
+ *  словарь документов проекта: его читают службы и страница входом работы проекта; мастерская сверяет по нему только теги ролей. events — имя доски, на которую ложатся события служб проекта
  *  (расхождение с закреплённым, очередь на слово, умерший вход аккаунта, комментарии к сайту без адресата): тикет по ключу, хозяина-роль
  *  доски будит новое на ней; не названа — такое событие остаётся строкой журнала. */
 export const WorkshopDef = z.strictObject({
@@ -55,6 +55,8 @@ export const WorkshopDef = z.strictObject({
   numbers: z.record(Name, NumberDef).default({}),
   connections: z.record(Name, ConnectionDef).default({}),
   kinds: z.array(KindDef).default([]), places: z.array(PlaceDef).default([]), tags: z.array(TagDef).default([]),
+  /** готовые просьбы человеку на экране «Документы» — той же формы, что у фабрики */
+  asks: z.array(z.string()).default([]),
 });
 export type WorkshopDef = z.infer<typeof WorkshopDef>;
 

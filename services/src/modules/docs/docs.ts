@@ -6,7 +6,7 @@
 // жизнь ещё надо свести, уходит фабрике событием правила входа fixed; исход проверки пишет тот, кто часть держит.
 // Сессии проекта служба отвечает, что та должна иметь по своим тегам (doc.session): закреплённое, скилы, индекс; что из этого
 // сессии уже дано, знает её компьютер.
-// Записи — объект на проект: документы с текстом последней версии, части, связи, журнал и версии (номер и хэш файла). Виды документов и места называет устав фабрики. Страница документа стоит на адресе проекта у службы сайтов: его
+// Записи — объект на проект: документы с текстом последней версии, части, связи, журнал и версии (номер и хэш файла). Виды документов, места и теги — словарь проекта: его называет определение системы, которая ведёт проект, и читается он входом работы проекта. Страница документа стоит на адресе проекта у службы сайтов: его
 // заводит эта служба, устав его не называет.
 import {
   ANSWER_MAX, CALL_MS, changedWhat, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
@@ -17,8 +17,8 @@ import { log, type Ctx, type Env, type Module, type Outside, changed, handle } f
 import { type Db, type Op, records } from "../../records.ts";
 import { cited as wordAt, line as history } from "../analytics/contract.ts";
 import { ensure, on } from "../clock/contract.ts";
-import { definition, worked } from "../factory/contract.ts";
-import { event, raise } from "../work/contract.ts";
+import { worked } from "../factory/contract.ts";
+import { dictionary, event, raise } from "../work/contract.ts";
 import { projectFor } from "../../project.ts";
 import { read } from "../files/contract.ts";
 import { dropPage, placePage, siteAt } from "../sites/contract.ts";
@@ -165,12 +165,12 @@ function linked(page: string, href: string): string | null {
   return path === "" || path.endsWith("/") ? `${path}index.html` : path;
 }
 
-/** Проект запроса, его устав и записи. */
+/** Проект запроса, его словарь документов и записи. */
 async function open(ctx: Ctx, named?: string) {
   const project = await projectFor(ctx, named);
-  const def = await definition(ctx.env, ctx.fleet, project.id);
+  const dict = await dictionary(ctx.env, ctx, ctx.fleet, project.id);
   await daily(ctx.env, ctx.fleet, project.id);
-  return { project, def, kinds: def?.kinds ?? [], places: def?.places ?? [], d: db(ctx.env, ctx.fleet, project.id) };
+  return { project, tags: dict.tags, kinds: dict.kinds, places: dict.places, d: db(ctx.env, ctx.fleet, project.id) };
 }
 
 /** Расстояние правки между именами: сколько знаков вставить, убрать или заменить. */
@@ -388,7 +388,7 @@ export const docs: Module = {
     handle(docStore, async (i, ctx) => {
       const sessions = await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии"), project = sessions.find((s) => s.callsign === i.callsign)?.spec.project;
       if (!project) throw new Refusal("no_project", `сессия ${i.callsign} без проекта: документ кладёт сессия проекта`);
-      const def = await definition(ctx.env, ctx.fleet, project), kinds = def?.kinds ?? [], places = def?.places ?? [];
+      const def = await dictionary(ctx.env, ctx, ctx.fleet, project), kinds = def.kinds, places = def.places;
       const d = db(ctx.env, ctx.fleet, project);
       await daily(ctx.env, ctx.fleet, project);
       const p = await pageAt(ctx.env, ctx.fleet, i.hash);
@@ -396,8 +396,8 @@ export const docs: Module = {
       const head = headOf(p);
       if (!head) throw new Refusal("bad_page", `в шапке файла не хватает полей: нужны <title>, <meta name="description">, <meta name="${HEAD.place}"> и <meta name="${HEAD.kind}">`);
       const kind = kinds.find((k) => k.name === head.kind);
-      if (!kind) throw new Refusal("bad_page", `вида ${head.kind} в уставе фабрики нет: есть ${kinds.map((k) => k.name).join(", ") || "ни одного"}`);
-      if (head.place && !places.some((x) => x.path === head.place)) throw new Refusal("bad_page", `места ${head.place} в уставе фабрики нет: места называет поле places`);
+      if (!kind) throw new Refusal("bad_page", `вида ${head.kind} в определении проекта нет: есть ${kinds.map((k) => k.name).join(", ") || "ни одного"}`);
+      if (head.place && !places.some((x) => x.path === head.place)) throw new Refusal("bad_page", `места ${head.place} в определении проекта нет: места называет поле places`);
 
       const b = await book(d), was = b.docs.find((r) => r.id === i.doc), mine = b.parts.filter((x) => x.doc === i.doc);
       // основание — версия, с которой сессия взяла файл: документ с тех пор ушёл вперёд — версия затёрла бы чужую правку
@@ -485,7 +485,7 @@ export const docs: Module = {
       // связи: части других документов, которые страница показывает, и документы, места и код, на которые она ссылается
       const page = `${i.doc}.html`, pages = new Map(b.docs.map((r) => [r.page, r.id]));
       const to = [...new Set([...p.to.filter((x) => /^(page|at|repo)\//.test(x)).map((x) => x.replace(/\/+$/, "")), ...p.href.flatMap((h) => { const f = linked(page, h), id = f ? pages.get(f) : undefined; return id && id !== i.doc ? [`page/${id}`] : []; })])];
-      const tags = (p.meta.keywords ?? "").split(",").map((x) => x.trim()).filter(Boolean), dict = new Set((def?.tags ?? []).map((t) => t.name));
+      const tags = (p.meta.keywords ?? "").split(",").map((x) => x.trim()).filter(Boolean), dict = new Set(def.tags.map((t) => t.name));
       // что после этой версии ждёт слова человека: новое без его слова и прежние предложения, которые он этим словом не закрепил
       const asks = (said ? again.filter((x) => !(i.yes ?? []).includes(x.id)) : [...born, ...again]).map((x) => x.id);
       // версия тронула ждущее слова: среди ждущих есть новая секция или секция с новыми словами — это читают правила-проверки с asks
@@ -546,8 +546,8 @@ export const docs: Module = {
     }),
 
     handle(docSession, async (i, ctx) => {
-      const { project, def, kinds, places, d } = await open(ctx, i.project);
-      const b = await book(d), dict = def?.tags ?? [], known = new Set(dict.map((t) => t.name));
+      const { project, tags: dict, kinds, places, d } = await open(ctx, i.project);
+      const b = await book(d), known = new Set(dict.map((t) => t.name));
       const mine = (i.tags ?? []).filter((t) => known.has(t)), unknown = (i.tags ?? []).filter((t) => !known.has(t));
       const tagsOf = (r: DocRow) => (r.tags ? (JSON.parse(r.tags) as string[]) : []), kindOfDoc = (r: DocRow) => kinds.find((k) => k.name === r.kind);
       // кто положил последнюю версию документа: по автору компьютер сессии не шлёт сессии её собственные изменения
