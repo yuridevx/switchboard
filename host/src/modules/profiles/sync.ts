@@ -56,7 +56,7 @@ export async function unsent(git: Git, clone: string): Promise<{ files: string[]
   return { files, commits: await lines("git log", ["log", "--oneline", "@{u}..HEAD"]) };
 }
 
-/** Одно сведение: коммит всего клона, затем общая сеть; нет клона — клон. Идёт слияние — его сводит сессия, клон не трогаем: git add завершил бы слияние с метками. token — запрос к github. */
+/** Одно сведение: коммит всего клона, затем общая сеть; нет клона — клон. Индекс клона расходится с веткой до коммита — отказ, клон не трогаем. Идёт слияние — его сводит сессия, клон не трогаем: git add завершил бы слияние с метками. token — запрос к github. */
 export async function syncRepo(git: Git, repo: string, clone: string, machine: string, token: () => Promise<string>, note: (why: string) => void): Promise<RepoState> {
   const run = async (op: string, cwd: string, args: string[], env: Record<string, string> = {}) => {
     // коммит сведения и коммит слияния подписывает машина: на машине без имени и почты git коммит иначе не проходит
@@ -83,6 +83,10 @@ export async function syncRepo(git: Git, repo: string, clone: string, machine: s
       return { state: "ok" };
     }
     if (existsSync(join(clone, ".git", "MERGE_HEAD"))) return await conflict();
+    // индекс расходится с веткой до нашего add: ветку клона сдвинули мимо сведения (коммит из второй рабочей копии клона) и дерево отстало,
+    // либо кто-то сделал git add сам. Коммит всего клона сейчас записал бы старые файлы поверх чужого коммита — клон не трогаем
+    const staged = (await run("git diff-index", clone, ["diff-index", "--cached", "--name-only", "HEAD"])).out.split("\n").filter(Boolean);
+    if (staged.length) throw new Stuck("git diff-index", `ветка клона сдвинута не сведением, рабочее дерево отстало — либо в индексе чужой git add: ${staged.slice(0, 10).join(", ")}${staged.length > 10 ? ` и ещё ${staged.length - 10}` : ""}. Сверь git status в клоне: отставшее дерево без своих правок возвращает git reset --hard HEAD`);
     await run("git add", clone, ["add", "-A"]);
     if ((await run("", clone, ["diff", "--cached", "--quiet"])).code !== 0) await run("git commit", clone, ["commit", "-m", `сведение: ${machine} ${new Date().toTimeString().slice(0, 5)}`]);
     const env = await pass();

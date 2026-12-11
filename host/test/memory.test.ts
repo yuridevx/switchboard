@@ -101,7 +101,7 @@ describe("память флота: один старт, запись по мод
     await proc.point("PostToolUse", fresh);
     expect(trail()).toMatchObject([{ level: "info", callsign: CS, model: OPUS, piece: GAME, record: "new-note", op: "write" }]);
     await until(() => git.length > before, "сведение после записи");
-    expect(git[before]![0]).toBe("add");
+    expect(git[before]![0]).toBe("diff-index");
   });
 
   // эталон 5 — чьё: слово пользователя 19 нояб.; ответ на смену модели — чьё: код

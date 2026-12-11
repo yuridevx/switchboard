@@ -214,7 +214,7 @@ describe("план v2: сведение кусочков", () => {
     const { calls, git } = fakeGit();
     const state = await syncRepo(git, "team/kit", cloneAt(), "laptop", async () => "секрет-токен", () => {});
     expect(state.state).toBe("ok");
-    expect(calls.map((c) => c.args[0])).toEqual(["add", "diff", "commit", "rev-parse", "pull", "rev-parse", "push"]);
+    expect(calls.map((c) => c.args[0])).toEqual(["diff-index", "add", "diff", "commit", "rev-parse", "pull", "rev-parse", "push"]);
     expect(calls.find((c) => c.args[0] === "commit")!.args.join(" ")).toContain("сведение: laptop");
     expect(JSON.stringify(calls.map((c) => c.args))).not.toContain("секрет-токен");
     // факт прода: на машине без имени и почты git коммит падал «Author identity unknown» — автора ставит сведение
@@ -239,6 +239,31 @@ describe("план v2: сведение кусочков", () => {
     expect(pushed).toMatchObject({ state: "error", op: "git push", error: expect.stringContaining("rejected") });
     const noToken = await syncRepo(fakeGit().git, "team/kit", cloneAt(), "laptop", async () => { throw new Error("приложение не установлено"); }, () => {});
     expect(noToken).toMatchObject({ state: "error", op: "github.token", error: expect.stringContaining("не установлено") });
+  });
+
+  // чьё: факт 11 дек. — вторая рабочая копия клона машины на той же ветке: её коммит двигал ветку, сведение записывало отставшее дерево
+  // поверх него (откат двух правок в репозитории профилей, от имени машины)
+  it("ветку клона сдвинул коммит из второй рабочей копии: сведение отказывает словом, отката в общем репозитории нет; своя правка без этого уходит как прежде", async () => {
+    const { syncRepo, gitWithin } = await import("../src/modules/profiles/sync.ts");
+    const g = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const root = mkdtempSync(join(tmpdir(), "sb2-moved-")), origin = join(root, "kit.git"), clone = join(root, "team__kit"), second = join(root, "second");
+    g(root, "init", "--bare", origin);
+    g(root, "clone", origin, clone);
+    writeFileSync(join(clone, "check.mjs"), "старое");
+    g(clone, "add", "-A"); g(clone, "commit", "-m", "первый"); g(clone, "push", "-u", "origin", "HEAD");
+    const git = gitWithin((await import("../src/core/clock.ts")).realClock, 30_000);
+    const sync = () => syncRepo(git, "team/kit", clone, "laptop", async () => "t", () => {});
+    // своя правка в клоне — обычное сведение
+    writeFileSync(join(clone, "note.md"), "своё");
+    expect(await sync()).toMatchObject({ state: "ok" });
+    // коммит из второй рабочей копии на той же ветке: ветка сдвинута, дерево клона отстало
+    g(clone, "worktree", "add", "-f", second, g(clone, "branch", "--show-current").trim());
+    writeFileSync(join(second, "check.mjs"), "новое");
+    g(second, "commit", "-am", "правка проверки");
+    const head = g(clone, "rev-parse", "HEAD").trim();
+    expect(await sync()).toMatchObject({ state: "error", op: "git diff-index", error: expect.stringContaining("ветка клона сдвинута не сведением") });
+    expect(g(clone, "rev-parse", "HEAD").trim()).toBe(head);
+    expect(g(clone, "show", "HEAD:check.mjs")).toBe("новое");
   });
 
   const withRepos = async (clones: string[], git = fakeGit()) => {
@@ -356,7 +381,7 @@ describe("план v2: сведение кусочков", () => {
     const before = git.calls.length;
     await proc.point("PostToolUse", { tool_name: "Write", tool_input: { file_path: join(home, "profiles", "team__kit", "base", "memory", "note.md") } });
     await until(() => git.calls.length > before, "сведение после записи");
-    expect(git.calls.slice(before)[0]!.args[0]).toBe("add");
+    expect(git.calls.slice(before)[0]!.args[0]).toBe("diff-index");
   });
 });
 
