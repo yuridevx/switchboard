@@ -20,5 +20,6 @@ export * from "./contracts/proxy.ts";
 export * from "./contracts/factory.ts";
 export * from "./contracts/workshop.ts";
 export * from "./contracts/book.ts";
+export * from "./contracts/work.ts";
 export * from "./contracts/docs.ts";
 export * from "./contracts/memory.ts";

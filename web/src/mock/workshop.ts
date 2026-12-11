@@ -112,7 +112,7 @@ export function workshopHandlers(c: MockCtx): H {
       fleet: { kind: "clickhouse", url: "https://fleet.ch.example:8443", user: "arena_history", key: "arena-fleet" },
       stats: { kind: "clickhouse", url: "https://stats.ch.example:8443", user: "stats_r", key: "arena-stats" },
     },
-    kinds: [], places: [], tags: [],
+    kinds: [], places: [], tags: [], asks: [],
   };
   /** Снимки книги: значение, минут назад, вне цели; у route-xp мера после снимка не ответила — база stats молчит. */
   const SNAP: Record<string, { value: number; min: number; out?: true; ticket?: number; silent?: number }> = {
