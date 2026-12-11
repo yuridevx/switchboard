@@ -83,7 +83,7 @@ async function machine(): Promise<Stand> {
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
   h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [], system: "factory" });
-  h["memory.pushed"] = () => ({});
+  h["memory.pushed"] = () => ({ sites: [] });
   await st.kernel.start();
   stands.push(st);
   return st;

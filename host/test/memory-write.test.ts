@@ -17,8 +17,11 @@ import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { callEnd, signal, stand, until, type Stand } from "../stand/index.ts";
 
 const stands: Stand[] = [];
+/** сайты, которым двойник службы уже дал адрес */
+const sited = new Set<string>();
 afterEach(async () => {
   for (const s of stands.splice(0)) await s.stop();
+  sited.clear();
   vi.unstubAllEnvs();
 });
 
@@ -80,7 +83,8 @@ async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Pr
   h["work.dictionary"] = (f: any) => (f.project === "shop" ? { ...SHOP, system: "workshop" } : { ...EMPTY, system: "factory" });
   h["memory.pushed"] = (f: any) => {
     for (const s of stands) s.link.deliver({ type: "changed", what: `memory/${f.repo}` });
-    return {};
+    // служба даёт адрес тронутому сайту: первый коммит в папку — адрес новый
+    return { sites: f.sites.filter((x: any) => !x.gone).map((x: any) => ({ name: x.name, url: `https://${x.name}-secret.sites.test/`, ...(sited.has(x.name) ? {} : (sited.add(x.name), { fresh: true })) })) };
   };
   await st.kernel.start();
   stands.push(st);
@@ -133,7 +137,7 @@ describe("запись сессии уходит в ветку и приходи
     expect(sh(remote, "log", "-1", "--format=%an: %s", "main")).toBe(`${a.cs}: ${a.cs}: stand`);
     // службе — сигнал о коммите с исходом проверки
     expect(laptop.services.of("memory.pushed")).toHaveLength(1);
-    expect(laptop.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: tip(), base: was, project: "site", by: a.cs, paths: ["site/memory/stand.md"], fixed: [], dropped: [], asked: [], broken: [] });
+    expect(laptop.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: tip(), base: was, project: "site", by: a.cs, paths: ["site/memory/stand.md"], records: [{ path: "site/memory/stand.md", name: "stand", kind: "fact" }], sites: [], fixed: [], dropped: [], asked: [], broken: [] });
     // B на другой машине получает ветку по кадру службы: запись — разницей по её тегу
     await until(() => b.told("changed", { at: tip() }).length === 1, "B получила правки");
     expect(b.told("changed")[0]).toMatchObject({ from: was, told: true });
@@ -235,6 +239,20 @@ describe("судья записи: кто вправе писать и слов�
     expect(inBranch("site/sites/shop/index.html")).toContain("Магазин");
     expect(inBranch("site/memory/ports.md")).toBe(PORTS.trimEnd());
     expect(sh(remote, "rev-list", "--count", `${was}..main`)).toBe("1");
+    // сигнал называет тронутый сайт папки проекта; адрес, который служба выдала впервые, приходит автору строкой
+    expect(st.services.of("memory.pushed").at(-1)).toMatchObject({ sites: [{ name: "shop" }], records: [] });
+    await until(() => a.letters().length === 2, "адрес сайта у автора");
+    expect(a.letters()[1]).toMatch(/Запись памяти принята \([0-9a-f]{8}\)\.\nсайт shop: https:\/\/shop-secret\.sites\.test\//);
+    // следующий коммит в тот же сайт: адрес прежний — сообщения автору нет; папка убрана — сигнал говорит gone
+    a.edit("site/sites/shop/index.html", "<!doctype html><title>Магазин</title><p>страница 2</p>");
+    await written(a, "sent", 2);
+    rmSync(join(a.dir, "site", "sites", "shop"), { recursive: true });
+    a.edit("site/sites/cafe/index.html", "<!doctype html><title>Кафе</title><p>страница</p>");
+    await written(a, "sent", 3);
+    expect(st.services.of("memory.pushed").at(-1)!.sites).toEqual([{ name: "cafe" }, { name: "shop", gone: true }]);
+    // прежний адрес автору не повторялся: третье сообщение — о новом сайте
+    await until(() => a.letters().length === 3, "адрес второго сайта у автора");
+    expect(a.letters()[2]).toContain("сайт cafe: https://cafe-secret.sites.test/");
   });
 
   it("закреплённая секция изменена без слова — отказ, в ветке прежний текст; слово названо инструментом в ходе с сообщением человека — принято, в коммите его слова дословно", async () => {

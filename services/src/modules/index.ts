@@ -13,6 +13,7 @@ export { github } from "./github/github.ts";
 export { githubHook, hook, hooks } from "./hooks/hooks.ts";
 export { keys } from "./keys/keys.ts";
 export { ledger } from "./ledger/ledger.ts";
+export { memory } from "./memory/memory.ts";
 export { mcp } from "./mcp/mcp.ts";
 export { obs } from "./obs/obs.ts";
 export { prefs } from "./prefs/prefs.ts";

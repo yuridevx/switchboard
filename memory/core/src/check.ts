@@ -13,6 +13,8 @@ export type { Note };
 
 /** Очередь на слово человека: ждущих секций в папке не больше, чем он закрепил за неделю, и не меньше этого числа. */
 const QUEUE_MIN = 8;
+/** Предел очереди на слово человека: сколько секций он закрепил за неделю, но не меньше QUEUE_MIN. */
+export const queueMax = (agreed: number): number => Math.max(QUEUE_MIN, agreed);
 
 /** Принятое слово человека: кто сказал и что. Сверено до вызова: ядро ему верит. */
 export type Word = { who: string; words: string };
@@ -144,7 +146,7 @@ export function check(w: Write): Verdict {
   // очередь на слово — по силам человека: запись, которая сама добавила ждущую секцию сверх предела, узнаёт об этом.
   // Это свойство папки, а не записи: считаются ждущие секции всех записей
   if (added.length) {
-    const waits = all.reduce((n, r) => n + parse(r.text).sections.filter((s) => s.state === "ask").length, 0), max = Math.max(QUEUE_MIN, w.agreed ?? 0);
+    const waits = all.reduce((n, r) => n + parse(r.text).sections.filter((s) => s.state === "ask").length, 0), max = queueMax(w.agreed ?? 0);
     if (waits > max) notes.push({ sign: "очередь", path: records.find((r) => r.rec.sections.includes(added[0]!))!.path, text: `слова человека в проекте ждут ${waits} секций при пределе ${max} (за неделю он закрепил ${w.agreed ?? 0}): столько он не разберёт. На слово неси цель и границы — то, что решает он; из новых секций этой записи (${added.map((s) => `«${s.title}»`).join(", ")}) оставь рабочими остальные: сними с них знак 🟡` });
   }
   // слово человека принято: целиком закреплённая запись с новыми словами — закреплена заново, без записи или пометки — снята

@@ -220,19 +220,32 @@ export async function placePage(env: Env, fleet: string, i: { name: string; proj
 }
 
 /** Дать адрес сайту из git — вход для соседней службы: имя сайта, его проект, репозиторий и папки, из которых сайту разрешено читать
- *  (файл ищется в них по порядку). Адреса ещё нет — выдаётся, с секретом; есть — остаётся прежним, запись получает названный источник.
+ *  (файл ищется в них по порядку). Адреса ещё нет — выдаётся, с секретом (fresh); есть — остаётся прежним, запись получает названный источник.
+ *  by — автор последнего коммита сайта: ему идут комментарии человека к страницам, как сессии, выложившей сайт папкой.
  *  Имя сайта записей проекта (docs-проект) отдаёт страницы записей из memory/, любое другое — файлы папки sites/<имя>. Ответ — адрес. */
-export async function gitSite(env: Env, fleet: string, i: { name: string; project: string; repo: string; folders: string[] }): Promise<string> {
+export async function gitSite(env: Env, fleet: string, i: { name: string; project: string; repo: string; folders: string[]; by?: string }): Promise<{ url: string; fresh: boolean }> {
   const host = tail(env), db = names(env, fleet), git = { repo: i.repo, folders: i.folders };
   await db.run("INSERT INTO sites (name, label) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", i.name, `${i.name}-${secret()}`);
   const { label } = (await db.first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name))!;
   const was = await (await env.FILES.get(siteKey(label)))?.json<Site>();
   // имя сайта общее на флот: занятое сайтом другого проекта (или сайтом без проекта) запрос адреса не переводит на свой проект и источник
   if (was && was.project !== i.project) throw new Refusal("not_owner", `имя ${i.name} занято сайтом ${was.project ? `проекта ${was.project}` : `сессии ${was.callsign}`}: его проект и источник запрос адреса не меняет — назовите сайт другим именем`);
-  // источник тот же — запись не трогается: адрес спрашивают чаще, чем меняется папка проекта
-  if (!was || JSON.stringify(was.git) !== JSON.stringify(git))
-    await amend(env, label, (site) => { site.git = git; site.project = i.project; }, { fleet, name: i.name, callsign: "", project: i.project, comments: true, marks: false, files: {}, git });
-  return `https://${label}${host}/`;
+  // источник и автор те же — запись не трогается: адрес спрашивают чаще, чем меняется папка проекта
+  if (!was || JSON.stringify(was.git) !== JSON.stringify(git) || (i.by !== undefined && was.callsign !== i.by))
+    await amend(env, label, (site) => { site.git = git; site.project = i.project; if (i.by !== undefined) site.callsign = i.by; }, { fleet, name: i.name, callsign: i.by ?? "", project: i.project, comments: true, marks: false, files: {}, git });
+  return { url: `https://${label}${host}/`, fresh: !was };
+}
+
+/** Снять адрес сайта из git — вход для соседней службы: папки сайта в ветке больше нет. Адрес перестаёт отвечать, база сайта стирается,
+ *  имя свободно. Сайта нет, он другого проекта или выложен папкой, а не из git, — не трогается. Ответ — снят ли. */
+export async function dropGitSite(env: Env, fleet: string, i: { name: string; project: string }): Promise<boolean> {
+  const row = await names(env, fleet).first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name);
+  const s = row && (await (await env.FILES.get(siteKey(row.label)))?.json<Site>());
+  if (!row || !s?.git || s.project !== i.project) return false;
+  await env.FILES.delete(siteKey(row.label));
+  await base(env, s, row.label).wipe();
+  await names(env, fleet).run("DELETE FROM sites WHERE name = ?", i.name);
+  return true;
 }
 
 /** Файл сайта из git по пути запроса: байты и, если это запись проекта, её имя. Сайт записей: <место>/<имя>.html и .md — файл записи
@@ -424,10 +437,11 @@ export const sites: Module = {
     }),
 
     handle(siteGet, async (i, ctx) => {
-      // сайт из git выкладки не ждёт: адрес выдаётся при запросе — для спросившего это чтение: адрес сайта есть, как только есть его папка. Сайт записей проекта называет проект именем, сайт из папки
-      // sites/<имя> — полем project. Папки — по записи проекта (поле repo) на момент запроса: сменился адрес папки — запись сайта тоже
-      const project = i.name.startsWith(DOCS_SITE) ? i.name.slice(DOCS_SITE.length) : i.project;
-      // проект запроса — только свой: по нему сайт получает источник в git, а сессии проекта — его базу и удаление
+      // сайт записей проекта (docs-<проект>) выкладки не ждёт: адрес выдаётся при запросе — для спросившего это чтение. Папки — по записи
+      // проекта (поле repo) на момент запроса: сменился адрес папки — запись сайта тоже. Сайту из папки sites/<имя> адрес даёт сигнал
+      // о коммите в неё (служба памяти проекта): здесь его запись только читается
+      const project = i.name.startsWith(DOCS_SITE) ? i.name.slice(DOCS_SITE.length) : undefined;
+      // проект запроса — только свой: по нему сайт получает источник в git
       const at = project ? home((await member(ctx, project)).repo ?? "") : null;
       // файл ищется сначала в папке проекта, потом в общей папке флота
       if (at) await gitSite(ctx.env, ctx.fleet, { name: i.name, project: project!, repo: at.repo, folders: [...at.roots.filter((r) => r !== FLEET), FLEET] });
