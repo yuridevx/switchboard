@@ -35,14 +35,16 @@ code { font-family: ui-monospace, monospace; font-size: .92em; } a { color: inhe
 table { border-collapse: collapse; } td, th { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
 details.work { margin: 0 0 20px; color: var(--muted); } details.work > summary { cursor: pointer; margin-bottom: 10px; }
 details.work[open] { color: var(--fg); }
-.sb-framed header, .sb-thumb header p, .sb-thumb details.work { display: none; }
+.lead { margin: 0 0 20px; } .lead > :last-child { margin-bottom: 0; }
+.sb-framed header, .sb-thumb header p, .sb-thumb details.work, .sb-thumb .lead, .sb-only .lead { display: none; }
 `;
 
 /** Тело секции в HTML: текст — markdown, рисунки — как в файле. */
 const body = (text: string) => pieces(text).map((p) => (typeof p === "string" ? (p.trim() ? (marked.parse(p, { async: false }) as string) : "") : p.src + "\n")).join("");
 
-/** Страница записи из текста её файла. Секции со знаком (🟡 ждёт слова, 🔒 закреплена) — блоки страницы по порядку файла; рабочий текст —
- *  ниже и свёрнут: человек смотрит то, что решает он. У записи без секций со знаком рабочий текст и есть страница — он развёрнут.
+/** Страница записи из текста её файла. Секции со знаком (🟡 ждёт слова, 🔒 закреплена) — блоки страницы по порядку файла; над ними —
+ *  начало записи до первой секции, открытым: общая схема стоит сверху. Рабочие секции — ниже и свёрнуты: человек смотрит то, что решает он.
+ *  В карточке одной секции и в миниатюре начала нет. У записи без секций со знаком рабочий текст и есть страница — он развёрнут.
  *  Запись, закреплённая целиком, — один блок с именем записи. name — имя записи из её пути: заголовок, когда шапка его не называет. */
 export function page(text: string, name: string): Page {
   const rec = parse(text), title = rec.head?.name || name;
@@ -51,24 +53,28 @@ export function page(text: string, name: string): Page {
   });
   const block = (s: Section, id: string, inner: string) => `<section data-block data-part="${esc(id)}" id="${esc(id)}">\n<h2>${esc(s.title)}</h2>\n${inner}</section>\n`;
   const parts: PagePart[] = [];
-  let blocks = "", work = "";
+  let blocks = "", work = "", lead = "";
   if (rec.head?.whole) {
     // закреплена целиком: одна часть — вся запись под своим именем; заголовки секций внутри неё — её текст
     const whole = fixed(text)[0]!;
     parts.push(part(whole, name));
     blocks = block({ ...whole, title }, name, body(whole.body));
   } else {
-    work = body(rec.lead.body);
+    lead = body(rec.lead.body);
     for (const s of rec.sections) {
       // секция со знаком без имени частью не станет: панели не по чему её спросить — такую запись не пускает проверка записи
       if (s.state !== "work" && s.name) { parts.push(part(s, s.name)); blocks += block(s, s.name, body(s.body)); }
       else work += `<h2${s.name ? ` id="${esc(s.name)}"` : ""}>${esc(s.title)}</h2>\n${body(s.body)}`;
     }
   }
+  // начало записи — общая схема и вводное — стоит над секциями открытым: сверху общее, ниже детали. Частью оно не становится:
+  // блока панели и имени части у него нет. У записи без секций со знаком начало — часть её текста, как и было
+  const above = lead && blocks ? `<div class="lead">\n${lead}</div>\n` : "";
+  if (!above) work = lead + work;
   const below = !work ? "" : blocks ? `<details class="work">\n<summary>Рабочий текст</summary>\n${work}</details>\n` : work;
   const about = rec.head?.description ? `<p>${esc(rec.head.description)}</p>` : "";
   // данные частей — в форме, которую панель ждёт от ответа о частях: строки с именем записи и own — запись самой страницы
   const data = !parts.length ? "" : `<script type="application/json" id="sb-parts">${JSON.stringify({ own: name, rows: parts.map((p) => ({ ...p, doc: name, docTitle: title })) }).replace(/</g, "\\u003c")}</script>\n`;
-  const html = `<!doctype html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${esc(title)}</title>\n<style>${STYLE}</style>\n</head>\n<body>\n<header><h1>${esc(title)}</h1>${about}</header>\n${blocks}${below}${data}</body>\n</html>\n`;
+  const html = `<!doctype html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${esc(title)}</title>\n<style>${STYLE}</style>\n</head>\n<body>\n<header><h1>${esc(title)}</h1>${about}</header>\n${above}${blocks}${below}${data}</body>\n</html>\n`;
   return { title, html, parts };
 }
