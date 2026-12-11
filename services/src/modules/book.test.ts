@@ -357,6 +357,22 @@ describe("книга метрик: числа — условия побудки 
     expect((await board(s)).tickets.map((t) => t.id)).toEqual(["site-w1"]);
   });
 
+  // чьё: находка совета о выкладке на прод 11 дек. — взятие с пояснением пишет «взял — …»: такой тикет считался нетронутым
+  it("тикет числа взяли с пояснением и отдали; число вернулось в цель — «сделано», а не «ложная тревога»", async () => {
+    const { s, base } = await shop();
+    s.state.sessions = [worker];
+    let value = 8.6;
+    base.answer = () => rows([value, 43, 5]);
+    await apply(s);
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    expect(await s.ask("board.do", { do: "take", ticket: "site-w1", line: "смотрю арену" }, "klaptop", "fight@laptop")).toMatchObject({ ok: true });
+    expect(await s.ask("board.do", { do: "give", ticket: "site-w1", line: "поднял порог уворота, жду снимка" }, "klaptop", "fight@laptop")).toMatchObject({ ok: true });
+    value = 6;
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    expect(await ticket(s, "site-w1")).toMatchObject({ state: "closed", outcome: "done" });
+  });
+
   it("тикет числа взят работником роли; число вернулось в цель — работника будит строка о закрытии с номером тикета, в истории флота побудка с источником book", async () => {
     const { s, base } = await shop();
     const CH = "https://ch.fleet:8443/";
