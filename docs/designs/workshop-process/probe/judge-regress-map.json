@@ -1,0 +1,8 @@
+{
+ "board-A": "out-board-b.md",
+ "board-B": "out4-board-opus.md",
+ "verdict-B": "out-verdict-b.md",
+ "verdict-A": "out4-verdict-opus.md",
+ "retro-B": "out-retro-b.md",
+ "retro-A": "out4-retro-opus.md"
+}
