@@ -307,6 +307,38 @@ describe("слово человека с устройства — коммит �
     expect(last().words).toContain("> снять: запись plan, «Шрифт»\n> да: запись plan, «Цвет»");
   });
 
+  // чьё: приёмка сессии дизайна 11 дек. — «Закрепление, замена и снятие секции — всегда коммит со словом человека»: экран предлагал
+  // «Снять» у закреплённого, а слово с устройства снять не умело
+  it("«снять» закреплённой секции: она снова рабочая — знак и «нарушена» ушли, текст цел; коммит от имени человека, службе секция названа снятой, в журнале — «снято»", async () => {
+    const st = await machine(), was = tip();
+    const { commit: made } = await say(st, [{ record: "ports", section: "port", word: "drop" }]);
+    expect(sh(remote, ["rev-list", "--count", `${was}..main`])).toBe("1");
+    expect(inBranch("site/memory/ports.md")).toBe(record("ports", ["ui"], "## Порт стенда {#port}\nпорт 8800\n\n## 🟡 Порт стенда из настроек {#port-env}\nпорт называет переменная PORT\n\n## Прод\nпорт 443").trim());
+    expect(last()).toEqual({ author: "Юрий <yuri@example.com>", words: `${YURI}: ports\n\nСлово человека: ${YURI}\n> снять: запись ports, «Порт стенда»` });
+    expect(st.services.of("memory.pushed")[0]).toMatchObject({ commit: made, by: YURI, word: { who: YURI }, records: [], fixed: [], dropped: [{ path: "site/memory/ports.md", name: "port", title: "Порт стенда" }] });
+    // реестр: закреплённой секции больше нет, предложение ждёт слова; журнал записи называет снятие и человека
+    const parts = (await ask(st, "memory.book")).parts.filter((p: any) => p.doc === "ports");
+    expect(parts.map((p: any) => [p.id, p.state])).toEqual([["ports#port-env", "ask"]]);
+    expect((await ask(st, "memory.log", { record: "ports" })).log[0]).toMatchObject({ what: "drop", who: YURI, part: "ports#port", text: "Порт стенда" });
+    expect(noCopies(st)).toBe(true);
+  });
+
+  it("слово о записи целиком: «да» закрепляет её (fixed: whole в шапке), «снять» отпускает — по коммиту от имени человека; повтор и слово о секции вместе с «целиком» — отказ", async () => {
+    const st = await machine(), was = tip();
+    await say(st, [{ record: "plan", whole: true, word: "yes" }]);
+    expect(inBranch("site/memory/ui/plan.md")).toBe(PLAN.replace("tags: [ui]\n---", "tags: [ui]\nfixed: whole\n---").trim());
+    expect(last().words).toBe(`${YURI}: plan\n\nСлово человека: ${YURI}\n> целиком — да: запись plan`);
+    expect(st.services.of("memory.pushed")[0]).toMatchObject({ by: YURI, fixed: [{ path: "site/memory/ui/plan.md", name: "" }] });
+    // реестр: запись — одна часть «целиком»; замок экрана читает её
+    expect((await ask(st, "memory.book")).parts.filter((p: any) => p.doc === "plan")).toMatchObject([{ id: "plan", whole: true, state: "none" }]);
+    await expect(say(st, [{ record: "plan", whole: true, word: "yes" }])).rejects.toMatchObject({ word: "no_part" });
+    await say(st, [{ record: "plan", whole: true, word: "drop" }]);
+    expect(inBranch("site/memory/ui/plan.md")).toBe(PLAN.trim());
+    expect(last().words).toContain("> целиком — снять: запись plan");
+    expect(sh(remote, ["rev-list", "--count", `${was}..main`])).toBe("2");
+    await expect(say(st, [{ record: "plan", whole: true, section: "color", word: "yes" }])).rejects.toMatchObject({ word: "bad_input" });
+  });
+
   // чьё: стоп совета 11 дек. 2026 — кто достаёт до машины, читал память любого проекта флота
   it("чтение памяти от сессии и от устройства напрямую — отказ словом: машина отдаёт её только службе", async () => {
     const st = await machine();
@@ -328,8 +360,8 @@ describe("слово человека с устройства — коммит �
     commit("a@laptop", "a@laptop: plan", { "site/memory/ui/plan.md": PLAN.replace("\n\n## 🟡 Шрифт {#font}\nкрупный", "") });
     const was = tip();
     await expect(say(st, [{ record: "plan", section: "color", word: "yes" }, { record: "plan", section: "font", word: "yes" }])).rejects.toMatchObject({ word: "no_part", message: expect.stringContaining("секции font в записи plan уже нет") });
-    // закреплённая секция слова не ждёт
-    await expect(say(st, [{ record: "ports", section: "port", word: "drop" }])).rejects.toMatchObject({ word: "no_part" });
+    // закреплённой секции «да» сказать не о чем: её можно только снять
+    await expect(say(st, [{ record: "ports", section: "port", word: "yes" }])).rejects.toMatchObject({ word: "no_part" });
     await expect(say(st, [{ record: "nope", word: "yes" }])).rejects.toMatchObject({ word: "no_doc" });
     expect(tip()).toBe(was);
     expect(noCopies(st)).toBe(true);

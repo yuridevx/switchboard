@@ -10,8 +10,8 @@ import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
 /** Секция со знаком: ask — ждёт слова (🟡), fixed — закреплена (🔒). pic — рисунок секции, lines — её короткие строки. */
-type Section = { name: string; title: string; state: "ask" | "fixed"; held?: MemoryPart["held"]; pic?: string; lines: string[]; by: string; at: number; words?: string; commit: string };
-type Record_ = { name: string; place: string; kind: string; about: string; tags: string[]; shared?: boolean; work: string; sections: Section[]; commits: string[]; at: number };
+type Section = { name: string; title: string; /** work — рабочая: знака нет, в реестр частью не идёт */ state: "ask" | "fixed" | "work"; held?: MemoryPart["held"]; pic?: string; lines: string[]; by: string; at: number; words?: string; commit: string };
+type Record_ = { name: string; place: string; kind: string; about: string; tags: string[]; shared?: boolean; /** закреплена целиком: кто и когда */ whole?: { by: string; at: number }; work: string; sections: Section[]; commits: string[]; at: number };
 type Repo = { commit: string; records: Record_[]; log: (LogEntry & { shared?: boolean })[] };
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -96,12 +96,12 @@ export function memoryMock(c: MockCtx, o: { down?: boolean } = {}): { handlers: 
   const find = (g: Repo, name: string, shared?: boolean) => g.records.find((r) => r.name === name && !!r.shared === !!shared);
   /** Файл записи текстом — то, что читает сессия. */
   const md = (r: Record_) => [
-    `---\nname: ${r.name}\ndescription: ${r.about}\ntype: ${r.kind}\ntags: [${r.tags.join(", ")}]\n---`,
+    `---\nname: ${r.name}\ndescription: ${r.about}\ntype: ${r.kind}\ntags: [${r.tags.join(", ")}]${r.whole ? "\nfixed: whole" : ""}\n---`,
     ...(r.work ? [r.work] : []),
-    ...r.sections.map((s) => `## ${s.state === "ask" ? "🟡" : "🔒"} ${s.title} {#${s.name}}\n${s.lines.map((l) => `- ${l}`).join("\n")}`),
+    ...r.sections.map((s) => `## ${s.state === "ask" ? "🟡 " : s.state === "fixed" ? "🔒 " : ""}${s.title} {#${s.name}}\n${s.lines.map((l) => `- ${l}`).join("\n")}`),
   ].join("\n\n") + "\n";
   const docOf = (r: Record_): MemoryDoc => ({
-    id: r.name, place: r.place, kind: r.kind, title: r.name, about: r.about, tags: r.tags, state: r.sections.some((s) => s.state === "ask") ? "ask" : "ok",
+    id: r.name, place: r.place, kind: r.kind, title: r.name, about: r.about, tags: r.tags, state: !r.whole && r.sections.some((s) => s.state === "ask") ? "ask" : "ok",
     // у настоящего сайта записей адрес страницы — «место/имя.html»; в прототипе страницу рисует образец по имени записи
     page: `../record.html?${new URLSearchParams({ site: "sb", page: r.name })}`, hash: r.commits.at(-1)!, at: r.at, rev: r.commits.length, ...(r.shared ? { shared: true } : {}),
   });
@@ -110,13 +110,24 @@ export function memoryMock(c: MockCtx, o: { down?: boolean } = {}): { handlers: 
     src: { who: s.by, at: s.at, ...(s.words ? { words: s.words } : {}), ...(s.by.includes("@") ? { session: s.by } : {}) }, ...(r.shared ? { shared: true } : {}),
   });
 
+  /** Части записи для реестра и страницы: закреплённая целиком — одна часть с именем записи; иначе — её секции со знаком. */
+  const partsOf = (r: Record_): MemoryPart[] => (r.whole
+    ? [{ id: r.name, name: "", doc: r.name, place: r.place, title: r.name, text: [r.name, r.work, ...r.sections.flatMap((s) => [s.title, ...s.lines])].filter(Boolean).join("\n"), state: "none", whole: true, src: { who: r.whole.by, at: r.whole.at }, ...(r.shared ? { shared: true } : {}) }]
+    : r.sections.filter((s) => s.state !== "work").map((s) => partOf(r, s)));
+
   // страница записи в рамке спрашивает свою запись: заголовок, секции со знаком и рабочий текст — мок рисует её из того же, что отдаёт реестр
   if (typeof window !== "undefined")
     window.addEventListener("message", (e) => {
       const m = e.data as { sbAsk?: number; site?: string; record?: string } | null;
       if (m?.sbAsk == null || !m.record || !m.site) return;
       const r = repos[m.site]?.records.find((x) => x.name === m.record && !x.shared) ?? repos[m.site]?.records.find((x) => x.name === m.record);
-      (e.source as Window | null)?.postMessage({ sbReply: m.sbAsk, ...(r ? { title: r.name, about: r.about, work: r.work, sections: r.sections.map((s) => ({ id: s.name, title: s.title, state: s.state === "ask" ? "ask" : "ok", pic: s.pic ?? "", lines: s.lines })) } : {}) }, "*");
+      (e.source as Window | null)?.postMessage({ sbReply: m.sbAsk, ...(r ? {
+        title: r.name, about: r.about,
+        // рабочие секции — рабочий текст страницы; запись, закреплённая целиком, — один блок с её именем
+        work: [r.work, ...(r.whole ? [] : r.sections.filter((s) => s.state === "work").map((s) => `${s.title}: ${s.lines.join(" ")}`))].filter(Boolean).join("\n\n"),
+        sections: r.whole ? [{ id: r.name, title: r.name, state: "ok", pic: "", lines: r.sections.flatMap((s) => [s.title, ...s.lines]) }]
+          : r.sections.filter((s) => s.state !== "work").map((s) => ({ id: s.name, title: s.title, state: s.state === "ask" ? "ask" : "ok", pic: s.pic ?? "", lines: s.lines })),
+      } : {}) }, "*");
     });
 
   return {
@@ -131,7 +142,7 @@ export function memoryMock(c: MockCtx, o: { down?: boolean } = {}): { handlers: 
       "memory.project.book": (f) => {
         const g = repo(f.project);
         return {
-          commit: g.commit, docs: g.records.map(docOf), parts: g.records.flatMap((r) => r.sections.map((s) => partOf(r, s))),
+          commit: g.commit, docs: g.records.map(docOf), parts: g.records.flatMap(partsOf),
           refs: g.records.flatMap((r) => [...new Set([...md(r).matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!))].map((to) => ({ from: r.name, to, ...(r.shared ? { shared: true } : {}) }))),
         };
       },
@@ -163,20 +174,30 @@ export function memoryMock(c: MockCtx, o: { down?: boolean } = {}): { handlers: 
         };
       },
       "memory.project.say": (f) => {
-        const g = repo(f.project), says = f.says as Array<{ record: string; section?: string; shared?: boolean; word: Say }>;
+        const g = repo(f.project), says = f.says as Array<{ record: string; section?: string; whole?: true; shared?: boolean; word: Say }>;
         // сначала сверка всех слов, потом запись: один вызов — один коммит или ни одного
         const todo = says.map((one) => {
           const r = find(g, one.record, one.shared);
           if (!r) throw new Refusal("no_doc", `записи ${one.record} в ${one.shared ? "общей папке флота" : "папке проекта"} нет: слово сказать не о чем`);
-          const asked = r.sections.filter((s) => s.state === "ask" && (one.section === undefined || s.name === one.section));
-          if (!asked.length) throw new Refusal("no_part", one.section === undefined ? `в записи ${one.record} нет секций, которые ждут слова` : `секции ${one.section} в записи ${one.record} уже нет или она не ждёт слова`);
-          return { r, asked, word: one.word };
+          if (one.whole) {
+            if ((one.word === "yes") === !!r.whole) throw new Refusal("no_part", `запись ${one.record} ${one.word === "yes" ? "уже закреплена целиком" : "не закреплена целиком: отпускать нечего"}`);
+            return { r, told: [] as Section[], word: one.word, whole: true };
+          }
+          // «да» — ждущей секции; «снять» — ждущей (её нет в записи) или закреплённой (она снова рабочая); без секции — все ждущие
+          const told = r.sections.filter((s) => (one.section === undefined ? s.state === "ask" : s.name === one.section && (s.state === "ask" || (s.state === "fixed" && one.word === "drop"))));
+          if (!told.length) throw new Refusal("no_part", one.section === undefined ? `в записи ${one.record} нет секций, которые ждут слова` : `секции ${one.section} в записи ${one.record} уже нет или слово ей не подходит: «да» — ждущей, «снять» — ждущей или закреплённой`);
+          return { r, told, word: one.word, whole: false };
         });
         const commit = (g.commit = sha()), at = c.now(), who = c.ME;
-        for (const { r, asked, word } of todo) {
-          for (const s of asked) {
+        for (const { r, told, word, whole } of todo) {
+          if (whole) {
+            logged(g, r, { at, who, what: word === "yes" ? "yes" : "drop", text: r.name, commit, words: `целиком — ${word === "yes" ? "да" : "снять"}: запись ${r.name}` });
+            if (word === "yes") r.whole = { by: who, at }; else delete r.whole;
+          }
+          for (const s of told) {
             logged(g, r, { at, who, what: word === "yes" ? "yes" : "drop", text: s.title, section: s, commit, words: `${word === "yes" ? "да" : "снять"}: запись ${r.name}, «${s.title}»` });
             if (word === "yes") Object.assign(s, { state: "fixed", by: who, at, commit });
+            else if (s.state === "fixed") Object.assign(s, { state: "work", held: undefined });
             else r.sections = r.sections.filter((x) => x !== s);
           }
           if (r.commits.at(-1) !== commit) r.commits.push(commit);

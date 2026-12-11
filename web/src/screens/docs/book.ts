@@ -101,10 +101,11 @@ export const useMemoryText = (t: Source, tags: string[]) => useCall(projectText,
  *  один коммит от имени человека), документам — doc.say. Отказ любого виден человеку словами там же, где отказ doc.say.
  *  Ответ — сказано ли всё. */
 export async function sayBoth(t: Source & Pick<DocsCtx, "rows" | "said">, says: Array<{ part?: string; doc?: string; word: Say }>): Promise<boolean> {
-  const docs: typeof says = [], mem: Array<{ record: string; section?: string; shared?: boolean; word: Say }> = [];
+  const docs: typeof says = [], mem: Array<{ record: string; section?: string; whole?: true; shared?: boolean; word: Say }> = [];
   for (const s of says) {
     const p = s.part ? t.said.find((x) => x.id === s.part) : undefined, r = t.rows.find((x) => x.id === (p?.doc ?? s.doc));
-    if (r?.git) mem.push({ record: r.id, ...(p?.name ? { section: p.name } : {}), ...(r.shared ? { shared: true } : {}), word: s.word });
+    // слово без секции — о записи целиком (замок шапки, «Снять» у записи, закреплённой целиком)
+    if (r?.git) mem.push({ record: r.id, ...(p?.name ? { section: p.name } : { whole: true }), ...(r.shared ? { shared: true } : {}), word: s.word });
     else docs.push(s);
   }
   const a = !docs.length || !!(await act(docSay, { project: t.project, says: docs }));

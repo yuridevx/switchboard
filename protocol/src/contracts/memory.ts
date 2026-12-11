@@ -71,7 +71,11 @@ const BookIn = z.object({ project: z.string().min(1) });
 const LogIn = z.object({ project: z.string().min(1), record: z.string().min(1).optional(), place: z.string().min(1).optional(), shared: z.boolean().optional(), after: z.string().regex(/^[0-9a-f]{40}$/, "after — полный номер коммита: 40 знаков hex").optional() });
 const GrepIn = z.object({ project: z.string().min(1), pattern: z.string().min(1), mode: z.enum(["lines", "docs"]).optional() });
 const TextIn = z.object({ project: z.string().min(1), tags: z.array(z.string()).optional() });
-const SayIn = z.object({ project: z.string().min(1), says: z.array(z.object({ record: z.string().min(1), section: z.string().optional(), shared: z.boolean().optional(), word: Say })).min(1) });
+const SayIn = z.object({
+  project: z.string().min(1),
+  says: z.array(z.object({ record: z.string().min(1), section: z.string().optional(), /** слово о записи целиком */ whole: z.literal(true).optional(), shared: z.boolean().optional(), word: Say })
+    .refine((s) => !(s.section !== undefined && s.whole), "слово — о секции (section) либо о записи целиком (whole), не о том и другом")).min(1),
+});
 
 /** Реестр памяти проекта: записи папки проекта и общей папки флота на нынешней ветке, их секции со знаком и ссылки записей
  *  (page/имя, at/место). commit — коммит ветки, с которого реестр прочитан. Отказы: no_memory_dir — у проекта нет адреса папки памяти. */
@@ -110,7 +114,9 @@ export const memoryText = request("memory.text", {
 });
 
 /** Слово человека с устройства о секциях памяти: yes — ждущая секция закреплена (🟡 → 🔒; секция с instead заменяет прежнюю
- *  закреплённую — та убирается тем же коммитом), drop — ждущая секция убрана; section не названа — все ждущие секции записи разом.
+ *  закреплённую — та убирается тем же коммитом), drop — ждущая секция убрана, закреплённая снова рабочая (знак снят, текст остаётся);
+ *  section не названа — все ждущие секции записи разом. whole — слово о записи целиком: yes закрепляет её (fixed: whole в шапке),
+ *  drop отпускает.
  *  Один вызов — один коммит от имени человека: by — он сам, name — его имя для автора коммита; слова — в коммите. Коммит идёт той же
  *  записью в ветку, что у сессии: проверка ядра, сведение, отправка, сигнал. Запрос машина принимает только от службы флота, которая
  *  сверила, что просит устройство человека; сессии и устройству напрямую — отказ no_word. Отказы: no_doc, no_part — записи или
