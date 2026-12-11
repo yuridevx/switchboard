@@ -8,6 +8,8 @@
 /** Проект, папки определений (с числами и без), доска, ключ с паролем базы и числа. */
 export const PROJECT = "book", FOLDER = "book", FOLDER_OFF = "book-off", ROLE = "counter", BOARD = "perf", KEY = "box-db";
 export const BY_COMMAND = "lines", BY_QUERY = "answer", BY_WRITE = "write", BY_URGENT = "urgent-free";
+/** Готовые меры мастерской о ней самой: числа названы именем меры; цель «≥ 0» — только показ, тикета о них нет. */
+export const OWN = { "fact-done": { hours: "24" }, "dup-caught": { hours: "24" }, "empty-wakes": { hours: "24" }, "free-age": { board: BOARD } };
 /** Название числа-условия: им оно названо в сводке побудки. */
 export const URGENT_TITLE = "Срочные без хозяина";
 /** Что отдают меры: команда — 7, запрос — 42. */
@@ -31,7 +33,8 @@ export function files({ history, ...defs }) {
     numbers: {
       [BY_COMMAND]: number("Строк в выводе", { check: { at: "@" + machines[0], run: `echo "${LINES} lines"`, for: "30s" } }),
       ...(history ? { [BY_QUERY]: number("Ответ базы", { from: "box", query: "numbers/answer.sql" }), [BY_WRITE]: number("Запись в базу", { from: "box", query: "numbers/write.sql" }),
-        [BY_URGENT]: { ...number(URGENT_TITLE, { from: "box", measure: BY_URGENT, params: { board: BOARD } }), goal: "= 0" } } : {}),
+        [BY_URGENT]: { ...number(URGENT_TITLE, { from: "box", measure: BY_URGENT, params: { board: BOARD } }), goal: "= 0" },
+        ...Object.fromEntries(Object.entries(OWN).map(([name, params]) => [name, { ...number(`Мера мастерской ${name}`, { from: "box", measure: name, params }), goal: "≥ 0" }])) } : {}),
     },
     connections: history ? { box: { kind: "clickhouse", url: history.origin, user: decodeURIComponent(history.username) || "default", key: KEY } } : {},
   };

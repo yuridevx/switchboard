@@ -7,7 +7,7 @@
 // Определение — в репозитории кусочков коробки, папку проекта в нём называет запись проекта; кончив, проверка применяет определение
 // без чисел из соседней папки: сроки мер сняты.
 import { REPO } from "../box/github.mjs";
-import { ANSWER, BOARD, BY_COMMAND, BY_QUERY, BY_URGENT, BY_WRITE, FOLDER, FOLDER_OFF, LINES, PROJECT, ROLE, URGENT_TITLE } from "../box/book.mjs";
+import { ANSWER, BOARD, BY_COMMAND, BY_QUERY, BY_URGENT, BY_WRITE, FOLDER, FOLDER_OFF, LINES, OWN, PROJECT, ROLE, URGENT_TITLE } from "../box/book.mjs";
 import { check, Failed } from "./harness.mjs";
 
 await check(async (t) => {
@@ -47,6 +47,18 @@ await check(async (t) => {
     }, () => `строк о числах: ${seen}`);
     if (line.data.value !== ANSWER || line.data.out) throw new Failed(`строка снимка не та: ${JSON.stringify(line.data)}`);
     return `${BY_QUERY}: ${line.text}`;
+  });
+
+  if (!t.lacks("clickhouse")) await t.step("готовые меры мастерской о ней самой отвечают базе: значение или «рано», отказа запроса нет", async () => {
+    const got = [];
+    for (const name of Object.keys(OWN)) {
+      let seen;
+      const n = await t.wait(`ответ меры ${name}`, async () => ((seen = await number(name)) && (seen.at >= since || seen.silent?.at >= since) ? seen : null), () => JSON.stringify(seen));
+      const early = n.silent && n.silent.at >= (n.at ?? 0);
+      if (early && !n.silent.why.includes("рано")) throw new Failed(`мера ${name} не ответила: ${n.silent.why.slice(0, 300)}`);
+      got.push(`${name} ${early ? "рано" : n.value}`);
+    }
+    return got.join(" · ");
   });
 
   if (!t.lacks("clickhouse")) await t.step("срочный свободный тикет на доске роли будит её условием «срочные без хозяина»", async () => {
