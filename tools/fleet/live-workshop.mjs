@@ -6,17 +6,18 @@
 // её разговора, а не словами модели.
 // Пинок роли будит её работника — сессию, которую открыло применение определения: свободному побудка приходит новым ходом, занятому —
 // после его хода, ход она не прерывает.
+// Запись документа проекта будит роль, назвавшую это событие в будильниках (wake.work): тикета нет, побудка — запись её разговора.
 // Панель работы называет держателя и его тикет. Сессию держателя убирают — тикет снова свободен, в хронологии строка службы «держатель ушёл»:
 // мастерская узнаёт об этом из картины флота при чтении, срока нет.
 // Определение мастерской — в репозитории кусочков коробки; папку проекта в нём называет запись проекта.
-import { BOARD, PROJECT, ROLE } from "../box/workshop.mjs";
+import { BOARD, KIND, PROJECT, ROLE } from "../box/workshop.mjs";
 import { answerOf, check, Failed } from "./harness.mjs";
 import { mark, say, tool, turn as script } from "./turn.mjs";
 
 await check(async (t) => {
   const { tag } = t;
   const since = Date.now();
-  let id, first, second;
+  let id, first, second, worker;
 
   await t.step("определение мастерской применено; человек кладёт тикет на доску — он свободен", async () => {
     await t.must("workshop.apply", { project: PROJECT });
@@ -72,7 +73,7 @@ await check(async (t) => {
     // работника открыло применение определения; файл ворот хода встаёт в свою папку проверки
     const dir = await t.tmp(at.slice(1));
     await t.node(at.slice(1), `fs.mkdirSync(${JSON.stringify(dir)}, { recursive: true })`);
-    const worker = t.own(`${ROLE}${at}`, dir);
+    worker = t.own(`${ROLE}${at}`, dir);
     await worker.idle();
     const kick = async (word) => {
       const r = await t.must("role.kick", { project: PROJECT, role: ROLE, text: script(say(word)) });
@@ -92,6 +93,30 @@ await check(async (t) => {
     if (all[woke]?.tag?.kind !== "wake") throw new Failed(`побудка пришла не тегом вида wake: ${JSON.stringify(all[woke]?.tag)}`);
     if (!(start >= 0 && end > start && woke > end)) throw new Failed(`побудка вклинилась в идущий ход: ход ${start}…${end}, побудка на месте ${woke}`);
     return `${worker.callsign}: свободный разбужен · занятому побудка после хода (ход ${start}…${end}, побудка ${woke})`;
+  });
+
+  await t.step("сессия вне роли кладёт документ — работнику роли, назвавшей запись документа в будильниках, приходит побудка вида wake; тикетов на доске не прибавилось", async () => {
+    const doc = `note-${tag}`, file = `docs/${doc}.html`;
+    const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Заметка ${tag}</title><meta name="description" content="Заметка проверки мастерской"><meta name="doc-place" content=""><meta name="doc-kind" content="${KIND}"></head><body><main><p>Заметка ${tag}.</p></main></body></html>`;
+    t.defer(`документ ${doc}`, async (go) => {
+      const r = await go("doc.remove", { project: PROJECT, doc });
+      return r.ok || r.error === "no_doc" ? undefined : r;
+    });
+    const open = async () => (await t.must("board.get", { project: PROJECT, board: BOARD })).boards[0].tickets.length;
+    const before = await open();
+    await t.node(second.machine, `fs.mkdirSync(${JSON.stringify(`${second.cwd}/docs`)}, { recursive: true });fs.writeFileSync(${JSON.stringify(`${second.cwd}/${file}`)}, ${JSON.stringify(html)})`);
+    const put = answerOf((await second.turn(script(tool("mcp__fleet__doc_put", { to: second.callsign, path: file, why: "первая версия" }), say("положено")))).records, "doc_put");
+    if (put.refused) throw new Failed(`документ не положен: ${put.text.slice(0, 300)}`);
+    let seen = 0;
+    const woke = await t.wait(`запись побудки о документе в разговоре ${worker.callsign}`, async () => {
+      const all = await worker.records();
+      seen = all.length;
+      return all.find((r) => r.kind === "in" && r.tag?.kind === "wake" && r.text.includes(`Документ ${doc}`));
+    }, () => `записей в разговоре: ${seen}`);
+    if (!woke.text.includes(second.callsign)) throw new Failed(`побудка не называет автора ${second.callsign}: ${woke.text.slice(0, 300)}`);
+    const after = await open();
+    if (after !== before) throw new Failed(`запись документа изменила доску: тикетов было ${before}, стало ${after}`);
+    return `${doc} от ${second.callsign} · побудка ${worker.callsign} записью вида wake · тикетов на доске ${after}`;
   });
 
   await t.step("сессию держателя убрали — тикет снова свободен, в хронологии строка службы «держатель ушёл»; на панели её строки нет", async () => {

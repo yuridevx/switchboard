@@ -191,3 +191,69 @@ describe("словарь документов проекта — у систем
     expect(result(await dictionary(s))).toEqual({ system: "workshop", kinds: [], places: [], tags: [], asks: [] });
   });
 });
+
+// чьё: дизайн «Мастерская вместо фабрики» («вебхук — событие снаружи или от служб флота: игра, сборка, запись документа»; «Проверка — тоже
+// роль: читает сделанное не автором и пишет замечания строками в тот же тикет. Своего механизма возвратов и голосов у неё нет»), тикет pmx6r0757-832.
+describe("мастерская: запись документа и выкладка сайта будят роль, назвавшую событие в будильниках", () => {
+  const CHECKER = { ...ROLE, title: "Проверяющий", duties: "Читает положенное не автором и пишет замечания автору", boards: [] };
+  const def = (work: unknown[]) => ({ ...DEF, kinds: [...KINDS, { name: "rules", title: "Правила", one: "правила" }], roles: { lead: ROLE, checker: { ...CHECKER, wake: { work } } } });
+  const SESSIONS = [LEAD, AUTHOR, session("checker@laptop", 3)];
+  const put = async (s: Stand, html: string, callsign = CS) => {
+    const f = await store(s.env, s.fleet, "plan.html", new TextEncoder().encode(html));
+    return result<{ rev: number }>(await s.ask("doc.store", { callsign, doc: "plan", hash: f.hash, size: f.size, why: "версия" }, "klaptop"));
+  };
+  /** Побудки, ушедшие машинам, — и сброс счёта. */
+  const wakes = (s: Stand) => {
+    const got = sent(s, "role.wake").map((f) => ({ to: f.name, text: f.text! }));
+    s.seen.delivered.length = 0;
+    return got;
+  };
+  /** Строки истории флота о побудках: вид и кому. */
+  const history = (s: Stand) =>
+    s.seen.net.filter((n) => n.url.startsWith("https://ch.test:8443/") && String(n.init?.body ?? "").includes('"msg":"wake"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; session: string; text: string });
+  const open = async (s: Stand) => (await board(s, "events")).length + (await board(s, "human")).length;
+
+  it("версия с секцией, ждущей слова, от сессии вне роли — одна побудка работнику роли: вид doc, текст называет документ, версию и автора; тикетов на досках не прибавилось; версия без тронутых ждущих секций — побудки нет", async () => {
+    const s = await shop(def([{ when: "doc", asks: true }]), SESSIONS);
+    const before = await open(s);
+    expect((await put(s, PLAN)).rev).toBe(1);
+    const got = wakes(s);
+    expect(got).toHaveLength(1);
+    expect(got[0]!.to).toBe("checker");
+    expect(got[0]!.text).toContain("Документ plan, версия 1");
+    expect(got[0]!.text).toContain(`Автор: ${CS}.`);
+    expect(history(s).map((h) => [h.kind, h.session])).toEqual([["doc", "checker@laptop"]]);
+    expect(await open(s)).toBe(before);
+    // правка только рабочего текста: ждущие секции не тронуты
+    expect((await put(s, PLAN.replace("</body>", "<p>Заметка.</p></body>"))).rev).toBe(2);
+    expect(wakes(s)).toEqual([]);
+  });
+
+  it("вид документа не из kinds будильника — побудки нет", async () => {
+    const s = await shop(def([{ when: "doc", kinds: ["rules"] }]), SESSIONS);
+    await put(s, PLAN);
+    expect(wakes(s)).toEqual([]);
+  });
+
+  it("автор — работник этой роли: своей работой роль не будят", async () => {
+    const s = await shop(def([{ when: "doc", asks: true }]), SESSIONS);
+    await put(s, PLAN, "checker@laptop");
+    expect(wakes(s)).toEqual([]);
+  });
+
+  it("выкладка сайта при wake.work [{when: site}] — побудка вида site с адресом сайта и автором", async () => {
+    const s = await shop(def([{ when: "site" }]), SESSIONS);
+    const url = await site(s);
+    const got = wakes(s);
+    expect(got).toHaveLength(1);
+    expect(got[0]!.text).toContain(`Сайт inbox: ${url}`);
+    expect(history(s).map((h) => [h.kind, h.session])).toEqual([["site", "checker@laptop"]]);
+  });
+
+  it("вид не из словаря в wake.work — отказ применения называет вид", async () => {
+    const s = await shop();
+    const net = s.state.net;
+    s.state.net = (url, init) => (new URL(url).pathname === "/repos/team/roles/contents/workshop.json" ? Response.json({ content: Buffer.from(JSON.stringify(def([{ when: "doc", kinds: ["memo"] }]))).toString("base64"), encoding: "base64" }) : net(url, init));
+    expect(await s.ask("workshop.apply", { project: "site" })).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("roles.checker.wake.work: вида memo нет в словаре kinds") });
+  });
+});

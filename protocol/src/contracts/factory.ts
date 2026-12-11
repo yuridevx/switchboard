@@ -95,6 +95,12 @@ export type RuleCheck = z.infer<typeof RuleCheck>;
  *  done — автор сказал своему тикету «сдал». */
 export const RuleWhen = z.enum(["doc", "site", "done"]);
 export type RuleWhen = z.infer<typeof RuleWhen>;
+/** Фильтр события работы автора: when — какое событие, kinds — виды документа (нет — любые), asks — только версия, которая тронула
+ *  секции, ждущие слова человека. Один у правила-проверки фабрики и у будильника работы роли мастерской. */
+export type WorkFilter = { when: RuleWhen; kinds?: string[]; asks?: true };
+/** Подходит ли событие работы фильтру — правило одно для фабрики и мастерской. */
+export const workFits = (f: WorkFilter, e: { when: RuleWhen; kind?: string; asks?: boolean }): boolean =>
+  f.when === e.when && (!f.kinds || (e.kind !== undefined && f.kinds.includes(e.kind))) && (!f.asks || !!e.asks);
 /** Правило входа — то, что заводит тикеты само. Вход у правила не больше чем один: срок — every («каждые 10m») или cron (строка расписания,
  *  tz — часовой пояс, без него UTC), адрес с секретом (hook: true; адрес выдаёт hook_url) либо событие работы автора (when). По имени
  *  зовётся любое правило — ticket_new {on}. У правила со сроком бывает проверка: тогда тикет заводит только её находка, без неё — каждый срок.
