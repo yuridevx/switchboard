@@ -52,7 +52,7 @@ type Ev = (
   | { t: "state"; n: number; state: SessionState }
   | { t: "ended"; n: number }
   | { t: "exit"; n: number; x: Exit }
-  | { t: "late"; n: number; what: "ready" | Stage | "calm" | "after" }
+  | { t: "late"; n: number; what: "ready" | Stage | "calm" | "told" | "after" }
 ) & { no?: (e: Refusal) => void; yes?: () => void };
 
 type Handler = "want" | "renew" | "patch" | "edit" | "defer" | "built" | "unbuilt" | "ready" | "unready" | "named" | "ended" | "exited" | "late";
@@ -96,7 +96,7 @@ export class Session {
   private run: Run | null = null;
   /** номер запуска, чьи части сейчас собираются; 0 — сборки нет */
   private building = 0;
-  /** идущие работы процесса — агенты и команды, в том числе фоновые: ход кончается раньше них, операция «после хода» ждёт и их */
+  /** идущие агенты процесса, в том числе фоновые (фоновая команда бывает бессрочной и операцию не держит): ход кончается раньше них, операция «после хода» ждёт и их */
   private tasks = new Set<string>();
   private launches = 0;
   /** исход идущего запуска — запросу, который его ждёт: готов или причина */
@@ -535,13 +535,14 @@ export class Session {
       if (ev.what === "after") {
         const a = rec.after;
         if (!a) return;
-        k.log.warn(a.op === "restart" ? "restart_late" : "after_late", { callsign, why: `ход не кончился за ${AFTER_MS / 3_600_000} ч — ${a.op === "restart" ? "перезапуск отменён" : a.op === "move" ? "перевод на другой харнес отменён" : "удаление после хода отменено"}` });
+        k.log.warn(a.op === "restart" ? "restart_late" : "after_late", { callsign, why: `${this.tasks.size ? "фоновые агенты не кончили" : "ход не кончился"} за ${AFTER_MS / 3_600_000} ч — ${a.op === "restart" ? "перезапуск отменён" : a.op === "move" ? "перевод на другой харнес отменён" : "удаление после хода отменено"}` });
         this.disarm("calm");
         rec.after = undefined;
         this.save();
         return this.sync();
       }
       // за ступень процесс сам взял следующее сообщение — идёт новый ход: операция ждёт его конца, а не закрывает ввод посреди него
+      if (ev.what === "told") return this.due();
       if (ev.what === "calm") return void (rec.after && !rec.turn && !this.tasks.size && this.fire(rec.after));
       const run = this.run;
       if (!run || run.n !== ev.n) return;
@@ -662,6 +663,7 @@ export class Session {
     if (this.run === run) this.run = null;
     run.dead = true;
     this.tasks.clear();
+    this.disarm("told");
     this.disarm("ready");
     this.disarm("stage");
     this.wake();
@@ -724,7 +726,7 @@ export class Session {
   /** Сессия не занята — отложенная операция срабатывает: на конце хода, при подключении к уже свободному процессу, на остановке и сбое. */
   private due(): void {
     const a = this.rec.after;
-    if (a && ((this.state === "idle" && !this.tasks.size) || this.state === "stopped" || this.state === "failed")) this.fire(a);
+    if (a && ((this.state === "idle" && !this.tasks.size && !this.timers.has("told")) || this.state === "stopped" || this.state === "failed")) this.fire(a);
   }
 
   private fire(a: After): void {
@@ -762,6 +764,10 @@ export class Session {
     // «закончила … назад» двигает только ход, где модель ответила
     if (state === "idle" && isBusy(was) && this.answered) this.rec.last = this.k.clock.now();
     if (isBusy(state) && !isBusy(was)) this.answered = false;
+    // модель взяла итог агента: операция «после хода» сработает по концу этого хода
+    if (isBusy(state)) this.disarm("told");
+    // «свободна» названа: ступень ожидания её после итога хода больше не нужна
+    if (state === "idle") this.disarm("calm");
     this.save();
     this.k.each(this, "on.state", (mod, view) => mod.on?.state?.(view, state, was));
     this.sync();
@@ -1208,8 +1214,8 @@ export class Session {
     if (l.t === "note" && l.what === "retry") this.k.meter.count("provider.retry");
     this.k.each(this, "on.live", (mod, view) => mod.on?.live?.(view, l));
     if (l.t !== "task") return;
-    if (!l.end) return void this.tasks.add(l.id);
-    // последняя работа кончилась: отложенная операция свободной сессии больше ничего не ждёт
-    if (this.tasks.delete(l.id) && !this.tasks.size) this.due();
+    if (!l.end) return void (l.agent && this.tasks.add(l.id));
+    // последний агент кончил: его итог процесс отдаёт модели новым ходом. Операция ждёт ступень: ход начался — сработает после него
+    if (this.tasks.delete(l.id) && !this.tasks.size) this.arm("told", STEP_MS, { t: "late", n: 0, what: "told" });
   }
 }
