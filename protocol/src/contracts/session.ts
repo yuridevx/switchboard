@@ -135,8 +135,8 @@ export const SessionRow = z.object({
   /** ведущий пары — в строке ведомого */
   lead: Callsign.optional(),
   /** ключи документа, чья правка вступит в силу после хода, с новым процессом — то же слово, что later в ответе session.update;
-   *  после подмены Host ещё «build» — набор запуска новой сборки и «sdk» — версия движка: процесс работает на прежних. Ничего не
-   *  ждёт — поля нет. Ядро Host собирает его из записи сессии */
+   *  после подмены Host ещё «build» — набор запуска новой сборки и «sdk» — версия движка: процесс работает на прежних.
+   *  Попросили перезапуск, и он ждёт тишины, — «restart». Ничего не ждёт — поля нет. Ядро Host собирает его из записи сессии */
   later: z.array(z.string()).min(1).optional(),
   /** модули, выключенные ядром в этой сессии после своей ошибки; выключенных нет — поля нет. Не хранится: Host собирает из состояния ядра, после его перезапуска поля нет */
   modulesFailed: z.array(z.string()).min(1).optional(),
@@ -225,6 +225,9 @@ export const CALL_REPLY = {
   compact: Nothing,
   /** перечитать скилы, агентов и серверы плагинов */
   reload: Nothing,
+  /** просьба о новом процессе: встанет, когда сессия затихнет — ход кончен и фоновых агентов нет; вступят в силу правки, ждущие
+   *  нового процесса. Вторая просьба, пока первая ждёт, — та же. Не затихла за 6 часов — просьба снята строкой журнала */
+  restart: Nothing,
   /** args: [имя сервера, включён] */
   mcpToggle: Nothing,
   /** args: имя сервера */
@@ -258,10 +261,10 @@ export type SdkMethod = keyof typeof CALL_REPLY;
 export type CallReply<M extends SdkMethod = SdkMethod> = z.infer<(typeof CALL_REPLY)[M]>;
 export const SDK_METHODS = Object.keys(CALL_REPLY) as [SdkMethod, ...SdkMethod[]];
 /** Методы, которые сессия зовёт у другой сессии инструментом: остальные — только страница. */
-export const TOOL_METHODS = ["interrupt", "compact", "reload", "mcpStatus", "mcpReconnect", "mcpToggle", "contextUsage", "status"] as const;
+export const TOOL_METHODS = ["interrupt", "compact", "reload", "restart", "mcpStatus", "mcpReconnect", "mcpToggle", "contextUsage", "status"] as const;
 export const sessionCall = request("session.call", {
   owner: "host", target: "session",
-  tool: "Действие над живой сессией: method — interrupt (прервать ход), compact (сжать разговор), reload (перечитать скилы, агентов и серверы плагинов), mcpStatus (серверы MCP), mcpReconnect (args: имя сервера), mcpToggle (args: [имя сервера, включён]), contextUsage (занятость контекста), status (состояние). Ответ — по форме метода. Отказ stopped — сессия остановлена.", example: {"to":"site@laptop","method":"interrupt"},
+  tool: "Действие над живой сессией: method — interrupt (прервать ход), compact (сжать разговор), reload (перечитать скилы, агентов и серверы плагинов), restart (новый процесс, когда сессия затихнет: ход кончен и фоновых агентов нет; с ним встают правки, ждущие нового процесса), mcpStatus (серверы MCP), mcpReconnect (args: имя сервера), mcpToggle (args: [имя сервера, включён]), contextUsage (занятость контекста), status (состояние). Ответ — по форме метода. Отказ stopped — сессия остановлена.", example: {"to":"site@laptop","method":"interrupt"},
   input: z.object({ to: Callsign, method: z.enum(SDK_METHODS), args: z.unknown().optional() }),
   /** форма ответа — по методу: CALL_REPLY; тип по методу даёт callSession */
   output: z.unknown(),

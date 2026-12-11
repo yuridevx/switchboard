@@ -827,6 +827,8 @@ export function createMock(o: MockOptions = {}) {
         const list: CallReply<"mcpStatus"> = [{ name: "fleet", status: "connected", tools: 24 }, { name: "playwright", status: "connected", tools: 21 }, { name: "github", status: "needs-auth" }, { name: "sentry", status: "failed", error: "сервер не ответил за 30 с" }];
         return list.map((s) => (mcpOff.has(s.name) ? { name: s.name, status: "disabled" as const } : s));
       }
+      // как Host: просьба о перезапуске ждёт конца хода — знак в строке сессии; у свободной новый процесс встаёт сразу, и ждать больше нечего
+      if (f.method === "restart") return void setRow(c, { later: sessions[c].state === "busy" ? [...new Set([...(sessions[c].later ?? []), "restart"])] : undefined }), {};
       if (f.method === "mcpToggle") return void (args[1] ? mcpOff.delete(args[0]) : mcpOff.add(args[0])), {};
       if (f.method === "mcpReconnect" || f.method === "reload" || f.method === "taskStop" || f.method === "tasks") return {};
       if (f.method === "mcpAuthenticate") return { url: "https://github.com/login/oauth/authorize?client_id=mock&state=" + args[0] } satisfies CallReply<"mcpAuthenticate">;

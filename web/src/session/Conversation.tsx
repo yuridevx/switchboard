@@ -222,16 +222,16 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp }: { s: Sessio
 }
 
 /** Кнопки сессии — одни на большой разговор и на разговор-колонку: запустить или остановить, перезапустить, очистить разговор.
- *  Перезапуск — остановка и запуск подряд. */
+ *  Перезапуск — просьба: новый процесс встанет, когда сессия затихнет; пока она ждёт, у кнопки тот же знак, что у полей. Сразу — остановить и запустить. */
 function SessionActs({ s, offline }: { s: SessionRow; offline: boolean }) {
   const live = isLive(s);
-  const restart = async () => { if (await act(sessionStop, { to: s.callsign })) await act(sessionStart, { to: s.callsign }, "Сессия перезапущена"); };
+  const waits = !!s.later?.includes("restart");
   return (
     <>
       {live
         ? <Tooltip label="Остановить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Остановить сессию" disabled={offline} onClick={() => act(sessionStop, { to: s.callsign })}><IconPower size={16} /></ActionIcon></Tooltip>
         : <Tooltip label="Запустить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Запустить сессию" disabled={offline} onClick={() => act(sessionStart, { to: s.callsign })}><IconPlayerPlay size={16} /></ActionIcon></Tooltip>}
-      <Tooltip label="Перезапустить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" disabled={offline || !live} onClick={() => void restart()}><IconRefresh size={16} /></ActionIcon></Tooltip>
+      <Tooltip label={waits ? "Перезапуск ждёт: ход и фоновые агенты" : "Перезапустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" disabled={offline || !live} onClick={() => act(sessionCall, { to: s.callsign, method: "restart" }, "Перезапуск попросили")}><IconRefresh size={16} /><AfterTurn on={waits} brief /></ActionIcon></Tooltip>
       <Tooltip label="Очистить разговор"><ActionIcon variant="subtle" color="gray" size="md" className="far" aria-label="Очистить" disabled={offline || !live} onClick={() => confirmDanger({ title: `Очистить разговор ${s.callsign}?`, body: "Разговор начнётся заново: сессия забудет всё, что было сказано. Файлы останутся как есть.", confirm: "Очистить", onConfirm: async () => void (await act(sessionRewind, { to: s.callsign })) })}><IconEraser size={16} /></ActionIcon></Tooltip>
     </>
   );

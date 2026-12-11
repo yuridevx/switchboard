@@ -63,8 +63,8 @@ type Handler = "want" | "renew" | "patch" | "edit" | "defer" | "built" | "unbuil
 /** в любом состоянии: желаемое записывается всегда, правка записи и пределы часов — тоже */
 /** Причина перезапуска «после хода»: его попросили. */
 const restartCause = (a: After): Cause => ({ why: "asked", ...(a.by ? { by: a.by } : {}) });
-/** Что ждёт нового процесса помимо правок настроек: набор запуска новой сборки Host и версия движка. */
-export const WAITS = { build: "build", sdk: "sdk" } as const;
+/** Что ждёт нового процесса помимо правок настроек: набор запуска новой сборки Host, версия движка и сама просьба о перезапуске. */
+export const WAITS = { build: "build", sdk: "sdk", restart: "restart" } as const;
 const ANY = { start: "want", stop: "want", remove: "want", edit: "edit", defer: "defer", late: "late" } as const;
 /** пока процесс есть */
 const PROC = { state: "named", ended: "ended", exit: "exited" } as const;
@@ -107,7 +107,9 @@ export class Session {
   /** причина идущего или ближайшего запуска: её называет тот, кто запуск начал */
   private cause: Cause = { why: "boot" };
   /** идущие агенты процесса, в том числе фоновые (фоновая команда бывает бессрочной и операцию не держит): ход кончается раньше них, операция «после хода» ждёт и их */
-  private tasks = new Set<string>();
+  private get tasks(): string[] {
+    return this.rec.tasks ?? [];
+  }
   private launches = 0;
   /** исход идущего запуска — запросу, который его ждёт: готов или причина */
   private rising: { over: boolean; done: Promise<void>; ok(): void; fail(e: Error): void } | null = null;
@@ -243,10 +245,12 @@ export class Session {
     const title = this.title;
     // ведущий пары — тот, у кого эта сессия записана ведомым
     const lead = [...this.k.sessions.values()].find((x) => x.rec.spec.wing === callsign)?.callsign;
+    // что ждёт нового процесса: ключи правок и подмены Host; просьба о перезапуске, пока она ждёт тишины
+    const later = [...(this.rec.after?.keys ?? []), ...(this.rec.waits ?? []), ...(this.rec.after?.op === "restart" ? [WAITS.restart] : [])];
     return {
       serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(lead ? { lead } : {}), ...(error && this.state === "failed" ? { error } : {}),
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
-      ...(this.rec.waits?.length || this.rec.after?.keys?.length ? { later: [...(this.rec.after?.keys ?? []), ...(this.rec.waits ?? [])] } : {}),
+      ...(later.length ? { later } : {}),
       ...this.k.rowsOf(this),
     };
   }
@@ -563,7 +567,7 @@ export class Session {
       if (ev.what === "after") {
         const a = rec.after;
         if (!a) return;
-        k.log.warn(a.op === "restart" ? "restart_late" : "after_late", { callsign, why: `${this.tasks.size ? "фоновые агенты не кончили" : "ход не кончился"} за ${AFTER_MS / 3_600_000} ч — ${a.op === "restart" ? "перезапуск отменён" : a.op === "move" ? "перевод на другой харнес отменён" : "удаление после хода отменено"}` });
+        k.log.warn(a.op === "restart" ? "restart_late" : "after_late", { callsign, why: `${this.tasks.length ? "фоновые агенты не кончили" : "ход не кончился"} за ${AFTER_MS / 3_600_000} ч — ${a.op === "restart" ? "перезапуск отменён" : a.op === "move" ? "перевод на другой харнес отменён" : "удаление после хода отменено"}` });
         this.disarm("calm");
         rec.after = undefined;
         this.save();
@@ -571,7 +575,7 @@ export class Session {
       }
       // за ступень процесс сам взял следующее сообщение — идёт новый ход: операция ждёт его конца, а не закрывает ввод посреди него
       if (ev.what === "told") return this.due();
-      if (ev.what === "calm") return void (rec.after && !rec.turn && !this.tasks.size && this.fire(rec.after));
+      if (ev.what === "calm") return void (rec.after && !rec.turn && !this.tasks.length && this.fire(rec.after));
       const run = this.run;
       if (!run || run.n !== ev.n) return;
       const late = (why: string) => k.log.warn("stop_late", { callsign, stop: true, why });
@@ -690,7 +694,11 @@ export class Session {
   private left(run: Run): void {
     if (this.run === run) this.run = null;
     run.dead = true;
-    this.tasks.clear();
+    // процесс ушёл — его агентов нет; Host останавливается — процесс живёт дальше, и счёт остаётся новому Host
+    if (!this.k.shutting && this.rec.tasks) {
+      this.rec.tasks = undefined;
+      this.save();
+    }
     this.disarm("told");
     this.disarm("ready");
     this.disarm("stage");
@@ -756,7 +764,7 @@ export class Session {
   /** Сессия не занята — отложенная операция срабатывает: на конце хода, при подключении к уже свободному процессу, на остановке и сбое. */
   private due(): void {
     const a = this.rec.after;
-    if (a && ((this.state === "idle" && !this.tasks.size && !this.timers.has("told")) || this.state === "stopped" || this.state === "failed")) this.fire(a);
+    if (a && ((this.state === "idle" && !this.tasks.length && !this.timers.has("told")) || this.state === "stopped" || this.state === "failed")) this.fire(a);
   }
 
   private fire(a: After): void {
@@ -1092,9 +1100,9 @@ export class Session {
   }
 
   /** Перезапуск процесса после хода: новый документ или окружение вступают в силу. Остановленную и сбойную — запускает. */
-  async restart(): Promise<void> {
-    if (this.state === "stopped" || this.state === "failed") return this.start();
-    await this.ask({ t: "defer", op: { op: "restart", at: this.k.clock.now() } });
+  async restart(by?: string): Promise<void> {
+    if (this.state === "stopped" || this.state === "failed") return this.start(by);
+    await this.ask({ t: "defer", op: { op: "restart", at: this.k.clock.now(), ...(by ? { by } : {}) } });
     await this.when(() => !this.rec.after && !this.building && (!this.run || (this.run.ready && !this.run.closing)), AFTER_MS + MOVE_MS);
   }
 
@@ -1247,8 +1255,16 @@ export class Session {
     if (l.t === "note" && l.what === "retry") this.k.meter.count("provider.retry");
     this.k.each(this, "on.live", (mod, view) => mod.on?.live?.(view, l));
     if (l.t !== "task") return;
-    if (!l.end) return void (l.agent && this.tasks.add(l.id));
+    if (!l.end) {
+      if (!l.agent || this.tasks.includes(l.id)) return;
+      this.rec.tasks = [...this.tasks, l.id];
+      return this.save();
+    }
+    if (!this.tasks.includes(l.id)) return;
+    const left = this.tasks.filter((id) => id !== l.id);
+    this.rec.tasks = left.length ? left : undefined;
+    this.save();
     // последний агент кончил: его итог процесс отдаёт модели новым ходом. Операция ждёт ступень: ход начался — сработает после него
-    if (this.tasks.delete(l.id) && !this.tasks.size) this.arm("told", STEP_MS, { t: "late", n: 0, what: "told" });
+    if (!left.length) this.arm("told", STEP_MS, { t: "late", n: 0, what: "told" });
   }
 }

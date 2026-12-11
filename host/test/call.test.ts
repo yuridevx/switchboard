@@ -29,7 +29,7 @@ const WITH_DATA: Array<[SdkMethod, unknown, unknown]> = [
 ];
 
 /** Семь методов без данных. */
-const EMPTY: Array<[SdkMethod, unknown]> = [["tasks", ["t1"]], ["taskStop", ["t1"]], ["mcpToggle", ["github", false]], ["mcpReconnect", ["github"]], ["reload", undefined], ["interrupt", undefined], ["compact", undefined]];
+const EMPTY: Array<[SdkMethod, unknown]> = [["tasks", ["t1"]], ["taskStop", ["t1"]], ["mcpToggle", ["github", false]], ["mcpReconnect", ["github"]], ["reload", undefined], ["interrupt", undefined], ["compact", undefined], ["restart", undefined]];
 
 describe("session.call: форма ответа по методу", () => {
   it("у каждого из 17 методов договора своя форма: десять с данными и семь пустых", () => {

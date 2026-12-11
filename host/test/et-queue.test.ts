@@ -459,6 +459,59 @@ describe("очередь сессии: отпечаток запуска", () =>
 
 });
 
+// чьё: дизайн «непрерываемый флот», секция «Перезапуск — просьба, и она ждёт тишины» (слово владельца 11 дек.)
+describe("перезапуск — просьба по имени", () => {
+  const AGENT = { type: "system", subtype: "task_started", task_id: "b1", description: "разбор", task_type: "local_agent", is_backgrounded: true };
+  const DONE = { type: "system", subtype: "task_notification", task_id: "b1", status: "completed", summary: "готово" };
+  const ask = (st: Stand, from: string) => st.request("session.call", { to: CS, method: "restart" }, from);
+
+  it("сессия просит себе перезапуск при фоновом агенте, вторая просьба — та же: агент кончил, модель ответила — один новый процесс с причиной и просившим", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    await busy(st);
+    proc.send(AGENT);
+    expect(await ask(st, CS)).toMatchObject({ ok: true, result: {} });
+    expect(await ask(st, PULT)).toMatchObject({ ok: true });
+    expect([s.rec.after, row(st).later]).toMatchObject([{ op: "restart", by: CS }, ["restart"]]);
+    endTurn(st);
+    await until(() => s.state === "idle", "ход кончился");
+    await proc.settle();
+    expect([st.holders.spawns.length, proc.alive, s.rec.tasks]).toEqual([1, true, ["b1"]]);
+    proc.send(DONE);
+    await busy(st);
+    endTurn(st);
+    await until(() => st.holders.spawns.length === 2 && s.state === "idle", "новый процесс после ответа на итог агента");
+    expect(logged(st, "launch").slice(1).map((l) => [l.start, l.why, l.by])).toEqual([["resume", "asked", CS]]);
+    expect([s.rec.after, s.rec.tasks, row(st).later]).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("просьба и подмена Host, пока агент работает: у нового Host до конца агента новых процессов 0; агент кончил — перезапуск один", async () => {
+    const holders = new FakeHolders();
+    const first = keep(await stand({ holders }));
+    const { proc } = await first.open("site");
+    await busy(first);
+    proc.send(AGENT);
+    expect((await ask(first, PULT)).ok).toBe(true);
+    endTurn(first);
+    await until(() => first.kernel.sessions.get(CS)!.state === "idle", "ход кончился");
+    await proc.settle();
+    await first.kernel.shutdown("подмена");
+    const st = keep(await stand({ holders, home: first.home }));
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.state === "idle" && s.launched === "attach", "подключение");
+    await st.proc(CS).settle();
+    expect([holders.spawns.length, s.rec.after?.op, s.rec.tasks, row(st).later]).toEqual([1, "restart", ["b1"], ["restart"]]);
+    st.proc(CS).send(DONE);
+    // модель на итог агента не ответила за ступень: просьба срабатывает
+    await until(() => !s.rec.tasks, "конец агента принят");
+    st.clock.advance(30_000);
+    await until(() => holders.spawns.length === 2 && s.state === "idle", "перезапуск после конца агента");
+    // журнал машины один на оба Host: открытие, подключение, один перезапуск по просьбе
+    expect(logged(st, "launch").map((l) => [l.start, l.why])).toEqual([["spawn", "open"], ["attach", "attach"], ["resume", "asked"]]);
+    expect(logged(st, "launch").at(-1)!.by).toBe(PULT);
+  });
+});
+
 describe("очередь сессии: что ядро называет модулям", () => {
   // hostb-chat-7
   it("способ подъёма назван до события «стартует»: перезапуск после подключения модуль видит как resume, а не attach", async () => {
