@@ -123,11 +123,12 @@ describe("«Мастерская»", () => {
   });
 
   /** Строка работника панели — по позывному или, у роли без сессии, по имени роли. */
-  const worker = async (who: string) => waitFor(() => { const el = document.querySelector(`.wlist [data-worker="${who}"]`); expect(el).toBeTruthy(); return el!; });
+  // строка панели и название роли приходят двумя чтениями: с названием роли (title) строку ждут, пока оно не встанет
+  const worker = async (who: string, title?: string) => waitFor(() => { const el = document.querySelector(`.wlist [data-worker="${who}"]`); expect(el).toBeTruthy(); if (title) expect(el!.querySelector(".wwho b")!.textContent).toBe(title); return el!; });
 
   it("панель: работник с тикетами показывает их номера ссылками на страницу тикета, позывной — ссылкой в разговор", async () => {
     open("/factory/arena/panel");
-    const row = await worker("move-owner@server");
+    const row = await worker("move-owner@server", "Хозяин движения");
     expect([...row.querySelectorAll("a[data-ticket]")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["arena-w52", "/factory/arena/t/arena-w52"]]);
     expect(row.querySelector("[data-waits]")!.textContent).toBe("ждёт: example/arena#612");
     expect(row.querySelector("a[data-holder]")!.getAttribute("href")).toBe("/work/move-owner@server");
@@ -140,7 +141,7 @@ describe("«Мастерская»", () => {
 
   it("панель: роль без сессии стоит строкой «сессии нет»", async () => {
     open("/factory/arena/panel");
-    const row = await worker("build");
+    const row = await worker("build", "Сборка");
     expect(row.querySelector(".wwho b")!.textContent).toBe("Сборка");
     expect(row.querySelector("[data-none]")!.textContent).toBe("сессии нет");
     expect(row.querySelectorAll("a")).toHaveLength(0);
