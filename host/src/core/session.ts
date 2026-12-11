@@ -100,7 +100,7 @@ export class Session {
   private tasks = new Set<string>();
   private launches = 0;
   /** исход идущего запуска — запросу, который его ждёт: готов или причина */
-  private rising: { done: Promise<void>; ok(): void; fail(e: Error): void } | null = null;
+  private rising: { over: boolean; done: Promise<void>; ok(): void; fail(e: Error): void } | null = null;
   private events: Ev[] = [];
   private draining = false;
   /** запросы, которые ждут своего перехода вне очереди: условие проверяется после каждого разобранного события */
@@ -594,11 +594,13 @@ export class Session {
   private raise(kind: Launch, given?: Parts): void {
     const n = ++this.launches;
     this.building = n;
-    let ok!: () => void;
-    let fail!: (e: Error) => void;
-    const done = new Promise<void>((res, rej) => ((ok = res), (fail = rej)));
-    done.catch(() => {});
-    this.rising = { done, ok, fail };
+    // запуск, вытеснивший собираемый, продолжает его обещание: кто ждал прежний — открытие, запуск — получает исход нового
+    if (!this.rising || this.rising.over) {
+      const rising = { over: false, done: Promise.resolve(), ok: () => {}, fail: (_e: Error) => {} };
+      rising.done = new Promise<void>((res, rej) => ((rising.ok = () => ((rising.over = true), res())), (rising.fail = (e) => ((rising.over = true), rej(e)))));
+      rising.done.catch(() => {});
+      this.rising = rising;
+    }
     this.rise(kind);
     // процесс запускается только после ответа посредника на снимок с этой сессией: иначе её первый вызов дверь не узнает.
     // Процесс, переживший подмену Host, уже идёт: его сессию называет снимок при открытии канала
