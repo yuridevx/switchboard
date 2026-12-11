@@ -48,7 +48,8 @@ async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promi
         }
       }
     }
-    found.push(...lines.sort((a, b) => b.t - a.t));
+    // строк дня бывают сотни тысяч: раскрытие в аргументы push упирается в стек
+    for (const l of lines.sort((a, b) => b.t - a.t)) found.push(l);
   }
   return { lines: found.slice(0, limit), cut: found.length > limit };
 }

@@ -62,6 +62,16 @@ describe("machine", () => {
     expect((warn.result as any).lines.every((l: any) => l.level !== "info")).toBe(true);
   });
 
+  it("журнал машины читается при сотнях тысяч строк за день", async () => {
+    st = await stand({ modules: [machine()] });
+    // день давний: отправка журнала в историю флота его не трогает, а строки стенда новее
+    const day = Date.UTC(2020, 0, 1);
+    const text = Array.from({ length: 300_000 }, (_, i) => JSON.stringify({ t: day + i, level: "info", part: "keeper", msg: "big" })).join("\n");
+    writeFileSync(join(st.home, "journal", "keeper-2020-01-01.jsonl"), `${text}\n`);
+    const r = await st.request("machine.journal", { to: "@laptop", part: "keeper", limit: 3 });
+    expect(r.result).toMatchObject({ cut: true, lines: [{ t: day + 299_999 }, { t: day + 299_998 }, { t: day + 299_997 }] });
+  });
+
   it("папки машины: список, недавние — папки сессий; пути нет — not_found", async () => {
     st = await stand({ modules: [machine()] });
     mkdirSync(join(st.dir, "alpha"));
