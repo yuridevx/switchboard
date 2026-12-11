@@ -94,7 +94,8 @@ export async function hook(req: Request, env: Env, deps: Deps, fleet: string): P
 }
 
 /** Событие приложения GitHub флота: POST /github/<флот>. Подпись не сошлась — 401. Событие с верной подписью — строка истории «hook»: что пришло;
- *  событие о запросе на слияние — ещё и строка в тикеты мастерских с этим запросом и побудка их держателей. */
+ *  событие о запросе на слияние — ещё и строка в тикеты мастерских с этим запросом и побудка их держателей; мастерская отказала — ответ тот же,
+ *  причина — в строке истории. */
 export async function githubHook(req: Request, env: Env, deps: Deps, fleet: string): Promise<Response> {
   const path = eventsPath(fleet);
   if (new URL(req.url).pathname !== path) return Response.json({ error: "not_found" }, { status: 404 });
@@ -104,8 +105,14 @@ export async function githubHook(req: Request, env: Env, deps: Deps, fleet: stri
     const raw = await req.text();
     if (raw.length > MAX_FRAME) throw new Refusal("too_large", `тело больше ${MAX_FRAME} байт`);
     const e = await received(env, fleet, req.headers, raw);
-    if (e) await workshop.prEvent(env, w, fleet, e, newId("t"));
-    await line(env, w.fetch, fleet, { file: NAME, msg: "hook", kind: "200", text: e ? `${e.pr}: ${e.outcome}` : "", data: { path, event: kind, status: 200, ...(e ? { pr: e.pr, outcome: e.outcome } : {}) } }).catch((x: unknown) => w.log.warn("строка истории входа не записалась", errFields(x)));
+    // отправитель удостоверен — событие принято: отказ мастерской не вина GitHub, он идёт в журнал и в строку истории причиной, а не ответом 500
+    let failed: string | undefined;
+    if (e)
+      await workshop.prEvent(env, w, fleet, e, newId("t")).catch((x: unknown) => {
+        w.log.error("вход: событие GitHub не дошло до мастерской", { path, event: kind, pr: e.pr, ...errFields(x) });
+        failed = errFields(x).why;
+      });
+    await line(env, w.fetch, fleet, { file: NAME, msg: "hook", kind: "200", level: failed === undefined ? "info" : "warn", text: e ? `${e.pr}: ${e.outcome}${failed === undefined ? "" : ` — до мастерской не дошло: ${failed}`}` : "", data: { path, event: kind, status: 200, ...(e ? { pr: e.pr, outcome: e.outcome } : {}), ...(failed === undefined ? {} : { failed }) } }).catch((x: unknown) => w.log.warn("строка истории входа не записалась", errFields(x)));
     return Response.json({});
   } catch (e) {
     if (e instanceof Refusal) {
