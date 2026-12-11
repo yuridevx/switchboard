@@ -25,6 +25,16 @@ describe("инструменты флота", () => {
     await next;
   });
 
+  // чьё: факт — коробка на Windows, прогоны CI 48742686389 и 48792836249: вызов инструмента по соединению, простоявшему 5 с, получил
+  // «соединение сброшено» и до служб не дошёл
+  it("дверь простаивающее соединение сама не закрывает: срока простоя в её ответе нет", async () => {
+    const { s, secret } = await live();
+    const res = mcp(s, secret);
+    await answer(s);
+    const r = await res;
+    expect([r.status, r.headers.get("keep-alive")]).toEqual([200, null]);
+  });
+
   it("общий вход Antigravity и разовый запуск к инструментам не пускаются", async () => {
     const { s, host } = await live();
     for (const given of [(await host.call(proxySecret, { who: AGY_ENTRY })).secret, (await host.call(proxyRun, { pair })).secret]) {

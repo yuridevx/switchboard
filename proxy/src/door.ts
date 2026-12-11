@@ -96,6 +96,10 @@ export function door(o: { known: Known; secrets: Secrets; tools: Tools; model: C
   }
 
   const server = createServer((req, res) => void serve(req, res));
+  // простаивающее соединение дверь сама не закрывает: процесс сессии держит соединения с дверью и шлёт следующий вызов по одному из них.
+  // Со сроком простоя node (5 с) дверь закрывала соединение в тот миг, когда по нему уже шёл вызов инструмента, — процесс получал
+  // «соединение сброшено», и вызов до служб не доходил. Соединения закрывает процесс сессии и остановка двери
+  server.keepAliveTimeout = 0;
   server.on("connection", (s) => {
     sockets.add(s);
     s.on("close", () => sockets.delete(s));
