@@ -17,7 +17,7 @@ describe("сервер MCP", () => {
     expect((await rpc(s, "initialize", {}, "knobody")).status).toBe(401);
     expect((await rpc(s, "tools/call", { name: "ledger_read", arguments: {} }, "knobody")).status).toBe(401);
     const ok = await rpc(s, "initialize", { protocolVersion: "2025-03-26" });
-    expect(ok.body.result).toMatchObject({ protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "switchboard" } });
+    expect(ok.body.result).toMatchObject({ protocolVersion: "2025-03-26", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "switchboard" } });
     expect((await rpc(s, "notifications/initialized", {}, "kanya1", {}, null)).status).toBe(202);
   });
 
@@ -70,6 +70,31 @@ describe("сервер MCP", () => {
     const refused = await rpc(s, "tools/call", { name: "project_set", arguments: { project: "site", system: "factory" } }, "kanya1");
     expect(refused.body.result.isError).toBe(true);
     expect(s.seen.fleetCalls).toHaveLength(1);
+  });
+
+  // чьё: факт — опыт 11 дек. 2026, claude 0.3.332: на уведомление list_changed в ответе на вызов процесс перечитал tools/list
+  // и в том же ходе вызвал инструмент, которого при его подключении не было; без уведомления список — слепок на старт процесса
+  it("клиент подключился до смены инструментов: ответ на его вызов несёт уведомление «список изменился»; номер сессии — отпечаток списка", async () => {
+    const s = stand();
+    const sse = { accept: "application/json, text/event-stream" };
+    const mine = (await rpc(s, "initialize", {})).headers.get("mcp-session-id")!;
+    expect(mine).toMatch(/^[0-9a-f]{16}$/);
+    expect((await rpc(s, "initialize", {})).headers.get("mcp-session-id")).toBe(mine);
+    // другой предел объявлений — другой список, другой отпечаток
+    expect((await rpc(s, "initialize", {}, "kanya1", { "x-sb-tools-budget": "60000" })).headers.get("mcp-session-id")).not.toBe(mine);
+    const call = { name: "ledger_read", arguments: {} };
+    // список тот же, что видел клиент, — обычный ответ
+    const same = await rpc(s, "tools/call", call, "kanya1", { ...sse, "mcp-session-id": mine });
+    expect(same.headers.get("content-type")).toContain("application/json");
+    expect(same.body.result.isError).toBe(false);
+    // номер сессии выдан прежней сборкой: уведомление, за ним ответ на вызов
+    const res = await s.http("/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key("kanya1"), ...sse, "mcp-session-id": "0000000000000000" }, body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: call }) });
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+    const events = (await res.text()).split("\n\n").filter(Boolean).map((e) => JSON.parse(e.replace("event: message\ndata: ", "")));
+    expect(events).toMatchObject([{ method: "notifications/tools/list_changed" }, { id: 7, result: { isError: false } }]);
+    // перечитывание списка и клиент без номера сессии уведомления не получают
+    expect((await rpc(s, "tools/list", {}, "kanya1", { ...sse, "mcp-session-id": "0000000000000000" })).body.result.tools.length).toBeGreaterThan(0);
+    expect((await rpc(s, "tools/call", call, "kanya1", sse)).body.result.isError).toBe(false);
   });
 
   it("вызов инструмента идёт тем же входом: ответ службы, права и отказ словом", async () => {

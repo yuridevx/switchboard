@@ -11,6 +11,8 @@ import { GUIDES, RULES, RULES_OUT } from "./guide.ts";
 /** Версии протокола MCP, которые сервер понимает; первая — та, что предлагается на незнакомую. */
 const KNOWN = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY = 1024 * 1024;
+const SESSION = "mcp-session-id";
+const STREAM = "text/event-stream";
 export const CORS = { "access-control-allow-origin": "*", "access-control-expose-headers": "www-authenticate, mcp-session-id" };
 const PREFLIGHT = { ...CORS, "access-control-allow-methods": "GET, POST", "access-control-allow-headers": `authorization, content-type, mcp-protocol-version, mcp-session-id, x-sb-as, ${TOOLS_BUDGET}` };
 
@@ -42,6 +44,18 @@ export function toolsWithin(budget: number | undefined): ReturnType<typeof tools
     else hi = mid - 1;
   }
   return cut(lo);
+}
+
+/** Отпечаток списка инструментов в пределе клиента — номер сессии MCP. Сервер состояния не держит: номер клиент получает в initialize
+ *  и шлёт с каждым запросом; номер не сошёлся с нынешним отпечатком — клиент подключился до выкладки, сменившей инструменты.
+ *  Список — функция кода сборки: отпечаток считается один раз на исполнитель и предел. */
+const prints = new Map<number, Promise<string>>();
+export function toolsPrint(budget: number | undefined): Promise<string> {
+  const known = prints.get(budget ?? 0);
+  if (known) return known;
+  const print = crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(toolsWithin(budget)))).then((d) => [...new Uint8Array(d).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join(""));
+  prints.set(budget ?? 0, print);
+  return print;
 }
 
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
@@ -134,7 +148,7 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
         const asked = String(m.params?.protocolVersion ?? KNOWN[0]);
         // кто подключился, видно по пропуску: сессия флота приходит со своим позывным, человек со своим Claude — без него
         const instructions = kindOf(as) === "session" ? RULES : RULES_OUT;
-        return { jsonrpc: "2.0", id: m.id, result: { protocolVersion: KNOWN.includes(asked) ? asked : KNOWN[0], capabilities: { tools: { listChanged: false }, resources: {} }, serverInfo: { name: "switchboard", version: "2" }, instructions } };
+        return { jsonrpc: "2.0", id: m.id, result: { protocolVersion: KNOWN.includes(asked) ? asked : KNOWN[0], capabilities: { tools: { listChanged: true }, resources: {} }, serverInfo: { name: "switchboard", version: "2" }, instructions } };
       }
       case "resources/list":
         await checked();
@@ -178,7 +192,13 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
   try {
     const out = (await Promise.all(list.map(answer))).filter((x) => x !== null);
     if (!out.length) return new Response(null, { status: 202, headers: CORS });
-    return json(Array.isArray(body) ? out : out[0]);
+    const print = await toolsPrint(budget);
+    const seen = req.headers.get(SESSION);
+    // клиент подключился до выкладки, сменившей инструменты: вместе с ответом на вызов уходит уведомление MCP «список изменился» —
+    // клиент перечитывает tools/list сам. Номер сессии у него прежний до нового подключения, поэтому уведомление идёт с каждым его вызовом
+    if (seen && seen !== print && list.some((m) => m?.method === "tools/call") && req.headers.get("accept")?.includes(STREAM))
+      return new Response([{ jsonrpc: "2.0", method: "notifications/tools/list_changed" }, ...out].map((m) => `event: message\ndata: ${JSON.stringify(m)}\n\n`).join(""), { headers: { "content-type": STREAM, ...CORS } });
+    return json(Array.isArray(body) ? out : out[0], 200, list.some((m) => m?.method === "initialize") ? { [SESSION]: print } : {});
   } catch (e) {
     if (e instanceof Unauthorized) return unauthorized(origin, e.message);
     throw e;
