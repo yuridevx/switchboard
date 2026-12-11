@@ -1,11 +1,12 @@
 // Эталоны «Мастерской»: работники ролей и будильники. чьё: дизайн «Мастерская вместо фабрики», секция «Роль будят будильники
-// и её условия» (слово владельца 10 дек.): будят такт, адрес с секретом, событие запроса на слияние и пинок; тикет сам никого не будит.
+// и её условия» (слово владельца 10 дек.): будят такт, адрес с секретом, событие запроса на слияние и стук; тикет сам никого не будит.
 // Секция «Панель работы: кто что делает сейчас»: тикет ушедшего держателя снова свободен — по картине флота, а не по сроку; панель — вид
 // из картины флота и досок, своей копии не хранит.
 import { describe, expect, it } from "vitest";
 import { fail, type Frame, ok, type ProjectSystem, type Reply, type SessionRow, type WsTicket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
 import { records } from "../records.ts";
+import { set as setTimer } from "./clock/contract.ts";
 import { serviceEvent } from "./workshop/contract.ts";
 import { factoryFleet, WEBHOOK_SECRET } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
@@ -100,8 +101,8 @@ describe("мастерская: работники ролей", () => {
     expect(await freed(own)).toEqual(["free", undefined, "держатель ушёл: роль убрана из определения"]);
     // работник, оставшийся в определении, тикет держит
     expect(await freed(kept)).toEqual(["taken", "coder@laptop"]);
-    // пинок роли, которой больше нет, — отказ словом
-    expect(await as(s, "coder@laptop", "role.kick", { role: "move-owner", text: "посмотри" })).toMatchObject({ ok: false, error: "no_role", why: expect.stringContaining("есть: coder") });
+    // стук роли, которой больше нет, — отказ словом
+    expect(await as(s, "coder@laptop", "role.knock", { role: "move-owner", text: "посмотри" })).toMatchObject({ ok: false, error: "no_role", why: expect.stringContaining("есть: coder") });
   });
 
   it("роль без машины или ключа аккаунтов — отказ bad_workshop с путём; машины нет во флоте — тоже; действует прежнее", async () => {
@@ -147,13 +148,13 @@ describe("мастерская: позывной работника занят �
     expect(await apply(s)).toMatchObject({ ok: true, result: { opened: [], closed: [], failed: [] } });
   });
 
-  it("такт и пинок роли её не будят: запросов role.wake машине нет, в истории флота строка wake failed с причиной", async () => {
+  it("такт и стук роли её не будят: запросов role.wake машине нет, в истории флота строка wake failed с причиной", async () => {
     const { s } = await shop(ONE, [alien, session("move-owner@laptop", 3)]);
     await apply(s);
     await post(s, "move-owner@laptop", "Бот стоит у двери арены");
     s.seen.delivered.length = 0;
     await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
-    expect(await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: "посмотри дверь" })).toMatchObject({ ok: false, error: "not_woken", why: expect.stringContaining(WHY) });
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "посмотри дверь" })).toMatchObject({ ok: false, error: "not_woken", why: expect.stringContaining(WHY) });
     expect(sent(s, "role.wake")).toEqual([]);
     expect(wakeLines(s)).toEqual([["failed", "coder@laptop", WHY]]);
   });
@@ -238,17 +239,17 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [line(next, "Кнопка не жмётся")] }]);
   });
 
-  // чьё: то же решение — пинок роли 11 дек. ушёл работнику с тикетом, а пустой свободный стоял
-  it("пинок роли приходит свободному работнику, который держит меньше тикетов", async () => {
+  // чьё: то же решение — стук роли 11 дек. ушёл работнику с тикетом, а пустой свободный стоял
+  it("стук роли приходит свободному работнику, который держит меньше тикетов", async () => {
     const { s } = await shop();
     await apply(s);
     const id = await post(s, "coder@laptop", "Бот стоит у двери арены", { links: ["team/site#12"] });
     await act(s, "coder@laptop", { do: "take", ticket: id });
     wakes(s);
-    expect(await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: "есть работа" })).toMatchObject({ ok: true, result: { to: "coder-2@laptop" } });
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).toMatchObject({ ok: true, result: { to: "coder-2@laptop" } });
   });
 
-  it("четыре источника будят работника: такт, адрес с секретом, запрос на слияние и пинок — побудка одной формы; «сделано» держателя — с фактом «запрос слит»", async () => {
+  it("четыре источника будят работника: такт, адрес с секретом, запрос на слияние и стук — побудка одной формы; «сделано» держателя — с фактом «запрос слит»", async () => {
     const { s } = await shop();
     expect((await apply(s)).ok).toBe(true);
     const woke: string[] = [];
@@ -265,11 +266,11 @@ describe("мастерская: будильники роли", () => {
     await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
     next("такт", [{ to: "coder@laptop", lines: [expect.stringContaining(`новый на доске «Проблемы»: ${id}`)] }]);
 
-    // 2 · пинок: будит свободного работника роли; занятого не трогает
+    // 2 · стук: будит свободного работника роли; занятого не трогает
     busy(s, "coder@laptop");
-    expect(await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: "срочно: бот стоит", ticket: id })).toMatchObject({ ok: true, result: { to: "coder-2@laptop" } });
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "срочно: бот стоит", ticket: id })).toMatchObject({ ok: true, result: { to: "coder-2@laptop" } });
     // новое на досках — новое для работника: о свободном тикете он ещё не слышал
-    next("пинок", [{ to: "coder-2@laptop", lines: [`— пинок от move-owner@laptop о ${id}: срочно: бот стоит`, expect.stringContaining(`новый на доске «Проблемы»: ${id}`)] }]);
+    next("стук", [{ to: "coder-2@laptop", lines: [`— стук от move-owner@laptop о ${id}: срочно: бот стоит`, expect.stringContaining(`новый на доске «Проблемы»: ${id}`)] }]);
     busy(s, "coder@laptop", "idle");
     await act(s, "coder-2@laptop", { do: "take", ticket: id });
     await act(s, "coder-2@laptop", { do: "add", ticket: id, links: ["https://github.com/team/site/pull/12"], line: "открыл запрос на слияние" });
@@ -294,7 +295,7 @@ describe("мастерская: будильники роли", () => {
     busy(s, "coder-2@laptop");
     expect(await github(s, 12, true)).toBe(200);
     next("запрос на слияние", [{ to: "coder-2@laptop", lines: [`— твой ${id} «Бот стоит у двери арены»: .workshop — запрос team/site#12 слит (octocat) — тикет можно закрыть: сделано`] }]);
-    expect([...new Set(woke)]).toEqual(["такт", "пинок", "вебхук", "запрос на слияние"]);
+    expect([...new Set(woke)]).toEqual(["такт", "стук", "вебхук", "запрос на слияние"]);
 
     // факт есть: чужой работник всё равно не закрывает, держатель — закрывает
     expect(refused(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" }))).toBe("not_yours");
@@ -428,27 +429,32 @@ describe("мастерская: будильники роли", () => {
     ]);
   });
 
-  it("десять событий занятому работнику — десять строк одной формы его машине: сводку из них после хода складывает очередь ввода; отложенный пинок себе приходит в срок", async () => {
+  it("десять событий занятому работнику — десять строк одной формы его машине: сводку из них после хода складывает очередь ввода; отложенный стук себе приходит в срок", async () => {
     const { s } = await shop({ ...DEF, roles: { ...DEF.roles, coder: { ...DEF.roles.coder, size: 1 } } }, [WORKERS[0]!, WORKERS[2]!]);
     expect((await apply(s)).ok).toBe(true);
     busy(s, "coder@laptop");
     wakes(s);
-    for (let n = 1; n <= 10; n++) expect((await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: `событие ${n}` })).ok).toBe(true);
+    for (let n = 1; n <= 10; n++) expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: `событие ${n}` })).ok).toBe(true);
     const got = wakes(s);
     expect(got.map((w) => w.to)).toEqual(Array(10).fill("coder@laptop"));
-    expect(got.flatMap((w) => w.lines)).toEqual(Array.from({ length: 10 }, (_, n) => `— пинок от move-owner@laptop: событие ${n + 1}`));
+    expect(got.flatMap((w) => w.lines)).toEqual(Array.from({ length: 10 }, (_, n) => `— стук от move-owner@laptop: событие ${n + 1}`));
 
     // «разбуди через 20 минут»: до срока тихо, в срок — побудка тому, кто просил
     const t0 = Date.now();
-    const r = await as(s, "coder@laptop", "role.kick", { in: "20m", text: "проверь выкладку" });
+    const r = await as(s, "coder@laptop", "role.knock", { in: "20m", text: "проверь выкладку" });
     expect(r).toMatchObject({ ok: true });
     expect((r.result as { at: number }).at).toBeGreaterThanOrEqual(t0 + 20 * MIN);
     await fire(s.env, s.fleet, outside(s), t0 + 19 * MIN);
     expect(wakes(s)).toEqual([]);
     await fire(s.env, s.fleet, outside(s), (r.result as { at: number }).at + 1);
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: ["— ты просила разбудить: проверь выкладку"] }]);
-    // пинок себе без роли даёт только работник роли
-    expect(refused(await s.ask("role.kick", { project: "site", text: "проверь" }))).toBe("bad_input");
+    // чьё: слово владельца 11 дек. о новом имени стука — таймер, поставленный до переименования, лежит в часах
+    // под прежним видом и прежним номером; он не теряется: срабатывает и будит
+    await setTimer(s.env, s.fleet, { id: "workshop/site/kick/k1", kind: "workshop.kick", at: t0 + 30 * MIN, input: { project: "site", role: "coder", by: "coder@laptop", text: "старый таймер", to: "coder@laptop" } });
+    await fire(s.env, s.fleet, outside(s), t0 + 31 * MIN);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: ["— ты просила разбудить: старый таймер"] }]);
+    // стук себе без роли даёт только работник роли
+    expect(refused(await s.ask("role.knock", { project: "site", text: "проверь" }))).toBe("bad_input");
   });
 
   // чьё: находка 11 дек. (прод): держатель тикета числа сделал работу и ждал снимка книги — такт будил его «тикет ничего не ждёт»
@@ -658,8 +664,8 @@ describe("мастерская: держатель ушёл", () => {
     const line = `тикет ${part} «Кусок: ссылка в тикете» закрыт: снято — снял сам: вошло в другой кусок`;
     expect((await ticket(s, id)).lines.filter((l) => l.text.startsWith("тикет ")).map((l) => [l.by, l.text])).toEqual([["coder@laptop", line]]);
     // следующая побудка держателю свою строку тоже не несёт
-    await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: "посмотри", ticket: id });
-    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— пинок от move-owner@laptop о ${id}: посмотри`] }]);
+    await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "посмотри", ticket: id });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— стук от move-owner@laptop о ${id}: посмотри`] }]);
   });
 
   // чьё: та же находка — закрытие тикета и событие запроса шли рядом, занятому держателю одна строка ушла двумя побудками
@@ -758,7 +764,7 @@ describe("мастерская: панель работы", () => {
 });
 
 // чьё: дизайн «Мастерская вместо фабрики», рабочий текст: «то, что службы слали тикетом на позывной, идёт сообщением сессии», «сон и
-// тикет себе → ссылка-ожидание и отложенный пинок себе»; устав sbdev — своя сессия на каждый дизайн: она вне ролей и держит тикеты
+// тикет себе → ссылка-ожидание и отложенный стук себе»; устав sbdev — своя сессия на каждый дизайн: она вне ролей и держит тикеты
 describe("мастерская: сессия проекта вне ролей", () => {
   /** Сессия дизайна проекта «site»: позывного нет ни у одной роли. */
   const DESIGN = "design@laptop";
@@ -837,7 +843,7 @@ describe("мастерская: сессия проекта вне ролей", 
     expect(sent(s, "role.wake").filter((f) => f.name === "design")).toEqual([]);
     // работника роли будят с документом роли: его машина откроет и поднимет
     s.seen.delivered.length = 0;
-    expect(await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: "посмотри дверь" })).toMatchObject({ ok: true });
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "посмотри дверь" })).toMatchObject({ ok: true });
     expect(sent(s, "role.wake").map((f) => [f.name, f.spec?.project])).toEqual([["coder", "site"]]);
   });
 
@@ -860,12 +866,12 @@ describe("мастерская: сессия проекта вне ролей", 
     expect(wakes(s)).toEqual([{ to: DESIGN, lines: [`— твой ${id} «Дизайн панели: принять код»: ${HUMAN} — тикет ${q} «Кусок кода: панель работы» закрыт: сделано — подтвердил человек ~yuri@example.com`] }]);
   });
 
-  it("«разбуди меня»: role.kick {in, text} без роли — отложенная побудка ей самой; без срока и роли — отказ bad_input", async () => {
+  it("«разбуди меня»: role.knock {in, text} без роли — отложенная побудка ей самой; без срока и роли — отказ bad_input", async () => {
     const { s } = await shop(DEF, [...WORKERS, design]);
     await apply(s);
     wakes(s);
     const t0 = Date.now();
-    const r = await as(s, DESIGN, "role.kick", { in: "20m", text: "проверь выкладку" });
+    const r = await as(s, DESIGN, "role.knock", { in: "20m", text: "проверь выкладку" });
     expect(r).toMatchObject({ ok: true });
     const at = (r.result as { at: number }).at;
     expect(at).toBeGreaterThanOrEqual(t0 + 20 * MIN);
@@ -873,6 +879,6 @@ describe("мастерская: сессия проекта вне ролей", 
     expect(wakes(s)).toEqual([]);
     await fire(s.env, s.fleet, outside(s), at + 1);
     expect(wakes(s)).toEqual([{ to: DESIGN, lines: ["— ты просила разбудить: проверь выкладку"] }]);
-    expect(await as(s, DESIGN, "role.kick", { text: "проверь выкладку" })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await as(s, DESIGN, "role.knock", { text: "проверь выкладку" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 });

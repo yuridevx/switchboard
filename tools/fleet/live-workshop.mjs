@@ -4,7 +4,7 @@
 // с номером тикета, доской и держателем читается оттуда — этот шаг идёт, когда у места есть ClickHouse.
 // Сессия проекта вне ролей держит тикет, который ждёт другой: тот закрывают — служба будит её строкой её тикета; побудка читается записью
 // её разговора, а не словами модели.
-// Пинок роли будит её работника — сессию, которую открыло применение определения: свободному побудка приходит новым ходом, занятому —
+// Стук роли будит её работника — сессию, которую открыло применение определения: свободному побудка приходит новым ходом, занятому —
 // после его хода, ход она не прерывает.
 // Запись документа проекта будит роль, назвавшую это событие в будильниках (wake.work): тикета нет, побудка — запись её разговора.
 // Панель работы называет держателя и его тикет. Сессию держателя убирают — тикет снова свободен, в хронологии строка службы «держатель ушёл»:
@@ -68,23 +68,23 @@ await check(async (t) => {
     return `${second.callsign} вне ролей: ${own} ждал ${awaited} · побудка записью вида wake`;
   });
 
-  await t.step("пинок роли будит её свободного работника; занятого не прерывает: побудка приходит после его хода", async () => {
+  await t.step("стук роли будит её свободного работника; занятого не прерывает: побудка приходит после его хода", async () => {
     const at = (await t.must("workshop.get", { project: PROJECT })).def.roles[ROLE].at;
     // работника открыло применение определения; файл ворот хода встаёт в свою папку проверки
     const dir = await t.tmp(at.slice(1));
     await t.node(at.slice(1), `fs.mkdirSync(${JSON.stringify(dir)}, { recursive: true })`);
     worker = t.own(`${ROLE}${at}`, dir);
     await worker.idle();
-    const kick = async (word) => {
-      const r = await t.must("role.kick", { project: PROJECT, role: ROLE, text: script(say(word)) });
-      if (r.to !== worker.callsign) throw new Failed(`пинок роли ${ROLE} ушёл не её работнику: ${JSON.stringify(r)}`);
+    const knock = async (word) => {
+      const r = await t.must("role.knock", { project: PROJECT, role: ROLE, text: script(say(word)) });
+      if (r.to !== worker.callsign) throw new Failed(`стук роли ${ROLE} ушёл не её работнику: ${JSON.stringify(r)}`);
     };
     const one = mark(`wake-a-${tag}`), two = mark(`wake-b-${tag}`);
-    await kick(one);
+    await knock(one);
     if (!(await worker.after(one)).has(one)) throw new Failed("свободный работник побудку не исполнил: метки в ответе нет");
-    // работник занят: ход стоит на воротах, пинок приходит посреди него
+    // работник занят: ход стоит на воротах, стук приходит посреди него
     const held = await worker.hold();
-    await kick(two);
+    await knock(two);
     await held.release();
     if (!(await worker.after(two)).has(two)) throw new Failed("работник побудку после хода не исполнил: метки в ответе нет");
     const all = await worker.records();
