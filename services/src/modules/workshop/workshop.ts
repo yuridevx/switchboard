@@ -37,7 +37,7 @@ import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { drop, list as timers, on, set } from "../clock/contract.ts";
-import { file, fleetRepos, type PrEvent } from "../github/contract.ts";
+import { file, fleetRepos, merged, type PrEvent } from "../github/contract.ts";
 import { SERVICE } from "../page/contract.ts";
 import { sendTo } from "../reach/contract.ts";
 import { MEASURES } from "./measures.ts";
@@ -465,16 +465,24 @@ async function waiting(d: Db, project: string, held: { n: number; links: string 
 /** Факт, с которым сессия закрывает тикет «сделано», — только держателю: слитый запрос на слияние из ссылок либо закрытые тикеты из
  *  ссылок, хотя бы один — «сделано»; исход читается у самих тикетов, копии его нет. Пока тикет чего-то ждёт (waiting — запроса без исхода,
  *  открытого тикета), факта нет — и при слитом запросе. Слово сессии фактом не бывает: не держателю — отказ при любой роли. Тикет числа
- *  закрывает книга, слитый запрос его не закрывает. Факта
+ *  закрывает книга, слитый запрос его не закрывает. Запрос из ссылок без исхода спрашивается у GitHub в момент вопроса: событие о слиянии
+ *  приходит только тикетам, у которых ссылка уже была, — слитый до ссылки ложится фактом здесь. Факта
  *  нет — отказ называет, чего не хватило, и все пути. */
-async function proof(d: Db, project: string, t: Stored, mine: boolean): Promise<string> {
+async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch">, d: Db, project: string, t: Stored, mine: boolean): Promise<string> {
   const no = (why: string) => new Refusal("no_fact", `${why}. «Сделано» принимается только с фактом: слитый запрос на слияние из links (строку «слит» напишет система) — когда тикет больше ничего не ждёт и не несёт числа; закрытые тикеты из links — все закрыты и хотя бы один «сделано»; число книги в цели (links: number:имя — закроет книга метрик); человек. Допиши, что сделано (do: "add"), и перенеси тикет на доску человека (do: "move") либо свяжи его с тикетом или числом книги (links)`);
   const links = JSON.parse(t.links) as string[];
   const number = links.find((l) => l.startsWith(numberLink("")));
   const book = () => no(`тикет числа ${number} закрывает книга метрик, когда число в цели`);
   if (!mine) throw number ? book() : no(`тикет ${idOf(project, t.n)} ты не держишь: «сделано» от сессии — только его держателю`);
   if (number) throw book();
-  const waits = (await waiting(d, project, [t])).get(t.n)!;
+  const waits: string[] = [];
+  for (const l of (await waiting(d, project, [t])).get(t.n)!) {
+    const pr = prOf(l), at = pr?.split("#");
+    // GitHub не ответил о запросе (приложение не допущено к репозиторию, запроса нет) — тикет ждёт его дальше, причина — в отказе
+    const is = at ? await merged(ctx, at[0]!, Number(at[1])).catch((e: unknown) => { if (e instanceof Refusal) return e.why ?? e.word; throw e; }) : false;
+    if (is === true) await d.batch([["INSERT INTO facts (n, link, word, at) VALUES (?1, ?2, 'merged', ?3) ON CONFLICT (n, link) DO UPDATE SET word = 'merged', at = ?3", t.n, pr!, Date.now()]]);
+    else waits.push(is ? `${l} (${is})` : l);
+  }
   if (waits.length) throw no(`тикет ждёт ${waits.join(", ")}: запрос на слияние без исхода и открытый тикет «сделано» держат`);
   const pr = await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", t.n);
   if (pr) return `запрос ${pr.link} слит`;
@@ -987,7 +995,7 @@ export const workshop: Module = {
           over();
           // «сделано» — только с фактом: человек закрывает сам, сессии факт называет proof
           const fact = outcome !== "done" || me.human ? `подтвердил человек ${me.addr}`
-            : await proof(d, project, was, mine);
+            : await proof(ctx, d, project, was, mine);
           if (outcome !== "done") why(`«${OUTCOME[outcome]}»`);
           Object.assign(sets, { state: "closed", holder: null, outcome, ...(outcome === "done" ? { fact } : {}) });
           sys(`закрыл: ${OUTCOME[outcome]}`);

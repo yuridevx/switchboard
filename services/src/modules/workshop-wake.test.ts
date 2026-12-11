@@ -35,6 +35,9 @@ async function shop(def: unknown = DEF, sessions: SessionRow[] = WORKERS): Promi
     const path = new URL(url).pathname;
     if (path === "/repos/team/roles/commits/HEAD") return Response.json({ sha: file.sha });
     if (path === "/repos/team/roles/contents/workshop.json") return Response.json({ content: Buffer.from(file.text).toString("base64"), encoding: "base64" });
+    // запросы репозитория team/site у GitHub: не слиты, пока тест не скажет иначе
+    if (path === "/repos/team/site/installation") return Response.json({ id: 5 });
+    if (/^\/repos\/team\/site\/pulls\/\d+$/.test(path)) return Response.json({ merged: false });
     return net(url, init);
   };
   s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem, repo: "team/roles" }));
@@ -562,6 +565,24 @@ describe("мастерская: сессия проекта вне ролей", 
     expect(wakes(s)).toEqual([{ to: DESIGN, lines: [`— твой ${id} «Дизайн панели: код слит?»: .workshop — запрос team/site#12 слит (octocat) — тикет можно закрыть: сделано`] }]);
     const woke = wakeHistory(s);
     expect(woke).toEqual([{ kind: "pr", session: DESIGN, data: { project: "site", worker: DESIGN, source: "pr", lines: 1 } }]);
+  });
+
+  // чьё: находка кодера и сессии дизайна 11 дек. 2026 (прод, sbdev): ссылку на запрос, слитый пятью днями раньше, тикет ждал без конца
+  it("запрос слит раньше, чем лёг ссылкой в тикет: «сделано» держателя принято — исход назвал GitHub; открытый запрос тикет держит", async () => {
+    const { s } = await shop(DEF, [...WORKERS, design]);
+    await apply(s);
+    const net = s.state.net!;
+    s.state.net = (url, init) => {
+      const path = new URL(url).pathname, pr = /^\/repos\/team\/site\/pulls\/(\d+)$/.exec(path)?.[1];
+      return pr === "7" ? Response.json({ merged: true }) : net(url, init);
+    };
+    const id = await post(s, DESIGN, "Дизайн панели: код слит?");
+    await act(s, DESIGN, { do: "take", ticket: id, links: ["team/site#12"] });
+    expect(await act(s, DESIGN, { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("тикет ждёт team/site#12:") });
+    const old = await post(s, DESIGN, "Порог панели уже слит");
+    await act(s, DESIGN, { do: "take", ticket: old, links: ["team/site#7"] });
+    expect(await act(s, DESIGN, { do: "close", ticket: old, outcome: "done" })).toMatchObject({ ok: true, result: { state: "closed" } });
+    expect(await ticket(s, old)).toMatchObject({ fact: "запрос team/site#7 слит" });
   });
 
   // чьё: находка сессии дизайна мастерской 11 дек. 2026 (прод, проект shop): строка «слит» звала закрыть тикет, который ждал ещё кусок, — «сделано» получало отказ
