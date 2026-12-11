@@ -617,6 +617,32 @@ describe("мастерская: будильники роли", () => {
     expect(await ticket(s, a)).toMatchObject({ links: ["team/site#12"], lines: expect.arrayContaining([expect.objectContaining({ sys: true, text: `снял ссылки: ${b}` })]) });
   });
 
+  // чьё: стоп члена совета о выкладке на прод 11 дек. — отклонённая правка оставляла ссылку, а её факт удаляла: тикет снова ждал пришедшее событие
+  it("снятие ссылки отклонено — тикет сменился, пока шла правка: ссылка на месте, и её факт тоже — пришедшее событие тикет не ждёт", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Свести ветку в ствол", { links: ["team/site#31"] });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    expect(await github(s, 31, true)).toBe(200);
+    // пока правка сверяет новую ссылку у GitHub, тикет меняет другая правка
+    const rest = s.state.net!;
+    let raced = false;
+    s.state.net = async (url, init) => {
+      if (!raced && new URL(url).pathname === "/repos/team/site/pulls/12") {
+        raced = true;
+        expect((await act(s, "coder@laptop", { do: "add", ticket: id, line: "ещё строка" })).ok).toBe(true);
+      }
+      return rest(url, init);
+    };
+    expect(await act(s, "coder@laptop", { do: "add", ticket: id, unlink: ["team/site#31"], links: ["team/site#12"] })).toMatchObject({ ok: false, error: "changed" });
+    expect(raced).toBe(true);
+    expect((await ticket(s, id)).links).toEqual(["team/site#31"]);
+    s.seen.net.length = 0;
+    expect(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: true });
+    // факт слияния остался у тикета: GitHub о запросе заново не спрашивали
+    expect(s.seen.net.filter((n) => n.url.includes("/pulls/31"))).toEqual([]);
+  });
+
   // чьё: находка 11 дек. (ретро фермы) и устав «у всех операций есть лимит» — ожидание без предела держало тикет вечно и молча
   it("у ожидания есть предел: тикет ждёт ссылку и не менялся дольше суток — такт называет его держателю один раз", async () => {
     const { s } = await shop();
