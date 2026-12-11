@@ -351,7 +351,7 @@ export async function post(env: Env, w: Outside, fleet: string, project: string,
  *  иначе он узнал бы о закрытии отказом на своём следующем действии. Ответ — номера закрытых; таких тикетов нет — пусто, записи нет. */
 export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string; fact: string; source: string }): Promise<string[]> {
   const now = Date.now(), rev = newId("w"), idle = newId("w"), open = "state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?)";
-  const touched = `(tickets.by NOT LIKE '.%' OR holder IS NOT NULL OR EXISTS (SELECT 1 FROM lines WHERE lines.n = tickets.n AND ((sys = 1 AND text = '${TOOK}') OR (sys = 0 AND by NOT LIKE '.%'))))`;
+  const touched = `(tickets.by NOT LIKE '.%' OR holder IS NOT NULL OR EXISTS (SELECT 1 FROM lines WHERE lines.n = tickets.n AND ((sys = 1 AND ${tookLine("text")}) OR (sys = 0 AND by NOT LIKE '.%'))))`;
   const alone = `число вернулось само, тикет никто не брал — ${o.line}`;
   const [held, done, fake] = await db(env, fleet, project).batch([
     [`SELECT n, holder, title FROM tickets WHERE holder IS NOT NULL AND ${open}`, o.link],
@@ -437,6 +437,8 @@ type Seen = { line: number; ticket: number };
 type Claim = { who: string; was: Seen; now: Seen };
 /** Строка системы о взятии тикета: по ней сводка отличает строки нынешней свободы тикета от прежних. */
 const TOOK = "взял";
+/** Строка службы «взял» в хронологии — условием запроса: взятие с пояснением пишет «взял — …». */
+const tookLine = (col: string) => `(${col} = '${TOOK}' OR ${col} LIKE '${TOOK} — %')`;
 type Digest = { board: string[]; own: string[]; numbers: string[]; marks: Op[]; claim: Claim; /** новых свободных тикетов на досках роли */ fresh: number };
 /** Что сказать работнику сверх события: новое на досках его роли — новое для него, с его прошлой побудки с досками, — ждущие строки
  *  роли (числа её условий вне цели; boards — то и другое; у сессии вне ролей их нет) и новые строки тикетов, которые он держит. Своё
@@ -466,9 +468,9 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
   const [made, lines] = await d.batch([
     [`SELECT n, board, title, by, urgent FROM tickets WHERE state = 'free' AND board IN (${qs}) AND n > ? AND n <= ? AND by <> ? ORDER BY urgent DESC, n LIMIT ?`, mineBoards, was.ticket, now.ticket, me.callsign, NEWS_MAX + 1],
     [`SELECT l.n, l.by, l.text, t.title FROM lines l JOIN tickets t ON t.n = l.n WHERE t.state = 'free' AND t.board IN (${qs}) AND t.n <= ? AND l.rowid > ? AND l.rowid <= ? AND l.by <> ?
-        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = 1 AND x.text = ?), 0)
+        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = 1 AND ${tookLine("x.text")}), 0)
         AND NOT (l.sys = 1 AND l.text LIKE 'повтор %' AND EXISTS (SELECT 1 FROM lines y WHERE y.n = l.n AND y.sys = 1 AND y.text LIKE 'повтор %' AND y.rowid > l.rowid AND y.rowid <= ?)) ORDER BY l.rowid LIMIT ?`,
-      mineBoards, was.ticket, was.line, now.line, me.callsign, TOOK, now.line, NEWS_MAX + 1],
+      mineBoards, was.ticket, was.line, now.line, me.callsign, now.line, NEWS_MAX + 1],
   ]);
   const board = [
     ...more((made as unknown as { n: number; board: string; title: string; by: string; urgent: number }[]).map((t) => `— новый на доске «${def.boards[t.board]?.title ?? t.board}»: ${idOf(project, t.n)} «${t.title}»${t.urgent ? " · срочный" : ""} — от ${t.by}`)),
