@@ -15,6 +15,7 @@ import os from "node:os";
 import { httpTransport, newId } from "@sb/protocol";
 import { fleetEnv, pass } from "../dev.mjs";
 import { lacks, LIVE_PROJECT, LIVE_PROJECT_OTHER, local, MACHINES, newTag } from "./harness.mjs";
+import { FOLDER, PROJECT as DOCS } from "../box/docs.mjs";
 import { ALONE, BOX, FLEET, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
 import { trails } from "./trace.mjs";
 import { appendSteps, causes, readSteps, sealed, stamp } from "./steps.mjs";
@@ -100,6 +101,11 @@ async function check([title, file, args, env, , laneOf]) {
   for (const [project, name] of [[LIVE_PROJECT, "Живые проверки"], [LIVE_PROJECT_OTHER, "Живые проверки: чужие"]]) {
     await must("project.set", { project, name, members: [] });
     await must("keys.route", { project, all: true });
+  }
+  // папка памяти проекта docs — та же общая запись: её читают все проверки «память проекта», ставит запуск списка
+  if (LIST.some((c) => c[1].startsWith("live-memory-"))) {
+    const repo = (await must("repos.get")).repos[0];
+    if (repo) await must("project.set", { project: DOCS, repo: `${repo}/${FOLDER}` });
   }
 }
 const lane = (name) => LIST.filter((c) => c[5] === name);

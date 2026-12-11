@@ -183,6 +183,19 @@ describe("входы: события GitHub", () => {
     await finish(s);
   });
 
+  // чьё: совет prod21 — отказ мастерской не роняет вход: событие с верной подписью принято, строка истории называет причину
+  it("мастерская отказала событию запроса на слияние — ответ не 500, строка истории «hook» с причиной отказа", async () => {
+    const { s } = await appliedFleet(DEF, CH);
+    const projects = s.platform.projects;
+    s.platform.projects = async () => {
+      throw new Error("платформа не ответила");
+    };
+    expect(await github(s, "pull_request", closed(218, true))).toEqual([200, {}]);
+    s.platform.projects = projects;
+    expect(lines(s, "hook")).toEqual([{ outcome: "merged", path: `/github/${s.fleet}`, event: "pull_request", status: 200, pr: "team/site#218", failed: "платформа не ответила" }]);
+    await finish(s);
+  });
+
   it("флоту без приложения с событиями подпись сверить нечем — 401", async () => {
     const s = stand();
     expect(await github(s, "pull_request", closed(1, true))).toEqual([401, { error: "bad_signature" }]);

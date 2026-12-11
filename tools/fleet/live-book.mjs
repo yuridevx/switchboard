@@ -4,8 +4,8 @@
 // Запрос, который пишет, тем же подключением получает отказ базы: у числа «мера не ответила», значения нет. Шаги с базой идут,
 // когда у места есть ClickHouse. Число — условие побудки роли: срочный свободный тикет на её доске уводит от цели готовую меру «срочные
 // без хозяина» (запрос к событиям тикетов в истории флота), и службы будят роль — строка побудки с источником number стоит в истории флота.
-// Определение — в репозитории кусочков коробки; кончив, проверка применяет определение без чисел:
-// сроки мер сняты.
+// Определение — в репозитории кусочков коробки, папку проекта в нём называет запись проекта; кончив, проверка применяет определение
+// без чисел из соседней папки: сроки мер сняты.
 import { REPO } from "../box/github.mjs";
 import { ANSWER, BOARD, BY_COMMAND, BY_QUERY, BY_URGENT, BY_WRITE, FOLDER, FOLDER_OFF, LINES, PROJECT, ROLE, URGENT_TITLE } from "../box/book.mjs";
 import { check, Failed } from "./harness.mjs";
@@ -15,10 +15,13 @@ await check(async (t) => {
   const number = async (name) => (await t.must("book.get", { project: PROJECT })).numbers.find((n) => n.name === name);
 
   await t.step("определение с числами применено; мера-команда на машине даёт снимок", async () => {
-    await t.must("workshop.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
+    await t.must("workshop.apply", { project: PROJECT });
+    // папку проекта называет его запись: уборка переводит её на определение без чисел, применяет и возвращает на место
     t.defer("сроки чисел книги", async (go) => {
-      const r = await go("workshop.apply", { project: PROJECT, repo: `${REPO}/${FOLDER_OFF}` });
-      return r.ok ? undefined : r;
+      const off = await go("project.set", { project: PROJECT, repo: `${REPO}/${FOLDER_OFF}` });
+      const r = off.ok ? await go("workshop.apply", { project: PROJECT }) : off;
+      const back = await go("project.set", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
+      return !r.ok ? r : back.ok ? undefined : back;
     });
     let seen;
     const n = await t.wait(`снимок числа ${BY_COMMAND}`, async () => ((seen = await number(BY_COMMAND))?.at >= since ? seen : null), () => JSON.stringify(seen));

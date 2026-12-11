@@ -169,12 +169,6 @@ export async function definition(env: Env, fleet: string, project: string): Prom
   return (await applied(env, fleet, project))?.def ?? null;
 }
 
-/** Адрес папки проекта в git («владелец/репозиторий/папка») — соседнему модулю служб: его называет применённое определение.
- *  Определения нет — null. */
-export async function folder(env: Env, fleet: string, project: string): Promise<string | null> {
-  return (await applied(env, fleet, project))?.row.repo ?? null;
-}
-
 /** Записи фабрики сменились — страницам «изменилось». Кадр один на работу и идёт, когда она кончилась: его шлёт тот, кто работу начал, —
  *  запрос, срок часов или вход для соседней службы; движения внутри работы (итоги, пробуждения, раздача) своего кадра не дают. */
 const said = (w: Outside, fleet: string, trace?: string) => changed({ platform: w.platform, fleet, trace }, NAME);

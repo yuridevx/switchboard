@@ -29,9 +29,9 @@ async function shop(def: unknown = DEF, sessions: SessionRow[] = [LEAD, AUTHOR])
     if (path === "/repos/team/roles/contents/workshop.json") return Response.json({ content: Buffer.from(JSON.stringify(def)).toString("base64"), encoding: "base64" });
     return net(url, init);
   };
-  s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem }));
+  s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem, repo: "team/roles" }));
   s.state.sessions = sessions;
-  expect(await s.ask("workshop.apply", { project: "site", repo: "team/roles" })).toMatchObject({ ok: true });
+  expect(await s.ask("workshop.apply", { project: "site" })).toMatchObject({ ok: true });
   s.seen.delivered.length = 0;
   return s;
 }
@@ -152,7 +152,7 @@ describe("мастерская: доска событий в определен�
     const s = await factoryFleet({ text: "", sha: "c1" });
     const net = s.state.net;
     s.state.net = (url, init) => (new URL(url).pathname === "/repos/team/roles/contents/workshop.json" ? Response.json({ content: Buffer.from(JSON.stringify({ ...DEF, events: "alarms" })).toString("base64"), encoding: "base64" }) : net(url, init));
-    s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem }));
-    expect(await s.ask("workshop.apply", { project: "site", repo: "team/roles" })).toMatchObject({ ok: false, error: "bad_workshop", why: "events: доски alarms нет в boards" });
+    s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem, repo: "team/roles" }));
+    expect(await s.ask("workshop.apply", { project: "site" })).toMatchObject({ ok: false, error: "bad_workshop", why: "events: доски alarms нет в boards" });
   });
 });

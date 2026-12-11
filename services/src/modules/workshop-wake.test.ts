@@ -36,11 +36,11 @@ async function shop(def: unknown = DEF, sessions: SessionRow[] = WORKERS): Promi
     if (path === "/repos/team/roles/contents/workshop.json") return Response.json({ content: Buffer.from(file.text).toString("base64"), encoding: "base64" });
     return net(url, init);
   };
-  s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem }));
+  s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem, repo: "team/roles" }));
   s.state.sessions = sessions;
   return { s, file };
 }
-const apply = (s: Stand) => s.ask("workshop.apply", { project: "site", repo: "team/roles" });
+const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
 const as = (s: Stand, callsign: string, type: string, fields: Record<string, unknown> = {}) => s.ask(type, fields, "klaptop", callsign);
 const act = (s: Stand, callsign: string, fields: Record<string, unknown>) => as(s, callsign, "board.do", fields);
 const post = async (s: Stand, by: string, title: string, more: Record<string, unknown> = {}) => ((await act(s, by, { do: "post", board: "problems", title, ...more })).result as { id: string }).id;

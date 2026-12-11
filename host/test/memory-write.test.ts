@@ -72,10 +72,14 @@ async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Pr
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [{ name: "a@example.com", protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } }, { name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" }] });
   h["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: HAIKU, window: 200_000 }] });
-  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }] });
+  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory", repo: `${REPO}/site` }, { id: "free", name: "Без фабрики", members: [], system: "factory", repo: `${REPO}/site` }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
-  h["factory.get"] = () => factory;
+  // определение есть только у проекта «site»
+  h["factory.get"] = (f: any) => {
+    if (f.project !== "site") throw Object.assign(new Error("нет определения"), { word: "no_factory", why: `у проекта ${f.project} определения нет` });
+    return factory;
+  };
   h["memory.pushed"] = (f: any) => {
     for (const s of stands) s.link.deliver({ type: "changed", what: `memory/${f.repo}` });
     return {};
@@ -155,6 +159,16 @@ describe("запись сессии уходит в ветку и приходи
     expect(a.told("changed")).toHaveLength(0);
     expect(a.letters()).toHaveLength(0);
     expect(laptop.proc(a.cs).inputs.filter((i) => JSON.stringify(i.message.content).includes("Память проекта изменилась"))).toHaveLength(0);
+  });
+
+  it("проект с папкой в записи проекта и без фабрики: запись сильной сессии принята без словарей проекта и лежит в ветке", async () => {
+    const st = await machine();
+    const a = await open(st, "a", { ...CLAUDE, project: "free" });
+    await a.turn("запиши стенд");
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await written(a, "sent");
+    expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
+    expect(a.letters()).toHaveLength(0);
   });
 
   it("замечание принятой записи приходит автору сообщением флота", async () => {
