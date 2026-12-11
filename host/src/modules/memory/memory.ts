@@ -1,7 +1,7 @@
 // Память проекта у сессии — папка в git вместо кусочков профиля и документов. Включает её ключ документа сессии memory: true;
 // без ключа сессия живёт на прежнем пути, и этот модуль её не касается.
-// Папки сессии — общая папка флота и папка проекта в одном репозитории: адрес «репозиторий/папка» называет определение проекта
-// (его знает служба фабрики), общая папка — подпапка fleet того же репозитория.
+// Папки сессии — общая папка флота и папка проекта в одном репозитории: адрес «репозиторий/папка» — поле repo записи проекта
+// (её хранит флот, ставит project_set), общая папка — подпапка fleet того же репозитория. Фабрика или мастерская проекту не нужны.
 // На машине — клон на репозиторий и рабочая копия на сессию (её папки): копия создаётся с запуском процесса и убирается с сессией.
 // Доставка — вложением в очередь ввода, без системного промпта и точек хода: память целиком — перед первым ходом процесса и после
 // отметки сжатия или очистки в разговоре; «память изменилась» — когда ветка ушла вперёд (кадр «изменилось» вида memory и
@@ -17,7 +17,7 @@ import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { check, home, memoryChanged, memoryMessage, type Verdict } from "@memory/core";
 import { addCopy, agreed, changed, clone, type Copy, type Entry, fetch, folder, GitError, message as commitWords, readCopy, receive, removeCopy, type Repo, write, type Writing } from "@memory/git";
-import { CALL_MS, factoryGet, memoryPushed, message, personOf, READ_MS, Refusal, type Said, sessionCall, type TalkRecord, talkWord, within } from "@sb/protocol";
+import { CALL_MS, factoryGet, memoryPushed, message, peopleList, personOf, READ_MS, Refusal, type Said, sessionCall, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import type { ProfilesApi } from "../profiles/contract.ts";
@@ -122,14 +122,13 @@ export function make(o: { /** адрес репозитория для git; те
     answer(s, `Память проекта: ${what} — ${told}: его держит идущий git или оставил оборванный. Это не несведённые правки в твоих файлах. Убедись, что git в копии не идёт, и удали файл замка: следующая запись и получение правок пройдут.`);
   };
 
-  /** Папки памяти сессии по её проекту: адрес называет определение проекта — читается у службы фабрики в момент нужды. */
+  /** Папки памяти сессии по её проекту: адрес — поле repo записи проекта; читается у флота в момент нужды, у себя модуль его не
+   *  держит. Адрес сменили — сессия получает новую папку со следующим запуском процесса: записи проектов машинам кадром не приходят. */
   async function placeOf(project: string | undefined): Promise<Place> {
     if (!project) throw new Refusal("no_project", "память проекта есть у проекта: сессии с ключом memory нужен project");
-    const got = await within(host.call(factoryGet, { project }), READ_MS, "служба фабрики не ответила в предел", host.clock).catch((e: Refusal) => {
-      throw e.word === "no_factory" ? new Refusal("no_memory_dir", `у проекта ${project} нет адреса папки памяти: его называет определение проекта (factory_apply)`) : e;
-    });
-    const at = home(got.factory?.repo ?? "");
-    if (!at) throw new Refusal("no_memory_dir", `у проекта ${project} нет адреса папки памяти: его называет определение проекта (factory_apply)`);
+    const { projects } = await within(host.call(peopleList, {}), READ_MS, "флот не назвал проекты в предел", host.clock);
+    const at = home(projects.find((p) => p.id === project)?.repo ?? "");
+    if (!at) throw new Refusal("no_memory_dir", `у проекта ${project} нет папки в git: её ставит project_set {project, repo} — repo вида владелец/имя/папка`);
     return at;
   }
 
@@ -248,9 +247,12 @@ export function make(o: { /** адрес репозитория для git; те
   const answer = (s: SessionApi, text: string) => void host.call(message, { to: s.callsign, text }).catch(warn(s, "ответ о записи памяти не дошёл автору"));
 
   /** Судья записи: проверка ядра по каждой папке копии; первый отказ — отказ, замечания и исходы складываются. Словари видов и
-   *  тегов — у папки проекта, из его определения; общая папка флота словарей не несёт. */
+   *  тегов — у папки проекта, из его определения; общая папка флота словарей не несёт. Определения у проекта нет — проверка идёт
+   *  без словарей: память есть и у проекта без фабрики. */
   async function judge(s: SessionApi, g: Given, c: Copy, w: Writing, word: Said | undefined): Promise<Verdict> {
-    const def = (await within(host.call(factoryGet, { project: s.spec.project! }), READ_MS, "служба фабрики не ответила в предел", host.clock)).factory?.def;
+    const def = (await within(host.call(factoryGet, { project: s.spec.project! }), READ_MS, "служба фабрики не ответила в предел", host.clock).catch((e: Refusal) => {
+      if (e.word !== "no_factory") throw e;
+    }))?.factory?.def;
     const types = def?.kinds.map((k) => k.name) ?? [], tags = def?.tags.map((t) => t.name) ?? [];
     const writes = profiles().writes(s.spec.model), yes = await agreed(c, g.roots, host.clock.now() - WEEK_MS, host.signal);
     const all: Passed = { ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] };

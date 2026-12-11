@@ -1,7 +1,7 @@
 // Живая проверка «Память проекта: страница записи и сайт из git» во флоте в коробке: node tools/fleet/live-memory-pages.mjs [флот] [устройство] [машина]
 // Поток между частями. Служба читает файл из git в момент запроса через приложение GitHub флота: страницу записи рисует из её файла .md,
 // файл сайта отдаёт из папки sites/<имя> проекта. Копии нет: после коммита в папку проекта адрес отдаёт новое без выкладки.
-// Адрес папки проекта — определение третьего проекта коробки (tools/box/docs.mjs); репозиторий — кусочки коробки (tools/box/github.mjs).
+// Адрес папки проекта — запись третьего проекта коробки (project_set; файлы — tools/box/docs.mjs); репозиторий — кусочки коробки (tools/box/github.mjs).
 import http from "node:http";
 import { FOLDER, PROJECT } from "../box/docs.mjs";
 import { REPO } from "../box/github.mjs";
@@ -44,9 +44,10 @@ await check(async (t) => {
     }).on("error", fail));
   };
 
-  await t.step("определение проекта применено: адрес папки проекта — в репозитории коробки", async () => {
-    const r = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
-    return `коммит ${r.commit.slice(0, 7)}: ${REPO}/${FOLDER}`;
+  await t.step("папка проекта стоит в записи проекта (project_set — запуском списка) — в репозитории коробки", async () => {
+    const got = (await t.must("people.list", {})).projects.find((p) => p.id === PROJECT)?.repo;
+    if (got !== `${REPO}/${FOLDER}`) throw new Failed(`запись проекта ${PROJECT} называет папку ${got}`);
+    return got;
   });
 
   await t.step("страница записи из git: адрес сайта записей выдан без выкладки; после коммита в папку проекта страница отдаёт новый текст", async () => {
