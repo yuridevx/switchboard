@@ -17,8 +17,7 @@ import { log, type Ctx, type Env, type Module, type Outside, changed, handle } f
 import { type Db, type Op, records } from "../../records.ts";
 import { cited as wordAt, line as history } from "../analytics/contract.ts";
 import { ensure, on } from "../clock/contract.ts";
-import { worked } from "../factory/contract.ts";
-import { dictionary, event, raise } from "../work/contract.ts";
+import { dictionary, event, raise, worked } from "../work/contract.ts";
 import { projectFor } from "../../project.ts";
 import { read } from "../files/contract.ts";
 import { dropPage, placePage, siteAt } from "../sites/contract.ts";
@@ -539,7 +538,7 @@ export const docs: Module = {
       await placePage(ctx.env, ctx.fleet, { name: docsSite(project), project, path: page, hash: i.hash, size: i.size, by });
       const ticket = await converge(ctx, project, d, fix);
       await told(ctx, project);
-      // «документ положен» — событие работы автора: правила-проверки проекта дают версию своим проверяющим; замечания придут автору
+      // «документ положен» — событие работы автора: система проекта даёт версию проверяющим — тикетом проверки или побудкой роли
       await worked(ctx.env, outside(ctx), ctx.fleet, { project, when: "doc", author: by, key: i.doc, kind: head.kind, asks: asked, text: `Документ ${i.doc}, версия ${rev}: doc_get {"doc":"${i.doc}"}.`, trace: ctx.trace });
       ctx.log.info("документ положен", { project, doc: i.doc, rev, by, parts: own.length, notes: notes.length, ...(said ? { word: said.who, fixed: fix.length } : {}), ...(ticket ? { ticket } : {}), ...(was ? {} : { why: "новый" }) });
       return { rev, notes: [...notes, ...queue] };

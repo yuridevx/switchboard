@@ -11,11 +11,10 @@ import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refu
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { member } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
-import { worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
 import { bytes } from "../github/contract.ts";
 import { siteNotes } from "../page/contract.ts";
-import { raise } from "../work/contract.ts";
+import { raise, worked } from "../work/contract.ts";
 
 const NAME = "sites";
 /** Адрес автора у тикета с комментариями. */
@@ -402,7 +401,7 @@ export const sites: Module = {
       await ctx.env.FILES.put(siteKey(label), JSON.stringify(rec), { httpMetadata: { contentType: "application/json" } });
       if (!was) await db.run("INSERT INTO sites (name, label) VALUES (?, ?)", i.name, label);
       await changed(ctx, NAME);
-      // «сайт выложен» — событие работы автора: правила-проверки проекта дают сайт своим проверяющим
+      // «сайт выложен» — событие работы автора: система проекта даёт сайт проверяющим — тикетом проверки или побудкой роли
       const url = `https://${label}${host}/`;
       if (project) await worked(ctx.env, { platform: ctx.platform, fetch: ctx.fetch, log: ctx.log }, ctx.fleet, { project, when: "site", author: i.callsign, key: i.name, text: `Сайт ${i.name}: ${url}${i.commit ? ` (коммит ${i.commit})` : ""}`, trace: ctx.trace });
       ctx.log.info("сайт записан", { site: i.name, label, files: i.files.length, size: i.files.reduce((n, f) => n + f.size, 0), from: i.callsign, notes: notes.length, stay: Math.max(0, ...Object.values(stays)), ...(was ? {} : { why: "новый" }) });

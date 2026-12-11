@@ -27,7 +27,7 @@
 // «Стоп» по слову сессии или человека, повторный «стоп» и «стоп» тикета самого надзирателя зовут людей проекта.
 import {
   CALL_MS, canReach, checkOutcome, checkRun, cycleEntry, type CycleDef, errFields, FACTORY, FACTORY_FILE, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, measureOutcome, newId, openSpec, type PostDef, postOf, postSessions, type Problem, Refusal,
-  RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, splitPiece, stageBack, type StageDef, stagePosts, termMs, type Ticket, type TicketAct, ticketList, ticketNew, type TicketNote, ticketSet, type TicketState, type Verdict, within,
+  RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, splitPiece, stageBack, type StageDef, stagePosts, termMs, type Ticket, type TicketAct, ticketList, ticketNew, type TicketNote, ticketSet, type TicketState, type Verdict, within, workFits,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
@@ -1105,9 +1105,9 @@ export async function worked(env: Env, w: Outside, fleet: string, e: Work): Prom
 type Work = { project: string; when: RuleWhen; author: string; key: string; text: string; kind?: string; asks?: boolean; trace: string };
 async function authored(env: Env, w: Outside, fleet: string, e: Work): Promise<string[]> {
   const a = await applied(env, fleet, e.project);
-  if (!a || (await workshop(w, fleet, e.project))) return [];
+  if (!a) return [];
   const post = postOf(a.def.posts, e.author)?.name;
-  const rules = a.def.on.filter((r) => r.when === e.when && r.to !== post && (!r.kinds || (e.kind !== undefined && r.kinds.includes(e.kind))) && (!r.asks || !!e.asks) && (!r.posts || (post !== undefined && r.posts.includes(post))));
+  const rules = a.def.on.filter((r) => r.when !== undefined && workFits({ when: r.when, kinds: r.kinds, asks: r.asks }, e) && r.to !== post && (!r.posts || (post !== undefined && r.posts.includes(post))));
   const d = db(env, fleet, e.project);
   const now = Date.now();
   const held = kindOf(e.author) === "session" ? await d.first<Pick<Stored, "n" | "by" | "rule" | "key">>("SELECT n, by, rule, key FROM tickets WHERE state = 'work' AND session = ? LIMIT 1", e.author) : null;

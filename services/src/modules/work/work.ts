@@ -32,6 +32,13 @@ export async function event(env: Env, w: Outside, fleet: string, e: { project: s
   return factory.event(env, w, fleet, { project: e.project, rule: e.rule, source: "name", key: e.key, text: e.text, by: e.by, cause: e.cause, trace: e.trace });
 }
 
+/** Событие работы автора: положена версия документа или выложен сайт. У фабрики — тикеты проверок по правилам с этим событием;
+ *  у мастерской — побудка ролей, назвавших событие в будильниках (wake.work): тикета нет. */
+export async function worked(env: Env, w: Outside, fleet: string, e: { project: string; when: "doc" | "site"; author: string; key: string; text: string; kind?: string; asks?: boolean; trace: string }): Promise<void> {
+  if (await shop(w, fleet, e.project)) await workshop.worked(env, w, fleet, e);
+  else await factory.worked(env, w, fleet, e);
+}
+
 /** Просьба службы исполнителю to. У фабрики — тикет ему (for — срок сессии; once — открытый тикет службы с ключом key получает текст
  *  заметкой); исполнитель не назван — отказ no_author. У мастерской: сессии — одно сообщение от службы, заголовок первой строкой, ответ —
  *  номер сообщения; роли — тикет по ключу subject на её первой доске; сессия сообщение не приняла (её нет, остановлена) или исполнитель

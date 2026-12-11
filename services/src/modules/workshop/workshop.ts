@@ -28,7 +28,7 @@
 // Схему существующих таблиц (def, tickets, lines, facts, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, within, wordsIn, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -160,6 +160,7 @@ export function check(text: string, project: string, open: Record<string, number
     }
     for (const b of role.boards) if (!def.boards[b]) errors.push(`roles.${name}.boards: доски ${b} нет в boards`);
     for (const t of role.tags ?? []) if (!def.tags.some((x) => x.name === t)) errors.push(`roles.${name}.tags: тега ${t} нет в словаре tags`);
+    for (const k of (role.wake?.work ?? []).flatMap((x) => x.kinds ?? [])) if (!def.kinds.some((x) => x.name === k)) errors.push(`roles.${name}.wake.work: вида ${k} нет в словаре kinds`);
     for (const x of role.wake?.numbers ?? []) if (!def.numbers[x]) errors.push(`roles.${name}.wake.numbers: числа ${x} нет в numbers`);
   }
   for (const [name, board] of Object.entries(def.boards)) if (board.owner !== HUMAN && !def.roles[board.owner]) errors.push(`boards.${name}.owner: роли ${board.owner} нет в roles; у доски человека хозяин — ${HUMAN}`);
@@ -683,6 +684,18 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
     return {};
   }
   return { id: (await landed(env, w, fleet, e.project, def, { board, role, key: e.key, text: e.text, links: e.links, by: e.by, source: "hook", trace: e.trace })).id };
+}
+
+/** Событие работы автора — положена версия документа, выложен сайт — будит каждую роль, чей будильник work ему подходит: одна побудка
+ *  свободному работнику, источник — вид события. Тикета нет и на доски ничего не ложится: проверяющий пишет строку в тикет автора или
+ *  сообщение ему. Роль автора своей работой не будят. Мастерская не применена — событий нет. */
+export async function worked(env: Env, w: Outside, fleet: string, e: { project: string; when: "doc" | "site"; author: string; text: string; kind?: string; asks?: boolean; trace: string }): Promise<void> {
+  const def = await live(env, w, fleet, e.project);
+  if (!def) return;
+  const roles = Object.entries(def.roles).filter(([name, r]) => r.wake?.work?.some((f) => workFits(f, e)) && roleOf(def.roles, e.author) !== name);
+  if (!roles.length) return;
+  const sessions = await sessionsOf(w, fleet);
+  for (const [role] of roles) await rouse(env, w, fleet, e.project, def, role, { source: e.when, events: [`— ${e.text} Автор: ${e.author}.`], sessions, trace: e.trace });
 }
 
 /** Событие легло на доску тикетом по ключу: первая строка текста — заголовок, весь текст — часть для машин; пока тикет ключа открыт,
