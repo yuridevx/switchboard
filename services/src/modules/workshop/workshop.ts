@@ -341,21 +341,28 @@ export async function post(env: Env, w: Outside, fleet: string, project: string,
   return { id, count: t.count };
 }
 
-/** Закрыть «сделано» с фактом открытые тикеты, которые несут ссылку link, — соседу по службам: факт называет он (число книги в цели).
+/** Закрыть с фактом открытые тикеты, которые несут ссылку link, — соседу по службам: факт называет он (число книги в цели).
+ *  Тикет, который брали (держатель сейчас или строка «взял»), в который писала не служба или который завела не служба, закрыт «сделано».
+ *  Тикет службы, которого никто не трогал, — «ложная тревога»: число вернулось само, сигнал не подтвердился; счёт таких исходов — мера
+ *  пользы сторожа.
  *  line — строка хронологии: что случилось. Прежнего держателя — сессию проекта — будит строка о закрытии, источник побудки — source:
  *  иначе он узнал бы о закрытии отказом на своём следующем действии. Ответ — номера закрытых; таких тикетов нет — пусто, записи нет. */
 export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string; fact: string; source: string }): Promise<string[]> {
-  const now = Date.now(), rev = newId("w"), open = "state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?)";
-  const [held, closed] = await db(env, fleet, project).batch([
+  const now = Date.now(), rev = newId("w"), idle = newId("w"), open = "state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?)";
+  const touched = `(tickets.by NOT LIKE '.%' OR holder IS NOT NULL OR EXISTS (SELECT 1 FROM lines WHERE lines.n = tickets.n AND ((sys = 1 AND text = '${TOOK}') OR (sys = 0 AND by NOT LIKE '.%'))))`;
+  const alone = `число вернулось само, тикет никто не брал — ${o.line}`;
+  const [held, done, fake] = await db(env, fleet, project).batch([
     [`SELECT n, holder, title FROM tickets WHERE holder IS NOT NULL AND ${open}`, o.link],
-    [`UPDATE tickets SET state = 'closed', holder = NULL, outcome = 'done', fact = ?, moved = ?, rev = ? WHERE ${open} RETURNING n, board`, o.fact, now, rev, o.link],
+    [`UPDATE tickets SET state = 'closed', holder = NULL, outcome = 'done', fact = ?, moved = ?, rev = ? WHERE ${open} AND ${touched} RETURNING n, board`, o.fact, now, rev, o.link],
+    [`UPDATE tickets SET state = 'closed', outcome = 'false', moved = ?, rev = ? WHERE ${open} RETURNING n, board`, now, idle, o.link],
     ["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, by, `закрыл: ${OUTCOME.done} — ${o.line}`, rev],
+    ["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, by, `закрыл: ${OUTCOME.false} — ${alone}`, idle],
   ]);
-  const rows = closed as unknown as { n: number; board: string }[];
+  const rows = [...(done as unknown as { n: number; board: string }[]).map((t) => ({ ...t, outcome: "done" as const })), ...(fake as unknown as { n: number; board: string }[]).map((t) => ({ ...t, outcome: "false" as const }))];
   if (!rows.length) return [];
   await said(w, fleet);
   for (const t of rows)
-    await history(env, w, fleet, { msg: "ticket", kind: "close", who: by, text: o.line, data: { ticket: idOf(project, t.n), project, board: t.board, state: "closed", by, outcome: "done", fact: o.fact } });
+    await history(env, w, fleet, { msg: "ticket", kind: "close", who: by, text: t.outcome === "done" ? o.line : alone, data: { ticket: idOf(project, t.n), project, board: t.board, state: "closed", by, outcome: t.outcome, ...(t.outcome === "done" ? { fact: o.fact } : {}) } });
   const holders = held as unknown as { n: number; holder: string; title: string }[];
   if (holders.length) {
     const { def } = await applied(env, fleet, project), sessions = await sessionsOf(w, fleet), trace = newId("t");
