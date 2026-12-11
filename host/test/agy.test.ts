@@ -154,7 +154,7 @@ describe("движок agy", () => {
   });
 
   // чьё: слово пользователя 4 нояб. — новая сессия в «разрешено всё»; факт — у agy это флаг запуска. Дизайн «Gemini во флоте», эталон 13
-  it("эталон 13 «Разрешение и „разрешено всё“»: режим ask — после хода новый процесс без флага продолжает тот же разговор; вопрос agy о разрешении решает человек: «да» — allow_once, «нет» — reject_once", async () => {
+  it("эталон 13 «Разрешение и „разрешено всё“»: режим ask ждёт нового процесса; новый процесс без флага продолжает тот же разговор; вопрос agy о разрешении решает человек: «да» — allow_once, «нет» — reject_once", async () => {
     await fleet();
     const { s } = await st!.open("site", GEMINI);
     const first = st!.agy(CS);
@@ -163,11 +163,12 @@ describe("движок agy", () => {
     const r = await st!.request("session.update", { to: CS, patch: { mode: "ask" } }, PULT);
     expect(r.ok).toBe(true);
     expect((r.result as { later: string[] }).later).toContain("mode");
-    // процесс меняется только после хода
+    // режим ждёт нового процесса: правка его не ставит и после хода; новый процесс — по просьбе
     await first.settle();
-    expect(st!.holders.spawns).toHaveLength(1);
     first.end();
-    await until(() => st!.holders.spawns.length === 2 && s.state === "idle", "новый процесс после хода");
+    await until(() => s.state === "idle", "ход кончился");
+    expect([st!.holders.spawns.length, s.rec.waits]).toEqual([1, ["mode"]]);
+    await s.restart();
     const second = st!.agy(CS);
     expect(second.args).not.toContain("--dangerously-skip-permissions");
     expect(second.requests.map((x) => x.method)).toEqual(["initialize", "session/resume", "session/set_model"]);

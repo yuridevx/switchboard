@@ -102,8 +102,8 @@ export function useSessionCall<M extends SdkMethod>(to: string | null, method: M
   return useQuery({ queryKey: [sessionCall.name, { to, method }], queryFn: () => callSession(api, to!, method), enabled: to !== null, retry: false });
 }
 
-/** Правка документа сессии вступит в силу после идущего хода. */
-export const AfterTurn = ({ on, brief }: { on: boolean; /** в ряду значков — точкой, слово в подсказке */ brief?: boolean }) => (!on ? null : brief ? <span className="after-turn brief" role="img" aria-label="после хода" title="после хода" /> : <span className="after-turn">после хода</span>);
+/** Правка документа сессии ждёт нового процесса: сессия работает дальше на прежнем значении. */
+export const AfterTurn = ({ on, brief }: { on: boolean; /** в ряду значков — точкой, слово в подсказке */ brief?: boolean }) => (!on ? null : brief ? <span className="after-turn brief" role="img" aria-label="с новым процессом" title="с новым процессом" /> : <span className="after-turn">с новым процессом</span>);
 /** Свои настройки человека: закреплённые сессии, порядок, вид. Запись видна сразу. */
 export function useMyPrefs() {
   const qc = useQueryClient();

@@ -2,7 +2,7 @@
 import { CLAUDE, profileList, type SessionRow } from "@sb/protocol";
 import { EFFORTS, useCall } from "../common.tsx";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
-import { patchDoc, useLater } from "./doc.ts";
+import { patchDoc } from "./doc.ts";
 import { useModelWord, type Offer } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 
@@ -12,7 +12,7 @@ export function useDoc(s: SessionRow) {
   const pieces = useCall(profileList, offline ? null : { to: "@" + machine });
   const list = pieces.data?.pieces ?? [];
   const title = (id: string) => list.find((p) => p.id === id)?.title ?? id;
-  return { pieces: list, title, tags: useTags(s.spec.project), efforts: EFFORTS, later: useLater(s) };
+  return { pieces: list, title, tags: useTags(s.spec.project), efforts: EFFORTS, later: s.later ?? [] };
 }
 
 /** Провайдер и модель меняются вместе, одним запросом: сессия не остаётся с моделью одного провайдера на ключе другого. */

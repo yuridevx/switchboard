@@ -180,6 +180,11 @@ describe("profiles", () => {
     expect(opts.env.TEAM).toBe("kit");
     expect(opts.settings).toMatchObject({ outputStyle: "kit:short" });
     expect(await st.request("session.update", { to: "site@laptop", patch: { pieces: ["team/kit/nope"] } })).toMatchObject({ ok: false, error: "no_profile" });
+    // чьё: дизайн «непрерываемый флот», секция «Смена настроек не перезапускает» — правка кусочков ждёт нового процесса
+    const launches = st.sdk.of("site@laptop").length;
+    expect(await st.request("session.update", { to: "site@laptop", patch: { pieces: [] } })).toMatchObject({ ok: true, result: { now: [], later: ["pieces"] } });
+    expect([st.sdk.of("site@laptop").length, st.kernel.sessions.get("site@laptop")!.rec.after, st.kernel.sessions.get("site@laptop")!.rec.waits]).toEqual([launches, undefined, ["pieces"]]);
+    expect(await st.request("session.update", { to: "site@laptop", patch: { pieces: ["team/kit/base"] } })).toMatchObject({ ok: true, result: { later: ["pieces"] } });
     const view = await st.request("profile.view", { to: "@laptop", pieces: ["team/kit/base"] });
     expect((view.result as any).items).toContainEqual(expect.objectContaining({ kind: "skill", name: "base:deploy", piece: "team/kit/base" }));
     const file = await st.request("profile.file", { to: "@laptop", piece: "team/kit/base", path: "skills/deploy/SKILL.md" });

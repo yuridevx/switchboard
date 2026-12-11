@@ -51,7 +51,7 @@ await check(async (t) => {
     // окно, которое считает живой процесс: должно совпасть с окном каталога
     const w = await t.call("session.call", { to: s.callsign, method: "contextUsage" });
     const cache = r.cache ? ` · кэш ${r.cache.until ? "до " + new Date(r.cache.until).toISOString().slice(11, 16) : "—"}${r.cache.size ? `, ${Math.round((100 * (r.cache.read ?? 0)) / r.cache.size)} % из кэша` : ""}` : "";
-    return `${(u.later ?? []).length ? "после хода перезапуск · " : ""}команда хода: ${out}${cache}${w.ok ? ` · окно процесса ${w.result?.max ?? "?"}` : ""}`;
+    return `${(u.later ?? []).length ? "окружение ждёт нового процесса · " : ""}команда хода: ${out}${cache}${w.ok ? ` · окно процесса ${w.result?.max ?? "?"}` : ""}`;
   });
 
   const target = pairs.find((p) => p !== pairs.at(-1));
@@ -68,6 +68,6 @@ await check(async (t) => {
   const lines = (await t.must("machine.journal", { to: "@" + t.machine, session: s.callsign, limit: 400 })).lines;
   const switches = lines.filter((l) => l.msg === "model_switch");
   const refused = lines.filter((l) => l.msg === "call" && (l.status ?? 200) >= 400);
-  console.log(`журнал машины: строк model_switch ${switches.length} (на лету ${switches.filter((l) => l.how === "hot").length}, перезапуском ${switches.filter((l) => l.how === "restart").length}) · перезапусков процесса ${lines.filter((l) => l.msg === "restart").length} · отклонённых вызовов ${refused.length}`);
+  console.log(`журнал машины: строк model_switch ${switches.length} (на лету ${switches.filter((l) => l.how === "hot").length}, окружение ждёт нового процесса ${switches.filter((l) => l.how === "waits").length}) · перезапусков процесса ${lines.filter((l) => l.msg === "restart").length} · отклонённых вызовов ${refused.length}`);
   for (const l of refused.slice(0, 6)) console.log(`  отказ вызова: ${l.status} ${short(l.why ?? l.text ?? "", 200)}`);
 }, { second: "" });

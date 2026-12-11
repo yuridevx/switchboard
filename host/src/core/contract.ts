@@ -81,7 +81,6 @@ export interface SessionApi {
   act(method: "compact" | "clear", when: "next" | "later"): Promise<void>;
   stop(): Promise<void>;
   start(): Promise<void>;
-  restart(): Promise<void>;
   /** раздел этого модуля у сессии */
   store<T>(): Store<T>;
   /** строка сессии изменилась у модуля — отдать разницу в картину */
@@ -136,8 +135,9 @@ export interface Module {
   /** при открытии: значение своего ключа документа, когда его не назвали. doc — документ открываемой сессии; parent — документ сессии, которая её открывает
    *  (открывает не сессия — его нет). Назвать обязательно — throw Refusal своим словом */
   fill?: Record<string, (doc: Spec, parent: Spec | undefined) => unknown | Promise<unknown>>;
-  /** ключ документа изменён у живой сессии: применить без перезапуска */
-  applied?(s: SessionApi, keys: string[]): void | Promise<void>;
+  /** ключ документа изменён: применить на ходу. Чего живой процесс на ходу не берёт — ответом: ключи, которые ждут нового процесса;
+   *  перезапуска правка не ставит */
+  applied?(s: SessionApi, keys: string[]): void | string[] | Promise<void | string[]>;
   /** вклад в опции запуска. signal гаснет, когда ядро вклад больше не ждёт — вышел его предел или Host останавливается: что модуль
    *  начал для этого вклада, он по сигналу останавливает и убирает за собой */
   compose?(s: SessionApi, signal: AbortSignal): QueryPart | Promise<QueryPart>;

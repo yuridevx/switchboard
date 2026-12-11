@@ -222,10 +222,8 @@ export function coreModule(k: Kernel): CoreModule {
     try {
       for (const m of k.mods) {
         if (!m.applied || m === self) continue;
-        const asked = s.restarts;
-        await m.applied(s.facade(m), keys);
-        // хозяин ключа попросил перезапуск после хода
-        if (s.restarts > asked) for (const key of keys) if (k.specOwner(key) === m) later.add(key);
+        // хозяин ключа отвечает, какие ключи ждут нового процесса
+        for (const key of (await m.applied(s.facade(m), keys)) ?? []) later.add(key);
       }
       // проект — в строке сессии у посредника (подключение проекта к аккаунтам): правка не закончена, пока он не применил снимок
       if (keys.includes("project") && s.state !== "stopped" && s.state !== "failed") await k.snapshot();
@@ -238,7 +236,7 @@ export function coreModule(k: Kernel): CoreModule {
       else s.edit(back);
       throw e;
     }
-    // режим и настройки живой сессии применяет её движок: сразу или — чего харнес не умеет на ходу — новым процессом после хода
+    // режим и настройки живой сессии применяет её движок: сразу или — чего харнес не умеет на ходу — с новым процессом
     const tuned = [...(Object.keys(FLAGS) as Array<keyof typeof FLAGS>), "mode" as const].filter((key) => patch[key] !== undefined);
     if (tuned.length && (alive || rising) && !moved) {
       const applied = rising ? false : await s.tune(Object.fromEntries(tuned.map((key) => [key, patch[key]]))).catch((e: unknown) => {
@@ -260,9 +258,9 @@ export function coreModule(k: Kernel): CoreModule {
       if (patch.cwd !== undefined) later.add("cwd");
       // снятый стиль живой процесс держит до конца: стиль по умолчанию встанет с новым процессом
       if (dropped.includes("style") && before.spec.style) later.add("style");
-      // перезапуск после хода — отложенная операция записи: подмену Host она переживает
-      if (later.size) s.later({ op: "restart", keys: [...later] });
-    }
+      // перезапуска правка не ставит: ключи ждут нового процесса в записи сессии — подмену Host запись переживает
+      if (later.size) s.await([...later]);
+    } else later.clear();
     if (moved) {
       // разговор флота тот же: в нём отметка «открыт историей»
       s.record({ kind: "mark", what: "open", way: "history", harness: s.harness, was: moved.was, by: ctx.from });

@@ -365,21 +365,21 @@ export function make(): Module {
           throw new Refusal((e as Refusal).word ?? "no_proxy", `${id}: посредник не принял смену модели — ${say(e)}`);
         }
       }
+      let waits = false;
       if (live) {
         if (s.state !== "idle") swapped.add(s.callsign);
         try {
           await swap(s, procModel(pair));
         } catch (e) {
           back();
-          // процесс молчит: что он сделал с командой, неизвестно — после хода чистый перезапуск на паре документа
-          if ((e as { late?: boolean }).late) void s.restart();
           throw new Refusal("model_refused", `${id}: ${say(e).replace(/^.*setModel — /, "")}`);
         }
-        const restart = launchSig(pair) !== was?.ran;
-        if (restart) void s.restart();
-        host.log.info("model_switch", { callsign: s.callsign, from: was?.pair ? `${was.pair.key}/${was.pair.model}` : "", to: id, protocol: pair.protocol, how: restart ? "restart" : "hot", ms: now() - t0, why: `${s.callsign}: модель ${id}${restart ? " — после хода перезапуск: другое окружение" : ""}` });
+        // модель сменена на ходу; её окружение (окно сжатия) у процесса прежнее — ждёт нового процесса
+        waits = launchSig(pair) !== was?.ran;
+        host.log.info("model_switch", { callsign: s.callsign, from: was?.pair ? `${was.pair.key}/${was.pair.model}` : "", to: id, protocol: pair.protocol, how: waits ? "waits" : "hot", ms: now() - t0, why: `${s.callsign}: модель ${id}${waits ? " — окружение модели ждёт нового процесса" : ""}` });
       }
       s.sync();
+      if (waits) return keys.filter((key) => key === "key" || key === "model");
     },
     // Пара — из записи сессии, пока она о паре документа: на старте связи с флотом может не быть. Секрет сессии и дверь посредника процессу ставит ядро.
     async compose(s): Promise<QueryPart> {

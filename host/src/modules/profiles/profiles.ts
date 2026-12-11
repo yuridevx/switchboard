@@ -256,7 +256,7 @@ export function make(o: { git?: Git } = {}): Module {
       if (!keys.includes("pieces")) return;
       broken.delete(s.callsign);
       // новый набор вступает в силу с новым процессом
-      if (s.state !== "stopped" && s.state !== "failed") void s.restart();
+      return ["pieces"];
     },
     /** Сессия, открытая сессией без названных кусочков, берёт кусочки родителя — с ними память, инструкции и скилы. Пустой список назван: дочь без кусочков. */
     fill: { pieces: (_doc, parent) => parent?.pieces },

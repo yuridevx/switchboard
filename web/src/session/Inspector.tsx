@@ -13,7 +13,7 @@ import { Sortable } from "../lib/Sortable.tsx";
 import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
 import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
-import { patchDoc, useLater } from "./doc.ts";
+import { patchDoc } from "./doc.ts";
 
 
 /** Поле, которое пишется при уходе из него или по Enter. */
@@ -52,7 +52,7 @@ function Overview({ s, other }: { s: SessionRow; other?: SessionRow }) {
   const machine = machineOfCall(s.callsign);
   const people = useCall(peopleList, {});
   const off = useFleet((f) => f.machines[machine]?.online === false);
-  const later = useLater(s);
+  const later = s.later ?? [];
   return (
     <Stack gap="sm" p="md">
       <Field label="Заголовок" disabled={off} value={s.spec.title ?? ""} placeholder={s.title} onSave={(title) => patchDoc(s, { title: title || null })} />

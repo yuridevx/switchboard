@@ -537,21 +537,23 @@ export function make(o: { /** адрес репозитория для git; те
       if (spec.memory && (keys.includes("memory") || keys.includes("project"))) await placeOf(spec.project ?? undefined);
     },
     applied(s, keys) {
-      const g = s.store<Given>().get();
-      const on = !!s.spec.memory, up = s.state !== "stopped" && s.state !== "failed";
-      // ключ или проект сменили: кусочки, документы и папки памяти — вклад в запуск, он вступает в силу с новым процессом
-      if (keys.includes("memory") || (on && keys.includes("project"))) {
-        if (!on && g) {
-          s.store<Given>().set(undefined);
-          copies.delete(s.callsign);
-          void discard({ repo: g.repo, dir: dirOf(s) }).catch(warn(s, "копия памяти не убрана"));
-        }
-        if (up) void s.restart();
-      } else if (on && keys.includes("tags") && live(s)) again(s, "tags");
+      const on = !!s.spec.memory;
+      // ключ или проект сменили: кусочки, документы и папки памяти — вклад в запуск, он вступает в силу с новым процессом.
+      // Копию памяти снятого ключа живой процесс ещё читает: её убирает запуск нового процесса
+      if (keys.includes("memory") || (on && keys.includes("project"))) return keys.filter((key) => key === "memory" || key === "project");
+      if (on && keys.includes("tags") && live(s)) again(s, "tags");
     },
     async compose(s, signal) {
-      if (!s.spec.memory) return {};
       const kept = s.store<Given>().get(), dir = dirOf(s);
+      if (!s.spec.memory) {
+        // ключ памяти снят: новому процессу копия не нужна
+        if (kept && s.info.launch !== "attach") {
+          s.store<Given>().set(undefined);
+          copies.delete(s.callsign);
+          void discard({ repo: kept.repo, dir }).catch(warn(s, "копия памяти не убрана"));
+        }
+        return {};
+      }
       // процесс пережил подмену Host: память у него в контексте, копия на диске — службу и сеть вклад не спрашивает
       if (s.info.launch === "attach" && kept) return part(dir, kept.roots);
       // копии до этого вклада не было — он её создаёт и, не доведённый до конца, убирает; копию с правками сессии не трогает
