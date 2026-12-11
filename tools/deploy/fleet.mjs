@@ -8,8 +8,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { digests } from "../build/digest.mjs";
 import { buildPage } from "../build/page.mjs";
-import { fleetEnv } from "../dev.mjs";
+import { fleetEnv, local } from "../dev.mjs";
 import { exec, fleetCall, fleetMust, pinnedAway, rollBad, rollLine, rollMachines, standWait } from "./machines.mjs";
+import { probeCheck, probeStart } from "./probe.mjs";
 import { plan } from "./plan.mjs";
 import { ensureQueues, queuesOf, wranglerConf } from "./queues.mjs";
 import { named, settleWait } from "./settle.mjs";
@@ -72,10 +73,18 @@ if (only || !todo.length) {
 const done = [];
 for (const part of todo) {
   if (part === "machines") {
-    const r = await rollMachines(fleet, device);
+    // дев-флот: пробные сессии с ходом и фоновой работой идут через подмену — сборка, которая снимает процессы, на прод не идёт.
+    // В коробке модель — двойник, подмену там проверяет «выкладка сборки»; на прод идёт коммит, прошедший дев-флот
+    let probe;
+    const r = await rollMachines(fleet, device, prod || local() ? {} : { before: async () => void (probe = await probeStart(fleet, device)) });
     done.push(rollLine(r));
     const bad = rollBad(r);
     if (bad) throw new Error(`после подмены Host: ${bad}`);
+    if (probe) {
+      const p = await probeCheck(probe);
+      done.push(p.line);
+      if (p.bad) throw new Error(`проба выкладки: ${p.bad}`);
+    }
   } else {
     // очереди, которые называет настройка части, — до её выкладки: без очереди Cloudflare выкладку не принимает
     const queue = async (verb, name) => (await exec(process.execPath, [path.join(here, "wrangler.mjs"), part, "queues", verb, name], { cwd: root, stdio: ["ignore", "ignore", "inherit"], timeout: STEP_MS })).status === 0;

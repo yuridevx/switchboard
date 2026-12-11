@@ -106,10 +106,11 @@ export async function rollWait(call, build, told, { wait = sleep, limit = ROLL_M
 }
 
 /** Довести новую сборку до машин флота. remake — части, которые собрать заново, хотя код не менялся.
+ *  before — что сделать после сборки и до назначения её флоту.
  *  Итог: номер сборки и номер отката, ревизия назначения, части сборки; кто встал и кого не ждали; сколько сессий было, какие пропали и
  *  какие упали. Сборка не собралась, машина назвала сбой части или машины не встали за предел — ошибка с причиной; судьбу сессий решает
  *  тот, кто звал. */
-export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
+export async function rollMachines(fleet, device = "ci", { remake = [], before } = {}) {
   const call = fleetMust(fleet, device), ask = fleetCall(fleet, device);
   const catalog = await call("builds.list");
   const build = nextBuild(catalog.builds);
@@ -123,6 +124,8 @@ export async function rollMachines(fleet, device = "ci", { remake = [] } = {}) {
   if (built.status !== 0) throw new Error(`сборка ${build}: ${built.status === null ? "предел вышел" : "код " + built.status}`);
   const files = (await call("builds.list")).builds.find((b) => b.build === build).parts;
   const parts = buildParts(files);
+  // сборка собрана и загружена, машины её ещё не знают: последний миг до подмены — тому, кто звал (проба выкладки открывает свои сессии)
+  await before?.();
   // сборка назначена флоту; весть о плане получили службы машин (Keeper) на связи: Host подменяет только служба
   const { told, rev } = await call("builds.deploy", { build });
   const want = { rev, ...parts };
