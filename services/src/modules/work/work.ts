@@ -4,7 +4,7 @@
 // на доске событий её определения, просьба сессии — сообщение ей от службы, а не дошло — то же событие на доску.
 // Словарь документов проекта — виды, места, теги, готовые просьбы — читается здесь же: из применённого определения ведущей системы.
 // Своих записей у модуля нет.
-import { type Dictionary, type FileIn, kindOf, type ProjectSystem, Refusal, workDictionary } from "@sb/protocol";
+import { type Dictionary, errFields, type FileIn, kindOf, type ProjectSystem, Refusal, workDictionary } from "@sb/protocol";
 import { type Ctx, type Env, handle, type Module, type Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor, projects } from "../../project.ts";
@@ -33,15 +33,15 @@ export async function event(env: Env, w: Outside, fleet: string, e: { project: s
 }
 
 /** Событие работы автора: положена версия документа или выложен сайт. У фабрики — тикеты проверок по правилам с этим событием;
- *  у мастерской — побудка ролей, назвавших событие в будильниках (wake.work): тикета нет. Событие идёт после записи: отказ системы
- *  проекта запись не отменяет и ответом автору не становится — строка журнала с причиной, проверяющих позовёт следующая версия. */
+ *  у мастерской — побудка ролей, назвавших событие в будильниках (wake.work): тикета нет. Событие идёт после записи: сбой системы
+ *  проекта (определение не прочлось, платформа не назвала сессии) запись не отменяет и ответом автору не становится — строка журнала
+ *  с причиной; повторов нет. */
 export async function worked(env: Env, w: Outside, fleet: string, e: { project: string; when: "doc" | "site"; author: string; key: string; text: string; kind?: string; asks?: boolean; trace: string }): Promise<void> {
   try {
     if (await shop(w, fleet, e.project)) await workshop.worked(env, w, fleet, e);
     else await factory.worked(env, w, fleet, e);
   } catch (x) {
-    if (!(x instanceof Refusal)) throw x;
-    w.log.warn("событие работы автора проект не принял", { module: NAME, fleet, project: e.project, when: e.when, key: e.key, by: e.author, word: x.word, why: x.why });
+    w.log.warn("событие работы автора не дошло", { module: NAME, fleet, project: e.project, when: e.when, key: e.key, by: e.author, ...errFields(x) });
   }
 }
 

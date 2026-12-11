@@ -6,6 +6,7 @@ import { factoryFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
 import { store } from "./files/contract.ts";
 import { records } from "../records.ts";
+import * as workshop from "./workshop/contract.ts";
 
 const YURI = "~yuri@example.com", CS = "design@laptop";
 const ROLE = { title: "Ведущий", duties: "Разбирает события служб проекта", boards: ["events"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", pieces: ["team/roles/lead"] };
@@ -252,12 +253,41 @@ describe("мастерская: запись документа и выклад�
   });
 
   // чьё: замечание совета о выкладке 11 дек. — ответ записи соответствует сделанной записи, а не побудке проверяющих
-  it("сохранённое определение прежней формы: выкладка сайта записана и отвечает адресом, побудки нет; после применения следующая выкладка будит роль", async () => {
-    const s = await shop(def([{ when: "site" }]), SESSIONS);
+  /** Сохранённое определение — прежней формы: событие работы автора его не прочтёт. */
+  const stale = (s: Stand, work: unknown[]) => {
     const { at: _at, ...role } = CHECKER;
-    await records(s.env, s.fleet, "workshop", [], "site").run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify({ ...def([{ when: "site" }]), roles: { lead: ROLE, checker: role } }));
-    const reply = await s.ask("sites.put", { name: "inbox", callsign: CS, files: FILES }, "klaptop");
+    return records(s.env, s.fleet, "workshop", [], "site").run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify({ ...def(work), roles: { lead: ROLE, checker: { ...role, wake: { work } } } }));
+  };
+  /** Строки warn журнала служб о событии работы автора за вызов. */
+  const warned = async (run: () => Promise<unknown>) => {
+    const lines: { msg: string; project?: string; when?: string; key?: string; by?: string; why?: string }[] = [];
+    const spy = vi.spyOn(console, "warn").mockImplementation((...x: unknown[]) => void lines.push(JSON.parse(String(x[0]))));
+    await run();
+    spy.mockRestore();
+    return lines.filter((l) => l.msg === "событие работы автора не дошло");
+  };
+
+  it("событие работы автора не дошло при записи документа: doc_put отвечает версией и замечаниями, в журнале warn с причиной; версия записана — следующая запись идёт второй", async () => {
+    const s = await shop(def([{ when: "doc", asks: true }]), SESSIONS);
+    const f = await store(s.env, s.fleet, "plan.html", new TextEncoder().encode(PLAN));
+    // словарь документов читает то же определение: запись доходит до события, событие — нет
+    const worked = vi.spyOn(workshop, "worked").mockRejectedValue(new Error("платформа не назвала сессии"));
+    let reply: Reply | undefined;
+    const lines = await warned(async () => void (reply = await s.ask("doc.store", { callsign: CS, doc: "plan", hash: f.hash, size: f.size, why: "версия" }, "klaptop")));
+    worked.mockRestore();
+    expect(reply).toMatchObject({ ok: true, result: { rev: 1, notes: expect.any(Array) } });
+    expect(lines).toEqual([expect.objectContaining({ project: "site", when: "doc", key: "plan", by: CS, why: expect.stringContaining("платформа не назвала сессии") })]);
+    expect(wakes(s)).toEqual([]);
+    expect((await put(s, PLAN.replace("</section>", "<p>Ещё строка.</p></section>"))).rev).toBe(2);
+  });
+
+  it("событие работы автора не дошло при выкладке сайта: сайт записан и отвечает адресом, в журнале warn с причиной; после применения следующая выкладка будит роль", async () => {
+    const s = await shop(def([{ when: "site" }]), SESSIONS);
+    await stale(s, [{ when: "site" }]);
+    let reply: Reply | undefined;
+    const lines = await warned(async () => void (reply = await s.ask("sites.put", { name: "inbox", callsign: CS, files: FILES }, "klaptop")));
     expect(reply).toMatchObject({ ok: true, result: { url: expect.stringContaining("https://") } });
+    expect(lines).toEqual([expect.objectContaining({ project: "site", when: "site", key: "inbox", by: CS, why: expect.stringContaining("workshop_apply") })]);
     expect(wakes(s)).toEqual([]);
     expect(await s.ask("workshop.apply", { project: "site" })).toMatchObject({ ok: true });
     s.seen.delivered.length = 0;
