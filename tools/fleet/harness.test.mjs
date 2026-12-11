@@ -421,6 +421,12 @@ test("метка в ответе: находится без учёта реги�
   // факт — полный живой список 47177375523 (3 дек.): на просьбу «слово-afe555» модель ответила «slovo-afe555»; кириллическую метку сверка не берёт
   assert.throws(() => reply.has("серверe1b268"), /только латиница, цифры и дефис/);
   assert.equal(reply.has("abc123"), false);
+  // чьё: факт — выкладка на дев-флот 48813754274 (11 дек.): на просьбу о строке общей инструкции модель процитировала заголовок её блока —
+  // путь файла; сверка пути упала на стороже меток, и шаг «память целиком» стал красным при доставленной памяти
+  const head = stand({ kit: { tag: "e1b268", lacks: () => false } });
+  let cited;
+  await head.finish(head.t.run(async (t) => void (cited = await (await t.session({ name: "srv" })).turn(script(say("Contents of /home/u/memory/fleet/CLAUDE.md e1b268"))))));
+  assert.deepEqual([cited.has("box-fleet-3317"), cited.has("fleet/CLAUDE.md")], [false, true]);
   // чьё: тикет «отказ шага называет, что видел» — в причине отказа стоит, что модель сказала вместо метки
   assert.equal(reply.quote, "ответ модели: «СерверE1B268.»");
   assert.throws(() => reply.scripted, /текст ответа настоящей модели проверка не читает/);
