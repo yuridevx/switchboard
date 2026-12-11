@@ -595,8 +595,8 @@ describe("мастерская: будильники роли", () => {
     expect(got[0]!.lines.filter((l) => l.includes("повтор"))).toEqual([expect.stringContaining(`свободный ${alarm} «ночная сборка упала»: .hooks — повтор 4`)]);
   });
 
-  // чьё: находка 11 дек. (ретро фермы) — в ссылки принимался номер несуществующего тикета и запроса; ссылка-справка на тикет, ждущий этот, держала оба
-  it("ссылки проверяются при записи: тикета или запроса нет, ссылка на себя и взаимная — отказ словом; снятая ссылка больше не держит", async () => {
+  // чьё: находка 11 дек. (ретро фермы) — в ссылки принимался номер несуществующего тикета и запроса; ссылку-справку, ставшую ожиданием, было не снять
+  it("ссылки проверяются при записи: тикета или запроса нет, ссылка на себя — отказ словом; снятая ссылка больше не держит", async () => {
     const { s } = await shop();
     await apply(s);
     const a = await post(s, "coder@laptop", "Свести ветку в ствол"), b = await post(s, "coder@laptop", "Найти причину");
@@ -606,7 +606,6 @@ describe("мастерская: будильники роли", () => {
     expect(await add(a, { links: [a] })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Ещё дело", links: ["site-w999"] })).toMatchObject({ ok: false, error: "bad_input" });
     expect((await add(a, { links: [b, "team/site#12"] })).ok).toBe(true);
-    expect(await add(b, { links: [a] })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("взаимная ссылка") });
     // ссылка-справка стала ожиданием: её снимают, тикет больше её не ждёт
     await act(s, "coder@laptop", { do: "take", ticket: a });
     const waits = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);

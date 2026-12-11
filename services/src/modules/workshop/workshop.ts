@@ -506,17 +506,15 @@ async function waiting(d: Db, project: string, held: { n: number; links: string 
  *  вопроса, когда тикет больше ничего не ждёт; код 0 — факт, иначе отказ с её выводом. Слитый запрос и закрытые тикеты из ссылок такой
  *  тикет без «да» проверки не закрывают: проверка — названное условие. Повторов команды нет.
  *  Факта нет — отказ называет, чего не хватило, и все пути. */
-/** Ссылки при записи: тикет проекта и запрос на слияние должны существовать; тикет не ссылается на себя и на открытый тикет, который ждёт
- *  его самого. Запрос читается у GitHub в момент записи; GitHub не ответил о репозитории — ссылка принята: это видно в отказе «сделано». */
+/** Ссылки при записи: тикет проекта и запрос на слияние должны существовать; тикет не ссылается на себя.
+ *  Запрос читается у GitHub в момент записи; GitHub не ответил о репозитории — ссылка принята: это видно в отказе «сделано». */
 async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "trace">, d: Db, project: string, self: number | null, links: string[]): Promise<void> {
   const bad = (why: string) => new Refusal("bad_input", why);
   for (const l of links) {
     const m = /^(.+)-w([1-9]\d*)$/.exec(l), pr = prOf(l)?.split("#");
     if (m && m[1] === project) {
       if (Number(m[2]) === self) throw bad(`ссылка ${l} — на сам тикет`);
-      const t = await d.first<Pick<Stored, "links" | "state">>("SELECT links, state FROM tickets WHERE n = ?", Number(m[2]));
-      if (!t) throw bad(`тикета ${l} нет`);
-      if (self !== null && t.state !== "closed" && (JSON.parse(t.links) as string[]).includes(idOf(project, self))) throw bad(`тикет ${l} сам ждёт ${idOf(project, self)}: взаимная ссылка не закроет ни тот, ни другой`);
+      if (!(await d.first("SELECT n FROM tickets WHERE n = ?", Number(m[2])))) throw bad(`тикета ${l} нет`);
     }
     if (pr) await merged(ctx, pr[0]!, Number(pr[1])).catch((e: unknown) => { if (!(e instanceof Refusal)) throw e; if (e.word === "no_pr") throw bad(`ссылка ${l}: ${e.why}`); });
   }
