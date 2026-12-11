@@ -53,7 +53,7 @@ await check(async (t) => {
     await t.node(writer.machine, `fs.mkdirSync(${JSON.stringify(stage)},{recursive:true});for(const f of ${JSON.stringify(files)})fs.writeFileSync(f.from,Buffer.from(f.body,"base64"))`);
     const copyAll = `const fs=require('fs');${files.map((f) => `fs.copyFileSync('${f.from}','${f.to}');`).join("")}${drop.map((p) => `fs.rmSync('${copy}/${p}',{force:true});`).join("")}`;
     await writer.turn(`${words}\n${script(HARNESS.claude.fleet("memory_word", { to: writer.callsign }), HARNESS.claude.command(`node -e "${copyAll}"`), say("записано"))}`);
-    const sent = await told(writer, "write", () => true, before);
+    const sent = await told(writer, "write", (l) => l.state === "sent" || l.state === "refused" || l.state === "conflict", before);
     if (sent.state !== "sent") throw new Failed(`запись не ушла в ветку: ${sent.state}${sent.word ? ` (${sent.word})` : ""}`);
     return sent;
   }
