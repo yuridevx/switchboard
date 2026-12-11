@@ -27,7 +27,9 @@ for (const [session, list] of bySession) {
     let cause, detail = "";
     const machine = e.machine;
     const hs = hostStarts.filter((h) => h.machine === machine && h.at <= e.at && e.at - h.at < 10 * 60_000).at(-1);
-    if (start === "attach") cause = "attach";
+    // после куска о журнале причину несёт сама строка: поле why (и by, keys)
+    if (e.data?.why) (cause = `why:${e.data.why}`), (detail = [e.data.by, ...(e.data.keys ?? [])].filter(Boolean).join(" "));
+    else if (start === "attach") cause = "attach";
     else if (start === "spawn" || start === "fork") {
       const crash = since.filter((x) => x.msg === "session_exited").at(-1);
       cause = prev ? (crash ? "crash→spawn" : since.some((x) => x.msg === "restart") ? "restart→spawn" : "respawn") : "open";
@@ -79,3 +81,7 @@ console.log("== crash по тексту (7 дней)");
 for (const [k, v] of tab(out.filter((r) => r.cause === "crash"), (r) => r.detail).slice(0, 15)) console.log(String(v).padStart(6), k);
 console.log("== host_start (host) по машинам и дням");
 for (const [k, v] of tab(hostStarts, (r) => `${day(r.at)} ${r.machine} сборка ${r.data?.build}`).sort()) console.log(String(v).padStart(4), k);
+
+// число дизайна: новые процессы живых сессий без просьбы — строки с причиной не из {open, asked, died, boot, attach}
+const named = out.filter((r) => r.cause.startsWith("why:"));
+console.log("== строк с полем why:", named.length, "· без просьбы (settings, host, dropped):", named.filter((r) => !/^why:(open|asked|died|boot|attach)$/.test(r.cause)).length);
