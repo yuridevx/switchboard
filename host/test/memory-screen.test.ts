@@ -168,6 +168,25 @@ describe("машина читает память проекта из клона"
     mkdirSync(dir);
     await expect(ask(st, "memory.log", { after: `--output=${join(root, "x")}` })).rejects.toMatchObject({ word: "bad_input" });
     expect(readdirSync(dir)).toEqual([]);
+    await expect(ask(st, "memory.log", { after: c.offer.slice(0, 12) })).rejects.toMatchObject({ word: "bad_input" });
+    // имя записи и место из папки памяти проекта не выводят: отказ словом, а не ошибка git
+    for (const bad of [{ record: "../../fleet/memory/queue" }, { record: ".." }, { place: "../../fleet/memory" }, { place: "ui/../.." }, { place: "ui\\.." }])
+      await expect(ask(st, "memory.log", bad), JSON.stringify(bad)).rejects.toMatchObject({ word: "bad_input" });
+  });
+
+  // чьё: замечание совета 11 дек. 2026 — с after число «ещё» считалось по странице ответа и всегда было нулём
+  it("журнал длиннее страницы: more называет, сколько коммитов постарше не вошло, — и с after тоже", async () => {
+    const st = await machine();
+    // 130 коммитов одной записи — одним процессом git
+    const text = (n: number) => record("long", [], `правка ${n}`), data = (t: string) => `data ${Buffer.byteLength(t)}\n${t}\n`;
+    const stream = Array.from({ length: 130 }, (_, n) => `commit refs/heads/main\ncommitter a@laptop <a@laptop> ${1_800_000_000 + n} +0000\n${data(`a@laptop: правка ${n}`)}${n ? "" : "from refs/heads/main^0\n"}M 100644 inline site/memory/long.md\n${data(text(n))}`).join("");
+    execFileSync("git", ["fast-import", "--quiet"], { cwd: remote, input: stream, stdio: ["pipe", "pipe", "pipe"] });
+    const whole = await ask(st, "memory.log", { record: "long" });
+    expect([whole.log.length, whole.more]).toEqual([100, 30]);
+    const fresh = await ask(st, "memory.log", { after: c.gone });
+    expect([fresh.log.length, fresh.more]).toEqual([100, 30]);
+    // всё новое вошло в страницу — more нет
+    expect((await ask(st, "memory.log", { after: sh(remote, ["rev-parse", "main~5"]) })).more).toBeUndefined();
   });
 
   it("поиск по тексту записей: строки с номерами, режим docs — только записи; негодный шаблон — отказ словом", async () => {

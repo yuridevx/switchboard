@@ -68,11 +68,11 @@ export const memoryBook = request("memory.book", {
 /** Журнал памяти — история git: record — одной записи; place — записей места и ниже; без них — всего проекта (с общей папкой флота).
  *  shared — запись или место общей папки флота. Строка: кто (автор коммита; у слова человека — он), когда, что — drew: запись положена,
  *  gone: убрана, offer: секция предложена, yes и drop: закреплена и снята словом человека (words — его слова из коммита),
- *  check: закреплённая названа нарушенной (text — чем). Новое сверху. after — коммит, который ты уже видел (его hex-номер): только то, что новее;
+ *  check: закреплённая названа нарушенной (text — чем). Новое сверху. after — коммит, который ты уже видел (его полный номер, 40 знаков hex): только то, что новее;
  *  commit — нынешний коммит ветки; more — сколько коммитов постарше не вошло. */
 export const memoryLog = request("memory.log", {
   owner: "host-memory", target: "machine", reads: true,
-  input: z.object({ to: MachineAddr, project: z.string().min(1), record: z.string().optional(), place: z.string().optional(), shared: z.boolean().optional(), after: z.string().regex(/^[0-9a-f]{7,64}$/).optional() }),
+  input: z.object({ to: MachineAddr, project: z.string().min(1), record: z.string().optional(), place: z.string().optional(), shared: z.boolean().optional(), after: z.string().regex(/^[0-9a-f]{40}$/, "after — полный номер коммита: 40 знаков hex").optional() }),
   output: z.object({ log: z.array(LogEntry.extend({ shared: z.boolean().optional() })), commit: z.string(), more: z.number().int().positive().optional() }),
 });
 

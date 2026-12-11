@@ -390,10 +390,18 @@ export function make(o: { /** адрес репозитория для git; те
 
   /** Журнал памяти — история git путей: что каждый коммит сделал с записью, называет проверка ядра по её тексту до и после. */
   async function journal(p: Place, r: Repo, i: { record?: string; place?: string; shared?: boolean; after?: string }): Promise<{ log: (LogEntry & { shared?: boolean })[]; commit: string; more?: number }> {
+    // имя записи и место идут в пути git: из папки памяти своего проекта они не выводят
+    const inside = (what: string, v: string | undefined, deep: boolean) => {
+      if (v && (v.includes("\\") || (!deep && v.includes("/")) || v.split("/").some((x) => !x || x === "." || x === ".."))) throw new Refusal("bad_input", `${what} «${v}» — не ${deep ? "место в папке памяти: подпапки через /" : "имя записи"}, без «..», пустых частей и обратной черты`);
+    };
+    inside("record", i.record, false);
+    inside("place", i.place, true);
     const roots = i.record !== undefined || i.place !== undefined || i.shared !== undefined ? [rootOf(p, i.shared)] : p.roots;
     const paths = roots.map((root) => (i.record !== undefined ? `:(glob)${inRoot(root, "memory")}/**/${i.record}.md` : inRoot(root, i.place ? `memory/${i.place}` : "memory")));
-    const commits = await history(r, paths, { limit: LOG_PAGE, ...(i.after ? { after: i.after } : {}) }, host.signal);
-    const total = i.after ? commits.length : await count(r, paths, host.signal);
+    const since = i.after ? { after: i.after } : {};
+    const commits = await history(r, paths, { limit: LOG_PAGE, ...since }, host.signal);
+    // страница полна — за ней могут быть коммиты постарше: сколько их всего, считает git тем же отбором
+    const total = commits.length < LOG_PAGE ? commits.length : await count(r, paths, since, host.signal);
     const tip = await head(r, host.signal);
     const files = commits.flatMap((c) => c.files.flatMap((f) => { const root = roots.find((x) => !x || f.path.startsWith(`${x}/`)); const path = root === undefined ? f.path : root ? f.path.slice(root.length + 1) : f.path; const at = layout(path); return root !== undefined && at.kind === "record" ? [{ c, f, root, path, at }] : []; }));
     const got = await textsAt(r, files.flatMap((x) => [`${x.c.commit}^:${x.f.path}`, `${x.c.commit}:${x.f.path}`]), host.signal);
