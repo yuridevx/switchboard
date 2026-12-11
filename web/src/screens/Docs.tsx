@@ -665,7 +665,7 @@ export function Docs() {
     known.current = { project: pick, ids };
     // документ с предложением не открывается: предложение и так встало в закреплённое его места и ждёт слова там
     if (drawn && ids.has(drawn.id) && !said.some((s) => s.doc === drawn.doc && s.state === "ask")) ctx.toPage(drawn.doc);
-  }, [log, rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [log, rows, journal.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
   if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
@@ -678,7 +678,8 @@ export function Docs() {
   const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : ctx.pathOf(at);
   const head = row ? `${about} · page/${row.id}` : `${about}${at ? ` · at/${at}` : ""}`;
   // отказ памяти середину не закрывает, пока есть что показать: он стоит вверху структуры; показывать нечего — отказ в середине
-  const main = book.error ?? (has ? null : book.memError) ? <Failed error={book.error ?? book.memError} retry={book.refetch} />
+  // пока документы не ответили, показать ли нечего, ещё не известно: отказ памяти в середине — только когда ответили все и строк нет
+  const main = book.error ?? (book.loaded && !has ? book.memError : null) ? <Failed error={book.error ?? book.memError} retry={book.refetch} />
     : book.loaded && !has ? <div className="hole">У проекта пока нет документов.</div>
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} bind={bind} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />

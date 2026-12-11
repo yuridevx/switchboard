@@ -53,7 +53,13 @@ export function LogPage({ row }: { row: Entity }) {
   const t = useDocs();
   const q = useLog(t, { place: row.place });
   if (q.error) return <Failed error={q.error} retry={q.refetch} />;
-  return <div className="scroll tlistp" data-journal>{q.loaded && <LogRows log={q.log} more={q.more} />}</div>;
+  return (
+    <div className="scroll tlistp" data-journal>
+      {/* журнал памяти не ответил: строк записей из git здесь нет — почему, сказано над журналом документов */}
+      {q.memError && <div className="tmemfail" data-log-failed><Failed error={q.memError} retry={q.refetch} /></div>}
+      {q.loaded && <LogRows log={q.log} more={q.more} />}
+    </div>
+  );
 }
 
 /* ===== Сессия: что документы проекта кладут в сессию — тем же текстом и в том же порядке, как его получит модель ===== */
