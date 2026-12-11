@@ -13,10 +13,12 @@ export type Page = { title: string; html: string; parts: PagePart[] };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-/** Рисунок без своих цветов берёт цвета страницы: рисунок записи — узлы и стрелки без оформления. Свои атрибуты рисунка стиль не трогает. */
+/** Рисунок без своих цветов берёт цвета страницы: рисунок записи — узлы и стрелки без оформления. Свои атрибуты рисунка стиль не трогает.
+ *  Цвет со смыслом рисунок называет именем цвета страницы — fill="var(--go)": хорошо и «должно» (--go), плохо и «сейчас» (--bad),
+ *  акцент (--blue); у каждого значение для светлой и тёмной темы. Цвет числом с темой не меняется. */
 const STYLE = `
-:root { --bg: #fff; --fg: #1c211f; --line: #d9d8d0; --soft: #eceae3; --muted: #66706b; color-scheme: light dark; }
-@media (prefers-color-scheme: dark) { :root { --bg: #1d2320; --fg: #e8ece9; --line: #343c38; --soft: #252c28; --muted: #98a39d; } }
+:root { --bg: #fff; --fg: #1c211f; --line: #d9d8d0; --soft: #eceae3; --muted: #66706b; --go: #1f7a63; --bad: #cf3a34; --blue: #2f6fde; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root { --bg: #1d2320; --fg: #e8ece9; --line: #343c38; --soft: #252c28; --muted: #98a39d; --go: #5fc3a6; --bad: #ef8a80; --blue: #7aa7ff; } }
 body { margin: 0 auto; padding: 16px; max-width: 760px; background: var(--bg); color: var(--fg); font: 16px/1.45 system-ui, sans-serif; overflow-wrap: anywhere; }
 h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 18px; margin: 0 0 10px; } h3 { font-size: 16px; }
 header { margin-bottom: 20px; } header p { margin: 0; color: var(--muted); }

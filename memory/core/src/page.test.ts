@@ -26,6 +26,20 @@ describe("страница записи", () => {
     expect(p.parts).toEqual([{ id: "path", title: "Путь сборки", state: "ask", text: "· Сборку ставит кодер; знак > подпись не ломает.\nпостановка\n\nСборка идёт **по одной**." }]);
   });
 
+  // чьё: решение сессии дизайна 11 дек. — рисунки документов несут смысл цветом («должно», «сейчас», акцент); цвет числом в тёмной теме теряется
+  it("страница даёт рисунку три цвета со смыслом — хорошо, плохо, акцент — для светлой и тёмной темы; рисунок, назвавший цвет по имени, стоит на странице как в файле", () => {
+    const style = page(`${HEAD}Текст.\n`, "d").html;
+    const [light, dark] = [/:root \{([^}]*)\}/.exec(style)![1]!, /prefers-color-scheme: dark\) \{ :root \{([^}]*)\}/.exec(style)![1]!];
+    for (const name of ["--go", "--bad", "--blue"]) {
+      const of = (css: string) => new RegExp(`${name}: (#[0-9a-f]{6});`).exec(css)?.[1];
+      expect(of(light), name).toBeTruthy();
+      expect(of(dark), name).toBeTruthy();
+      expect(of(dark), name).not.toBe(of(light));
+    }
+    const figure = '<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="none" stroke="var(--go)"/><text fill="var(--bad)">сейчас</text></svg>';
+    expect(page(`${HEAD}## 🟡 Часть {#part}\n\n${figure}\n`, "d").html).toContain(figure);
+  });
+
   it("эталон 2 · запись без рисунка и без секций со знаком: рабочий текст и есть страница — развёрнут, частей нет", () => {
     const p = page("---\nname: Порт стенда\ndescription: Порт <первого> стенда\ntype: fact\ntags: []\n---\nСтенд слушает порт `8799`.\n\n## Откуда\n\n- из журнала\n", "stand");
     expect(p.parts).toEqual([]);
