@@ -257,6 +257,27 @@ describe("два реестра — одним списком", () => {
     await waitFor(() => expect(one('.dkstrip [data-tile="d-memory"]')).toBeNull());
   });
 
+  it("15 · секция записи из git после слова человека — «у агента» до нового коммита записи: коммит пришёл — она снова ждёт слова", async () => {
+    // чьё: находка совета о выкладке на прод (11 дек.) — «у записей из git версии нет, секция навсегда у агента»; у записи версия есть:
+    // реестр памяти отдаёт rev — число коммитов её файла, оно растёт с каждой записью
+    app("/docs/sb/page/wait");
+    await waitFor(() => expect(one('.dkstrip [data-tile="d-memory"]')).toBeTruthy());
+    fireEvent.click(one('.dkstrip [data-tile="d-memory"]')!);
+    const c = await frameOf('.dkcard[data-card="d-memory"] iframe[name="sb-card"]');
+    const rev = async () => (await book()).docs.find((d) => d.id === "d-memory")!.rev;
+    const was = await rev();
+    // человек сказал своё о карточке: обе её секции — у агента
+    c.post({ sb: "notes", new: true });
+    await waitFor(() => expect(one('.dkstrip [data-tile="d-memory"]')!.className).toContain("work"));
+    // запись получила новый коммит (здесь — слово о соседней секции): версия выросла, оставшаяся секция снова ждёт слова
+    await waitFor(() => apiModule.api.call(projectSay, { project: "sb", says: [{ record: "d-memory", section: "no-copies", word: "yes" }] }));
+    expect(await rev()).toBe(was! + 1);
+    await waitFor(() => expect(one('.dkstrip [data-tile="d-memory"]')!.className).toContain("ask"));
+    fireEvent.click(one('.dkstrip [data-tile="d-memory"]')!);
+    await waitFor(() => expect(one('.dkcard[data-card="d-memory"]')!.dataset.state).toBe("ask"));
+    expect(one('.dkcard[data-card="d-memory"] .schip.work')).toBeNull();
+  });
+
   it("8 · текст для агента у записи из git — сам её файл; журнал и поиск читают оба источника; обзор «Сессия» показывает, что получит сессия на памяти", async () => {
     // чьё: тикет шага — «текст для агента — тот же адрес с .md (вместо doc.get)»; журнал и поиск на время переноса — оба источника
     const spy = vi.spyOn(apiModule.api, "call");
