@@ -878,7 +878,7 @@ async function blockers(env: Env, fleet: string, project: string, n: number | nu
     if (p.project !== project) throw new Refusal("bad_input", `тикет ${id} — другого проекта: ждут тикеты своего`);
     return p.n;
   }))];
-  const have = new Set((await d.all<{ n: number }>(`SELECT n FROM tickets WHERE n IN (${ids.map(() => "?").join(", ")})`, ...ids)).map((x) => x.n));
+  const have = new Set((await d.all<{ n: number }>("SELECT n FROM tickets WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(ids))).map((x) => x.n));
   const none = ids.find((x) => !have.has(x));
   if (none !== undefined) throw new Refusal("no_ticket", `тикета ${idOf(project, none)} нет`);
   if (n === null) return ids;
@@ -886,7 +886,7 @@ async function blockers(env: Env, fleet: string, project: string, n: number | nu
   // круг: кто-то из названных — сам или через своих — уже ждёт этот тикет
   let edge = ids;
   for (let depth = 0; depth < 20 && edge.length; depth++) {
-    edge = (await d.all<{ blocker: number }>(`SELECT DISTINCT blocker FROM waits WHERE n IN (${edge.map(() => "?").join(", ")}) LIMIT 50`, ...edge)).map((x) => x.blocker);
+    edge = (await d.all<{ blocker: number }>("SELECT DISTINCT blocker FROM waits WHERE n IN (SELECT value FROM json_each(?)) LIMIT 50", JSON.stringify(edge))).map((x) => x.blocker);
     if (edge.includes(n)) throw new Refusal("bad_input", `круг ожидания: один из названных тикетов сам ждёт ${idOf(project, n)}`);
   }
   return ids;
@@ -897,7 +897,7 @@ async function blockers(env: Env, fleet: string, project: string, n: number | nu
 async function slept(env: Env, w: Outside, fleet: string, project: string, s: Stored, ids: number[], now: number): Promise<boolean> {
   const d = db(env, fleet, project);
   const open = ids.length
-    ? await d.all<{ n: number }>(`INSERT OR IGNORE INTO waits (n, blocker) SELECT ?, n FROM tickets WHERE n IN (${ids.map(() => "?").join(", ")}) AND state IN ('ready', 'work', 'wait') RETURNING blocker AS n`, s.n, ...ids)
+    ? await d.all<{ n: number }>("INSERT OR IGNORE INTO waits (n, blocker) SELECT ?, n FROM tickets WHERE n IN (SELECT value FROM json_each(?)) AND state IN ('ready', 'work', 'wait') RETURNING blocker AS n", s.n, JSON.stringify(ids))
     : [];
   if (s.start) await set(env, fleet, { id: startTimer(project, s.n), kind: START, at: s.start, input: { project } });
   return !open.length && !s.start ? wake(env, w, fleet, project, s.n, FACTORY, now) : false;
@@ -1427,7 +1427,7 @@ export const factory: Module = {
         if (held?.stuck) ({ s, word } = await decide(ctx.env, ctx.fleet, project, def, was, { verdict: "stop", note: `проверка ${held.stuck} встала`, by }, now));
         else if (held) {
           s = await move("state = 'wait', target = ?, session = NULL, until = NULL, start = NULL", [by], "done", note, (moved) => [[`INSERT OR REPLACE INTO held (n, by, text) SELECT ?, ?, ? WHERE ${moved}`, n, by, note]]);
-          const open = await d.all<{ n: number }>(`INSERT OR IGNORE INTO waits (n, blocker) SELECT ?, n FROM tickets WHERE n IN (${held.open.map(() => "?").join(", ")}) AND state IN ('ready', 'work', 'wait') RETURNING blocker AS n`, n, ...held.open);
+          const open = await d.all<{ n: number }>("INSERT OR IGNORE INTO waits (n, blocker) SELECT ?, n FROM tickets WHERE n IN (SELECT value FROM json_each(?)) AND state IN ('ready', 'work', 'wait') RETURNING blocker AS n", n, JSON.stringify(held.open));
           word = "checking";
           // проверяющие успели ответить, пока вердикт записывался: ждать некого
           if (!open.length && (await close(ctx.env, w, ctx.fleet, project, def, n, { by, text: note }, now))) s = { ...s, state: "done" };
@@ -1642,7 +1642,7 @@ export const factory: Module = {
       const [live, found] = lined.length
         ? await Promise.all([
             d.all<{ dest: string; key: string | null; state: TicketState; session: string | null }>(
-              `SELECT dest, key, state, session FROM tickets WHERE state IN ('work', 'ready', 'wait') AND dest IN (${lined.map(() => "?").join(", ")}) LIMIT ${QUEUE * 4}`, ...lined.map(([name]) => name),
+              `SELECT dest, key, state, session FROM tickets WHERE state IN ('work', 'ready', 'wait') AND dest IN (SELECT value FROM json_each(?)) LIMIT ${QUEUE * 4}`, JSON.stringify(lined.map(([name]) => name)),
             ),
             d.all<{ key: string }>("SELECT DISTINCT key FROM tickets WHERE rule IS NOT NULL AND key IS NOT NULL AND state <> 'done' LIMIT 500"),
           ])

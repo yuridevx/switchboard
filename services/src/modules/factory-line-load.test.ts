@@ -85,4 +85,13 @@ describe("фабрика: чтение по линиям", () => {
     expect((await state(s)).blocker).toBeUndefined();
     await finish(s);
   });
+
+  // чьё: находка совета о выкладке на прод 11 дек. — у базы предел связанных параметров на запрос — сто: список постов шёл параметром на пост
+  it("сто один пост с корнем линий: состояние фабрики отвечает, счёт по линиям у каждого поста есть", async () => {
+    const posts = Object.fromEntries(Array.from({ length: 101 }, (_, n) => [`p${n}`, POST({ lineRoot: "code" })]));
+    const { s } = await appliedFleet({ project: "site", places: PLACES, posts, on: [] });
+    const load = (await state(s)).load;
+    expect(Object.keys(load).filter((name) => load[name]!.lines).length).toBe(101);
+    await finish(s);
+  });
 });

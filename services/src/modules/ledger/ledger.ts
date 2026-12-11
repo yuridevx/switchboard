@@ -16,7 +16,7 @@ export type Event = { what: string; who: string; machine?: string; callsign?: st
 
 /** Последние события с этим началом имени: сводке здоровья — сбои частей. */
 export async function last(env: Env, fleet: string, whats: string[], since: number, limit: number): Promise<LedgerEvent[]> {
-  const got = await db(env, fleet).all<Stored>(`SELECT * FROM events WHERE at >= ? AND what IN (${whats.map(() => "?").join(",")}) ORDER BY at DESC LIMIT ?`, since, ...whats, limit);
+  const got = await db(env, fleet).all<Stored>("SELECT * FROM events WHERE at >= ? AND what IN (SELECT value FROM json_each(?)) ORDER BY at DESC LIMIT ?", since, JSON.stringify(whats), limit);
   return got.map(event);
 }
 

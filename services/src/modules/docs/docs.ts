@@ -223,7 +223,7 @@ async function converge(ctx: Ctx, project: string, d: Db, fix: Array<{ id: strin
   if (!fix.length) return undefined;
   try {
     const { id } = await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.fixed, subject: FIXED, by: FROM, cause: ctx.who.addr, trace: ctx.trace, text: fix.map((p, n) => `${n + 1}. ${titleOf(p.text)}${p.broken !== undefined ? ` — ${PART_WORD.bad}${p.broken ? `: ${p.broken}` : ""}` : p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`).join("\n") });
-    await d.run(`UPDATE parts SET ticket = ? WHERE id IN (${fix.map(() => "?").join(",")})`, id, ...fix.map((p) => p.id));
+    await d.run("UPDATE parts SET ticket = ? WHERE id IN (SELECT value FROM json_each(?))", id, JSON.stringify(fix.map((p) => p.id)));
     return id;
   } catch (e) {
     if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;
@@ -563,7 +563,7 @@ export const docs: Module = {
       });
       // скилы — документы вида с пометкой skill: текст скила — текст документа для агента
       const made = b.docs.filter((r) => kindOfDoc(r)?.skill);
-      const texts = new Map(made.length ? (await d.all<{ id: string; body: string; work: string }>(`SELECT id, body, work FROM doc WHERE id IN (${made.map(() => "?").join(",")})`, ...made.map((r) => r.id))).map((x) => [x.id, x]) : []);
+      const texts = new Map(made.length ? (await d.all<{ id: string; body: string; work: string }>("SELECT id, body, work FROM doc WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(made.map((r) => r.id)))).map((x) => [x.id, x]) : []);
       const skills = made.map((r): DocsSkill => ({ doc: r.id, about: r.about, rev: r.rev, by: by.get(r.id) ?? "", text: mdOf(b, kinds, r, texts.get(r.id)!.body, texts.get(r.id)!.work) }));
       // индекс — указатель: документы тегов сессии и тегов, которым устав поставил «в индекс»; вид «сотнями», скилы и
       // одноразовые без частей в него не идут — они находятся оглавлением места и поиском
