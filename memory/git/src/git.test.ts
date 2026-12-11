@@ -213,6 +213,26 @@ it("гонка отправки: вторая попытка проходит", 
   expect(remoteFile("memory/code/race-1.md")).toContain("чужая правка");
 });
 
+// чьё: факт — дев-флот 11 дек.: две записи памяти в один миг, GitHub ответил второй «remote rejected (cannot lock ref … is at … but expected …)»,
+// запись ушла ошибкой и в ветку не попала
+it("гонка отправки в самый её миг — удалённая сторона не взяла ветку (cannot lock ref): тот же круг сведения, вторая попытка проходит", async () => {
+  // чужой коммит лежит на удалённой стороне рядом с веткой; её хук один раз ставит на него ветку посреди приёма отправки
+  put(b, "memory/code/side.md", record("side", "чужая правка\n"));
+  sh(b.dir, "add", "-A");
+  sh(b.dir, "commit", "-q", "-m", "чужая");
+  sh(b.dir, "push", "-q", "origin", "HEAD:refs/heads/side");
+  const hook = join(remote, "hooks/update");
+  writeFileSync(hook, "#!/bin/sh\n[ -f raced ] && exit 0\ntouch raced\ngit update-ref refs/heads/main refs/heads/side\n");
+  chmodSync(hook, 0o755);
+  put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
+  let calls = 0;
+  const sent = await write(a, { message: () => "запись a", judge: async () => (calls++, { ok: true }) });
+  expect(sent.state).toBe("sent");
+  expect(calls).toBe(2);
+  expect(remoteFile(NOTE)).toContain("порт 9090");
+  expect(remoteFile("memory/code/side.md")).toContain("чужая правка");
+});
+
 it("гонка отправки: три отклонения подряд — отказ словами", async () => {
   put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
   const race = racing(3);

@@ -312,7 +312,8 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
     if (!verdict.ok) return { state: "refused", base, verdict };
     const push = await g(["push", "--porcelain", "origin", `HEAD:refs/heads/${c.branch}`]);
     if (push.code === 0) return { state: "sent", commit: head, base, verdict };
-    if (!push.out.includes("[rejected]")) throw new GitError("git push", push.out.trim());
+    // ветку сдвинули другие: до отправки — «[rejected]», в самый её миг — удалённая сторона не взяла ветку («cannot lock ref»). Обе — гонка
+    if (!push.out.includes("[rejected]") && !(push.out.includes("[remote rejected]") && push.out.includes("cannot lock ref"))) throw new GitError("git push", push.out.trim());
   }
   return { state: "race", base, why: `запись не отправлена: ветку ${c.branch} ${ROUNDS} раза подряд меняли другие, пока шло сведение. Коммит остался в копии; следующая запись отправит его` };
 }
