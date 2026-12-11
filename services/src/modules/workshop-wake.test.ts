@@ -333,6 +333,11 @@ describe("мастерская: будильники роли", () => {
     expect(await github(s, 21, true)).toBe(200);
     expect((await ticket(s, both)).lines.at(-1)!.text).toContain("тикет можно закрыть: сделано");
     expect(await close(both)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("проверка «код в стволе» ответила «нет»") });
+    // чьё: находка совета о выкладке на прод 11 дек. — проверок в ссылках две: держит каждая, сверялась только первая
+    const two = await held(["check:landed", "check:nope"]);
+    code = 0;
+    expect(await close(two)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("проверки nope в определении мастерской нет") });
+    code = 1;
     // имени нет в определении — отказ словами, машину не спрашивают
     const none = await held(["check:nope"]);
     runs();
