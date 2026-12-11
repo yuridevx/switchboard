@@ -81,7 +81,7 @@ describe("книга метрик", () => {
     expect(refused(await s.ask("keys.models", { name: "falcon-db" }))).toBe("no_key");
   });
 
-  it("число три прохода подряд вне цели: тикет один, строка в нём одна, снимков три; возврат в цель закрывает его «сделано» с фактом; новый уход — второй тикет", async () => {
+  it("число три прохода подряд вне цели: тикет один, строка в нём одна, снимков три; возврат в цель сам, без держателя, закрывает его «ложной тревогой»; новый уход — второй тикет", async () => {
     const { s, base } = await shop();
     let value = 8.6;
     base.answer = () => rows([value, 43, 5]);
@@ -103,19 +103,21 @@ describe("книга метрик", () => {
     expect(JSON.parse(first.machine)).toEqual({ columns: ["value", "deaths", "hours"], rows: [[8.6, 43, 5]] });
     expect(await number(s)).toMatchObject({ value: 8.6, out: true, ticket: "site-w1" });
 
-    // вернулось в цель: строка и закрытие «сделано» с фактом
+    // вернулось в цель само: строка и закрытие «ложная тревога»
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + 3 * step);
     const closed = await ticket(s, "site-w1");
-    expect(closed).toMatchObject({ state: "closed", outcome: "done", fact: "число в цели: Смертей в час — 6 при цели ≤ 7.7 в час" });
-    expect(closed.lines.at(-1)).toMatchObject({ by: ".book", sys: true, text: "закрыл: сделано — число в цели: 6 при цели ≤ 7.7 в час" });
+    // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — ложная тревога: тикет книги никто не брал и не трогал, число вернулось само
+    expect(closed).toMatchObject({ state: "closed", outcome: "false" });
+    expect(closed.fact).toBeUndefined();
+    expect(closed.lines.at(-1)).toMatchObject({ by: ".book", sys: true, text: "закрыл: ложная тревога — число вернулось само, тикет никто не брал — число в цели: 6 при цели ≤ 7.7 в час" });
     expect(await number(s)).toEqual(expect.not.objectContaining({ out: true, ticket: expect.anything() }));
 
     // ушло снова: ключ закрытого свободен — второй тикет
     value = 9;
     await fire(s.env, s.fleet, outside(s), t0 + 4 * step);
     expect((await board(s)).tickets.map((t) => t.id)).toEqual(["site-w2"]);
-    expect((await board(s)).closed).toEqual({ done: 1 });
+    expect((await board(s)).closed).toEqual({ false: 1 });
   });
 
   it("проект переключён на мастерскую и обратно на фабрику: проход числа тихий — ни запроса меры, ни снимка, ни тикета", async () => {

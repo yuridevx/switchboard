@@ -96,6 +96,8 @@ export class Session {
   private run: Run | null = null;
   /** номер запуска, чьи части сейчас собираются; 0 — сборки нет */
   private building = 0;
+  /** идущие работы процесса — агенты и команды, в том числе фоновые: ход кончается раньше них, операция «после хода» ждёт и их */
+  private tasks = new Set<string>();
   private launches = 0;
   /** исход идущего запуска — запросу, который его ждёт: готов или причина */
   private rising: { done: Promise<void>; ok(): void; fail(e: Error): void } | null = null;
@@ -372,6 +374,11 @@ export class Session {
     defer: (ev: Extract<Ev, { t: "defer" }>) => {
       const was = this.rec.after;
       const op = ev.op;
+      // процесс уже снимается или запуск собирается: новый процесс возьмёт новую запись сам — второй перезапуск не нужен
+      if (op.op === "restart" && !was && (this.run ? this.run.closing : this.building)) {
+        if (!this.run) this.raise("resume");
+        return;
+      }
       const keys = [...new Set([...(was?.keys ?? []), ...(op.keys ?? [])])];
       // старшая вытесняет младшую; перезапуск к перезапуску — тот же, срок считается от первого
       const top = was && (RANK[was.op] > RANK[op.op] || (was.op === "restart" && op.op === "restart")) ? was : op;
@@ -535,7 +542,7 @@ export class Session {
         return this.sync();
       }
       // за ступень процесс сам взял следующее сообщение — идёт новый ход: операция ждёт его конца, а не закрывает ввод посреди него
-      if (ev.what === "calm") return void (rec.after && !rec.turn && this.fire(rec.after));
+      if (ev.what === "calm") return void (rec.after && !rec.turn && !this.tasks.size && this.fire(rec.after));
       const run = this.run;
       if (!run || run.n !== ev.n) return;
       const late = (why: string) => k.log.warn("stop_late", { callsign, stop: true, why });
@@ -652,6 +659,7 @@ export class Session {
   private left(run: Run): void {
     if (this.run === run) this.run = null;
     run.dead = true;
+    this.tasks.clear();
     this.disarm("ready");
     this.disarm("stage");
     this.wake();
@@ -714,7 +722,7 @@ export class Session {
   /** Сессия не занята — отложенная операция срабатывает: на конце хода, при подключении к уже свободному процессу, на остановке и сбое. */
   private due(): void {
     const a = this.rec.after;
-    if (a && (this.state === "idle" || this.state === "stopped" || this.state === "failed")) this.fire(a);
+    if (a && ((this.state === "idle" && !this.tasks.size) || this.state === "stopped" || this.state === "failed")) this.fire(a);
   }
 
   private fire(a: After): void {
@@ -1197,5 +1205,9 @@ export class Session {
     // повтор запроса к провайдеру — в счётчики машины
     if (l.t === "note" && l.what === "retry") this.k.meter.count("provider.retry");
     this.k.each(this, "on.live", (mod, view) => mod.on?.live?.(view, l));
+    if (l.t !== "task") return;
+    if (!l.end) return void this.tasks.add(l.id);
+    // последняя работа кончилась: отложенная операция свободной сессии больше ничего не ждёт
+    if (this.tasks.delete(l.id) && !this.tasks.size) this.due();
   }
 }
