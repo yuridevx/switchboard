@@ -38,7 +38,12 @@ async function fleet(files: Record<string, string | Uint8Array>): Promise<{ s: S
   s.seen.net.length = 0;
   return { s, calls, issued: () => tokens };
 }
-const address = async (s: Stand, fields: Record<string, unknown>) => ((await s.ask("site.get", fields)).result as { url: string }).url;
+let commits = 0;
+/** Сигнал машины о коммите, который тронул папку сайта проекта: ответ — что служба сказала об этом сайте. */
+const pushed = async (s: Stand, name: string, project: string, as: [string, string] = ["klaptop", "a@laptop"]) =>
+  ((await s.ask("memory.pushed", { repo: "team/roles", commit: `site${commits++}`, base: "c0", project, by: as[1], paths: [], records: [], sites: [{ name }], fixed: [], dropped: [], asked: [], broken: [] }, as[0])).result as { sites: { url?: string; why?: string }[] }).sites[0]!;
+/** Адрес сайта: сайту записей проекта его даёт запрос, сайту из папки sites/<имя> — сигнал о коммите в неё. */
+const address = async (s: Stand, fields: { name: string; project?: string }) => (fields.project ? (await pushed(s, fields.name, fields.project)).url! : ((await s.ask("site.get", fields)).result as { url: string }).url);
 const get = (s: Stand, url: string, path: string, headers?: Record<string, string>) => s.http(new URL(path, url).href, headers ? { headers } : undefined);
 
 describe("сайт записей проекта: страница записи из git", () => {
@@ -183,12 +188,13 @@ describe("сайт из папки проекта в git", () => {
 
   it("эталон 7 · вход для соседа служб: «дать сайту адрес» из git — адрес с секретом, прежний при повторе; источник меняется вместе с вызовом", async () => {
     const { s } = await fleet({ "site/sites/report/index.html": "<h1>Отчёт</h1>", "moved/sites/report/index.html": "<h1>Переехал</h1>" });
-    const url = await gitSite(s.env, s.fleet, { name: "report", project: "site", repo: "team/roles", folders: ["site", "fleet"] });
+    const { url, fresh } = await gitSite(s.env, s.fleet, { name: "report", project: "site", repo: "team/roles", folders: ["site", "fleet"] });
+    expect(fresh).toBe(true);
     expect(url).toMatch(/^https:\/\/report-[a-z2-7]{16}-t\.sites\.test\/$/);
     expect(await (await get(s, url, "/")).text()).toContain("Отчёт");
     expect((await s.ask("site.get", { name: "report" })).result).toMatchObject({ url, by: "" });
     // папка проекта сменилась — тот же адрес читает новую
-    expect(await gitSite(s.env, s.fleet, { name: "report", project: "site", repo: "team/roles", folders: ["moved", "fleet"] })).toBe(url);
+    expect(await gitSite(s.env, s.fleet, { name: "report", project: "site", repo: "team/roles", folders: ["moved", "fleet"] })).toEqual({ url, fresh: false });
     expect(await (await get(s, url, "/")).text()).toContain("Переехал");
     // GitHub не ответил — отказ словом, а не пустая страница
     s.state.net = () => new Response("{}", { status: 500 });
@@ -197,7 +203,7 @@ describe("сайт из папки проекта в git", () => {
   });
   // Источник свойств — находка совета о выкладке на прод (GPT Astra), сверена по коду: имя сайта общее на флот, а запрос адреса
   // переводил чужой сайт на проект и источник спросившего
-  it("эталон 9 · запрос адреса не переводит сайт другого проекта: отказ словом, проект и источник записи прежние, сессия чужого проекта сайту не хозяин", async () => {
+  it("эталон 9 · сигнал о коммите другого проекта не переводит сайт на него: адреса нет, причина словами, проект и источник записи прежние, сессия чужого проекта сайту не хозяин", async () => {
     const { s } = await fleet({ "site/sites/report/index.html": "<h1>Отчёт</h1>", "other/sites/report/index.html": "<h1>Чужой</h1>" });
     // второй проект с папкой в git: участник — только Олег
     s.state.projects.push({ id: "other", name: "Другой", members: ["~oleg@example.com"], system: "factory", repo: "team/roles/other" });
@@ -206,7 +212,7 @@ describe("сайт из папки проекта в git", () => {
     const record = async () => { const r = await (await s.env.FILES.get(`sites/${new URL(url).hostname.slice(0, -"-t.sites.test".length)}.json`))!.json<{ project: string; git: unknown }>(); return { project: r.project, git: r.git }; };
     const was = await record();
     expect(was).toEqual({ project: "site", git: { repo: "team/roles", folders: ["site", "fleet"] } });
-    expect(await s.ask("site.get", { name: "report", project: "other" }, "kolegm", "b@oleg-mac")).toMatchObject({ ok: false, error: "not_owner" });
+    expect((await pushed(s, "report", "other", ["kolegm", "b@oleg-mac"])).why).toContain("имя report занято сайтом проекта site");
     expect(await record()).toEqual(was);
     expect(await (await get(s, url, "/")).text()).toContain("Отчёт");
     expect(await s.ask("site.db", { name: "report", sql: "SELECT 1" }, "kolegm", "b@oleg-mac")).toMatchObject({ ok: false, error: "not_owner" });
@@ -220,7 +226,7 @@ describe("сайт из папки проекта в git", () => {
     const gate = new Promise<void>((r) => (open = r));
     const files = new Proxy(s.env.FILES, { get: (o, k) => (k === "get" ? async (key: string) => { const got = await o.get(key); if (++reads <= 2) { if (reads === 2) open(); await gate; } return got; } : (o as never as Record<PropertyKey, (...a: unknown[]) => unknown>)[k]!.bind(o)) });
     const env = { ...s.env, FILES: files };
-    const ask = (project: string) => gitSite(env, s.fleet, { name: "report", project, repo: "team/roles", folders: [project] }).then((url) => ({ project, url }), (e: { word: string }) => ({ project, word: e.word }));
+    const ask = (project: string) => gitSite(env, s.fleet, { name: "report", project, repo: "team/roles", folders: [project] }).then(({ url }) => ({ project, url }), (e: { word: string }) => ({ project, word: e.word }));
     const both = await Promise.all([ask("site"), ask("other")]);
     const won = both.filter((r) => "url" in r) as { project: string; url: string }[];
     expect(both.map((r) => ("url" in r ? "ok" : r.word)).sort()).toEqual(["not_owner", "ok"]);
@@ -235,10 +241,9 @@ describe("сайт из папки проекта в git", () => {
     expect(await s.ask("site.get", { name: "docs-site" }, "kolegm")).toMatchObject({ ok: false, error: "forbidden" });
   });
 
-  it("эталон 10 · проект запроса адреса — только свой: до чужого проекта спросивший не достаёт — отказ, сайт не заведён", async () => {
+  it("эталон 10 · сайт записей — только участнику проекта; сайту из папки запрос адреса не выдаёт — его даёт сигнал о коммите", async () => {
     const { s } = await fleet({ "site/sites/report/index.html": "<h1>Отчёт</h1>" });
     // Олег — не участник проекта «site»
-    expect(await s.ask("site.get", { name: "report", project: "site" }, "koleg1")).toMatchObject({ ok: false, error: "forbidden" });
     expect(await s.ask("site.get", { name: "docs-site" }, "koleg1")).toMatchObject({ ok: false, error: "forbidden" });
     expect(await s.ask("site.get", { name: "report" })).toMatchObject({ ok: false, error: "no_site" });
   });

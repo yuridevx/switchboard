@@ -20,7 +20,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, type Verdict, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
-import { ANSWER_MAX, CALL_MS, type Found, Held, kindOf, type LogEntry, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
+import { ANSWER_MAX, CALL_MS, type Found, Held, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import type { ProfilesApi } from "../profiles/contract.ts";
@@ -79,6 +79,9 @@ function signed(text: string): Map<string, { s: Section; sig: string }> {
   return new Map(all.map(([k, s]) => [k, { s, sig: `${s.state} ${wordsOf(s)}` }]));
 }
 const live = (s: SessionApi) => s.state === "idle" || s.state === "busy" || s.state === "waiting";
+
+/** Что запись положила: пути, записи и сайты — поля сигнала службе о коммите. */
+type Put = { paths: string[]; records: { path: string; name: string; kind: string }[]; sites: string[] };
 
 export function make(o: { /** адрес репозитория для git; тест даёт папку */ url?: (repo: string) => string } = {}): Module {
   const url = o.url ?? ((repo: string) => `https://github.com/${repo}.git`);
@@ -285,6 +288,20 @@ export function make(o: { /** адрес репозитория для git; те
     return all;
   }
 
+  /** Что запись положила — для сигнала службе: изменённые пути от корня репозитория, положенные записи (имя и вид из шапки) и сайты
+   *  папки проекта, чьи файлы она тронула. Сайт общей папки флота адреса сигналом не получает: имя сайта общее на флот, а проект у сигнала один. */
+  function putOf(w: Writing, p: Place): Put {
+    const at = (root: string, path: string) => (root ? `${root}/${path}` : path);
+    return {
+      paths: w.folders.flatMap((f) => f.paths.map((x) => at(f.root, x))),
+      records: w.folders.flatMap((f) => f.paths.flatMap((x) => {
+        const l = layout(x), text = f.removed.includes(x) ? undefined : f.now.find((e) => e.path === x)?.text;
+        return l.kind === "record" && text !== undefined ? [{ path: at(f.root, x), name: l.name, kind: parse(text).head?.type ?? "" }] : [];
+      })),
+      sites: [...new Set(w.folders.filter((f) => f.root === p.roots.at(-1)).flatMap((f) => f.paths.flatMap((x) => { const l = layout(x); return l.kind === "site" ? [l.name] : []; })))],
+    };
+  }
+
   /** Запись копии сессии в ветку — в очередь клона. again — идти в ветку и без новых правок: названо слово человека, а коммит ждёт в копии. */
   function wrote(s: SessionApi, again = false): void {
     const g = s.store<Given>().get();
@@ -296,11 +313,11 @@ export function make(o: { /** адрес репозитория для git; те
     const g = s.store<Given>().get();
     if (!g || !existsSync(dirOf(s))) return;
     const t0 = host.clock.now(), word = wordOf(s, g);
-    let git = 0, paths: string[] = [];
+    let git = 0, put: Put = { paths: [], records: [], sites: [] };
     const c: Copy = { ...(await copyOf(s, g)), ran: () => void git++ };
     const r = await write(c, {
       message: (changed) => commitWords({ by: s.callsign, paths: changed, roots: g.roots, ...(word ? { word } : {}) }),
-      judge: (w) => (paths = w.folders.flatMap((f) => f.paths.map((p) => (f.root ? `${f.root}/${p}` : p))), judge({ project: s.spec.project!, writes: profiles().writes(s.spec.model) }, g, c, w, word)),
+      judge: (w) => ((put = putOf(w, g)), judge({ project: s.spec.project!, writes: profiles().writes(s.spec.model) }, g, c, w, word)),
       signal: host.signal, held: !!g.held, again: again || g.held === "race",
     });
     const set = (p: Partial<Given>) => s.store<Given>().update((cur) => cur && { ...cur, ...p });
@@ -320,10 +337,18 @@ export function make(o: { /** адрес репозитория для git; те
     if (r.state === "refused") return set({ held: "refused" }), answer(s, `Запись памяти не принята и в ветку не ушла: ${r.verdict.ok ? "" : r.verdict.refusal.why}`);
     const v = r.verdict as Passed;
     set({ held: undefined, torn: undefined });
-    if (host.harness(s.spec.key) === CLAUDE_HARNESS && paths.some((p) => g.roots.some((root) => p.startsWith(`${root}/skills/`)))) reload(s);
-    if (v.notes.length) answer(s, `Запись памяти принята (${r.commit.slice(0, 8)}), к ней замечания:\n${v.notes.map((n) => `- ${n.sign} · ${n.path}${n.section ? ` · ${n.section}` : ""}: ${n.text}`).join("\n")}`);
-    // о новом коммите — службе: она шлёт машинам флота «изменилось»; не дошло — машины получат ветку на восстановлении связи
-    void host.call(memoryPushed, { repo: g.repo, commit: r.commit, base: r.base, project: s.spec.project!, by: s.callsign, ...(word ? { word } : {}), paths, fixed: v.fixed, dropped: v.dropped, asked: v.asked, broken: v.broken }).catch(warn(s, "служба не узнала о новом коммите памяти"));
+    if (host.harness(s.spec.key) === CLAUDE_HARNESS && put.paths.some((p) => g.roots.some((root) => p.startsWith(`${root}/skills/`)))) reload(s);
+    const notes = v.notes.length ? `Запись памяти принята (${r.commit.slice(0, 8)}), к ней замечания:\n${v.notes.map((n) => `- ${n.sign} · ${n.path}${n.section ? ` · ${n.section}` : ""}: ${n.text}`).join("\n")}` : "";
+    // о новом коммите — службе: она шлёт машинам флота «изменилось» и делает события проекту; не дошло — машины получат ветку на
+    // восстановлении связи. В ответе — адреса тронутых сайтов: автору они идут строкой вместе с замечаниями; без замечаний — когда
+    // адрес выдан впервые или не выдан (сообщение будит свободную сессию: прежний адрес на каждый коммит сайта ей не повторяется)
+    const sites = put.sites.map((name) => ({ name, ...(existsSync(join(dirOf(s), g.roots.at(-1)!, "sites", name)) ? {} : { gone: true }) }));
+    void within(host.call(memoryPushed, { repo: g.repo, commit: r.commit, base: r.base, project: s.spec.project!, by: s.callsign, ...(word ? { word } : {}), paths: put.paths, records: put.records, sites, fixed: v.fixed, dropped: v.dropped, asked: v.asked, broken: v.broken }), CALL_MS, "служба не ответила на сигнал о коммите в предел", host.clock)
+      .then((got) => got.sites, (e: unknown) => (warn(s, "служба не узнала о новом коммите памяти")(e), []))
+      .then((given) => {
+        if (!notes && !given.some((x) => x.fresh || x.why)) return;
+        answer(s, [notes || `Запись памяти принята (${r.commit.slice(0, 8)}).`, ...given.map((x) => (x.url ? `сайт ${x.name}: ${x.url}` : `сайт ${x.name}: адреса нет — ${x.why}`))].join("\n"));
+      });
   }
 
   /** Запись разговора: вызов, который мог изменить копию (команда оболочки; правка файла в папке копии), — после его результата
@@ -341,13 +366,13 @@ export function make(o: { /** адрес репозитория для git; те
   }
 
   /** Чтение ветки для экрана: ветка получена в клон (клона нет — он создан; одно получение на всех, кто ждёт), дальше — в очереди клона. */
-  /** Запросы экрана и слово человека машина принимает только от службы флота: служба сверила, кто просит и его ли это проект.
+  /** Запросы экрана и слово человека машина принимает только от службы памяти проекта: она сверила, кто просит и его ли это проект.
    *  Машина участия в проекте не сверяет — «достаёт до машины» памяти чужого проекта не открывает. */
   const serviceOnly = (ctx: Ctx, word: string, why: string) => {
-    if (kindOf(ctx.from) !== "service") throw new Refusal(word, why);
+    if (ctx.from !== MEMORY) throw new Refusal(word, why);
   };
   async function read<T>(ctx: Ctx, project: string, fn: (p: Place, r: Repo) => Promise<T>): Promise<T> {
-    serviceOnly(ctx, "forbidden", "память проекта машина отдаёт только службе флота, которая сверила участие в проекте. Сессия читает память в своей папке, человек — на экране памяти");
+    serviceOnly(ctx, "forbidden", "память проекта машина отдаёт только службе памяти проекта, которая сверила участие в проекте. Сессия читает память в своей папке, человек — на экране памяти");
     const p = await placeOf(project), got = fetched(p.repo);
     return inLine(p.repo, () => got.then(() => fn(p, local(p.repo))));
   }
@@ -459,7 +484,7 @@ export function make(o: { /** адрес репозитория для git; те
       let paths: string[] = [];
       const r = await write(c, {
         message: (changed) => commitWords({ by: i.by, paths: changed, roots: p.roots, word }),
-        judge: (w) => (paths = w.folders.flatMap((f) => f.paths.map((x) => inRoot(f.root, x))), judge({ project: i.project, writes: true }, p, c, w, word)),
+        judge: (w) => ((paths = putOf(w, p).paths), judge({ project: i.project, writes: true }, p, c, w, word)),
         signal: host.signal,
       });
       host.log.info("memory", { why: "say", by: i.by, state: r.state, git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit } : {}) });
@@ -467,7 +492,8 @@ export function make(o: { /** адрес репозитория для git; те
       if (r.state === "conflict" || r.state === "race") throw new Refusal(r.state, `слово не записано: ${r.why}. Запись изменилась, пока шло слово: открой её заново`);
       if (r.state !== "sent") throw new Refusal("no_part", "слово ничего не изменило: секции уже такие");
       const v = r.verdict as Passed;
-      void host.call(memoryPushed, { repo: p.repo, commit: r.commit, base: r.base, project: i.project, by: i.by, word, paths, fixed: v.fixed, dropped: v.dropped, asked: v.asked, broken: v.broken }).catch((e: unknown) => host.log.warn("memory", { why: `служба не узнала о новом коммите памяти — ${(e as Error).message}` }));
+      // слово меняет только знаки секций: «запись положена» оно не даёт — проверяющим автора читать нечего; закрепление идёт в fixed
+      void host.call(memoryPushed, { repo: p.repo, commit: r.commit, base: r.base, project: i.project, by: i.by, word, paths, records: [], sites: [], fixed: v.fixed, dropped: v.dropped, asked: v.asked, broken: v.broken }).catch((e: unknown) => host.log.warn("memory", { why: `служба не узнала о новом коммите памяти — ${(e as Error).message}` }));
       return { commit: r.commit };
     } finally {
       // снятая остановкой Host операция копию не уберёт: папку слов чистит запуск
@@ -639,7 +665,7 @@ export function make(o: { /** адрес репозитория для git; те
       /** Слово человека с устройства: принимается только от службы флота — она сверила, что просит устройство человека. Сессия
        *  и устройство напрямую слово так не говорят: иначе это обход замка. */
       async "memory.say"(i: { project: string; by: string; name?: string; says: { record: string; section?: string; shared?: boolean; word: Say }[] }, ctx: Ctx) {
-        serviceOnly(ctx, "no_word", "слово человека о памяти машина принимает только от службы флота, которая сверила его устройство. Сессия называет слово человека инструментом memory_word");
+        serviceOnly(ctx, "no_word", "слово человека о памяти машина принимает только от службы памяти проекта, которая сверила его устройство. Сессия называет слово человека инструментом memory_word");
         const p = await placeOf(i.project), got = fetched(p.repo);
         return inLine(p.repo, () => got.then(() => spoken(p, i)));
       },

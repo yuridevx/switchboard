@@ -1,8 +1,12 @@
 // Договор памяти проекта в git: слово человека для записи памяти, сверка слова по ссылке и сигнал машины о новом коммите ветки.
 // Формат записи, проверку и текст сообщения памяти знает проект памяти (@memory/core); здесь — только то, что ходит между частями флота.
-import { Callsign, Done, MachineAddr, Person, request, z } from "../define.ts";
+import { Callsign, MachineAddr, Person, request, z } from "../define.ts";
 import { Entity, Found, LogEntry, Part, Ref, Say, WordAt } from "./docs.ts";
 import { Repo } from "./services.ts";
+
+/** Адрес службы памяти проекта: от него идут события памяти и запросы машине; запросы экрана и слово человека машина принимает
+ *  только от него — он сверил участие в проекте. */
+export const MEMORY = ".memory";
 
 /** Принятое слово человека: кто сказал и его слова дословно. */
 export const Said = z.object({ who: z.string(), words: z.string() });
@@ -29,16 +33,20 @@ export const talkWord = request("talk.word", {
 
 /** Секция в исходе проверки записи: файл (путь от корня репозитория), имя и заголовок. */
 const Mark = z.object({ path: z.string(), name: z.string(), title: z.string(), held: z.string().optional() });
-/** Машина отправила в ветку памяти новый коммит: служба шлёт машинам флота кадр «изменилось» вида memory — они получают ветку.
- *  Исход проверки записи едет тут же: что закреплено и снято словом человека, что ждёт слова, что названо нарушенным, —
- *  из него служба делает события фабрики. Номера коммита служба не хранит. */
+/** Машина отправила в ветку памяти новый коммит. Служба памяти проекта шлёт машинам флота и страницам кадр «изменилось» вида memory —
+ *  машины получают ветку, экран перечитывает реестр — и делает из исхода проверки записи события проекту: records — положенные записи
+ *  (path — файл от корня репозитория, name — имя записи, kind — вид из шапки; у коммита-слова человека пусто: слово меняет знаки секций, а не кладёт запись), sites — сайты папки проекта, чьи файлы коммит тронул
+ *  (gone — папки сайта в ветке больше нет), что закреплено и снято словом человека, что ждёт слова, что названо нарушенным.
+ *  Ответ: sites — адреса тронутых сайтов; fresh — адрес выдан этим сигналом; why — адреса нет и почему (имя занято, не годится в адрес).
+ *  Повтор сигнала о том же коммите событий не даёт. */
 export const memoryPushed = request("memory.pushed", {
-  owner: "github", target: "service", machineOnly: true,
+  owner: "memory", target: "service", machineOnly: true,
   input: z.object({
     repo: Repo, commit: z.string().min(1), base: z.string().min(1), project: z.string().min(1), /** кто писал: позывной сессии или человек ~почта */ by: z.string().min(1), word: Said.optional(),
-    paths: z.array(z.string()), fixed: z.array(Mark), dropped: z.array(Mark), asked: z.array(Mark), broken: z.array(Mark.extend({ broken: z.array(z.string()) })),
+    paths: z.array(z.string()), records: z.array(z.object({ path: z.string(), name: z.string(), kind: z.string() })), sites: z.array(z.object({ name: z.string(), gone: z.boolean().optional() })),
+    fixed: z.array(Mark), dropped: z.array(Mark), asked: z.array(Mark), broken: z.array(Mark.extend({ broken: z.array(z.string()) })),
   }),
-  output: Done,
+  output: z.object({ sites: z.array(z.object({ name: z.string(), url: z.string().optional(), fresh: z.boolean().optional(), why: z.string().optional() })) }),
 });
 
 /* ===== Память проекта для экрана: машина читает и пишет свой клон по запросу. Служба реестра и копии текста не держит —
@@ -57,11 +65,19 @@ export type MemoryDoc = z.infer<typeof MemoryDoc>;
 export const MemoryPart = Part.extend({ name: z.string(), instead: z.string().optional(), shared: z.boolean().optional() });
 export type MemoryPart = z.infer<typeof MemoryPart>;
 
+/* Что спрашивают о памяти проекта — без адресата: машине запрос несёт ещё to, службе — нет (она выбирает машину сама). */
+const To = { to: MachineAddr };
+const BookIn = z.object({ project: z.string().min(1) });
+const LogIn = z.object({ project: z.string().min(1), record: z.string().min(1).optional(), place: z.string().min(1).optional(), shared: z.boolean().optional(), after: z.string().regex(/^[0-9a-f]{40}$/, "after — полный номер коммита: 40 знаков hex").optional() });
+const GrepIn = z.object({ project: z.string().min(1), pattern: z.string().min(1), mode: z.enum(["lines", "docs"]).optional() });
+const TextIn = z.object({ project: z.string().min(1), tags: z.array(z.string()).optional() });
+const SayIn = z.object({ project: z.string().min(1), says: z.array(z.object({ record: z.string().min(1), section: z.string().optional(), shared: z.boolean().optional(), word: Say })).min(1) });
+
 /** Реестр памяти проекта: записи папки проекта и общей папки флота на нынешней ветке, их секции со знаком и ссылки записей
  *  (page/имя, at/место). commit — коммит ветки, с которого реестр прочитан. Отказы: no_memory_dir — у проекта нет адреса папки памяти. */
 export const memoryBook = request("memory.book", {
   owner: "host-memory", target: "machine", reads: true,
-  input: z.object({ to: MachineAddr, project: z.string().min(1) }),
+  input: BookIn.extend(To),
   output: z.object({ commit: z.string(), docs: z.array(MemoryDoc), parts: z.array(MemoryPart), refs: z.array(Ref.extend({ shared: z.boolean().optional() })) }),
 });
 
@@ -72,7 +88,7 @@ export const memoryBook = request("memory.book", {
  *  commit — нынешний коммит ветки; more — сколько коммитов постарше не вошло. */
 export const memoryLog = request("memory.log", {
   owner: "host-memory", target: "machine", reads: true,
-  input: z.object({ to: MachineAddr, project: z.string().min(1), record: z.string().min(1).optional(), place: z.string().min(1).optional(), shared: z.boolean().optional(), after: z.string().regex(/^[0-9a-f]{40}$/, "after — полный номер коммита: 40 знаков hex").optional() }),
+  input: LogIn.extend(To),
   output: z.object({ log: z.array(LogEntry.extend({ shared: z.boolean().optional() })), commit: z.string(), more: z.number().int().positive().optional() }),
 });
 
@@ -81,7 +97,7 @@ export const memoryLog = request("memory.log", {
  *  упёрся в предел: сколько записей и строк не вошло. Отказ: bad_pattern — шаблон не разобран или не уложился в предел времени поиска. */
 export const memoryGrep = request("memory.grep", {
   owner: "host-memory", target: "machine", reads: true,
-  input: z.object({ to: MachineAddr, project: z.string().min(1), pattern: z.string().min(1), mode: z.enum(["lines", "docs"]).optional() }),
+  input: GrepIn.extend(To),
   output: z.object({ found: z.array(Found.extend({ shared: z.boolean().optional() })), more: z.object({ docs: z.number(), hits: z.number() }).optional() }),
 });
 
@@ -89,7 +105,7 @@ export const memoryGrep = request("memory.grep", {
  *  Теги не названы — вся память. */
 export const memoryText = request("memory.text", {
   owner: "host-memory", target: "machine", reads: true,
-  input: z.object({ to: MachineAddr, project: z.string().min(1), tags: z.array(z.string()).optional() }),
+  input: TextIn.extend(To),
   output: z.object({ text: z.string(), commit: z.string() }),
 });
 
@@ -101,9 +117,19 @@ export const memoryText = request("memory.text", {
  *  ждущей секции уже нет; conflict, race — запись изменилась и не свелась; отказ проверки ядра — её словом. */
 export const memorySay = request("memory.say", {
   owner: "host-memory", target: "machine",
-  input: z.object({
-    to: MachineAddr, project: z.string().min(1), by: Person, name: z.string().optional(),
-    says: z.array(z.object({ record: z.string().min(1), section: z.string().optional(), shared: z.boolean().optional(), word: Say })).min(1),
-  }),
+  input: SayIn.extend({ ...To, by: Person, name: z.string().optional() }),
   output: z.object({ commit: z.string() }),
 });
+
+/* ===== Память проекта для страницы: те же запросы без машины. Служба памяти проекта сверяет, что спросивший — участник проекта,
+   выбирает машину на связи (первой — ту, где живут сессии проекта: клон тёплый) и отдаёт её ответ или отказ как есть.
+   Машины на связи нет — отказ no_machine. ===== */
+const viaService = { owner: "memory", target: "service" } as const;
+export const projectBook = request("memory.project.book", { ...viaService, reads: true, input: BookIn, output: memoryBook.output });
+export const projectLog = request("memory.project.log", { ...viaService, reads: true, input: LogIn, output: memoryLog.output });
+export const projectGrep = request("memory.project.grep", { ...viaService, reads: true, input: GrepIn, output: memoryGrep.output });
+export const projectText = request("memory.project.text", { ...viaService, reads: true, input: TextIn, output: memoryText.output });
+/** Слово человека о секциях памяти — с его устройства: служба ставит его почту и передаёт слово машине (memory.say). Сессии — отказ
+ *  no_word: она называет слово человека инструментом memory_word. Тикета слово не заводит: закрепление дойдёт до проекта событием из
+ *  сигнала о коммите. */
+export const projectSay = request("memory.project.say", { ...viaService, input: SayIn, output: memorySay.output });

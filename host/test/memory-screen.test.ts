@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MEMORY } from "@sb/protocol";
 import { texts as textsAt } from "@memory/git";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as docs } from "../src/modules/docs/docs.ts";
@@ -29,7 +30,7 @@ afterEach(async () => {
 const PULT = "pult~yuri@example.com";
 const YURI = "~yuri@example.com";
 /** Служба флота, которая сверила устройство человека: слово машина принимает только от неё. */
-const SERVICE = ".docs";
+const SERVICE = MEMORY;
 const REPO = "team/kit";
 const record = (name: string, tags: string[], body: string) => `---\nname: ${name}\ndescription: о чём ${name}\ntype: fact\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
 const PORTS = record("ports", ["ui"], "## 🔒 Порт стенда {#port held=code}\nпорт 8799\n\n## Прод\nпорт 443");
@@ -87,7 +88,7 @@ async function machine(): Promise<Stand> {
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
   h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [], system: "factory" });
-  h["memory.pushed"] = () => ({});
+  h["memory.pushed"] = () => ({ sites: [] });
   await st.kernel.start();
   stands.push(st);
   return st;
@@ -275,7 +276,7 @@ describe("слово человека с устройства — коммит �
     expect(inBranch("site/memory/ui/plan.md")).toBe(PLAN.replace("## 🟡 Цвет", "## 🔒 Цвет").trim());
     expect(last()).toEqual({ author: "Юрий <yuri@example.com>", words: `${YURI}: plan\n\nСлово человека: ${YURI}\n> да: запись plan, «Цвет»` });
     expect(st.services.of("memory.pushed")).toHaveLength(1);
-    expect(st.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: made, base: was, project: "site", by: YURI, word: { who: YURI }, paths: ["site/memory/ui/plan.md"], fixed: [{ path: "site/memory/ui/plan.md", name: "color", title: "Цвет" }], dropped: [] });
+    expect(st.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: made, base: was, project: "site", by: YURI, word: { who: YURI }, paths: ["site/memory/ui/plan.md"], records: [], fixed: [{ path: "site/memory/ui/plan.md", name: "color", title: "Цвет" }], dropped: [] });
     // реестр следом: секция закреплена словом этого человека
     const part = (await ask(st, "memory.book")).parts.find((p: any) => p.id === "plan#color");
     expect(part).toMatchObject({ state: "none", src: { who: YURI, words: "да: запись plan, «Цвет»" } });
@@ -310,13 +311,13 @@ describe("слово человека с устройства — коммит �
   it("чтение памяти от сессии и от устройства напрямую — отказ словом: машина отдаёт её только службе", async () => {
     const st = await machine();
     const asks: [string, Record<string, unknown>][] = [["memory.book", {}], ["memory.log", {}], ["memory.grep", { pattern: "порт" }], ["memory.text", {}]];
-    for (const from of ["a@laptop", PULT]) for (const [type, fields] of asks) await expect(ask(st, type, fields, from), `${type} от ${from}`).rejects.toMatchObject({ word: "forbidden" });
+    for (const from of ["a@laptop", PULT, ".docs"]) for (const [type, fields] of asks) await expect(ask(st, type, fields, from), `${type} от ${from}`).rejects.toMatchObject({ word: "forbidden" });
     for (const [type, fields] of asks) expect(await ask(st, type, fields), type).toBeTruthy();
   });
 
   it("слово от сессии и от устройства напрямую — отказ словом: машина принимает его только от службы; в ветке ничего", async () => {
     const st = await machine(), was = tip();
-    for (const from of ["a@laptop", PULT]) await expect(say(st, [{ record: "plan", section: "color", word: "yes" }], from)).rejects.toMatchObject({ word: "no_word" });
+    for (const from of ["a@laptop", PULT, ".docs"]) await expect(say(st, [{ record: "plan", section: "color", word: "yes" }], from)).rejects.toMatchObject({ word: "no_word" });
     expect(tip()).toBe(was);
     expect(st.services.of("memory.pushed")).toHaveLength(0);
   });
