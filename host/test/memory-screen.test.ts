@@ -89,7 +89,7 @@ async function machine(): Promise<Stand> {
   return st;
 }
 /** Запрос машине о памяти проекта: ответ или отказ словом. */
-async function ask<T = any>(st: Stand, type: string, fields: Record<string, unknown> = {}, from = PULT): Promise<T> {
+async function ask<T = any>(st: Stand, type: string, fields: Record<string, unknown> = {}, from = SERVICE): Promise<T> {
   const r = await st.request(type, { to: "@laptop", project: "site", ...fields }, from);
   if (!r.ok) throw Object.assign(new Error(r.why ?? "отказ"), { word: r.error });
   return r.result as T;
@@ -247,6 +247,14 @@ describe("слово человека с устройства — коммит �
     expect(sh(remote, ["rev-list", "--count", `${was}..main`])).toBe("1");
     expect(inBranch("site/memory/ui/plan.md")).toBe(record("plan", ["ui"], "Порты — в записи [порты](page/ports).\n\n## 🔒 Цвет {#color}\nсиний").trim());
     expect(last().words).toContain("> снять: запись plan, «Шрифт»\n> да: запись plan, «Цвет»");
+  });
+
+  // чьё: стоп совета 11 дек. 2026 — кто достаёт до машины, читал память любого проекта флота
+  it("чтение памяти от сессии и от устройства напрямую — отказ словом: машина отдаёт её только службе", async () => {
+    const st = await machine();
+    const asks: [string, Record<string, unknown>][] = [["memory.book", {}], ["memory.log", {}], ["memory.grep", { pattern: "порт" }], ["memory.text", {}]];
+    for (const from of ["a@laptop", PULT]) for (const [type, fields] of asks) await expect(ask(st, type, fields, from), `${type} от ${from}`).rejects.toMatchObject({ word: "forbidden" });
+    for (const [type, fields] of asks) expect(await ask(st, type, fields), type).toBeTruthy();
   });
 
   it("слово от сессии и от устройства напрямую — отказ словом: машина принимает его только от службы; в ветке ничего", async () => {
