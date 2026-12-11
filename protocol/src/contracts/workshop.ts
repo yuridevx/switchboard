@@ -109,7 +109,7 @@ export const WS_TITLE_MAX = 80, WS_GIST_LINES = 3;
 
 export const workshopApply = request("workshop.apply", {
   owner: "workshop", target: "service",
-  tool: "Применить определение мастерской: workshop.json из папки проекта в git. Бери после push. Папку называет запись проекта (project_set {project, repo}); не названа — отказ no_repo. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, numbers, pr, hook}), boards (title, about, owner — роль или human), call (кого звать о тикете доски человека), events (доска событий служб), numbers и connections (book_get), tags. Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты свободны. Ошибка в файле — отказ bad_workshop с путём, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика.",
+  tool: "Применить определение мастерской: workshop.json из папки проекта в git. Бери после push. Папку называет запись проекта (project_set {project, repo}); не названа — отказ no_repo. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, numbers, pr, hook}), boards (title, about, owner — роль или human), call (кого из проекта звать о тикете доски человека), events (доска событий служб), numbers и connections (book_get), tags. Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты свободны. Ошибка в файле — отказ bad_workshop с путём, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика.",
   example: { project: "site" },
   input: z.object({ project: z.string() }),
   output: z.object({ commit: z.string(), roles: z.number(), boards: z.number(), opened: z.array(z.string()), closed: z.array(z.string()), failed: z.array(z.object({ worker: z.string(), why: z.string() })) }),
@@ -173,11 +173,13 @@ export const roleKick = request("role.kick", {
   output: z.object({ to: Callsign.optional(), at: z.number().optional() }),
 });
 
-/** Побудка работника роли и сессии проекта вне ролей — держателя тикета: сессии с таким именем нет — открыть по документу spec; остановлена — поднять; затем ввод тегом вида wake.
+/** Побудка работника роли и сессии проекта вне ролей — держателя тикета. Работника будят с документом роли spec: сессии с таким именем нет —
+ *  открыть по нему; остановлена — поднять. Сессию вне ролей — без spec: её нет или она остановлена — отказ, событие её не поднимает:
+ *  остановил и убрал её человек. Затем ввод тегом вида wake.
  *  Ход не прерывается: побудка ждёт его конца в очереди ввода, и новая дописывает свои строки в ждущую — после хода сводка одна.
  *  Зовёт только служба «Мастерская». text — строки сводки. */
 export const roleWake = request("role.wake", {
   owner: "host-work", target: "machine",
-  input: z.object({ to: MachineAddr, name: Name, spec: Spec, text: z.string().min(1) }),
+  input: z.object({ to: MachineAddr, name: Name, spec: Spec.optional(), text: z.string().min(1) }),
   output: z.object({ callsign: Callsign, queued: z.boolean() }),
 });

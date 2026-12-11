@@ -366,6 +366,19 @@ describe("мастерская: доски и тикет", () => {
       expect(notes(s).map(([chat]) => chat)).toEqual([ANYA]);
     });
 
+    // чьё: находка совета о выкладке (тикет pmx6r0757-826): адреса call сверяются с участниками проекта
+    it("адрес call — не участник проекта: применение отказывает словом с адресом и участниками, действует прежнее", async () => {
+      const { s } = await shop({ ...DEF, call: ["~yuri@example.com", "~yuri@exmaple.com"] });
+      expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: "call: ~yuri@exmaple.com — не участник проекта site; участники: ~yuri@example.com, ~anya@example.com" });
+    });
+
+    it("человек из call покинул проект после применения — его не зовут, остальных зовут", async () => {
+      const s = await called();
+      s.state.projects = s.state.projects.map((p) => ({ ...p, members: ["~yuri@example.com"] }));
+      expect(refused(await act(s, "coder@laptop", { do: "post", board: "human", title: "Какой срок у выкладки?" }))).toBe("ok");
+      expect(notes(s).map(([chat]) => chat)).toEqual([YURI]);
+    });
+
     it("определение без call: тикет на доске человека никого не зовёт", async () => {
       const { s } = await shop();
       await apply(s);
