@@ -853,8 +853,12 @@ async function landed(env: Env, w: Outside, fleet: string, project: string, def:
   const sessions = await sessionsOf(w, fleet);
   if (!(await toHolder(env, w, fleet, project, def, { holder: t.holder, source: o.source, events: [], sessions, trace: o.trace })) && o.role) {
     const told = def.roles[o.role]!.boards.includes(t.board) ? [] : [`— ${again ? `повтор ${t.count} на доске` : "новый на доске"} «${def.boards[t.board]?.title ?? t.board}»: ${id} «${first}» — от ${o.by}`];
-    // повтор события о свободном тикете роль не будит: о тикете ей уже сказано, счётчик придёт одной строкой с ближайшей побудкой
-    if (!again) await rouse(env, w, fleet, project, def, o.role, { source: o.source, events: told, sessions, trace: o.trace });
+    // повтор события о свободном тикете роль не будит: о тикете ей уже сказано, счётчик придёт одной строкой с ближайшей побудкой.
+    // Сказано ли — знает отметка работников роли (seen): первая побудка не дошла — отметка осталась прежней, и повтор будит. У роли,
+    // которая доску не смотрит, тикеты доски в отметку не идут: её повтор не будит, как прежде
+    const heard = again && (told.length > 0 || (await db(env, fleet, project).first(
+      "SELECT 1 FROM seen WHERE ticket >= ? AND who IN (SELECT value FROM json_each(?))", t.n, JSON.stringify(workersOf(project, o.role, def.roles[o.role]!, sessions).map((x) => x.callsign)))) !== null);
+    if (!heard) await rouse(env, w, fleet, project, def, o.role, { source: o.source, events: told, sessions, trace: o.trace });
   }
   await said(w, fleet, o.trace);
   return { id, again };
