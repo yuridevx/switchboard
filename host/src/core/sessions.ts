@@ -206,7 +206,7 @@ export function coreModule(k: Kernel): CoreModule {
     // перевод: новый документ, новый номер разговора харнеса и история ложатся в строку сессии одной записью — и только потом прежний
     // процесс снимается. Прежний харнес на новом документе не поднимется, новый на старом разговоре — тоже
     const launched = moved
-      ? quiet(s.renew(() => {
+      ? quiet(s.renew(ctx.from, () => {
           put();
           s.rec.sessionId = randomUUID();
           s.rec.fork = undefined;
@@ -234,7 +234,7 @@ export function coreModule(k: Kernel): CoreModule {
       // вернул сам. Перевод не состоялся — прежние документ, номер разговора и история; прежний харнес поднимается снова на своём разговоре
       // посредник мог принять снимок с отказанной правкой: за откатом уходит снимок с прежним документом
       const back = () => (Object.assign(s.rec, before), void quiet(k.snapshot()), void (moved && quiet(s.unsay(history))));
-      if (moved) await s.renew(back).catch(() => {});
+      if (moved) await s.renew(ctx.from, back).catch(() => {});
       else s.edit(back);
       throw e;
     }
@@ -303,7 +303,7 @@ export function coreModule(k: Kernel): CoreModule {
           return out;
         }
         try {
-          await s.rewind(kept);
+          await s.rewind(kept, ctx.from);
         } catch (e) {
           throw new Refusal("open_failed", `session.rewind ${to}: ${(e as Error).message}`);
         }
@@ -379,7 +379,7 @@ export function coreModule(k: Kernel): CoreModule {
     async "session.start"({ to }: { to: string }, ctx) {
       const s = session(to);
       try {
-        await s.start();
+        await s.start(ctx.from);
       } catch (e) {
         throw new Refusal("open_failed", `${to}: ${(e as Error).message}`);
       }

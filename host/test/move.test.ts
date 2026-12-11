@@ -518,6 +518,6 @@ describe("перевод харнеса и очередь сессии (пото
     const again = st!.kernel.sessions.get(CS)!;
     await until(() => again.state === "idle" && again.launched === "attach", "подключение");
     await st!.proc(CS).settle();
-    expect([st!.holders.spawns.length, again.rec.after, again.rec.applied, st!.journal().filter((l) => l.msg === "restart").length]).toEqual([1, undefined, applied, 0]);
+    expect([st!.holders.spawns.length, again.rec.after, again.rec.applied, st!.journal().filter((l) => l.msg === "launch" && (l.why === "settings" || l.why === "host")).length]).toEqual([1, undefined, applied, 0]);
   });
 });

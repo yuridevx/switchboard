@@ -53,7 +53,7 @@ export type CoreRecord = {
 /** Операция, отложенная до конца хода: убрать сессию, перевести на другой харнес (patch и pair — правка документа, которая его меняет),
  *  перезапустить процесс. at — когда поставлена: от него считается предел ожидания; by — кто просил; keys — ключи документа, чья правка
  *  вступит в силу этой операцией: они стоят в строке сессии. */
-export type After = { op: "remove" | "move" | "restart"; at: number; by?: string; keys?: string[]; patch?: SpecEdit; pair?: boolean; trace?: string };
+export type After = { op: "remove" | "move" | "restart"; at: number; by?: string; keys?: string[]; /** перезапуск просит сверка набора запуска после подмены Host */ host?: boolean; patch?: SpecEdit; pair?: boolean; trace?: string };
 
 /** Принятый ввод — строка базы на сообщение, целиком: очередь ввода сессии живёт здесь, и новый Host начинает с неё.
  *  content и opts — то, что уйдёт процессу: содержимое как есть и поля срочности; строке без содержимого отдавать нечего.

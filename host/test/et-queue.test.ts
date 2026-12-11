@@ -19,6 +19,8 @@ afterEach(async () => {
 const PULT = "pult~yuri@example.com";
 const CS = "site@laptop";
 const logged = (st: Stand, msg: string) => st.journal().filter((l) => l.msg === msg);
+/** Запуски нового процесса без просьбы: правка настроек или набор запуска новой сборки Host — причина в строке launch. */
+const restarts = (st: Stand) => logged(st, "launch").filter((l) => l.why === "settings" || l.why === "host");
 const running = { type: "system", subtype: "session_state_changed", state: "running", session_id: "s" };
 /** Конец хода: итог и «свободна». */
 const endTurn = (st: Stand, cs = CS) => {
@@ -126,7 +128,7 @@ describe("очередь сессии: остановка и запуск", () =
     proc.noClose = true;
     const stopping = st.request("session.stop", { to: CS }, PULT);
     await until(() => s.state === "stopping", "снимается");
-    const refused = await s.renew().then(() => undefined, (e: unknown) => e);
+    const refused = await s.renew(PULT).then(() => undefined, (e: unknown) => e);
     expect(refused).toBeInstanceOf(Refusal);
     expect((refused as Refusal).word).toBe("bad_state");
     expect(logged(st, "session_event").at(-1)).toMatchObject({ callsign: CS, word: "bad_state", why: expect.stringContaining("renew в состоянии stopping") });
@@ -347,7 +349,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     const again = st.kernel.sessions.get(CS)!;
     await until(() => again.state === "idle" && again.launched === "attach", "подключение");
     await st.proc(CS).settle();
-    expect([holders.spawns.length, logged(st, "restart").length, again.rec.after, again.rec.applied]).toEqual([1, 0, undefined, applied]);
+    expect([holders.spawns.length, restarts(st).length, again.rec.after, again.rec.applied]).toEqual([1, 0, undefined, applied]);
   });
 
   // п. 4 тикета: желаемый набор не совпал с применённым — процесс снимается и поднимается
@@ -363,7 +365,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     await until(() => holders.spawns.length === 2 && again.state === "idle", "перезапуск на новом наборе");
     expect(holders.spawns[1]!.env!.TOOL_HOME).toBe("/opt/tool-2");
     expect(again.rec.applied).not.toBe(applied);
-    expect(logged(st, "restart")).toHaveLength(1);
+    expect(restarts(st)).toHaveLength(1);
   });
 
   // чьё: находка совета о проде 4 дек. — срок ожидания «свободна» после итога хода не должен сработать посреди следующего хода
@@ -409,7 +411,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     expect([st.holders.spawns.length, proc.alive, s.rec.after?.op]).toEqual([1, true, "restart"]);
     endTurn(st);
     await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск после ответа на итог агента");
-    expect(logged(st, "restart")).toHaveLength(1);
+    expect(restarts(st)).toHaveLength(1);
   });
 
   // чьё: находка совета о выкладке на прод 11 дек. — бессрочная фоновая команда держала бы перезапуск шесть часов
@@ -440,7 +442,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     expect(await st.request("session.update", { to: CS, patch: { backup: true } }, PULT)).toMatchObject({ ok: true });
     await until(() => st.holders.spawns.length === 2 && s.state === "idle" && !s.rec.after, "перезапуск прошёл");
     await st.proc(CS).settle();
-    expect([st.holders.spawns.length, logged(st, "restart").length, s.rec.after]).toEqual([2, 1, undefined]);
+    expect([st.holders.spawns.length, restarts(st).length, s.rec.after]).toEqual([2, 1, undefined]);
   });
 
   // чьё: стоп совета о выкладке на прод 11 дек. — просьба о перезапуске во время сборки первого запуска оставляла открытие без ответа
@@ -455,7 +457,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     on = true;
     expect(await st.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
     await until(() => s.state === "idle", "запущена");
-    expect([asked > 0, st.holders.spawns.length, logged(st, "restart").length]).toEqual([true, 2, 0]);
+    expect([asked > 0, st.holders.spawns.length, restarts(st).length]).toEqual([true, 2, 0]);
   });
 
   it("подключение застало ход, а набор запуска другой: перезапуск ждёт конца хода", async () => {
@@ -527,6 +529,52 @@ describe("очередь сессии: что ядро называет моду
     proc.exit(0, "", null, true);
     await until(() => s.state === "stopped", "остановка ОС");
     expect(s.rec.turn).toBeUndefined();
+  });
+});
+
+// чьё: дизайн «непрерываемый флот», секция «У запуска — причина, у флота — число» (слово владельца 11 дек.)
+describe("строка запуска процесса несёт причину", () => {
+  const whys = (st: Stand) => logged(st, "launch").map((l) => [l.start, l.why, ...(l.by ? [l.by] : []), ...(l.keys ? [l.keys] : [])]);
+
+  it("открыта, попросили запустить, откат — с тем, кто просил; правка настроек — с ключами; отдельной строки о перезапуске нет", async () => {
+    const st = keep(await stand({ modules: [chat()] }));
+    expect((await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } }, PULT)).ok).toBe(true);
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.state === "idle", "открыта");
+    expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    expect((await st.request("session.start", { to: CS }, PULT)).ok).toBe(true);
+    const dir = join(st.dir, "other");
+    mkdirSync(dir);
+    expect((await st.request("session.update", { to: CS, patch: { cwd: dir } }, PULT)).ok).toBe(true);
+    await until(() => st.holders.spawns.length === 3 && s.state === "idle", "перезапуск по правке");
+    expect(whys(st)).toEqual([["spawn", "open", PULT], ["resume", "asked", PULT], ["resume", "settings", ["cwd"]]]);
+    expect(logged(st, "restart")).toEqual([]);
+  });
+
+  it("процесс вышел сам — died; держатель отказал Host — dropped", async () => {
+    const st = keep(await stand());
+    const { s } = await st.open("site");
+    st.proc(CS).exit(1, "упал");
+    await until(() => st.holders.spawns.length === 2 && s.state === "idle", "поднята после выхода");
+    // держатель прислал единицу вывода не по порядку: Host его не принимает и снимает процесс
+    (s as unknown as { run: { held: { refuse(word: string, why: string, kill: boolean): void } } }).run.held.refuse("bad_seq", "единица вывода не по порядку", true);
+    await until(() => st.holders.spawns.length === 3 && s.state === "idle", "поднята после снятия");
+    expect(whys(st).slice(1)).toEqual([["resume", "died"], ["resume", "dropped"]]);
+  });
+
+  it("новый Host: живой процесс — attach, другой набор запуска — host; процесса нет — boot", async () => {
+    const mod = (home: string): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: home } }) });
+    const first = keep(await stand({ modules: [mod("/opt/tool-1")] }));
+    await first.open("site");
+    const second = keep(await crashed(first, { modules: [mod("/opt/tool-2")] }));
+    const s = second.kernel.sessions.get(CS)!;
+    await until(() => second.holders.spawns.length === 2 && s.state === "idle", "перезапуск на наборе новой сборки");
+    expect(whys(second).slice(-2)).toEqual([["attach", "attach"], ["resume", "host"]]);
+    // машина перезагружена: процесса нет — следующий Host поднимает сессию сам
+    await second.holders.reboot();
+    const third = keep(await crashed(second, { modules: [mod("/opt/tool-2")] }));
+    await until(() => third.kernel.sessions.get(CS)!.state === "idle" && third.holders.procs.has(CS), "поднята при старте");
+    expect(whys(third).slice(-1)).toEqual([["resume", "boot"]]);
   });
 });
 
