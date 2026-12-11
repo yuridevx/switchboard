@@ -12,7 +12,7 @@
 // с тем, кто рисует страницы. Человек просит показать, говорит у элемента страницы, как должно быть, и там же говорит «да» или
 // «нет»; слова копятся над полем ввода и применяются разом — «Закрепить изменения».
 import {
-  PART_WORD, docBook, docGet, docGrep, docList, docLog, docSay, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, under,
+  PART_WORD, docBook, docGet, docGrep, docList, docLog, docSay, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, under, workDictionary,
   type Entity, type EntityState, type KindDef, type Part, type SessionRow, type Ticket,
 } from "@sb/protocol";
 /** Обязательные блоки вида, которых нет на странице документа, — из замечаний службы. */
@@ -554,21 +554,27 @@ export function Docs() {
   const go = useNavigate();
   // телефон — главное место разбора: одна колонка, раздел открывается сразу разбором «Ждёт слова»
   const wide = useWide();
-  const all = useCall(factoryGet, {});
+  // проекты экрана — записи проектов флота: свои, у админа — все; какая система ведёт проект, списку знать не нужно
   const people = useCall(peopleList, {});
-  const have = all.data?.projects ?? [];
+  const you = useFleet((f) => f.you);
+  const have = useMemo(() => (people.data?.projects ?? []).filter((x) => you?.admin || (!!you && x.members.includes(you.person))), [people.data, you]);
   const [last, setLast] = useLocal("docs.project", "");
-  const pick = project ?? (have.find((x) => x.project === last) ?? have[0])?.project;
+  const pick = project ?? (have.find((x) => x.id === last) ?? have[0])?.id;
   useEffect(() => {
     if (!project && pick) go(wide ? `/docs/${pick}` : `/docs/${pick}/page/wait`, { replace: true });
     if (project && project !== last) setLast(project);
   }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const fac = useCall(factoryGet, pick ? { project: pick } : null);
-  const def = fac.data?.factory?.def;
+  // словарь проекта — виды, места, теги и готовые просьбы — отдаёт работа проекта: из определения системы, которая его ведёт
+  const dict = useCall(workDictionary, pick ? { project: pick } : null);
+  const words = dict.data;
+  // посты и тикеты есть только у фабрики с применённым определением: ими подписана работа места
+  const floors = useCall(factoryGet, words?.system === "factory" ? {} : null);
+  const led = !!floors.data?.projects?.some((x) => x.project === pick);
+  const fac = useCall(factoryGet, pick && led ? { project: pick } : null);
   // адрес страниц документов заводит служба документов при первом документе проекта: имя — по правилу договора
   const siteName = pick ? docsSite(pick) : "";
   // чтения документов, тикетов и базы сайта перечитываются по кадру «изменилось» их служб: опросов и своих «перечитай» у экрана нет
-  const docs = useCall(docBook, pick && def ? { project: pick } : null);
+  const docs = useCall(docBook, pick && words ? { project: pick } : null);
   const has = (docs.data?.docs.length ?? 0) > 0;
   const site = useCall(siteGet, has ? { name: siteName } : null);
   // рабочая сессия: какую выбрал человек; пока не выбрал — та, что ведёт сайт фабрики. Ей идут сообщения, комментарии и весть о закреплённом
@@ -578,8 +584,8 @@ export function Docs() {
   const from = (useLocation().state as FromFeed | null)?.chat;
   useEffect(() => { if (from && from !== picked) setPicked(from); }, [from]); // eslint-disable-line react-hooks/exhaustive-deps
   const chat = picked && sessions[picked] ? picked : site.data?.by;
-  const journal = useCall(docLog, pick && def ? { project: pick } : null);
-  const list = useTickets(pick && def ? pick : null);
+  const journal = useCall(docLog, pick && words ? { project: pick } : null);
+  const list = useTickets(pick && led ? pick : null);
   const drafts = useCall(siteDb, has ? { name: siteName, sql: NOTES_SQL } : null);
   const [panel, setPanel] = useLocal("docs.tree", true);
   // на телефоне структура встаёт на весь экран по кнопке и уходит, как только человек что-то в ней выбрал
@@ -618,10 +624,13 @@ export function Docs() {
   const base = `/docs/${pick}`;
   const name = people.data?.projects.find((x) => x.id === pick)?.name ?? pick ?? "";
   const ctx = useMemo<DocsCtx>(() => {
-    const kinds: KindDef[] = def?.kinds ?? [], places = def?.places ?? [];
+    const kinds: KindDef[] = words?.kinds ?? [], named = words?.places ?? [];
+    // место документа, которого в словаре нет, стоит в структуре под своим путём: записи проекта без словаря видны
+    const bare = [...new Set(rows.flatMap((r) => pathUp(r.place)))].filter((p) => !named.some((g) => g.path === p)).sort();
+    const places = [...named, ...bare.map((path) => ({ path, title: path.split("/").pop()! }))];
     const titleOf = (place: string) => (place ? places.find((p) => p.path === place)?.title ?? place.split("/").pop()! : name);
     return {
-      project: pick ?? "", rows, places, views: overviewsOf(rows, kinds, places), said, refs, log, kinds, tagDefs: def?.tags ?? [], talks,
+      project: pick ?? "", rows, places, views: overviewsOf(rows, kinds, places), said, refs, log, kinds, tagDefs: words?.tags ?? [], talks,
       // слово человека применяется сразу, и его видно на месте — замком у секции, плиткой в разборе: всплывающего подтверждения нет;
       // сессиям закреплённое доходит сверкой документов — своего сообщения о нём экран не шлёт
       say: (says) => void (async () => {
@@ -635,10 +644,10 @@ export function Docs() {
       toTalk: (session) => { if (session !== chat) setPicked(session); },
       titleOf, pathOf: (place) => (place ? pathUp(place).map(titleOf).join(" / ") : name),
       urlOf: (p) => (site.data ? new URL(p, new URL(site.data.url, location.href)).href : undefined),
-      kindOf: (e) => (e.kind === OVERVIEW ? "обзор" : kinds.find((k) => k.name === e.kind)?.one ?? ""),
+      kindOf: (e) => (e.kind === OVERVIEW ? "обзор" : kinds.find((k) => k.name === e.kind)?.one ?? e.kind),
       many: (kind) => !!kinds.find((k) => k.name === kind)?.many,
     };
-  }, [pick, rows, said, refs, log, def, talks, chat, name, site.data, base]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pick, rows, said, refs, log, words, talks, chat, name, site.data, base]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // комментарий человека к странице сразу уходит рабочей сессии — сообщением о своём документе; отправленное помечается в базе
   // сайта её именем. Сессии нет — комментарий ждёт, пока её выберут
@@ -674,9 +683,9 @@ export function Docs() {
     if (drawn && ids.has(drawn.id) && !said.some((s) => s.doc === drawn.doc && s.state === "ask")) ctx.toPage(drawn.doc);
   }, [log, rows]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (all.error) return <Failed error={all.error} retry={() => void all.refetch()} />;
-  if (fac.error) return <Failed error={fac.error} retry={() => void fac.refetch()} />;
-  if (!pick || !def) return <div className="hole">{all.data && !have.length ? "Проектов с уставом нет." : null}</div>;
+  if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
+  if (dict.error) return <Failed error={dict.error} retry={() => void dict.refetch()} />;
+  if (!pick || !words) return <div className="hole">{people.data && !have.length ? "Проектов нет." : null}</div>;
 
   const view = pageId ? ctx.views.find((v) => v.id === pageId) : undefined;
   const row = pageId ? rows.find((r) => r.id === pageId) ?? view : undefined;
@@ -689,7 +698,7 @@ export function Docs() {
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} bind={bind} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />
     : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} back={chat && sessions[chat] ? <Link to={`/work/${chat}`} className="tback narrow-only" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat]!.spec.name}</span></Link> : undefined} /> : <div className="hole">{docs.data ? "Такого документа в реестре нет." : null}</div>)
-    : <Place key={at} at={at} tickets={list.tickets} posts={def.posts} />;
+    : <Place key={at} at={at} tickets={list.tickets} posts={fac.data?.factory?.def.posts ?? {}} />;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
@@ -725,7 +734,7 @@ export function Docs() {
             <Menu position="bottom-start" withinPortal>
               <Menu.Target><button type="button" className="tswitch" aria-label="Проект" title="Другой проект"><IconSelector size={14} stroke={1.8} /></button></Menu.Target>
               <Menu.Dropdown>
-                {have.map((x) => <Menu.Item key={x.project} data-project={x.project} fw={x.project === pick ? 700 : undefined} onClick={() => go(`/docs/${x.project}`)}>{people.data?.projects.find((p) => p.id === x.project)?.name ?? x.project}</Menu.Item>)}
+                {have.map((x) => <Menu.Item key={x.id} data-project={x.id} fw={x.id === pick ? 700 : undefined} onClick={() => go(`/docs/${x.id}`)}>{x.name}</Menu.Item>)}
               </Menu.Dropdown>
             </Menu>
           )} />
@@ -739,7 +748,7 @@ export function Docs() {
               title: <SessionPick value={chat} project={pick} onPick={setPicked} />,
               more: <Link to={`/work/${chat}`} className="tfull" aria-label="Весь разговор" title="Весь разговор на экране «Работа»"><IconArrowUpRight size={18} stroke={1.6} /></Link>,
               top: <div className="tabout" data-about={row ? `page/${row.id}` : at ? `at/${at}` : "at/"}><IconTarget size={15} stroke={1.7} /><span className="trunc tabout-at">{about}</span></div>,
-              asks: def.asks,
+              asks: words.asks,
             }} />
           ) : (
             // рабочей сессии нет (её убрали или документы ещё никто не клал): выбрать другую или открыть новую в этом проекте
