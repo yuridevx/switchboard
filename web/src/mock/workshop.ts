@@ -114,6 +114,7 @@ export function workshopHandlers(c: MockCtx): H {
       "take-time": { title: "Свободен → взят, медиана", owner: "move-owner", from: "fleet", query: "numbers/take-time.sql", goal: "≤ 30 мин", every: "30m" },
       "route-xp": { title: "В акт 2 дошли", owner: "move-owner", from: "stats", query: "numbers/route-xp.sql", goal: "≥ 90 %", every: "1h" },
     },
+    checks: {},
     connections: {
       game: { kind: "clickhouse", url: "https://game.ch.example:8443", user: "falcon_r", key: "arena-game" },
       fleet: { kind: "clickhouse", url: "https://fleet.ch.example:8443", user: "arena_history", key: "arena-fleet" },

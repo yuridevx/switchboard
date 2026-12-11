@@ -28,7 +28,7 @@
 // Схему существующих таблиц (def, tickets, lines, facts, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, checkLink, checkRun, errFields, fill, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -175,6 +175,10 @@ export function check(text: string, project: string, open: Record<string, number
     if (asks !== (x.from !== undefined)) errors.push(`numbers.${name}.from: подключение называют вместе с query или measure`);
     if (x.from !== undefined && !def.connections[x.from]) errors.push(`numbers.${name}.from: подключения ${x.from} нет в connections`);
     if (x.board !== undefined && !def.boards[x.board]) errors.push(`numbers.${name}.board: доски ${x.board} нет в boards`);
+  }
+  for (const [name, x] of Object.entries(def.checks)) {
+    if (termMs(x.for) > RULE_CHECK_MS) errors.push(`checks.${name}.for: предел команды проверки — не больше ${RULE_CHECK_MS / 1000}s`);
+    reach(`checks.${name}.at`, x.at);
   }
   for (const to of def.call ?? []) if (!fleet.members.includes(to)) errors.push(`call: ${to} — не участник проекта ${project}; участники: ${fleet.members.join(", ") || "участников нет"}`);
   if (def.events !== undefined && !def.boards[def.events]) errors.push(`events: доски ${def.events} нет в boards`);
@@ -481,10 +485,13 @@ async function waiting(d: Db, project: string, held: { n: number; links: string 
  *  ссылок, хотя бы один — «сделано»; исход читается у самих тикетов, копии его нет. Пока тикет чего-то ждёт (waiting — запроса без исхода,
  *  открытого тикета), факта нет — и при слитом запросе. Слово сессии фактом не бывает: не держателю — отказ при любой роли. Тикет числа
  *  закрывает книга, слитый запрос его не закрывает. Запрос из ссылок без исхода спрашивается у GitHub в момент вопроса: событие о слиянии
- *  приходит только тикетам, у которых ссылка уже была, — слитый до ссылки ложится фактом здесь. Факта
- *  нет — отказ называет, чего не хватило, и все пути. */
-async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch">, d: Db, project: string, t: Stored, mine: boolean): Promise<string> {
-  const no = (why: string) => new Refusal("no_fact", `${why}. «Сделано» принимается только с фактом: слитый запрос на слияние из links (строку «слит» напишет система) — когда тикет больше ничего не ждёт и не несёт числа; закрытые тикеты из links — все закрыты и хотя бы один «сделано»; число книги в цели (links: number:имя — закроет книга метрик); человек. Допиши, что сделано (do: "add"), и перенеси тикет на доску человека (do: "move") либо свяжи его с тикетом или числом книги (links)`);
+ *  приходит только тикетам, у которых ссылка уже была, — слитый до ссылки ложится фактом здесь.
+ *  Тикет со ссылкой на проверку проекта (check:имя) закрывает только её «да»: команда определения идёт на своей машине в момент
+ *  вопроса, когда тикет больше ничего не ждёт; код 0 — факт, иначе отказ с её выводом. Слитый запрос и закрытые тикеты из ссылок такой
+ *  тикет без «да» проверки не закрывают: проверка — названное условие. Повторов команды нет.
+ *  Факта нет — отказ называет, чего не хватило, и все пути. */
+async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "trace">, d: Db, project: string, def: WorkshopDef, t: Stored, mine: boolean, holder: string): Promise<string> {
+  const no = (why: string) => new Refusal("no_fact", `${why}. «Сделано» принимается только с фактом: слитый запрос на слияние из links (строку «слит» напишет система) — когда тикет больше ничего не ждёт и не несёт числа; закрытые тикеты из links — все закрыты и хотя бы один «сделано»; число книги в цели (links: number:имя — закроет книга метрик); проверка проекта ответила «да» (links: check:имя из определения); человек. Допиши, что сделано (do: "add"), и перенеси тикет на доску человека (do: "move") либо свяжи его с тикетом или числом книги (links)`);
   const links = JSON.parse(t.links) as string[];
   const number = links.find((l) => l.startsWith(numberLink("")));
   const book = () => no(`тикет числа ${number} закрывает книга метрик, когда число в цели`);
@@ -499,6 +506,19 @@ async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch">, d: Db, project: 
     else waits.push(is ? `${l} (${is})` : l);
   }
   if (waits.length) throw no(`тикет ждёт ${waits.join(", ")}: запрос на слияние без исхода и открытый тикет «сделано» держат`);
+  const check = links.find((l) => l.startsWith(checkLink("")))?.slice(checkLink("").length);
+  if (check !== undefined) {
+    const c = def.checks[check];
+    if (!c) throw no(`проверки ${check} в определении мастерской нет${Object.keys(def.checks).length ? `: есть ${Object.keys(def.checks).join(", ")}` : ""}`);
+    const cmd = { ...c, run: fill(c.run, { id: idOf(project, t.n), holder }) };
+    const r = await ask(ctx, ctx.fleet, ctx.trace, WORKSHOP, { type: "shell.run", ...checkRun(cmd, cmd.at, cmd.cwd) });
+    if (!r.ok) throw no(`проверка «${c.title}» не запущена: ${r.why}`);
+    const got = r.result as { state: string; code?: number; out?: string };
+    const out = (got.out ?? "").trim().split("\n").map((l) => l.trim()).filter(Boolean);
+    if (got.state !== "done" || got.code !== 0)
+      throw no(`проверка «${c.title}» ответила «нет» — ${got.state === "timeout" ? `не уложилась в ${c.for}` : got.state === "failed" || got.state === "done" ? `код ${got.code}` : got.state}${out.length ? `: ${out.slice(0, CHECK_LINES).map((l) => cut(l)).join(" · ")}` : ""}`);
+    return `проверка «${c.title}» прошла${out.length ? `: ${cut(out[0]!)}` : ""}`;
+  }
   const pr = await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", t.n);
   if (pr) return `запрос ${pr.link} слит`;
   const ns = [...new Set(links.flatMap((l) => { const m = /^(.+)-w([1-9]\d*)$/.exec(l); return m && m[1] === project && Number(m[2]) !== t.n ? [Number(m[2])] : []; }))];
@@ -506,6 +526,8 @@ async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch">, d: Db, project: 
   if (refs.some((r) => r.outcome === "done")) return `тикеты из ссылок закрыты: ${refs.map((r) => `${idOf(project, r.n)} — ${OUTCOME[r.outcome!]}`).join(", ")}`;
   throw no(refs.length ? `среди тикетов из ссылок (${refs.map((r) => idOf(project, r.n)).join(", ")}) нет закрытого «сделано»` : "факта у тикета нет");
 }
+/** Сколько первых строк вывода проверки, ответившей «нет», идёт в отказ. */
+const CHECK_LINES = 5;
 /** Тикеты, которые работник держит и которые ничего не ждут. Свободному работнику с таким тикетом такт напоминает о нём. */
 async function stalled(d: Db, project: string, serial: string): Promise<string[]> {
   const held = await d.all<{ n: number; title: string; links: string }>("SELECT n, title, links FROM tickets WHERE state = 'taken' AND holder = ?", serial);
@@ -1037,7 +1059,7 @@ export const workshop: Module = {
           over();
           // «сделано» — только с фактом: человек закрывает сам, сессии факт называет proof
           const fact = outcome !== "done" || me.human ? `подтвердил человек ${me.addr}`
-            : await proof(ctx, d, project, was, mine);
+            : await proof(ctx, d, project, def, was, mine, me.addr);
           if (outcome !== "done") why(`«${OUTCOME[outcome]}»`);
           Object.assign(sets, { state: "closed", holder: null, outcome, ...(outcome === "done" ? { fact } : {}) });
           sys(`закрыл: ${OUTCOME[outcome]}`);
