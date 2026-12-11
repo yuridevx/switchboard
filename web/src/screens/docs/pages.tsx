@@ -2,11 +2,12 @@
 // Отбор по частям документов («Ждёт слова», «Эталоны на ревью») человек проходит разбором — карточками (deck.tsx). Карта — места проекта на два уровня с погружением. Журнал — что с документами делали
 // и откуда это взялось: строки журналов документов подряд, у каждой — разговор, где сказано. Здесь же — список комментариев,
 // что ждут отправки, и документы проекта по тегу.
-import { DOCS_BRIEF, SKILLS_PLUGIN, docLog, docSession, fixed, under, type Entity, type LogEntry, type LogWhat } from "@sb/protocol";
+import { DOCS_BRIEF, SKILLS_PLUGIN, docSession, fixed, under, type Entity, type LogEntry, type LogWhat } from "@sb/protocol";
 import { useState } from "react";
 import { Failed, useCall } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { count } from "../../lib/time.ts";
+import { useLog, useMemoryText } from "./book.ts";
 import { MdText, SourceToggle } from "./md.tsx";
 import { DocRow, Tile, type ListSpec, byPart, byState, onKey, parentOf, stateWord, useDocs, type DocsCtx } from "./shared.tsx";
 
@@ -50,9 +51,9 @@ export function LogRows({ log, more, own }: { log: LogEntry[]; /** скольк�
 /** Журнал места — данными: журналы документов этого места и ниже. */
 export function LogPage({ row }: { row: Entity }) {
   const t = useDocs();
-  const q = useCall(docLog, { project: t.project, place: row.place });
-  if (q.error) return <Failed error={q.error} retry={() => void q.refetch()} />;
-  return <div className="scroll tlistp" data-journal>{q.data && <LogRows log={q.data.log} more={q.data.more} />}</div>;
+  const q = useLog(t, { place: row.place });
+  if (q.error) return <Failed error={q.error} retry={q.refetch} />;
+  return <div className="scroll tlistp" data-journal>{q.loaded && <LogRows log={q.log} more={q.more} />}</div>;
 }
 
 /* ===== Сессия: что документы проекта кладут в сессию — тем же текстом и в том же порядке, как его получит модель ===== */
@@ -61,12 +62,16 @@ const nChars = (n: number) => count(n, "знак", "знака", "знаков")
 /** Что получит сессия проекта с выбранными тегами — три слоя по порядку прихода. Системный промпт стоит с запуска процесса:
  *  закреплённое документов корня проекта (всем) и документов с тегами сессии — дословно, и описание системы документов, одно
  *  на все проекты. Список скилов Claude Code называет перед первым ходом. Индекс приходит в первый ход и после сжатия. Всё это — один ответ системы документов: его же получает компьютер сессии; экран только показывает. Теги — из
- *  словаря устава проекта: здесь их выбирают, как у сессии. */
+ *  словаря устава проекта: здесь их выбирают, как у сессии.
+ *  Сессия на памяти проекта (папка в git) получает другое — сообщение «память целиком»: у проекта с папкой в git оно стоит
+ *  первым слоем, тем же текстом, что уйдёт сессии. Слои документов стоят, пока в прежнем реестре есть документы. */
 export function SessionPage() {
   const t = useDocs();
   const [tags, setTags] = useLocal<string[]>(`docs.session.tags.${t.project}`, []);
   const on = tags.filter((x) => t.tagDefs.some((d) => d.name === x));
-  const q = useCall(docSession, { project: t.project, tags: on });
+  const mem = useMemoryText(t, on);
+  const old = !t.git || t.rows.some((r) => !r.git);
+  const q = useCall(docSession, old ? { project: t.project, tags: on } : null);
   if (q.error) return <Failed error={q.error} retry={() => void q.refetch()} />;
   const prompt = q.data?.prompt ?? [], skills = q.data?.skills ?? [], index = (q.data?.index ?? []).map((l) => l.text).join("\n");
   const line = (s: { doc: string; about: string }) => `- ${SKILLS_PLUGIN}:${s.doc}: ${s.about}`;
@@ -78,6 +83,13 @@ export function SessionPage() {
       <div className="ttags" role="group" aria-label="Теги сессии">
         {t.tagDefs.map((d) => <button key={d.name} type="button" aria-pressed={on.includes(d.name)} data-tag={d.name} title={d.about} onClick={() => flip(d.name)}>{d.title ?? d.name}</button>)}
       </div>
+      {t.git && (
+        <section className="lgroup" data-layer="memory">
+          <span className="lwhere"><b>Память проекта</b>{mem.data ? nChars(mem.data.text.length) : ""}<span className="grow" />{!old && <SourceToggle />}</span>
+          {mem.error ? <Failed error={mem.error} retry={() => void mem.refetch()} /> : mem.data && <div className="spage"><div className="spre"><MdText md={mem.data.text} /></div></div>}
+        </section>
+      )}
+      {old && <>
       <section className="lgroup" data-layer="prompt">
         <span className="lwhere"><b>Системный промпт</b>{nChars(prompt.reduce((n, p) => n + p.title.length + p.text.length, 0) + DOCS_BRIEF.length)}<span className="grow" /><SourceToggle /></span>
         {[...new Set(prompt.map((p) => p.doc))].map((doc) => {
@@ -111,6 +123,7 @@ export function SessionPage() {
         <span className="lwhere"><b>Индекс</b>{index ? nChars(index.length) : "нет"}</span>
         {index && <div className="spage"><div className="spre"><MdText md={index} /></div></div>}
       </section>
+      </>}
     </div>
   );
 }

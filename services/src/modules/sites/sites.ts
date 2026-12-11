@@ -340,7 +340,8 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
     }
     if (!got) return text("такого файла нет", 404);
     // отпечаток — версия рисовки и отпечаток содержимого от GitHub: меняется и с файлом в git, и с рисовкой страницы; своего хранилища отпечатков нет
-    const headers = { ...HEADERS, "content-type": type, ...(got.etag ? { etag: `"${draw}.${Buffer.from(got.etag).toString("base64url")}"` } : {}) };
+    // файл записи текстом читает экран «Документы» со своего адреса — «текст для агента»: чтение с другого источника разрешено
+    const headers = { ...HEADERS, "content-type": type, ...(got.etag ? { etag: `"${draw}.${Buffer.from(got.etag).toString("base64url")}"` } : {}), ...(got.record && !page ? { "access-control-allow-origin": "*" } : {}) };
     if (!got.body) return new Response(null, { status: 304, headers });
     // страница записи рисуется из её файла; странице сайта, как и ей, сервер добавляет строку панели
     const drawn = got.record && page ? recordPage(new TextDecoder().decode(got.body), got.record).html : null;
