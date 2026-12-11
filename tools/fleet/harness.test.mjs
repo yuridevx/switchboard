@@ -652,3 +652,46 @@ test("своё соединение страницы: кадр будит ожи
   assert.deepEqual(second.frames.map((f) => f.type), ["roster", "changed"]);
   assert.equal(s.links.size, 0);
 });
+
+/** Поддельный флот, где Keeper машины m1 не на связи, пока тест не вернёт связь: запросы к машине отказывают словом offline, как объект машины. */
+function dropped(s) {
+  let up = false;
+  s.transport.call = ((call) => async (f) => (f.type === "shell.run" && !up ? (s.calls.push(f), { type: "reply", id: f.id, ok: false, error: "offline", why: "Keeper машины m1 не на связи" }) : call(f)))(s.transport.call);
+  return () => ((up = true), s.tell({ type: "roster.delta", rev: 1000, machines: [{ name: "m1", owner: "~t@box.test", online: true, keeper: true, since: 0 }] }));
+}
+
+// чьё: факт — прогон 48893126895: связь Keeper дев-машины оборвалась на 1,3 с, shell.run отказал offline, шаг встал красным при верном продукте
+test("связь машины оборвалась: запрос к ней отказал offline — обвязка ждёт связь машины в картине флота и шлёт запрос заново, часы не двигались", async () => {
+  const s = stand();
+  const back = dropped(s);
+  let r;
+  const code = await s.finish(s.t.run(async (t) => {
+    await t.step("скрипт на машине", async () => {
+      queueMicrotask(back);
+      r = await t.shell("m1", { shell: "node", script: "1" });
+    });
+  }));
+  assert.equal(code, 0, s.out.join(" | "));
+  assert.equal(r.state, "done");
+  assert.equal(s.sent("shell.run").length, 2);
+  assert.equal(s.clock.now(), new FakeClock().now());
+});
+
+test("связь машины не вернулась: красный называет ожидание связи, а запрос ушёл один раз; отказ другим словом — красный сразу", async () => {
+  const s = stand();
+  dropped(s);
+  const code = await s.finish(s.t.run(async (t) => {
+    await t.step("скрипт на машине", () => t.shell("m1", { shell: "node", script: "1" }));
+  }), 6000);
+  assert.equal(code, 1);
+  assert.match(s.out.join(" | "), /ждал: Keeper машины m1 не на связи: связь в картине флота/);
+  assert.equal(s.sent("shell.run").length, 1);
+
+  const other = stand();
+  other.transport.call = ((call) => async (f) => (f.type === "shell.run" ? { type: "reply", id: f.id, ok: false, error: "forbidden", why: "до машины вы не достаёте" } : call(f)))(other.transport.call);
+  assert.equal(await other.finish(other.t.run(async (t) => {
+    await t.step("скрипт на машине", () => t.shell("m1", { shell: "node", script: "1" }));
+  })), 1);
+  assert.match(other.out.join(" | "), /shell\.run: forbidden/);
+  assert.equal(other.clock.now(), new FakeClock().now());
+});
