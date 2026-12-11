@@ -484,15 +484,16 @@ async function waiting(d: Db, project: string, held: { n: number; links: string 
   if (!held.length) return new Map();
   const [facts, open, events] = await d.batch([
     ["SELECT n, link FROM facts WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(held.map((t) => t.n))],
-    ["SELECT n FROM tickets WHERE state <> 'closed'"],
+    ["SELECT n, links FROM tickets WHERE state <> 'closed'"],
     ["SELECT link FROM came"],
   ]);
   const came = new Set((events as unknown as { link: string }[]).map((e) => e.link));
   const decided = new Set((facts as unknown as { n: number; link: string }[]).map((f) => `${f.n} ${f.link}`));
-  const alive = new Set((open as unknown as { n: number }[]).map((t) => idOf(project, t.n)));
+  // открытый тикет из ссылок, который сам ссылается на этот, — не ожидание: родитель ждёт свои куски, а не куски родителя; иначе оба ждут вечно
+  const alive = new Map((open as unknown as { n: number; links: string }[]).map((t) => [idOf(project, t.n), JSON.parse(t.links) as string[]]));
   return new Map(held.map((t) => [t.n, (JSON.parse(t.links) as string[]).filter((l) => {
     const pr = prOf(l);
-    return pr ? !decided.has(`${t.n} ${pr}`) : l.startsWith(waitLink("")) ? !came.has(l) : l.startsWith(numberLink("")) || (alive.has(l) && l !== idOf(project, t.n));
+    return pr ? !decided.has(`${t.n} ${pr}`) : l.startsWith(waitLink("")) ? !came.has(l) : l.startsWith(numberLink("")) || (alive.has(l) && l !== idOf(project, t.n) && !alive.get(l)!.includes(idOf(project, t.n)));
   })]));
 }
 
