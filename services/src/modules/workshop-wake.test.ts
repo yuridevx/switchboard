@@ -283,7 +283,8 @@ describe("мастерская: будильники роли", () => {
     next("вебхук", [{ to: "coder@laptop", lines: [`— новый на доске «Проблемы»: ${alarm} «ночная сборка упала» — от .hooks`] }]);
     expect(((await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json()) as { id: string }).id).toBe(alarm);
     expect(await ticket(s, alarm)).toMatchObject({ count: 2, machine: "ночная сборка упала\nжурнал: 14 ошибок\nночная сборка упала" });
-    next("вебхук", [{ to: "coder@laptop", lines: [`— свободный ${alarm} «ночная сборка упала»: .hooks — повтор 2 — ночная сборка упала`] }]);
+    // повтор о свободном тикете роль сам не будит: о тикете ей сказано, счётчик придёт с ближайшей побудкой
+    expect(wakes(s)).toEqual([]);
     // исход проверок запроса из CI — тем же адресом со ссылкой: строка в тикет с этим запросом, будят его держателя
     expect(((await (await hook(s, url, { text: "проверки team/site#12: failure", links: ["team/site#12"] })).json()) as { id: string }).id).toBe(id);
     // свободному держателю — и новое на доске, о котором он ещё не слышал
@@ -528,6 +529,37 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([]);
     expect((await s.ask("board.do", { project: "site", do: "add", ticket: id, line: "сводить не надо: ветку сняли" })).ok).toBe(true);
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringMatching(new RegExp(`твой ${id} «Свести ветку в ствол»: .* — сводить не надо: ветку сняли`))] }]);
+  });
+
+  // чьё: находка 11 дек. (ретро фермы) — напоминание шло каждый такт: до 144 ходов модели в сутки на один стоящий тикет
+  it("о стоящем тикете такт напоминает один раз; тикет изменился — напоминание можно повторить", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    wakes(s);
+    const t0 = Date.now(), reminders = () => wakes(s).flatMap((w) => w.lines).filter((l) => l.includes("и он ничего не ждёт")).length;
+    for (const n of [1, 2, 3]) await fire(s.env, s.fleet, outside(s), t0 + n * 30 * MIN + 1);
+    expect(reminders()).toBe(1);
+    await act(s, "coder@laptop", { do: "add", ticket: id, line: "разбираюсь" });
+    for (const n of [4, 5]) await fire(s.env, s.fleet, outside(s), t0 + n * 30 * MIN + 1);
+    expect(reminders()).toBe(1);
+  });
+
+  // чьё: закреплённое «Роль будят будильники и её условия» — «десять срабатываний — одна побудка»; находка 11 дек.: повтор по ключу будил каждый раз
+  it("три повтора события по ключу о свободном тикете — одна побудка с последним счётчиком", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
+    const alarm = ((await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json()) as { id: string }).id;
+    expect(wakes(s).flatMap((w) => w.lines)).toEqual([expect.stringContaining(`новый на доске «Проблемы»: ${alarm}`)]);
+    for (let n = 0; n < 3; n++) await hook(s, url, { key: "nightly", text: "ночная сборка упала" });
+    expect(wakes(s)).toEqual([]);
+    expect(await ticket(s, alarm)).toMatchObject({ count: 4 });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    const got = wakes(s);
+    expect(got).toHaveLength(1);
+    expect(got[0]!.lines.filter((l) => l.includes("повтор"))).toEqual([expect.stringContaining(`свободный ${alarm} «ночная сборка упала»: .hooks — повтор 4`)]);
   });
 
   // чьё: находка 11 дек. — ферма переносит на доски 126 тикетов; у базы предел связанных параметров на запрос — сто
