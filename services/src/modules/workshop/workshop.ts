@@ -39,6 +39,7 @@ import { line as historyLine } from "../analytics/contract.ts";
 import { drop, list as timers, on, set } from "../clock/contract.ts";
 import { file, fleetRepos, type PrEvent } from "../github/contract.ts";
 import { SERVICE } from "../page/contract.ts";
+import { sendTo } from "../reach/contract.ts";
 import { MEASURES } from "./measures.ts";
 
 const NAME = "workshop";
@@ -300,6 +301,20 @@ async function keyed(d: Db, key: string, f: Fresh, now: number): Promise<{ t: St
   return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length };
 }
 
+/** Тикет стал вопросом человеку — лёг на доску человека: людей из call определения зовут на их устройства, каждого один раз. Зовут только
+ *  здесь — когда тикет заведён на такой доске или перенесён на неё: строки, повторы по ключу и правки никого не зовут. Тому, кто положил
+ *  тикет сам, не шлют. Не ушло — строка журнала. */
+async function asked(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, t: { n: number; board: string; title: string; gist?: string; by: string }): Promise<void> {
+  if (def.boards[t.board]?.owner !== HUMAN) return;
+  const id = idOf(project, t.n), first = (t.gist ?? "").split("\n")[0]!.trim();
+  for (const to of def.call ?? []) {
+    if (to === t.by) continue;
+    const miss = (why: Record<string, unknown>) => w.log.warn("человек не позван", { module: NAME, fleet, to, ticket: id, ...why });
+    await sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to, title: t.title, text: first ? `${first} — ${id}` : id, kind: "ask", force: true })
+      .then((r) => void (r.devices.length || miss({ why: "устройств нет" })), (e: unknown) => miss(errFields(e)));
+  }
+}
+
 /* ===== Соседям по службам ===== */
 
 /** Пост службы по ключу — соседу по службам: тикет на доску от её адреса; пока тикет ключа открыт, событие — строка «повтор N» в нём.
@@ -310,6 +325,7 @@ export async function post(env: Env, w: Outside, fleet: string, project: string,
   const { t, again } = await keyed(db(env, fleet, project), key, f, Date.now());
   const id = idOf(project, t.n);
   await said(w, fleet);
+  if (!again) await asked(env, w, fleet, project, def, t);
   await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: f.by, text: f.line ?? f.title, data: { ticket: id, project, board: t.board, state: t.state, by: f.by, key, count: t.count, ...(t.holder ? { holder: t.holder } : {}), ...hot(t) } });
   return { id, count: t.count };
 }
@@ -672,6 +688,7 @@ async function landed(env: Env, w: Outside, fleet: string, project: string, def:
   const first = cut(o.text.split("\n")[0]!.trim() || `событие ${o.key}`, WS_TITLE_MAX - 1);
   const { t, again } = await keyed(db(env, fleet, project), o.key, { board: o.board, title: first, machine: o.text, links: o.links, by: o.by }, Date.now());
   const id = idOf(project, t.n);
+  if (!again) await asked(env, w, fleet, project, def, t);
   await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: o.by, text: first, data: { ticket: id, project, board: t.board, state: t.state, by: o.by, key: o.key, count: t.count, ...(t.holder ? { holder: t.holder } : {}), ...hot(t) } });
   const sessions = await sessionsOf(w, fleet);
   if (!(await toHolder(env, w, fleet, project, def, { holder: t.holder, source: o.source, events: [], sessions, trace: o.trace })) && o.role) {
@@ -845,6 +862,7 @@ export const workshop: Module = {
           const { t, again } = await keyed(d, i.key, f, now);
           told();
           trail(again ? "repeat" : "post", t, i.line ?? title, { key: i.key, count: t.count });
+          if (!again) ctx.after(asked(ctx.env, outside(ctx), ctx.fleet, project, def, t));
           return { id: idOf(project, t.n), state: t.state, board: t.board, count: t.count, ...notes };
         }
         const open = await d.all<Row>(`SELECT ${ROW} FROM tickets WHERE state <> 'closed'`);
@@ -855,6 +873,7 @@ export const workshop: Module = {
         const n = (made![0] as { n: number }).n, like = similar(title, i.gist ?? "", open).map((s) => rowOf(project, s, sessions));
         told();
         trail("post", { n, board: to, state: "free", urgent: i.urgent }, title);
+        ctx.after(asked(ctx.env, outside(ctx), ctx.fleet, project, def, { n, ...f }));
         return { id: idOf(project, n), state: "free" as const, board: to, ...(like.length ? { similar: like } : {}), ...notes };
       }
 
@@ -978,6 +997,8 @@ export const workshop: Module = {
       const state = (sets.state as WsState | undefined) ?? was.state, to = (sets.board as string | undefined) ?? was.board;
       trail(i.do, { n: was.n, board: to, state, holder: "holder" in sets ? (sets.holder as string | null) : was.holder, outcome: sets.outcome as WsOutcome | undefined, urgent: "urgent" in sets ? (sets.urgent as number) : was.urgent }, lines.map((l) => l.text).join("\n"), { ...(i.do === "merge" ? { into: i.into } : {}), ...(sets.fact ? { fact: sets.fact } : {}) });
       // тикет закрыт или слит — тикеты, которые на него ссылаются, больше его не ждут: строка службы с исходом в каждый и побудка их держателей
+      // перенесён на доску человека с доски роли — вопрос человеку: зовут людей из call
+      if (i.do === "move" && def.boards[was.board]?.owner !== HUMAN) ctx.after(asked(ctx.env, outside(ctx), ctx.fleet, project, def, { ...was, board: to, by: me.addr }));
       if (state === "closed") {
         const how = i.do === "merge" ? `слит с ${i.into}` : `закрыт: ${OUTCOME[sets.outcome as WsOutcome]}`;
         const text = `тикет ${id} «${cut(was.title, 60)}» ${how} — ${cut((sets.fact as string | undefined) ?? i.line!)}`;
