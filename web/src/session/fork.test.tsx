@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // «Форк отсюда» в ленте сессии: у полученного сообщения, у готового ответа и «Форк сессии» в меню «Ещё» — одно нажатие открывает
 // новую сессию с копией разговора. Источник свойств — закреплённые секции дизайна «Форк сессии у сообщения» (слово владельца 11 дек.).
-import { sessionHistory, sessionOpen, type TalkRecord } from "@sb/protocol";
+import { message, sessionHistory, sessionOpen, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -152,6 +152,21 @@ describe("форк сессии из ленты", () => {
     await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
     expect(sent[0]).toMatchObject({ to: "@laptop", source: { session: SRC }, spec: { parent: null } });
     expect(sent[0].source.upto).toBeUndefined();
+  });
+
+  // чьё: код машины — у движка Antigravity копий памяти нет (copies: false): форк всегда кончался бы отказом
+  it("у сессии Antigravity кнопок форка и строки меню нет; остальное меню на месте", async () => {
+    const AGY = "shots-diff@laptop";
+    expect(useFleet.getState().sessions[AGY]!.spec.key).toBe("gemini");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/work/${AGY}`]}><Steps /><Routes><Route path="/work/:c" element={<Talk />} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+    fireEvent.click(within(await screen.findByRole("group", { name: "Действия" })).getByRole("button", { name: "Ещё" }));
+    await screen.findByText("Выгрузить разговор в Markdown");
+    expect(screen.queryByText("Форк сессии")).toBeNull();
+    // в ленте стоит полученное сообщение, а кнопки форка у него нет
+    await waitFor(() => apiModule.api.call(message, { to: AGY, text: "Сверь снимки шапки" }));
+    await waitFor(() => expect(document.querySelector(".feed .me")?.textContent).toContain("Сверь снимки шапки"));
+    expect(screen.queryAllByRole("button", { name: "Форк отсюда" })).toEqual([]);
   });
 
   it("флот отказал — причина словами, страница остаётся в исходной сессии", async () => {
