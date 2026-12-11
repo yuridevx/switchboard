@@ -12,6 +12,7 @@ import {
   ANSWER_MAX, CALL_MS, changedWhat, type DocsFixed, type DocsLine, docsSite, type DocsSkill, type Entity, fixed, type Found, HEAD, type Held, HELD_WORD, kindOf, type KindDef, type LogEntry, type LogWhat, MACHINE_RULES, MAX_FRAME, type Note, type Part, PART_WORD, type PartState,
   newId, type PlaceDef, type Ref, Refusal, under, within,
   docList, docBook, docGrep, docGet, docLog, docStore, docSession, docRemove, docCheck, docSay,
+  errFields,
 } from "@sb/protocol";
 import { log, type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
@@ -207,7 +208,10 @@ async function whyNoPart(d: Db, id: string, p: PartRow | null): Promise<string> 
 const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
 /** Сигнал компьютерам сессий и страницам: в документах проекта есть новое. Данных не несёт — что именно, компьютеры узнают сверкой (doc.session);
  *  страницам имя проекта не идёт. */
-const told = (ctx: Ctx, project: string) => changed(ctx, NAME, changedWhat("docs", project));
+/** «Документы изменились» — после записи: версия уже в реестре. Кадр не ушёл — строка журнала с причиной, а не отказ автору:
+ *  ответ называет записанную версию, и шаги после кадра (событие работы автора) идут дальше. */
+const told = (ctx: Ctx, project: string) =>
+  changed(ctx, NAME, changedWhat("docs", project)).catch((e: unknown) => ctx.log.error("кадр «документы изменились» машинам не ушёл", { project, trace: ctx.trace, ...errFields(e) }));
 const line = (at: number, e: { doc: string; part?: string; who: string; what: LogWhat; text: string; words?: string | null; session?: string | null; rev?: number }): Op =>
   ["INSERT INTO log (at, doc, part, who, what, text, words, session, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", at, e.doc, e.part ?? null, e.who, e.what, e.text, e.words ?? null, e.session ?? null, e.rev ?? null];
 /** Состояние только что закреплённой части: с проверкой — сводится до первого её исхода, без проверки — на слове. */
