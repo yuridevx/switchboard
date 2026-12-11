@@ -151,7 +151,7 @@ describe("копия своей памятью харнеса", () => {
   });
 
   // чьё: код — копия целиком: имя источника с первым свободным номером, если не названо (sessions.ts, openFrom)
-  it("копия целиком: имя источника с номером, отметка «из разговора T» без места, память — вся", async () => {
+  it("копия целиком: имя источника с номером, отметка «из разговора T» с местом — его последней записью при копии, память — вся", async () => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site");
     await talk(st, ["Почини меню"]);
@@ -160,7 +160,13 @@ describe("копия своей памятью харнеса", () => {
     const copy = st.kernel.sessions.get("site-1@laptop")!;
     const [first] = recordsOf(st, copy.rec.talk);
     expect(first).toMatchObject({ seq: 1, kind: "mark", what: "open", way: "own", from: s.rec.talk, harness: "claude" });
-    expect(first).not.toHaveProperty("upto");
+    // место — граница прошлого копии: что источник скажет позже, лежит за ней и в ленту копии не идёт
+    const taken = s.rec.seq!;
+    expect(first).toMatchObject({ upto: taken });
+    await talk(st, ["А теперь подвал"]);
+    const later = recordsOf(st, s.rec.talk).filter((x) => x.seq > taken);
+    expect(later.length).toBeGreaterThan(0);
+    expect(recordsOf(st, s.rec.talk).filter((x) => x.seq <= (first as { upto: number }).upto)).toHaveLength(taken);
     const options = st.sdk.last("site-1@laptop")!.options as Record<string, unknown>;
     expect(options).toMatchObject({ resume: s.rec.sessionId, forkSession: true });
     expect(options.resumeSessionAt).toBeUndefined();
