@@ -131,7 +131,7 @@ describe("два реестра — одним списком", () => {
     expect(called(spy, projectSay)).toEqual([]);
   });
 
-  it("4 · «Да на все» в шапке записи — один запрос слова памяти на все её ждущие секции; замок «целиком» — слово о записи без секции", async () => {
+  it("4 · «Да на все» в шапке записи — один запрос слова памяти на все её ждущие секции; замок «целиком» — слово о записи целиком: ставится и снимается", async () => {
     // чьё: договор слова памяти — один вызов — один коммит; секция не названа — все ждущие секции записи разом
     const spy = vi.spyOn(apiModule.api, "call");
     app("/docs/sb/page/d-memory");
@@ -142,8 +142,27 @@ describe("два реестра — одним списком", () => {
     spy.mockClear();
     fireEvent.click(inTree("move-plan")!);
     fireEvent.click(await screen.findByRole("button", { name: "Закрепить документ целиком" }));
-    await waitFor(() => expect(called(spy, projectSay)).toEqual([{ project: "sb", says: [{ record: "move-plan", word: "yes" }] }]));
+    // замок — слово о записи целиком: закрепить, потом отпустить; у каждой — свой запрос слова памяти
+    await waitFor(() => expect(called(spy, projectSay)).toEqual([{ project: "sb", says: [{ record: "move-plan", whole: true, word: "yes" }] }]));
     expect(called(spy, docSay)).toEqual([]);
+    const locked = await screen.findByRole("button", { name: "Снять замок с документа" });
+    expect((await book()).parts.filter((x) => x.doc === "move-plan")).toMatchObject([{ id: "move-plan", whole: true }]);
+    fireEvent.click(locked);
+    await waitFor(() => expect(called(spy, projectSay).at(-1)).toEqual({ project: "sb", says: [{ record: "move-plan", whole: true, word: "drop" }] }));
+    await screen.findByRole("button", { name: "Закрепить документ целиком" });
+  });
+
+  it("12 · «Снять» у закреплённой секции записи из git — слово памяти о ней: секция снова рабочая, отказа нет", async () => {
+    // чьё: приёмка сессии дизайна 11 дек. — «Снять» у записи давало отказ: слово с устройства снять закреплённое не умело
+    const spy = vi.spyOn(apiModule.api, "call");
+    app("/docs/sb/page/d-memory");
+    const p = await frameOf("iframe.siteframe");
+    // страница называет закреплённую секцию её именем в файле; кнопка её пузыря — «Снять»
+    p.post({ sb: "word", id: "one-home", word: "drop" });
+    await waitFor(() => expect(called(spy, projectSay)).toEqual([{ project: "sb", says: [{ record: "d-memory", section: "one-home", word: "drop" }] }]));
+    await waitFor(() => expect(one("iframe.siteframe")).not.toBe(p.frame));
+    expect((await book()).parts.filter((x) => x.doc === "d-memory").map((x) => x.id)).toEqual(["d-memory#word-is-commit", "d-memory#no-copies"]);
+    expect(one(".mantine-Notification-root")).toBeNull();
   });
 
   it("5 · отказ службы памяти виден человеку словами: секции уже нет — причина в уведомлении, реестр прежний", async () => {
@@ -156,7 +175,7 @@ describe("два реестра — одним списком", () => {
     p.post({ sb: "word", id: "no-copies", word: "yes" });
     const note = await waitFor(() => { const el = one(".mantine-Notification-root"); expect(el).toBeTruthy(); return el!; });
     expect(note.textContent).toContain("memory.project.say");
-    expect(note.textContent).toContain("секции no-copies в записи d-memory уже нет или она не ждёт слова");
+    expect(note.textContent).toContain("секции no-copies в записи d-memory уже нет");
   });
 
   it("9 · реестр памяти отказал: документ прежнего реестра открыт страницей и принимает «Да», отказ виден в структуре словами; «Повторить» — записи из git встали в список", async () => {

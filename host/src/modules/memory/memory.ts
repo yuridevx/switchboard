@@ -459,7 +459,7 @@ export function make(o: { /** адрес репозитория для git; те
 
   /** Слово человека с устройства — запись в ветку от его имени: временная рабочая копия на нынешней ветке, правка знаков секций,
    *  та же запись, что у сессии (сведение, судья, отправка, сигнал). Копия убирается при любом исходе. */
-  async function spoken(p: Place, i: { project: string; by: string; name?: string; says: { record: string; section?: string; shared?: boolean; word: Say }[] }): Promise<{ commit: string }> {
+  async function spoken(p: Place, i: { project: string; by: string; name?: string; says: { record: string; section?: string; whole?: boolean; shared?: boolean; word: Say }[] }): Promise<{ commit: string }> {
     const mail = i.by.slice(1), dir = join(saysDir(), randomUUID());
     const c: Copy = { ...local(p.repo), env: await profiles().auth(p.repo), dir, roots: p.roots, author: { name: i.name || mail, email: mail } };
     let git = 0;
@@ -473,10 +473,13 @@ export function make(o: { /** адрес репозитория для git; те
       for (const one of i.says) {
         const root = rootOf(p, one.shared), rec = folders.find((f) => f.root === root)?.records.find((e) => (layout(e.path) as { name: string }).name === one.record);
         if (!rec) throw new Refusal("no_doc", `записи ${one.record} в ${one.shared ? "общей папке флота" : "папке проекта"} нет: слово сказать не о чем`);
-        const path = join(dir, root, rec.path), text = edits.get(path) ?? rec.text, next = say(text, one.word, one.section);
-        if (next === null) throw new Refusal("no_part", one.section === undefined ? `в записи ${one.record} нет секций, которые ждут слова` : `секции ${one.section} в записи ${one.record} уже нет или она не ждёт слова`);
-        const titles = parse(text).sections.filter((s) => s.state === "ask" && (one.section === undefined || keyOf(s) === one.section)).map((s) => `«${s.title}»`).join(", ");
-        told.push(`${one.word === "yes" ? "да" : "снять"}: запись ${one.record}, ${titles}`);
+        const path = join(dir, root, rec.path), text = edits.get(path) ?? rec.text, next = say(text, one.word, one.section, { whole: one.whole });
+        if (next === null)
+          throw new Refusal("no_part", one.whole ? `запись ${one.record} ${one.word === "yes" ? "уже закреплена целиком" : "не закреплена целиком: отпускать нечего"}`
+            : one.section === undefined ? `в записи ${one.record} нет секций, которые ждут слова` : `секции ${one.section} в записи ${one.record} уже нет или слово ей не подходит: «да» — ждущей, «снять» — ждущей или закреплённой`);
+        // что сделано, называет коммит: секции по заголовкам — те, которых слово коснулось
+        const titles = parse(text).sections.filter((s) => (one.section === undefined ? s.state === "ask" : keyOf(s) === one.section && s.state !== "work")).map((s) => `«${s.title}»`).join(", ");
+        told.push(one.whole ? `целиком — ${one.word === "yes" ? "да" : "снять"}: запись ${one.record}` : `${one.word === "yes" ? "да" : "снять"}: запись ${one.record}, ${titles}`);
         edits.set(path, next);
       }
       for (const [path, text] of edits) await writeFile(path, text);
@@ -664,7 +667,7 @@ export function make(o: { /** адрес репозитория для git; те
       }),
       /** Слово человека с устройства: принимается только от службы флота — она сверила, что просит устройство человека. Сессия
        *  и устройство напрямую слово так не говорят: иначе это обход замка. */
-      async "memory.say"(i: { project: string; by: string; name?: string; says: { record: string; section?: string; shared?: boolean; word: Say }[] }, ctx: Ctx) {
+      async "memory.say"(i: { project: string; by: string; name?: string; says: { record: string; section?: string; whole?: boolean; shared?: boolean; word: Say }[] }, ctx: Ctx) {
         serviceOnly(ctx, "no_word", "слово человека о памяти машина принимает только от службы памяти проекта, которая сверила его устройство. Сессия называет слово человека инструментом memory_word");
         const p = await placeOf(i.project), got = fetched(p.repo);
         return inLine(p.repo, () => got.then(() => spoken(p, i)));

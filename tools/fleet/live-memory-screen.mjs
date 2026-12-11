@@ -3,8 +3,10 @@
 // секцию, которая ждёт слова; экран «Документы» читает реестр памяти у службы (та — у машины проекта) и открывает запись страницей
 // с сайта записей в рамке. Человек говорит секции «Да» в её выноске на странице: слово идёт службе памяти, машина делает коммит от его
 // имени. Экран узнаёт о коммите кадром «изменилось» и перечитывает рамку: секция на странице закреплена без ручного обновления.
-// Запись у проверки одна на все прогоны: закреплённую секцию сессия убрать не вправе, поэтому каждый прогон предлагает замену прежней
-// (instead) — «Да» закрепляет новую и убирает старую тем же коммитом; память проверок не растёт.
+// Следом человек говорит той же секции «Снять»: она снова рабочая — тем же путём, коммитом от его имени.
+// Запись у проверки одна на все прогоны: прогон оставляет её без закреплённого, следующий начинает её текст заново — память проверок
+// не растёт. Прогон, который упал между «Да» и «Снять», оставил закреплённую секцию: убрать её сессия не вправе — следующий прогон
+// предлагает ей замену (instead), «Да» закрепляет новую и убирает старую тем же коммитом.
 // В коробке своих поддоменов нет — рамке страницы записи грузиться неоткуда: проверка идёт на живом флоте.
 import path from "node:path";
 import { FOLDER, PROJECT, TAG } from "../box/docs.mjs";
@@ -32,7 +34,7 @@ await check(async (t) => {
       const fs = require("fs"), file = ${JSON.stringify(`${dir}/${FOLDER}/memory/${RECORD}.md`)};
       const head = "---\\nname: ${RECORD}\\ndescription: Запись живой проверки экрана: её секцию закрепляет «Да» с устройства\\ntype: fact\\ntags: [${TAG}]\\n---\\nЗапись живой проверки флота.\\n";
       const was = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : head;
-      const kept = was.split(/\\n(?=## )/).filter((s) => !s.startsWith("## \\u{1F7E1}"));
+      const all = was.split(/\\n(?=## )/), kept = [all[0], ...all.slice(1).filter((s) => s.startsWith("## \\u{1F512}"))];
       const held = /^## \\u{1F512}[^\\n]*\\{#([\\w-]+)/mu.exec(kept.join("\\n"));
       fs.mkdirSync(require("path").dirname(file), { recursive: true });
       fs.writeFileSync(file, kept.join("\\n").trimEnd() + "\\n\\n## \\u{1F7E1} Стенд ${t.tag} {#${section}" + (held ? " instead=" + held[1] : "") + "}\\n\\nСтенд проверки ${t.tag} ждёт слова.\\n");`;
@@ -60,6 +62,18 @@ await check(async (t) => {
     await t.wait("секция на странице закреплена без ручного обновления", () => frame().locator(`section[data-part="${section}"][data-part-state="ok"]`).isVisible());
     await shot("2-fixed");
     if ((await inBook())?.state === "ask") throw new Failed("после «Да» секция в реестре всё ещё ждёт слова");
+    return `коммит ${said.id.slice(0, 7)} · ${said.who} · 1 из 1`;
+  });
+
+  await t.step("«Снять» у закреплённой секции — коммит от имени человека: секция снова рабочая, в реестре её нет", async () => {
+    const people = (await t.must("people.list", {})).people;
+    await frame().locator(`.sb-st[data-for="${section}"]`).click();
+    await frame().locator('.sb-pop button[data-word="drop"]').click();
+    const said = await t.wait(`строка «снял» секции ${part} в журнале записи`, async () => (await t.must("memory.project.log", { project: PROJECT, record: RECORD })).log.find((e) => e.what === "drop" && e.part === part));
+    if (!people.some((p) => p.person === said.who)) throw new Failed(`слово в журнале записи — от ${said.who}, а не от человека флота`);
+    await t.wait("секции со знаком на странице больше нет", async () => !(await frame().locator(`section[data-part="${section}"]`).count()));
+    await shot("3-dropped");
+    if (await inBook()) throw new Failed("после «Снять» секция всё ещё стоит в реестре частью");
     return `коммит ${said.id.slice(0, 7)} · ${said.who} · 1 из 1`;
   });
 });
