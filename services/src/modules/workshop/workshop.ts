@@ -506,6 +506,22 @@ async function waiting(d: Db, project: string, held: { n: number; links: string 
  *  вопроса, когда тикет больше ничего не ждёт; код 0 — факт, иначе отказ с её выводом. Слитый запрос и закрытые тикеты из ссылок такой
  *  тикет без «да» проверки не закрывают: проверка — названное условие. Повторов команды нет.
  *  Факта нет — отказ называет, чего не хватило, и все пути. */
+/** Ссылки при записи: тикет проекта и запрос на слияние должны существовать; тикет не ссылается на себя и на открытый тикет, который ждёт
+ *  его самого. Запрос читается у GitHub в момент записи; GitHub не ответил о репозитории — ссылка принята: это видно в отказе «сделано». */
+async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "trace">, d: Db, project: string, self: number | null, links: string[]): Promise<void> {
+  const bad = (why: string) => new Refusal("bad_input", why);
+  for (const l of links) {
+    const m = /^(.+)-w([1-9]\d*)$/.exec(l), pr = prOf(l)?.split("#");
+    if (m && m[1] === project) {
+      if (Number(m[2]) === self) throw bad(`ссылка ${l} — на сам тикет`);
+      const t = await d.first<Pick<Stored, "links" | "state">>("SELECT links, state FROM tickets WHERE n = ?", Number(m[2]));
+      if (!t) throw bad(`тикета ${l} нет`);
+      if (self !== null && t.state !== "closed" && (JSON.parse(t.links) as string[]).includes(idOf(project, self))) throw bad(`тикет ${l} сам ждёт ${idOf(project, self)}: взаимная ссылка не закроет ни тот, ни другой`);
+    }
+    if (pr) await merged(ctx, pr[0]!, Number(pr[1])).catch((e: unknown) => { if (!(e instanceof Refusal)) throw e; if (e.word === "no_pr") throw bad(`ссылка ${l}: ${e.why}`); });
+  }
+}
+
 async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "trace">, d: Db, project: string, def: WorkshopDef, t: Stored, mine: boolean, holder: string): Promise<string> {
   const no = (why: string) => new Refusal("no_fact", `${why}. «Сделано» принимается только с фактом: слитый запрос на слияние из links (строку «слит» напишет система) — когда тикет больше ничего не ждёт и не несёт числа; закрытые тикеты из links — все закрыты и хотя бы один «сделано»; число книги в цели (links: number:имя — закроет книга метрик); проверка проекта ответила «да» (links: check:имя из определения); человек. Допиши, что сделано (do: "add"), и перенеси тикет на доску человека (do: "move") либо свяжи его с тикетом или числом книги (links)`);
   const links = JSON.parse(t.links) as string[];
@@ -982,6 +998,7 @@ export const workshop: Module = {
         const to = board(need(i.board, "новому тикету нужна доска: board"));
         const title = need(i.title, "новому тикету нужен заголовок: title");
         const notes = noted(notesOf(i));
+        if (i.links) await vetted(ctx, d, project, null, i.links);
         const f: Fresh = { board: to, title, gist: i.gist, ready: i.ready, machine: i.machine, links: i.links, urgent: i.urgent, line: i.line, by: me.addr };
         if (i.key !== undefined) {
           const { t, again } = await keyed(d, i.key, f, now);
@@ -1033,7 +1050,7 @@ export const workshop: Module = {
 
       switch (i.do) {
         case "add":
-          if (i.line === undefined && i.machine === undefined && i.links === undefined && !spoke) throw new Refusal("bad_input", "дописать нечего: line, machine, links или word");
+          if (i.line === undefined && i.machine === undefined && i.links === undefined && i.unlink === undefined && !spoke) throw new Refusal("bad_input", "дописать нечего: line, machine, links, unlink или word");
           if (i.line) lines.push({ text: i.line, sys: false });
           break;
         case "edit": {
@@ -1106,7 +1123,14 @@ export const workshop: Module = {
       }
       if (i.do !== "merge") {
         if (i.machine) sets.machine = [was.machine, i.machine].filter(Boolean).join("\n");
-        if (i.links) sets.links = JSON.stringify([...new Set([...(JSON.parse(was.links) as string[]), ...i.links])]);
+        const had = JSON.parse(was.links) as string[], gone = (i.unlink ?? []).filter((l) => had.includes(l));
+        if (i.links) await vetted(ctx, d, project, was.n, i.links.filter((l) => !had.includes(l)));
+        if (i.links || gone.length) sets.links = JSON.stringify([...new Set([...had, ...(i.links ?? [])])].filter((l) => !gone.includes(l)));
+        // снятая ссылка больше не держит и не служит основанием: её факт уходит с ней
+        if (gone.length) {
+          lines.push({ text: `снял ссылки: ${gone.join(", ")}`, sys: true });
+          also.push(["DELETE FROM facts WHERE n = ? AND link IN (SELECT value FROM json_each(?))", was.n, JSON.stringify(gone.map((l) => prOf(l) ?? l))]);
+        }
       }
 
       const keys = Object.keys(sets);

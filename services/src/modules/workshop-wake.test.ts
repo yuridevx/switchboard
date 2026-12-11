@@ -40,6 +40,7 @@ async function shop(def: unknown = DEF, sessions: SessionRow[] = WORKERS): Promi
     if (path === "/repos/team/roles/contents/workshop.json") return Response.json({ content: Buffer.from(file.text).toString("base64"), encoding: "base64" });
     // запросы репозитория team/site у GitHub: не слиты, пока тест не скажет иначе
     if (path === "/repos/team/site/installation") return Response.json({ id: 5 });
+    if (path === "/repos/team/site/pulls/404") return new Response("{}", { status: 404 });
     if (/^\/repos\/team\/site\/pulls\/\d+$/.test(path)) return Response.json({ merged: false });
     return net(url, init);
   };
@@ -592,6 +593,27 @@ describe("мастерская: будильники роли", () => {
     const got = wakes(s);
     expect(got).toHaveLength(1);
     expect(got[0]!.lines.filter((l) => l.includes("повтор"))).toEqual([expect.stringContaining(`свободный ${alarm} «ночная сборка упала»: .hooks — повтор 4`)]);
+  });
+
+  // чьё: находка 11 дек. (ретро фермы) — в ссылки принимался номер несуществующего тикета и запроса; ссылка-справка на тикет, ждущий этот, держала оба
+  it("ссылки проверяются при записи: тикета или запроса нет, ссылка на себя и взаимная — отказ словом; снятая ссылка больше не держит", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const a = await post(s, "coder@laptop", "Свести ветку в ствол"), b = await post(s, "coder@laptop", "Найти причину");
+    const add = (ticket: string, more: Record<string, unknown>) => act(s, "coder@laptop", { do: "add", ticket, ...more });
+    expect(await add(a, { links: ["site-w999"] })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("тикета site-w999 нет") });
+    expect(await add(a, { links: ["team/site#404"] })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("нет PR #404") });
+    expect(await add(a, { links: [a] })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Ещё дело", links: ["site-w999"] })).toMatchObject({ ok: false, error: "bad_input" });
+    expect((await add(a, { links: [b, "team/site#12"] })).ok).toBe(true);
+    expect(await add(b, { links: [a] })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("взаимная ссылка") });
+    // ссылка-справка стала ожиданием: её снимают, тикет больше её не ждёт
+    await act(s, "coder@laptop", { do: "take", ticket: a });
+    const waits = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);
+    expect(await waits()).toEqual([[a, [b, "team/site#12"]]]);
+    expect((await add(a, { unlink: [b] })).ok).toBe(true);
+    expect(await waits()).toEqual([[a, ["team/site#12"]]]);
+    expect(await ticket(s, a)).toMatchObject({ links: ["team/site#12"], lines: expect.arrayContaining([expect.objectContaining({ sys: true, text: `снял ссылки: ${b}` })]) });
   });
 
   // чьё: находка 11 дек. — ферма переносит на доски 126 тикетов; у базы предел связанных параметров на запрос — сто
