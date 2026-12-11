@@ -1058,6 +1058,8 @@ export const workshop: Module = {
       const also: Op[] = [];
       /** условие пачки на другой тикет: он не менялся с чтения */
       let guard: Op = [""];
+      /** держатель тикета, в который слили этот: строка о слиянии — ему побудкой */
+      let fellow: string | null = null;
 
       switch (i.do) {
         case "add":
@@ -1100,6 +1102,7 @@ export const workshop: Module = {
           const target = await load(t.n, into);
           over();
           why("слить");
+          if (target.state === "taken" && target.holder !== me.holder) fellow = target.holder;
           Object.assign(sets, { state: "closed", holder: null, outcome: "dup" });
           guard = [" AND (SELECT rev FROM tickets WHERE n = ?) = ?", target.n, target.rev];
           const [done, ...mark] = passed;
@@ -1165,6 +1168,7 @@ export const workshop: Module = {
       // чужая строка во взятый тикет — держателю побудкой: иначе он узнает о ней только с чужим событием
       if (lines.length && state === "taken" && was.holder && !mine && !("holder" in sets))
         ctx.after(toHolder(ctx.env, outside(ctx), ctx.fleet, project, def, { holder: was.holder, source: "ticket", events: [], sessions, trace: ctx.trace }).then(() => {}));
+      if (fellow) ctx.after(toHolder(ctx.env, outside(ctx), ctx.fleet, project, def, { holder: fellow, source: "ticket", events: [], sessions, trace: ctx.trace }).then(() => {}));
       if (state === "closed") {
         const how = i.do === "merge" ? `слит с ${i.into}` : `закрыт: ${OUTCOME[sets.outcome as WsOutcome]}`;
         const text = `тикет ${id} «${cut(was.title, 60)}» ${how} — ${cut((sets.fact as string | undefined) ?? i.line!)}`;
