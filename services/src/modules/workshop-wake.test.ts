@@ -659,6 +659,22 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([]);
   });
 
+  // чьё: находка совета о выкладке на прод 11 дек. — слияние дописывало ссылки в основной тикет мимо проверки; число вне определения считалось
+  it("ссылки слияния проходят проверку записи: негодная — отказ, дубль открыт; ссылка дубля на основной в него не ложится; число не из определения событию запроса не число", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const main = await post(s, "coder@laptop", "Свести ветку в ствол", { links: ["team/site#12", "number:nope"] }), dup = await post(s, "coder@laptop", "Ветка не в стволе", { links: [main] });
+    const merge = (links: string[]) => act(s, "coder@laptop", { do: "merge", ticket: dup, into: main, line: "тот же случай", links });
+    expect(await merge(["site-w999"])).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("тикета site-w999 нет") });
+    expect(await merge([main])).toMatchObject({ ok: false, error: "bad_input" });
+    expect((await ticket(s, dup)).state).toBe("free");
+    expect((await merge([])).ok).toBe(true);
+    expect((await ticket(s, main)).links).toEqual(["team/site#12", "number:nope"]);
+    // числа nope в определении нет: слитый запрос зовёт закрыть, а не ждать книгу
+    expect(await github(s, 12, true)).toBe(200);
+    expect((await ticket(s, main)).lines.at(-1)!.text).toContain("тикет можно закрыть: сделано");
+  });
+
   // чьё: находка 11 дек. (ретро фермы) и устав «у всех операций есть лимит» — ожидание без предела держало тикет вечно и молча
   it("у ожидания есть предел: тикет ждёт ссылку и не менялся дольше суток — такт называет его держателю один раз", async () => {
     const { s } = await shop();
