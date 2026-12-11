@@ -41,7 +41,8 @@ await check(async (t) => {
     // одна команда — один коммит. Тексты — base64: кавычек оболочке не достаётся
     const put = `const fs=require('fs'),path=require('path');for(const [f,b] of Object.entries(${JSON.stringify(Object.fromEntries(Object.entries(files).map(([f, b]) => [f, Buffer.from(b).toString("base64")]))).replaceAll('"', "'")})){const p='${dir}/${FOLDER}/'+f;fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,Buffer.from(b,'base64'))}`;
     await writer.turn(script(HARNESS.claude.command(`node -e "${put}"`), say("записано")));
-    sent = await told(writer, "write", (l) => l.state === "sent" || l.state === "refused" || l.state === "conflict" || l.state === "race");
+    // гонка за ветку (race) — промежуточный исход: коммит остался в копии, следующая запись отправит его сама — ждём её строку
+    sent = await told(writer, "write", (l) => l.state === "sent" || l.state === "refused" || l.state === "conflict");
     if (sent.state !== "sent") throw new Failed(`запись не ушла в ветку: ${sent.state}${sent.word ? ` (${sent.word})` : ""}`);
     return `${writer.callsign} · коммит ${String(sent.commit).slice(0, 7)}`;
   });

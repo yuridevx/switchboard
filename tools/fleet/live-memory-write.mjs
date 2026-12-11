@@ -48,7 +48,8 @@ await check(async (t) => {
     const at = `${dir}/${FOLDER}/${PLACE}`, text = Buffer.from(record).toString("base64");
     const put = `const fs=require('fs');const d='${at}';fs.mkdirSync(d,{recursive:true});for(const f of fs.readdirSync(d))if(f.startsWith('${NAME}'))fs.rmSync(d+'/'+f);fs.writeFileSync(d+'/${NAME}-${t.tag}.md',Buffer.from('${text}','base64'))`;
     await writer.turn(script(HARNESS.claude.command(`node -e "${put}"`), say("записано")));
-    sent = await told(writer, "write", (l) => l.state === "sent" || l.state === "refused" || l.state === "conflict" || l.state === "race");
+    // гонка за ветку (race) — промежуточный исход: коммит остался в копии, следующая запись отправит его сама — ждём её строку
+    sent = await told(writer, "write", (l) => l.state === "sent" || l.state === "refused" || l.state === "conflict");
     if (sent.state !== "sent") throw new Failed(`запись не ушла в ветку: ${sent.state}${sent.word ? ` (${sent.word})` : ""}`);
     return `коммит ${String(sent.commit).slice(0, 7)} · команд git ${sent.git} · ${sent.ms} мс · замечаний ${sent.notes}`;
   });

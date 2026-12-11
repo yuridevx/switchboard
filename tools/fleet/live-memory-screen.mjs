@@ -44,7 +44,8 @@ await check(async (t) => {
       fs.mkdirSync(require("path").dirname(file), { recursive: true });
       fs.writeFileSync(file, kept.join("\\n").trimEnd() + "\\n\\n## \\u{1F7E1} Стенд ${t.tag} {#${section}" + (held ? " instead=" + held[1] : "") + "}\\n\\nСтенд проверки ${t.tag} ждёт слова.\\n");`;
     await writer.turn(script(HARNESS.claude.command(`node -e "eval(Buffer.from('${Buffer.from(put).toString("base64")}','base64').toString())"`), say("записано")));
-    const sent = await told("write", (l) => l.state === "sent" || l.state === "refused" || l.state === "conflict" || l.state === "race");
+    // гонка за ветку (race) — промежуточный исход: коммит остался в копии, следующая запись отправит его сама — ждём её строку
+    const sent = await told("write", (l) => l.state === "sent" || l.state === "refused" || l.state === "conflict");
     if (sent.state !== "sent") throw new Failed(`запись не ушла в ветку: ${sent.state}${sent.word ? ` (${sent.word})` : ""}`);
     const got = await t.wait(`секция ${part} в реестре памяти`, inBook);
     if (got.state !== "ask") throw new Failed(`секция ${part} в реестре — ${got.state}, а не ждёт слова`);
