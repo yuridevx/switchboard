@@ -2,7 +2,7 @@
 // Эталоны дизайна «Страница узнаёт об изменении», шаг страницы: кэш чтений слушает кадр «изменилось» и повторный снимок картины.
 // Страница — настоящая: соединение openPage, кэш reads, экраны; флот — мок. Чьё: дизайн page-feed, тикет pmx6r0757-142.
 import { MantineProvider } from "@mantine/core";
-import { docBook, emptyPicture, keysList, keysRoute, peopleSet, prefsGet, prefsSet, CallError, strategyGet } from "@sb/protocol";
+import { docBook, emptyPicture, keysList, keysRoute, peopleSet, prefsGet, prefsSet, projectSet, CallError, strategyGet } from "@sb/protocol";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -17,7 +17,7 @@ vi.hoisted(() => {
 import * as apiModule from "./api.ts";
 import { useCall, useMyPrefs } from "./common.tsx";
 import type { Mock } from "./mock/fleet.ts";
-import { reads } from "./reads.ts";
+import { reads, staleBy } from "./reads.ts";
 import { Docs } from "./screens/Docs.tsx";
 import { Factory } from "./screens/Factory.tsx";
 import { People } from "./screens/settings/People.tsx";
@@ -86,6 +86,27 @@ describe("кэш чтений слушает кадр «изменилось»",
     await waitFor(() => expect(calls.count("strategy.get")).toBe(1));
     await settled();
     expect([calls.count("keys.list"), calls.count("strategy.get"), calls.count("doc.book"), calls.count("prefs.get")]).toEqual([1, 1, 0, 0]);
+  });
+
+  // чьё: находка совета о выкладке (тикет pmx6r0757-828): словарь документов называет применённое определение ведущей системы — фабрики
+  // или мастерской, папку и участников проекта — запись объекта флота; адрес сайта из git — по записи проекта
+  it("чтения документов и адрес сайта: запись проекта изменилась (project_set) — перечитаны все; мастерская применила определение (workshop_apply) — документы, сайт — нет", async () => {
+    const NAMES = ["doc.list", "doc.book", "doc.get", "doc.session", "site.get"];
+    const asked: string[] = [];
+    const Open = () => (NAMES.forEach((name) => useQuery({ queryKey: [name, "bot"], queryFn: async () => (asked.push(name), name), staleTime: Infinity, retry: false })), null);
+    show(<Open />);
+    await waitFor(() => expect(asked.length).toBe(5));
+    await settled();
+    asked.length = 0;
+    await elsewhere(apiModule.api.call(projectSet, { project: "bot", name: "Бот", repo: "team/roles/bot" }));
+    await waitFor(() => expect([...asked].sort()).toEqual([...NAMES].sort()));
+    await settled();
+    asked.length = 0;
+    // кадр хозяина записей — мастерской: его шлёт применение определения
+    staleBy({ type: "changed", from: ".workshop" }, false);
+    await waitFor(() => expect([...asked].sort()).toEqual(["doc.book", "doc.get", "doc.list", "doc.session"]));
+    await settled();
+    expect(asked).toHaveLength(4);
   });
 
   it.each([
