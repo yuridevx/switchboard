@@ -907,6 +907,13 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 /* телефон: место проекта в одну колонку — имя места и число строкой, плитка под ними во всю ширину */
 @media (max-width: 860px) {
   .thub, .tspace.notree .thub { padding: 14px 14px 36px; }
+  /* строка документа: имя — во всю ширину рядом с плиткой, знаки, вид и дата — строкой под ним */
+  .drow { grid-template-columns: 96px minmax(0, 1fr); gap: 4px 12px; }
+  .drow .vthumb { grid-row: 1 / span 2; width: 96px; height: 60px; }
+  .drow .vframe { transform: scale(.1067); }
+  .drow-b { align-self: end; }
+  .drow .vmeta { grid-column: 2; align-self: start; justify-content: flex-start; max-width: none; }
+  .drow .fwhen { margin-left: auto; min-width: 0; }
   .egroup { grid-template-columns: minmax(0, 1fr) auto; }
   .egroup > .etiles { grid-column: 1 / -1; }
 }
