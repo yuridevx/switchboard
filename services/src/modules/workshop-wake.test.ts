@@ -518,6 +518,7 @@ describe("мастерская: будильники роли", () => {
     expect(await act(s, "coder@laptop", { do: "close", ticket: piece, outcome: "done" })).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining(`тикет ждёт ${other}:`) });
     await act(s, "coder@laptop", { do: "close", ticket: other, outcome: "dropped", line: "не нужно" });
     expect(await act(s, "coder@laptop", { do: "close", ticket: piece, outcome: "done" })).toMatchObject({ ok: true, result: { state: "closed" } });
+  });
 
   // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — слово человека встаёт дословно, со ссылкой на его сообщение; сверка — как у документов
   it("слово человека в тикете по ссылке на сообщение: строка от его имени с текстом из истории флота; сообщения нет или оно от сессии — no_word, строки нет", async () => {
