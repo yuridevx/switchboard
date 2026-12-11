@@ -160,7 +160,8 @@ describe("разговор копии", () => {
     const copy = await raise("copy", s, "Сделать копию");
     expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: { name: "site-copy" }, source: { talk: "talk-site@laptop", files: "point" } }]);
     await waitFor(() => apiModule.api.call(message, { to: copy, text: "Продолжай с подвала" }));
-    const talk = await waitFor(() => apiModule.api.call(sessionHistory, { to: copy }));
+    // история нового разговора отстаёт от событий машины: первое чтение пусто — ждём, пока она догонит
+    const talk = await waitFor(async () => { const r = await apiModule.api.call(sessionHistory, { to: copy }); expect(r.records.length).toBe(2); return r; });
     expect(talk.talk).not.toBe("talk-site@laptop");
     expect(talk.records[0]).toMatchObject({ kind: "mark", what: "open", way: "own", from: "talk-site@laptop", seq: 1, talk: talk.talk });
     expect(talk.records[1]).toMatchObject({ kind: "in", text: "Продолжай с подвала", seq: 2 });

@@ -128,6 +128,17 @@ export function useTalk(callsign: string): Talk {
     setPast((behindRef.current = []));
     jump.current = null;
 
+    /** Начало своего разговора стало известно живым событием, а не историей: у свежей копии история флота ещё пуста, отметку копии
+     *  приносит подписка. Первая запись ленты — первая запись разговора и отметка копии: выше встаёт разговор-источник. */
+    const sourced = (): void => {
+      if (jump.current || behindRef.current.length || paging.current) return;
+      const first = firstRecord(list.current);
+      const from = first?.seq === 1 ? sourceOf(first) : null;
+      if (!from) return;
+      jump.current = from;
+      setMore(true);
+      loadMore();
+    };
     /** История: первый отрезок — с конца разговора; дочитка — после последнего места, пока отрезок не кончится. Отказ — словами на месте ленты. */
     const read = async (first: boolean): Promise<void> => {
       try {
@@ -165,12 +176,14 @@ export function useTalk(callsign: string): Talk {
       const a = append(list.current.filter((e) => isLocal(e) || isRecord(e) || e.t === "trouble"), [...(r.events ?? []), ...(r.live ?? [])], from ?? r.seq);
       last = Math.max(a.last, r.seq);
       change(() => a.list);
+      sourced();
     };
     /** Кадр ленты: события дописываются по порядку. Дыра в местах — история дочитывает, подписка идёт заново. */
     const take = (f: Frame): void => {
       const a = append(list.current, f.events as FeedEvent[], last ?? 0);
       last = a.last;
       change(() => a.list);
+      sourced();
       if (a.hole || (f.seq as number) > a.last) void sync(() => read(false).then(() => watch()));
     };
     const sync = async (what: () => Promise<void>): Promise<void> => {

@@ -611,6 +611,8 @@ export function createMock(o: MockOptions = {}) {
   /** Открыть сессию с прошлым разговора, как машина. Источник — сессия этой машины, точка не названа: копия своей памятью харнеса.
    *  Иначе прошлое — из точки архива: откат на месте, копия или перенос. Копия ведёт свой разговор — он начинается отметкой открытия;
    *  перенос, который прежняя машина отпустила, продолжает её разговор. Памяти нет — отказ no_memory. */
+  /** копии, чья история ещё не догнала события машины */
+  const lagging = new Set<string>();
   const openSource = (m: string, source: OpenSource, given: Partial<SessionRow["spec"]>, f: { dry?: boolean; number?: boolean; prompt?: string }): { callsign: string } | { check: OpenCheck } => {
     if (!source.session && !source.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
     const title = f.prompt ? String(f.prompt).slice(0, 60) : undefined;
@@ -627,6 +629,8 @@ export function createMock(o: MockOptions = {}) {
       const { parent, ...own } = given as Partial<SessionRow["spec"]> & { parent?: string | null };
       const c = seat(m, { ...same, ...own, ...(parent ? { parent } : {}), name: given.name ?? here.spec.name }, { number: f.number ?? !given.name, title: title ?? here.title });
       emit(c, [open("own", { from: talkOf(here.callsign), upto: source.upto })]);
+      // как на флоте: история нового разговора отстаёт от событий машины — первое чтение истории копии пусто
+      lagging.add(c);
       return { callsign: c };
     }
     if (source.upto !== undefined) throw new Refusal("bad_input", "upto — у копии сессии этой машины: из точки разговор берётся целиком, до самой точки");
@@ -894,6 +898,8 @@ export function createMock(o: MockOptions = {}) {
       const c = f.to !== undefined ? String(f.to) : [...talks.keys()].find((x) => talkOf(x) === f.talk);
       // разговора с таким номером в истории нет: записей нет
       if (c === undefined) return { talk: String(f.talk), records: [], cut: false };
+      // свежая копия: её записи до истории ещё не дошли
+      if (f.to !== undefined && lagging.delete(c)) return { talk: "", records: [], cut: false };
       const all = visible(talk(c)).filter((r) => (f.before === undefined || r.seq < f.before) && (f.after === undefined || r.seq > f.after));
       const limit = Math.min(f.limit ?? 80, 200);
       const forward = f.after !== undefined && f.before === undefined;
