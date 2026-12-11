@@ -48,7 +48,7 @@ function rewindPoint(all: Said[], at: string | undefined): Cut {
 
 /** Действие договора session.call → метод query() и ответ SDK в форме договора. reload — последовательность: её ведёт сам вход act.
  *  Ответ читается осторожно (?.): чего в нём нет, называет сверка с формой — именем поля. */
-const ACTIONS: Record<Exclude<SdkMethod, "reload" | "compact">, [sdk: string, reply: (r: any) => unknown]> = {
+const ACTIONS: Record<Exclude<SdkMethod, "reload" | "compact" | "restart">, [sdk: string, reply: (r: any) => unknown]> = {
   interrupt: ["interrupt", () => ({})],
   mcpToggle: ["toggleMcpServer", () => ({})],
   mcpReconnect: ["reconnectMcpServer", () => ({})],
@@ -437,6 +437,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
             if (typeof q[name] !== "function") throw new Refusal("not_supported", `Claude не умеет ${name}`);
             return q[name](...a);
           };
+          // перезапуск — просьба ядру Host, до движка она не доходит
+          if (method === "restart") throw new Refusal("not_supported", "перезапуск ведёт ядро Host");
           if (method === "reload") {
             // скилы и агенты с диска, затем внешние серверы плагинов: перечитывание запущенные серверы не трогает
             const { mcpServers = [] } = ((await run("reloadPlugins")) ?? {}) as { mcpServers?: Array<{ name: string; status: string }> };

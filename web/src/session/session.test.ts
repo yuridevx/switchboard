@@ -336,10 +336,10 @@ describe("мок отвечает в формах Host", () => {
     await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "y", cwd: "~/projects/duo" } })).rejects.toMatchObject({ word: "key_required" });
     await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "y", cwd: "~/projects/duo", key: "claude" } })).rejects.toMatchObject({ word: "model_required" });
   });
-  it("действия над сессией: ответ мока по каждому из 17 методов — в форме договора", async () => {
+  it("действия над сессией: ответ мока по каждому из 18 методов — в форме договора", async () => {
     const api = createApi(quiet().transport);
     const args: Partial<Record<SdkMethod, unknown>> = { taskOutput: ["t1"], tasks: ["t1"], taskStop: ["t1"], mcpToggle: ["sentry", true], mcpReconnect: ["sentry"], mcpAuthenticate: ["github"], sideQuestion: ["а тесты?"] };
-    expect(SDK_METHODS).toHaveLength(17);
+    expect(SDK_METHODS).toHaveLength(18);
     for (const method of SDK_METHODS) expect(CALL_REPLY[method].safeParse(await callSession(api, "site@laptop", method, args[method])).error?.issues, method).toBeUndefined();
     expect(CALL_REPLY.taskOutput.safeParse({ output: "x", total_bytes: 1 }).success).toBe(false);
   });

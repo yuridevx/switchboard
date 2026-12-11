@@ -122,6 +122,19 @@ describe("ввод", () => {
 });
 
 describe("разговор на моке", () => {
+  // чьё: дизайн «непрерываемый флот», секция «Перезапуск — просьба, и она ждёт тишины» (слово владельца 11 дек.)
+  it("кнопка «Перезапустить» шлёт просьбу, а не остановку и запуск: сессия посреди хода работает дальше, у кнопки знак ожидания", async () => {
+    page(<Conversation callsign="site@laptop" />);
+    const button = await screen.findByRole("button", { name: "Перезапустить сессию" });
+    expect(button.querySelector(".after-turn")).toBeNull();
+    fireEvent.click(button);
+    await waitFor(() => expect(mock.state.sessions["site@laptop"].later).toEqual(["restart"]));
+    expect(mock.state.sessions["site@laptop"].state).toBe("busy");
+    // строка сессии дошла до страницы кадром картины: знак — из неё
+    useFleet.getState().apply({ type: "roster.delta", rev: Date.now(), sessions: [{ callsign: "site@laptop", row: mock.state.sessions["site@laptop"] }] } as never);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Перезапустить сессию" }).querySelector(".after-turn")).toBeTruthy());
+  });
+
   it("лента, действующая модель в шапке, список дел и своё сообщение со статусом «в очереди» и отменой", async () => {
     page(<Conversation callsign="site@laptop" />);
     await waitFor(() => expect(screen.getByText(/Шапка больше не ломается/)).toBeTruthy());
