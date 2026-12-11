@@ -23,7 +23,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyFrame, emptyPicture, httpTransport, isRecord, newId, visible } from "@sb/protocol";
+import { applyFrame, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
 import { dev, fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
 import { appendSteps, UNKNOWN } from "./steps.mjs";
@@ -267,10 +267,25 @@ export function kit(o) {
   }
   /** Запрос флоту: результат или отказ словом. */
   async function must(type, fields) {
-    const r = await call(type, fields);
-    if (!r.ok) throw new Refused(typeof type === "string" ? type : type.name, r.error, r.why);
-    return r.result;
+    for (;;) {
+      const r = await call(type, fields);
+      if (r.ok) return r.result;
+      const machine = r.error === "offline" && typeof fields?.to === "string" ? machineOf(fields.to) : null;
+      if (!machine) throw new Refused(typeof type === "string" ? type : type.name, r.error, r.why);
+      // связь машины с флотом оборвалась: адресат запроса не получил. Машина переподключается сама — ждём её связь в картине флота
+      // и шлём запрос заново; не вернулась — красный называет это ожидание
+      // кто из двоих не на связи, называет причина отказа: запрос машине исполняет её Host либо Keeper, и адрес этого не говорит
+      const part = String(r.why).startsWith("Keeper") ? "keeper" : "online";
+      await wait(`${r.why ?? "адресат не на связи"}: связь в картине флота`, async () => (await machineRow(machine))?.[part]);
+    }
   }
+  /** Строка машины в картине флота; человек проверки не на связи — запросом. */
+  const machineRow = async (name) => {
+    if (link) return picture.machines[name];
+    const r = await call("fleet.list", { machine: name });
+    if (!r.ok) throw new Refused("fleet.list", r.error, r.why);
+    return r.result.machines.find((m) => m.name === name);
+  };
 
   /** Запрос мимо флота (сервер инструментов, хранилище по ссылке, двойник службы): тот же fetch, предел — остаток бюджета. */
   const get = (url, init) => within((o.fetch ?? fetch)(url, init), `ответ ${String(url).split("?")[0]}`);
