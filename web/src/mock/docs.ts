@@ -14,6 +14,7 @@ import { DOCS_SITE, type DocsFixed, type DocsLine, type DocsSkill, LINE_MAX, HEL
 import { done, type Ev, got, reply, say as said, text, uid, use } from "./convo.ts";
 import { BOT_DRAWN, BOT_KINDS, BOT_PICS, BOT_PLACES, BOT_REDRAW, BOT_TAG_DEFS, SB_FREE, SB_KINDS, SB_PLACES, SB_REFS, SB_TAG_DEFS, VIEW, YOU, botFree, botRefs, botRows, botParts, freeOf, rulesId, rulesRow, sbRows, sbParts, type Seed } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
+import { ARENA_WORDS, WORKSHOP_PROJECT } from "./workshop.ts";
 
 type H = Record<string, (f: any) => unknown>;
 type Step = () => Ev[];
@@ -41,6 +42,8 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
   const fresh = () => ({ log: [], vers: {}, thens: {}, notes: [], pics: new Set<string>() });
   const sites: Record<string, Site> = {
     bot: { ...fresh(), rows: bot, places: BOT_PLACES, tags: BOT_TAG_DEFS, parts: botParts(c.T, bot), said: botFree(bot), refs: botRefs(bot), kinds: BOT_KINDS, by: "show@server", redraw: { ...BOT_REDRAW }, commit: "083fb20", pics: new Set(BOT_DRAWN) },
+    // проект под мастерской: словарь — из её определения, документы — правила мест
+    [WORKSHOP_PROJECT]: { ...fresh(), rows: [rulesRow(WORKSHOP_PROJECT, "", "", c.T - 9 * 24 * HOUR), ...ARENA_WORDS.places.map((g, i) => rulesRow(WORKSHOP_PROJECT, g.path, g.title, c.T - (8 - i) * 24 * HOUR))], places: ARENA_WORDS.places, tags: ARENA_WORDS.tags, parts: [], said: {}, refs: [], kinds: ARENA_WORDS.kinds, by: "move-owner@server", redraw: {}, commit: "4c1e9ab" },
     sb: { ...fresh(), rows: sb, places: SB_PLACES, tags: SB_TAG_DEFS, parts: sbParts(c.T, sb), said: { ...SB_FREE }, refs: [...SB_REFS], kinds: SB_KINDS, by: "show@laptop", redraw: {}, commit: "32a02bc" },
   };
   const site = (name: unknown) => {
@@ -412,6 +415,8 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
       },
       // реестр проекта целиком — его берёт экран
       "doc.book": (f) => {
+        // как у службы: проект без документов отвечает пустым реестром, а не отказом
+        if (!sites[String(f.project)] && c.projects.some((p) => p.id === f.project)) return { docs: [], parts: [], refs: [] };
         const s = project(String(f.project));
         return { docs: s.rows.map((r) => shown(s, r)), parts: s.parts.map(plain), refs: s.refs };
       },
@@ -439,6 +444,7 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
         return { prompt: promptOf(s, tags), skills: skillsOf(s), index: linesOf(s, name, tags), unknown: asked.filter((t) => !tags.includes(t)) };
       },
       "doc.log": (f) => {
+        if (!sites[String(f.project)] && c.projects.some((p) => p.id === f.project)) return { log: [], line: 0 };
         const s = project(f.project), at = f.place as string | undefined;
         // номер строки журнала — её место по порядку записи: «после строки N» — всё, что записано позже
         const mine = s.log.slice(Number(f.after ?? 0)).filter((e) => (f.doc ? e.doc === f.doc : at === undefined || under(at, s.rows.find((r) => r.id === e.doc)?.place ?? "")));

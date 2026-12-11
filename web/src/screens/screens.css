@@ -914,6 +914,8 @@ button.lwhere:hover { color: var(--mantine-color-text); }
   .drow-b { align-self: end; }
   .drow .vmeta { grid-column: 2; align-self: start; justify-content: flex-start; max-width: none; }
   .drow .fwhen { margin-left: auto; min-width: 0; }
+  /* структура убрана: её кнопка стоит в углу поверх шапки места — первая строка шапки уступает ей место */
+  .tspace.notree .thead > :first-child { padding-left: 34px; }
   .egroup { grid-template-columns: minmax(0, 1fr) auto; }
   .egroup > .etiles { grid-column: 1 / -1; }
 }
