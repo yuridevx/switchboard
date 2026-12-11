@@ -106,12 +106,14 @@ export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { sess
   return who ? { who, words: r.text } : null;
 }
 
+/** Что делать при отказе сверки слова тому, кто нёс его закреплённому — документу или записи памяти. */
+export const FIXED_HINT = "Закреплённое меняет его слово: предложи замену — она будет ждать слова";
 /** Слово человека по ссылке на его сообщение — одна сверка на флот: сессия ссылки стоит в проекте project, и запись её разговора
- *  с этим номером есть в истории. Кто и что сказал — из записи, а не из вызова. Не сошлось — отказ no_word. */
-export async function cited(c: { env: Env; fetch: typeof fetch; fleet: string }, sessions: Array<{ callsign: string; spec: { project?: string | null } }>, project: string, at: { session: string; id: string }): Promise<{ who: string; words: string }> {
-  if (sessions.find((s) => s.callsign === at.session)?.spec.project !== project) throw new Refusal("no_word", `сессии ${at.session} в этом проекте нет: слово человека принимается из разговора сессии того же проекта. Предложи замену — она будет ждать слова`);
+ *  с этим номером есть в истории. Кто и что сказал — из записи, а не из вызова. Не сошлось — отказ no_word: что не сошлось и hint. */
+export async function cited(c: { env: Env; fetch: typeof fetch; fleet: string }, sessions: Array<{ callsign: string; spec: { project?: string | null } }>, project: string, at: { session: string; id: string }, /** что делать спросившему при отказе — у каждого своё: документу — предложить замену, тикету — своя строка */ hint: string): Promise<{ who: string; words: string }> {
+  if (sessions.find((s) => s.callsign === at.session)?.spec.project !== project) throw new Refusal("no_word", `сессии ${at.session} в этом проекте нет: слово человека принимается из разговора сессии того же проекта. ${hint}`);
   const said = await spoken(c.env, c.fetch, c.fleet, at);
-  if (!said) throw new Refusal("no_word", `в истории флота нет сообщения человека с номером ${at.id} в разговоре сессии ${at.session}: закреплённое меняет его слово. Предложи замену — она будет ждать слова`);
+  if (!said) throw new Refusal("no_word", `в истории флота нет сообщения человека с номером ${at.id} в разговоре сессии ${at.session}. ${hint}`);
   return said;
 }
 
@@ -313,7 +315,7 @@ export const analytics: Module = {
       }
     }),
 
-    handle(talkWord, async (i, ctx) => cited(ctx, await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии"), i.project, i.at)),
+    handle(talkWord, async (i, ctx) => cited(ctx, await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии"), i.project, i.at, FIXED_HINT)),
 
     /** Каталог разговоров и поиск слов по ним — из истории. Слово ищется в тексте записей; у найденного разговора — первая запись со словом. */
     handle(talkFind, async (i, ctx) => {

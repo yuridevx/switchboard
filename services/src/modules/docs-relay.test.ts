@@ -65,7 +65,7 @@ describe("документы: слово человека по ссылке на
     const s = await fleet();
     expect(await put(s, HTML, { words: "уворот" })).toMatchObject({ ok: true });
     for (const at of [{ session: LEAD, id: "m-none" }, { session: LEAD, id: "m-peer" }, { session: FAR, id: "m-far" }, { session: "gone@laptop", id: "m-yes" }])
-      expect(await put(s, HTML, { yes: ["p1"], word: at })).toMatchObject({ ok: false, error: "no_word" });
+      expect(await put(s, HTML, { yes: ["p1"], word: at })).toMatchObject({ ok: false, error: "no_word", why: expect.stringContaining("предложи замену — она будет ждать слова") });
     // said рядом со ссылкой её не подменяет: запись не найдена — отказ
     expect(await put(s, HTML, { yes: ["p1"], word: { session: LEAD, id: "m-none" }, said: { who: YURI, words: "да" } })).toMatchObject({ ok: false, error: "no_word" });
     expect((await parts(s)).find((p) => p.id === "p1")).toMatchObject({ state: "ask" });

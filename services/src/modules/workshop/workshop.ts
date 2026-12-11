@@ -1019,7 +1019,7 @@ export const workshop: Module = {
       const noted = (notes: Note[]) => (notes.length ? { notes } : {});
 
       // слово человека: кто и что сказал — из записи истории флота по ссылке на сообщение, а не из вызова; строка встаёт от его имени
-      const said = i.word ? await cited(ctx, sessions, project, i.word) : null;
+      const said = i.word ? await cited(ctx, sessions, project, i.word, "Строку от имени человека в тикет пишет только его сообщение: перечитай номер в разговоре либо допиши пересказ своей строкой (line)") : null;
       const spoke = said ? { by: said.who, text: `${said.words} (сообщение ${i.word!.id} в разговоре ${i.word!.session})` } : null;
 
       if (i.do === "post") {
