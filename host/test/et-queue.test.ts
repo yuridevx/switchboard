@@ -388,6 +388,35 @@ describe("очередь сессии: отпечаток запуска", () =>
     expect(st.holders.spawns[1]!.cwd).toBe(dir);
   });
 
+  // чьё: слово владельца 11 дек. — перезапуск после хода убил фоновых агентов сессии: «критикал баг»
+  it("ход кончился, а фоновый агент ещё работает: перезапуск после хода ждёт его конца", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    const dir = join(st.dir, "other");
+    mkdirSync(dir);
+    await busy(st);
+    proc.send({ type: "system", subtype: "task_started", task_id: "b1", description: "разбор", task_type: "local_agent", is_backgrounded: true });
+    expect((await st.request("session.update", { to: CS, patch: { cwd: dir } }, PULT)).result).toEqual({ now: [], later: ["cwd"] });
+    endTurn(st);
+    await until(() => s.state === "idle", "ход кончился");
+    await proc.settle();
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.op]).toEqual([1, true, "restart"]);
+    proc.send({ type: "system", subtype: "task_notification", task_id: "b1", status: "completed", summary: "готово" });
+    await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск после конца агента");
+    expect(logged(st, "restart")).toHaveLength(1);
+  });
+
+  // чьё: находка 11 дек. (прод) — правка набора давала два перезапуска с разницей 2–4 с: просьбу хозяина ключа и отложенную операцию правки
+  it("хозяин ключа просит перезапуск при правке: у свободной сессии перезапуск один", async () => {
+    const mod: Module = { name: "own", spec: { backup: () => {} }, applied: (s, keys) => void (keys.includes("backup") && void s.restart()) };
+    const st = keep(await stand({ modules: [mod] }));
+    const { s } = await st.open("site");
+    expect(await st.request("session.update", { to: CS, patch: { backup: true } }, PULT)).toMatchObject({ ok: true });
+    await until(() => st.holders.spawns.length === 2 && s.state === "idle" && !s.rec.after, "перезапуск прошёл");
+    await st.proc(CS).settle();
+    expect([st.holders.spawns.length, logged(st, "restart").length, s.rec.after]).toEqual([2, 1, undefined]);
+  });
+
   it("подключение застало ход, а набор запуска другой: перезапуск ждёт конца хода", async () => {
     const mod = (home: string): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: home } }) });
     const first = keep(await stand({ modules: [mod("/opt/tool-1")] }));
