@@ -451,7 +451,8 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
   return { board, own: more(own), numbers, marks: [...marks, mark(key)], claim };
 }
 
-/** Чего ждёт каждый из взятых тикетов: его открытые ссылки — запрос на слияние без исхода, открытый тикет. Одно правило и такту
+/** Чего ждёт каждый из взятых тикетов: его открытые ссылки — запрос на слияние без исхода, открытый тикет и число книги: тикет числа
+ *  закрывает книга, когда число в цели, — пока он открыт, он ждёт её снимка. Одно правило и такту
  *  («держишь, и он ничего не ждёт»), и панели («чего ждёт»). Ответ — ссылки по номеру тикета. */
 async function waiting(d: Db, project: string, held: { n: number; links: string }[]): Promise<Map<number, string[]>> {
   if (!held.length) return new Map();
@@ -463,7 +464,7 @@ async function waiting(d: Db, project: string, held: { n: number; links: string 
   const alive = new Set((open as unknown as { n: number }[]).map((t) => idOf(project, t.n)));
   return new Map(held.map((t) => [t.n, (JSON.parse(t.links) as string[]).filter((l) => {
     const pr = prOf(l);
-    return pr ? !decided.has(`${t.n} ${pr}`) : alive.has(l) && l !== idOf(project, t.n);
+    return pr ? !decided.has(`${t.n} ${pr}`) : l.startsWith(numberLink("")) || (alive.has(l) && l !== idOf(project, t.n));
   })]));
 }
 
