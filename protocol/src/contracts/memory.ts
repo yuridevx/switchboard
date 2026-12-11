@@ -72,13 +72,13 @@ export const memoryBook = request("memory.book", {
  *  commit — нынешний коммит ветки; more — сколько коммитов постарше не вошло. */
 export const memoryLog = request("memory.log", {
   owner: "host-memory", target: "machine", reads: true,
-  input: z.object({ to: MachineAddr, project: z.string().min(1), record: z.string().optional(), place: z.string().optional(), shared: z.boolean().optional(), after: z.string().regex(/^[0-9a-f]{40}$/, "after — полный номер коммита: 40 знаков hex").optional() }),
+  input: z.object({ to: MachineAddr, project: z.string().min(1), record: z.string().min(1).optional(), place: z.string().min(1).optional(), shared: z.boolean().optional(), after: z.string().regex(/^[0-9a-f]{40}$/, "after — полный номер коммита: 40 знаков hex").optional() }),
   output: z.object({ log: z.array(LogEntry.extend({ shared: z.boolean().optional() })), commit: z.string(), more: z.number().int().positive().optional() }),
 });
 
 /** Поиск по тексту записей памяти на ветке клона: pattern — регулярное выражение JavaScript, регистр не различается (как у doc.grep).
  *  mode: lines — строки файла парой «номер, текст» (по умолчанию), docs — только записи с числом совпавших строк. more — ответ
- *  упёрся в предел: сколько записей и строк не вошло. Отказ: bad_pattern — шаблон не разобран. */
+ *  упёрся в предел: сколько записей и строк не вошло. Отказ: bad_pattern — шаблон не разобран или не уложился в предел времени поиска. */
 export const memoryGrep = request("memory.grep", {
   owner: "host-memory", target: "machine", reads: true,
   input: z.object({ to: MachineAddr, project: z.string().min(1), pattern: z.string().min(1), mode: z.enum(["lines", "docs"]).optional() }),
