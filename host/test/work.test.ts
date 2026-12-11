@@ -759,4 +759,23 @@ describe("дать работу сессии", () => {
     await st.turn("coder@laptop");
     expect(p.inputs).toHaveLength(2);
   });
+
+  // чьё: находка совета о выкладке (тикет pmx6r0757-826): сессию вне ролей будят без документа — остановленную и убранную побудка не поднимает
+  it("побудка без документа: живой сессии — ввод; остановленной — отказ stopped, она остаётся остановленной; сессии нет — отказ no_session, не открыта", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "workshop" }] });
+    const wake = (name: string, spec?: object) => st!.request("role.wake", { to: "@laptop", name, ...(spec ? { spec } : {}), text: "— запрос слит" }, ".workshop");
+    expect(await wake("design", { name: "design", cwd: join(st.dir, "site"), project: "site" })).toMatchObject({ ok: true });
+    const p = st.proc("design@laptop");
+    await until(() => p.inputs.length === 1, "побудка во вводе");
+    await st.turn("design@laptop");
+    expect(await wake("design")).toMatchObject({ ok: true, result: { callsign: "design@laptop" } });
+    await until(() => p.inputs.length === 2, "побудка без документа во вводе");
+    await st.turn("design@laptop");
+    expect((await st.request("session.stop", { to: "design@laptop" })).ok).toBe(true);
+    expect(await wake("design")).toMatchObject({ ok: false, error: "stopped", why: "design@laptop остановлена: побудка её не поднимает" });
+    expect(st.kernel.sessions.get("design@laptop")!.state).toBe("stopped");
+    expect(await wake("ghost")).toMatchObject({ ok: false, error: "no_session" });
+    expect(st.kernel.sessions.has("ghost@laptop")).toBe(false);
+  });
 });
