@@ -494,6 +494,18 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`держишь ${id} «Свести ветку в ствол», и он ничего не ждёт`)] }]);
   });
 
+  // чьё: находка совета о выкладке на прод 11 дек. — событие приходит раз: ссылка, положенная после него, держала тикет вечно
+  it("событие ожидания пришло раньше ссылки: тикет, в который ссылку положили потом, его не ждёт; ссылку на другую метку ждёт", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
+    await hook(s, url, { text: "сведено в ствол", links: ["wait:land-1"] });
+    const id = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: ["wait:land-1", "wait:land-2"] });
+    const waits = ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);
+    expect(waits).toEqual([[id, ["wait:land-2"]]]);
+  });
+
   // чьё: стоп члена совета о выкладке на прод 11 дек. — слияние дубля переносило ссылки без их фактов: основной тикет ждал событие, которого второй раз не будет
   it("слияние дубля переносит факты его ссылок: основной тикет не ждёт события, которое у дубля уже пришло, и запроса, который у дубля уже слит", async () => {
     const { s } = await shop();

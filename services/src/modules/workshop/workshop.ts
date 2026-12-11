@@ -25,7 +25,7 @@
 // «давно не отвечал» нет: держателей сверяет с картиной каждое чтение досок, действие, такт и панель. Остановленная сессия тикет держит;
 // работник, которого остановило применение определения (роль убрана, лишний по числу), — нет: его тикеты свободны сразу.
 // Панель работы — вид: работники ролей из картины флота и тикеты с досок, сложенные в момент чтения; своей таблицы у неё нет.
-// Схему существующих таблиц (def, tickets, lines, facts, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
+// Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
   boardDo, boardGet, CALL_MS, canReach, checkLink, checkRun, errFields, fill, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
@@ -69,6 +69,8 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS lines_n ON lines (n)",
   // исход запроса на слияние из ссылки тикета: merged — слит, closed — закрыт без слияния. Запрос с исходом тикет больше не ждёт
   "CREATE TABLE IF NOT EXISTS facts (n INTEGER NOT NULL, link TEXT NOT NULL, word TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (n, link))",
+  // пришедшие события ссылок-ожиданий (wait:метка) — у проекта, а не у тикета: ссылку на уже пришедшее событие тикет не ждёт
+  "CREATE TABLE IF NOT EXISTS came (link TEXT PRIMARY KEY, at INTEGER NOT NULL)",
   // что уже сказано побудкой: who — роль (новое на её досках) или позывной работника (строки его тикетов); line и ticket — номер последней
   // строки хронологии и последнего тикета, вошедших в сводку
   "CREATE TABLE IF NOT EXISTS seen (who TEXT PRIMARY KEY, line INTEGER NOT NULL, ticket INTEGER NOT NULL)",
@@ -469,15 +471,17 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
  *  («держишь, и он ничего не ждёт»), и панели («чего ждёт»). Ответ — ссылки по номеру тикета. */
 async function waiting(d: Db, project: string, held: { n: number; links: string }[]): Promise<Map<number, string[]>> {
   if (!held.length) return new Map();
-  const [facts, open] = await d.batch([
+  const [facts, open, events] = await d.batch([
     [`SELECT n, link FROM facts WHERE n IN (${held.map(() => "?").join(", ")})`, ...held.map((t) => t.n)],
     ["SELECT n FROM tickets WHERE state <> 'closed'"],
+    ["SELECT link FROM came"],
   ]);
+  const came = new Set((events as unknown as { link: string }[]).map((e) => e.link));
   const decided = new Set((facts as unknown as { n: number; link: string }[]).map((f) => `${f.n} ${f.link}`));
   const alive = new Set((open as unknown as { n: number }[]).map((t) => idOf(project, t.n)));
   return new Map(held.map((t) => [t.n, (JSON.parse(t.links) as string[]).filter((l) => {
     const pr = prOf(l);
-    return pr || l.startsWith(waitLink("")) ? !decided.has(`${t.n} ${pr ?? l}`) : l.startsWith(numberLink("")) || (alive.has(l) && l !== idOf(project, t.n));
+    return pr ? !decided.has(`${t.n} ${pr}`) : l.startsWith(waitLink("")) ? !came.has(l) : l.startsWith(numberLink("")) || (alive.has(l) && l !== idOf(project, t.n));
   })]));
 }
 
@@ -691,7 +695,11 @@ async function linked(env: Env, w: Outside, fleet: string, project: string, def:
   const d = db(env, fleet, project), now = Date.now(), by = o.by ?? WORKSHOP;
   const refs = new Set(o.links.map((l) => prOf(l) ?? l));
   const hit = (await d.all<Pick<Stored, "n" | "board" | "state" | "holder" | "links" | "urgent">>("SELECT n, board, state, holder, links, urgent FROM tickets WHERE state <> 'closed' AND links <> '[]'"))
-    .flatMap((t) => { const got = (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)); return got.slice(0, 1).map((link) => ({ ...t, link, came: got.filter((l) => l.startsWith(waitLink(""))) })); });
+    .flatMap((t) => { const got = (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)); return got.slice(0, 1).map((link) => ({ ...t, link })); });
+  // событие со ссылкой-ожиданием — её исход: тикет с ней больше не ждёт, и тот, куда её положат позже, тоже — второго события не будет.
+  // Основанием «сделано» оно не служит
+  const marks = [...refs].filter((l) => l.startsWith(waitLink("")));
+  if (marks.length) await d.batch(marks.map((l): Op => ["INSERT INTO came (link, at) VALUES (?1, ?2) ON CONFLICT (link) DO UPDATE SET at = ?2", l, now]));
   if (!hit.length) return [];
   // чего тикет ждёт помимо этой ссылки: её исход ложится ниже тем же пакетом
   const waits = o.word === "merged" ? await waiting(d, project, hit) : null;
@@ -704,8 +712,6 @@ async function linked(env: Env, w: Outside, fleet: string, project: string, def:
     ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, 1)", t.n, now, by, textOf(t)],
     ["UPDATE tickets SET moved = ?, rev = ? WHERE n = ?", now, newId("w"), t.n],
     ...(o.word ? [["INSERT INTO facts (n, link, word, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (n, link) DO UPDATE SET word = ?3, at = ?4", t.n, t.link, o.word, now] as Op] : []),
-    // событие со ссылкой-ожиданием — её исход: тикет его больше не ждёт. Основанием «сделано» этот факт не служит
-    ...t.came.map((l): Op => ["INSERT INTO facts (n, link, word, at) VALUES (?1, ?2, 'came', ?3) ON CONFLICT (n, link) DO UPDATE SET word = 'came', at = ?3", t.n, l, now]),
   ]));
   for (const t of hit)
     await history(env, w, fleet, { msg: "ticket", kind: "fact", who: by, text: textOf(t), data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}), ...hot(t) } });
@@ -1051,8 +1057,7 @@ export const workshop: Module = {
             [`UPDATE tickets SET machine = ?, links = ?, moved = ?, rev = ? WHERE n = ? AND ${done}`, [target.machine, was.machine, i.machine].filter(Boolean).join("\n"),
               JSON.stringify([...new Set([...(JSON.parse(target.links) as string[]), ...(JSON.parse(was.links) as string[]), ...(i.links ?? [])])]), now, rev, target.n, ...mark],
             [`INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, 1 WHERE ${done}`, target.n, now, me.addr, `слит ${id} «${was.title}» — ${i.line}`, ...mark],
-            // факты ссылок дубля — исход запроса, пришедшее событие — переезжают со ссылками: иначе тикет ждал бы уже пришедшее, а второго
-            // события скрипта не будет. Факт, который у основного тикета по этой ссылке уже есть, остаётся его
+            // факты ссылок дубля — исход запроса — переезжают со ссылками: иначе тикет ждал бы уже слитый запрос. Факт, который у основного тикета по этой ссылке уже есть, остаётся его
             [`INSERT OR IGNORE INTO facts (n, link, word, at) SELECT ?, link, word, at FROM facts WHERE n = ? AND ${done}`, target.n, was.n, ...mark],
           );
           sys(`слил с ${into}`);
