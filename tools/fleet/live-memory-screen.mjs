@@ -22,8 +22,13 @@ await check(async (t) => {
   let page, writer;
   const shot = (name) => page.screenshot({ path: path.join(t.shots(), name + ".png") });
   const frame = () => page.frameLocator('iframe[name="sb-doc"]');
-  const told = (why, fits = () => true) => t.wait(`строка журнала «память: ${why}» о ${writer.callsign}`, async () =>
-    (await t.must("machine.journal", { to: "@" + writer.machine, session: writer.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.why === why && fits(l)));
+  // предупреждение памяти о сессии — сбой её операции: строки, которую ждём, после него не будет. Шаг красный сразу, с его текстом
+  const told = (why, fits = () => true) => t.wait(`строка журнала «память: ${why}» о ${writer.callsign}`, async () => {
+    const lines = (await t.must("machine.journal", { to: "@" + writer.machine, session: writer.callsign, limit: 200 })).lines.filter((l) => l.msg === "memory");
+    const got = lines.find((l) => l.why === why && fits(l)), bad = lines.find((l) => l.level === "warn");
+    if (!got && bad) throw new Failed(`память предупредила вместо «${why}»: ${bad.word ? `${bad.word} — ` : ""}${bad.why}`);
+    return got;
+  });
   const inBook = async () => (await t.must("memory.project.book", { project: PROJECT })).parts.find((p) => p.id === part);
 
   await t.step("сессия на памяти проекта кладёт в запись секцию, которая ждёт слова, — реестр памяти у службы называет её", async () => {
