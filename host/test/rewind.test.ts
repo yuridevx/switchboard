@@ -96,7 +96,7 @@ describe("откат разговора", () => {
     expect((st.sdk.last(CS)!.options as any).resumeSessionAt).toBe("a1");
     st.proc(CS).send(bot("a9", "продолжаю"));
     await until(() => s.rec.upto === undefined, "обрезка снята");
-    await s.restart();
+    await s.restart(PULT);
     expect((st.sdk.last(CS)!.options as any).resumeSessionAt).toBeUndefined();
   });
 

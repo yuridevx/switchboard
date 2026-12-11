@@ -350,7 +350,7 @@ describe("ключ, проект и копия", () => {
     expect(await st!.request("session.update", { to: CS, patch: { memory: false } }, PULT)).toMatchObject({ ok: true, result: { later: ["memory"] } });
     await st!.proc(CS).settle();
     expect([st!.holders.spawns.length, session().rec.after, session().rec.waits, existsSync(join(dir, "site", "memory", "ports.md"))]).toEqual([spawns, undefined, ["memory"], true]);
-    await session().restart();
+    await session().restart(PULT);
     await until(() => told("copy_removed").length === 1, "копия убрана");
     expect([st!.holders.spawns.length, session().rec.waits, existsSync(dir), st!.stored("host-memory").sessions[CS]]).toEqual([spawns + 1, undefined, false, undefined]);
   });

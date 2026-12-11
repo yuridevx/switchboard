@@ -168,7 +168,7 @@ describe("движок agy", () => {
     first.end();
     await until(() => s.state === "idle", "ход кончился");
     expect([st!.holders.spawns.length, s.rec.waits]).toEqual([1, ["mode"]]);
-    await s.restart();
+    await s.restart(PULT);
     const second = st!.agy(CS);
     expect(second.args).not.toContain("--dangerously-skip-permissions");
     expect(second.requests.map((x) => x.method)).toEqual(["initialize", "session/resume", "session/set_model"]);
