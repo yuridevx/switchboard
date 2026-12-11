@@ -505,6 +505,20 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`держишь ${id} «Свести ветку в ствол», и он ничего не ждёт`)] }]);
   });
 
+  // чьё: факт 11 дек. — тикет сверки ссылался на три куска, куски — на него: слитый кусок «сделано» не закрывался («тикет ждёт»)
+  it("тикеты со ссылками друг на друга друг друга не ждут: кусок со слитым запросом закрыт «сделано»; открытый тикет из ссылок без обратной ссылки держит", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const parent = await post(s, "coder@laptop", "Сверка: код отстал от секций"), other = await post(s, "coder@laptop", "Другое дело");
+    const piece = await post(s, "coder@laptop", "Кусок сверки", { links: [parent, other, "team/site#41"] });
+    await act(s, "coder@laptop", { do: "add", ticket: parent, links: [piece] });
+    await act(s, "coder@laptop", { do: "take", ticket: piece });
+    expect(await github(s, 41, true)).toBe(200);
+    expect(await act(s, "coder@laptop", { do: "close", ticket: piece, outcome: "done" })).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining(`тикет ждёт ${other}:`) });
+    await act(s, "coder@laptop", { do: "close", ticket: other, outcome: "dropped", line: "не нужно" });
+    expect(await act(s, "coder@laptop", { do: "close", ticket: piece, outcome: "done" })).toMatchObject({ ok: true, result: { state: "closed" } });
+  });
+
   // чьё: находка совета о выкладке на прод 11 дек. — событие приходит раз: ссылка, положенная после него, держала тикет вечно
   it("событие ожидания пришло раньше ссылки: тикет, в который ссылку положили потом, его не ждёт; ссылку на другую метку ждёт", async () => {
     const { s } = await shop();
