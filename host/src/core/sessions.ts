@@ -135,6 +135,9 @@ export function coreModule(k: Kernel): CoreModule {
   async function openFrom(ask: OpenSource, spec: Partial<Spec>, o: { dry?: boolean; mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> }, ctx: Ctx): Promise<{ callsign: string } | { check: OpenCheck }> {
     if (!ask.session && !ask.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
     const src = ask.session ? k.sessions.get(ask.session) : [...k.sessions.values()].find((x) => x.rec.talk === ask.talk);
+    // место в разговоре источника, до которого взята копия: без названного — его последняя запись сейчас. Отметка копии несёт его всегда:
+    // лента копии читает прошлое из разговора источника до этого места, а что источник сказал позже — не её прошлое
+    const taken = ask.upto ?? (src?.rec.talk ? src.rec.seq : undefined);
     // другой харнес памяти прежнего не читает: сессия начинает свой разговор, прошлое идёт вложением в первый ход
     if (src && !ask.point && !ask.move && k.engine({ ...src.rec.spec, ...spec }) !== k.engine(src.rec.spec)) {
       if (o.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
@@ -142,7 +145,7 @@ export function coreModule(k: Kernel): CoreModule {
       const { name, wing: _wing, parent: _parent, title: _title, ...same } = src.rec.spec;
       const other = await k.open({ ...same, ...spec, name: spec.name ?? name } as Spec, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}), ...(text ? { history: text } : {}),
-        opened: { way: "history", was: src.harness, ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(ask.upto !== undefined ? { upto: ask.upto } : {}) },
+        opened: { way: "history", was: src.harness, ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(taken !== undefined ? { upto: taken } : {}) },
       });
       return { callsign: other.callsign };
     }
@@ -155,7 +158,7 @@ export function coreModule(k: Kernel): CoreModule {
       const copy = await k.open({ ...same, ...spec, name: spec.name ?? name } as Spec, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}),
         memory: { id: src.rec.sessionId, copy: true, ...(upto ? { upto } : {}) },
-        opened: { way: "own", ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(ask.upto !== undefined ? { upto: ask.upto } : {}) },
+        opened: { way: "own", ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(taken !== undefined ? { upto: taken } : {}) },
       });
       return { callsign: copy.callsign };
     }
