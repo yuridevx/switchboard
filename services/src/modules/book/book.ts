@@ -19,7 +19,7 @@ import { line as historyLine } from "../analytics/contract.ts";
 import { list as timers, drop, on, set } from "../clock/contract.ts";
 import { file } from "../github/contract.ts";
 import { password } from "../keys/contract.ts";
-import { byLink, definition, MEASURES, numberSaid, onApply, post, settle } from "../workshop/contract.ts";
+import { byLink, definition, leads, MEASURES, numberSaid, onApply, post, settle } from "../workshop/contract.ts";
 
 const NAME = "book";
 /** Вид правила часов: срок меры числа. */
@@ -96,6 +96,8 @@ const shown = (v: number) => String(Number(v.toPrecision(6)));
 // повторит переход
 on(PASS, async (env, fleet, input, w) => {
   const { project, number: name } = input as { project: string; number: string };
+  // проект вернулся на фабрику: мастерская его не ведёт — проход тихий, без меры, тикета и побудки
+  if (!(await leads(w, fleet, project))) return w.log.warn("проход числа пропущен: проект ведёт не мастерская", { module: NAME, fleet, project, number: name });
   let a: Awaited<ReturnType<typeof definition>>;
   try {
     a = await definition(env, fleet, project);

@@ -118,6 +118,19 @@ describe("книга метрик", () => {
     expect((await board(s)).closed).toEqual({ done: 1 });
   });
 
+  it("проект переключён на мастерскую и обратно на фабрику: проход числа тихий — ни запроса меры, ни снимка, ни тикета", async () => {
+    const { s, base } = await shop();
+    let asked = 0;
+    base.answer = () => (asked++, rows([8.6, 43, 5]));
+    await apply(s);
+    s.state.projects = s.state.projects.map((p) => ({ ...p, system: "factory" as const }));
+    expect(await fire(s.env, s.fleet, outside(s), Date.now() + STEP + 1000)).toBe(1);
+    expect(asked).toBe(0);
+    s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as const }));
+    expect((await number(s)).at).toBeUndefined();
+    expect((await board(s)).tickets).toHaveLength(0);
+  });
+
   it("тикет со ссылкой на число закрывает книга, когда число в цели; «0 из 0» — «рано», а не успех", async () => {
     const { s, base } = await shop();
     // мера не набрала фактов: строк нет
