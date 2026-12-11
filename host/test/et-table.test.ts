@@ -169,7 +169,7 @@ describe("эталон таблицы переходов сессии (чьё: �
         else if (event === "remove") reply = ask("session.remove");
         else if (event === "rewind") reply = ask("session.rewind", { upto: "h2" });
         else if (event === "edit") reply = ask("session.update", { patch: { cwd: dir } });
-        else if (event === "restart") void st.kernel.sessions.get(CS)!.restart().catch(() => {});
+        else if (event === "restart") void st.kernel.sessions.get(CS)!.restart(PULT).catch(() => {});
         else if (event === "ready") proc().init();
         else if (event === "turn") proc().play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
         else if (event === "end") {

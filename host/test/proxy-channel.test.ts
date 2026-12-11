@@ -257,7 +257,7 @@ describe("секрет сессии", () => {
     await fleet();
     const { s } = await open();
     const first = (st!.sdk.last(CS)!.options as { env: Record<string, string> }).env.CLAUDE_CODE_OAUTH_TOKEN;
-    await s.restart();
+    await s.restart("pult~yuri@example.com");
     await until(() => s.state === "idle" && st!.proxy.of("proxy.secret").length === 2, "процесс запущен заново");
     expect(st!.proxy.of("proxy.secret").map((f) => f.who)).toEqual([s.rec.serial, s.rec.serial]);
     expect((st!.sdk.last(CS)!.options as { env: Record<string, string> }).env.CLAUDE_CODE_OAUTH_TOKEN).toBe(first);

@@ -19,8 +19,10 @@ afterEach(async () => {
 const PULT = "pult~yuri@example.com";
 const CS = "site@laptop";
 const logged = (st: Stand, msg: string) => st.journal().filter((l) => l.msg === msg);
+/** Кто просит перезапуск в этих эталонах: по нему строки запуска отличают перезапуск от запуска после остановки. */
+const ASKER = "asker~yuri@example.com";
 /** Перезапуски: новый процесс живой сессии по просьбе ядра стенда — строка launch с причиной asked без просившего. */
-const restarts = (st: Stand) => logged(st, "launch").filter((l) => l.why === "asked" && !l.by);
+const restarts = (st: Stand) => logged(st, "launch").filter((l) => l.why === "asked" && l.by === ASKER);
 const running = { type: "system", subtype: "session_state_changed", state: "running", session_id: "s" };
 /** Конец хода: итог и «свободна». */
 const endTurn = (st: Stand, cs = CS) => {
@@ -80,7 +82,7 @@ describe("очередь сессии: остановка и запуск", () =
     const { s, proc } = await st.open("site");
     proc.background = true;
     const t0 = st.clock.now();
-    await s.restart();
+    await s.restart(ASKER);
     expect([s.state, proc.alive, st.proc(CS) !== proc, st.proc(CS).alive, st.clock.now() - t0]).toEqual(["idle", false, true, true, 0]);
     expect(st.holders.ops.map((o) => o.op)).toEqual(["spawn", "attach", "close_input", "spawn", "attach"]);
     expect(logged(st, "stop_late")).toEqual([]);
@@ -91,7 +93,7 @@ describe("очередь сессии: остановка и запуск", () =
     const st = keep(await stand());
     const { s, proc } = await st.open("site");
     proc.noClose = true;
-    void s.restart().catch(() => {});
+    void s.restart(ASKER).catch(() => {});
     await until(() => s.state === "starting" && st.holders.ops.some((o) => o.op === "close_input"), "процесс снимается перед подъёмом");
     const stopping = st.request("session.stop", { to: CS }, PULT);
     await until(() => s.state === "stopping", "снимается по остановке");
@@ -242,7 +244,7 @@ describe("очередь сессии: «после хода» — в запис
     const first = keep(await stand({ holders }));
     const { s } = await first.open("site");
     await busy(first);
-    void s.restart().catch(() => {});
+    void s.restart(ASKER).catch(() => {});
     expect(s.rec.after).toMatchObject({ op: "restart" });
     await first.kernel.shutdown("подмена");
     endTurn(first);
@@ -256,7 +258,7 @@ describe("очередь сессии: «после хода» — в запис
     const first = keep(await stand());
     const { s } = await first.open("site");
     await busy(first);
-    void s.restart().catch(() => {});
+    void s.restart(ASKER).catch(() => {});
     first.clock.advance(2 * 3_600_000);
     const st = keep(await crashed(first));
     const again = st.kernel.sessions.get(CS)!;
@@ -307,11 +309,11 @@ describe("очередь сессии: «после хода» — в запис
     const st = keep(await stand());
     const { s } = await st.open("site");
     await busy(st);
-    void s.restart().catch(() => {});
+    void s.restart(ASKER).catch(() => {});
     await st.request("session.remove", { to: CS, after_turn: true }, PULT);
     expect(s.rec.after).toMatchObject({ op: "remove", by: PULT });
     // младшая старшую не вытесняет
-    void s.restart().catch(() => {});
+    void s.restart(ASKER).catch(() => {});
     expect(s.rec.after).toMatchObject({ op: "remove" });
     endTurn(st);
     await until(() => !st.kernel.sessions.has(CS), "сессия убрана");
@@ -369,7 +371,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     const st = keep(await stand());
     const { s, proc } = await st.open("site");
     await busy(st);
-    void s.restart().catch(() => {});
+    void s.restart(ASKER).catch(() => {});
     s.input("следующее", { priority: "next", uuid: "u-next", from: PULT, words: "следующее" });
     await until(() => proc.inputs.length === 1, "сообщение в очереди процесса");
     proc.play("tool", (m) => m.type === "result");
@@ -389,7 +391,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     const { s, proc } = await st.open("site");
     await busy(st);
     proc.send({ type: "system", subtype: "task_started", task_id: "b1", description: "разбор", task_type: "local_agent", is_backgrounded: true });
-    void s.restart().catch(() => {});
+    void s.restart(ASKER).catch(() => {});
     endTurn(st);
     await until(() => s.state === "idle", "ход кончился");
     await proc.settle();
@@ -411,7 +413,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     const { s, proc } = await st.open("site");
     await busy(st);
     proc.send({ type: "system", subtype: "task_started", task_id: "b1", description: "разбор", task_type: "local_agent", is_backgrounded: true });
-    void s.restart().catch(() => {});
+    void s.restart(ASKER).catch(() => {});
     proc.play("tool", (m) => m.type === "result");
     await until(() => st.clock.pending().includes(30_000), "итог хода принят: сессия ждёт «свободна»");
     st.clock.advance(20_000);
@@ -436,7 +438,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     const { s, proc } = await st.open("site");
     await busy(st);
     proc.send({ type: "system", subtype: "task_started", task_id: "b1", description: "разбор", task_type: "local_agent", is_backgrounded: true });
-    void s.restart().catch(() => {});
+    void s.restart(ASKER).catch(() => {});
     proc.send({ type: "system", subtype: "task_notification", task_id: "b1", status: "completed", summary: "готово" });
     await until(() => !s.rec.tasks, "конец агента принят");
     endTurn(st);
@@ -462,7 +464,7 @@ describe("очередь сессии: отпечаток запуска", () =>
     const { s, proc } = await st.open("site");
     await busy(st);
     proc.send({ type: "system", subtype: "task_started", task_id: "c1", description: "обучение", task_type: "local_bash", is_backgrounded: true });
-    void s.restart().catch(() => {});
+    void s.restart(ASKER).catch(() => {});
     endTurn(st);
     await until(() => s.state === "idle", "ход кончился");
     await proc.settle();
@@ -499,7 +501,7 @@ describe("очередь сессии: отпечаток запуска", () =>
   it("перезапуск попросили, пока запуск собирается: запуск отвечает, процесс один, перезапуска нет", async () => {
     let on = false, asked = 0;
     // части запуска собираются — модуль в этот миг просит перезапуск: новый запуск продолжает обещание прежнего
-    const mod: Module = { name: "own", compose: async (s) => (on && !asked++ && (await new Promise<void>((r) => setImmediate(r)), void st.kernel.sessions.get(s.callsign)!.restart().catch(() => {})), {}) };
+    const mod: Module = { name: "own", compose: async (s) => (on && !asked++ && (await new Promise<void>((r) => setImmediate(r)), void st.kernel.sessions.get(s.callsign)!.restart(ASKER).catch(() => {})), {}) };
     let st!: Stand;
     st = keep(await stand({ modules: [mod] }));
     const { s } = await st.open("site");
@@ -566,6 +568,26 @@ describe("перезапуск — просьба по имени", () => {
   });
 });
 
+// чьё: стоп совета о выкладке на прод 11 дек.; дизайн «непрерываемый флот» — «сборка читает память прежней — только о живом процессе»
+describe("перезапуск без просившего из записи прежней сборки", () => {
+  it("новый Host его не исполняет: процесс тот же, ключи правки ждут нового процесса, в журнале строка с причиной", async () => {
+    const holders = new FakeHolders();
+    const first = keep(await stand({ holders }));
+    const { s } = await first.open("site");
+    await busy(first);
+    // так писала прежняя сборка: перезапуск по правке папки, без просившего
+    s.edit(() => (s.rec.after = { op: "restart", at: first.clock.now(), keys: ["cwd"] }));
+    await first.kernel.shutdown("подмена");
+    endTurn(first);
+    const st = keep(await stand({ holders, home: first.home }));
+    const again = st.kernel.sessions.get(CS)!;
+    await until(() => again.state === "idle" && again.launched === "attach", "подключение");
+    await st.proc(CS).settle();
+    expect([holders.spawns.length, again.rec.after, again.rec.waits, row(st).later]).toEqual([1, undefined, ["cwd"], ["cwd"]]);
+    expect(logged(st, "restart_dropped")).toMatchObject([{ callsign: CS, keys: ["cwd"] }]);
+  });
+});
+
 describe("очередь сессии: что ядро называет модулям", () => {
   // hostb-chat-7
   it("способ подъёма назван до события «стартует»: перезапуск после подключения модуль видит как resume, а не attach", async () => {
@@ -579,7 +601,7 @@ describe("очередь сессии: что ядро называет моду
     const st = keep(await stand({ holders, home: first.home, modules: [mod()] }));
     const again = st.kernel.sessions.get(CS)!;
     await until(() => again.state === "idle" && again.launched === "attach", "подключение");
-    await again.restart();
+    await again.restart(ASKER);
     expect([seen, again.launched, holders.spawns.length]).toEqual([["resume"], "resume", 2]);
   });
 

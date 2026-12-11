@@ -156,7 +156,7 @@ describe("смена на лету", () => {
     const queries = st!.sdk.queries.length;
     const was = s.rec.last;
     st!.clock.advance(60_000);
-    const done = s.restart();
+    const done = s.restart("pult~yuri@example.com");
     // модель ответила, итог хода пришёл — состояние «свободна» процесс ещё не назвал
     proc.send(said(FABLE));
     proc.send({ type: "result", subtype: "success", result: "ок", session_id: "s" });
@@ -180,14 +180,14 @@ describe("смена на лету", () => {
     expect(journal("model_switch").at(-1)).toMatchObject({ how: "waits" });
     expect([st!.sdk.queries.length, s.rec.after, [...(s.rec.waits ?? [])].sort()]).toEqual([queries, undefined, ["key", "model"]]);
     // новый процесс — по просьбе: предел окна пары документа встаёт с ним, ждать больше нечего
-    await s.restart();
+    await s.restart("pult~yuri@example.com");
     expect([launched().env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, launched().model, launched().resume, s.rec.waits]).toEqual(["256000", "qwen-3.5-coder[1m]", s.rec.sessionId, undefined]);
     // обратно на модель без предела и на ключ со своим окружением: то же правило
     expect(await update({ key: "orca", model: "glm-5.3" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
-    await s.restart();
+    await s.restart("pult~yuri@example.com");
     expect([launched().env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, launched().model]).toEqual([undefined, "glm-5.3"]);
     expect(await update({ key: "enved", model: "m1" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
-    await s.restart();
+    await s.restart("pult~yuri@example.com");
     expect(launched().env.PROVIDER_REGION).toBe("eu");
   });
 

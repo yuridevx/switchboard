@@ -88,7 +88,7 @@ describe("ядро: открытие и документ", () => {
     expect(first.calls.some((c) => c.name === "renameSession")).toBe(false);
     expect(s.row().title).toBe("Новый заголовок");
     // папка встаёт с новым процессом: его просят отдельно
-    await s.restart();
+    await s.restart(PULT);
     expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false } });
   });
 
