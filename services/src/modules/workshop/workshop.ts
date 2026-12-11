@@ -486,7 +486,7 @@ async function waiting(d: Db, project: string, held: { n: number; links: string 
  *  открытого тикета), факта нет — и при слитом запросе. Слово сессии фактом не бывает: не держателю — отказ при любой роли. Тикет числа
  *  закрывает книга, слитый запрос его не закрывает. Запрос из ссылок без исхода спрашивается у GitHub в момент вопроса: событие о слиянии
  *  приходит только тикетам, у которых ссылка уже была, — слитый до ссылки ложится фактом здесь.
- *  Тикет со ссылкой на проверку проекта (check:имя) закрывает только её «да»: команда определения идёт на своей машине в момент
+ *  Тикет со ссылками на проверки проекта (check:имя) закрывает только «да» каждой: команда определения идёт на своей машине в момент
  *  вопроса, когда тикет больше ничего не ждёт; код 0 — факт, иначе отказ с её выводом. Слитый запрос и закрытые тикеты из ссылок такой
  *  тикет без «да» проверки не закрывают: проверка — названное условие. Повторов команды нет.
  *  Факта нет — отказ называет, чего не хватило, и все пути. */
@@ -506,8 +506,9 @@ async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "tr
     else waits.push(is ? `${l} (${is})` : l);
   }
   if (waits.length) throw no(`тикет ждёт ${waits.join(", ")}: запрос на слияние без исхода, ожидание события и открытый тикет «сделано» держат`);
-  const check = links.find((l) => l.startsWith(checkLink("")))?.slice(checkLink("").length);
-  if (check !== undefined) {
+  // каждая проверка из ссылок — названное условие: идут по порядку ссылок, первое «нет» — отказ
+  const passed: string[] = [];
+  for (const check of [...new Set(links.filter((l) => l.startsWith(checkLink(""))).map((l) => l.slice(checkLink("").length)))]) {
     const c = def.checks[check];
     if (!c) throw no(`проверки ${check} в определении мастерской нет${Object.keys(def.checks).length ? `: есть ${Object.keys(def.checks).join(", ")}` : ""}`);
     const cmd = { ...c, run: fill(c.run, { id: idOf(project, t.n), holder }) };
@@ -517,8 +518,9 @@ async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "tr
     const out = (got.out ?? "").trim().split("\n").map((l) => l.trim()).filter(Boolean);
     if (got.state !== "done" || got.code !== 0)
       throw no(`проверка «${c.title}» ответила «нет» — ${got.state === "timeout" ? `не уложилась в ${c.for}` : got.state === "failed" || got.state === "done" ? `код ${got.code}` : got.state}${out.length ? `: ${out.slice(0, CHECK_LINES).map((l) => cut(l)).join(" · ")}` : ""}`);
-    return `проверка «${c.title}» прошла${out.length ? `: ${cut(out[0]!)}` : ""}`;
+    passed.push(`проверка «${c.title}» прошла${out.length ? `: ${cut(out[0]!)}` : ""}`);
   }
+  if (passed.length) return passed.join("; ");
   const pr = await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", t.n);
   if (pr) return `запрос ${pr.link} слит`;
   const ns = [...new Set(links.flatMap((l) => { const m = /^(.+)-w([1-9]\d*)$/.exec(l); return m && m[1] === project && Number(m[2]) !== t.n ? [Number(m[2])] : []; }))];
