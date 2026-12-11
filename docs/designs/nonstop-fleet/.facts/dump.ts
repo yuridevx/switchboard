@@ -1,4 +1,4 @@
-// Выгрузка строк истории флота по именам: node docs/designs/nonstop-fleet/facts/dump.ts <дней> <имя>... → facts/out/<имя>.jsonl
+// Выгрузка строк истории флота по именам: node docs/designs/nonstop-fleet/.facts/dump.ts <дней> <имя>... → facts/out/<имя>.jsonl
 // Только чтение (log.query). Флот — SB2_ENV=prod.
 import fs from "node:fs";
 import path from "node:path";
