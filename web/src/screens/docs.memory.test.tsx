@@ -215,6 +215,38 @@ describe("два реестра — одним списком", () => {
     expect(at()).toBe("/docs/bot/at");
   });
 
+  it("13 · журнал памяти не ответил: строки журнала документов видны, отказ с «Повторить» стоит над ними; «Повторить» — строки записей встали", async () => {
+    // чьё: решение сессии дизайна (11 дек.) — отказ каждого источника виден словами у своего; журнал без строк памяти не выглядит полным
+    mock.setMemoryDown(true);
+    app("/docs/sb/page/log");
+    await waitFor(() => expect(one('.jlog [data-doc="charter"]')).toBeTruthy());
+    const failed = one("[data-journal] [data-log-failed]")!;
+    expect(failed.textContent).toContain("нет машины на связи");
+    expect(one('.jlog [data-doc="d-memory"]')).toBeNull();
+    mock.setMemoryDown(false);
+    fireEvent.click(failed.querySelector("button")!);
+    await waitFor(() => expect(one('.jlog [data-doc="d-memory"]')).toBeTruthy());
+    expect(one("[data-log-failed]")).toBeNull();
+  });
+
+  it("14 · память отказала раньше, чем ответили документы: отказа в середине экрана нет ни на миг; документы ответили — стоят, отказ в структуре", async () => {
+    // чьё: замечание совета к выкладке на прод (11 дек.) — пока документы не ответили, «показывать нечего» ещё не известно
+    mock.setMemoryDown(true);
+    const real = apiModule.api.call.bind(apiModule.api);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => { if (def === docBook) await held; return real(def as never, input as never); }) as never);
+    app("/docs/sb/at");
+    // память уже отказала, документы ещё идут: середина пуста, отказа нет нигде
+    await waitFor(() => expect(reads.getQueryState([projectBook.name, { project: "sb" }])?.status).toBe("error"));
+    expect(one(".tmain .hole")?.textContent ?? "").not.toContain("нет машины на связи");
+    expect(one("[data-memory-failed]")).toBeNull();
+    await act(async () => release());
+    await waitFor(() => expect(inTree("charter")).toBeTruthy());
+    expect(one("[data-memory-failed]")!.textContent).toContain("нет машины на связи");
+    expect(one(".tmain .hole")?.textContent ?? "").not.toContain("нет машины на связи");
+  });
+
   it("10 · проект целиком в git, и память отказала: показывать нечего — отказ в середине экрана с «Повторить»", async () => {
     // чьё: то же решение — пусто в реестре документов и отказ памяти: середина закрыта отказом памяти
     mock.setMemoryDown(true);
