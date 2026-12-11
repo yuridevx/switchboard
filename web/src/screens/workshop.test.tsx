@@ -67,7 +67,7 @@ describe("«Мастерская»", () => {
     const call = apiModule.api.call.bind(apiModule.api);
     let word = "no_workshop";
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) =>
-      def.name === "board.get" || def.name === "panel.get" || def.name === "workshop.get" || def.name === "book.get" ? Promise.reject(new CallError(word, "у проекта arena определение мастерской не применено: workshop_apply {project, repo}")) : call(def, input, o)) as never);
+      def.name === "board.get" || def.name === "panel.get" || def.name === "workshop.get" || def.name === "book.get" ? Promise.reject(new CallError(word, "у проекта arena определение мастерской не применено: workshop_apply {project}")) : call(def, input, o)) as never);
     const page = open("/factory/arena");
     await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
     expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");

@@ -292,6 +292,10 @@ test("общее — только по объявлению: тихая пров
   const alone = stand({ kit: { lane: ALONE } });
   assert.equal(await alone.finish(alone.t.run((t) => t.step("завести проект", () => t.must("project.set", { name: "tk" })))), 0);
   assert.equal(alone.sent("project.set").length, 1);
+  // чьё: факт кода — платформа рвёт соединения только при смене состава; папка проекта его не меняет
+  const repo = stand();
+  assert.equal(await repo.finish(repo.t.run((t) => t.step("назвать папку", () => t.must("project.set", { project: "tk", repo: "team/roles/tk" })))), 0);
+  assert.equal(repo.sent("project.set").length, 1);
 });
 
 // чьё: устав — проверка, которая не может упасть, проверкой не считается (эталон «Проверка не запустилась»)
