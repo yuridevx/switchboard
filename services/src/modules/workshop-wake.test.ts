@@ -465,6 +465,35 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— держишь ${plain} «Бот стоит у двери арены», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`] }]);
   });
 
+  // чьё: решение сессии дизайна мастерской 11 дек. 2026 — проект сводит код своим скриптом: исход приходит событием через минуты
+  it("ссылка-ожидание wait: такт о тикете не напоминает, панель её называет, «сделано» не принято; событие с ней пришло — строка, побудка держателя, ожидание снято", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: ["wait:land-1"] });
+    busy(s, "coder-2@laptop");
+    wakes(s);
+    const t0 = Date.now();
+    await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
+    expect(wakes(s)).toEqual([]);
+    const waits = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);
+    expect(await waits()).toEqual([[id, ["wait:land-1"]]]);
+    expect(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("тикет ждёт wait:land-1:") });
+
+    // скрипт проекта шлёт событие на адрес роли со ссылкой: строка в тикете и побудка держателя; чужая метка тикет не трогает
+    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
+    await hook(s, url, { text: "сведено: land-2", links: ["wait:land-2"] });
+    wakes(s);
+    expect(await waits()).toEqual([[id, ["wait:land-1"]]]);
+    expect(((await (await hook(s, url, { text: "сведено в ствол: 3 коммита", links: ["wait:land-1"] })).json()) as { id: string }).id).toBe(id);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Свести ветку в ствол»: .workshop — сведено в ствол: 3 коммита`] }]);
+    expect(await waits()).toEqual([[id, []]]);
+    // событие — не факт «сделано»: ожидание снято, основания нет; такт напоминает о тикете как обычно
+    expect(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("факта у тикета нет") });
+    await fire(s.env, s.fleet, outside(s), t0 + 2 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`держишь ${id} «Свести ветку в ствол», и он ничего не ждёт`)] }]);
+  });
+
   // чьё: приёмка code-design-4 10 дек. — будят одного свободного: новость о свободном тикете не уходит занятому держателю вместе с его событием
   it("исход запроса занятому держателю — без нового на досках: новый свободный тикет следующим тактом получает свободный работник", async () => {
     const { s } = await shop();
