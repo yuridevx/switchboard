@@ -2,5 +2,5 @@
 // запроса на слияние от приложения GitHub флота; книге метрик — применённое определение проекта, слово перед его применением, пост
 // службы по ключу, закрытие «сделано» с фактом по ссылке тикета, открытые тикеты по ссылке, слово о числе ролям, которые назвали его
 // условием побудки, и готовые меры — тексты запросов к событиям тикетов по имени; общему входу работы проекта — событие службы на доску событий и событие работы автора ролям.
-export { type Applying, byLink, definition, hookable, hooked, leads, numberSaid, onApply, post, prEvent, serviceEvent, settle, worked } from "./workshop.ts";
+export { type Applying, byLink, definition, hookable, hooked, leads, lined, numberSaid, onApply, post, prEvent, serviceEvent, settle, worked } from "./workshop.ts";
 export { MEASURES } from "./measures.ts";
