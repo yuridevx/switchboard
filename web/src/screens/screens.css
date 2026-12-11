@@ -907,6 +907,8 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 /* телефон: место проекта в одну колонку — имя места и число строкой, плитка под ними во всю ширину */
 @media (max-width: 860px) {
   .thub, .tspace.notree .thub { padding: 14px 14px 36px; }
+  /* структура убрана: её кнопка стоит в углу поверх шапки места — первая строка шапки уступает ей место */
+  .tspace.notree .thead > :first-child { padding-left: 34px; }
   .egroup { grid-template-columns: minmax(0, 1fr) auto; }
   .egroup > .etiles { grid-column: 1 / -1; }
 }
