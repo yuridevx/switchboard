@@ -111,6 +111,63 @@ describe("мастерская: доски и тикет", () => {
     expect(refused(await act(s, "coder@laptop", { do: "add", ticket: done, line: "ещё" }))).toBe("closed");
   });
 
+  it("«сделано» держателя без запроса на слияние: тикеты из ссылок закрыты, и хотя бы один — «сделано»; открытый назван в отказе", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const drop = (id: string) => act(s, "coder@laptop", { do: "close", ticket: id, outcome: "dropped", line: "не будем: арену убирают" });
+    const done = (id: string) => act(s, null, { do: "close", ticket: id, outcome: "done" });
+    const held = async (title: string, links: string[]) => {
+      const id = await post(s, title, { links });
+      await act(s, "coder@laptop", { do: "take", ticket: id });
+      return id;
+    };
+    const close = (id: string) => act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" });
+    const [b, c] = [await post(s, "Кусок: дверь арены"), await post(s, "Кусок: пёс у стены")];
+    const a = await held("Разбор находок арены", [b, c]);
+    await done(b);
+    // B «сделано», C открыт — отказ называет, какого тикета ждут
+    expect(await close(a)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining(`тикет ждёт ${c}`) });
+    expect(((await close(a)) as { why: string }).why).not.toContain(`ждёт ${b}`);
+    await done(c);
+    expect(await close(a)).toMatchObject({ ok: true, result: { state: "closed" } });
+    expect(await ticket(s, a)).toMatchObject({ outcome: "done", fact: `тикеты из ссылок закрыты: ${b} — сделано, ${c} — сделано` });
+    // один «сделано», другой «снято» — принято
+    const [d, e] = [await post(s, "Кусок: свет на арене"), await post(s, "Кусок: звук выстрела")];
+    const mixed = await held("Разбор находок света", [d, e]);
+    await done(d);
+    await drop(e);
+    expect(refused(await close(mixed))).toBe("ok");
+    expect((await ticket(s, mixed)).fact).toBe(`тикеты из ссылок закрыты: ${d} — сделано, ${e} — снято`);
+    // оба «снято» — работа не сделана: факта нет
+    const [f, g] = [await post(s, "Кусок: лестница"), await post(s, "Кусок: окно")];
+    const none = await held("Разбор находок лестницы", [f, g]);
+    await drop(f);
+    await drop(g);
+    expect(await close(none)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("нет закрытого «сделано»") });
+    expect((await ticket(s, none)).state).toBe("taken");
+  });
+
+  it("приёмка хозяином доски: «сделано» от работника роли-хозяина тикету, который держит не он; себе и от другой роли — отказ no_fact", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const close = (by: string, id: string) => act(s, by, { do: "close", ticket: id, outcome: "done" });
+    const free = await post(s, "Сверка закреплённого с кодом");
+    // работник другой роли свободный тикет «сделано» не закрывает
+    expect(await close("coder-2@laptop", free)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("приёмка хозяином доски") });
+    expect(await close("move-owner@laptop", free)).toMatchObject({ ok: true, result: { state: "closed" } });
+    expect(await ticket(s, free)).toMatchObject({ outcome: "done", fact: "принял хозяин доски: move-owner@laptop" });
+    // чужой взятый — тоже принимает
+    const taken = await post(s, "Сведение правил в один документ");
+    await act(s, "coder@laptop", { do: "take", ticket: taken });
+    expect(refused(await close("move-owner@laptop", taken))).toBe("ok");
+    expect((await ticket(s, taken)).fact).toBe("принял хозяин доски: move-owner@laptop");
+    // держит сам — себе работу не принимают
+    const own = await post(s, "Доска проблем разобрана");
+    await act(s, "move-owner@laptop", { do: "take", ticket: own });
+    expect(await close("move-owner@laptop", own)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("себе работу хозяин доски не принимает") });
+    expect((await ticket(s, own)).state).toBe("taken");
+  });
+
   it("доска коротко: срочные впереди, потом старшие; часть для машин — только у тикета по номеру; перенос на доску человека", async () => {
     const { s } = await shop();
     await apply(s);

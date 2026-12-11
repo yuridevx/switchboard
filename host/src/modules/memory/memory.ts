@@ -19,7 +19,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, type Verdict, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
-import { ANSWER_MAX, CALL_MS, factoryGet, type Found, Held, kindOf, type LogEntry, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within } from "@sb/protocol";
+import { ANSWER_MAX, CALL_MS, type Found, Held, kindOf, type LogEntry, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import type { ProfilesApi } from "../profiles/contract.ts";
@@ -261,13 +261,11 @@ export function make(o: { /** адрес репозитория для git; те
   const answer = (s: SessionApi, text: string) => void host.call(message, { to: s.callsign, text }).catch(warn(s, "ответ о записи памяти не дошёл автору"));
 
   /** Судья записи: проверка ядра по каждой папке копии; первый отказ — отказ, замечания и исходы складываются. Словари видов и
-   *  тегов — у папки проекта, из его определения; общая папка флота словарей не несёт. Определения у проекта нет — проверка идёт
-   *  без словарей: память есть и у проекта без фабрики. */
+   *  тегов — у папки проекта: их отдаёт работа проекта из определения системы, которая его ведёт, в момент записи — копии словаря
+   *  здесь нет. Общая папка флота словарей не несёт. Словарь пуст — проверка идёт без словарей. */
   async function judge(by: { project: string; writes: boolean }, g: Place, c: Copy, w: Writing, word: Said | undefined): Promise<Verdict> {
-    const def = (await within(host.call(factoryGet, { project: by.project }), READ_MS, "служба фабрики не ответила в предел", host.clock).catch((e: Refusal) => {
-      if (e.word !== "no_factory") throw e;
-    }))?.factory?.def;
-    const types = def?.kinds.map((k) => k.name) ?? [], tags = def?.tags.map((t) => t.name) ?? [];
+    const dict = await within(host.call(workDictionary, { project: by.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock);
+    const types = dict.kinds.map((k) => k.name), tags = dict.tags.map((t) => t.name);
     const writes = by.writes, yes = await agreed(c, g.roots, host.clock.now() - WEEK_MS, host.signal);
     const all: Passed = { ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] };
     for (const f of w.folders) {

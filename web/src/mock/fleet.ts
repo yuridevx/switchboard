@@ -2,7 +2,7 @@
 import {
   type Account, type ArchPoint, type ArchSession, type Ask, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, type Link, type LogLine, type LogRow, type MachineRow,
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
-  type CallReply,
+  type CallReply, type Dictionary,
   accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
@@ -1076,6 +1076,14 @@ export function createMock(o: MockOptions = {}) {
   const docs = docsMock(screenCtx, () => H);
   turnOf = docs.turn;
   Object.assign(H, factoryHandlers(screenCtx), workshopHandlers(screenCtx), docs.handlers);
+  // работа проекта: словарь документов — из определения системы, которая ведёт проект; определения нет — словарь пуст
+  H["work.dictionary"] = (f: { project?: string }) => {
+    const p = projects.find((x) => x.id === f.project);
+    if (!p) throw new Refusal("no_project", `проекта ${String(f.project)} нет`);
+    const applied = p.system === "workshop" || (H["factory.get"]!({}) as { projects: Array<{ project: string }> }).projects.some((x) => x.project === p.id);
+    const def = !applied ? undefined : p.system === "workshop" ? (H["workshop.get"]!({ project: p.id }) as { def: Dictionary }).def : (H["factory.get"]!({ project: p.id }) as { factory: { def: Dictionary } }).factory.def;
+    return { system: p.system, kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags ?? [], asks: def?.asks ?? [] };
+  };
 
   const SPANS: Record<string, string[]> ={ session: ["services", "platform", "host"], machine: ["services", "platform", "host"], fleet: ["services", "platform"] };
   const call = async (f: Frame): Promise<Reply> => {

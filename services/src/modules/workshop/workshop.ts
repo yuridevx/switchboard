@@ -28,7 +28,7 @@
 // Схему существующих таблиц (def, tickets, lines, facts, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, within, wordsIn, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, within, wordsIn, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -439,6 +439,31 @@ async function waiting(d: Db, project: string, held: { n: number; links: string 
     const pr = prOf(l);
     return pr ? !decided.has(`${t.n} ${pr}`) : alive.has(l) && l !== idOf(project, t.n);
   })]));
+}
+
+/** Факт, с которым сессия закрывает тикет «сделано». Держателю — слитый запрос на слияние из ссылок либо закрытые тикеты из ссылок: все
+ *  закрыты и хотя бы один — «сделано»; исход читается у самих тикетов, копии его нет. Не держателю — приёмка: он работник роли-хозяина
+ *  доски (accepts — его позывной). Тикету числа эти два пути закрыты: его закрывает книга. Факта нет — отказ называет, чего не хватило, и все пути. */
+async function proof(d: Db, project: string, t: Stored, o: { mine: boolean; owner?: string; accepts?: string }): Promise<string> {
+  const no = (why: string) => new Refusal("no_fact", `${why}. «Сделано» принимается только с фактом: слитый запрос на слияние из links (строку «слит» напишет система); закрытые тикеты из links — все закрыты и хотя бы один «сделано»; число книги в цели (links: number:имя — закроет книга метрик); приёмка хозяином доски — работник роли ${o.owner ?? "хозяина"} закрывает тикет, который держит не он; человек. Допиши, что сделано (do: "add"), и оставь приёмку хозяину доски`);
+  const links = JSON.parse(t.links) as string[];
+  // тикет числа закрывает само число: слово хозяина доски и закрытые куски его не заменяют
+  const number = links.find((l) => l.startsWith(numberLink("")));
+  const book = () => no(`тикет числа ${number} закрывает книга метрик, когда число в цели`);
+  if (!o.mine) {
+    if (number) throw book();
+    if (o.accepts) return `принял хозяин доски: ${o.accepts}`;
+    throw no(`тикет ${idOf(project, t.n)} ты не держишь, и доска не твоей роли`);
+  }
+  const pr = await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", t.n);
+  if (pr) return `запрос ${pr.link} слит`;
+  if (number) throw book();
+  const ns = [...new Set(links.flatMap((l) => { const m = /^(.+)-w([1-9]\d*)$/.exec(l); return m && m[1] === project && Number(m[2]) !== t.n ? [Number(m[2])] : []; }))];
+  const refs = ns.length ? await d.all<Pick<Stored, "n" | "state" | "outcome">>(`SELECT n, state, outcome FROM tickets WHERE n IN (${ns.map(() => "?").join(", ")}) ORDER BY n`, ...ns) : [];
+  const open = refs.filter((r) => r.state !== "closed");
+  if (open.length) throw no(`тикет ждёт ${open.map((r) => idOf(project, r.n)).join(", ")}: ${open.length > 1 ? "они ещё открыты" : "он ещё открыт"}`);
+  if (refs.some((r) => r.outcome === "done")) return `тикеты из ссылок закрыты: ${refs.map((r) => `${idOf(project, r.n)} — ${OUTCOME[r.outcome!]}`).join(", ")}`;
+  throw no(refs.length ? `среди тикетов из ссылок (${refs.map((r) => idOf(project, r.n)).join(", ")}) нет закрытого «сделано»` : o.accepts ? "себе работу хозяин доски не принимает: факта у тикета нет" : "факта у тикета нет");
 }
 
 /** Тикеты, которые работник держит и которые ничего не ждут. Свободному работнику с таким тикетом такт напоминает о нём. */
@@ -919,13 +944,9 @@ export const workshop: Module = {
           const outcome = need(i.outcome, "чем закрыть: outcome — done, dropped или false");
           if (outcome === "dup") throw new Refusal("bad_input", `дубль закрывает слияние: board_do {do: "merge", ticket, into}`);
           over();
-          // «сделано» — только с фактом: человек закрывает сам, держателю факт — слитый запрос на слияние из ссылок тикета
-          let fact = `подтвердил человек ${me.addr}`;
-          if (outcome === "done" && !me.human) {
-            const pr = mine ? await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", was.n) : null;
-            if (!pr) throw new Refusal("no_fact", `«сделано» принимается только с фактом: у держателя это слитый запрос на слияние из links тикета (владелец/репозиторий#номер — строку «слит» напишет система), иначе закрывает человек, а тикет со ссылкой на число (links: number:имя) — книга метрик, когда число в цели. Допиши, что сделано (do: "add"), и положи вопрос на доску человека`);
-            fact = `запрос ${pr.link} слит`;
-          }
+          // «сделано» — только с фактом: человек закрывает сам, сессии факт называет proof
+          const fact = outcome !== "done" || me.human ? `подтвердил человек ${me.addr}`
+            : await proof(d, project, was, { mine, owner: def.boards[was.board]?.owner, accepts: roleIn(def, project, sessions.find((s) => s.callsign === me.addr)) === def.boards[was.board]?.owner ? me.addr : undefined });
           if (outcome !== "done") why(`«${OUTCOME[outcome]}»`);
           Object.assign(sets, { state: "closed", holder: null, outcome, ...(outcome === "done" ? { fact } : {}) });
           sys(`закрыл: ${OUTCOME[outcome]}`);
@@ -955,7 +976,7 @@ export const workshop: Module = {
       }
       told();
       const state = (sets.state as WsState | undefined) ?? was.state, to = (sets.board as string | undefined) ?? was.board;
-      trail(i.do, { n: was.n, board: to, state, holder: "holder" in sets ? (sets.holder as string | null) : was.holder, outcome: sets.outcome as WsOutcome | undefined, urgent: "urgent" in sets ? (sets.urgent as number) : was.urgent }, lines.map((l) => l.text).join("\n"), i.do === "merge" ? { into: i.into } : {});
+      trail(i.do, { n: was.n, board: to, state, holder: "holder" in sets ? (sets.holder as string | null) : was.holder, outcome: sets.outcome as WsOutcome | undefined, urgent: "urgent" in sets ? (sets.urgent as number) : was.urgent }, lines.map((l) => l.text).join("\n"), { ...(i.do === "merge" ? { into: i.into } : {}), ...(sets.fact ? { fact: sets.fact } : {}) });
       // тикет закрыт или слит — тикеты, которые на него ссылаются, больше его не ждут: строка службы с исходом в каждый и побудка их держателей
       if (state === "closed") {
         const how = i.do === "merge" ? `слит с ${i.into}` : `закрыт: ${OUTCOME[sets.outcome as WsOutcome]}`;

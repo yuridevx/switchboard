@@ -73,8 +73,6 @@ beforeEach(() => {
   };
 });
 
-const factory = { factory: { project: "site", repo: `${REPO}/site`, commit: "c0", at: 1, paused: false, system: "factory", def: { project: "site", posts: {}, on: [], kinds: [], places: [], tags: [] }, load: {}, stages: {}, unread: {}, next: {} } };
-
 /** Машина флота без сессий: стенд Host на удалённом репозитории. */
 async function machine(): Promise<Stand> {
   const st = await stand({ machine: "laptop", home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), docs(), memory({ url: () => remote })], start: false });
@@ -84,7 +82,7 @@ async function machine(): Promise<Stand> {
   h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory", repo: `${REPO}/site` }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
-  h["factory.get"] = () => factory;
+  h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [], system: "factory" });
   h["memory.pushed"] = () => ({});
   await st.kernel.start();
   stands.push(st);

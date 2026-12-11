@@ -250,6 +250,30 @@ describe("мастерская: будильники роли", () => {
     expect(await ticket(s, id)).toMatchObject({ outcome: "done", fact: "запрос team/site#12 слит" });
   });
 
+  it("строка истории close с исходом «сделано» несёт fact: слитый запрос, закрытые тикеты из ссылок, хозяин доски, человек", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const close = (by: string, id: string) => act(s, by, { do: "close", ticket: id, outcome: "done" });
+    const pr = await post(s, "coder@laptop", "Бот стоит у двери арены", { links: ["team/site#12"] });
+    await act(s, "coder@laptop", { do: "take", ticket: pr });
+    await github(s, 12, true);
+    const [human, owner] = [await post(s, "coder@laptop", "Пёс не падает"), await post(s, "coder@laptop", "Выстрелы в стену")];
+    const refs = await post(s, "coder@laptop", "Разбор находок арены", { links: [human] });
+    await act(s, "coder@laptop", { do: "take", ticket: refs });
+    await close("coder@laptop", pr);
+    await s.ask("board.do", { do: "close", ticket: human, outcome: "done" });
+    await close("coder@laptop", refs);
+    await close("move-owner@laptop", owner);
+    const closes = s.seen.net.filter((n) => String(n.init?.body ?? "").includes('"file":"workshop"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; data: string })
+      .filter((l) => l.kind === "close").map((l) => JSON.parse(l.data) as { ticket: string; outcome: string; fact?: string }).map((l) => [l.ticket, l.outcome, l.fact]);
+    expect(closes).toEqual([
+      [pr, "done", "запрос team/site#12 слит"],
+      [human, "done", "подтвердил человек ~yuri@example.com"],
+      [refs, "done", `тикеты из ссылок закрыты: ${human} — сделано`],
+      [owner, "done", "принял хозяин доски: move-owner@laptop"],
+    ]);
+  });
+
   it("десять событий занятому работнику — десять строк одной формы его машине: сводку из них после хода складывает очередь ввода; отложенный пинок себе приходит в срок", async () => {
     const { s } = await shop({ ...DEF, roles: { ...DEF.roles, coder: { ...DEF.roles.coder, size: 1 } } }, [WORKERS[0]!, WORKERS[2]!]);
     expect((await apply(s)).ok).toBe(true);
