@@ -358,6 +358,25 @@ describe("мастерская: будильники роли", () => {
     expect(refused(await s.ask("role.kick", { project: "site", text: "проверь" }))).toBe("bad_input");
   });
 
+  // чьё: находка 11 дек. (прод): держатель тикета числа сделал работу и ждал снимка книги — такт будил его «тикет ничего не ждёт»
+  it("тикет со ссылкой на число книги ждёт её: свободному держателю такт о нём не напоминает, панель называет число; тикету без ожиданий — напоминание прежнее", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const number = await post(s, "move-owner@laptop", "Смертей в час больше цели", { links: ["number:deaths"] });
+    await act(s, "coder@laptop", { do: "take", ticket: number });
+    busy(s, "coder-2@laptop");
+    wakes(s);
+    const t0 = Date.now();
+    await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
+    expect(wakes(s)).toEqual([]);
+    const held = ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets;
+    expect(held.map((t) => [t.id, t.waits])).toEqual([[number, ["number:deaths"]]]);
+    const plain = await post(s, "coder@laptop", "Бот стоит у двери арены");
+    await act(s, "coder@laptop", { do: "take", ticket: plain });
+    await fire(s.env, s.fleet, outside(s), t0 + 2 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— держишь ${plain} «Бот стоит у двери арены», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`] }]);
+  });
+
   // чьё: приёмка code-design-4 10 дек. — будят одного свободного: новость о свободном тикете не уходит занятому держателю вместе с его событием
   it("исход запроса занятому держателю — без нового на досках: новый свободный тикет следующим тактом получает свободный работник", async () => {
     const { s } = await shop();
