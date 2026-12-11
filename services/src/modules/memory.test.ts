@@ -54,12 +54,15 @@ describe("память проекта: события из сигнала о к�
     expect(await pushed(s, {}, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
   });
 
-  it("эталон 2 · слово человека с устройства: автор события doc — человек, а не сессия; правило с asks берёт только запись со ждущей секцией", async () => {
-    const s = await fleet([{ ...CARD, asks: true }]);
-    await pushed(s, { by: YURI, records: [RECORD], fixed: [MARK("color", "Цвет", "check")], word: { who: YURI, words: "да: запись plan, «Цвет»" } });
-    expect(await tickets(s)).toHaveLength(0);
-    await pushed(s, { by: YURI, records: [RECORD], asked: [MARK("size", "Размер")] });
-    expect(await tickets(s)).toMatchObject([{ on: "card", key: "plan", by: YURI }]);
+  it("эталон 2 · слово человека — не «запись положена»: сигнал о коммите-слове с fixed и без записей даёт событие закрепления и ни одного события doc; правило с asks берёт только запись со ждущей секцией", async () => {
+    const s = await fleet();
+    await pushed(s, { by: YURI, paths: [RECORD.path], fixed: [MARK("color", "Цвет")], word: { who: YURI, words: "да: запись plan, «Цвет»" } });
+    expect(await tickets(s)).toMatchObject([{ on: "fixed", to: "lead", by: ".memory" }]);
+    const asks = await fleet([{ ...CARD, asks: true }]);
+    await pushed(asks, { records: [RECORD] });
+    expect(await tickets(asks)).toHaveLength(0);
+    await pushed(asks, { records: [RECORD], asked: [MARK("size", "Размер")] });
+    expect(await tickets(asks)).toMatchObject([{ on: "card", key: "plan", by: AUTHOR }]);
   });
 
   it("эталон 3 · сигнал с fixed — событие закрепления посту правила fixed: секция без проверки просит её написать; запись, закреплённая целиком, события не даёт", async () => {

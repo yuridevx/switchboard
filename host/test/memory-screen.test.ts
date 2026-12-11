@@ -243,7 +243,7 @@ describe("слово человека с устройства — коммит �
     expect(inBranch("site/memory/ui/plan.md")).toBe(PLAN.replace("## 🟡 Цвет", "## 🔒 Цвет").trim());
     expect(last()).toEqual({ author: "Юрий <yuri@example.com>", words: `${YURI}: plan\n\nСлово человека: ${YURI}\n> да: запись plan, «Цвет»` });
     expect(st.services.of("memory.pushed")).toHaveLength(1);
-    expect(st.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: made, base: was, project: "site", by: YURI, word: { who: YURI }, paths: ["site/memory/ui/plan.md"], fixed: [{ path: "site/memory/ui/plan.md", name: "color", title: "Цвет" }], dropped: [] });
+    expect(st.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: made, base: was, project: "site", by: YURI, word: { who: YURI }, paths: ["site/memory/ui/plan.md"], records: [], fixed: [{ path: "site/memory/ui/plan.md", name: "color", title: "Цвет" }], dropped: [] });
     // реестр следом: секция закреплена словом этого человека
     const part = (await ask(st, "memory.book")).parts.find((p: any) => p.id === "plan#color");
     expect(part).toMatchObject({ state: "none", src: { who: YURI, words: "да: запись plan, «Цвет»" } });

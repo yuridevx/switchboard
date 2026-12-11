@@ -35,7 +35,7 @@ export const talkWord = request("talk.word", {
 const Mark = z.object({ path: z.string(), name: z.string(), title: z.string(), held: z.string().optional() });
 /** Машина отправила в ветку памяти новый коммит. Служба памяти проекта шлёт машинам флота и страницам кадр «изменилось» вида memory —
  *  машины получают ветку, экран перечитывает реестр — и делает из исхода проверки записи события проекту: records — положенные записи
- *  (path — файл от корня репозитория, name — имя записи, kind — вид из шапки), sites — сайты папки проекта, чьи файлы коммит тронул
+ *  (path — файл от корня репозитория, name — имя записи, kind — вид из шапки; у коммита-слова человека пусто: слово меняет знаки секций, а не кладёт запись), sites — сайты папки проекта, чьи файлы коммит тронул
  *  (gone — папки сайта в ветке больше нет), что закреплено и снято словом человека, что ждёт слова, что названо нарушенным.
  *  Ответ: sites — адреса тронутых сайтов; fresh — адрес выдан этим сигналом; why — адреса нет и почему (имя занято, не годится в адрес).
  *  Повтор сигнала о том же коммите событий не даёт. */
@@ -68,7 +68,7 @@ export type MemoryPart = z.infer<typeof MemoryPart>;
 /* Что спрашивают о памяти проекта — без адресата: машине запрос несёт ещё to, службе — нет (она выбирает машину сама). */
 const To = { to: MachineAddr };
 const BookIn = z.object({ project: z.string().min(1) });
-const LogIn = z.object({ project: z.string().min(1), record: z.string().optional(), place: z.string().optional(), shared: z.boolean().optional(), after: z.string().regex(/^[0-9a-f]{40}$/, "after — полный номер коммита: 40 знаков hex").optional() });
+const LogIn = z.object({ project: z.string().min(1), record: z.string().min(1).optional(), place: z.string().min(1).optional(), shared: z.boolean().optional(), after: z.string().regex(/^[0-9a-f]{40}$/, "after — полный номер коммита: 40 знаков hex").optional() });
 const GrepIn = z.object({ project: z.string().min(1), pattern: z.string().min(1), mode: z.enum(["lines", "docs"]).optional() });
 const TextIn = z.object({ project: z.string().min(1), tags: z.array(z.string()).optional() });
 const SayIn = z.object({ project: z.string().min(1), says: z.array(z.object({ record: z.string().min(1), section: z.string().optional(), shared: z.boolean().optional(), word: Say })).min(1) });

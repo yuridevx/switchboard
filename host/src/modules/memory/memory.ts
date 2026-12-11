@@ -467,10 +467,10 @@ export function make(o: { /** адрес репозитория для git; те
       }
       for (const [path, text] of edits) await writeFile(path, text);
       const word: Said = { who: i.by, words: told.join("\n") };
-      let put: Put = { paths: [], records: [], sites: [] };
+      let paths: string[] = [];
       const r = await write(c, {
         message: (changed) => commitWords({ by: i.by, paths: changed, roots: p.roots, word }),
-        judge: (w) => ((put = putOf(w, p)), judge({ project: i.project, writes: true }, p, c, w, word)),
+        judge: (w) => ((paths = putOf(w, p).paths), judge({ project: i.project, writes: true }, p, c, w, word)),
         signal: host.signal,
       });
       host.log.info("memory", { why: "say", by: i.by, state: r.state, git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit } : {}) });
@@ -478,7 +478,8 @@ export function make(o: { /** адрес репозитория для git; те
       if (r.state === "conflict" || r.state === "race") throw new Refusal(r.state, `слово не записано: ${r.why}. Запись изменилась, пока шло слово: открой её заново`);
       if (r.state !== "sent") throw new Refusal("no_part", "слово ничего не изменило: секции уже такие");
       const v = r.verdict as Passed;
-      void host.call(memoryPushed, { repo: p.repo, commit: r.commit, base: r.base, project: i.project, by: i.by, word, paths: put.paths, records: put.records, sites: [], fixed: v.fixed, dropped: v.dropped, asked: v.asked, broken: v.broken }).catch((e: unknown) => host.log.warn("memory", { why: `служба не узнала о новом коммите памяти — ${(e as Error).message}` }));
+      // слово меняет только знаки секций: «запись положена» оно не даёт — проверяющим автора читать нечего; закрепление идёт в fixed
+      void host.call(memoryPushed, { repo: p.repo, commit: r.commit, base: r.base, project: i.project, by: i.by, word, paths, records: [], sites: [], fixed: v.fixed, dropped: v.dropped, asked: v.asked, broken: v.broken }).catch((e: unknown) => host.log.warn("memory", { why: `служба не узнала о новом коммите памяти — ${(e as Error).message}` }));
       return { commit: r.commit };
     } finally {
       // снятая остановкой Host операция копию не уберёт: папку слов чистит запуск
