@@ -70,7 +70,7 @@ describe("смена на лету", () => {
     expect(await update({ key: "oai", model: "grok-4.5" })).toMatchObject({ ok: true, result: { now: ["model", "key"], later: [] } });
     expect(s.rec.spec).toMatchObject({ key: "oai", model: "grok-4.5" });
     expect(swaps(q)).toEqual(["grok-4.5"]);
-    expect([st!.sdk.queries.length, s.restarts]).toEqual([queries, 0]);
+    expect(st!.sdk.queries.length).toBe(queries);
     // вызовы новой паре везёт посредник: он узнал её снимком
     expect(snapped()).toEqual({ key: "oai", model: "grok-4.5", protocol: "openai", window: 200_000 });
     expect(journal("model_switch")).toMatchObject([{ callsign: CS, from: `claude/${FABLE}`, to: "oai/grok-4.5", protocol: "openai", how: "hot" }]);
@@ -98,9 +98,9 @@ describe("смена на лету", () => {
   // эталон 3 — чьё: код
   it("3 · та же пара, что уже в документе: ни команды, ни перезапуска", async () => {
     await fleet();
-    const { s, q } = await st!.open("site", { key: "claude", model: FABLE });
+    const { q } = await st!.open("site", { key: "claude", model: FABLE });
     expect(await update({ key: "claude", model: FABLE })).toMatchObject({ ok: true, result: { later: [] } });
-    expect([swaps(q), s.restarts, journal("model_switch")]).toEqual([[], 0, []]);
+    expect([swaps(q), journal("model_switch")]).toEqual([[], []]);
   });
 
   // эталон 5 — чьё: слово пользователя 15 нояб. — «выбранная не точно работает»; решение дизайна: отказ словами провайдера, документ назад
@@ -165,28 +165,30 @@ describe("смена на лету", () => {
     proc.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
     await done;
     expect(s.rec.last).toBe(st!.clock.now());
-    expect([st!.sdk.queries.length, s.restarts]).toEqual([queries + 1, 1]);
+    expect(st!.sdk.queries.length).toBe(queries + 1);
   });
 
   // эталоны 8 и 23 — чьё: факт опыта 17 нояб. — точный предел окна задаётся только при запуске; правка слепого архитектора — правило в обе стороны
-  it("8 · модели нужен точный предел окна или у ключа своё окружение: смена сразу, после хода — перезапуск с новым окружением; 23 · обратно — перезапуск снимает их", async () => {
+  it("8 · модели нужен точный предел окна или у ключа своё окружение: модель сменена сразу, окружение ждёт нового процесса — перезапуска нет; 23 · новый процесс берёт окружение пары документа", async () => {
     await fleet();
     const { s, q } = await st!.open("site", { key: "claude", model: FABLE });
     const launched = () => st!.sdk.queries.at(-1)!.options as any;
-    // на модель с окном 256 К: имя с «[1m]» сразу, предел — перезапуском
+    const queries = st!.sdk.queries.length;
+    // на модель с окном 256 К: имя с «[1m]» сразу, предел — с новым процессом
     expect(await update({ key: "orca", model: "qwen-3.5-coder" })).toMatchObject({ ok: true, result: { now: [], later: ["model", "key"] } });
     expect(swaps(q)).toEqual(["qwen-3.5-coder[1m]"]);
-    await until(() => launched().env.CLAUDE_CODE_AUTO_COMPACT_WINDOW === "256000" && s.state === "idle", "перезапуск с пределом");
-    expect([launched().model, launched().resume]).toEqual(["qwen-3.5-coder[1m]", s.rec.sessionId]);
-    expect(journal("model_switch").at(-1)).toMatchObject({ how: "restart" });
-    // обратно на модель без предела: предел прежней пары снят перезапуском
+    expect(journal("model_switch").at(-1)).toMatchObject({ how: "waits" });
+    expect([st!.sdk.queries.length, s.rec.after, [...(s.rec.waits ?? [])].sort()]).toEqual([queries, undefined, ["key", "model"]]);
+    // новый процесс — по просьбе: предел окна пары документа встаёт с ним, ждать больше нечего
+    await s.restart();
+    expect([launched().env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, launched().model, launched().resume, s.rec.waits]).toEqual(["256000", "qwen-3.5-coder[1m]", s.rec.sessionId, undefined]);
+    // обратно на модель без предела и на ключ со своим окружением: то же правило
     expect(await update({ key: "orca", model: "glm-5.3" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
-    await until(() => launched().env.CLAUDE_CODE_AUTO_COMPACT_WINDOW === undefined && launched().model === "glm-5.3" && s.state === "idle", "перезапуск без предела");
-    // на ключ со своим окружением и обратно
+    await s.restart();
+    expect([launched().env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, launched().model]).toEqual([undefined, "glm-5.3"]);
     expect(await update({ key: "enved", model: "m1" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
-    await until(() => launched().env.PROVIDER_REGION === "eu" && s.state === "idle", "перезапуск с окружением ключа");
-    expect(await update({ key: "orca", model: "glm-5.3" })).toMatchObject({ ok: true, result: { later: ["model", "key"] } });
-    await until(() => launched().env.PROVIDER_REGION === undefined && s.state === "idle", "перезапуск без окружения ключа");
+    await s.restart();
+    expect(launched().env.PROVIDER_REGION).toBe("eu");
   });
 
   // эталон 9 — устав: после перезапуска Host модуль поднимает своё из хранилища
@@ -205,7 +207,7 @@ describe("смена на лету", () => {
   });
 
   // эталон 24 — устав: «у всех операций должен быть лимит» (слово пользователя 2 нояб.); правка слепого архитектора
-  it("24 · новый провайдер молчит: через 30 с — отказ словом, документ на прежней паре, процесс перезапущен на паре документа", async () => {
+  it("24 · новый провайдер молчит: через 30 с — отказ словом, документ на прежней паре, процесс тот же", async () => {
     await fleet();
     const { s, q } = await st!.open("site", { key: "claude", model: FABLE });
     (q as any).setModel = () => new Promise(() => {});
@@ -219,8 +221,9 @@ describe("смена на лету", () => {
     expect(r).toMatchObject({ ok: false, error: "model_refused" });
     expect(r.why).toContain("не ответил за 30 с");
     expect(s.rec.spec).toMatchObject({ key: "claude", model: FABLE });
-    await until(() => st!.sdk.queries.length === queries + 1 && s.state === "idle", "чистый перезапуск");
-    expect((st!.sdk.queries.at(-1)!.options as any).model).toBe(`${FABLE}[1m]`);
+    // процесс не тронут: перезапуска после отказа нет
+    await st!.proc(CS).settle();
+    expect([st!.sdk.queries.length, s.state, s.rec.after]).toEqual([queries, "idle", undefined]);
   });
 });
 

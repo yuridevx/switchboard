@@ -342,6 +342,19 @@ describe("ключ, проект и копия", () => {
     expect(st!.stored("host-memory").sessions[CS]).toMatchObject({ repo: REPO, roots: ["fleet", "site"] });
   });
 
+  // чьё: дизайн «непрерываемый флот», секция «Смена настроек не перезапускает» (слово владельца 11 дек.)
+  it("ключ памяти снят у живой сессии: перезапуска нет, ключ ждёт нового процесса, копию памяти процесс ещё читает; новый процесс её убирает", async () => {
+    await fleet();
+    await open(CLAUDE);
+    const dir = copy(), spawns = st!.holders.spawns.length;
+    expect(await st!.request("session.update", { to: CS, patch: { memory: false } }, PULT)).toMatchObject({ ok: true, result: { later: ["memory"] } });
+    await st!.proc(CS).settle();
+    expect([st!.holders.spawns.length, session().rec.after, session().rec.waits, existsSync(join(dir, "site", "memory", "ports.md"))]).toEqual([spawns, undefined, ["memory"], true]);
+    await session().restart();
+    await until(() => told("copy_removed").length === 1, "копия убрана");
+    expect([st!.holders.spawns.length, session().rec.waits, existsSync(dir), st!.stored("host-memory").sessions[CS]]).toEqual([spawns + 1, undefined, false, undefined]);
+  });
+
   it("копия создана с запуском процесса и убрана вместе с сессией", async () => {
     await fleet();
     await open(CLAUDE);

@@ -87,7 +87,8 @@ describe("ядро: открытие и документ", () => {
     // имя живёт в документе и записи сессии: в разговор харнеса оно не пишется
     expect(first.calls.some((c) => c.name === "renameSession")).toBe(false);
     expect(s.row().title).toBe("Новый заголовок");
-    await until(() => st!.sdk.of(CS).length === 2 && s.state === "idle", "перезапуск с новой папкой");
+    // папка встаёт с новым процессом: его просят отдельно
+    await s.restart();
     expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false } });
   });
 

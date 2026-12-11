@@ -107,26 +107,22 @@ describe("память флота: один старт, запись по мод
   // эталон 5 — чьё: слово пользователя 19 нояб.; ответ на смену модели — чьё: код
   it("эталон 5 · у живой сессии модель Opus 5.5 → Sonnet 5.5 — следующая запись в память получает отказ; процесс тот же, ответ на смену прежний", async () => {
     const { memory } = await fleet();
-    const { proc, s } = await open("site", OPUS, [GAME]);
+    const { proc } = await open("site", OPUS, [GAME]);
     const note = write(join(memory, "new-note.md"));
     expect(await denied(proc, note)).toBeUndefined();
-    const restarts = s.restarts;
     expect(await st!.request("session.update", { to: CS, patch: { model: SONNET } }, PULT)).toMatchObject({ ok: true, result: { now: ["model"], later: [] } });
     expect(await denied(proc, note)).toContain(SONNET);
-    expect(s.restarts).toBe(restarts);
     expect(st!.proc(CS)).toBe(proc);
   });
 
   // эталон 6 — чьё: слово пользователя 19 нояб.
   it("эталон 6 · у живой сессии модель Sonnet 5.5 → Opus 5.5 — следующая запись в память проходит; процесс тот же", async () => {
     const { memory } = await fleet();
-    const { proc, s } = await open("site", SONNET, [GAME]);
+    const { proc } = await open("site", SONNET, [GAME]);
     const note = write(join(memory, "new-note.md"));
     expect(await denied(proc, note)).toBeDefined();
-    const restarts = s.restarts;
     expect(await st!.request("session.update", { to: CS, patch: { model: OPUS } }, PULT)).toMatchObject({ ok: true, result: { now: ["model"], later: [] } });
     expect(await denied(proc, note)).toBeUndefined();
-    expect(s.restarts).toBe(restarts);
     expect(st!.proc(CS)).toBe(proc);
   });
 

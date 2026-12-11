@@ -236,14 +236,13 @@ describe("перевод разговора между харнесами", () =
   // чьё: факт — находка 2 дек.: проверка окна при переводе портила запись аккаунта о паре
   it("после отказа too_long смена модели в пределах Claude с тем же окружением идёт на лету, а не перезапуском", async () => {
     await fleet({ window: 1000 });
-    const { s } = await st!.open("site", CLAUDE);
+    await st!.open("site", CLAUDE);
     await claudeTurn("Большая работа", "Сделал", { input_tokens: 5000, output_tokens: 10 });
     expect(await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: false, error: "too_long" });
     expect((await st!.request("session.update", { to: CS, patch: { model: OPUS } }, PULT)).ok).toBe(true);
     const switched = st!.journal().filter((l) => l.msg === "model_switch") as any[];
     expect(switched).toHaveLength(1);
     expect(switched[0]).toMatchObject({ callsign: CS, to: `claude/${OPUS}`, how: "hot" });
-    expect(s.restarts).toBe(0);
     expect(st!.sdk.last(CS)!.calls.map((c) => c.name)).toContain("setModel");
   });
 

@@ -61,7 +61,7 @@ const TABLE: Record<State, Record<Event, Out | null>> = {
     restart: { state: "idle", spawns: 1 },
     rewind: { state: "idle", spawns: 1 },
     remove: { state: "gone", spawns: 0 },
-    edit: { state: "idle", spawns: 1, later: true },
+    edit: { state: "idle", spawns: 0, later: true },
     ready: null,
     turn: { state: "busy", spawns: 0 },
     end: null,
@@ -74,7 +74,7 @@ const TABLE: Record<State, Record<Event, Out | null>> = {
     restart: { state: "idle", spawns: 1, step: "turn" },
     rewind: { state: "idle", spawns: 1 },
     remove: { state: "gone", spawns: 0 },
-    edit: { state: "idle", spawns: 1, later: true, step: "turn" },
+    edit: { state: "busy", spawns: 0, later: true },
     ready: null, turn: null,
     end: { state: "idle", spawns: 0 },
     exit: { state: "idle", spawns: 1 },
@@ -169,7 +169,7 @@ describe("эталон таблицы переходов сессии (чьё: �
         else if (event === "remove") reply = ask("session.remove");
         else if (event === "rewind") reply = ask("session.rewind", { upto: "h2" });
         else if (event === "edit") reply = ask("session.update", { patch: { cwd: dir } });
-        else if (event === "restart") void a.host().session(CS)!.restart().catch(() => {});
+        else if (event === "restart") void st.kernel.sessions.get(CS)!.restart().catch(() => {});
         else if (event === "ready") proc().init();
         else if (event === "turn") proc().play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
         else if (event === "end") {

@@ -37,9 +37,8 @@ export type Parts = { launch: Launching; options: Record<string, unknown>; confl
 /** Событие очереди сессии. no и yes — исход тому, кто его положил: отказ таблицы словом или «обработано». */
 /** Причина запуска процесса — закрытый список, поле строки журнала launch: open — сессия открыта; asked — попросили (запуск после
  *  остановки, откат, перевод на другой харнес), by — кто; died — процесс вышел сам; boot — подъём при старте Host без живого процесса;
- *  dropped — процесс снят Host (держатель не принят, поток шагов сломан); attach — подключение к пережившему процессу, не новый процесс;
- *  settings — правка настроек, keys — каких. */
-export type Cause = { why: "open" | "asked" | "died" | "boot" | "dropped" | "attach" | "settings"; by?: string; keys?: string[] };
+ *  dropped — процесс снят Host (держатель не принят, поток шагов сломан); attach — подключение к пережившему процессу, не новый процесс; */
+export type Cause = { why: "open" | "asked" | "died" | "boot" | "dropped" | "attach"; by?: string };
 type Ev = (
   | { t: "start"; kind?: Launch; parts?: Parts; cause: Cause }
   | { t: "stop" }
@@ -62,8 +61,8 @@ type Ev = (
 
 type Handler = "want" | "renew" | "patch" | "edit" | "defer" | "built" | "unbuilt" | "ready" | "unready" | "named" | "ended" | "exited" | "late";
 /** в любом состоянии: желаемое записывается всегда, правка записи и пределы часов — тоже */
-/** Причина перезапуска «после хода»: правка настроек с её ключами. */
-const restartCause = (a: After): Cause => ({ why: "settings", ...(a.keys?.length ? { keys: a.keys } : {}) });
+/** Причина перезапуска «после хода»: его попросили. */
+const restartCause = (a: After): Cause => ({ why: "asked", ...(a.by ? { by: a.by } : {}) });
 /** Что ждёт нового процесса помимо правок настроек: набор запуска новой сборки Host и версия движка. */
 export const WAITS = { build: "build", sdk: "sdk" } as const;
 const ANY = { start: "want", stop: "want", remove: "want", edit: "edit", defer: "defer", late: "late" } as const;
@@ -126,7 +125,6 @@ export class Session {
   /** как поднят нынешний процесс; у поднимающегося — как его поднимают: названо до события «стартует» */
   launched: Launch | undefined;
   /** сколько раз модуль просил перезапуск: документ вступит в силу после хода */
-  restarts = 0;
   /** в последнем ходе модель ответила: только такой ход двигает «закончила … назад», непрочитанное и зов человека */
   answered = false;
   /** сбои подряд без готовности: счёт в памяти — смена Host его обнуляет, наше снятие сбоем не считается */
@@ -213,7 +211,6 @@ export class Session {
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
         act: async (method, when) => void (await self.act(method, [when])),
-        restart: () => quiet(self.restart()),
         stop: () => quiet(self.stop()),
         start: () => quiet(self.start(m.name)),
         store: <T>() => self.k.disk.section<T>(m.name, self.rec.serial),
@@ -505,7 +502,9 @@ export class Session {
       // набор запуска или версия движка у пережившего процесса не те, что собрал бы новый Host: процесс работает на прежних — что ждёт
       // нового процесса, стоит в записи сессии; перезапуска нет
       if (run.kind === "attach") {
-        const waits = [...(rec.applied !== run.print ? [WAITS.build] : []), ...(rec.sdk !== k.version ? [WAITS.sdk] : [])];
+        const mine: string[] = [WAITS.build, WAITS.sdk];
+        // правки настроек, которые ждали нового процесса у прежнего Host, ждут и дальше
+        const waits = [...(rec.waits ?? []).filter((x) => !mine.includes(x)), ...(rec.applied !== run.print ? [WAITS.build] : []), ...(rec.sdk !== k.version ? [WAITS.sdk] : [])];
         if (waits.join() !== (rec.waits ?? []).join()) {
           rec.waits = waits.length ? waits : undefined;
           this.save();
@@ -1087,10 +1086,14 @@ export class Session {
     await this.gone;
   }
 
-  /** Перезапуск процесса после хода по просьбе модуля: новый документ или окружение вступают в силу. Остановленную и сбойную — запускает. */
+  /** Правка настроек, которую живой процесс на ходу не берёт: её ключи ждут нового процесса — в записи сессии и в её строке. */
+  await(keys: string[]): void {
+    this.edit(() => (this.rec.waits = [...new Set([...(this.rec.waits ?? []), ...keys])]));
+  }
+
+  /** Перезапуск процесса после хода: новый документ или окружение вступают в силу. Остановленную и сбойную — запускает. */
   async restart(): Promise<void> {
     if (this.state === "stopped" || this.state === "failed") return this.start();
-    this.restarts++;
     await this.ask({ t: "defer", op: { op: "restart", at: this.k.clock.now() } });
     await this.when(() => !this.rec.after && !this.building && (!this.run || (this.run.ready && !this.run.closing)), AFTER_MS + MOVE_MS);
   }
