@@ -35,7 +35,8 @@ const found = () => [...list().querySelectorAll("[data-call]")].map((x) => x.get
 const folder = (word: string) => [...list().querySelectorAll<HTMLElement>('[data-drop-group="farm"] .grp.sp')].find((g) => g.querySelector(".grp-name .mono")?.textContent === word)!;
 const folders = () => [...list().querySelectorAll('[data-drop-group="farm"] .grp.sp .grp-name .mono')].map((x) => x.textContent);
 const at = () => screen.getByTestId("at").textContent;
-const field = () => screen.queryByLabelText("Поиск сессии", { selector: "input" }) as HTMLInputElement | null;
+// поле и кнопки шапки — по подписи в самой шапке: поиск по подписи через всю разметку сотни строк стоит десятых секунды на вызов
+const field = () => list()?.querySelector<HTMLInputElement>('.pane-head input[aria-label="Поиск сессии"]') ?? null;
 
 beforeEach(async () => {
   apiModule.connect();
@@ -136,6 +137,8 @@ describe("«Работа»: неймспейсы-папки", () => {
 });
 
 describe("«Работа»: поиск в шапке списка", () => {
+  // кнопка поиска — по её подписи в шапке списка: поиск по роли обходит всю разметку сотни строк и стоит теста 0,4 с на каждое нажатие
+  const lens = () => { const b = list().querySelector<HTMLElement>('.pane-head button[aria-label="Поиск сессии"]'); expect(b).toBeTruthy(); return b!; };
   const type = (q: string) => fireEvent.change(field()!, { target: { value: q } });
 
   it("«/» ставит поле на место заголовка; запрос ищет в названии и позывном мимо фильтра «Мои» и свёрнутого, одним списком", async () => {
@@ -181,7 +184,7 @@ describe("«Работа»: поиск в шапке списка", () => {
     work();
     await waitFor(() => expect(folder("judge")).toBeTruthy());
     const was = found();
-    fireEvent.click(screen.getByRole("button", { name: "Поиск сессии" }));
+    fireEvent.click(lens());
     await waitFor(() => expect(field()).toBeTruthy());
     type("разметчик");
     await waitFor(() => expect(found()).toEqual(["poe2-judge-marker@server"]));
@@ -196,15 +199,15 @@ describe("«Работа»: поиск в шапке списка", () => {
   it("ничего не найдено — так и сказано; крестик закрывает поиск; пустое поле уходит с потерей курсора", async () => {
     work();
     await waitFor(() => expect(folder("judge")).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: "Поиск сессии" }));
+    fireEvent.click(lens());
     await waitFor(() => expect(field()).toBeTruthy());
     type("нет-такой-сессии");
     await waitFor(() => expect(list().textContent).toContain("Ничего не найдено."));
     fireEvent.blur(field()!);
     expect(field()).toBeTruthy();
-    fireEvent.click(screen.getByLabelText("Закрыть поиск"));
+    fireEvent.click(list().querySelector('.pane-head [aria-label="Закрыть поиск"]')!);
     await waitFor(() => expect(field()).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Поиск сессии" }));
+    fireEvent.click(lens());
     await waitFor(() => expect(field()).toBeTruthy());
     fireEvent.blur(field()!);
     await waitFor(() => expect(field()).toBeNull());
@@ -215,7 +218,7 @@ describe("«Работа»: поиск в шапке списка", () => {
     work();
     await waitFor(() => expect(folder("judge")).toBeTruthy());
     expect(list().querySelectorAll("[data-drop-group]").length).toBeGreaterThan(1);
-    fireEvent.click(screen.getByRole("button", { name: "Поиск сессии" }));
+    fireEvent.click(lens());
     await waitFor(() => expect(field()).toBeTruthy());
     type("e");
     await waitFor(() => expect(list().querySelector(".find .n")!.textContent).not.toBe(""));
@@ -231,7 +234,7 @@ describe("«Работа»: поиск в шапке списка", () => {
     setLocal("work.group", "machine" as never);
     cleanup();
     work();
-    fireEvent.click(await screen.findByRole("button", { name: "Поиск сессии" }));
+    fireEvent.click(await waitFor(() => lens()));
     await waitFor(() => expect(field()).toBeTruthy());
     type("e");
     await waitFor(() => expect(found().length).toBeGreaterThan(1));
