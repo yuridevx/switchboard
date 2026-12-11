@@ -19,9 +19,9 @@ type Chunk<T extends Live["t"]> = Extract<Live, { t: T }>;
 type Input = Record<string, any>;
 export type Part = { k: "text"; text: string; live?: boolean } | { k: "think"; text: string; live?: boolean } | { k: "tool"; id: string };
 export type Row =
-  | { k: "me"; key: string; uuid?: string; text: string; /** файлы, загруженные с сообщением: имя, хэш и размер */ files?: FileNote[]; /** кто написал: устройство человека; своё — без подписи */ from?: string; state?: MeState; /** почему сообщение не ушло */ why?: string; /** сказано голосом; heard — на каких словах ответа человек перебил */ voice?: Voice }
-  | { k: "in"; key: string; uuid?: string; via: "session" | "service"; from: string; /** вид входящего от флота: его называет машина */ kind?: Kind; /** номер вопроса или номер, шаг и правило входа тикета */ ref?: string; text: string; at: string; /** файлы входящего: имя, хэш, размер */ files?: FileNote[]; /** ждёт в очереди ввода или снято с неё */ state?: "queued" | "cancelled" }
-  | { k: "reply"; key: string; parts: Part[] }
+  | { k: "me"; key: string; uuid?: string; /** номер записи разговора: у сообщения, которое сессия получила */ seq?: number; text: string; /** файлы, загруженные с сообщением: имя, хэш и размер */ files?: FileNote[]; /** кто написал: устройство человека; своё — без подписи */ from?: string; state?: MeState; /** почему сообщение не ушло */ why?: string; /** сказано голосом; heard — на каких словах ответа человек перебил */ voice?: Voice }
+  | { k: "in"; key: string; uuid?: string; seq?: number; via: "session" | "service"; from: string; /** вид входящего от флота: его называет машина */ kind?: Kind; /** номер вопроса или номер, шаг и правило входа тикета */ ref?: string; text: string; at: string; /** файлы входящего: имя, хэш, размер */ files?: FileNote[]; /** ждёт в очереди ввода или снято с неё */ state?: "queued" | "cancelled" }
+  | { k: "reply"; key: string; parts: Part[]; /** номер записи ответа */ seq?: number; /** ответ кончает ход: копия разговора «вместе с ним» — до записи upto; без upto — весь разговор */ end?: { upto?: number } }
   | { k: "cmd"; key: string; name: string; args: string; out?: string }
   | { k: "sys"; key: string; icon: string; text: string; tone?: "wait" | "swap"; retry?: boolean }
   | { k: "line"; key: string; icon?: string; text: string; dim?: string; tone?: string; /** беда сессии — строка журнала машины; n — сколько раз подряд */ log?: boolean; n?: number }
@@ -99,9 +99,11 @@ const refOf = (tag?: Rec<"in">["tag"]) => tag?.ask ?? (tag?.ticket ? [tag.ticket
 /** Сообщение ленты: от человека — пузырь, от сессии или службы — входящее. */
 function message(w: Work, m: { id?: string; from?: string; text: string; at?: number; tag?: Rec<"in">["tag"]; files?: FileNote[]; voice?: Voice }, state?: "queued" | "cancelled") {
   const files = m.files?.length ? { files: m.files } : {};
-  if (isHuman(m.from) || !m.from) return push(w, { k: "me", uuid: m.id, text: m.text, ...files, ...(m.from ? { from: m.from } : {}), ...(m.voice ? { voice: m.voice } : {}), ...(state ? { state } : {}) });
+  // сообщение из записи разговора несёт её номер; ждущее в очереди — ещё не запись
+  const at = !state && w.at !== undefined ? { seq: w.at } : {};
+  if (isHuman(m.from) || !m.from) return push(w, { k: "me", uuid: m.id, ...at, text: m.text, ...files, ...(m.from ? { from: m.from } : {}), ...(m.voice ? { voice: m.voice } : {}), ...(state ? { state } : {}) });
   const ref = refOf(m.tag);
-  return push(w, { k: "in", uuid: m.id, via: viaOf(m.from), from: m.from, ...(m.tag ? { kind: m.tag.kind } : {}), ...(ref ? { ref } : {}), text: m.text, at: m.at ? hhmm(m.at) : "", ...files, ...(state ? { state } : {}) });
+  return push(w, { k: "in", uuid: m.id, ...at, via: viaOf(m.from), from: m.from, ...(m.tag ? { kind: m.tag.kind } : {}), ...(ref ? { ref } : {}), text: m.text, at: m.at ? hhmm(m.at) : "", ...files, ...(state ? { state } : {}) });
 }
 
 function incoming(w: Work, r: Rec<"in">) {
@@ -174,7 +176,7 @@ function answer(w: Work, r: Rec<"out">) {
     }
   }
   if (!parts.length) return;
-  place(w, r.under ?? "", { k: "reply", key: `${r.seq}:${w.sub++}`, parts }, listOf(v, r.under));
+  place(w, r.under ?? "", { k: "reply", key: `${r.seq}:${w.sub++}`, parts, ...(r.under ? {} : { seq: r.seq }) }, listOf(v, r.under));
   if (main) v.open = true;
 }
 
@@ -361,7 +363,19 @@ export function fold(events: readonly Event[]): View {
       (RECORD[e.kind] as (w: Work, r: TalkRecord) => void)(w, e);
     }
   }
+  ends(w.v.rows, records);
   return w.v;
+}
+
+/** Какой ответ кончает ход: последний ответ перед следующим сообщением либо последний в ленте. Копия «вместе с ним» берёт разговор
+ *  до записи перед следующим входящим — так его режет машина: по началу хода; входящего дальше нет — весь разговор. */
+function ends(rows: Row[], records: readonly TalkRecord[]) {
+  const ins = records.filter((r) => r.kind === "in" && !r.under).map((r) => r.seq);
+  rows.forEach((row, i) => {
+    if (row.k !== "reply" || row.seq === undefined || rows[i + 1]?.k === "reply") return;
+    const next = ins.find((n) => n > row.seq!);
+    row.end = next === undefined ? {} : { upto: next - 1 };
+  });
 }
 
 /** Список дел: сколько готово из скольких. */

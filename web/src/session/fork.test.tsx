@@ -1,0 +1,134 @@
+/// <reference types="node" />
+// «Форк отсюда» в ленте сессии: у полученного сообщения, у готового ответа и «Форк сессии» в меню «Ещё» — одно нажатие открывает
+// новую сессию с копией разговора. Источник свойств — закреплённые секции дизайна «Форк сессии у сообщения» (слово владельца 11 дек.).
+import { sessionHistory, sessionOpen, type TalkRecord } from "@sb/protocol";
+import { MantineProvider } from "@mantine/core";
+import { Notifications } from "@mantine/notifications";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as apiModule from "../api.ts";
+import { usePending } from "../common.tsx";
+import type { Mock } from "../mock/fleet.ts";
+import { Steps } from "../shell/Page.tsx";
+import { useFleet } from "../store/fleet.ts";
+import { Conversation } from "./Conversation.tsx";
+
+vi.hoisted(() => {
+  (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
+  if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
+});
+
+let mock: Mock;
+let link: { close(): void };
+const SRC = "docs@laptop";
+const At = () => <output data-testid="at">{useLocation().pathname}</output>;
+const Talk = () => <Conversation callsign={useParams().c!} />;
+function open() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <MantineProvider><Notifications /><QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/work/${SRC}`]}>
+      <At /><Steps />
+      <Routes><Route path="/work/:c" element={<Talk />} /></Routes>
+    </MemoryRouter></QueryClientProvider></MantineProvider>,
+  );
+}
+const history = (c: string) => waitFor(async () => (await apiModule.api.call(sessionHistory, { to: c, limit: 200 })).records as TalkRecord[]);
+const box = () => screen.getByLabelText("Сообщение сессии") as HTMLTextAreaElement;
+/** Запросы открытия, которые ушли со страницы. */
+function opens() {
+  const real = apiModule.api.call.bind(apiModule.api), sent: any[] = [];
+  vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === sessionOpen && sent.push(input), real(def, input))) as never);
+  return sent;
+}
+const at = () => screen.getByTestId("at").textContent!;
+
+beforeEach(async () => {
+  apiModule.connect();
+  mock = apiModule.mock!;
+  // страница слушает флот всё время: новая сессия приходит ей кадром
+  await waitFor(() => new Promise<void>((done) => { link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), done()) }); }));
+  usePending.setState({ items: {} });
+  localStorage.clear();
+});
+afterEach(() => (cleanup(), vi.restoreAllMocks(), link.close(), mock.stop()));
+
+describe("форк сессии из ленты", () => {
+  it("у полученного сообщения, мышью: одно нажатие — новая сессия открыта, в ней разговор до сообщения, его текст стоит в поле ввода неотправленным; исходная цела", async () => {
+    open();
+    const before = await history(SRC);
+    const sent = opens();
+    const links = await screen.findAllByRole("button", { name: "Форк отсюда" });
+    // последнее полученное сообщение разговора: копия — до записи перед ним
+    const last = before.filter((r) => r.kind === "in" && !r.under).at(-1)!;
+    const mine = links.filter((b) => b.closest(".me, .peer, .pcard")).at(-1)!;
+    await userEvent.setup({ delay: null }).click(mine);
+    await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
+    // запрос называет источник и место, заголовок и «без родителя» — и ничего больше: остальное машина берёт у исходной
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ to: "@laptop", source: { session: SRC, upto: last.seq - 1 } });
+    expect(Object.keys(sent[0].spec).sort()).toEqual(["parent", "title"]);
+    expect(sent[0].spec.parent).toBeNull();
+    const made = decodeURIComponent(at().slice("/work/".length));
+    expect(made).toMatch(/^docs-\d+@laptop$/);
+    await waitFor(() => expect(box().value).toBe((last as Extract<TalkRecord, { kind: "in" }>).text));
+    // новая сессия начинается отметкой: из какого разговора и до какого места; сообщение не отправлено
+    const copy = await history(made);
+    expect(copy[0]).toMatchObject({ kind: "mark", what: "open", upto: last.seq - 1 });
+    expect(copy.some((r) => r.kind === "in")).toBe(false);
+    expect((await history(SRC)).length).toBe(before.length);
+  });
+
+  it("у полученного сообщения, пальцем: то же одно нажатие открывает новую сессию", async () => {
+    open();
+    const sent = opens();
+    const links = await screen.findAllByRole("button", { name: "Форк отсюда" });
+    const mine = links.filter((b) => b.closest(".me, .peer, .pcard")).at(-1)!;
+    await userEvent.setup({ delay: null, pointerEventsCheck: 0 }).pointer([{ keys: "[TouchA]", target: mine }]);
+    await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
+    expect(sent).toHaveLength(1);
+  });
+
+  it("у готового ответа: копия вместе с ответом — до записи перед следующим сообщением; у последнего ответа — весь разговор; поле ввода пустое", async () => {
+    open();
+    const before = await history(SRC);
+    const sent = opens();
+    const links = (await screen.findAllByRole("button", { name: "Форк отсюда" })).filter((b) => b.closest(".reply"));
+    expect(links.length).toBeGreaterThan(0);
+    fireEvent.click(links.at(-1)!);
+    await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
+    expect(sent[0].source).toEqual({ session: SRC });
+    expect(box().value).toBe("");
+    // ответ посреди разговора: следующая за взятым запись — входящее
+    if (links.length > 1) {
+      cleanup();
+      open();
+      const mid = (await screen.findAllByRole("button", { name: "Форк отсюда" })).filter((b) => b.closest(".reply"))[0]!;
+      fireEvent.click(mid);
+      await waitFor(() => expect(sent).toHaveLength(2));
+      expect(before.find((r) => r.seq === sent[1].source.upto + 1)).toMatchObject({ kind: "in" });
+    }
+  });
+
+  it("«Форк сессии» в меню «Ещё» — весь разговор, без места", async () => {
+    open();
+    const sent = opens();
+    fireEvent.click(within(await screen.findByRole("group", { name: "Действия" })).getByRole("button", { name: "Ещё" }));
+    fireEvent.click(await screen.findByText("Форк сессии"));
+    await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
+    expect(sent[0]).toMatchObject({ to: "@laptop", source: { session: SRC }, spec: { parent: null } });
+    expect(sent[0].source.upto).toBeUndefined();
+  });
+
+  it("флот отказал — причина словами, страница остаётся в исходной сессии", async () => {
+    open();
+    const real = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === sessionOpen ? Promise.reject(new (class extends Error { word = "no_memory"; })("памяти до этого места нет")) : real(def, input))) as never);
+    const links = await screen.findAllByRole("button", { name: "Форк отсюда" });
+    fireEvent.click(links.at(-1)!);
+    await screen.findByText(/памяти до этого места нет/);
+    expect(at()).toBe(`/work/${SRC}`);
+  });
+});

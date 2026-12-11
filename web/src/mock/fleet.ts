@@ -623,7 +623,9 @@ export function createMock(o: MockOptions = {}) {
       if (source.upto !== undefined && talk(here.callsign)[source.upto]?.kind !== "in") throw new Refusal("bad_input", `${here.callsign}: копия до записи ${source.upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
       // документ копии — документ источника с названными отличиями; пара и родитель остаются у источника
       const { wing: _wing, parent: _parent, title: _title, ...same } = here.spec;
-      const c = seat(m, { ...same, ...given, name: given.name ?? here.spec.name }, { number: f.number ?? !given.name, title: title ?? here.title });
+      // parent: null — «без родителя»: в документ сессии не идёт, как у машины
+      const { parent, ...own } = given as Partial<SessionRow["spec"]> & { parent?: string | null };
+      const c = seat(m, { ...same, ...own, ...(parent ? { parent } : {}), name: given.name ?? here.spec.name }, { number: f.number ?? !given.name, title: title ?? here.title });
       emit(c, [open("own", { from: talkOf(here.callsign), upto: source.upto })]);
       return { callsign: c };
     }
