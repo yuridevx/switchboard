@@ -417,6 +417,21 @@ describe("очередь сессии: отпечаток запуска", () =>
     expect([st.holders.spawns.length, logged(st, "restart").length, s.rec.after]).toEqual([2, 1, undefined]);
   });
 
+  // чьё: стоп совета о выкладке на прод 11 дек. — просьба о перезапуске во время сборки первого запуска оставляла открытие без ответа
+  it("хозяин ключа просит перезапуск, пока запуск собирается: запуск отвечает, процесс один, перезапуска нет", async () => {
+    let on = false, asked = 0;
+    // части запуска собираются — модуль в этот миг просит перезапуск: новый запуск продолжает обещание прежнего
+    const mod: Module = { name: "own", compose: async (s) => (on && !asked++ && (await new Promise<void>((r) => setImmediate(r)), void s.restart().catch(() => {})), {}) };
+    const st = keep(await stand({ modules: [mod] }));
+    const { s } = await st.open("site");
+    expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => s.state === "stopped", "остановлена");
+    on = true;
+    expect(await st.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
+    await until(() => s.state === "idle", "запущена");
+    expect([asked > 0, st.holders.spawns.length, logged(st, "restart").length]).toEqual([true, 2, 0]);
+  });
+
   it("подключение застало ход, а набор запуска другой: перезапуск ждёт конца хода", async () => {
     const mod = (home: string): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: home } }) });
     const first = keep(await stand({ modules: [mod("/opt/tool-1")] }));
