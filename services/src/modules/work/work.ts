@@ -2,9 +2,10 @@
 // в момент события. Соседняя служба (документы, сайты, ключи, входы) о системе проекта не знает: событие и просьбу она отдаёт сюда.
 // У фабрики событие — правило входа по имени, просьба — тикет исполнителю. У мастерской адресного тикета нет: событие — тикет по ключу
 // на доске событий её определения, просьба сессии — сообщение ей от службы, а не дошло — то же событие на доску.
+// Словарь документов проекта — виды, места, теги, готовые просьбы — читается здесь же: из применённого определения ведущей системы.
 // Своих записей у модуля нет.
-import { type FileIn, kindOf, Refusal } from "@sb/protocol";
-import type { Ctx, Env, Outside } from "../../env.ts";
+import { type Dictionary, type FileIn, kindOf, type ProjectSystem, Refusal, workDictionary } from "@sb/protocol";
+import { type Ctx, type Env, handle, type Module, type Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor, projects } from "../../project.ts";
 import * as factory from "../factory/contract.ts";
@@ -67,3 +68,16 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
   const got = await factory.event(env, w, fleet, { project: e.project, rule: e.name, source: "hook", key: e.key, text: e.text, files: await e.files(), by: e.by, trace: e.trace });
   return { id: got.id };
 }
+
+/** Словарь документов проекта: виды, места, теги и готовые просьбы из применённого определения системы, которая ведёт проект сейчас.
+ *  Определение у неё не применено — словарь пуст. Копии нет: читается запись применённого в момент вопроса. */
+export async function dictionary(env: Env, w: Pick<Outside, "platform">, fleet: string, project: string): Promise<Dictionary & { system: ProjectSystem }> {
+  const system: ProjectSystem = (await shop(w, fleet, project)) ? "workshop" : "factory";
+  const def = system === "workshop" ? (await workshop.definition(env, fleet, project))?.def : await factory.definition(env, fleet, project);
+  return { system, kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags ?? [], asks: def?.asks ?? [] };
+}
+
+export const work: Module = {
+  name: NAME,
+  handlers: [handle(workDictionary, async (i, ctx) => dictionary(ctx.env, ctx, ctx.fleet, (await projectFor(ctx, i.project)).id))],
+};
