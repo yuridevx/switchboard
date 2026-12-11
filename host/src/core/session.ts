@@ -106,7 +106,7 @@ export class Session {
   private building = 0;
   /** причина идущего или ближайшего запуска: её называет тот, кто запуск начал */
   private cause: Cause = { why: "boot" };
-  /** идущие агенты процесса, в том числе фоновые (фоновая команда бывает бессрочной и операцию не держит): ход кончается раньше них, операция «после хода» ждёт и их */
+  /** идущие работы процесса — агенты и команды, в том числе фоновые: ход кончается раньше них, операция «после хода» ждёт и их */
   private get tasks(): string[] {
     return this.rec.tasks ?? [];
   }
@@ -567,7 +567,7 @@ export class Session {
       if (ev.what === "after") {
         const a = rec.after;
         if (!a) return;
-        k.log.warn(a.op === "restart" ? "restart_late" : "after_late", { callsign, why: `${this.tasks.length ? "фоновые агенты не кончили" : "ход не кончился"} за ${AFTER_MS / 3_600_000} ч — ${a.op === "restart" ? "перезапуск отменён" : a.op === "move" ? "перевод на другой харнес отменён" : "удаление после хода отменено"}` });
+        k.log.warn(a.op === "restart" ? "restart_late" : "after_late", { callsign, why: `${this.tasks.length ? "фоновые работы не кончили" : "ход не кончился"} за ${AFTER_MS / 3_600_000} ч — ${a.op === "restart" ? "перезапуск отменён" : a.op === "move" ? "перевод на другой харнес отменён" : "удаление после хода отменено"}` });
         this.disarm("calm");
         rec.after = undefined;
         this.save();
@@ -1256,7 +1256,7 @@ export class Session {
     this.k.each(this, "on.live", (mod, view) => mod.on?.live?.(view, l));
     if (l.t !== "task") return;
     if (!l.end) {
-      if (!l.agent || this.tasks.includes(l.id)) return;
+      if (this.tasks.includes(l.id)) return;
       this.rec.tasks = [...this.tasks, l.id];
       return this.save();
     }
@@ -1264,7 +1264,7 @@ export class Session {
     const left = this.tasks.filter((id) => id !== l.id);
     this.rec.tasks = left.length ? left : undefined;
     this.save();
-    // последний агент кончил: его итог процесс отдаёт модели новым ходом. Операция ждёт ступень: ход начался — сработает после него
+    // последняя работа кончила: её итог процесс отдаёт модели новым ходом. Операция ждёт ступень: ход начался — сработает после него
     if (!left.length) this.arm("told", STEP_MS, { t: "late", n: 0, what: "told" });
   }
 }

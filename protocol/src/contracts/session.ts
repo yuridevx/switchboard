@@ -225,7 +225,7 @@ export const CALL_REPLY = {
   compact: Nothing,
   /** перечитать скилы, агентов и серверы плагинов */
   reload: Nothing,
-  /** просьба о новом процессе: встанет, когда сессия затихнет — ход кончен и фоновых агентов нет; вступят в силу правки, ждущие
+  /** просьба о новом процессе: встанет, когда сессия затихнет — ход кончен и фоновых работ нет; вступят в силу правки, ждущие
    *  нового процесса. Вторая просьба, пока первая ждёт, — та же. Не затихла за 6 часов — просьба снята строкой журнала */
   restart: Nothing,
   /** args: [имя сервера, включён] */
@@ -264,7 +264,7 @@ export const SDK_METHODS = Object.keys(CALL_REPLY) as [SdkMethod, ...SdkMethod[]
 export const TOOL_METHODS = ["interrupt", "compact", "reload", "restart", "mcpStatus", "mcpReconnect", "mcpToggle", "contextUsage", "status"] as const;
 export const sessionCall = request("session.call", {
   owner: "host", target: "session",
-  tool: "Действие над живой сессией: method — interrupt (прервать ход), compact (сжать разговор), reload (перечитать скилы, агентов и серверы плагинов), restart (новый процесс, когда сессия затихнет: ход кончен и фоновых агентов нет; с ним встают правки, ждущие нового процесса), mcpStatus (серверы MCP), mcpReconnect (args: имя сервера), mcpToggle (args: [имя сервера, включён]), contextUsage (занятость контекста), status (состояние). Ответ — по форме метода. Отказ stopped — сессия остановлена.", example: {"to":"site@laptop","method":"interrupt"},
+  tool: "Действие над живой сессией: method — interrupt (прервать ход), compact (сжать разговор), reload (перечитать скилы, агентов и серверы плагинов), restart (новый процесс, когда сессия затихнет: ход кончен и фоновых работ нет; с ним встают правки, ждущие нового процесса), mcpStatus (серверы MCP), mcpReconnect (args: имя сервера), mcpToggle (args: [имя сервера, включён]), contextUsage (занятость контекста), status (состояние). Ответ — по форме метода. Отказ stopped — сессия остановлена.", example: {"to":"site@laptop","method":"interrupt"},
   input: z.object({ to: Callsign, method: z.enum(SDK_METHODS), args: z.unknown().optional() }),
   /** форма ответа — по методу: CALL_REPLY; тип по методу даёт callSession */
   output: z.unknown(),
