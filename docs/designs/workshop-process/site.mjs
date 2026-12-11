@@ -84,7 +84,7 @@ const DRAW = {
   // лента дня: часы, полосы и отметки
   strip: (it, y, W) => {
     const x0 = 22, x1 = W - 22, px = (h) => x0 + ((h - it.from) / (it.to - it.from)) * (x1 - x0);
-    let s = `<path class="ln" d="M${x0} ${y + 38} H${x1}"/>` + [it.from, (it.from + it.to) / 2, it.to].map((h) => T(px(h), y + 54, `${String(h).padStart(2, "0")}:00`, "s")).join("");
+    let s = G("Шкала дня: двенадцать часов, пока серверы игры закрыты, — с семи утра до семи вечера.", `<path class="ln" d="M${x0} ${y + 38} H${x1}"/>` + [it.from, (it.from + it.to) / 2, it.to].map((h) => T(px(h), y + 54, `${String(h).padStart(2, "0")}:00`, "s")).join(""));
     for (const b of it.bars ?? []) { fit(b.label, "s", px(b.b) - px(b.a) - 6); s += G(b.tip, `<rect class="${b.cls}" x="${px(b.a)}" y="${y + 6}" width="${px(b.b) - px(b.a)}" height="24" rx="6"/>` + T((px(b.a) + px(b.b)) / 2, y + 22, b.label, "s")); }
     for (const m of it.marks ?? []) s += G(m.tip, `<circle class="alarm" cx="${px(m.at)}" cy="${y + 38}" r="6"/>`);
     return { svg: s, y: y + 58 };
