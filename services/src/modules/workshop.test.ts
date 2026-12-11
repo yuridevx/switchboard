@@ -1,7 +1,7 @@
 // Эталоны «Мастерской»: доски и тикет рядом с фабрикой. чьё: дизайн «Мастерская вместо фабрики», секции «Тикет лежит на доске:
 // работники берут сами» и «Тикет: людям — коротко, машинам — всё» (слово владельца 10 дек.).
 import { describe, expect, it } from "vitest";
-import { contract, type ProjectSystem, type Reply, type Note, type SessionRow, toolText, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
+import { contract, sha256hex, type ProjectSystem, type Reply, type Note, type SessionRow, toolText, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
 import { factoryFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
 
@@ -315,6 +315,64 @@ describe("мастерская: доски и тикет", () => {
       { kind: "close", session: "", by: "~yuri@example.com", ticket: id, board: "human", state: "closed", outcome: "done", text: "закрыл: сделано" },
     ]);
     expect(trail(s)[3]).not.toHaveProperty("holder");
+  });
+
+  // чьё: дизайн «Мастерская вместо фабрики» — «вопрос человеку — тикет на его доске»: о новом вопросе зовут людей из call определения
+  describe("новый тикет доски человека зовёт людей из call", () => {
+    const TOKEN = "123:token", YURI = 500, ANYA = 600;
+    /** Мастерская со списком call из двух человек; у каждого устройство — чат Telegram. */
+    async function called() {
+      const { s } = await shop({ ...DEF, call: ["~yuri@example.com", "~anya@example.com"] });
+      const net = s.state.net;
+      s.state.net = (url, init) => {
+        if (!url.includes("api.telegram.org")) return net(url, init);
+        const method = url.split("/").pop();
+        return Response.json({ ok: true, result: method === "getMe" ? { username: "sb_bot" } : method === "sendMessage" ? { message_id: 1 } : {} });
+      };
+      expect(refused(await s.ask("reach.bot", { token: TOKEN }))).toBe("ok");
+      for (const [as, chat] of [["kyura1", YURI], ["kanya1", ANYA]] as const) {
+        const { code } = (await s.ask("reach.telegram", {}, as)).result as { code: string };
+        await s.http("/telegram/" + s.fleet, { method: "POST", headers: { "x-telegram-bot-api-secret-token": await sha256hex("webhook|" + TOKEN) }, body: JSON.stringify({ message: { message_id: 1, chat: { id: chat }, from: { id: chat }, text: `/start ${code}` } }) });
+      }
+      expect(refused(await apply(s))).toBe("ok");
+      s.seen.net.length = 0;
+      return s;
+    }
+    /** Уведомления людям: чат и текст. */
+    const notes = (s: Stand) => s.seen.net.filter((n) => n.url.endsWith("/sendMessage")).map((n) => JSON.parse(String(n.init!.body)) as { chat_id: number; text: string }).map((b) => [b.chat_id, b.text]);
+
+    it("сессия кладёт тикет на доску человека — каждому из call одно уведомление с заголовком, первой строкой сути и номером; строка и повтор по ключу новых не дают", async () => {
+      const s = await called();
+      const id = ((await act(s, "coder@laptop", { do: "post", board: "human", title: "Какой срок у выкладки?", gist: "Нужна дата\nвторая строка", key: "ask-1" })).result as Posted).id;
+      const text = `Какой срок у выкладки?\n\nНужна дата — ${id}`;
+      expect(notes(s)).toEqual([[YURI, text], [ANYA, text]]);
+      expect(refused(await act(s, "coder@laptop", { do: "add", ticket: id, line: "уточнение" }))).toBe("ok");
+      expect(await act(s, "coder@laptop", { do: "post", board: "human", title: "Какой срок у выкладки?", key: "ask-1" })).toMatchObject({ result: { id, count: 2 } });
+      expect(refused(await act(s, "coder@laptop", { do: "urgent", ticket: id }))).toBe("ok");
+      expect(notes(s)).toHaveLength(2);
+    });
+
+    it("пост на доску роли никого не зовёт; тикет перенесён на доску человека — каждому из call уведомление", async () => {
+      const s = await called();
+      const id = await post(s, "Падает сборка");
+      expect(notes(s)).toEqual([]);
+      expect(refused(await act(s, "coder@laptop", { do: "move", ticket: id, board: "human" }))).toBe("ok");
+      expect(notes(s)).toEqual([[YURI, `Падает сборка\n\n${id}`], [ANYA, `Падает сборка\n\n${id}`]]);
+    });
+
+    it("человек из call сам кладёт тикет на доску человека — ему не шлют, второму — одно", async () => {
+      const s = await called();
+      expect(refused(await act(s, null, { do: "post", project: "site", board: "human", title: "Решить про срок" }))).toBe("ok");
+      expect(notes(s).map(([chat]) => chat)).toEqual([ANYA]);
+    });
+
+    it("определение без call: тикет на доске человека никого не зовёт", async () => {
+      const { s } = await shop();
+      await apply(s);
+      s.seen.net.length = 0;
+      expect(refused(await act(s, "coder@laptop", { do: "post", board: "human", title: "Вопрос" }))).toBe("ok");
+      expect(s.seen.net.filter((n) => n.url.includes("telegram") || n.url.includes("push"))).toEqual([]);
+    });
   });
 
   it("описания инструментов мастерской — не больше 4 400 знаков на все шесть", () => {
