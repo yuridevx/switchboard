@@ -118,6 +118,7 @@ async function states(g: Run, commit: string, roots: string[]): Promise<Entry[][
 }
 
 /** Общий клон машины: создаётся, если его нет. Своих файлов не разворачивает — файлы живут в рабочих копиях.
+ *  Ветка стоит до конца опций: она значение опции --branch, и git читает её именем ветки, что бы в строке ни стояло.
  *  Ответ — создан ли клон этим вызовом: свежий клон уже несёт нынешнюю ветку, получать её следом (fetch) незачем. */
 export async function clone(r: Repo, signal?: AbortSignal): Promise<boolean> {
   if (existsSync(join(r.clone, ".git"))) return false;
@@ -169,9 +170,9 @@ export async function changed(r: Repo, roots: string[], from: string, to: string
 }
 
 /** Папки в записи: состояния на двух коммитах и все изменённые между ними пути. */
-async function judged(g: Run, roots: string[], base: string, head: string): Promise<Judged[]> {
+export async function judged(g: Run, roots: string[], base: string, head: string): Promise<Judged[]> {
   // строки: «знак\0путь\0»; без поиска переименований — убранный и новый файл названы оба
-  const diff = names((await g.ok(["diff", "--name-status", "--no-renames", "-z", base, head, ...(whole(roots) ? [] : ["--", ...roots])])).out);
+  const diff = names((await g.ok(["diff", "--name-status", "--no-renames", "-z", END, base, head, ...(whole(roots) ? [] : ["--", ...roots])])).out);
   const was = await states(g, base, roots), now = await states(g, head, roots);
   return roots.map((root, i) => ({ root, was: was[i]!, now: now[i]!, paths: under(root, diff.filter((_, j) => j % 2)), removed: under(root, diff.filter((_, j) => j % 2 && diff[j - 1] === "D")) }));
 }
@@ -258,7 +259,7 @@ export async function texts(r: Repo, at: string[], signal?: AbortSignal): Promis
 
 /** Сколько записей со словом человека ветка приняла с часа since (мс) в папках roots — по клону, сети не трогает. */
 export async function agreed(r: Repo, roots: string[], since: number, signal?: AbortSignal): Promise<number> {
-  const out = await git(r, r.clone, signal).ok(["rev-list", "--count", `--since=${new Date(since).toISOString()}`, `--grep=^${WORD}`, tip(r), ...(whole(roots) ? [] : ["--", ...roots])]);
+  const out = await git(r, r.clone, signal).ok(["rev-list", "--count", `--since=${new Date(since).toISOString()}`, `--grep=^${WORD}`, END, tip(r), ...(whole(roots) ? [] : ["--", ...roots])]);
   return Number(out.out.trim());
 }
 

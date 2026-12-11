@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, history, message, texts, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
+import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, history, judged, message, texts, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — пустой файл в папке теста
@@ -379,6 +379,12 @@ it("строка-параметр, начинающаяся на «-», для g
   expect(await said(fetch({ ...a, branch: odd }))).toMatch(/couldn't find remote ref --no-such-option/i);
   // адрес и папка клона (clone)
   expect(await said(clone({ ...a, url: odd, clone: join(root, "c", "clone") }))).toMatch(/repository '--no-such-option' does not exist/i);
+  // ветка клона (clone --branch): значение опции, имя ветки
+  expect(await said(clone({ ...a, branch: odd, clone: join(root, "d", "clone") }))).toMatch(/Remote branch --no-such-option not found/i);
+  // коммиты записи (diff): опцией строка «--output=…» писала бы список изменённых путей в файл на машине
+  const leak = join(root, "leak");
+  expect(await said(judged(runner({ cwd: a.clone, env: ENV, limit: 30_000 }), [""], `--output=${leak}`, remoteTip()))).toMatch(/^git diff: /);
+  expect(existsSync(leak)).toBe(false);
   // папка копии (worktree add и remove): копия встаёт в папку с таким именем и снимается
   const copy = { ...a, dir: "--odd-copy" };
   expect(await said(addCopy(copy))).not.toMatch(/unknown option|usage:/i);
