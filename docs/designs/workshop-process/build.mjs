@@ -3,7 +3,6 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
-mkdirSync(join(here, "site"), { recursive: true });
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const text = (x, y, s, cls = "") => `<text${cls ? ` class="${cls}"` : ""} x="${x}" y="${y}">${esc(s)}</text>`;
 let uid = 0;
@@ -632,9 +631,8 @@ ${sec("order", "Порядок реализации", order)}
 </body>
 </html>
 `;
-// документ проекта — страница с рабочим текстом; сайт — та же страница без него: сайт читают люди
+// документ проекта — страница с секциями на слово и рабочим текстом; сайт с примерами собирает site.mjs
 writeFileSync(join(here, "d-workshop-process.html"), page);
-writeFileSync(join(here, "site", "index.html"), page.replace(/<script type="text\/markdown">[\s\S]*?<\/script>\n/, ""));
 const ids = [...page.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
 if (WIDE.length) { console.log(WIDE.join("\n")); process.exitCode = 1; }
 console.log(JSON.stringify({ dupIds: ids.filter((x, i) => ids.indexOf(x) !== i), bytes: page.length, md: md.length, parts: P.length + 1, chars, examples, descr, totals }));
