@@ -445,6 +445,29 @@ describe("очередь сессии: отпечаток запуска", () =>
     await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск без ожидания ступени");
   });
 
+  // чьё: замечание совета о сборке прода 100 (11 дек.) — ступень ответа на итог работы срабатывала «как есть» посреди хода, который
+  // процесс начал сам и не назвал «свободна» между ходами
+  it("ход с итога работы без «свободна» между ходами: перезапуск ждёт конца этого хода, посреди него новых процессов 0", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    await busy(st);
+    proc.send({ type: "system", subtype: "task_started", task_id: "b1", description: "разбор", task_type: "local_agent", is_backgrounded: true });
+    void s.restart(ASKER).catch(() => {});
+    proc.play("tool", (m) => m.type === "result");
+    await until(() => st.clock.pending().includes(30_000), "итог хода принят: сессия ждёт «свободна»");
+    proc.send({ type: "system", subtype: "task_notification", task_id: "b1", status: "completed", summary: "готово" });
+    await until(() => !s.rec.tasks, "конец агента принят");
+    // процесс взял итог агента сам: модель отвечает, состояние он не называл
+    proc.play("tool", (m) => m.type === "assistant");
+    await proc.settle();
+    st.clock.advance(60_000);
+    await proc.settle();
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.op]).toEqual([1, true, "restart"]);
+    endTurn(st);
+    await until(() => st.holders.spawns.length === 2 && s.state === "idle", "новый процесс после конца хода");
+    expect(restarts(st)).toHaveLength(1);
+  });
+
   it("«снять и поднять» у процесса, который ещё не готов: тот, кто ждал запуск, получает исход нового — не «сессию остановили»", async () => {
     const st = keep(await stand());
     const { s } = await st.open("site");
@@ -565,6 +588,47 @@ describe("перезапуск — просьба по имени", () => {
     // журнал машины один на оба Host: открытие, подключение, один перезапуск по просьбе
     expect(logged(st, "launch").map((l) => [l.start, l.why])).toEqual([["spawn", "open"], ["attach", "attach"], ["resume", "asked"]]);
     expect(logged(st, "launch").at(-1)!.by).toBe(PULT);
+  });
+});
+
+// чьё: замечание совета о сборке прода 100 (11 дек.) — счёт фоновых работ после подмены Host мог держать перезапуск до предела 6 ч
+describe("счёт фоновых работ и подмена Host", () => {
+  const AGENT = { type: "system", subtype: "task_started", task_id: "b1", description: "разбор", task_type: "local_agent", is_backgrounded: true };
+  const DONE = { type: "system", subtype: "task_notification", task_id: "b1", status: "completed", summary: "готово" };
+  /** Сессия с фоновым агентом и просьбой о перезапуске; ход кончен, Host остановлен. */
+  const left = async () => {
+    const holders = new FakeHolders();
+    const first = keep(await stand({ holders }));
+    const { s, proc } = await first.open("site");
+    await busy(first);
+    proc.send(AGENT);
+    void s.restart(ASKER).catch(() => {});
+    endTurn(first);
+    await until(() => s.state === "idle", "ход кончился");
+    await proc.settle();
+    await first.kernel.shutdown("подмена");
+    return { holders, first, proc };
+  };
+
+  it("работа кончилась без Host: новый Host узнаёт о её конце от держателя — перезапуск идёт после ступени, а не через 6 ч", async () => {
+    const { holders, first, proc } = await left();
+    proc.send(DONE);
+    const st = keep(await stand({ holders, home: first.home }));
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.launched === "attach" && !s.rec.tasks, "подключение: конец агента принят");
+    expect([holders.spawns.length, s.rec.after?.op]).toEqual([1, "restart"]);
+    st.clock.advance(30_000);
+    await until(() => holders.spawns.length === 2 && s.state === "idle", "перезапуск после конца агента");
+    expect(restarts(st)).toHaveLength(1);
+  });
+
+  it("процесс ушёл без Host: счёт работ прежнего процесса новому не достаётся — просьба не ждёт работ, которых нет", async () => {
+    const { holders, first } = await left();
+    await holders.reboot();
+    const st = keep(await stand({ holders, home: first.home }));
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.state === "idle" && !s.rec.after, "поднята при старте, просьба исполнена");
+    expect(s.rec.tasks).toBeUndefined();
   });
 });
 
