@@ -23,6 +23,8 @@ const DEF = {
   boards: { problems: { title: "Проблемы", about: "Что болит: симптом, где, сколько раз", owner: "move-owner" }, human: { title: "Ждёт вас", about: "Вопросы человеку", owner: "human" } },
 };
 const MIN = 60_000;
+/** Определение с числом книги: ссылка number: держит тикет, только пока число есть в определении. */
+const NUMBERED = { ...DEF, numbers: { deaths: { title: "Смертей в час", owner: "coder", check: { at: "@laptop", run: "true", for: "30s" }, goal: "≤ 7.7 в час", every: "1h", board: "problems" } } };
 /** Человек стенда, который закрывает тикеты без позывного: строка о закрытии — от него. */
 const HUMAN = "~yuri@example.com";
 const serial = (n: number) => `s-00000000-0000-4000-8000-00000000000${n}`;
@@ -378,7 +380,7 @@ describe("мастерская: будильники роли", () => {
 
   // чьё: замечание совета о выкладке 11 дек. — слитый запрос не закрывает тикет раньше остальных его ожиданий
   it("запрос слит, а тикет ещё ждёт: второго запроса без исхода или открытого тикета из ссылок — «сделано» держателя no_fact называет ожидание; дождался — принято по слитому запросу", async () => {
-    const { s } = await shop();
+    const { s } = await shop(NUMBERED);
     await apply(s);
     const close = (id: string) => act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" });
     const held = async (links: string[]) => {
@@ -461,7 +463,7 @@ describe("мастерская: будильники роли", () => {
 
   // чьё: находка 11 дек. (прод): держатель тикета числа сделал работу и ждал снимка книги — такт будил его «тикет ничего не ждёт»
   it("тикет со ссылкой на число книги ждёт её: свободному держателю такт о нём не напоминает, панель называет число; тикету без ожиданий — напоминание прежнее", async () => {
-    const { s } = await shop();
+    const { s } = await shop(NUMBERED);
     await apply(s);
     const number = await post(s, "move-owner@laptop", "Смертей в час больше цели", { links: ["number:deaths"] });
     await act(s, "coder@laptop", { do: "take", ticket: number });
@@ -613,6 +615,52 @@ describe("мастерская: будильники роли", () => {
     expect((await add(a, { unlink: [b] })).ok).toBe(true);
     expect(await waits()).toEqual([[a, ["team/site#12"]]]);
     expect(await ticket(s, a)).toMatchObject({ links: ["team/site#12"], lines: expect.arrayContaining([expect.objectContaining({ sys: true, text: `снял ссылки: ${b}` })]) });
+  });
+
+  // чьё: находка 11 дек. (ретро фермы) и устав «у всех операций есть лимит» — ожидание без предела держало тикет вечно и молча
+  it("у ожидания есть предел: тикет ждёт ссылку и не менялся дольше суток — такт называет его держателю один раз", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: ["wait:land-1"] });
+    wakes(s);
+    const t0 = Date.now(), long = () => wakes(s).flatMap((w) => w.lines).filter((l) => l.includes(`держишь ${id}`));
+    await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
+    expect(long()).toEqual([]);
+    // тикет не менялся дольше предела: запись тикета состарена
+    await records(s.env, s.fleet, "workshop", [], "site").run("UPDATE tickets SET moved = ? WHERE n = ?", t0 - 25 * 60 * MIN, Number(id.split("-w")[1]));
+    for (const n of [2, 3]) await fire(s.env, s.fleet, outside(s), t0 + n * 30 * MIN + 1);
+    expect(long()).toEqual([expect.stringContaining("он ждёт wait:land-1 дольше 24 ч")]);
+  });
+
+  // чьё: находка 11 дек. — метка пришедшего события жила на проект вечно: новая ссылка с той же меткой считалась пришедшей
+  it("событие, которое тикет получил, израсходовано: новая ссылка с той же меткой ждёт следующего", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
+    const waits = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);
+    const one = await post(s, "coder@laptop", "Свести ветку в ствол");
+    await act(s, "coder@laptop", { do: "take", ticket: one, links: ["wait:land"] });
+    await hook(s, url, { text: "сведено", links: ["wait:land"] });
+    const two = await post(s, "coder@laptop", "Свести вторую ветку");
+    await act(s, "coder@laptop", { do: "take", ticket: two, links: ["wait:land"] });
+    expect(await waits()).toEqual([[one, []], [two, ["wait:land"]]]);
+    await hook(s, url, { text: "сведено ещё раз", links: ["wait:land"] });
+    expect(await waits()).toEqual([[one, []], [two, []]]);
+  });
+
+  // чьё: находка 11 дек. — число убрали из определения, а тикет со ссылкой на него ждал снимка книги вечно
+  it("число убрано из определения: тикет со ссылкой на него больше не ждёт", async () => {
+    const { s, file } = await shop(NUMBERED);
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Смертей в час больше цели", { links: ["number:deaths"] });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    const waits = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);
+    expect(await waits()).toEqual([[id, ["number:deaths"]]]);
+    file.text = JSON.stringify(DEF);
+    file.sha = "b".repeat(40);
+    expect((await apply(s)).ok).toBe(true);
+    expect(await waits()).toEqual([[id, []]]);
   });
 
   // чьё: находка 11 дек. — ферма переносит на доски 126 тикетов; у базы предел связанных параметров на запрос — сто

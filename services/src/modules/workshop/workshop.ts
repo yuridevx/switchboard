@@ -480,12 +480,14 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
 /** Чего ждёт каждый из взятых тикетов: его открытые ссылки — запрос на слияние без исхода, ссылка-ожидание (wait:метка), событие с которой
  *  ещё не пришло, открытый тикет и число книги: тикет числа закрывает книга, когда число в цели, — пока он открыт, он ждёт её снимка. Одно правило и такту
  *  («держишь, и он ничего не ждёт»), и панели («чего ждёт»). Ответ — ссылки по номеру тикета. */
-async function waiting(d: Db, project: string, held: { n: number; links: string }[]): Promise<Map<number, string[]>> {
+async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: number; links: string }[]): Promise<Map<number, string[]>> {
   if (!held.length) return new Map();
   const [facts, open, events] = await d.batch([
     ["SELECT n, link FROM facts WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(held.map((t) => t.n))],
     ["SELECT n, links FROM tickets WHERE state <> 'closed'"],
-    ["SELECT link FROM came"],
+    // событие, пришедшее раньше ссылки: его не получил ни один тикет — ссылку, положенную позже, оно закрывает. Событие, которое тикеты
+    // получили (факт у каждого), израсходовано: новая ссылка с той же меткой ждёт следующего
+    ["SELECT link FROM came c WHERE NOT EXISTS (SELECT 1 FROM facts f WHERE f.link = c.link AND f.at >= c.at)"],
   ]);
   const came = new Set((events as unknown as { link: string }[]).map((e) => e.link));
   const decided = new Set((facts as unknown as { n: number; link: string }[]).map((f) => `${f.n} ${f.link}`));
@@ -493,7 +495,11 @@ async function waiting(d: Db, project: string, held: { n: number; links: string 
   const alive = new Map((open as unknown as { n: number; links: string }[]).map((t) => [idOf(project, t.n), JSON.parse(t.links) as string[]]));
   return new Map(held.map((t) => [t.n, (JSON.parse(t.links) as string[]).filter((l) => {
     const pr = prOf(l);
-    return pr ? !decided.has(`${t.n} ${pr}`) : l.startsWith(waitLink("")) ? !came.has(l) : l.startsWith(numberLink("")) || (alive.has(l) && l !== idOf(project, t.n) && !alive.get(l)!.includes(idOf(project, t.n)));
+    if (pr) return !decided.has(`${t.n} ${pr}`);
+    if (l.startsWith(waitLink(""))) return !decided.has(`${t.n} ${l}`) && !came.has(l);
+    // число, убранное из определения, книга уже не снимет: ссылка на него не держит
+    if (l.startsWith(numberLink(""))) return !!def.numbers[l.slice(numberLink("").length)];
+    return alive.has(l) && l !== idOf(project, t.n) && !alive.get(l)!.includes(idOf(project, t.n));
   })]));
 }
 
@@ -523,12 +529,12 @@ async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "t
 async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "trace">, d: Db, project: string, def: WorkshopDef, t: Stored, mine: boolean, holder: string): Promise<string> {
   const no = (why: string) => new Refusal("no_fact", `${why}. «Сделано» принимается только с фактом: слитый запрос на слияние из links (строку «слит» напишет система) — когда тикет больше ничего не ждёт и не несёт числа; закрытые тикеты из links — все закрыты и хотя бы один «сделано»; число книги в цели (links: number:имя — закроет книга метрик); проверка проекта ответила «да» (links: check:имя из определения); человек. Допиши, что сделано (do: "add"), и перенеси тикет на доску человека (do: "move") либо свяжи его с тикетом или числом книги (links)`);
   const links = JSON.parse(t.links) as string[];
-  const number = links.find((l) => l.startsWith(numberLink("")));
+  const number = links.find((l) => l.startsWith(numberLink("")) && def.numbers[l.slice(numberLink("").length)]);
   const book = () => no(`тикет числа ${number} закрывает книга метрик, когда число в цели`);
   if (!mine) throw number ? book() : no(`тикет ${idOf(project, t.n)} ты не держишь: «сделано» от сессии — только его держателю`);
   if (number) throw book();
   const waits: string[] = [];
-  for (const l of (await waiting(d, project, [t])).get(t.n)!) {
+  for (const l of (await waiting(d, project, def, [t])).get(t.n)!) {
     const pr = prOf(l), at = pr?.split("#");
     // GitHub не ответил о запросе (приложение не допущено к репозиторию, запроса нет) — тикет ждёт его дальше, причина — в отказе
     const is = at ? await merged(ctx, at[0]!, Number(at[1])).catch((e: unknown) => { if (e instanceof Refusal) return e.why ?? e.word; throw e; }) : false;
@@ -560,14 +566,21 @@ async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "tr
 }
 /** Сколько первых строк вывода проверки, ответившей «нет», идёт в отказ. */
 const CHECK_LINES = 5;
+/** Предел ожидания тикета: ждёт ссылку и не менялся дольше — такт называет его держателю. Сутки: запрос на слияние и событие проекта
+ *  приходят за часы; дольше — ожидание пора проверить. */
+const WAIT_MS = 24 * 3_600_000;
 /** Тикеты, которые работник держит и которые ничего не ждут. Свободному работнику с таким тикетом такт напоминает о нём. */
-async function stalled(d: Db, project: string, serial: string): Promise<{ lines: string[]; marks: Op[] }> {
+async function stalled(d: Db, project: string, def: WorkshopDef, serial: string): Promise<{ lines: string[]; marks: Op[] }> {
   const held = await d.all<{ n: number; title: string; links: string; moved: number }>(
     "SELECT n, title, links, moved FROM tickets t WHERE state = 'taken' AND holder = ? AND NOT EXISTS (SELECT 1 FROM reminded r WHERE r.n = t.n AND r.moved = t.moved)", serial);
-  const waits = await waiting(d, project, held);
-  const idle = held.filter((t) => !waits.get(t.n)!.length);
+  const waits = await waiting(d, project, def, held), now = Date.now();
+  // ожидание без предела держало бы тикет молча: тикет, который ждёт и не менялся дольше предела, такт называет держателю
+  const idle = held.filter((t) => !waits.get(t.n)!.length), long = held.filter((t) => waits.get(t.n)!.length && now - t.moved > WAIT_MS);
   // одно напоминание до нового события в тикете: отметка ложится вместе с побудкой
-  return { marks: idle.map((t): Op => ["INSERT INTO reminded (n, moved) VALUES (?1, ?2) ON CONFLICT (n) DO UPDATE SET moved = ?2", t.n, t.moved]), lines: idle.map((t) => `— держишь ${idOf(project, t.n)} «${t.title}», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`) };
+  const tell = (t: (typeof held)[number]) => waits.get(t.n)!.length
+    ? `— держишь ${idOf(project, t.n)} «${t.title}», он ждёт ${waits.get(t.n)!.join(", ")} дольше ${WAIT_MS / 3_600_000} ч: проверь, придёт ли это; не придёт — сними ссылку (unlink) или отдай на доску (give)`
+    : `— держишь ${idOf(project, t.n)} «${t.title}», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`;
+  return { marks: [...idle, ...long].map((t): Op => ["INSERT INTO reminded (n, moved) VALUES (?1, ?2) ON CONFLICT (n) DO UPDATE SET moved = ?2", t.n, t.moved]), lines: [...idle, ...long].map(tell) };
 }
 
 /** Заявка на строки работника: отметка его «сказано» — с was на now, если она всё ещё was. Ответ — взята ли. */
@@ -678,7 +691,7 @@ on(TICK, async (env, fleet, input, w) => {
   for (const me of (await byLoad(d, workersOf(project, role, def.roles[role], await crew(env, w, fleet, project, trace)))).filter(free)) {
     const all = await digest(d, project, def, me, true);
     const news = !told || all.fresh > told ? all : await digest(d, project, def, me, false);
-    const idle = me.row?.serial ? await stalled(d, project, me.row.serial) : { lines: [], marks: [] };
+    const idle = me.row?.serial ? await stalled(d, project, def, me.row.serial) : { lines: [], marks: [] };
     if (!idle.lines.length && !news.board.length) continue;
     // заявку на строки работника взяла соседняя побудка: такт его не будит — следующий скажет, что останется
     if (!(await claimed(d, news.claim))) continue;
@@ -733,7 +746,7 @@ async function linked(env: Env, w: Outside, fleet: string, project: string, def:
   if (marks.length) await d.batch(marks.map((l): Op => ["INSERT INTO came (link, at) VALUES (?1, ?2) ON CONFLICT (link) DO UPDATE SET at = ?2", l, now]));
   if (!hit.length) return [];
   // чего тикет ждёт помимо этой ссылки: её исход ложится ниже тем же пакетом
-  const waits = o.word === "merged" ? await waiting(d, project, hit) : null;
+  const waits = o.word === "merged" ? await waiting(d, project, def, hit) : null;
   const textOf = (t: (typeof hit)[number]) => {
     if (!waits) return o.text;
     const links = JSON.parse(t.links) as string[], number = links.find((l) => l.startsWith(numberLink(""))), rest = waits.get(t.n)!.filter((l) => (prOf(l) ?? l) !== t.link);
@@ -742,7 +755,7 @@ async function linked(env: Env, w: Outside, fleet: string, project: string, def:
   await d.batch(hit.flatMap((t): Op[] => [
     ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, 1)", t.n, now, by, textOf(t)],
     ["UPDATE tickets SET moved = ?, rev = ? WHERE n = ?", now, newId("w"), t.n],
-    ...(o.word ? [["INSERT INTO facts (n, link, word, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (n, link) DO UPDATE SET word = ?3, at = ?4", t.n, t.link, o.word, now] as Op] : []),
+    ...(o.word ?? (t.link.startsWith(waitLink("")) ? "came" : undefined) ? [["INSERT INTO facts (n, link, word, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (n, link) DO UPDATE SET word = ?3, at = ?4", t.n, t.link, o.word ?? "came", now] as Op] : []),
   ]));
   for (const t of hit)
     await history(env, w, fleet, { msg: "ticket", kind: "fact", who: by, text: textOf(t), data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}), ...hot(t) } });
@@ -1167,7 +1180,7 @@ export const workshop: Module = {
       const sessions = await crew(ctx.env, outside(ctx), ctx.fleet, project, ctx.trace);
       const d = db(ctx.env, ctx.fleet, project);
       const held = await d.all<Row & { links: string }>(`SELECT ${ROW}, links FROM tickets WHERE state = 'taken' ORDER BY urgent DESC, since, n`);
-      const waits = await waiting(d, project, held);
+      const waits = await waiting(d, project, def, held);
       const row = (s: SessionRow, role?: string): PanelRow => ({
         ...(role ? { role } : {}), callsign: s.callsign, state: s.state, ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(s.last ? { last: s.last } : {}),
         tickets: held.filter((t) => t.holder === s.serial).map((t) => ({ ...rowOf(project, t, sessions), waits: waits.get(t.n)! })),
