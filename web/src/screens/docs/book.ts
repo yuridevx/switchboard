@@ -37,22 +37,25 @@ export function merge(doc: OutputOf<typeof docBook> | undefined, mem: OutputOf<t
 }
 
 /** Реестр проекта из обоих источников. Оба чтения перечитываются по кадру «изменилось» своей службы: опросов нет.
- *  loaded — ответили все, кого спросили; error — отказ любого: у проекта с папкой в git без реестра памяти список неполон. */
+ *  Источники независимы, и отказ каждого виден у своего: error — отказ реестра документов, без него показывать нечего; memError —
+ *  отказ реестра памяти (нет машины на связи, машина не ответила): документы службы от машин не зависят — их строки остаются на экране,
+ *  человек открывает их и говорит им «Да». loaded — документы ответили, а память ответила либо отказала. */
 export function useBook(project: string | undefined, on: boolean, git: boolean) {
   const docs = useCall(docBook, project && on ? { project } : null);
   const mem = useCall(projectBook, project && on && git ? { project } : null);
   const book = useMemo(() => merge(docs.data, mem.data), [docs.data, mem.data]);
-  return { ...book, loaded: !!docs.data && (!git || !!mem.data), error: docs.error ?? mem.error, refetch: () => void (docs.refetch(), git && mem.refetch()) };
+  return { ...book, loaded: !!docs.data && (!git || !!mem.data || !!mem.error), error: docs.error, memError: git ? mem.error : null, refetch: () => void (docs.refetch(), git && mem.refetch()) };
 }
 
-/** Журнал: одной строки (row) — у её источника; места и ниже (place; корень — весь проект) — обоих источников, новое сверху. */
+/** Журнал: одной строки (row) — у её источника; места и ниже (place; корень — весь проект) — обоих источников, новое сверху.
+ *  Отказ памяти журнала документов не прячет: строки ответившего источника видны; error — отказ источника строки либо документов. */
 export function useLog(t: Source, of: { row: Row } | { place: string }, on = true) {
   const row = "row" in of ? of.row : undefined, place = "place" in of ? of.place : undefined;
   const docs = useCall(docLog, on && !row?.git ? { project: t.project, ...(row ? { doc: row.id } : { place }) } : null);
   const mem = useCall(projectLog, on && (row ? row.git : t.git) ? { project: t.project, ...(row ? { record: row.id, ...(row.shared ? { shared: true } : {}) } : place ? { place } : {}) } : null);
   const log = useMemo<LogEntry[]>(() => [...(docs.data?.log ?? []), ...(mem.data?.log ?? [])].sort((a, b) => b.at - a.at), [docs.data, mem.data]);
   const asked = [docs, mem].filter((q) => q.fetchStatus !== "idle" || q.data || q.error);
-  return { log, more: (docs.data?.more ?? 0) + (mem.data?.more ?? 0) || undefined, loaded: asked.every((q) => !!q.data), error: docs.error ?? mem.error, refetch: () => asked.forEach((q) => void q.refetch()) };
+  return { log, more: (docs.data?.more ?? 0) + (mem.data?.more ?? 0) || undefined, loaded: asked.every((q) => !!q.data || !!q.error), error: row?.git ? mem.error : docs.error, refetch: () => asked.forEach((q) => void q.refetch()) };
 }
 
 /** Строки, в тексте которых служба нашла шаблон: обоих источников. Пока ответа нет — undefined. */

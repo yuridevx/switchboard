@@ -503,6 +503,9 @@ button.fchip:hover { color: var(--mantine-color-text); }
 .tviews { display: flex; flex: none; gap: 1px; }
 /* пока человек ищет, шапка — целиком поле поиска; в узкой панели слово «Найти» не помещается рядом со значками — остаётся лупа */
 .ttop { container-type: inline-size; }
+/* отказ реестра памяти — вверху структуры, строкой: документы ниже стоят как стояли */
+.tmemfail { flex: none; display: flex; border-bottom: 1px solid var(--line); }
+.tmemfail .hole { padding: 10px 12px; font-size: 13px; }
 .ttop:has(.tfind input:focus) .tviews, .ttop:has(.tfind input:not(:placeholder-shown)) .tviews { display: none; }
 .tfind { cursor: text; }
 @container (max-width: 290px) { .tfind input:not(:focus)::placeholder { color: transparent; } }

@@ -43,7 +43,7 @@ export async function getText(url: string): Promise<string> {
 
 export function connect(): void {
   if (isMock) {
-    mock = createMock({ live: q.get("still") === null, farm: q.get("farm") !== null });
+    mock = createMock({ live: q.get("still") === null, farm: q.get("farm") !== null, noMemory: q.get("nomemory") !== null });
     (window as any).__mock = mock;
     api = createApi(mock.transport);
   } else api = createApi(httpTransport({ base: fleetBase.replace(/\/$/, ""), key: keyStore.get() }));
