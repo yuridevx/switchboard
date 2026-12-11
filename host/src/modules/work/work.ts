@@ -165,7 +165,7 @@ export function make(): Module {
         return { callsign };
       },
       async "role.wake"(i: { name: string; spec?: Spec; text: string }, ctx: Ctx) {
-        if (ctx.from !== WORKSHOP) throw new Refusal("forbidden", "работника роли будит служба «Мастерская»: пинок роли — role.kick");
+        if (ctx.from !== WORKSHOP) throw new Refusal("forbidden", "работника роли будит служба «Мастерская»: стук роли — role.knock");
         // без документа будят сессию вне ролей: остановил её человек — событие её не поднимает; убранной нет — отказ даст ready
         const cs = `${i.name}@${host.machine}`;
         if (!i.spec && host.session(cs)?.state === "stopped") throw new Refusal("stopped", `${cs} остановлена: побудка её не поднимает`);

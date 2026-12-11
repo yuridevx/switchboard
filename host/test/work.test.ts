@@ -740,12 +740,12 @@ describe("дать работу сессии", () => {
     st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "workshop" }] });
     const spec = { name: "coder", cwd: join(st.dir, "site"), project: "site" };
     const wake = (text: string, from = WORKSHOP) => st!.request("role.wake", { to: "@laptop", name: "coder", spec, text }, from);
-    expect(await wake("— пинок", PULT)).toMatchObject({ ok: false, error: "forbidden" });
+    expect(await wake("— стук", PULT)).toMatchObject({ ok: false, error: "forbidden" });
     // работника ещё нет — машина открывает его по документу роли; свободному побудка идёт сразу
-    expect(await wake("— пинок от cto@laptop: посмотри site-w1")).toMatchObject({ ok: true, result: { callsign: "coder@laptop", queued: false } });
+    expect(await wake("— стук от cto@laptop: посмотри site-w1")).toMatchObject({ ok: true, result: { callsign: "coder@laptop", queued: false } });
     const p = st.proc("coder@laptop");
     await until(() => p.inputs.length === 1, "побудка во вводе");
-    expect(lastInput(p)).toBe('<fleet from=".workshop" kind="wake">\n— пинок от cto@laptop: посмотри site-w1\n</fleet>');
+    expect(lastInput(p)).toBe('<fleet from=".workshop" kind="wake">\n— стук от cto@laptop: посмотри site-w1\n</fleet>');
     p.send({ type: "system", subtype: "session_state_changed", state: "running" });
     await until(() => st!.kernel.sessions.get("coder@laptop")!.state === "busy", "ход идёт");
     await take(p);

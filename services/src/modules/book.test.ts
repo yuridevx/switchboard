@@ -295,9 +295,9 @@ describe("книга метрик: числа — условия побудки 
     await fire(s.env, s.fleet, outside(s), t0 + 2 * STEP);
     expect(wakes(s)).toEqual([]);
     // следующая побудка роли любого источника несёт строку числа — одну, с последним значением; сказанная снята
-    expect(await s.ask("role.kick", { project: "site", role: "fight", text: "посмотри доску" })).toMatchObject({ ok: true });
+    expect(await s.ask("role.knock", { project: "site", role: "fight", text: "посмотри доску" })).toMatchObject({ ok: true });
     expect(wakes(s).map((x) => x.lines.filter((l) => l.includes("число «")))).toEqual([[expect.stringContaining("— число «Смертей в час» вне цели: 9.4 при цели ≤ 7.7 в час · ответ меры: ")]]);
-    expect(await s.ask("role.kick", { project: "site", role: "fight", text: "ещё раз" })).toMatchObject({ ok: true });
+    expect(await s.ask("role.knock", { project: "site", role: "fight", text: "ещё раз" })).toMatchObject({ ok: true });
     expect(wakes(s).flatMap((x) => x.lines.filter((l) => l.includes("число «")))).toEqual([]);
     // вернулось в цель: тикет свободен — будить некого; ушло снова — новая побудка
     value = 6;
@@ -322,7 +322,7 @@ describe("книга метрик: числа — условия побудки 
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + 2 * STEP);
     wakes(s);
-    await s.ask("role.kick", { project: "site", role: "fight", text: "посмотри доску" });
+    await s.ask("role.knock", { project: "site", role: "fight", text: "посмотри доску" });
     expect(wakes(s).flatMap((x) => x.lines.filter((l) => l.includes("число «")))).toEqual([]);
   });
 
@@ -338,7 +338,7 @@ describe("книга метрик: числа — условия побудки 
     file.text = JSON.stringify(DEF);
     expect(await apply(s)).toMatchObject({ ok: true });
     wakes(s);
-    await s.ask("role.kick", { project: "site", role: "fight", text: "посмотри доску" });
+    await s.ask("role.knock", { project: "site", role: "fight", text: "посмотри доску" });
     const got = wakes(s);
     expect(got).toHaveLength(1);
     expect(got[0]!.lines.filter((l) => l.includes("число «"))).toEqual([]);

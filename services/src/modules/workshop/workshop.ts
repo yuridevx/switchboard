@@ -13,7 +13,7 @@
 // строка со счётчиком в нём, а не новый тикет. Часть для людей читает человек: длинному и служебному в ней — замечание, запись проходит.
 // Каждое действие с тикетом — строка истории флота: по ним считаются числа мастерской.
 // Роль — её работники: сессии имя, имя-2… на машине роли; применение определения открывает их, у убранной роли — останавливает.
-// Работника будят четыре источника — такт расписания роли, адрес с секретом, событие запроса на слияние и пинок — одним запросом машине:
+// Работника будят четыре источника — такт расписания роли, адрес с секретом, событие запроса на слияние и стук — одним запросом машине:
 // строки сводки. Сводку работник получает новым ходом: занятому её строки копит очередь ввода его машины, ход не прерывается.
 // В сводке — событие, новое на досках роли с прошлой побудки роли и новые строки тикетов, которые работник держит; что уже сказано,
 // помнят две отметки — роли и работника. Будят одного свободного работника; событие тикета с держателем — держателя: и сессию проекта
@@ -28,7 +28,7 @@
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, checkLink, checkRun, errFields, fill, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, checkLink, checkRun, errFields, fill, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -45,8 +45,8 @@ import { MEASURES } from "./measures.ts";
 const NAME = "workshop";
 /** Вид правила часов: такт расписания роли. */
 const TICK = "workshop.tick";
-/** Вид правила часов: отложенный пинок. */
-const KICK = "workshop.kick";
+/** Вид правила часов: отложенный стук. Имя вида в хранилище часов прежнее: под ним стоят ждущие таймеры. */
+const KNOCK = "workshop.kick";
 /** Правила часов тактов проекта: по правилу на роль с расписанием. */
 const tickTimers = (project: string) => `${NAME}/${project}/tick/`;
 /** Сколько строк одного рода несёт сводка: остальное работник прочтёт на досках. */
@@ -592,7 +592,7 @@ async function tell(env: Env, w: Outside, fleet: string, project: string, def: W
  *  остаётся свободному работнику роли, отметка роли не двигается. */
 const named = (env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, me: Worker, o: { source: string; events: string[]; trace: string }): Promise<Roused> =>
   tell(env, w, fleet, project, def, me, { ...o, boards: free(me) });
-/** Событие будит роль: работник — названный (пинок себе) либо один свободный, из свободных — держащий меньше тикетов. */
+/** Событие будит роль: работник — названный (стук себе) либо один свободный, из свободных — держащий меньше тикетов. */
 async function rouse(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, o: { source: string; events: string[]; to?: string; sessions: SessionRow[]; trace: string }): Promise<Roused> {
   const workers = workersOf(project, role, def.roles[role]!, o.sessions);
   const me = workers.find((x) => x.callsign === o.to);
@@ -657,16 +657,16 @@ on(TICK, async (env, fleet, input, w) => {
   }
 });
 
-/** Пинок: кто, кому и о чём. to — позывной сессии, которой он назван: пинок себе; без role — себе от сессии вне ролей. */
-type Kick = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string };
-/** Пинок дошёл до роли: работник — названный, держатель названного тикета из этой роли либо свободный. Роли больше нет — отказ словом. */
-async function kicked(env: Env, w: Outside, fleet: string, k: Kick, trace: string): Promise<string> {
+/** Стук: кто, кому и о чём. to — позывной сессии, которой он назван: стук себе; без role — себе от сессии вне ролей. */
+type Knock = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string };
+/** Стук дошёл до роли: работник — названный, держатель названного тикета из этой роли либо свободный. Роли больше нет — отказ словом. */
+async function knocked(env: Env, w: Outside, fleet: string, k: Knock, trace: string): Promise<string> {
   const def = await live(env, w, fleet, k.project);
-  const line = k.to === k.by ? `— ты просила разбудить: ${k.text}` : `— пинок от ${k.by}${k.ticket ? ` о ${k.ticket}` : ""}: ${k.text}`;
+  const line = k.to === k.by ? `— ты просила разбудить: ${k.text}` : `— стук от ${k.by}${k.ticket ? ` о ${k.ticket}` : ""}: ${k.text}`;
   if (def && !k.role) {
     // «разбуди меня» сессии вне ролей: её будят по имени; сессии уже нет в проекте — отказ словом
     const sessions = await sessionsOf(w, fleet), me = workerOf(k.project, def, sessions, sessions.find((s) => s.callsign === k.to));
-    const r: Roused = me ? await named(env, w, fleet, k.project, def, me, { source: "kick", events: [line], trace }) : { failed: `сессии ${k.to} в проекте ${k.project} нет` };
+    const r: Roused = me ? await named(env, w, fleet, k.project, def, me, { source: "knock", events: [line], trace }) : { failed: `сессии ${k.to} в проекте ${k.project} нет` };
     if (!r.to) throw new Refusal("not_woken", `сессия ${k.to} не разбужена: ${r.failed}`);
     return r.to;
   }
@@ -678,14 +678,14 @@ async function kicked(env: Env, w: Outside, fleet: string, k: Kick, trace: strin
     const row = sessions.find((s) => s.serial === holder);
     if (roleIn(def, k.project, row) === k.role) to = row!.callsign;
   }
-  const r = await rouse(env, w, fleet, k.project, def, k.role, { source: "kick", events: [line], to, sessions, trace });
+  const r = await rouse(env, w, fleet, k.project, def, k.role, { source: "knock", events: [line], to, sessions, trace });
   if (!r.to) throw new Refusal("not_woken", `работник роли ${k.role} не разбужен: ${r.failed}`);
   return r.to;
 }
-// отложенный пинок дождался срока; роли уже нет или машина отказала — строка журнала
-on(KICK, async (env, fleet, input, w) => {
-  const k = input as Kick;
-  await kicked(env, w, fleet, k, newId("t")).catch((e: unknown) => w.log.warn("отложенный пинок не дошёл", { module: NAME, fleet, project: k.project, role: k.role, ...errFields(e) }));
+// отложенный стук дождался срока; роли уже нет или машина отказала — строка журнала
+on(KNOCK, async (env, fleet, input, w) => {
+  const k = input as Knock;
+  await knocked(env, w, fleet, k, newId("t")).catch((e: unknown) => w.log.warn("отложенный стук не дошёл", { module: NAME, fleet, project: k.project, role: k.role, ...errFields(e) }));
 });
 
 /** Событие о ссылке — запросе на слияние или тикете: строка службы в каждый открытый тикет проекта с такой ссылкой; word — исход запроса,
@@ -1135,26 +1135,26 @@ export const workshop: Module = {
       return { project, workers: [...workers, ...others] };
     }),
 
-    handle(roleKick, async (i, ctx) => {
+    handle(roleKnock, async (i, ctx) => {
       const project = await shop(ctx, i.project ?? (i.ticket !== undefined ? parse(i.ticket).project : undefined));
       const { def } = await applied(ctx.env, ctx.fleet, project);
       const me = kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person;
-      // без названной роли пинок идёт себе: работнику роли — через его роль; сессии проекта вне ролей — только отложенный: «разбуди меня»
+      // без названной роли стук идёт себе: работнику роли — через его роль; сессии проекта вне ролей — только отложенный: «разбуди меня»
       const role = i.role ?? roleOf(def.roles, me);
       if (!role && (i.in === undefined || !ours(project, (await sessionsOf(ctx, ctx.fleet)).find((s) => s.callsign === me))))
-        throw new Refusal("bad_input", "назовите роль: role; без неё пинок идёт себе: работнику роли — сразу или в срок, сессии проекта вне ролей — только в срок (in)");
+        throw new Refusal("bad_input", "назовите роль: role; без неё стук идёт себе: работнику роли — сразу или в срок, сессии проекта вне ролей — только в срок (in)");
       if (role && !def.roles[role]) throw new Refusal("no_role", `роли ${role} нет в определении мастерской; есть: ${Object.keys(def.roles).join(", ") || "ролей нет"}`);
       if (i.ticket !== undefined) {
         const t = parse(i.ticket);
         if (t.project !== project || !(await db(ctx.env, ctx.fleet, project).first("SELECT n FROM tickets WHERE n = ?", t.n))) throw new Refusal("no_ticket", `тикета ${i.ticket} нет`);
       }
-      const kick: Kick = { project, ...(role ? { role } : {}), by: me, text: i.text, ...(i.ticket ? { ticket: i.ticket } : {}), ...(i.role === undefined ? { to: me } : {}) };
+      const knock: Knock = { project, ...(role ? { role } : {}), by: me, text: i.text, ...(i.ticket ? { ticket: i.ticket } : {}), ...(i.role === undefined ? { to: me } : {}) };
       if (i.in !== undefined) {
         const at = Date.now() + termMs(i.in);
-        await set(ctx.env, ctx.fleet, { id: `${NAME}/${project}/kick/${newId("k")}`, kind: KICK, at, input: kick });
+        await set(ctx.env, ctx.fleet, { id: `${NAME}/${project}/knock/${newId("k")}`, kind: KNOCK, at, input: knock });
         return { at };
       }
-      return { to: await kicked(ctx.env, outside(ctx), ctx.fleet, kick, ctx.trace) };
+      return { to: await knocked(ctx.env, outside(ctx), ctx.fleet, knock, ctx.trace) };
     }),
   ],
 };

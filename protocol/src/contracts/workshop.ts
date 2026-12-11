@@ -24,7 +24,7 @@ export const ConnectionDef = z.strictObject({ kind: z.literal("clickhouse"), url
  *  запросов на слияние будят держателя тикета с этим запросом, hook — имя адреса с секретом (адрес выдаёт hook.url), work — события работы
  *  автора, которые будят роль: положена версия документа (doc) или выложен сайт (site); kinds — виды документа, asks — только версия,
  *  которая тронула секции, ждущие слова. Тикета у такой побудки нет: проверяющий пишет строку в тикет автора или сообщение ему.
- *  Пинок будит любую роль. */
+ *  Стук будит любую роль. */
 export const WakeWork = z.strictObject({ when: z.enum(["doc", "site"]), kinds: z.array(z.string().min(1)).min(1).optional(), asks: z.literal(true).optional() });
 export const WakeDef = z.strictObject({ every: Term.optional(), numbers: z.array(Name).optional(), pr: z.boolean().optional(), hook: Name.optional(), work: z.array(WakeWork).optional() });
 /** Роль: слово для людей, обязанности словами, доски, которые она смотрит, будильники и число работников (нет — один); чем открыть её
@@ -180,12 +180,12 @@ export const panelGet = request("panel.get", {
 
 /* ===== Будильники роли ===== */
 
-export const roleKick = request("role.kick", {
+export const roleKnock = request("role.knock", {
   owner: "workshop", target: "service",
-  tool: "Пинок роли мастерской: «посмотри тикет». Будит одного свободного работника роли сводкой; занятому придёт после хода — ход не прерывается. role — роль; text — что посмотреть и зачем; ticket — тикет: его держатель из этой роли получит пинок сам. in — отложить (20m, 2h). Без role — себе, любой сессии проекта: «разбуди через 20 минут» — {in, text}. Тикет никого не будит: срочно ждёшь — пинок роли-хозяину доски. Отказы: no_role — роли нет в определении; bad_input.",
+  tool: "Стук роли мастерской: «посмотри тикет». Будит одного свободного работника роли сводкой; занятому придёт после хода — ход не прерывается. role — роль; text — что посмотреть и зачем; ticket — тикет: его держатель из этой роли получит стук сам. in — отложить (20m, 2h). Без role — себе, любой сессии проекта: «разбуди через 20 минут» — {in, text}. Тикет никого не будит: срочно ждёшь — стук роли-хозяину доски. Отказы: no_role — роли нет в определении; bad_input.",
   example: { role: "coder", text: "site-w12 срочный: бот стоит", ticket: "site-w12" },
   input: z.object({ project: z.string().optional(), role: Name.optional(), text: z.string().min(1), ticket: z.string().optional(), in: Term.optional() }),
-  /** to — кого разбудили; at — когда придёт отложенный пинок, мс */
+  /** to — кого разбудили; at — когда придёт отложенный стук, мс */
   output: z.object({ to: Callsign.optional(), at: z.number().optional() }),
 });
 
