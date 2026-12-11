@@ -486,9 +486,12 @@ const defOf = async (env: Env, fleet: string, project: string): Promise<Workshop
 export type Applying = (ctx: Ctx, project: string, def: WorkshopDef, from: { repo: string; folder: string; commit: string }) => Promise<void>;
 const APPLYING: Applying[] = [];
 export const onApply = (run: Applying): void => void APPLYING.push(run);
+/** Ведёт ли проект мастерская сейчас: читается у объекта флота в момент вопроса. */
+export const leads = async (w: Pick<Outside, "platform">, fleet: string, project: string): Promise<boolean> =>
+  (await projects(w, fleet)).find((p) => p.id === project)?.system === "workshop";
 /** Мастерская проекта, если проект ведёт она и определение применено; иначе null. */
 const live = async (env: Env, w: Pick<Outside, "platform">, fleet: string, project: string): Promise<WorkshopDef | null> =>
-  (await projects(w, fleet)).find((p) => p.id === project)?.system === "workshop" ? defOf(env, fleet, project) : null;
+  (await leads(w, fleet, project)) ? defOf(env, fleet, project) : null;
 
 // такт роли: без модели. Каждому свободному работнику — тикеты, которые он держит и которые ничего не ждут; первому из них — новое на
 // досках роли и ждущие строки её чисел. Сказать нечего — такт тихий: ни запроса машине, ни хода модели; число вне цели само такт не будит
