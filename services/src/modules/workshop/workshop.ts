@@ -35,7 +35,7 @@ import { type Ctx, type Env, type Module, type Outside, changed, handle } from "
 import { ask } from "../../machine.ts";
 import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
-import { line as historyLine } from "../analytics/contract.ts";
+import { cited, line as historyLine } from "../analytics/contract.ts";
 import { drop, list as timers, on, set } from "../clock/contract.ts";
 import { file, fleetRepos, merged, type PrEvent } from "../github/contract.ts";
 import { SERVICE } from "../page/contract.ts";
@@ -972,7 +972,12 @@ export const workshop: Module = {
         }).catch((e: unknown) => ctx.log.warn("строка истории мастерской не записалась", { module: NAME, fleet: ctx.fleet, ...errFields(e) })));
       const noted = (notes: Note[]) => (notes.length ? { notes } : {});
 
+      // слово человека: кто и что сказал — из записи истории флота по ссылке на сообщение, а не из вызова; строка встаёт от его имени
+      const said = i.word ? await cited(ctx, sessions, project, i.word) : null;
+      const spoke = said ? { by: said.who, text: `${said.words} (сообщение ${i.word!.id} в разговоре ${i.word!.session})` } : null;
+
       if (i.do === "post") {
+        if (spoke && i.key !== undefined) throw new Refusal("bad_input", "слово человека (word) — не посту службы по ключу");
         const to = board(need(i.board, "новому тикету нужна доска: board"));
         const title = need(i.title, "новому тикету нужен заголовок: title");
         const notes = noted(notesOf(i));
@@ -987,7 +992,8 @@ export const workshop: Module = {
         const open = await d.all<Row>(`SELECT ${ROW} FROM tickets WHERE state <> 'closed'`);
         const [made] = await d.batch([
           [`INSERT INTO tickets (${COLS}) VALUES (?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?) RETURNING n`, ...fresh(f, now)],
-          ...(i.line ? [["INSERT INTO lines (n, at, by, text, sys) VALUES (last_insert_rowid(), ?, ?, ?, 0)", now, me.addr, i.line] as Op] : []),
+          ...(i.line ? [["INSERT INTO lines (n, at, by, text, sys) VALUES ((SELECT max(n) FROM tickets), ?, ?, ?, 0)", now, me.addr, i.line] as Op] : []),
+          ...(spoke ? [["INSERT INTO lines (n, at, by, text, sys) VALUES ((SELECT max(n) FROM tickets), ?, ?, ?, 0)", now, spoke.by, spoke.text] as Op] : []),
         ]);
         const n = (made![0] as { n: number }).n, like = similar(title, i.gist ?? "", open).map((s) => rowOf(project, s, sessions));
         told();
@@ -1017,7 +1023,7 @@ export const workshop: Module = {
       const passed: Op = ["(SELECT rev FROM tickets WHERE n = ?) = ?", was.n, rev];
       /** что меняется у тикета и строки хронологии этой правки: sys — строка службы */
       const sets: Record<string, string | number | null> = {};
-      const lines: { text: string; sys: boolean }[] = [];
+      const lines: { text: string; sys: boolean; by?: string }[] = spoke ? [{ ...spoke, sys: false }] : [];
       const sys = (word: string) => lines.push({ text: i.line ? `${word} — ${i.line}` : word, sys: true });
       /** записи другого тикета той же пачкой (слияние): идут, только если правка этого прошла */
       const also: Op[] = [];
@@ -1026,7 +1032,7 @@ export const workshop: Module = {
 
       switch (i.do) {
         case "add":
-          if (i.line === undefined && i.machine === undefined && i.links === undefined) throw new Refusal("bad_input", "дописать нечего: line, machine или links");
+          if (i.line === undefined && i.machine === undefined && i.links === undefined && !spoke) throw new Refusal("bad_input", "дописать нечего: line, machine, links или word");
           if (i.line) lines.push({ text: i.line, sys: false });
           break;
         case "edit": {
@@ -1106,7 +1112,7 @@ export const workshop: Module = {
       const [changedRows] = await d.batch([
         [`UPDATE tickets SET ${keys.map((k) => `${k} = ?`).join(", ")}${keys.length ? ", " : ""}moved = ?, rev = ? WHERE n = ? AND rev = ?${guard[0]} RETURNING n`, ...keys.map((k) => sets[k]!), now, rev, was.n, was.rev, ...guard.slice(1)],
         ...also,
-        ...lines.map((l): Op => [`INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, ? WHERE ${passed[0]}`, was.n, now, me.addr, l.text, l.sys ? 1 : 0, ...passed.slice(1)]),
+        ...lines.map((l): Op => [`INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, ? WHERE ${passed[0]}`, was.n, now, l.by ?? me.addr, l.text, l.sys ? 1 : 0, ...passed.slice(1)]),
       ]);
       if (!changedRows!.length) {
         // тикет сменился между чтением и записью: второму из двух «взять» — отказ с именем держателя
