@@ -93,7 +93,10 @@
       "title": "Срочные без хозяина на доске проблем",
       "owner": "move-owner",
       "from": "fleet",
-      "query": "numbers/urgent-free.sql",
+      "measure": "urgent-free",
+      "params": {
+        "board": "problems"
+      },
       "goal": "= 0",
       "every": "1m"
     },
