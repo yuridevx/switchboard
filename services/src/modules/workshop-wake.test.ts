@@ -663,6 +663,17 @@ describe("мастерская: будильники роли", () => {
     expect(await waits()).toEqual([[id, []]]);
   });
 
+  // чьё: находка совета о выкладке на прод 11 дек. — строка слияния ложится в основной тикет, а побудка смотрела на закрытый дубль
+  it("дубль слит во взятый тикет другим: держатель основного получает побудку со строкой слияния", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const main = await post(s, "coder@laptop", "Бот стоит у двери арены"), dup = await post(s, "move-owner@laptop", "Бот застрял у двери");
+    await act(s, "coder@laptop", { do: "take", ticket: main, links: ["wait:land-1"] });
+    wakes(s);
+    expect((await act(s, "move-owner@laptop", { do: "merge", ticket: dup, into: main, line: "тот же случай, ещё 3 раза за ночь" })).ok).toBe(true);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`твой ${main} «Бот стоит у двери арены»: move-owner@laptop — слит ${dup} «Бот застрял у двери» — тот же случай, ещё 3 раза за ночь`)] }]);
+  });
+
   // чьё: находка 11 дек. — ферма переносит на доски 126 тикетов; у базы предел связанных параметров на запрос — сто
   it("сто один взятый тикет: панель отвечает и называет, чего ждёт каждый; такт держателя проходит", async () => {
     const { s } = await shop();
