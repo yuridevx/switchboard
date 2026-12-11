@@ -18,7 +18,7 @@ import { existsSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, type Verdict, words as wordsOf } from "@memory/core";
-import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, GitError, grep, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
+import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
 import { ANSWER_MAX, CALL_MS, factoryGet, type Found, Held, kindOf, type LogEntry, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
@@ -421,7 +421,7 @@ export function make(o: { /** адрес репозитория для git; те
       const edits = new Map<string, string>();
       for (const one of i.says) {
         const root = rootOf(p, one.shared), rec = folders.find((f) => f.root === root)?.records.find((e) => (layout(e.path) as { name: string }).name === one.record);
-        if (!rec) throw new Refusal("no_record", `записи ${one.record} в ${one.shared ? "общей папке флота" : "папке проекта"} нет: слово сказать не о чем`);
+        if (!rec) throw new Refusal("no_doc", `записи ${one.record} в ${one.shared ? "общей папке флота" : "папке проекта"} нет: слово сказать не о чем`);
         const path = join(dir, root, rec.path), text = edits.get(path) ?? rec.text, next = say(text, one.word, one.section);
         if (next === null) throw new Refusal("no_part", one.section === undefined ? `в записи ${one.record} нет секций, которые ждут слова` : `секции ${one.section} в записи ${one.record} уже нет или она не ждёт слова`);
         const titles = parse(text).sections.filter((s) => s.state === "ask" && (one.section === undefined || keyOf(s) === one.section)).map((s) => `«${s.title}»`).join(", ");
@@ -580,9 +580,13 @@ export function make(o: { /** адрес репозитория для git; те
       "memory.book": ({ project }: { project: string }) => read(project, book),
       "memory.log": (i: { project: string; record?: string; place?: string; shared?: boolean; after?: string }) => read(i.project, (p, r) => journal(p, r, i)),
       "memory.grep": ({ project, pattern, mode }: { project: string; pattern: string; mode?: "lines" | "docs" }) => read(project, async (p, r) => {
-        const got = await grep(r, p.roots, pattern, host.signal).catch((e: unknown) => {
-          throw e instanceof GitError && !host.signal.aborted ? new Refusal("bad_pattern", `шаблон не разобран: ${e.message}`) : e;
-        });
+        // тот же язык шаблона, что у поиска по документам: один на трёх ОС (git grep регистр кириллицы на Windows не сводит)
+        let re: RegExp;
+        try { re = new RegExp(pattern, "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
+        const got = (await branch(r, p.roots, host.signal)).folders.flatMap((f) => f.entries.flatMap((e) => {
+          const lines = layout(e.path).kind === "record" ? e.text.split("\n").flatMap((l, n): [number, string][] => (re.test(l) ? [[n + 1, l]] : [])) : [];
+          return lines.length ? [{ root: f.root, path: e.path, lines }] : [];
+        }));
         const found: (Found & { shared?: boolean })[] = [], more = { docs: 0, hits: 0 };
         let size = 0;
         for (const f of got) {

@@ -167,7 +167,7 @@ describe("машина читает память проекта из клона"
     expect(fresh.log.map((l: any) => l.what)).toEqual(["gone", "check"]);
   });
 
-  it("поиск по тексту записей — git grep: строки с номерами, режим docs — только записи; негодный шаблон — отказ словом", async () => {
+  it("поиск по тексту записей: строки с номерами, режим docs — только записи; негодный шаблон — отказ словом", async () => {
     const st = await machine();
     const lines = await ask(st, "memory.grep", { pattern: "ПОРТ 44|синий|только ci" });
     expect(lines.found).toEqual([
@@ -266,7 +266,7 @@ describe("слово человека с устройства — коммит �
     await expect(say(st, [{ record: "plan", section: "color", word: "yes" }, { record: "plan", section: "font", word: "yes" }])).rejects.toMatchObject({ word: "no_part", message: expect.stringContaining("секции font в записи plan уже нет") });
     // закреплённая секция слова не ждёт
     await expect(say(st, [{ record: "ports", section: "port", word: "drop" }])).rejects.toMatchObject({ word: "no_part" });
-    await expect(say(st, [{ record: "nope", word: "yes" }])).rejects.toMatchObject({ word: "no_record" });
+    await expect(say(st, [{ record: "nope", word: "yes" }])).rejects.toMatchObject({ word: "no_doc" });
     expect(tip()).toBe(was);
     expect(noCopies(st)).toBe(true);
   });

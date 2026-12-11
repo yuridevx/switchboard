@@ -252,27 +252,6 @@ export async function texts(r: Repo, at: string[], signal?: AbortSignal): Promis
   });
 }
 
-/** Поиск по тексту записей папок на ветке клона — git grep: расширенное регулярное выражение без различия регистра. Ответ — файлы
- *  с найденными строками парой «номер, текст»; пути — от корня папки. Шаблон не разобран — GitError. */
-export async function grep(r: Repo, roots: string[], pattern: string, signal?: AbortSignal): Promise<{ root: string; path: string; lines: [number, string][] }[]> {
-  // регистр букв вне латиницы git сводит только в локали UTF-8
-  const got = await git(r, r.clone, signal, { LC_ALL: "C.UTF-8" })(["grep", "-n", "-I", "-i", "-E", "-z", "--no-color", "-e", pattern, tip(r), "--", ...roots.map((root) => (root ? `${root}/memory` : "memory"))]);
-  // код 1 — совпадений нет
-  if (got.code > 1) throw new GitError("git grep", got.out.trim());
-  const files = new Map<string, [number, string][]>();
-  // строка: «ветка:путь\0номер\0текст»
-  for (const l of got.raw.toString("utf8").split("\n").filter(Boolean)) {
-    const [where, n, ...text] = l.split("\0") as [string, string, ...string[]];
-    const path = where.slice(tip(r).length + 1);
-    files.set(path, [...(files.get(path) ?? []), [Number(n), text.join("\0")]]);
-  }
-  return [...files].flatMap(([full, lines]) => {
-    const root = roots.find((x) => !x || full.startsWith(`${x}/`));
-    const path = root ? full.slice(root.length + 1) : full;
-    return root !== undefined && layout(path).kind === "record" ? [{ root, path, lines }] : [];
-  });
-}
-
 /** Сколько записей со словом человека ветка приняла с часа since (мс) в папках roots — по клону, сети не трогает. */
 export async function agreed(r: Repo, roots: string[], since: number, signal?: AbortSignal): Promise<number> {
   const out = await git(r, r.clone, signal).ok(["rev-list", "--count", `--since=${new Date(since).toISOString()}`, `--grep=^${WORD}`, tip(r), ...(whole(roots) ? [] : ["--", ...roots])]);
