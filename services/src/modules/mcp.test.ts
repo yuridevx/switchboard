@@ -92,6 +92,9 @@ describe("сервер MCP", () => {
     expect(res.headers.get("content-type")).toBe("text/event-stream");
     const events = (await res.text()).split("\n\n").filter(Boolean).map((e) => JSON.parse(e.replace("event: message\ndata: ", "")));
     expect(events).toMatchObject([{ method: "notifications/tools/list_changed" }, { id: 7, result: { isError: false } }]);
+    // чьё: находка совета о выкладке на прод 11 дек. — отказ вызова (ввод по старой схеме) несёт уведомление так же, как удавшийся вызов
+    const bad = await s.http("/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key("kanya1"), ...sse, "mcp-session-id": "0000000000000000" }, body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "project_set", arguments: { project: "site", system: "nope" } } }) });
+    expect((await bad.text()).split("\n\n").filter(Boolean).map((e) => JSON.parse(e.replace("event: message\ndata: ", "")))).toMatchObject([{ method: "notifications/tools/list_changed" }, { id: 9, result: { isError: true } }]);
     // перечитывание списка и клиент без номера сессии уведомления не получают
     expect((await rpc(s, "tools/list", {}, "kanya1", { ...sse, "mcp-session-id": "0000000000000000" })).body.result.tools.length).toBeGreaterThan(0);
     expect((await rpc(s, "tools/call", call, "kanya1", sse)).body.result.isError).toBe(false);
