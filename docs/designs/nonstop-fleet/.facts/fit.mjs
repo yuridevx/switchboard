@@ -5,7 +5,7 @@ const root = path.join(import.meta.dirname, "../../../..");
 const { chromium } = createRequire(path.join(root, "package.json"))("playwright-core");
 const b = await chromium.launch({ channel: "chrome" });
 const p = await b.newPage({ viewport: { width: 800, height: 900 } });
-await p.goto("file://" + path.join(import.meta.dirname, "../index.html"));
+await p.goto("file://" + (process.argv[2] ? path.resolve(process.argv[2]) : path.join(import.meta.dirname, "../index.html")));
 const out = await p.evaluate(() => [...document.querySelectorAll("svg g")].flatMap((g) => {
   const rects = [...g.querySelectorAll(":scope > rect")].map((r) => r.getBBox()).sort((a, b) => b.width * b.height - a.width * a.height);
   const vb = g.ownerSVGElement.viewBox.baseVal;
