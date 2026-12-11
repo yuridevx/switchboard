@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
 
 type Rpc = { result?: any; error?: { code: number; message: string } };
@@ -95,6 +95,41 @@ describe("сервер MCP", () => {
     // перечитывание списка и клиент без номера сессии уведомления не получают
     expect((await rpc(s, "tools/list", {}, "kanya1", { ...sse, "mcp-session-id": "0000000000000000" })).body.result.tools.length).toBeGreaterThan(0);
     expect((await rpc(s, "tools/call", call, "kanya1", sse)).body.result.isError).toBe(false);
+  });
+
+  // чьё: стоп совета 11 дек. 2026 — отпечаток считался до сверки пропуска и помнился на каждое присланное число предела
+  it("отпечаток списка: пропуск, не принятый флотом, его не считает; разные числа предела записей не копят; после перечитывания списка уведомление идёт дальше — номер сессии прежний", async () => {
+    const s = stand();
+    const digest = vi.spyOn(crypto.subtle, "digest");
+    const sse = { accept: "application/json, text/event-stream" }, old = { ...sse, "mcp-session-id": "0000000000000000" };
+    try {
+      // пропуск правильной формы, но флот его не принял: ping, вызов и initialize с разными числами предела — отпечатков 0
+      for (const n of [50_000, 50_001, 50_002]) {
+        expect((await rpc(s, "ping", {}, "knobody", { ...old, "x-sb-tools-budget": String(n) })).status).toBe(200);
+        expect((await rpc(s, "tools/call", { name: "ledger_read", arguments: {} }, "knobody", { ...old, "x-sb-tools-budget": String(n) })).status).toBe(401);
+        expect((await rpc(s, "tools/call", { name: "no_such_tool", arguments: {} }, "knobody", { ...old, "x-sb-tools-budget": String(n) })).status).toBe(401);
+        expect((await rpc(s, "initialize", {}, "knobody", { "x-sb-tools-budget": String(n) })).status).toBe(401);
+      }
+      expect(digest).toHaveBeenCalledTimes(0);
+      // принятый пропуск: ping отпечатка не просит; числа предела, в которые список входит целиком, — один отпечаток с «без предела»
+      await rpc(s, "ping", {}, "kanya1", old);
+      const base = digest.mock.calls.length;
+      const whole = (await rpc(s, "initialize", {})).headers.get("mcp-session-id");
+      for (const n of [10_000_000, 10_000_001, 10_000_002]) expect((await rpc(s, "initialize", {}, "kanya1", { "x-sb-tools-budget": String(n) })).headers.get("mcp-session-id")).toBe(whole);
+      const full = digest.mock.calls.length;
+      expect(full - base).toBeLessThanOrEqual(1);
+      // укороченный список: тот же предел второй раз не считается
+      const cut = (await rpc(s, "initialize", {}, "kanya1", { "x-sb-tools-budget": "59000" })).headers.get("mcp-session-id");
+      expect((await rpc(s, "initialize", {}, "kanya1", { "x-sb-tools-budget": "59000" })).headers.get("mcp-session-id")).toBe(cut);
+      expect(digest.mock.calls.length - full).toBe(1);
+      expect(cut).not.toBe(whole);
+    } finally {
+      digest.mockRestore();
+    }
+    // клиент со старым номером перечитал список — номер у него прежний, следующий вызов снова несёт уведомление: так задумано
+    await rpc(s, "tools/list", {}, "kanya1", old);
+    const res = await s.http("/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + s.key("kanya1"), ...old }, body: JSON.stringify({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "ledger_read", arguments: {} } }) });
+    expect(await res.text()).toContain("notifications/tools/list_changed");
   });
 
   it("вызов инструмента идёт тем же входом: ответ службы, права и отказ словом", async () => {
