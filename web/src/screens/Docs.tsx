@@ -677,7 +677,8 @@ export function Docs() {
   // о чём сообщение сессии: открытое место или документ — первой строкой; одна форма у реплик человека, комментариев и вести о закреплённом
   const about = row ? `${ctx.pathOf(row.place)} / ${row.title}` : ctx.pathOf(at);
   const head = row ? `${about} · page/${row.id}` : `${about}${at ? ` · at/${at}` : ""}`;
-  const main = book.error ? <Failed error={book.error} retry={book.refetch} />
+  // отказ памяти середину не закрывает, пока есть что показать: он стоит вверху структуры; показывать нечего — отказ в середине
+  const main = book.error ?? (has ? null : book.memError) ? <Failed error={book.error ?? book.memError} retry={book.refetch} />
     : book.loaded && !has ? <div className="hole">У проекта пока нет документов.</div>
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} bind={bind} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />
@@ -714,6 +715,8 @@ export function Docs() {
               })}
             </nav>
           </div>
+          {/* реестр памяти не ответил: записей из git в списке нет — почему, сказано здесь; документы службы стоят как стояли */}
+          {book.memError && has && <div className="tmemfail" data-memory-failed><Failed error={book.memError} retry={book.refetch} /></div>}
           <Tree at={at} sel={tag ? "" : row && !ctx.many(row.kind) ? "page:" + row.id : "at:" + at} name={name} find={find.trim().toLowerCase()} pick={have.length > 1 && (
             <Menu position="bottom-start" withinPortal>
               <Menu.Target><button type="button" className="tswitch" aria-label="Проект" title="Другой проект"><IconSelector size={14} stroke={1.8} /></button></Menu.Target>

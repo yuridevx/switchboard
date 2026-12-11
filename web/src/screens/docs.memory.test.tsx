@@ -159,6 +159,53 @@ describe("два реестра — одним списком", () => {
     expect(note.textContent).toContain("секции no-copies в записи d-memory уже нет или она не ждёт слова");
   });
 
+  it("9 · реестр памяти отказал: документ прежнего реестра открыт страницей и принимает «Да», отказ виден в структуре словами; «Повторить» — записи из git встали в список", async () => {
+    // чьё: решение сессии дизайна на приёмке шага (11 дек.) — источники независимы: документы службы от машин не зависят, отказ памяти виден у своего
+    mock.setMemoryDown(true);
+    const spy = vi.spyOn(apiModule.api, "call");
+    app("/docs/sb/page/charter");
+    const p = await frameOf("iframe.siteframe");
+    // отказ — в структуре, словами службы и с кнопкой; середина экрана — документ
+    const failed = await waitFor(() => { const el = one("[data-memory-failed]"); expect(el).toBeTruthy(); return el!; });
+    expect(failed.textContent).toContain("нет машины на связи");
+    expect(inTree("charter")).toBeTruthy();
+    expect(inTree("d-memory")).toBeNull();
+    p.post({ sb: "word", id: "web-via-services", word: "yes" });
+    await waitFor(() => expect(called(spy, docSay)).toEqual([{ project: "sb", says: [{ part: "web-via-services", word: "yes" }] }]));
+    expect(called(spy, projectSay)).toEqual([]);
+    // журнал проекта: строки документов видны, отказ памяти их не прячет
+    fireEvent.click(one('.tviews [data-page="log"]')!);
+    await waitFor(() => expect(one('.jlog [data-doc="charter"]')).toBeTruthy());
+    // машина вернулась: «Повторить» перечитывает реестр памяти — записи встают в список, отказа нет
+    mock.setMemoryDown(false);
+    fireEvent.click(failed.querySelector("button")!);
+    await waitFor(() => expect(inTree("d-memory")).toBeTruthy());
+    expect(one("[data-memory-failed]")).toBeNull();
+    expect(inTree("charter")).toBeTruthy();
+  });
+
+  it("11 · журнал, которого ещё не спрашивали, прочитанным не считается: открытие экрана не уводит на давно нарисованный документ рабочей сессии", async () => {
+    // чьё: находка совета о выкладке на прод (11 дек.) — пока словарь проекта не пришёл, журнал «прочитан» пустым, и все его строки потом — «новые»
+    const drew = (await waitFor(() => apiModule.api.call(docLog, { project: "bot" }))).log.find((e) => e.what === "drew" && e.rev === 1)!;
+    const asks = (await waitFor(() => apiModule.api.call(docBook, { project: "bot" }))).parts.some((p) => p.doc === drew.doc && p.state === "ask");
+    expect(asks).toBe(false);
+    setLocal("docs.chat.bot", drew.who);
+    app("/docs/bot/at");
+    await waitFor(() => expect(inTree(drew.doc)).toBeTruthy());
+    await waitFor(() => expect(one(".jlog, nav.ttree")).toBeTruthy());
+    expect(at()).toBe("/docs/bot/at");
+  });
+
+  it("10 · проект целиком в git, и память отказала: показывать нечего — отказ в середине экрана с «Повторить»", async () => {
+    // чьё: то же решение — пусто в реестре документов и отказ памяти: середина закрыта отказом памяти
+    mock.setMemoryDown(true);
+    mock.state.projects.find((x) => x.id === "site")!.repo = "acme/projects/site";
+    app("/docs/site/at");
+    const hole = await waitFor(() => { const el = one(".tmain .hole"); expect(el?.textContent).toContain("нет машины на связи"); return el!; });
+    expect(hole.querySelector("button")!.textContent).toBe("Повторить");
+    expect(one("[data-memory-failed]")).toBeNull();
+  });
+
   it("6 · адрес page/имя в ленте сессии открывает запись из git на экране «Документы», сессия встаёт справа", async () => {
     // чьё: закреплённое «Из работы в документ и обратно» — адрес ищется по общему списку обоих источников
     app("/work/arch@laptop", <Route path="/work/:callsign" element={<Talk />} />);

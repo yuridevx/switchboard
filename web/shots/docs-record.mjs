@@ -104,6 +104,29 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
     await ctx.close();
   }
 }
+// реестр памяти отказал (нет машины на связи): документы службы открыты как прежде, отказ — вверху структуры словами и с «Повторить»
+for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1, colorScheme: "light", locale: "ru-RU", ...(size === "narrow" ? { hasTouch: true, isMobile: true } : {}) });
+  await ctx.addInitScript(() => localStorage.setItem("mantine-color-scheme-value", "light"));
+  const page = await ctx.newPage();
+  const tag = `${w} отказ памяти`;
+  page.on("pageerror", (e) => problems.push(`${tag}: ${e.message}`));
+  try {
+    await page.goto(`http://localhost:${port}/?still&nomemory#/docs/sb/page/charter`);
+    await page.locator('iframe[name="sb-doc"]').waitFor();
+    if (size === "narrow") await page.getByRole("button", { name: "Показать структуру" }).tap();
+    const failed = page.locator("[data-memory-failed]");
+    await failed.waitFor({ timeout: 5000 });
+    check((await failed.textContent()).includes("нет машины на связи"), `${tag}: отказ не назван словами`);
+    check(await failed.getByRole("button", { name: "Повторить" }).isVisible(), `${tag}: нет «Повторить»`);
+    check(await page.locator('nav.ttree [data-page="charter"]').isVisible(), `${tag}: документы не видны`);
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(out, `docs-memory-refused.${w}.light.png`) }); shots++;
+  } catch (e) {
+    problems.push(`${tag}: ${String(e.message).split("\n")[0]}`);
+  }
+  await ctx.close();
+}
 await browser.close();
 await new Promise((r) => server.httpServer.close(r));
 console.log(JSON.stringify({ shots, gestures, problems }, null, 1));

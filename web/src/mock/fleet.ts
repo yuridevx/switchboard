@@ -31,7 +31,7 @@ type Task = Extract<Live, { t: "task" }>;
 /** Субагент или фоновая команда начались: кусок ленты, как его строит движок. */
 const started = (id: string, title: string, at: number, o: { call?: string; agent?: boolean; bg?: boolean } = {}): Task => ({ t: "task", id, title, at, bg: !!o.bg, ...(o.call ? { call: o.call } : {}), ...(o.agent ? { agent: true } : {}) });
 
-export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean };
+export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
 
 /** Записи мока, о которых хозяин говорит страницам «изменилось», — как объект флота и службы: модуль → запросы, что пишут его записи.
  *  Документы и база сайта говорят сами, там, где пишут (docs.ts): у них запись бывает и вне запроса — в ходе сессии. */
@@ -1078,7 +1078,7 @@ export function createMock(o: MockOptions = {}) {
   const docs = docsMock(screenCtx, () => H);
   turnOf = docs.turn;
   // память проекта в git: записи, слово человека и страница записи — memory.ts
-  const memory = memoryMock(screenCtx);
+  const memory = memoryMock(screenCtx, { down: o.noMemory });
   Object.assign(H, factoryHandlers(screenCtx), workshopHandlers(screenCtx), docs.handlers, memory.handlers);
   // работа проекта: словарь документов — из определения системы, которая ведёт проект; определения нет — словарь пуст
   H["work.dictionary"] = (f: { project?: string }) => {
@@ -1138,6 +1138,8 @@ export function createMock(o: MockOptions = {}) {
     tick,
     stop: () => timer && clearInterval(timer),
     setAnalyticsDown: (v: boolean) => (analyticsDown = v),
+    /** память проекта в git не отвечает: нет машины на связи */
+    setMemoryDown: memory.setDown,
     /** беда сессии — строка журнала машины: зрителям — живым куском, истории — со своим местом */
     trouble: (c: string, level: "warn" | "error", msg: string, why: string) => void emit(c, [trouble(level, msg, why, now())]),
     setMachineOnline(name: string, online: boolean) {

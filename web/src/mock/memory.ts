@@ -26,7 +26,9 @@ const chain = (nodes: Array<[label: string, tip: string]>) => {
   return `<svg viewBox="0 0 ${W} ${8 + nodes.length * (BH + GAP) - GAP + 8}" role="img"><defs><marker id="mem-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${body}</svg>`;
 };
 
-export function memoryMock(c: MockCtx): { handlers: H; text: (url: string) => string } {
+export function memoryMock(c: MockCtx, o: { down?: boolean } = {}): { handlers: H; text: (url: string) => string; setDown: (v: boolean) => void } {
+  // машина проекта не на связи: реестр памяти отказывает — рычаг снимков и тестов (адрес страницы: ?nomemory)
+  let down = !!o.down;
   let seq = 0;
   const sha = () => (++seq).toString(16).padStart(4, "0").repeat(10);
   const repos: Record<string, Repo> = {};
@@ -35,7 +37,7 @@ export function memoryMock(c: MockCtx): { handlers: H; text: (url: string) => st
     if (!p) throw new Refusal("no_project", `проекта ${String(project)} нет`);
     if (!p.repo) throw new Refusal("no_memory_dir", `у проекта ${p.name} нет папки памяти в git: адрес ставит project_set`);
     // память читает и пишет машина флота из своего клона: с Host и на связи
-    if (!Object.values(c.machines).some((m) => m.online && m.kind !== "scripts")) throw new Refusal("offline", "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
+    if (down || !Object.values(c.machines).some((m) => m.online && m.kind !== "scripts")) throw new Refusal("offline", "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
     return (repos[p.id] ??= { commit: sha(), records: [], log: [] });
   };
   const partId = (r: Record_, s: Section) => `${r.name}#${s.name}`;
@@ -118,6 +120,7 @@ export function memoryMock(c: MockCtx): { handlers: H; text: (url: string) => st
     });
 
   return {
+    setDown: (v) => void (down = v),
     /** Текст файла записи по адресу её страницы с .md: имя записи — в адресе. */
     text: (url) => {
       const q = new URL(url, "http://mock/").searchParams, g = repos[q.get("site") ?? ""], r = g?.records.find((x) => x.name === q.get("page") && !x.shared) ?? g?.records.find((x) => x.name === q.get("page"));
