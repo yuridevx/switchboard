@@ -405,6 +405,56 @@ describe("очередь сессии: отпечаток запуска", () =>
     expect(restarts(st)).toHaveLength(1);
   });
 
+  // чьё: находки совета о выкладке на прод 11 дек. — три случая вокруг ступени ожидания ответа модели на итог фоновой работы
+  it("«свободна» запоздала, агент кончил после итога хода: ступень после итога хода перезапуск не пускает — новый процесс после ответа модели", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    await busy(st);
+    proc.send({ type: "system", subtype: "task_started", task_id: "b1", description: "разбор", task_type: "local_agent", is_backgrounded: true });
+    void s.restart().catch(() => {});
+    proc.play("tool", (m) => m.type === "result");
+    await until(() => st.clock.pending().includes(30_000), "итог хода принят: сессия ждёт «свободна»");
+    st.clock.advance(20_000);
+    proc.send({ type: "system", subtype: "task_notification", task_id: "b1", status: "completed", summary: "готово" });
+    await until(() => !s.rec.tasks, "конец агента принят");
+    // ступень после итога хода вышла, ступень ответа на итог агента ещё идёт
+    st.clock.advance(10_000);
+    await proc.settle();
+    expect([st.holders.spawns.length, proc.alive, s.rec.after?.op]).toEqual([1, true, "restart"]);
+    proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+    await until(() => s.state === "idle", "«свободна» названа");
+    await busy(st);
+    st.clock.advance(60_000);
+    await proc.settle();
+    expect(st.holders.spawns).toHaveLength(1);
+    endTurn(st);
+    await until(() => st.holders.spawns.length === 2 && s.state === "idle", "новый процесс после ответа модели");
+  });
+
+  it("агент кончил внутри идущего хода: перезапуск сразу после конца хода, ступени ожидания нет", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    await busy(st);
+    proc.send({ type: "system", subtype: "task_started", task_id: "b1", description: "разбор", task_type: "local_agent", is_backgrounded: true });
+    void s.restart().catch(() => {});
+    proc.send({ type: "system", subtype: "task_notification", task_id: "b1", status: "completed", summary: "готово" });
+    await until(() => !s.rec.tasks, "конец агента принят");
+    endTurn(st);
+    await until(() => st.holders.spawns.length === 2 && s.state === "idle", "перезапуск без ожидания ступени");
+  });
+
+  it("«снять и поднять» у процесса, который ещё не готов: тот, кто ждал запуск, получает исход нового — не «сессию остановили»", async () => {
+    const st = keep(await stand());
+    const { s } = await st.open("site");
+    await st.request("session.stop", { to: CS }, PULT);
+    st.holders.failInitNext = 1;
+    const started = st.request("session.start", { to: CS }, PULT);
+    await until(() => s.state === "starting" && st.holders.spawns.length === 2 && st.proc(CS).initializes === 1, "процесс есть, но не готов");
+    void s.renew(PULT).catch(() => {});
+    expect(await started).toMatchObject({ ok: true });
+    expect([s.state, st.holders.spawns.length]).toEqual(["idle", 3]);
+  });
+
   // чьё: закреплённая секция «Перезапуск — просьба, и она ждёт тишины»: «ход кончен и фоновых работ нет»; 4 дек. перезапуск
   // снял фоновые команды четырёх кодеров
   it("просьба о перезапуске при идущей фоновой команде: новых процессов 0 до её конца, затем один", async () => {
