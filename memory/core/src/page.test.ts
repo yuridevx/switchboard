@@ -9,7 +9,7 @@ const FIGURE = `<svg viewBox="0 0 360 120" role="img">
 </svg>`;
 
 describe("страница записи", () => {
-  it("эталон 1 · запись с рисунком: секция со знаком — блок с именем части, рисунок как в файле, рабочий текст ниже и свёрнут", () => {
+  it("эталон 1 · запись с рисунком: секция со знаком — блок с именем части, рисунок как в файле; начало записи — над секциями открытым, рабочие секции ниже и свёрнуты", () => {
     const p = page(`${HEAD}\n# Очередь\n\nВводный абзац.\n\n## 🟡 Путь сборки {#path held=code}\n\n${FIGURE}\n\nСборка идёт **по одной**.\n\n## Заметки {#notes}\n\nЧерновик.\n`, "d-queue");
     expect(p.title).toBe("Очередь выкладки");
     expect(p.html).toContain("<title>Очередь выкладки</title>");
@@ -19,7 +19,12 @@ describe("страница записи", () => {
     // рабочее — после блоков и свёрнуто; знаков и свойств заголовка на странице нет
     const work = p.html.slice(p.html.indexOf('<details class="work">'));
     expect(p.html.indexOf("</section>")).toBeLessThan(p.html.indexOf('<details class="work">'));
-    expect(work).toContain("<p>Вводный абзац.</p>");
+    // начало записи — под заголовком и над секциями, открытым; частью оно не становится; в свёрнутом его нет
+    const lead = '<div class="lead">\n<h1>Очередь</h1>\n<p>Вводный абзац.</p>\n</div>';
+    expect(p.html).toContain(`</header>\n${lead}\n<section data-block data-part="path"`);
+    expect(work).not.toContain("Вводный абзац");
+    // в карточке одной секции и в миниатюре начала не видно
+    expect(p.html).toContain(".sb-thumb .lead, .sb-only .lead { display: none; }");
     expect(work).toContain('<h2 id="notes">Заметки</h2>\n<p>Черновик.</p>');
     expect(p.html).not.toMatch(/🟡|held=code|\{#/);
     // часть для панели: текст без разметки рисунка — пояснение узла строкой, подпись строкой
