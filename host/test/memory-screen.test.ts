@@ -163,6 +163,11 @@ describe("машина читает память проекта из клона"
     expect((await ask(st, "memory.log", { shared: true })).log.map((l: any) => l.doc)).toEqual(["queue"]);
     const fresh = await ask(st, "memory.log", { after: c.offer });
     expect(fresh.log.map((l: any) => l.what)).toEqual(["gone", "check"]);
+    // after — номер коммита: строка, которую git прочёл бы опцией, до него не доходит (чьё: стоп совета 11 дек. 2026)
+    const dir = join(root, "x..origin");
+    mkdirSync(dir);
+    await expect(ask(st, "memory.log", { after: `--output=${join(root, "x")}` })).rejects.toMatchObject({ word: "bad_input" });
+    expect(readdirSync(dir)).toEqual([]);
   });
 
   it("поиск по тексту записей: строки с номерами, режим docs — только записи; негодный шаблон — отказ словом", async () => {

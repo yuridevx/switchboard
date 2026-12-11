@@ -221,9 +221,9 @@ export const head = (r: Repo, signal?: AbortSignal): Promise<string> => rev(git(
 export type Commit = { commit: string; at: number; name: string; email: string; words: string; files: { path: string; gone: boolean }[] };
 
 /** История путей репозитория на ветке клона, новое первым, — один проход git log. after — коммит, который вызывающий уже видел:
- *  только то, что новее; limit — не больше стольких коммитов. Слияния своих путей не называют: ветка памяти идёт без них. */
+ *  только то, что новее (что бы в нём ни стояло, git читает его коммитом, не опцией); limit — не больше стольких коммитов. Слияния своих путей не называют: ветка памяти идёт без них. */
 export async function history(r: Repo, paths: string[], o: { after?: string; limit?: number } = {}, signal?: AbortSignal): Promise<Commit[]> {
-  const out = (await git(r, r.clone, signal).ok(["log", "--format=%x01%H%x02%at%x02%an%x02%ae%x02%B%x02", "--name-status", "--no-renames", "-z", ...(o.limit ? ["-n", String(o.limit)] : []), o.after ? `${o.after}..${tip(r)}` : tip(r), "--", ...paths.map((p) => p || ".")])).out;
+  const out = (await git(r, r.clone, signal).ok(["log", "--format=%x01%H%x02%at%x02%an%x02%ae%x02%B%x02", "--name-status", "--no-renames", "-z", ...(o.limit ? ["-n", String(o.limit)] : []), "--end-of-options", o.after ? `${o.after}..${tip(r)}` : tip(r), "--", ...paths.map((p) => p || ".")])).out;
   return out.split("\x01").slice(1).map((c) => {
     const [commit, at, name, email, words, rest] = c.split("\x02") as [string, string, string, string, string, string];
     // за словами коммита: «знак\0путь\0» на файл
