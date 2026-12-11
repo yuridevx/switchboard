@@ -156,6 +156,39 @@ describe("книга метрик", () => {
     expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done", fact: "число в цели: Смертей в час — 5 при цели ≤ 7.7 в час" });
   });
 
+  // чьё: закреплённое «Книга метрик» — условие готовности «число в цели» проверяет книга; находка сверки ретро 11 дек.
+  it("тикет с двумя числами закрыт, когда в цели оба: одно сошлось — тикет открыт; сошлось второе — «сделано»", async () => {
+    const two = { ...DEF, numbers: { ...DEF.numbers, falls: { ...DEF.numbers.deaths, title: "Падений в час", query: "numbers/falls.sql", board: undefined } } };
+    const { s, base } = await shop(two, { "numbers/deaths.sql": SQL, "numbers/falls.sql": "SELECT falls AS value FROM journal_hour" });
+    let deaths = 9, falls = 9;
+    base.answer = (query) => rows([query.includes("falls") ? falls : deaths, 0, 0]);
+    await apply(s);
+    const id = ((await s.ask("board.do", { do: "post", project: "site", board: "perf", title: "Арена: выживаемость и падения", links: ["number:deaths", "number:falls"] })).result as { id: string }).id;
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    deaths = 5;
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    expect((await ticket(s, id)).state).toBe("free");
+    falls = 5;
+    await fire(s.env, s.fleet, outside(s), t0 + 2 * STEP);
+    expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done" });
+  });
+
+  it("цель числа сменили в определении: в открытом тикете числа строка «цель сменена», этот проход его не закрывает", async () => {
+    const { s, base, file } = await shop();
+    base.answer = () => rows([8.6, 43, 5]);
+    await apply(s);
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    expect((await ticket(s, "site-w1")).state).toBe("free");
+    file.text = JSON.stringify({ ...DEF, numbers: { deaths: { ...DEF.numbers.deaths, goal: "≤ 9 в час" } } });
+    expect(await apply(s)).toMatchObject({ ok: true });
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    const t = await ticket(s, "site-w1");
+    expect(t.state).toBe("free");
+    expect(t.lines.at(-1)).toMatchObject({ by: ".book", sys: true, text: "цель сменена: ≤ 7.7 в час → ≤ 9 в час" });
+  });
+
   it("база не отвечает: «мера не ответила», прошлый снимок со своим временем, нового тикета нет", async () => {
     const { s, base } = await shop();
     base.answer = () => rows([7, 14, 2]);

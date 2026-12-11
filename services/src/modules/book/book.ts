@@ -19,7 +19,7 @@ import { line as historyLine } from "../analytics/contract.ts";
 import { list as timers, drop, on, set } from "../clock/contract.ts";
 import { file } from "../github/contract.ts";
 import { password } from "../keys/contract.ts";
-import { byLink, definition, leads, MEASURES, numberSaid, onApply, post, settle } from "../workshop/contract.ts";
+import { byLink, definition, leads, lined, MEASURES, numberSaid, onApply, post, settle } from "../workshop/contract.ts";
 
 const NAME = "book";
 /** Вид правила часов: срок меры числа. */
@@ -36,6 +36,8 @@ const SCHEMA = [
   // query — текст запроса числа из файла определения (у меры-команды его нет). value, at, out — последний снимок: значение, когда снят,
   // вне цели ли. asked и why — мера после снимка не ответила или сказала «рано»: когда спрашивали и почему
   "CREATE TABLE IF NOT EXISTS numbers (name TEXT PRIMARY KEY, query TEXT, value REAL, at INTEGER, out INTEGER, asked INTEGER, why TEXT)",
+  // цель числа при последнем снимке: сменили её в определении — строка в открытые тикеты числа
+  "CREATE TABLE IF NOT EXISTS goals (name TEXT PRIMARY KEY, goal TEXT NOT NULL)",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 type Stored = { name: string; query: string | null; value: number | null; at: number | null; out: number | null; asked: number | null; why: string | null };
@@ -129,8 +131,16 @@ on(PASS, async (env, fleet, input, w) => {
     const woken = out
       ? await numberSaid(env, w, fleet, project, name, { line: `— число «${x.title}» ${was?.out ? "вне цели" : "ушло от цели"}: ${words} · ответ меры: ${got.raw.length > SAID_MAX ? `${got.raw.slice(0, SAID_MAX)}…` : got.raw}`, wake: !was?.out })
       : was?.out ? await numberSaid(env, w, fleet, project, name, {}) : [];
-    const closed = out ? [] : await settle(env, w, fleet, project, BOOK, { link, line: `число в цели: ${words}`, fact: `число в цели: ${x.title} — ${words}`, source: NAME });
-    await d.run("INSERT INTO numbers (name, value, at, out) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (name) DO UPDATE SET value = ?2, at = ?3, out = ?4, asked = NULL, why = NULL", name, got.value, w.now, out ? 1 : 0);
+    // цель сменили в определении: строка в открытые тикеты числа. Этот проход их не закрывает — закрывает число, а не правка цели
+    const goal = (await d.first<{ goal: string }>("SELECT goal FROM goals WHERE name = ?", name))?.goal, moved = goal !== undefined && goal !== x.goal;
+    if (moved) await lined(env, w, fleet, project, BOOK, { link, line: `цель сменена: ${goal} → ${x.goal}` });
+    // тикет с несколькими числами закрыт, когда в цели все: число вне цели и число без снимка его держат
+    const held = (await d.all<{ name: string }>("SELECT name FROM numbers WHERE name <> ? AND (out = 1 OR value IS NULL)", name)).map((n) => numberLink(n.name));
+    const closed = out || moved ? [] : await settle(env, w, fleet, project, BOOK, { link, line: `число в цели: ${words}`, fact: `число в цели: ${x.title} — ${words}`, source: NAME, held });
+    await d.batch([
+      ["INSERT INTO numbers (name, value, at, out) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (name) DO UPDATE SET value = ?2, at = ?3, out = ?4, asked = NULL, why = NULL", name, got.value, w.now, out ? 1 : 0],
+      ["INSERT INTO goals (name, goal) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET goal = ?2", name, x.goal],
+    ]);
     await history("snapshot", words, { value: got.value, out, ...(ticket ? { ticket } : {}), ...(closed.length ? { closed } : {}), ...(woken.length ? { woken } : {}) });
   }
   await changed({ platform: w.platform, fleet }, NAME);
@@ -155,6 +165,7 @@ onApply(async (ctx, project, def, from) => {
   })));
   await db(ctx.env, ctx.fleet, project).batch([
     ["DELETE FROM numbers WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
+    ["DELETE FROM goals WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
     ...names.map((n): Op => ["INSERT INTO numbers (name, query) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET query = ?2", n, texts.get(n) ?? null]),
   ]);
   // сроки чисел: новое и число с другим расписанием ставится, снятое убирается; число с прежним расписанием идёт как шло

@@ -349,14 +349,14 @@ export async function post(env: Env, w: Outside, fleet: string, project: string,
  *  пользы сторожа.
  *  line — строка хронологии: что случилось. Прежнего держателя — сессию проекта — будит строка о закрытии, источник побудки — source:
  *  иначе он узнал бы о закрытии отказом на своём следующем действии. Ответ — номера закрытых; таких тикетов нет — пусто, записи нет. */
-export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string; fact: string; source: string }): Promise<string[]> {
-  const now = Date.now(), rev = newId("w"), idle = newId("w"), open = "state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?)";
+export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string; fact: string; source: string; /** ссылки, которые тикет ещё держат: с любой из них он не закрывается */ held?: string[] }): Promise<string[]> {
+  const now = Date.now(), rev = newId("w"), idle = newId("w"), open = "state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) AND NOT EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value IN (SELECT value FROM json_each(?)))", holds = JSON.stringify(o.held ?? []);
   const touched = `(tickets.by NOT LIKE '.%' OR holder IS NOT NULL OR EXISTS (SELECT 1 FROM lines WHERE lines.n = tickets.n AND ((sys = 1 AND ${tookLine("text")}) OR (sys = 0 AND by NOT LIKE '.%'))))`;
   const alone = `число вернулось само, тикет никто не брал — ${o.line}`;
   const [held, done, fake] = await db(env, fleet, project).batch([
-    [`SELECT n, holder, title FROM tickets WHERE holder IS NOT NULL AND ${open}`, o.link],
-    [`UPDATE tickets SET state = 'closed', holder = NULL, outcome = 'done', fact = ?, moved = ?, rev = ? WHERE ${open} AND ${touched} RETURNING n, board`, o.fact, now, rev, o.link],
-    [`UPDATE tickets SET state = 'closed', outcome = 'false', moved = ?, rev = ? WHERE ${open} RETURNING n, board`, now, idle, o.link],
+    [`SELECT n, holder, title FROM tickets WHERE holder IS NOT NULL AND ${open}`, o.link, holds],
+    [`UPDATE tickets SET state = 'closed', holder = NULL, outcome = 'done', fact = ?, moved = ?, rev = ? WHERE ${open} AND ${touched} RETURNING n, board`, o.fact, now, rev, o.link, holds],
+    [`UPDATE tickets SET state = 'closed', outcome = 'false', moved = ?, rev = ? WHERE ${open} RETURNING n, board`, now, idle, o.link, holds],
     ["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, by, `закрыл: ${OUTCOME.done} — ${o.line}`, rev],
     ["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, by, `закрыл: ${OUTCOME.false} — ${alone}`, idle],
   ]);
@@ -389,6 +389,18 @@ export async function numberSaid(env: Env, w: Outside, fleet: string, project: s
     if (r.to) woken.push(r.to);
   }
   return woken;
+}
+
+/** Строка службы в открытые тикеты со ссылкой link — соседу по службам: что случилось с тем, на что тикет ссылается (у числа сменили
+ *  цель). Держателя не будит: строка придёт ему со следующей сводкой. Ответ — номера тикетов. */
+export async function lined(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string }): Promise<string[]> {
+  const now = Date.now(), rev = newId("w");
+  const [rows] = await db(env, fleet, project).batch([
+    ["UPDATE tickets SET moved = ?, rev = ? WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) RETURNING n", now, rev, o.link],
+    ["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, by, o.line, rev],
+  ]);
+  if (rows!.length) await said(w, fleet);
+  return (rows as unknown as { n: number }[]).map((t) => idOf(project, t.n));
 }
 
 /** Открытые тикеты, чья ссылка начинается с prefix, — соседу по службам, в момент вопроса: номер, кто держит сейчас и сами ссылки. */
