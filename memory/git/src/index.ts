@@ -232,9 +232,9 @@ export async function history(r: Repo, paths: string[], o: { after?: string; lim
   });
 }
 
-/** Сколько коммитов ветки клона трогали эти пути. */
-export async function count(r: Repo, paths: string[], signal?: AbortSignal): Promise<number> {
-  return Number((await git(r, r.clone, signal).ok(["rev-list", "--count", tip(r), "--", ...paths.map((p) => p || ".")])).out.trim());
+/** Сколько коммитов ветки клона трогали эти пути; after — только те, что новее этого коммита. */
+export async function count(r: Repo, paths: string[], o: { after?: string } = {}, signal?: AbortSignal): Promise<number> {
+  return Number((await git(r, r.clone, signal).ok(["rev-list", "--count", "--end-of-options", o.after ? `${o.after}..${tip(r)}` : tip(r), "--", ...paths.map((p) => p || ".")])).out.trim());
 }
 
 /** Тексты файлов на коммитах — одной командой: at — «коммит:путь» (у коммита «^» — его родитель). Файла там нет — undefined. */
