@@ -494,6 +494,29 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`держишь ${id} «Свести ветку в ствол», и он ничего не ждёт`)] }]);
   });
 
+  // чьё: стоп члена совета о выкладке на прод 11 дек. — слияние дубля переносило ссылки без их фактов: основной тикет ждал событие, которого второй раз не будет
+  it("слияние дубля переносит факты его ссылок: основной тикет не ждёт события, которое у дубля уже пришло, и запроса, который у дубля уже слит", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const main = await post(s, "coder@laptop", "Свести ветку в ствол"), dup = await post(s, "coder@laptop", "Ветка не в стволе");
+    await act(s, "coder@laptop", { do: "take", ticket: main });
+    await act(s, "coder@laptop", { do: "take", ticket: dup, links: ["wait:land-1", "team/site#31"] });
+    const waits = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);
+    // у дубля событие пришло и запрос слит: он больше ничего не ждёт
+    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
+    await hook(s, url, { text: "сведено в ствол", links: ["wait:land-1"] });
+    expect(await github(s, 31, true)).toBe(200);
+    expect(await waits()).toEqual([[main, []], [dup, []]]);
+    await act(s, "coder@laptop", { do: "merge", ticket: dup, into: main, line: "тот же случай" });
+    expect((await ticket(s, main)).links).toEqual(["wait:land-1", "team/site#31"]);
+    // основной тикет получил ссылки вместе с фактами: не ждёт ни события, ни запроса; GitHub о запросе не спрашивают
+    expect(await waits()).toEqual([[main, []]]);
+    s.seen.net.length = 0;
+    expect(await act(s, "coder@laptop", { do: "close", ticket: main, outcome: "done" })).toMatchObject({ ok: true, result: { state: "closed" } });
+    expect((await ticket(s, main)).fact).toBe("запрос team/site#31 слит");
+    expect(s.seen.net.filter((n) => n.url.includes("/pulls/"))).toEqual([]);
+  });
+
   // чьё: приёмка code-design-4 10 дек. — будят одного свободного: новость о свободном тикете не уходит занятому держателю вместе с его событием
   it("исход запроса занятому держателю — без нового на досках: новый свободный тикет следующим тактом получает свободный работник", async () => {
     const { s } = await shop();

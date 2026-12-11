@@ -1045,12 +1045,15 @@ export const workshop: Module = {
           Object.assign(sets, { state: "closed", holder: null, outcome: "dup" });
           guard = [" AND (SELECT rev FROM tickets WHERE n = ?) = ?", target.n, target.rev];
           const [done, ...mark] = passed;
-          // строки переезжают в тикет, с которым слили; часть для машин и ссылки — и тикета, и данные самим действием — дописываются туда же
+          // строки переезжают в тикет, с которым слили; часть для машин, ссылки — и тикета, и данные самим действием — и факты ссылок дописываются туда же
           also.push(
             [`UPDATE lines SET n = ? WHERE n = ? AND ${done}`, target.n, was.n, ...mark],
             [`UPDATE tickets SET machine = ?, links = ?, moved = ?, rev = ? WHERE n = ? AND ${done}`, [target.machine, was.machine, i.machine].filter(Boolean).join("\n"),
               JSON.stringify([...new Set([...(JSON.parse(target.links) as string[]), ...(JSON.parse(was.links) as string[]), ...(i.links ?? [])])]), now, rev, target.n, ...mark],
             [`INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, 1 WHERE ${done}`, target.n, now, me.addr, `слит ${id} «${was.title}» — ${i.line}`, ...mark],
+            // факты ссылок дубля — исход запроса, пришедшее событие — переезжают со ссылками: иначе тикет ждал бы уже пришедшее, а второго
+            // события скрипта не будет. Факт, который у основного тикета по этой ссылке уже есть, остаётся его
+            [`INSERT OR IGNORE INTO facts (n, link, word, at) SELECT ?, link, word, at FROM facts WHERE n = ? AND ${done}`, target.n, was.n, ...mark],
           );
           sys(`слил с ${into}`);
           break;
