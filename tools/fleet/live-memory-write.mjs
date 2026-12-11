@@ -25,11 +25,13 @@ await check(async (t) => {
   // слова в описании записи — по ним читатель находит строку; метка — то, что проверка ждёт в его ответе
   const words = `Живая запись ${t.tag}`, label = `live-write-${t.tag}`;
 
-  await t.step("определение проекта применено: адрес папки памяти — папка проекта в репозитории кусочков флота", async () => {
+  await t.step("папка проекта стоит в записи проекта (project_set — запуском списка); определение применено — из него словари видов и тегов для судьи записи", async () => {
     const REPO = (await t.must("repos.get", {})).repos[0];
     if (!REPO) throw new Failed("у флота нет репозитория кусочков: память проекта положить некуда");
+    const got = (await t.must("people.list", {})).projects.find((p) => p.id === PROJECT)?.repo;
+    if (got !== `${REPO}/${FOLDER}`) throw new Failed(`запись проекта ${PROJECT} называет папку ${got}`);
     const r = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
-    return `коммит ${r.commit.slice(0, 7)}: ${REPO}/${FOLDER}`;
+    return `${REPO}/${FOLDER} · определение ${r.commit.slice(0, 7)}`;
   });
 
   await t.step("две сессии на памяти проекта: пишущая — на первой машине, читающая — на второй", async () => {

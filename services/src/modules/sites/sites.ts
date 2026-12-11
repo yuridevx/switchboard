@@ -9,8 +9,9 @@
 import { FLEET, home, layout, page as recordPage } from "@memory/core";
 import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
+import { projects } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
-import { folder, raise, worked } from "../factory/contract.ts";
+import { raise, worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
 import { bytes } from "../github/contract.ts";
 import { siteNotes } from "../page/contract.ts";
@@ -38,7 +39,7 @@ export type Site = {
   /** by — сессия, положившая страницу документа: ей идут комментарии к этой странице */
   files: Record<string, { hash: string; size: number; by?: string }>;
   /** источник git: репозиторий и папки в нём, из которых сайту разрешено читать, — папка проекта и общая папка флота, как у рабочей
-   *  копии сессии; файл ищется в них по порядку. Хозяин адреса — определение проекта: запись сверяется с ним при запросе адреса сайта */
+   *  копии сессии; файл ищется в них по порядку. Хозяин адреса — запись проекта (поле repo): запись сайта сверяется с ней при запросе адреса сайта */
   git?: { repo: string; folders: string[] };
   /** замечания выкладки, которые стоят: «страница|признак|блок» → сколько выкладок подряд; исправленное из записи уходит */
   stays?: Record<string, number>;
@@ -224,7 +225,7 @@ export async function gitSite(env: Env, fleet: string, i: { name: string; projec
   await db.run("INSERT INTO sites (name, label) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", i.name, `${i.name}-${secret()}`);
   const { label } = (await db.first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name))!;
   const was = await (await env.FILES.get(siteKey(label)))?.json<Site>();
-  // источник тот же — запись не трогается: адрес спрашивают чаще, чем меняется определение проекта
+  // источник тот же — запись не трогается: адрес спрашивают чаще, чем меняется папка проекта
   if (was?.project !== i.project || JSON.stringify(was.git) !== JSON.stringify(git))
     await amend(env, label, (site) => { site.git = git; site.project = i.project; }, { fleet, name: i.name, callsign: "", project: i.project, comments: true, marks: false, files: {}, git });
   return `https://${label}${host}/`;
@@ -420,9 +421,9 @@ export const sites: Module = {
 
     handle(siteGet, async (i, ctx) => {
       // сайт из git выкладки не ждёт: адрес выдаётся при запросе — для спросившего это чтение: адрес сайта есть, как только есть его папка. Сайт записей проекта называет проект именем, сайт из папки
-      // sites/<имя> — полем project. Папки — по определению проекта на момент запроса: сменился адрес папки — запись сайта тоже
+      // sites/<имя> — полем project. Папки — по записи проекта (поле repo) на момент запроса: сменился адрес папки — запись сайта тоже
       const project = i.name.startsWith(DOCS_SITE) ? i.name.slice(DOCS_SITE.length) : i.project;
-      const at = project ? home((await folder(ctx.env, ctx.fleet, project)) ?? "") : null;
+      const at = project ? home((await projects(ctx, ctx.fleet)).find((p) => p.id === project)?.repo ?? "") : null;
       // файл ищется сначала в папке проекта, потом в общей папке флота
       if (at) await gitSite(ctx.env, ctx.fleet, { name: i.name, project: project!, repo: at.repo, folders: [...at.roots.filter((r) => r !== FLEET), FLEET] });
       const got = await published(ctx.env, ctx.fleet, i.name);
