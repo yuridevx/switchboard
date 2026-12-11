@@ -2,7 +2,7 @@
 // свободные, срочный, взятые, со счётчиком повторов события, закрытые четырьмя исходами. Панель работы: работники ролей с фразой «сейчас»,
 // роль без сессии и сессия вне ролей, которая держит тикет. Книга: числа в цели и вне цели, с тикетом и без, мера-команда и число, чья база
 // не отвечает, — у него прошлый снимок. Только чтение: страница ничего не меняет.
-import { type boardGet, type bookGet, HUMAN, type OutputOf, type PanelRow, type panelGet, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
+import { type boardGet, type bookGet, type Dictionary, HUMAN, type OutputOf, type PanelRow, type panelGet, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
@@ -10,6 +10,13 @@ const MIN = 60_000, HOUR = 60 * MIN;
 /** Сутки в минутах: строки хронологии тикета у двери лежат в двух днях. */
 const DAY = 24 * 60;
 export const WORKSHOP_PROJECT = "arena";
+/** Словарь документов «Арены» — часть определения мастерской: по нему кладутся её документы и строится структура на экране «Документы». */
+export const ARENA_WORDS: Dictionary = {
+  kinds: [{ name: "rules", title: "Правила", one: "правила", about: "Закреплённое о месте" }],
+  places: [{ path: "fight", title: "Бой" }, { path: "move", title: "Движение" }, { path: "move/doors", title: "Двери арены", about: "Проход через двери без остановок" }],
+  tags: [{ name: "бот", title: "Бот", about: "Всё о боте арены", index: true }],
+  asks: ["Какое число за это отвечает"],
+};
 
 export function workshopHandlers(c: MockCtx): H {
   const { T } = c;
@@ -112,7 +119,7 @@ export function workshopHandlers(c: MockCtx): H {
       fleet: { kind: "clickhouse", url: "https://fleet.ch.example:8443", user: "arena_history", key: "arena-fleet" },
       stats: { kind: "clickhouse", url: "https://stats.ch.example:8443", user: "stats_r", key: "arena-stats" },
     },
-    kinds: [], places: [], tags: [], asks: [],
+    ...ARENA_WORDS,
   };
   /** Снимки книги: значение, минут назад, вне цели; у route-xp мера после снимка не ответила — база stats молчит. */
   const SNAP: Record<string, { value: number; min: number; out?: true; ticket?: number; silent?: number }> = {

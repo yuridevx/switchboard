@@ -11,7 +11,7 @@ export type Dictionary = z.infer<typeof Dictionary>;
 /** Словарь документов проекта для машины и страницы: из применённого определения системы, которая ведёт проект сейчас (system).
  *  project — номер проекта (сессии не нужен). Право — участник проекта, как у чтения его документов. */
 export const workDictionary = request("work.dictionary", {
-  owner: "work", target: "service", reads: true,
+  owner: "work", target: "service", reads: true, uses: ["factory", "workshop", "fleet"],
   input: z.object({ project: z.string().optional() }),
   output: Dictionary.extend({ system: ProjectSystem }),
 });
