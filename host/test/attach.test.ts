@@ -139,6 +139,8 @@ describe("вложение — строка очереди ввода, кото�
     await st!.turn(CS);
     expect(rows()).toHaveLength(0);
     expect(inWords()).toEqual(["работай"]);
+    // взятое вложение записью не стало: след — строка журнала с местом записи разговора, после которой ход его взял
+    expect(st!.journal().filter((l) => l.msg === "attach")).toMatchObject([{ callsign: CS, name: "memory", message: "att-1", seq: st!.talk().findLast((r) => r.kind === "in")!.seq }]);
     await told("дальше");
     expect(st!.proc(CS).inputs[2]!.message.content).toBe("дальше");
   });

@@ -992,6 +992,8 @@ export class Session {
       if (!w) continue;
       // сначала запись разговора, потом строка ввода: упавший между ними Host оставит сообщение в очереди, а не потеряет его
       if (w.rec) this.record(w.rec);
+      // вложение, взятое само, записью разговора не становится: след — строка журнала с местом последней записи разговора в этот миг
+      if (w.opts?.attach) this.k.log.info("attach", { callsign: this.callsign, name: w.opts.attach, message: id, seq: this.rec.seq ?? 0 });
       this.waiting.delete(id);
       this.k.disk.dropInput(this.rec.serial, id);
       // идущий ход: кто его начал и с какой записи разговора идут взятые им сообщения. Итог хода, который сам называет взятое, хода не начинает

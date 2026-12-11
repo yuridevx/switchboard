@@ -14,6 +14,13 @@ await check(async (t) => {
   /** Строка журнала машины о сессии от модуля памяти: why — что он сделал. */
   const told = (why) => t.wait(`строка журнала «память: ${why}» о ${s.callsign}`, async () =>
     (await t.must("machine.journal", { to: "@" + s.machine, session: s.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.why === why));
+  /** Когда ход взял вложение памяти: Host пишет строку журнала «attach» с местом последней записи разговора в этот миг. Место раньше записи
+   *  конца хода — модель получила вложение в этом ходе и запись не назвала; не раньше — харнес отдал его после хода; строки нет — не отдал. */
+  const taken = async (reply) => {
+    const lines = (await t.must("machine.journal", { to: "@" + s.machine, session: s.callsign, limit: 200 })).lines.filter((l) => l.msg === "attach" && l.name === "memory");
+    const at = Math.max(-1, ...lines.map((l) => l.seq));
+    return at < reply.records[0].seq - 1 ? "нет" : at < reply.end.seq ? "до конца хода" : "после";
+  };
 
   await t.step("папка проекта стоит в записи проекта (project_set — запуском списка): папка проекта в репозитории кусочков флота", async () => {
     const REPO = (await t.must("repos.get", {})).repos[0];
@@ -50,7 +57,7 @@ await check(async (t) => {
     await t.must("session.update", { to: s.callsign, patch: { tags: [TAG, MEMORY.lateTag] } });
     await told("tags");
     const reply = await held.release();
-    if (!reply.has(MEMORY.late)) throw new Failed("вложение, положенное посреди хода, до конца этого хода модель не увидела");
+    if (!reply.has(MEMORY.late)) throw new Failed(`вложение, положенное посреди хода, до конца этого хода модель не увидела · ${reply.quote} · вложение в записях: ${await taken(reply)}`);
     return "запись под новым тегом названа в том же ходе";
   });
 });

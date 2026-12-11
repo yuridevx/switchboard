@@ -421,6 +421,8 @@ test("метка в ответе: находится без учёта реги�
   // факт — полный живой список 47177375523 (3 дек.): на просьбу «слово-afe555» модель ответила «slovo-afe555»; кириллическую метку сверка не берёт
   assert.throws(() => reply.has("серверe1b268"), /только латиница, цифры и дефис/);
   assert.equal(reply.has("abc123"), false);
+  // чьё: тикет «отказ шага называет, что видел» — в причине отказа стоит, что модель сказала вместо метки
+  assert.equal(reply.quote, "ответ модели: «СерверE1B268.»");
   assert.throws(() => reply.scripted, /текст ответа настоящей модели проверка не читает/);
   const box = stand({ kit: { lacks: (what) => what === "mind" } });
   await box.finish(box.t.run(async (t) => void (reply = await (await t.session({ name: "srv" })).turn(script(say("слово"))))));
