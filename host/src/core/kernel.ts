@@ -587,7 +587,7 @@ export class Kernel {
           was = drops;
           parts = await this.parts(s);
         } while (was !== drops);
-        quiet(s.begin(live ? "attach" : "resume", parts));
+        quiet(s.begin(live ? "attach" : "resume", { why: live ? "attach" : "boot" }, parts));
         await s.settled();
         // сессия не поднялась на процессе, пережившем подмену Host: процесс без хозяина снимается — запуск начнёт с разговора
         if (live && s.state === "failed") await this.killOrphan(held, "сессия не поднялась");
@@ -923,7 +923,7 @@ export class Kernel {
     // разговор открыт с прошлым: отметка — чем и откуда; у копии ею начинается её разговор. Пишется до запуска процесса, вместе с записью сессии
     if (o.opened) s.record({ kind: "mark", what: "open", harness: s.harness, way: o.opened.way, ...(o.opened.was ? { was: o.opened.was } : {}), by: o.by, ...(o.opened.from ? { from: o.opened.from } : {}), ...(o.opened.upto !== undefined ? { upto: o.opened.upto } : {}) });
     try {
-      await s.begin(copy ? "fork" : mem ? "resume" : "spawn", parts);
+      await s.begin(copy ? "fork" : mem ? "resume" : "spawn", { why: "open", by: o.by }, parts);
     } catch (e) {
       // сессия создана и ведёт свой сбой сама: отказ называет её — открывший знает позывной
       throw new OpenFailed(errFields(e).why, s);
