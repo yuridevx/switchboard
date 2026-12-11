@@ -1,0 +1,32 @@
+// Опыт на дев-флоте: явная просьба о перезапуске ждёт конца хода и срабатывает один раз. node probe-restart.ts
+// Сессия на Haiku держит команду 40 с; посреди хода — две просьбы restart подряд; смотрим строку сессии и запуски.
+import { httpTransport, newId } from "@sb/protocol";
+import { fleetEnv, pass } from "../../../../tools/dev.mjs";
+const t = httpTransport({ base: fleetEnv.SB2_BASE!, key: pass("test", "cli") });
+const call = async (type: string, body: Record<string, unknown>) => (await t.call({ ...body, type, id: newId("r"), trace: newId("t") })) as { ok: boolean; result?: any; error?: string; why?: string };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const name = `nonstop-ask-${Date.now().toString(36)}`;
+const to = `${name}@dev-lin`;
+const row = async () => (await call("fleet.list", { q: name, full: true })).result?.sessions?.[0];
+const until = async (what: string, ok: (s: any) => boolean, n = 60) => { for (let i = 0; i < n; i++) { const s = await row(); if (s && ok(s)) return s; await sleep(1500); } throw new Error(`не дождался: ${what}`); };
+const launches = async () => ((await call("log.query", { session: to, msg: "launch", limit: 20 })).result?.lines ?? []).reverse().map((x: any) => `${new Date(x.at).toISOString().slice(11, 19)} ${x.text ?? "—"}/${x.data?.start}${x.data?.by ? " by " + x.data.by : ""}`);
+const PROMPT = "Выполни в Bash ровно одну команду (не в фоне, timeout 120000): `python3 -c \"import time; time.sleep(40); print(chr(100)+chr(111)+chr(110)+chr(101))\"`. Потом ответь одной строкой: что она вывела.";
+const o = await call("session.open", { to: "@dev-lin", mkdir: true, spec: { name, cwd: `/tmp/${name}`, key: "claude", model: "claude-haiku-5-5", parent: null, project: "live" }, prompt: PROMPT });
+console.log("open", o.ok, o.error ?? "", o.why ?? "");
+if (!o.ok) process.exit(1);
+await until("ход идёт", (s) => s.state === "busy" && /python3/.test(s.doing ?? ""));
+const t0 = Date.now();
+const a = await call("session.call", { to, method: "restart" });
+const b = await call("session.call", { to, method: "restart" });
+console.log("просьбы:", a.ok, b.ok, a.why ?? "", b.why ?? "");
+await sleep(5000);
+let s = await row();
+console.log(`через 5 с: state ${s.state}, later ${JSON.stringify(s.later ?? null)}`);
+s = await until("просьба исполнена", (x) => x.state === "idle" && !x.later, 80);
+console.log(`затихла и перезапущена через ${Math.round((Date.now() - t0) / 1000)} с: state ${s.state}, later ${JSON.stringify(s.later ?? null)}`);
+const h = await call("session.history", { to, limit: 10 });
+const end = (h.result?.records ?? []).find((r: any) => r.kind === "end");
+console.log("итог хода:", end?.stop, JSON.stringify(end?.text ?? "").slice(0, 80));
+await sleep(10000);
+console.log("запуски:", JSON.stringify(await launches()));
+console.log("remove", (await call("session.remove", { to })).ok);
