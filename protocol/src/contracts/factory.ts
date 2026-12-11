@@ -29,6 +29,8 @@ export const Check = z.strictObject({ run: z.string().min(1), for: Term });
 export type Check = z.infer<typeof Check>;
 /** Сколько знаков вывода проверки идёт в работу: конец вывода. */
 const CHECK_OUT = 4000;
+/** Подстановка определения в текст и команду: {имя} — значение; у тикета {id} — его номер. */
+export const fill = (text: string, vars: Record<string, string>): string => Object.entries(vars).reduce((t, [k, v]) => t.replaceAll(`{${k}}`, v), text);
 /** Запуск проверки — поля запроса shell.run машине to: команда bash, предел работы — срок проверки; cwd — папка, без неё домашняя. */
 export function checkRun(c: { run: string; for: string }, to: string, cwd?: string) {
   const sec = termMs(c.for) / 1000;

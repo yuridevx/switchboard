@@ -256,6 +256,48 @@ describe("мастерская: будильники роли", () => {
     expect(await ticket(s, id)).toMatchObject({ outcome: "done", fact: "запрос team/site#12 слит" });
   });
 
+  // чьё: закреплённое дизайна «Мастерская вместо фабрики» — факт «сделано»: команда проверки вернула «да»; кусок сессии дизайна 11 дек.
+  // (проект без запросов на слияние сводит код своим скриптом)
+  it("тикет со ссылкой на проверку проекта: команда ответила «да» — «сделано» держателя принято, факт называет проверку; «нет» — no_fact с её выводом; проверки нет в определении — no_fact; открытый запрос в ссылках — команда не зовётся; человек закрывает как прежде", async () => {
+    const { s } = await shop({ ...DEF, checks: { landed: { title: "код в стволе", at: "@laptop", run: "bash tools/landed.sh {id} {holder}", for: "60s", cwd: "~/bot" } } });
+    expect((await apply(s)).ok).toBe(true);
+    let code = 1, out = "не сведено: 2 коммита сверх origin/main\nabc1234 чиню дверь\n";
+    const answer = s.state.answer;
+    s.state.answer = (f) => (f.type === "shell.run" ? ok(f.id!, { state: code ? "failed" : "done", code, out }) : answer ? answer(f) : null);
+    const runs = () => { const got = sent(s, "shell.run") as unknown as Record<string, unknown>[]; s.seen.delivered.length = 0; return got; };
+    const close = (id: string) => act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" });
+    const held = async (links: string[]) => { const id = await post(s, "coder@laptop", "Дело: дверь арены", { links }); await act(s, "coder@laptop", { do: "take", ticket: id }); return id; };
+
+    // «нет»: отказ несёт вывод команды; команда — определения, с номером тикета и позывным держателя
+    const id = await held(["check:landed"]);
+    runs();
+    expect(await close(id)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("проверка «код в стволе» ответила «нет» — код 1: не сведено: 2 коммита сверх origin/main · abc1234 чиню дверь") });
+    expect(runs()).toMatchObject([{ to: ".keeper@laptop", from: ".workshop", shell: "bash", script: `bash tools/landed.sh ${id} coder@laptop`, timeout: 60, cwd: "~/bot" }]);
+    // «да»: закрыт, факт — проверка и первая строка её вывода
+    [code, out] = [0, "сведено: origin/main содержит всё\n"];
+    expect(await close(id)).toMatchObject({ ok: true, result: { state: "closed" } });
+    expect((await ticket(s, id)).fact).toBe("проверка «код в стволе» прошла: сведено: origin/main содержит всё");
+    // проверка — названное условие: слитый запрос и закрытые тикеты из ссылок без её «да» не закрывают
+    code = 1;
+    const both = await held(["check:landed", "team/site#21"]);
+    runs();
+    expect(await close(both)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("тикет ждёт team/site#21") });
+    // открытый запрос — ожидание: команда не звалась; сама ссылка на проверку ожиданием не считается
+    expect(runs()).toEqual([]);
+    expect(await github(s, 21, true)).toBe(200);
+    expect((await ticket(s, both)).lines.at(-1)!.text).toContain("тикет можно закрыть: сделано");
+    expect(await close(both)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("проверка «код в стволе» ответила «нет»") });
+    // имени нет в определении — отказ словами, машину не спрашивают
+    const none = await held(["check:nope"]);
+    runs();
+    expect(await close(none)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("проверки nope в определении мастерской нет: есть landed") });
+    expect(runs()).toEqual([]);
+    // человек закрывает как прежде: без команды
+    expect(await s.ask("board.do", { do: "close", ticket: none, outcome: "done" })).toMatchObject({ ok: true });
+    expect(runs()).toEqual([]);
+    expect((await ticket(s, none)).fact).toBe("подтвердил человек ~yuri@example.com");
+  });
+
   // чьё: решение сессии дизайна по находке совета (тикет pmx6r0757-830): открытая ссылка держит «сделано» — правило одно, «чего ждёт тикет»
   it("в ссылках запрос без исхода и закрытый «сделано» тикет: «сделано» держателя — no_fact называет запрос; запрос закрыт без слияния — принято по тикетам; слит — принято по запросу", async () => {
     const { s } = await shop();

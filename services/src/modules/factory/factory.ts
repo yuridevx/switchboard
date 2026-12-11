@@ -26,7 +26,7 @@
 // «Стоп», который поставила платформа (служба или машина), идёт событием правила stop — тикетом посту-надзирателю; один раз на тикет.
 // «Стоп» по слову сессии или человека, повторный «стоп» и «стоп» тикета самого надзирателя зовут людей проекта.
 import {
-  CALL_MS, canReach, checkOutcome, checkRun, cycleEntry, type CycleDef, errFields, FACTORY, FACTORY_FILE, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, measureOutcome, newId, openSpec, type PostDef, postOf, postSessions, type Problem, Refusal,
+  CALL_MS, canReach, checkOutcome, checkRun, cycleEntry, type CycleDef, errFields, FACTORY, FACTORY_FILE, fill, factoryApply, FactoryDef, factoryGet, factoryPause, type FactoryState, type FileIn, kindOf, MACHINE_RULES, machineOf, measureOutcome, newId, openSpec, type PostDef, postOf, postSessions, type Problem, Refusal,
   RULE_CHECK_MS, type RuleDef, type RuleWhen, sessionName, splitPiece, stageBack, type StageDef, stagePosts, termMs, type Ticket, type TicketAct, ticketList, ticketNew, type TicketNote, ticketSet, type TicketState, type Verdict, within, workFits,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -125,8 +125,6 @@ const stageTimer = (project: string, n: number) => stageTimers(project) + n;
 const ruleTimers = (project: string) => `${NAME}/${project}/on/`;
 const runOf = (s: Pick<Stored, "runs">): Run | undefined => (JSON.parse(s.runs) as Record<string, Run>)[0];
 const runs = (r: Run) => JSON.stringify({ 0: r });
-/** Подстановка определения: {id} — номер тикета. */
-const fill = (text: string, id: string) => text.replaceAll("{id}", id);
 /** Мера с подстановкой {since}: момент, после которого она считает факты, — миллисекунды Unix. */
 const sinceOf = <C extends { run: string }>(c: C, since: number): C => ({ ...c, run: c.run.replaceAll("{since}", String(since)) });
 
@@ -152,7 +150,7 @@ const ticket = (project: string, s: Stored, def: FactoryDef | null, busy: Set<st
     ...(s.state === "stop" && !busy.has(id) ? { human: true } : {}),
     ...(s.rule ? { on: s.rule } : {}), ...(s.start ? { start: s.start } : {}), ...(s.until ? { until: s.until } : {}), ...(s.dropped ? { dropped: true } : {}),
     ...(s.rank < 0 ? { first: true } : {}), ...(s.waits ? { after: String(s.waits).split(",").map((n) => idOf(project, Number(n))) } : {}),
-    ...(check ? { check: { ...check, run: fill(check.run, id) } } : {}), ...(s.parent ? { parent: idOf(project, s.parent) } : {}),
+    ...(check ? { check: { ...check, run: fill(check.run, { id }) } } : {}), ...(s.parent ? { parent: idOf(project, s.parent) } : {}),
     ...(full ? { text: s.text, notes: full.notes, ...(s.files ? { files: JSON.parse(s.files) as FileIn[] } : {}) } : {}),
   };
 };
@@ -382,7 +380,7 @@ function body(id: string, s: Stored, last: { back?: string; notes: Fresh[]; at?:
   const at = last.at;
   return [
     `Тикет ${id}: ${s.title}`,
-    ...(s.text ? ["", fill(s.text, id)] : []),
+    ...(s.text ? ["", fill(s.text, { id })] : []),
     // работа темы: этап цикла, круг из предела, задание этапа и чем кончился прошлый этап
     ...(at ? ["", `Этап ${at.i + 1} из ${at.cycle.stages.length} — ${at.stage.title ?? at.stage.name} (${at.stage.name}), круг ${s.round} из ${at.cycle.rounds}.${at.stage.text ? `\n${at.stage.text}` : ""}`] : []),
     ...(last.prev && !last.back ? ["", `Итог прошлого этапа — ${last.prev.verdict === "back" ? "вернули" : "сдан"}${last.prev.text ? `: ${last.prev.text}` : ""}`] : []),
