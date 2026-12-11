@@ -48,14 +48,15 @@ export function useBook(project: string | undefined, on: boolean, git: boolean) 
 }
 
 /** Журнал: одной строки (row) — у её источника; места и ниже (place; корень — весь проект) — обоих источников, новое сверху.
- *  Отказ памяти журнала документов не прячет: строки ответившего источника видны; error — отказ источника строки либо документов. */
+ *  Отказ памяти журнала документов не прячет: строки ответившего источника видны; error — отказ источника строки либо документов.
+ *  loaded — спрошенные ответили; пока никого не спросили (словарь проекта ещё не пришёл), журнал не прочитан. */
 export function useLog(t: Source, of: { row: Row } | { place: string }, on = true) {
   const row = "row" in of ? of.row : undefined, place = "place" in of ? of.place : undefined;
   const docs = useCall(docLog, on && !row?.git ? { project: t.project, ...(row ? { doc: row.id } : { place }) } : null);
   const mem = useCall(projectLog, on && (row ? row.git : t.git) ? { project: t.project, ...(row ? { record: row.id, ...(row.shared ? { shared: true } : {}) } : place ? { place } : {}) } : null);
   const log = useMemo<LogEntry[]>(() => [...(docs.data?.log ?? []), ...(mem.data?.log ?? [])].sort((a, b) => b.at - a.at), [docs.data, mem.data]);
   const asked = [docs, mem].filter((q) => q.fetchStatus !== "idle" || q.data || q.error);
-  return { log, more: (docs.data?.more ?? 0) + (mem.data?.more ?? 0) || undefined, loaded: asked.every((q) => !!q.data || !!q.error), error: row?.git ? mem.error : docs.error, refetch: () => asked.forEach((q) => void q.refetch()) };
+  return { log, more: (docs.data?.more ?? 0) + (mem.data?.more ?? 0) || undefined, loaded: asked.length > 0 && asked.every((q) => !!q.data || !!q.error), error: row?.git ? mem.error : docs.error, refetch: () => asked.forEach((q) => void q.refetch()) };
 }
 
 /** Строки, в тексте которых служба нашла шаблон: обоих источников. Пока ответа нет — undefined. */

@@ -184,6 +184,18 @@ describe("два реестра — одним списком", () => {
     expect(inTree("charter")).toBeTruthy();
   });
 
+  it("11 · журнал, которого ещё не спрашивали, прочитанным не считается: открытие экрана не уводит на давно нарисованный документ рабочей сессии", async () => {
+    // чьё: находка совета о выкладке на прод (11 дек.) — пока словарь проекта не пришёл, журнал «прочитан» пустым, и все его строки потом — «новые»
+    const drew = (await waitFor(() => apiModule.api.call(docLog, { project: "bot" }))).log.find((e) => e.what === "drew" && e.rev === 1)!;
+    const asks = (await waitFor(() => apiModule.api.call(docBook, { project: "bot" }))).parts.some((p) => p.doc === drew.doc && p.state === "ask");
+    expect(asks).toBe(false);
+    setLocal("docs.chat.bot", drew.who);
+    app("/docs/bot/at");
+    await waitFor(() => expect(inTree(drew.doc)).toBeTruthy());
+    await waitFor(() => expect(one(".jlog, nav.ttree")).toBeTruthy());
+    expect(at()).toBe("/docs/bot/at");
+  });
+
   it("10 · проект целиком в git, и память отказала: показывать нечего — отказ в середине экрана с «Повторить»", async () => {
     // чьё: то же решение — пусто в реестре документов и отказ памяти: середина закрыта отказом памяти
     mock.setMemoryDown(true);
