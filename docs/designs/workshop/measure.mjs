@@ -35,7 +35,6 @@ const share = (a, b) => (b ? `${a} из ${b} (${Math.round((100 * a) / b)} %)` :
 const span = (ms) => (ms < 90_000 ? `${Math.round(ms / 1000)} с` : ms < 5_400_000 ? `${Math.round(ms / 60_000)} мин` : `${(ms / 3_600_000).toFixed(1)} ч`);
 const quant = (xs, q) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : undefined; };
 const times = (xs) => (xs.length ? `медиана ${span(quant(xs, 0.5))}, 90 % — до ${span(quant(xs, 0.9))}, дольше всего ${span(Math.max(...xs))} (случаев ${xs.length})` : "случаев нет");
-const human = (who) => String(who ?? "").startsWith("~");
 
 // 1. тикеты: что с ними делали
 const kind = (k) => tickets.filter((l) => l.kind === k);
@@ -45,10 +44,12 @@ console.log(`Мастерская ${project}, флот ${fleet}, ${days} дн.: 
 console.log(`тикеты: заведено ${kind("post").length}, повторов по ключу ${kind("repeat").length}, взято ${kind("take").length}, отдано ${kind("give").length}, ушедших держателей ${kind("gone").length}`);
 console.log(`закрыто ${closes.length + merges.length}: сделано ${outcome("done")}, снято ${outcome("dropped")}, ложных ${outcome("false")}, дублей слито ${merges.length}`);
 
-// 2. «сделано» с фактом: до закрытия у тикета есть строка факта (слияние запроса, число в цели) либо закрыл человек
-const facts = new Set(kind("fact").map((l) => l.data.ticket));
+// 2. «сделано» с фактом: строка закрытия несёт факт — каким путём «сделано» принято
 const done = closes.filter((l) => l.data.outcome === "done");
-console.log(`«сделано» с фактом: ${share(n(done, (l) => facts.has(l.data.ticket) || human(l.data.by)), done.length)}; из них словом человека ${n(done, (l) => human(l.data.by))}`);
+const WAYS = [["запрос ", "слитый запрос"], ["тикеты из ссылок", "закрытые тикеты из ссылок"], ["число в цели", "число книги в цели"], ["принял хозяин доски", "приёмка хозяином доски"], ["подтвердил человек", "человек"]];
+const way = (l) => WAYS.find(([head]) => String(l.data.fact ?? "").startsWith(head))?.[1] ?? "без факта";
+const ways = done.reduce((m, l) => ((m[way(l)] = (m[way(l)] ?? 0) + 1), m), {});
+console.log(`«сделано» с фактом: ${share(n(done, (l) => l.data.fact), done.length)}; по путям: ${Object.entries(ways).map(([k, c]) => `${k} ${c}`).join(", ") || "закрытий нет"}`);
 
 // 3. дубли: пойманные при постинге (пост по ключу лёг в открытый тикет) против слитых позже руками
 const caught = kind("repeat").length;
