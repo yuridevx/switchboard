@@ -17,7 +17,7 @@ import { rm } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import { check, home, memoryChanged, memoryMessage, type Verdict } from "@memory/core";
 import { addCopy, agreed, changed, clone, type Copy, type Entry, fetch, folder, GitError, message as commitWords, readCopy, receive, removeCopy, type Repo, write, type Writing } from "@memory/git";
-import { CALL_MS, factoryGet, memoryPushed, message, peopleList, personOf, READ_MS, Refusal, type Said, sessionCall, type TalkRecord, talkWord, within } from "@sb/protocol";
+import { CALL_MS, memoryPushed, message, peopleList, personOf, READ_MS, Refusal, type Said, sessionCall, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import type { ProfilesApi } from "../profiles/contract.ts";
@@ -247,13 +247,11 @@ export function make(o: { /** адрес репозитория для git; те
   const answer = (s: SessionApi, text: string) => void host.call(message, { to: s.callsign, text }).catch(warn(s, "ответ о записи памяти не дошёл автору"));
 
   /** Судья записи: проверка ядра по каждой папке копии; первый отказ — отказ, замечания и исходы складываются. Словари видов и
-   *  тегов — у папки проекта, из его определения; общая папка флота словарей не несёт. Определения у проекта нет — проверка идёт
-   *  без словарей: память есть и у проекта без фабрики. */
+   *  тегов — у папки проекта: их отдаёт работа проекта из определения системы, которая его ведёт, в момент записи — копии словаря
+   *  здесь нет. Общая папка флота словарей не несёт. Словарь пуст — проверка идёт без словарей. */
   async function judge(s: SessionApi, g: Given, c: Copy, w: Writing, word: Said | undefined): Promise<Verdict> {
-    const def = (await within(host.call(factoryGet, { project: s.spec.project! }), READ_MS, "служба фабрики не ответила в предел", host.clock).catch((e: Refusal) => {
-      if (e.word !== "no_factory") throw e;
-    }))?.factory?.def;
-    const types = def?.kinds.map((k) => k.name) ?? [], tags = def?.tags.map((t) => t.name) ?? [];
+    const dict = await within(host.call(workDictionary, { project: s.spec.project! }), READ_MS, "работа проекта не отдала словарь в предел", host.clock);
+    const types = dict.kinds.map((k) => k.name), tags = dict.tags.map((t) => t.name);
     const writes = profiles().writes(s.spec.model), yes = await agreed(c, g.roots, host.clock.now() - WEEK_MS, host.signal);
     const all: Passed = { ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] };
     for (const f of w.folders) {

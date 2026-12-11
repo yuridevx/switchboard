@@ -86,7 +86,6 @@ beforeEach(() => {
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 /** Определение проекта, каким его отдаёт служба фабрики: оно есть только у проекта «site»; папку проекта называет запись проекта. */
-const factory = (project: string, repo: string) => ({ factory: { project, repo, commit: "c0", at: 1, paused: false, system: "factory", def: { project, posts: {}, on: [], kinds: [], places: [], tags: [] }, load: {}, stages: {}, unread: {}, next: {} } });
 
 async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
   st = await stand({ home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), docs(), memory({ url: () => remote })], start: false, ...o });
@@ -99,10 +98,7 @@ async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
   h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory", repo: `${REPO}/site` }, { id: "free", name: "Без фабрики", members: [], system: "factory", repo: `${REPO}/site` }, { id: "bare", name: "Без папки", members: [], system: "factory" }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
-  h["factory.get"] = (f: any) => {
-    if (f.project !== "site") throw Object.assign(new Error("нет определения"), { word: "no_factory", why: `у проекта ${f.project} определения нет` });
-    return factory("site", `${REPO}/site`);
-  };
+  h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [], system: "factory" });
   h["doc.session"] = () => ({ prompt: [{ doc: "charter", part: "p", title: "Не автор", place: "", at: 1, text: "Срез проверяет не автор" }], skills: [], index: [{ text: "- charter — Устав", doc: "charter", rev: 1, by: PULT }], unknown: [] });
   await st.kernel.start();
   return st;
