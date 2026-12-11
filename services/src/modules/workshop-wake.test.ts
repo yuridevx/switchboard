@@ -251,27 +251,49 @@ describe("мастерская: будильники роли", () => {
     expect(await ticket(s, id)).toMatchObject({ outcome: "done", fact: "запрос team/site#12 слит" });
   });
 
-  it("строка истории close с исходом «сделано» несёт fact: слитый запрос, закрытые тикеты из ссылок, хозяин доски, человек", async () => {
+  // чьё: решение сессии дизайна по находке совета (тикет pmx6r0757-830): открытая ссылка держит «сделано» — правило одно, «чего ждёт тикет»
+  it("в ссылках запрос без исхода и закрытый «сделано» тикет: «сделано» держателя — no_fact называет запрос; запрос закрыт без слияния — принято по тикетам; слит — принято по запросу", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const close = (id: string) => act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" });
+    const held = async (pr: string) => {
+      const b = await post(s, "coder@laptop", "Кусок: дверь арены");
+      const a = await post(s, "coder@laptop", "Разбор находок арены", { links: [pr, b] });
+      await act(s, "coder@laptop", { do: "take", ticket: a });
+      await s.ask("board.do", { do: "close", ticket: b, outcome: "done" });
+      return [a, b] as const;
+    };
+    const [a, b] = await held("team/site#7");
+    expect(await close(a)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("тикет ждёт team/site#7:") });
+    expect(await github(s, 7, false)).toBe(200);
+    expect(await close(a)).toMatchObject({ ok: true, result: { state: "closed" } });
+    expect((await ticket(s, a)).fact).toBe(`тикеты из ссылок закрыты: ${b} — сделано`);
+    const [c] = await held("team/site#8");
+    expect(refused(await close(c))).toBe("no_fact");
+    expect(await github(s, 8, true)).toBe(200);
+    expect(refused(await close(c))).toBe("ok");
+    expect((await ticket(s, c)).fact).toBe("запрос team/site#8 слит");
+  });
+
+  it("строка истории close с исходом «сделано» несёт fact: слитый запрос, закрытые тикеты из ссылок, человек", async () => {
     const { s } = await shop();
     await apply(s);
     const close = (by: string, id: string) => act(s, by, { do: "close", ticket: id, outcome: "done" });
     const pr = await post(s, "coder@laptop", "Бот стоит у двери арены", { links: ["team/site#12"] });
     await act(s, "coder@laptop", { do: "take", ticket: pr });
     await github(s, 12, true);
-    const [human, owner] = [await post(s, "coder@laptop", "Пёс не падает"), await post(s, "coder@laptop", "Выстрелы в стену")];
+    const human = await post(s, "coder@laptop", "Пёс не падает");
     const refs = await post(s, "coder@laptop", "Разбор находок арены", { links: [human] });
     await act(s, "coder@laptop", { do: "take", ticket: refs });
     await close("coder@laptop", pr);
     await s.ask("board.do", { do: "close", ticket: human, outcome: "done" });
     await close("coder@laptop", refs);
-    await close("move-owner@laptop", owner);
     const closes = s.seen.net.filter((n) => String(n.init?.body ?? "").includes('"file":"workshop"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; data: string })
       .filter((l) => l.kind === "close").map((l) => JSON.parse(l.data) as { ticket: string; outcome: string; fact?: string }).map((l) => [l.ticket, l.outcome, l.fact]);
     expect(closes).toEqual([
       [pr, "done", "запрос team/site#12 слит"],
       [human, "done", "подтвердил человек ~yuri@example.com"],
       [refs, "done", `тикеты из ссылок закрыты: ${human} — сделано`],
-      [owner, "done", "принял хозяин доски: move-owner@laptop"],
     ]);
   });
 
