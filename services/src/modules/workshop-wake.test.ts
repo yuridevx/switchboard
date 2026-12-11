@@ -183,12 +183,16 @@ describe("мастерская: будильники роли", () => {
     expect(fired).toBe(100);
     expect(wakes(s)).toEqual([]);
 
-    // хозяин доски положил тикет: тикет никого не будит — будит такт, одного свободного работника
+    // хозяин доски положил тикет: тикет никого не будит — будит такт, одного свободного работника: того, кто держит меньше тикетов
     const fresh = await post(s, "move-owner@laptop", "Сборка падает на Windows", { urgent: true });
+    const news = `— новый на доске «Проблемы»: ${fresh} «Сборка падает на Windows» · срочный — от move-owner@laptop`;
     expect(wakes(s)).toEqual([]);
     await fire(s.env, s.fleet, outside(s), t0 + 101 * 30 * MIN + 1);
-    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— новый на доске «Проблемы»: ${fresh} «Сборка падает на Windows» · срочный — от move-owner@laptop`] }]);
+    expect(wakes(s)).toEqual([{ to: "coder-2@laptop", lines: [news] }]);
+    // тикет остался свободным: следующий такт говорит о нём второму работнику — тот его ещё не слышал; дальше тихо
     await fire(s.env, s.fleet, outside(s), t0 + 102 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [news] }]);
+    await fire(s.env, s.fleet, outside(s), t0 + 103 * 30 * MIN + 1);
     expect(wakes(s)).toEqual([]);
 
     // запрос закрыт без слияния: ссылка больше не ждёт — свободному работнику с этим тикетом такт напоминает; занятому — нет
@@ -196,13 +200,53 @@ describe("мастерская: будильники роли", () => {
     expect(await github(s, 12, false)).toBe(200);
     expect((await ticket(s, held)).lines.at(-1)).toMatchObject({ by: ".workshop", sys: true, text: "запрос team/site#12 закрыт без слияния (octocat)" });
     wakes(s);
-    await fire(s.env, s.fleet, outside(s), t0 + 103 * 30 * MIN + 1);
+    await fire(s.env, s.fleet, outside(s), t0 + 104 * 30 * MIN + 1);
     expect(wakes(s)).toEqual([]);
     busy(s, "coder@laptop", "idle");
-    await fire(s.env, s.fleet, outside(s), t0 + 104 * 30 * MIN + 1);
+    await fire(s.env, s.fleet, outside(s), t0 + 105 * 30 * MIN + 1);
     expect(wakes(s)).toMatchObject([{ to: "coder@laptop", lines: [expect.stringContaining(`держишь ${held} «Бот стоит у двери арены», и он ничего не ждёт`)] }]);
     // сто срабатываний часов, каждое читает записи проекта: под нагрузкой раннера это дольше обычного предела теста
   }, 120_000);
+
+  // чьё: решение сессии дизайна мастерской 11 дек. 2026 (прод, sbdev: три новых куска услышал один кодер, второй 23 минуты стоял свободным)
+  it("такт будит по работнику на новый свободный тикет: три новых и двое свободных — оба, каждому весь список; один новый — одного; услышавший второй раз не слышит", async () => {
+    const { s } = await shop();
+    await apply(s);
+    wakes(s);
+    const t0 = Date.now(), line = (id: string, title: string) => `— новый на доске «Проблемы»: ${id} «${title}» — от move-owner@laptop`;
+    const three = [];
+    for (const title of ["Дверь арены", "Сборка Windows", "Порог панели"]) three.push(line(await post(s, "move-owner@laptop", title), title));
+    await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: three }, { to: "coder-2@laptop", lines: three }]);
+    // никто не взял — второй раз о том же не слышит никто
+    await fire(s.env, s.fleet, outside(s), t0 + 60 * MIN + 1);
+    expect(wakes(s)).toEqual([]);
+
+    // один новый тикет — будят одного; он его взял — второго не будят
+    const one = await post(s, "move-owner@laptop", "Журнал пуст");
+    await fire(s.env, s.fleet, outside(s), t0 + 90 * MIN + 1);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [line(one, "Журнал пуст")] }]);
+    await act(s, "coder@laptop", { do: "take", ticket: one, links: ["team/site#12"] });
+    await fire(s.env, s.fleet, outside(s), t0 + 120 * MIN + 1);
+    expect(wakes(s)).toEqual([]);
+
+    // ещё один новый: первый держит тикет — будят второго, пустого; первый услышит следующим тактом, если тикет ещё свободен
+    const next = await post(s, "move-owner@laptop", "Кнопка не жмётся");
+    await fire(s.env, s.fleet, outside(s), t0 + 150 * MIN + 1);
+    expect(wakes(s)).toEqual([{ to: "coder-2@laptop", lines: [line(next, "Кнопка не жмётся")] }]);
+    await fire(s.env, s.fleet, outside(s), t0 + 180 * MIN + 1);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [line(next, "Кнопка не жмётся")] }]);
+  });
+
+  // чьё: то же решение — пинок роли 11 дек. ушёл работнику с тикетом, а пустой свободный стоял
+  it("пинок роли приходит свободному работнику, который держит меньше тикетов", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Бот стоит у двери арены", { links: ["team/site#12"] });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    wakes(s);
+    expect(await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: "есть работа" })).toMatchObject({ ok: true, result: { to: "coder-2@laptop" } });
+  });
 
   it("четыре источника будят работника: такт, адрес с секретом, запрос на слияние и пинок — побудка одной формы; «сделано» держателя — с фактом «запрос слит»", async () => {
     const { s } = await shop();
@@ -224,7 +268,8 @@ describe("мастерская: будильники роли", () => {
     // 2 · пинок: будит свободного работника роли; занятого не трогает
     busy(s, "coder@laptop");
     expect(await as(s, "move-owner@laptop", "role.kick", { role: "coder", text: "срочно: бот стоит", ticket: id })).toMatchObject({ ok: true, result: { to: "coder-2@laptop" } });
-    next("пинок", [{ to: "coder-2@laptop", lines: [`— пинок от move-owner@laptop о ${id}: срочно: бот стоит`] }]);
+    // новое на досках — новое для работника: о свободном тикете он ещё не слышал
+    next("пинок", [{ to: "coder-2@laptop", lines: [`— пинок от move-owner@laptop о ${id}: срочно: бот стоит`, expect.stringContaining(`новый на доске «Проблемы»: ${id}`)] }]);
     busy(s, "coder@laptop", "idle");
     await act(s, "coder-2@laptop", { do: "take", ticket: id });
     await act(s, "coder-2@laptop", { do: "add", ticket: id, links: ["https://github.com/team/site/pull/12"], line: "открыл запрос на слияние" });
@@ -240,7 +285,8 @@ describe("мастерская: будильники роли", () => {
     next("вебхук", [{ to: "coder@laptop", lines: [`— свободный ${alarm} «ночная сборка упала»: .hooks — повтор 2 — ночная сборка упала`] }]);
     // исход проверок запроса из CI — тем же адресом со ссылкой: строка в тикет с этим запросом, будят его держателя
     expect(((await (await hook(s, url, { text: "проверки team/site#12: failure", links: ["team/site#12"] })).json()) as { id: string }).id).toBe(id);
-    next("вебхук", [{ to: "coder-2@laptop", lines: [`— твой ${id} «Бот стоит у двери арены»: .workshop — проверки team/site#12: failure`] }]);
+    // свободному держателю — и новое на доске, о котором он ещё не слышал
+    next("вебхук", [{ to: "coder-2@laptop", lines: [`— твой ${id} «Бот стоит у двери арены»: .workshop — проверки team/site#12: failure`, `— новый на доске «Проблемы»: ${alarm} «ночная сборка упала» — от .hooks`] }]);
 
     // без факта «сделано» держателя не принимается
     expect(await act(s, "coder-2@laptop", { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("слитый запрос на слияние") });
@@ -414,9 +460,9 @@ describe("мастерская: держатель ушёл", () => {
     const { s } = await shop();
     await apply(s);
     const id = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
-    await act(s, "coder-2@laptop", { do: "take", ticket: id });
     // такт до ухода: новое на доске сказано, тикет взят — дальше тихо
     await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    await act(s, "coder-2@laptop", { do: "take", ticket: id });
     wakes(s);
     s.state.sessions = s.state.sessions.filter((r) => r.callsign !== "coder-2@laptop");
     const t = await ticket(s, id);
@@ -435,8 +481,8 @@ describe("мастерская: держатель ушёл", () => {
     const { s } = await shop();
     await apply(s);
     const id = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
-    await act(s, "coder-2@laptop", { do: "take", ticket: id });
     await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    await act(s, "coder-2@laptop", { do: "take", ticket: id });
     wakes(s);
     busy(s, "coder-2@laptop", "failed");
     await fire(s.env, s.fleet, outside(s), Date.now() + 60 * MIN + 1);
