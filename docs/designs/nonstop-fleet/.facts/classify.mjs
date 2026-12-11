@@ -28,7 +28,9 @@ for (const [session, list] of bySession) {
     const machine = e.machine;
     const hs = hostStarts.filter((h) => h.machine === machine && h.at <= e.at && e.at - h.at < 10 * 60_000).at(-1);
     // после куска о журнале причину несёт сама строка: поле why (и by, keys)
-    if (e.data?.why) (cause = `why:${e.data.why}`), (detail = [e.data.by, ...(e.data.keys ?? [])].filter(Boolean).join(" "));
+    // в истории флота поле why строки журнала лежит колонкой text, остальное — в data
+    const why = e.data?.why ?? e.text;
+    if (why) (cause = `why:${why}`), (detail = [e.data.by, ...(e.data.keys ?? [])].filter(Boolean).join(" "));
     else if (start === "attach") cause = "attach";
     else if (start === "spawn" || start === "fork") {
       const crash = since.filter((x) => x.msg === "session_exited").at(-1);
