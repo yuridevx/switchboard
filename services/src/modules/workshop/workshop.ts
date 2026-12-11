@@ -35,7 +35,7 @@ import { type Ctx, type Env, type Module, type Outside, changed, handle } from "
 import { ask } from "../../machine.ts";
 import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
-import { line as historyLine } from "../analytics/contract.ts";
+import { cited, line as historyLine } from "../analytics/contract.ts";
 import { drop, list as timers, on, set } from "../clock/contract.ts";
 import { file, fleetRepos, merged, type PrEvent } from "../github/contract.ts";
 import { SERVICE } from "../page/contract.ts";
@@ -76,6 +76,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS seen (who TEXT PRIMARY KEY, line INTEGER NOT NULL, ticket INTEGER NOT NULL)",
   // строка, которая ждёт ближайшей побудки роли: число её условий вне цели. Одна на роль и ключ — новая заменяет прежнюю; сама не будит
   "CREATE TABLE IF NOT EXISTS pending (role TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (role, key))",
+  // о стоящем тикете держателю уже сказано: moved — каким тикет был тогда; тикет с тех пор менялся — напоминание можно повторить
+  "CREATE TABLE IF NOT EXISTS reminded (n INTEGER PRIMARY KEY, moved INTEGER NOT NULL)",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 
@@ -464,8 +466,9 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
   const [made, lines] = await d.batch([
     [`SELECT n, board, title, by, urgent FROM tickets WHERE state = 'free' AND board IN (${qs}) AND n > ? AND n <= ? AND by <> ? ORDER BY urgent DESC, n LIMIT ?`, mineBoards, was.ticket, now.ticket, me.callsign, NEWS_MAX + 1],
     [`SELECT l.n, l.by, l.text, t.title FROM lines l JOIN tickets t ON t.n = l.n WHERE t.state = 'free' AND t.board IN (${qs}) AND t.n <= ? AND l.rowid > ? AND l.rowid <= ? AND l.by <> ?
-        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = 1 AND x.text = ?), 0) ORDER BY l.rowid LIMIT ?`,
-      mineBoards, was.ticket, was.line, now.line, me.callsign, TOOK, NEWS_MAX + 1],
+        AND l.rowid > coalesce((SELECT max(x.rowid) FROM lines x WHERE x.n = l.n AND x.sys = 1 AND x.text = ?), 0)
+        AND NOT (l.sys = 1 AND l.text LIKE 'повтор %' AND EXISTS (SELECT 1 FROM lines y WHERE y.n = l.n AND y.sys = 1 AND y.text LIKE 'повтор %' AND y.rowid > l.rowid AND y.rowid <= ?)) ORDER BY l.rowid LIMIT ?`,
+      mineBoards, was.ticket, was.line, now.line, me.callsign, TOOK, now.line, NEWS_MAX + 1],
   ]);
   const board = [
     ...more((made as unknown as { n: number; board: string; title: string; by: string; urgent: number }[]).map((t) => `— новый на доске «${def.boards[t.board]?.title ?? t.board}»: ${idOf(project, t.n)} «${t.title}»${t.urgent ? " · срочный" : ""} — от ${t.by}`)),
@@ -544,10 +547,13 @@ async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "tr
 /** Сколько первых строк вывода проверки, ответившей «нет», идёт в отказ. */
 const CHECK_LINES = 5;
 /** Тикеты, которые работник держит и которые ничего не ждут. Свободному работнику с таким тикетом такт напоминает о нём. */
-async function stalled(d: Db, project: string, serial: string): Promise<string[]> {
-  const held = await d.all<{ n: number; title: string; links: string }>("SELECT n, title, links FROM tickets WHERE state = 'taken' AND holder = ?", serial);
+async function stalled(d: Db, project: string, serial: string): Promise<{ lines: string[]; marks: Op[] }> {
+  const held = await d.all<{ n: number; title: string; links: string; moved: number }>(
+    "SELECT n, title, links, moved FROM tickets t WHERE state = 'taken' AND holder = ? AND NOT EXISTS (SELECT 1 FROM reminded r WHERE r.n = t.n AND r.moved = t.moved)", serial);
   const waits = await waiting(d, project, held);
-  return held.filter((t) => !waits.get(t.n)!.length).map((t) => `— держишь ${idOf(project, t.n)} «${t.title}», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`);
+  const idle = held.filter((t) => !waits.get(t.n)!.length);
+  // одно напоминание до нового события в тикете: отметка ложится вместе с побудкой
+  return { marks: idle.map((t): Op => ["INSERT INTO reminded (n, moved) VALUES (?1, ?2) ON CONFLICT (n) DO UPDATE SET moved = ?2", t.n, t.moved]), lines: idle.map((t) => `— держишь ${idOf(project, t.n)} «${t.title}», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`) };
 }
 
 /** Заявка на строки работника: отметка его «сказано» — с was на now, если она всё ещё was. Ответ — взята ли. */
@@ -658,11 +664,11 @@ on(TICK, async (env, fleet, input, w) => {
   for (const me of (await byLoad(d, workersOf(project, role, def.roles[role], await crew(env, w, fleet, project, trace)))).filter(free)) {
     const all = await digest(d, project, def, me, true);
     const news = !told || all.fresh > told ? all : await digest(d, project, def, me, false);
-    const idle = me.row?.serial ? await stalled(d, project, me.row.serial) : [];
-    if (!idle.length && !news.board.length) continue;
+    const idle = me.row?.serial ? await stalled(d, project, me.row.serial) : { lines: [], marks: [] };
+    if (!idle.lines.length && !news.board.length) continue;
     // заявку на строки работника взяла соседняя побудка: такт его не будит — следующий скажет, что останется
     if (!(await claimed(d, news.claim))) continue;
-    if (!(await wake(env, w, fleet, project, me, [...idle, ...news.numbers, ...news.own, ...news.board], news.marks, news.claim, "tick", trace)) && news.board.length) told++;
+    if (!(await wake(env, w, fleet, project, me, [...idle.lines, ...news.numbers, ...news.own, ...news.board], [...news.marks, ...idle.marks], news.claim, "tick", trace)) && news.board.length) told++;
   }
 });
 
@@ -806,7 +812,8 @@ async function landed(env: Env, w: Outside, fleet: string, project: string, def:
   const sessions = await sessionsOf(w, fleet);
   if (!(await toHolder(env, w, fleet, project, def, { holder: t.holder, source: o.source, events: [], sessions, trace: o.trace })) && o.role) {
     const told = def.roles[o.role]!.boards.includes(t.board) ? [] : [`— ${again ? `повтор ${t.count} на доске` : "новый на доске"} «${def.boards[t.board]?.title ?? t.board}»: ${id} «${first}» — от ${o.by}`];
-    await rouse(env, w, fleet, project, def, o.role, { source: o.source, events: told, sessions, trace: o.trace });
+    // повтор события о свободном тикете роль не будит: о тикете ей уже сказано, счётчик придёт одной строкой с ближайшей побудкой
+    if (!again) await rouse(env, w, fleet, project, def, o.role, { source: o.source, events: told, sessions, trace: o.trace });
   }
   await said(w, fleet, o.trace);
   return { id, again };
@@ -966,7 +973,12 @@ export const workshop: Module = {
         }).catch((e: unknown) => ctx.log.warn("строка истории мастерской не записалась", { module: NAME, fleet: ctx.fleet, ...errFields(e) })));
       const noted = (notes: Note[]) => (notes.length ? { notes } : {});
 
+      // слово человека: кто и что сказал — из записи истории флота по ссылке на сообщение, а не из вызова; строка встаёт от его имени
+      const said = i.word ? await cited(ctx, sessions, project, i.word) : null;
+      const spoke = said ? { by: said.who, text: `${said.words} (сообщение ${i.word!.id} в разговоре ${i.word!.session})` } : null;
+
       if (i.do === "post") {
+        if (spoke && i.key !== undefined) throw new Refusal("bad_input", "слово человека (word) — не посту службы по ключу");
         const to = board(need(i.board, "новому тикету нужна доска: board"));
         const title = need(i.title, "новому тикету нужен заголовок: title");
         const notes = noted(notesOf(i));
@@ -981,7 +993,8 @@ export const workshop: Module = {
         const open = await d.all<Row>(`SELECT ${ROW} FROM tickets WHERE state <> 'closed'`);
         const [made] = await d.batch([
           [`INSERT INTO tickets (${COLS}) VALUES (?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?) RETURNING n`, ...fresh(f, now)],
-          ...(i.line ? [["INSERT INTO lines (n, at, by, text, sys) VALUES (last_insert_rowid(), ?, ?, ?, 0)", now, me.addr, i.line] as Op] : []),
+          ...(i.line ? [["INSERT INTO lines (n, at, by, text, sys) VALUES ((SELECT max(n) FROM tickets), ?, ?, ?, 0)", now, me.addr, i.line] as Op] : []),
+          ...(spoke ? [["INSERT INTO lines (n, at, by, text, sys) VALUES ((SELECT max(n) FROM tickets), ?, ?, ?, 0)", now, spoke.by, spoke.text] as Op] : []),
         ]);
         const n = (made![0] as { n: number }).n, like = similar(title, i.gist ?? "", open).map((s) => rowOf(project, s, sessions));
         told();
@@ -1011,7 +1024,7 @@ export const workshop: Module = {
       const passed: Op = ["(SELECT rev FROM tickets WHERE n = ?) = ?", was.n, rev];
       /** что меняется у тикета и строки хронологии этой правки: sys — строка службы */
       const sets: Record<string, string | number | null> = {};
-      const lines: { text: string; sys: boolean }[] = [];
+      const lines: { text: string; sys: boolean; by?: string }[] = spoke ? [{ ...spoke, sys: false }] : [];
       const sys = (word: string) => lines.push({ text: i.line ? `${word} — ${i.line}` : word, sys: true });
       /** записи другого тикета той же пачкой (слияние): идут, только если правка этого прошла */
       const also: Op[] = [];
@@ -1020,7 +1033,7 @@ export const workshop: Module = {
 
       switch (i.do) {
         case "add":
-          if (i.line === undefined && i.machine === undefined && i.links === undefined) throw new Refusal("bad_input", "дописать нечего: line, machine или links");
+          if (i.line === undefined && i.machine === undefined && i.links === undefined && !spoke) throw new Refusal("bad_input", "дописать нечего: line, machine, links или word");
           if (i.line) lines.push({ text: i.line, sys: false });
           break;
         case "edit": {
@@ -1100,7 +1113,7 @@ export const workshop: Module = {
       const [changedRows] = await d.batch([
         [`UPDATE tickets SET ${keys.map((k) => `${k} = ?`).join(", ")}${keys.length ? ", " : ""}moved = ?, rev = ? WHERE n = ? AND rev = ?${guard[0]} RETURNING n`, ...keys.map((k) => sets[k]!), now, rev, was.n, was.rev, ...guard.slice(1)],
         ...also,
-        ...lines.map((l): Op => [`INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, ? WHERE ${passed[0]}`, was.n, now, me.addr, l.text, l.sys ? 1 : 0, ...passed.slice(1)]),
+        ...lines.map((l): Op => [`INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, ? WHERE ${passed[0]}`, was.n, now, l.by ?? me.addr, l.text, l.sys ? 1 : 0, ...passed.slice(1)]),
       ]);
       if (!changedRows!.length) {
         // тикет сменился между чтением и записью: второму из двух «взять» — отказ с именем держателя
@@ -1114,6 +1127,9 @@ export const workshop: Module = {
       // тикет закрыт или слит — тикеты, которые на него ссылаются, больше его не ждут: строка службы с исходом в каждый и побудка их держателей
       // перенесён на доску человека с доски роли — вопрос человеку: зовут людей из call
       if (i.do === "move" && def.boards[was.board]?.owner !== HUMAN) ctx.after(asked(ctx.env, outside(ctx), ctx.fleet, project, def, { ...was, board: to, by: me.addr }));
+      // чужая строка во взятый тикет — держателю побудкой: иначе он узнает о ней только с чужим событием
+      if (lines.length && state === "taken" && was.holder && !mine && !("holder" in sets))
+        ctx.after(toHolder(ctx.env, outside(ctx), ctx.fleet, project, def, { holder: was.holder, source: "ticket", events: [], sessions, trace: ctx.trace }).then(() => {}));
       if (state === "closed") {
         const how = i.do === "merge" ? `слит с ${i.into}` : `закрыт: ${OUTCOME[sets.outcome as WsOutcome]}`;
         const text = `тикет ${id} «${cut(was.title, 60)}» ${how} — ${cut((sets.fact as string | undefined) ?? i.line!)}`;
