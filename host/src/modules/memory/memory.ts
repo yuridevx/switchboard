@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
+import { Worker } from "node:worker_threads";
 import { check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, type Verdict, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
 import { ANSWER_MAX, CALL_MS, type Found, Held, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
@@ -63,6 +64,12 @@ const from = (root: string, entries: Entry[]): Entry[] => entries.map((e) => ({ 
 const low = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
 /** Сколько коммитов несёт один ответ журнала. */
 const LOG_PAGE = 100;
+/** Сколько потоку поиска даётся на один шаблон. */
+const GREP_MS = 2_000;
+/** Поток поиска: строки каждого текста, где шаблон совпал, парой «номер, текст». */
+const SCAN = `const { parentPort, workerData: { pattern, texts } } = require("node:worker_threads");
+const re = new RegExp(pattern, "iu");
+parentPort.postMessage(texts.map((t) => t.split("\\n").flatMap((l, n) => (re.test(l) ? [[n + 1, l]] : []))));`;
 /** Ключ секции: имя, у безымянной — заголовок; так же её называют проверка ядра и слово человека. */
 const keyOf = (s: Section) => s.name || s.title;
 /** Секции записи со знаком по ключам — с подписью «состояние и слова»: по ней в истории находят коммит, который секцию такой сделал.
@@ -383,10 +390,17 @@ export function make(o: { /** адрес репозитория для git; те
     const past = new Map<string, Commit[]>();
     for (const c of await history(r, p.roots.map((root) => inRoot(root, "memory")), {}, host.signal)) for (const f of c.files) past.set(f.path, [...(past.get(f.path) ?? []), c]);
     const records = folders.flatMap((f) => f.entries.flatMap((e) => { const at = layout(e.path); return at.kind === "record" ? [{ root: f.root, full: inRoot(f.root, e.path), text: e.text, at, parts: signed(e.text), past: past.get(inRoot(f.root, e.path)) ?? [] }] : []; }));
-    // прежние версии — только записей со знаком: по ним ищется коммит каждой секции
-    const asked = records.filter((x) => x.parts.size).flatMap((x) => x.past.slice(1).map((c) => ({ full: x.full, c })));
-    const old = await textsAt(r, asked.map((a) => `${a.c.commit}:${a.full}`), host.signal);
-    const then = new Map(asked.map((a, i) => [`${a.c.commit}:${a.full}`, old[i] === undefined ? null : signed(old[i]!)]));
+    // прежние версии — только записей со знаком и только пока в них ищется коммит секции: сначала одна версия назад, потом
+    // вдвое больше. Запись выходит из чтения, когда у каждой её секции найдена версия, где секция была другой
+    const then = new Map<string, ReturnType<typeof signed> | null>();
+    const same = (x: (typeof records)[number], c: Commit, k: string, sig: string) => then.get(`${c.commit}:${x.full}`)?.get(k)?.sig === sig;
+    for (let from = 1, n = 1, open = records.filter((x) => x.parts.size); open.length; from += n, n *= 2) {
+      const asked = open.flatMap((x) => x.past.slice(from, from + n).map((c) => `${c.commit}:${x.full}`));
+      const old = await textsAt(r, asked, host.signal);
+      asked.forEach((a, i) => then.set(a, old[i] === undefined ? null : signed(old[i]!)));
+      const read = from + n;
+      open = open.filter((x) => x.past.length > read && [...x.parts].some(([k, { sig }]) => x.past.slice(1, read).every((c) => same(x, c, k, sig))));
+    }
     const docs: MemoryDoc[] = [], parts: MemoryPart[] = [], refs: (Ref & { shared?: boolean })[] = [];
     for (const x of records) {
       const head = parse(x.text).head, mark = shared(p, x.root) ? { shared: true } : {}, last = x.past[0];
@@ -394,7 +408,7 @@ export function make(o: { /** адрес репозитория для git; те
       const mine = [...x.parts].map(([k, { s, sig }]): MemoryPart => {
         // коммит секции — самый старый из идущих подряд от нынешнего, где она та же
         let from = 0;
-        while (from + 1 < x.past.length && then.get(`${x.past[from + 1]!.commit}:${x.full}`)?.get(k)?.sig === sig) from++;
+        while (from + 1 < x.past.length && same(x, x.past[from + 1]!, k, sig)) from++;
         const held = Held.safeParse(s.held);
         return {
           id: k ? `${x.at.name}#${k}` : x.at.name, name: k, doc: x.at.name, place: x.at.place, title: s.title, text: `${s.title}\n${sectionText(s)}`.trimEnd(), state: state(s),
@@ -415,9 +429,9 @@ export function make(o: { /** адрес репозитория для git; те
 
   /** Журнал памяти — история git путей: что каждый коммит сделал с записью, называет проверка ядра по её тексту до и после. */
   async function journal(p: Place, r: Repo, i: { record?: string; place?: string; shared?: boolean; after?: string }): Promise<{ log: (LogEntry & { shared?: boolean })[]; commit: string; more?: number }> {
-    // имя записи и место идут в пути git: из папки памяти своего проекта они не выводят
+    // имя записи и место идут в пути git: из папки памяти своего проекта они не выводят и шаблоном путей не читаются
     const inside = (what: string, v: string | undefined, deep: boolean) => {
-      if (v && (v.includes("\\") || (!deep && v.includes("/")) || v.split("/").some((x) => !x || x === "." || x === ".."))) throw new Refusal("bad_input", `${what} «${v}» — не ${deep ? "место в папке памяти: подпапки через /" : "имя записи"}, без «..», пустых частей и обратной черты`);
+      if (v !== undefined && (/[\\*?[\]]/.test(v) || (!deep && v.includes("/")) || v.split("/").some((x) => !x || x === "." || x === ".."))) throw new Refusal("bad_input", `${what} «${v}» — не ${deep ? "место в папке памяти: подпапки через /" : "имя записи"}, без «..», пустых частей, обратной черты и знаков шаблона * ? [ ]`);
     };
     inside("record", i.record, false);
     inside("place", i.place, true);
@@ -619,12 +633,17 @@ export function make(o: { /** адрес репозитория для git; те
       "memory.log": (i: { project: string; record?: string; place?: string; shared?: boolean; after?: string }, ctx: Ctx) => read(ctx, i.project, (p, r) => journal(p, r, i)),
       "memory.grep": ({ project, pattern, mode }: { project: string; pattern: string; mode?: "lines" | "docs" }, ctx: Ctx) => read(ctx, project, async (p, r) => {
         // тот же язык шаблона, что у поиска по документам: один на трёх ОС (git grep регистр кириллицы на Windows не сводит)
-        let re: RegExp;
-        try { re = new RegExp(pattern, "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
-        const got = (await branch(r, p.roots, host.signal)).folders.flatMap((f) => f.entries.flatMap((e) => {
-          const lines = layout(e.path).kind === "record" ? e.text.split("\n").flatMap((l, n): [number, string][] => (re.test(l) ? [[n + 1, l]] : [])) : [];
-          return lines.length ? [{ root: f.root, path: e.path, lines }] : [];
-        }));
+        try { new RegExp(pattern, "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
+        const records = (await branch(r, p.roots, host.signal)).folders.flatMap((f) => f.entries.flatMap((e) => (layout(e.path).kind === "record" ? [{ root: f.root, path: e.path, text: e.text }] : [])));
+        // шаблон исполняет отдельный поток с пределом времени: перебор без конца на одной строке Host не держит
+        const w = new Worker(SCAN, { eval: true, workerData: { pattern, texts: records.map((x) => x.text) } }), stop = () => void w.terminate();
+        host.signal.addEventListener("abort", stop, { once: true });
+        const lines = await within(new Promise<[number, string][][]>((res, rej) => {
+          w.once("message", res);
+          w.once("error", rej);
+          w.once("exit", () => rej(new Refusal("stopped", "поиск остановлен: Host останавливается")));
+        }), GREP_MS, () => new Refusal("bad_pattern", `шаблон не уложился в ${GREP_MS / 1000} с поиска — упрости его: вложенные повторы вроде (a+)+ перебирают строку без конца`), host.clock).finally(() => (stop(), host.signal.removeEventListener("abort", stop)));
+        const got = records.flatMap((x, n) => (lines[n]!.length ? [{ root: x.root, path: x.path, lines: lines[n]! }] : []));
         const found: (Found & { shared?: boolean })[] = [], more = { docs: 0, hits: 0 };
         let size = 0;
         for (const f of got) {

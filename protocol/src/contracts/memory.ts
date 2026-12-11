@@ -94,7 +94,7 @@ export const memoryLog = request("memory.log", {
 
 /** Поиск по тексту записей памяти на ветке клона: pattern — регулярное выражение JavaScript, регистр не различается (как у doc.grep).
  *  mode: lines — строки файла парой «номер, текст» (по умолчанию), docs — только записи с числом совпавших строк. more — ответ
- *  упёрся в предел: сколько записей и строк не вошло. Отказ: bad_pattern — шаблон не разобран. */
+ *  упёрся в предел: сколько записей и строк не вошло. Отказ: bad_pattern — шаблон не разобран или не уложился в предел времени поиска. */
 export const memoryGrep = request("memory.grep", {
   owner: "host-memory", target: "machine", reads: true,
   input: GrepIn.extend(To),

@@ -48,14 +48,20 @@ export function toolsWithin(budget: number | undefined): ReturnType<typeof tools
 
 /** Отпечаток списка инструментов в пределе клиента — номер сессии MCP. Сервер состояния не держит: номер клиент получает в initialize
  *  и шлёт с каждым запросом; номер не сошёлся с нынешним отпечатком — клиент подключился до выкладки, сменившей инструменты.
- *  Список — функция кода сборки: отпечаток считается один раз на исполнитель и предел. */
-const prints = new Map<number, Promise<string>>();
+ *  Список — функция кода сборки: отпечаток полного списка считается один раз на исполнитель. Предел называет клиент, поэтому
+ *  отпечатков укороченного списка помнится один — последнего предела: чисел у клиентов флота одно, а чужое число памяти не копит.
+ *  Зовётся только после сверки пропуска. */
+const digest = (list: unknown) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(list))).then((d) => [...new Uint8Array(d).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join(""));
+let whole: { bytes: number; print: Promise<string> } | undefined;
+let cut: { budget: number; print: Promise<string> } | undefined;
 export function toolsPrint(budget: number | undefined): Promise<string> {
-  const known = prints.get(budget ?? 0);
-  if (known) return known;
-  const print = crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(toolsWithin(budget)))).then((d) => [...new Uint8Array(d).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join(""));
-  prints.set(budget ?? 0, print);
-  return print;
+  if (!whole) {
+    const all = tools();
+    whole = { bytes: new TextEncoder().encode(JSON.stringify(all)).length, print: digest(all) };
+  }
+  if (!budget || whole.bytes <= budget) return whole.print;
+  if (cut?.budget !== budget) cut = { budget, print: digest(toolsWithin(budget)) };
+  return cut.print;
 }
 
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
@@ -133,9 +139,12 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
   const budget = Number(req.headers.get(TOOLS_BUDGET)) || undefined;
   // пропуск сверяется один раз на запрос HTTP, сколько бы сообщений в нём ни было
   let verified: Promise<void> | null = null;
+  /** Пропуск принят флотом: сверен здесь или входом служб при вызове инструмента. До этого отпечаток списка не считается. */
+  let known = false;
   const checked = () =>
     (verified ??= within((deps.platform ?? env.PLATFORM).who(key!, as), READ_MS, "платформа не ответила, кто пришёл").then((who) => {
       if ("error" in who) throw new Unauthorized(who.error);
+      known = true;
     }));
 
   /** Одно сообщение JSON-RPC → ответ; уведомление — null. */
@@ -167,12 +176,17 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
       case "tools/call": {
         const name = String(m.params?.name ?? "");
         const def = contract.tools().find((d) => toolName(d.name) === name);
-        if (!def) return rpcError(m.id, -32602, `инструмента ${name} нет`);
+        if (!def) {
+          await checked();
+          return rpcError(m.id, -32602, `инструмента ${name} нет`);
+        }
         const args = m.params?.arguments;
         const f: Frame = { ...(args && typeof args === "object" ? (args as Record<string, unknown>) : {}), type: def.name, id: newId("r"), trace: newId("t") };
         const lap = stopwatch();
         const r = await call(env, exec, handlers, deps, f, { key, as, origin });
         if (!r.ok && r.error === "bad_key") throw new Unauthorized(r.why ?? "bad_key");
+        // вызов прошёл — пропуск сверил вход служб; отказ мог случиться и до сверки
+        if (r.ok) known = true;
         const content = r.ok ? toolContent(r.result) : [{ type: "text" as const, text: `${r.error}${r.why ? `: ${r.why}` : ""} (trace ${r.trace})` }];
         // строка журнала на каждый вызов: какой инструмент, кто звал, сколько знаков ушло модели — «не гоняем ли мусор» видно запросом к истории флота
         const chars = content.reduce((n, c) => n + (c.type === "text" ? c.text.length : 0), 0);
@@ -192,13 +206,14 @@ export async function mcp(req: Request, env: Env, exec: ExecutionContext, handle
   try {
     const out = (await Promise.all(list.map(answer))).filter((x) => x !== null);
     if (!out.length) return new Response(null, { status: 202, headers: CORS });
-    const print = await toolsPrint(budget);
     const seen = req.headers.get(SESSION);
+    const stale = seen && known && list.some((m) => m?.method === "tools/call") && req.headers.get("accept")?.includes(STREAM) && seen !== (await toolsPrint(budget));
     // клиент подключился до выкладки, сменившей инструменты: вместе с ответом на вызов уходит уведомление MCP «список изменился» —
-    // клиент перечитывает tools/list сам. Номер сессии у него прежний до нового подключения, поэтому уведомление идёт с каждым его вызовом
-    if (seen && seen !== print && list.some((m) => m?.method === "tools/call") && req.headers.get("accept")?.includes(STREAM))
+    // клиент перечитывает tools/list сам. Номер сессии выдаётся только в initialize, а сервер состояния не держит и не знает, что
+    // клиент список уже перечитал: уведомление идёт с каждым его вызовом до нового подключения — цена одно tools/list на вызов
+    if (stale)
       return new Response([{ jsonrpc: "2.0", method: "notifications/tools/list_changed" }, ...out].map((m) => `event: message\ndata: ${JSON.stringify(m)}\n\n`).join(""), { headers: { "content-type": STREAM, ...CORS } });
-    return json(Array.isArray(body) ? out : out[0], 200, list.some((m) => m?.method === "initialize") ? { [SESSION]: print } : {});
+    return json(Array.isArray(body) ? out : out[0], 200, known && list.some((m) => m?.method === "initialize") ? { [SESSION]: await toolsPrint(budget) } : {});
   } catch (e) {
     if (e instanceof Unauthorized) return unauthorized(origin, e.message);
     throw e;
