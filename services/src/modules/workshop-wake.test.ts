@@ -459,3 +459,57 @@ describe("мастерская: панель работы", () => {
     expect(await s.ask("board.get", { project: "site" })).toMatchObject({ ok: true });
   });
 });
+
+// чьё: дизайн «Мастерская вместо фабрики», рабочий текст: «то, что службы слали тикетом на позывной, идёт сообщением сессии», «сон и
+// тикет себе → ссылка-ожидание и отложенный пинок себе»; устав sbdev — своя сессия на каждый дизайн: она вне ролей и держит тикеты
+describe("мастерская: сессия проекта вне ролей", () => {
+  /** Сессия дизайна проекта «site»: позывного нет ни у одной роли. */
+  const DESIGN = "design@laptop";
+  const design: SessionRow = { ...session(DESIGN, 5), spec: { name: "design", cwd: "~/designs", project: "site", key: "claude", model: "claude-fable-5-2" } };
+  const wakeHistory = (s: Stand) =>
+    s.seen.net.filter((n) => n.url.startsWith("https://ch.test:8443/") && String(n.init?.body ?? "").includes('"msg":"wake"'))
+      .map((n) => JSON.parse(String(n.init!.body)) as { kind: string; session: string; data: string }).map((l) => ({ kind: l.kind, session: l.session, data: JSON.parse(l.data) as Record<string, unknown> }));
+
+  it("держит тикет со ссылкой на запрос; запрос слит — побудка ей тем же запросом машине с документом её строки картины, строка wake в истории без role", async () => {
+    const { s } = await shop(DEF, [...WORKERS, design]);
+    await apply(s);
+    const id = await post(s, DESIGN, "Дизайн панели: код слит?");
+    await act(s, DESIGN, { do: "take", ticket: id, links: ["team/site#12"] });
+    s.seen.delivered.length = 0;
+    expect(await github(s, 12, true)).toBe(200);
+    const sentWakes = sent(s, "role.wake");
+    expect(sentWakes.map((f) => [f.to, f.name, f.spec])).toEqual([["@laptop", "design", design.spec]]);
+    expect(wakes(s)).toEqual([{ to: DESIGN, lines: [`— твой ${id} «Дизайн панели: код слит?»: .workshop — запрос team/site#12 слит (octocat) — тикет можно закрыть: сделано`] }]);
+    const woke = wakeHistory(s);
+    expect(woke).toEqual([{ kind: "pr", session: DESIGN, data: { project: "site", worker: DESIGN, source: "pr", lines: 1 } }]);
+  });
+
+  it("её тикет ждёт другой тикет; тот закрыли — побудка ей со строкой об исходе; нового на досках в сводке нет", async () => {
+    const { s } = await shop(DEF, [...WORKERS, design]);
+    await apply(s);
+    const q = await post(s, DESIGN, "Кусок кода: панель работы");
+    const id = await post(s, DESIGN, "Дизайн панели: принять код");
+    await act(s, DESIGN, { do: "take", ticket: id, links: [q] });
+    // новое на доске ролей — не ей: сводка сессии вне ролей его не называет
+    await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    wakes(s);
+    await s.ask("board.do", { do: "close", ticket: q, outcome: "done" });
+    expect(wakes(s)).toEqual([{ to: DESIGN, lines: [`— твой ${id} «Дизайн панели: принять код»: .workshop — тикет ${q} «Кусок кода: панель работы» закрыт: сделано — подтвердил человек ~yuri@example.com`] }]);
+  });
+
+  it("«разбуди меня»: role.kick {in, text} без роли — отложенная побудка ей самой; без срока и роли — отказ bad_input", async () => {
+    const { s } = await shop(DEF, [...WORKERS, design]);
+    await apply(s);
+    wakes(s);
+    const t0 = Date.now();
+    const r = await as(s, DESIGN, "role.kick", { in: "20m", text: "проверь выкладку" });
+    expect(r).toMatchObject({ ok: true });
+    const at = (r.result as { at: number }).at;
+    expect(at).toBeGreaterThanOrEqual(t0 + 20 * MIN);
+    await fire(s.env, s.fleet, outside(s), t0 + 19 * MIN);
+    expect(wakes(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), at + 1);
+    expect(wakes(s)).toEqual([{ to: DESIGN, lines: ["— ты просила разбудить: проверь выкладку"] }]);
+    expect(await as(s, DESIGN, "role.kick", { text: "проверь выкладку" })).toMatchObject({ ok: false, error: "bad_input" });
+  });
+});

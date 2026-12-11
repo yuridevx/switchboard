@@ -361,6 +361,23 @@ describe("книга метрик: числа — условия побудки 
     expect(woke).toEqual([expect.objectContaining({ kind: "book", session: "fight@laptop", text: expect.stringContaining("site-w1") })]);
   });
 
+  // чьё: дизайн «Мастерская вместо фабрики», рабочий текст — сессию вне ролей будит строка её тикета
+  it("тикет числа держит сессия проекта вне ролей; число вернулось в цель — её будит строка о закрытии", async () => {
+    const { s, base } = await shop();
+    const design: SessionRow = { ...worker, callsign: "design@laptop", serial: "s-00000000-0000-4000-8000-000000000005", spec: { name: "design", cwd: "~/designs", project: "site" } };
+    s.state.sessions = [worker, design];
+    let value = 8.6;
+    base.answer = () => rows([value, 43, 5]);
+    await apply(s);
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    expect(await s.ask("board.do", { do: "take", ticket: "site-w1" }, "klaptop", "design@laptop")).toMatchObject({ ok: true });
+    wakes(s);
+    value = 6;
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    expect(wakes(s)).toEqual([{ to: "design@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: сделано — число в цели: 6 при цели ≤ 7.7 в час"] }]);
+  });
+
   it("готовая мера по событиям тикетов: запрос — текст меры мастерской, параметры — флот, проект и params числа; неизвестное имя и параметры у команды — определение не принято", async () => {
     const urgent = { title: "Срочные без хозяина", owner: "fight", from: "journal", measure: "urgent-free", params: { board: "perf" }, goal: "= 0", every: "15m" };
     const { s, base, file } = await shop({ ...WAKING, numbers: { "urgent-free": urgent }, roles: { fight: { ...ROLE, wake: { numbers: ["urgent-free"] } } } }, {});

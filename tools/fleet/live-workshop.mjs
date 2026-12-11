@@ -2,6 +2,8 @@
 // Поток между частями. Человек кладёт тикет на доску проекта-мастерской; две сессии проекта берут его инструментом флота: первая
 // становится держателем, второй — отказ словом с её именем. Действие с тикетом служба пишет строкой в историю флота: событие «взял»
 // с номером тикета, доской и держателем читается оттуда — этот шаг идёт, когда у места есть ClickHouse.
+// Сессия проекта вне ролей держит тикет, который ждёт другой: тот закрывают — служба будит её строкой её тикета; побудка читается записью
+// её разговора, а не словами модели.
 // Пинок роли будит её работника — сессию, которую открыло применение определения: свободному побудка приходит новым ходом, занятому —
 // после его хода, ход она не прерывает.
 // Панель работы называет держателя и его тикет. Сессию держателя убирают — тикет снова свободен, в хронологии строка службы «держатель ушёл»:
@@ -40,6 +42,29 @@ await check(async (t) => {
     const row = (await t.must("panel.get", { project: PROJECT })).workers.find((x) => x.callsign === first.callsign);
     if (!row?.state || !row.tickets.some((x) => x.id === id)) throw new Failed(`панель не называет держателя ${first.callsign} с тикетом ${id}: ${JSON.stringify(row)}`);
     return `держит ${first.callsign} · отказ taken у ${second.callsign} · на панели — с тикетом`;
+  });
+
+  await t.step("сессия вне ролей держит тикет, который ждёт другой; тот закрыли — в её разговоре запись побудки со строкой об исходе", async () => {
+    const post = async (title) => {
+      const n = (await t.must("board.do", { do: "post", project: PROJECT, board: BOARD, title })).id;
+      t.defer(`тикет ${n}`, async (go) => {
+        const r = await go("board.do", { do: "close", ticket: n, outcome: "false", line: "проверка кончилась" });
+        return r.ok || r.error === "closed" ? undefined : r;
+      });
+      return n;
+    };
+    const awaited = await post(`Кусок ${tag}`), own = await post(`Ждёт кусок ${tag}`);
+    const took = answerOf((await second.turn(script(tool("mcp__fleet__board_do", { do: "take", ticket: own, links: [awaited] }), say("взято")))).records, "board_do");
+    if (took.refused) throw new Failed(`сессия вне ролей тикет не взяла: ${took.text.slice(0, 300)}`);
+    await t.must("board.do", { do: "close", ticket: awaited, outcome: "false", line: "кусок снят" });
+    let seen = 0;
+    const woke = await t.wait(`запись побудки в разговоре ${second.callsign}`, async () => {
+      const all = await second.records();
+      seen = all.length;
+      return all.find((r) => r.kind === "in" && r.tag?.kind === "wake" && r.text.includes(awaited));
+    }, () => `записей в разговоре: ${seen}`);
+    if (!woke.text.includes(own)) throw new Failed(`побудка не называет тикет держателя ${own}: ${woke.text.slice(0, 300)}`);
+    return `${second.callsign} вне ролей: ${own} ждал ${awaited} · побудка записью вида wake`;
   });
 
   await t.step("пинок роли будит её свободного работника; занятого не прерывает: побудка приходит после его хода", async () => {
