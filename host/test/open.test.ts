@@ -172,6 +172,33 @@ describe("копия своей памятью харнеса", () => {
     expect(options.resumeSessionAt).toBeUndefined();
   });
 
+  // чьё: совет о сборке прода 100 — граница копии берётся в момент копии памяти, а не до проверок открытия
+  it("копия целиком, источник пишет запись, пока копия открывается, — место отметки включает её: память копии её знает", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s } = await st.open("site");
+    await talk(st, ["Почини меню"]);
+    const before = s.rec.seq!;
+    const parts = st.kernel.parts.bind(st.kernel);
+    st.kernel.parts = async (x) => {
+      if (x !== s) s.record({ kind: "mark", what: "clear" });
+      return parts(x);
+    };
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+    const copy = st.kernel.sessions.get("site-1@laptop")!;
+    expect(s.rec.seq).toBe(before + 1);
+    expect(recordsOf(st, copy.rec.talk)[0]).toMatchObject({ what: "open", from: s.rec.talk, upto: before + 1 });
+  });
+
+  // чьё: код — у разговора без счёта записей прошлого нет: место — 0, лента копии из источника ничего не берёт (sessions.ts, openFrom)
+  it("копия целиком, у разговора источника счёта записей нет — место отметки 0", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s } = await st.open("site");
+    await talk(st, ["Почини меню"]);
+    s.rec.seq = undefined;
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+    expect(recordsOf(st, st.kernel.sessions.get("site-1@laptop")!.rec.talk)[0]).toMatchObject({ what: "open", from: s.rec.talk, upto: 0 });
+  });
+
   // чьё: код — «следующая за ней запись должна быть входящим: разговор режется по началу хода» (sessions.ts, keptUpto)
   it("копия до записи, за которой не входящее, — отказ bad_input; копии нет, память харнеса не спрашивали", async () => {
     st = await stand({ modules: [chat()] });
