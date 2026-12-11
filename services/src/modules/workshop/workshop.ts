@@ -28,7 +28,7 @@
 // Схему существующих таблиц (def, tickets, lines, facts, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, checkLink, checkRun, errFields, fill, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, checkLink, checkRun, errFields, fill, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -464,8 +464,8 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
   return { board, own: more(own), numbers, marks, claim, fresh: made!.length };
 }
 
-/** Чего ждёт каждый из взятых тикетов: его открытые ссылки — запрос на слияние без исхода, открытый тикет и число книги: тикет числа
- *  закрывает книга, когда число в цели, — пока он открыт, он ждёт её снимка. Одно правило и такту
+/** Чего ждёт каждый из взятых тикетов: его открытые ссылки — запрос на слияние без исхода, ссылка-ожидание (wait:метка), событие с которой
+ *  ещё не пришло, открытый тикет и число книги: тикет числа закрывает книга, когда число в цели, — пока он открыт, он ждёт её снимка. Одно правило и такту
  *  («держишь, и он ничего не ждёт»), и панели («чего ждёт»). Ответ — ссылки по номеру тикета. */
 async function waiting(d: Db, project: string, held: { n: number; links: string }[]): Promise<Map<number, string[]>> {
   if (!held.length) return new Map();
@@ -477,7 +477,7 @@ async function waiting(d: Db, project: string, held: { n: number; links: string 
   const alive = new Set((open as unknown as { n: number }[]).map((t) => idOf(project, t.n)));
   return new Map(held.map((t) => [t.n, (JSON.parse(t.links) as string[]).filter((l) => {
     const pr = prOf(l);
-    return pr ? !decided.has(`${t.n} ${pr}`) : l.startsWith(numberLink("")) || (alive.has(l) && l !== idOf(project, t.n));
+    return pr || l.startsWith(waitLink("")) ? !decided.has(`${t.n} ${pr ?? l}`) : l.startsWith(numberLink("")) || (alive.has(l) && l !== idOf(project, t.n));
   })]));
 }
 
@@ -505,7 +505,7 @@ async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "tr
     if (is === true) await d.batch([["INSERT INTO facts (n, link, word, at) VALUES (?1, ?2, 'merged', ?3) ON CONFLICT (n, link) DO UPDATE SET word = 'merged', at = ?3", t.n, pr!, Date.now()]]);
     else waits.push(is ? `${l} (${is})` : l);
   }
-  if (waits.length) throw no(`тикет ждёт ${waits.join(", ")}: запрос на слияние без исхода и открытый тикет «сделано» держат`);
+  if (waits.length) throw no(`тикет ждёт ${waits.join(", ")}: запрос на слияние без исхода, ожидание события и открытый тикет «сделано» держат`);
   const check = links.find((l) => l.startsWith(checkLink("")))?.slice(checkLink("").length);
   if (check !== undefined) {
     const c = def.checks[check];
@@ -691,7 +691,7 @@ async function linked(env: Env, w: Outside, fleet: string, project: string, def:
   const d = db(env, fleet, project), now = Date.now(), by = o.by ?? WORKSHOP;
   const refs = new Set(o.links.map((l) => prOf(l) ?? l));
   const hit = (await d.all<Pick<Stored, "n" | "board" | "state" | "holder" | "links" | "urgent">>("SELECT n, board, state, holder, links, urgent FROM tickets WHERE state <> 'closed' AND links <> '[]'"))
-    .flatMap((t) => (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)).slice(0, 1).map((link) => ({ ...t, link })));
+    .flatMap((t) => { const got = (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)); return got.slice(0, 1).map((link) => ({ ...t, link, came: got.filter((l) => l.startsWith(waitLink(""))) })); });
   if (!hit.length) return [];
   // чего тикет ждёт помимо этой ссылки: её исход ложится ниже тем же пакетом
   const waits = o.word === "merged" ? await waiting(d, project, hit) : null;
@@ -704,6 +704,8 @@ async function linked(env: Env, w: Outside, fleet: string, project: string, def:
     ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, 1)", t.n, now, by, textOf(t)],
     ["UPDATE tickets SET moved = ?, rev = ? WHERE n = ?", now, newId("w"), t.n],
     ...(o.word ? [["INSERT INTO facts (n, link, word, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (n, link) DO UPDATE SET word = ?3, at = ?4", t.n, t.link, o.word, now] as Op] : []),
+    // событие со ссылкой-ожиданием — её исход: тикет его больше не ждёт. Основанием «сделано» этот факт не служит
+    ...t.came.map((l): Op => ["INSERT INTO facts (n, link, word, at) VALUES (?1, ?2, 'came', ?3) ON CONFLICT (n, link) DO UPDATE SET word = 'came', at = ?3", t.n, l, now]),
   ]));
   for (const t of hit)
     await history(env, w, fleet, { msg: "ticket", kind: "fact", who: by, text: textOf(t), data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}), ...hot(t) } });
