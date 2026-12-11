@@ -104,6 +104,8 @@ export class Session {
   private run: Run | null = null;
   /** номер запуска, чьи части сейчас собираются; 0 — сборки нет */
   private building = 0;
+  /** итог идущего хода уже пришёл, новый ход не начат: работа, кончившая до итога, отдала свой итог модели в этом же ходе */
+  private resulted = true;
   /** причина идущего или ближайшего запуска: её называет тот, кто запуск начал */
   private cause: Cause = { why: "boot" };
   /** идущие работы процесса — агенты и команды, в том числе фоновые: ход кончается раньше них, операция «после хода» ждёт и их */
@@ -536,6 +538,7 @@ export class Session {
     ended: () => {
       const run = this.run!;
       this.turns++;
+      this.resulted = true;
       if (this.rec.turn) {
         this.rec.turn = undefined;
         this.save();
@@ -574,8 +577,10 @@ export class Session {
         return this.sync();
       }
       // за ступень процесс сам взял следующее сообщение — идёт новый ход: операция ждёт его конца, а не закрывает ввод посреди него
-      if (ev.what === "told") return this.due();
-      if (ev.what === "calm") return void (rec.after && !rec.turn && !this.tasks.length && this.fire(rec.after));
+      // «свободна» после итога хода так и не названа, нового хода нет: операция срабатывает как есть — когда вышли обе ступени
+      const asIs = () => void (rec.after && !rec.turn && !this.tasks.length && !this.timers.has("told") && !this.timers.has("calm") && this.fire(rec.after));
+      if (ev.what === "told") return this.state === "idle" ? this.due() : asIs();
+      if (ev.what === "calm") return asIs();
       const run = this.run;
       if (!run || run.n !== ev.n) return;
       const late = (why: string) => k.log.warn("stop_late", { callsign, stop: true, why });
@@ -663,7 +668,8 @@ export class Session {
     else this.setState(to);
     if (!run.ready) {
       this.disarm("ready");
-      this.rising?.fail(new Error(`${this.callsign}: запуск отменён: сессию остановили`));
+      // остановка отменяет запуск; «снять и поднять» — нет: кто ждал прежний запуск, получит исход нового
+      if (to === "stopping") this.rising?.fail(new Error(`${this.callsign}: запуск отменён: сессию остановили`));
       run.closing = "kill";
       return this.kill(run);
     }
@@ -800,7 +806,10 @@ export class Session {
     if (state === "stopped" || state === "failed" || (state === "starting" && this.launched !== "attach")) this.rec.turn = undefined;
     // «закончила … назад» двигает только ход, где модель ответила
     if (state === "idle" && isBusy(was) && this.answered) this.rec.last = this.k.clock.now();
-    if (isBusy(state) && !isBusy(was)) this.answered = false;
+    if (isBusy(state) && !isBusy(was)) {
+      this.answered = false;
+      this.resulted = false;
+    }
     // модель взяла итог агента: операция «после хода» сработает по концу этого хода
     if (isBusy(state)) this.disarm("told");
     // «свободна» названа: ступень ожидания её после итога хода больше не нужна
@@ -1051,6 +1060,7 @@ export class Session {
       this.k.disk.dropInput(this.rec.serial, id);
       // идущий ход: кто его начал и с какой записи разговора идут взятые им сообщения. Итог хода, который сам называет взятое, хода не начинает
       if (!this.rec.turn && !step.ended && !w.opts?.attach) {
+        this.resulted = false;
         this.rec.turn = { ...(w.rec?.kind === "in" && w.rec.from ? { from: w.rec.from } : {}), since: this.rec.seq! };
         this.save();
       }
@@ -1264,7 +1274,8 @@ export class Session {
     const left = this.tasks.filter((id) => id !== l.id);
     this.rec.tasks = left.length ? left : undefined;
     this.save();
-    // последняя работа кончила: её итог процесс отдаёт модели новым ходом. Операция ждёт ступень: ход начался — сработает после него
-    if (!left.length) this.arm("told", STEP_MS, { t: "late", n: 0, what: "told" });
+    // последняя работа кончила после итога хода: её итог процесс отдаёт модели новым ходом. Операция ждёт ступень: ход начался —
+    // сработает после него. Кончила внутри идущего хода — её итог модель получает в нём же: ждать нечего
+    if (!left.length && this.resulted) this.arm("told", STEP_MS, { t: "late", n: 0, what: "told" });
   }
 }
