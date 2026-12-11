@@ -143,6 +143,10 @@ test("память целиком для читающей модели: писа
 
 test("память целиком для пишущей модели: что и как сохранять; правила «Для памяти» нет; без списка скилов раздела скилов нет", () => {
   const text = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: true, records: FOLDER, tags: ["ops"] });
+  // пишущей модели — правило о цвете рисунка с причиной; читающей оно не нужно
+  expect(text).toContain('Цвет в рисунке называй именем цвета страницы, а не числом: fill="var(--go)" — хорошо и «должно», var(--bad) — плохо и «сейчас», var(--blue) — акцент');
+  expect(text).toContain("Цвет числом не меняется с тёмной темой");
+  expect(memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: FOLDER })).not.toContain("Цвет в рисунке");
   expect(sections(text)).toBe(`<fleet kind="memory"> | # Память проекта «Маяк» | ## Как пользоваться | ## Закреплено | ## Индекс | </fleet>`);
   expect(text).toContain("Ты её читаешь и пишешь обычными инструментами файлов; коммит делает машина.");
   expect(text).not.toContain("Для памяти");
