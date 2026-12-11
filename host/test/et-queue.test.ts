@@ -19,8 +19,8 @@ afterEach(async () => {
 const PULT = "pult~yuri@example.com";
 const CS = "site@laptop";
 const logged = (st: Stand, msg: string) => st.journal().filter((l) => l.msg === msg);
-/** Запуски нового процесса без просьбы: правка настроек или набор запуска новой сборки Host — причина в строке launch. */
-const restarts = (st: Stand) => logged(st, "launch").filter((l) => l.why === "settings" || l.why === "host");
+/** Запуски нового процесса без просьбы: правка настроек — причина в строке launch. */
+const restarts = (st: Stand) => logged(st, "launch").filter((l) => l.why === "settings");
 const running = { type: "system", subtype: "session_state_changed", state: "running", session_id: "s" };
 /** Конец хода: итог и «свободна». */
 const endTurn = (st: Stand, cs = CS) => {
@@ -352,20 +352,25 @@ describe("очередь сессии: отпечаток запуска", () =>
     expect([holders.spawns.length, restarts(st).length, again.rec.after, again.rec.applied]).toEqual([1, 0, undefined, applied]);
   });
 
-  // п. 4 тикета: желаемый набор не совпал с применённым — процесс снимается и поднимается
-  it("новый Host собрал бы другой набор запуска (другое окружение от модуля): после подключения процесс перезапущен, в записи — новый отпечаток", async () => {
+  // чьё: дизайн «непрерываемый флот», секция «Обновление флота процесс не трогает» (слово владельца 11 дек.)
+  it("новый Host собрал бы другой набор запуска и у него другая версия движка: процесс тот же, запусков нового 0, строка сессии называет, что ждёт; новый процесс ожидание стирает", async () => {
     const holders = new FakeHolders();
     const mod = (home: string): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: home } }) });
-    const first = keep(await stand({ holders, modules: [mod("/opt/tool-1")] }));
+    const first = keep(await stand({ holders, modules: [mod("/opt/tool-1")], sdkVersion: "0.3.320" }));
     const { s } = await first.open("site");
     const applied = s.rec.applied;
     await first.kernel.shutdown("подмена");
-    const st = keep(await stand({ holders, home: first.home, modules: [mod("/opt/tool-2")] }));
+    const st = keep(await stand({ holders, home: first.home, modules: [mod("/opt/tool-2")], sdkVersion: "0.3.321" }));
     const again = st.kernel.sessions.get(CS)!;
-    await until(() => holders.spawns.length === 2 && again.state === "idle", "перезапуск на новом наборе");
-    expect(holders.spawns[1]!.env!.TOOL_HOME).toBe("/opt/tool-2");
-    expect(again.rec.applied).not.toBe(applied);
-    expect(restarts(st)).toHaveLength(1);
+    await until(() => again.state === "idle" && again.launched === "attach" && !!again.rec.waits, "подключение");
+    await st.proc(CS).settle();
+    expect([holders.spawns.length, again.rec.after, again.rec.applied, again.rec.sdk, again.rec.waits]).toEqual([1, undefined, applied, "0.3.320", ["build", "sdk"]]);
+    expect(logged(st, "launch").map((l) => l.start)).toEqual(["spawn", "attach"]);
+    expect(row(st).later).toEqual(["build", "sdk"]);
+    // новый процесс — по просьбе: он берёт набор и версию нового Host, ждать больше нечего
+    expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    expect((await st.request("session.start", { to: CS }, PULT)).ok).toBe(true);
+    expect([holders.spawns.length, holders.spawns[1]!.env!.TOOL_HOME, again.rec.sdk, again.rec.waits, row(st).later]).toEqual([2, "/opt/tool-2", "0.3.321", undefined, undefined]);
   });
 
   // чьё: находка совета о проде 4 дек. — срок ожидания «свободна» после итога хода не должен сработать посреди следующего хода
@@ -460,18 +465,6 @@ describe("очередь сессии: отпечаток запуска", () =>
     expect([asked > 0, st.holders.spawns.length, restarts(st).length]).toEqual([true, 2, 0]);
   });
 
-  it("подключение застало ход, а набор запуска другой: перезапуск ждёт конца хода", async () => {
-    const mod = (home: string): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: home } }) });
-    const first = keep(await stand({ modules: [mod("/opt/tool-1")] }));
-    await first.open("site");
-    await busy(first);
-    const st = keep(await crashed(first, { modules: [mod("/opt/tool-2")] }));
-    const again = st.kernel.sessions.get(CS)!;
-    await until(() => again.state === "busy" && again.rec.after?.op === "restart", "перезапуск ждёт хода");
-    expect(st.holders.spawns).toHaveLength(1);
-    endTurn(st);
-    await until(() => st.holders.spawns.length === 2 && again.state === "idle", "перезапуск после хода");
-  });
 });
 
 describe("очередь сессии: что ядро называет модулям", () => {
@@ -562,14 +555,14 @@ describe("строка запуска процесса несёт причину
     expect(whys(st).slice(1)).toEqual([["resume", "died"], ["resume", "dropped"]]);
   });
 
-  it("новый Host: живой процесс — attach, другой набор запуска — host; процесса нет — boot", async () => {
+  it("новый Host: живой процесс — attach, нового процесса нет и при другом наборе запуска; процесса нет — boot", async () => {
     const mod = (home: string): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: home } }) });
     const first = keep(await stand({ modules: [mod("/opt/tool-1")] }));
     await first.open("site");
     const second = keep(await crashed(first, { modules: [mod("/opt/tool-2")] }));
     const s = second.kernel.sessions.get(CS)!;
-    await until(() => second.holders.spawns.length === 2 && s.state === "idle", "перезапуск на наборе новой сборки");
-    expect(whys(second).slice(-2)).toEqual([["attach", "attach"], ["resume", "host"]]);
+    await until(() => s.state === "idle" && !!s.rec.waits, "подключение");
+    expect([second.holders.spawns.length, whys(second).slice(-1)]).toEqual([1, [["attach", "attach"]]]);
     // машина перезагружена: процесса нет — следующий Host поднимает сессию сам
     await second.holders.reboot();
     const third = keep(await crashed(second, { modules: [mod("/opt/tool-2")] }));
