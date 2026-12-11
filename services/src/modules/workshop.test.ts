@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { contract, sha256hex, type ProjectSystem, type Reply, type Note, type SessionRow, toolText, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
 import { factoryFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
+import { GUIDES } from "./mcp/guide.ts";
 
 const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2", tags: ["bot"] };
 const DEF = {
@@ -147,25 +148,35 @@ describe("мастерская: доски и тикет", () => {
     expect((await ticket(s, none)).state).toBe("taken");
   });
 
-  it("приёмка хозяином доски: «сделано» от работника роли-хозяина тикету, который держит не он; себе и от другой роли — отказ no_fact", async () => {
+  // чьё: закреплённая секция «Тикет: людям — коротко, машинам — всё»: «Сделано — только с фактом от машины… либо человек подтвердил»;
+  // решение сессии дизайна по находке совета (тикет pmx6r0757-830): слово сессии роли-хозяина доски — не факт
+  it("«сделано» от работника роли-хозяина доски без факта — no_fact: свободному тикету, чужому взятому и своему, отданному на доску; «снято» чужому взятому — принято", async () => {
     const { s } = await shop();
     await apply(s);
-    const close = (by: string, id: string) => act(s, by, { do: "close", ticket: id, outcome: "done" });
+    const OWNER = "move-owner@laptop";
+    const close = (id: string) => act(s, OWNER, { do: "close", ticket: id, outcome: "done" });
     const free = await post(s, "Сверка закреплённого с кодом");
-    // работник другой роли свободный тикет «сделано» не закрывает
-    expect(await close("coder-2@laptop", free)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("приёмка хозяином доски") });
-    expect(await close("move-owner@laptop", free)).toMatchObject({ ok: true, result: { state: "closed" } });
-    expect(await ticket(s, free)).toMatchObject({ outcome: "done", fact: "принял хозяин доски: move-owner@laptop" });
-    // чужой взятый — тоже принимает
+    expect(await close(free)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("ты не держишь") });
     const taken = await post(s, "Сведение правил в один документ");
     await act(s, "coder@laptop", { do: "take", ticket: taken });
-    expect(refused(await close("move-owner@laptop", taken))).toBe("ok");
-    expect((await ticket(s, taken)).fact).toBe("принял хозяин доски: move-owner@laptop");
-    // держит сам — себе работу не принимают
+    expect(refused(await close(taken))).toBe("no_fact");
+    // сам взял, отдал на доску и закрывает уже не держателем — самоприёмки нет
     const own = await post(s, "Доска проблем разобрана");
-    await act(s, "move-owner@laptop", { do: "take", ticket: own });
-    expect(await close("move-owner@laptop", own)).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("себе работу хозяин доски не принимает") });
-    expect((await ticket(s, own)).state).toBe("taken");
+    await act(s, OWNER, { do: "take", ticket: own });
+    expect(refused(await act(s, OWNER, { do: "give", ticket: own, line: "готово" }))).toBe("ok");
+    expect(refused(await close(own))).toBe("no_fact");
+    expect((await Promise.all([free, taken, own].map((id) => ticket(s, id)))).map((x) => x.state)).toEqual(["free", "taken", "free"]);
+    // права роли-хозяина на чужой взятый тикет прежние: «снято» со строкой
+    expect(await act(s, OWNER, { do: "close", ticket: taken, outcome: "dropped", line: "не будем: правила сведены раньше" })).toMatchObject({ ok: true, result: { state: "closed" } });
+  });
+
+  it("в тексте отказа no_fact, справке мастерской и описании board_do приёмки хозяином доски нет; путь без факта — доска человека", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const why = ((await act(s, "coder@laptop", { do: "close", ticket: await post(s, "Пёс не падает"), outcome: "done" })) as { why: string }).why;
+    const texts = [why, GUIDES.find((g) => g.uri === "fleet://guide/workshop")!.text, toolText(contract.tools().find((d) => d.name === "board.do")!)];
+    for (const text of texts) expect(text).not.toMatch(/приёмк|принял хозяин/);
+    expect(why).toContain("перенеси тикет на доску человека");
   });
 
   it("доска коротко: срочные впереди, потом старшие; часть для машин — только у тикета по номеру; перенос на доску человека", async () => {
@@ -364,6 +375,19 @@ describe("мастерская: доски и тикет", () => {
       const s = await called();
       expect(refused(await act(s, null, { do: "post", project: "site", board: "human", title: "Решить про срок" }))).toBe("ok");
       expect(notes(s).map(([chat]) => chat)).toEqual([ANYA]);
+    });
+
+    // чьё: находка совета о выкладке (тикет pmx6r0757-826): адреса call сверяются с участниками проекта
+    it("адрес call — не участник проекта: применение отказывает словом с адресом и участниками, действует прежнее", async () => {
+      const { s } = await shop({ ...DEF, call: ["~yuri@example.com", "~yuri@exmaple.com"] });
+      expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: "call: ~yuri@exmaple.com — не участник проекта site; участники: ~yuri@example.com, ~anya@example.com" });
+    });
+
+    it("человек из call покинул проект после применения — его не зовут, остальных зовут", async () => {
+      const s = await called();
+      s.state.projects = s.state.projects.map((p) => ({ ...p, members: ["~yuri@example.com"] }));
+      expect(refused(await act(s, "coder@laptop", { do: "post", board: "human", title: "Какой срок у выкладки?" }))).toBe("ok");
+      expect(notes(s).map(([chat]) => chat)).toEqual([YURI]);
     });
 
     it("определение без call: тикет на доске человека никого не зовёт", async () => {

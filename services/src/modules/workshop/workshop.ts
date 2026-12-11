@@ -125,7 +125,7 @@ async function applied(env: Env, fleet: string, project: string): Promise<{ def:
 }
 
 /** Проверка определения целиком: каждая ошибка — с путём к месту. open — открытые тикеты по доскам: доску с ними убрать нельзя. */
-export function check(text: string, project: string, open: Record<string, number>, fleet: { repos: string[]; machines: Map<string, boolean> }): WorkshopDef {
+export function check(text: string, project: string, open: Record<string, number>, fleet: { repos: string[]; machines: Map<string, boolean>; members: string[] }): WorkshopDef {
   const bad = (errors: string[]) => new Refusal("bad_workshop", errors.join("; "));
   let raw: unknown;
   try {
@@ -175,6 +175,7 @@ export function check(text: string, project: string, open: Record<string, number
     if (x.from !== undefined && !def.connections[x.from]) errors.push(`numbers.${name}.from: подключения ${x.from} нет в connections`);
     if (x.board !== undefined && !def.boards[x.board]) errors.push(`numbers.${name}.board: доски ${x.board} нет в boards`);
   }
+  for (const to of def.call ?? []) if (!fleet.members.includes(to)) errors.push(`call: ${to} — не участник проекта ${project}; участники: ${fleet.members.join(", ") || "участников нет"}`);
   if (def.events !== undefined && !def.boards[def.events]) errors.push(`events: доски ${def.events} нет в boards`);
   for (const [board, n] of Object.entries(open)) if (!def.boards[board]) errors.push(`boards.${board}: на доске ${n} открытых тикетов — убрать её нельзя: перенесите или закройте их`);
   if (errors.length) throw bad(errors);
@@ -303,13 +304,16 @@ async function keyed(d: Db, key: string, f: Fresh, now: number): Promise<{ t: St
 
 /** Тикет стал вопросом человеку — лёг на доску человека: людей из call определения зовут на их устройства, каждого один раз. Зовут только
  *  здесь — когда тикет заведён на такой доске или перенесён на неё: строки, повторы по ключу и правки никого не зовут. Тому, кто положил
- *  тикет сам, не шлют. Не ушло — строка журнала. */
+ *  тикет сам, не шлют. Участников проекта называет его запись в момент зова: кто из call проект покинул — того не зовут. Не ушло — строка журнала. */
 async function asked(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, t: { n: number; board: string; title: string; gist?: string; by: string }): Promise<void> {
   if (def.boards[t.board]?.owner !== HUMAN) return;
   const id = idOf(project, t.n), first = (t.gist ?? "").split("\n")[0]!.trim();
-  for (const to of def.call ?? []) {
-    if (to === t.by) continue;
+  const call = (def.call ?? []).filter((to) => to !== t.by);
+  if (!call.length) return;
+  const members = (await projects(w, fleet)).find((p) => p.id === project)?.members ?? [];
+  for (const to of call) {
     const miss = (why: Record<string, unknown>) => w.log.warn("человек не позван", { module: NAME, fleet, to, ticket: id, ...why });
+    if (!members.includes(to)) { miss({ why: "не участник проекта" }); continue; }
     await sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to, title: t.title, text: first ? `${first} — ${id}` : id, kind: "ask", force: true })
       .then((r) => void (r.devices.length || miss({ why: "устройств нет" })), (e: unknown) => miss(errFields(e)));
   }
@@ -382,10 +386,10 @@ export async function byLink(env: Env, w: Pick<Outside, "platform">, fleet: stri
 
 /* ===== Будильники роли ===== */
 
-/** Кого будят: имя, позывной и строка сессии в картине флота — нет строки, значит сессии сейчас нет; at и spec — чем открыть и поднять:
- *  машина и документ. Работник роли (role) — по документу роли; taken — его позывной занят чужой сессией: работника нет и открыть его
- *  нельзя. Сессия проекта вне ролей — по документу своей строки картины: роли у неё нет. */
-type Worker = { name: string; callsign: string; role?: string; at: string; spec: Spec; row?: SessionRow; taken?: string };
+/** Кого будят: имя, позывной и строка сессии в картине флота — нет строки, значит сессии сейчас нет; at — её машина. Работник роли (role)
+ *  несёт spec — документ роли: по нему машина откроет его или поднимет; taken — его позывной занят чужой сессией: работника нет и открыть
+ *  его нельзя. У сессии проекта вне ролей spec нет: открыл её не проект, остановил и убрал человек — побудка её не открывает и не поднимает. */
+type Worker = { name: string; callsign: string; role?: string; at: string; spec?: Spec; row?: SessionRow; taken?: string };
 const workersOf = (project: string, role: string, r: RoleDef, sessions: SessionRow[]): Worker[] =>
   roleSessions(role, r).map((callsign) => {
     const row = sessions.find((s) => s.callsign === callsign), why = taken(project, sessions, callsign), name = sessionName(callsign);
@@ -396,7 +400,7 @@ const workersOf = (project: string, role: string, r: RoleDef, sessions: SessionR
 function workerOf(project: string, def: WorkshopDef, sessions: SessionRow[], row: SessionRow | undefined): Worker | undefined {
   if (!row || !ours(project, row)) return undefined;
   const role = roleOf(def.roles, row.callsign);
-  return role ? workersOf(project, role, def.roles[role]!, sessions).find((x) => x.callsign === row.callsign) : { name: sessionName(row.callsign), callsign: row.callsign, at: `@${machineOf(row.callsign)}`, spec: row.spec, row };
+  return role ? workersOf(project, role, def.roles[role]!, sessions).find((x) => x.callsign === row.callsign) : { name: sessionName(row.callsign), callsign: row.callsign, at: `@${machineOf(row.callsign)}`, row };
 }
 /** Свободен — ход не идёт: такого будят первым. */
 const free = (x: Worker) => x.row?.state === "idle";
@@ -457,31 +461,26 @@ async function waiting(d: Db, project: string, held: { n: number; links: string 
   })]));
 }
 
-/** Факт, с которым сессия закрывает тикет «сделано». Держателю — слитый запрос на слияние из ссылок либо закрытые тикеты из ссылок: все
- *  закрыты и хотя бы один — «сделано»; исход читается у самих тикетов, копии его нет. Не держателю — приёмка: он работник роли-хозяина
- *  доски (accepts — его позывной). Тикету числа эти два пути закрыты: его закрывает книга. Факта нет — отказ называет, чего не хватило, и все пути. */
-async function proof(d: Db, project: string, t: Stored, o: { mine: boolean; owner?: string; accepts?: string }): Promise<string> {
-  const no = (why: string) => new Refusal("no_fact", `${why}. «Сделано» принимается только с фактом: слитый запрос на слияние из links (строку «слит» напишет система); закрытые тикеты из links — все закрыты и хотя бы один «сделано»; число книги в цели (links: number:имя — закроет книга метрик); приёмка хозяином доски — работник роли ${o.owner ?? "хозяина"} закрывает тикет, который держит не он; человек. Допиши, что сделано (do: "add"), и оставь приёмку хозяину доски`);
+/** Факт, с которым сессия закрывает тикет «сделано», — только держателю: слитый запрос на слияние из ссылок либо закрытые тикеты из
+ *  ссылок, хотя бы один — «сделано»; исход читается у самих тикетов, копии его нет. Пока тикет чего-то ждёт (waiting — запроса без исхода,
+ *  открытого тикета), факта нет. Слово сессии фактом не бывает: не держателю — отказ при любой роли. Тикет числа закрывает книга. Факта
+ *  нет — отказ называет, чего не хватило, и все пути. */
+async function proof(d: Db, project: string, t: Stored, mine: boolean): Promise<string> {
+  const no = (why: string) => new Refusal("no_fact", `${why}. «Сделано» принимается только с фактом: слитый запрос на слияние из links (строку «слит» напишет система); закрытые тикеты из links — все закрыты и хотя бы один «сделано»; число книги в цели (links: number:имя — закроет книга метрик); человек. Допиши, что сделано (do: "add"), и перенеси тикет на доску человека (do: "move") либо свяжи его с тикетом или числом книги (links)`);
   const links = JSON.parse(t.links) as string[];
-  // тикет числа закрывает само число: слово хозяина доски и закрытые куски его не заменяют
   const number = links.find((l) => l.startsWith(numberLink("")));
   const book = () => no(`тикет числа ${number} закрывает книга метрик, когда число в цели`);
-  if (!o.mine) {
-    if (number) throw book();
-    if (o.accepts) return `принял хозяин доски: ${o.accepts}`;
-    throw no(`тикет ${idOf(project, t.n)} ты не держишь, и доска не твоей роли`);
-  }
+  if (!mine) throw number ? book() : no(`тикет ${idOf(project, t.n)} ты не держишь: «сделано» от сессии — только его держателю`);
   const pr = await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", t.n);
   if (pr) return `запрос ${pr.link} слит`;
   if (number) throw book();
+  const waits = (await waiting(d, project, [t])).get(t.n)!;
+  if (waits.length) throw no(`тикет ждёт ${waits.join(", ")}: запрос на слияние без исхода и открытый тикет «сделано» держат`);
   const ns = [...new Set(links.flatMap((l) => { const m = /^(.+)-w([1-9]\d*)$/.exec(l); return m && m[1] === project && Number(m[2]) !== t.n ? [Number(m[2])] : []; }))];
-  const refs = ns.length ? await d.all<Pick<Stored, "n" | "state" | "outcome">>(`SELECT n, state, outcome FROM tickets WHERE n IN (${ns.map(() => "?").join(", ")}) ORDER BY n`, ...ns) : [];
-  const open = refs.filter((r) => r.state !== "closed");
-  if (open.length) throw no(`тикет ждёт ${open.map((r) => idOf(project, r.n)).join(", ")}: ${open.length > 1 ? "они ещё открыты" : "он ещё открыт"}`);
+  const refs = ns.length ? await d.all<Pick<Stored, "n" | "outcome">>(`SELECT n, outcome FROM tickets WHERE n IN (${ns.map(() => "?").join(", ")}) ORDER BY n`, ...ns) : [];
   if (refs.some((r) => r.outcome === "done")) return `тикеты из ссылок закрыты: ${refs.map((r) => `${idOf(project, r.n)} — ${OUTCOME[r.outcome!]}`).join(", ")}`;
-  throw no(refs.length ? `среди тикетов из ссылок (${refs.map((r) => idOf(project, r.n)).join(", ")}) нет закрытого «сделано»` : o.accepts ? "себе работу хозяин доски не принимает: факта у тикета нет" : "факта у тикета нет");
+  throw no(refs.length ? `среди тикетов из ссылок (${refs.map((r) => idOf(project, r.n)).join(", ")}) нет закрытого «сделано»` : "факта у тикета нет");
 }
-
 /** Тикеты, которые работник держит и которые ничего не ждут. Свободному работнику с таким тикетом такт напоминает о нём. */
 async function stalled(d: Db, project: string, serial: string): Promise<string[]> {
   const held = await d.all<{ n: number; title: string; links: string }>("SELECT n, title, links FROM tickets WHERE state = 'taken' AND holder = ?", serial);
@@ -494,7 +493,7 @@ async function stalled(d: Db, project: string, serial: string): Promise<string[]
  *  она адресует побудку по имени и отдала бы текст чужой сессии. Ответ — причина отказа или ничего. */
 async function wake(env: Env, w: Outside, fleet: string, project: string, me: Worker, lines: string[], marks: Op[], source: string, trace: string): Promise<string | undefined> {
   const data = { project, ...(me.role ? { role: me.role } : {}), worker: me.callsign, source, lines: lines.length };
-  const r = me.taken ? { ok: false as const, why: me.taken } : await ask(w, fleet, trace, WORKSHOP, { type: "role.wake", to: me.at, name: me.name, spec: me.spec, text: lines.join("\n") });
+  const r = me.taken ? { ok: false as const, why: me.taken } : await ask(w, fleet, trace, WORKSHOP, { type: "role.wake", to: me.at, name: me.name, ...(me.spec ? { spec: me.spec } : {}), text: lines.join("\n") });
   if (!r.ok) {
     w.log.warn("сессия не разбужена", { module: NAME, fleet, project, role: me.role, callsign: me.callsign, why: r.why });
     await history(env, w, fleet, { msg: "wake", kind: "failed", who: me.callsign, text: r.why, data });
@@ -708,7 +707,7 @@ export async function serviceEvent(env: Env, w: Outside, fleet: string, e: { pro
     if (!(x instanceof Refusal)) throw x;
     throw new Refusal("no_rule", x.why);
   });
-  if (!def) throw new Refusal("no_rule", `у проекта ${e.project} определение мастерской не применено: workshop_apply {project, repo}`);
+  if (!def) throw new Refusal("no_rule", `у проекта ${e.project} определение мастерской не применено: workshop_apply {project}`);
   const named = e.to !== undefined && def.roles[e.to]?.boards[0] ? e.to : undefined;
   const board = named ? def.roles[named]!.boards[0]! : def.events;
   if (!board) throw new Refusal("no_rule", `доска событий служб в определении мастерской проекта ${e.project} не названа: events — имя доски в ${WORKSHOP_FILE}`);
@@ -735,7 +734,7 @@ export const workshop: Module = {
   handlers: [
     handle(workshopApply, async (i, ctx) => {
       // папка проекта в git — свойство проекта: её называет запись проекта у объекта флота, читается в момент применения
-      const { id: project, repo: place } = await shopProject(ctx, i.project);
+      const { id: project, repo: place, members } = await shopProject(ctx, i.project);
       if (!place) throw new Refusal("no_repo", `у проекта ${project} папка в git не названа: project_set {project, repo: "владелец/имя/папка"} — затем workshop_apply {project}`);
       // где лежит файл: репозиторий ролей — в корне; папка проекта в нём — в этой папке
       const piece = splitPiece(place);
@@ -746,7 +745,7 @@ export const workshop: Module = {
       const d = db(ctx.env, ctx.fleet, project);
       const open = Object.fromEntries((await d.all<{ board: string; c: number }>("SELECT board, count(*) AS c FROM tickets WHERE state <> 'closed' GROUP BY board")).map((r) => [r.board, r.c]));
       const machines = new Map((await within(ctx.platform.machines(ctx.fleet), CALL_MS, "платформа не назвала машины")).map((m) => [m.name, canReach(ctx.who, m.name)]));
-      const def = check(got.text, project, open, { repos, machines });
+      const def = check(got.text, project, open, { repos, machines, members });
       for (const run of APPLYING) await run(ctx, project, def, { repo: from.repo, folder: piece?.folder ?? "", commit: got.commit });
       // прежнее определение прежней формы считается отсутствующим: останавливать по нему некого
       const was = await saved(ctx.env, ctx.fleet, project).catch((e: unknown) => {
@@ -886,7 +885,7 @@ export const workshop: Module = {
       };
       const was = await load(parse(id).n, id);
       const mine = was.holder !== null && was.holder === me.holder;
-      // чужой взятый тикет возвращают на доску, переписывают и закрывают человек и роль-хозяин доски
+      // чужой взятый тикет возвращают на доску, переписывают и закрывают («снято», «ложная тревога») человек и роль-хозяин доски
       const over = () => {
         if (was.state === "taken" && !mine && !me.human && roleIn(def, project, sessions.find((s) => s.callsign === me.addr)) !== def.boards[was.board]?.owner)
           throw new Refusal("not_yours", `тикет ${id} держит ${holderName(was.holder!, sessions)}: вернуть на доску, переписать и закрыть чужой тикет может человек и роль-хозяин доски (${def.boards[was.board]?.owner})`);
@@ -965,7 +964,7 @@ export const workshop: Module = {
           over();
           // «сделано» — только с фактом: человек закрывает сам, сессии факт называет proof
           const fact = outcome !== "done" || me.human ? `подтвердил человек ${me.addr}`
-            : await proof(d, project, was, { mine, owner: def.boards[was.board]?.owner, accepts: roleIn(def, project, sessions.find((s) => s.callsign === me.addr)) === def.boards[was.board]?.owner ? me.addr : undefined });
+            : await proof(d, project, was, mine);
           if (outcome !== "done") why(`«${OUTCOME[outcome]}»`);
           Object.assign(sets, { state: "closed", holder: null, outcome, ...(outcome === "done" ? { fact } : {}) });
           sys(`закрыл: ${OUTCOME[outcome]}`);

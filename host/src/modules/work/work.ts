@@ -164,8 +164,11 @@ export function make(): Module {
         host.log.info("work", { callsign, kind: "given", why: word(i.ticket) + edge });
         return { callsign };
       },
-      async "role.wake"(i: { name: string; spec: Spec; text: string }, ctx: Ctx) {
+      async "role.wake"(i: { name: string; spec?: Spec; text: string }, ctx: Ctx) {
         if (ctx.from !== WORKSHOP) throw new Refusal("forbidden", "работника роли будит служба «Мастерская»: пинок роли — role.kick");
+        // без документа будят сессию вне ролей: остановил её человек — событие её не поднимает; убранной нет — отказ даст ready
+        const cs = `${i.name}@${host.machine}`;
+        if (!i.spec && host.session(cs)?.state === "stopped") throw new Refusal("stopped", `${cs} остановлена: побудка её не поднимает`);
         const { s } = await ready(i.name, i.spec, WORKSHOP);
         // побудка, которую ход ещё не взял, ждёт в очереди ввода: её строки уходят в новую, прежняя снимается — сводка после хода одна.
         // Не снялась — ход её уже взял: новая придёт следующей

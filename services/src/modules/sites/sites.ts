@@ -227,12 +227,16 @@ export async function gitSite(env: Env, fleet: string, i: { name: string; projec
   const host = tail(env), db = names(env, fleet), git = { repo: i.repo, folders: i.folders };
   await db.run("INSERT INTO sites (name, label) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", i.name, `${i.name}-${secret()}`);
   const { label } = (await db.first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name))!;
+  // имя сайта общее на флот: занятое сайтом другого проекта (или сайтом без проекта) запрос адреса не переводит на свой проект и источник.
+  // Сверка — по той записи, поверх которой ляжет правка: два первых запроса имени разом — владелец тот, чья запись встала первой
+  const mine = (site: Site) => {
+    if (site.project !== i.project) throw new Refusal("not_owner", `имя ${i.name} занято сайтом ${site.project ? `проекта ${site.project}` : `сессии ${site.callsign}`}: его проект и источник запрос адреса не меняет — назовите сайт другим именем`);
+  };
   const was = await (await env.FILES.get(siteKey(label)))?.json<Site>();
-  // имя сайта общее на флот: занятое сайтом другого проекта (или сайтом без проекта) запрос адреса не переводит на свой проект и источник
-  if (was && was.project !== i.project) throw new Refusal("not_owner", `имя ${i.name} занято сайтом ${was.project ? `проекта ${was.project}` : `сессии ${was.callsign}`}: его проект и источник запрос адреса не меняет — назовите сайт другим именем`);
+  if (was) mine(was);
   // источник и автор те же — запись не трогается: адрес спрашивают чаще, чем меняется папка проекта
   if (!was || JSON.stringify(was.git) !== JSON.stringify(git) || (i.by !== undefined && was.callsign !== i.by))
-    await amend(env, label, (site) => { site.git = git; site.project = i.project; if (i.by !== undefined) site.callsign = i.by; }, { fleet, name: i.name, callsign: i.by ?? "", project: i.project, comments: true, marks: false, files: {}, git });
+    await amend(env, label, (site) => { mine(site); site.git = git; if (i.by !== undefined) site.callsign = i.by; }, { fleet, name: i.name, callsign: i.by ?? "", project: i.project, comments: true, marks: false, files: {}, git });
   return { url: `https://${label}${host}/`, fresh: !was };
 }
 
@@ -442,7 +446,12 @@ export const sites: Module = {
       // о коммите в неё (служба памяти проекта): здесь его запись только читается
       const project = i.name.startsWith(DOCS_SITE) ? i.name.slice(DOCS_SITE.length) : undefined;
       // проект запроса — только свой: по нему сайт получает источник в git
-      const at = project ? home((await member(ctx, project)).repo ?? "") : null;
+      // имя docs-<не проект> проекта не называет: такого сайта во флоте просто нет
+      const p = project ? await member(ctx, project).catch((e: unknown) => {
+        if (e instanceof Refusal && e.word === "no_project") throw new Refusal("no_site", `сайта ${i.name} во флоте нет: проекта ${project} нет`);
+        throw e;
+      }) : null;
+      const at = p ? home(p.repo ?? "") : null;
       // файл ищется сначала в папке проекта, потом в общей папке флота
       if (at) await gitSite(ctx.env, ctx.fleet, { name: i.name, project: project!, repo: at.repo, folders: [...at.roots.filter((r) => r !== FLEET), FLEET] });
       const got = await published(ctx.env, ctx.fleet, i.name);
