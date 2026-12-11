@@ -381,8 +381,9 @@ export function docsMock(c: MockCtx, fleet: () => H): { handlers: H; turn: (call
   // служб сайтов в прототипе нет
   if (typeof window !== "undefined")
     window.addEventListener("message", (e) => {
-      const m = e.data as { sbAsk?: number; site?: string; page?: string; ids?: string[]; own?: boolean; db?: { sql: string; params: unknown[] } } | null;
-      if (m?.sbAsk == null || !m.site || !sites[m.site]) return;
+      const m = e.data as { sbAsk?: number; site?: string; page?: string; ids?: string[]; own?: boolean; db?: { sql: string; params: unknown[] }; record?: string } | null;
+      // страница записи из git спрашивает свою запись у памяти проекта (memory.ts), не у документов
+      if (m?.sbAsk == null || !m.site || !sites[m.site] || m.record) return;
       const s = sites[m.site]!, page = String(m.page);
       const answer = m.db ? { rows: siteDb(s, page, m.db.sql, m.db.params) }
         : m.own ? { rows: s.parts.filter((x) => x.doc === page && !x.whole).map((x) => ({ ...plain(x), ...(s.pics.has(x.id) ? { pic: BOT_PICS[x.id] } : {}) })) }

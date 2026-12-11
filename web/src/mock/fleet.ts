@@ -8,6 +8,7 @@ import {
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
 import { docsMock } from "./docs.ts";
+import { memoryMock } from "./memory.ts";
 import { factoryHandlers } from "./factory.ts";
 import { WORKSHOP_PROJECT, workshopHandlers } from "./workshop.ts";
 import { screenHandlers } from "./screens.ts";
@@ -68,7 +69,8 @@ export function createMock(o: MockOptions = {}) {
     { id: "infra", name: "Инфра", members: [ME, OLEG], system: "factory" },
     { id: "research", name: "Исследования", members: [ME], system: "factory" },
     { id: "bot", name: "Бот", members: [ME], system: "factory" },
-    { id: "sb", name: "Switchboard", members: [ME], system: "factory" },
+    // проект переносят в git: у него есть папка памяти, и экран «Документы» показывает оба источника
+    { id: "sb", name: "Switchboard", members: [ME], system: "factory", repo: "acme/projects/switchboard" },
     { id: WORKSHOP_PROJECT, name: "Арена", members: [ME], system: "workshop" },
     ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME], system: "factory" as const }] : []),
   ];
@@ -1075,7 +1077,9 @@ export function createMock(o: MockOptions = {}) {
   // «Документы»: документы проектов и их суть, сайты фабрик и рабочие сессии, которые рисуют страницы, — docs.ts
   const docs = docsMock(screenCtx, () => H);
   turnOf = docs.turn;
-  Object.assign(H, factoryHandlers(screenCtx), workshopHandlers(screenCtx), docs.handlers);
+  // память проекта в git: записи, слово человека и страница записи — memory.ts
+  const memory = memoryMock(screenCtx);
+  Object.assign(H, factoryHandlers(screenCtx), workshopHandlers(screenCtx), docs.handlers, memory.handlers);
   // работа проекта: словарь документов — из определения системы, которая ведёт проект; определения нет — словарь пуст
   H["work.dictionary"] = (f: { project?: string }) => {
     const p = projects.find((x) => x.id === f.project);
@@ -1128,6 +1132,8 @@ export function createMock(o: MockOptions = {}) {
     transport,
     /** байты по ссылке загрузки: содержимое встаёт в хранилище мока */
     put: (url: string, body: Blob) => void BLOBS.set(url.replace(/^mock:/, ""), body),
+    /** текст файла по адресу сайта: файл записи памяти проекта */
+    text: memory.text,
     /** рычаги для снимков и тестов */
     tick,
     stop: () => timer && clearInterval(timer),

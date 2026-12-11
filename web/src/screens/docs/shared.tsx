@@ -18,6 +18,16 @@ export const stateWord = (k: KindDef | undefined, s: EntityState) => k?.states?.
 export const byState = <T extends { state: EntityState }>(a: T, b: T) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state);
 /** Слово человека о секции — запись запроса: о документе целиком говорится документом. */
 export const sayOf = (s: Part, word: "yes" | "drop") => ({ ...(s.whole ? { doc: s.doc } : { part: s.id }), word });
+/** Строка общего списка знает свой источник: git — запись памяти проекта (папка в git), её читает и пишет машина проекта;
+ *  без пометки — документ прежнего реестра. shared — запись общей папки флота. Источник нужен только действиям — слову, тексту,
+ *  журналу, поиску (book.ts) — и адресу секции на странице; показ у обеих один. */
+export type Row = Entity & { git?: true; shared?: boolean };
+export type Sec = Part & { git?: true; /** имя секции в файле записи; у записи, закреплённой целиком, пусто */ name?: string; shared?: boolean };
+/** Имя секции на её странице: у записи из git — имя секции в файле (у закреплённой целиком — имя записи), у документа — номер части. */
+export const onPage = (s: Sec) => (s.git ? s.name || s.doc : s.id);
+/** Чем страница строки отличается от прежней: у записи из git — коммит её файла, у документа — номер версии. Рамка страницы
+ *  перечитывается с ним: части записи из git стоят в самой разметке страницы. */
+export const verOf = (r: Row) => (r.git ? r.hash ?? "" : r.rev ?? 1);
 export const byPart = (a: Part, b: Part) => PARTS.indexOf(a.state) - PARTS.indexOf(b.state);
 export const onKey = (run: () => void) => (e: React.KeyboardEvent) => e.key === "Enter" && e.target === e.currentTarget && run();
 export const Tile = ({ state }: { state: EntityState }) => <i className={`etile ${state}`} />;
@@ -70,11 +80,13 @@ export type Note = { id: number; page: string; label: string; text: string };
 export type DocsCtx = {
   project: string;
   /** документы проекта и его места — места называет устав фабрики */
-  rows: Entity[]; places: PlaceDef[];
+  rows: Row[]; places: PlaceDef[];
+  /** у проекта есть папка в git (адрес — в записи проекта): экран читает и реестр памяти */
+  git: boolean;
   /** обзоры проекта: их собирает пульт, в реестре документов их нет */
   views: Overview[];
   /** закреплённые и предложенные части всех документов проекта */
-  said: Part[]; kinds: KindDef[];
+  said: Sec[]; kinds: KindDef[];
   /** словарь тегов из устава проекта: их выбирает сессия */
   tagDefs: TagDef[];
   /** связи: что показывают страницы документов — части других документов и ссылки */

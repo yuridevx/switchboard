@@ -14,7 +14,7 @@ import { IconArrowBackUp, IconBrush, IconCheck, IconLockOpen, IconMessage, IconP
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocal } from "../../lib/local.ts";
 import { listOf } from "./pages.tsx";
-import { follow, sayOf, useDocs, type FromPage, type ListSpec } from "./shared.tsx";
+import { follow, onPage, sayOf, useDocs, verOf, type FromPage, type ListSpec } from "./shared.tsx";
 
 /** Готовые слова о секции: комментарий, который человек иначе писал бы руками. */
 const REDRAW = "перерисуй визуально: смысл тот же, вместо текста — рисунок и короткие подписи";
@@ -70,7 +70,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (
     if (!base || !cur) return undefined;
     const u = new URL(base);
     // страница показывает названные секции, в своём порядке; документ целиком — без имён
-    if (!whole) for (const s of cur.parts) u.searchParams.append("part", s.id);
+    if (!whole) for (const s of cur.parts) u.searchParams.append("part", onPage(s));
     return u.href;
   }, [doc?.page, cur?.id, cur?.parts.map((s) => s.id).join(), whole, t.urlOf]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setH(0); if (!url) return; bind(tell); return () => bind(null); }, [url]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -78,12 +78,12 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (
   /** «Да» — всем ждущим секциям карточки одним словом. */
   const yes = () => { const w = waits(cur); if (!w.length) return; t.say(w.map((s) => sayOf(s, "yes"))); step(w.map((s) => s.id)); };
   /** Готовое слово — комментарий к каждой ждущей секции карточки: страница пишет его в базу сайта и говорит о нём, как о любом другом. */
-  const note = (words: string) => { for (const s of waits(cur)) tell({ sb: "note", id: s.whole ? null : s.id, text: words }); };
+  const note = (words: string) => { for (const s of waits(cur)) tell({ sb: "note", id: s.whole ? null : onPage(s), text: words }); };
   /** На карточке появился комментарий — готовое слово или свои слова у элемента: секция у агента; на карточке больше ничто
    *  не ждёт — разбор идёт дальше. part — секция, которую назвала страница; не назвала — сказано о карточке. */
   const said = (part?: string) => {
     if (!cur) return;
-    const done = waits(cur).filter((s) => !part || s.id === part);
+    const done = waits(cur).filter((s) => !part || onPage(s) === part);
     if (!done.length) return;
     setSent({ ...sent, ...Object.fromEntries(done.map((s) => [s.id, docOf(s.doc)?.rev ?? 1])) });
     if (!waits(cur, done.map((s) => s.id)).length) step(done.map((s) => s.id));
@@ -209,7 +209,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (
               </div>
             )}
             <div className="dkpage">
-              {url && <iframe ref={frame} key={`${url}#${doc.rev ?? 1}`} name="sb-card" className="dkframe" title={doc.title} src={url} style={whole ? undefined : { height: h || 120 }} />}
+              {url && <iframe ref={frame} key={`${url}#${verOf(doc)}`} name="sb-card" className="dkframe" title={doc.title} src={url} style={whole ? undefined : { height: h || 120 }} />}
             </div>
             {/* печать слова проступает, пока карточку ведут: по ней видно, что скажет жест */}
             <span className="dkstamp yes" aria-hidden="true">Да</span>

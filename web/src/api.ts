@@ -33,6 +33,14 @@ export async function putBytes(url: string, body: Blob): Promise<void> {
   if (!res.ok) throw new Error(`хранилище ответило ${res.status}`);
 }
 
+/** Текст файла по адресу: «текст для агента» записи из git — сам её файл на сайте записей проекта. */
+export async function getText(url: string): Promise<string> {
+  if (mock) return mock.text(url);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`сайт ответил ${res.status}`);
+  return res.text();
+}
+
 export function connect(): void {
   if (isMock) {
     mock = createMock({ live: q.get("still") === null, farm: q.get("farm") !== null });

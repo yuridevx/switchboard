@@ -83,6 +83,9 @@ describe("сайт записей проекта: страница записи 
     const url = await address(s, { name: "docs-site" });
     const md = await get(s, url, "/code/d-queue.md");
     expect([md.status, md.headers.get("content-type"), await md.text()]).toEqual([200, "text/markdown; charset=utf-8", RECORD]);
+    // текст записи читает экран «Документы» с адреса флота: файлу записи чтение с другого источника разрешено, странице — нет
+    expect(md.headers.get("access-control-allow-origin")).toBe("*");
+    expect((await get(s, url, "/code/d-queue.html")).headers.get("access-control-allow-origin")).toBeNull();
   });
 
   it("эталон 3 · части для панели страница несёт в себе — разбором того же файла: состояние, «нарушена», имя записи; второго запроса за ними нет", async () => {
