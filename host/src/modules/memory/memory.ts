@@ -334,7 +334,13 @@ export function make(o: { /** адрес репозитория для git; те
   }
 
   /** Чтение ветки для экрана: ветка получена в клон (клона нет — он создан; одно получение на всех, кто ждёт), дальше — в очереди клона. */
-  async function read<T>(project: string, fn: (p: Place, r: Repo) => Promise<T>): Promise<T> {
+  /** Запросы экрана и слово человека машина принимает только от службы флота: служба сверила, кто просит и его ли это проект.
+   *  Машина участия в проекте не сверяет — «достаёт до машины» памяти чужого проекта не открывает. */
+  const serviceOnly = (ctx: Ctx, word: string, why: string) => {
+    if (kindOf(ctx.from) !== "service") throw new Refusal(word, why);
+  };
+  async function read<T>(ctx: Ctx, project: string, fn: (p: Place, r: Repo) => Promise<T>): Promise<T> {
+    serviceOnly(ctx, "forbidden", "память проекта машина отдаёт только службе флота, которая сверила участие в проекте. Сессия читает память в своей папке, человек — на экране памяти");
     const p = await placeOf(project), got = fetched(p.repo);
     return inLine(p.repo, () => got.then(() => fn(p, local(p.repo))));
   }
@@ -575,9 +581,9 @@ export function make(o: { /** адрес репозитория для git; те
         return said;
       },
       /* Запросы экрана: машина читает свой клон на нынешней ветке; какую машину спросить, решает служба. */
-      "memory.book": ({ project }: { project: string }) => read(project, book),
-      "memory.log": (i: { project: string; record?: string; place?: string; shared?: boolean; after?: string }) => read(i.project, (p, r) => journal(p, r, i)),
-      "memory.grep": ({ project, pattern, mode }: { project: string; pattern: string; mode?: "lines" | "docs" }) => read(project, async (p, r) => {
+      "memory.book": ({ project }: { project: string }, ctx: Ctx) => read(ctx, project, book),
+      "memory.log": (i: { project: string; record?: string; place?: string; shared?: boolean; after?: string }, ctx: Ctx) => read(ctx, i.project, (p, r) => journal(p, r, i)),
+      "memory.grep": ({ project, pattern, mode }: { project: string; pattern: string; mode?: "lines" | "docs" }, ctx: Ctx) => read(ctx, project, async (p, r) => {
         // тот же язык шаблона, что у поиска по документам: один на трёх ОС (git grep регистр кириллицы на Windows не сводит)
         let re: RegExp;
         try { re = new RegExp(pattern, "iu"); } catch (e) { throw new Refusal("bad_pattern", `шаблон не разобран: ${e instanceof Error ? e.message : String(e)}`); }
@@ -597,7 +603,7 @@ export function make(o: { /** адрес репозитория для git; те
         return { found, ...(more.docs ? { more } : {}) };
       }),
       /** Что получит сессия с этими тегами: то же сообщение «память целиком», пути — от корня репозитория. */
-      "memory.text": ({ project, tags }: { project: string; tags?: string[] }) => read(project, async (p, r) => {
+      "memory.text": ({ project, tags }: { project: string; tags?: string[] }, ctx: Ctx) => read(ctx, project, async (p, r) => {
         const { commit, folders } = await branch(r, p.roots, host.signal);
         const all = (kind: "records" | "instructions") => folders.flatMap((f) => from(f.root, folder(f.entries)[kind]));
         const instructions = all("instructions");
@@ -606,7 +612,7 @@ export function make(o: { /** адрес репозитория для git; те
       /** Слово человека с устройства: принимается только от службы флота — она сверила, что просит устройство человека. Сессия
        *  и устройство напрямую слово так не говорят: иначе это обход замка. */
       async "memory.say"(i: { project: string; by: string; name?: string; says: { record: string; section?: string; shared?: boolean; word: Say }[] }, ctx: Ctx) {
-        if (kindOf(ctx.from) !== "service") throw new Refusal("no_word", "слово человека о памяти машина принимает только от службы флота, которая сверила его устройство. Сессия называет слово человека инструментом memory_word");
+        serviceOnly(ctx, "no_word", "слово человека о памяти машина принимает только от службы флота, которая сверила его устройство. Сессия называет слово человека инструментом memory_word");
         const p = await placeOf(i.project), got = fetched(p.repo);
         return inLine(p.repo, () => got.then(() => spoken(p, i)));
       },
