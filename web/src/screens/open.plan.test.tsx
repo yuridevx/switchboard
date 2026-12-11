@@ -152,7 +152,7 @@ describe("проверка папки", () => {
 });
 
 describe("разговор копии", () => {
-  it("7 · у копии свой разговор: первая запись — отметка открытия с исходным разговором, в ленте она первой строкой", async () => {
+  it("7 · у копии свой разговор: первая запись — отметка открытия с исходным разговором, в ленте она первой строкой своего разговора, выше — прошлое источника", async () => {
     // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — копия: новая сессия со своим разговором, который начинается отметкой «из разговора T»
     const s = await archived("site@laptop");
     const spy = vi.spyOn(mock.transport, "call");
@@ -166,10 +166,12 @@ describe("разговор копии", () => {
     expect(talk.records[1]).toMatchObject({ kind: "in", text: "Продолжай с подвала", seq: 2 });
     page(<Conversation callsign={copy} />, `/work/${copy}`);
     const mark = (await screen.findByText("Копия разговора")).closest(".sysline")!;
-    // над первой строкой — только край ленты: «начало разговора»
-    const [edge, ...rows] = [...document.querySelector(".feed-in")!.children];
-    expect(edge!.getAttribute("data-edge")).toBe("start");
-    expect(rows[0]).toBe(mark);
-    expect(rows[1]!.textContent).toContain("Продолжай с подвала");
+    // свой разговор копии начинается отметкой: сразу за ней — её первое сообщение. Выше отметки — прошлое разговора-источника из
+    // истории флота (кусок сессии дизайна форка 11 дек.: «лента форка пуста»), над ним — край ленты
+    await waitFor(() => expect(document.querySelector('[data-edge="start"]')).toBeTruthy());
+    const rows = [...document.querySelector(".feed-in")!.children], at = rows.indexOf(mark);
+    expect(rows[0]!.getAttribute("data-edge")).toBe("start");
+    expect(at).toBeGreaterThan(1);
+    expect(rows[at + 1]!.textContent).toContain("Продолжай с подвала");
   });
 });

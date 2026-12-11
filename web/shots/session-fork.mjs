@@ -53,7 +53,14 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
       await page.waitForFunction(() => document.querySelector('textarea[aria-label="Сообщение сессии"]')?.value, null, { timeout: 5000 }).catch(() => {});
       const got = await box.inputValue();
       check(got.length > 0 && text.includes(got), `${tag}: в поле ввода новой сессии не текст сообщения: «${got.slice(0, 60)}»`);
-      await page.waitForTimeout(400);
+      // в ленте новой сессии выше отметки копии — разговор исходной до места; действий «с этого места» у прошлого нет
+      await page.locator(".feed .reply").first().waitFor({ timeout: 5000 }).catch(() => {});
+      check((await page.locator(".feed .reply").count()) > 0, `${tag}: в ленте форка нет разговора исходной`);
+      check((await page.locator(".feed").getByRole("button", { name: "Откатить сюда" }).count()) === 0, `${tag}: у прошлого стоит «Откатить сюда»`);
+      // прошлое догрузилось выше — лента стоит у своего конца: отметка копии и поле ввода на виду
+      await page.waitForTimeout(1500);
+      const gap = await page.locator(".feed").evaluate((b) => b.scrollHeight - b.scrollTop - b.clientHeight);
+      check(gap < 80, `${tag}: лента форка стоит не у низа: до конца ${Math.round(gap)} px`);
       await page.screenshot({ path: path.join(out, `session-fork-new.${w}.${scheme}.png`) }); shots++;
       // «Назад» возвращает в исходную
       await page.goBack();

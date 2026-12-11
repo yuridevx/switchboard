@@ -367,6 +367,19 @@ export function fold(events: readonly Event[]): View {
   return w.v;
 }
 
+/** Лента копии: выше своего разговора — прошлое, из которого он взят: отрезки разговоров-источников, старший первым. Прошлое —
+ *  только для чтения: номера записей и сообщений у него чужого разговора, поэтому действий «с этого места» у его строк нет.
+ *  Ключ строки несёт номер её разговора: места записей у разных разговоров совпадают. */
+export function behind(past: readonly { talk: string; events: readonly Event[] }[], own: View): View {
+  if (!past.length) return own;
+  const views = past.map((p) => ({ talk: p.talk, v: fold(p.events) }));
+  const rows = views.flatMap(({ talk, v }) => v.rows.map((row): Row => {
+    const { uuid: _uuid, seq: _seq, end: _end, ...rest } = row as Row & { uuid?: string; seq?: number; end?: unknown };
+    return { ...rest, key: `${talk}:${row.key}` } as Row;
+  }));
+  return { ...own, rows: [...rows, ...own.rows], tools: Object.assign({}, ...views.map((x) => x.v.tools), own.tools) };
+}
+
 /** Какой ответ кончает ход: последний ответ перед следующим сообщением либо последний в ленте. Копия «вместе с ним» берёт разговор
  *  до записи перед следующим входящим — так его режет машина: по началу хода; входящего дальше нет — весь разговор. */
 function ends(rows: Row[], records: readonly TalkRecord[]) {

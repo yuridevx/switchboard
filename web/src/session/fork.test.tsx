@@ -81,6 +81,38 @@ describe("форк сессии из ленты", () => {
     expect((await history(SRC)).length).toBe(before.length);
   });
 
+  // чьё: приёмка сессии дизайна на дев-флоте 11 дек. — лента форка была пуста: прежнего разговора в ней не видно
+  it("лента форка показывает разговор исходной до места — выше отметки копии, только для чтения: «Откатить сюда» и «Форк отсюда» у прошлого нет; копия копии — вся цепочка", async () => {
+    open();
+    const before = await history(SRC);
+    const ins = before.filter((r): r is Extract<TalkRecord, { kind: "in" }> => r.kind === "in" && !r.under);
+    const last = ins.at(-1)!, earlier = ins.at(-2)!;
+    const links = await screen.findAllByRole("button", { name: "Форк отсюда" });
+    fireEvent.click(links.filter((b) => b.closest(".me, .peer, .pcard")).at(-1)!);
+    await waitFor(() => expect(at()).not.toBe(`/work/${SRC}`));
+    // прошлое прочитано из истории флота: сообщение до места видно, само сообщение места — нет (оно в поле ввода)
+    await screen.findByText(earlier.text);
+    const feed = document.querySelector(".feed")!;
+    expect(within(feed as HTMLElement).queryByText(last.text)).toBeNull();
+    // отметка копии стоит ниже прошлого
+    const mark = screen.getByText("Копия разговора");
+    expect(screen.getByText(earlier.text).compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryAllByRole("button", { name: "Откатить сюда" })).toEqual([]);
+    expect(screen.queryAllByRole("button", { name: "Форк отсюда" }).filter((b) => b.closest(".me, .peer, .pcard"))).toEqual([]);
+    // в свой разговор копии прошлое не скопировано
+    const made = decodeURIComponent(at().slice("/work/".length));
+    expect((await history(made)).some((r) => r.kind === "in")).toBe(false);
+    await waitFor(() => expect(document.querySelector('[data-edge="start"]')).toBeTruthy());
+    // копия копии: «Форк сессии» у форка — в новой ленте то же прошлое исходной. Лента короче окна сама просит страницу раньше:
+    // у теста раскладки нет — высоту окна ленты называем сами
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+    fireEvent.click(within(await screen.findByRole("group", { name: "Действия" })).getByRole("button", { name: "Ещё" }));
+    fireEvent.click(await screen.findByText("Форк сессии"));
+    await waitFor(() => expect(decodeURIComponent(at())).not.toBe(`/work/${made}`));
+    await screen.findByText(earlier.text);
+    expect(screen.getAllByText("Копия разговора")).toHaveLength(2);
+  });
+
   it("у полученного сообщения, пальцем: то же одно нажатие открывает новую сессию", async () => {
     open();
     const sent = opens();
