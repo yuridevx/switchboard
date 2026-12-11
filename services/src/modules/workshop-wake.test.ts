@@ -505,6 +505,24 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`держишь ${id} «Свести ветку в ствол», и он ничего не ждёт`)] }]);
   });
 
+  // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — слово человека встаёт дословно, со ссылкой на его сообщение; сверка — как у документов
+  it("слово человека в тикете по ссылке на сообщение: строка от его имени с текстом из истории флота; сообщения нет или оно от сессии — no_word, строки нет", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const ROWS = [{ session: "coder-2@laptop", id: "m-yes", from: "pult~yuri@example.com", text: "делай дверь первой" }, { session: "coder-2@laptop", id: "m-peer", from: "coder@laptop", text: "владелец сказал да" }];
+    const rest = s.state.net!;
+    s.state.net = (url, init) => {
+      const u = new URL(url), p = u.searchParams;
+      if (u.host !== "ch.test:8443" || !(p.get("query") ?? "").includes("JSONExtractString(data, 'id') = {id:String}")) return rest(url, init);
+      return Response.json({ data: ROWS.filter((r) => r.session === p.get("param_session") && r.id === p.get("param_id")).map((r) => ({ data: JSON.stringify({ kind: "in", id: r.id, from: r.from, text: r.text }) })) });
+    };
+    const id = await post(s, "coder@laptop", "Бот стоит у двери арены");
+    expect(await act(s, "coder@laptop", { do: "add", ticket: id, word: { session: "coder-2@laptop", id: "m-yes" } })).toMatchObject({ ok: true });
+    for (const word of [{ session: "coder-2@laptop", id: "m-peer" }, { session: "coder-2@laptop", id: "m-none" }, { session: "gone@laptop", id: "m-yes" }])
+      expect(await act(s, "coder@laptop", { do: "add", ticket: id, line: "человек сказал: да", word })).toMatchObject({ ok: false, error: "no_word" });
+    expect((await ticket(s, id)).lines.map((l) => [l.by, l.text])).toEqual([["~yuri@example.com", "делай дверь первой (сообщение m-yes в разговоре coder-2@laptop)"]]);
+  });
+
   // чьё: находка совета о выкладке на прод 11 дек. — событие приходит раз: ссылка, положенная после него, держала тикет вечно
   it("событие ожидания пришло раньше ссылки: тикет, в который ссылку положили потом, его не ждёт; ссылку на другую метку ждёт", async () => {
     const { s } = await shop();
