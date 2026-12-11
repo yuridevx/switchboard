@@ -15,10 +15,9 @@ await check(async (t) => {
   const told = (why) => t.wait(`строка журнала «память: ${why}» о ${s.callsign}`, async () =>
     (await t.must("machine.journal", { to: "@" + s.machine, session: s.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.why === why));
 
-  await t.step("папка проекта поставлена project_set: папка проекта в репозитории кусочков флота", async () => {
+  await t.step("папка проекта стоит в записи проекта (project_set — запуском списка): папка проекта в репозитории кусочков флота", async () => {
     const REPO = (await t.must("repos.get", {})).repos[0];
     if (!REPO) throw new Failed("у флота нет репозитория кусочков: память проекта положить некуда");
-    await t.must("project.set", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
     const got = (await t.must("people.list", {})).projects.find((p) => p.id === PROJECT)?.repo;
     if (got !== `${REPO}/${FOLDER}`) throw new Failed(`запись проекта ${PROJECT} называет папку ${got}`);
     return got;

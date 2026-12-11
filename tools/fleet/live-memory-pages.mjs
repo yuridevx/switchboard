@@ -44,9 +44,10 @@ await check(async (t) => {
     }).on("error", fail));
   };
 
-  await t.step("папка проекта поставлена project_set — в репозитории коробки", async () => {
-    await t.must("project.set", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
-    return `${REPO}/${FOLDER}`;
+  await t.step("папка проекта стоит в записи проекта (project_set — запуском списка) — в репозитории коробки", async () => {
+    const got = (await t.must("people.list", {})).projects.find((p) => p.id === PROJECT)?.repo;
+    if (got !== `${REPO}/${FOLDER}`) throw new Failed(`запись проекта ${PROJECT} называет папку ${got}`);
+    return got;
   });
 
   await t.step("страница записи из git: адрес сайта записей выдан без выкладки; после коммита в папку проекта страница отдаёт новый текст", async () => {
