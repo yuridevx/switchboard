@@ -38,11 +38,11 @@ async function shop(def: unknown = DEF, files: Record<string, string> = { "numbe
     if (own) return Response.json({ content: Buffer.from(own[1]).toString("base64"), encoding: "base64" });
     return net(url, init);
   };
-  s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as const }));
+  s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as const, repo: "team/roles" }));
   expect(await s.ask("keys.set", { name: "falcon-db", protocol: "clickhouse", value: "pa55", project: "site" })).toMatchObject({ ok: true });
   return { s, base, file };
 }
-const apply = (s: Stand) => s.ask("workshop.apply", { project: "site", repo: "team/roles" });
+const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
 const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error: (m: string, f: unknown) => { throw new Error(`${m}: ${JSON.stringify(f)}`); }, with() { return this; } } as never });
 /** Ответ базы в форме JSONCompact: строки значений. */
 const rows = (...data: unknown[][]) => Response.json({ meta: [{ name: "value" }, { name: "deaths" }, { name: "hours" }], data, rows: data.length });

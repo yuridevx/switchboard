@@ -27,7 +27,7 @@
 // Схему существующих таблиц (def, tickets, lines, facts, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, openSpec, type PanelRow, panelGet, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, splitPiece, termMs, within, wordsIn, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, errFields, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKick, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, splitPiece, termMs, within, wordsIn, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -98,11 +98,12 @@ function parse(id: string): { project: string; n: number } {
 }
 
 /** Проект запроса, и ведёт его мастерская: у проекта-фабрики модуль не работает. */
-async function shop(ctx: Ctx, named?: string): Promise<string> {
+async function shopProject(ctx: Ctx, named?: string): Promise<Project> {
   const p = await projectFor(ctx, named);
   if (p.system !== "workshop") throw new Refusal("factory", `проект ${p.id} — фабрика: мастерская его не ведёт; переключить — project_set {project, system: "workshop"}`);
-  return p.id;
+  return p;
 }
+const shop = async (ctx: Ctx, named?: string): Promise<string> => (await shopProject(ctx, named)).id;
 
 /** Сохранённое определение проекта — единственное место, где его читают; нет — null. Форма определения меняется вместе с кодом, а
  *  кодовых миграций нет: запись прежней формы — отказ словом, проект переводят повторным применением. */
@@ -112,12 +113,12 @@ async function saved(env: Env, fleet: string, project: string): Promise<{ def: W
   const parsed = WorkshopDef.safeParse(JSON.parse(row.json));
   if (parsed.success) return { def: parsed.data, row };
   const at = parsed.error.issues[0]!;
-  throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project, repo}`);
+  throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project}`);
 }
 /** Применённое определение проекта; не применено — отказ. */
 async function applied(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied }> {
   const got = await saved(env, fleet, project);
-  if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project, repo}`);
+  if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
   return got;
 }
 
@@ -637,10 +638,12 @@ export const workshop: Module = {
   name: NAME,
   handlers: [
     handle(workshopApply, async (i, ctx) => {
-      const project = await shop(ctx, i.project);
+      // папка проекта в git — свойство проекта: её называет запись проекта у объекта флота, читается в момент применения
+      const { id: project, repo: place } = await shopProject(ctx, i.project);
+      if (!place) throw new Refusal("no_repo", `у проекта ${project} папка в git не названа: project_set {project, repo: "владелец/имя/папка"} — затем workshop_apply {project}`);
       // где лежит файл: репозиторий ролей — в корне; папка проекта в нём — в этой папке
-      const piece = splitPiece(i.repo);
-      const from = piece ? { repo: piece.repo, path: `${piece.folder}/${WORKSHOP_FILE}` } : { repo: i.repo, path: WORKSHOP_FILE };
+      const piece = splitPiece(place);
+      const from = piece ? { repo: piece.repo, path: `${piece.folder}/${WORKSHOP_FILE}` } : { repo: place, path: WORKSHOP_FILE };
       const repos = await fleetRepos(ctx.env, ctx.fleet);
       if (!repos.includes(from.repo)) throw new Refusal("bad_workshop", `репозитория ${from.repo} нет в списке репозиториев флота (Флот → Профили)`);
       const got = await file(ctx, from.repo, from.path);
@@ -658,7 +661,7 @@ export const workshop: Module = {
       const now = Date.now();
       await d.run(
         "INSERT INTO def (one, repo, sha, at, by, json) VALUES (1, ?1, ?2, ?3, ?4, ?5) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5",
-        i.repo, got.commit, now, ctx.who.addr, JSON.stringify(def),
+        place, got.commit, now, ctx.who.addr, JSON.stringify(def),
       );
       // ждущие строки чисел — копия состояния книги по прежнему определению: число убрано или роль его больше не называет — строки
       // нет; число вне цели положит свою на следующем проходе
@@ -690,7 +693,7 @@ export const workshop: Module = {
         if (got.ok) opened.push(callsign);
         else failed.push({ worker: callsign, why: got.why });
       }
-      ctx.log.info("определение мастерской применено", { module: NAME, project, repo: i.repo, commit: got.commit, by: ctx.who.addr });
+      ctx.log.info("определение мастерской применено", { module: NAME, project, repo: place, commit: got.commit, by: ctx.who.addr });
       ctx.after(changed(ctx, NAME));
       return { commit: got.commit, roles: Object.keys(def.roles).length, boards: Object.keys(def.boards).length, opened, closed, failed };
     }),
