@@ -4,6 +4,10 @@ import { Callsign, MachineAddr, Person, request, z } from "../define.ts";
 import { Entity, Found, LogEntry, Part, Ref, Say, WordAt } from "./docs.ts";
 import { Repo } from "./services.ts";
 
+/** Адрес службы памяти проекта: от него идут события памяти и запросы машине; запросы экрана и слово человека машина принимает
+ *  только от него — он сверил участие в проекте. */
+export const MEMORY = ".memory";
+
 /** Принятое слово человека: кто сказал и его слова дословно. */
 export const Said = z.object({ who: z.string(), words: z.string() });
 export type Said = z.infer<typeof Said>;
@@ -64,7 +68,7 @@ export type MemoryPart = z.infer<typeof MemoryPart>;
 /* Что спрашивают о памяти проекта — без адресата: машине запрос несёт ещё to, службе — нет (она выбирает машину сама). */
 const To = { to: MachineAddr };
 const BookIn = z.object({ project: z.string().min(1) });
-const LogIn = z.object({ project: z.string().min(1), record: z.string().optional(), place: z.string().optional(), shared: z.boolean().optional(), after: z.string().optional() });
+const LogIn = z.object({ project: z.string().min(1), record: z.string().optional(), place: z.string().optional(), shared: z.boolean().optional(), after: z.string().regex(/^[0-9a-f]{40}$/, "after — полный номер коммита: 40 знаков hex").optional() });
 const GrepIn = z.object({ project: z.string().min(1), pattern: z.string().min(1), mode: z.enum(["lines", "docs"]).optional() });
 const TextIn = z.object({ project: z.string().min(1), tags: z.array(z.string()).optional() });
 const SayIn = z.object({ project: z.string().min(1), says: z.array(z.object({ record: z.string().min(1), section: z.string().optional(), shared: z.boolean().optional(), word: Say })).min(1) });
@@ -80,7 +84,7 @@ export const memoryBook = request("memory.book", {
 /** Журнал памяти — история git: record — одной записи; place — записей места и ниже; без них — всего проекта (с общей папкой флота).
  *  shared — запись или место общей папки флота. Строка: кто (автор коммита; у слова человека — он), когда, что — drew: запись положена,
  *  gone: убрана, offer: секция предложена, yes и drop: закреплена и снята словом человека (words — его слова из коммита),
- *  check: закреплённая названа нарушенной (text — чем). Новое сверху. after — коммит, который ты уже видел: только то, что новее;
+ *  check: закреплённая названа нарушенной (text — чем). Новое сверху. after — коммит, который ты уже видел (его полный номер, 40 знаков hex): только то, что новее;
  *  commit — нынешний коммит ветки; more — сколько коммитов постарше не вошло. */
 export const memoryLog = request("memory.log", {
   owner: "host-memory", target: "machine", reads: true,

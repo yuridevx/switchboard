@@ -66,6 +66,9 @@ const MARKS = /^(<{7}|>{7})( |$)/m;
 
 const git = (r: Repo, cwd: string, signal?: AbortSignal, env: Record<string, string> = {}) => runner({ cwd, env: { ...r.env, ...env }, limit: r.limit, signal, ran: r.ran });
 const who = (a: Copy["author"]) => ({ GIT_AUTHOR_NAME: a.name, GIT_AUTHOR_EMAIL: a.email, GIT_COMMITTER_NAME: a.name, GIT_COMMITTER_EMAIL: a.email });
+/** Конец опций git: всё, что за ним, git читает ревизией, адресом или путём, что бы в строке ни стояло. Им отделена каждая строка,
+ *  пришедшая в пакет параметром: пакет не полагается на то, что вызывающий её проверил. git умеет это с 2.24. */
+const END = "--end-of-options";
 const tip = (r: Repo) => `origin/${r.branch}`;
 const rev = async (g: Run, what: string) => (await g.ok(["rev-parse", what])).out.trim();
 const names = (out: string) => out.split("\0").filter(Boolean);
@@ -97,7 +100,7 @@ const under = (root: string, paths: string[]) => (root ? paths.filter((p) => p.s
  *  сколько бы папок ни было. */
 async function states(g: Run, commit: string, roots: string[]): Promise<Entry[][]> {
   // строка дерева: «режим тип хэш<TAB>путь»
-  const blobs = names((await g.ok(["ls-tree", "-r", "-z", commit, ...(whole(roots) ? [] : ["--", ...roots])])).out)
+  const blobs = names((await g.ok(["ls-tree", "-r", "-z", END, commit, ...(whole(roots) ? [] : ["--", ...roots])])).out)
     .map((l) => ({ sha: l.slice(0, l.indexOf("\t")).split(" ")[2]!, type: l.split(" ")[1], path: l.slice(l.indexOf("\t") + 1) }))
     .filter((f) => f.type === "blob");
   const files = roots.map((root) => under(root, blobs.map((b) => b.path)).filter(kept).map((path) => ({ path, sha: blobs.find((b) => b.path === (root ? `${root}/${path}` : path))!.sha })));
@@ -119,14 +122,14 @@ async function states(g: Run, commit: string, roots: string[]): Promise<Entry[][
 export async function clone(r: Repo, signal?: AbortSignal): Promise<boolean> {
   if (existsSync(join(r.clone, ".git"))) return false;
   await mkdir(dirname(r.clone), { recursive: true });
-  await git(r, dirname(r.clone), signal).ok(["clone", "--no-checkout", "--branch", r.branch, r.url, r.clone]);
+  await git(r, dirname(r.clone), signal).ok(["clone", "--no-checkout", "--branch", r.branch, END, r.url, r.clone]);
   return true;
 }
 
 /** Получить ветку в общий клон. Ответ — её нынешний коммит. */
 export async function fetch(r: Repo, signal?: AbortSignal): Promise<string> {
   const g = git(r, r.clone, signal);
-  await g.ok(["fetch", "origin", r.branch]);
+  await g.ok(["fetch", END, "origin", r.branch]);
   return rev(g, tip(r));
 }
 
@@ -134,9 +137,9 @@ export async function fetch(r: Repo, signal?: AbortSignal): Promise<string> {
  *  Ответ — коммит копии: это и есть «что дано читателю». */
 export async function addCopy(c: Copy, signal?: AbortSignal): Promise<string> {
   const g = git(c, c.dir, signal);
-  if (whole(c.roots)) await git(c, c.clone, signal).ok(["worktree", "add", "--detach", c.dir, tip(c)]);
+  if (whole(c.roots)) await git(c, c.clone, signal).ok(["worktree", "add", "--detach", END, c.dir, tip(c)]);
   else {
-    await git(c, c.clone, signal).ok(["worktree", "add", "--no-checkout", "--detach", c.dir, tip(c)]);
+    await git(c, c.clone, signal).ok(["worktree", "add", "--no-checkout", "--detach", END, c.dir, tip(c)]);
     await g.ok(["sparse-checkout", "set", "--no-cone", ...c.roots.map((r) => `/${r}/`)]);
     await g.ok(["checkout", "--detach"]);
   }
@@ -145,7 +148,7 @@ export async function addCopy(c: Copy, signal?: AbortSignal): Promise<string> {
 
 /** Убрать рабочую копию вместе с неотправленным в ней. */
 export async function removeCopy(c: Pick<Copy, keyof Repo | "dir">, signal?: AbortSignal): Promise<void> {
-  await git(c, c.clone, signal).ok(["worktree", "remove", "--force", c.dir]);
+  await git(c, c.clone, signal).ok(["worktree", "remove", "--force", END, c.dir]);
 }
 
 /** Папки копии как они лежат на диске, с правками читателя: то, что он откроет по путям из сообщения памяти. */
@@ -221,9 +224,9 @@ export const head = (r: Repo, signal?: AbortSignal): Promise<string> => rev(git(
 export type Commit = { commit: string; at: number; name: string; email: string; words: string; files: { path: string; gone: boolean }[] };
 
 /** История путей репозитория на ветке клона, новое первым, — один проход git log. after — коммит, который вызывающий уже видел:
- *  только то, что новее; limit — не больше стольких коммитов. Слияния своих путей не называют: ветка памяти идёт без них. */
+ *  только то, что новее (что бы в нём ни стояло, git читает его коммитом, не опцией); limit — не больше стольких коммитов. Слияния своих путей не называют: ветка памяти идёт без них. */
 export async function history(r: Repo, paths: string[], o: { after?: string; limit?: number } = {}, signal?: AbortSignal): Promise<Commit[]> {
-  const out = (await git(r, r.clone, signal).ok(["log", "--format=%x01%H%x02%at%x02%an%x02%ae%x02%B%x02", "--name-status", "--no-renames", "-z", ...(o.limit ? ["-n", String(o.limit)] : []), o.after ? `${o.after}..${tip(r)}` : tip(r), "--", ...paths.map((p) => p || ".")])).out;
+  const out = (await git(r, r.clone, signal).ok(["log", "--format=%x01%H%x02%at%x02%an%x02%ae%x02%B%x02", "--name-status", "--no-renames", "-z", ...(o.limit ? ["-n", String(o.limit)] : []), END, o.after ? `${o.after}..${tip(r)}` : tip(r), "--", ...paths.map((p) => p || ".")])).out;
   return out.split("\x01").slice(1).map((c) => {
     const [commit, at, name, email, words, rest] = c.split("\x02") as [string, string, string, string, string, string];
     // за словами коммита: «знак\0путь\0» на файл
@@ -232,9 +235,9 @@ export async function history(r: Repo, paths: string[], o: { after?: string; lim
   });
 }
 
-/** Сколько коммитов ветки клона трогали эти пути. */
-export async function count(r: Repo, paths: string[], signal?: AbortSignal): Promise<number> {
-  return Number((await git(r, r.clone, signal).ok(["rev-list", "--count", tip(r), "--", ...paths.map((p) => p || ".")])).out.trim());
+/** Сколько коммитов ветки клона трогали эти пути; after — только те, что новее этого коммита. */
+export async function count(r: Repo, paths: string[], o: { after?: string } = {}, signal?: AbortSignal): Promise<number> {
+  return Number((await git(r, r.clone, signal).ok(["rev-list", "--count", END, o.after ? `${o.after}..${tip(r)}` : tip(r), "--", ...paths.map((p) => p || ".")])).out.trim());
 }
 
 /** Тексты файлов на коммитах — одной командой: at — «коммит:путь» (у коммита «^» — его родитель). Файла там нет — undefined. */
@@ -243,10 +246,11 @@ export async function texts(r: Repo, at: string[], signal?: AbortSignal): Promis
   const { raw } = await git(r, r.clone, signal).ok(["cat-file", "--batch"], at.join("\n") + "\n");
   let i = 0;
   return at.map(() => {
-    const eol = raw.indexOf(10, i), head = raw.subarray(i, eol).toString().split(" ");
-    // «хэш blob размер» и байты файла; иначе строка «… missing» без байтов
-    if (head.at(-2) !== "blob") return void (i = eol + 1);
-    const size = Number(head.at(-1)), text = raw.subarray(eol + 1, eol + 1 + size).toString("utf8");
+    const eol = raw.indexOf(10, i), head = raw.subarray(i, eol).toString();
+    // «хэш тип размер» и байты объекта; иначе строка «… missing» без байтов. Текст — только у файла (blob): у папки (tree) байты пропускаются
+    const found = /^[0-9a-f]+ (\w+) (\d+)$/.exec(head);
+    if (!found) return void (i = eol + 1);
+    const size = Number(found[2]), text = found[1] === "blob" ? raw.subarray(eol + 1, eol + 1 + size).toString("utf8") : undefined;
     i = eol + 1 + size + 1;
     return text;
   });
@@ -297,7 +301,7 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
   }
   let base = "";
   for (let round = 0; round < ROUNDS; round++) {
-    await g.ok(["fetch", "origin", c.branch]);
+    await g.ok(["fetch", END, "origin", c.branch]);
     const r = await g(["rebase", tip(c)]);
     if (r.code !== 0) return stuck(g, c.dir, "git rebase", r.out);
     const [tipNow, head] = (await g.ok(["rev-parse", tip(c), "HEAD"])).out.trim().split("\n") as [string, string];
@@ -317,7 +321,7 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
  *  её доведёт следующая запись. Замок, которого git не взял, — не это, а отказ GitError с его путём. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
 export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: boolean } = {}): Promise<{ at: string; why?: string }> {
   const g = git(c, c.dir, signal, who(c.author));
-  if (!o.fetched) await g.ok(["fetch", "origin", c.branch]);
+  if (!o.fetched) await g.ok(["fetch", END, "origin", c.branch]);
   let why = "";
   if (!(await paused(g, c.dir))) {
     const ahead = (await g.ok(["rev-list", "--count", `${tip(c)}..HEAD`])).out.trim() !== "0";

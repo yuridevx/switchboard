@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MEMORY } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as docs } from "../src/modules/docs/docs.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
@@ -25,7 +26,7 @@ afterEach(async () => {
 const PULT = "pult~yuri@example.com";
 const YURI = "~yuri@example.com";
 /** Служба флота, которая сверила устройство человека: слово машина принимает только от неё. */
-const SERVICE = ".docs";
+const SERVICE = MEMORY;
 const REPO = "team/kit";
 const record = (name: string, tags: string[], body: string) => `---\nname: ${name}\ndescription: о чём ${name}\ntype: fact\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
 const PORTS = record("ports", ["ui"], "## 🔒 Порт стенда {#port held=code}\nпорт 8799\n\n## Прод\nпорт 443");
@@ -89,7 +90,7 @@ async function machine(): Promise<Stand> {
   return st;
 }
 /** Запрос машине о памяти проекта: ответ или отказ словом. */
-async function ask<T = any>(st: Stand, type: string, fields: Record<string, unknown> = {}, from = PULT): Promise<T> {
+async function ask<T = any>(st: Stand, type: string, fields: Record<string, unknown> = {}, from = SERVICE): Promise<T> {
   const r = await st.request(type, { to: "@laptop", project: "site", ...fields }, from);
   if (!r.ok) throw Object.assign(new Error(r.why ?? "отказ"), { word: r.error });
   return r.result as T;
@@ -163,6 +164,30 @@ describe("машина читает память проекта из клона"
     expect((await ask(st, "memory.log", { shared: true })).log.map((l: any) => l.doc)).toEqual(["queue"]);
     const fresh = await ask(st, "memory.log", { after: c.offer });
     expect(fresh.log.map((l: any) => l.what)).toEqual(["gone", "check"]);
+    // after — номер коммита: строка, которую git прочёл бы опцией, до него не доходит (чьё: стоп совета 11 дек. 2026)
+    const dir = join(root, "x..origin");
+    mkdirSync(dir);
+    await expect(ask(st, "memory.log", { after: `--output=${join(root, "x")}` })).rejects.toMatchObject({ word: "bad_input" });
+    expect(readdirSync(dir)).toEqual([]);
+    await expect(ask(st, "memory.log", { after: c.offer.slice(0, 12) })).rejects.toMatchObject({ word: "bad_input" });
+    // имя записи и место из папки памяти проекта не выводят: отказ словом, а не ошибка git
+    for (const bad of [{ record: "../../fleet/memory/queue" }, { record: ".." }, { place: "../../fleet/memory" }, { place: "ui/../.." }, { place: "ui\\.." }])
+      await expect(ask(st, "memory.log", bad), JSON.stringify(bad)).rejects.toMatchObject({ word: "bad_input" });
+  });
+
+  // чьё: замечание совета 11 дек. 2026 — с after число «ещё» считалось по странице ответа и всегда было нулём
+  it("журнал длиннее страницы: more называет, сколько коммитов постарше не вошло, — и с after тоже", async () => {
+    const st = await machine();
+    // 130 коммитов одной записи — одним процессом git
+    const text = (n: number) => record("long", [], `правка ${n}`), data = (t: string) => `data ${Buffer.byteLength(t)}\n${t}\n`;
+    const stream = Array.from({ length: 130 }, (_, n) => `commit refs/heads/main\ncommitter a@laptop <a@laptop> ${1_800_000_000 + n} +0000\n${data(`a@laptop: правка ${n}`)}${n ? "" : "from refs/heads/main^0\n"}M 100644 inline site/memory/long.md\n${data(text(n))}`).join("");
+    execFileSync("git", ["fast-import", "--quiet"], { cwd: remote, input: stream, stdio: ["pipe", "pipe", "pipe"] });
+    const whole = await ask(st, "memory.log", { record: "long" });
+    expect([whole.log.length, whole.more]).toEqual([100, 30]);
+    const fresh = await ask(st, "memory.log", { after: c.gone });
+    expect([fresh.log.length, fresh.more]).toEqual([100, 30]);
+    // всё новое вошло в страницу — more нет
+    expect((await ask(st, "memory.log", { after: sh(remote, ["rev-parse", "main~5"]) })).more).toBeUndefined();
   });
 
   it("поиск по тексту записей: строки с номерами, режим docs — только записи; негодный шаблон — отказ словом", async () => {
@@ -249,9 +274,17 @@ describe("слово человека с устройства — коммит �
     expect(last().words).toContain("> снять: запись plan, «Шрифт»\n> да: запись plan, «Цвет»");
   });
 
+  // чьё: стоп совета 11 дек. 2026 — кто достаёт до машины, читал память любого проекта флота
+  it("чтение памяти от сессии и от устройства напрямую — отказ словом: машина отдаёт её только службе", async () => {
+    const st = await machine();
+    const asks: [string, Record<string, unknown>][] = [["memory.book", {}], ["memory.log", {}], ["memory.grep", { pattern: "порт" }], ["memory.text", {}]];
+    for (const from of ["a@laptop", PULT, ".docs"]) for (const [type, fields] of asks) await expect(ask(st, type, fields, from), `${type} от ${from}`).rejects.toMatchObject({ word: "forbidden" });
+    for (const [type, fields] of asks) expect(await ask(st, type, fields), type).toBeTruthy();
+  });
+
   it("слово от сессии и от устройства напрямую — отказ словом: машина принимает его только от службы; в ветке ничего", async () => {
     const st = await machine(), was = tip();
-    for (const from of ["a@laptop", PULT]) await expect(say(st, [{ record: "plan", section: "color", word: "yes" }], from)).rejects.toMatchObject({ word: "no_word" });
+    for (const from of ["a@laptop", PULT, ".docs"]) await expect(say(st, [{ record: "plan", section: "color", word: "yes" }], from)).rejects.toMatchObject({ word: "no_word" });
     expect(tip()).toBe(was);
     expect(st.services.of("memory.pushed")).toHaveLength(0);
   });

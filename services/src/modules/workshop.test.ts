@@ -177,6 +177,11 @@ describe("мастерская: доски и тикет", () => {
     const texts = [why, GUIDES.find((g) => g.uri === "fleet://guide/workshop")!.text, toolText(contract.tools().find((d) => d.name === "board.do")!)];
     for (const text of texts) expect(text).not.toMatch(/приёмк|принял хозяин/);
     expect(why).toContain("перенеси тикет на доску человека");
+    // слитый запрос — факт, только когда тикет больше ничего не ждёт и не несёт числа: три текста говорят это
+    expect(why).toContain("когда тикет больше ничего не ждёт и не несёт числа");
+    expect(texts[1]).toMatch(/не принимается и при слитом запросе; тикет числа слитый\s+запрос не закрывает/);
+    expect(texts[2]).toContain("запрос из links слит и тикет не ждёт");
+    expect(texts[2]).toContain("число — лишь книга");
   });
 
   it("доска коротко: срочные впереди, потом старшие; часть для машин — только у тикета по номеру; перенос на доску человека", async () => {

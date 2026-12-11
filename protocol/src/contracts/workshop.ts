@@ -21,8 +21,12 @@ export const HUMAN = "human";
  *  пользователя: в файле пароля нет. */
 export const ConnectionDef = z.strictObject({ kind: z.literal("clickhouse"), url: z.url(), user: z.string().min(1), key: z.string().min(1) });
 /** Будильники роли: every — такт расписания (тихий без повода), numbers — числа книги, чей уход от цели будит роль, pr — события
- *  запросов на слияние будят держателя тикета с этим запросом, hook — имя адреса с секретом (адрес выдаёт hook.url). Пинок будит любую роль. */
-export const WakeDef = z.strictObject({ every: Term.optional(), numbers: z.array(Name).optional(), pr: z.boolean().optional(), hook: Name.optional() });
+ *  запросов на слияние будят держателя тикета с этим запросом, hook — имя адреса с секретом (адрес выдаёт hook.url), work — события работы
+ *  автора, которые будят роль: положена версия документа (doc) или выложен сайт (site); kinds — виды документа, asks — только версия,
+ *  которая тронула секции, ждущие слова. Тикета у такой побудки нет: проверяющий пишет строку в тикет автора или сообщение ему.
+ *  Пинок будит любую роль. */
+export const WakeWork = z.strictObject({ when: z.enum(["doc", "site"]), kinds: z.array(z.string().min(1)).min(1).optional(), asks: z.literal(true).optional() });
+export const WakeDef = z.strictObject({ every: Term.optional(), numbers: z.array(Name).optional(), pr: z.boolean().optional(), hook: Name.optional(), work: z.array(WakeWork).optional() });
 /** Роль: слово для людей, обязанности словами, доски, которые она смотрит, будильники и число работников (нет — один); чем открыть её
  *  работников — машина, папка, ключ аккаунтов, модель, кусочки и теги памяти — общей формой с постом фабрики.
  *  memory общей формы — работники роли на памяти проекта вместо кусочков. */
@@ -109,7 +113,7 @@ export const WS_TITLE_MAX = 80, WS_GIST_LINES = 3;
 
 export const workshopApply = request("workshop.apply", {
   owner: "workshop", target: "service",
-  tool: "Применить определение мастерской: workshop.json из папки проекта в git. Бери после push. Папку называет запись проекта (project_set {project, repo}); не названа — отказ no_repo. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, numbers, pr, hook}), boards (title, about, owner — роль или human), call (кого из проекта звать о тикете доски человека), events (доска событий служб), numbers и connections (book_get), tags. Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты свободны. Ошибка в файле — отказ bad_workshop с путём, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика.",
+  tool: "Применить определение мастерской: workshop.json из папки проекта в git. Бери после push. Папку называет запись проекта (project_set {project, repo}); не названа — отказ no_repo. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, numbers, pr, hook, work: [{when: doc | site, kinds, asks}] — запись документа и выкладка сайта будят роль, тикета нет}), boards (title, about, owner — роль или human), call (кого из проекта звать о тикете доски человека), events (доска событий служб), numbers и connections (book_get), tags. Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты свободны. Ошибка в файле — отказ bad_workshop с путём, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика.",
   example: { project: "site" },
   input: z.object({ project: z.string() }),
   output: z.object({ commit: z.string(), roles: z.number(), boards: z.number(), opened: z.array(z.string()), closed: z.array(z.string()), failed: z.array(z.object({ worker: z.string(), why: z.string() })) }),
@@ -125,7 +129,7 @@ export const workshopGet = request("workshop.get", {
 
 export const boardGet = request("board.get", {
   owner: "workshop", target: "service", reads: true,
-  tool: "Доски мастерской: открытые тикеты коротко — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён; срочные первыми, потом старшие; closed — счёт закрытых по исходам. Бери перед работой: что свободно и что уже делают. board — одна доска. ticket — один тикет целиком: суть, условие готовности, хронология, часть для машин (machine, links); номер тикета — проект-wчисло. project — номер проекта (сессии не нужен).",
+  tool: "Доски мастерской: открытые тикеты коротко — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён; срочные первыми, потом старшие; closed — счёт закрытых по исходам. Бери перед работой: что свободно и что уже делают. board — одна доска. ticket — один тикет целиком: суть, условие готовности, хронология, часть для машин (machine, links). project — номер проекта (сессии не нужен).",
   example: { board: "problems" },
   input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional() }),
   output: z.object({ boards: z.array(WsBoard).optional(), ticket: WsTicket.optional() }),
@@ -133,7 +137,7 @@ export const boardGet = request("board.get", {
 
 export const boardDo = request("board.do", {
   owner: "workshop", target: "service",
-  tool: "Действие с тикетом доски — do. post — завести: board, title (что болит, словами человека), gist (суть: что и зачем, без «как»), ready (готово, когда…); ответ называет similar — похожие открытые тикеты: тот же случай — допиши строку туда и слей свой (merge). Пост службы — с key: пока тикет с этим ключом открыт, событие — строка в нём и счётчик count, а не новый тикет. add — дописать: line — строка хронологии, одна фраза; machine — в часть для машин (журналы, запросы, сырьё — без предела); links — ссылки: запрос на слияние (владелец/репозиторий#номер или его адрес), тикет, число, сообщение; открытый запрос и открытый тикет в links — то, чего тикет ждёт. edit — переписать title, gist, ready: прежний заголовок уходит в хронологию. take — взять: держатель один, взят другим — отказ taken с его именем. give — отдать на доску: line — что сделано и что мешает. move — перенести: board. merge — слить дубль в into: строки переезжают, исход «дубль». close — закрыть: outcome done — сделано, только с фактом: запрос из links слит, тикеты из links закрыты, хоть один done, число — книга, или человек; сессии — только держателю; иначе no_fact; dropped — снято, false — ложная тревога: line — кто решил и почему. urgent — срочный (urgent: false — снять). Чужой взятый тикет возвращает, переписывает и снимает человек и роль-хозяин доски. line и machine можно дать любому действию. Строки «взял», «отдал», «перенёс», «слил», «закрыл», «переписал» пишет система. notes — замечания к части для людей, запись прошла: «длинно» — заголовок длиннее 80 знаков, суть длиннее трёх строк, строка длиннее 150; «служебное» — путь, имя инструмента или номер тикета: их место — machine и links. Назначить тикет нельзя: он никого не будит. Отказы: no_ticket, no_board, closed, not_yours, bad_input.",
+  tool: "Действие с тикетом доски — do. post — завести: board, title (что болит, словами человека), gist (суть: что и зачем, без «как»), ready (готово, когда…); ответ называет similar — похожие открытые тикеты: тот же случай — допиши строку туда и слей свой (merge). Пост службы — с key: пока тикет с этим ключом открыт, событие — строка в нём и счётчик count, а не новый тикет. add — дописать: line — строка хронологии, одна фраза; machine — в часть для машин (журналы, запросы, сырьё — без предела); links — ссылки: запрос на слияние (владелец/репозиторий#номер или его адрес), тикет, число, сообщение; открытый запрос и открытый тикет в links — то, чего тикет ждёт. edit — переписать title, gist, ready: прежний заголовок уходит в хронологию. take — взять: держатель один, взят другим — отказ taken с его именем. give — отдать на доску: line — что сделано и что мешает. move — перенести: board. merge — слить дубль в into: строки переезжают, исход «дубль». close — закрыть: outcome done — только с фактом: запрос из links слит и тикет не ждёт, тикеты из links закрыты, хоть один done, число — лишь книга, или человек; сессии — только держателю; иначе no_fact; dropped — снято, false — ложная тревога: line — кто решил и почему. urgent — срочный (urgent: false — снять). Чужой взятый тикет возвращает, переписывает и снимает человек и роль-хозяин доски. line и machine можно дать любому действию. Строки «взял», «отдал», «перенёс», «слил», «закрыл», «переписал» пишет система. notes — замечания к части для людей, запись прошла: «длинно» — заголовок длиннее 80 знаков, суть длиннее трёх строк, строка длиннее 150; «служебное» — путь, имя инструмента или номер тикета: их место — machine и links. Назначить тикет нельзя: он никого не будит. Отказы: no_ticket, no_board, closed, not_yours, bad_input.",
   example: { do: "take", ticket: "site-w12" },
   input: z.object({
     do: WsDo, project: z.string().optional(), ticket: z.string().optional(), board: z.string().optional(), title: z.string().min(1).optional(), gist: z.string().optional(), ready: z.string().optional(),
@@ -156,7 +160,7 @@ export type PanelRow = z.infer<typeof PanelRow>;
 
 export const panelGet = request("panel.get", {
   owner: "workshop", target: "service", reads: true,
-  tool: "Панель работы мастерской: кто что делает сейчас — строка на работника. Бери перед работой: не делают ли это уже. В строке: role, callsign, state, doing — чем занят ход, now — его фраза «сейчас» и её время (пишет сам — session_now), last — конец последнего хода, tickets — тикеты, которые он держит, у каждого waits — чего он ждёт: его открытые ссылки. Строка без callsign — у роли нет сессий. Сессия вне ролей видна, если держит тикет. Копии нет: всё читается в момент вызова.",
+  tool: "Панель работы мастерской: кто что делает сейчас — строка на работника. Бери перед работой: не делают ли это уже. В строке: role, callsign, state, doing — чем занят ход, now — его фраза «сейчас» и её время (пишет сам — session_now), last — конец последнего хода, tickets — тикеты, которые он держит, у каждого waits — чего он ждёт: его открытые ссылки. Строка без callsign — у роли нет сессий. Сессия вне ролей видна, если держит тикет.",
   example: {},
   input: z.object({ project: z.string().optional() }),
   output: z.object({ project: z.string(), workers: z.array(PanelRow) }),
@@ -166,7 +170,7 @@ export const panelGet = request("panel.get", {
 
 export const roleKick = request("role.kick", {
   owner: "workshop", target: "service",
-  tool: "Пинок роли мастерской: «посмотри тикет». Будит одного свободного работника роли сводкой; занятому придёт после хода — ход не прерывается. role — роль (workshop_get); text — что посмотреть и зачем; ticket — тикет: его держатель из этой роли получит пинок сам. in — отложить (20m, 2h). Без role — себе, любой сессии проекта: «разбуди через 20 минут» — {in, text}; таймеров в сессии нет. Тикет никого не будит: срочно ждёшь — пинок роли-хозяину доски. Отказы: no_role — роли нет в определении; bad_input.",
+  tool: "Пинок роли мастерской: «посмотри тикет». Будит одного свободного работника роли сводкой; занятому придёт после хода — ход не прерывается. role — роль; text — что посмотреть и зачем; ticket — тикет: его держатель из этой роли получит пинок сам. in — отложить (20m, 2h). Без role — себе, любой сессии проекта: «разбуди через 20 минут» — {in, text}. Тикет никого не будит: срочно ждёшь — пинок роли-хозяину доски. Отказы: no_role — роли нет в определении; bad_input.",
   example: { role: "coder", text: "site-w12 срочный: бот стоит", ticket: "site-w12" },
   input: z.object({ project: z.string().optional(), role: Name.optional(), text: z.string().min(1), ticket: z.string().optional(), in: Term.optional() }),
   /** to — кого разбудили; at — когда придёт отложенный пинок, мс */

@@ -7,7 +7,7 @@
 // Своя запись одна: коммиты, о которых сигнал уже принят, — повтор сигнала (машина сверяется после восстановления связи) событий не даёт.
 import { FLEET, home, queueMax } from "@memory/core";
 import {
-  CALL_MS, changedWhat, DOCS_SITE, kindOf, type LogEntry, MACHINE_RULES, machineOf, memoryBook, memoryGrep, memoryLog, type MemoryPart, memoryPushed, memorySay, memoryText, newId,
+  CALL_MS, changedWhat, DOCS_SITE, kindOf, type LogEntry, MACHINE_RULES, machineOf, MEMORY, memoryBook, memoryGrep, memoryLog, type MemoryPart, memoryPushed, memorySay, memoryText, newId,
   PART_WORD, projectBook, projectGrep, projectLog, projectSay, projectText, Refusal, type RequestDef, SiteName, within,
 } from "@sb/protocol";
 import { type Bound, changed, type Ctx, type Env, handle, type Module, type Outside } from "../../env.ts";
@@ -21,7 +21,7 @@ import { event, raise } from "../work/contract.ts";
 
 const NAME = "memory";
 /** Адрес автора у событий памяти и у запросов машине. */
-const FROM = ".memory";
+const FROM = MEMORY;
 const DAY = 86_400_000;
 /** Сколько помнится принятый коммит: повтор сигнала приходит с восстановлением связи машины — через минуты, а не недели. */
 const KEEP = 7 * DAY;

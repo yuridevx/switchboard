@@ -3,13 +3,13 @@
 // на Windows процесс git стоит сотни миллисекунд, а подготовка — три десятка процессов.
 // чьё: код (дизайн «память проекта — папка в git», разделы «Рабочая копия» и «Запись сессии»).
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, watch, writeFileSync, mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, message, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
+import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, history, message, texts, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — пустой файл в папке теста
@@ -353,4 +353,42 @@ it("коммит, который в ветку не ушёл, и новая пр
   expect(await agreed(a, a.roots, since)).toBe(1);
   // слова коммита без слова человека: записи — именами, прочее — путём
   expect(message({ by: "b@laptop", paths: ["site/memory/code/ports.md", "site/sites/shop/index.html"], roots: ["fleet", "site"] })).toBe("b@laptop: ports, site/sites/shop/index.html");
+});
+
+// чьё: стоп совета 11 дек. 2026 — after уходил в git log до «--», и строка «--output=…» писала файл на машине
+it("история: after — коммит, а не опция git: строка вида «--output=…» файла не пишет; настоящий коммит — только то, что новее", async () => {
+  const seen = remoteTip();
+  put(a, NOTE, PORTS + "ещё\n");
+  expect((await write(a, { message: () => "a: правка", judge: yes })).state).toBe("sent");
+  expect((await history(a, ["memory"], { after: seen })).map((c) => c.words)).toEqual(["a: правка"]);
+  // опцией строка ушла бы целиком, с хвостом диапазона «..origin/main»: git написал бы файл main в папке «x..origin»
+  const dir = join(root, "x..origin");
+  mkdirSync(dir);
+  await expect(history(a, ["memory"], { after: `--output=${join(root, "x")}` })).rejects.toBeInstanceOf(GitError);
+  expect(readdirSync(dir)).toEqual([]);
+});
+
+// чьё: стоп совета 11 дек. 2026 — пакет не полагается на то, что строку проверил вызывающий: каждая строка-параметр, которая
+// стоит в команде git до «--», отделена концом опций. Без него git читает «--…» опцией: «unknown option» или тихо исполняет
+it("строка-параметр, начинающаяся на «-», для git — коммит, ветка, адрес или папка, а не опция", async () => {
+  const odd = "--no-such-option";
+  const said = (p: Promise<unknown>) => p.then(() => "прошло", (e: unknown) => (e as Error).message);
+  // коммит: дерево на коммите (ls-tree)
+  expect(await said(changed(a, [""], odd, remoteTip()))).toMatch(/Not a valid object name --no-such-option/i);
+  // ветка: получение (fetch)
+  expect(await said(fetch({ ...a, branch: odd }))).toMatch(/couldn't find remote ref --no-such-option/i);
+  // адрес и папка клона (clone)
+  expect(await said(clone({ ...a, url: odd, clone: join(root, "c", "clone") }))).toMatch(/repository '--no-such-option' does not exist/i);
+  // папка копии (worktree add и remove): копия встаёт в папку с таким именем и снимается
+  const copy = { ...a, dir: "--odd-copy" };
+  expect(await said(addCopy(copy))).not.toMatch(/unknown option|usage:/i);
+  expect(existsSync(join(a.clone, "--odd-copy", NOTE))).toBe(true);
+  expect(await said(removeCopy(copy))).toBe("прошло");
+  expect(existsSync(join(a.clone, "--odd-copy"))).toBe(false);
+});
+
+// чьё: замечание совета 11 дек. 2026 — у папки (tree) пропускалась строка заголовка без её байтов, и разбор следующих ответов съезжал
+it("тексты на коммите: путь-папка и путь, которого нет, — undefined; тексты остальных файлов — на своих местах", async () => {
+  const at = remoteTip();
+  expect(await texts(a, [`${at}:memory`, `${at}:${NOTE}`, `${at}:нет/такого.md`, `${at}:CLAUDE.md`])).toEqual([undefined, PORTS, undefined, "Инструкции проекта\n"]);
 });

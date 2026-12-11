@@ -218,10 +218,15 @@ await check(async (t: any) => {
     if (first.note) throw new Failed(`короткая фраза получила замечание: ${first.note}`);
     const row = await seen();
     if (row?.now?.text !== text || row.now.at !== first.at) throw new Failed(`в строке ${s.callsign} у соседа: ${JSON.stringify(row?.now)}, ждали «${text}» со временем ${first.at}`);
-    // длинная фраза записана, замечание — в ответе инструмента
-    const second = wrote((await s.turn(script(TOOLS.fleet("session_now", { to: s.callsign, text: long }), say("записано")))).records, (i) => i.text === long);
-    if (!second.note?.includes("длинно")) throw new Failed(`длинная фраза (${long.length} знаков) без замечания: ${JSON.stringify(second)}`);
-    if ((await seen())?.now?.text !== long) throw new Failed("длинная фраза в строку не встала");
+    // длинная фраза записана, замечание — в ответе инструмента. Настоящая модель повторы букв не считает (149 «x» вместо 150):
+    // шаг сверяет продукт с тем, что модель записала на деле, — вызов хода с текстом, который начинается с короткой фразы и длиннее её
+    const turn = (await s.turn(script(TOOLS.fleet("session_now", { to: s.callsign, text: long }), say("записано")))).records;
+    const fits = (i: any) => typeof i.text === "string" && i.text.startsWith(text) && i.text.length > text.length;
+    const second = wrote(turn, fits);
+    const written: string = answerOf(turn, "session_now", fits).call.input.text;
+    if (!second.note?.includes(`длинно: ${written.length} знаков`)) throw new Failed(`длинная фраза (${written.length} знаков) без замечания о своей длине: ${JSON.stringify(second)}`);
+    const got = (await seen())?.now?.text;
+    if (got !== written) throw new Failed(`длинная фраза в строку не встала: записано ${written.length} знаков, в строке ${got?.length ?? "нет"}`);
     await t.must("session.remove", { to: s.callsign });
     await t.wait(`строки ${s.callsign} в картине нет`, async () => !(await t.must("fleet.list", { machine: t.machine })).sessions.some((x: any) => x.callsign === s.callsign));
     return `фразу ${s.callsign} сосед видит в fleet_list: 1 из 1 · длинная с замечанием · у убранной строки нет: 1 из 1`;

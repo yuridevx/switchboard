@@ -4,7 +4,7 @@
 // на доске событий её определения, просьба сессии — сообщение ей от службы, а не дошло — то же событие на доску.
 // Словарь документов проекта — виды, места, теги, готовые просьбы — читается здесь же: из применённого определения ведущей системы.
 // Своих записей у модуля нет.
-import { type Dictionary, type FileIn, kindOf, type ProjectSystem, Refusal, workDictionary } from "@sb/protocol";
+import { type Dictionary, errFields, type FileIn, kindOf, type ProjectSystem, Refusal, workDictionary } from "@sb/protocol";
 import { type Ctx, type Env, handle, type Module, type Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor, projects } from "../../project.ts";
@@ -30,6 +30,19 @@ async function posted(env: Env, w: Outside, fleet: string, e: { project: string;
 export async function event(env: Env, w: Outside, fleet: string, e: { project: string; rule: string; subject: string; key?: string; text: string; by: string; cause?: string; trace: string }): Promise<{ id: string; note: boolean }> {
   if (await shop(w, fleet, e.project)) return posted(env, w, fleet, { project: e.project, key: e.subject, text: e.text, by: e.by, trace: e.trace });
   return factory.event(env, w, fleet, { project: e.project, rule: e.rule, source: "name", key: e.key, text: e.text, by: e.by, cause: e.cause, trace: e.trace });
+}
+
+/** Событие работы автора: положена версия документа или выложен сайт. У фабрики — тикеты проверок по правилам с этим событием;
+ *  у мастерской — побудка ролей, назвавших событие в будильниках (wake.work): тикета нет. Событие идёт после записи: сбой системы
+ *  проекта (определение не прочлось, платформа не назвала сессии) запись не отменяет и ответом автору не становится — строка журнала
+ *  с причиной; повторов нет. */
+export async function worked(env: Env, w: Outside, fleet: string, e: { project: string; when: "doc" | "site"; author: string; key: string; text: string; kind?: string; asks?: boolean; trace: string }): Promise<void> {
+  try {
+    if (await shop(w, fleet, e.project)) await workshop.worked(env, w, fleet, e);
+    else await factory.worked(env, w, fleet, e);
+  } catch (x) {
+    w.log.warn("событие работы автора не дошло", { module: NAME, fleet, project: e.project, when: e.when, key: e.key, by: e.author, ...errFields(x) });
+  }
 }
 
 /** Просьба службы исполнителю to. У фабрики — тикет ему (for — срок сессии; once — открытый тикет службы с ключом key получает текст

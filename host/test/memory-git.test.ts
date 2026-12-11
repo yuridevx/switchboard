@@ -327,6 +327,19 @@ describe("ключ, проект и копия", () => {
     await st!.open("site", CLAUDE, PULT);
     expect(await st!.request("session.update", { to: CS, patch: { memory: true } }, PULT)).toMatchObject({ ok: false, error: "no_project" });
     expect(session().rec.spec.memory).toBeUndefined();
+    // сессия проекта без папки: без ключа открыта на прежнем пути, ключ ей не ставится
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "bare", cwd: st!.dir, project: "bare", ...CLAUDE } }, PULT)).toMatchObject({ ok: true });
+    expect(await st!.request("session.update", { to: "bare@laptop", patch: { memory: true } }, PULT)).toMatchObject({ ok: false, error: "no_memory_dir" });
+    expect(st!.kernel.sessions.get("bare@laptop")!.rec.spec.memory).toBeUndefined();
+    expect(st!.stored("host-memory").sessions?.["bare@laptop"]).toBeUndefined();
+  });
+
+  it("сессию с ключом memory в проект без папки не переводят: отказ словами, проект и память прежние", async () => {
+    await fleet();
+    await open({ ...CLAUDE, project: "free" });
+    expect(await st!.request("session.update", { to: CS, patch: { project: "bare" } }, PULT)).toMatchObject({ ok: false, error: "no_memory_dir" });
+    expect(session().rec.spec).toMatchObject({ project: "free", memory: true });
+    expect(st!.stored("host-memory").sessions[CS]).toMatchObject({ repo: REPO, roots: ["fleet", "site"] });
   });
 
   it("копия создана с запуском процесса и убрана вместе с сессией", async () => {
