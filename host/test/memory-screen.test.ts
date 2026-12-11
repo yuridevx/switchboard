@@ -168,6 +168,10 @@ describe("машина читает память проекта из клона"
     mkdirSync(dir);
     await expect(ask(st, "memory.log", { after: `--output=${join(root, "x")}` })).rejects.toMatchObject({ word: "bad_input" });
     expect(readdirSync(dir)).toEqual([]);
+    await expect(ask(st, "memory.log", { after: c.offer.slice(0, 12) })).rejects.toMatchObject({ word: "bad_input" });
+    // имя записи и место из папки памяти проекта не выводят: отказ словом, а не ошибка git
+    for (const bad of [{ record: "../../fleet/memory/queue" }, { record: ".." }, { place: "../../fleet/memory" }, { place: "ui/../.." }, { place: "ui\\.." }])
+      await expect(ask(st, "memory.log", bad), JSON.stringify(bad)).rejects.toMatchObject({ word: "bad_input" });
   });
 
   // чьё: замечание совета 11 дек. 2026 — с after число «ещё» считалось по странице ответа и всегда было нулём

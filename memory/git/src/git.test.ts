@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, history, message, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
+import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, history, message, texts, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — пустой файл в папке теста
@@ -366,4 +366,29 @@ it("история: after — коммит, а не опция git: строка
   mkdirSync(dir);
   await expect(history(a, ["memory"], { after: `--output=${join(root, "x")}` })).rejects.toBeInstanceOf(GitError);
   expect(readdirSync(dir)).toEqual([]);
+});
+
+// чьё: стоп совета 11 дек. 2026 — пакет не полагается на то, что строку проверил вызывающий: каждая строка-параметр, которая
+// стоит в команде git до «--», отделена концом опций. Без него git читает «--…» опцией: «unknown option» или тихо исполняет
+it("строка-параметр, начинающаяся на «-», для git — коммит, ветка, адрес или папка, а не опция", async () => {
+  const odd = "--no-such-option";
+  const said = (p: Promise<unknown>) => p.then(() => "прошло", (e: unknown) => (e as Error).message);
+  // коммит: дерево на коммите (ls-tree)
+  expect(await said(changed(a, [""], odd, remoteTip()))).toMatch(/Not a valid object name --no-such-option/i);
+  // ветка: получение (fetch)
+  expect(await said(fetch({ ...a, branch: odd }))).toMatch(/couldn't find remote ref --no-such-option/i);
+  // адрес и папка клона (clone)
+  expect(await said(clone({ ...a, url: odd, clone: join(root, "c", "clone") }))).toMatch(/repository '--no-such-option' does not exist/i);
+  // папка копии (worktree add и remove): копия встаёт в папку с таким именем и снимается
+  const copy = { ...a, dir: "--odd-copy" };
+  expect(await said(addCopy(copy))).not.toMatch(/unknown option|usage:/i);
+  expect(existsSync(join(a.clone, "--odd-copy", NOTE))).toBe(true);
+  expect(await said(removeCopy(copy))).toBe("прошло");
+  expect(existsSync(join(a.clone, "--odd-copy"))).toBe(false);
+});
+
+// чьё: замечание совета 11 дек. 2026 — у папки (tree) пропускалась строка заголовка без её байтов, и разбор следующих ответов съезжал
+it("тексты на коммите: путь-папка и путь, которого нет, — undefined; тексты остальных файлов — на своих местах", async () => {
+  const at = remoteTip();
+  expect(await texts(a, [`${at}:memory`, `${at}:${NOTE}`, `${at}:нет/такого.md`, `${at}:CLAUDE.md`])).toEqual([undefined, PORTS, undefined, "Инструкции проекта\n"]);
 });
