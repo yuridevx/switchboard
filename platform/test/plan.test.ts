@@ -130,6 +130,13 @@ describe("люди и проекты: кто что видит после пра
   });
 
   // устав: «система ловит» — отказ словом
+  // чьё: находка совета о выкладке на прод 11 дек. — у базы предел связанных параметров на запрос — сто: список проектов шёл параметром на проект
+  it("человек в ста одном проекте: его убирают — отказа нет", async () => {
+    const t = await trio();
+    for (let n = 0; n < 101; n++) expect((await ask(t.fleet, t.yuri, { type: "project.set", project: `many-${n}`, name: `many-${n}`, members: [YURI, ANYA] })).ok).toBe(true);
+    expect(await ask(t.fleet, t.yuri, { type: "people.remove", person: ANYA })).toMatchObject({ ok: true });
+  });
+
   it("project.set с участником не из флота — not_found: участники прежние, никто не переподключён", async () => {
     const t = await trio();
     const a = await page(t.fleet, t.anya);

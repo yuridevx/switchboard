@@ -375,7 +375,7 @@ export class FleetObject extends DurableObject<Env> {
 
   private membersOf(projects: string[]): string[] {
     if (!projects.length) return [];
-    return this.q<{ person: string }>(`SELECT DISTINCT person FROM members WHERE project IN (${projects.map(() => "?").join(",")})`, ...projects).map((r) => r.person);
+    return this.q<{ person: string }>("SELECT DISTINCT person FROM members WHERE project IN (SELECT value FROM json_each(?))", JSON.stringify(projects)).map((r) => r.person);
   }
 
   private peopleSet(i: { person: string; name?: string; admin?: boolean; projects?: string[] }): { drop?: Drop } {
@@ -527,8 +527,7 @@ export class FleetObject extends DurableObject<Env> {
   /** Живые из названных номеров пропусков: отозванных в ответе нет. */
   alive(kids: string[]): string[] {
     if (!kids.length) return [];
-    const marks = kids.map(() => "?").join(",");
-    return this.q<{ kid: string }>(`SELECT kid FROM passes WHERE wait = 0 AND kid IN (${marks})`, ...kids).map((r) => r.kid);
+    return this.q<{ kid: string }>("SELECT kid FROM passes WHERE wait = 0 AND kid IN (SELECT value FROM json_each(?))", JSON.stringify(kids)).map((r) => r.kid);
   }
 
   online(person: string): boolean {
