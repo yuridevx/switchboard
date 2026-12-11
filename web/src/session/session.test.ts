@@ -1,5 +1,5 @@
 // Разговор с сессией: чистая логика — свёртка ленты, свои сообщения и очередь ввода, места записей, вопросы, документ, новая сессия — и формы мока, равные формам Host.
-import { CALL_REPLY, callSession, createApi, message, messageCancel, notice, SDK_METHODS, sessionCall, sessionHistory, sessionOpen, sessionUpdate, sessionWatch, type Ask, type Frame, type Live, type MachineRow, type SdkMethod, type SessionRow } from "@sb/protocol";
+import { CALL_REPLY, callSession, createApi, message, messageCancel, notice, SDK_METHODS, sessionCall, sessionHistory, sessionOpen, sessionStart, sessionStop, sessionUpdate, sessionWatch, type Ask, type Frame, type Live, type MachineRow, type SdkMethod, type SessionRow } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { exportMd, focused } from "../chat/focus.ts";
 import { fold, isLocal, type Local, todoProgress } from "../chat/fold.ts";
@@ -9,7 +9,6 @@ import { createMock } from "../mock/fleet.ts";
 import { freeName, nameOf, piecesFor, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
 import { actionAnswer, answeredAll, formAnswer, formFields, formReady, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
 import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
-import { mergeLater } from "./doc.ts";
 import { arrange, offersOf, offerWord } from "../lib/ModelPicker.tsx";
 import { showKind, textOf } from "./html.tsx";
 import { append, bindLocal, draft } from "./talk.ts";
@@ -222,10 +221,6 @@ describe("ввод и документ", () => {
     expect(offerWord([], "claude-unknown-9")).toBe("claude-unknown-9");
     expect(offerWord([], undefined)).toBe("модель не выбрана");
   });
-  it("пометка «после хода»: новое добавляется, применённое сразу снимается", () => {
-    expect(mergeLater([], ["mode"], ["model"])).toEqual(["model"]);
-    expect(mergeLater(["model", "effort"], ["effort"], ["pieces"])).toEqual(["model", "pieces"]);
-  });
 });
 
 describe("новая сессия", () => {
@@ -319,11 +314,16 @@ describe("мок отвечает в формах Host", () => {
     const cipher = await api.call(sessionHistory, { to: "cipher@server" });
     expect(cipher.troubles!.map((t) => t.after)).toEqual([0, 2, 2, 2, 4, 4]);
   });
-  it("документ: посреди хода усилие применится после хода, проект — сразу; пара открывает ведомого и снимается", async () => {
+  it("документ: посреди хода усилие ждёт нового процесса, проект — сразу; папка ждёт и у свободной; что ждёт — в строке сессии до нового процесса; пара открывает ведомого и снимается", async () => {
     const m = quiet();
     const api = createApi(m.transport);
     expect(await api.call(sessionUpdate, { to: "site@laptop", patch: { effort: "low", project: "infra" } })).toMatchObject({ now: ["project"], later: ["effort"] });
     expect(await api.call(sessionUpdate, { to: "docs@laptop", patch: { effort: "low" } })).toMatchObject({ now: ["effort"], later: [] });
+    expect(await api.call(sessionUpdate, { to: "docs@laptop", patch: { cwd: "~/projects/other" } })).toMatchObject({ now: [], later: ["cwd"] });
+    expect([m.state.sessions["site@laptop"].later, m.state.sessions["docs@laptop"].later]).toEqual([["effort"], ["cwd"]]);
+    await api.call(sessionStop, { to: "docs@laptop" });
+    await api.call(sessionStart, { to: "docs@laptop" });
+    expect(m.state.sessions["docs@laptop"].later).toBeUndefined();
     const opened = await api.call(sessionOpen, { to: "@laptop", spec: { name: "duo", cwd: "~/projects/duo", key: "claude", model: "claude-fable-5-2" }, pair: true, mkdir: true });
     expect(opened).toEqual({ callsign: "duo@laptop", wing: "duo-wing@laptop" });
     expect(m.state.sessions["duo-wing@laptop"]).toMatchObject({ lead: "duo@laptop", by: "duo@laptop" });

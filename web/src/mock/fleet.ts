@@ -772,13 +772,16 @@ export function createMock(o: MockOptions = {}) {
       }
       // как Host: имя, данное человеком, — заголовок строки; снятое уходит, следующий заголовок даст разговор
       if (patch.title !== undefined || gone.includes("title")) setRow(c, { title: patch.title as string | undefined });
-      // посреди хода модель, усилие, аккаунт, кусочки и папка вступают в силу с новым процессом — после хода
+      // как Host: кусочки и папка живой сессии ждут нового процесса; посреди хода — ещё модель, усилие, аккаунт и настройки.
+      // Перезапуска правка не ставит: что ждёт, стоит в строке сессии, пока не встанет новый процесс
       const keys = Object.keys(f.patch ?? {});
-      const slow = s.state === "busy" ? keys.filter((k) => ["model", "key", "effort", "pieces", "cwd", "fast", "thinking", "style"].includes(k)) : [];
+      const live = s.state !== "stopped" && s.state !== "failed";
+      const slow = keys.filter((k) => (live && ["pieces", "cwd"].includes(k)) || (s.state === "busy" && ["model", "key", "effort", "fast", "thinking", "style"].includes(k)));
+      if (slow.length) setRow(c, { later: [...new Set([...(sessions[c]!.later ?? []), ...slow])] });
       return { now: keys.filter((k) => !slow.includes(k)), later: slow, ...(wing ? { wing } : {}) };
     },
     "session.stop": (f) => (setRow(sess(f).c, { state: "stopped", doing: undefined, ask: null }), {}),
-    "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined }), {}),
+    "session.start": (f) => (setRow(String(f.to), { state: "idle", error: undefined, later: undefined }), {}),
     "session.remove": (f) => {
       const c = String(f.to);
       if (f.after_turn && sessions[c]?.state === "busy") return removeAfter.add(c), { after_turn: true };
