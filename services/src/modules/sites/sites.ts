@@ -148,7 +148,7 @@ async function submit(env: Env, w: Outside, label: string, s: Site, url: string)
       project: s.project, ...(to ? { to } : {}), title: `Комментарии к сайту ${s.name} · ${mine.length}`, text: feedbackText(url, s, mine), subject: `site/${s.name}`, by: FROM, trace: newId("t"),
       ...(kindOf(to) === "session" ? { for: FEEDBACK_TERM } : {}),
     });
-    await db.run(`UPDATE sb_comments SET ticket = ? WHERE id IN (${mine.map(() => "?").join(",")})`, id, ...mine.map((r) => r.id));
+    await db.run("UPDATE sb_comments SET ticket = ? WHERE id IN (SELECT value FROM json_each(?))", id, JSON.stringify(mine.map((r) => r.id)));
     w.log.info("комментарии сайта ушли исполнителю", { site: s.name, label, ticket: id, comments: mine.length, to });
     first ??= id;
   }
