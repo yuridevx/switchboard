@@ -9,7 +9,7 @@
 import { FLEET, home, layout, page as recordPage } from "@memory/core";
 import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
-import { projects } from "../../project.ts";
+import { member } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
 import { raise, worked } from "../factory/contract.ts";
 import { read } from "../files/contract.ts";
@@ -225,8 +225,10 @@ export async function gitSite(env: Env, fleet: string, i: { name: string; projec
   await db.run("INSERT INTO sites (name, label) VALUES (?, ?) ON CONFLICT(name) DO NOTHING", i.name, `${i.name}-${secret()}`);
   const { label } = (await db.first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name))!;
   const was = await (await env.FILES.get(siteKey(label)))?.json<Site>();
+  // имя сайта общее на флот: занятое сайтом другого проекта (или сайтом без проекта) запрос адреса не переводит на свой проект и источник
+  if (was && was.project !== i.project) throw new Refusal("not_owner", `имя ${i.name} занято сайтом ${was.project ? `проекта ${was.project}` : `сессии ${was.callsign}`}: его проект и источник запрос адреса не меняет — назовите сайт другим именем`);
   // источник тот же — запись не трогается: адрес спрашивают чаще, чем меняется папка проекта
-  if (was?.project !== i.project || JSON.stringify(was.git) !== JSON.stringify(git))
+  if (!was || JSON.stringify(was.git) !== JSON.stringify(git))
     await amend(env, label, (site) => { site.git = git; site.project = i.project; }, { fleet, name: i.name, callsign: "", project: i.project, comments: true, marks: false, files: {}, git });
   return `https://${label}${host}/`;
 }
@@ -423,7 +425,8 @@ export const sites: Module = {
       // сайт из git выкладки не ждёт: адрес выдаётся при запросе — для спросившего это чтение: адрес сайта есть, как только есть его папка. Сайт записей проекта называет проект именем, сайт из папки
       // sites/<имя> — полем project. Папки — по записи проекта (поле repo) на момент запроса: сменился адрес папки — запись сайта тоже
       const project = i.name.startsWith(DOCS_SITE) ? i.name.slice(DOCS_SITE.length) : i.project;
-      const at = project ? home((await projects(ctx, ctx.fleet)).find((p) => p.id === project)?.repo ?? "") : null;
+      // проект запроса — только свой: по нему сайт получает источник в git, а сессии проекта — его базу и удаление
+      const at = project ? home((await member(ctx, project)).repo ?? "") : null;
       // файл ищется сначала в папке проекта, потом в общей папке флота
       if (at) await gitSite(ctx.env, ctx.fleet, { name: i.name, project: project!, repo: at.repo, folders: [...at.roots.filter((r) => r !== FLEET), FLEET] });
       const got = await published(ctx.env, ctx.fleet, i.name);
