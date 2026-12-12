@@ -106,18 +106,19 @@ const valueWord = (n: BookNumber) => [n.value!.toLocaleString("ru-RU", { maximum
 /** Снимок не свежий: мера после него не ответила либо пропущено больше такта расписания — такое значение показывается прошлым. */
 const late = (n: BookNumber, now: number) => !!n.silent || (n.at !== undefined && now - n.at > 2 * termMs(n.every));
 
-/** «Книга»: строка на число, вне цели — сверху. Значение в цели и вне цели различает знак, а не один цвет; мера не ответила —
+/** «Книга»: строка на число, главное число проекта — первой, дальше вне цели — сверху. Значение в цели и вне цели различает знак, а не один цвет; мера не ответила —
  *  слова и прошлое значение, возраст в конце строки — возраст снимка. */
 function Book({ numbers, now, def, project }: { numbers: BookNumber[]; now: number; def?: WorkshopDef; project: string }) {
-  const rank = (n: BookNumber) => (n.value === undefined || late(n, now) ? 1 : n.out ? 0 : 2);
+  // главное число проекта — первой строкой и крупнее, каким бы ни был его снимок
+  const rank = (n: BookNumber) => (n.main ? -1 : n.value === undefined || late(n, now) ? 1 : n.out ? 0 : 2);
   return (
     <div className="wlist" role="table" aria-label="Книга метрик">
       {[...numbers].sort((a, b) => rank(a) - rank(b)).map((n) => {
         const x = def?.numbers[n.name], old = n.value === undefined || late(n, now);
         return (
-          <div key={n.name} className="wrow" role="row" data-number={n.name}>
+          <div key={n.name} className={`wrow${n.main ? " wmain" : ""}`} role="row" data-number={n.name} data-main={n.main || undefined}>
             <span className={`lamp ${old ? "waiting" : n.out ? "failed" : "idle"}`} role="img" aria-label={n.value === undefined && !n.silent ? "снимка ещё нет" : old ? "мера не ответила" : n.out ? "вне цели" : "в цели"} />
-            <span className="wwho"><b>{n.title}</b><span className="fnote">{def?.roles[n.owner]?.title ?? n.owner}{x ? ` · ${x.check ? "команда" : x.from}` : ""}</span></span>
+            <span className="wwho"><b>{n.title}</b><span className="fnote">{def?.roles[n.owner]?.title ?? n.owner}{x ? ` · ${x.check ? "команда" : x.from ?? "история флота"}` : ""}</span></span>
             <span className="wval" data-value>
               {n.value === undefined && !n.silent ? <span className="fnote">снимка ещё нет</span>
                 : old ? <><span className="why" data-late title={n.silent?.why || undefined}>мера не ответила</span>{n.value !== undefined && <span data-was> · было {valueWord(n)}</span>}</>

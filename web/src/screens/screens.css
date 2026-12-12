@@ -994,6 +994,8 @@ button.lwhere:hover { color: var(--mantine-color-text); }
 .wwho b { font-weight: 600; }
 .wnow, .wval { min-width: 0; overflow-wrap: anywhere; }
 .wok { color: var(--st-idle); }
+.wrow.wmain { padding: 12px 0; }
+.wrow.wmain .wwho b, .wrow.wmain .wval b, .wrow.wmain .wval [data-was] { font-size: 17px; }
 .wrow .wheld { justify-content: flex-end; align-items: baseline; min-width: 0; }
 .wrow .wheld .fnote { overflow-wrap: anywhere; }
 .wheld a.chip { text-decoration: none; }

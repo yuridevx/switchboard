@@ -57,6 +57,17 @@ describe("книга метрик", () => {
     expect([inGoal(7.7, "≤ 7.7 в час"), inGoal(8.6, "<= 7,7"), inGoal(71, "≥ 60 %"), inGoal(59.9, ">= 60"), inGoal(0, "= 0"), inGoal(1, "< 1"), inGoal(2, "> 1")]).toEqual([true, false, true, false, true, false, true]);
   });
 
+  // чьё: закреплённая секция «Обзор отвечает на вопросы владельца»: «Главное число — отметка у числа в книге; её называет владелец»
+  it("главное число проекта: отметка у одного числа — в чтении книги оно первое, остальные в порядке определения; два главных — определение не принято", async () => {
+    const cmd = (title: string, more = {}) => ({ title, owner: "fight", check: { at: "@laptop", run: "true", for: "30s" }, goal: "≥ 1", every: "15m", ...more });
+    const three = { first: cmd("Первое"), steps: cmd("Вех на героя", { main: true }), last: cmd("Последнее") };
+    const { s, file } = await shop({ ...DEF, connections: {}, numbers: three }, {});
+    expect(await apply(s)).toMatchObject({ ok: true });
+    expect((await numbers(s)).map((n) => [n.name, n.main])).toEqual([["steps", true], ["first", undefined], ["last", undefined]]);
+    file.text = JSON.stringify({ ...DEF, connections: {}, numbers: { ...three, last: cmd("Последнее", { main: true }) } });
+    expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("numbers.steps.main, numbers.last.main: главное число у проекта одно") });
+  });
+
   it("мера-запрос даёт снимок: запрос идёт в базу подключения только на чтение и с пределом времени, пароль — ключ флота", async () => {
     const { s, base } = await shop();
     const asked: { query: string; url: URL; auth: string }[] = [];

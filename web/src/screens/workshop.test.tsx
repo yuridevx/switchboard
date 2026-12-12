@@ -198,9 +198,10 @@ describe("«Мастерская»", () => {
     expect(ok.querySelectorAll("a")).toHaveLength(0);
     // мера-команда названа словом, а не подключением
     expect((await number("windows-play")).querySelector(".wwho .fnote")!.textContent).toBe("Сборка · команда");
-    // вне цели — сверху, в цели — снизу
-    const order = [...document.querySelectorAll(".wlist [data-number]")].map((x) => x.querySelector("[data-out]")?.getAttribute("data-out") ?? "late");
-    expect(order).toEqual(["true", "true", "true", "true", "late", "false", "false", "false"]);
+    // главное число проекта — первой строкой, хоть оно и в цели; дальше вне цели — сверху, в цели — снизу
+    const rows = [...document.querySelectorAll(".wlist [data-number]")];
+    expect([rows[0]!.getAttribute("data-number"), rows[0]!.hasAttribute("data-main"), rows.filter((x) => x.hasAttribute("data-main")).length]).toEqual(["idle-share", true, 1]);
+    expect(rows.map((x) => x.querySelector("[data-out]")?.getAttribute("data-out") ?? "late")).toEqual(["false", "true", "true", "true", "true", "late", "false", "false"]);
   });
 
   it("книга: число без свежего снимка — «мера не ответила» с прошлым значением и его возрастом; старое число свежим не показано", async () => {
