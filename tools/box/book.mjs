@@ -9,7 +9,7 @@
 export const PROJECT = "book", FOLDER = "book", FOLDER_OFF = "book-off", ROLE = "counter", BOARD = "perf", KEY = "box-db";
 export const BY_COMMAND = "lines", BY_QUERY = "answer", BY_WRITE = "write", BY_URGENT = "urgent-free";
 /** Готовые меры мастерской о ней самой: числа названы именем меры; цель «≥ 0» — только показ, тикета о них нет. */
-export const OWN = { "fact-done": { hours: "24" }, "dup-caught": { hours: "24" }, "empty-wakes": { hours: "24" }, "free-age": { board: BOARD }, "fix-held": { hours: "24" }, "fix-failed": { hours: "24" }, "self-closed": { hours: "24" }, given: { hours: "24" } };
+export const OWN = { "fact-done": { hours: "24" }, "dup-caught": { hours: "24" }, "empty-wakes": { hours: "24" }, "free-age": { board: BOARD }, "fix-held": { hours: "24" }, "fix-kept": { hours: "24" }, "fix-failed": { hours: "24" }, "self-closed": { hours: "24" }, given: { hours: "24" } };
 /** Название числа-условия: им оно названо в сводке побудки. */
 export const URGENT_TITLE = "Срочные без хозяина";
 /** Что отдают меры: команда — 7, запрос — 42. */

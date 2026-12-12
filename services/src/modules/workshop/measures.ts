@@ -50,6 +50,8 @@ export const MEASURES: Record<string, string> = {
   "fix-held": `SELECT if(held + failed = 0, NULL, round(100 * held / (held + failed), 1)) AS value, held, failed
     FROM (SELECT countIf(kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND JSONExtractString(data, 'check') <> '') AS held, countIf(kind = 'round') AS failed
       FROM (${LINES("ticket")}) WHERE at > now() - INTERVAL {hours:UInt32} HOUR)`,
+  // сколько правок за последние hours часов мера назвала «держит»: закрытия проходом проверки с расписанием — те же, что считает fix-held. Не было — 0
+  "fix-kept": `SELECT count() AS value FROM (${LINES("ticket")}) WHERE kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND JSONExtractString(data, 'check') <> '' AND at > now() - INTERVAL {hours:UInt32} HOUR`,
   // сколько раз за последние hours часов мера назвала правку «не держит»: круги тикетов (событие round). Кругов не было — 0
   "fix-failed": `SELECT count() AS value FROM (${LINES("ticket")}) WHERE kind = 'round' AND at > now() - INTERVAL {hours:UInt32} HOUR`,
   // доля тикетов чисел, закрытых за последние hours часов «ложной тревогой» (число вернулось само, слов роли в тикете нет), среди всех

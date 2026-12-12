@@ -115,6 +115,7 @@ export function workshopHandlers(c: MockCtx): H {
       "route-xp": { title: "В акт 2 дошли", owner: "move-owner", from: "stats", query: "numbers/route-xp.sql", goal: "≥ 90 %", every: "1h" },
       milestones: { title: "Вех на героя из 14", owner: "move-owner", from: "game", query: "numbers/milestones.sql", goal: "≥ 14", every: "1h", board: "perf" },
       "fix-held": { title: "Правок, которые держат, за сутки", owner: "crowd-owner", measure: "fix-held", params: { hours: "24" }, goal: "≥ 0 %", every: "1h" },
+      "fix-kept": { title: "Правок, которые держат, за сутки: счёт", owner: "crowd-owner", measure: "fix-kept", params: { hours: "24" }, goal: "≥ 0", every: "1h" },
       "fix-failed": { title: "Правок, которые не держат, за сутки", owner: "crowd-owner", measure: "fix-failed", params: { hours: "24" }, goal: "≥ 0", every: "1h" },
     },
     checks: { "crowd-deaths": { title: "смертей в час после правки", at: M, run: "node tools/numbers.mjs crowd-deaths-fix {id}", for: "2m", every: "10m" } },
@@ -129,7 +130,7 @@ export function workshopHandlers(c: MockCtx): H {
   const SNAP: Record<string, { value: number; min: number; out?: true; ticket?: number; silent?: number }> = {
     "crowd-attack": { value: 71, min: 12 }, "crowd-deaths": { value: 8.6, min: 12, out: true, ticket: 60 }, "door-stuck": { value: 14, min: 12, out: true },
     "idle-share": { value: 9, min: 12 }, "windows-play": { value: 68, min: 42, out: true, ticket: 61 }, "urgent-free": { value: 1, min: 1, out: true },
-    "take-time": { value: 18, min: 12 }, "route-xp": { value: 70, min: 190, silent: 10 }, milestones: { value: 6.2, min: 12, out: true, ticket: 61 }, "fix-held": { value: 67, min: 12 }, "fix-failed": { value: 2, min: 12 },
+    "take-time": { value: 18, min: 12 }, "route-xp": { value: 70, min: 190, silent: 10 }, milestones: { value: 6.2, min: 12, out: true, ticket: 61 }, "fix-held": { value: 67, min: 12 }, "fix-kept": { value: 4, min: 12 }, "fix-failed": { value: 2, min: 12 },
   };
   const WHY = "база не ответила за 30 с";
   /** как у служб: чего ждёт открытый тикет — его открытые ссылки, у взятого и у свободного */
