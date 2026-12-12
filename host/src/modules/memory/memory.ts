@@ -518,10 +518,12 @@ export function make(o: { /** адрес репозитория для git; те
     }
   }
 
-  /** Вклад в запуск: встроенная память Claude выключена — память одна; папки памяти со скилами — плагинами харнеса. */
+  /** Вклад в запуск: встроенная память Claude выключена — память одна; папки памяти — плагинами харнеса, есть в них скилы или ещё нет:
+   *  набор плагинов процесс получает один раз, а первый скил папки доходит до него перечитыванием (reload). Папку без скилов харнес
+   *  принимает пустым плагином (опыт 12 дек. на программе закреплённого SDK). */
   const part = (dir: string, roots: string[]): QueryPart => ({
     settings: { autoMemoryEnabled: false },
-    plugins: roots.filter((r) => existsSync(join(dir, r, "skills"))).map((r) => ({ type: "local", path: join(dir, r) })),
+    plugins: roots.map((r) => ({ type: "local", path: join(dir, r) })),
   });
 
   return {

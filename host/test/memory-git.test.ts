@@ -194,9 +194,26 @@ describe("скилы памяти", () => {
     const { q } = await open(CLAUDE);
     const [mem] = await said("привет");
     expect(mem!.text).not.toContain("## Скилы");
-    // плагин — папка памяти, в которой есть skills: общая; у проекта скилов нет
-    expect(optsOf(q).plugins).toEqual([{ type: "local", path: join(copy(), "fleet") }]);
+    // плагины — обе папки памяти: в общей скил есть, у проекта их ещё нет
+    expect(optsOf(q).plugins).toEqual([{ type: "local", path: join(copy(), "fleet") }, { type: "local", path: join(copy(), "site") }]);
     expect(existsSync(join(copy(), "fleet", "skills", "report", "SKILL.md"))).toBe(true);
+  });
+
+  // чьё: закреплённое «Скил — папка той же памяти»: «Новый скил доходит до работающих сессий без перезапуска: у Claude — перечитыванием скилов»
+  it("первый скил проекта: папка проекта подключена плагином с запуска, скил лёг в неё — позван reloadPlugins, файл в копии", async () => {
+    await fleet();
+    const { q } = await open(CLAUDE);
+    await said("привет");
+    await st!.turn(CS);
+    const plugin = join(copy(), "site");
+    expect(existsSync(join(plugin, "skills"))).toBe(false);
+    expect(optsOf(q).plugins).toContainEqual({ type: "local", path: plugin });
+    let reloads = 0;
+    (q as unknown as Record<string, unknown>).reloadPlugins = async () => (reloads++, {});
+    push({ "site/skills/deploy/SKILL.md": "---\nname: deploy\ndescription: Когда выкладываешь сайт\n---\nПорядок выкладки.\n" });
+    changed();
+    await until(() => reloads === 1, "плагины перечитаны");
+    expect(existsSync(join(plugin, "skills", "deploy", "SKILL.md"))).toBe(true);
   });
 
   it("agy: скилы — строками сообщения памяти: имя, когда брать, файл", async () => {
