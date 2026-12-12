@@ -509,18 +509,32 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`держишь ${id} «Свести ветку в ствол», и он ничего не ждёт`)] }]);
   });
 
-  // чьё: факт 11 дек. — тикет сверки ссылался на три куска, куски — на него: слитый кусок «сделано» не закрывался («тикет ждёт»)
-  it("тикеты со ссылками друг на друга друг друга не ждут: кусок со слитым запросом закрыт «сделано»; открытый тикет из ссылок без обратной ссылки держит", async () => {
+  // чьё: слово владельца 12 дек. — «Ссылка, замыкающая кольцо ожиданий, — отказ с путём; правило „встречные ссылки друг друга не ждут“ уходит»
+  it("ссылка, замыкающая кольцо ожиданий, — отказ с путём и двумя выходами: встречная, на себя, кольцо из трёх, слиянием; родитель ждёт кусок, пока тот открыт", async () => {
     const { s } = await shop();
     await apply(s);
-    const parent = await post(s, "coder@laptop", "Сверка: код отстал от секций"), other = await post(s, "coder@laptop", "Другое дело");
-    const piece = await post(s, "coder@laptop", "Кусок сверки", { links: [parent, other, "team/site#41"] });
-    await act(s, "coder@laptop", { do: "add", ticket: parent, links: [piece] });
+    const add = (ticket: string, more: Record<string, unknown>) => act(s, "coder@laptop", { do: "add", ticket, ...more });
+    const parent = await post(s, "coder@laptop", "Сверка: код отстал от секций");
+    const piece = await post(s, "coder@laptop", "Кусок сверки", { links: [parent, "team/site#41"] });
+    // кусок заведён раньше со ссылкой на родителя: отказ получает запись родителя и называет, как снять встречную ссылку
+    const no = await add(parent, { links: [piece] });
+    expect(no).toMatchObject({ ok: false, error: "bad_input" });
+    for (const word of [`ссылка ${piece} замыкает кольцо ожиданий: ${parent} → ${piece} → ${parent}`, "часть для машин (machine)", `ticket "${piece}", unlink ["${parent}"]`]) expect(no.why).toContain(word);
+    expect(await add(parent, { links: [parent] })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining(`${parent} → ${parent}`) });
+    expect((await ticket(s, parent)).links).toEqual([]);
+    // встречная ссылка снята с куска — родитель ждёт кусок: слитый запрос куска закрывает кусок, закрытый кусок — родителя
+    expect((await add(piece, { unlink: [parent] })).ok).toBe(true);
+    expect((await add(parent, { links: [piece] })).ok).toBe(true);
+    await act(s, "coder@laptop", { do: "take", ticket: parent });
     await act(s, "coder@laptop", { do: "take", ticket: piece });
+    expect(await act(s, "coder@laptop", { do: "close", ticket: parent, outcome: "done" })).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining(`тикет ждёт ${piece}:`) });
+    // кольцо из трёх и кольцо слиянием: ссылки дубля переезжают в основной тикет
+    const third = await post(s, "coder@laptop", "Третье дело", { links: [parent] }), dup = await post(s, "coder@laptop", "Дубль куска", { links: [third] });
+    expect(await add(piece, { links: [third] })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining(`${piece} → ${third} → ${parent} → ${piece}`) });
+    expect(await act(s, "coder@laptop", { do: "merge", ticket: dup, into: piece, line: "тот же кусок" })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining(`${piece} → ${third} → ${parent} → ${piece}`) });
     expect(await github(s, 41, true)).toBe(200);
-    expect(await act(s, "coder@laptop", { do: "close", ticket: piece, outcome: "done" })).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining(`тикет ждёт ${other}:`) });
-    await act(s, "coder@laptop", { do: "close", ticket: other, outcome: "dropped", line: "не нужно" });
     expect(await act(s, "coder@laptop", { do: "close", ticket: piece, outcome: "done" })).toMatchObject({ ok: true, result: { state: "closed" } });
+    expect(await act(s, "coder@laptop", { do: "close", ticket: parent, outcome: "done" })).toMatchObject({ ok: true, result: { state: "closed" } });
   });
 
   // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — слово человека встаёт дословно, со ссылкой на его сообщение; сверка — как у документов
@@ -603,14 +617,13 @@ describe("мастерская: будильники роли", () => {
   });
 
   // чьё: находка 11 дек. (ретро фермы) — в ссылки принимался номер несуществующего тикета и запроса; ссылку-справку, ставшую ожиданием, было не снять
-  it("ссылки проверяются при записи: тикета или запроса нет, ссылка на себя — отказ словом; снятая ссылка больше не держит", async () => {
+  it("ссылки проверяются при записи: тикета или запроса нет — отказ словом; снятая ссылка больше не держит", async () => {
     const { s } = await shop();
     await apply(s);
     const a = await post(s, "coder@laptop", "Свести ветку в ствол"), b = await post(s, "coder@laptop", "Найти причину");
     const add = (ticket: string, more: Record<string, unknown>) => act(s, "coder@laptop", { do: "add", ticket, ...more });
     expect(await add(a, { links: ["site-w999"] })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("тикета site-w999 нет") });
     expect(await add(a, { links: ["team/site#404"] })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("нет PR #404") });
-    expect(await add(a, { links: [a] })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Ещё дело", links: ["site-w999"] })).toMatchObject({ ok: false, error: "bad_input" });
     expect((await add(a, { links: [b, "team/site#12"] })).ok).toBe(true);
     // ссылка-справка стала ожиданием: её снимают, тикет больше её не ждёт

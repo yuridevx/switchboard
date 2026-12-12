@@ -500,22 +500,22 @@ async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: numb
   if (!held.length) return new Map();
   const [facts, open, events] = await d.batch([
     ["SELECT n, link FROM facts WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(held.map((t) => t.n))],
-    ["SELECT n, links FROM tickets WHERE state <> 'closed'"],
+    ["SELECT n FROM tickets WHERE state <> 'closed'"],
     // событие, пришедшее раньше ссылки: его не получил ни один тикет — ссылку, положенную позже, оно закрывает. Событие, которое тикеты
     // получили (факт у каждого), израсходовано: новая ссылка с той же меткой ждёт следующего
     ["SELECT link FROM came c WHERE NOT EXISTS (SELECT 1 FROM facts f WHERE f.link = c.link AND f.at >= c.at)"],
   ]);
   const came = new Set((events as unknown as { link: string }[]).map((e) => e.link));
   const decided = new Set((facts as unknown as { n: number; link: string }[]).map((f) => `${f.n} ${f.link}`));
-  // открытый тикет из ссылок, который сам ссылается на этот, — не ожидание: родитель ждёт свои куски, а не куски родителя; иначе оба ждут вечно
-  const alive = new Map((open as unknown as { n: number; links: string }[]).map((t) => [idOf(project, t.n), JSON.parse(t.links) as string[]]));
+  // открытый тикет из ссылок — ожидание, кто бы на кого ни ссылался: кольцо ожиданий не пускает запись ссылки (ringless)
+  const alive = new Set((open as unknown as { n: number }[]).map((t) => idOf(project, t.n)));
   return new Map(held.map((t) => [t.n, (JSON.parse(t.links) as string[]).filter((l) => {
     const pr = prOf(l);
     if (pr) return !decided.has(`${t.n} ${pr}`);
     if (l.startsWith(waitLink(""))) return !decided.has(`${t.n} ${l}`) && !came.has(l);
     // число, убранное из определения, книга уже не снимет: ссылка на него не держит
     if (l.startsWith(numberLink(""))) return !!def.numbers[l.slice(numberLink("").length)];
-    return alive.has(l) && l !== idOf(project, t.n) && !alive.get(l)!.includes(idOf(project, t.n));
+    return alive.has(l);
   })]));
 }
 
@@ -528,18 +528,41 @@ async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: numb
  *  вопроса, когда тикет больше ничего не ждёт; код 0 — факт, иначе отказ с её выводом. Слитый запрос и закрытые тикеты из ссылок такой
  *  тикет без «да» проверки не закрывают: проверка — названное условие. Повторов команды нет.
  *  Факта нет — отказ называет, чего не хватило, и все пути. */
-/** Ссылки при записи: тикет проекта и запрос на слияние должны существовать; тикет не ссылается на себя.
+/** Ссылка, замыкающая кольцо ожиданий, — отказ: тикеты кольца ждали бы друг друга вечно. Путь идёт по ссылкам открытых тикетов от новой
+ *  ссылки; вернулся в сам тикет — кольцо, и ссылка на себя тоже. Отказ называет путь и оба выхода. gone — тикет, который этим же действием
+ *  закрывается (дубль при слиянии): через него путь не идёт. */
+async function ringless(d: Db, project: string, self: number, links: string[], gone?: number): Promise<void> {
+  const me = idOf(project, self);
+  const open = new Map((await d.all<{ n: number; links: string }>("SELECT n, links FROM tickets WHERE state <> 'closed'")).filter((t) => t.n !== gone).map((t) => [idOf(project, t.n), JSON.parse(t.links) as string[]]));
+  for (const first of links) {
+    const seen = new Set<string>();
+    const walk = (at: string, path: string[]): string[] | null => {
+      if (at === me) return path;
+      if (seen.has(at)) return null;
+      seen.add(at);
+      for (const next of open.get(at) ?? []) {
+        const found = walk(next, [...path, next]);
+        if (found) return found;
+      }
+      return null;
+    };
+    const path = walk(first, [me, first]);
+    if (path) throw new Refusal("bad_input", `ссылка ${first} замыкает кольцо ожиданий: ${path.join(" → ")} — тикеты ждали бы друг друга вечно. Справку о тикете пиши в часть для машин (machine), а не в ссылки; нужно именно это ожидание — сними встречную ссылку: do "add", ticket "${path[path.length - 2]}", unlink ["${me}"]`);
+  }
+}
+
+/** Ссылки при записи: тикет проекта и запрос на слияние должны существовать; кольца ожиданий ссылка не замыкает.
  *  Запрос читается у GitHub в момент записи; GitHub не ответил о репозитории — ссылка принята: это видно в отказе «сделано». */
-async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "trace">, d: Db, project: string, self: number | null, links: string[]): Promise<void> {
+async function vetted(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "trace">, d: Db, project: string, self: number | null, links: string[], gone?: number): Promise<void> {
   const bad = (why: string) => new Refusal("bad_input", why);
   for (const l of links) {
     const m = /^(.+)-w([1-9]\d*)$/.exec(l), pr = prOf(l)?.split("#");
     if (m && m[1] === project) {
-      if (Number(m[2]) === self) throw bad(`ссылка ${l} — на сам тикет`);
       if (!(await d.first("SELECT n FROM tickets WHERE n = ?", Number(m[2])))) throw bad(`тикета ${l} нет`);
     }
     if (pr) await merged(ctx, pr[0]!, Number(pr[1])).catch((e: unknown) => { if (!(e instanceof Refusal)) throw e; if (e.word === "no_pr") throw bad(`ссылка ${l}: ${e.why}`); });
   }
+  if (self !== null) await ringless(d, project, self, links, gone);
 }
 
 async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "trace">, d: Db, project: string, def: WorkshopDef, t: Stored, mine: boolean, holder: string): Promise<string> {
@@ -1124,7 +1147,9 @@ export const workshop: Module = {
           why("слить");
           // ссылки, данные самим слиянием, ложатся в основной тикет — та же проверка, что при записи; ссылка дубля на основной в него не идёт
           const had = JSON.parse(target.links) as string[], carried = (JSON.parse(was.links) as string[]).filter((l) => l !== into);
-          if (i.links) await vetted(ctx, d, project, target.n, i.links.filter((l) => !had.includes(l) && !carried.includes(l)));
+          if (i.links) await vetted(ctx, d, project, target.n, i.links.filter((l) => !had.includes(l) && !carried.includes(l)), was.n);
+          // ссылки дубля переезжают в основной тикет: кольца они замкнуть не должны; сам дубль закрывается — через него путь не идёт
+          await ringless(d, project, target.n, carried.filter((l) => !had.includes(l)), was.n);
           if (target.state === "taken" && target.holder !== me.holder) fellow = target.holder;
           Object.assign(sets, { state: "closed", holder: null, outcome: "dup" });
           guard = [" AND (SELECT rev FROM tickets WHERE n = ?) = ?", target.n, target.rev];
