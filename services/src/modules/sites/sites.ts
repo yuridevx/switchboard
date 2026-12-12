@@ -239,15 +239,26 @@ export async function gitSite(env: Env, fleet: string, i: { name: string; projec
   return { url: `https://${label}${host}/`, fresh: !was };
 }
 
+/** Стереть сайт под адресом: запись, база и имя. */
+async function erase(env: Env, fleet: string, name: string, label: string): Promise<void> {
+  await env.FILES.delete(siteKey(label));
+  await base(env, { fleet }, label).wipe();
+  await names(env, fleet).run("DELETE FROM sites WHERE name = ?", name);
+}
+
+/** Снять сайт записей проекта — вход для службы документов: проект убран из флота. Сайта нет — ничего. */
+export async function dropDocsSite(env: Env, fleet: string, project: string): Promise<void> {
+  const name = docsSite(project), row = await names(env, fleet).first<{ label: string }>("SELECT label FROM sites WHERE name = ?", name);
+  if (row) await erase(env, fleet, name, row.label);
+}
+
 /** Снять адрес сайта из git — вход для соседней службы: папки сайта в ветке больше нет. Адрес перестаёт отвечать, база сайта стирается,
  *  имя свободно. Сайта нет, он другого проекта или выложен папкой, а не из git, — не трогается. Ответ — снят ли. */
 export async function dropGitSite(env: Env, fleet: string, i: { name: string; project: string }): Promise<boolean> {
   const row = await names(env, fleet).first<{ label: string }>("SELECT label FROM sites WHERE name = ?", i.name);
   const s = row && (await (await env.FILES.get(siteKey(row.label)))?.json<Site>());
   if (!row || !s?.git || s.project !== i.project) return false;
-  await env.FILES.delete(siteKey(row.label));
-  await base(env, s, row.label).wipe();
-  await names(env, fleet).run("DELETE FROM sites WHERE name = ?", i.name);
+  await erase(env, fleet, i.name, row.label);
   return true;
 }
 
@@ -432,9 +443,7 @@ export const sites: Module = {
 
     handle(siteRemove, async (i, ctx) => {
       const label = await owned(ctx, i.name, !i.name.startsWith(DOCS_SITE));
-      await ctx.env.FILES.delete(siteKey(label));
-      await base(ctx.env, ctx, label).wipe();
-      await names(ctx.env, ctx.fleet).run("DELETE FROM sites WHERE name = ?", i.name);
+      await erase(ctx.env, ctx.fleet, i.name, label);
       await changed(ctx, NAME);
       ctx.log.info("сайт удалён", { site: i.name, label, from: ctx.who.addr });
       return { removed: true };

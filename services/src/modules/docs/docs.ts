@@ -17,11 +17,11 @@ import {
 import { log, type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { cited as wordAt, FIXED_HINT, line as history } from "../analytics/contract.ts";
-import { ensure, on } from "../clock/contract.ts";
+import { drop, ensure, on } from "../clock/contract.ts";
 import { dictionary, event, events, raise, worked } from "../work/contract.ts";
 import { projectFor } from "../../project.ts";
 import { read } from "../files/contract.ts";
-import { dropPage, placePage, siteAt } from "../sites/contract.ts";
+import { dropDocsSite, dropPage, placePage, siteAt } from "../sites/contract.ts";
 import { headOf, MARK, notesOf, type Page, type PagePart, readPage, restOf, same, titleOf } from "./page.ts";
 
 const NAME = "docs";
@@ -285,6 +285,13 @@ const stale = (doc: string, last: number, base?: number) =>
 
 export const docs: Module = {
   name: NAME,
+  // проект убран: реестр, журнал и версии — объект записей проекта целиком; срок очереди на слово и сайт записей проекта — тоже.
+  // Файлы версий в общем хранилище лежат по отпечатку и могут держать версии других проектов: их не трогаем
+  async gone(env, _w, fleet, project) {
+    await drop(env, fleet, { id: `${QUEUE}/${project}` });
+    await dropDocsSite(env, fleet, project);
+    await db(env, fleet, project).wipe();
+  },
   handlers: [
     handle(docList, async (i, ctx) => {
       const { project, kinds, places, d } = await open(ctx, i.project);

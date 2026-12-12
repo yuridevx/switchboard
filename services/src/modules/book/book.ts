@@ -185,6 +185,11 @@ onApply(async (ctx, project, def, from) => {
 
 export const book: Module = {
   name: NAME,
+  // проект убран: снимки чисел — объект записей проекта целиком; правила часов — проходы мер
+  async gone(env, _w, fleet, project) {
+    await drop(env, fleet, { prefix: timerBase(project) });
+    await db(env, fleet, project).wipe();
+  },
   handlers: [
     handle(bookGet, async (i, ctx) => {
       const project = (await projectFor(ctx, i.project)).id;

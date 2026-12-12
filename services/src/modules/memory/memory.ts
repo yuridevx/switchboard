@@ -14,7 +14,7 @@ import { type Bound, changed, type Ctx, type Env, handle, type Module, type Outs
 import { relay } from "../../machine.ts";
 import { member, projects } from "../../project.ts";
 import { records } from "../../records.ts";
-import { ensure, on } from "../clock/contract.ts";
+import { drop, ensure, on } from "../clock/contract.ts";
 import { worked } from "../factory/contract.ts";
 import { dropGitSite, gitSite } from "../sites/contract.ts";
 import { event, raise } from "../work/contract.ts";
@@ -95,6 +95,10 @@ on(QUEUE, async (env, fleet, input, w) => {
 
 export const memory: Module = {
   name: NAME,
+  // проект убран: своя запись о нём одна — срок очереди на слово; текст проекта живёт в git и здесь не хранится
+  async gone(env, _w, fleet, project) {
+    await drop(env, fleet, { id: `${QUEUE}/${project}` });
+  },
   handlers: [
     handle(memoryPushed, async (i, ctx) => {
       const { env, fleet, trace } = ctx, w = outside(ctx), now = Date.now(), project = i.project;
