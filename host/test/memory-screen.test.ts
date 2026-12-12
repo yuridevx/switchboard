@@ -76,7 +76,7 @@ beforeAll(() => {
   sh(root, ["clone", "-q", remote, seed]);
   c = {
     start: commit("seed", "начало", { "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."), "site/memory/ports.md": PORTS, "site/memory/ui/plan.md": PLAN, "site/memory/old.md": record("old", [], "Старое.") }),
-    word: commit("design@laptop", `design@laptop: ports\n\nСлово человека: ${YURI}\n> порт стенда теперь 8800`, { "site/memory/ports.md": PORT_8800 }),
+    word: commit("design@laptop", `design@laptop: ports\n\nСлово человека: ${YURI}\n> порт стенда теперь 8800\nСказано: lead@laptop, сообщение m-7`, { "site/memory/ports.md": PORT_8800 }),
     offer: commit("a@laptop", "a@laptop: ports", { "site/memory/ports.md": OFFERED }),
     broken: commit("check@laptop", "check@laptop: ports", { "site/memory/ports.md": BROKEN }),
     gone: commit("a@laptop", "a@laptop: old", { "site/memory/old.md": null }),
@@ -140,7 +140,7 @@ describe("машина читает память проекта из клона"
     const { parts } = await ask(st, "memory.book");
     const at = (commit: string) => Number(sh(remote, ["log", "-1", "--format=%at", commit])) * 1000;
     // слова секции последним менял коммит со словом человека: строка «нарушена» после него слов не меняет
-    expect(parts[0].src).toEqual({ who: YURI, at: at(c.word), words: "порт стенда теперь 8800", session: "design@laptop" });
+    expect(parts[0].src).toEqual({ who: YURI, at: at(c.word), words: "порт стенда теперь 8800", said: { session: "lead@laptop", id: "m-7" }, session: "design@laptop" });
     expect(parts[1].src).toEqual({ who: "a@laptop", at: at(c.offer), session: "a@laptop" });
     expect(parts[2].src).toEqual({ who: "seed", at: at(c.start) });
   });
@@ -165,7 +165,7 @@ describe("машина читает память проекта из клона"
       ["yes", YURI, "ports#port", "Порт стенда"],
       ["drew", "seed", null, "начало"],
     ]);
-    expect(log[2]).toMatchObject({ id: `${c.word}:ports#port:yes`, doc: "ports", words: "порт стенда теперь 8800", session: "design@laptop" });
+    expect(log[2]).toMatchObject({ id: `${c.word}:ports#port:yes`, doc: "ports", words: "порт стенда теперь 8800", said: { session: "lead@laptop", id: "m-7" }, session: "design@laptop" });
     expect(log[0].words).toBeUndefined();
   });
 

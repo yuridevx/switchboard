@@ -291,8 +291,9 @@ describe("судья записи: кто вправе писать и слов�
     expect(await st.request("memory.word", { to: a.cs }, a.cs)).toMatchObject({ ok: true, result: { who: "~yuri@example.com", words: WORDS } });
     await written(a, "sent");
     expect(inBranch("site/memory/ports.md")).toContain("порт 9000");
-    expect(sh(remote, "log", "-1", "--format=%B", "main").trim()).toBe(`${a.cs}: ports\n\nСлово человека: ~yuri@example.com\n> Порт стенда теперь 9000.\n> Поправь закреплённое.`);
-    expect(st.services.of("memory.pushed")[0]).toMatchObject({ word: { who: "~yuri@example.com", words: WORDS }, fixed: [{ path: "site/memory/ports.md", name: "port", title: "Порт стенда" }] });
+    // коммит называет и разговор, где слово сказано: эта сессия и номер его сообщения в её разговоре
+    expect(sh(remote, "log", "-1", "--format=%B", "main").trim()).toMatch(new RegExp(`^${a.cs}: ports\n\nСлово человека: ~yuri@example\\.com\n> Порт стенда теперь 9000\\.\n> Поправь закреплённое\\.\nСказано: ${a.cs}, сообщение \\S+$`));
+    expect(st.services.of("memory.pushed")[0]).toMatchObject({ word: { who: "~yuri@example.com", words: WORDS, at: { session: a.cs, id: expect.any(String) } }, fixed: [{ path: "site/memory/ports.md", name: "port", title: "Порт стенда" }] });
     expect(a.letters()).toHaveLength(1);
   });
 
@@ -332,7 +333,7 @@ describe("судья записи: кто вправе писать и слов�
     // слово принято до правки: запись закреплённого идёт с ним с первого раза
     a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
     await written(a, "sent");
-    expect(sh(remote, "log", "-1", "--format=%B", "main")).toContain("Слово человека: ~yuri@example.com\n> Да, порт 9000.");
+    expect(sh(remote, "log", "-1", "--format=%B", "main")).toContain("Слово человека: ~yuri@example.com\n> Да, порт 9000.\nСказано: lead@desk, сообщение m-7");
     // чужая сессия слова за неё не называет
     expect(await st.request("memory.word", { to: a.cs }, "other@laptop")).toMatchObject({ ok: false, error: "not_self" });
   });

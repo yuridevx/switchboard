@@ -8,8 +8,8 @@ import { Repo } from "./services.ts";
  *  только от него — он сверил участие в проекте. */
 export const MEMORY = ".memory";
 
-/** Принятое слово человека: кто сказал и его слова дословно. */
-export const Said = z.object({ who: z.string(), words: z.string() });
+/** Принятое слово человека: кто сказал, его слова дословно и где они сказаны — сессия и номер его сообщения в её разговоре. */
+export const Said = z.object({ who: z.string(), words: z.string(), at: WordAt.optional() });
 export type Said = z.infer<typeof Said>;
 
 /** Следующая запись памяти в этом ходе идёт по слову человека. Без ссылки — его сообщение взято в идущий ход (сверяет машина);

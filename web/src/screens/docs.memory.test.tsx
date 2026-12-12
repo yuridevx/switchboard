@@ -102,6 +102,19 @@ describe("два реестра — одним списком", () => {
     expect(called(spy, projectBook)).toEqual([]);
   });
 
+  // чьё: закреплённая секция «слово по ссылке на сообщение»: «в журнале остаются слова дословно и разговор, в котором человек их сказал»
+  it("строка журнала со словом человека ведёт в разговор, где слово сказано, а не в разговор пишущей сессии", async () => {
+    const real = apiModule.api.call.bind(apiModule.api) as (def: unknown, input: unknown) => Promise<any>;
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => {
+      const got = await real(def, input);
+      const line = { id: "c1:d-memory#word-is-commit:yes", at: 1, doc: "d-memory", part: "d-memory#word-is-commit", who: "~yuri@example.com", what: "yes", text: "Слово — коммит", words: "да", session: "deploy@server", said: { session: "docs@laptop", id: "m-7" } };
+      return def === projectLog ? { ...got, log: [line] } : got;
+    }) as never);
+    app("/docs/sb/page/d-memory");
+    fireEvent.click(await screen.findByRole("tab", { name: "Связи и журнал" }));
+    await waitFor(() => expect(one(".jrow .gwhere[data-talk]")?.dataset.talk).toBe("docs@laptop"));
+  });
+
   it("3 · «Да» секции на странице записи из git — запрос слова памяти, документа — doc.say; после «Да» рамка страницы перечитана и секция закреплена", async () => {
     // чьё: тикет шага и заметка приёмки — части записи лежат в разметке страницы: свежей её делает перезагрузка рамки по коммиту записи
     const spy = vi.spyOn(apiModule.api, "call");

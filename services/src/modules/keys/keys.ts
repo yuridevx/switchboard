@@ -326,14 +326,20 @@ export async function setPaid(env: Env, fleet: string, w: Pick<Outside, "platfor
 }
 
 /** Тариф ресурса — одна запись на флот: её зовут и ручная правка ключа (keys.set), и сосед — план подписок со счётом. null — тариф снят.
- *  Тариф есть только у аккаунта Claude. Машинам и страницам — кадр, если запись сменилась. */
+ *  Тариф есть только у аккаунта Claude. Машинам и страницам — кадр, если запись сменилась.
+ *  Тариф сменился на другой — счётчики окон у нового свои: записанные числа — прежнего тарифа, они сняты (выбрано 0, час сброса прежний —
+ *  сетка сбросов у тарифов общая), и закрытый аккаунт снова в выборе; настоящие числа назовёт его первый ответ. Замер машины, снятый до смены,
+ *  после неё не записывается: час записи окна — час смены. */
 export async function setTier(env: Env, fleet: string, w: Pick<Outside, "platform">, name: string, tier: Tier | null): Promise<void> {
   const d = db(env, fleet);
   const s = await d.first<Stored>(`${SELECT} WHERE keys.provider = ? AND keys.name = ?`, CLAUDE, name);
   if (!s) throw new Refusal("not_found", `аккаунта Claude ${name} у флота нет: тариф есть только у него`);
   const { tier: was, ...rest } = optsOf(s);
   if ((was ?? null) === tier) return;
-  await d.run("INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...rest, ...(tier ? { tier } : {}) } satisfies Opts));
+  await d.batch([
+    ["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...rest, ...(tier ? { tier } : {}) } satisfies Opts)],
+    ...(was && tier ? [["UPDATE windows SET used = 0, over = 0, at = ? WHERE name = ?", Date.now(), name] satisfies Op] : []),
+  ]);
   await told({ platform: w.platform, fleet });
 }
 
