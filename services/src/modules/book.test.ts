@@ -185,6 +185,21 @@ describe("книга метрик", () => {
     expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done" });
   });
 
+  // чьё: закреплённое «Дизайн — дело с пунктами»: «дело закрыто: у каждого куска исход и мера дизайна — „да“»; находка сверки прода 12 дек.
+  it("дело с числом и куском в ссылках: число в цели, кусок открыт — дело открыто; кусок закрыт — следующий снимок закрывает дело", async () => {
+    const { s, base } = await shop();
+    base.answer = () => rows([5, 10, 2]);
+    await apply(s);
+    const post = async (title: string, links: string[]) => ((await s.ask("board.do", { do: "post", project: "site", board: "perf", title, links })).result as { id: string }).id;
+    const piece = await post("Кусок: уворот у двери", []), job = await post("Дело: выживаемость на арене", ["number:deaths", piece]);
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    expect((await ticket(s, job)).state).toBe("free");
+    expect((await s.ask("board.do", { do: "close", ticket: piece, outcome: "dropped", line: "владелец: не делаем" })).ok).toBe(true);
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    expect(await ticket(s, job)).toMatchObject({ state: "closed", outcome: "done", fact: "число в цели: Смертей в час — 5 при цели ≤ 7.7 в час" });
+  });
+
   it("цель числа сменили в определении: в открытом тикете числа строка «цель сменена», этот проход его не закрывает", async () => {
     const { s, base, file } = await shop();
     base.answer = () => rows([8.6, 43, 5]);
