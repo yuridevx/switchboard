@@ -434,3 +434,24 @@ it("тексты на коммите: путь-папка и путь, кото�
   const at = remoteTip();
   expect(await texts(a, [`${at}:memory`, `${at}:${NOTE}`, `${at}:нет/такого.md`, `${at}:CLAUDE.md`])).toEqual([undefined, PORTS, undefined, "Инструкции проекта\n"]);
 });
+
+// чьё: находка проверки памяти (тикет pmx6r0757-w182): удаление, не записанное до чужой правки, пропадало молча
+it("удаление против чужой правки: получение файл в копию не возвращает, запись называет его несведённым; убран снова — удаление уходит в ветку", async () => {
+  rmSync(join(a.dir, NOTE));
+  put(b, NOTE, PORTS.replace("8080", "9090"));
+  expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
+  // git под копией не сводит: незаписанное удаление — такая же правка шага, как текст
+  const got = await receive(a);
+  expect(got.why).toBeUndefined();
+  expect(got.at).not.toBe(remoteTip());
+  expect(existsSync(join(a.dir, NOTE))).toBe(false);
+  // запись шага сводит: одна сторона запись убрала, другая поправила — отказ называет файл и оба выхода, меток в файле нет
+  const first = await write(a, { message: () => "запись a", judge: yes });
+  expect(first).toMatchObject({ state: "conflict", files: [NOTE] });
+  expect((first as { why: string }).why).toContain(`убрана одной стороной и поправлена другой: ${NOTE}`);
+  expect(get(a, NOTE)).toContain("9090");
+  // автор подтвердил удаление — оно в ветке
+  rmSync(join(a.dir, NOTE));
+  expect((await write(a, { message: () => "запись a", judge: yes })).state).toBe("sent");
+  expect(() => remoteFile(NOTE)).toThrow();
+});
