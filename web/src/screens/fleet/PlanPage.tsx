@@ -119,7 +119,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
           /** ориентир суммы шага «10x» — прошлый платёж за 10x; счёт 5x цену повышения не называет */
           const sum = sumOf(p);
           return (
-            <div key={c.name} className={`cal-row${sel?.account === c.name ? " sel" : ""}`} data-account={c.name} data-kind={c.kind}>
+            <div key={c.name} className={`cal-row${c.ok ? "" : " bad"}${sel?.account === c.name ? " sel" : ""}`} data-account={c.name} data-kind={c.kind} title={c.ok ? undefined : c.why}>
               <span className="cal-name">
                 <span className="cal-who">
                   <KindIcon c={c} />
@@ -203,7 +203,7 @@ export function PlanPage({ cols, plans, admin, scale, shift, onView, onPaid, onB
 }) {
   const { from, to } = spanOf(scale, shift);
   // все ресурсы одним списком, без групп; порядок строк — от службы
-  const rows = cols.filter((c) => c.ok).map((c) => ({ c, p: plans.find((p) => p.account === c.name) }));
+  const rows = cols.map((c) => ({ c, p: plans.find((p) => p.account === c.name) }));
   return (
     <div className="card planpage" data-card="plan">
       <div className="cp-head">
