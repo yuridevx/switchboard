@@ -514,6 +514,8 @@ describe("мастерская: будильники роли", () => {
   it("проверка с расписанием: «рано» — ни строки, ни побудки, тикет ждёт её; «нет» после «рано» — круг и одна побудка; «нет» за «нет» — молча; «да» закрывает с фактом проверки", async () => {
     const { s } = await shop({ ...DEF, checks: { held: { title: "беда держит", at: "@laptop", run: "node tools/held.mjs {id} {holder}", for: "60s", every: "10m" } } });
     expect((await apply(s)).ok).toBe(true);
+    const CH = "https://ch.fleet:8443/";
+    s.env.CH_URL = CH;
     let code = 75, out = "12 минут из 30\n";
     const answer = s.state.answer;
     s.state.answer = (f) => (f.type === "shell.run" ? ok(f.id!, { state: code ? "failed" : "done", code, out }) : answer ? answer(f) : null);
@@ -541,6 +543,9 @@ describe("мастерская: будильники роли", () => {
     await pass(75, "3 минуты из 30\n");
     await pass(1, "0,95 → 0,93\n");
     expect((await texts()).at(-1)).toBe("круг 2 не держит: 0,95 → 0,93");
+    // круг — событие истории флота: по нему готовая мера считает правки, которые «не держат»
+    const rounds = s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"kind":"round"')).map((n) => JSON.parse(String(n.init!.body)) as { msg: string; data: string });
+    expect(rounds.map((r) => [r.msg, JSON.parse(r.data)])).toEqual([1, 2].map((round) => ["ticket", expect.objectContaining({ ticket: id, project: "site", check: "held", round, state: "taken" })]));
     wakes(s);
     // рано → да: закрыт «сделано», факт — проверка и первая строка её вывода; закрытый тикет больше не спрашивают
     await pass(75, "5 минут из 30\n");

@@ -486,7 +486,7 @@ describe("книга метрик: числа — условия побудки 
       const r = await apply(s);
       return r.ok ? "ok" : `${r.error}: ${r.why}`;
     };
-    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: urgent-free, take-time, stale-taken, fact-done, dup-caught, empty-wakes, free-age");
+    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: urgent-free, take-time, stale-taken, fact-done, dup-caught, empty-wakes, fix-held, self-closed, given, free-age");
     expect(await bad({ ...urgent, query: "numbers/deaths.sql" })).toMatch(/у числа одна мера/);
     const { from: _f, measure: _m, ...rest } = urgent;
     expect(await bad({ ...rest, check: { at: "@laptop", run: "true", for: "30s" } })).toMatch(/numbers\.urgent-free\.params: параметры — у меры-запроса/);
