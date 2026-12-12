@@ -252,6 +252,27 @@ describe("мастерская: будильники роли", () => {
     expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).toMatchObject({ ok: true, result: { to: "coder-2@laptop" } });
   });
 
+  // чьё: дизайн «сдача и закрытие сессии», секция «Сессия с человеком» (слово владельца 12 дек.), эталон 4
+  it("эталон 4 · у роли два работника, один с человеком: стук и такт будят второго, первого не трогают; оба с человеком — роль ждёт, стук — отказ со словом «человек»; панель называет, кто с ним", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const withHuman = (callsign: string, human?: string) => void (s.state.sessions = s.state.sessions.map((r) => (r.callsign === callsign ? { ...r, spec: { ...r.spec, human } } : r)));
+    withHuman("coder@laptop", HUMAN);
+    wakes(s);
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).toMatchObject({ ok: true, result: { to: "coder-2@laptop" } });
+    await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    expect([...new Set(wakes(s).map((x) => x.to))]).toEqual(["coder-2@laptop"]);
+    const panel = ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; human?: string }[] }).workers;
+    expect(panel.filter((r) => r.human).map((r) => [r.callsign, r.human])).toEqual([["coder@laptop", HUMAN]]);
+    // оба работника с человеком: побудок нет, стук называет причину
+    withHuman("coder-2@laptop", HUMAN);
+    const knock = await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть ещё работа" });
+    expect(refused(knock)).toBe("not_woken");
+    expect(JSON.stringify(knock)).toContain("работает человек");
+    expect(wakes(s)).toEqual([]);
+  });
+
   it("четыре источника будят работника: такт, адрес с секретом, запрос на слияние и стук — побудка одной формы; «сделано» держателя — с фактом «запрос слит»", async () => {
     const { s } = await shop();
     expect((await apply(s)).ok).toBe(true);

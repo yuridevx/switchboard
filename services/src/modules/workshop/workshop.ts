@@ -465,11 +465,14 @@ function workerOf(project: string, def: WorkshopDef, sessions: SessionRow[], row
   const role = roleOf(def.roles, row.callsign);
   return role ? workersOf(project, role, def.roles[role]!, sessions).find((x) => x.callsign === row.callsign) : { name: sessionName(row.callsign), callsign: row.callsign, at: `@${machineOf(row.callsign)}`, row };
 }
-/** Свободен — ход не идёт: такого будят первым. */
-const free = (x: Worker) => x.row?.state === "idle";
-/** Кого будить событием роли: свободного; все заняты — первого живого: побудка дождётся конца его хода; сессий нет — первого, чей позывной
- *  не занят чужой сессией: машина его откроет. */
-const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => x.row && x.row.state !== "failed" && x.row.state !== "stopped") ?? workers.find((x) => !x.taken) ?? workers[0]!;
+/** С работником говорит человек (отметка записи сессии): он занят, пока человек не скажет «дальше сама», — побудки идут мимо него. */
+const withHuman = (x: Worker) => !!x.row?.spec?.human;
+/** Свободен — ход не идёт и человек с ним не работает: такого будят первым. */
+const free = (x: Worker) => x.row?.state === "idle" && !withHuman(x);
+const alive = (x: Worker) => !!x.row && x.row.state !== "failed" && x.row.state !== "stopped";
+/** Кого будить событием роли: свободного; все заняты — первого живого без человека: побудка дождётся конца его хода; все живые с
+ *  человеком — роль ждёт его слова; сессий нет — первого, чей позывной не занят чужой сессией: машина его откроет. */
+const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => alive(x) && !withHuman(x)) ?? workers.find(alive) ?? workers.find((x) => !x.taken) ?? workers[0]!;
 /** Работники роли от держащего меньше тикетов: побудку получает менее занятый; при равенстве порядок прежний — по именам. */
 async function byLoad(d: Db, workers: Worker[]): Promise<Worker[]> {
   const held = new Map((await d.all<{ holder: string; c: number }>("SELECT holder, count(*) AS c FROM tickets WHERE state = 'taken' GROUP BY holder")).map((x) => [x.holder, x.c]));
@@ -717,6 +720,8 @@ type Roused = { to?: string; failed?: string };
 /** Сводка одному: событие, числа условий роли вне цели и новое на досках роли (boards) и новые строки его тикетов. Сказать нечего —
  *  побудки нет. Ответ — кого разбудили. */
 async function tell(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, me: Worker, o: { source: string; events: string[]; boards: boolean; trace: string }): Promise<Roused> {
+  // с работником человек: побудки нет, заявка не взята — его строки услышит побудка после слов «дальше сама»
+  if (withHuman(me)) return { failed: `с ${me.callsign} работает человек (${me.row!.spec!.human}): побудки ждут его слова «дальше сама» — напиши в тикет` };
   const d = db(env, fleet, project);
   for (let n = 0; n < CLAIM_TRIES; n++) {
     const news = await digest(d, project, def, me, o.boards);
@@ -1384,7 +1389,7 @@ export const workshop: Module = {
       const held = await d.all<Row & { links: string }>(`SELECT ${ROW}, links FROM tickets WHERE state = 'taken' ORDER BY urgent DESC, since, n`);
       const waits = await waiting(d, project, def, held);
       const row = (s: SessionRow, role?: string): PanelRow => ({
-        ...(role ? { role } : {}), callsign: s.callsign, state: s.state, ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(s.last ? { last: s.last } : {}),
+        ...(role ? { role } : {}), callsign: s.callsign, state: s.state, ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(s.last ? { last: s.last } : {}), ...(s.spec?.human ? { human: s.spec.human } : {}),
         tickets: held.filter((t) => t.holder === s.serial).map((t) => ({ ...rowOf(project, t, sessions), waits: waits.get(t.n)! })),
       });
       // строка на работника роли; у роли без единой сессии — строка «сессии нет»: одна роль, без позывного

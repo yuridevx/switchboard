@@ -596,7 +596,7 @@ describe("дать работу сессии", () => {
   });
 
   // эталон 23 — чьё: слово пользователя — пост говорит с человеком и берёт тикеты (действующий эталон)
-  it("23 · ход с человеком не трогаем: тикет в работе, ход взял сообщение человека — напоминания нет; следующий ход не человека — напоминание", async () => {
+  it("23 · ход с человеком не трогаем: тикет в работе, ход взял сообщение человека — напоминания нет; человек сказал «дальше сама», отметка снята — напоминание", async () => {
     st = await stand({ modules: [chat(), work()] });
     const { proc } = await post(st, "cto");
     ticketsAre(st, { id: "site-7", state: "work", session: "cto@laptop" }, { id: "site-8", state: "work", session: "cto@laptop" });
@@ -607,9 +607,11 @@ describe("дать работу сессии", () => {
     await st.request("message", { to: "cto@laptop", text: "что с шапкой?" }, PULT);
     await until(() => proc.inputs.length === 2, "сообщение человека");
     await take(proc);
+    await until(() => !!st!.kernel.sessions.get("cto@laptop")!.rec.spec.human, "отметка «с человеком» стоит");
     expect(reminded(await proc.point("Stop", { stop_hook_active: false }))).toHaveLength(0);
     await st.turn("cto@laptop");
-    // следующий ход начал тикет, а не человек
+    // сессия сняла отметку по слову человека: следующий ход — рабочий
+    expect(await st.request("session.update", { to: "cto@laptop", patch: { human: null } }, "cto@laptop")).toMatchObject({ ok: true });
     await give(st, "cto", "site-8");
     await until(() => proc.inputs.length === 3, "второй тикет");
     await take(proc);
@@ -634,7 +636,7 @@ describe("дать работу сессии", () => {
   });
 
   // эталон 25 — чьё: код — фон и повтор и раньше отсеивались до вопроса тикету
-  it("25 · своё — без вопроса службам: при фоне, при побудке и на ходе человека запроса ticket.list нет; на обычном ходе — есть", async () => {
+  it("25 · своё — без вопроса службам: при фоне, при побудке и у сессии с человеком запроса ticket.list нет; на обычном ходе — есть", async () => {
     st = await stand({ modules: [chat(), work()] });
     const { proc } = await post(st, "cto");
     ticketsAre(st, { id: "site-7", state: "work", session: "cto@laptop" });
@@ -649,10 +651,12 @@ describe("дать работу сессии", () => {
     await st.request("message", { to: "cto@laptop", text: "что с шапкой?" }, PULT);
     await until(() => proc.inputs.length === 2, "сообщение человека");
     await take(proc);
+    await until(() => !!st!.kernel.sessions.get("cto@laptop")!.rec.spec.human, "отметка «с человеком» стоит");
     await proc.point("Stop", { stop_hook_active: false });
     expect(asked()).toBe(0);
     await st.turn("cto@laptop");
-    // ход начал тикет, фона и побудки нет — вопрос службам
+    expect(await st.request("session.update", { to: "cto@laptop", patch: { human: null } }, "cto@laptop")).toMatchObject({ ok: true });
+    // отметка снята, фона и побудки нет — вопрос службам
     await give(st, "cto", "site-8");
     await until(() => proc.inputs.length === 3, "второй тикет");
     await take(proc);
@@ -704,12 +708,13 @@ describe("дать работу сессии", () => {
   });
 
   // эталон 27 — чьё: слово пользователя — пост говорит с человеком и берёт тикеты: ход с человеком не трогают
-  it("27 · разговор с человеком граница не трогает: ни «/clear», ни «/compact»; после хода не человека — «/clear»; только что открытой сессии «/clear» нет", async () => {
+  it("27 · разговор с человеком граница не трогает: ни «/clear», ни «/compact»; отметка снята — «/clear»; только что открытой сессии «/clear» нет", async () => {
     st = await paired();
     const { proc } = await st.open("site", { key: "claude", model: FABLE });
     await st.request("message", { to: "site@laptop", text: "посмотри шапку" }, PULT);
     await until(() => proc.inputs.length === 1, "сообщение человека");
     await st.turn("site@laptop", [answer(212_000)]);
+    await until(() => !!st!.kernel.sessions.get("site@laptop")!.rec.spec.human, "отметка «с человеком» стоит");
     await give(st, "site", "site-1", { clear: true });
     await until(() => proc.inputs.length === 2, "тикет");
     expect(inputsFrom(proc, 1)).toMatchObject([{ text: expect.stringContaining('ticket="site-1"') }]);
@@ -717,8 +722,9 @@ describe("дать работу сессии", () => {
     await give(st, "site", "site-2");
     await until(() => proc.inputs.length === 3, "второй тикет");
     expect(inputsFrom(proc, 2)).toMatchObject([{ text: expect.stringContaining('ticket="site-2"') }]);
-    // ход начал тикет: следующая граница — как обычно
+    // человек сказал «дальше сама», сессия сняла отметку: следующая граница — как обычно
     await st.turn("site@laptop");
+    expect(await st.request("session.update", { to: "site@laptop", patch: { human: null } }, "site@laptop")).toMatchObject({ ok: true });
     await give(st, "site", "site-3", { clear: true });
     await until(() => proc.inputs.length === 5, "очистка и тикет");
     expect(inputsFrom(proc, 3)).toMatchObject([{ text: "/clear" }, { text: expect.stringContaining('ticket="site-3"') }]);

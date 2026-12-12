@@ -386,8 +386,9 @@ describe("движок agy", () => {
       agy.end("end_turn", { inputTokens: 212_000, outputTokens: 2 });
       await until(() => st!.talk().filter((r) => r.kind === "end").length === n && row().state === "idle", `ход ${ticket} кончился`);
     };
-    // первый тикет — после хода человека: границу не трогают; дальше ходы ведут тикеты
+    // первый тикет — сессия с человеком: границу не трогают; человек сказал «дальше сама», сессия сняла отметку — дальше ходы ведут тикеты
     await worked("site-0", 2);
+    expect((await st!.request("session.update", { to: CS, patch: { human: null } }, CS)).ok).toBe(true);
     await worked("site-1", 3, { clear: true });
     await worked("site-2", 4);
     const texts = agy.prompts.map((p) => JSON.stringify(p.prompt));

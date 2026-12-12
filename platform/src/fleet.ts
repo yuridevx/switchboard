@@ -20,13 +20,13 @@ const machineRow = (m: MachineRec): MachineRow => ({
   ...(m.kind ? { kind: m.kind } : {}),
 });
 
-/** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, родитель, проект, чем занята, её фраза «сейчас», ждущий вопрос. */
+/** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, родитель, проект, чем занята, её фраза «сейчас», кто из людей с ней, ждущий вопрос. */
 function brief(s: SessionRow): SessionBrief {
-  const { cwd, key, model, parent, project } = s.spec ?? ({} as SessionRow["spec"]);
+  const { cwd, key, model, parent, project, human } = s.spec ?? ({} as SessionRow["spec"]);
   const title = s.title ?? s.spec?.title;
   return {
     callsign: s.callsign, state: s.state, ...(title ? { title } : {}), cwd, ...(key ? { key } : {}), ...(model ? { model } : {}), ...(parent ? { parent } : {}), ...(project ? { project } : {}),
-    ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
+    ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(human ? { human } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
   };
 }
 

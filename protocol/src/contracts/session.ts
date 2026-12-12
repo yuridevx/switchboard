@@ -47,13 +47,16 @@ export const Spec = z.object({
   memory: z.boolean().optional(),
   /** сохранять точки в архив */
   backup: z.boolean().optional(),
+  /** с сессией работает человек: кто. Ставит машина по его сообщению; снимает сама сессия по его слову «дальше сама» — patch { human: null }.
+   *  Сообщения других сессий поле не трогают. Пока оно стоит, роль мастерской эту сессию не будит */
+  human: Person.optional(),
 });
 export type Spec = z.infer<typeof Spec>;
 export const SpecPatch = Spec.partial().omit({ name: true });
 export type SpecPatch = z.infer<typeof SpecPatch>;
 /** Правка документа запросом session.update: null — снять поле; одна форма на весь документ. */
 const drop = <T extends z.ZodType>(t: T) => t.nullable().optional();
-export const SpecEdit = SpecPatch.extend({ wing: drop(Callsign), parent: drop(Callsign), project: drop(z.string()), style: drop(z.string()), title: drop(z.string()) });
+export const SpecEdit = SpecPatch.extend({ wing: drop(Callsign), parent: drop(Callsign), project: drop(z.string()), style: drop(z.string()), title: drop(z.string()), human: drop(Person) });
 export type SpecEdit = z.infer<typeof SpecEdit>;
 
 /** Вопрос сессии человеку: живёт в строке сессии, пока не отвечен. */
@@ -186,7 +189,7 @@ export const sessionOpen = request("session.open", {
 
 export const sessionUpdate = request("session.update", {
   owner: "host", target: "session",
-  tool: "Изменить документ сессии. Бери, чтобы сменить модель, режим или проект сессии или открыть себе ведомого. patch — ключи для замены: key и model (провайдер и точное имя из keys_models, меняются вместе), effort, mode, fast, style, thinking, title, pieces, tags (теги проекта из его устава: закреплённое документов с этими тегами встанет в системный промпт, их строки — в индекс; меняются без перезапуска), memory (true — сессия работает на памяти проекта, папке в git, вместо кусочков и документов; false — на прежних; процесс перезапускается), project (номер из people_list), backup, cwd. null снимает поле: project: null — сессия без проекта, style: null — стиль по умолчанию, title: null — заголовок снова даёт сам разговор; wing: null — снять ведомого; parent: null — снять с сессии родителя: в списке она встаёт в корень проекта, итоги её ходов родителю больше не идут; pair: true — открыть ведомого <имя>-wing. Ответ: now — что подействовало сразу, later — что вступит в силу после хода, wing — позывной открытого ведомого.", example: {"to":"site@laptop","patch":{"effort":"high"}},
+  tool: "Изменить документ сессии. Бери, чтобы сменить модель, режим или проект сессии или открыть себе ведомого. patch — ключи для замены: key и model (провайдер и точное имя из keys_models, меняются вместе), effort, mode, fast, style, thinking, title, pieces, tags (теги проекта из его устава: закреплённое документов с этими тегами встанет в системный промпт, их строки — в индекс; меняются без перезапуска), memory (true — сессия работает на памяти проекта, папке в git, вместо кусочков и документов; false — на прежних; процесс перезапускается), project (номер из people_list), backup, cwd. null снимает поле: project: null — сессия без проекта, style: null — стиль по умолчанию, title: null — заголовок снова даёт сам разговор; wing: null — снять ведомого; parent: null — снять с сессии родителя: в списке она встаёт в корень проекта, итоги её ходов родителю больше не идут; human: null — человек сказал «дальше сама»: отметка «с человеком» снята (ставит её машина по его сообщению); pair: true — открыть ведомого <имя>-wing. Ответ: now — что подействовало сразу, later — что вступит в силу после хода, wing — позывной открытого ведомого.", example: {"to":"site@laptop","patch":{"effort":"high"}},
   input: z.object({ to: Callsign, patch: SpecEdit, pair: z.boolean().optional() }),
   /** now — что подействовало сразу; later — что вступит в силу после хода, с новым процессом */
   output: z.object({ now: z.array(z.string()), later: z.array(z.string()), wing: Callsign.optional() }).loose(),
