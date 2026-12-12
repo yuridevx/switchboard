@@ -125,6 +125,24 @@ describe("вложение — строка очереди ввода, кото�
     expect(inWords()).toEqual(["первое", "второе", "третье"]);
   });
 
+  // чьё: факт — разговор пробы на проде 12 дек. 2026: agy отдал модели первые 192 000 байт ввода, задача после памяти не дошла
+  it("agy: вложение длиннее ввода, который agy отдаёт модели, — слова сообщения уходят первыми, вложение за ними; в журнале строка agy.input_cut с числом байт", async () => {
+    await fleet();
+    const { s } = await st!.open("site", GEMINI);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "agy готов");
+    const big = memo("я".repeat(100_000));
+    attach("я".repeat(100_000));
+    await toldAgy("задача", 1);
+    const sent = st!.agy(CS).prompts[0]!.prompt as Array<{ type: string; text?: string; resource?: { uri: string; text: string } }>;
+    expect(sent.map((b) => b.type)).toEqual(["text", "resource"]);
+    expect(sent[0]!.text).toBe("задача");
+    expect(sent[1]!.resource!.uri).toBe("fleet://memory");
+    expect(sent[1]!.resource!.text === big).toBe(true);
+    const line = st!.journal().find((l) => l.msg === "agy.input_cut")!;
+    expect(line).toMatchObject({ level: "warn", callsign: CS });
+    expect(String(line.why)).toContain(`${Buffer.byteLength(big) + Buffer.byteLength("задача")} байт`);
+  });
+
   it("Claude Code: вложение, положенное посреди хода, уходит процессу сразу — на границе шага, без начала хода; со следующим сообщением второй раз не идёт", async () => {
     await fleet();
     const { s } = await st!.open("site", CLAUDE);
