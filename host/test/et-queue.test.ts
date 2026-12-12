@@ -407,6 +407,23 @@ describe("очередь сессии: отпечаток запуска", () =>
     expect(restarts(st)).toHaveLength(1);
   });
 
+  // чьё: закреплённая секция «Забытую сессию показывает число»: «ход кончен, фоновых работ нет» — мера читает это из истории флота
+  it("фоновые работы сессии — в журнале: первая началась — строка «began», последняя кончила — «ended»; вторая работа рядом строк не добавляет", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    const started = (id: string) => proc.send({ type: "system", subtype: "task_started", task_id: id, description: "разбор", task_type: "local_agent", is_backgrounded: true });
+    const done = (id: string) => proc.send({ type: "system", subtype: "task_notification", task_id: id, status: "completed", summary: "готово" });
+    started("b1");
+    started("b2");
+    await until(() => s.rec.tasks?.length === 2, "две работы идут");
+    done("b1");
+    await until(() => s.rec.tasks?.length === 1, "первая кончила");
+    expect(logged(st, "tasks").map((l) => [l.callsign, l.kind])).toEqual([[CS, "began"]]);
+    done("b2");
+    await until(() => !s.rec.tasks, "обе кончили");
+    expect(logged(st, "tasks").map((l) => l.kind)).toEqual(["began", "ended"]);
+  });
+
   // чьё: находки совета о выкладке на прод 11 дек. — три случая вокруг ступени ожидания ответа модели на итог фоновой работы
   it("«свободна» запоздала, агент кончил после итога хода: ступень после итога хода перезапуск не пускает — новый процесс после ответа модели", async () => {
     const st = keep(await stand());

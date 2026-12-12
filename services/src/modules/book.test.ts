@@ -591,6 +591,9 @@ it("готовая мера о стоящих сессиях одна: поро�
   for (const p of ["{hours:UInt32}", "{human:String}", "{workers:Array(String)}", "{fleet:String}", "{project:String}"]) expect(sql).toContain(p);
   expect(Object.keys(MEASURES).filter((k) => k.includes("session"))).toEqual(["idle-sessions"]);
   expect(sql).not.toMatch(/INTERVAL \d/);
+  // фон: сессия, чья последняя строка журнала Host о работах — «начались», стоящей не считается
+  expect(sql).toContain("msg = 'tasks'");
+  expect(sql).toContain("AND NOT busy");
 });
 
 it("готовые меры о правках — доля и оба счёта — читают один и тот же подзапрос «держит / не держит»", () => {

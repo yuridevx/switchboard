@@ -1438,8 +1438,8 @@ export const workshop: Module = {
         const have = workersOf(project, role, r, sessions).flatMap((x) => (x.row ? [row(x.row, role)] : []));
         return have.length ? have : [{ role, tickets: [] }];
       });
-      // сессия вне ролей видна, когда держит тикет: кто что делает, а не список сессий проекта
-      const others = sessions.filter((s) => !roleIn(def, project, s) && held.some((t) => t.holder === s.serial)).map((s) => row(s));
+      // сессия вне ролей видна, когда держит тикет или с ней работает человек: кто что делает, а не список сессий проекта
+      const others = sessions.filter((s) => !roleIn(def, project, s) && (s.spec?.human || held.some((t) => t.holder === s.serial))).map((s) => row(s));
       return { project, workers: [...workers, ...others] };
     }),
 
