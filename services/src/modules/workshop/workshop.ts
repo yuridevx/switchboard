@@ -836,6 +836,8 @@ on(CHECK, async (env, fleet, input, w) => {
     ]);
     if (!moved!.length) continue;
     await said(w, fleet, trace);
+    // круг — событие истории: по нему считается, сколько правок мера назвала «не держит»
+    await history(env, w, fleet, { msg: "ticket", kind: "round", who: WORKSHOP, text: line, data: { ticket: id, project, board: t.board, state: t.state, by: WORKSHOP, check, round: rounds, text, ...(t.holder ? { holder: t.holder } : {}), ...hot(t) } });
     await toHolder(env, w, fleet, project, def, { holder: t.holder, source: "check", events: [], sessions, trace });
   }
 });
