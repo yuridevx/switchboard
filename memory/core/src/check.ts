@@ -5,7 +5,7 @@
 // и текст без различий в пробелах: перерисовать рисунок, не меняя слов, автор может сам. В замок входят и «чем держится» секции,
 // и описание записи, закреплённой целиком: оно — её строка в индексе у всех сессий.
 import { layout } from "./layout.ts";
-import { type Entry, line } from "./message.ts";
+import type { Entry } from "./message.ts";
 import { type Note, recordNotes } from "./notes.ts";
 import { fixed, parse, type Section, sectionText, words } from "./record.ts";
 import { siteNotes } from "./site.ts";
@@ -141,7 +141,7 @@ export function check(w: Write): Verdict {
     const head = r.rec.head!;
     notes.push(...recordNotes(r.path, { ...r.rec, head }, {
       otherFixed: all.filter((x) => x.path !== r.path && !parse(x.text).head?.whole).flatMap((x) => fixed(x.text).map((s) => ({ path: x.path, s }))),
-      known, strange: w.tags ? head.tags.filter((t) => !w.tags!.includes(t)) : [], line: line({ path: r.path, head }),
+      known, strange: w.tags ? head.tags.filter((t) => !w.tags!.includes(t)) : [],
     }));
   }
   for (const e of touched) { const p = layout(e.path); if (p.kind === "site" && p.page) notes.push(...siteNotes(e.text, e.path)); }
