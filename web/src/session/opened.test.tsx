@@ -174,6 +174,19 @@ describe("модель субагента", () => {
     // ответ субагента модель сессии не меняет
     expect(answered.model).not.toBe("claude-opus-5-5");
   });
+  // чьё: дизайн «модель и усилие субагента», вариант А (слово владельца 12 дек.)
+  it("усилие субагента — ступеньками, только когда сессия назвала его в вызове: high — 3 из 5; не названо или незнакомое — ничего", () => {
+    rows(agent({ effort: "high" }));
+    const mark = document.querySelector<HTMLElement>(".tool .effortmark")!;
+    expect(mark.getAttribute("aria-label")).toBe("усилие высокое");
+    expect([mark.querySelectorAll("rect").length, mark.querySelectorAll("rect.on").length]).toEqual([5, 3]);
+    cleanup();
+    rows(agent({}));
+    expect(document.querySelector(".tool .effortmark")).toBeNull();
+    cleanup();
+    rows(agent({ effort: "огромное" }));
+    expect(document.querySelector(".tool .effortmark")).toBeNull();
+  });
   it("строка субагента в ленте называет модель значком и словом", () => {
     rows(agent({}, reply([use("g1", "Grep", "search", { query: "x" })], T, "a1", "claude-opus-5-5")));
     const mark = document.querySelector<HTMLElement>(".tool .modelmark")!;

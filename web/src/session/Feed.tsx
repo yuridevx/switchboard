@@ -16,7 +16,7 @@ import { fleetTool } from "@sb/protocol";
 import { answer, Attachment, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, showKind, SvgView } from "./html.tsx";
 import "./session.css";
-import { Lamp, STATE_WORD } from "../common.tsx";
+import { AgentEffort, Lamp, STATE_WORD } from "../common.tsx";
 import { talkHref } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { useFleet } from "../store/fleet.ts";
@@ -207,6 +207,7 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
           {stat && (stat.plus > 0 || stat.minus > 0) && <span className="stat-pm"><b className="plus">+{stat.plus}</b> <b className="minus">−{stat.minus}</b></span>}
           {kind && <span className="toolchip">{kind}</span>}
           {isAgent(tool) && <ModelIcon word model={agentModel(tool)} />}
+          {isAgent(tool) && <AgentEffort effort={tool.input?.effort} />}
           {steps > 0 && <span className="muted">{steps} {plural(steps, "шаг", "шага", "шагов")}</span>}
           {now && <span className="muted trunc">{now}</span>}
           {/* время и «в фон», «стоп» идущего субагента — в блоке «Идут сейчас»; в ленте они не повторяются */}

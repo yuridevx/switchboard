@@ -83,6 +83,7 @@
 .docval .n { display: none; font-variant-numeric: tabular-nums; }
 .effort rect { fill: var(--line); }
 .effort rect.on { fill: currentColor; }
+.effortmark { display: inline-flex; align-items: center; flex: none; color: var(--muted); margin-right: 6px; }
 .menu-face { display: inline-flex; align-items: center; gap: 8px; }
 .after-turn.brief { width: 6px; height: 6px; border-radius: 50%; background: var(--st-waiting); flex: none; }
 .docacts { display: flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
@@ -236,6 +237,10 @@ a.pcard-from:hover, a.pcard-from:focus-visible { color: var(--mantine-color-text
 .dock-in { container: dock / inline-size; }
 @container dock (max-width: 640px) { .run-n.steps { display: none; } }
 @container dock (max-width: 480px) { .run-main > .run-now { display: none; } }
+/* модель и усилие субагента: в широкой строке — рядом с плашкой типа, в узкой колонке и на телефоне — второй строкой под описанием */
+.run-who { display: inline-flex; align-items: center; flex: none; }
+.run-who:empty { display: none; }
+@container dock (max-width: 560px) { .run-main { flex-wrap: wrap; row-gap: 2px; } .run-who { order: 9; flex-basis: 100%; padding-left: 37px; } }
 @container dock (max-width: 600px) {
   .docvals { flex: 0 0 auto; }
   .docval, .ctxring, .cacheclock { padding-inline: 4px; }
