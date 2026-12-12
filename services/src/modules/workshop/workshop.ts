@@ -69,6 +69,9 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS tickets_board ON tickets (state, board)",
   "CREATE INDEX IF NOT EXISTS tickets_key ON tickets (key) WHERE key IS NOT NULL",
   "CREATE TABLE IF NOT EXISTS lines (n INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, text TEXT NOT NULL, sys INTEGER NOT NULL)",
+  // ключ машинного поста → его последний тикет: слияние переводит ключ на тикет, с которым слили. Ключа здесь нет — его держит колонка
+  // tickets.key последнего тикета с ним: так живут ключи, заведённые до этой таблицы
+  "CREATE TABLE IF NOT EXISTS keys (key TEXT PRIMARY KEY, n INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS lines_n ON lines (n)",
   // исход запроса на слияние из ссылки тикета: merged — слит, closed — закрыт без слияния. Запрос с исходом тикет больше не ждёт
   "CREATE TABLE IF NOT EXISTS facts (n INTEGER NOT NULL, link TEXT NOT NULL, word TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (n, link))",
@@ -304,17 +307,26 @@ type Fresh = { board: string; title: string; gist?: string; ready?: string; mach
 const COLS = "board, title, gist, ready, machine, links, state, urgent, by, since, moved, rev";
 const fresh = (f: Fresh, now: number) => [f.board, f.title, f.gist ?? "", f.ready ?? "", f.machine ?? "", JSON.stringify(f.links ?? []), f.urgent ? 1 : 0, f.by, now, now, newId("w")];
 
-/** Пост по ключу: открытый тикет ключа получает счёт и строку «повтор N», нового тикета нет; открытого нет — тикет заводится. Одна пачка.
+/** Тикет ключа — последний: по записи keys, а ключа без записи — по колонке тикета. Параметры — ключ дважды. */
+const KEY_OWNER = "n = COALESCE((SELECT n FROM keys WHERE key = ?), (SELECT max(n) FROM tickets WHERE key = ?))";
+const day = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+/** Пост по ключу: открытый тикет ключа получает счёт и строку «повтор N», нового тикета нет; открытого нет — тикет заводится, ключ
+ *  переходит к нему. Ключ помнит закрытое: новый тикет первой строкой называет прежний тикет ключа и его исход. Одна пачка.
  *  again — событие легло в открытый тикет. */
-async function keyed(d: Db, key: string, f: Fresh, now: number): Promise<{ t: Stored; again: boolean }> {
-  const open = "key = ? AND state <> 'closed'", more = f.machine ?? "", links = JSON.stringify(f.links ?? []);
+async function keyed(d: Db, project: string, key: string, f: Fresh, now: number): Promise<{ t: Stored; again: boolean }> {
+  const open = `${KEY_OWNER} AND state <> 'closed'`, more = f.machine ?? "", links = JSON.stringify(f.links ?? []);
+  const prev = await d.first<Pick<Stored, "n" | "state" | "outcome" | "moved" | "count">>(`SELECT n, state, outcome, moved, count FROM tickets WHERE ${KEY_OWNER}`, key, key);
+  const row = fresh(f, now), rev = row.at(-1) as string;
   const [again, made] = await d.batch([
     [`UPDATE tickets SET count = count + 1, machine = CASE WHEN ? = '' THEN machine WHEN machine = '' THEN ? ELSE machine || char(10) || ? END,
         links = CASE WHEN ? = '[]' THEN links ELSE (SELECT json_group_array(value) FROM (SELECT value FROM json_each(tickets.links) UNION SELECT value FROM json_each(?))) END,
-        moved = ?, rev = ? WHERE ${open} RETURNING *`, more, more, more, links, links, now, newId("w"), key],
-    [`INSERT INTO tickets (${COLS}, key) SELECT ?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM tickets WHERE ${open}) RETURNING *`, ...fresh(f, now), key, key],
-    [`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, 'повтор ' || count || ' — ' || ?, 1 FROM tickets WHERE ${open} AND count > 1`, now, f.by, f.line ?? f.title, key],
-    ...(f.line ? [[`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 0 FROM tickets WHERE ${open} AND count = 1`, now, f.by, f.line, key] as Op] : []),
+        moved = ?, rev = ? WHERE ${open} RETURNING *`, more, more, more, links, links, now, newId("w"), key, key],
+    [`INSERT INTO tickets (${COLS}, key) SELECT ?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM tickets WHERE ${open}) RETURNING *`, ...row, key, key, key],
+    ["INSERT INTO keys (key, n) SELECT ?, n FROM tickets WHERE rev = ? ON CONFLICT (key) DO UPDATE SET n = excluded.n", key, rev],
+    [`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, 'повтор ' || count || ' — ' || ?, 1 FROM tickets WHERE ${open} AND count > 1 AND rev <> ?`, now, f.by, f.line ?? f.title, key, key, rev],
+    // прежний тикет ключа закрыт, а событие вернулось: кто возьмёт новый, видит, чем кончился прежний
+    ...(prev?.state === "closed" ? [["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, f.by, `прежний тикет ключа ${idOf(project, prev.n)}: ${OUTCOME[prev.outcome!]}, ${day(prev.moved)}; событий ключа в нём: ${prev.count}`, rev] as Op] : []),
+    ...(f.line ? [["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 0 FROM tickets WHERE rev = ?", now, f.by, f.line, rev] as Op] : []),
   ]);
   return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length };
 }
@@ -343,7 +355,7 @@ async function asked(env: Env, w: Outside, fleet: string, project: string, def: 
 export async function post(env: Env, w: Outside, fleet: string, project: string, key: string, f: Fresh): Promise<{ id: string; count: number }> {
   const { def } = await applied(env, fleet, project);
   if (!def.boards[f.board]) throw new Refusal("no_board", `доски ${f.board} нет; есть: ${Object.keys(def.boards).join(", ") || "досок нет"}`);
-  const { t, again } = await keyed(db(env, fleet, project), key, f, Date.now());
+  const { t, again } = await keyed(db(env, fleet, project), project, key, f, Date.now());
   const id = idOf(project, t.n);
   await said(w, fleet);
   if (!again) await asked(env, w, fleet, project, def, t);
@@ -959,7 +971,7 @@ export async function worked(env: Env, w: Outside, fleet: string, e: { project: 
  *  тикета. Роль доску не смотрит (хозяин без неё в boards) — новое на ней сводка сама не назовёт: его называет строка события. */
 async function landed(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, o: { board: string; role?: string; key: string; text: string; links?: string[]; by: string; source: string; trace: string }): Promise<{ id: string; again: boolean }> {
   const first = cut(o.text.split("\n")[0]!.trim() || `событие ${o.key}`, WS_TITLE_MAX - 1);
-  const { t, again } = await keyed(db(env, fleet, project), o.key, { board: o.board, title: first, machine: o.text, links: o.links, by: o.by }, Date.now());
+  const { t, again } = await keyed(db(env, fleet, project), project, o.key, { board: o.board, title: first, machine: o.text, links: o.links, by: o.by }, Date.now());
   const id = idOf(project, t.n);
   if (!again) await asked(env, w, fleet, project, def, t);
   await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: o.by, text: first, data: { ticket: id, project, board: t.board, state: t.state, by: o.by, key: o.key, count: t.count, ...(t.holder ? { holder: t.holder } : {}), ...hot(t) } });
@@ -1157,7 +1169,7 @@ export const workshop: Module = {
         if (i.links) await vetted(ctx, d, project, null, i.links);
         const f: Fresh = { board: to, title, gist: i.gist, ready: i.ready, machine: i.machine, links: i.links, urgent: i.urgent, line: i.line, by: me.addr };
         if (i.key !== undefined) {
-          const { t, again } = await keyed(d, i.key, f, now);
+          const { t, again } = await keyed(d, project, i.key, f, now);
           told();
           trail(again ? "repeat" : "post", t, i.line ?? title, { key: i.key, count: t.count });
           if (!again) ctx.after(asked(ctx.env, outside(ctx), ctx.fleet, project, def, t));
@@ -1264,6 +1276,9 @@ export const workshop: Module = {
             [`INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, 1 WHERE ${done}`, target.n, now, me.addr, `слит ${id} «${was.title}» — ${i.line}`, ...mark],
             // факты ссылок дубля — исход запроса — переезжают со ссылками: иначе тикет ждал бы уже слитый запрос. Факт, который у основного тикета по этой ссылке уже есть, остаётся его
             [`INSERT OR IGNORE INTO facts (n, link, word, at) SELECT ?, link, word, at FROM facts WHERE n = ? AND ${done}`, target.n, was.n, ...mark],
+            // ключи дубля переходят к основному тикету: следующее событие ключа — строка «повтор» в нём, а не новый тикет
+            [`UPDATE keys SET n = ? WHERE n = ? AND ${done}`, target.n, was.n, ...mark],
+            [`INSERT INTO keys (key, n) SELECT key, ? FROM tickets WHERE n = ? AND key IS NOT NULL AND ${done} ON CONFLICT (key) DO NOTHING`, target.n, was.n, ...mark],
           );
           sys(`слил с ${into}`);
           break;
