@@ -280,6 +280,28 @@ describe("мастерская: доски и тикет", () => {
     expect(((await as(s, "move-owner@laptop", "board.do", { do: "post", board: "problems", title: "Очередь растёт", key: "number/queue" })).result as Posted).id).toBe("site-w2");
     await act(s, "move-owner@laptop", { do: "close", ticket: "site-w1", outcome: "false", line: "число вернулось в цель" });
     expect((await event("11 %")).result).toMatchObject({ id: "site-w3", count: 1 });
+    // чьё: слово владельца 12 дек. — «ключ помнит закрытое: новый тикет называет прежний и его исход»
+    expect((await ticket(s, "site-w3")).lines.map((l) => l.text)).toEqual([expect.stringMatching(/^прежний тикет ключа site-w1: ложная тревога, \d{4}-\d\d-\d\d \d\d:\d\d UTC; событий ключа в нём: 3$/), "11 %"]);
+  });
+
+  // чьё: слово владельца 12 дек. — «Слияние переносит ключ сторожа в беду: следующий звонок — строка в ней, а не новый тикет»
+  it("тикет ключа слит с другим — ключ переходит к нему: следующее событие ключа — строка «повтор» в приёмнике, нового тикета нет; приёмник закрыт — новый тикет называет его", async () => {
+    const { s } = await shop();
+    await apply(s);
+    type Posted = { id: string; count: number };
+    const event = (line: string) => as(s, "move-owner@laptop", "board.do", { do: "post", board: "problems", title: "Смертей у босса много", key: "watch/boss-deaths", line });
+    const trouble = ((await as(s, "coder@laptop", "board.do", { do: "post", board: "problems", title: "Беда: босс убивает" })).result as Posted).id;
+    const alarm = ((await event("8 за час")).result as Posted).id;
+    expect((await act(s, "coder@laptop", { do: "merge", ticket: alarm, into: trouble, line: "звонок об этой беде" })).ok).toBe(true);
+    expect((await event("9 за час")).result).toMatchObject({ id: trouble, count: 2 });
+    expect((await event("11 за час")).result).toMatchObject({ id: trouble, count: 3 });
+    expect((await boards(s)).flatMap((b) => b.tickets).map((t) => t.id)).toEqual([trouble]);
+    expect((await ticket(s, trouble)).lines.map((l) => l.text).slice(-2)).toEqual(["повтор 2 — 9 за час", "повтор 3 — 11 за час"]);
+    // беду сняли, а она вернулась: новый тикет ключа называет беду и её исход
+    await act(s, "coder@laptop", { do: "close", ticket: trouble, outcome: "dropped", line: "редкий случай" });
+    const back = ((await event("12 за час")).result as Posted).id;
+    expect(back).not.toBe(trouble);
+    expect((await ticket(s, back)).lines[0]!.text).toMatch(new RegExp(`^прежний тикет ключа ${trouble}: снято, .* UTC; событий ключа в нём: 3$`));
   });
 
   it("замечания при записи — подсказка: длинный заголовок, длинная суть, служебное; запись прошла во всех трёх", async () => {
