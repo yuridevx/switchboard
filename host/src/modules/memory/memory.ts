@@ -265,7 +265,7 @@ export function make(o: { /** адрес репозитория для git; те
   const reload = (s: SessionApi) => void host.call(sessionCall, { to: s.callsign, method: "reload" }).catch(warn(s, "скилы памяти обновились, сессия не перечитала"));
 
   /** Слово человека, которое действует на запись сейчас: названо в идущем ходе; ход кончился — на его последнюю запись. */
-  const wordOf = (s: SessionApi, g: Given): Said | undefined => (g.word && (!s.info.turn || s.info.turn.since === g.word.turn) ? { who: g.word.who, words: g.word.words } : undefined);
+  const wordOf = (s: SessionApi, g: Given): Said | undefined => (g.word && (!s.info.turn || s.info.turn.since === g.word.turn) ? { who: g.word.who, words: g.word.words, ...(g.word.at ? { at: g.word.at } : {}) } : undefined);
 
   /** Ответ автору о его записи — обычным сообщением флота: оно приходит на границе шага, а свободную сессию будит. */
   const answer = (s: SessionApi, text: string) => void host.call(message, { to: s.callsign, text }).catch(warn(s, "ответ о записи памяти не дошёл автору"));
@@ -386,7 +386,7 @@ export function make(o: { /** адрес репозитория для git; те
   const rootOf = (p: Place, isShared?: boolean) => (isShared ? FLEET : p.roots.at(-1)!);
   const inRoot = (root: string, path: string) => (root ? `${root}/${path}` : path);
   /** Автор коммита для журнала: у слова человека — он; сессия — её позывной. */
-  const author = (c: Commit) => { const w = wordIn(c.words); return { who: w?.who ?? c.name, at: c.at, ...(w ? { words: w.words } : {}), ...(kindOf(c.name) === "session" ? { session: c.name } : {}) }; };
+  const author = (c: Commit) => { const w = wordIn(c.words); return { who: w?.who ?? c.name, at: c.at, ...(w ? { words: w.words } : {}), ...(w?.at ? { said: w.at } : {}), ...(kindOf(c.name) === "session" ? { session: c.name } : {}) }; };
 
   /** Реестр памяти на ветке: записи и секции со знаком; откуда секция — коммит, с которого она несёт нынешние состояние и слова.
    *  История — один проход git log по папкам записей и одна команда на тексты прежних версий записей со знаком. */
@@ -453,7 +453,7 @@ export function make(o: { /** адрес репозитория для git; те
       const was = got[2 * n], now = x.f.gone ? undefined : got[2 * n + 1], by = author(x.c), word = wordIn(x.c.words), doc = x.at.name;
       const line = (what: LogEntry["what"], text: string, part?: string): LogEntry & { shared?: boolean } => ({
         id: `${x.c.commit}:${doc}${part === undefined ? "" : `#${part}`}:${what}`, at: by.at, doc, ...(part === undefined ? {} : { part: part ? `${doc}#${part}` : doc }), who: by.who, what, text,
-        ...((what === "yes" || what === "drop") && by.words ? { words: by.words } : {}), ...(by.session ? { session: by.session } : {}), ...(shared(p, x.root) ? { shared: true } : {}),
+        ...((what === "yes" || what === "drop") && by.words ? { words: by.words } : {}), ...((what === "yes" || what === "drop") && by.said ? { said: by.said } : {}), ...(by.session ? { session: by.session } : {}), ...(shared(p, x.root) ? { shared: true } : {}),
       });
       const v = check({ was: was === undefined ? [] : [{ path: x.path, text: was }], now: now === undefined ? [] : [{ path: x.path, text: now }], paths: [x.path], removed: now === undefined ? [x.path] : [], writes: true, ...(word ? { word } : {}) });
       const told = v.ok ? [...v.fixed.map((m) => line("yes", m.title, m.name)), ...v.dropped.map((m) => line("drop", m.title, m.name)), ...v.asked.map((m) => line("offer", m.title, m.name)), ...v.broken.map((m) => line("check", m.broken.join("; "), m.name))] : [];
@@ -628,11 +628,11 @@ export function make(o: { /** адрес репозитория для git; те
         const s = host.session(to)!, g = s.store<Given>().get(), turn = s.info.turn;
         if (!s.spec.memory || !g) throw new Refusal("no_memory", `${to}: сессия не на памяти проекта — у неё нет ключа memory`);
         let said: Said;
-        if (at) said = await host.call(talkWord, { project: s.spec.project!, at });
+        if (at) said = { ...(await host.call(talkWord, { project: s.spec.project!, at })), at };
         else {
           const spoken = turn ? host.module<ChatApi>("host-chat")?.word(to) : null;
           if (!spoken) throw new Refusal("no_word", "в идущий ход не взято сообщение человека: закреплённое меняет его слово. Сказал он другой сессии — at: {session, id} его сообщения; иначе предложи замену секцией 🟡 — она будет ждать слова");
-          said = { who: personOf(spoken.who) ?? spoken.who, words: spoken.words };
+          said = { who: personOf(spoken.who) ?? spoken.who, words: spoken.words, ...(spoken.id ? { at: { session: to, id: spoken.id } } : {}) };
         }
         if (!turn) throw new Refusal("no_word", "слово человека называют в ходе, который пишет память: хода сейчас нет");
         s.store<Given>().set({ ...g, word: { ...said, turn: turn.since } });

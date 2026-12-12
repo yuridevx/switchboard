@@ -154,7 +154,7 @@ describe("chat", () => {
     await st.request("message", { to: CS, text: "Хвост боя — 3 с, поправь." }, PULT);
     expect(api.word(CS)).toBeNull();
     await take(0);
-    expect(api.word(CS)).toEqual({ who: PULT, words: "Хвост боя — 3 с, поправь." });
+    expect(api.word(CS)).toEqual({ who: PULT, words: "Хвост боя — 3 с, поправь.", id: expect.any(String) });
     await end();
 
     // ход начала сессия: слова человека в нём нет
@@ -167,7 +167,7 @@ describe("chat", () => {
     await st.settle(CS);
     expect(api.word(CS)).toBeNull();
     await take(2);
-    expect(api.word(CS)).toEqual({ who: ANYA, words: "да, хвост — 3 с" });
+    expect(api.word(CS)).toEqual({ who: ANYA, words: "да, хвост — 3 с", id: expect.any(String) });
     await end();
   });
 
@@ -222,7 +222,7 @@ describe("chat", () => {
     proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     proc.send({ type: "assistant", uuid: "a0", user_message_uuids: [proc.inputs[0]!.uuid], message: { content: [] } });
     await until(() => api.word(CS) !== null, "ход взял сообщение человека");
-    expect(api.word(CS)).toEqual({ who: PULT, words: "да, хвост — 3 с" });
+    expect(api.word(CS)).toEqual({ who: PULT, words: "да, хвост — 3 с", id: expect.any(String) });
     expect(api.human(CS)).toBe(true);
   });
 
@@ -250,7 +250,7 @@ describe("chat", () => {
       const api = m.api as ChatApi;
       await until(() => st!.kernel.sessions.get(CS)?.state === "busy", "подключение застало ход");
       expect(api.human(CS)).toBe(true);
-      expect(api.word(CS)).toEqual({ who: ANYA, words: "да, хвост — 3 с" });
+      expect(api.word(CS)).toEqual({ who: ANYA, words: "да, хвост — 3 с", id: expect.any(String) });
     });
   }
 

@@ -49,7 +49,7 @@ export type ChatApi = {
   human(callsign: string): boolean;
   /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
    *  что работа делается по слову человека, и берёт его слова из самого сообщения, а не со слов модели. */
-  word(callsign: string): { who: string; words: string } | null;
+  word(callsign: string): { who: string; words: string; id?: string } | null;
 };
 /** Всё входящее от флота — процессу сессии одним тегом с отправителем и видом. Собирает его только этот модуль: вид следует из пути сообщения, а не из текста.
  *  В запись разговора идут слова отправителя и поля тега, а не сам тег. */
@@ -246,12 +246,12 @@ export function make(): Module {
   const human = (cs: string): boolean => !!host.session(cs)?.spec.human;
 
   /** Последнее сообщение человека, взятое идущим ходом, — и первое, и пришедшее посреди работы: из записей разговора с места начала хода. */
-  function word(cs: string): { who: string; words: string } | null {
+  function word(cs: string): { who: string; words: string; id?: string } | null {
     const s = host.session(cs);
     const turn = s?.info.turn;
     if (!turn) return null;
     const r = s.tail(turn.since - 1)?.findLast((x) => x.kind === "in" && !x.under && isHuman(x.from ?? ""));
-    return r?.kind === "in" ? { who: r.from!, words: r.text } : null;
+    return r?.kind === "in" ? { who: r.from!, words: r.text, ...(r.id ? { id: r.id } : {}) } : null;
   }
 
   /** Ответ модели в основном разговоре → строка сессии: чем занят ход. Строка меняется не на каждый вызов. */

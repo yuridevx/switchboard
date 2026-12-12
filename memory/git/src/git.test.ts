@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, history, judged, message, texts, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
+import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, history, judged, message, said, texts, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — пустой файл в папке теста
@@ -473,4 +473,13 @@ it("удаление против чужой правки: получение ф
   rmSync(join(a.dir, NOTE));
   expect((await write(a, { message: () => "запись a", judge: yes })).state).toBe("sent");
   expect(() => remoteFile(NOTE)).toThrow();
+});
+
+// чьё: закреплённый рисунок «слово живёт в истории git»: «коммит „Да“: кто сказал · его слова · разговор»
+it("слова коммита со словом человека называют разговор, где оно сказано: сессия и номер сообщения; said читает их обратно; без места — прежние слова", () => {
+  const word = { who: "~yuri@example.com", words: "Да.\nЗакрепи." }, at = { session: "lead@desk", id: "m-7" };
+  const text = message({ by: "site@laptop", paths: ["memory/code/ports.md"], roots: [""], word: { ...word, at } });
+  expect(text).toBe("site@laptop: ports\n\nСлово человека: ~yuri@example.com\n> Да.\n> Закрепи.\nСказано: lead@desk, сообщение m-7");
+  expect(said(text)).toEqual({ ...word, at });
+  expect(said(message({ by: "site@laptop", paths: ["memory/code/ports.md"], roots: [""], word }))).toEqual(word);
 });

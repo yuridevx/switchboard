@@ -190,25 +190,28 @@ async function stage(g: Run, roots: string[], changed: string[]) {
 
 /** Строка слов коммита, которой в историю идёт слово человека: по ней его находят в ветке. */
 const WORD = "Слово человека: ";
-/** Слова коммита записи: кто писал и что изменено — имена записей, у остальных файлов путь; со словом человека — кто сказал и его
- *  слова дословно. paths — пути репозитория. */
-export function message(o: { by: string; paths: string[]; roots: string[]; word?: { who: string; words: string } }): string {
+/** Строка слов коммита о том, где слово сказано: сессия и номер сообщения человека в её разговоре. */
+const SAID = "Сказано: ", SAID_AT = /^(\S+), сообщение (\S+)$/;
+/** Слова коммита записи: кто писал и что изменено — имена записей, у остальных файлов путь; со словом человека — кто сказал, его
+ *  слова дословно и разговор, где они сказаны. paths — пути репозитория. */
+export function message(o: { by: string; paths: string[]; roots: string[]; word?: { who: string; words: string; at?: { session: string; id: string } } }): string {
   const name = (path: string) => {
     const root = o.roots.find((r) => r && path.startsWith(`${r}/`)), p = layout(root ? path.slice(root.length + 1) : path);
     return p.kind === "record" ? p.name : path;
   };
   const all = [...new Set(o.paths.map(name))], shown = all.slice(0, 6);
   const subject = `${o.by}: ${shown.join(", ")}${all.length > shown.length ? ` и ещё ${all.length - shown.length}` : ""}`;
-  return o.word ? `${subject}\n\n${WORD}${o.word.who}\n${o.word.words.split("\n").map((l) => `> ${l}`).join("\n")}` : subject;
+  return o.word ? `${subject}\n\n${WORD}${o.word.who}\n${o.word.words.split("\n").map((l) => `> ${l}`).join("\n")}${o.word.at ? `\n${SAID}${o.word.at.session}, сообщение ${o.word.at.id}` : ""}` : subject;
 }
 
-/** Слово человека из слов коммита: кто сказал и что — как их положила message; коммит без слова — null. */
-export function said(words: string): { who: string; words: string } | null {
+/** Слово человека из слов коммита: кто сказал, что и где — как их положила message; коммит без слова — null. */
+export function said(words: string): { who: string; words: string; at?: { session: string; id: string } } | null {
   const lines = words.split("\n"), at = lines.findIndex((l) => l.startsWith(WORD));
   if (at < 0) return null;
   const quote: string[] = [];
   for (const l of lines.slice(at + 1)) { if (!l.startsWith(">")) break; quote.push(l.replace(/^> ?/, "")); }
-  return { who: lines[at]!.slice(WORD.length).trim(), words: quote.join("\n") };
+  const where = lines[at + 1 + quote.length], found = where?.startsWith(SAID) ? SAID_AT.exec(where.slice(SAID.length).trim()) : null;
+  return { who: lines[at]!.slice(WORD.length).trim(), words: quote.join("\n"), ...(found ? { at: { session: found[1]!, id: found[2]! } } : {}) };
 }
 
 /** Папки на нынешней ветке клона: коммит ветки и файлы раскладки с текстом по папкам. Диска копий не читает. */
