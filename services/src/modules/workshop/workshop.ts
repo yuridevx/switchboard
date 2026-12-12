@@ -301,8 +301,18 @@ async function release(env: Env, w: Outside, fleet: string, project: string, gon
 }
 
 /** Строка истории флота от мастерской. Не записалась — строка журнала службы. */
+/** Стопка тикета в событии истории: waits — сколько у открытого тикета открытых ожиданий после события, тем же правилом, что доска
+ *  и панель (waiting). По нему меры отличают «ждёт» от «можно брать»; ничего не ждёт или закрыт — поля нет. */
+async function pile(env: Env, fleet: string, data: Record<string, unknown>): Promise<{ waits?: number }> {
+  if (data.state === "closed") return {};
+  const project = String(data.project), d = db(env, fleet, project), n = parse(String(data.ticket)).n;
+  const t = await d.first<{ n: number; links: string }>("SELECT n, links FROM tickets WHERE n = ? AND state <> 'closed' AND links <> '[]'", n);
+  const waits = t ? (await waiting(d, project, (await applied(env, fleet, project)).def, [t])).get(n)!.length : 0;
+  return waits ? { waits } : {};
+}
 const history = (env: Env, w: Outside, fleet: string, l: { msg: string; kind: string; who: string; text: string; data: Record<string, unknown> }): Promise<void> =>
-  historyLine(env, w.fetch, fleet, { file: NAME, msg: l.msg, kind: l.kind, machine: machineOf(l.who) ?? "", session: kindOf(l.who) === "session" ? l.who : "", text: l.text.slice(0, 500), data: l.data })
+  (l.msg === "ticket" ? pile(env, fleet, l.data) : Promise.resolve({}))
+    .then((more) => historyLine(env, w.fetch, fleet, { file: NAME, msg: l.msg, kind: l.kind, machine: machineOf(l.who) ?? "", session: kindOf(l.who) === "session" ? l.who : "", text: l.text.slice(0, 500), data: { ...l.data, ...more } }))
     .catch((e: unknown) => w.log.warn("строка истории мастерской не записалась", { module: NAME, fleet, ...errFields(e) }));
 
 /** Новый тикет: что кладётся на доску. */
@@ -1167,11 +1177,12 @@ export const workshop: Module = {
       };
       const told = () => ctx.after(changed(ctx, NAME));
       /** строка истории флота о действии с тикетом: проект, доска, держатель (постоянный номер) и исход. Не записалась — строка журнала службы */
-      const trail = (kind: string, t: { n: number; board: string; state: WsState; holder?: string | null; outcome?: WsOutcome | null; urgent?: number | boolean | null }, text: string, more: Record<string, unknown> = {}) =>
-        ctx.after(historyLine(ctx.env, ctx.fetch, ctx.fleet, {
-          file: NAME, msg: "ticket", kind, machine: machineOf(me.addr) ?? "", session: me.human ? "" : me.addr, text: text.slice(0, 500),
-          data: { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: me.addr, ...(t.holder ? { holder: t.holder } : {}), ...(t.outcome ? { outcome: t.outcome } : {}), ...hot(t), ...more },
-        }).catch((e: unknown) => ctx.log.warn("строка истории мастерской не записалась", { module: NAME, fleet: ctx.fleet, ...errFields(e) })));
+      const trail = (kind: string, t: { n: number; board: string; state: WsState; holder?: string | null; outcome?: WsOutcome | null; urgent?: number | boolean | null }, text: string, more: Record<string, unknown> = {}) => {
+        const data = { ticket: idOf(project, t.n), project, board: t.board, state: t.state, by: me.addr, ...(t.holder ? { holder: t.holder } : {}), ...(t.outcome ? { outcome: t.outcome } : {}), ...hot(t), ...more };
+        return ctx.after(pile(ctx.env, ctx.fleet, data).then((waits) => historyLine(ctx.env, ctx.fetch, ctx.fleet, {
+          file: NAME, msg: "ticket", kind, machine: machineOf(me.addr) ?? "", session: me.human ? "" : me.addr, text: text.slice(0, 500), data: { ...data, ...waits },
+        })).catch((e: unknown) => ctx.log.warn("строка истории мастерской не записалась", { module: NAME, fleet: ctx.fleet, ...errFields(e) })));
+      };
       const noted = (notes: Note[]) => (notes.length ? { notes } : {});
 
       // слово человека: кто и что сказал — из записи истории флота по ссылке на сообщение, а не из вызова; строка встаёт от его имени

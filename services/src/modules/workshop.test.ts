@@ -339,6 +339,20 @@ describe("мастерская: доски и тикет", () => {
     expect(refused(await act(s, null, { do: "edit", ticket: id, title: "Ещё раз" }))).toBe("closed");
   });
 
+  // чьё: слово владельца — закреплённые «три стопки»: ждущий тикет не в «можно брать»; мера «старший свободный» читает стопку из события
+  it("событие тикета несёт стопку: waits — число открытых ожиданий после события; ожидание кончилось — следующее событие идёт без поля", async () => {
+    const { s } = await shop();
+    Object.assign(s.env, CH);
+    expect((await apply(s)).ok).toBe(true);
+    const first = await post(s, "Сначала это");
+    const second = await post(s, "Потом это", { links: [first, "wait:date-25-dec"] });
+    await act(s, "coder@laptop", { do: "add", ticket: second, unlink: ["wait:date-25-dec"], line: "срок снят" });
+    await act(s, null, { do: "close", ticket: first, outcome: "dropped", line: "не нужно" });
+    const of = (id: string) => trail(s).filter((l) => l.ticket === id).map((l) => [l.kind, l.state, l.waits]);
+    expect(of(first)).toEqual([["post", "free", undefined], ["close", "closed", undefined]]);
+    expect(of(second)).toEqual([["post", "free", 2], ["add", "free", 1], ["fact", "free", undefined]]);
+  });
+
   it("действия с тикетом — строки истории флота: номер проект-wчисло, проект, доска, держатель постоянным номером и исход", async () => {
     const { s } = await shop();
     await apply(s);
