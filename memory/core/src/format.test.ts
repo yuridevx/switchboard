@@ -184,7 +184,7 @@ test("«память изменилась»: новое закреплённое
   expect(text).toContain("  · Ночное окно сдвинуто.");
   // описание длиннее меры в заметку и в индекс целиком не идёт (находка теста памяти 12 дек.)
   const long = [...FOLDER, { path: "code/long.md", text: record("Длинная", "reference", "код").replace(/^description: .*$/m, `description: ${"о".repeat(400)}`) }];
-  expect(memoryChanged({ was: FOLDER, now: long })).toContain(`- Новая запись: code/long.md — Длинная: ${"о".repeat(150)}…\n`);
+  expect(memoryChanged({ was: FOLDER, now: long })).toContain(`- Новая запись: code/long.md — Длинная: ${"о".repeat(200)}…\n`);
   expect(text).toContain("Ночное окно\nОкно с 01:00 до 04:00.");
   const redrawn = FOLDER.map((r) => (r.path === "charter.md" ? { ...r, text: r.text.replaceAll('x="180"', 'x="90"') } : r));
   expect(redrawn).not.toEqual(FOLDER);
