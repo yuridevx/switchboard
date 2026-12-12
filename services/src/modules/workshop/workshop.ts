@@ -383,12 +383,19 @@ export async function post(env: Env, w: Outside, fleet: string, project: string,
  *  line — строка хронологии: что случилось. Прежнего держателя — сессию проекта — будит строка о закрытии, источник побудки — source:
  *  иначе он узнал бы о закрытии отказом на своём следующем действии. Ответ — номера закрытых; таких тикетов нет — пусто, записи нет. */
 export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string; fact: string; source: string; /** ссылки, которые тикет ещё держат: с любой из них он не закрывается */ held?: string[] }): Promise<string[]> {
-  const now = Date.now(), rev = newId("w"), idle = newId("w"), open = "state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) AND NOT EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value IN (SELECT value FROM json_each(?)))", holds = JSON.stringify(o.held ?? []);
+  const d = db(env, fleet, project), linked = "state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?)";
+  // дело закрыто, когда у каждого куска исход: тикет, который ждёт чего-то кроме чисел — открытого тикета, запроса, события, проверки, —
+  // факт соседа не закрывает; правило ожидания то же, что у доски и проверки по расписанию
+  const tied = await d.all<{ n: number; links: string }>(`SELECT n, links FROM tickets WHERE ${linked}`, o.link);
+  if (!tied.length) return [];
+  const waits = await waiting(d, project, (await applied(env, fleet, project)).def, tied);
+  const busy = JSON.stringify(tied.filter((t) => waits.get(t.n)!.some((l) => !l.startsWith(numberLink("")))).map((t) => t.n));
+  const now = Date.now(), rev = newId("w"), idle = newId("w"), open = `${linked} AND NOT EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value IN (SELECT value FROM json_each(?))) AND n NOT IN (SELECT value FROM json_each('${busy}'))`, holds = JSON.stringify(o.held ?? []);
   // тронут — слова роли или человека в хронологии: своя строка либо пояснение к действию («взял — смотрю арену», «отдал — …»).
   // Держатель и голая строка «взял» работой не считаются
   const touched = `(tickets.by NOT LIKE '.%' OR EXISTS (SELECT 1 FROM lines WHERE lines.n = tickets.n AND by NOT LIKE '.%' AND NOT (sys = 1 AND text = '${TOOK}')))`;
   const alone = `число вернулось само, в тикете нет ни одной строки — ${o.line}`;
-  const [held, done, fake] = await db(env, fleet, project).batch([
+  const [held, done, fake] = await d.batch([
     [`SELECT n, holder, title FROM tickets WHERE holder IS NOT NULL AND ${open}`, o.link, holds],
     [`UPDATE tickets SET state = 'closed', holder = NULL, outcome = 'done', fact = ?, moved = ?, rev = ? WHERE ${open} AND ${touched} RETURNING n, board`, o.fact, now, rev, o.link, holds],
     [`UPDATE tickets SET state = 'closed', holder = NULL, outcome = 'false', moved = ?, rev = ? WHERE ${open} RETURNING n, board`, now, idle, o.link, holds],
