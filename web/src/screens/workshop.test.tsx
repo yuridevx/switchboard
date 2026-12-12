@@ -50,10 +50,65 @@ afterEach(() => (cleanup(), vi.restoreAllMocks(), vi.useRealTimers(), pageDown()
 
 describe("«Мастерская»", () => {
   it("у проекта-мастерской раздел показывает «Мастерскую»", async () => {
-    open("/factory/arena");
+    open("/factory/arena/boards");
     expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
     await waitFor(() => expect(ids("problems").length).toBe(4));
-    expect(screen.getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("aria-selected")])).toEqual([["Доски", "true"], ["Панель", "false"], ["Книга", "false"], ["Устройство", "false"]]);
+    expect(screen.getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("aria-selected")])).toEqual([["Обзор", "false"], ["Доски", "true"], ["Панель", "false"], ["Книга", "false"], ["Устройство", "false"]]);
+  });
+
+  // чьё: слово владельца — закреплённая секция «Обзор отвечает на вопросы владельца» и его «да» прототипу 12 дек.
+  it("обзор — первая вкладка и открывается по умолчанию: складывается из трёх чтений — досок, панели и книги", async () => {
+    const names: string[] = [], call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (names.push(def.name), call(def, input, o))) as never);
+    open("/factory/arena");
+    await waitFor(() => expect([...document.querySelectorAll(".wover [data-over]")].map((x) => x.getAttribute("data-over"))).toEqual(["human", "main", "walls", "piles"]));
+    expect(screen.getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("aria-selected"), x.getAttribute("href")]).slice(0, 2)).toEqual([["Обзор", "true", "/factory/arena"], ["Доски", "false", "/factory/arena/boards"]]);
+    expect([...new Set(names)].filter((n) => /^(board|panel|book|ticket)\./.test(n)).sort()).toEqual(["board.get", "book.get", "panel.get"]);
+    expect(controls(document.querySelector(".wover")!)).toBe(0);
+    expect(document.querySelector('[data-over="human"] [data-ticket]')!.getAttribute("data-ticket")).toBe("arena-w41");
+  });
+
+  it("обзор: стена — число вне цели с тикетом: стопка, чего ждёт словами человека, держатель и его фраза «сейчас»; нажатие ведёт в тикет", async () => {
+    open("/factory/arena");
+    const wall = async (name: string) => waitFor(() => { const el = document.querySelector(`[data-wall="${name}"]`); expect(el).toBeTruthy(); return el!; });
+    const deaths = await wall("crowd-deaths");
+    expect([...document.querySelectorAll('[data-over="walls"] [data-wall]')].map((x) => x.getAttribute("data-wall"))).toEqual(["crowd-deaths", "windows-play", "milestones"]);
+    expect(deaths.getAttribute("href")).toBe("/factory/arena/t/arena-w60");
+    expect(deaths.querySelector(".wwall-h")!.textContent).toBe("Смертей в час, худшая зона✕ 8,6цель ≤ 7,7");
+    expect(deaths.querySelector("[data-pile]")!.getAttribute("data-pile")).toBe("wait");
+    expect(deaths.querySelector("[data-pile]")!.textContent).toMatch(/^ждёт меру «смертей в час после правки» — рано: 12 минут из 30 · /);
+    expect(deaths.querySelector("[data-says]")!.textContent).toMatch(/^crowd-owner: сверяю стаи Деревни Огама/);
+    const free = await wall("windows-play");
+    expect(free.querySelector("[data-pile]")!.textContent).toMatch(/^можно брать · никто не взял /);
+    expect(free.querySelector("[data-says]")).toBeNull();
+    // число в цели и число без тикета стеной не становятся
+    expect(document.querySelector('[data-wall="crowd-attack"], [data-wall="door-stuck"]')).toBeNull();
+  });
+
+  it("обзор: три стопки считают тикеты досок ролей и ведут на «Доски»; рядом — что держат, что ждёт меру и чем кончились закрытые", async () => {
+    open("/factory/arena");
+    await waitFor(() => expect(document.querySelector('[data-over="piles"]')).toBeTruthy());
+    const piles = document.querySelector('[data-over="piles"]')!;
+    expect([...piles.querySelectorAll("a[data-pile]")].map((x) => [x.getAttribute("data-pile"), x.textContent, x.getAttribute("href")])).toEqual([["ready", "2можно брать", "/factory/arena/boards"], ["work", "1в работе", "/factory/arena/boards"], ["wait", "3ждёт", "/factory/arena/boards"]]);
+    expect(piles.querySelector("[data-held]")!.textContent).toBe("67 %правок держат");
+    expect(piles.querySelector("[data-asking]")!.textContent).toBe("1ждут меру");
+    expect(piles.querySelector("[data-kinds]")!.textContent).toBe("ждут: запрос 1 · тикет 1 · меру 1");
+    expect(piles.querySelector("[data-closed]")!.textContent).toBe("закрыто: сделано 1 · снято 1 · дубль 1 · ложная тревога 1");
+  });
+
+  it("обзор: блок главного числа есть только у проекта с отмеченным числом; в цели оно стеной не идёт", async () => {
+    open("/factory/arena");
+    await waitFor(() => expect(document.querySelector('[data-over="main"]')).toBeTruthy());
+    const main = document.querySelector('[data-over="main"]')!;
+    expect([main.querySelector("h2")!.textContent, main.querySelector(".wbig")!.textContent]).toEqual(["Время впустую", "✓ 9 %цель ≤ 10 %"]);
+    expect(main.querySelector("[data-wall]")).toBeNull();
+    cleanup();
+    const call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) =>
+      def.name === "book.get" ? call(def, input, o).then((r: any) => ({ ...r, numbers: r.numbers.map(({ main: _m, ...n }: any) => n) })) : call(def, input, o)) as never);
+    open("/factory/arena");
+    await waitFor(() => expect(document.querySelector('[data-over="walls"]')).toBeTruthy());
+    expect(document.querySelector('[data-over="main"]')).toBeNull();
   });
 
   it("у проекта-фабрики раздел показывает «Фабрику»", async () => {
@@ -68,7 +123,7 @@ describe("«Мастерская»", () => {
     let word = "no_workshop";
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) =>
       def.name === "board.get" || def.name === "panel.get" || def.name === "workshop.get" || def.name === "book.get" ? Promise.reject(new CallError(word, "у проекта arena определение мастерской не применено: workshop_apply {project}")) : call(def, input, o)) as never);
-    const page = open("/factory/arena");
+    const page = open("/factory/arena/boards");
     await waitFor(() => expect(document.querySelector("[data-no-def]")?.textContent).toBe("Определение мастерской ещё не применено"));
     expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
     expect(document.querySelector(".hole")).toBeNull();
@@ -91,21 +146,21 @@ describe("«Мастерская»", () => {
     }
     // отказ другого рода остаётся сбоем: блок с причиной и «Повторить»
     word = "records_failed";
-    open("/factory/arena");
+    open("/factory/arena/boards");
     await waitFor(() => expect(document.querySelector(".hole")).toBeTruthy());
     expect(document.querySelector("[data-no-def]")).toBeNull();
   });
 
   // чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» (слово владельца 12 дек.)
   it("на доске три стопки: можно брать, в работе, ждёт — ждущий лежит в «ждёт», взят он или нет, и называет, чего ждёт и сколько; доска человека — первой", async () => {
-    open("/factory/arena");
+    open("/factory/arena/boards");
     // срочный w58 — можно брать; w57 — в работе; ждут свободный w59 и взятый w52: кто ждёт дольше — выше
     await waitFor(() => expect(ids("problems")).toEqual(["arena-w58", "arena-w57", "arena-w59", "arena-w52"]));
     const piles = (board: string) => [...document.querySelectorAll(`[data-board="${board}"] .wtiles`)].map((g) => [g.getAttribute("aria-label"), [...g.querySelectorAll("[data-ticket]")].map((t) => t.getAttribute("data-ticket"))]);
     expect(piles("problems")).toEqual([["можно брать", ["arena-w58"]], ["в работе", ["arena-w57"]], ["ждёт", ["arena-w59", "arena-w52"]]]);
     expect(document.querySelector('[data-board="problems"] [data-piles]')!.textContent).toBe("можно брать 1 · в работе 1 · ждёт 2");
     // пустой стопки на доске нет
-    expect(piles("perf")).toEqual([["можно брать", ["arena-w61"]], ["в работе", ["arena-w60"]]]);
+    expect(piles("perf")).toEqual([["можно брать", ["arena-w61"]], ["ждёт", ["arena-w60"]]]);
     expect([...document.querySelectorAll("[data-board]")].map((b) => b.getAttribute("data-board"))).toEqual(["human", "problems", "perf"]);
     const free = document.querySelector('[data-ticket="arena-w59"]')!, held = document.querySelector('[data-ticket="arena-w52"]')!;
     expect([free.getAttribute("data-state"), free.getAttribute("data-pile"), free.querySelector("[data-holder]")]).toEqual(["free", "wait", null]);
@@ -116,12 +171,12 @@ describe("«Мастерская»", () => {
     const taken = document.querySelector('[data-ticket="arena-w60"]')!;
     expect(taken.querySelector("[data-holder]")!.textContent).toBe("crowd-owner");
     expect(taken.querySelector("[data-count]")!.textContent).toBe("×3");
-    expect(taken.querySelector("[data-waits]")).toBeNull();
+    expect(taken.querySelector("[data-waits]")!.textContent).toMatch(/^ждёт: check:crowd-deaths — рано: 12 минут из 30 · /);
     expect(document.querySelector('[data-board="problems"] [data-closed]')!.textContent).toBe("закрыто: сделано 1 · снято 1 · дубль 1 · ложная тревога 1");
   });
 
   it("на досках и странице тикета кнопок действия нет", async () => {
-    const boards = open("/factory/arena");
+    const boards = open("/factory/arena/boards");
     await waitFor(() => expect(ids("problems").length).toBe(4));
     expect(controls(document.querySelector(".wboards")!)).toBe(0);
     boards.unmount();
@@ -201,7 +256,7 @@ describe("«Мастерская»", () => {
     // главное число проекта — первой строкой, хоть оно и в цели; дальше вне цели — сверху, в цели — снизу
     const rows = [...document.querySelectorAll(".wlist [data-number]")];
     expect([rows[0]!.getAttribute("data-number"), rows[0]!.hasAttribute("data-main"), rows.filter((x) => x.hasAttribute("data-main")).length]).toEqual(["idle-share", true, 1]);
-    expect(rows.map((x) => x.querySelector("[data-out]")?.getAttribute("data-out") ?? "late")).toEqual(["false", "true", "true", "true", "true", "late", "false", "false"]);
+    expect(rows.map((x) => x.querySelector("[data-out]")?.getAttribute("data-out") ?? "late")).toEqual(["false", "true", "true", "true", "true", "true", "late", "false", "false", "false"]);
   });
 
   it("книга: число без свежего снимка — «мера не ответила» с прошлым значением и его возрастом; старое число свежим не показано", async () => {
@@ -229,7 +284,7 @@ describe("«Мастерская»", () => {
     expect(quiet.querySelector("[data-answered]")!.textContent).toBe("отвечала: 3 ч");
     const game = await base("game");
     expect(game.querySelector("[data-silent]")).toBeNull();
-    expect(game.textContent).toBe("gameclickhouse · https://game.ch.example:8443falcon_rчисел: 4отвечала: 12 мин");
+    expect(game.textContent).toBe("gameclickhouse · https://game.ch.example:8443falcon_rчисел: 5отвечала: 12 мин");
     expect((await base("fleet")).querySelector("[data-uses]")!.textContent).toBe("чисел: 2");
     expect(document.querySelector(".wsetup")!.textContent).not.toMatch(/arena-game|arena-fleet|arena-stats|парол|ключ/i);
     cleanup();
