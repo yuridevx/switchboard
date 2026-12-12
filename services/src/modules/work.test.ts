@@ -122,16 +122,24 @@ describe("мастерская: комментарии к сайту", () => {
 });
 
 describe("мастерская: события документов", () => {
-  it("doc_check bad: тикет по ключу docs/fixed на доске событий; повтор — счётчик в нём", async () => {
+  // чьё: слово владельца 12 дек. — ключ события от причины, а не один на наблюдателя; случай фермы 12 дек.: закрепление одного
+  // дизайна легло строкой в тикет закрепления другого
+  it("doc_check bad: тикет по ключу документа и части на доске событий; повтор о той же части — счётчик в нём; другая часть другого документа — свой тикет", async () => {
     const s = await shop();
     await fixedPlan(s);
-    expect(await board(s, "events")).toMatchObject([{ id: "site-w1", key: "docs/fixed", count: 1 }]);
+    expect(await board(s, "events")).toMatchObject([{ id: "site-w1", key: "docs/fixed/plan/p1", count: 1 }]);
     result(await check(s, "в папке checks нет run-all.sh"));
     const open = await board(s, "events");
-    expect(open).toMatchObject([{ id: "site-w1", key: "docs/fixed", count: 2 }]);
+    expect(open).toMatchObject([{ id: "site-w1", key: "docs/fixed/plan/p1", count: 2 }]);
     expect((await ticket(s, "site-w1")).machine).toContain("нарушено: в папке checks нет run-all.sh (документ page/plan, часть p1)");
     result(await check(s, "проверки запускает node checks/held.mjs"));
     expect(await board(s, "events")).toMatchObject([{ id: "site-w1", count: 3 }]);
+    // вторая секция — в другом документе: её закрепление в тикет первой не ложится
+    const f = await store(s.env, s.fleet, "boss.html", new TextEncoder().encode(PLAN.replaceAll("p1", "b1").replace("<title>План</title>", "<title>Босс</title>")));
+    result(await s.ask("doc.store", { callsign: CS, doc: "boss", hash: f.hash, size: f.size, why: "версия", words: "ответ на удар босса" }, "klaptop"));
+    result(await s.ask("doc.say", { project: "site", says: [{ part: "b1", word: "yes" }] }, "kyura1"));
+    expect((await board(s, "events")).map((t) => [t.id, t.key, t.count])).toEqual([["site-w1", "docs/fixed/plan/p1", 3], ["site-w2", "docs/fixed/boss/b1", 1]]);
+    expect((await ticket(s, "site-w1")).machine).not.toContain("page/boss");
   });
 
   it("доска событий не названа: doc_check проходит без отказа, событие — строка журнала warn со словом", async () => {
@@ -145,7 +153,7 @@ describe("мастерская: события документов", () => {
       spy.mockRestore();
     }
     const warns = logged.map((l) => JSON.parse(l) as { msg: string; level: string; key?: string; word?: string }).filter((l) => l.msg === "событие службы не легло на доску мастерской");
-    expect(warns.at(-1)).toMatchObject({ level: "warn", key: "docs/fixed", word: "no_rule" });
+    expect(warns.at(-1)).toMatchObject({ level: "warn", key: "docs/fixed/plan/p1", word: "no_rule" });
     expect(await board(s, "events")).toEqual([]);
   });
 });

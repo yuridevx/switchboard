@@ -32,6 +32,19 @@ export async function event(env: Env, w: Outside, fleet: string, e: { project: s
   return factory.event(env, w, fleet, { project: e.project, rule: e.rule, source: "name", key: e.key, text: e.text, by: e.by, cause: e.cause, trace: e.trace });
 }
 
+/** События службы проекту разом — о разных предметах одной причины (части документа, закреплённые одной записью). У мастерской — тикет
+ *  по ключу subject на каждый предмет: разные предметы в один тикет не сходятся, повтор о том же — строка в его тикете. У фабрики —
+ *  одно событие правила с нумерованным списком. Ответ — номер тикета каждого предмета, по порядку. */
+export async function events(env: Env, w: Outside, fleet: string, e: { project: string; rule: string; items: { subject: string; text: string }[]; by: string; cause?: string; trace: string }): Promise<string[]> {
+  if (!(await shop(w, fleet, e.project))) {
+    const { id } = await factory.event(env, w, fleet, { project: e.project, rule: e.rule, source: "name", text: e.items.map((x, n) => `${n + 1}. ${x.text}`).join("\n"), by: e.by, cause: e.cause, trace: e.trace });
+    return e.items.map(() => id);
+  }
+  const ids: string[] = [];
+  for (const x of e.items) ids.push((await posted(env, w, fleet, { project: e.project, key: x.subject, text: x.text, by: e.by, trace: e.trace })).id);
+  return ids;
+}
+
 /** Событие работы автора: положена версия документа или выложен сайт. У фабрики — тикеты проверок по правилам с этим событием;
  *  у мастерской — побудка ролей, назвавших событие в будильниках (wake.work): тикета нет. Событие идёт после записи: сбой системы
  *  проекта (определение не прочлось, платформа не назвала сессии) запись не отменяет и ответом автору не становится — строка журнала

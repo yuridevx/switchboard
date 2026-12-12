@@ -18,7 +18,7 @@ import { log, type Ctx, type Env, type Module, type Outside, changed, handle } f
 import { type Db, type Op, records } from "../../records.ts";
 import { cited as wordAt, FIXED_HINT, line as history } from "../analytics/contract.ts";
 import { ensure, on } from "../clock/contract.ts";
-import { dictionary, event, raise, worked } from "../work/contract.ts";
+import { dictionary, event, events, raise, worked } from "../work/contract.ts";
 import { projectFor } from "../../project.ts";
 import { read } from "../files/contract.ts";
 import { dropPage, placePage, siteAt } from "../sites/contract.ts";
@@ -218,12 +218,17 @@ const line = (at: number, e: { doc: string; part?: string; who: string; what: Lo
 const fresh = (held: Held | null | undefined): PartState => (held ? "work" : "none");
 
 /** Закреплённое, к которому жизнь ещё надо свести или которому нужна проверка, — событие правила устава fixed: кто сводит и к
- *  какому сроку — у правила; открытый тикет правила копит такие события. Правила нет — тикета нет. */
+ *  какому сроку — у правила; открытый тикет правила копит такие события; у мастерской — тикет на часть. Правила нет — тикета нет. */
 async function converge(ctx: Ctx, project: string, d: Db, fix: Array<{ id: string; doc: string; text: string; held?: Held | null; /** нарушена: что и где расходится */ broken?: string }>): Promise<string | undefined> {
   if (!fix.length) return undefined;
   try {
-    const { id } = await event(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.fixed, subject: FIXED, by: FROM, cause: ctx.who.addr, trace: ctx.trace, text: fix.map((p, n) => `${n + 1}. ${titleOf(p.text)}${p.broken !== undefined ? ` — ${PART_WORD.bad}${p.broken ? `: ${p.broken}` : ""}` : p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`).join("\n") });
-    await d.run("UPDATE parts SET ticket = ? WHERE id IN (SELECT value FROM json_each(?))", id, JSON.stringify(fix.map((p) => p.id)));
+    // ключ события — документ и часть: закрепления разных секций в один тикет не сходятся, повтор о той же секции — строка в её тикете
+    const ids = await events(ctx.env, outside(ctx), ctx.fleet, { project, rule: MACHINE_RULES.fixed, by: FROM, cause: ctx.who.addr, trace: ctx.trace, items: fix.map((p) => ({
+      subject: `${FIXED}/${p.doc}/${p.id}`,
+      text: `${titleOf(p.text)}${p.broken !== undefined ? ` — ${PART_WORD.bad}${p.broken ? `: ${p.broken}` : ""}` : p.held ? "" : " — написать проверку"} (документ page/${p.doc}, часть ${p.id})`,
+    })) });
+    await d.batch(fix.map((p, n): Op => ["UPDATE parts SET ticket = ? WHERE id = ?", ids[n]!, p.id]));
+    const id = ids[0]!;
     return id;
   } catch (e) {
     if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;
