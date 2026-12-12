@@ -278,7 +278,8 @@ export function coreModule(k: Kernel): CoreModule {
     }
     const wing = pair ? await openWing(s, ctx) : undefined;
     s.sync();
-    ctx.log.info("update", { callsign: to, keys });
+    // dropped — снятые ключи: по строке журнала история флота знает, стоит ли ключ (отметку «с человеком» читает мера мастерской)
+    ctx.log.info("update", { callsign: to, keys, ...(dropped.length ? { dropped } : {}) });
     return { now: keys.filter((key) => !later.has(key)), later: [...later], ...(wing ? { wing } : {}) };
   }
 
