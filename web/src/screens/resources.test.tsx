@@ -96,6 +96,10 @@ describe("экран «Ресурсы»: виды и пулы", () => {
     await drawn();
     // night стоит в двух пулах: в виде «По пулам» — строка в каждом
     expect(document.querySelectorAll(`.rs-res[data-account="${E("night")}"]`)).toHaveLength(2);
+    // чьё: закреплённое «Аккаунты — в пулы»: у ресурса в двух пулах — знак в каждой его строке; у ресурса одного пула знака нет
+    const rowsOf = (name: string) => [...document.querySelectorAll<HTMLElement>(`[data-section="pool"] .rs-res[data-account="${name}"]`)];
+    expect(rowsOf(E("night")).map((r) => r.querySelector<HTMLElement>("[data-pools]")).map((x) => [x?.textContent, x?.title])).toEqual([["×2", "в двух пулах"], ["×2", "в двух пулах"]]);
+    for (const r of document.querySelectorAll<HTMLElement>(".rs-res")) expect([r.dataset.account, !!r.querySelector("[data-pools]")]).toEqual([r.dataset.account, rowsOf(r.dataset.account!).length > 1]);
     await all();
     expect([...document.querySelectorAll<HTMLElement>('[data-section="resources"]')].map((x) => [x.dataset.kind, x.querySelector(".cp-head b")!.textContent])).toEqual([[CLAUDE, "Claude"], [CHATGPT, "ChatGPT"], [GEMINI, "Gemini"]]);
     const { keys } = await waitFor(() => apiModule.api.call(keysList, {}));

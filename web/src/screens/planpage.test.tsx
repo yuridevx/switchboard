@@ -62,21 +62,23 @@ const info = () => document.querySelector<HTMLElement>('[data-card="info"]')!;
 const spanWord = () => document.querySelector("[data-span-word]")!.textContent;
 const days = () => [...document.querySelectorAll<HTMLElement>(".cal-row.head .cal-day")];
 const plans = async (span = spanOf("week", 0)) => (await ask(strategyGet, span)).accounts;
-/** Экран дорисован: ответили и ключи, и числа (строки негодного входа нет), и план (окна на месте). */
+/** Экран дорисован: ответили и ключи, и числа (строка негодного входа помечена), и план (окна на месте). */
 const drawn = () => waitFor(() => {
   expect(calRows().length).toBeGreaterThan(0);
-  expect(cal(E("team"))).toBeNull();
+  expect(cal(E("team"))!.classList.contains("bad")).toBe(true);
   expect(document.querySelector(`${CAL} .gl-win.live`)).toBeTruthy();
 });
 const pctOf = (el: Element | null, prop: "left" | "width") => Number.parseFloat((el as HTMLElement).style[prop]);
 
 describe("экран «План»: отрезок и листание", () => {
-  it("1 · все ресурсы одним списком, без групп: строка на каждый годный ресурс трёх видов; переключателя «в плане» и номеров очереди нет", async () => {
+  // чьё: закреплённое «В плане все ресурсы»: «На календаре всегда все ресурсы» — и те, чей вход провайдер не принял: срок и шаги у них те же
+  it("1 · все ресурсы одним списком, без групп: строка на каждый ресурс трёх видов, с негодным входом — тоже, помеченная причиной; переключателя «в плане» и номеров очереди нет", async () => {
     page();
     await drawn();
     const { keys } = await ask(keysList, {});
-    const want = keys.filter((k) => [CLAUDE, CHATGPT, GEMINI].includes(k.protocol) && ![E("team"), E("ops.g")].includes(k.name)).map((k) => k.name);
+    const want = keys.filter((k) => [CLAUDE, CHATGPT, GEMINI].includes(k.protocol)).map((k) => k.name);
     expect(calRows().map((r) => r.dataset.account).sort()).toEqual(want.sort());
+    expect(calRows().filter((r) => r.classList.contains("bad")).map((r) => [r.dataset.account, !!r.title]).sort()).toEqual([[E("ops.g"), true], [E("team"), true]].sort());
     expect(new Set(calRows().map((r) => r.dataset.kind))).toEqual(new Set([CLAUDE, CHATGPT, GEMINI]));
     expect(document.querySelector('[data-card="calendar"] .cal-group, [data-group]')).toBeNull();
     expect(document.querySelector('[data-card="plan"] input[type="checkbox"], [data-card="plan"] [role="switch"]')).toBeNull();

@@ -121,11 +121,11 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
   const free = cols.filter((c) => !pools.some((x) => x.accounts.includes(c.name)));
   const name = fresh.trim(), taken = pools.some((x) => x.name === name);
   const row = (c: Column, pool?: Pool) => {
-    const bars = barRows(c), who = whoOf(c);
+    const bars = barRows(c), who = whoOf(c), held = pools.filter((x) => x.accounts.includes(c.name)).length;
     return (
       <div key={c.name} className={`rs-res${c.ok ? "" : " bad"}`} data-account={c.name} data-kind={c.kind}>
         <KindIcon c={c} />
-        <b className="rs-name trunc" title={c.name}>{resourceLabel(c.name)}{c.tier === "5x" && <i className="rs-tier">5x</i>}</b>
+        <b className="rs-name trunc" title={c.name}>{resourceLabel(c.name)}{c.tier === "5x" && <i className="rs-tier">5x</i>}{pool && held > 1 && <i className="rs-tier" data-pools={held} title={held === 2 ? "в двух пулах" : `в ${held} пулах`}>×{held}</i>}</b>
         {c.ok
           ? <div className="rs-bars">{bars.map((b) => <BarLine key={b.name} c={c} b={b} now={now} admin={admin} onKeep={(keep) => onSave(c, { keep })} lever={<ChannelLever c={c} ch={b.channel} n={count(c, b.channel)} admin={admin} onMode={(mode) => onSave(c, { channels: { [b.channel]: { mode } } })} onPull={() => onSave(c, { channels: { [b.channel]: { pull: true } } })} />} />)}</div>
           : <span className="rs-bad"><IconKeyOff size={15} aria-hidden />{c.why}</span>}
