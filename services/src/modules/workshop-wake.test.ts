@@ -509,6 +509,65 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`держишь ${id} «Свести ветку в ствол», и он ничего не ждёт`)] }]);
   });
 
+  // чьё: слово владельца 12 дек. — «Система спрашивает её по расписанию: „рано“ — молчит, „да“ — закрывает фактом. „Нет“ после „рано“ —
+  // круг в том же тикете и одна побудка держателю»
+  it("проверка с расписанием: «рано» — ни строки, ни побудки, тикет ждёт её; «нет» после «рано» — круг и одна побудка; «нет» за «нет» — молча; «да» закрывает с фактом проверки", async () => {
+    const { s } = await shop({ ...DEF, checks: { held: { title: "беда держит", at: "@laptop", run: "node tools/held.mjs {id} {holder}", for: "60s", every: "10m" } } });
+    expect((await apply(s)).ok).toBe(true);
+    let code = 75, out = "12 минут из 30\n";
+    const answer = s.state.answer;
+    s.state.answer = (f) => (f.type === "shell.run" ? ok(f.id!, { state: code ? "failed" : "done", code, out }) : answer ? answer(f) : null);
+    const id = await post(s, "coder@laptop", "Смертей у босса много", { links: ["check:held"] });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    const texts = async () => (await ticket(s, id)).lines.map((l) => l.text);
+    const before = await texts(), t0 = Date.now();
+    wakes(s);
+    let n = 0;
+    const pass = async (c: number, o: string) => { [code, out] = [c, o]; const was = sent(s, "shell.run").length; await fire(s.env, s.fleet, outside(s), t0 + ++n * 10 * MIN + 1); return sent(s, "shell.run").length - was; };
+    // не спрошена — уже ждёт; рано → рано: тишина, ответ виден в ожиданиях тикета
+    expect((await ticket(s, id)).waits).toEqual(["check:held"]);
+    expect(await pass(75, "12 минут из 30\n")).toBe(1);
+    expect(await pass(75, "22 минуты из 30\n")).toBe(1);
+    expect([await texts(), wakes(s)]).toEqual([before, []]);
+    expect((await ticket(s, id)).waits).toEqual(["check:held — рано: 22 минуты из 30"]);
+    // рано → нет: круг 1, одна побудка держателю; нет → нет: молча
+    await pass(1, "0,95 → 0,90\n");
+    expect((await texts()).slice(before.length)).toEqual(["круг 1 не держит: 0,95 → 0,90"]);
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("круг 1 не держит: 0,95 → 0,90")] }]);
+    expect((await ticket(s, id)).waits).toBeUndefined();
+    await pass(1, "0,95 → 0,91\n");
+    expect([(await texts()).length, wakes(s)]).toEqual([before.length + 1, []]);
+    // рано → нет второй раз: круг 2
+    await pass(75, "3 минуты из 30\n");
+    await pass(1, "0,95 → 0,93\n");
+    expect((await texts()).at(-1)).toBe("круг 2 не держит: 0,95 → 0,93");
+    wakes(s);
+    // рано → да: закрыт «сделано», факт — проверка и первая строка её вывода; закрытый тикет больше не спрашивают
+    await pass(75, "5 минут из 30\n");
+    await pass(0, "0,95 → 0,40\n");
+    expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done", fact: "проверка «беда держит» прошла: 0,95 → 0,40" });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`${id} «Смертей у босса много» закрыт: сделано — проверка «беда держит» прошла`)] }]);
+    expect(await pass(0, "")).toBe(0);
+  });
+
+  // чьё: слово владельца 12 дек. — «прочие открытые ожидания тикета закрытие держат»; проверка без расписания — только в момент «сделано»
+  it("проверка с расписанием ответила «да», а тикет ждёт запрос на слияние — открыт; запрос слит — следующий проход закрывает; проверку без расписания проход не зовёт", async () => {
+    const { s } = await shop({ ...DEF, checks: { held: { title: "беда держит", at: "@laptop", run: "node tools/held.mjs {id}", for: "60s", every: "10m" }, landed: { title: "код в стволе", at: "@laptop", run: "bash tools/landed.sh {id}", for: "60s" } } });
+    expect((await apply(s)).ok).toBe(true);
+    const answer = s.state.answer;
+    s.state.answer = (f) => (f.type === "shell.run" ? ok(f.id!, { state: "done", code: 0, out: "держит\n" }) : answer ? answer(f) : null);
+    const id = await post(s, "coder@laptop", "Смертей у босса много", { links: ["check:held", "team/site#51"] });
+    await post(s, "coder@laptop", "Свести ветку", { links: ["check:landed"] });
+    const t0 = Date.now();
+    s.seen.delivered.length = 0;
+    await fire(s.env, s.fleet, outside(s), t0 + 10 * MIN + 1);
+    expect((sent(s, "shell.run") as unknown as { script: string }[]).map((f) => f.script)).toEqual([`node tools/held.mjs ${id}`]);
+    expect(await ticket(s, id)).toMatchObject({ state: "free", waits: ["team/site#51"] });
+    expect(await github(s, 51, true)).toBe(200);
+    await fire(s.env, s.fleet, outside(s), t0 + 20 * MIN + 1);
+    expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done", fact: "проверка «беда держит» прошла: держит" });
+  });
+
   // чьё: слово владельца 12 дек. — «Ссылка, замыкающая кольцо ожиданий, — отказ с путём; правило „встречные ссылки друг друга не ждут“ уходит»
   it("ссылка, замыкающая кольцо ожиданий, — отказ с путём и двумя выходами: встречная, на себя, кольцо из трёх, слиянием; родитель ждёт кусок, пока тот открыт", async () => {
     const { s } = await shop();
