@@ -125,11 +125,11 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
   const kinds = new Map<string, number>();
   for (const t of work) if (t.waits?.length) kinds.set(waitKind(t.waits[0]!), (kinds.get(waitKind(t.waits[0]!)) ?? 0) + 1);
   const ended = OUTCOMES.map((o) => [o, boards.reduce((s, b) => s + (b.closed[o] ?? 0), 0)] as const).filter(([, n]) => n);
-  const wall = (n: BookNumber) => {
+  const wall = (n: BookNumber, bare = false) => {
     const t = byId.get(n.ticket!), said = t?.holder ? saying.get(t.holder) : undefined, pile = t ? pileOf(t) : undefined;
     return (
       <Link key={n.name} className="wwall" to={ticketPath(project, n.ticket!)} data-wall={n.name}>
-        <span className="wwall-h"><b>{n.title}</b><span className="why">✕ {valueWord(n)}</span><span className="fnote">цель {n.goal}</span></span>
+        {!bare && <span className="wwall-h"><b>{n.title}</b><span className="why">✕ {valueWord(n)}</span><span className="fnote">цель {n.goal}</span></span>}
         {t && <span className="fnote" data-pile={pile}>{pile === "wait" ? `ждёт ${waitHuman(t.waits![0]!, def)}${t.waits!.length > 1 ? ` и ещё ${t.waits!.length - 1}` : ""} · ${ago(t.moved)}` : pile === "work" ? `в работе · ${ago(t.moved)}` : `можно брать · никто не взял ${ago(t.moved)}`}</span>}
         {t?.holder && <span className="fnote" data-says><span className="mono">{callName(t.holder)}</span>{said ? `: ${said.text} · ${ago(said.at)}` : ""}</span>}
       </Link>
@@ -147,13 +147,13 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
         <section className="wboard" aria-label="Главное число" data-over="main">
           <header className="wboard-h"><h2>{main.title}</h2><span className="fnote">{def?.roles[main.owner]?.title ?? main.owner}</span><span className="grow" /><span className="fnote">{main.at !== undefined ? ago(main.at, now) : ""}</span></header>
           <div className="wmain"><b className={main.out ? "why" : "wok"} data-out={!!main.out}>{main.value !== undefined ? `${main.out ? "✕" : "✓"} ${valueWord(main)}` : "—"}</b><span className="fnote">цель {main.goal}</span></div>
-          {main.out && main.ticket && wall(main)}
+          {main.out && main.ticket && wall(main, true)}
         </section>
       )}
       {walls.length > 0 && (
         <section className="wboard" aria-label="Стены" data-over="walls">
           <header className="wboard-h"><h2>Стены</h2><span className="fnote">чисел вне цели {walls.length}</span></header>
-          {walls.map(wall)}
+          {walls.map((n) => wall(n))}
         </section>
       )}
       <section className="wboard" aria-label="Тикеты" data-over="piles">
