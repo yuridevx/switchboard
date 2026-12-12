@@ -129,12 +129,13 @@ export function workshopHandlers(c: MockCtx): H {
     "take-time": { value: 18, min: 12 }, "route-xp": { value: 70, min: 190, silent: 10 },
   };
   const WHY = "база не ответила за 30 с";
-  const row = ({ by: _b, gist: _g, ready: _r, lines: _l, fact: _f, machine: _m, links: _k, ...r }: WsTicket): WsRow => r;
+  /** как у служб: чего ждёт открытый тикет — его открытые ссылки, у взятого и у свободного */
+  const waits: Record<string, string[]> = { [`${WORKSHOP_PROJECT}-w52`]: ["example/arena#612"], [`${WORKSHOP_PROJECT}-w59`]: [`${WORKSHOP_PROJECT}-w57`, "number:chest-return"] };
+  const row = ({ by: _b, gist: _g, ready: _r, lines: _l, fact: _f, machine: _m, links: _k, ...r }: WsTicket): WsRow => ({ ...r, ...(waits[r.id] ? { waits: waits[r.id] } : {}) });
   const shop = (project?: string) => {
     if (project !== WORKSHOP_PROJECT) throw new Refusal("factory", `проект ${project} — фабрика: мастерская его не ведёт`);
   };
-  /** как у служб: тикеты работника — взятые им с досок, у каждого — чего он ждёт: его открытые ссылки */
-  const waits: Record<string, string[]> = { [`${WORKSHOP_PROJECT}-w52`]: ["example/arena#612"] };
+  /** как у служб: тикеты работника — взятые им с досок */
   const held = (callsign: string) => tickets.filter((x) => x.state === "taken" && x.holder === callsign).map((x) => ({ ...row(x), waits: waits[x.id] ?? [] }));
   const worker = (role: string | undefined, name: string, state: NonNullable<PanelRow["state"]>, text: string, minAgo: number): PanelRow => ({ ...(role ? { role } : {}), callsign: `${name}${M}`, state, now: { text, at: at(minAgo) }, last: at(minAgo), tickets: held(`${name}${M}`) });
   return {

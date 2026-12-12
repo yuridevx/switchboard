@@ -96,15 +96,27 @@ describe("«Мастерская»", () => {
     expect(document.querySelector("[data-no-def]")).toBeNull();
   });
 
-  it("на доске свободные стоят перед взятыми, срочный первым; доска человека — первой", async () => {
+  // чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» (слово владельца 12 дек.)
+  it("на доске три стопки: можно брать, в работе, ждёт — ждущий лежит в «ждёт», взят он или нет, и называет, чего ждёт и сколько; доска человека — первой", async () => {
     open("/factory/arena");
-    // срочный w58 моложе w59, взятый w60 старше свободного w61: порядок — не по возрасту
-    await waitFor(() => expect(ids("problems")).toEqual(["arena-w58", "arena-w59", "arena-w52", "arena-w57"]));
-    expect(ids("perf")).toEqual(["arena-w61", "arena-w60"]);
+    // срочный w58 — можно брать; w57 — в работе; ждут свободный w59 и взятый w52: кто ждёт дольше — выше
+    await waitFor(() => expect(ids("problems")).toEqual(["arena-w58", "arena-w57", "arena-w59", "arena-w52"]));
+    const piles = (board: string) => [...document.querySelectorAll(`[data-board="${board}"] .wtiles`)].map((g) => [g.getAttribute("aria-label"), [...g.querySelectorAll("[data-ticket]")].map((t) => t.getAttribute("data-ticket"))]);
+    expect(piles("problems")).toEqual([["можно брать", ["arena-w58"]], ["в работе", ["arena-w57"]], ["ждёт", ["arena-w59", "arena-w52"]]]);
+    expect(document.querySelector('[data-board="problems"] [data-piles]')!.textContent).toBe("можно брать 1 · в работе 1 · ждёт 2");
+    // пустой стопки на доске нет
+    expect(piles("perf")).toEqual([["можно брать", ["arena-w61"]], ["в работе", ["arena-w60"]]]);
     expect([...document.querySelectorAll("[data-board]")].map((b) => b.getAttribute("data-board"))).toEqual(["human", "problems", "perf"]);
+    const free = document.querySelector('[data-ticket="arena-w59"]')!, held = document.querySelector('[data-ticket="arena-w52"]')!;
+    expect([free.getAttribute("data-state"), free.getAttribute("data-pile"), free.querySelector("[data-holder]")]).toEqual(["free", "wait", null]);
+    expect(free.querySelector("[data-waits]")!.textContent).toMatch(/^ждёт: arena-w57 и ещё 1 · \S/);
+    expect([held.getAttribute("data-state"), held.getAttribute("data-pile"), held.querySelector("[data-holder]")!.textContent]).toEqual(["taken", "wait", "move-owner"]);
+    expect(held.querySelector("[data-waits]")!.textContent).toMatch(/^ждёт: example\/arena#612 · /);
+    expect(free.querySelector(".lamp")!.getAttribute("aria-label")).toBe("ждёт");
     const taken = document.querySelector('[data-ticket="arena-w60"]')!;
     expect(taken.querySelector("[data-holder]")!.textContent).toBe("crowd-owner");
     expect(taken.querySelector("[data-count]")!.textContent).toBe("×3");
+    expect(taken.querySelector("[data-waits]")).toBeNull();
     expect(document.querySelector('[data-board="problems"] [data-closed]')!.textContent).toBe("закрыто: сделано 1 · снято 1 · дубль 1 · ложная тревога 1");
   });
 
