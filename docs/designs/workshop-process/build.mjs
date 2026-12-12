@@ -219,7 +219,7 @@ const order = [
 ].map((l) => `<p>${esc(l)}</p>`).join("\n  ");
 
 // ---------- рабочий текст ----------
-const skillText = SK.map(([n]) => `### Скил ${n}\n\n${readFileSync(join(here, "skills", n, "SKILL.md"), "utf8").replace(/^---\n([\s\S]*?)\n---\n/, (_, fm) => fm.split("\n").map((l) => `> ${l}`).join("\n") + "\n")}`).join("\n\n");
+const skillText = `Тексты восьми скилов живут в общем наборе мастерской — репозиторий home-plab/claude-profiles, папка workshop/skills: ${SK.map(([n]) => n).join(", ")}. Сессии видят их под именами workshop:имя. Копии здесь нет: у знания один дом. Пробу читали по версии от 12 дек.; позже в наборе дописаны строки о ссылке на проверку проекта в ticket-post и job-lead.`;
 const md = `
 ## Рабочий текст
 
