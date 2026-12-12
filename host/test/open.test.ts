@@ -189,14 +189,37 @@ describe("копия своей памятью харнеса", () => {
     expect(recordsOf(st, copy.rec.talk)[0]).toMatchObject({ what: "open", from: s.rec.talk, upto: before + 1 });
   });
 
-  // чьё: код — у разговора без счёта записей прошлого нет: место — 0, лента копии из источника ничего не берёт (sessions.ts, openFrom)
-  it("копия целиком, у разговора источника счёта записей нет — место отметки 0", async () => {
+  // чьё: находка совета о выкладке на прод 12 дек. — с местом 0 лента копии не показывала прошлого, хотя память цела
+  it("копия целиком, у разговора источника счёта записей нет — отметка без места: лента копии читает разговор источника весь", async () => {
     st = await stand({ modules: [chat()] });
     const { s } = await st.open("site");
     await talk(st, ["Почини меню"]);
     s.rec.seq = undefined;
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
-    expect(recordsOf(st, st.kernel.sessions.get("site-1@laptop")!.rec.talk)[0]).toMatchObject({ what: "open", from: s.rec.talk, upto: 0 });
+    const first = recordsOf(st, st.kernel.sessions.get("site-1@laptop")!.rec.talk)[0];
+    expect(first).toMatchObject({ what: "open", from: s.rec.talk });
+    expect(first).not.toHaveProperty("upto");
+  });
+
+  // чьё: закреплённое дизайна «Форк сессии у сообщения» — «Разговор режется по границе хода… Посреди хода, между вызовами инструментов, форка нет»;
+  // находка совета 12 дек. — отметка и память копии должны называть одно место
+  it("копия целиком, источник посреди хода — режется по границе хода: отметка — запись перед входящим хода, память — до сообщения перед ним; что ход допишет, в копию не идёт", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s, proc } = await st.open("site");
+    const ids = await talk(st, ["Почини меню"]);
+    const T = s.rec.talk!, done = s.rec.seq!;
+    const now = ((await st.request("message", { to: CS, text: "Теперь подвал" }, PULT)).result as { uuid: string }).uuid;
+    await st.settle(CS);
+    // процесс взял сообщение и ведёт ход: ответ ещё не кончен
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    proc.send({ type: "assistant", uuid: "a2-part", user_message_uuids: [proc.inputs.at(-1)!.uuid], message: { content: [{ type: "text", text: "смотрю подвал" }] } });
+    await until(() => !!s.rec.turn, "ход начат");
+    expect(s.rec.turn).toMatchObject({ since: done + 1 });
+    withMemory(st, [user(ids[0]!, "Почини меню"), bot("a1", "сделано"), user(now, "Теперь подвал"), bot("a2-part", "смотрю подвал")]);
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+    const copy = st.kernel.sessions.get("copy@laptop")!;
+    expect(recordsOf(st, copy.rec.talk)[0]).toMatchObject({ what: "open", way: "own", from: T, upto: done });
+    expect(st.sdk.last("copy@laptop")!.options).toMatchObject({ resume: s.rec.sessionId, forkSession: true, resumeSessionAt: "a1" });
   });
 
   // чьё: код — «следующая за ней запись должна быть входящим: разговор режется по началу хода» (sessions.ts, keptUpto)
