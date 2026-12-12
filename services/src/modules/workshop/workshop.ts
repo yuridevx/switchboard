@@ -364,19 +364,21 @@ export async function post(env: Env, w: Outside, fleet: string, project: string,
 }
 
 /** Закрыть с фактом открытые тикеты, которые несут ссылку link, — соседу по службам: факт называет он (число книги в цели).
- *  Тикет, который брали (держатель сейчас или строка «взял»), в который писала не служба или который завела не служба, закрыт «сделано».
- *  Тикет службы, которого никто не трогал, — «ложная тревога»: число вернулось само, сигнал не подтвердился; счёт таких исходов — мера
+ *  Тикет, в который писала роль или человек либо который завела не служба, закрыт «сделано».
+ *  Тикет службы без единой их строки — взят он или нет — «ложная тревога»: число вернулось само, сигнал не подтвердился; счёт таких исходов — мера
  *  пользы сторожа.
  *  line — строка хронологии: что случилось. Прежнего держателя — сессию проекта — будит строка о закрытии, источник побудки — source:
  *  иначе он узнал бы о закрытии отказом на своём следующем действии. Ответ — номера закрытых; таких тикетов нет — пусто, записи нет. */
 export async function settle(env: Env, w: Outside, fleet: string, project: string, by: string, o: { link: string; line: string; fact: string; source: string; /** ссылки, которые тикет ещё держат: с любой из них он не закрывается */ held?: string[] }): Promise<string[]> {
   const now = Date.now(), rev = newId("w"), idle = newId("w"), open = "state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) AND NOT EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value IN (SELECT value FROM json_each(?)))", holds = JSON.stringify(o.held ?? []);
-  const touched = `(tickets.by NOT LIKE '.%' OR holder IS NOT NULL OR EXISTS (SELECT 1 FROM lines WHERE lines.n = tickets.n AND ((sys = 1 AND ${tookLine("text")}) OR (sys = 0 AND by NOT LIKE '.%'))))`;
-  const alone = `число вернулось само, тикет никто не брал — ${o.line}`;
+  // тронут — слова роли или человека в хронологии: своя строка либо пояснение к действию («взял — смотрю арену», «отдал — …»).
+  // Держатель и голая строка «взял» работой не считаются
+  const touched = `(tickets.by NOT LIKE '.%' OR EXISTS (SELECT 1 FROM lines WHERE lines.n = tickets.n AND by NOT LIKE '.%' AND NOT (sys = 1 AND text = '${TOOK}')))`;
+  const alone = `число вернулось само, в тикете нет ни одной строки — ${o.line}`;
   const [held, done, fake] = await db(env, fleet, project).batch([
     [`SELECT n, holder, title FROM tickets WHERE holder IS NOT NULL AND ${open}`, o.link, holds],
     [`UPDATE tickets SET state = 'closed', holder = NULL, outcome = 'done', fact = ?, moved = ?, rev = ? WHERE ${open} AND ${touched} RETURNING n, board`, o.fact, now, rev, o.link, holds],
-    [`UPDATE tickets SET state = 'closed', outcome = 'false', moved = ?, rev = ? WHERE ${open} RETURNING n, board`, now, idle, o.link, holds],
+    [`UPDATE tickets SET state = 'closed', holder = NULL, outcome = 'false', moved = ?, rev = ? WHERE ${open} RETURNING n, board`, now, idle, o.link, holds],
     ["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, by, `закрыл: ${OUTCOME.done} — ${o.line}`, rev],
     ["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, by, `закрыл: ${OUTCOME.false} — ${alone}`, idle],
   ]);
@@ -388,7 +390,7 @@ export async function settle(env: Env, w: Outside, fleet: string, project: strin
   const holders = held as unknown as { n: number; holder: string; title: string }[];
   if (holders.length) {
     const { def } = await applied(env, fleet, project), sessions = await sessionsOf(w, fleet), trace = newId("t");
-    for (const t of holders) await toHolder(env, w, fleet, project, def, { holder: t.holder, source: o.source, events: [`— твой ${idOf(project, t.n)} «${t.title}» закрыт: ${OUTCOME.done} — ${o.line}`], sessions, trace });
+    for (const t of holders) await toHolder(env, w, fleet, project, def, { holder: t.holder, source: o.source, events: [`— твой ${idOf(project, t.n)} «${t.title}» закрыт: ${rows.find((r) => r.n === t.n)?.outcome === "false" ? `${OUTCOME.false} — ${alone}` : `${OUTCOME.done} — ${o.line}`}`], sessions, trace });
   }
   return rows.map((t) => idOf(project, t.n));
 }
