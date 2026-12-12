@@ -9,13 +9,16 @@
 // Что проверять, знает тикет: машина спрашивает его в момент вердикта.
 // Сессия с тикетом в работе себя не убирает: вызов «убрать себя» получает отказ той же точкой — тикет, выданный за миг до вызова,
 // иначе встал бы «сессия остановлена» (слово ведущей 9 дек.: 4 таких тикета за ночь у поста одного проекта).
+// Сессия вне ролей проекта-мастерской себя не убирает и пока за ней числятся взятые дела досок, живые дочерние сессии или сайты, чьи
+// комментарии идут ей: тот же отказ называет остаток поимённо (слово владельца 12 дек.: «за сессией не остаётся ничего»). Снять сессию
+// со стороны можно всегда. Сам модуль за неё ничего не сдаёт.
 // «Убрать после хода» сверяется дважды: на вызове и на конце хода; службы не назвали тикеты — отказ, сессия остаётся.
 // Побудка работника роли — от службы «Мастерская»: сессия открывается или поднимается так же, ввод — тегом вида wake после хода.
 // Побудка, которая ещё ждёт в очереди ввода, получает строки новой: сколько бы событий ни пришло за ход, сводка после него одна.
 // Записей о тикетах модуль не держит: что тикет у сессии и чем он кончился, записано в тикете; какой тикет дан и ходом ещё не взят,
 // говорит очередь ввода ядра — она переживает подмену Host. Своей памяти у модуля нет.
 import { randomUUID } from "node:crypto";
-import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, NO_REPLY, Refusal, RUN_LIFE_MS, shellRun, type Spec, TICKET_SET_TOOL, ticketList, ticketSet, within, WORKSHOP } from "@sb/protocol";
+import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, NO_REPLY, panelGet, Refusal, RUN_LIFE_MS, shellRun, siteList, type Spec, TICKET_SET_TOOL, ticketList, ticketSet, within, WORKSHOP } from "@sb/protocol";
 import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { type ChatApi, envelope } from "../chat/contract.ts";
@@ -76,6 +79,39 @@ export function make(): Module {
     const ids = open.map(word).join(", ");
     host.log.info("work", { callsign, kind: "kept", why: ids });
     return `Сессия не убрана: у тебя в работе ${ids}. Сессия с тикетом в работе себя не убирает: он встал бы вместе с ней. Сдай его — ticket_set; только что выданный придёт следующим вводом.`;
+  }
+
+  /** Что числится за сессией вне ролей проекта-мастерской, которая убирает себя: взятые дела досок (говорит мастерская), живые дочерние
+   *  сессии этой машины (ядро; ведомый пары уходит вместе с ведущим и в счёт не идёт) и сайты, чьи комментарии идут на её позывной
+   *  (говорит служба сайтов). Работник роли и сессия проекта-фабрики или без проекта — пусто: их уход ведут прежние правила. Оба ответа
+   *  служб — под одним сроком; не ответили — отказ вызвавшему. */
+  async function left(s: SessionApi): Promise<string[]> {
+    const project = s.spec.project;
+    if (!project) return [];
+    const step = steps();
+    let rows;
+    try {
+      rows = (await step(host.call(panelGet, { project }))).workers;
+    } catch (e) {
+      // проект ведёт фабрика или определение мастерской не применено — досок у проекта нет
+      if (["factory", "no_workshop"].includes((e as Refusal).word)) return [];
+      throw e;
+    }
+    const mine = rows.find((r) => r.callsign === s.callsign);
+    if (mine?.role) return [];
+    const { sites } = await step(host.call(siteList, { to: s.callsign }));
+    const kids = host.sessions().filter((x) => x.spec.parent === s.callsign && x.callsign !== s.spec.wing);
+    return [
+      ...(mine?.tickets ?? []).map((t) => `дело «${t.title}» (${t.id}) — отдай со строкой, что сделано и что мешает: board_do give`),
+      ...kids.map((x) => `сессия ${x.callsign} — убери (session_remove) или отпусти жить без родителя (session_update, parent: null)`),
+      ...sites.map((x) => `сайт ${x.name} — переведи комментарии на роль проекта: site_publish с feedback`),
+    ];
+  }
+
+  /** Отказ сессии, которая убирает себя, пока за ней что-то числится: остаток назван поимённо, чинит его она сама. */
+  function owes(callsign: string, rest: string[]): string {
+    host.log.info("work", { callsign, kind: "owes", why: rest.join("; ") });
+    return `Сессия не убрана — за тобой: ${rest.join("; ")}. Сдай названное и вызови session_remove ещё раз.`;
   }
 
   /** Отказ сессии, которая убирает себя, когда службы не назвали её тикеты. */
@@ -199,8 +235,15 @@ export function make(): Module {
               // службы не ответили — тикеты не сверены: без сверки сессия себя не убирает
               return unsure(s.callsign, e);
             }
-            if (!open.length) return;
-            return kept(s.callsign, open);
+            if (open.length) return kept(s.callsign, open);
+            let rest;
+            try {
+              rest = await left(s);
+            } catch (e) {
+              // службы не ответили — остаток не сверен: без сверки сессия себя не убирает
+              return unsure(s.callsign, e);
+            }
+            return rest.length ? owes(s.callsign, rest) : undefined;
           }
           if (fleetTool(call.tool) !== SET_TOOL) return;
           const { ticket: id, verdict } = call.input as { ticket?: string; verdict?: string };

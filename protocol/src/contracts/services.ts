@@ -952,6 +952,14 @@ export const siteGet = request("site.get", {
   input: z.object({ name: SiteName }),
   output: z.object({ url: z.string(), by: z.string(), commit: z.string().optional(), feedback: z.string().optional() }),
 });
+/** Сайты флота, чьи комментарии человека идут на адрес to (сессии или посту): исполнитель назван сайту (feedback), а не назван —
+ *  выложившая сессия. Сайт из папки проекта в git и сайт документов проекта сюда не входят: исполнителя их комментариев выкладка не называет, перевести их нечем.
+ *  Спрашивает машина, когда сессия убирает себя: за ушедшей сессией комментарии не дошли бы никому. */
+export const siteList = request("site.list", {
+  owner: "sites", target: "service", reads: true,
+  input: z.object({ to: z.string().min(1) }),
+  output: z.object({ sites: z.array(z.object({ name: SiteName })) }),
+});
 export const siteDb = request("site.db", {
   owner: "sites", target: "service",
   tool: "Запрос SQL (SQLite) к базе сайта флота. У каждого сайта своя база: её же читает и пишет код страницы функцией sb.db(sql, ...params). Бери, чтобы завести таблицы сайта, наполнить их данными, прочитать то, что записала страница, и комментарии человека: таблица sb_comments (block, el, label, quote, text, ticket, reply — ответ человеку пишешь в reply) и sb_marks (block, seen). name — имя сайта, sql — один запрос, params — значения для знаков «?». Ответ: rows — строки. Отказы: no_site, bad_sql — с текстом ошибки SQLite.",

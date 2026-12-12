@@ -7,7 +7,7 @@
 // записал файл в git — сайт уже новый. Из git идут сайт записей проекта (страница записи рисуется из её файла .md) и сайт из папки
 // sites/<имя> проекта.
 import { FLEET, home, layout, page as recordPage } from "@memory/core";
-import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb } from "@sb/protocol";
+import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb, siteList } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { member } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
@@ -458,6 +458,13 @@ export const sites: Module = {
       if (!got) throw new Refusal("no_site", `сайта ${i.name} во флоте нет`);
       const s = got.site;
       return { url: got.url, by: s.callsign, ...(s.commit ? { commit: s.commit } : {}), ...(s.feedback ? { feedback: s.feedback } : {}) };
+    }),
+
+    handle(siteList, async (i, ctx) => {
+      const rows = await names(ctx.env, ctx.fleet).all<{ name: string; label: string }>("SELECT name, label FROM sites ORDER BY name");
+      const sites = await Promise.all(rows.map(async (r) => ({ name: r.name, site: await (await ctx.env.FILES.get(siteKey(r.label)))?.json<Site>() })));
+      // сайт документов проекта и сайт из папки в git сессия перевести не может: исполнителя их комментариев ведёт не выкладка
+      return { sites: sites.filter(({ name, site }) => site && !site.git && !name.startsWith(DOCS_SITE) && (site.feedback ?? site.callsign) === i.to).map(({ name }) => ({ name })) };
     }),
 
     handle(siteDb, async (i, ctx) => {
