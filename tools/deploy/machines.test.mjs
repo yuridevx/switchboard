@@ -121,7 +121,7 @@ test("сбой части относится к назначению по сбо
   assert.equal(fell([e("proxy.failed", want.host.build)], 42, { ...want, proxy: { print: "p", build: 37 } }), undefined);
 });
 
-test("метку флота держит только машина на связи, закреплённая на другой сборке; без связи и на той же сборке — нет", () => {
+test("итог выкладки называет машину на связи, закреплённую на другой сборке; без связи и на той же сборке — нет", () => {
   const machines = [{ name: "a", keeper: true, online: true }, { name: "b", keeper: true, online: false }, { name: "c", keeper: false, online: true }, { name: "d", keeper: false, online: false }, { name: "e", keeper: true, online: true }];
   // b — служба на связи, Host нет; c — Host на связи без службы; d — без связи совсем; e — закреплена на назначенной сборке
   assert.deepEqual(pinnedAway(machines, { stable: 8, pins: { b: 6, c: 6, d: 6, e: 8 } }), [{ name: "b", build: 6 }, { name: "c", build: 6 }]);

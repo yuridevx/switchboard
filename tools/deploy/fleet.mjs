@@ -52,12 +52,16 @@ const stands = { platform: await health(HEALTH.platform), services: await health
 const todo = plan(tree, stands);
 const short = (d) => (d ?? "нет").slice(0, 12);
 for (const part of Object.keys(tree)) console.log(`${todo.includes(part) ? "→" : "="} ${part}: в дереве ${short(tree[part])}, на флоте ${short(stands[part])}`);
-// метка флота значит «на флоте стоит этот коммит»: пока машина на связи закреплена на другой сборке, прогон красный и метку не двигает.
-// Сверяется по свежей картине в конце каждого прогона — и когда выкладывать нечего: повтор после снятия закреплений двигает метку
+// метка флота значит «на машинах флота, кроме закреплённых, стоит этот коммит». Закрепление ставит человек или ведущая выкладки —
+// это и есть слово «эту машину не трогать»: выкладку и метку оно не держит. Закреплённые на другой сборке названы в конце каждого
+// прогона по свежей картине — и когда выкладывать нечего: забытое закрепление видно в каждом итоге
 const pinned = async () => {
   const [{ machines }, builds] = await Promise.all([call("fleet.list"), call("builds.list")]);
   const away = pinnedAway(machines, builds);
-  if (away.length) throw new Error(`закреплены на другой сборке: ${away.map((m) => `${m.name} — ${m.build}`).join(", ")}; метка не двинута`);
+  if (!away.length) return;
+  const line = `закреплены на другой сборке, выкладка их не трогает: ${away.map((m) => `${m.name} — ${m.build}`).join(", ")}`;
+  console.log(line);
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n\n`);
 };
 if (only || !todo.length) {
   console.log(todo.length ? `было бы выложено: ${todo.join(", ")}` : "выкладывать нечего: на флоте то же, что в дереве");
