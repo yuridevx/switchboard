@@ -3,8 +3,8 @@
 // текст книга берёт входом мастерской в момент прохода. Последнее событие тикета несёт его состояние, доску и срочность.
 // Параметры: fleet и project даёт книга, остальные — params числа. Первая колонка первой строки — значение.
 
-/** События тикетов проекта: номер, время, вид, состояние после события, доска, срочный ли. */
-const EVENTS = `SELECT JSONExtractString(data, 'ticket') AS ticket, at, kind, JSONExtractString(data, 'state') AS state, JSONExtractString(data, 'board') AS board, JSONExtractBool(data, 'urgent') AS urgent
+/** События тикетов проекта: номер, время, вид, состояние после события, доска, срочный ли, waits — сколько у тикета открытых ожиданий после события. */
+const EVENTS = `SELECT JSONExtractString(data, 'ticket') AS ticket, at, kind, JSONExtractString(data, 'state') AS state, JSONExtractString(data, 'board') AS board, JSONExtractBool(data, 'urgent') AS urgent, JSONExtractUInt(data, 'waits') AS waits
   FROM sb2_log WHERE fleet = {fleet:String} AND file = 'workshop' AND msg = 'ticket' AND JSONExtractString(data, 'project') = {project:String}`;
 /** Тикеты сейчас: что сказало последнее событие каждого. */
 const NOW = `SELECT ticket, argMax(state, at) AS last_state, argMax(board, at) AS last_board, argMax(urgent, at) AS last_urgent, max(at) AS moved FROM (${EVENTS}) GROUP BY ticket`;
@@ -58,9 +58,10 @@ export const MEASURES: Record<string, string> = {
     WHERE startsWith(key, 'number:') AND closed_at > now() - INTERVAL {hours:UInt32} HOUR`,
   // сколько раз за последние hours часов тикеты отдали на доску. Не отдавали — 0
   given: `SELECT count() AS value FROM (${LINES("ticket")}) WHERE kind = 'give' AND at > now() - INTERVAL {hours:UInt32} HOUR`,
-  // сколько часов ждёт самый старый свободный тикет доски board — от того, как он стал свободен (заведён, отдан, держатель ушёл), до
-  // этой минуты; рядом — его номер. Свободных нет — 0
-  "free-age": `SELECT if(count() = 0, 0, round(max(waits) / 3600, 1)) AS value, argMax(ticket, waits) AS ticket, count() AS free
-    FROM (SELECT ticket, dateDiff('second', maxIf(at, kind IN ('post', 'give', 'gone')), now()) AS waits FROM (${EVENTS}) GROUP BY ticket
-      HAVING argMax(state, at) = 'free' AND argMax(board, at) = {board:String} AND countIf(kind IN ('post', 'give', 'gone')) > 0)`,
+  // сколько часов ждёт самый старый тикет доски board из стопки «можно брать» — свободный без открытых ожиданий: от того, как он стал
+  // свободен (заведён, отдан, держатель ушёл), до этой минуты; рядом — его номер. Тикет, который чего-то ждёт, взять нельзя — он не в счёт.
+  // Таких нет — 0
+  "free-age": `SELECT if(count() = 0, 0, round(max(age) / 3600, 1)) AS value, argMax(ticket, age) AS ticket, count() AS free
+    FROM (SELECT ticket, dateDiff('second', maxIf(at, kind IN ('post', 'give', 'gone')), now()) AS age FROM (${EVENTS}) GROUP BY ticket
+      HAVING argMax(state, at) = 'free' AND argMax(waits, at) = 0 AND argMax(board, at) = {board:String} AND countIf(kind IN ('post', 'give', 'gone')) > 0)`,
 };
