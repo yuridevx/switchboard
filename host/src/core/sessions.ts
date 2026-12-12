@@ -135,14 +135,14 @@ export function coreModule(k: Kernel): CoreModule {
   async function openFrom(ask: OpenSource, spec: Partial<Spec>, o: { dry?: boolean; mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> }, ctx: Ctx): Promise<{ callsign: string } | { check: OpenCheck }> {
     if (!ask.session && !ask.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
     const src = ask.session ? k.sessions.get(ask.session) : [...k.sessions.values()].find((x) => x.rec.talk === ask.talk);
-    // место в разговоре источника, до которого взята копия: без названного — его последняя запись. Отметка копии несёт его всегда:
-    // лента копии читает прошлое из разговора источника до этого места, а что источник сказал позже — не её прошлое
-    const last = (): number => src?.rec.seq ?? 0;
+    // место в разговоре источника, до которого взята копия: без названного — его последняя запись. Лента копии читает прошлое из разговора
+    // источника до этого места. У разговора без счёта записей места нет: лента читает его весь
+    const last = (): number | undefined => src?.rec.seq;
     // другой харнес памяти прежнего не читает: сессия начинает свой разговор, прошлое идёт вложением в первый ход
     if (src && !ask.point && !ask.move && k.engine({ ...src.rec.spec, ...spec }) !== k.engine(src.rec.spec)) {
       if (o.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
       // прошлое вложением читается из истории флота: место берётся до чтения, история режется по нему же
-      const taken = ask.upto ?? (src.rec.talk ? last() : undefined);
+      const taken = ask.upto ?? last();
       const { text } = await k.past(src.rec.talk, taken);
       const { name, wing: _wing, parent: _parent, title: _title, ...same } = src.rec.spec;
       const other = await k.open({ ...same, ...spec, name: spec.name ?? name } as Spec, {
@@ -154,14 +154,18 @@ export function coreModule(k: Kernel): CoreModule {
     if (src && !ask.point) {
       if (ask.move) throw new Refusal("bad_input", `${src.callsign} уже на этой машине: перенос — на другую машину`);
       if (o.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
-      const upto = ask.upto === undefined ? undefined : await keptUpto(src, ask.upto);
+      // источник посреди хода: разговор режется по границе хода — копия берётся до входящего, которым ход начат. Память харнеса тогда
+      // кончается названным сообщением, и отметка называет то же место: что источник допишет, пока копия открывается, в неё не попадает
+      const since = src.rec.turn?.since, begun = ask.upto === undefined && since !== undefined && src.rec.talk ? k.talk.at(src.rec.talk, since) : undefined;
+      const cut = ask.upto ?? (begun?.kind === "in" && begun.id ? since! - 1 : undefined);
+      const upto = cut === undefined ? undefined : await keptUpto(src, cut);
       // документ копии — документ источника с названными отличиями; пара и родитель остаются у источника
       const { name, wing: _wing, parent: _parent, title: _title, ...same } = src.rec.spec;
       const copy = await k.open({ ...same, ...spec, name: spec.name ?? name } as Spec, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}),
         memory: { id: src.rec.sessionId, copy: true, ...(upto ? { upto } : {}) },
-        // память харнеса копирует запуск процесса: место без названного читается перед самым запуском, а не до проверок открытия
-        opened: { way: "own", ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(ask.upto !== undefined ? { upto: ask.upto } : src.rec.talk ? { at: last } : {}) },
+        // источник свободен — память берётся вся: её копирует запуск процесса, и место читается перед самым запуском
+        opened: { way: "own", ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(cut !== undefined ? { upto: cut } : { at: last }) },
       });
       return { callsign: copy.callsign };
     }
