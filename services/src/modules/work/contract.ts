@@ -1,3 +1,3 @@
 // Вход «Работы проекта» для соседних модулей служб: событие службы, событие работы автора, просьба службы исполнителю и событие на адрес с секретом — системе,
 // которая ведёт проект; словарь документов проекта — из её применённого определения.
-export { dictionary, event, hookable, hooked, raise, worked } from "./work.ts";
+export { dictionary, event, events, hookable, hooked, raise, worked } from "./work.ts";
