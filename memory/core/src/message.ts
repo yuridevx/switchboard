@@ -38,7 +38,7 @@ function listed(records: Entry[], tags: string[] | undefined): Listed[] {
 }
 
 /** Сколько знаков описания записи идёт в строку индекса: мера «описание» проверки записи — то же число. */
-export const ABOUT_MAX = 150;
+export const ABOUT_MAX = 200;
 /** Строка записи в индексе: путь, имя и описание из шапки; описание длиннее меры обрезано — целиком оно в файле. */
 export const line = (r: Pick<Listed, "path" | "head">) => `- ${r.path} — ${r.head.name}: ${r.head.description.length > ABOUT_MAX ? `${r.head.description.slice(0, ABOUT_MAX)}…` : r.head.description}`;
 const fixedOf = (records: Listed[]) => records.flatMap((r) => fixed(r.text).map((s) => ({ path: r.path, s })));

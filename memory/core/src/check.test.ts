@@ -260,10 +260,10 @@ describe("замечания к записи", () => {
     none(`<svg viewBox="0 0 360 400">${FOUR.concat(FOUR).map((t, n) => `<g data-tip="Пояснение узла номер ${n} своё."><text>${t}</text></g>`).join("")}</svg>\n\n${FOUR.join("\n\n")}`);
   });
 
-  test("«описание»: описание записи 151 знак — принято с замечанием; 150 — без: путь и имя в меру не идут (docs «эталон 10 · длинная строка индекса»; находка теста памяти 12 дек.)", () => {
+  test("«описание»: описание записи 201 знак — принято с замечанием; 151 и 200 — без (мера 200 — слово владельца 12 дек.): путь и имя в меру не идут (docs «эталон 10 · длинная строка индекса»; находка теста памяти 12 дек.)", () => {
     const about = (n: number) => "о".repeat(n);
-    expect(signs(put([], [at(PLAN, file("Бой.", { description: about(151) }))]))).toEqual(["описание"]);
-    expect(signs(put([], [at(PLAN, file("Бой.", { description: about(150) }))]))).toEqual([]);
+    expect(signs(put([], [at(PLAN, file("Бой.", { description: about(201) }))]))).toEqual(["описание"]);
+    for (const n of [151, 200]) expect(signs(put([], [at(PLAN, file("Бой.", { description: about(n) }))]))).toEqual([]);
   });
 
   test("«шапка»: кавычка в name или description открыта и не закрыта — принято с замечанием; закрытая — без (чьё: находка теста памяти 12 дек.)", () => {
