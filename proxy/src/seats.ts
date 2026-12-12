@@ -71,6 +71,19 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     });
   }
 
+  /** Почему годного аккаунта нет — словами отказа: чего проекту не дано, чего ждать и до какого часа. */
+  function none(s: ProxySession, ladder: Ladder, rungs: ReturnType<typeof rungsOf>, pick: ReturnType<typeof chooseAccount>): string {
+    const who = KIND_WORD[kindOf(s)], channel = channelFor(s);
+    const grant = grantOf(ladder, s.project);
+    // ресурс сессия получает только через проект: что дано проекту — все ресурсы или пулы — записано у службы ключей
+    return grant.kind === "none" ? (s.project ? `проекту ${s.project} не дано ни одного ресурса: аккаунт ${who} сессия не получит, пока проекту не дадут все ресурсы или пул` : `у сессии нет проекта: аккаунт ${who} получает только сессия проекта`)
+      : !rungs.length ? `у проекта ${s.project} нет аккаунтов ${who}${grant.kind === "pools" ? " в его пулах" : ""}`
+      : pick.why === "hot" ? `аккаунты проекта горячие, до ${clock(pick.wait!)}`
+      : pick.why === "kept" ? `годных аккаунтов ${who} нет: остаток сохранён для Fable, до ${clock(pick.wait!)}`
+      : rungs.some((r) => r.mode !== "off") ? `годных аккаунтов ${who} нет${pick.wait ? `: ближайший сброс в ${clock(pick.wait)}` : ""}`
+      : `открытых аккаунтов ${who} нет: канал «${CHANNEL_WORD[channel]}» выключен на всех аккаунтах${s.project ? ` проекта ${s.project}` : ""}`;
+  }
+
   /** Каким аккаунтом уйдёт вызов сессии. skipped — аккаунты, которые этот вызов уже пробовал. Годных нет — место «ждёт» и отказ no_account.
    *  wake — решение без вызова: посредник будит ждущую сессию; годных всё ещё нет — ответа нет, место прежнее. */
   function decide(s: ProxySession, skipped: Set<string>, ladder: Ladder, wake = false): Decision | undefined {
@@ -90,15 +103,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     const to = pick.account;
     if (!to) {
       if (wake) return undefined;
-      const who = KIND_WORD[kindOf(s)], channel = channelFor(s);
-      const grant = grantOf(ladder, s.project);
-      // ресурс сессия получает только через проект: что дано проекту — все ресурсы или пулы — записано у службы ключей
-      const why = grant.kind === "none" ? (s.project ? `проекту ${s.project} не дано ни одного ресурса: аккаунт ${who} сессия не получит, пока проекту не дадут все ресурсы или пул` : `у сессии нет проекта: аккаунт ${who} получает только сессия проекта`)
-        : !rungs.length ? `у проекта ${s.project} нет аккаунтов ${who}${grant.kind === "pools" ? " в его пулах" : ""}`
-        : pick.why === "hot" ? `аккаунты проекта горячие, до ${clock(pick.wait!)}`
-        : pick.why === "kept" ? `годных аккаунтов ${who} нет: остаток сохранён для Fable, до ${clock(pick.wait!)}`
-        : rungs.some((r) => r.mode !== "off") ? `годных аккаунтов ${who} нет${pick.wait ? `: ближайший сброс в ${clock(pick.wait)}` : ""}`
-        : `открытых аккаунтов ${who} нет: канал «${CHANNEL_WORD[channel]}» выключен на всех аккаунтах${s.project ? ` проекта ${s.project}` : ""}`;
+      const why = none(s, ladder, rungs, pick);
       // кадр — на перемену: программа модели повторяет отказанный вызов сама, и каждый повтор то же место не шлёт заново
       if (!seat?.waiting || seat.wait !== pick.wait) {
         all.set(s.serial, { ...seat, at: seat?.at ?? t, waiting: true, wait: pick.wait });
@@ -134,12 +139,14 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     },
     decide: (s: ProxySession, skipped: Set<string>, ladder: Ladder) => decide(s, skipped, ladder)!,
     /** Аккаунт служебного запроса харнеса — не вызова модели: окна он не тратит, и закрытый до сброса аккаунт его ведёт. Место сессии и её
-     *  ожидание служебный запрос не трогает: сажает и ставит ждать только вызов модели. Аккаунтов канала у проекта нет — отказ словами вызова. */
+     *  ожидание служебный запрос не трогает: сажает и ставит ждать только вызов модели. Аккаунтов канала у проекта нет либо все отказали
+     *  этому запросу — отказ словами вызова, без записи места. */
     service(s: ProxySession, skipped: Set<string>, ladder: Ladder): string {
-      const rungs = rungsOf(s, ladder, o.now()).filter((r) => r.mode !== "off" && !skipped.has(r.account));
+      const t = o.now(), rungs = rungsOf(s, ladder, t), open = rungs.filter((r) => r.mode !== "off" && !skipped.has(r.account));
       const mine = all.get(s.serial)?.account;
-      const to = rungs.find((r) => r.account === mine) ?? rungs.find((r) => r.until === undefined) ?? rungs[0];
-      return to ? to.account : decide(s, skipped, ladder)!.account;
+      const to = open.find((r) => r.account === mine) ?? open.find((r) => r.until === undefined) ?? open[0];
+      if (!to) throw new Refusal("no_account", `${s.callsign}: ${none(s, ladder, rungs, chooseAccount(rungs, warmBy(t, s.serial), (n) => skipped.has(n)))}`);
+      return to.account;
     },
     /** Вызов уходит этим аккаунтом: он в полёте, пока не назван done. */
     fly(account: string, serial?: string): Flying {
