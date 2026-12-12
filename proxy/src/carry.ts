@@ -104,8 +104,9 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     return { to: v.base ?? (kind === GEMINI ? ANTIGRAVITY.base : ANTHROPIC), protocol: kind, account: name, kind, token: v.value, tail: v.tail };
   };
 
-  /** Маршрут вызова. tried — аккаунты, которые этот вызов уже пробовал; asked — имя модели из вызова. */
-  async function routeOf(who: Caller, tried: Set<string>, asked?: string): Promise<Route> {
+  /** Маршрут вызова. tried — аккаунты, которые этот вызов уже пробовал; asked — имя модели из вызова; talks — вызов модели: он сажает сессию
+   *  и ставит её ждать сброса, служебный запрос харнеса идёт аккаунтом проекта, места не трогая. */
+  async function routeOf(who: Caller, tried: Set<string>, talks: boolean, asked?: string): Promise<Route> {
     // вызов пробы идёт названным аккаунтом и ни на какой другой не уходит
     if (who.run?.account) {
       const name = who.run.account, kind = o.ladder.current()?.accounts.find((a) => a.name === name)?.kind;
@@ -116,7 +117,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     if (!s || !isAccount(pair.key)) return keyRoute(pair);
     const ladder = await o.ladder.ready();
     for (;;) {
-      const d = o.seats.decide(s, tried, ladder);
+      const d = talks ? o.seats.decide(s, tried, ladder) : { account: o.seats.service(s, tried, ladder), commit: () => {} };
       try {
         const route = await accountRoute(d.account, pair.key);
         d.commit();
@@ -175,7 +176,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       }
       // правила — раньше места: вызов, который не уйдёт, места сессии не меняет
       const set = await o.rules.get();
-      route = await routeOf(who, tried, asked);
+      route = await routeOf(who, tried, door.texts, asked);
       // правила — по текстам тела, которые называет диалект; срабатывания идут в строку журнала вызова
       const hits: RuleHits = {};
       if (anth && !set.empty) d.walk(anth, (scope, text) => set.apply(scope, asked ?? "", text, hits));
@@ -250,7 +251,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         o.seats.done(route.fly!);
         // следующий аккаунт: пока его нет, итог называет аккаунт, который отказал
         route = { ...route, fly: undefined };
-        route = await routeOf(who, tried, asked);
+        route = await routeOf(who, tried, door.texts, asked);
       }
     } catch (e) {
       if (e instanceof Refusal) return refuse(e.word, e.why);

@@ -133,6 +133,14 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
       });
     },
     decide: (s: ProxySession, skipped: Set<string>, ladder: Ladder) => decide(s, skipped, ladder)!,
+    /** Аккаунт служебного запроса харнеса — не вызова модели: окна он не тратит, и закрытый до сброса аккаунт его ведёт. Место сессии и её
+     *  ожидание служебный запрос не трогает: сажает и ставит ждать только вызов модели. Аккаунтов канала у проекта нет — отказ словами вызова. */
+    service(s: ProxySession, skipped: Set<string>, ladder: Ladder): string {
+      const rungs = rungsOf(s, ladder, o.now()).filter((r) => r.mode !== "off" && !skipped.has(r.account));
+      const mine = all.get(s.serial)?.account;
+      const to = rungs.find((r) => r.account === mine) ?? rungs.find((r) => r.until === undefined) ?? rungs[0];
+      return to ? to.account : decide(s, skipped, ladder)!.account;
+    },
     /** Вызов уходит этим аккаунтом: он в полёте, пока не назван done. */
     fly(account: string, serial?: string): Flying {
       const f: Flying = { account, stop: new AbortController(), ...(serial ? { serial } : {}) };
