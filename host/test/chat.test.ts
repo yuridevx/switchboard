@@ -39,6 +39,7 @@ describe("chat", () => {
     const events = Array.from({ length: 1000 }, (_, i) => ({ type: "assistant", uuid: `u${i}`, message: { content: [{ type: "text", text: `шаг ${i}` }] } }));
     await st.turn("site@laptop", events, "сделано");
     await st.proc("site@laptop").settle();
+    await until(() => !!st!.kernel.sessions.get("site@laptop")!.rec.spec.human, "отметка «с человеком» стоит");
     const rows = st.link.rows("site@laptop").slice(before);
     // строка правки записи (отметка) повторяет состояние: изменений состояния по-прежнему два
     expect(rows.map((f) => (f.row as any).state).filter((x, i, l) => x !== l[i - 1])).toEqual(["busy", "idle"]);

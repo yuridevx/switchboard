@@ -253,7 +253,7 @@ describe("мастерская: будильники роли", () => {
   });
 
   // чьё: дизайн «сдача и закрытие сессии», секция «Сессия с человеком» (слово владельца 12 дек.), эталон 4
-  it("эталон 4 · у роли два работника, один с человеком: стук и такт будят второго, первого не трогают; оба с человеком — роль ждёт, стук — отказ со словом «человек»; панель называет, кто с ним", async () => {
+  it("эталон 4 · у роли два работника, один с человеком: стук и такт будят второго, первого не трогают; строку своего тикета он получает; оба с человеком — событие без тикета ждёт и приходит сводкой после снятия отметки; панель называет, кто с ним", async () => {
     const { s } = await shop();
     await apply(s);
     const withHuman = (callsign: string, human?: string) => void (s.state.sessions = s.state.sessions.map((r) => (r.callsign === callsign ? { ...r, spec: { ...r.spec, human } } : r)));
@@ -265,11 +265,24 @@ describe("мастерская: будильники роли", () => {
     expect([...new Set(wakes(s).map((x) => x.to))]).toEqual(["coder-2@laptop"]);
     const panel = ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; human?: string }[] }).workers;
     expect(panel.filter((r) => r.human).map((r) => [r.callsign, r.human])).toEqual([["coder@laptop", HUMAN]]);
-    // оба работника с человеком: побудок нет, стук называет причину
+    // строки своего тикета держатель получает и с отметкой: они его, а не роли
+    const mine = await post(s, "coder@laptop", "Выстрелы в стену");
+    await act(s, "coder@laptop", { do: "take", ticket: mine });
+    wakes(s);
+    await act(s, "move-owner@laptop", { do: "add", ticket: mine, line: "повторилось у ворот" });
+    expect(wakes(s).map((x) => x.to)).toEqual(["coder@laptop"]);
+    // оба работника с человеком: заняты все — событие без тикета ждёт, как ждёт конца хода: машине ничего не ушло
     withHuman("coder-2@laptop", HUMAN);
-    const knock = await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть ещё работа" });
-    expect(refused(knock)).toBe("not_woken");
-    expect(JSON.stringify(knock)).toContain("работает человек");
+    expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть ещё работа" })).ok).toBe(true);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([]);
+    // человек сказал «дальше сама», отметка снята: событие приходит сводкой ближайшей побудки роли — одно, одному работнику
+    withHuman("coder-2@laptop", undefined);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 3 * 30 * MIN + 1);
+    const after = wakes(s);
+    expect(after.map((x) => x.to)).toEqual(["coder-2@laptop"]);
+    expect(after[0]!.lines.join("\n")).toContain("есть ещё работа");
+    await fire(s.env, s.fleet, outside(s), Date.now() + 4 * 30 * MIN + 1);
     expect(wakes(s)).toEqual([]);
   });
 
