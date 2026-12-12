@@ -832,10 +832,12 @@ on(CHECK, async (env, fleet, input, w) => {
     }
     if (!round) { await d.batch([answer]); continue; }
     const line = `круг ${rounds} не держит${text ? `: ${text}` : ""}`;
+    // как закрытие: строка, счёт круга и побудка — только если тикет не менялся, пока шла команда (отдан, взят другим, ссылка снята);
+    // сменился — ничего не пишется, прежний ответ «рано» на месте: следующий проход спросит снова
     const [moved] = await d.batch([
-      ["UPDATE tickets SET moved = ?, rev = ? WHERE n = ? AND state <> 'closed' RETURNING n", now, rev, t.n],
+      ["UPDATE tickets SET moved = ?, rev = ? WHERE n = ? AND rev = ? RETURNING n", now, rev, t.n, t.rev],
       ["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, WORKSHOP, line, rev],
-      answer,
+      ["INSERT INTO answers (n, name, word, text, at, rounds) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM tickets WHERE rev = ?7) ON CONFLICT (n, name) DO UPDATE SET word = ?3, text = ?4, at = ?5, rounds = ?6", t.n, check, word, text, now, rounds, rev],
     ]);
     if (!moved!.length) continue;
     await said(w, fleet, trace);
