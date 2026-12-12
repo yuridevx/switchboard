@@ -176,7 +176,9 @@ export function check(text: string, project: string, open: Record<string, number
     if (x.params && !asks) errors.push(`numbers.${name}.params: параметры — у меры-запроса (query или measure)`);
     if (x.check && termMs(x.check.for) > RULE_CHECK_MS) errors.push(`numbers.${name}.check.for: предел команды меры — не больше ${RULE_CHECK_MS / 1000}s`);
     if (x.check) reach(`numbers.${name}.check.at`, x.check.at);
-    if (asks !== (x.from !== undefined)) errors.push(`numbers.${name}.from: подключение называют вместе с query или measure`);
+    // запрос проекта идёт только по подключению проекта; готовую меру без подключения службы считают своим доступом к истории флота
+    if (x.query !== undefined && x.from === undefined) errors.push(`numbers.${name}.from: запросу проекта (query) нужно подключение`);
+    if (x.from !== undefined && !asks) errors.push(`numbers.${name}.from: подключение называют вместе с query или measure`);
     if (x.from !== undefined && !def.connections[x.from]) errors.push(`numbers.${name}.from: подключения ${x.from} нет в connections`);
     if (x.board !== undefined && !def.boards[x.board]) errors.push(`numbers.${name}.board: доски ${x.board} нет в boards`);
   }

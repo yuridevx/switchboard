@@ -34,7 +34,7 @@ export function files({ history, ...defs }) {
       [BY_COMMAND]: number("Строк в выводе", { check: { at: "@" + machines[0], run: `echo "${LINES} lines"`, for: "30s" } }),
       ...(history ? { [BY_QUERY]: number("Ответ базы", { from: "box", query: "numbers/answer.sql" }), [BY_WRITE]: number("Запись в базу", { from: "box", query: "numbers/write.sql" }),
         [BY_URGENT]: { ...number(URGENT_TITLE, { from: "box", measure: BY_URGENT, params: { board: BOARD } }), goal: "= 0" },
-        ...Object.fromEntries(Object.entries(OWN).map(([name, params]) => [name, { ...number(`Мера мастерской ${name}`, { from: "box", measure: name, params }), goal: "≥ 0" }])) } : {}),
+        ...Object.fromEntries(Object.entries(OWN).map(([name, params]) => [name, { ...number(`Мера мастерской ${name}`, { measure: name, params }), goal: "≥ 0" }])) } : {}),
     },
     connections: history ? { box: { kind: "clickhouse", url: history.origin, user: decodeURIComponent(history.username) || "default", key: KEY } } : {},
   };
