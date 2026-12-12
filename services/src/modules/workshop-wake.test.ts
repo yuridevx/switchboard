@@ -509,6 +509,39 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`держишь ${id} «Свести ветку в ствол», и он ничего не ждёт`)] }]);
   });
 
+  // чьё: слово владельца 12 дек. («да делай и в прод», дизайн «сдача и закрытие сессии», секция «Дизайн — дело с пунктами») — эталон 5
+  it("эталон 5 · дело с пятью кусками: чтение дела отвечает счётом — 2 сделано, 1 ждёт, 1 в работе, 1 можно брать с отметкой круга; «да» меры дело при открытых кусках не закрывает", async () => {
+    const check = (name: string) => ({ title: name, at: "@laptop", run: `node tools/${name}.mjs {id}`, for: "60s", every: "10m" });
+    const { s } = await shop({ ...DEF, checks: { held: check("held"), after: check("after") } });
+    expect((await apply(s)).ok).toBe(true);
+    // ответ проверки — по номеру тикета в её команде: 0 — «да», 75 — «рано», 1 — «нет»
+    const codes = new Map<string, number>();
+    const answer = s.state.answer;
+    s.state.answer = (f) => {
+      if (f.type !== "shell.run") return answer ? answer(f) : null;
+      const code = [...codes].find(([id]) => JSON.stringify(f).includes(id))?.[1] ?? 0;
+      return ok(f.id!, { state: code ? "failed" : "done", code, out: "" });
+    };
+    const [a, b] = [await post(s, "coder@laptop", "Кусок первый"), await post(s, "coder@laptop", "Кусок второй")];
+    const waits = await post(s, "coder@laptop", "Кусок ждёт проверку", { links: ["check:held"] });
+    const taken = await post(s, "coder@laptop", "Кусок взят");
+    const again = await post(s, "coder@laptop", "Кусок на круге", { links: ["check:held"] });
+    const job = await post(s, "coder@laptop", "Дело дизайна", { links: [a, b, waits, taken, again, "check:after"] });
+    for (const id of [a, b]) expect(await s.ask("board.do", { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: true });
+    expect(await act(s, "coder@laptop", { do: "take", ticket: taken })).toMatchObject({ ok: true });
+    // два прохода проверок: кусок «ждёт» оба раза слышит «рано»; кусок «на круге» — «рано», потом «нет»; мера дела оба раза — «да»
+    const t0 = Date.now();
+    codes.set(waits, 75).set(again, 75);
+    await fire(s.env, s.fleet, outside(s), t0 + 10 * MIN + 1);
+    codes.set(again, 1);
+    await fire(s.env, s.fleet, outside(s), t0 + 20 * MIN + 1);
+    const got = await ticket(s, job);
+    expect(got.pieces).toEqual({ done: 2, wait: 1, work: 1, ready: 1, round: [again] });
+    expect(got.state).toBe("free");
+    // тикет без ссылок на тикеты счёта не несёт
+    expect((await ticket(s, taken)).pieces).toBeUndefined();
+  });
+
   // чьё: слово владельца 12 дек. — «Система спрашивает её по расписанию: „рано“ — молчит, „да“ — закрывает фактом. „Нет“ после „рано“ —
   // круг в том же тикете и одна побудка держателю»
   it("проверка с расписанием: «рано» — ни строки, ни побудки, тикет ждёт её; «нет» после «рано» — круг и одна побудка; «нет» за «нет» — молча; «да» закрывает с фактом проверки", async () => {

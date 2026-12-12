@@ -28,8 +28,8 @@
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, CHECK_EARLY, type CheckDef, checkLink, checkRun, errFields, fill, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, type Project, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
-  workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsRow, type WsState, type WsTicket,
+  boardDo, boardGet, CALL_MS, canReach, CHECK_EARLY, type CheckDef, checkLink, checkRun, errFields, fill, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, pileOf, type Project, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
+  workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
@@ -567,6 +567,23 @@ async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: numb
 async function roundsOf(d: Db, ns: number[]): Promise<Map<number, number>> {
   const rows = await d.all<{ n: number; r: number }>("SELECT n, sum(rounds) AS r FROM answers WHERE rounds > 0 AND n IN (SELECT value FROM json_each(?)) GROUP BY n", JSON.stringify(ns));
   return new Map(rows.map((a) => [a.n, a.r]));
+}
+
+/** Счёт кусков дела — тикетов этого проекта из его ссылок: закрытые по исходам, открытые по стопкам (pileOf — то же правило, что у доски),
+ *  round — открытые куски на повторном круге. Читается у самих кусков в момент вопроса; ссылок на тикеты нет — счёта нет. */
+async function piecesOf(env: Env, fleet: string, d: Db, project: string, links: string[]): Promise<WsPieces | undefined> {
+  const head = idOf(project, 0).slice(0, -1), ns = links.filter((l) => l.startsWith(head) && /^[1-9]\d*$/.test(l.slice(head.length))).map((l) => Number(l.slice(head.length)));
+  if (!ns.length) return undefined;
+  const rows = await d.all<Pick<Stored, "n" | "state" | "outcome" | "links">>("SELECT n, state, outcome, links FROM tickets WHERE n IN (SELECT value FROM json_each(?)) ORDER BY n", JSON.stringify(ns));
+  const open = rows.filter((t) => t.state !== "closed");
+  const waits = await waiting(d, project, (await applied(env, fleet, project)).def, open), rounds = await roundsOf(d, open.map((t) => t.n));
+  const count: WsPieces = {};
+  for (const t of rows) {
+    const k = t.state === "closed" ? t.outcome! : pileOf({ state: t.state, waits: waits.get(t.n) });
+    count[k] = (count[k] ?? 0) + 1;
+  }
+  const round = open.filter((t) => rounds.get(t.n)).map((t) => idOf(project, t.n));
+  return { ...count, ...(round.length ? { round } : {}) };
 }
 
 /** Запуск проверки проекта о тикете: команда определения на своей машине, с номером тикета и позывным держателя. Один запуск и «сделано»
@@ -1140,8 +1157,9 @@ export const workshop: Module = {
         // чего ждёт открытый тикет — тем же правилом, что доска и панель: и ответ «рано» проверки с расписанием
         const waits = s.state === "closed" ? [] : (await waiting(d, project, (await applied(ctx.env, ctx.fleet, project)).def, [s])).get(s.n)!;
         const round = (await roundsOf(d, [s.n])).get(s.n);
+        const pieces = await piecesOf(ctx.env, ctx.fleet, d, project, JSON.parse(s.links) as string[]);
         const ticket: WsTicket = {
-          ...rowOf(project, s, sessions), ...(waits.length ? { waits } : {}), ...(round ? { round } : {}), by: s.by, gist: s.gist, ready: s.ready, ...(s.fact ? { fact: s.fact } : {}), machine: s.machine, links: JSON.parse(s.links) as string[],
+          ...rowOf(project, s, sessions), ...(waits.length ? { waits } : {}), ...(round ? { round } : {}), ...(pieces ? { pieces } : {}), by: s.by, gist: s.gist, ready: s.ready, ...(s.fact ? { fact: s.fact } : {}), machine: s.machine, links: JSON.parse(s.links) as string[],
           lines: (lines as unknown as (Omit<WsLine, "sys"> & { sys: number })[]).map((l) => ({ at: l.at, by: l.by, text: l.text, ...(l.sys ? { sys: true } : {}) })),
         };
         return { ticket };

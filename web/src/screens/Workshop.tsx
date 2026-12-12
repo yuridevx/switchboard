@@ -6,7 +6,7 @@
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
 // (срочные впереди, потом старшие) отдают службы; экран лишь раскладывает их по стопкам и ставит доску человека первой.
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
-import { bookGet, boardGet, CallError, goalUnit, HUMAN, panelGet, peopleList, termMs, workshopGet, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+import { bookGet, boardGet, CallError, goalUnit, HUMAN, panelGet, peopleList, pileOf, termMs, workshopGet, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Text, Tooltip } from "@mantine/core";
 import { Fragment } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -29,10 +29,9 @@ const callName = (call: string) => (call.includes("@") ? call.slice(0, call.inde
 const Holder = ({ who }: { who: string }) => (/^[^~@]+@/.test(who) ? <Link className="linkish mono" to={`/work/${who}`} data-holder>{callName(who)}</Link> : <span className="mono" data-holder>{who}</span>);
 
 /** Стопка открытого тикета — одно правило доске и панели: есть открытое ожидание — «ждёт», взят он или нет; иначе взят — «в работе»;
- *  иначе — «можно брать». Ожидания считают службы при чтении; своей картины ожиданий у страницы нет. */
-type Pile = "ready" | "work" | "wait";
+ *  иначе — «можно брать»: правило — pileOf договора. Ожидания считают службы при чтении; своей картины ожиданий у страницы нет. */
+type Pile = WsPile;
 const PILES: Array<[Pile, string]> = [["ready", "можно брать"], ["work", "в работе"], ["wait", "ждёт"]];
-const pileOf = (t: WsRow): Pile => (t.waits?.length ? "wait" : t.state === "taken" ? "work" : "ready");
 /** Чего ждёт тикет — словами: первое ожидание и счёт остальных. */
 const waitWord = (waits: string[]) => `ждёт: ${waits[0]}${waits.length > 1 ? ` и ещё ${waits.length - 1}` : ""}`;
 
@@ -334,6 +333,7 @@ export function WorkshopTicket() {
           {t.urgent && <span className="chip warn">срочно</span>}
           {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
         </div>
+        {t.pieces && <p className="wpieces" data-pieces>куски: {[...OUTCOMES.map((o) => [t.pieces![o], OUTCOME[o]] as const), ...PILES.map(([pile, word]) => [t.pieces![pile], word] as const)].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ")}{t.pieces.round?.length ? ` · на круге: ${t.pieces.round.join(", ")}` : ""}</p>}
         {t.gist && <section><h3>Суть</h3><p>{t.gist}</p></section>}
         {t.ready && <section><h3>Готово, когда</h3><p data-ready>{t.ready}</p></section>}
         <section>

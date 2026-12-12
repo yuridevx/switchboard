@@ -115,8 +115,20 @@ export const WsRow = z.object({
   since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(), waits: z.array(z.string()).optional(), round: z.number().optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
-/** Тикет целиком: людям — суть, условие готовности, хронология, факт исхода «сделано»; машинам — свободный текст и ссылки. */
-export const WsTicket = WsRow.extend({ by: z.string(), gist: z.string(), ready: z.string(), lines: z.array(WsLine), fact: z.string().optional(), machine: z.string(), links: z.array(z.string()) });
+/** Стопка открытого тикета — одно правило службам и странице: есть открытое ожидание — «ждёт» (wait), взят он или нет; иначе взят —
+ *  «в работе» (work); иначе — «можно брать» (ready). */
+export type WsPile = "ready" | "work" | "wait";
+export const pileOf = (t: Pick<WsRow, "state" | "waits">): WsPile => (t.waits?.length ? "wait" : t.state === "taken" ? "work" : "ready");
+/** Счёт кусков дела — тикетов из его ссылок: закрытые по исходам, открытые по стопкам; round — открытые куски на повторном круге.
+ *  Считается при чтении дела из самих кусков, нигде не хранится; нулей в счёте нет. */
+export const WsPieces = z.object({
+  done: z.number().optional(), dropped: z.number().optional(), dup: z.number().optional(), false: z.number().optional(),
+  ready: z.number().optional(), work: z.number().optional(), wait: z.number().optional(), round: z.array(z.string()).optional(),
+});
+export type WsPieces = z.infer<typeof WsPieces>;
+/** Тикет целиком: людям — суть, условие готовности, хронология, факт исхода «сделано»; машинам — свободный текст и ссылки.
+ *  pieces — счёт его кусков: есть у тикета со ссылками на тикеты. */
+export const WsTicket = WsRow.extend({ by: z.string(), gist: z.string(), ready: z.string(), lines: z.array(WsLine), fact: z.string().optional(), machine: z.string(), links: z.array(z.string()), pieces: WsPieces.optional() });
 export type WsTicket = z.infer<typeof WsTicket>;
 /** Доска с открытыми тикетами: срочные впереди, потом старшие; closed — закрытые по исходам. */
 export const WsBoard = z.object({ name: z.string(), title: z.string(), about: z.string(), owner: z.string(), tickets: z.array(WsRow), closed: z.partialRecord(WsOutcome, z.number()) });
@@ -147,7 +159,7 @@ export const workshopGet = request("workshop.get", {
 
 export const boardGet = request("board.get", {
   owner: "workshop", target: "service", reads: true,
-  tool: "Доски мастерской: открытые тикеты — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён, waits — чего ждёт, round — круг; срочные первыми, потом старшие; closed — закрытые по исходам. Бери перед работой: что свободно, что уже делают. board — одна доска. ticket — один тикет: суть, условие готовности, хронология, machine, links. project — номер проекта (сессии не нужен).",
+  tool: "Доски мастерской: открытые тикеты — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён, waits — чего ждёт, round — круг; срочные первыми, затем старшие; closed — закрытые по исходам. Бери перед работой. board — одна доска. ticket — один тикет: суть, условие готовности, хронология, machine, links, pieces — счёт их тикетов. project — номер проекта (сессии не нужен).",
   example: { board: "problems" },
   input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional() }),
   output: z.object({ boards: z.array(WsBoard).optional(), ticket: WsTicket.optional() }),
