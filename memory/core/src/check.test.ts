@@ -41,6 +41,7 @@ describe("раскладка папки памяти", () => {
     expect(layout("sites/board/img/a.png")).toEqual({ kind: "site", name: "board", file: "img/a.png", page: false });
     expect(layout("CLAUDE.md")).toEqual({ kind: "instructions" });
     expect(layout("factory.json")).toEqual({ kind: "definition" });
+    expect(layout("workshop.json")).toEqual({ kind: "definition" });
     expect(["README.md", "memory/pic.png", "memory/fight/CLAUDE.txt", "skills/SKILL.md", "docs/a.md"].map((p) => layout(p).kind)).toEqual(["other", "other", "other", "other", "other"]);
   });
 
@@ -276,6 +277,18 @@ describe("замечания к записи", () => {
     expect(tags.map((n) => n.sign)).toEqual(["тег"]);
     expect(tags[0]!.text).toContain("«чужой»");
     expect(signs(put([], now))).toEqual([]);
+  });
+
+  test("«место», «тег», «общая»: место вне словаря, запись без тегов и правка общей папки флота сессией проекта — принято с замечанием; место из словаря, корень памяти и определение мастерской — без (чьё: находка теста памяти 12 дек.; слово владельца 12 дек. — хватит замечания)", () => {
+    const places = ["fight", "ops"];
+    const odd = ok(put([], [at("memory/zzz/plan.md", file("Бой."))], { places })).notes;
+    expect(odd.map((n) => n.sign)).toEqual(["место"]);
+    expect(odd[0]!.text).toContain("«zzz»");
+    expect(signs(put([], [at(PLAN, file("Бой.")), at("memory/charter.md", file("Устав.", { name: "Устав" }))], { places }))).toEqual([]);
+    expect(signs(put([], [at(PLAN, file("Бой.", { tags: "" }))]))).toEqual(["тег"]);
+    const shared = ok(put([], [], { paths: ["zz.txt"], shared: true })).notes;
+    expect(shared.map((n) => n.sign)).toEqual(["раскладка", "общая"]);
+    expect(signs(put([], [], { paths: ["workshop.json"] }))).toEqual([]);
   });
 
   test("«длинно»: секция ждёт слова, строка 151 знак — замечание с секцией, и в следующей записи тоже; абзац, разбитый переносами, — одна строка; 150 знаков — нет; секция, закреплённая словом в этой записи, — нет (docs «эталон 32 · „длинно“»)", () => {

@@ -31,8 +31,10 @@ export type Write = {
   writes: boolean;
   /** слово человека, с которым пришла запись: изменения закреплённого в ней — его слово */
   word?: Word;
-  /** словари проекта: виды записей и теги; не названы — не сверяются */
-  types?: string[]; tags?: string[];
+  /** словари проекта: виды записей, теги и места; не названы — не сверяются */
+  types?: string[]; tags?: string[]; places?: string[];
+  /** папка — общая папка флота, а автор — сессия проекта: её файлы получают сессии всех проектов */
+  shared?: boolean;
   /** сколько секций человек закрепил за неделю — предел очереди на его слово растёт с этим числом */
   agreed?: number;
 };
@@ -137,8 +139,12 @@ export function check(w: Write): Verdict {
   const known = (dest: string) => (dest.startsWith("page/") ? all.some((r) => r.place.name === dest.slice(5)) : dest === "at/" || all.some((r) => r.place.place === dest.slice(3) || r.place.place.startsWith(`${dest.slice(3)}/`)));
   // файл вне раскладки запись не держит: автор узнаёт, что читатели его не получат
   const notes: Note[] = w.paths.filter((p) => layout(p).kind === "other" && !w.removed.includes(p)).map((path) => ({ sign: "раскладка", path, text: "файл вне раскладки: в индекс и на страницу не попадёт. Запись — memory/место/имя.md, скил — skills/имя/SKILL.md" }));
+  if (w.shared) notes.push({ sign: "общая", path: w.paths[0]!, text: `правка в общей папке флота (${w.paths.join(", ")}): её получат сессии всех проектов. Знание своего проекта клади в его папку` });
   for (const r of records) {
-    const head = r.rec.head!;
+    const head = r.rec.head!, place = (layout(r.path) as { place: string }).place;
+    // место — папка записи: по нему её ищут; корень памяти — место записей всего проекта
+    if (w.places && place && !w.places.includes(place)) notes.push({ sign: "место", path: r.path, text: `места «${place}» в словаре проекта нет: есть ${w.places.join(", ") || "ни одного"} — перенеси запись или добавь место в словарь` });
+    if (!head.tags.length) notes.push({ sign: "тег", path: r.path, text: "у записи нет тегов: она идёт в индекс каждой сессии проекта. Знание одной роли — с её тегом (tags в шапке)" });
     notes.push(...recordNotes(r.path, { ...r.rec, head }, {
       otherFixed: all.filter((x) => x.path !== r.path && !parse(x.text).head?.whole).flatMap((x) => fixed(x.text).map((s) => ({ path: x.path, s }))),
       known, strange: w.tags ? head.tags.filter((t) => !w.tags!.includes(t)) : [],

@@ -270,17 +270,17 @@ export function make(o: { /** адрес репозитория для git; те
   /** Ответ автору о его записи — обычным сообщением флота: оно приходит на границе шага, а свободную сессию будит. */
   const answer = (s: SessionApi, text: string) => void host.call(message, { to: s.callsign, text }).catch(warn(s, "ответ о записи памяти не дошёл автору"));
 
-  /** Судья записи: проверка ядра по каждой папке копии; первый отказ — отказ, замечания и исходы складываются. Словари видов и
-   *  тегов — у папки проекта: их отдаёт работа проекта из определения системы, которая его ведёт, в момент записи — копии словаря
+  /** Судья записи: проверка ядра по каждой папке копии; первый отказ — отказ, замечания и исходы складываются. Словари видов,
+   *  тегов и мест — у папки проекта: их отдаёт работа проекта из определения системы, которая его ведёт, в момент записи — копии словаря
    *  здесь нет. Общая папка флота словарей не несёт. Словарь пуст — проверка идёт без словарей. */
   async function judge(by: { project: string; writes: boolean }, g: Place, c: Copy, w: Writing, word: Said | undefined): Promise<Verdict> {
     const dict = await within(host.call(workDictionary, { project: by.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock);
-    const types = dict.kinds.map((k) => k.name), tags = dict.tags.map((t) => t.name);
+    const types = dict.kinds.map((k) => k.name), tags = dict.tags.map((t) => t.name), places = dict.places.map((p) => p.path);
     const writes = by.writes, yes = await agreed(c, g.roots, host.clock.now() - WEEK_MS, host.signal);
     const all: Passed = { ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] };
     for (const f of w.folders) {
       const project = f.root === g.roots.at(-1);
-      const v = check({ was: f.was, now: f.now, paths: f.paths, removed: f.removed, writes, agreed: yes, ...(word ? { word } : {}), ...(project && types.length ? { types } : {}), ...(project && tags.length ? { tags } : {}) });
+      const v = check({ was: f.was, now: f.now, paths: f.paths, removed: f.removed, writes, agreed: yes, ...(word ? { word } : {}), ...(project && types.length ? { types } : {}), ...(project && tags.length ? { tags } : {}), ...(project && places.length ? { places } : {}), ...(project ? {} : { shared: true }) });
       if (!v.ok) return { ok: false, refusal: { word: v.refusal.word, why: f.root ? `папка ${f.root}: ${v.refusal.why}` : v.refusal.why } };
       const at = <T extends { path: string }>(x: T): T => ({ ...x, path: f.root ? `${f.root}/${x.path}` : x.path });
       all.notes.push(...v.notes.map(at)); all.fixed.push(...v.fixed.map(at)); all.dropped.push(...v.dropped.map(at)); all.asked.push(...v.asked.map(at)); all.broken.push(...v.broken.map(at));

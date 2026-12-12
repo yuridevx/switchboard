@@ -10,13 +10,13 @@ export type Place =
   | { kind: "site"; name: string; file: string; page: boolean }
   /** инструкции проекта: CLAUDE.md в корне */
   | { kind: "instructions" }
-  /** определение проекта: factory.json в корне */
+  /** определение проекта: factory.json или workshop.json в корне */
   | { kind: "definition" }
   | { kind: "other" };
 
 export function layout(path: string): Place {
   const parts = path.split("/").filter(Boolean), [top, name, ...rest] = parts;
-  if (parts.length === 1) return top === "CLAUDE.md" ? { kind: "instructions" } : top === "factory.json" ? { kind: "definition" } : { kind: "other" };
+  if (parts.length === 1) return top === "CLAUDE.md" ? { kind: "instructions" } : top === "factory.json" || top === "workshop.json" ? { kind: "definition" } : { kind: "other" };
   const file = parts.at(-1)!;
   if (top === "memory" && file.endsWith(".md")) return { kind: "record", place: parts.slice(1, -1).join("/"), name: file.slice(0, -3) };
   if (top === "skills" && rest.length) return { kind: "skill", name: name!, main: rest.length === 1 && file === "SKILL.md" };
