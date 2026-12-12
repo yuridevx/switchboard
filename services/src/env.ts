@@ -85,6 +85,9 @@ export function handle<I, O>(def: RequestDef<I, O>, fn: (input: I, ctx: Ctx) => 
 export interface Module {
   name: string;
   handlers: Bound[];
+  /** Проект убран из флота: модуль стирает всё, что держал на этот проект, — записи и правила часов. Объявляет модуль, у которого такое
+   *  есть; зовёт вход служб после «ок» объекта флота на project.remove. Стирание повторяемо: нечего стирать — пусто. */
+  gone?: (env: Env, w: Outside, fleet: string, project: string) => Promise<void>;
 }
 
 /** Что можно подменить на входе: платформа и сеть. */

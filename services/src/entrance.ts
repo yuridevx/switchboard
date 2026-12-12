@@ -1,6 +1,6 @@
 // Вход служб: один для страницы, Host, Keeper, скриптов и сервера MCP. Кадр → кто пришёл → права → схема → исполнение → ответ с отрезком пути.
 import {
-  CALL_MS, canReach, contract, deliverTo, errFields, fail, type Frame, kindOf, machineOf, MAX_FRAME, ok, parseFrame, parsePass, READ_MS, Refusal, type Reply, type RequestDef,
+  CALL_MS, canReach, contract, deliverTo, errFields, fail, type Frame, kindOf, machineOf, MAX_FRAME, ok, parseFrame, parsePass, projectRemove, READ_MS, Refusal, type Reply, type RequestDef,
   stopwatch, type Who, within,
 } from "@sb/protocol";
 import { log, outbound } from "./env.ts";
@@ -10,8 +10,9 @@ import { note } from "./modules/obs/contract.ts";
 
 
 /** Обработчики по имени запроса: у имени один модуль. */
-export function handlersOf(modules: Module[]): Map<string, { module: string; run: Bound["run"] }> {
-  const all = new Map<string, { module: string; run: Bound["run"] }>();
+export function handlersOf(modules: Module[]): Map<string, { module: string; run: Bound["run"] }> & { gone: { module: string; run: NonNullable<Module["gone"]> }[] } {
+  // реестр «проект убран» — из того же списка модулей: модуль с записями на проект объявляет вход сам
+  const all = Object.assign(new Map<string, { module: string; run: Bound["run"] }>(), { gone: modules.flatMap((m) => (m.gone ? [{ module: m.name, run: m.gone }] : [])) });
   for (const m of modules)
     for (const { name, run } of m.handlers) {
       const def = contract.request(name);
@@ -106,6 +107,11 @@ export async function call(env: Env, exec: ExecutionContext, handlers: Handlers,
       reply = ok(id, await within(h.run(input, ctx), CALL_MS, `${def.name} не уложился в предел`));
     } else if (def.target === "fleet") {
       reply = await asked(platform.fleetCall(fleet, who, { ...input, type: def.name, id, trace }), "объект флота не ответил");
+      // проект убран: модули служб стирают своё о нём — после ответа, каждый сам. Не стёрлось — строка журнала с модулем; повторный
+      // project.remove админа стирает снова (объект флота на убранный проект отвечает «ок»), повторов в системе нет
+      if (def.name === projectRemove.name && reply.ok)
+        for (const g of handlers.gone)
+          later.push(g.run(env, { platform, fetch: deps.fetch ?? outbound, log: log.with({ module: g.module, trace, fleet }) }, fleet, String(input.project)).catch((e) => log.error("записи убранного проекта не стёрты", { module: g.module, project: input.project, trace, fleet, ...errFields(e) })));
     } else {
       // адрес части машины — по цели запроса: запрос Keeper идёт её Keeper, какой бы адрес машины ни назвал вызывающий
       const r = await within(platform.deliver(fleet, { ...input, to: deliverTo(def.target, String(input.to)), type: def.name, id, trace, from: who!.addr }), CALL_MS, "машина не ответила");

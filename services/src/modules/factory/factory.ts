@@ -1301,6 +1301,11 @@ async function check(ctx: Ctx, project: string, text: string): Promise<FactoryDe
 
 export const factory: Module = {
   name: NAME,
+  // проект убран: определение, тикеты и заметки — объект записей проекта целиком; правила часов — сроки тикетов, этапов и правил входа
+  async gone(env, _w, fleet, project) {
+    await drop(env, fleet, { prefix: `${NAME}/${project}/` });
+    await db(env, fleet, project).wipe();
+  },
   handlers: [
     handle(ticketNew, async (i, ctx) => {
       const project = await projectOf(ctx, i.project);

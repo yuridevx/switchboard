@@ -1077,6 +1077,11 @@ async function schedule(env: Env, fleet: string, project: string, def: WorkshopD
 
 export const workshop: Module = {
   name: NAME,
+  // проект убран: определение, доски и тикеты — объект записей проекта целиком; правила часов — такты ролей, проверки и отложенные стуки
+  async gone(env, _w, fleet, project) {
+    await drop(env, fleet, { prefix: `${NAME}/${project}/` });
+    await db(env, fleet, project).wipe();
+  },
   handlers: [
     handle(workshopApply, async (i, ctx) => {
       // папка проекта в git — свойство проекта: её называет запись проекта у объекта флота, читается в момент применения
