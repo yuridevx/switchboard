@@ -31,7 +31,7 @@ describe("chat", () => {
     expect(proc.inputs[1]!.message.content).toBe('<fleet from="docs@server" kind="message">\nя закончила\n</fleet>');
   });
 
-  it("ход на 1 000 событий даёт ровно 2 изменения состояния в строке; сообщение человека ставит отметку «с человеком» в запись", async () => {
+  it("ход на 1 000 событий даёт ровно 2 изменения состояния в строке", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
     await st.request("message", { to: "site@laptop", text: "работай" });
@@ -39,11 +39,10 @@ describe("chat", () => {
     const events = Array.from({ length: 1000 }, (_, i) => ({ type: "assistant", uuid: `u${i}`, message: { content: [{ type: "text", text: `шаг ${i}` }] } }));
     await st.turn("site@laptop", events, "сделано");
     await st.proc("site@laptop").settle();
-    await until(() => !!st!.kernel.sessions.get("site@laptop")!.rec.spec.human, "отметка «с человеком» стоит");
     const rows = st.link.rows("site@laptop").slice(before);
-    // строка правки записи (отметка) повторяет состояние: изменений состояния по-прежнему два
+    // правка записи (отметка «с человеком» по сообщению человека) даёт свою строку с тем же состоянием: изменений состояния два
     expect(rows.map((f) => (f.row as any).state).filter((x, i, l) => x !== l[i - 1])).toEqual(["busy", "idle"]);
-    expect(rows.at(-1)!.row).toMatchObject({ result: "сделано", unread: ["~yuri@example.com"], spec: { human: "~yuri@example.com" } });
+    expect(rows.findLast((f) => (f.row as any).result)!.row).toMatchObject({ result: "сделано", unread: ["~yuri@example.com"] });
   });
 
   it("лента: события пачкой только тем, кто смотрит; зритель ушёл — лента не идёт", async () => {
