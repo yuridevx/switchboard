@@ -31,7 +31,7 @@ describe("chat", () => {
     expect(proc.inputs[1]!.message.content).toBe('<fleet from="docs@server" kind="message">\nя закончила\n</fleet>');
   });
 
-  it("ход на 1 000 событий даёт ровно 2 изменения строки", async () => {
+  it("ход на 1 000 событий даёт ровно 2 изменения состояния в строке", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
     await st.request("message", { to: "site@laptop", text: "работай" });
@@ -40,8 +40,9 @@ describe("chat", () => {
     await st.turn("site@laptop", events, "сделано");
     await st.proc("site@laptop").settle();
     const rows = st.link.rows("site@laptop").slice(before);
-    expect(rows.map((f) => (f.row as any).state)).toEqual(["busy", "idle"]);
-    expect(rows[1]!.row).toMatchObject({ result: "сделано", unread: ["~yuri@example.com"] });
+    // правка записи (отметка «с человеком» по сообщению человека) даёт свою строку с тем же состоянием: изменений состояния два
+    expect(rows.map((f) => (f.row as any).state).filter((x, i, l) => x !== l[i - 1])).toEqual(["busy", "idle"]);
+    expect(rows.findLast((f) => (f.row as any).result)!.row).toMatchObject({ result: "сделано", unread: ["~yuri@example.com"] });
   });
 
   it("лента: события пачкой только тем, кто смотрит; зритель ушёл — лента не идёт", async () => {
@@ -172,7 +173,8 @@ describe("chat", () => {
 
   // чьё: тикет «слово человека не переживает свой ход» (совет группы «модули Host Б»): процесс вышел посреди хода — записи конца хода нет,
   // следующий ход не считается ходом человека с прежними словами
-  it("ход начал человек, процесс убит и поднят, следующий ход начат не человеком: слова человека в нём нет, ход — не человека", async () => {
+  // чьё: дизайн «сдача и закрытие сессии», секция «Сессия с человеком» (слово владельца 12 дек.), эталон 3
+  it("эталон 3 · рабочей сессии пишет человек, затем сосед, затем сессия по слову «дальше сама» снимает отметку: с человеком — да · да · нет; слова человека в ходе соседа нет", async () => {
     const m = chat();
     st = await stand({ modules: [m] });
     const api = m.api as ChatApi;
@@ -183,7 +185,8 @@ describe("chat", () => {
     proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
     proc.send({ type: "assistant", uuid: "a0", user_message_uuids: [proc.inputs[0]!.uuid], message: { content: [] } });
     await until(() => api.word(CS) !== null, "ход взял сообщение человека");
-    expect(api.human(CS)).toBe(true);
+    await until(() => api.human(CS), "отметка «с человеком» стоит");
+    expect(s.rec.spec.human).toBe("~yuri@example.com");
 
     proc.exit(1, "упал");
     await until(() => st!.holders.spawns.filter((x) => x.id === CS).length === 2 && s.state === "idle", "процесс поднят");
@@ -194,7 +197,10 @@ describe("chat", () => {
     next.send({ type: "assistant", uuid: "b0", user_message_uuids: [next.inputs[0]!.uuid], message: { content: [] } });
     await until(() => st!.talk().some((r) => r.kind === "in" && r.from === "docs@server"), "ход взял сообщение сессии");
     expect(api.word(CS)).toBeNull();
+    expect(api.human(CS)).toBe(true);
+    expect(await st.request("session.update", { to: CS, patch: { human: null } }, CS)).toMatchObject({ ok: true, result: { now: ["human"], later: [] } });
     expect(api.human(CS)).toBe(false);
+    expect(s.rec.spec.human).toBeUndefined();
   });
 
   // чьё: тот же тикет: слова человека — из записи входящего, которую несёт ядро; подмену Host они переживают вместе с очередью ввода
@@ -221,8 +227,8 @@ describe("chat", () => {
   });
 
   // чьё: тикет hostb-chat-6 (совет группы «модули Host Б»): кто начал ход и слово человека — из поля хода ядра и записей разговора, а не из памяти модуля
-  for (const [name, starter, led] of [["человек", PULT, true], ["тикет", "docs@server", false]] as const) {
-    it(`ход начал ${name}, человек дописал посреди хода, Host подменён посреди хода: «ход человека» — ${led ? "да" : "нет"}, слово — второе сообщение`, async () => {
+  for (const [name, starter] of [["человек", PULT], ["тикет", "docs@server"]] as const) {
+    it(`ход начал ${name}, человек дописал посреди хода, Host подменён посреди хода: сессия с человеком, слово — второе сообщение`, async () => {
       const CS = "site@laptop";
       const first = await stand({ modules: [chat()] });
       const { s: was, proc } = await first.open("site");
@@ -243,13 +249,13 @@ describe("chat", () => {
       old = first;
       const api = m.api as ChatApi;
       await until(() => st!.kernel.sessions.get(CS)?.state === "busy", "подключение застало ход");
-      expect(api.human(CS)).toBe(led);
+      expect(api.human(CS)).toBe(true);
       expect(api.word(CS)).toEqual({ who: ANYA, words: "да, хвост — 3 с" });
     });
   }
 
   // чьё: приёмка hostb-chat-6: после подмены Host память модуля пуста, а ход идёт — дописанное человеком не первое сообщение хода
-  it("ход начал тикет, Host подменён посреди хода, человек дописал после подмены: ход кончился — «ход человека» нет", async () => {
+  it("ход начал тикет, Host подменён посреди хода, человек дописал после подмены: ход кончился — сессия с человеком", async () => {
     const CS = "site@laptop";
     const first = await stand({ modules: [chat()] });
     const { s: was, proc } = await first.open("site");
@@ -273,7 +279,7 @@ describe("chat", () => {
     proc.send({ type: "result", subtype: "success", result: "готово", session_id: "s" });
     proc.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
     await until(() => s.state === "idle", "ход кончился");
-    expect(api.human(CS)).toBe(false);
+    expect(api.human(CS)).toBe(true);
   });
 
   it("у остановленной сессии сообщение — отказ stopped", async () => {

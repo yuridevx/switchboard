@@ -184,6 +184,8 @@ export const boardDo = request("board.do", {
  *  открытый тикет). Строка без позывного — роль, у которой нет ни одной сессии. Устарела ли фраза, говорят её время и состояние рядом. */
 export const PanelRow = z.object({
   role: z.string().optional(), callsign: Callsign.optional(), state: SessionState.optional(), doing: z.string().optional(), now: SessionNow.optional(), last: z.number().optional(),
+  /** с работником говорит этот человек: побудки роли идут мимо него, пока человек не скажет «дальше сама» */
+  human: z.string().optional(),
   tickets: z.array(WsRow.extend({ waits: z.array(z.string()) })),
 });
 export type PanelRow = z.infer<typeof PanelRow>;

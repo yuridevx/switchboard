@@ -465,11 +465,17 @@ function workerOf(project: string, def: WorkshopDef, sessions: SessionRow[], row
   const role = roleOf(def.roles, row.callsign);
   return role ? workersOf(project, role, def.roles[role]!, sessions).find((x) => x.callsign === row.callsign) : { name: sessionName(row.callsign), callsign: row.callsign, at: `@${machineOf(row.callsign)}`, row };
 }
-/** Свободен — ход не идёт: такого будят первым. */
-const free = (x: Worker) => x.row?.state === "idle";
-/** Кого будить событием роли: свободного; все заняты — первого живого: побудка дождётся конца его хода; сессий нет — первого, чей позывной
- *  не занят чужой сессией: машина его откроет. */
-const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => x.row && x.row.state !== "failed" && x.row.state !== "stopped") ?? workers.find((x) => !x.taken) ?? workers[0]!;
+/** Ключ ждущей строки роли о событии: событие пришло, пока все работники роли были с человеком, и ждёт её ближайшей побудки. */
+const EVENT = "event:";
+/** С работником говорит человек (отметка записи сессии): он занят, пока человек не скажет «дальше сама», — побудки роли (новое на
+ *  досках, стук роли, событие на её адрес) идут мимо него. Строки своих тикетов держатель получает и с отметкой: они его, а не роли. */
+const withHuman = (x: Worker) => !!x.row?.spec?.human;
+/** Свободен — ход не идёт и человек с ним не работает: такого будят первым. */
+const free = (x: Worker) => x.row?.state === "idle" && !withHuman(x);
+const alive = (x: Worker) => !!x.row && x.row.state !== "failed" && x.row.state !== "stopped";
+/** Кого будить событием роли: свободного; все заняты — первого живого без человека: побудка дождётся конца его хода; все живые с
+ *  человеком — роль ждёт его слова; сессий нет — первого, чей позывной не занят чужой сессией: машина его откроет. */
+const pick = (workers: Worker[]): Worker => workers.find(free) ?? workers.find((x) => alive(x) && !withHuman(x)) ?? workers.find(alive) ?? workers.find((x) => !x.taken) ?? workers[0]!;
 /** Работники роли от держащего меньше тикетов: побудку получает менее занятый; при равенстве порядок прежний — по именам. */
 async function byLoad(d: Db, workers: Worker[]): Promise<Worker[]> {
   const held = new Map((await d.all<{ holder: string; c: number }>("SELECT holder, count(*) AS c FROM tickets WHERE state = 'taken' GROUP BY holder")).map((x) => [x.holder, x.c]));
@@ -486,7 +492,7 @@ type Claim = { who: string; was: Seen; now: Seen };
 const TOOK = "взял";
 /** Строка службы «взял» в хронологии — условием запроса: взятие с пояснением пишет «взял — …». */
 const tookLine = (col: string) => `(${col} = '${TOOK}' OR ${col} LIKE '${TOOK} — %')`;
-type Digest = { board: string[]; own: string[]; numbers: string[]; marks: Op[]; claim: Claim; /** новых свободных тикетов на досках роли */ fresh: number };
+type Digest = { board: string[]; own: string[]; numbers: string[]; marks: Op[]; claim: Claim; /** ждущих событий роли: пришли, пока все её работники были с человеком */ held: number; /** новых свободных тикетов на досках роли */ fresh: number };
 /** Что сказать работнику сверх события: новое на досках его роли — новое для него, с его прошлой побудки с досками, — ждущие строки
  *  роли (числа её условий вне цели; boards — то и другое; у сессии вне ролей их нет) и новые строки тикетов, которые он держит. Своё
  *  работнику не пересказывается. Строки свободного тикета — только с его последнего взятия: прежние писались, пока его держали. Без досок отметка работника о тикетах стоит на месте: новые он услышит побудкой с досками.
@@ -506,9 +512,9 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
       )).map((l) => `— твой ${idOf(project, l.n)} «${l.title}»: ${l.by} — ${cut(l.text)}`)
     : [];
   const waits = boards ? await d.all<{ key: string; text: string }>("SELECT key, text FROM pending WHERE role = ? ORDER BY key", role) : [];
-  const numbers = waits.map((p) => p.text);
+  const numbers = waits.map((p) => p.text), held = waits.filter((p) => p.key.startsWith(EVENT)).length;
   const marks = waits.map((p): Op => ["DELETE FROM pending WHERE role = ? AND key = ? AND text = ?", role, p.key, p.text]);
-  if (!boards || !r?.boards.length) return { board: [], own: more(own), numbers, marks, claim: { who: me.callsign, was: mine, now: { line: now.line, ticket: boards ? now.ticket : mine.ticket } }, fresh: 0 };
+  if (!boards || !r?.boards.length) return { board: [], own: more(own), numbers, marks, held, claim: { who: me.callsign, was: mine, now: { line: now.line, ticket: boards ? now.ticket : mine.ticket } }, fresh: 0 };
   const claim: Claim = { who: me.callsign, was: mine, now };
   // список — одним параметром: у базы предел связанных параметров на запрос
   const was = mine, qs = "SELECT value FROM json_each(?)", mineBoards = JSON.stringify(r.boards);
@@ -523,7 +529,7 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
     ...more((made as unknown as { n: number; board: string; title: string; by: string; urgent: number }[]).map((t) => `— новый на доске «${def.boards[t.board]?.title ?? t.board}»: ${idOf(project, t.n)} «${t.title}»${t.urgent ? " · срочный" : ""} — от ${t.by}`)),
     ...more((lines as unknown as { n: number; by: string; text: string; title: string }[]).map((l) => `— свободный ${idOf(project, l.n)} «${l.title}»: ${l.by} — ${cut(l.text)}`)),
   ];
-  return { board, own: more(own), numbers, marks, claim, fresh: made!.length };
+  return { board, own: more(own), numbers, marks, held, claim, fresh: made!.length };
 }
 
 /** Чего ждёт каждый из взятых тикетов: его открытые ссылки — запрос на слияние без исхода, ссылка-ожидание (wait:метка), событие с которой
@@ -755,7 +761,16 @@ const named = (env: Env, w: Outside, fleet: string, project: string, def: Worksh
 async function rouse(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, o: { source: string; events: string[]; to?: string; sessions: SessionRow[]; trace: string }): Promise<Roused> {
   const workers = workersOf(project, role, def.roles[role]!, o.sessions);
   const me = workers.find((x) => x.callsign === o.to);
-  return me ? named(env, w, fleet, project, def, me, o) : tell(env, w, fleet, project, def, pick(await byLoad(db(env, fleet, project), workers)), { ...o, boards: true });
+  if (me) return named(env, w, fleet, project, def, me, o);
+  const to = pick(await byLoad(db(env, fleet, project), workers));
+  // все живые работники роли с человеком: побудки роли ждут его слова «дальше сама» — событие копится. Названного по имени — держателя тикета — это не касается
+  if (withHuman(to)) {
+    // заняты все — событие ждёт, как ждёт конца хода: строкой роли до её ближайшей побудки после слов «дальше сама»; отправки машине нет
+    const d = db(env, fleet, project);
+    if (o.events.length) await d.batch(o.events.map((text): Op => ["INSERT INTO pending (role, key, text) VALUES (?, ?, ?)", role, EVENT + newId("e"), text]));
+    return { to: to.callsign };
+  }
+  return tell(env, w, fleet, project, def, to, { ...o, boards: true });
 }
 /** Строка службы в тикете будит его держателя — правило одно, здесь: держатель — сессия своего проекта, работник роли или вне ролей;
  *  строка придёт ему сводкой как новая строка его тикета, events — то, чего в тикете уже не прочесть (тикет закрыт). Событие запроса
@@ -807,9 +822,10 @@ on(TICK, async (env, fleet, input, w) => {
   let told = 0;
   for (const me of (await byLoad(d, workersOf(project, role, def.roles[role], await crew(env, w, fleet, project, trace)))).filter(free)) {
     const all = await digest(d, project, def, me, true);
-    const news = !told || all.fresh > told ? all : await digest(d, project, def, me, false);
+    const news = !told || all.fresh > told || all.held ? all : await digest(d, project, def, me, false);
     const idle = me.row?.serial ? await stalled(d, project, def, me.row.serial) : { lines: [], marks: [] };
-    if (!idle.lines.length && !news.board.length) continue;
+    // ждущее событие роли будит и без нового на досках: оно ждало, пока работники были с человеком
+    if (!idle.lines.length && !news.board.length && !news.held) continue;
     // заявку на строки работника взяла соседняя побудка: такт его не будит — следующий скажет, что останется
     if (!(await claimed(d, news.claim))) continue;
     if (!(await wake(env, w, fleet, project, me, [...idle.lines, ...news.numbers, ...news.own, ...news.board], [...news.marks, ...idle.marks], news.claim, "tick", trace)) && news.board.length) told++;
@@ -1407,7 +1423,7 @@ export const workshop: Module = {
       const held = await d.all<Row & { links: string }>(`SELECT ${ROW}, links FROM tickets WHERE state = 'taken' ORDER BY urgent DESC, since, n`);
       const waits = await waiting(d, project, def, held);
       const row = (s: SessionRow, role?: string): PanelRow => ({
-        ...(role ? { role } : {}), callsign: s.callsign, state: s.state, ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(s.last ? { last: s.last } : {}),
+        ...(role ? { role } : {}), callsign: s.callsign, state: s.state, ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(s.last ? { last: s.last } : {}), ...(s.spec?.human ? { human: s.spec.human } : {}),
         tickets: held.filter((t) => t.holder === s.serial).map((t) => ({ ...rowOf(project, t, sessions), waits: waits.get(t.n)! })),
       });
       // строка на работника роли; у роли без единой сессии — строка «сессии нет»: одна роль, без позывного

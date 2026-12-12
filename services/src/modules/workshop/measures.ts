@@ -1,7 +1,8 @@
 // Готовые меры мастерской: запросы к событиям тикетов и побудкам в истории флота (строки file workshop, msg ticket и wake). Форму события знает
 // мастерская — она его пишет, поэтому и запросы лежат у неё и выкладываются с ней; число определения называет меру именем (measure),
 // текст книга берёт входом мастерской в момент прохода. Последнее событие тикета несёт его состояние, доску и срочность.
-// Параметры: fleet и project даёт книга, остальные — params числа. Первая колонка первой строки — значение.
+// Параметры: fleet, project и workers (позывные работников ролей из определения, взятые в момент прохода) даёт книга, остальные — params
+// числа. Первая колонка первой строки — значение.
 
 /** События тикетов проекта: номер, время, вид, состояние после события, доска, срочный ли, waits — сколько у тикета открытых ожиданий после события. */
 const EVENTS = `SELECT JSONExtractString(data, 'ticket') AS ticket, at, kind, JSONExtractString(data, 'state') AS state, JSONExtractString(data, 'board') AS board, JSONExtractBool(data, 'urgent') AS urgent, JSONExtractUInt(data, 'waits') AS waits
@@ -20,7 +21,24 @@ const WAY = `multiIf(startsWith(fact, 'запрос '), 'pr', startsWith(fact, '
 const FIXES = `SELECT countIf(kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND JSONExtractString(data, 'check') <> '') AS held, countIf(kind = 'round') AS failed
   FROM (${LINES("ticket")}) WHERE at > now() - INTERVAL {hours:UInt32} HOUR`;
 
+/** Строки журнала Host о сессиях флота с именем msg: позывной, время, данные. */
+const HOST = (msg: string) => `SELECT session, at, data FROM sb2_log WHERE fleet = {fleet:String} AND part = 'host' AND msg = '${msg}'`;
+
 export const MEASURES: Record<string, string> = {
+  // сессии проекта вне ролей, которые стоят дольше hours часов: ход кончен (последняя запись разговора — конец хода), взятых тикетов нет,
+  // сессия не убрана; human — yes: только те, с кем работает человек (отметка записи сессии стоит), no — только без него. Одна мера —
+  // два числа проекта: «стоят без дела» и «с человеком, молчит». Рядом — позывные. Убирает такую сессию роль, не система
+  "idle-sessions": `SELECT count() AS value, groupArray(session) AS sessions FROM (
+    SELECT session, max(at) AS last, argMax(kind, (at, seq)) AS last_kind, argMaxIf(project, (at, seq), kind = 'out') AS last_project
+    FROM sb2_talk WHERE fleet = {fleet:String} AND kind IN ('in', 'out', 'tool', 'end') GROUP BY session
+  ) AS t
+  LEFT JOIN (SELECT session, max(at) AS gone FROM (${HOST("remove")}) GROUP BY session) AS r USING (session)
+  LEFT JOIN (SELECT session, max(at) AS marked, NOT has(argMax(JSONExtract(data, 'dropped', 'Array(String)'), at), 'human') AS stands
+    FROM (${HOST("update")}) WHERE has(JSONExtract(data, 'keys', 'Array(String)'), 'human') GROUP BY session) AS h USING (session)
+  WHERE last_project = {project:String} AND last_kind = 'end' AND last < now() - INTERVAL {hours:UInt32} HOUR AND gone < last
+    AND NOT has({workers:Array(String)}, session)
+    AND session NOT IN (SELECT argMaxIf(JSONExtractString(data, 'by'), at, kind = 'take') FROM (${LINES("ticket")}) GROUP BY JSONExtractString(data, 'ticket') HAVING argMax(JSONExtractString(data, 'state'), at) = 'taken')
+    AND (stands AND marked > gone) = ({human:String} = 'yes')`,
   // свободные срочные на доске board: сколько их и какие
   "urgent-free": `SELECT count() AS value, groupArray(ticket) AS tickets FROM (${NOW}) WHERE last_state = 'free' AND last_urgent AND last_board = {board:String}`,
   // медиана минут от «свободен» (заведён, отдан, держатель ушёл) до «взят» у тикетов доски board, взятых за последние hours часов;

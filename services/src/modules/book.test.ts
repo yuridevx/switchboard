@@ -488,7 +488,7 @@ describe("книга метрик: числа — условия побудки 
     expect(await apply(s)).toMatchObject({ ok: true });
     wakes(s);
     await fire(s.env, s.fleet, outside(s), Date.now() + STEP + 1000);
-    expect(asked).toEqual([{ query: MEASURES["urgent-free"], params: { param_board: "perf", param_fleet: s.fleet, param_project: "site" } }]);
+    expect(asked).toEqual([{ query: MEASURES["urgent-free"], params: { param_board: "perf", param_fleet: s.fleet, param_project: "site", param_workers: "['fight@laptop']" } }]);
     expect(await number(s, "urgent-free")).toMatchObject({ value: 1, out: true });
     // условие «по тикетам» будит роль так же, как число проекта
     expect(wakes(s).map((x) => x.lines[0])).toEqual(['— число «Срочные без хозяина» ушло от цели: 1 при цели = 0 · ответ меры: {"columns":["value","tickets"],"rows":[[1,["site-w7"]]]}']);
@@ -497,7 +497,7 @@ describe("книга метрик: числа — условия побудки 
       const r = await apply(s);
       return r.ok ? "ok" : `${r.error}: ${r.why}`;
     };
-    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: urgent-free, take-time, stale-taken, fact-done, dup-caught, empty-wakes, fix-held, fix-kept, fix-failed, self-closed, given, free-age");
+    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: idle-sessions, urgent-free, take-time, stale-taken, fact-done, dup-caught, empty-wakes, fix-held, fix-kept, fix-failed, self-closed, given, free-age");
     expect(await bad({ ...urgent, query: "numbers/deaths.sql" })).toMatch(/у числа одна мера/);
     const { from: _f, measure: _m, ...rest } = urgent;
     expect(await bad({ ...rest, check: { at: "@laptop", run: "true", for: "30s" } })).toMatch(/numbers\.urgent-free\.params: параметры — у меры-запроса/);
@@ -525,7 +525,7 @@ describe("книга метрик: числа — условия побудки 
     Object.assign(s.env, { CH_URL: CH, CH_USER: "sb2", CH_PASSWORD: "fleet-pass" });
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
     expect(await number(s, "take-time")).toMatchObject({ value: 12.5, at: t0 + STEP });
-    expect(Object.fromEntries(asked[0]!.url.searchParams)).toEqual({ readonly: "1", max_execution_time: "30", default_format: "JSONCompact", final: "1", param_board: "perf", param_hours: "24", param_fleet: s.fleet, param_project: "site" });
+    expect(Object.fromEntries(asked[0]!.url.searchParams)).toEqual({ readonly: "1", max_execution_time: "30", default_format: "JSONCompact", final: "1", param_board: "perf", param_hours: "24", param_fleet: s.fleet, param_project: "site", param_workers: "['fight@laptop']" });
     expect(asked[0]!.auth).toBe("Basic " + btoa("sb2:fleet-pass"));
     answer = [[null, 0]];
     await fire(s.env, s.fleet, outside(s), t0 + 2 * STEP);
@@ -568,6 +568,16 @@ describe("книга метрик: числа — условия побудки 
 });
 
 // чьё: слово ведущей 12 дек. — условие «держит / не держит» записано один раз: правка условия не разводит процент и счёты
+// чьё: дизайн «сдача и закрытие сессии», секция «Забытую сессию показывает число» (слово владельца 12 дек.), эталон 6. Значения меры
+// на записях истории сверены в локальном ClickHouse (три сессии вне ролей — с делом, с человеком, пустая: «без человека» 1, «с человеком» 1):
+// базы в тестах служб нет, здесь — устройство меры
+it("готовая мера о стоящих сессиях одна: порог и «с человеком — да или нет» — её параметры, работников ролей даёт книга из определения", () => {
+  const sql = MEASURES["idle-sessions"]!;
+  for (const p of ["{hours:UInt32}", "{human:String}", "{workers:Array(String)}", "{fleet:String}", "{project:String}"]) expect(sql).toContain(p);
+  expect(Object.keys(MEASURES).filter((k) => k.includes("session"))).toEqual(["idle-sessions"]);
+  expect(sql).not.toMatch(/INTERVAL \d/);
+});
+
 it("готовые меры о правках — доля и оба счёта — читают один и тот же подзапрос «держит / не держит»", () => {
   const inner = (name: string) => /FROM \(([\s\S]+)\)$/.exec(MEASURES[name]!)![1];
   expect(inner("fix-held")).toContain("AS held, countIf(kind = 'round') AS failed");

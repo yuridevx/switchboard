@@ -131,6 +131,8 @@ export const SessionBrief = z.object({
   parent: z.string().optional(), project: z.string().optional(), doing: z.string().optional(),
   /** фраза сессии о своём деле и время записи */
   now: SessionNow.optional(),
+  /** с сессией работает этот человек, пока не скажет «дальше сама»: пиши в её тикет, а не ей */
+  human: z.string().optional(),
   /** ждущий вопрос: номер — для инструмента answer */
   ask: z.object({ id: z.string(), kind: z.string(), text: z.string() }).optional(),
 });

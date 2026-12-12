@@ -28,7 +28,7 @@ const MODELS_SHOWN = 12;
 /** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа.
  *  opens — номера принятых входящих, которые откроют задачу родителя, когда ход их возьмёт; open — задача родителя открыта: итог хода уходит ему;
  *  owed — итог хода, кончившегося, пока Host останавливался: его дошлёт следующий Host. */
-type Part = { people?: string[]; unread?: string[]; result?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string; /** последний начатый ход начал человек: поле хода ядра концом хода снимается, а сосед спрашивает и между ходами */ led?: boolean; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
+type Part = { people?: string[]; unread?: string[]; result?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
 /** Виды входящего, взятие которых открывает задачу родителя: его задача, итог своей дочери, весть о своей работе. */
 const OPENS = new Set<Kind>(["task", "result", "news"]);
 /** Идущая работа: живые куски о ней, сложенные в один. */
@@ -45,7 +45,7 @@ export type ChatApi = {
   /** Задачу сессии callsign дал from: ему пойдут её вопросы — как вопросы дочери идут родителю. Зовёт тот, кто даёт работу не сообщением.
    *  Сессия называется позывным: хранилище сессии у каждого модуля своё. */
   asked(callsign: string, from: string): void;
-  /** Идущий ход сессии начал человек: его сообщение ход взял первым; между ходами — последний законченный. Подмену Host переживает. */
+  /** С сессией работает человек: он ей написал и ещё не сказал «дальше сама» — ключ human её записи. */
   human(callsign: string): boolean;
   /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
    *  что работа делается по слову человека, и берёт его слова из самого сообщения, а не со слов модели. */
@@ -92,8 +92,6 @@ export function make(): Module {
   const running = new Map<string, Map<string, Running>>();
   /** текст итога идущего хода */
   const results = new Map<string, string>();
-  /** идущий ход уже взял своё первое сообщение */
-  const begun = new Set<string>();
   /** сказанное голосом ждёт первого слова ответа: номер сообщения, когда принято и перебил ли человек; taken — ход его взял */
   const voiced = new Map<string, { id: string; at: number; cut: boolean; taken?: boolean }>();
   const part = (s: SessionApi): Part => s.store<Part>().get() ?? {};
@@ -232,30 +230,20 @@ export function make(): Module {
     b.events.push(event);
   }
 
-  /** Ход взял сообщение: первое говорит, кто начал ход, — это остаётся в записи модуля и после конца хода. */
+  /** Ход взял сообщение. Сообщение человека ставит сессии отметку «с человеком» — ключ human её записи: с этого сообщения она его,
+   *  пока он не скажет «дальше сама» (отметку снимает сама сессия правкой записи). Сообщения других сессий отметку не трогают. */
   function taken(s: SessionApi, r: Extract<TalkRecord, { kind: "in" }>): void {
     const cs = s.callsign;
     const id = r.id ?? "";
-    // первое сообщение любого хода: запись разговора ядро отдаёт раньше, чем ставит поле хода, поэтому поля на нём ещё нет.
-    // Условие по полю нужно одному случаю — Host подменён посреди хода: begun пуст, а ход идёт, и пришедшее сообщение — не первое.
-    // Кто поменяет в ядре порядок «запись → поле хода», сломает led: его держит тест «Host подменён … человек дописал после подмены».
-    if (!s.info.turn && !begun.has(cs)) {
-      begun.add(cs);
-      const led = isHuman(r.from ?? "");
-      if (led !== (part(s).led === true)) merge(s, { led });
-    }
+    const who = isHuman(r.from ?? "") ? (personOf(r.from!) ?? r.from!) : undefined;
+    if (who && s.spec.human !== who) void host.call(sessionUpdate, { to: cs, patch: { human: who } }).catch((e: unknown) => host.log.warn("chat", { callsign: cs, why: `отметка «с человеком» не поставлена — ${(e as Error).message}` }));
     const v = voiced.get(cs);
     if (v?.id === id) v.taken = true;
     took(s, id);
   }
 
-  /** Ход начал человек: сообщение человека — человек; тикет, команда, итог фоновой работы — нет. Кто начал идущий ход, помнит ядро;
-   *  между ходами — кто начал последний: его у ядра уже нет, он в записи модуля. */
-  function human(cs: string): boolean {
-    const s = host.session(cs);
-    if (!s) return false;
-    return s.info.turn ? isHuman(s.info.turn.from ?? "") : part(s).led === true;
-  }
+  /** С сессией работает человек: отметка её записи. */
+  const human = (cs: string): boolean => !!host.session(cs)?.spec.human;
 
   /** Последнее сообщение человека, взятое идущим ходом, — и первое, и пришедшее посреди работы: из записей разговора с места начала хода. */
   function word(cs: string): { who: string; words: string } | null {
@@ -291,6 +279,8 @@ export function make(): Module {
       for (const cs of [...batches.keys()]) flush(cs);
     },
     compose: () => ({ promptSuggestions: true }),
+    // отметка «с человеком» — ключ записи сессии: ставит этот модуль по сообщению человека, снимает сессия (patch { human: null })
+    spec: { human() {} },
     row(s) {
       const { unread = [], result, now } = part(s);
       const busy = s.state === "busy" || s.state === "waiting";
@@ -403,10 +393,7 @@ export function make(): Module {
         if (r.under) return;
         if (r.kind === "in") taken(s, r);
         if (r.kind === "out") track(s, r);
-        if (r.kind === "end") {
-          results.set(cs, r.text ?? "");
-          begun.delete(cs);
-        }
+        if (r.kind === "end") results.set(cs, r.text ?? "");
       },
       live(s, l) {
         const cs = s.callsign;
@@ -432,8 +419,6 @@ export function make(): Module {
       },
       state(s, state: SessionState, was: SessionState) {
         if (state === "starting") ask.reset(s.callsign);
-        // процесс ушёл без записи конца хода: следующий ход начнётся своим первым сообщением
-        if (state === "starting" || state === "stopped" || state === "failed") begun.delete(s.callsign);
         // сессия поднялась на новом Host: итог, который прежний Host не успел отдать, уходит родителю
         const owed = was === "starting" && (state === "idle" || state === "busy") ? part(s).owed : undefined;
         if (owed && s.spec.parent) {

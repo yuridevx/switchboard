@@ -9,7 +9,7 @@
 // Число — условие побудки роли, которая назвала его в своих будильниках: на том же переходе роль будят, в сводке — название, значение,
 // цель и ответ меры; пока число вне цели, проход кладёт роли строку к её следующей побудке и сам не будит. Отдельного вида «условие» нет.
 // С досками книга говорит входом мастерской; мастерская о книге не знает. Каждый проход — строка истории флота.
-import { BOOK, bookGet, CHECK_EARLY, checkRun, errFields, inGoal, measureOutcome, newId, numberLink, Refusal, termMs, type BookConnection, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
+import { BOOK, bookGet, CHECK_EARLY, checkRun, errFields, inGoal, measureOutcome, newId, numberLink, Refusal, roleSessions, termMs, type BookConnection, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
 import { accessOf, clickhouse, fleetBase } from "../../clickhouse.ts";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
@@ -42,6 +42,9 @@ const SCHEMA = [
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 type Stored = { name: string; query: string | null; value: number | null; at: number | null; out: number | null; asked: number | null; why: string | null };
 
+/** Позывные работников ролей определения — параметр готовых мер о сессиях: массив ClickHouse текстом. */
+const WORKERS = (def: WorkshopDef): string => `[${Object.entries(def.roles).flatMap(([role, r]) => roleSessions(role, r)).map((c) => `'${c}'`).join(",")}]`;
+
 /** Что сказала мера: значение и ответ целиком; «рано» — данных мало, судить нечего; не ответила — почему. */
 type Measured = { value: number; raw: string } | { early: true; why: string } | { failed: true; why: string };
 const EARLY = "мера сказала «рано»";
@@ -66,7 +69,7 @@ async function query(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: N
   let text: string;
   try {
     text = await clickhouse(w.fetch, conn ? { url: conn.url, user: conn.user, password: await password(env, fleet, conn.key, def.project), ...accessOf(env, conn.url) } : own!, sql, {
-      settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact", ...(conn ? {} : { final: "1" }) }, params: { ...x.params, fleet, project: def.project }, ms: (QUERY_SEC + 5) * 1000,
+      settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact", ...(conn ? {} : { final: "1" }) }, params: { ...x.params, fleet, project: def.project, ...(x.measure ? { workers: WORKERS(def) } : {}) }, ms: (QUERY_SEC + 5) * 1000,
     });
   } catch (e) {
     return { failed: true, why: e instanceof Refusal ? e.why ?? e.word : errFields(e).why ?? String(e) };
