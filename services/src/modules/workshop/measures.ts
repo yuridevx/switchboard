@@ -22,11 +22,11 @@ const FIXES = `SELECT countIf(kind = 'close' AND JSONExtractString(data, 'outcom
   FROM (${LINES("ticket")}) WHERE at > now() - INTERVAL {hours:UInt32} HOUR`;
 
 /** Строки журнала Host о сессиях флота с именем msg: позывной, время, данные. */
-const HOST = (msg: string) => `SELECT session, at, data FROM sb2_log WHERE fleet = {fleet:String} AND part = 'host' AND msg = '${msg}'`;
+const HOST = (msg: string) => `SELECT session, at, kind, data FROM sb2_log WHERE fleet = {fleet:String} AND part = 'host' AND msg = '${msg}'`;
 
 export const MEASURES: Record<string, string> = {
-  // сессии проекта вне ролей, которые стоят дольше hours часов: ход кончен (последняя запись разговора — конец хода), взятых тикетов нет,
-  // сессия не убрана; human — yes: только те, с кем работает человек (отметка записи сессии стоит), no — только без него. Одна мера —
+  // сессии проекта вне ролей, которые стоят дольше hours часов: ход кончен (последняя запись разговора — конец хода), фоновых работ нет
+  // (последняя строка журнала Host о её работах — не «начались»), взятых тикетов нет, сессия не убрана; human — yes: только те, с кем работает человек (отметка записи сессии стоит), no — только без него. Одна мера —
   // два числа проекта: «стоят без дела» и «с человеком, молчит». Рядом — позывные. Убирает такую сессию роль, не система
   "idle-sessions": `SELECT count() AS value, groupArray(session) AS sessions FROM (
     SELECT session, max(at) AS last, argMax(kind, (at, seq)) AS last_kind, argMaxIf(project, (at, seq), kind = 'out') AS last_project
@@ -35,7 +35,8 @@ export const MEASURES: Record<string, string> = {
   LEFT JOIN (SELECT session, max(at) AS gone FROM (${HOST("remove")}) GROUP BY session) AS r USING (session)
   LEFT JOIN (SELECT session, max(at) AS marked, NOT has(argMax(JSONExtract(data, 'dropped', 'Array(String)'), at), 'human') AS stands
     FROM (${HOST("update")}) WHERE has(JSONExtract(data, 'keys', 'Array(String)'), 'human') GROUP BY session) AS h USING (session)
-  WHERE last_project = {project:String} AND last_kind = 'end' AND last < now() - INTERVAL {hours:UInt32} HOUR AND gone < last
+  LEFT JOIN (SELECT session, argMax(kind, at) = 'began' AS busy FROM (${HOST("tasks")}) GROUP BY session) AS b USING (session)
+  WHERE last_project = {project:String} AND last_kind = 'end' AND NOT busy AND last < now() - INTERVAL {hours:UInt32} HOUR AND gone < last
     AND NOT has({workers:Array(String)}, session)
     AND session NOT IN (SELECT argMaxIf(JSONExtractString(data, 'by'), at, kind = 'take') FROM (${LINES("ticket")}) GROUP BY JSONExtractString(data, 'ticket') HAVING argMax(JSONExtractString(data, 'state'), at) = 'taken')
     AND (stands AND marked > gone) = ({human:String} = 'yes')`,

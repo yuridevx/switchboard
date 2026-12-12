@@ -295,16 +295,29 @@ export function make(): Module {
           // сессия попросила убрать себя после хода: тикеты сверяются ещё раз здесь, перед самым удалением, — выданный за время хода
           // встал бы вместе с ней. Тикет есть или службы не ответили — отложенное удаление снято, ход возвращается с причиной
           if (s.info.leaving) {
+            // человек написал сессии за ход — она с ним: сама она уже не уходит
+            if (s.spec.human) {
+              s.stay();
+              return withHuman(cs, s.spec.human);
+            }
             let mine: string[];
+            let rest: string[];
             try {
               mine = await step(held(s));
+              // дочь, сайт или дело доски, появившиеся за ход, держат так же, как при самой просьбе
+              rest = mine.length ? [] : await step(left(s));
             } catch (x) {
               // пока службы отвечали, удаление после хода поставил человек или родитель: оно их, и оно исполнится — говорить «не убрана» не о чем
               if (!s.info.leaving) return;
               s.stay();
               return unsure(cs, x);
             }
-            if (!mine.length || !s.info.leaving) return;
+            if (!s.info.leaving) return;
+            if (rest.length) {
+              s.stay();
+              return owes(cs, rest);
+            }
+            if (!mine.length) return;
             s.stay();
             // этих тикетов сессия ещё не видела: их ввод ход не взял — «сдай» говорить не о чем
             const ids = mine.map(word).join(", ");

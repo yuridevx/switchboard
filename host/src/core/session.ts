@@ -112,6 +112,13 @@ export class Session {
   private get tasks(): string[] {
     return this.rec.tasks ?? [];
   }
+  /** Счёт идущих работ — в запись. Появилась первая или кончила последняя — строка журнала: по ней история флота знает, что у сессии
+   *  после конца хода идёт фон. */
+  private work(ids: string[]): void {
+    const had = this.tasks.length > 0;
+    this.rec.tasks = ids.length ? ids : undefined;
+    if (had !== ids.length > 0) this.k.log.info("tasks", { callsign: this.callsign, kind: ids.length ? "began" : "ended" });
+  }
   private launches = 0;
   /** исход идущего запуска — запросу, который его ждёт: готов или причина */
   private rising: { over: boolean; done: Promise<void>; ok(): void; fail(e: Error): void } | null = null;
@@ -436,7 +443,7 @@ export class Session {
         // новый процесс взял нынешний набор и версию: ждать больше нечего
         rec.waits = undefined;
         // фоновые работы — прежнего процесса: он ушёл, пока Host не было, и об их конце уже никто не скажет
-        rec.tasks = undefined;
+        this.work([]);
       }
       this.past = undefined;
       this.save();
@@ -713,7 +720,7 @@ export class Session {
     run.dead = true;
     // процесс ушёл — его агентов нет; Host останавливается — процесс живёт дальше, и счёт остаётся новому Host
     if (!this.k.shutting && this.rec.tasks) {
-      this.rec.tasks = undefined;
+      this.work([]);
       this.save();
     }
     this.disarm("told");
@@ -1285,12 +1292,12 @@ export class Session {
     if (l.t !== "task") return;
     if (!l.end) {
       if (this.tasks.includes(l.id)) return;
-      this.rec.tasks = [...this.tasks, l.id];
+      this.work([...this.tasks, l.id]);
       return this.save();
     }
     if (!this.tasks.includes(l.id)) return;
     const left = this.tasks.filter((id) => id !== l.id);
-    this.rec.tasks = left.length ? left : undefined;
+    this.work(left);
     this.save();
     // последняя работа кончила после итога хода: её итог процесс отдаёт модели новым ходом. Операция ждёт ступень: ход начался —
     // сработает после него. Кончила внутри идущего хода — её итог модель получает в нём же: ждать нечего

@@ -1178,6 +1178,16 @@ describe("мастерская: панель работы", () => {
     expect(await ticket(s, other)).toMatchObject({ state: "free" });
   });
 
+  // чьё: закреплённая секция «Сессия с человеком»: отметку «видят соседи в картине флота и на панели работы»
+  it("сессия вне ролей без взятых дел, с которой работает человек, видна на панели строкой с отметкой; отметка снята — строки нет", async () => {
+    const guest = session("design@laptop", 4);
+    const { s } = await shop(DEF, [...WORKERS, { ...guest, spec: { ...guest.spec, human: "~yuri@example.com" } }, session("idle-guest@laptop", 5)]);
+    await apply(s);
+    expect((await panel(s)).filter((r) => !r.role)).toEqual([{ callsign: "design@laptop", state: "idle", human: "~yuri@example.com", tickets: [] }]);
+    s.state.sessions = s.state.sessions.map((r) => (r.callsign === "design@laptop" ? guest : r));
+    expect((await panel(s)).filter((r) => !r.role)).toEqual([]);
+  });
+
   // чьё: факт флота test 10 дек. (проба wsprobe2) и устав — кодовых миграций нет: проект переводит агент повторным применением
   it("сохранённое определение прежней формы: чтения и такт отвечают словом с workshop_apply; применение проходит с первого вызова", async () => {
     const { s } = await shop(DEF, []);

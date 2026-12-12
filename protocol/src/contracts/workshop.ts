@@ -192,7 +192,7 @@ export type PanelRow = z.infer<typeof PanelRow>;
 
 export const panelGet = request("panel.get", {
   owner: "workshop", target: "service", reads: true,
-  tool: "Панель работы мастерской: кто что делает сейчас — строка на работника. Бери перед работой: не делают ли это уже. В строке: role, callsign, state, doing — чем занят ход, now — его фраза «сейчас» и её время (пишет сам — session_now), last — конец последнего хода, tickets — тикеты, которые он держит, у каждого waits — чего он ждёт: его открытые ссылки. Строка без callsign — у роли нет сессий. Сессия вне ролей видна, если держит тикет.",
+  tool: "Панель работы мастерской: кто что делает сейчас — строка на работника. Бери перед работой: не делают ли это уже. В строке: role, callsign, state, doing — чем занят ход, now — его фраза «сейчас» и её время (пишет сам — session_now), last — конец последнего хода, tickets — тикеты, которые он держит, у каждого waits — чего он ждёт: его открытые ссылки. Строка без callsign — у роли нет сессий. Вне ролей — сессии с тикетом или с человеком.",
   example: {},
   input: z.object({ project: z.string().optional() }),
   output: z.object({ project: z.string(), workers: z.array(PanelRow) }),

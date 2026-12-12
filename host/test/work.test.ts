@@ -415,6 +415,35 @@ describe("дать работу сессии", () => {
     expect(s.facade(st.kernel.mods[0]!).info.leaving).toBeUndefined();
   });
 
+  // чьё: сверка проверяющей с продом 12 дек. — закреплённая секция «Сдача: за сессией не остаётся ничего»: в конце хода сверялись только тикеты
+  it("убрать себя после хода: дочерняя сессия или человек появились между вызовом и концом хода — удаление снято, ход возвращается с остатком", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    ticketsAre(st);
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "workshop" }] });
+    st.services.handlers["panel.get"] = () => ({ project: "site", workers: [] });
+    st.services.handlers["site.list"] = () => ({ sites: [] });
+    const { proc, s } = await st.open("design", { project: "site" });
+    const input = { to: "design@laptop", after_turn: true };
+    const leave = async () => {
+      expect((await proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: input })).deny).toBeUndefined();
+      expect((await st.request("session.remove", input, "design@laptop")).result).toEqual({ after_turn: true });
+    };
+    const leaving = () => s.facade(st.kernel.mods[0]!).info.leaving;
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
+    await until(() => s.state === "busy", "ход");
+    await leave();
+    // до конца хода у сессии появилась дочерняя
+    await st.open("probe", { project: "site", parent: "design@laptop" });
+    expect((await proc.point("Stop", { stop_hook_active: false })).back).toBe("Сессия не убрана — за тобой: сессия probe@laptop — убери (session_remove) или отпусти жить без родителя (session_update, parent: null). Сдай названное и вызови session_remove ещё раз.");
+    expect([leaving(), st.kernel.sessions.has("design@laptop")]).toEqual([undefined, true]);
+    // дочерняя убрана, но до конца хода ей написал человек: отметка стоит — сама она не уходит
+    await st.request("session.remove", { to: "probe@laptop" });
+    await leave();
+    await st.request("session.update", { to: "design@laptop", patch: { human: "~yuri@example.com" } });
+    expect((await proc.point("Stop", { stop_hook_active: false })).back).toMatch(/^Сессия не убрана: с тобой работает человек ~yuri@example\.com\./);
+    expect([leaving(), st.kernel.sessions.has("design@laptop")]).toEqual([undefined, true]);
+  });
+
   // чьё: совет по выкладке прода 9 дек. — stay() снимал любое «убрать после хода», и команду человека, пришедшую, пока точка ждала службы
   it("чужое «убрать после хода» переживает отказ сессии от своего: человек поставил удаление, пока конец хода сверял тикеты, — сессия убрана", async () => {
     st = await stand({ modules: [chat(), work()] });
