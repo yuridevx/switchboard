@@ -10,7 +10,7 @@
 // цель и ответ меры; пока число вне цели, проход кладёт роли строку к её следующей побудке и сам не будит. Отдельного вида «условие» нет.
 // С досками книга говорит входом мастерской; мастерская о книге не знает. Каждый проход — строка истории флота.
 import { BOOK, bookGet, CHECK_EARLY, checkRun, errFields, inGoal, measureOutcome, newId, numberLink, Refusal, termMs, type BookConnection, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
-import { accessOf, clickhouse } from "../../clickhouse.ts";
+import { accessOf, clickhouse, fleetBase } from "../../clickhouse.ts";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
@@ -52,17 +52,21 @@ function valueOf(first: unknown, raw: string): Measured {
   return Number.isFinite(value) ? { value, raw: raw.slice(0, RAW_MAX) } : { failed: true, why: `значение меры — не число: «${String(first).slice(0, 80)}»` };
 }
 
-/** Мера-запрос: база подключения, только чтение и предел времени — её настройками. Первая колонка первой строки — значение;
+/** Мера-запрос: база подключения — либо, у готовой меры без подключения, история флота доступом служб; только чтение и предел времени — её настройками. Первая колонка первой строки — значение;
  *  строк нет или там NULL — «рано». Пароль — ключ флота, читается сейчас. Текст — файл определения (stored) либо готовая мера
  *  мастерской по имени, взятая сейчас; параметры запроса — флот, проект и params числа. */
 async function query(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: NumberDef, stored: string | null): Promise<Measured> {
   const sql = x.measure ? MEASURES[x.measure] : stored;
   if (!sql) return { failed: true, why: x.measure ? `готовой меры ${x.measure} нет: примените определение — workshop_apply` : `текста запроса ${x.query} у книги нет: примените определение — workshop_apply` };
-  const conn = def.connections[x.from!]!;
+  // готовая мера без подключения: её текст — мастерской, не проекта, и идёт доступом служб к истории флота; проект задаёт только
+  // параметры. Таблицу истории службы читают напрямую — слияние повторов строк (final) ставит запрос, а не представление проекта
+  const conn = x.from === undefined ? undefined : def.connections[x.from]!;
+  const own = conn ? null : fleetBase(env);
+  if (!conn && !own) return { failed: true, why: "история флота не подключена: готовой мере без подключения читать нечего" };
   let text: string;
   try {
-    text = await clickhouse(w.fetch, { url: conn.url, user: conn.user, password: await password(env, fleet, conn.key, def.project), ...accessOf(env, conn.url) }, sql, {
-      settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact" }, params: { ...x.params, fleet, project: def.project }, ms: (QUERY_SEC + 5) * 1000,
+    text = await clickhouse(w.fetch, conn ? { url: conn.url, user: conn.user, password: await password(env, fleet, conn.key, def.project), ...accessOf(env, conn.url) } : own!, sql, {
+      settings: { readonly: "1", max_execution_time: String(QUERY_SEC), default_format: "JSONCompact", ...(conn ? {} : { final: "1" }) }, params: { ...x.params, fleet, project: def.project }, ms: (QUERY_SEC + 5) * 1000,
     });
   } catch (e) {
     return { failed: true, why: e instanceof Refusal ? e.why ?? e.word : errFields(e).why ?? String(e) };
