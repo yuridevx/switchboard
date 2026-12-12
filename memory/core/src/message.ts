@@ -37,8 +37,10 @@ function listed(records: Entry[], tags: string[] | undefined): Listed[] {
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-/** Строка записи в индексе: путь, имя и описание из шапки. */
-export const line = (r: Pick<Listed, "path" | "head">) => `- ${r.path} — ${r.head.name}: ${r.head.description}`;
+/** Сколько знаков описания записи идёт в строку индекса: мера «описание» проверки записи — то же число. */
+export const ABOUT_MAX = 150;
+/** Строка записи в индексе: путь, имя и описание из шапки; описание длиннее меры обрезано — целиком оно в файле. */
+export const line = (r: Pick<Listed, "path" | "head">) => `- ${r.path} — ${r.head.name}: ${r.head.description.length > ABOUT_MAX ? `${r.head.description.slice(0, ABOUT_MAX)}…` : r.head.description}`;
 const fixedOf = (records: Listed[]) => records.flatMap((r) => fixed(r.text).map((s) => ({ path: r.path, s })));
 /** Текст закреплённой секции читателю: строки «нарушена» — расхождение видит каждый, кому секция приходит, — и её текст без разметки. */
 const told = (s: Section) => [...s.broken.map((b) => `нарушена: ${b}`), sectionText(s)].join("\n").trimEnd();
