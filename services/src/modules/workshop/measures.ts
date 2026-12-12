@@ -44,6 +44,19 @@ export const MEASURES: Record<string, string> = {
         FROM (SELECT JSONExtractString(data, 'worker') AS worker, kind, toUnixTimestamp64Milli(at) AS woke FROM (${LINES("wake")}) WHERE kind <> 'failed' AND at > now() - INTERVAL {hours:UInt32} HOUR)) AS w
       LEFT JOIN (SELECT JSONExtractString(data, 'by') AS worker, groupArray(toUnixTimestamp64Milli(at)) AS acts FROM (${LINES("ticket")}) WHERE kind NOT IN ('gone', 'fact') AND at > now() - INTERVAL {hours:UInt32} HOUR GROUP BY worker) AS a USING (worker)
     )`,
+  // доля правок за последние hours часов, которые мера назвала «держит», в процентах: закрытия проверкой проекта («сделано», факт —
+  // проверка) среди них и кругов «не держит» (событие round прохода проверки с расписанием). Ни тех, ни других — «рано»
+  "fix-held": `SELECT if(held + failed = 0, NULL, round(100 * held / (held + failed), 1)) AS value, held, failed
+    FROM (SELECT countIf(kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND startsWith(JSONExtractString(data, 'fact'), 'проверка ')) AS held, countIf(kind = 'round') AS failed
+      FROM (${LINES("ticket")}) WHERE at > now() - INTERVAL {hours:UInt32} HOUR)`,
+  // доля тикетов чисел, закрытых за последние hours часов «ложной тревогой» (число вернулось само, слов роли в тикете нет), среди всех
+  // закрытых за срок тикетов чисел, в процентах. Тикет числа — заведённый по ключу number:имя. Закрытий нет — «рано»
+  "self-closed": `SELECT if(count() = 0, NULL, round(100 * countIf(outcome = 'false') / count(), 1)) AS value, countIf(outcome = 'false') AS self, count() AS closed
+    FROM (SELECT anyIf(JSONExtractString(data, 'key'), kind = 'post') AS key, maxIf(at, kind = 'close') AS closed_at, argMaxIf(JSONExtractString(data, 'outcome'), at, kind = 'close') AS outcome
+      FROM (SELECT JSONExtractString(data, 'ticket') AS ticket, at, kind, data FROM (${LINES("ticket")})) GROUP BY ticket)
+    WHERE startsWith(key, 'number:') AND closed_at > now() - INTERVAL {hours:UInt32} HOUR`,
+  // сколько раз за последние hours часов тикеты отдали на доску. Не отдавали — 0
+  given: `SELECT count() AS value FROM (${LINES("ticket")}) WHERE kind = 'give' AND at > now() - INTERVAL {hours:UInt32} HOUR`,
   // сколько часов ждёт самый старый свободный тикет доски board — от того, как он стал свободен (заведён, отдан, держатель ушёл), до
   // этой минуты; рядом — его номер. Свободных нет — 0
   "free-age": `SELECT if(count() = 0, 0, round(max(waits) / 3600, 1)) AS value, argMax(ticket, waits) AS ticket, count() AS free
