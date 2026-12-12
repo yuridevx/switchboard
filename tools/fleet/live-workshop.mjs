@@ -84,6 +84,10 @@ await check(async (t) => {
     if (!(await worker.after(one)).has(one)) throw new Failed("свободный работник побудку не исполнил: метки в ответе нет");
     // работник занят: ход стоит на воротах, стук приходит посреди него
     const held = await worker.hold();
+    // ход начала проверка — устройство человека: работник встал «с человеком», и стук роли ждал бы его слова. Человек «отпускает» его:
+    // отметка снята — работник просто занят ходом
+    await t.wait(`${worker.callsign} с человеком`, async () => !!(await worker.row())?.spec?.human);
+    await t.must("session.update", { to: worker.callsign, patch: { human: null } });
     await knock(two);
     await held.release();
     if (!(await worker.after(two)).has(two)) throw new Failed("работник побудку после хода не исполнил: метки в ответе нет");
