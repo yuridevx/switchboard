@@ -1008,12 +1008,15 @@ export const workshop: Module = {
       const { def } = await applied(ctx.env, ctx.fleet, project);
       if (i.board !== undefined && !def.boards[i.board]) throw new Refusal("no_board", `доски ${i.board} нет; есть: ${Object.keys(def.boards).join(", ") || "досок нет"}`);
       const [open, closed] = await d.batch([
-        [`SELECT ${ROW} FROM tickets WHERE state <> 'closed' ORDER BY urgent DESC, since, n`],
+        [`SELECT ${ROW}, links FROM tickets WHERE state <> 'closed' ORDER BY urgent DESC, since, n`],
         ["SELECT board, outcome, count(*) AS c FROM tickets WHERE state = 'closed' GROUP BY board, outcome"],
       ]);
+      // чего ждёт каждый открытый тикет — взятый и свободный: одним чтением на все доски, тем же правилом, что у панели и такта
+      const shown = (open as unknown as (Row & { links: string })[]).filter((s) => i.board === undefined || s.board === i.board);
+      const waits = await waiting(d, project, def, shown);
       const boards: WsBoard[] = Object.entries(def.boards).filter(([name]) => i.board === undefined || name === i.board).map(([name, b]) => ({
         name, title: b.title, about: b.about, owner: b.owner,
-        tickets: (open as unknown as Row[]).filter((s) => s.board === name).map((s) => rowOf(project, s, sessions)),
+        tickets: shown.filter((s) => s.board === name).map((s) => ({ ...rowOf(project, s, sessions), ...(waits.get(s.n)!.length ? { waits: waits.get(s.n)! } : {}) })),
         closed: Object.fromEntries((closed as unknown as { board: string; outcome: WsOutcome; c: number }[]).filter((c) => c.board === name).map((c) => [c.outcome, c.c])),
       }));
       return { boards };

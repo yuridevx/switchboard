@@ -537,6 +537,22 @@ describe("мастерская: будильники роли", () => {
     expect(await act(s, "coder@laptop", { do: "close", ticket: parent, outcome: "done" })).toMatchObject({ ok: true, result: { state: "closed" } });
   });
 
+  // чьё: слово владельца 12 дек. — «Доска показывает … у каждого открытого тикета — чего он ждёт. Стопка считается при чтении, по ссылкам»
+  it("чтение доски называет, чего ждёт открытый тикет, — у свободного и у взятого; у тикета без открытых ссылок поля нет", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const plain = await post(s, "coder@laptop", "Найти причину");
+    const free = await post(s, "coder@laptop", "Свести ветку в ствол", { links: [plain, "team/site#41", "wait:fights"] });
+    const held = await post(s, "coder@laptop", "Починить дверь", { links: ["team/site#12"] });
+    await act(s, "coder@laptop", { do: "take", ticket: held });
+    const rows = async () => ((await s.ask("board.get", { project: "site" })).result as { boards: { tickets: { id: string; state: string; waits?: string[] }[] }[] }).boards.flatMap((b) => b.tickets).map((t) => [t.id, t.state, t.waits]);
+    expect(await rows()).toEqual([[plain, "free", undefined], [free, "free", [plain, "team/site#41", "wait:fights"]], [held, "taken", ["team/site#12"]]]);
+    // ожидание кончилось — при следующем чтении его нет: слитый запрос, закрытый тикет
+    expect(await github(s, 41, true)).toBe(200);
+    await act(s, "coder@laptop", { do: "close", ticket: plain, outcome: "dropped", line: "не нужно" });
+    expect(await rows()).toEqual([[free, "free", ["wait:fights"]], [held, "taken", ["team/site#12"]]]);
+  });
+
   // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — слово человека встаёт дословно, со ссылкой на его сообщение; сверка — как у документов
   it("слово человека в тикете по ссылке на сообщение: строка от его имени с текстом из истории флота; сообщения нет или оно от сессии — no_word, строки нет", async () => {
     const { s } = await shop();
