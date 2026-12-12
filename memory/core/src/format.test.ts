@@ -262,3 +262,13 @@ test("«память изменилась» со списками скилов: 
   expect(memoryChanged({ was: FOLDER, now: FOLDER, skills: { was, now: was } })).toBe("");
   expect(memoryChanged({ was: FOLDER, now: FOLDER })).toBe("");
 });
+
+// чьё: сверка закреплённого 12 дек. — секции «расхождение идёт к секции» и «адрес документа — ссылка» дизайнов документов:
+// сессии на памяти эти указания не были сказаны
+test("память целиком говорит, как назвать запись и как сообщить о расхождении: адрес page/имя — каждому; строка «нарушена» — только пишущей", () => {
+  const writer = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: true, records: FOLDER });
+  const reader = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: false, records: FOLDER });
+  for (const text of [writer, reader]) expect(text).toContain("называй адресом её страницы: page/имя файла без «.md» (code/ports.md — page/ports)");
+  expect(writer).toContain("впиши сразу под её заголовком строку «нарушена: что и где расходится»: слова человека для этого не нужно");
+  expect(reader).not.toContain("впиши сразу под её заголовком");
+});
