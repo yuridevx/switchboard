@@ -309,7 +309,7 @@ const page = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Дизайн: процесс мастерской</title>
-<meta name="description" content="По суткам фермы на новой версии игры: система ждёт и считает, сессия понимает; шесть добавок и восемь скилов">
+<meta name="description" content="По суткам фермы: система ждёт игру и считает круги, сессия понимает; 6 добавок, 8 скилов">
 <meta name="doc-place" content="vizmem/designs">
 <meta name="doc-kind" content="design">
 <meta name="keywords" content="процесс">
