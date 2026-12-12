@@ -78,7 +78,8 @@ describe("«Мастерская»", () => {
     expect(deaths.querySelector(".wwall-h")!.textContent).toBe("Смертей в час, худшая зона✕ 8,6цель ≤ 7,7круг 2");
     expect(deaths.querySelector("[data-round]")!.textContent).toBe("круг 2");
     expect(deaths.querySelector("[data-pile]")!.getAttribute("data-pile")).toBe("wait");
-    expect(deaths.querySelector("[data-pile]")!.textContent).toMatch(/^ждёт меру «смертей в час после правки» — рано: 12 минут из 30 · /);
+    // имя проверки словами человека приходит с определением мастерской — отдельным чтением: ждём его, а не миг первой отрисовки
+    await waitFor(() => expect(deaths.querySelector("[data-pile]")!.textContent).toMatch(/^ждёт меру «смертей в час после правки» — рано: 12 минут из 30 · /));
     expect(deaths.querySelector("[data-says]")!.textContent).toMatch(/^crowd-owner: сверяю стаи Деревни Огама/);
     const free = await wall("windows-play");
     expect(free.querySelector("[data-pile]")!.textContent).toMatch(/^можно брать · никто не взял /);
