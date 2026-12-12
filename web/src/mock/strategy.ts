@@ -39,6 +39,8 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   /** действующая запись подписки ресурса: у аккаунтов Claude с записанным сроком счёт есть с начала — период кончается днём срока, тариф и сумма —
    *  по тарифу ресурса; у одного аккаунта ChatGPT — счёт, у одного Antigravity — квитанция Google Play в лирах; у остальных записи нет */
   const bills = new Map<string, Bill>();
+  /** прежние записи подписки: их сменила новая */
+  const past: Bill[] = [];
   keys.forEach((k, i) => { if (k.paid) bills.set(k.name, { account: k.name, invoice: `MOCK${1000 + i}-0001`, tier: k.tier ?? "10x", start: day(k.paid - 31 * DAY), end: day(k.paid), amount: k.tier === "5x" ? 100 : 200, currency: "USD", issued: day(k.paid - 31 * DAY), by: c.ME }); });
   const seed = (kind: AccountKind, mail: string, tier: string, inDays: number, amount: number, currency: string) => {
     const k = keys.find((x) => x.protocol === kind && resourceMail(x.name) === mail);
@@ -63,7 +65,8 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
       return (!end || !ten ? lay(r, a, b) : [...lay(r, a, Math.min(end, b)), ...lay(r, end, ten, "5x"), ...lay(r, ten, addMonth(ten))]).filter((w) => w.to > from && w.from < to);
     };
     const lanes: PlanLane[] = bars.map((b) => ({ name: b.name, windows: lane(resets(name, b.name)) }));
-    return { account: name, kind, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(bill ? { bill } : {}) };
+    const on = [...past, ...bills.values()].filter((b) => b.account === name && b.start >= day(from) && b.start <= day(to - 1));
+    return { account: name, kind, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(bill ? { bill } : {}), ...(on.length ? { bills: on } : {}) };
   };
   /** Запись подписки ресурса — из счёта или руками: у Claude тариф 5x или 10x идёт в ресурс; запись, чей период ещё идёт, называет «оплачено до»,
    *  если срока нет или он раньше конца периода. */
@@ -72,6 +75,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     if (was && rec.start < was.start) throw new Refusal("stale", `у ресурса ${name} действует запись с началом периода ${was.start} — позже этой (${rec.start}): запись не принята`);
     if (k.protocol === CLAUDE && rec.tier !== "5x" && rec.tier !== "10x") throw new Refusal("bad_input", `тариф аккаунта Claude — 5x или 10x, назван ${rec.tier}`);
     const bill: Bill = { account: name, ...rec, by: c.ME };
+    if (was) past.push(was);
     bills.set(name, bill);
     if (k.protocol === CLAUDE) k.tier = rec.tier as "5x" | "10x";
     const end = k.protocol === CLAUDE ? billPaid(bill) : 0;

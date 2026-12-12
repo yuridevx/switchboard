@@ -42,7 +42,7 @@ const sumOf = (p?: PlanAccount) => (p?.bill?.tier === "10x" ? ` ${money(p.bill.a
 const STEP: Record<PlanStep["tier"], string> = { "5x": "купить 5x", "10x": "повысить до 10x" };
 const TELL_PAID = "Срок называет счёт — днём конца его периода — или час платежа: тогда оплачено до того же числа следующего месяца.";
 
-type Kind = "window" | "step" | "paid" | "renew";
+type Kind = "window" | "step" | "paid" | "renew" | "bill";
 type Tier = PlanStep["tier"];
 type Sel = { account: string; kind: Kind; from: number; to: number; /** полоса окна */ bar?: string; word?: string; /** тариф шага или окна фазы 5x */ tier?: Tier };
 type Row = { c: Column; p?: PlanAccount };
@@ -138,6 +138,12 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
                   return <i role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark="renew" className={`gl-mark pay${picked(c.name, p.paid, "renew") ? " sel" : ""}`} style={{ left: pct(x(p.paid)) }}
                     onClick={() => pick({ account: c.name, kind: "renew", from: p.paid!, to: p.paid! })}><b>↻</b></i>;
                 })()}
+                {/* платежи отрезка — записи подписки, чей период начался в его дни: знак в дне начала периода, и на прошлых неделях тоже */}
+                {p?.bills?.map((bill) => ({ bill, at: Date.parse(bill.start) })).filter(({ at }) => at >= from && at < to).map(({ bill, at }) => {
+                  const word = `${who} · платёж ${money(bill.amount, bill.currency)} · ${TIER[bill.tier] ?? bill.tier}\n${dayWord(at)} — ${dayWord(Date.parse(bill.end))}`;
+                  return <i key={`${bill.start}-${bill.invoice ?? ""}`} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark="bill" className={`gl-mark bill${picked(c.name, at, "bill") ? " sel" : ""}`} style={{ left: pct(x(at)) }}
+                    onClick={() => pick({ account: c.name, kind: "bill", from: at, to: at })}><b>✓</b></i>;
+                })}
                 {/* шаги цикла: шаг в отрезке стоит в своём часе; прошедший — «пора» — у левого края, пока его не закрыла запись покупки;
                     пришёл и час следующего шага — «пора» только у него: 5x перед самым повышением не покупают */}
                 {p?.steps?.filter((st, i, all) => st.at < to && (st.at >= from || (st.at <= now && seen)) && !(all[i + 1] && all[i + 1]!.at <= now)).map((st) => {
@@ -162,7 +168,10 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
           </>
         ) : sel?.kind === "renew" ? (
           <><b>{resourceLabel(sel.account)} · продление подписки</b><span className="cal-info-when">{whenWord(sel.to)}{sel.to > now ? ` · через ${leftWord(sel.to, now)}` : ""}</span><span>{TELL_RENEW}</span></>
-        ) : sel?.kind === "step" && sel.tier ? (
+        ) : sel?.kind === "bill" ? (() => {
+          const bill = selRow?.p?.bills?.find((x) => Date.parse(x.start) === sel.from);
+          return bill ? <><b>{resourceLabel(sel.account)} · платёж {money(bill.amount, bill.currency)}</b><span className="cal-info-when" data-bill={bill.invoice ?? ""}>{bill.invoice ? `счёт ${bill.invoice}` : "записано руками"} · {TIER[bill.tier] ?? bill.tier} · {dayWord(Date.parse(bill.start))} — {dayWord(Date.parse(bill.end))}</span></> : null;
+        })() : sel?.kind === "step" && sel.tier ? (
           <>
             <b>{resourceLabel(sel.account)} · {STEP[sel.tier]}{sel.tier === "10x" ? sumOf(selRow?.p) : ""}</b>
             <span className="cal-info-when">{sel.to <= now ? "пора" : `${whenWord(sel.to)} · через ${leftWord(sel.to, now)}`} · кенсел сразу</span>
@@ -188,7 +197,7 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
             <span><i className="gl-win live"><WindowMeter used={0.35} lagTo={0.75} channel="other" word="недобор" /></i>недобор до «сейчас»</span>
             <span><i className="gl-win live"><WindowMeter used={1} channel="other" word="ждёт сброса" /></i>ждёт сброса</span>
             <span><i className="gl-win five" />окно 5x</span>
-            <span><i className="gl-mark step t5x"><b>5x</b></i>{STEP["5x"]}</span><span><i className="gl-mark step t10x"><b>10x</b></i>{STEP["10x"]}</span><span><i className="gl-mark pay"><b>↻</b></i>продление</span>
+            <span><i className="gl-mark step t5x"><b>5x</b></i>{STEP["5x"]}</span><span><i className="gl-mark step t10x"><b>10x</b></i>{STEP["10x"]}</span><span><i className="gl-mark pay"><b>↻</b></i>продление</span><span><i className="gl-mark bill"><b>✓</b></i>платёж</span>
           </span>
         )}
       </div>

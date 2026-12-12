@@ -156,6 +156,34 @@ describe("экран «План»: отрезок и листание", () => {
   });
 });
 
+describe("экран «План»: платежи отрезка", () => {
+  // чьё: закреплённое «План — неделя, листается»: «Прошлые недели показывают окна и платежи без заливки»
+  it("20 · прошлые пять недель: у ресурса знак платежа в дне начала периода его записи подписки; подсказка — сумма, тариф и период; нажатие — счёт под календарём", async () => {
+    page();
+    await drawn();
+    fireEvent.click(screen.getByRole("radio", { name: "5 недель" }));
+    await waitFor(() => expect(days()).toHaveLength(35));
+    fireEvent.click(screen.getByRole("button", { name: "Раньше" }));
+    const span = spanOf("month", -1), past = await plans(span), x = (t: number) => ((t - span.from) / (span.to - span.from)) * 100;
+    const paid = past.filter((p) => p.bills?.length);
+    expect(paid.length).toBeGreaterThan(0);
+    const marks = (name: string) => [...cal(name)!.querySelectorAll<HTMLElement>('[data-mark="bill"]')];
+    await waitFor(() => expect(calRows().flatMap((r) => marks(r.dataset.account!)).length).toBe(paid.reduce((n, p) => n + p.bills!.length, 0)));
+    const one = paid.find((p) => p.kind === CLAUDE)!, bill = one.bills![0]!, m = marks(one.account)[0]!;
+    expect(pctOf(m, "left")).toBeCloseTo(x(Date.parse(bill.start)), 1);
+    expect(m.getAttribute("aria-label")!.split("\n")[0]).toBe(`${resourceLabel(one.account)} · платёж $${bill.amount} · Max ${bill.tier}`);
+    fireEvent.click(m);
+    const info = document.querySelector('[data-card="info"]')!;
+    expect(info.querySelector("b")!.textContent).toBe(`${resourceLabel(one.account)} · платёж $${bill.amount}`);
+    expect(info.querySelector("[data-bill]")!.getAttribute("data-bill")).toBe(bill.invoice);
+    // идущая неделя: платежей, начавшихся в ней, у этого ресурса нет — знака нет
+    fireEvent.click(screen.getByRole("radio", { name: "Неделя" }));
+    await waitFor(() => expect(days()).toHaveLength(7));
+    const week = (await plans()).find((p) => p.account === one.account)!;
+    expect(marks(one.account)).toHaveLength(week.bills?.length ?? 0);
+  });
+});
+
 describe("экран «План»: полосы и окна", () => {
   it("5 · у ресурса — его полосы из функции договора, каждая своей лентой: у Claude окно Fable и неделя, у ChatGPT неделя, у Gemini неделя на канал; блок на каждое окно ответа службы в отрезке", async () => {
     page();

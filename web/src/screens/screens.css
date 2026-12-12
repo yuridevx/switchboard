@@ -256,6 +256,7 @@
 .gl-mark { position: absolute; top: 2px; bottom: 2px; z-index: 5; width: 0; border-left: 2px solid var(--st-failed); font-style: normal; cursor: pointer; }
 .gl-mark b { position: absolute; top: -2px; left: -1px; transform: translateX(-50%); min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; font-variant-numeric: tabular-nums; background: var(--st-failed); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
 .gl-mark.pay { border-left-color: var(--st-idle); } .gl-mark.pay b { background: var(--st-idle); }
+.gl-mark.bill { border-left-color: var(--muted); } .gl-mark.bill b { background: var(--muted); }
 .gl-mark.t5x { border-left-color: var(--tier-5x); } .gl-mark.t5x b { background: var(--tier-5x); }
 .gl-mark.t10x { border-left-color: var(--st-idle); } .gl-mark.t10x b { background: var(--st-idle); }
 .gl-mark.step b { color: var(--mantine-color-body); }
