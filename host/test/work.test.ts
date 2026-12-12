@@ -363,6 +363,11 @@ describe("дать работу сессии", () => {
     [panel, sites] = [[], []];
     await st.request("session.remove", { to: "probe@laptop" });
     expect((await remove()).deny).toBeUndefined();
+    // с сессией работает человек — отказ словом «с человеком», что бы за ней ни числилось; отметка снята — вызов идёт
+    await st.request("session.update", { to: "design@laptop", patch: { human: "~yuri@example.com" } });
+    expect((await remove()).deny).toMatch(/^Сессия не убрана: с тобой работает человек ~yuri@example\.com\./);
+    await st.request("session.update", { to: "design@laptop", patch: { human: null } });
+    expect((await remove()).deny).toBeUndefined();
     // работник роли с делом уходит по прежним правилам: его дела вернутся на доску сами
     panel = [{ role: "designer", callsign: "design@laptop", state: "busy", tickets: [job] }];
     expect((await remove()).deny).toBeUndefined();

@@ -211,7 +211,7 @@ export const sessionStart = request("session.start", {
   input: toSession, output: Done,
 });
 export const sessionRemove = request("session.remove", {
-  owner: "host", target: "session", tool: "Убрать сессию с машины; точки в архиве остаются. Себя убирай так: to — свой позывной, after_turn: true — сессия уйдёт после конца хода. Себе — отказ со списком, пока за тобой тикет в работе, а у сессии вне ролей мастерской — взятые дела досок, дочерние сессии или сайты с комментариями на неё: сдай названное и вызови снова.", example: {"to":"site@laptop","after_turn":true},
+  owner: "host", target: "session", tool: "Убрать сессию с машины; точки в архиве остаются. Себя убирай так: to — свой позывной, after_turn: true — сессия уйдёт после конца хода. Себе — отказ, пока с тобой работает человек (отметка human), и отказ со списком, пока за тобой тикет в работе, а у сессии вне ролей мастерской — взятые дела досок, дочерние сессии или сайты с комментариями на неё: сдай названное и вызови снова.", example: {"to":"site@laptop","after_turn":true},
   input: z.object({ to: Callsign, after_turn: z.boolean().optional() }), output: z.object({ after_turn: z.boolean().optional() }).loose(),
 });
 

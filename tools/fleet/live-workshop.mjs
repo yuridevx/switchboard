@@ -137,19 +137,23 @@ await check(async (t) => {
     return `${id} свободен · «${line[0].text}»`;
   });
 
-  await t.step("сессия вне ролей с делом убирает себя — отказ называет дело, она жива; отдала его со строкой — ушла после хода, дело свободно, строка её цела", async () => {
+  await t.step("сессия вне ролей убирает себя: с человеком — отказ; отметка снята, но держит дело — отказ называет его; отдала со строкой — ушла после хода, дело свободно", async () => {
     const leave = tool("mcp__fleet__session_remove", { to: second.callsign, after_turn: true });
-    const refused = await second.refusal(leave);
-    if (!refused.includes("за тобой") || !refused.includes(own)) throw new Failed(`отказ не называет дело ${own}: ${refused.slice(0, 300)}`);
+    // ход начал человек — сессия с ним: себя она не убирает, пока не снимет отметку по его слову
+    const held = await second.refusal(leave);
+    if (!held.includes("работает человек")) throw new Failed(`отказ не называет человека: ${held.slice(0, 300)}`);
+    const free = tool("mcp__fleet__session_update", { to: second.callsign, patch: { human: null } });
+    const kept = answerOf((await second.turn(script(free, leave, say("отказано")))).records, "session_remove");
+    if (!kept.refused || !kept.text.includes("за тобой") || !kept.text.includes(own)) throw new Failed(`отказ не называет дело ${own}: ${kept.text.slice(0, 300)}`);
     if (!(await second.row())) throw new Failed(`сессия ${second.callsign} убрана вопреки отказу`);
     const line = `сдаю ${tag}`;
     // конца хода проверка не ждёт: после него сессии уже нет
-    await second.send(script(tool("mcp__fleet__board_do", { do: "give", ticket: own, line }), leave, say("ухожу")));
+    await second.send(script(free, tool("mcp__fleet__board_do", { do: "give", ticket: own, line }), leave, say("ухожу")));
     await t.wait(`сессия ${second.callsign} убрана`, async () => !(await second.row()));
     const got = (await t.must("board.get", { ticket: own })).ticket;
     if (got.state !== "free" || got.holder) throw new Failed(`отданное дело не свободно: ${JSON.stringify({ state: got.state, holder: got.holder })}`);
     if (!got.lines.some((l) => l.text.includes(line))) throw new Failed(`строки сессии в хронологии нет: ${JSON.stringify(got.lines.map((l) => l.text))}`);
-    return `отказ с делом ${own} · отдала и ушла · дело свободно`;
+    return `отказ «с человеком» · отказ с делом ${own} · отдала и ушла · дело свободно`;
   });
 
   if (!t.lacks("clickhouse")) await t.step("событие «взял» стоит в истории флота: номер тикета, проект, доска и держатель", async () => {
