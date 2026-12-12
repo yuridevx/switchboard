@@ -119,7 +119,8 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
   const saying = new Map(workers.filter((w) => w.callsign && w.now).map((w) => [w.callsign!, w.now!]));
   const main = numbers.find((n) => n.main);
   const walls = numbers.filter((n) => n.out && n.ticket && !late(n, now) && n !== main);
-  const held = numbers.find((n) => def?.numbers[n.name]?.measure === "fix-held" && n.value !== undefined);
+  const measured = (measure: string) => numbers.find((n) => def?.numbers[n.name]?.measure === measure && n.value !== undefined);
+  const held = measured("fix-held"), failed = measured("fix-failed");
   const asking = work.filter((t) => t.waits?.some((w) => w.startsWith("check:"))).length;
   const piles = PILES.map(([pile, word]) => ({ pile, word, n: work.filter((t) => pileOf(t) === pile).length }));
   const kinds = new Map<string, number>();
@@ -166,6 +167,7 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
         <div className="wpiles">
           {piles.map((p) => <Link key={p.pile} className={`wpile ${p.pile}`} to={path(project, "boards")} data-pile={p.pile}><b>{p.n}</b>{p.word}</Link>)}
           {held && <span className="wpile" data-held><b>{valueWord(held)}</b>правок держат</span>}
+          {failed && <span className="wpile" data-failed><b>{valueWord(failed)}</b>не держат</span>}
           {asking > 0 && <span className="wpile wait" data-asking><b>{asking}</b>ждут меру</span>}
         </div>
         {kinds.size > 0 && <span className="fnote" data-kinds>ждут: {[...kinds].map(([k, n]) => `${k} ${n}`).join(" · ")}</span>}

@@ -94,6 +94,7 @@ describe("«Мастерская»", () => {
     const piles = document.querySelector('[data-over="piles"]')!;
     expect([...piles.querySelectorAll("a[data-pile]")].map((x) => [x.getAttribute("data-pile"), x.textContent, x.getAttribute("href")])).toEqual([["ready", "2можно брать", "/factory/arena/boards"], ["work", "1в работе", "/factory/arena/boards"], ["wait", "3ждёт", "/factory/arena/boards"]]);
     expect(piles.querySelector("[data-held]")!.textContent).toBe("67 %правок держат");
+    expect(piles.querySelector("[data-failed]")!.textContent).toBe("2не держат");
     expect(piles.querySelector("[data-asking]")!.textContent).toBe("1ждут меру");
     expect(piles.querySelector("[data-kinds]")!.textContent).toBe("ждут: запрос 1 · тикет 1 · меру 1");
     expect(piles.querySelector("[data-closed]")!.textContent).toBe("закрыто: сделано 1 · снято 1 · дубль 1 · ложная тревога 1");
@@ -259,7 +260,7 @@ describe("«Мастерская»", () => {
     // главное число проекта — первой строкой, хоть оно и в цели; дальше вне цели — сверху, в цели — снизу
     const rows = [...document.querySelectorAll(".wlist [data-number]")];
     expect([rows[0]!.getAttribute("data-number"), rows[0]!.hasAttribute("data-main"), rows.filter((x) => x.hasAttribute("data-main")).length]).toEqual(["idle-share", true, 1]);
-    expect(rows.map((x) => x.querySelector("[data-out]")?.getAttribute("data-out") ?? "late")).toEqual(["false", "true", "true", "true", "true", "true", "late", "false", "false", "false"]);
+    expect(rows.map((x) => x.querySelector("[data-out]")?.getAttribute("data-out") ?? "late")).toEqual(["false", "true", "true", "true", "true", "true", "late", "false", "false", "false", "false"]);
   });
 
   it("книга: число без свежего снимка — «мера не ответила» с прошлым значением и его возрастом; старое число свежим не показано", async () => {
