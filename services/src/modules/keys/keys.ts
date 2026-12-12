@@ -19,6 +19,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS windows (name TEXT NOT NULL, win TEXT NOT NULL, used REAL NOT NULL, resets INTEGER, at INTEGER NOT NULL, over INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, win))",
   // что дано проекту: route — все ресурсы либо имена пулов, JSON; записи нет — ничего
   "CREATE TABLE IF NOT EXISTS projects (project TEXT PRIMARY KEY, route TEXT NOT NULL)",
+  // записи подписки ресурса, все по порядку: действующая лежит в настройках ресурса, здесь — и она, и прежние: прошлые платежи на плане
+  "CREATE TABLE IF NOT EXISTS subs (name TEXT NOT NULL, start TEXT NOT NULL, at INTEGER NOT NULL, sub TEXT NOT NULL, PRIMARY KEY (name, start, at))",
   // пул ресурсов: имя и состав — имена аккаунтов, JSON
   "CREATE TABLE IF NOT EXISTS pools (name TEXT PRIMARY KEY, accounts TEXT NOT NULL)",
   // «вход умер»: провайдер не принял значение версии tail; значение сменили — запись о прежней версии аккаунт не закрывает;
@@ -295,8 +297,20 @@ export async function setSub(env: Env, fleet: string, w: Pick<Outside, "platform
   const d = db(env, fleet);
   const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, name);
   if (!s || !kindOf(s.provider)) throw new Refusal("not_found", `ресурса ${name} у флота нет`);
-  await d.run("INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...optsOf(s), sub } satisfies Opts));
+  await d.batch([
+    ["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", name, JSON.stringify({ ...optsOf(s), sub } satisfies Opts)],
+    ["INSERT OR REPLACE INTO subs (name, start, at, sub) VALUES (?, ?, ?, ?)", name, sub.start, sub.at, JSON.stringify(sub)],
+  ]);
   await told({ platform: w.platform, fleet });
+}
+
+/** Записи подписки ресурсов, чей период начался в дни from — to (ГГГГ-ММ-ДД, включительно), по имени ресурса: платежи на отрезке плана.
+ *  Записи, сделанные до появления этой истории, в ней нет: у ресурса тогда хранилась одна действующая. */
+export async function subsOn(env: Env, fleet: string, from: string, to: string): Promise<Map<string, Sub[]>> {
+  const rows = await db(env, fleet).all<{ name: string; sub: string }>("SELECT name, sub FROM subs WHERE start >= ? AND start <= ? ORDER BY start, at", from, to);
+  const out = new Map<string, Sub[]>();
+  for (const r of rows) out.set(r.name, [...(out.get(r.name) ?? []), JSON.parse(r.sub) as Sub]);
+  return out;
 }
 
 /** «Оплачено до» аккаунта Claude — в записи ресурса рядом с записью подписки: переезжает с ним при переименовании. Срок есть только у аккаунта
@@ -344,6 +358,7 @@ async function rename(d: Db, s: Stored, to: string): Promise<void> {
     ["UPDATE windows SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE refused SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE credits SET name = ? WHERE name = ?", to, s.name],
+    ["UPDATE subs SET name = ? WHERE name = ?", to, s.name],
     ...pools.flatMap((p): Op[] => { const names = JSON.parse(p.accounts) as string[]; return names.includes(s.name) ? [["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(moved(names)), p.name]] : []; }),
   ]);
 }
@@ -556,6 +571,7 @@ export const keys: Module = {
         ["DELETE FROM windows WHERE name = ?", i.name],
         ["DELETE FROM refused WHERE name = ?", i.name],
         ["DELETE FROM credits WHERE name = ?", i.name],
+        ["DELETE FROM subs WHERE name = ?", i.name],
         ...pools.filter((p) => poolOf(p).accounts.includes(i.name)).map((p): Op => ["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(without(p.accounts)), p.name]),
       ]);
       await told(ctx);

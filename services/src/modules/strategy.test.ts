@@ -168,6 +168,30 @@ describe("план подписок: платёж и кенсел", () => {
     expect((await seen())!.used).toBe(0);
   });
 
+  // чьё: закреплённое «План — неделя, листается»: «Прошлые недели показывают окна и платежи без заливки»
+  it("7е · платежи отрезка: запись подписки стоит в bills плана того отрезка, где начался её период, и после новой записи тоже; переезжает с ресурсом, уходит с ним", async () => {
+    const s = await paidFleet();
+    const bill = (start: string, end: string, tier: string, invoice: string) => s.ask("strategy.set", { account: A, start, end, tier, amount: tier === "10x" ? 200 : 100, currency: "USD" }).then((r) => (expect(r).toMatchObject({ ok: true }), invoice));
+    const on = async (from: string, to: string, name = A) => ((await plan(s, name, { from: Date.parse(from), to: Date.parse(to) }))?.bills ?? []).map((b) => [b.start, b.tier, b.amount]);
+    now(Date.UTC(2027, 0, 9));
+    await bill("2027-01-08", "2027-02-08", "5x", "a");
+    now(Date.UTC(2027, 0, 20));
+    await bill("2027-01-19", "2027-02-19", "10x", "b");
+    // действующая запись — вторая; первая осталась платежом своей недели
+    expect((await plan(s)).bill).toMatchObject({ start: "2027-01-19" });
+    expect(await on("2027-01-04", "2027-01-11")).toEqual([["2027-01-08", "5x", 100]]);
+    expect(await on("2027-01-18", "2027-01-25")).toEqual([["2027-01-19", "10x", 200]]);
+    expect(await on("2027-01-11", "2027-01-18")).toEqual([]);
+    expect(await on("2027-01-01", "2027-02-01")).toEqual([["2027-01-08", "5x", 100], ["2027-01-19", "10x", 200]]);
+    expect(await on("2027-01-01", "2027-02-01", B)).toEqual([]);
+    const TO = "claude/lynx@example.com";
+    await ok(s.ask("keys.set", { name: A, protocol: "claude", rename: TO }));
+    expect(await on("2027-01-01", "2027-02-01", TO)).toHaveLength(2);
+    await ok(s.ask("keys.remove", { name: TO }));
+    await ok(s.ask("keys.set", { name: TO, protocol: "claude", value: "sk-ant-oat01-new" }));
+    expect(await on("2027-01-01", "2027-02-01", TO)).toEqual([]);
+  });
+
   // чьё: слово владельца 8 дек. — «переходишь на 5 икс… ждать ресета плана 10 икс в окне 5 икс»; 5x покупают сразу после конца 10x
   it("7в · ресурс на 5x: один шаг «10x» — от начала его оплаченного периода, как от конца 10x; окна от начала периода до шага — 5x, до него — без тарифа; тариф не назван — шагов нет", async () => {
     const s = await paidFleet();
