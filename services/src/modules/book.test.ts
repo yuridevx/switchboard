@@ -566,3 +566,11 @@ describe("книга метрик: числа — условия побудки 
     expect(early.silent).toBeUndefined();
   });
 });
+
+// чьё: слово ведущей 12 дек. — условие «держит / не держит» записано один раз: правка условия не разводит процент и счёты
+it("готовые меры о правках — доля и оба счёта — читают один и тот же подзапрос «держит / не держит»", () => {
+  const inner = (name: string) => /FROM \(([\s\S]+)\)$/.exec(MEASURES[name]!)![1];
+  expect(inner("fix-held")).toContain("AS held, countIf(kind = 'round') AS failed");
+  expect([inner("fix-kept"), inner("fix-failed")]).toEqual([inner("fix-held"), inner("fix-held")]);
+  expect([MEASURES["fix-kept"]!.startsWith("SELECT held AS value FROM ("), MEASURES["fix-failed"]!.startsWith("SELECT failed AS value FROM (")]).toEqual([true, true]);
+});

@@ -14,6 +14,12 @@ const LINES = (msg: string) => `SELECT at, kind, data FROM sb2_log WHERE fleet =
 /** Чем принято «сделано»: путь — по началу факта строки закрытия. Факта нет или он незнаком — none: машиной не принято. */
 const WAY = `multiIf(startsWith(fact, 'запрос '), 'pr', startsWith(fact, 'тикеты из ссылок'), 'tickets', startsWith(fact, 'число в цели'), 'number', startsWith(fact, 'проверка '), 'check', startsWith(fact, 'подтвердил человек'), 'human', 'none')`;
 
+/** Правки за последние hours часов по слову меры: held — «держит»: закрытия проходом проверки с расписанием (событие закрытия называет
+ *  проверку — check); failed — «не держит»: круги (событие round того же прохода). «Сделано» держателя через проверку без расписания —
+ *  не мера дела и в счёт не идёт. Условие записано здесь одно: доля и оба счёта берут его отсюда. */
+const FIXES = `SELECT countIf(kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND JSONExtractString(data, 'check') <> '') AS held, countIf(kind = 'round') AS failed
+  FROM (${LINES("ticket")}) WHERE at > now() - INTERVAL {hours:UInt32} HOUR`;
+
 export const MEASURES: Record<string, string> = {
   // свободные срочные на доске board: сколько их и какие
   "urgent-free": `SELECT count() AS value, groupArray(ticket) AS tickets FROM (${NOW}) WHERE last_state = 'free' AND last_urgent AND last_board = {board:String}`,
@@ -44,16 +50,11 @@ export const MEASURES: Record<string, string> = {
         FROM (SELECT JSONExtractString(data, 'worker') AS worker, kind, toUnixTimestamp64Milli(at) AS woke FROM (${LINES("wake")}) WHERE kind <> 'failed' AND at > now() - INTERVAL {hours:UInt32} HOUR)) AS w
       LEFT JOIN (SELECT JSONExtractString(data, 'by') AS worker, groupArray(toUnixTimestamp64Milli(at)) AS acts FROM (${LINES("ticket")}) WHERE kind NOT IN ('gone', 'fact') AND at > now() - INTERVAL {hours:UInt32} HOUR GROUP BY worker) AS a USING (worker)
     )`,
-  // доля правок за последние hours часов, которые мера назвала «держит», в процентах: закрытия проходом проверки с расписанием (событие
-  // закрытия называет проверку — check) среди них и кругов «не держит» (событие round того же прохода). «Сделано» держателя через
-  // проверку без расписания — не мера дела и в счёт не идёт. Ни тех, ни других — «рано»
-  "fix-held": `SELECT if(held + failed = 0, NULL, round(100 * held / (held + failed), 1)) AS value, held, failed
-    FROM (SELECT countIf(kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND JSONExtractString(data, 'check') <> '') AS held, countIf(kind = 'round') AS failed
-      FROM (${LINES("ticket")}) WHERE at > now() - INTERVAL {hours:UInt32} HOUR)`,
-  // сколько правок за последние hours часов мера назвала «держит»: закрытия проходом проверки с расписанием — те же, что считает fix-held. Не было — 0
-  "fix-kept": `SELECT count() AS value FROM (${LINES("ticket")}) WHERE kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND JSONExtractString(data, 'check') <> '' AND at > now() - INTERVAL {hours:UInt32} HOUR`,
-  // сколько раз за последние hours часов мера назвала правку «не держит»: круги тикетов (событие round). Кругов не было — 0
-  "fix-failed": `SELECT count() AS value FROM (${LINES("ticket")}) WHERE kind = 'round' AND at > now() - INTERVAL {hours:UInt32} HOUR`,
+  // правки за последние hours часов, которые мера назвала «держит», — доля в процентах и оба счёта: условие одно — FIXES. Ни тех, ни других —
+  // у доли «рано», у счётов 0
+  "fix-held": `SELECT if(held + failed = 0, NULL, round(100 * held / (held + failed), 1)) AS value, held, failed FROM (${FIXES})`,
+  "fix-kept": `SELECT held AS value FROM (${FIXES})`,
+  "fix-failed": `SELECT failed AS value FROM (${FIXES})`,
   // доля тикетов чисел, закрытых за последние hours часов «ложной тревогой» (число вернулось само, слов роли в тикете нет), среди всех
   // закрытых за срок тикетов чисел, в процентах. Тикет числа — заведённый по ключу number:имя. Закрытий нет — «рано»
   "self-closed": `SELECT if(count() = 0, NULL, round(100 * countIf(outcome = 'false') / count(), 1)) AS value, countIf(outcome = 'false') AS self, count() AS closed
