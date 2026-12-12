@@ -105,10 +105,11 @@ export type WsOutcome = z.infer<typeof WsOutcome>;
 export const WsLine = z.object({ at: z.number(), by: z.string(), text: z.string(), sys: z.boolean().optional() });
 export type WsLine = z.infer<typeof WsLine>;
 /** Короткая строка тикета на доске — часть для людей. holder — кто держит сейчас: позывной сессии (по её постоянному номеру) или человек.
- *  since — когда заведён, moved — когда изменился последний раз, мс. key — ключ машинного поста, count — сколько раз пришло его событие. */
+ *  since — когда заведён, moved — когда изменился последний раз, мс. key — ключ машинного поста, count — сколько раз пришло его событие.
+ *  waits — чего открытый тикет ждёт: его открытые ссылки, у взятого и у свободного; считается при чтении, ничего не ждёт — поля нет. */
 export const WsRow = z.object({
   id: z.string(), board: z.string(), title: z.string(), state: WsState, holder: z.string().optional(), urgent: z.boolean().optional(),
-  since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(),
+  since: z.number(), moved: z.number(), outcome: WsOutcome.optional(), key: z.string().optional(), count: z.number().optional(), waits: z.array(z.string()).optional(),
 });
 export type WsRow = z.infer<typeof WsRow>;
 /** Тикет целиком: людям — суть, условие готовности, хронология, факт исхода «сделано»; машинам — свободный текст и ссылки. */
@@ -143,7 +144,7 @@ export const workshopGet = request("workshop.get", {
 
 export const boardGet = request("board.get", {
   owner: "workshop", target: "service", reads: true,
-  tool: "Доски мастерской: открытые тикеты коротко — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён; срочные первыми, потом старшие; closed — счёт закрытых по исходам. Бери перед работой: что свободно и что уже делают. board — одна доска. ticket — один тикет целиком: суть, условие готовности, хронология, часть для машин (machine, links). project — номер проекта (сессии не нужен).",
+  tool: "Доски мастерской: открытые тикеты — номер, заголовок, свободен (free) или взят (taken) и кем, срочный, когда заведён и изменён, waits — чего ждёт; срочные первыми, потом старшие; closed — счёт закрытых по исходам. Бери перед работой: что свободно и что уже делают. board — одна доска. ticket — один тикет целиком: суть, условие готовности, хронология, machine, links. project — номер проекта (сессии не нужен).",
   example: { board: "problems" },
   input: z.object({ project: z.string().optional(), board: z.string().optional(), ticket: z.string().optional() }),
   output: z.object({ boards: z.array(WsBoard).optional(), ticket: WsTicket.optional() }),
