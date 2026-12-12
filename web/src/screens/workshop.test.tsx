@@ -189,6 +189,8 @@ describe("«Мастерская»", () => {
       const page = open(`/factory/arena/t/${id}`);
       const body = await waitFor(() => { const el = document.querySelector(".wticket"); expect(el).toBeTruthy(); return el!; });
       expect(body.querySelector(".wstate")!.textContent).toContain(state);
+      // дело отвечает счётом своих кусков — тикетов из ссылок; тикет без таких ссылок строки не несёт
+      expect(body.querySelector("[data-pieces]")?.textContent).toBe(id === "arena-w59" ? "куски: 1 в работе" : undefined);
       expect(controls(body)).toBe(0);
       page.unmount();
     }

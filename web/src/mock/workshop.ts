@@ -2,7 +2,7 @@
 // свободные, срочный, взятые, со счётчиком повторов события, закрытые четырьмя исходами. Панель работы: работники ролей с фразой «сейчас»,
 // роль без сессии и сессия вне ролей, которая держит тикет. Книга: числа в цели и вне цели, с тикетом и без, мера-команда и число, чья база
 // не отвечает, — у него прошлый снимок. Только чтение: страница ничего не меняет.
-import { type boardGet, type bookGet, type Dictionary, HUMAN, type OutputOf, type PanelRow, type panelGet, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
+import { type boardGet, type bookGet, type Dictionary, HUMAN, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
@@ -59,7 +59,7 @@ export function workshopHandlers(c: MockCtx): H {
     }),
     t(59, "problems", "Сундук открывается повторным заходом", "free", 206, 206, {
       by: `judge-town${M}`, gist: "21 % сундуков бот открывает со второго захода: первый раз уходит, не дождавшись лута.", ready: "повторных заходов — не больше 5 %",
-      lines: [{ at: at(206), by: `judge-town${M}`, text: "нашёл: 21 % повторных заходов за сутки" }],
+      lines: [{ at: at(206), by: `judge-town${M}`, text: "нашёл: 21 % повторных заходов за сутки" }], links: [`${WORKSHOP_PROJECT}-w57`, "number:chest-return"],
     }),
     t(60, "perf", "Смертей в час: 8,6 при пороге 7,7", "taken", 92, 31, {
       by: "книга метрик", holder: `crowd-owner${M}`, count: 3,
@@ -181,7 +181,11 @@ export function workshopHandlers(c: MockCtx): H {
       if (f.ticket !== undefined) {
         const ticket = tickets.find((x) => x.id === f.ticket);
         if (!ticket) throw new Refusal("no_ticket", `тикета ${f.ticket} нет`);
-        return { ticket };
+        // как у служб: счёт кусков дела — тикетов из его ссылок: закрытые по исходам, открытые по стопкам, на круге — поимённо
+        const parts = ticket.links.flatMap((l) => tickets.filter((x) => x.id === l)), pieces: WsPieces = {};
+        for (const x of parts) { const k = x.outcome ?? pileOf(row(x)); pieces[k] = (pieces[k] ?? 0) + 1; }
+        const round = parts.filter((x) => !x.outcome && rounds[x.id]).map((x) => x.id);
+        return { ticket: { ...ticket, ...(parts.length ? { pieces: { ...pieces, ...(round.length ? { round } : {}) } } : {}) } };
       }
       // как у служб: доски — в порядке определения, открытые тикеты — срочные впереди, потом старшие
       const open = tickets.filter((x) => x.state !== "closed").sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent) || a.since - b.since);
