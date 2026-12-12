@@ -63,10 +63,12 @@ export type LogWhat = z.infer<typeof LogWhat>;
 export const LogEntry = z.object({
   id: z.string(), at: z.number(), doc: z.string(), part: z.string().optional(), who: z.string(), what: LogWhat, text: z.string(),
   words: z.string().optional(), session: z.string().optional(), rev: z.number().optional(),
+  /** где человек сказал слово этой строки: сессия и номер его сообщения в её разговоре */
+  said: z.object({ session: z.string(), id: z.string() }).optional(),
 });
 export type LogEntry = z.infer<typeof LogEntry>;
 /** Откуда часть — её строка журнала: у закреплённой — слово человека, у предложенной — кто и когда предложил. */
-export const Src = LogEntry.pick({ who: true, at: true, words: true, session: true });
+export const Src = LogEntry.pick({ who: true, at: true, words: true, session: true, said: true });
 export type Src = z.infer<typeof Src>;
 
 /** Часть документа. Живёт в одном документе — там, где её закрепили или предложили; страницы других документов могут её показывать.
