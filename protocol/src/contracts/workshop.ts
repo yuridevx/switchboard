@@ -43,10 +43,11 @@ export type BoardDef = z.infer<typeof BoardDef>;
  *  (query — путь файла запроса от папки определения, measure — имя готовой меры мастерской: запрос к событиям тикетов в истории флота,
  *  без from его считают службы своим доступом к истории;
  *  первая колонка первой строки ответа — значение, пустой ответ и NULL — «рано») либо команда на машине (check — как проверка правила
- *  входа: первое слово первой строки вывода — значение, код 75 — «рано»). params — параметры запроса: {имя:Тип} в его тексте. */
+ *  входа: первое слово первой строки вывода — значение, код 75 — «рано»). main — главное число проекта: его называет владелец, оно одно
+ *  и в чтении книги стоит первым. params — параметры запроса: {имя:Тип} в его тексте. */
 export const NumberDef = z.strictObject({
   title: z.string().min(1), owner: Name, from: Name.optional(), query: z.string().min(1).optional(), measure: Name.optional(), params: z.record(Name, z.string()).optional(),
-  check: RuleCheck.optional(), goal: Goal, every: Term, board: Name.optional(),
+  check: RuleCheck.optional(), goal: Goal, every: Term, board: Name.optional(), main: z.literal(true).optional(),
 });
 export type NumberDef = z.infer<typeof NumberDef>;
 /** Проверка проекта: команда на машине, чьё «да» (код выхода 0) — факт «сделано» у тикета со ссылкой check:имя. Форма — проверка правила

@@ -194,7 +194,7 @@ export const book: Module = {
       const numbers = Object.entries(a.def.numbers).map(([name, x]): BookNumber => {
         const s = rows.find((r) => r.name === name), t = open.find((o) => o.links.includes(numberLink(name)));
         return {
-          name, title: x.title, owner: x.owner, goal: x.goal, every: x.every, ...(x.board ? { board: x.board } : {}),
+          name, title: x.title, owner: x.owner, goal: x.goal, every: x.every, ...(x.board ? { board: x.board } : {}), ...(x.main ? { main: true } : {}),
           ...(s && s.value !== null ? { value: s.value, at: s.at!, ...(s.out ? { out: true } : {}) } : {}),
           ...(s && s.asked !== null ? { silent: { at: s.asked, why: s.why ?? "" } } : {}), ...(t ? { ticket: t.id, ...(t.holder ? { holder: t.holder } : {}) } : {}),
         };
@@ -207,7 +207,8 @@ export const book: Module = {
         const quiet = mine.filter((r) => r.asked !== null && !early(r)).sort((x, y) => y.asked! - x.asked!)[0];
         return { name, kind: c.kind, url: c.url, user: c.user, ...(at ? { at } : {}), ...(quiet && quiet.asked! > at ? { silent: { at: quiet.asked!, why: quiet.why ?? "" } } : {}) };
       });
-      return { now: Date.now(), numbers, connections };
+      // главное число проекта — первым; остальные — в порядке определения
+      return { now: Date.now(), numbers: [...numbers.filter((n) => n.main), ...numbers.filter((n) => !n.main)], connections };
     }),
   ],
 };

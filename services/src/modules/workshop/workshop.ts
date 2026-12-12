@@ -177,6 +177,9 @@ export function check(text: string, project: string, open: Record<string, number
     for (const x of role.wake?.numbers ?? []) if (!def.numbers[x]) errors.push(`roles.${name}.wake.numbers: числа ${x} нет в numbers`);
   }
   for (const [name, board] of Object.entries(def.boards)) if (board.owner !== HUMAN && !def.roles[board.owner]) errors.push(`boards.${name}.owner: роли ${board.owner} нет в roles; у доски человека хозяин — ${HUMAN}`);
+  // главное число проекта одно: его называет владелец
+  const mains = Object.entries(def.numbers).filter(([, x]) => x.main).map(([name]) => `numbers.${name}.main`);
+  if (mains.length > 1) errors.push(`${mains.join(", ")}: главное число у проекта одно`);
   for (const [name, x] of Object.entries(def.numbers)) {
     if (!def.roles[x.owner]) errors.push(`numbers.${name}.owner: роли ${x.owner} нет в roles`);
     const asks = x.query !== undefined || x.measure !== undefined;

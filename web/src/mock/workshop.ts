@@ -108,7 +108,7 @@ export function workshopHandlers(c: MockCtx): H {
       "crowd-attack": { title: "Атака в толпе, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-attack.sql", goal: "≥ 60 %", every: "30m" },
       "crowd-deaths": { title: "Смертей в час, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-deaths.sql", goal: "≤ 7,7", every: "30m", board: "perf" },
       "door-stuck": { title: "Остановки у двери арены за сутки", owner: "move-owner", from: "game", query: "numbers/door-stuck.sql", goal: "= 0", every: "30m" },
-      "idle-share": { title: "Время впустую", owner: "move-owner", from: "game", query: "numbers/idle-share.sql", goal: "≤ 10 %", every: "30m" },
+      "idle-share": { title: "Время впустую", owner: "move-owner", from: "game", query: "numbers/idle-share.sql", goal: "≤ 10 %", every: "30m", main: true },
       "windows-play": { title: "Окна играют", owner: "build", check: { at: M, run: "node tools/windows.mjs", for: "2m" }, goal: "≥ 95 %", every: "1h", board: "perf" },
       "urgent-free": { title: "Срочные без хозяина на доске проблем", owner: "move-owner", from: "fleet", query: "numbers/urgent-free.sql", goal: "= 0", every: "15m" },
       "take-time": { title: "Свободен → взят, медиана", owner: "move-owner", from: "fleet", query: "numbers/take-time.sql", goal: "≤ 30 мин", every: "30m" },
@@ -154,7 +154,7 @@ export function workshopHandlers(c: MockCtx): H {
       const numbers = Object.entries(def.numbers).map(([name, x]) => {
         const s = SNAP[name]!, tk = tickets.find((y) => y.id === `${WORKSHOP_PROJECT}-w${s.ticket}`);
         return {
-          name, title: x.title, owner: x.owner, goal: x.goal, every: x.every, ...(x.board ? { board: x.board } : {}), value: s.value, at: at(s.min), ...(s.out ? { out: true } : {}),
+          name, title: x.title, owner: x.owner, goal: x.goal, every: x.every, ...(x.board ? { board: x.board } : {}), ...(x.main ? { main: true } : {}), value: s.value, at: at(s.min), ...(s.out ? { out: true } : {}),
           ...(s.silent ? { silent: { at: at(s.silent), why: WHY } } : {}), ...(tk ? { ticket: tk.id, ...(tk.holder ? { holder: tk.holder } : {}) } : {}),
         };
       });
