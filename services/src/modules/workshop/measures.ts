@@ -44,10 +44,11 @@ export const MEASURES: Record<string, string> = {
         FROM (SELECT JSONExtractString(data, 'worker') AS worker, kind, toUnixTimestamp64Milli(at) AS woke FROM (${LINES("wake")}) WHERE kind <> 'failed' AND at > now() - INTERVAL {hours:UInt32} HOUR)) AS w
       LEFT JOIN (SELECT JSONExtractString(data, 'by') AS worker, groupArray(toUnixTimestamp64Milli(at)) AS acts FROM (${LINES("ticket")}) WHERE kind NOT IN ('gone', 'fact') AND at > now() - INTERVAL {hours:UInt32} HOUR GROUP BY worker) AS a USING (worker)
     )`,
-  // доля правок за последние hours часов, которые мера назвала «держит», в процентах: закрытия проверкой проекта («сделано», факт —
-  // проверка) среди них и кругов «не держит» (событие round прохода проверки с расписанием). Ни тех, ни других — «рано»
+  // доля правок за последние hours часов, которые мера назвала «держит», в процентах: закрытия проходом проверки с расписанием (событие
+  // закрытия называет проверку — check) среди них и кругов «не держит» (событие round того же прохода). «Сделано» держателя через
+  // проверку без расписания — не мера дела и в счёт не идёт. Ни тех, ни других — «рано»
   "fix-held": `SELECT if(held + failed = 0, NULL, round(100 * held / (held + failed), 1)) AS value, held, failed
-    FROM (SELECT countIf(kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND startsWith(JSONExtractString(data, 'fact'), 'проверка ')) AS held, countIf(kind = 'round') AS failed
+    FROM (SELECT countIf(kind = 'close' AND JSONExtractString(data, 'outcome') = 'done' AND JSONExtractString(data, 'check') <> '') AS held, countIf(kind = 'round') AS failed
       FROM (${LINES("ticket")}) WHERE at > now() - INTERVAL {hours:UInt32} HOUR)`,
   // доля тикетов чисел, закрытых за последние hours часов «ложной тревогой» (число вернулось само, слов роли в тикете нет), среди всех
   // закрытых за срок тикетов чисел, в процентах. Тикет числа — заведённый по ключу number:имя. Закрытий нет — «рано»
