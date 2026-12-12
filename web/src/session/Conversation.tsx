@@ -10,7 +10,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { useLocal } from "../lib/local.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { AfterTurn, confirmDanger, EFFORTS, Failed, Lamp, MODES, STATE_WORD, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
+import { AfterTurn, confirmDanger, EffortBars, EFFORTS, Failed, Lamp, MODES, STATE_WORD, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
 import { day, hhmm, kilo } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
@@ -43,16 +43,6 @@ function Chip({ label, word, value, options, later, onPick, face, item, loud }: 
 }
 
 const MODE_ICON = { all: IconLockOpen, ask: IconHandStop, plan: IconListCheck, edits: IconPencilCheck, auto: IconRobot } as const;
-
-/** Усилие ступеньками: сколько закрашено — такое усилие; ни одной — как у модели. Ступенек столько, сколько усилий бывает. */
-function EffortBars({ level }: { level: number }) {
-  const w = EFFORTS.length * 4 - 1;
-  return (
-    <svg className="effort" width={w} height="12" viewBox={`0 0 ${w} 12`} aria-hidden="true">
-      {EFFORTS.map((_, i) => <rect key={i} x={i * 4} y={9 - i * 2} width="3" height={3 + i * 2} rx="1" className={i < level ? "on" : undefined} />)}
-    </svg>
-  );
-}
 
 /** Значения документа сессии одной строкой значков: режим, модель, усилие, кусочки, теги проекта, контекст, час кэша. Аккаунта здесь нет: его выбирает машина.
  *  ask — «/model слова» из поля ввода: список моделей открывается с этим поиском. */
