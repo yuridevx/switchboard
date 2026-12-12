@@ -221,6 +221,16 @@ describe("запись сессии уходит в ветку и приходи
     expect(inBranch("site/notes.txt")).toBe("файл вне раскладки");
   });
 
+  it("правка общей папки флота сессией проекта принята с замечанием «общая»: её получат все проекты (чьё: находка теста памяти 12 дек.)", async () => {
+    const st = await machine();
+    const a = await open(st, "a");
+    await a.turn("положи файл");
+    a.edit("fleet/notes.txt", "всем проектам");
+    await written(a, "sent");
+    await until(() => a.letters().length === 1, "замечание у автора");
+    expect(a.letters()[0]).toContain("- общая · fleet/notes.txt: правка в общей папке флота");
+  });
+
   it("запись идёт и в конце хода: файл изменён инструментом без общего рода", async () => {
     const st = await machine();
     const a = await open(st, "a");
