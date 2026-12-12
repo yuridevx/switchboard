@@ -69,6 +69,20 @@ describe("план v2: запуск Host", () => {
     expect(holders.procs.get(CS)!.pid).not.toBe(old.pid);
   });
 
+  // чьё: слово владельца, дизайн «непрерываемый флот»: «Сессия со сбоем сама не поднимается: поднимает человек или сессия. Автоподъёма нет»
+  it("сессия со сбоем после старта Host остаётся со сбоем и причиной: процесс не запущен; start по просьбе её поднимает", async () => {
+    st = await stand({ sessions: [{ callsign: CS, state: "failed", error: "второй сбой до готовности" }, { callsign: "near@laptop" }] });
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => st!.kernel.sessions.get("near@laptop")!.state === "idle", "соседняя поднята");
+    expect(s.state).toBe("failed");
+    expect(s.rec.error).toBe("второй сбой до готовности");
+    expect(st.holders.spawns.map((p) => p.id)).toEqual(["near@laptop"]);
+    expect(logged("launch").map((l) => l.callsign)).toEqual(["near@laptop"]);
+    expect(await st.request("session.start", { to: CS }, PULT)).toMatchObject({ ok: true });
+    await until(() => s.state === "idle", "поднята по просьбе");
+    expect(logged("launch").at(-1)).toMatchObject({ callsign: CS, why: "asked" });
+  });
+
   it("start модуля бросил — Host не стартует: check_failed с именем модуля, соединения с флотом нет", async () => {
     const bad: Module = { name: "bad", start() { throw new Error("порт занят"); } };
     st = await stand({ modules: [bad] });

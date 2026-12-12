@@ -161,7 +161,8 @@ export class Session {
   constructor(k: Kernel, rec: CoreRecord) {
     this.k = k;
     this.rec = rec;
-    this.state = rec.stopped ? "stopped" : "starting";
+    // сбой переживает старт Host: сессию со сбоем поднимает просьба, а не старт
+    this.state = rec.stopped ? "stopped" : rec.state === "failed" ? "failed" : "starting";
     this.cursor = k.disk.section<Cursor>(CURSOR, rec.serial);
     this.keep = k.disk.section<Kept>(KEEP, rec.serial);
     this.waiting = new Map(k.disk.inputs(rec.serial));

@@ -554,7 +554,7 @@ export class Kernel {
     if (this.shutting) return;
     // «готов» — о самой машине: модули стартовали; связи с флотом и сессий строка не ждёт
     this.o.ready?.({ type: "ready", part: "host", build: this.o.build, pid: process.pid });
-    const live = [...this.sessions.values()].filter((s) => !s.rec.stopped);
+    const live = [...this.sessions.values()].filter((s) => !s.rec.stopped && s.state !== "failed");
     this.connect();
     // посредника ещё нет (Host стартует раньше него на каждом холодном старте машины): сессии поднимаются, когда канал открылся в первый
     // раз; до этого процессы, пережившие подмену Host, не трогаются — их вызовы посредник везёт и без Host
