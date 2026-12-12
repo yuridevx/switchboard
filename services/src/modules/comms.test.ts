@@ -1,8 +1,8 @@
 // Эталоны дизайна «Связь сессий и знание о флоте»: что сервер инструментов отдаёт модели.
-import { contract, RECORD_SERVICE, z } from "@sb/protocol";
+import { contract, RECORD_SERVICE, toolText, z } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { type Stand, stand } from "../../test/stand.ts";
-import { GUIDES, RULES, RULES_OUT } from "./mcp/guide.ts";
+import { GUIDES, GUIDES_MEMORY, RULES, RULES_OUT } from "./mcp/guide.ts";
 import { lean, toolContent, toolName } from "./mcp/mcp.ts";
 
 type Rpc = { result?: any; error?: { code: number; message: string } };
@@ -130,6 +130,19 @@ describe("знание о флоте", () => {
   });
 
   // Правил записи в справке нет: их даёт сам Claude Code (дизайн «Память флота»)
+  // чьё: сверка закреплённого 12 дек. — четыре указания дизайнов документов, не сказанные сессии на памяти
+  it("сессии на памяти страница «Память» и описание memory_word говорят: строка «нарушена», адрес записи, слово у предложения, сайт — папка памяти", () => {
+    const page = GUIDES_MEMORY.find((g) => g.uri === "fleet://guide/memory")!.text;
+    expect(page).toContain("впиши сразу под её заголовком строку «нарушена: что и где расходится»");
+    expect(page).toContain("page/имя файла без «.md»");
+    expect(page).toContain("Пишешь предложение с его слов — тоже сначала memory_word");
+    expect(page).toContain("Сайт проекта — папка sites/имя в папке памяти проекта");
+    expect(page).not.toContain("site_publish");
+    expect(toolText(contract.tools().find((d) => d.name === "memory.word")!)).toContain("перед предложением (секция 🟡), которое пишешь с его слов");
+    // сессии без памяти проекта этих разделов нет: её документы ведёт страница «Документы»
+    expect(GUIDES.find((g) => g.uri === "fleet://guide/memory")!.text).not.toContain("## Сайт");
+  });
+
   it("страница «Память»: три слоя, пути к сырью и правило «пишут сильные модели» без имён моделей; инструкции ведут на неё одной строкой", async () => {
     const page = (await rpc(stand(), "resources/read", { uri: "fleet://guide/memory" }, "klaptop", SESSION)).result.contents[0].text as string;
     for (const word of ["Ядро", "Записи", "Сырьё", "session_history", "points_list", "сильные модели", "не состояние работы"]) expect(page, word).toContain(word);
