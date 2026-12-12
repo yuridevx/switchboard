@@ -311,6 +311,22 @@ it("остановка посреди отправки: отправка дош�
   expect(remoteFile("memory/code/stand.md")).toContain("адрес стенда");
 });
 
+// чьё: факт 12 дек. — запись сессии отказана проверкой, сессия правит файл дальше, ветка тем временем ушла вперёд: журнал писал stuck
+it("копия с отложенным коммитом и незаписанной правкой: получение ждёт записи без слов сбоя, правка цела; запись сводит и чужое", async () => {
+  const tip = remoteTip(), verdict = { ok: false, refusal: { word: "bad_record", why: "вида записи нет" } };
+  put(a, NOTE, PORTS.replace("порт 8080", "порт 9090"));
+  expect((await write(a, { message: () => "запись a", judge: () => verdict })).state).toBe("refused");
+  const fixed = PORTS.replace("порт 8080", "порт 9091");
+  put(a, NOTE, fixed);
+  put(b, "memory/code/new.md", record("new", "новое\n"));
+  expect((await write(b, { message: () => "запись b", judge: yes })).state).toBe("sent");
+  expect(await receive(a)).toEqual({ at: tip });
+  expect(get(a, NOTE)).toBe(fixed);
+  expect((await write(a, { message: () => "запись a", judge: yes })).state).toBe("sent");
+  expect(get(a, "memory/code/new.md")).toContain("новое");
+  expect(remoteFile(NOTE)).toContain("порт 9091");
+});
+
 it("замок от прежнего процесса git: запись и получение — отказ словами git с путём замка, а не несведённые правки; замок убран — запись проходит", async () => {
   const lock = lockOf(a);
   writeFileSync(lock, "");
