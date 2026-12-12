@@ -147,6 +147,27 @@ describe("план подписок: платёж и кенсел", () => {
     expect(far.at(-1)!.to).toBe(addMonth(ten));
   });
 
+  // чьё: закреплённое «План называет час каждого шага»: «Пришёл счёт — шаг закрыт, окна аккаунта читаются заново с нового тарифа»
+  it("7г · счёт со сменой тарифа: числа окон прежнего тарифа сняты, час сброса прежний — окно снова открыто; замер до смены не записывается; тот же тариф — окна целы", async () => {
+    const s = await paidFleet();
+    await ok(s.ask("strategy.set", { account: A, since: PAID, tier: "5x" }));
+    const full = (at: number) => s.ask("keys.limits", { name: A, limits: [{ name: "seven_day", used: 1, resets: R + 5 * WEEK, at }] }, "klaptop");
+    const seen = async () => (await key(s) as unknown as { limits: { name: string; used: number; resets?: number }[] }).limits.find((l) => l.name === "seven_day");
+    now(PAID + HOUR);
+    await ok(full(PAID + HOUR));
+    expect(await seen()).toMatchObject({ used: 1, resets: R + 5 * WEEK });
+    // тот же тариф записан снова: окна не тронуты
+    await ok(s.ask("keys.set", { name: A, protocol: "claude", tier: "5x" }));
+    expect((await seen())!.used).toBe(1);
+    now(PAID + 2 * HOUR);
+    await ok(s.ask("strategy.set", { account: A, start: "2027-01-20", end: "2027-02-20", tier: "10x", amount: 200, currency: "USD" }));
+    expect((await key(s)).tier).toBe("10x");
+    expect(await seen()).toMatchObject({ used: 0, resets: R + 5 * WEEK });
+    // замер прежнего тарифа, дошедший после смены, окно не закрывает
+    await ok(full(PAID + HOUR + 1));
+    expect((await seen())!.used).toBe(0);
+  });
+
   // чьё: слово владельца 8 дек. — «переходишь на 5 икс… ждать ресета плана 10 икс в окне 5 икс»; 5x покупают сразу после конца 10x
   it("7в · ресурс на 5x: один шаг «10x» — от начала его оплаченного периода, как от конца 10x; окна от начала периода до шага — 5x, до него — без тарифа; тариф не назван — шагов нет", async () => {
     const s = await paidFleet();
