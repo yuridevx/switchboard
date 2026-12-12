@@ -552,6 +552,13 @@ async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: numb
   }
 }
 
+/** Круг тикета: сколько раз его проверки с расписанием ответили «нет» после «рано» — правка не удержала число. Счёт лежит у ответов
+ *  проверок; кругов нет — тикета в ответе нет. */
+async function roundsOf(d: Db, ns: number[]): Promise<Map<number, number>> {
+  const rows = await d.all<{ n: number; r: number }>("SELECT n, sum(rounds) AS r FROM answers WHERE rounds > 0 AND n IN (SELECT value FROM json_each(?)) GROUP BY n", JSON.stringify(ns));
+  return new Map(rows.map((a) => [a.n, a.r]));
+}
+
 /** Запуск проверки проекта о тикете: команда определения на своей машине, с номером тикета и позывным держателя. Один запуск и «сделано»
  *  держателя, и проходу по расписанию. Ответ — итог запуска и непустые строки вывода; машина не ответила — why. */
 async function ran(w: Pick<Outside, "platform">, fleet: string, trace: string, project: string, c: CheckDef, n: number, holder: string): Promise<{ why: string } | { got: { state: string; code?: number }; out: string[] }> {
@@ -1119,8 +1126,9 @@ export const workshop: Module = {
         if (!s) throw new Refusal("no_ticket", `тикета ${i.ticket} нет`);
         // чего ждёт открытый тикет — тем же правилом, что доска и панель: и ответ «рано» проверки с расписанием
         const waits = s.state === "closed" ? [] : (await waiting(d, project, (await applied(ctx.env, ctx.fleet, project)).def, [s])).get(s.n)!;
+        const round = (await roundsOf(d, [s.n])).get(s.n);
         const ticket: WsTicket = {
-          ...rowOf(project, s, sessions), ...(waits.length ? { waits } : {}), by: s.by, gist: s.gist, ready: s.ready, ...(s.fact ? { fact: s.fact } : {}), machine: s.machine, links: JSON.parse(s.links) as string[],
+          ...rowOf(project, s, sessions), ...(waits.length ? { waits } : {}), ...(round ? { round } : {}), by: s.by, gist: s.gist, ready: s.ready, ...(s.fact ? { fact: s.fact } : {}), machine: s.machine, links: JSON.parse(s.links) as string[],
           lines: (lines as unknown as (Omit<WsLine, "sys"> & { sys: number })[]).map((l) => ({ at: l.at, by: l.by, text: l.text, ...(l.sys ? { sys: true } : {}) })),
         };
         return { ticket };
@@ -1133,10 +1141,10 @@ export const workshop: Module = {
       ]);
       // чего ждёт каждый открытый тикет — взятый и свободный: одним чтением на все доски, тем же правилом, что у панели и такта
       const shown = (open as unknown as (Row & { links: string })[]).filter((s) => i.board === undefined || s.board === i.board);
-      const waits = await waiting(d, project, def, shown);
+      const waits = await waiting(d, project, def, shown), rounds = await roundsOf(d, shown.map((s) => s.n));
       const boards: WsBoard[] = Object.entries(def.boards).filter(([name]) => i.board === undefined || name === i.board).map(([name, b]) => ({
         name, title: b.title, about: b.about, owner: b.owner,
-        tickets: shown.filter((s) => s.board === name).map((s) => ({ ...rowOf(project, s, sessions), ...(waits.get(s.n)!.length ? { waits: waits.get(s.n)! } : {}) })),
+        tickets: shown.filter((s) => s.board === name).map((s) => ({ ...rowOf(project, s, sessions), ...(waits.get(s.n)!.length ? { waits: waits.get(s.n)! } : {}), ...(rounds.get(s.n) ? { round: rounds.get(s.n)! } : {}) })),
         closed: Object.fromEntries((closed as unknown as { board: string; outcome: WsOutcome; c: number }[]).filter((c) => c.board === name).map((c) => [c.outcome, c.c])),
       }));
       return { boards };
