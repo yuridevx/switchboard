@@ -334,7 +334,12 @@ export function make(o: { /** адрес репозитория для git; те
       return set({ torn: r.why }), answer(s, `Запись памяти не ушла в ветку: ${r.why}. Пути — от корня копии ${dirOf(s)}.`);
     }
     if (r.state === "race") return set({ held: "race" }), answer(s, `Запись памяти: ${r.why}.`);
-    if (r.state === "refused") return set({ held: "refused" }), answer(s, `Запись памяти не принята и в ветку не ушла: ${r.verdict.ok ? "" : r.verdict.refusal.why}`);
+    // отказанная правка остаётся в копии и идёт в ветку одной записью со всем, что сессия положит следом: отказ называет все
+    // ждущие файлы и то, как вернуть файлу текст ветки, — иначе запись в другой файл молча ждала бы вместе с ней
+    if (r.state === "refused") {
+      const tail = `${put.paths.length > 1 ? ` Вместе в ветку не ушли все правки копии: ${put.paths.join(", ")} — они идут одной записью.` : ""} Вернуть файлу текст ветки — в копии ${dirOf(s)}: git checkout origin/${c.branch} -- путь; остальное уйдёт следующей записью.`;
+      return set({ held: "refused" }), answer(s, `Запись памяти не принята и в ветку не ушла: ${r.verdict.ok ? "" : r.verdict.refusal.why}.${tail}`);
+    }
     const v = r.verdict as Passed;
     set({ held: undefined, torn: undefined });
     if (host.harness(s.spec.key) === CLAUDE_HARNESS && put.paths.some((p) => g.roots.some((root) => p.startsWith(`${root}/skills/`)))) reload(s);

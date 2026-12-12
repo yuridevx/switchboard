@@ -296,6 +296,27 @@ describe("судья записи: кто вправе писать и слов�
     expect(a.letters()).toHaveLength(1);
   });
 
+  // чьё: находка проверки памяти (тикет pmx6r0757-w180): запись в другой файл молча ждала вместе с отказанной правкой
+  it("после отказа запись в другой файл: отказ называет оба файла и как вернуть текст ветки; возвращён — вторая запись в ветке", async () => {
+    const st = await machine();
+    const a = await open(st, "a");
+    await a.turn("поправь порт и запиши стенд");
+    a.edit("site/memory/ports.md", PORTS.replace("порт 8799", "порт 9000"));
+    await written(a, "refused");
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await written(a, "refused", 2);
+    await until(() => a.letters().length === 2, "второй отказ у автора");
+    expect(a.letters()[1]).toContain("Вместе в ветку не ушли все правки копии: site/memory/ports.md, site/memory/stand.md");
+    expect(a.letters()[1]).toContain(`в копии ${a.dir}: git checkout origin/main -- путь`);
+    // названная команда возвращает текст ветки — следующая запись несёт только стенд
+    sh(a.dir, "checkout", "origin/main", "--", "site/memory/ports.md");
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await written(a, "sent");
+    expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
+    expect(inBranch("site/memory/ports.md")).toContain("порт 8799");
+    expect(sh(remote, "log", "-1", "--format=%s", "main")).toBe(`${a.cs}: stand`);
+  });
+
   it("слово человека: в ходе без его сообщения и по ссылке, которая не сошлась с историей, — отказ инструмента словами; сошлась — слова из истории", async () => {
     const st = await machine();
     const a = await open(st, "a");
