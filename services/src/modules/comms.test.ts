@@ -59,6 +59,27 @@ describe("знание о флоте", () => {
     for (const tool of ["file_send", "site_publish"]) expect(names(RULES)).toContain(tool);
   });
 
+  // чьё: слово владельца — дизайн «Память в git»: сессия на памяти читает о памяти, а не о документах, которых у неё нет; прежний путь — прежний текст
+  it("сессия на памяти проекта: в инструкциях и странице «Память» нет взятия и записи документов и кусочка профиля, страницы «Документы» нет; сессии без памяти — прежний текст", async () => {
+    const s = stand();
+    const row = (memory: boolean) => ({ callsign: "site@laptop", state: "idle" as const, spec: { name: "site", cwd: "~", project: "site", ...(memory ? { memory } : {}) }, by: "~yuri@example.com", since: 1 });
+    const read = async (uri: string) => (await rpc(s, "resources/read", { uri }, "klaptop", SESSION)) as Rpc;
+    s.state.sessions = [row(true)];
+    const rules = (await rpc(s, "initialize", {}, "klaptop", SESSION)).result.instructions as string;
+    const page = (await read("fleet://guide/memory")).result.contents[0].text as string;
+    for (const text of [rules, page]) for (const word of ["doc_take", "doc_put", "doc_list", "fleet://guide/docs", "кусочка профиля", "Claude Code"]) expect(text, word).not.toContain(word);
+    expect(rules).toContain("memory_word");
+    expect(page).toContain("сообщением памяти");
+    for (const n of names(rules)) expect(known().has(n), n).toBe(true);
+    expect(rules.length).toBeLessThanOrEqual(4096);
+    expect(((await rpc(s, "resources/list", {}, "klaptop", SESSION)).result.resources as { uri: string }[]).map((r) => r.uri)).not.toContain("fleet://guide/docs");
+    expect((await read("fleet://guide/docs")).error?.message).toContain("fleet://guide/memory");
+    s.state.sessions = [row(false)];
+    expect((await rpc(s, "initialize", {}, "klaptop", SESSION)).result.instructions).toBe(RULES);
+    expect((await read("fleet://guide/memory")).result.contents[0].text).toBe(GUIDES.find((g) => g.uri === "fleet://guide/memory")!.text);
+    expect((await read("fleet://guide/docs")).result.contents[0].text).toContain("doc_put");
+  });
+
   // чьё: код — сервер один для сессий флота и внешнего Claude
   it("подключился внешний Claude по пропуску человека — инструкции без позывного, родителя и входящего", async () => {
     const got = (await rpc(stand(), "initialize", {})).result;
