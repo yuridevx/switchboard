@@ -532,17 +532,22 @@ describe("мастерская: будильники роли", () => {
     expect(await pass(75, "22 минуты из 30\n")).toBe(1);
     expect([await texts(), wakes(s)]).toEqual([before, []]);
     expect((await ticket(s, id)).waits).toEqual(["check:held — рано: 22 минуты из 30"]);
+    // круг тикета виден в чтении досок — в строке доски и у самого тикета; кругов не было — поля нет
+    const onBoard = async () => ((await s.ask("board.get", { project: "site" })).result as { boards: { tickets: { id: string; round?: number }[] }[] }).boards.flatMap((b) => b.tickets).find((x) => x.id === id)!.round;
+    expect([(await ticket(s, id)).round, await onBoard()]).toEqual([undefined, undefined]);
     // рано → нет: круг 1, одна побудка держателю; нет → нет: молча
     await pass(1, "0,95 → 0,90\n");
     expect((await texts()).slice(before.length)).toEqual(["круг 1 не держит: 0,95 → 0,90"]);
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining("круг 1 не держит: 0,95 → 0,90")] }]);
     expect((await ticket(s, id)).waits).toBeUndefined();
+    expect([(await ticket(s, id)).round, await onBoard()]).toEqual([1, 1]);
     await pass(1, "0,95 → 0,91\n");
     expect([(await texts()).length, wakes(s)]).toEqual([before.length + 1, []]);
     // рано → нет второй раз: круг 2
     await pass(75, "3 минуты из 30\n");
     await pass(1, "0,95 → 0,93\n");
     expect((await texts()).at(-1)).toBe("круг 2 не держит: 0,95 → 0,93");
+    expect([(await ticket(s, id)).round, await onBoard()]).toEqual([2, 2]);
     // круг — событие истории флота: по нему готовая мера считает правки, которые «не держат»
     const rounds = s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"kind":"round"')).map((n) => JSON.parse(String(n.init!.body)) as { msg: string; data: string });
     expect(rounds.map((r) => [r.msg, JSON.parse(r.data)])).toEqual([1, 2].map((round) => ["ticket", expect.objectContaining({ ticket: id, project: "site", check: "held", round, state: "taken" })]));
