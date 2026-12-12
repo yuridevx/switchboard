@@ -555,6 +555,35 @@ describe("мастерская: будильники роли", () => {
     expect(await pass(0, "")).toBe(0);
   });
 
+  // чьё: находка совета о выкладке на прод 12 дек. — круг писался и будил прежнего держателя, хотя тикет сменился, пока шла команда
+  it("тикет отдан, пока шла команда проверки, — строки круга и побудки нет, счёт кругов прежний; следующий проход пишет круг 1", async () => {
+    const { s } = await shop({ ...DEF, checks: { held: { title: "беда держит", at: "@laptop", run: "node tools/held.mjs {id}", for: "60s", every: "10m" } } });
+    expect((await apply(s)).ok).toBe(true);
+    let code = 75, given = false;
+    const answer = s.state.answer;
+    const id = await post(s, "coder@laptop", "Смертей у босса много", { links: ["check:held"] });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    s.state.answer = (f) => (f.type === "shell.run" ? ok(f.id!, { state: code ? "failed" : "done", code, out: "0,95 → 0,90\n" }) : answer ? answer(f) : null);
+    const t0 = Date.now();
+    await fire(s.env, s.fleet, outside(s), t0 + 10 * MIN + 1);
+    // «нет» после «рано», но за время команды держатель отдал тикет
+    code = 1;
+    const rest = s.state.answer;
+    s.state.answer = (f) => {
+      if (f.type !== "shell.run" || given) return rest(f);
+      given = true;
+      return act(s, "coder@laptop", { do: "give", ticket: id, line: "жду боёв" }).then(() => rest(f)) as never;
+    };
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), t0 + 20 * MIN + 1);
+    const texts = async () => (await ticket(s, id)).lines.map((l) => l.text);
+    expect((await texts()).filter((x) => x.startsWith("круг"))).toEqual([]);
+    expect(wakes(s)).toEqual([]);
+    expect(await ticket(s, id)).toMatchObject({ state: "free", waits: ["check:held — рано: 0,95 → 0,90"] });
+    await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
+    expect((await texts()).at(-1)).toBe("круг 1 не держит: 0,95 → 0,90");
+  });
+
   // чьё: слово владельца 12 дек. — «прочие открытые ожидания тикета закрытие держат»; проверка без расписания — только в момент «сделано»
   it("проверка с расписанием ответила «да», а тикет ждёт запрос на слияние — открыт; запрос слит — следующий проход закрывает; проверку без расписания проход не зовёт", async () => {
     const { s } = await shop({ ...DEF, checks: { held: { title: "беда держит", at: "@laptop", run: "node tools/held.mjs {id}", for: "60s", every: "10m" }, landed: { title: "код в стволе", at: "@laptop", run: "bash tools/landed.sh {id}", for: "60s" } } });
