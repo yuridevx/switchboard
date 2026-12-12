@@ -319,8 +319,8 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
 }
 
 /** Получить чужие правки в клон и в копию. at — коммит ветки, который копия теперь несёт. Копия остаётся на прежнем (why — слова
- *  git), когда её сведение стоит на паузе, когда её неотправленные коммиты с веткой не сводятся или её правка в файле мешает:
- *  её доведёт следующая запись. Замок, которого git не взял, — не это, а отказ GitError с его путём. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
+ *  git), когда её сведение стоит на паузе или её неотправленные коммиты с веткой не сводятся: её доведёт следующая запись.
+ *  Незаписанная правка в файлах копии — не сбой: сессия посреди шага, git под ней не сводит; копия ждёт записи шага без why. Замок, которого git не взял, — не это, а отказ GitError с его путём. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
 export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: boolean } = {}): Promise<{ at: string; why?: string }> {
   const g = git(c, c.dir, signal, who(c.author));
   if (!o.fetched) await g.ok(["fetch", END, "origin", c.branch]);
@@ -335,6 +335,8 @@ export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: bool
       if (failed.lock) throw failed;
       // меток в копию, которая сама не писала, получение не ставит
       if (await paused(g, c.dir)) await g.ok(["rebase", "--abort"]);
+      // в файлах копии незаписанная правка: запись шага сведёт её с веткой сама
+      if ((await g(["diff", "--quiet", "HEAD"])).code !== 0) why = "";
     }
   }
   const at = (await g.ok(["merge-base", "HEAD", tip(c)])).out.trim();
