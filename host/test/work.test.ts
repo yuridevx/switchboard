@@ -426,9 +426,9 @@ describe("дать работу сессии", () => {
     const input = { to: "design@laptop", after_turn: true };
     const leave = async () => {
       expect((await proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: input })).deny).toBeUndefined();
-      expect((await st.request("session.remove", input, "design@laptop")).result).toEqual({ after_turn: true });
+      expect((await st!.request("session.remove", input, "design@laptop")).result).toEqual({ after_turn: true });
     };
-    const leaving = () => s.facade(st.kernel.mods[0]!).info.leaving;
+    const leaving = () => s.facade(st!.kernel.mods[0]!).info.leaving;
     proc.send({ type: "system", subtype: "session_state_changed", state: "running" });
     await until(() => s.state === "busy", "ход");
     await leave();
