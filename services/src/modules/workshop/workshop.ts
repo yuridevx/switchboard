@@ -992,12 +992,15 @@ export async function worked(env: Env, w: Outside, fleet: string, e: { project: 
   for (const [role] of roles) await rouse(env, w, fleet, e.project, def, role, { source: e.when, events: [`— ${e.text} Автор: ${e.author}.`], sessions, trace: e.trace });
 }
 
-/** Событие легло на доску тикетом по ключу: первая строка текста — заголовок, весь текст — часть для машин; пока тикет ключа открыт,
+/** Часть тикета для людей, которую событию даёт сама служба: заголовок, суть и условие готовности — без путей и имён секций. */
+export type People = { title: string; gist: string; ready: string };
+
+/** Событие легло на доску тикетом по ключу: заголовок — из части для людей, а без неё первая строка текста; весь текст — часть для машин; пока тикет ключа открыт,
  *  повтор — строка со счётчиком в нём. Роль role будит новое на доске; тикет ключа уже держит сессия проекта — событие идёт ей строкой её
  *  тикета. Роль доску не смотрит (хозяин без неё в boards) — новое на ней сводка сама не назовёт: его называет строка события. */
-async function landed(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, o: { board: string; role?: string; key: string; text: string; links?: string[]; by: string; source: string; trace: string }): Promise<{ id: string; again: boolean }> {
-  const first = cut(o.text.split("\n")[0]!.trim() || `событие ${o.key}`, WS_TITLE_MAX - 1);
-  const { t, again } = await keyed(db(env, fleet, project), project, o.key, { board: o.board, title: first, machine: o.text, links: o.links, by: o.by }, Date.now());
+async function landed(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, o: { board: string; role?: string; key: string; text: string; people?: People; links?: string[]; by: string; source: string; trace: string }): Promise<{ id: string; again: boolean }> {
+  const first = cut(o.people?.title ?? (o.text.split("\n")[0]!.trim() || `событие ${o.key}`), WS_TITLE_MAX - 1);
+  const { t, again } = await keyed(db(env, fleet, project), project, o.key, { board: o.board, title: first, gist: o.people?.gist, ready: o.people?.ready, machine: o.text, links: o.links, by: o.by }, Date.now());
   const id = idOf(project, t.n);
   if (!again) await asked(env, w, fleet, project, def, t);
   await history(env, w, fleet, { msg: "ticket", kind: again ? "repeat" : "post", who: o.by, text: first, data: { ticket: id, project, board: t.board, state: t.state, by: o.by, key: o.key, count: t.count, ...(t.holder ? { holder: t.holder } : {}), ...hot(t) } });
@@ -1019,7 +1022,7 @@ async function landed(env: Env, w: Outside, fleet: string, project: string, def:
  *  событие названо: тогда доска — первая её доска. Хозяина-роль доски событий будит новое на ней; у доски человека побудки нет.
  *  Ответ — номер тикета; note — событие легло в открытый тикет ключа. Доски нет — определение не применено, прежней формы или events
  *  в нём не названа — отказ no_rule: сосед читает его как «события некому принять». */
-export async function serviceEvent(env: Env, w: Outside, fleet: string, e: { project: string; to?: string; key: string; text: string; by: string; trace: string }): Promise<{ id: string; note: boolean }> {
+export async function serviceEvent(env: Env, w: Outside, fleet: string, e: { project: string; to?: string; key: string; text: string; people?: People; by: string; trace: string }): Promise<{ id: string; note: boolean }> {
   const def = await defOf(env, fleet, e.project).catch((x: unknown) => {
     if (!(x instanceof Refusal)) throw x;
     throw new Refusal("no_rule", x.why);
@@ -1029,7 +1032,7 @@ export async function serviceEvent(env: Env, w: Outside, fleet: string, e: { pro
   const board = named ? def.roles[named]!.boards[0]! : def.events;
   if (!board) throw new Refusal("no_rule", `доска событий служб в определении мастерской проекта ${e.project} не названа: events — имя доски в ${WORKSHOP_FILE}`);
   const owner = def.boards[board]!.owner;
-  const { id, again } = await landed(env, w, fleet, e.project, def, { board, ...(named ?? (owner !== HUMAN && def.roles[owner]) ? { role: named ?? owner } : {}), key: e.key, text: e.text, by: e.by, source: "event", trace: e.trace });
+  const { id, again } = await landed(env, w, fleet, e.project, def, { board, ...(named ?? (owner !== HUMAN && def.roles[owner]) ? { role: named ?? owner } : {}), key: e.key, text: e.text, people: e.people, by: e.by, source: "event", trace: e.trace });
   return { id, note: again };
 }
 
