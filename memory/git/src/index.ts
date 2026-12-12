@@ -7,7 +7,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { layout, type Entry } from "@memory/core";
+import { fixed, layout, type Entry, type Section } from "@memory/core";
 import { GitError, runner, type Run } from "./run.ts";
 
 export type { Entry } from "@memory/core";
@@ -257,10 +257,23 @@ export async function texts(r: Repo, at: string[], signal?: AbortSignal): Promis
   });
 }
 
-/** Сколько записей со словом человека ветка приняла с часа since (мс) в папках roots — по клону, сети не трогает. */
+/** Сколько секций человек закрепил своим словом с часа since (мс) в папках roots — по клону, сети не трогает. Счёт — в секциях, а не
+ *  в коммитах: «да» записи с четырьмя ждущими секциями — четыре. Секция идёт в счёт, когда после коммита со словом она закреплена, а до
+ *  него закреплённой с тем же текстом не была. */
 export async function agreed(r: Repo, roots: string[], since: number, signal?: AbortSignal): Promise<number> {
-  const out = await git(r, r.clone, signal).ok(["rev-list", "--count", `--since=${new Date(since).toISOString()}`, `--grep=^${WORD}`, END, tip(r), ...(whole(roots) ? [] : ["--", ...roots])]);
-  return Number(out.out.trim());
+  const out = (await git(r, r.clone, signal).ok(["log", `--since=${new Date(since).toISOString()}`, `--grep=^${WORD}`, "--format=%x01%H", "--name-status", "--no-renames", "-z", END, tip(r), ...(whole(roots) ? [] : ["--", ...roots])])).out;
+  const record = (path: string) => { const root = roots.find((x) => x && path.startsWith(`${x}/`)); return layout(root ? path.slice(root.length + 1) : path).kind === "record"; };
+  const at = out.split("\x01").slice(1).flatMap((c) => {
+    const [commit, ...pairs] = c.split("\0").map((x) => x.trim()).filter(Boolean) as [string, ...string[]];
+    return pairs.flatMap((path, i) => (i % 2 && pairs[i - 1] !== "D" && record(path) ? [`${commit}:${path}`, `${commit}^:${path}`] : []));
+  });
+  const got = await texts(r, at, signal), key = (s: Section) => `${s.name || s.title}\n${s.held}\n${s.body}`;
+  let n = 0;
+  for (let i = 0; i < got.length; i += 2) {
+    const was = new Set(fixed(got[i + 1] ?? "").map(key));
+    n += fixed(got[i] ?? "").filter((s) => !was.has(key(s))).length;
+  }
+  return n;
 }
 
 /** Сведение копии стоит на паузе: git ждёт, пока из файлов уберут метки. */
