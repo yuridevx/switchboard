@@ -166,9 +166,10 @@ describe("план подписок: платёж и кенсел", () => {
     // замер прежнего тарифа, дошедший после смены, окно не закрывает
     await ok(full(PAID + HOUR + 1));
     expect((await seen())!.used).toBe(0);
+  });
 
   // чьё: закреплённое «План — неделя, листается»: «Прошлые недели показывают окна и платежи без заливки»
-  it("7д · платежи отрезка: запись подписки стоит в bills плана того отрезка, где начался её период, и после новой записи тоже; переезжает с ресурсом, уходит с ним", async () => {
+  it("7е · платежи отрезка: запись подписки стоит в bills плана того отрезка, где начался её период, и после новой записи тоже; переезжает с ресурсом, уходит с ним", async () => {
     const s = await paidFleet();
     const bill = (start: string, end: string, tier: string, invoice: string) => s.ask("strategy.set", { account: A, start, end, tier, amount: tier === "10x" ? 200 : 100, currency: "USD" }).then((r) => (expect(r).toMatchObject({ ok: true }), invoice));
     const on = async (from: string, to: string, name = A) => ((await plan(s, name, { from: Date.parse(from), to: Date.parse(to) }))?.bills ?? []).map((b) => [b.start, b.tier, b.amount]);
