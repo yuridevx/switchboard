@@ -44,7 +44,9 @@ export const line = (r: Pick<Listed, "path" | "head">) => `- ${r.path} — ${r.h
 const fixedOf = (records: Listed[]) => records.flatMap((r) => fixed(r.text).map((s) => ({ path: r.path, s })));
 /** Текст закреплённой секции читателю: строки «нарушена» — расхождение видит каждый, кому секция приходит, — и её текст без разметки. */
 const told = (s: Section) => [...s.broken.map((b) => `нарушена: ${b}`), sectionText(s)].join("\n").trimEnd();
-const fixedText = (p: { path: string; s: Section }) => `${p.s.title} (запись ${p.path})\n${told(p.s)}`.trimEnd();
+/** Закреплённое в памяти целиком стоит под заголовком третьего уровня: заголовки внутри его текста уходят глубже — иначе
+ *  «## …» записи, закреплённой целиком, читается разделом сообщения рядом с «## Индекс». */
+const fixedText = (p: { path: string; s: Section }) => `${p.s.title} (запись ${p.path})\n${told(p.s).replace(/^#{1,3} /gm, "#### ")}`.trimEnd();
 
 /** Индекс: строка на запись из её шапки. Поправки человека — первой группой: они действуют на каждый ответ. */
 export function index(records: Entry[], tags?: string[]): string[] {
@@ -102,13 +104,16 @@ const skillLine = (k: { path: string; head: Head }) => `${k.head.name} — ${k.h
 const skillsOf = (files: Entry[]) => files.map((k) => ({ path: k.path, text: k.text, head: head(k.text).head })).filter((k): k is Listed => !!k.head).sort((a, b) => (a.path < b.path ? -1 : 1));
 
 /** Сообщение «память изменилась»: что стало другим между двумя состояниями папки для читателя с этими тегами — новое закреплённое,
- *  закреплённое с другими словами, названное нарушенным или снова держащееся, новые записи. Перерисованный рисунок с теми же словами изменением не считается.
+ *  закреплённое с другими словами, названное нарушенным или снова держащееся, снятое; новые записи, записи с другой строкой индекса
+ *  и убранные. Закреплённое и индекс у читателя — копия: всё, что делает её устаревшей, приходит строкой. Правка текста записи при
+ *  прежней строке индекса копию не меняет — о ней сообщения нет. Перерисованный рисунок с теми же словами изменением не считается.
  *  skills — файлы скилов «было» и «стало» читателю, чей харнес сам списка скилов не даёт: новый и изменённый скил идут строкой. "" — сообщать нечего. */
 export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[]; skills?: { was: Entry[]; now: Entry[] } }): string {
   const key = (p: { path: string; s: Section }) => `${p.path}#${p.s.name || p.s.title}`;
-  const now = listed(c.now, c.tags);
+  const now = listed(c.now, c.tags), mine = listed(c.was, c.tags);
   const old = new Map(fixedOf(listed(c.was, undefined)).map((p) => [key(p), p.s]));
-  const had = new Set(c.was.map((r) => r.path));
+  const had = new Map(listed(c.was, undefined).map((r) => [r.path, line(r)])), has = new Set(now.map((r) => r.path));
+  const holds = new Set(fixedOf(now).map(key));
   const lines: string[] = [];
   for (const p of fixedOf(now)) {
     const before = old.get(key(p));
@@ -119,7 +124,12 @@ export function memoryChanged(c: { was: Entry[]; now: Entry[]; tags?: string[]; 
     // расхождение снято: кто получил «нарушена», узнаёт об этом сейчас, а не с памятью целиком
     else if (before.broken.length && !p.s.broken.length) lines.push(`- Закреплённое снова держится (запись ${p.path}): ${p.s.title}`);
   }
-  for (const r of now) if (!had.has(r.path)) lines.push(`- Новая запись: ${line(r).slice(2)}`);
+  for (const p of fixedOf(mine)) if (!holds.has(key(p))) lines.push(`- Закреплённое снято (запись ${p.path}): ${p.s.title}`);
+  for (const r of now) {
+    if (!had.has(r.path)) lines.push(`- Новая запись: ${line(r).slice(2)}`);
+    else if (had.get(r.path) !== line(r)) lines.push(`- Строка записи в индексе изменена: ${line(r).slice(2)}`);
+  }
+  for (const r of mine) if (!has.has(r.path)) lines.push(`- Запись убрана: ${r.path}`);
   const before = new Map((c.skills?.was ?? []).map((k) => [k.path, k.text]));
   for (const k of skillsOf(c.skills?.now ?? [])) {
     if (!before.has(k.path)) lines.push(`- Новый скил: ${skillLine(k)}`);
