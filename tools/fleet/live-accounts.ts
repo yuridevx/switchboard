@@ -259,7 +259,7 @@ await check(async (t: any) => {
 
   // Годных аккаунтов нет: дверь прокси отвечает харнесу своим отказом. agy на него кончает ход «ошибкой» со словами отказа; Claude Code на отказ
   // лимита ждёт сброса (ветка устава «годных нет — сессия ждёт сброса») — у него конец хода «ошибка» со словами провайдера держит «ошибки на виду»
-  if (KIND === GEMINI && real.length && real.every((n) => tame(n, keysNow))) await stepToken("годных аккаунтов нет: посреди хода токены всех аккаунтов не годны — вызов прошёл лестницу (401), ход кончился «ошибкой» со словами отказа; аккаунты вернулись — следующий ход дошёл", async () => {
+  if (KIND === GEMINI && real.length && real.every((n) => tame(n, keysNow))) await stepToken("годных аккаунтов нет: посреди хода токены всех аккаунтов не годны — вызов прошёл лестницу (401), ход кончился «ошибкой» со словами отказа; запуск в это время — служебным запросам отказ словами, места сессии они не трогают; аккаунты вернулись — следующий ход дошёл", async () => {
     const s = await open("none", { key: KIND, model: cheap });
     const bases = Object.fromEntries(keysNow.filter((k) => real.includes(k.name)).map((k) => [k.name, k.base!]));
     // ход стоит на шаге сценария: аккаунты меняются посреди него, следующий вызов модели — уже без годных. Список аккаунтов машины
@@ -275,6 +275,15 @@ await check(async (t: any) => {
     const refused = (await logged("call", s, "отказ 401", (l) => l.status === 401)).filter((l) => l.status === 401).map((l) => l.account);
     // вызов прошёл лестницу: 401 — на аккаунтах, которые ещё не были выбиты пробой
     if (refused.some((n) => !real.includes(n))) throw new Failed(`строк вызова с отказом 401: ${JSON.stringify(refused)}`);
+    // служебный запрос без годных аккаунтов: запуск agy начинается ими (loadCodeAssist). Каждому аккаунту провайдер отказал — запрос получает
+    // отказ словами, а нового ожидания сессии не записано: ждать сброса её ставит только вызов модели
+    const before = (await journal("route", s.callsign)).length;
+    await t.must("session.stop", { to: s.callsign });
+    const started = await t.call("session.start", { to: s.callsign });
+    const service = (await logged("door", s, "отказ служебному запросу", (l) => l.word === "no_account" && !/[gG]enerateContent/.test(l.path))).filter((l) => l.word === "no_account" && !/[gG]enerateContent/.test(l.path));
+    const after = (await journal("route", s.callsign)).length;
+    if (started.ok) throw new Failed("запуск без годных аккаунтов принят: служебным запросам запуска провайдер должен был отказать");
+    if (after !== before) throw new Failed(`служебный запрос без годных аккаунтов записал сессии решение о месте: строк route ${before} → ${after}`);
     // аккаунты вернулись: свежие токены, окна спрошены заново
     // новое значение ключа — новая версия входа: «вход умер» прежней версии её не закрывает
     await reread(async () => { for (const [i, name] of real.entries()) await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-back00000000000`) }); });
@@ -282,7 +291,7 @@ await check(async (t: any) => {
     const word = `back-${t.tag}`;
     const next = await s.turn(turn(say(word)));
     if (next.end.stop !== "done" || !next.has(word)) throw new Failed(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
-    return `${cut.end.why.replace(/\s+/g, " ").slice(0, 120)} · 401 на ${[...new Set(refused)].join(", ")} · после возврата ход дошёл`;
+    return `${cut.end.why.replace(/\s+/g, " ").slice(0, 120)} · 401 на ${[...new Set(refused)].join(", ")} · запуск без годных: отказов служебным запросам ${service.length} · после возврата ход дошёл`;
   });
 
   await stepRest("«/model слова» сообщением ставит модель, в разговор команда не уходит; несколько подходящих — отказ; у каждого семейства Claude модель ответа совпала с каталогом", async () => {

@@ -282,6 +282,23 @@ describe("квота Antigravity", () => {
     expect(frames(host, "proxy.seat")).toMatchObject([{ serial: S1, wait: resets }]);
   });
 
+  // чьё: замечание совета о выкладке на прод 12 дек. — служебный запрос, исчерпав аккаунты, уходил в общий выбор и записывал сессии ожидание
+  it.each([
+    ["agy", () => model([rung(G, {}, { kind: "gemini" })], [agy]), AGY_ENTRY, `/agy/${S1}/v1internal:loadCodeAssist`, G, 403],
+    ["Claude", () => model([rung(A)], [session(S1, CS)]), S1, "/api/event_logging/batch", A, 429],
+  ] as const)("все служебные попытки %s отказали: запрос получает отказ словами, сессии не записано ни места, ни ожидания", async (_name, make, who, path, account, status) => {
+    const { s, host } = await make();
+    const entry = (await host.call(proxySecret, { who })).secret;
+    const res = ask(s, entry, { body: "{}" }, path).then(async (r) => ({ status: r.status, text: await r.text() }));
+    // провайдер не принял вход единственного аккаунта: этот запрос его больше не пробует
+    expect(by(await reply(s, 0, 401, {}, '{"error":{"message":"invalid token"}}'))).toBe(account);
+    const r = await res;
+    expect([r.status, r.text]).toEqual([status, expect.stringContaining("no_account")]);
+    expect(s.provider.seen).toHaveLength(1);
+    expect(frames(host, "proxy.seat")).toEqual([]);
+    expect(lines(s, "route")).toEqual([]);
+  });
+
   // чьё: устав — «Claude отказал вызову по лимиту — тот же вызов уходит на следующий аккаунт»; у Antigravity окно называет запрос квоты,
   // и следующий аккаунт выбирается после ответа службы о нём: сессия переведена, а не ушла одним вызовом к соседу
   it("отказ 429 посреди хода, есть второй аккаунт: вызов ждёт квоту и ответ службы, уходит на соседа, сессия переведена", async () => {
