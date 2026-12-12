@@ -596,6 +596,15 @@ it("готовая мера о стоящих сессиях одна: поро�
   expect(sql).toContain("AND NOT busy");
 });
 
+// чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» — ждущее не «стоит». Меры на записях истории сверены в локальном
+// ClickHouse (три взятых тикета старше порога: без ожиданий, с ожиданием, ожидание кончилось — «стоят» 2): базы в тестах служб нет
+it("«взято без движения» не считает тикет с открытым ожиданием; признак «ждёт» у неё и у «старшего свободного» — один фрагмент", () => {
+  const stale = MEASURES["stale-taken"]!, free = MEASURES["free-age"]!;
+  expect(stale).toContain("argMax(waits, at) AS last_waits");
+  expect(stale).toContain("last_state = 'taken' AND last_waits = 0");
+  expect(free).toContain("argMax(waits, at) = 0");
+});
+
 it("готовые меры о правках — доля и оба счёта — читают один и тот же подзапрос «держит / не держит»", () => {
   const inner = (name: string) => /FROM \(([\s\S]+)\)$/.exec(MEASURES[name]!)![1];
   expect(inner("fix-held")).toContain("AS held, countIf(kind = 'round') AS failed");

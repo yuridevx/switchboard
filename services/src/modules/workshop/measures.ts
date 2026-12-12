@@ -7,8 +7,11 @@
 /** События тикетов проекта: номер, время, вид, состояние после события, доска, срочный ли, waits — сколько у тикета открытых ожиданий после события. */
 const EVENTS = `SELECT JSONExtractString(data, 'ticket') AS ticket, at, kind, JSONExtractString(data, 'state') AS state, JSONExtractString(data, 'board') AS board, JSONExtractBool(data, 'urgent') AS urgent, JSONExtractUInt(data, 'waits') AS waits
   FROM sb2_log WHERE fleet = {fleet:String} AND file = 'workshop' AND msg = 'ticket' AND JSONExtractString(data, 'project') = {project:String}`;
+/** Сколько у тикета открытых ожиданий сейчас — по его последнему событию. Признак «ждёт» один на все меры: больше нуля — тикет ждёт
+ *  запроса, меры, срока или другого тикета; такой не «можно брать» и не «стоит». */
+const LAST_WAITS = "argMax(waits, at)";
 /** Тикеты сейчас: что сказало последнее событие каждого. */
-const NOW = `SELECT ticket, argMax(state, at) AS last_state, argMax(board, at) AS last_board, argMax(urgent, at) AS last_urgent, max(at) AS moved FROM (${EVENTS}) GROUP BY ticket`;
+const NOW = `SELECT ticket, argMax(state, at) AS last_state, argMax(board, at) AS last_board, argMax(urgent, at) AS last_urgent, ${LAST_WAITS} AS last_waits, max(at) AS moved FROM (${EVENTS}) GROUP BY ticket`;
 
 /** Строки истории флота о проекте с именем msg: время, вид и данные строки целиком. */
 const LINES = (msg: string) => `SELECT at, kind, data FROM sb2_log WHERE fleet = {fleet:String} AND file = 'workshop' AND msg = '${msg}' AND JSONExtractString(data, 'project') = {project:String}`;
@@ -49,8 +52,9 @@ export const MEASURES: Record<string, string> = {
     FROM (SELECT groupArrayIf(at, kind = 'take') AS takes, groupArrayIf(at, kind IN ('post', 'give', 'gone')) AS frees, argMax(board, at) AS last_board FROM (${EVENTS}) GROUP BY ticket)
     ARRAY JOIN takes AS took WHERE last_board = {board:String}
   ) WHERE known AND took > now() - INTERVAL {hours:UInt32} HOUR`,
-  // взятое на доске board без новой строки дольше minutes минут: сколько таких тикетов и какие
-  "stale-taken": `SELECT count() AS value, groupArray(ticket) AS tickets FROM (${NOW}) WHERE last_state = 'taken' AND last_board = {board:String} AND moved < now() - INTERVAL {minutes:UInt32} MINUTE`,
+  // взятое на доске board без новой строки дольше minutes минут и без открытых ожиданий: сколько таких тикетов и какие. Взятый тикет,
+  // который ждёт запроса, меры или срока, не стоит — он не в счёт
+  "stale-taken": `SELECT count() AS value, groupArray(ticket) AS tickets FROM (${NOW}) WHERE last_state = 'taken' AND last_waits = 0 AND last_board = {board:String} AND moved < now() - INTERVAL {minutes:UInt32} MINUTE`,
   // доля «сделано» за последние hours часов, принятых фактом машины (слитый запрос, закрытые тикеты из ссылок, число в цели, проверка
   // проекта), а не словом человека, в процентах; рядом — счёт по путям. Закрытий «сделано» нет — «рано»
   "fact-done": `SELECT if(count() = 0, NULL, round(100 * countIf(way NOT IN ('human', 'none')) / count(), 1)) AS value, count() AS done,
@@ -87,5 +91,5 @@ export const MEASURES: Record<string, string> = {
   // Таких нет — 0
   "free-age": `SELECT if(count() = 0, 0, round(max(age) / 3600, 1)) AS value, argMax(ticket, age) AS ticket, count() AS free
     FROM (SELECT ticket, dateDiff('second', maxIf(at, kind IN ('post', 'give', 'gone')), now()) AS age FROM (${EVENTS}) GROUP BY ticket
-      HAVING argMax(state, at) = 'free' AND argMax(waits, at) = 0 AND argMax(board, at) = {board:String} AND countIf(kind IN ('post', 'give', 'gone')) > 0)`,
+      HAVING argMax(state, at) = 'free' AND ${LAST_WAITS} = 0 AND argMax(board, at) = {board:String} AND countIf(kind IN ('post', 'give', 'gone')) > 0)`,
 };
