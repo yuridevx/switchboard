@@ -9,6 +9,7 @@
 // Запись документа проекта будит роль, назвавшую это событие в будильниках (wake.work): тикета нет, побудка — запись её разговора.
 // Панель работы называет держателя и его тикет. Сессию держателя убирают — тикет снова свободен, в хронологии строка службы «держатель ушёл»:
 // мастерская узнаёт об этом из картины флота при чтении, срока нет.
+// Сессия вне ролей с делом убирает себя сама — отказ называет дело; отдала его со строкой — уходит после хода, дело свободно.
 // Определение мастерской — в репозитории кусочков коробки; папку проекта в нём называет запись проекта.
 import { BOARD, KIND, PROJECT, ROLE } from "../box/workshop.mjs";
 import { answerOf, check, Failed } from "./harness.mjs";
@@ -17,7 +18,7 @@ import { mark, say, tool, turn as script } from "./turn.mjs";
 await check(async (t) => {
   const { tag } = t;
   const since = Date.now();
-  let id, first, second, worker;
+  let id, first, second, worker, own;
 
   await t.step("определение мастерской применено; человек кладёт тикет на доску — он свободен", async () => {
     await t.must("workshop.apply", { project: PROJECT });
@@ -54,7 +55,8 @@ await check(async (t) => {
       });
       return n;
     };
-    const awaited = await post(`Кусок ${tag}`), own = await post(`Ждёт кусок ${tag}`);
+    const awaited = await post(`Кусок ${tag}`);
+    own = await post(`Ждёт кусок ${tag}`);
     const took = answerOf((await second.turn(script(tool("mcp__fleet__board_do", { do: "take", ticket: own, links: [awaited] }), say("взято")))).records, "board_do");
     if (took.refused) throw new Failed(`сессия вне ролей тикет не взяла: ${took.text.slice(0, 300)}`);
     await t.must("board.do", { do: "close", ticket: awaited, outcome: "false", line: "кусок снят" });
@@ -129,6 +131,21 @@ await check(async (t) => {
     const seen = (await t.must("panel.get", { project: PROJECT })).workers.filter((x) => x.callsign === first.callsign || x.tickets.some((y) => y.id === id));
     if (seen.length) throw new Failed(`панель ещё показывает ушедшую сессию или её тикет: ${JSON.stringify(seen)}`);
     return `${id} свободен · «${line[0].text}»`;
+  });
+
+  await t.step("сессия вне ролей с делом убирает себя — отказ называет дело, она жива; отдала его со строкой — ушла после хода, дело свободно, строка её цела", async () => {
+    const leave = tool("mcp__fleet__session_remove", { to: second.callsign, after_turn: true });
+    const refused = await second.refusal(leave);
+    if (!refused.includes("за тобой") || !refused.includes(own)) throw new Failed(`отказ не называет дело ${own}: ${refused.slice(0, 300)}`);
+    if (!(await second.row())) throw new Failed(`сессия ${second.callsign} убрана вопреки отказу`);
+    const line = `сдаю ${tag}`;
+    // конца хода проверка не ждёт: после него сессии уже нет
+    await second.send(script(tool("mcp__fleet__board_do", { do: "give", ticket: own, line }), leave, say("ухожу")));
+    await t.wait(`сессия ${second.callsign} убрана`, async () => !(await second.row()));
+    const got = (await t.must("board.get", { ticket: own })).ticket;
+    if (got.state !== "free" || got.holder) throw new Failed(`отданное дело не свободно: ${JSON.stringify({ state: got.state, holder: got.holder })}`);
+    if (!got.lines.some((l) => l.text.includes(line))) throw new Failed(`строки сессии в хронологии нет: ${JSON.stringify(got.lines.map((l) => l.text))}`);
+    return `отказ с делом ${own} · отдала и ушла · дело свободно`;
   });
 
   if (!t.lacks("clickhouse")) await t.step("событие «взял» стоит в истории флота: номер тикета, проект, доска и держатель", async () => {

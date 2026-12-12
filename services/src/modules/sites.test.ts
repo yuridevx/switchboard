@@ -124,6 +124,21 @@ describe("сайты: адрес", () => {
     expect(await put(s, { name: "x", address: "a.b" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
+  // чьё: слово владельца 12 дек. («да делай и в прод», дизайн «сдача и закрытие сессии»): страницы, чьи комментарии идут уходящей сессии
+  it("site.list называет сайты, чьи комментарии идут на адрес: выложившей сессии — пока исполнитель не назван; назван — ему", async () => {
+    const s = await fleet();
+    const list = async (to: string) => ((await s.ask("site.list", { to }, "klaptop")).result as { sites: { name: string }[] }).sites.map((x) => x.name);
+    await put(s, { name: "inbox" });
+    await put(s, { name: "report", feedback: "check" });
+    expect([await list(CS), await list("check"), await list("loner@laptop")]).toEqual([["inbox"], ["report"], []]);
+    // комментарии переведены на роль — за сессией сайта нет
+    await put(s, { name: "inbox", feedback: "check" });
+    expect([await list(CS), await list("check")]).toEqual([[], ["inbox", "report"]]);
+    // сайт документов проекта в остаток не идёт: исполнителя его комментариев сессия не переводит (найдено живой проверкой в коробке)
+    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: "a".repeat(64), size: 14, by: CS });
+    expect(await list(CS)).toEqual([]);
+  });
+
   // чьё: код — адрес документов проекта ведёт служба документов: выкладка папкой на имя с началом docs- не проходит
   it("имя docs-… занято документами проекта: sites.put — отказ taken, сайта под именем нет", async () => {
     const s = await fleet();

@@ -44,6 +44,10 @@ const ticketsAre = (s: Stand, ...ts: Array<{ id: string; state: string; session?
 /** Сессия поста — в проекте site: тикеты в работе у неё службы называют по проекту. */
 const post = (s: Stand, name: string) => {
   s.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }] });
+  // проект ведёт фабрика: мастерская о нём отвечает отказом, как настоящая
+  s.services.handlers["panel.get"] = () => {
+    throw new Refusal("factory", "проект site — фабрика: мастерская его не ведёт");
+  };
   return s.open(name, { project: "site" });
 };
 
@@ -334,6 +338,40 @@ describe("дать работу сессии", () => {
     expect((await remove("kid@laptop")).deny).toBeUndefined();
     ticketsAre(st, { id: "site-6", state: "done", session: "dev@laptop" });
     expect((await remove("dev@laptop")).deny).toBeUndefined();
+  });
+
+  // чьё: слово владельца 12 дек. («да делай и в прод», дизайн «сдача и закрытие сессии», секция «Сдача: за сессией не остаётся ничего») — эталоны 1 и 2
+  it("эталоны 1 и 2 · сессия вне ролей мастерской с остатком себя не убирает: отказ называет дело, дочернюю сессию и сайт; сдала всё — вызов идёт; работника роли правило не касается", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    ticketsAre(st);
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "workshop" }] });
+    const { proc } = await st.open("design", { project: "site" });
+    await st.open("probe", { project: "site", parent: "design@laptop" });
+    const job = { id: "site-w7", board: "code", title: "Обзор: куски у кодеров", state: "taken", holder: "design@laptop", since: 1, moved: 1, waits: [] };
+    let panel: unknown[] = [{ callsign: "design@laptop", state: "busy", tickets: [job] }], sites = [{ name: "design-page" }];
+    st.services.handlers["panel.get"] = () => ({ project: "site", workers: panel });
+    st.services.handlers["site.list"] = (f) => ({ sites: f.to === "design@laptop" ? sites : [] });
+    const remove = () => proc.point("PreToolUse", { tool_name: "mcp__fleet__session_remove", tool_input: { to: "design@laptop", after_turn: true } });
+    // эталон 1: держит дело — отказ называет его словами, сессия жива
+    const a = await remove();
+    expect(a.deny).toMatch(/^Сессия не убрана — за тобой: дело «Обзор: куски у кодеров» \(site-w7\) — отдай со строкой/);
+    expect(a.deny).toContain("сессия probe@laptop — убери (session_remove) или отпусти");
+    expect(a.deny).toContain("сайт design-page — переведи комментарии на роль проекта");
+    expect(lines(st).filter((l) => l.kind === "owes")).toHaveLength(1);
+    expect(st.kernel.sessions.has("design@laptop")).toBe(true);
+    // эталон 2: дело отдано, дочерняя сессия убрана, комментарии переведены — вызов идёт
+    [panel, sites] = [[], []];
+    await st.request("session.remove", { to: "probe@laptop" });
+    expect((await remove()).deny).toBeUndefined();
+    // работник роли с делом уходит по прежним правилам: его дела вернутся на доску сами
+    panel = [{ role: "designer", callsign: "design@laptop", state: "busy", tickets: [job] }];
+    expect((await remove()).deny).toBeUndefined();
+    // служба сайтов не ответила — остаток не сверен: отказ словом, сессия жива
+    panel = [];
+    st.services.handlers["site.list"] = () => {
+      throw new Refusal("offline", "службы не на связи");
+    };
+    expect((await remove()).deny).toMatch(/^Сессия не убрана: не удалось узнать, /);
   });
 
   // чьё: совет по выкладке прода 9 дек. — отказ служб в точке ядро пишет в журнал и пускает вызов: сессия ушла бы без сверки тикетов
