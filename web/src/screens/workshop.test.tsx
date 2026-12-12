@@ -94,7 +94,8 @@ describe("«Мастерская»", () => {
     await waitFor(() => expect(document.querySelector('[data-over="piles"]')).toBeTruthy());
     const piles = document.querySelector('[data-over="piles"]')!;
     expect([...piles.querySelectorAll("a[data-pile]")].map((x) => [x.getAttribute("data-pile"), x.textContent, x.getAttribute("href")])).toEqual([["ready", "2можно брать", "/factory/arena/boards"], ["work", "1в работе", "/factory/arena/boards"], ["wait", "3ждёт", "/factory/arena/boards"]]);
-    expect(piles.querySelector("[data-held]")!.textContent).toBe("67 %правок держат");
+    // числа книги приходят своим запросом позже досок: ждём сигнал — строку числа, а не время
+    await waitFor(() => expect(piles.querySelector("[data-held]")?.textContent).toBe("67 %правок держат"));
     expect(piles.querySelector("[data-kept]")!.textContent).toBe("4держат");
     expect(piles.querySelector("[data-failed]")!.textContent).toBe("2не держат");
     expect(piles.querySelector("[data-asking]")!.textContent).toBe("1ждут меру");
