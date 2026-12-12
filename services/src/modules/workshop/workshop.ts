@@ -825,7 +825,7 @@ on(CHECK, async (env, fleet, input, w) => {
       // тикет сменился, пока шла команда: следующий проход спросит снова
       if (!done!.length) continue;
       await said(w, fleet, trace);
-      await history(env, w, fleet, { msg: "ticket", kind: "close", who: WORKSHOP, text: fact, data: { ticket: id, project, board: t.board, state: "closed", by: WORKSHOP, outcome: "done", fact } });
+      await history(env, w, fleet, { msg: "ticket", kind: "close", who: WORKSHOP, text: fact, data: { ticket: id, project, board: t.board, state: "closed", by: WORKSHOP, outcome: "done", fact, check } });
       await toHolder(env, w, fleet, project, def, { holder: t.holder, source: "check", events: [`— твой ${id} «${t.title}» закрыт: ${OUTCOME.done} — ${fact}`], sessions, trace });
       await linked(env, w, fleet, project, def, { links: [id], text: `тикет ${id} «${cut(t.title, 60)}» закрыт: ${OUTCOME.done} — ${cut(fact)}`, source: "check", by: WORKSHOP, trace });
       continue;

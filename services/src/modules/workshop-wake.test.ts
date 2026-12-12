@@ -551,6 +551,9 @@ describe("мастерская: будильники роли", () => {
     await pass(75, "5 минут из 30\n");
     await pass(0, "0,95 → 0,40\n");
     expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done", fact: "проверка «беда держит» прошла: 0,95 → 0,40" });
+    // закрытие проходом называет проверку в истории флота: по этому полю мера «правки держат» отличает его от «сделано» держателя
+    const closes = s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"kind":"close"')).map((n) => JSON.parse((JSON.parse(String(n.init!.body)) as { data: string }).data) as Record<string, unknown>);
+    expect(closes).toEqual([expect.objectContaining({ ticket: id, outcome: "done", check: "held" })]);
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`${id} «Смертей у босса много» закрыт: сделано — проверка «беда держит» прошла`)] }]);
     expect(await pass(0, "")).toBe(0);
   });
