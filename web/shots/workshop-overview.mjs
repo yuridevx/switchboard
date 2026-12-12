@@ -37,6 +37,7 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
       check(blocks === "human main walls piles", `${tag}: блоки обзора — ${blocks}`);
       const wall = over.locator('[data-wall="crowd-deaths"]');
       check(/^ждёт меру «смертей в час после правки»/.test(await wall.locator("[data-pile]").textContent()), `${tag}: стена не называет, чего ждёт`);
+      check((await wall.locator("[data-round]").textContent()) === "круг 2", `${tag}: стена не называет круг`);
       check(/^crowd-owner: /.test(await wall.locator("[data-says]").textContent()), `${tag}: стена не называет держателя и его фразу`);
       const counts = await over.locator(".wpiles a[data-pile]").evaluateAll((xs) => xs.map((x) => x.textContent).join(" · "));
       check(counts === "2можно брать · 1в работе · 3ждёт", `${tag}: стопки обзора — ${counts}`);

@@ -74,13 +74,16 @@ describe("«Мастерская»", () => {
     const deaths = await wall("crowd-deaths");
     expect([...document.querySelectorAll('[data-over="walls"] [data-wall]')].map((x) => x.getAttribute("data-wall"))).toEqual(["crowd-deaths", "windows-play", "milestones"]);
     expect(deaths.getAttribute("href")).toBe("/factory/arena/t/arena-w60");
-    expect(deaths.querySelector(".wwall-h")!.textContent).toBe("Смертей в час, худшая зона✕ 8,6цель ≤ 7,7");
+    // круг — из чтения досок: сколько раз правка не удержала число; кругов не было — слова нет
+    expect(deaths.querySelector(".wwall-h")!.textContent).toBe("Смертей в час, худшая зона✕ 8,6цель ≤ 7,7круг 2");
+    expect(deaths.querySelector("[data-round]")!.textContent).toBe("круг 2");
     expect(deaths.querySelector("[data-pile]")!.getAttribute("data-pile")).toBe("wait");
     expect(deaths.querySelector("[data-pile]")!.textContent).toMatch(/^ждёт меру «смертей в час после правки» — рано: 12 минут из 30 · /);
     expect(deaths.querySelector("[data-says]")!.textContent).toMatch(/^crowd-owner: сверяю стаи Деревни Огама/);
     const free = await wall("windows-play");
     expect(free.querySelector("[data-pile]")!.textContent).toMatch(/^можно брать · никто не взял /);
     expect(free.querySelector("[data-says]")).toBeNull();
+    expect(free.querySelector("[data-round]")).toBeNull();
     // число в цели и число без тикета стеной не становятся
     expect(document.querySelector('[data-wall="crowd-attack"], [data-wall="door-stuck"]')).toBeNull();
   });
