@@ -110,7 +110,7 @@ describe("книга метрик", () => {
     // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — ложная тревога: тикет книги никто не брал и не трогал, число вернулось само
     expect(closed).toMatchObject({ state: "closed", outcome: "false" });
     expect(closed.fact).toBeUndefined();
-    expect(closed.lines.at(-1)).toMatchObject({ by: ".book", sys: true, text: "закрыл: ложная тревога — число вернулось само, тикет никто не брал — число в цели: 6 при цели ≤ 7.7 в час" });
+    expect(closed.lines.at(-1)).toMatchObject({ by: ".book", sys: true, text: "закрыл: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 6 при цели ≤ 7.7 в час" });
     expect(await number(s)).toEqual(expect.not.objectContaining({ out: true, ticket: expect.anything() }));
 
     // ушло снова: ключ закрытого свободен — второй тикет
@@ -406,6 +406,29 @@ describe("книга метрик: числа — условия побудки 
     expect(await ticket(s, "site-w1")).toMatchObject({ state: "closed", outcome: "done" });
   });
 
+  // чьё: слово владельца 12 дек. — «Тикет числа, который взяли и закрыли без единой строки, получает исход „ложная тревога“, как нетронутый»
+  it("тикет числа взят и без строк роли, число вернулось — «ложная тревога», держателя нет; со строкой роли — «сделано»", async () => {
+    const { s, base } = await shop();
+    s.state.sessions = [worker];
+    let value = 8.6;
+    base.answer = () => rows([value, 43, 5]);
+    await apply(s);
+    const t0 = Date.now() + STEP + 1000;
+    const round = async (n: number, id: string, work?: string) => {
+      value = 8.6;
+      await fire(s.env, s.fleet, outside(s), t0 + n * STEP);
+      expect(await s.ask("board.do", { do: "take", ticket: id }, "klaptop", "fight@laptop")).toMatchObject({ ok: true });
+      if (work) expect(await s.ask("board.do", { do: "add", ticket: id, line: work }, "klaptop", "fight@laptop")).toMatchObject({ ok: true });
+      value = 6;
+      await fire(s.env, s.fleet, outside(s), t0 + (n + 1) * STEP);
+      return ticket(s, id);
+    };
+    const idle = await round(0, "site-w1");
+    expect(idle).toMatchObject({ state: "closed", outcome: "false" });
+    expect([idle.holder, idle.fact]).toEqual([undefined, undefined]);
+    expect(await round(2, "site-w2", "поднял порог уворота")).toMatchObject({ state: "closed", outcome: "done" });
+  });
+
   it("тикет числа взят работником роли; число вернулось в цель — работника будит строка о закрытии с номером тикета, в истории флота побудка с источником book", async () => {
     const { s, base } = await shop();
     const CH = "https://ch.fleet:8443/";
@@ -420,7 +443,7 @@ describe("книга метрик: числа — условия побудки 
     wakes(s);
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
-    expect(wakes(s)).toEqual([{ to: "fight@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: сделано — число в цели: 6 при цели ≤ 7.7 в час"] }]);
+    expect(wakes(s)).toEqual([{ to: "fight@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 6 при цели ≤ 7.7 в час"] }]);
     const woke = s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"msg":"wake"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; session: string; text: string });
     expect(woke).toEqual([expect.objectContaining({ kind: "book", session: "fight@laptop", text: expect.stringContaining("site-w1") })]);
   });
@@ -439,7 +462,7 @@ describe("книга метрик: числа — условия побудки 
     wakes(s);
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
-    expect(wakes(s)).toEqual([{ to: "design@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: сделано — число в цели: 6 при цели ≤ 7.7 в час"] }]);
+    expect(wakes(s)).toEqual([{ to: "design@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 6 при цели ≤ 7.7 в час"] }]);
   });
 
   it("готовая мера по событиям тикетов: запрос — текст меры мастерской, параметры — флот, проект и params числа; неизвестное имя и параметры у команды — определение не принято", async () => {
