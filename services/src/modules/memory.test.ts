@@ -65,13 +65,12 @@ describe("память проекта: события из сигнала о к�
     expect(await tickets(asks)).toMatchObject([{ on: "card", key: "plan", by: AUTHOR }]);
   });
 
-  it("эталон 3 · сигнал с fixed — событие закрепления посту правила fixed: секция без проверки просит её написать; запись, закреплённая целиком, события не даёт", async () => {
+  it("эталон 3 · сигнал с fixed — событие закрепления посту правила fixed: секция без проверки просит её написать; запись, закреплённая целиком, названа тем же событием", async () => {
     const s = await fleet();
-    await pushed(s, { fixed: [MARK("color", "Цвет"), MARK("port", "Порт стенда", "check"), MARK("", "Запись целиком")], word: { who: YURI, words: "да" } });
+    await pushed(s, { fixed: [MARK("color", "Цвет"), MARK("port", "Порт стенда", "check"), MARK("", "План", "check")], word: { who: YURI, words: "да" } });
     const all = await tickets(s);
     expect(all).toMatchObject([{ on: "fixed", to: "lead", by: ".memory" }]);
-    expect((await one(s, all[0]!.id)).text).toContain("1. Цвет — написать проверку (файл site/memory/plan.md, секция color)\n2. Порт стенда (файл site/memory/plan.md, секция port)");
-    expect((await one(s, all[0]!.id)).text).not.toContain("Запись целиком");
+    expect((await one(s, all[0]!.id)).text).toContain("1. Цвет — написать проверку (файл site/memory/plan.md, секция color)\n2. Порт стенда (файл site/memory/plan.md, секция port)\n3. План (файл site/memory/plan.md, запись целиком)");
   });
 
   it("эталон 4 · сигнал с broken — событие «нарушено» тому же посту: что и где расходится — словами проверки", async () => {
@@ -122,10 +121,17 @@ describe("память проекта: события из сигнала о к�
     s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem, repo: REPO }));
     s.state.sessions = [{ ...session("lead@laptop"), serial: "s-00000000-0000-4000-8000-000000000001" }];
     expect(await s.ask("workshop.apply", { project: "site" })).toMatchObject({ ok: true });
-    expect(await pushed(s, { records: [RECORD], fixed: [MARK("color", "Цвет")], word: { who: YURI, words: "да" } })).toMatchObject({ ok: true });
-    const board = result<{ boards: WsBoard[] }>(await s.ask("board.get", { project: "site", board: "events" })).boards[0]!.tickets;
-    expect(board).toHaveLength(1);
-    expect(board[0]).toMatchObject({ key: "memory/fixed" });
+    // три закрепления одного коммита — секция без проверки, секция с проверкой и запись целиком — в одном тикете все три;
+    // людям — заголовок, суть и условие словами, файлы и секции — в части для машин (чьё: находка проверки памяти, тикет pmx6r0757-w187)
+    expect(await pushed(s, { records: [RECORD], fixed: [MARK("color", "Цвет"), MARK("port", "Порт стенда", "check"), MARK("", "План", "check")], word: { who: YURI, words: "да" } })).toMatchObject({ ok: true });
+    const open = result<{ boards: WsBoard[] }>(await s.ask("board.get", { project: "site", board: "events" })).boards[0]!.tickets;
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ key: "memory/fixed" });
+    const t = result<{ ticket: { title: string; gist: string; ready: string; machine: string } }>(await s.ask("board.get", { project: "site", ticket: open[0]!.id })).ticket;
+    expect(t.title).toBe("Закреплено в памяти: «Цвет» и ещё 2");
+    expect(t.gist).toBe("Словом человека в памяти проекта закреплено: «Цвет», «Порт стенда», запись «План» целиком.");
+    expect(t.ready).not.toBe("");
+    expect(t.machine).toBe("1. Цвет — написать проверку (файл site/memory/plan.md, секция color)\n2. Порт стенда (файл site/memory/plan.md, секция port)\n3. План (файл site/memory/plan.md, запись целиком)");
   });
 });
 

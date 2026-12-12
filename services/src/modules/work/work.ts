@@ -16,7 +16,7 @@ const NAME = "work";
 const shop = async (w: Pick<Outside, "platform">, fleet: string, project: string): Promise<boolean> => (await projects(w, fleet)).find((p) => p.id === project)?.system === "workshop";
 
 /** Событие службы на доску событий мастерской. Доски нет — строка журнала со словом и отказ no_rule дальше: служба читает его как «правила нет». */
-async function posted(env: Env, w: Outside, fleet: string, e: { project: string; to?: string; key: string; text: string; by: string; trace: string }): Promise<{ id: string; note: boolean }> {
+async function posted(env: Env, w: Outside, fleet: string, e: { project: string; to?: string; key: string; text: string; people?: workshop.People; by: string; trace: string }): Promise<{ id: string; note: boolean }> {
   try {
     return await workshop.serviceEvent(env, w, fleet, e);
   } catch (x) {
@@ -26,9 +26,10 @@ async function posted(env: Env, w: Outside, fleet: string, e: { project: string;
 }
 
 /** Событие службы проекту. У фабрики — событие правила входа rule (key — его ключ); у мастерской — тикет по ключу subject на доске
- *  событий. Ответ — номер тикета; note — событие легло в открытый тикет. Принять некому (правила нет, доска событий не названа) — отказ no_rule. */
-export async function event(env: Env, w: Outside, fleet: string, e: { project: string; rule: string; subject: string; key?: string; text: string; by: string; cause?: string; trace: string }): Promise<{ id: string; note: boolean }> {
-  if (await shop(w, fleet, e.project)) return posted(env, w, fleet, { project: e.project, key: e.subject, text: e.text, by: e.by, trace: e.trace });
+ *  событий: people — его часть для людей (у фабрики заголовок тикета даёт правило). Ответ — номер тикета; note — событие легло в открытый
+ *  тикет. Принять некому (правила нет, доска событий не названа) — отказ no_rule. */
+export async function event(env: Env, w: Outside, fleet: string, e: { project: string; rule: string; subject: string; key?: string; text: string; people?: workshop.People; by: string; cause?: string; trace: string }): Promise<{ id: string; note: boolean }> {
+  if (await shop(w, fleet, e.project)) return posted(env, w, fleet, { project: e.project, key: e.subject, text: e.text, people: e.people, by: e.by, trace: e.trace });
   return factory.event(env, w, fleet, { project: e.project, rule: e.rule, source: "name", key: e.key, text: e.text, by: e.by, cause: e.cause, trace: e.trace });
 }
 

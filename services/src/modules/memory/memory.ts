@@ -129,11 +129,20 @@ export const memory: Module = {
         await worked(env, w, fleet, { project, when: "doc", author: i.by, key: r.name, kind: r.kind, asks: i.asked.some((m) => m.path === r.path), text: `Запись памяти ${r.name}: файл ${r.path} репозитория ${i.repo}, коммит ${short(i.commit)}.`, trace });
       for (const s of sites) if (s.url) await worked(env, w, fleet, { project, when: "site", author: i.by, key: s.name, text: `Сайт ${s.name}: ${s.url} (коммит ${short(i.commit)})`, trace });
       // закреплённое, к которому жизнь ещё надо свести или которому нужна проверка, и названное нарушенным — событие проекту: кто
-      // сводит и к какому сроку — у правила fixed (у мастерской — доска событий). Принять некому — события нет
-      const fix = [...i.fixed.filter((m) => m.name).map((m) => ({ m, tail: m.held ? "" : " — написать проверку" })), ...i.broken.map((m) => ({ m, tail: ` — ${PART_WORD.bad}${m.broken.length ? `: ${m.broken.join("; ")}` : ""}` }))];
+      // сводит и к какому сроку — у правила fixed (у мастерской — доска событий). Запись, закреплённая целиком, — такой же предмет,
+      // имени секции у неё нет. Принять некому — события нет
+      const fix = [...i.fixed.map((m) => ({ m, tail: m.held ? "" : " — написать проверку" })), ...i.broken.map((m) => ({ m, tail: ` — ${PART_WORD.bad}${m.broken.length ? `: ${m.broken.join("; ")}` : ""}` }))];
       if (fix.length) {
+        // людям — имена закреплённого словами; файлы и секции — в части для машин
+        const names = (ms: { name: string; title: string }[]) => ms.map((m) => (m.name ? `«${m.title}»` : `запись «${m.title}» целиком`)).join(", ");
+        const head = i.fixed[0] ?? i.broken[0]!, more = fix.length - 1;
+        const people = {
+          title: `${i.fixed.length ? "Закреплено в памяти" : "Закреплённое нарушено"}: «${head.title}»${more ? ` и ещё ${more}` : ""}`,
+          gist: [...(i.fixed.length ? [`Словом человека в памяти проекта закреплено: ${names(i.fixed)}.`] : []), ...(i.broken.length ? [`Проверка назвала нарушенным: ${names(i.broken)}.`] : [])].join("\n"),
+          ready: "жизнь сведена к каждой закреплённой секции: у секции без проверки проверка написана, нарушенная снова держится",
+        };
         try {
-          const { id } = await event(env, w, fleet, { project, rule: MACHINE_RULES.fixed, subject: FIXED, by: FROM, cause: i.by, trace, text: fix.map(({ m, tail }, n) => `${n + 1}. ${m.title}${tail} (файл ${m.path}${m.name ? `, секция ${m.name}` : ""})`).join("\n") });
+          const { id } = await event(env, w, fleet, { project, rule: MACHINE_RULES.fixed, subject: FIXED, by: FROM, cause: i.by, trace, people, text: fix.map(({ m, tail }, n) => `${n + 1}. ${m.title}${tail} (файл ${m.path}${m.name ? `, секция ${m.name}` : ", запись целиком"})`).join("\n") });
           ctx.log.info("память: закреплённое ушло проекту событием", { project, ticket: id, fixed: i.fixed.length, broken: i.broken.length });
         } catch (e) {
           if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;
