@@ -1,0 +1,31 @@
+// Опыт на дев-флоте: правка настройки, которую процесс на ходу не берёт (папка), не даёт нового процесса; ключ ждёт в строке сессии;
+// остановка и запуск ожидание стирают. node probe-settings.ts
+import { httpTransport, newId } from "@sb/protocol";
+import { fleetEnv, pass } from "../../../../tools/dev.mjs";
+const t = httpTransport({ base: fleetEnv.SB2_BASE!, key: pass("test", "cli") });
+const call = async (type: string, body: Record<string, unknown>) => (await t.call({ ...body, type, id: newId("r"), trace: newId("t") })) as { ok: boolean; result?: any; error?: string; why?: string };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const name = `nonstop-set-${Date.now().toString(36)}`;
+const to = `${name}@dev-lin`;
+const row = async () => (await call("fleet.list", { q: name, full: true })).result?.sessions?.[0];
+const until = async (what: string, ok: (s: any) => boolean) => { for (let i = 0; i < 40; i++) { const s = await row(); if (s && ok(s)) return s; await sleep(1500); } throw new Error(`не дождался: ${what}`); };
+const launches = async () => ((await call("log.query", { session: to, msg: "launch", limit: 20 })).result?.lines ?? []).reverse().map((x: any) => `${x.text ?? "—"}/${x.data?.start}`);
+const o = await call("session.open", { to: "@dev-lin", mkdir: true, spec: { name, cwd: `/tmp/${name}`, key: "claude", model: "claude-haiku-5-5", parent: null, project: "live" }, prompt: "Ответь одним словом: готов." });
+console.log("open", o.ok, o.error ?? "", o.why ?? "");
+if (!o.ok) process.exit(1);
+await until("свободна после первого хода", (s) => s.state === "idle");
+const u = await call("session.update", { to, patch: { cwd: "/tmp" } });
+console.log("update cwd:", u.ok, JSON.stringify(u.result ?? u.why));
+await sleep(6000);
+let s = await row();
+console.log("после правки: state", s.state, "later", JSON.stringify(s.later ?? null), "cwd", s.cwd);
+await sleep(8000); // строки журнала доходят до истории пачками
+console.log("запуски после правки:", JSON.stringify(await launches()));
+const st = await call("session.stop", { to });
+await until("остановлена", (x) => x.state === "stopped");
+const sa = await call("session.start", { to });
+s = await until("свободна после запуска", (x) => x.state === "idle");
+console.log("stop", st.ok, "start", sa.ok, "→ later", JSON.stringify(s.later ?? null), "cwd", s.cwd);
+await sleep(8000);
+console.log("запуски в конце:", JSON.stringify(await launches()));
+console.log("remove", (await call("session.remove", { to })).ok);
