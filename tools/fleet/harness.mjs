@@ -270,7 +270,10 @@ export function kit(o) {
     for (;;) {
       const r = await call(type, fields);
       if (r.ok) return r.result;
-      const machine = r.error === "offline" && typeof fields?.to === "string" ? machineOf(fields.to) : null;
+      // «не на связи» — адресат запроса не получил: повтор ничего не задваивает. Тем же словом offline платформа отвечает запросу,
+      // который машина уже получила, а связь оборвалась до ответа («ушёл со связи», «подключился заново»): исполнен ли он, неизвестно —
+      // такой запрос обвязка не повторяет, отказ уходит шагу
+      const machine = r.error === "offline" && /не на связи$/.test(r.why ?? "") && typeof fields?.to === "string" ? machineOf(fields.to) : null;
       if (!machine) throw new Refused(typeof type === "string" ? type : type.name, r.error, r.why);
       // связь машины с флотом оборвалась: адресат запроса не получил. Машина переподключается сама — ждём её связь в картине флота
       // и шлём запрос заново; не вернулась — красный называет это ожидание

@@ -677,7 +677,7 @@ test("связь машины оборвалась: запрос к ней от�
   assert.equal(s.clock.now(), new FakeClock().now());
 });
 
-test("связь машины не вернулась: красный называет ожидание связи, а запрос ушёл один раз; отказ другим словом — красный сразу", async () => {
+test("связь машины не вернулась: красный называет ожидание связи, а запрос ушёл один раз; отказ другим словом и обрыв после отправки — красный сразу, без повтора", async () => {
   const s = stand();
   dropped(s);
   const code = await s.finish(s.t.run(async (t) => {
@@ -687,11 +687,15 @@ test("связь машины не вернулась: красный назыв
   assert.match(s.out.join(" | "), /ждал: Keeper машины m1 не на связи: связь в картине флота/);
   assert.equal(s.sent("shell.run").length, 1);
 
-  const other = stand();
-  other.transport.call = ((call) => async (f) => (f.type === "shell.run" ? { type: "reply", id: f.id, ok: false, error: "forbidden", why: "до машины вы не достаёте" } : call(f)))(other.transport.call);
-  assert.equal(await other.finish(other.t.run(async (t) => {
-    await t.step("скрипт на машине", () => t.shell("m1", { shell: "node", script: "1" }));
-  })), 1);
-  assert.match(other.out.join(" | "), /shell\.run: forbidden/);
-  assert.equal(other.clock.now(), new FakeClock().now());
+  // отказ другим словом и offline запросу, который машина уже получила (связь оборвалась до ответа): повтора нет — исполнен ли он, неизвестно
+  for (const [word, why, seen] of [["forbidden", "до машины вы не достаёте", /shell\.run: forbidden/], ["offline", "Keeper машины m1 ушёл со связи", /shell\.run: offline Keeper машины m1 ушёл со связи/], ["offline", "Keeper машины m1 подключился заново", /shell\.run: offline Keeper машины m1 подключился заново/]]) {
+    const other = stand();
+    other.transport.call = ((call) => async (f) => (f.type === "shell.run" ? (other.calls.push(f), { type: "reply", id: f.id, ok: false, error: word, why }) : call(f)))(other.transport.call);
+    assert.equal(await other.finish(other.t.run(async (t) => {
+      await t.step("скрипт на машине", () => t.shell("m1", { shell: "node", script: "1" }));
+    })), 1);
+    assert.match(other.out.join(" | "), seen);
+    assert.equal(other.sent("shell.run").length, 1);
+    assert.equal(other.clock.now(), new FakeClock().now());
+  }
 });
