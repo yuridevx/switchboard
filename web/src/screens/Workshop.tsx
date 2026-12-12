@@ -1,10 +1,10 @@
 // «Мастерская» — экран проекта, который ведёт мастерская: тикеты лежат на досках, работники берут их сами. Вкладки: «Доски» —
-// у доски свободные тикеты и взятые с держателем, справа — чем кончились закрытые; «Панель» — кто что делает сейчас: строка на работника,
+// у доски три стопки: можно брать, в работе, ждёт — у ждущего видно, чего и сколько; справа — чем кончились закрытые; «Панель» — кто что делает сейчас: строка на работника,
 // её целиком собирают службы в момент чтения — своей картины работников у страницы нет. Тикет — страница со своим адресом.
 // «Книга» — строка на число: значение и цель, кого число будит и открытый тикет о нём; «Устройство» — что настроено: проект, роли,
 // подключения к базам. Числа и подключения отдаёт книга, определение — мастерская; своей копии определения у страницы нет.
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
-// (срочные впереди, потом старшие) отдают службы; экран лишь ставит свободные перед взятыми и доску человека первой.
+// (срочные впереди, потом старшие) отдают службы; экран лишь раскладывает их по стопкам и ставит доску человека первой.
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
 import { bookGet, boardGet, CallError, goalUnit, HUMAN, panelGet, peopleList, termMs, workshopGet, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Text, Tooltip } from "@mantine/core";
@@ -28,33 +28,46 @@ const callName = (call: string) => (call.includes("@") ? call.slice(0, call.inde
 /** Держатель: сессия — ссылкой на её разговор, человек — словом. */
 const Holder = ({ who }: { who: string }) => (/^[^~@]+@/.test(who) ? <Link className="linkish mono" to={`/work/${who}`} data-holder>{callName(who)}</Link> : <span className="mono" data-holder>{who}</span>);
 
-/** Плашка тикета на доске — ссылка на его страницу: свободный — пунктиром, взятый — залитый и с держателем. */
+/** Стопка открытого тикета — одно правило доске и панели: есть открытое ожидание — «ждёт», взят он или нет; иначе взят — «в работе»;
+ *  иначе — «можно брать». Ожидания считают службы при чтении; своей картины ожиданий у страницы нет. */
+type Pile = "ready" | "work" | "wait";
+const PILES: Array<[Pile, string]> = [["ready", "можно брать"], ["work", "в работе"], ["wait", "ждёт"]];
+const pileOf = (t: WsRow): Pile => (t.waits?.length ? "wait" : t.state === "taken" ? "work" : "ready");
+/** Чего ждёт тикет — словами: первое ожидание и счёт остальных. */
+const waitWord = (waits: string[]) => `ждёт: ${waits[0]}${waits.length > 1 ? ` и ещё ${waits.length - 1}` : ""}`;
+
+/** Плашка тикета на доске — ссылка на его страницу: «можно брать» — пунктиром, «в работе» — залитая, «ждёт» — с тем, чего ждёт,
+ *  и сколько; держатель — у взятого, в какой бы стопке он ни лежал. */
 function Tile({ t, project, human }: { t: WsRow; project: string; human: boolean }) {
-  const free = t.state === "free";
+  const pile = pileOf(t);
   return (
-    <Link className={`ftile ${human ? "human" : free ? "ready" : "work"}`} to={ticketPath(project, t.id)} title={t.id} data-ticket={t.id} data-state={t.state}>
-      <span className="ftile-h"><span className={`lamp ${free ? "stopped" : "busy"}`} role="img" aria-label={free ? "свободен" : "взят"} /><span className="clamp2">{t.title}</span></span>
+    <Link className={`ftile ${human ? "human" : pile}`} to={ticketPath(project, t.id)} title={t.id} data-ticket={t.id} data-state={t.state} data-pile={pile}>
+      <span className="ftile-h"><span className={`lamp ${pile === "ready" ? "stopped" : pile === "work" ? "busy" : "waiting"}`} role="img" aria-label={PILES.find(([p]) => p === pile)![1]} /><span className="clamp2">{t.title}</span></span>
       {t.holder && <span className="fnote mono" data-holder>{callName(t.holder)}</span>}
       {t.urgent && <span className="chip warn" data-urgent>срочно</span>}
       {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
-      <span className="fwhen">{ago(t.moved)}</span>
+      {pile === "wait" ? <span className="fnote wwait" data-waits>{waitWord(t.waits!)} · {ago(t.moved)}</span> : <span className="fwhen">{ago(t.moved)}</span>}
     </Link>
   );
 }
 
 function Board({ b, def, project }: { b: WsBoard; def?: WorkshopDef; project: string }) {
-  const free = b.tickets.filter((t) => t.state === "free"), taken = b.tickets.filter((t) => t.state === "taken");
+  // порядок внутри стопки отдают службы: срочные, потом старшие; у ждущих выше то, что ждёт дольше
+  const piles = PILES.map(([pile, word]) => ({ pile, word, tickets: b.tickets.filter((t) => pileOf(t) === pile) }));
+  piles[2]!.tickets.sort((x, y) => x.moved - y.moved);
   const human = b.owner === HUMAN;
   const ended = OUTCOMES.filter((o) => b.closed[o]);
   return (
     <section className="wboard" data-board={b.name} aria-label={b.title}>
       <header className="wboard-h">
         <Tooltip label={`${b.about} · хозяин доски: ${human ? "вы" : def?.roles[b.owner]?.title ?? b.owner}`} events={TIP}><h2 tabIndex={0}>{b.title}</h2></Tooltip>
-        <span className="fnote">свободных {free.length} · взято {taken.length}</span>
+        <span className="fnote" data-piles>{piles.map((p) => `${p.word} ${p.tickets.length}`).join(" · ")}</span>
         <span className="grow" />
         {ended.length > 0 && <span className="fnote" data-closed>закрыто: {ended.map((o) => `${OUTCOME[o]} ${b.closed[o]}`).join(" · ")}</span>}
       </header>
-      <div className="wtiles">{[...free, ...taken].map((t) => <Tile key={t.id} t={t} project={project} human={human} />)}</div>
+      {piles.filter((p) => p.tickets.length).map((p) => (
+        <div key={p.pile} className="wtiles" role="group" aria-label={p.word} data-pile={p.pile}>{p.tickets.map((t) => <Tile key={t.id} t={t} project={project} human={human} />)}</div>
+      ))}
     </section>
   );
 }
@@ -76,7 +89,7 @@ function Panel({ workers, def, project }: { workers: PanelRow[]; def?: WorkshopD
             {w.tickets.map((t) => (
               <Fragment key={t.id}>
                 <Link className="chip mono" to={ticketPath(project, t.id)} title={t.title} data-ticket={t.id}>{t.id}</Link>
-                {t.waits.length > 0 && <span className="fnote" data-waits>ждёт: {t.waits.join(", ")}</span>}
+                {pileOf(t) === "wait" && <span className="fnote" data-waits>{waitWord(t.waits)}</span>}
               </Fragment>
             ))}
           </span>
