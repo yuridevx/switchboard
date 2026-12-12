@@ -89,6 +89,9 @@ const TOOLS_BYTES = 60_000;
 /** Сколько agy ждёт серверы инструментов при открытии разговора, мс (факт опыта 4 дек. 2026, agy 1.5.23): не дождался — открывает разговор без их
  *  инструментов, они доходят фоном; сигнала об этом в ACP нет. Вызов инструмента сервера до того agy отклоняет словами «unknown tool». */
 const SERVERS_MS = 5_000;
+/** Сколько байт ввода одного хода agy отдаёт модели (факт разговора пробы на проде 12 дек. 2026, agy 1.5.22): блоки prompt он склеивает в один
+ *  текст и оставляет первые 192 000 байт, конец молча заменяет строкой «<truncated N bytes>» — сигнала об этом в ACP нет. */
+const INPUT_BYTES = 192_000;
 /** Серверы инструментов в форме ACP: по HTTP — адрес и заголовки списком; по stdio — команда. */
 function serversOf(servers: Record<string, unknown>): unknown[] {
   return Object.entries(servers).flatMap(([name, v]): unknown[] => {
@@ -409,9 +412,13 @@ export function agyEngine(a: AgyOpts): Engine {
         // пустой ввод — не ход
         if (!said.length) return emit({ taken: [m.id] });
         // вложения — ресурсами в том же prompt, перед словами сообщения (историю agy читает так как прошлое — опыт 2 дек.)
-        const prompt = [...(m.carry ?? []).map((a) => ({ type: "resource", resource: { uri: `fleet://${a.name}`, mimeType: "text/plain", text: a.text } })), ...said];
+        const carried = (m.carry ?? []).map((a) => ({ type: "resource", resource: { uri: `fleet://${a.name}`, mimeType: "text/plain", text: a.text } }));
+        // ввод длиннее того, что agy отдаёт модели: конец он обрежет. Слова сообщения встают первыми — обрезан будет конец вложений, а не задача
+        const bytes = [...(m.carry ?? []).map((a) => a.text), ...said.map((b) => (b as { text?: string }).text ?? "")].reduce((n, t) => n + Buffer.byteLength(t), 0);
+        const cut = carried.length > 0 && bytes > INPUT_BYTES;
+        const prompt = cut ? [...said, ...carried] : [...carried, ...said];
         busy = true;
-        emit({ taken: [m.id], state: "busy", moved: true });
+        emit({ taken: [m.id], state: "busy", moved: true, ...(cut ? { lines: [{ level: "warn" as const, msg: "agy.input_cut", why: `ввод хода ${bytes} байт — больше ${INPUT_BYTES}, которые agy отдаёт модели: слова сообщения ушли первыми, конец вложений (${(m.carry ?? []).map((a) => a.name).join(", ")}) модель не увидит` }] } : {}) });
         conn.now("session/prompt", { sessionId: sid, prompt }, { done: (r) => finish(String(r?.stopReason ?? "error"), r?.usage), fail: (e) => finish("error", undefined, e.message) }, m.id);
       }
 
