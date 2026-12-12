@@ -113,8 +113,10 @@ export function workshopHandlers(c: MockCtx): H {
       "urgent-free": { title: "Срочные без хозяина на доске проблем", owner: "move-owner", from: "fleet", query: "numbers/urgent-free.sql", goal: "= 0", every: "15m" },
       "take-time": { title: "Свободен → взят, медиана", owner: "move-owner", from: "fleet", query: "numbers/take-time.sql", goal: "≤ 30 мин", every: "30m" },
       "route-xp": { title: "В акт 2 дошли", owner: "move-owner", from: "stats", query: "numbers/route-xp.sql", goal: "≥ 90 %", every: "1h" },
+      milestones: { title: "Вех на героя из 14", owner: "move-owner", from: "game", query: "numbers/milestones.sql", goal: "≥ 14", every: "1h", board: "perf" },
+      "fix-held": { title: "Правок, которые держат, за сутки", owner: "crowd-owner", measure: "fix-held", params: { hours: "24" }, goal: "≥ 0 %", every: "1h" },
     },
-    checks: {},
+    checks: { "crowd-deaths": { title: "смертей в час после правки", at: M, run: "node tools/numbers.mjs crowd-deaths-fix {id}", for: "2m", every: "10m" } },
     connections: {
       game: { kind: "clickhouse", url: "https://game.ch.example:8443", user: "falcon_r", key: "arena-game" },
       fleet: { kind: "clickhouse", url: "https://fleet.ch.example:8443", user: "arena_history", key: "arena-fleet" },
@@ -126,11 +128,11 @@ export function workshopHandlers(c: MockCtx): H {
   const SNAP: Record<string, { value: number; min: number; out?: true; ticket?: number; silent?: number }> = {
     "crowd-attack": { value: 71, min: 12 }, "crowd-deaths": { value: 8.6, min: 12, out: true, ticket: 60 }, "door-stuck": { value: 14, min: 12, out: true },
     "idle-share": { value: 9, min: 12 }, "windows-play": { value: 68, min: 42, out: true, ticket: 61 }, "urgent-free": { value: 1, min: 1, out: true },
-    "take-time": { value: 18, min: 12 }, "route-xp": { value: 70, min: 190, silent: 10 },
+    "take-time": { value: 18, min: 12 }, "route-xp": { value: 70, min: 190, silent: 10 }, milestones: { value: 6.2, min: 12, out: true, ticket: 61 }, "fix-held": { value: 67, min: 12 },
   };
   const WHY = "база не ответила за 30 с";
   /** как у служб: чего ждёт открытый тикет — его открытые ссылки, у взятого и у свободного */
-  const waits: Record<string, string[]> = { [`${WORKSHOP_PROJECT}-w52`]: ["example/arena#612"], [`${WORKSHOP_PROJECT}-w59`]: [`${WORKSHOP_PROJECT}-w57`, "number:chest-return"] };
+  const waits: Record<string, string[]> = { [`${WORKSHOP_PROJECT}-w52`]: ["example/arena#612"], [`${WORKSHOP_PROJECT}-w59`]: [`${WORKSHOP_PROJECT}-w57`, "number:chest-return"], [`${WORKSHOP_PROJECT}-w60`]: ["check:crowd-deaths — рано: 12 минут из 30"] };
   const row = ({ by: _b, gist: _g, ready: _r, lines: _l, fact: _f, machine: _m, links: _k, ...r }: WsTicket): WsRow => ({ ...r, ...(waits[r.id] ? { waits: waits[r.id] } : {}) });
   const shop = (project?: string) => {
     if (project !== WORKSHOP_PROJECT) throw new Refusal("factory", `проект ${project} — фабрика: мастерская его не ведёт`);
@@ -155,7 +157,7 @@ export function workshopHandlers(c: MockCtx): H {
         const s = SNAP[name]!, tk = tickets.find((y) => y.id === `${WORKSHOP_PROJECT}-w${s.ticket}`);
         return {
           name, title: x.title, owner: x.owner, goal: x.goal, every: x.every, ...(x.board ? { board: x.board } : {}), value: s.value, at: at(s.min), ...(s.out ? { out: true } : {}),
-          ...(s.silent ? { silent: { at: at(s.silent), why: WHY } } : {}), ...(tk ? { ticket: tk.id, ...(tk.holder ? { holder: tk.holder } : {}) } : {}),
+          ...(s.silent ? { silent: { at: at(s.silent), why: WHY } } : {}), ...(tk ? { ticket: tk.id, ...(tk.holder ? { holder: tk.holder } : {}) } : {}), ...(name === "milestones" ? { main: true } : {}),
         };
       });
       // как у служб: подключение ответило — самый свежий снимок его чисел; последняя мера по нему молчит — silent
