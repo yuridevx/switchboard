@@ -268,6 +268,20 @@ describe("квота Antigravity", () => {
     expect((await res).status).toBe(403);
   });
 
+  // чьё: устав — «годных нет — сессия ждёт сброса»; факт 12 дек. — служебные запросы запуска agy получали отказ, процесс выходил до готовности
+  it("годных аккаунтов нет: служебный запрос agy идёт закрытым до сброса аккаунтом и места сессии не трогает; вызов модели — отказ и ожидание", async () => {
+    const { s, host } = await model([rung(G, { pressure: 2, until: resets }, { kind: "gemini" })], [agy]);
+    const entry = (await host.call(proxySecret, { who: AGY_ENTRY })).secret;
+    const res = ask(s, entry, { body: "{}" }, `/agy/${S1}/v1internal:loadCodeAssist`);
+    const q = await reply(s, 0, 200, {}, '{"cloudaicompanionProject":"p"}');
+    expect([q.req.url, by(q), (await res).status]).toEqual(["/v1internal:loadCodeAssist", G, 200]);
+    expect(frames(host, "proxy.seat")).toEqual([]);
+    const body = JSON.stringify({ model: "gemini-3-pro", request: { contents: [{ role: "user", parts: [{ text: "привет" }] }] } });
+    expect((await ask(s, entry, { body }, `/agy/${S1}/v1internal:streamGenerateContent?alt=sse`)).status).toBe(403);
+    await until(() => frames(host, "proxy.seat").length === 1, "кадр места");
+    expect(frames(host, "proxy.seat")).toMatchObject([{ serial: S1, wait: resets }]);
+  });
+
   // чьё: устав — «Claude отказал вызову по лимиту — тот же вызов уходит на следующий аккаунт»; у Antigravity окно называет запрос квоты,
   // и следующий аккаунт выбирается после ответа службы о нём: сессия переведена, а не ушла одним вызовом к соседу
   it("отказ 429 посреди хода, есть второй аккаунт: вызов ждёт квоту и ответ службы, уходит на соседа, сессия переведена", async () => {
