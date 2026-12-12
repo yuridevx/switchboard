@@ -152,13 +152,20 @@ describe("отказы проверки записи", () => {
     expect(refused(put(free, [at(PLAN, file("Секции нет."))]))).toBe("принято");
   });
 
-  test("запись, закреплённая целиком: изменён текст или снята пометка — whole; описание и теги свободны; по слову — закреплена заново; новая запись с пометкой без слова — no_word (docs «целиком: изменённая страница — отказ whole»)", () => {
+  test("«чем держится» закреплённой секции — часть закреплённого: смена held без слова — fixed_changed, по слову — закреплена с новым (чьё: находка теста памяти 12 дек.)", () => {
+    const was = [at(PLAN, file(sec("🔒", "p1", "Удар", [P1], { props: "held=process" })))], now = [at(PLAN, file(sec("🔒", "p1", "Удар", [P1], { props: "held=code" })))];
+    expect(refused(put(was, now))).toBe("fixed_changed");
+    expect(ok(put(was, now, { word: WORD })).fixed).toEqual([{ path: PLAN, name: "p1", title: "Удар", held: "code" }]);
+  });
+
+  test("запись, закреплённая целиком: изменён текст или снята пометка — whole; описание — тоже (оно — строка индекса у всех сессий), теги свободны; по слову — закреплена заново; новая запись с пометкой без слова — no_word (docs «целиком: изменённая страница — отказ whole»)", () => {
     const rule = (body: string, h: Head = {}) => file(body, { name: "Правило ответа", whole: true, ...h });
     const was = [at("memory/rule.md", rule("Отвечай коротко."))];
     expect(refused(put(was, [at("memory/rule.md", rule("Отвечай длинно."))]))).toBe("whole");
     expect(refused(put(was, [at("memory/rule.md", rule("Отвечай коротко.", { whole: false }))]))).toBe("whole");
     expect(refused(put(was, []))).toBe("whole");
-    expect(refused(put(was, [at("memory/rule.md", rule("Отвечай  коротко.", { description: "Как отвечать человеку", tags: "чат" }))]))).toBe("принято");
+    expect(refused(put(was, [at("memory/rule.md", rule("Отвечай коротко.", { description: "Как отвечать человеку" }))]))).toBe("whole");
+    expect(refused(put(was, [at("memory/rule.md", rule("Отвечай  коротко.", { tags: "чат" }))]))).toBe("принято");
     expect(ok(put(was, [at("memory/rule.md", rule("Отвечай длинно."))], { word: WORD })).fixed).toEqual([{ path: "memory/rule.md", name: "", title: "Правило ответа" }]);
     expect(names(ok(put(was, [], { word: WORD })).dropped)).toEqual([""]);
     expect(refused(put([], was))).toBe("no_word");
