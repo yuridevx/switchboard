@@ -229,6 +229,27 @@ test("«память изменилась»: новая строка «нару�
 });
 
 // чьё: слово code-design-3 10 дек. (приёмка памяти 4б): кому скилы идут строками, тот узнаёт о новом и изменённом скиле строкой
+test("«память изменилась» держит копию читателя свежей: убранная запись, другая строка индекса и снятое закреплённое — строкой; правка текста при прежней строке индекса и чужие теги — молчит (чьё: находка теста памяти 12 дек.; правило «данные флота без слепков»)", () => {
+  const body = (now: Entry[], tags?: string[]) => memoryChanged({ was: FOLDER, now, ...(tags ? { tags } : {}) }).split("\n").slice(2, -2);
+  const other = FOLDER.find((r) => r.path !== "charter.md")!;
+  expect(body(FOLDER.filter((r) => r !== other))).toEqual([`- Запись убрана: ${other.path}`]);
+  const renamed = FOLDER.map((r) => (r === other ? { ...r, text: r.text.replace(/^description: .*$/m, "description: Другое описание") } : r));
+  expect(body(renamed)).toHaveLength(1);
+  expect(body(renamed)[0]).toContain(`- Строка записи в индексе изменена: ${other.path} — `);
+  expect(body(renamed)[0]).toContain(": Другое описание");
+  expect(body(FOLDER.map((r) => (r === other ? { ...r, text: `${r.text}\nЕщё строка текста.\n` } : r)))).toEqual([]);
+  const freed = FOLDER.map((r) => (r.path === "charter.md" ? { ...r, text: r.text.replace("## 🔒 Выкладка", "## Выкладка") } : r));
+  expect(body(freed)).toEqual(["- Закреплённое снято (запись charter.md): Выкладка — только через очередь"]);
+  expect(body(freed, ["ops"])).toEqual([]);
+});
+
+test("память целиком: заголовки внутри записи, закреплённой целиком, уходят глубже разделов сообщения — «## Индекс» остаётся разделом (чьё: находка теста памяти 12 дек.)", () => {
+  const rule: Entry = { path: "rule.md", text: "---\nname: Правило ответа\ndescription: Как отвечать\ntype: charter\ntags: [код]\nfixed: whole\n---\n\nОтвечай коротко.\n\n## Секция внутри\n\nИ по делу.\n" };
+  const text = memoryMessage({ project: "Маяк", dir: "/work/memory", writes: true, records: [rule] });
+  expect(text.split("\n").filter((l) => l.startsWith("## "))).toEqual(["## Как пользоваться", "## Закреплено", "## Индекс"]);
+  expect(text).toContain("#### Секция внутри");
+});
+
 test("«память изменилась» со списками скилов: новый скил и изменённый — строкой «имя — когда брать (файл путь)»; прежний — молчит; списков нет — о скилах ни слова", () => {
   const skill = (name: string, about: string, body = "Шаги.") => ({ path: `skills/${name}/SKILL.md`, text: `---\nname: ${name}\ndescription: ${about}\n---\n${body}\n` });
   const was = [skill("deploy", "Когда выкладываешь"), skill("report", "Когда пишешь итог")];
