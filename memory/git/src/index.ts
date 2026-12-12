@@ -266,12 +266,18 @@ export async function agreed(r: Repo, roots: string[], since: number, signal?: A
 /** Сведение копии стоит на паузе: git ждёт, пока из файлов уберут метки. */
 const paused = async (g: Run, dir: string) => existsSync(resolve(dir, (await g.ok(["rev-parse", "--git-path", "rebase-merge"])).out.trim()));
 const unmerged = async (g: Run) => names((await g.ok(["diff", "--name-only", "--diff-filter=U", "-z"])).out);
-const conflict = (files: string[]): Written<never> => ({ state: "conflict", files, why: `правки не свелись — в файлах остались метки несведённой правки (<<<<<<< и >>>>>>>): ${files.join(", ")}. Открой файл, оставь один текст из двух и убери метки` });
+const torn = (files: string[]) => `в файлах остались метки несведённой правки (<<<<<<< и >>>>>>>): ${files.join(", ")}. Открой файл, оставь один текст из двух и убери метки`;
+const conflict = (files: string[]): Written<never> => ({ state: "conflict", files, why: `правки не свелись — ${torn(files)}` });
 
-/** Сведение встало: на паузе — отказ со списком файлов, иначе это сбой git. */
+/** Сведение встало: на паузе — отказ со списком файлов, иначе это сбой git. Файл без меток среди несведённых — запись, которую одна
+ *  сторона убрала, а другая поправила: git оставил её в копии с правкой, и следующая запись возьмёт файл таким, каким его оставит автор. */
 async function stuck(g: Run, dir: string, op: string, out: string): Promise<Written<never>> {
   if (!(await paused(g, dir))) throw new GitError(op, out.trim());
-  return conflict(await unmerged(g));
+  const files = await unmerged(g), marked: string[] = [];
+  for (const path of files) if (MARKS.test(await readFile(join(dir, path), "utf8").catch(() => ""))) marked.push(path);
+  const gone = files.filter((f) => !marked.includes(f));
+  if (!gone.length) return conflict(files);
+  return { state: "conflict", files, why: [`правки не свелись — запись убрана одной стороной и поправлена другой: ${gone.join(", ")}. Файл оставлен в копии с правкой: убери его, если удаление в силе, или оставь`, ...(marked.length ? [torn(marked)] : [])].join("; ") };
 }
 
 /** Запись копии: коммит изменённого, сведение с веткой, судья, отправка. Отправку отклонила гонка — круг заново.
@@ -320,14 +326,18 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
 
 /** Получить чужие правки в клон и в копию. at — коммит ветки, который копия теперь несёт. Копия остаётся на прежнем (why — слова
  *  git), когда её сведение стоит на паузе или её неотправленные коммиты с веткой не сводятся: её доведёт следующая запись.
- *  Незаписанная правка в файлах копии — не сбой: сессия посреди шага, git под ней не сводит; копия ждёт записи шага без why. Замок, которого git не взял, — не это, а отказ GitError с его путём. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
+ *  Незаписанная правка в файлах копии — не сбой: сессия посреди шага, git под ней не сводит; копия ждёт записи шага без why. Так же ждёт копия, где убран файл, который ветка поправила. Замок, которого git не взял, — не это, а отказ GitError с его путём. fetched — ветку в клон вызывающий уже получил (fetch): копий у клона много, ветка одна. */
 export async function receive(c: Copy, signal?: AbortSignal, o: { fetched?: boolean } = {}): Promise<{ at: string; why?: string }> {
   const g = git(c, c.dir, signal, who(c.author));
   if (!o.fetched) await g.ok(["fetch", END, "origin", c.branch]);
   let why = "";
   if (!(await paused(g, c.dir))) {
     const ahead = (await g.ok(["rev-list", "--count", `${tip(c)}..HEAD`])).out.trim() !== "0";
-    const r = await g(ahead ? ["rebase", tip(c)] : ["merge", "--ff-only", tip(c)]);
+    // файл, убранный в копии и ещё не записанный, git правкой не считает и вернул бы его молча вместе с чужой правкой: такое удаление —
+    // правка шага, как текст, и копия ждёт его записи (сведение с коммитом удаления git без чистой копии не начнёт сам)
+    const gone = ahead ? [] : names((await g.ok(["ls-files", "-d", "-z", ...(whole(c.roots) ? [] : ["--", ...c.roots])])).out);
+    const waits = gone.length > 0 && names((await g.ok(["diff", "--name-only", "-z", "HEAD", tip(c), "--", ...gone])).out).length > 0;
+    const r = waits ? { code: 0, out: "" } : await g(ahead ? ["rebase", tip(c)] : ["merge", "--ff-only", tip(c)]);
     if (r.code !== 0) {
       why = r.out.trim();
       // git не взял замок — копия не при чём: это сбой git его словами, а не правки, которые не сводятся
