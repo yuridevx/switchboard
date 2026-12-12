@@ -2,7 +2,8 @@
 // он писать и принятое слово человека → принято или отказ с причиной словами, плюс замечания. Диска, сети и часов не знает;
 // кто такой автор и как сверено слово человека, решает тот, кто зовёт.
 // Замок: закреплённое (🔒 и запись с fixed: whole) меняет только слово человека. Сравниваются слова секции — подписи, пояснения
-// и текст без различий в пробелах: перерисовать рисунок, не меняя слов, автор может сам.
+// и текст без различий в пробелах: перерисовать рисунок, не меняя слов, автор может сам. В замок входят и «чем держится» секции,
+// и описание записи, закреплённой целиком: оно — её строка в индексе у всех сессий.
 import { layout } from "./layout.ts";
 import { type Entry, line } from "./message.ts";
 import { type Note, recordNotes } from "./notes.ts";
@@ -66,11 +67,12 @@ const key = (s: Section) => s.name || s.title;
 const say = (l: { path: string; s: Section }[]) => l.map((x) => `«${x.s.title}» (${x.path}${x.s.name ? `#${x.s.name}` : ""})`).join("; ");
 const refuse = (word: Refusal["word"], why: string): Verdict => ({ ok: false, refusal: { word, why } });
 
-/** Закреплённое записи по ключам: секции 🔒 — по имени; запись, закреплённая целиком, — одной частью. */
-function locks(text: string | undefined): Map<string, Section> {
+/** Закреплённое записи по ключам: секции 🔒 — по имени; запись, закреплённая целиком, — одной частью. lock — то, что меняет
+ *  только слово человека: слова и «чем держится» секции, у записи целиком — слова и описание из шапки. */
+function locks(text: string | undefined): Map<string, Section & { lock: string }> {
   if (text === undefined) return new Map();
-  const whole = parse(text).head?.whole;
-  return new Map(fixed(text).map((s) => [whole ? WHOLE : key(s), s]));
+  const head = parse(text).head;
+  return new Map(fixed(text).map((s) => [head?.whole ? WHOLE : key(s), { ...s, lock: `${words(s)}\n${head?.whole ? head.description : s.held}` }]));
 }
 
 export function check(w: Write): Verdict {
@@ -101,7 +103,7 @@ export function check(w: Write): Verdict {
     for (const [k, s] of a) {
       const next = b.get(k);
       if (!next) (k === WHOLE ? moved : lost).push({ path, s, k });
-      else if (words(next) !== words(s)) (k === WHOLE ? moved : changed).push({ path, s: next, k });
+      else if (next.lock !== s.lock) (k === WHOLE ? moved : changed).push({ path, s: next, k });
     }
     for (const [k, s] of b) {
       if (!a.has(k)) born.push({ path, s, k });
@@ -110,9 +112,9 @@ export function check(w: Write): Verdict {
     }
   }
   if (!w.word) {
-    if (moved.length) return refuse("whole", `запись закреплена целиком: ${moved.map((x) => x.path).join(", ")} — её слова меняет только человек. Верни текст; замену предложи отдельной записью — она будет ждать его слова`);
+    if (moved.length) return refuse("whole", `запись закреплена целиком: ${moved.map((x) => x.path).join(", ")} — её слова и описание меняет только человек. Верни текст; замену предложи отдельной записью — она будет ждать его слова`);
     if (lost.length) return refuse("fixed_missing", `в записи нет закреплённой секции: ${say(lost)}. Верни секцию со знаком 🔒 или предложи замену: новую секцию 🟡 с instead=имя`);
-    if (changed.length) return refuse("fixed_changed", `текст закреплённой секции изменён: ${say(changed)}. Верни текст (он в ветке) или предложи замену: новую секцию 🟡 с instead=${key(changed[0]!.s)}`);
+    if (changed.length) return refuse("fixed_changed", `закреплённая секция изменена — её текст или «чем держится» (held): ${say(changed)}. Верни как было (текст в ветке) или предложи замену: новую секцию 🟡 с instead=${key(changed[0]!.s)}`);
     if (born.length) return refuse("no_word", `секция помечена закреплённой (🔒) без слова человека: ${say(born)}. Закрепляет его слово: поставь знак 🟡 — секция будет ждать слова`);
   }
 

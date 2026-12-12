@@ -275,7 +275,7 @@ describe("судья записи: кто вправе писать и слов�
     a.edit("site/memory/ports.md", NEXT);
     await written(a, "refused");
     await until(() => a.letters().length === 1, "отказ у автора");
-    expect(a.letters()[0]).toContain("текст закреплённой секции изменён: «Порт стенда» (memory/ports.md#port)");
+    expect(a.letters()[0]).toContain("закреплённая секция изменена — её текст или «чем держится» (held): «Порт стенда» (memory/ports.md#port)");
     expect(inBranch("site/memory/ports.md")).toContain("порт 8799");
     // слово — инструментом: сообщение человека взято в этот ход, слова — из него самого
     expect(await st.request("memory.word", { to: a.cs }, a.cs)).toMatchObject({ ok: true, result: { who: "~yuri@example.com", words: WORDS } });
