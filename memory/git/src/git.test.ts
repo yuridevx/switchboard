@@ -374,6 +374,24 @@ it("запись без правок сети не трогает: одна ко
   expect(ops).toEqual(["git status", "git rev-parse", "git add", "git diff", "git commit", "git fetch", "git rebase", "git rev-parse", "git diff", "git ls-tree", "git cat-file", "git ls-tree", "git cat-file", "git push"]);
 });
 
+// чьё: сверка закреплённого 12 дек. — секция «очередь по силам человека»: «да» карточке из четырёх секций шло за один
+it("«закрепил за неделю» считает секции, а не коммиты: «да» записи с четырьмя ждущими секциями — 4; правка без слова и слово без закрепления счёт не меняют", async () => {
+  const since = Date.now() - 60_000, CARD = "memory/code/card.md";
+  const card = (sign: string, n = 4) => record("card", Array.from({ length: n }, (_, k) => `## ${sign} Шаг ${k + 1} {#s${k + 1}}\nтекст ${k + 1}\n`).join("\n"));
+  const word = { who: "~yuri@example.com", words: "да" };
+  const words = (paths: string[]) => message({ by: "site@laptop", paths, roots: a.roots, word });
+  put(a, CARD, card("🟡"));
+  expect((await write(a, { message: () => "предложение", judge: yes })).state).toBe("sent");
+  expect(await agreed(a, a.roots, since)).toBe(0);
+  put(a, CARD, card("🔒"));
+  expect((await write(a, { message: words, judge: yes })).state).toBe("sent");
+  expect(await agreed(a, a.roots, since)).toBe(4);
+  // новый коммит со словом трогает ту же запись, закреплённое прежнее: секции второй раз не считаются
+  put(a, CARD, card("🔒") + "\n## Заметки\nрабочее\n");
+  expect((await write(a, { message: words, judge: yes })).state).toBe("sent");
+  expect(await agreed(a, a.roots, since)).toBe(4);
+});
+
 it("коммит, который в ветку не ушёл, и новая правка идут одним коммитом с нынешними словами: слово человека — в истории ветки", async () => {
   const tip = remoteTip(), since = Date.now() - 60_000;
   put(a, NOTE, PORTS.replace("порт 8080", "порт 1"));
@@ -386,7 +404,8 @@ it("коммит, который в ветку не ушёл, и новая пр
   expect(sent).toMatchObject({ state: "sent", base: tip });
   expect(sh(remote, "log", "--format=%B", `${tip}..main`).trim()).toBe("site@laptop: ports\n\nСлово человека: ~yuri@example.com\n> Да, порт 1.\n> И закрепи.");
   expect(sh(remote, "rev-list", "--count", `${tip}..main`)).toBe("1");
-  expect(await agreed(a, a.roots, since)).toBe(1);
+  // слово принято, но закреплённых секций запись не несёт: человек ничего не закрепил
+  expect(await agreed(a, a.roots, since)).toBe(0);
   // слова коммита без слова человека: записи — именами, прочее — путём
   expect(message({ by: "b@laptop", paths: ["site/memory/code/ports.md", "site/sites/shop/index.html"], roots: ["fleet", "site"] })).toBe("b@laptop: ports, site/sites/shop/index.html");
 });
