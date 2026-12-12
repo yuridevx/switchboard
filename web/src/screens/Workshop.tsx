@@ -119,7 +119,8 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
   const saying = new Map(workers.filter((w) => w.callsign && w.now).map((w) => [w.callsign!, w.now!]));
   const main = numbers.find((n) => n.main);
   const walls = numbers.filter((n) => n.out && n.ticket && !late(n, now) && n !== main);
-  const held = numbers.find((n) => def?.numbers[n.name]?.measure === "fix-held" && n.value !== undefined);
+  const measured = (measure: string) => numbers.find((n) => def?.numbers[n.name]?.measure === measure && n.value !== undefined);
+  const held = measured("fix-held"), kept = measured("fix-kept"), failed = measured("fix-failed");
   const asking = work.filter((t) => t.waits?.some((w) => w.startsWith("check:"))).length;
   const piles = PILES.map(([pile, word]) => ({ pile, word, n: work.filter((t) => pileOf(t) === pile).length }));
   const kinds = new Map<string, number>();
@@ -129,7 +130,8 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
     const t = byId.get(n.ticket!), said = t?.holder ? saying.get(t.holder) : undefined, pile = t ? pileOf(t) : undefined;
     return (
       <Link key={n.name} className="wwall" to={ticketPath(project, n.ticket!)} data-wall={n.name}>
-        {!bare && <span className="wwall-h"><b>{n.title}</b><span className="why">✕ {valueWord(n)}</span><span className="fnote">цель {n.goal}</span></span>}
+        {!bare && <span className="wwall-h"><b>{n.title}</b><span className="why">✕ {valueWord(n)}</span><span className="fnote">цель {n.goal}</span>{t?.round ? <span className="fnote" data-round>круг {t.round}</span> : null}</span>}
+        {bare && t?.round ? <span className="fnote" data-round>круг {t.round}</span> : null}
         {t && <span className="fnote" data-pile={pile}>{pile === "wait" ? `ждёт ${waitHuman(t.waits![0]!, def)}${t.waits!.length > 1 ? ` и ещё ${t.waits!.length - 1}` : ""} · ${ago(t.moved)}` : pile === "work" ? `в работе · ${ago(t.moved)}` : `можно брать · никто не взял ${ago(t.moved)}`}</span>}
         {t?.holder && <span className="fnote" data-says><span className="mono">{callName(t.holder)}</span>{said ? `: ${said.text} · ${ago(said.at)}` : ""}</span>}
       </Link>
@@ -165,6 +167,8 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
         <div className="wpiles">
           {piles.map((p) => <Link key={p.pile} className={`wpile ${p.pile}`} to={path(project, "boards")} data-pile={p.pile}><b>{p.n}</b>{p.word}</Link>)}
           {held && <span className="wpile" data-held><b>{valueWord(held)}</b>правок держат</span>}
+          {kept && <span className="wpile" data-kept><b>{valueWord(kept)}</b>держат</span>}
+          {failed && <span className="wpile" data-failed><b>{valueWord(failed)}</b>не держат</span>}
           {asking > 0 && <span className="wpile wait" data-asking><b>{asking}</b>ждут меру</span>}
         </div>
         {kinds.size > 0 && <span className="fnote" data-kinds>ждут: {[...kinds].map(([k, n]) => `${k} ${n}`).join(" · ")}</span>}
