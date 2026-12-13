@@ -479,6 +479,8 @@ const EVENT = "event:";
 const withHuman = (x: Worker) => !!x.row?.spec?.human;
 /** Свободен — ход не идёт и человек с ним не работает: такого будят первым. */
 const free = (x: Worker) => x.row?.state === "idle" && !withHuman(x);
+/** Работника остановили: запускает его только просьба по имени. События роли и его тикетов его не будят — ждут его запуска. */
+const stopped = (x: Worker) => x.row?.state === "stopped";
 const alive = (x: Worker) => !!x.row && x.row.state !== "failed" && x.row.state !== "stopped";
 /** Кого будить событием роли: свободного; все заняты — первого живого без человека: побудка дождётся конца его хода; все живые с
  *  человеком — роль ждёт его слова; сессий нет — первого, чей позывной не занят чужой сессией: машина его откроет. */
@@ -760,10 +762,19 @@ async function tell(env: Env, w: Outside, fleet: string, project: string, def: W
   w.log.warn("сессия не разбужена: заявку на её строки трижды взяла соседняя побудка", { module: NAME, fleet, project, role: me.role, callsign: me.callsign, source: o.source });
   return { failed: "заявка занята" };
 }
+/** Событие ждёт роль: строкой до её ближайшей побудки с досками; отправки машине нет. */
+const hold = async (d: Db, role: string, events: string[]): Promise<void> =>
+  void (events.length && (await d.batch(events.map((text): Op => ["INSERT INTO pending (role, key, text) VALUES (?, ?, ?)", role, EVENT + newId("e"), text]))));
 /** Названному по имени — держателю тикета, просившей разбудить: занятому — только событие и строки его тикетов: новое на досках
- *  остаётся свободному работнику роли, отметка роли не двигается. */
-const named = (env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, me: Worker, o: { source: string; events: string[]; trace: string }): Promise<Roused> =>
-  tell(env, w, fleet, project, def, me, { ...o, boards: free(me) });
+ *  остаётся свободному работнику роли, отметка роли не двигается. Остановленному работнику роли машине ничего не уходит: событие ждёт
+ *  роль, строки его тикетов остаются для него новыми — их скажет первая побудка после его запуска. */
+async function named(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, me: Worker, o: { source: string; events: string[]; trace: string }): Promise<Roused> {
+  if (me.role && stopped(me)) {
+    await hold(db(env, fleet, project), me.role, o.events);
+    return { to: me.callsign };
+  }
+  return tell(env, w, fleet, project, def, me, { ...o, boards: free(me) });
+}
 /** Событие будит роль: работник — названный (стук себе) либо один свободный, из свободных — держащий меньше тикетов. */
 async function rouse(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, o: { source: string; events: string[]; to?: string; sessions: SessionRow[]; trace: string }): Promise<Roused> {
   const workers = workersOf(project, role, def.roles[role]!, o.sessions);
@@ -771,10 +782,10 @@ async function rouse(env: Env, w: Outside, fleet: string, project: string, def: 
   if (me) return named(env, w, fleet, project, def, me, o);
   const to = pick(await byLoad(db(env, fleet, project), workers));
   // все живые работники роли с человеком: побудки роли ждут его слова «дальше сама» — событие копится. Названного по имени — держателя тикета — это не касается
-  if (withHuman(to)) {
+  // выбран остановленный — живых работников у роли нет: событие ждёт запуска так же
+  if (withHuman(to) || stopped(to)) {
     // заняты все — событие ждёт, как ждёт конца хода: строкой роли до её ближайшей побудки после слов «дальше сама»; отправки машине нет
-    const d = db(env, fleet, project);
-    if (o.events.length) await d.batch(o.events.map((text): Op => ["INSERT INTO pending (role, key, text) VALUES (?, ?, ?)", role, EVENT + newId("e"), text]));
+    await hold(db(env, fleet, project), role, o.events);
     return { to: to.callsign };
   }
   return tell(env, w, fleet, project, def, to, { ...o, boards: true });
