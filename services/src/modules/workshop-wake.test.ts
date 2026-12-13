@@ -286,6 +286,32 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([]);
   });
 
+  // чьё: слово владельца 13 дек. («Мастерская будит сессии — это баг») и секция «Новый процесс — по просьбе или после смерти»
+  it("работников роли остановили: стук роли, самостук и строка тикета держателя машине не уходят и ждут; запущен — всё приходит ближайшим тактом", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const mine = await post(s, "coder@laptop", "Выстрелы в стену");
+    await act(s, "coder@laptop", { do: "take", ticket: mine });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    busy(s, "coder@laptop", "stopped");
+    busy(s, "coder-2@laptop", "stopped");
+    wakes(s);
+    expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).ok).toBe(true);
+    expect((await as(s, "coder@laptop", "role.knock", { role: "coder", to: "coder@laptop", text: "проверь замер" })).ok).toBe(true);
+    await act(s, "move-owner@laptop", { do: "add", ticket: mine, line: "повторилось у ворот" });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([]);
+    // держателя запустили по имени: ближайший такт несёт ему строку его тикета и оба ждавших события
+    busy(s, "coder@laptop", "idle");
+    await fire(s.env, s.fleet, outside(s), Date.now() + 3 * 30 * MIN + 1);
+    const after = wakes(s);
+    expect(after.map((x) => x.to)).toEqual(["coder@laptop"]);
+    const text = after[0]!.lines.join("\n");
+    expect(text).toContain("есть работа");
+    expect(text).toContain("проверь замер");
+    expect(text).toContain("повторилось у ворот");
+  });
+
   it("четыре источника будят работника: такт, адрес с секретом, запрос на слияние и стук — побудка одной формы; «сделано» держателя — с фактом «запрос слит»", async () => {
     const { s } = await shop();
     expect((await apply(s)).ok).toBe(true);

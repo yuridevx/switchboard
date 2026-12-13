@@ -856,4 +856,23 @@ describe("дать работу сессии", () => {
     expect(await wake("ghost")).toMatchObject({ ok: false, error: "no_session" });
     expect(st.kernel.sessions.has("ghost@laptop")).toBe(false);
   });
+
+  // чьё: слово владельца 13 дек. («Мастерская будит сессии — это баг») и секция «Новый процесс — по просьбе или после смерти»:
+  // остановили проект — 8 работников из 56 подняли побудки ролей
+  it("побудка с документом роли остановленному работнику: отказ stopped, он остаётся остановленным, процесса и ввода нет; запущенному по имени — ввод", async () => {
+    st = await stand({ modules: [chat(), work()] });
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "workshop" }] });
+    const spec = { name: "coder", cwd: join(st.dir, "site"), project: "site" };
+    const wake = () => st!.request("role.wake", { to: "@laptop", name: "coder", spec, text: "— новый на доске" }, ".workshop");
+    expect(await wake()).toMatchObject({ ok: true });
+    const p = st.proc("coder@laptop");
+    await until(() => p.inputs.length === 1, "побудка во вводе");
+    await st.turn("coder@laptop");
+    expect((await st.request("session.stop", { to: "coder@laptop" })).ok).toBe(true);
+    expect(await wake()).toMatchObject({ ok: false, error: "stopped", why: "coder@laptop остановлена: побудка её не поднимает" });
+    expect(st.kernel.sessions.get("coder@laptop")!.state).toBe("stopped");
+    expect((await st.request("session.start", { to: "coder@laptop" })).ok).toBe(true);
+    await until(() => st!.kernel.sessions.get("coder@laptop")!.state === "idle", "работник запущен по имени");
+    expect(await wake()).toMatchObject({ ok: true, result: { callsign: "coder@laptop" } });
+  });
 });
