@@ -312,6 +312,34 @@ describe("мастерская: будильники роли", () => {
     expect(text).toContain("повторилось у ворот");
   });
 
+  // чьё: находка совета о выкладке прода — именной стук остановленному работнику его коллеге не приходит
+  it("именной стук остановленному работнику: его не будит и коллеге по роли не приходит; запущен — приходит ему один раз", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const mine = await post(s, "coder@laptop", "Выстрелы в стену");
+    await act(s, "coder@laptop", { do: "take", ticket: mine });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 1);
+    busy(s, "coder@laptop", "stopped");
+    wakes(s);
+    // стук о тикете идёт его держателю по имени
+    expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", ticket: mine, text: "проверь замер" })).ok).toBe(true);
+    // коллега свободен: стук роли и такт его будят, чужого именного стука в его сводке нет
+    expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).ok).toBe(true);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    const before = wakes(s);
+    expect(before.length).toBeGreaterThan(0);
+    expect(before.every((x) => x.to === "coder-2@laptop")).toBe(true);
+    expect(before.flatMap((x) => x.lines).join("\n")).not.toContain("проверь замер");
+    // запущен: ближайший такт несёт стук ему — один раз
+    busy(s, "coder@laptop", "idle");
+    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    const after = wakes(s);
+    expect(after.map((x) => x.to)).toEqual(["coder@laptop"]);
+    expect(after[0]!.lines.join("\n")).toContain("проверь замер");
+    await fire(s.env, s.fleet, outside(s), Date.now() + 3 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([]);
+  });
+
   it("четыре источника будят работника: такт, адрес с секретом, запрос на слияние и стук — побудка одной формы; «сделано» держателя — с фактом «запрос слит»", async () => {
     const { s } = await shop();
     expect((await apply(s)).ok).toBe(true);
