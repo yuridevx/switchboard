@@ -50,6 +50,7 @@ const SAYS: Record<string, string> = Object.fromEntries(Object.entries({
   reach: ["reach.subscribe", "reach.remove", "reach.telegram"],
   sites: ["sites.put", "site.remove", "site.publish"],
   factory: ["ticket.new", "ticket.set", "factory.apply", "factory.pause"],
+  workshop: ["workshop.pause"],
 }).flatMap(([module, names]) => names.map((n) => [n, module])));
 
 export function createMock(o: MockOptions = {}) {

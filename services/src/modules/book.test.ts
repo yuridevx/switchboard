@@ -144,6 +144,24 @@ describe("книга метрик", () => {
     expect((await board(s)).tickets).toHaveLength(0);
   });
 
+  // чьё: слово владельца 15 дек. — пауза мастерской, как у фабрики: меры на паузе не идут
+  it("мастерская на паузе: проход числа тихий — ни запроса меры, ни снимка, ни тикета; пауза снята — следующий срок даёт снимок", async () => {
+    const { s, base } = await shop();
+    let asked = 0;
+    base.answer = () => (asked++, rows([8.6, 43, 5]));
+    await apply(s);
+    const t0 = Date.now() + STEP + 1000;
+    expect((await s.ask("workshop.pause", { project: "site", on: true })).ok).toBe(true);
+    expect(await fire(s.env, s.fleet, outside(s), t0)).toBe(1);
+    expect(asked).toBe(0);
+    expect((await number(s)).at).toBeUndefined();
+    expect((await board(s)).tickets).toHaveLength(0);
+    expect((await s.ask("workshop.pause", { project: "site", on: false })).ok).toBe(true);
+    expect(await fire(s.env, s.fleet, outside(s), t0 + STEP)).toBe(1);
+    expect(asked).toBe(1);
+    expect((await number(s)).value).toBe(8.6);
+  });
+
   it("тикет со ссылкой на число закрывает книга, когда число в цели; «0 из 0» — «рано», а не успех", async () => {
     const { s, base } = await shop();
     // мера не набрала фактов: строк нет

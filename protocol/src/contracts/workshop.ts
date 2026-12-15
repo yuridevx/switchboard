@@ -151,10 +151,18 @@ export const workshopApply = request("workshop.apply", {
 
 export const workshopGet = request("workshop.get", {
   owner: "workshop", target: "service", reads: true,
-  tool: "Определение мастерской проекта: роли с обязанностями и досками, доски с хозяевами, числа, подключения; откуда и когда применено. project — номер проекта (сессии не нужен). Отказы: no_workshop — определение не применено; factory — проект ведёт фабрика.",
+  tool: "Определение мастерской проекта: роли с обязанностями и досками, доски с хозяевами, числа, подключения; откуда и когда применено, paused — пауза. project — номер проекта (сессии не нужен). Отказы: no_workshop — определение не применено; factory — проект ведёт фабрика.",
   example: {},
   input: z.object({ project: z.string().optional() }),
-  output: z.object({ project: z.string(), repo: z.string(), commit: z.string(), at: z.number(), def: WorkshopDef }),
+  output: z.object({ project: z.string(), repo: z.string(), commit: z.string(), at: z.number(), paused: z.boolean(), def: WorkshopDef }),
+});
+
+export const workshopPause = request("workshop.pause", {
+  owner: "workshop", target: "service",
+  tool: "Пауза мастерской: никого не будят, числа и проверки стоят, события и стуки ждут; board_do — как обычно. Снятие говорит накопленное. on: true — пауза, false — снять.",
+  example: { on: true },
+  input: z.object({ project: z.string().optional(), on: z.boolean() }),
+  output: z.object({ paused: z.boolean() }),
 });
 
 export const boardGet = request("board.get", {

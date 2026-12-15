@@ -340,6 +340,46 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([]);
   });
 
+  // чьё: слово владельца 15 дек. — «остановить воркшоп работу на паузу как и со старой фабрикой»
+  it("пауза мастерской: стук, событие на адрес, строка тикета держателя и такт никого не будят, тикеты и строки на месте; снятие говорит накопленное один раз", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const mine = await post(s, "coder@laptop", "Выстрелы в стену");
+    await act(s, "coder@laptop", { do: "take", ticket: mine });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
+    wakes(s);
+    expect((await s.ask("workshop.pause", { project: "site", on: true })).result).toEqual({ paused: true });
+    expect(((await s.ask("workshop.get", { project: "site" })).result as { paused: boolean }).paused).toBe(true);
+    // стук роли и стук о тикете держателя приняты; событие на адрес ложится тикетом; строка — в тикет держателя; новое на доске
+    expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).ok).toBe(true);
+    expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", ticket: mine, text: "проверь замер" })).ok).toBe(true);
+    const alarm = ((await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json()) as { id: string }).id;
+    await act(s, "move-owner@laptop", { do: "add", ticket: mine, line: "повторилось у ворот" });
+    const fresh = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
+    expect(wakes(s)).toEqual([]);
+    expect((await ticket(s, alarm)).state).toBe("free");
+    expect((await ticket(s, mine)).lines.map((l) => l.text)).toContain("повторилось у ворот");
+    // доски на паузе работают руками как обычно
+    expect(refused(await act(s, "coder-2@laptop", { do: "take", ticket: fresh }))).toBe("ok");
+    expect(refused(await act(s, "coder-2@laptop", { do: "give", ticket: fresh, line: "не моё" }))).toBe("ok");
+    expect(wakes(s)).toEqual([]);
+    // повтор паузы ничего не меняет; снятие говорит накопленное
+    expect((await s.ask("workshop.pause", { project: "site", on: true })).result).toEqual({ paused: true });
+    expect((await s.ask("workshop.pause", { project: "site", on: false })).result).toEqual({ paused: false });
+    const after = wakes(s);
+    const text = after.flatMap((x) => x.lines).join("\n");
+    for (const word of ["есть работа", "проверь замер", "повторилось у ворот"]) expect(text.split(word).length - 1, word).toBe(1);
+    for (const word of ["ночная сборка упала", "Бот стоит у двери арены"]) expect(text, word).toContain(word);
+    expect(after.find((x) => x.lines.join("\n").includes("проверь замер"))!.to).toBe("coder@laptop");
+    // сказанное не повторяется: ни вторым снятием, ни следующим тактом
+    expect((await s.ask("workshop.pause", { project: "site", on: false })).result).toEqual({ paused: false });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 3 * 30 * MIN + 1);
+    expect(wakes(s).flatMap((x) => x.lines).join("\n")).not.toMatch(/есть работа|проверь замер|ночная сборка/);
+    expect(((await s.ask("workshop.get", { project: "site" })).result as { paused: boolean }).paused).toBe(false);
+  });
+
   it("четыре источника будят работника: такт, адрес с секретом, запрос на слияние и стук — побудка одной формы; «сделано» держателя — с фактом «запрос слит»", async () => {
     const { s } = await shop();
     expect((await apply(s)).ok).toBe(true);

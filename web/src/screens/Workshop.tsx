@@ -6,10 +6,11 @@
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
 // (срочные впереди, потом старшие) отдают службы; экран лишь раскладывает их по стопкам и ставит доску человека первой.
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
-import { bookGet, boardGet, CallError, goalUnit, HUMAN, panelGet, peopleList, pileOf, termMs, workshopGet, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
-import { Select, Text, Tooltip } from "@mantine/core";
+import { bookGet, boardGet, CallError, goalUnit, HUMAN, panelGet, peopleList, pileOf, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+import { Select, Switch, Text, Tooltip } from "@mantine/core";
 import { Fragment } from "react";
 import { Link, useNavigate, useParams } from "react-router";
+import { act } from "../api.ts";
 import { Failed, STATE_WORD, useCall, useShown } from "../common.tsx";
 import { ago, byDay, day, duration, hhmm } from "../lib/time.ts";
 import { RoutePage } from "../shell/Page.tsx";
@@ -297,7 +298,7 @@ export function Workshop({ project, tab: named, projects }: { project: string; t
   return (
     <div className="scroll">
       <div className="page factory workshop">
-        <header className="fhead">
+        <header className={`fhead${defRead.data?.paused ? " paused" : ""}`}>
           <h1>Мастерская</h1>
           {projects.length > 1
             ? <Select size="xs" w={172} aria-label="Проект" allowDeselect={false} data={projects.map((p) => ({ value: p, label: nameOf(p) }))} value={project} onChange={(v) => v && go(path(v))} />
@@ -305,6 +306,8 @@ export function Workshop({ project, tab: named, projects }: { project: string; t
           <nav className="subtabs ftabs" role="tablist" aria-label="Разделы мастерской">
             {TABS.map(([id, word]) => <Link key={id} role="tab" aria-selected={tab === id} to={path(project, id)}>{word}</Link>)}
           </nav>
+          <span className="grow" />
+          {defRead.data && <Switch label="Пауза" checked={defRead.data.paused} onChange={async (e) => { const on = e.currentTarget.checked; await act(workshopPause, { project, on }); }} />}
         </header>
         {noDef ? <Text className="muted" data-no-def>{NO_DEF}</Text> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : body()}
       </div>
