@@ -25,6 +25,7 @@ import * as github from "./github.mjs";
 import { killHolders, killTree } from "./holders.mjs";
 import { AGY_MODELS, MODELS, serve } from "./model.mjs";
 import * as telegram from "./telegram.mjs";
+import * as socks from "./socks.mjs";
 import * as book from "./book.mjs";
 import * as workshop from "./workshop.mjs";
 
@@ -96,17 +97,20 @@ async function teardown() {
   for (const m of [...MACHINES, SCRIPTS]) killHolders(path.join(state, m));
   for (const { child } of parts) if (child.exitCode === null) killTree(child.pid);
   model?.close();
+  socksApi?.close();
   githubApi?.close();
   if (shared) github.share(shared, false);
   telegramApi?.close();
 }
 
-let model, githubApi, telegramApi, human, shared;
+let model, socksApi, githubApi, telegramApi, human, shared;
 async function up() {
   buildPage(root);
   say("страница собрана");
-  const [pModel, pPlatform, pServices, iPlatform, iServices, pGithub, pTelegram] = await Promise.all([1, 2, 3, 4, 5, 6, 7].map(freePort));
+  const [pModel, pPlatform, pServices, iPlatform, iServices, pGithub, pTelegram, pSocks] = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(freePort));
   model = await serve(pModel, (line) => fs.appendFileSync(path.join(state, "model.log"), line + "\n"));
+  // статический прокси аккаунта: двойник SOCKS5, строка на соединение — в socks.log (tools/box/socks.mjs)
+  socksApi = await socks.serve(pSocks, (line) => fs.appendFileSync(path.join(state, "socks.log"), line + "\n"));
   const base = `http://127.0.0.1:${pServices}`, platform = `http://127.0.0.1:${pPlatform}`;
 
   // свой реестр wrangler: службы находят платформу этой коробки, а не соседней
@@ -206,7 +210,7 @@ async function up() {
 
 /** Команда в окружении коробки; код выхода — её. */
 const run = (dev) => new Promise((done) => {
-  const env = { ...process.env, SB2_DEV: dev, SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0] };
+  const env = { ...process.env, SB2_DEV: dev, SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0], SB2_SOCKS: socksApi.url, SB2_SOCKS_LOG: path.join(state, "socks.log") };
   delete env.SB2_ENV;
   const child = spawn(command[0], command.slice(1), { cwd: process.cwd(), stdio: "inherit", env, shell: win });
   child.on("error", (e) => (console.error(`команда не запустилась: ${e.message}`), done(1)));

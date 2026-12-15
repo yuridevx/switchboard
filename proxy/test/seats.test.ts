@@ -15,6 +15,25 @@ async function call(s: Stand, secret: string): Promise<string> {
 }
 
 describe("рассадка", () => {
+  // чьё: факт прода 14 дек. — роль ждала сброса, на машине открыли другую сессию: снимок назвал ждущей её прежний аккаунт, Host написал
+  // «Продолжай» за 10 минут до сброса, после сброса ход не начался — сессия молчала 36 часов
+  it("ждущая сброса сессия в ответе на снимок названа часом ожидания, без прежнего аккаунта; в час сброса посредник сажает её кадром", async () => {
+    const opens = T0 + HOUR;
+    const { s, host, secret } = await model([rung(A)]);
+    expect(await call(s, secret)).toBe(A);
+    fleetOf(s, [rung(A, { until: opens })]);
+    await changed(s, host, "keys");
+    expect((await ask(s, secret)).status).toBe(429);
+    await until(() => frames(host, "proxy.seat").some((f) => f.wait === opens), "место «ждёт»");
+    // Host шлёт снимок при любой перемене своих сессий — с местом, которое помнит сам
+    const again = await host.call(proxySessions, { sessions: [session(S1, "site@laptop", { seat: { account: A, at: T0 } })] });
+    expect(again.seats).toEqual([{ serial: S1, wait: opens }]);
+    const was = frames(host, "proxy.seat").length;
+    s.clock.advance(HOUR);
+    await until(() => frames(host, "proxy.seat").length > was, "место после ожидания");
+    expect(frames(host, "proxy.seat").at(-1)).toMatchObject({ serial: S1, account: A });
+  });
+
   it("новая сессия берёт верх лестницы: место уходит Host кадром, итог вызова называет аккаунт", async () => {
     const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
     expect(await call(s, secret)).toBe(B);

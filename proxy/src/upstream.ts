@@ -2,16 +2,28 @@
 // так прокси отдаёт его claude байт в байт; с decode — распаковано (перевод Muse читает поток сам). Fetch так не умеет: он сжимает и распаковывает сам.
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
+import tls from "node:tls";
 import zlib from "node:zlib";
 import { pipeline, type Readable, type Transform } from "node:stream";
+import { proxyWord, tunnel } from "./socks.ts";
 
 /** Тишина провайдера дольше этого — запрос оборван: столько же ждёт ответа сам claude (API_TIMEOUT_MS по умолчанию). */
 export const IDLE_MS = 600_000;
 
 type Scheme = "http:" | "https:";
-const make = (scheme: Scheme, proxy?: string) => new (scheme === "http:" ? http : https).Agent({ keepAlive: true, ...(proxy ? { proxyEnv: { HTTP_PROXY: proxy, HTTPS_PROXY: proxy } } : {}) });
-/** Соединения с провайдером: напрямую — одни на схему; через прокси — свои у каждого адреса прокси. Ход через прокси — встроенный в Node (proxyEnv):
- *  https идёт туннелем CONNECT, и заголовки запроса провайдер получает теми же. Обхода напрямую у соединения с прокси нет. */
+/** Соединения через прокси аккаунта: сокет даёт рукопожатие SOCKS5, у https поверх него — TLS до провайдера. Обхода напрямую у них нет. */
+function make(scheme: Scheme, proxy?: string): http.Agent {
+  const a = scheme === "http:" ? new http.Agent({ keepAlive: true }) : new https.Agent({ keepAlive: true });
+  if (proxy) {
+    a.createConnection = (o, cb) => {
+      const host = String(o.host), name = (o as tls.ConnectionOptions).servername ?? host;
+      tunnel(proxy, host, Number(o.port)).then((sock) => cb!(null, scheme === "https:" ? tls.connect({ ...(o as tls.ConnectionOptions), socket: sock, servername: name }) : sock), (e: Error) => cb!(e, undefined as never));
+      return undefined;
+    };
+  }
+  return a;
+}
+/** Соединения с провайдером: напрямую — одни на схему; через прокси — свои у каждого адреса прокси. */
 const agents = new Map<string, http.Agent>();
 function agentOf(scheme: Scheme, proxy?: string): http.Agent {
   const key = `${scheme} ${proxy ?? ""}`;
@@ -19,8 +31,6 @@ function agentOf(scheme: Scheme, proxy?: string): http.Agent {
   if (!a) agents.set(key, (a = make(scheme, proxy)));
   return a;
 }
-/** Прокси словами журнала: хост и порт, без имени и пароля. */
-const proxyWord = (proxy: string) => new URL(proxy).host;
 
 export type Upstream = { status: number; headers: IncomingMessage["headers"]; body: Readable };
 

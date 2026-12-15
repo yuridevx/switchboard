@@ -71,7 +71,7 @@ describe("движок agy", () => {
     const proxyAt = st!.proxy.door;
     expect(agy.command).toBe(AGY_BIN);
     expect(agy.args).toEqual(["acp", "--disable-telemetry", "--gemini-dir", join(st!.home, "agy"), "--dangerously-skip-permissions", "--cloud_code_endpoint", `${proxyAt}/agy/${s.rec.serial}`]);
-    expect(agy.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("1");
+    expect(agy.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
     expect(agy.requests.map((r) => r.method)).toEqual(["initialize", "session/new", "session/set_model"]);
     const opened = agy.of("session/new")[0];
     expect(opened.cwd).toBe(s.rec.cwd);

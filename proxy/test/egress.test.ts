@@ -1,6 +1,8 @@
 // Статический прокси аккаунта: всё, что посредник шлёт провайдеру токеном аккаунта, идёт через прокси этого аккаунта и никак иначе.
 // Источник свойств — слово владельца 15 дек.: «статические прокси ИП (например ипроял для каждого аккаунта)».
-// Прокси стенда — поддельный сервер: провайдер стенда говорит по http, и запрос приходит на прокси с полным адресом провайдера.
+// Прокси стенда — поддельный сервер SOCKS5 (слово владельца 15 дек.: «прокси сокс5»): он записывает, кто и куда просил соединить, и соединяет
+// не с названным адресом, а со своим сервером «за прокси» — так вызов, ушедший через прокси, у провайдера стенда не появляется.
+import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGY } from "@sb/protocol";
 import { fakeServer, T0, until, type Seen } from "../stand/index.ts";
@@ -11,18 +13,47 @@ const open: Array<{ close(): void }> = [];
 afterEach(() => {
   for (const p of open.splice(0)) p.close();
 });
-/** Поддельный прокси: адрес с именем и паролем, как его записывает человек. */
+/** Просьба соединить, дошедшая до прокси: имя и пароль входа, названный адрес. */
+type Asked = { user: string; pass: string; to: string };
+/** Поддельный прокси SOCKS5: url — адрес с именем и паролем, как его записывает человек; asked — просьбы соединить; seen — запросы за прокси. */
 async function proxy() {
-  const p = await fakeServer();
+  const behind = await fakeServer(), to = new URL(behind.base);
+  const asked: Asked[] = [];
+  const server = net.createServer((sock) => {
+    const take = (n: number) =>
+      new Promise<Buffer>((ok) => {
+        const read = () => {
+          const b = sock.read(n) as Buffer | null;
+          if (b) (sock.off("readable", read), ok(b));
+        };
+        sock.on("readable", read);
+        read();
+      });
+    void (async () => {
+      await take((await take(2))[1]!);
+      sock.write(Buffer.from([5, 2]));
+      const user = (await take((await take(2))[1]!)).toString(), pass = (await take((await take(1))[0]!)).toString();
+      sock.write(Buffer.from([1, 0]));
+      const name = (await take((await take(5))[4]!)).toString(), port = (await take(2)).readUInt16BE(0);
+      asked.push({ user, pass, to: `${name}:${port}` });
+      const up = net.connect(Number(to.port), to.hostname, () => (sock.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])), sock.pipe(up), up.pipe(sock)));
+      up.on("error", () => sock.destroy());
+      sock.on("error", () => up.destroy());
+    })();
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const host = `127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+  const p = { url: `socks5://user:pass@${host}`, host, asked, seen: behind.seen, close: () => (server.close(), behind.close()) };
   open.push(p);
-  return { ...p, url: p.base.replace("http://", "http://user:pass@"), host: new URL(p.base).host };
+  return p;
 }
-/** Запрос номер n, дошедший до прокси. */
-const via = (p: { seen: Seen[] }, n = 0): Promise<Seen> => until(() => p.seen[n], `запрос ${n + 1} у прокси`);
-const BASIC = `Basic ${Buffer.from("user:pass").toString("base64")}`;
+/** Запрос номер n, дошедший до сервера за прокси. */
+const via = (p: { seen: Seen[] }, n = 0): Promise<Seen> => until(() => p.seen[n], `запрос ${n + 1} за прокси`);
+/** Что прокси должен услышать о вызове к провайдеру стенда. */
+const hop = (s: { provider: { base: string } }): Asked => ({ user: "user", pass: "pass", to: new URL(s.provider.base).host });
 
 describe("статический прокси аккаунта", () => {
-  it("вызов модели аккаунтом с прокси приходит на его прокси — с именем и паролем прокси и токеном аккаунта; напрямую к провайдеру — 0", async () => {
+  it("вызов модели аккаунтом с прокси идёт через его прокси SOCKS5 — с именем и паролем прокси, с именем хоста провайдера и токеном аккаунта; напрямую к провайдеру — 0", async () => {
     const { s, secret } = await model([rung(A)]);
     const p = await proxy();
     s.fleet.values[A]!.proxy = p.url;
@@ -30,7 +61,8 @@ describe("статический прокси аккаунта", () => {
     const q = await via(p);
     q.res.writeHead(200, { "content-type": "application/json" }).end('{"type":"message"}');
     expect((await res).status).toBe(200);
-    expect([q.req.url, q.req.headers["proxy-authorization"], by(q)]).toEqual([`${s.provider.base}/v1/messages`, BASIC, A]);
+    // прокси получает имя хоста провайдера как есть: адрес узнаёт он
+    expect([p.asked, q.req.url, by(q)]).toEqual([[hop(s)], "/v1/messages", A]);
     expect(s.provider.seen).toHaveLength(0);
   });
 
@@ -47,7 +79,7 @@ describe("статический прокси аккаунта", () => {
     qb.res.writeHead(503, { "content-type": "application/json" }).end('{"error":{"message":"down"}}');
     await Promise.all([one, two]);
     // вызов аккаунта ChatGPT идёт переводом — и тоже через прокси своего аккаунта
-    expect([by(qa), qb.req.url, qb.req.headers.authorization]).toEqual([A, `${s.provider.base}/responses`, `Bearer tok:${B}:AAAA`]);
+    expect([by(qa), qb.req.url, qb.req.headers.authorization]).toEqual([A, "/responses", `Bearer tok:${B}:AAAA`]);
     expect([pa.seen.length, pb.seen.length, s.provider.seen.length]).toEqual([1, 1, 0]);
   });
 
@@ -75,7 +107,7 @@ describe("статический прокси аккаунта", () => {
     const q = await via(p);
     q.res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ groups: [{ buckets: [{ bucketId: "gemini-weekly", remainingFraction: 0.75 }] }] }));
     await until(() => asked(s, "keys.limits").length === 1, "окна квоты сообщены");
-    expect([q.req.url, q.req.headers["proxy-authorization"], by(q)]).toEqual([`${s.provider.base}/v1internal:retrieveUserQuotaSummary`, BASIC, G]);
+    expect([p.asked, q.req.url, by(q)]).toEqual([[hop(s)], "/v1internal:retrieveUserQuotaSummary", G]);
     expect(asked(s, "keys.limits")[0]!.input).toMatchObject({ name: G, limits: [{ name: "gemini-weekly", used: 0.25 }] });
     expect(s.provider.seen).toHaveLength(0);
   });

@@ -380,6 +380,60 @@ describe("мастерская: будильники роли", () => {
     expect(((await s.ask("workshop.get", { project: "site" })).result as { paused: boolean }).paused).toBe(false);
   });
 
+  // чьё: находки совета о выкладке паузы на прод (15 дек.) — три места, где на паузе уходила побудка или терялось событие
+  it("пауза: отложенный стук себе от работника, чью сессию убрали, никого не будит и не открывает; снятие говорит его роли один раз", async () => {
+    const { s } = await shop();
+    await apply(s);
+    expect((await as(s, "coder@laptop", "role.knock", { text: "проверь замер", in: "20m" })).ok).toBe(true);
+    // работника убрали: в картине флота его сессии нет; срок стука приходит на паузе
+    s.state.sessions = s.state.sessions.filter((r) => r.callsign !== "coder@laptop");
+    wakes(s);
+    expect((await s.ask("workshop.pause", { project: "site", on: true })).result).toEqual({ paused: true });
+    await fire(s.env, s.fleet, outside(s), Date.now() + 21 * MIN);
+    expect(wakes(s)).toEqual([]);
+    expect((await s.ask("workshop.pause", { project: "site", on: false })).result).toEqual({ paused: false });
+    const text = wakes(s).flatMap((x) => x.lines).join("\n");
+    expect(text.split("проверь замер").length - 1).toBe(1);
+  });
+
+  it("пауза встала посреди такта: начатый такт побудок не доделывает, несказанное говорит снятие", async () => {
+    const { s } = await shop();
+    await apply(s);
+    await fire(s.env, s.fleet, outside(s), Date.now() + 1);
+    wakes(s);
+    // два новых тикета — такт будит двух кодеров по очереди; пауза встаёт, когда ушла первая побудка
+    await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    await post(s, "move-owner@laptop", "Выстрелы в стену");
+    const answer = s.state.answer;
+    s.state.answer = ((f: Frame) => (f.type !== "role.wake" ? answer(f) : records(s.env, s.fleet, "workshop", [], "site").run("INSERT INTO paused (one, at, by) VALUES (1, ?, ?) ON CONFLICT DO NOTHING", Date.now(), HUMAN).then(() => answer(f)))) as never;
+    await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
+    s.state.answer = answer;
+    expect(wakes(s).map((x) => x.to)).toEqual(["coder@laptop"]);
+    // второй кодер своё слышит после снятия
+    expect((await s.ask("workshop.pause", { project: "site", on: false })).result).toEqual({ paused: false });
+    const after = wakes(s);
+    expect(after.map((x) => x.to)).toEqual(["coder-2@laptop"]);
+    expect(after[0]!.lines.join("\n")).toContain("Выстрелы в стену");
+  });
+
+  it("применение определения на паузе не стирает принятые стуки: снятие их говорит; события роли, убранной из определения, сняты", async () => {
+    const { s, file } = await shop();
+    await apply(s);
+    wakes(s);
+    expect((await s.ask("workshop.pause", { project: "site", on: true })).result).toEqual({ paused: true });
+    expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).ok).toBe(true);
+    expect((await as(s, "coder@laptop", "role.knock", { role: "move-owner", text: "разбери доску" })).ok).toBe(true);
+    // правка определения: роль хозяина доски убрана, доска переходит кодерам
+    const { "move-owner": _gone, ...roles } = DEF.roles;
+    Object.assign(file, { text: JSON.stringify({ ...DEF, roles, boards: { ...DEF.boards, problems: { ...DEF.boards.problems, owner: "coder" } } }), sha: "c2" });
+    expect((await apply(s)).ok).toBe(true);
+    wakes(s);
+    expect((await s.ask("workshop.pause", { project: "site", on: false })).result).toEqual({ paused: false });
+    const text = wakes(s).flatMap((x) => x.lines).join("\n");
+    expect(text.split("есть работа").length - 1).toBe(1);
+    expect(text).not.toContain("разбери доску");
+  });
+
   it("четыре источника будят работника: такт, адрес с секретом, запрос на слияние и стук — побудка одной формы; «сделано» держателя — с фактом «запрос слит»", async () => {
     const { s } = await shop();
     expect((await apply(s)).ok).toBe(true);
