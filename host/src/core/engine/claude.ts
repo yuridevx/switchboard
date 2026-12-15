@@ -46,6 +46,11 @@ function rewindPoint(all: Said[], at: string | undefined): Cut {
   return { gone: said.slice(i).filter((m) => m.type !== "system").length, ...(kept ? { kept } : {}), ...(text ? { text } : {}) };
 }
 
+/** Имя модели для процесса Claude Code: окно больше обычного — с суффиксом «[1m]», с ним процесс считает окно контекста в миллион
+ *  токенов; каталог окна не назвал — имя как есть. Знак — Claude Code: другим харнесам имя идёт без него. */
+const WIDE = "[1m]", NAME_WINDOW = 200_000;
+export const procModel = (model: string, window?: number): string => ((window ?? 0) > NAME_WINDOW && !model.endsWith(WIDE) ? model + WIDE : model);
+
 /** Перезапуск — просьба ядру Host: движок её не исполняет. */
 const RESTART = "перезапуск ведёт ядро Host";
 /** Claude Code умеет все действия над разговором и все настройки, кроме перезапуска. */
@@ -238,7 +243,7 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     // своего входа у процесса нет: вместо токена — секрет сессии, настоящий ключ ставит посредник машины
     env: { ...o.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ANTHROPIC_BASE_URL: o.proxy, CLAUDE_CODE_OAUTH_TOKEN: o.secrets[o.serial] },
     mcpServers: o.servers,
-    ...(o.model ? { model: o.model } : {}),
+    ...(o.model ? { model: procModel(o.model, o.window) } : {}),
     systemPrompt: { type: "preset", preset: "claude_code", ...(o.append ? { append: o.append } : {}) },
     pathToClaudeCodeExecutable: bin,
     canUseTool: decide,
@@ -440,8 +445,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         },
         call(name, args) {
           if (name === "renameSession") return q.renameSession(args[0], current);
-          // второй аргумент смены модели — сигнал её хозяина: он движку agy, в SDK не идёт
-          if (name === "setModel") return q.setModel(args[0]);
+          // второй аргумент смены модели — сигнал её хозяина: он движку agy, в SDK не идёт; третий — окно модели
+          if (name === "setModel") return q.setModel(procModel(String(args[0]), args[2] as number | undefined));
           return q[name](...args);
         },
         async act(method, args) {
