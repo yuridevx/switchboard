@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as model, MODEL_MODULE } from "../src/modules/model/model.ts";
-import { capOf, procModel } from "../src/modules/model/pair.ts";
+import { procModel } from "../src/core/engine/claude.ts";
+import { capOf } from "../src/modules/model/pair.ts";
 import { FakeProxy, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -267,7 +268,7 @@ describe("смена и посредник", () => {
 describe("окно, имена и сверка", () => {
   // эталон 10 — чьё: факт опыта 17 нояб. — окно процесса по имени 200 К, с «[1m]» 1 М, предел 500 000 дал 500 000; слово пользователя — «правильный размер контекста и сжатия»
   it("10 · окно каталога 200 К — имя как есть; от миллиона — имя с «[1m]»; иное — имя и предел при запуске", () => {
-    const of = (window?: number) => [procModel({ model: "m", window }), capOf({ window })];
+    const of = (window?: number) => [procModel("m", window), capOf({ window })];
     expect(of(200_000)).toEqual(["m", undefined]);
     expect(of(1_000_000)).toEqual(["m[1m]", undefined]);
     expect(of(1_048_576)).toEqual(["m[1m]", undefined]);

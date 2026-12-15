@@ -429,6 +429,8 @@ describe("движок agy", () => {
     agy.holdModel = true;
     const asked = st!.request("session.update", { to: CS, patch: { model: LOW } }, PULT);
     await until(() => agy.of("session/set_model").length === 2 && st!.clock.pending().includes(30_000), "смена модели ждёт процесс");
+    // имя модели agy получает как в каталоге и при широком окне: суффикс «[1m]» — знак Claude Code, его ставит только его движок
+    expect(agy.of("session/set_model")[1]).toEqual({ sessionId: agy.sid, modelId: LOW });
     st!.clock.advance(30_000);
     expect(await asked).toMatchObject({ ok: false, error: "model_refused" });
     agy.releaseModel();
