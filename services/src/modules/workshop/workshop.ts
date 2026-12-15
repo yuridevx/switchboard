@@ -520,9 +520,10 @@ async function digest(d: Db, project: string, def: WorkshopDef, me: Worker, boar
         serial, mine.line, now.line, me.callsign, NEWS_MAX + 1,
       )).map((l) => `— твой ${idOf(project, l.n)} «${l.title}»: ${l.by} — ${cut(l.text)}`)
     : [];
-  const waits = boards ? await d.all<{ key: string; text: string }>("SELECT key, text FROM pending WHERE role = ? ORDER BY key", role) : [];
+  // ждущие строки роли — с досками; ждущие события самого работника (пришли по имени, пока он был остановлен) — любой его побудке
+  const waits = await d.all<{ role: string; key: string; text: string }>("SELECT role, key, text FROM pending WHERE role = ? OR role = ? ORDER BY key", boards ? role : "", serial ?? "");
   const numbers = waits.map((p) => p.text), held = waits.filter((p) => p.key.startsWith(EVENT)).length;
-  const marks = waits.map((p): Op => ["DELETE FROM pending WHERE role = ? AND key = ? AND text = ?", role, p.key, p.text]);
+  const marks = waits.map((p): Op => ["DELETE FROM pending WHERE role = ? AND key = ? AND text = ?", p.role, p.key, p.text]);
   if (!boards || !r?.boards.length) return { board: [], own: more(own), numbers, marks, held, claim: { who: me.callsign, was: mine, now: { line: now.line, ticket: boards ? now.ticket : mine.ticket } }, fresh: 0 };
   const claim: Claim = { who: me.callsign, was: mine, now };
   // список — одним параметром: у базы предел связанных параметров на запрос
@@ -762,15 +763,16 @@ async function tell(env: Env, w: Outside, fleet: string, project: string, def: W
   w.log.warn("сессия не разбужена: заявку на её строки трижды взяла соседняя побудка", { module: NAME, fleet, project, role: me.role, callsign: me.callsign, source: o.source });
   return { failed: "заявка занята" };
 }
-/** Событие ждёт роль: строкой до её ближайшей побудки с досками; отправки машине нет. */
-const hold = async (d: Db, role: string, events: string[]): Promise<void> =>
-  void (events.length && (await d.batch(events.map((text): Op => ["INSERT INTO pending (role, key, text) VALUES (?, ?, ?)", role, EVENT + newId("e"), text]))));
+/** Событие ждёт: whose — роль (строкой до её ближайшей побудки с досками) либо номер сессии работника, названного по имени (до его
+ *  ближайшей побудки: коллеге по роли чужой стук не приходит); отправки машине нет. */
+const hold = async (d: Db, whose: string, events: string[]): Promise<void> =>
+  void (events.length && (await d.batch(events.map((text): Op => ["INSERT INTO pending (role, key, text) VALUES (?, ?, ?)", whose, EVENT + newId("e"), text]))));
 /** Названному по имени — держателю тикета, просившей разбудить: занятому — только событие и строки его тикетов: новое на досках
  *  остаётся свободному работнику роли, отметка роли не двигается. Остановленному работнику роли машине ничего не уходит: событие ждёт
- *  роль, строки его тикетов остаются для него новыми — их скажет первая побудка после его запуска. */
+ *  его самого, строки его тикетов остаются для него новыми — их скажет первая побудка после его запуска. */
 async function named(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, me: Worker, o: { source: string; events: string[]; trace: string }): Promise<Roused> {
   if (me.role && stopped(me)) {
-    await hold(db(env, fleet, project), me.role, o.events);
+    await hold(db(env, fleet, project), me.row!.serial!, o.events);
     return { to: me.callsign };
   }
   return tell(env, w, fleet, project, def, me, { ...o, boards: free(me) });
@@ -838,7 +840,10 @@ on(TICK, async (env, fleet, input, w) => {
   if (!def?.roles[role]) return w.log.warn("роли такта нет в определении мастерской", { module: NAME, fleet, project, role });
   const d = db(env, fleet, project), trace = newId("t");
   let told = 0;
-  for (const me of (await byLoad(d, workersOf(project, role, def.roles[role], await crew(env, w, fleet, project, trace)))).filter(free)) {
+  const sessions = await crew(env, w, fleet, project, trace);
+  // сессию убрали — события, ждавшие её по имени, сняты: адресата нет
+  await d.run("DELETE FROM pending WHERE role LIKE 's-%' AND role NOT IN (SELECT value FROM json_each(?))", JSON.stringify(sessions.map((x) => x.serial)));
+  for (const me of (await byLoad(d, workersOf(project, role, def.roles[role], sessions))).filter(free)) {
     const all = await digest(d, project, def, me, true);
     const news = !told || all.fresh > told || all.held ? all : await digest(d, project, def, me, false);
     const idle = me.row?.serial ? await stalled(d, project, def, me.row.serial) : { lines: [], marks: [] };
