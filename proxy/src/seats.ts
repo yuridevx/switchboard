@@ -127,14 +127,16 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
 
   return {
     /** Снимок живых сессий Host. Место из снимка берётся только для сессии, о которой посредник ничего не знает: своё свежее место он им не затирает.
-     *  Ответ — места всех сессий снимка. */
+     *  Ответ — места всех сессий снимка: аккаунт посаженной либо час ожидания ждущей. */
     snapshot(sessions: ProxySession[]): ProxySeat[] {
       const live = new Set(sessions.map((s) => s.serial));
       for (const serial of all.keys()) if (!live.has(serial)) all.delete(serial);
       for (const s of sessions) if (s.seat && !all.has(s.serial)) all.set(s.serial, { account: s.seat.account, at: s.seat.at });
       return sessions.map((s) => {
         const seat = all.get(s.serial);
-        return { serial: s.serial, ...(seat?.account ? { account: seat.account } : {}), ...(seat?.waiting && seat.wait ? { wait: seat.wait } : {}) };
+        // форма места — как у кадра: ждущая сессия названа часом ожидания, без прежнего аккаунта. С аккаунтом Host счёл бы её посаженной
+        // и написал прерванному ходу «Продолжай» до сброса — а кадр о конце ожидания его уже не повторил бы
+        return { serial: s.serial, ...(seat?.waiting ? (seat.wait ? { wait: seat.wait } : {}) : seat?.account ? { account: seat.account } : {}) };
       });
     },
     decide: (s: ProxySession, skipped: Set<string>, ladder: Ladder) => decide(s, skipped, ladder)!,
