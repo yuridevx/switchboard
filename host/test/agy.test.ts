@@ -82,6 +82,9 @@ describe("движок agy", () => {
       headers: [{ name: "Authorization", value: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` }, { name: "x-sb-tools-budget", value: "60000" }],
     });
     expect(opened._meta.antigravity.systemPrompt.append).toContain(CS);
+    // чьё: факт — журнал изменений agy 1.5.26 и коробка 15 дек. 2026 на 1.5.31: без списка серверов agy грузит их инструменты лениво, и модель
+    // их по имени не видит («unknown tool»); названные серверы объявляются сразу
+    expect(opened._meta.antigravity.eagerMcpServers).toEqual(opened.mcpServers.map((x: { name: string }) => x.name));
     expect(agy.of("session/set_model")).toEqual([{ sessionId: agy.sid, modelId: NEON }]);
     expect(agy.sid).not.toBe("");
     expect(s.rec.sessionId).toBe(agy.sid);
