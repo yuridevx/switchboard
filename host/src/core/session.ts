@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { attached, holdSent, Refusal, TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, SessionApi, Store } from "./contract.ts";
-import { formed, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Step, type Tuning, type Wire } from "./engine/engine.ts";
+import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Step, type Tuning, type Wire } from "./engine/engine.ts";
 import type { Exit, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
 import { CURSOR, KEEP, type After, type CoreRecord, type Cursor, type Kept, type Waiting } from "./store.ts";
@@ -95,6 +95,17 @@ export class OpenFailed extends Refusal {
   constructor(why: string, session: Session) {
     super("open_failed", why);
     this.session = session;
+  }
+}
+
+/** Харнес этого не умеет: отказ со словами причины — одно место на все движки. Причину называет запись движка (Engine.able) либо он сам
+ *  на ходу (Unable): метод по имени, функция, пропавшая из его программы. */
+const unable = (why: string) => new Refusal("not_supported", why);
+async function able<T>(run: () => Promise<T> | T): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    throw e instanceof Unable ? unable(e.message) : e;
   }
 }
 
@@ -987,22 +998,26 @@ export class Session {
     const { sessionId: id, cwd: dir } = this.rec;
     const wire = this.run?.wire;
     // заголовок живого разговора ставит процесс; остальные вопросы о разговоре процесса не требуют
-    if (name === "renameSession" && wire) return wire.call(name, args);
-    return this.engine.ask(name, id, dir, args, this.rec.upto) ?? (wire ? wire.call(name, args) : Promise.reject(new Error("процесс сессии не запущен")));
+    if (name === "renameSession" && wire) return able(() => wire.call(name, args));
+    return this.engine.ask(name, id, dir, args, this.rec.upto) ?? (wire ? able(() => wire.call(name, args)) : Promise.reject(new Error("процесс сессии не запущен")));
   }
 
   /** Действие над разговором: ответ действия договора session.call — по форме метода, её держит движок. Сжатие и очистку харнес исполняет
    *  вводом (Engine.order): он встаёт в очередь ввода сессии и процесса не ждёт — перезапуск процесса его не теряет. args[0] — когда:
    *  не назван — compact за идущим ходом, clear сейчас. Остальное исполняет живой процесс. */
   async act(method: CallMethod, args: unknown[]): Promise<unknown> {
-    if (method !== "compact" && method !== "clear") return this.run?.wire.act(method, args) ?? Promise.reject(new Error("процесс сессии не запущен"));
+    const can = this.engine.able.acts[method];
+    if (can !== true) throw unable(can);
+    if (method !== "compact" && method !== "clear") return this.run ? able(() => this.run!.wire.act(method, args)) : Promise.reject(new Error("процесс сессии не запущен"));
     this.input(this.engine.order(method), { priority: whenOf(args[0], method === "compact" ? "next" : "now") });
     return method === "compact" ? formed(method, {}) : undefined;
   }
 
   /** Правка режима и настроек живому процессу: false — вступит в силу только с новым процессом. */
-  tune(t: Tuning): Promise<boolean> {
-    return this.run ? this.run.wire.tune(t) : Promise.resolve(true);
+  async tune(t: Tuning): Promise<boolean> {
+    const no = (Object.keys(t) as (keyof Tuning)[]).filter((k) => t[k] !== undefined).map((k) => this.engine.able.tunes[k]).filter((can) => can !== true);
+    if (no.length) throw unable(no.join("; "));
+    return this.run ? this.run.wire.tune(t) : true;
   }
 
   get live(): boolean {

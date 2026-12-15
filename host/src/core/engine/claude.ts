@@ -8,7 +8,7 @@ import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../con
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
-import { formed, lineOwners, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate, isKept, type Kept as Translated } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
@@ -45,6 +45,17 @@ function rewindPoint(all: Said[], at: string | undefined): Cut {
   const text = at ? textOf(said[i]!) : "";
   return { gone: said.slice(i).filter((m) => m.type !== "system").length, ...(kept ? { kept } : {}), ...(text ? { text } : {}) };
 }
+
+/** Перезапуск — просьба ядру Host: движок её не исполняет. */
+const RESTART = "перезапуск ведёт ядро Host";
+/** Claude Code умеет все действия над разговором и все настройки, кроме перезапуска. */
+const ABLE: Able = {
+  acts: {
+    interrupt: true, compact: true, clear: true, reload: true, restart: RESTART, restoreFiles: true, mcpToggle: true, mcpReconnect: true, tasks: true, taskStop: true,
+    contextUsage: true, mcpStatus: true, permissionRules: true, hooks: true, agents: true, commands: true, status: true, taskOutput: true, sideQuestion: true, mcpAuthenticate: true,
+  },
+  tunes: { mode: true, effort: true, fast: true, style: true, thinking: true },
+};
 
 /** Действие договора session.call → метод query() и ответ SDK в форме договора. reload — последовательность: её ведёт сам вход act.
  *  Ответ читается осторожно (?.): чего в нём нет, называет сверка с формой — именем поля. */
@@ -242,6 +253,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     version,
     copies: true,
     steps: true,
+    able: ABLE,
 
     // до первого запуска: харнес не стирает разговоры по возрасту
     async open() {
@@ -434,11 +446,11 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         },
         async act(method, args) {
           const run = (name: string, ...a: unknown[]) => {
-            if (typeof q[name] !== "function") throw new Refusal("not_supported", `Claude не умеет ${name}`);
+            if (typeof q[name] !== "function") throw new Unable(`Claude не умеет ${name}`);
             return q[name](...a);
           };
-          // перезапуск — просьба ядру Host, до движка она не доходит
-          if (method === "restart") throw new Refusal("not_supported", "перезапуск ведёт ядро Host");
+          // перезапуск — просьба ядру Host, до движка она не доходит (ABLE)
+          if (method === "restart") throw new Unable(RESTART);
           if (method === "reload") {
             // скилы и агенты с диска, затем внешние серверы плагинов: перечитывание запущенные серверы не трогает
             const { mcpServers = [] } = ((await run("reloadPlugins")) ?? {}) as { mcpServers?: Array<{ name: string; status: string }> };
