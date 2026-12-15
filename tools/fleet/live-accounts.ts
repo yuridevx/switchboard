@@ -7,6 +7,8 @@
 // SB2_PART=provider [SB2_PROVIDER_KEY=имя] node tools/fleet/live-accounts.ts [флот] [устройство] [машина]
 // Часть token — фича сьюта движка Ф16 «отказ провайдера»: вид аккаунтов — ключ пробных сессий, когда он вид аккаунта (SB2_KEY=gemini — аккаунты
 // Antigravity, сессии ведёт agy; иначе — аккаунты Claude), инструмент команды — харнеса (SB2_HARNESS).
+// Прокси аккаунта — шаг части token во флоте в коробке: адрес двойника SOCKS5 и файл его строк — SB2_SOCKS и SB2_SOCKS_LOG.
+import fs from "node:fs";
 import { CLAUDE, GEMINI, isAccount } from "@sb/protocol";
 import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
 import { said, say, turn } from "./turn.mjs";
@@ -112,6 +114,27 @@ await check(async (t: any) => {
   // вход Antigravity служба ключей меняет при записи — у сервера входа по адресу ключа: негодный аккаунт Antigravity заводится только у двойника
   const keysNow: Array<{ name: string; protocol: string; base?: string }> = (await t.must("keys.list", {})).keys;
   const twin = KIND === GEMINI ? keysNow.find((k) => k.protocol === GEMINI && tame(k.name, [k]))?.base : undefined;
+  // Прокси аккаунта: настоящему аккаунту прокси не меняем — шаг идёт только у двойников коробки, через её двойник SOCKS5.
+  // Прокси остаётся у аккаунтов до уборки: следующие шаги части идут через него же.
+  const SOCKS = process.env.SB2_SOCKS, SOCKS_LOG = process.env.SB2_SOCKS_LOG;
+  if (KIND === CLAUDE && SOCKS && SOCKS_LOG && real.every((n) => tame(n, keysNow))) await stepToken("прокси аккаунта: вызов сессии идёт через SOCKS5-прокси её аккаунта — соединение видит прокси, ход дошёл", async () => {
+    const hops = () => (fs.existsSync(SOCKS_LOG) ? fs.readFileSync(SOCKS_LOG, "utf8").split("\n").filter(Boolean).length : 0);
+    const was = hops();
+    for (const name of real) {
+      await reread(() => t.must("keys.set", { name, protocol: CLAUDE, proxy: SOCKS }));
+      t.defer(`прокси аккаунта ${name}`, (go: any) => go("keys.set", { name, protocol: CLAUDE, proxy: null }));
+    }
+    const shown = (await t.must("keys.list", {})).keys.filter((k: any) => real.includes(k.name)).map((k: any) => k.proxy);
+    if (shown.some((p: any) => p !== new URL(SOCKS).host)) throw new Failed("в списке ключей прокси аккаунтов: " + JSON.stringify(shown));
+    const s = await open("socks", { key: CLAUDE, model: cheap });
+    const row = await settled(s, "аккаунт", (r) => r.account);
+    if (!real.includes(row.account)) throw new Failed("сессия на " + row.account);
+    await logged("call", s, "статус 200 на аккаунте с прокси", (l) => l.status === 200 && l.account === row.account);
+    const got = hops() - was;
+    if (!got) throw new Failed("ход дошёл, а прокси соединений не видел: вызов ушёл мимо него");
+    return `${row.account}: ход дошёл, соединений через прокси ${got}`;
+  });
+
   if (KIND === CLAUDE || twin) await stepToken("токен аккаунта не годен: вызов ушёл на следующий аккаунт, ход не оборван; аккаунт выбыл с причиной; происшествие", async () => {
     // посредник машины прочитал лестницу с новым аккаунтом — значит, его канал с Host открыт: слово «обновить лимиты», пришедшее Host до
     // открытия канала, посреднику не уходит (шаг первым идёт на только что поднятом флоте), и пробовать аккаунт было бы некому
