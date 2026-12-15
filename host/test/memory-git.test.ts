@@ -137,6 +137,9 @@ describe("сессия с ключом memory: память целиком — �
     // инструкции обеих папок: общая, затем проект
     expect(text.indexOf("### fleet/CLAUDE.md\nОбщие инструкции флота")).toBeGreaterThan(0);
     expect(text.indexOf("### site/CLAUDE.md\nИнструкции проекта")).toBeGreaterThan(text.indexOf("### fleet/CLAUDE.md"));
+    // из чего память собрана — в строке журнала о том, что она встала во ввод: живая проверка читает её, а не пересказ модели
+    expect(told("start")).toMatchObject([{ instructions: ["fleet/CLAUDE.md", "site/CLAUDE.md"], records: expect.any(Number) }]);
+    expect(told("start")[0]!.records).toBeGreaterThan(0);
     // закреплённое и индекс — по тегам сессии: запись без тегов идёт каждому, запись чужого тега и чужого проекта — нет
     expect(text).toContain("### Порт стенда (запись site/memory/ports.md)\nпорт 8799");
     expect(text).toContain("- fleet/memory/queue.md — queue: о чём queue");
