@@ -4,6 +4,7 @@
 // Тела ответа он не читает; у отказа провайдера читает причину — она идёт в строку журнала и в итог вызова.
 // Каждый вызов кончается кадром proxy.called: аккаунт в нём — тот, которым вызов действительно ушёл.
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { zstdDecompressSync } from "node:zlib";
 import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, keyTail, proxyCalled, READ_MS, Refusal, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
 import type { Answered, Sent, Verdict } from "./answer.ts";
 import type { Channel } from "./channel.ts";
@@ -131,9 +132,9 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     }
   }
 
-  /** Ответ провайдера — программе модели как есть: статус, заголовки, байты. read — тело отказа, уже прочитанное ради причины. */
-  async function pass(up: Awaited<ReturnType<typeof send>>, res: ServerResponse, read: Buffer | null): Promise<void> {
-    res.writeHead(up.status, Object.fromEntries(Object.entries(up.headers).filter(([k]) => !HOP.has(k))) as Record<string, string | string[]>);
+  /** Ответ провайдера — программе модели как есть: заголовки, байты и статус — если диалект харнеса не назвал другой. read — тело отказа, уже прочитанное ради причины. */
+  async function pass(up: Awaited<ReturnType<typeof send>>, res: ServerResponse, read: Buffer | null, status = up.status): Promise<void> {
+    res.writeHead(status, Object.fromEntries(Object.entries(up.headers).filter(([k]) => !HOP.has(k))) as Record<string, string | string[]>);
     if (read) return void res.end(read);
     await new Promise<void>((done) => {
       up.body.on("error", () => res.destroy());
@@ -165,9 +166,13 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       const body = await readBody(req);
       /** тело с разговором; у остальных запросов харнеса тело идёт как есть */
       let anth: Json | null = null;
+      // Codex сжимает тело вызова модели (zstd): правила читают его распакованным, и провайдеру оно уходит распакованным
+      const packed = door.texts && String(req.headers["content-encoding"] ?? "").toLowerCase() === "zstd";
+      let raw = body;
       if (door.texts) {
         try {
-          anth = JSON.parse(body.toString("utf8"));
+          if (packed) raw = zstdDecompressSync(body);
+          anth = JSON.parse(raw.toString("utf8"));
         } catch {
           return refuse("bad_json", "тело запроса — не JSON");
         }
@@ -183,7 +188,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       const fired = Object.values(hits).reduce((n, x) => n + x, 0);
       let waited = false;
       /** тело вызова, как его прочли правила */
-      const plain = anth && fired ? Buffer.from(JSON.stringify(anth)) : body;
+      const plain = anth && fired ? Buffer.from(JSON.stringify(anth)) : raw;
       /** тело с именем модели маршрута: считается раз на имя и уходит на каждом проходе — повтор и следующий аккаунт */
       const renamed = new Map<string, { anth: Json; bytes: Buffer }>();
       for (;;) {
@@ -203,7 +208,8 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           countTokens(res, call, { key: "", base: "", version: "", dialect: "openai", author: "", label: route.name ?? "" });
           return called(200);
         }
-        if (TRANSLATED.has(route.protocol)) {
+        // перевод — чужому харнесу: харнес, говорящий с провайдером аккаунта на его языке, идёт проходом
+        if (TRANSLATED.has(route.protocol) && !d.native) {
           const meta = route.protocol === "meta", chatgpt = route.protocol === "chatgpt";
           const label = meta ? "Meta" : (route.name ?? "провайдер");
           if (!call) return refuse("not_supported", `${req.method} ${path}: у ${label} только /v1/messages`);
@@ -219,7 +225,12 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           return called(res.statusCode, refused);
         }
         const sent = out ? out.bytes : plain;
-        const up = await send(`${route.to.replace(/\/+$/, "")}${path}`, { method: req.method ?? "GET", headers: headersOf(req, route), body: sent.length ? sent : undefined, signal: route.fly ? AbortSignal.any([signal, route.fly.stop.signal]) : signal, proxy: route.proxy });
+        // у прохода своего харнеса токен аккаунта идёт только в Authorization, каким бы полем маршрута он ни пришёл
+        const token = route.token ?? (d.native ? route.key : undefined);
+        const headers = headersOf(req, token !== undefined ? { token } : route);
+        if (token !== undefined) d.sign?.(headers, token);
+        if (packed) for (const name of Object.keys(headers)) if (name.toLowerCase() === "content-encoding") delete headers[name];
+        const up = await send(`${(d.root?.(route.to) ?? route.to).replace(/\/+$/, "")}${path}`, { method: req.method ?? "GET", headers, body: sent.length ? sent : undefined, signal: route.fly ? AbortSignal.any([signal, route.fly.stop.signal]) : signal, proxy: route.proxy });
         // время провайдера — до заголовков ответа: у потока это время до первого слова
         const ms = o.now() - t1;
         // отказ — короткое тело с причиной: читается целиком, причина встаёт в строку журнала; программа модели получает те же байты
@@ -238,7 +249,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           // принятый вызов разговора продлевает тёплую сессию; итог уходит Host с заголовками ответа — раньше записи ответа в разговоре
           if (up.status < 400 && door.texts && s && route.account) o.seats.touch(s.serial, route.account);
           called(up.status, why);
-          return await pass(up, res, refused);
+          return await pass(up, res, refused, d.status?.(up.status));
         }
         if (verdict.act === "wait") {
           // короткая пауза провайдера: тот же вызов на том же аккаунте

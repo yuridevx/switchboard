@@ -2,7 +2,7 @@
 // и в какой форме сказать харнесу отказ самого прокси. Всё остальное — правила замены, выбор аккаунта, подстановка секрета, вердикт
 // на отказ провайдера и строка журнала — общее: диалект о нём не знает. Новый харнес — ещё одна запись в DIALECTS.
 import type { IncomingMessage } from "node:http";
-import { AGY as AGY_HARNESS, type RuleScope as Scope } from "@sb/protocol";
+import { AGY as AGY_HARNESS, CODEX as CODEX_HARNESS, type RuleScope as Scope } from "@sb/protocol";
 import { anthropicError } from "./muse/handle.ts";
 
 type Json = Record<string, any>;
@@ -26,6 +26,14 @@ export type Dialect = {
   walk(body: Json, edit: (scope: Scope, text: string) => string): void;
   /** Отказ прокси словом word: статус выбирается так, чтобы харнес повёл себя как надо — показал причину, повторил или ждал. */
   refuse(word: string, text: string): Refused;
+  /** Харнес говорит с провайдером аккаунта на его языке: вызов идёт проходом и там, где чужому харнесу нужен перевод. */
+  native?: true;
+  /** От какого адреса считается путь двери: base — адрес аккаунта. Нет — от самого адреса аккаунта. */
+  root?(base: string): string;
+  /** Заголовки вызова, которые харнес взял из своей заглушки входа, — по настоящему токену аккаунта, на месте. */
+  sign?(headers: Record<string, string>, token: string): void;
+  /** Статус ответа провайдера, каким его получит харнес. Нет — как пришёл. */
+  status?(upstream: number): number;
 };
 
 type Block = { type?: string; text?: string; content?: unknown };
@@ -117,8 +125,64 @@ const gemini: Dialect = {
   },
 };
 
+/** Codex: OpenAI Responses API бэкенда подписки ChatGPT. Сессия — префикс пути /codex/‹номер сессии›: адрес Codex называет Host при запуске.
+ *  Путь двери считается от корня бэкенда: вызовы модели — codex/responses и codex/models, служебные — wham/… (проба 15 дек., Codex 0.177.4).
+ *  Области: instructions — system; сообщения input по ролям; вывод функции (function_call_output) — tool_result. */
+const CODEX = /^\/codex\/([^/?]+)(\/.*)$/;
+const RESPONSES = /\/responses(\?|$)/;
+const OPENAI_SAYS: Record<string, [number, string]> = {
+  // статуса 401 у двери нет: по нему Codex идёт обновлять свою заглушку входа у OpenAI — мимо посредника. Годных аккаунтов нет — отказ
+  // лимита подписки: Codex показывает его и кончает ход, сессия ждёт сброса
+  unknown_session: [403, "forbidden"], bad_token: [403, "forbidden"], no_account: [429, "usage_limit_reached"],
+  bad_json: [400, "invalid_request_error"], not_supported: [404, "not_found"], upstream: [502, "server_error"],
+};
+/** Номер аккаунта ChatGPT из токена доступа: его Codex шлёт заголовком рядом с токеном. */
+function accountOf(token: string): string | undefined {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as Json;
+    const id = claims["https://api.openai.com/auth"]?.chatgpt_account_id;
+    return typeof id === "string" && id ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const ACCOUNT_ID = "chatgpt-account-id";
+const codex: Dialect = {
+  name: "codex",
+  native: true,
+  enter(req) {
+    const m = CODEX.exec(req.url ?? "");
+    return m ? { session: decodeURIComponent(m[1]!), path: m[2]!, texts: req.method === "POST" && RESPONSES.test(m[2]!), shared: CODEX_HARNESS } : null;
+  },
+  model: (body) => (typeof body.model === "string" ? body.model : undefined),
+  rename: (body, model) => void (body.model = model),
+  walk(body, edit) {
+    if (typeof body.instructions === "string") body.instructions = edit("system", body.instructions);
+    for (const item of (Array.isArray(body.input) ? body.input : []) as Json[]) {
+      if (item?.type === "function_call_output" && typeof item.output === "string") item.output = edit("tool_result", item.output);
+      if (item?.type !== "message" && item?.role === undefined) continue;
+      const scope: Scope = item.role === "system" || item.role === "developer" ? "system" : item.role === "assistant" ? "assistant" : "user";
+      if (typeof item.content === "string") item.content = edit(scope, item.content);
+      else for (const part of (Array.isArray(item.content) ? item.content : []) as Json[]) if (typeof part?.text === "string") part.text = edit(scope, part.text);
+    }
+  },
+  refuse(word, text) {
+    const [status, type] = OPENAI_SAYS[word] ?? [503, "server_error"];
+    return { status, body: { error: { message: text, type, code: type } } };
+  },
+  // адрес аккаунта — адрес вызовов модели (…/backend-api/codex); корень бэкенда — на уровень выше
+  root: (base) => base.replace(/\/+$/, "").replace(/\/codex$/, ""),
+  sign(headers, token) {
+    const id = accountOf(token);
+    for (const name of Object.keys(headers)) if (name.toLowerCase() === ACCOUNT_ID) delete headers[name];
+    if (id) headers[ACCOUNT_ID] = id;
+  },
+  // отказ входа, с которым вызов всё же отдан харнесу (сбой сервера входа провайдера), — временным: заглушку Codex обновлять не идёт
+  status: (upstream) => (upstream === 401 ? 503 : upstream),
+};
+
 /** Двери по порядку: первая, узнавшая запрос, его и ведёт. Дверь Claude Code узнаёт любой путь — она последняя. */
-const DIALECTS: Dialect[] = [gemini, anthropic];
+const DIALECTS: Dialect[] = [gemini, codex, anthropic];
 
 export function enter(req: IncomingMessage): { dialect: Dialect } & Entered {
   for (const dialect of DIALECTS) {
