@@ -683,24 +683,27 @@ describe("движок agy: точки хода хуками agy", () => {
 
   // чьё: слово пользователя 2 дек. — «юнификация, чтобы переиспользовать код модулей без дубликации»; дизайн «Gemini во флоте», эталон 25;
   // факт опыта 2 дек. — у первого обращения хода к модели invocationNum 0, у обращений после инструментов — больше
-  // чьё: слово владельца — «побудки и все остальное должно тоже приходить так стук и тд».
-  it("стук и побудка мастерской — одной сводкой на ближайшем шаге, не вторым ходом", async () => {
+  // чьё: слово владельца — побудки ждут конца хода, как у Claude; обычные сообщения приходят между шагами.
+  it("стуки мастерской — одной сводкой после хода, уточнение — на ближайшем шаге", async () => {
     const { s, hook, agy } = await pointed({}, work());
     await say("работай", 1);
     await until(() => s.state === "busy", "ход идёт");
-    for (const text of ["стук", "запрос слит"]) {
+    const knock = async (text: string) => {
       expect(await st!.request("role.wake", { to: "@laptop", name: "site", text }, ".workshop")).toMatchObject({ ok: true, result: { queued: true } });
-    }
-    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 1 })).toEqual({ injectSteps: [
-      { userMessage: '<fleet from=".workshop" kind="wake">\nстук\nзапрос слит\n</fleet>' },
-    ] });
+    };
+    await knock("первый");
+    expect((await st!.request("message", { to: CS, text: "уточнение" }, PULT)).ok).toBe(true);
+    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 1 })).toEqual({ injectSteps: [{ userMessage: "уточнение" }] });
+    await knock("второй");
     expect(await hook({ hookEventName: "PreInvocation", invocationNum: 2 })).toEqual({});
     agy.end();
-    await until(() => s.state === "idle", "ход кончился");
-    await say("дальше", 2);
-    expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "дальше" }]);
-    expect(st!.talk().filter((r) => r.kind === "in")).toMatchObject([
-      { text: "работай" }, { from: ".workshop", text: "стук\nзапрос слит", tag: { kind: "wake" } }, { text: "дальше" },
+    await until(() => agy.prompts.length === 2, "сводка после хода");
+    expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: '<fleet from=".workshop" kind="wake">\nпервый\nвторой\n</fleet>' }]);
+    agy.end();
+    await until(() => s.state === "idle", "ход сводки кончился");
+    expect(st!.talk()).toMatchObject([
+      { kind: "in", text: "работай" }, { kind: "in", text: "уточнение" }, { kind: "end" },
+      { kind: "in", from: ".workshop", text: "первый\nвторой", tag: { kind: "wake" } }, { kind: "end" },
     ]);
   });
 
