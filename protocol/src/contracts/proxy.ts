@@ -17,9 +17,28 @@ export const AGY = "agy";
 export const AGY_ENTRY = "agy";
 /** Дверь событий Antigravity у Host: подпись даёт посредник — своего корня секретов у Host нет, — проверяет её сам Host. */
 export const AGY_HOOK = "agy-hook";
-/** Чей секрет: сессии — её постоянный номер (не меняется при переименовании и переносе); общий вход Antigravity; дверь событий Antigravity; разовый запуск.
- *  К инструментам флота пускает только секрет самой сессии. */
-export const SecretId = z.union([Serial, z.literal(AGY_ENTRY), z.literal(AGY_HOOK), RunId]);
+/** Имя харнеса Codex — программы codex: так его называет каталог харнесов Host и запись разговора. */
+export const CODEX = "codex";
+/** Общий вход сессий Codex: только вызовы к подписке ChatGPT и только сессий этого вида; сессию называет её номер в адресе вызова.
+ *  Codex шлёт вход токеном вида JWT из своей записи входа: настоящего входа у процесса нет — в записи заглушка (codexStub). */
+export const CODEX_ENTRY = "codex";
+const b64u = (text: string) => btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+/** Заглушка входа Codex: токен вида JWT, третья часть которого — секрет общего входа. claims — что Codex читает из токена сам (срок, номер
+ *  аккаунта): их называет движок. Настоящий токен подписки ставит посредник машины. */
+export const codexStub = (secret: string, claims: Record<string, unknown>): string => `${b64u('{"alg":"none","typ":"JWT"}')}.${b64u(JSON.stringify(claims))}.${b64u(secret)}`;
+/** Секрет из заглушки входа Codex; токен другой формы — ничего. */
+export function codexSecret(token: string): string | undefined {
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[2]) return undefined;
+  try {
+    return atob(parts[2].replace(/-/g, "+").replace(/_/g, "/"));
+  } catch {
+    return undefined;
+  }
+}
+/** Чей секрет: сессии — её постоянный номер (не меняется при переименовании и переносе); общий вход Antigravity и общий вход Codex; дверь событий
+ *  Antigravity; разовый запуск. К инструментам флота пускает только секрет самой сессии. */
+export const SecretId = z.union([Serial, z.literal(AGY_ENTRY), z.literal(CODEX_ENTRY), z.literal(AGY_HOOK), RunId]);
 export type SecretId = z.infer<typeof SecretId>;
 
 /** Готовые факты модели сессии — их называет Host, каталог моделей посредник не читает: key — имя ключа флота либо вид аккаунта (claude, gemini);
