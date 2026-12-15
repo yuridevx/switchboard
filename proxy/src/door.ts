@@ -3,7 +3,7 @@
 // Три исхода: окончательный отказ, временный отказ (посредник ещё не слышал Host — программа модели повторит сама), вызов идёт.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
-import { AGY, AGY_ENTRY, AGY_HOOK, Refusal, RunId, within, type Logger, type ProxyPair, type ProxySession, type SecretId, type Timer } from "@sb/protocol";
+import { AGY, AGY_ENTRY, AGY_HOOK, CODEX, CODEX_ENTRY, codexSecret, Refusal, RunId, within, type Logger, type ProxyPair, type ProxySession, type SecretId, type Timer } from "@sb/protocol";
 import type { Carry } from "./carry.ts";
 import { enter } from "./dialect.ts";
 import { StartError, type Secrets } from "./secret.ts";
@@ -13,7 +13,9 @@ import { TOOLS_PATH, type Tools } from "./tools.ts";
 export type Run = { pair?: ProxyPair; account?: string };
 /** Что посредник знает от Host. sessions — последний снимок живых сессий по номеру; null — снимка ещё не было. runs — идущие разовые запуски. */
 export type Known = { sessions: Map<string, ProxySession> | null; runs: Map<string, Run> };
-/** Кто пришёл: сессия снимка, разовый запуск или общий вход Antigravity. */
+/** Общие входы харнесов: секрет входа → харнес, чьи сессии он везёт. Сессию такого входа называет её номер в адресе вызова. */
+const ENTRIES: Record<string, string> = { [AGY_ENTRY]: AGY, [CODEX_ENTRY]: CODEX };
+/** Кто пришёл: сессия снимка, разовый запуск или общий вход харнеса. */
 export type Caller = { id: SecretId; session?: ProxySession; run?: Run };
 export type Door = { listen(port: number): Promise<number>; stop(ms: number): Promise<void> };
 
@@ -28,7 +30,8 @@ const STATUS: Record<string, number> = { not_ready: 503, stopping: 503, idle: 50
 function presented(req: IncomingMessage): string[] {
   const bearer = /^Bearer (.+)$/.exec(String(req.headers.authorization ?? ""))?.[1];
   const key = req.headers["x-api-key"];
-  return [bearer, typeof key === "string" ? key : undefined].filter((x): x is string => !!x);
+  // Codex шлёт вход токеном вида JWT: секрет общего входа — в его третьей части
+  return [bearer, typeof key === "string" ? key : undefined, bearer ? codexSecret(bearer) : undefined].filter((x): x is string => !!x);
 }
 
 export function door(o: { known: Known; secrets: Secrets; tools: Tools; model: Carry; clock: Timer; log: Logger }): Door {
@@ -42,7 +45,7 @@ export function door(o: { known: Known; secrets: Secrets; tools: Tools; model: C
     const id = presented(req).map((given) => o.secrets.who(given)).find((x) => x !== null);
     // дверь событий Antigravity — у Host: её секрет здесь не пускает
     if (!id || id === AGY_HOOK) throw new Refusal("unknown_session", "секрет не предъявлен или чужой");
-    if (id === AGY_ENTRY) return { id };
+    if (ENTRIES[id]) return { id };
     if (RunId.safeParse(id).success) {
       const run = o.known.runs.get(id);
       if (!run) throw new Refusal("unknown_session", `разовый запуск ${id} кончился`);
@@ -82,13 +85,13 @@ export function door(o: { known: Known; secrets: Secrets; tools: Tools; model: C
         if (!who.session) throw new Refusal("forbidden", "инструменты флота — только сессии по её секрету");
         return await o.tools(req, res, who.session, ac.signal);
       }
-      // вызов модели: общий вход Antigravity называет сессию номером в адресе — и везёт только вызовы сессий этого харнеса
-      const entered = enter(req);
-      if (who.id !== AGY_ENTRY) return await o.model(req, res, who, entered, ac.signal);
-      if (!entered.shared) throw new Refusal("forbidden", "общий вход Antigravity — только вызовы модели по адресу /agy/‹номер сессии›");
+      // вызов модели: общий вход харнеса называет сессию номером в адресе — и везёт только вызовы сессий этого харнеса
+      const entered = enter(req), harness = ENTRIES[who.id];
+      if (!harness) return await o.model(req, res, who, entered, ac.signal);
+      if (entered.shared !== harness) throw new Refusal("forbidden", `общий вход ${harness} — только вызовы по адресу /${harness}/‹номер сессии›`);
       if (!o.known.sessions) throw new Refusal("not_ready", "посредник ещё не получил от Host список живых сессий: повторите вызов");
       const session = o.known.sessions.get(entered.session);
-      if (session?.harness !== AGY) throw new Refusal("unknown_session", `сессии Antigravity ${entered.session} нет среди живых`);
+      if (session?.harness !== harness) throw new Refusal("unknown_session", `сессии ${harness} ${entered.session} нет среди живых`);
       return await o.model(req, res, { id: who.id, session }, entered, ac.signal);
     } catch (e) {
       if (!ac.signal.aborted) say(e);
@@ -96,6 +99,8 @@ export function door(o: { known: Known; secrets: Secrets; tools: Tools; model: C
   }
 
   const server = createServer((req, res) => void serve(req, res));
+  // смену протокола дверь не ведёт: Codex сначала пробует WebSocket и на 426 сам идёт обычным запросом (проба 15 дек., Codex 0.177.4)
+  server.on("upgrade", (_req, socket) => void socket.end("HTTP/1.1 426 Upgrade Required\r\nconnection: close\r\ncontent-length: 0\r\n\r\n"));
   // простаивающее соединение дверь сама не закрывает: процесс сессии держит соединения с дверью и шлёт следующий вызов по одному из них.
   // Со сроком простоя node (5 с) дверь закрывала соединение в тот миг, когда по нему уже шёл вызов инструмента, — процесс получал
   // «соединение сброшено», и вызов до служб не доходил. Соединения закрывает процесс сессии и остановка двери
