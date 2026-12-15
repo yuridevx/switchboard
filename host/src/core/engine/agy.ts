@@ -259,7 +259,7 @@ export function agyEngine(a: AgyOpts): Engine {
       put(join(a.dir, HOOK_KEY), key, 0o600);
       const args = ["acp", "--disable-telemetry", "--gemini-dir", a.dir, ...(o.free ? ["--dangerously-skip-permissions"] : []), "--cloud_code_endpoint", `${o.proxy}/${AGY_ENTRY}/${o.serial}`];
       // без D-Bus вход agy на Linux — файл в папке данных, а не связка ключей человека
-      const { DBUS_SESSION_BUS_ADDRESS: _dbus, ...env } = { ...o.env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" } as Record<string, string | undefined>;
+      const { DBUS_SESSION_BUS_ADDRESS: _dbus, ...env } = { ...o.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" } as Record<string, string | undefined>;
       const hold = o.hold({ command: bin, args, cwd: o.cwd, env });
 
       // шаги — очередью: ядро читает их по порядку

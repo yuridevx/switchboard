@@ -25,7 +25,7 @@ try {
   // без D-Bus вход ложится файлом в папку данных, а не в связку ключей человека
   const { DBUS_SESSION_BUS_ADDRESS: _dbus, ...env } = process.env;
   // адрес входа и его слова — человеку: вход в браузере делает он
-  const login = spawnSync(agy, ["acp", "--login", "--gemini-dir", data], { stdio: "inherit", env: { ...env, HOME: home, AGY_CLI_DISABLE_AUTO_UPDATE: "1" } });
+  const login = spawnSync(agy, ["acp", "--login", "--gemini-dir", data], { stdio: "inherit", env: { ...env, HOME: home, AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
   if (login.status !== 0) throw new Error(`agy вышел с кодом ${login.status}: вход не сделан`);
   const file = path.join(data, "antigravity-cli", "antigravity-oauth-token");
   if (!fs.existsSync(file)) throw new Error("файла входа agy нет: вход не сделан или лёг в связку ключей системы");
