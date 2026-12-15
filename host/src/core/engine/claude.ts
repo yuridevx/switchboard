@@ -305,8 +305,11 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
       /** строку ввода с сообщением узнаёт шлюз держателя — по номеру сообщения в ней */
       const owners = lineOwners();
       const said = async function* (input: AsyncIterable<Input>) {
-        for await (const { id, content: given, attach, carry, ...rest } of input) {
+        for await (const { id, content: words, attach, carry, order, ...rest } of input) {
           owners.expect(`"uuid":"${id}"`, id);
+          // приказ сжать разговор или начать его заново — команда самого Claude Code: идёт вводом, как её набрал бы человек;
+          // событие сброса после очистки придёт от него
+          const given = order ? `/${order}` : words;
           // вложения — блоками текста перед словами сообщения
           const content = carry?.length ? [...carry.map((a) => ({ type: "text", text: a.text })), ...(typeof given === "string" ? [{ type: "text", text: given }] : Array.isArray(given) ? given : [])] : given;
           // вложение посреди хода: процесс берёт его на границе шага (next); ход успел кончиться — shouldQuery: false кладёт его в разговор
@@ -483,8 +486,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     },
 
     has: (id) => hasConversation(sdk.functions, id),
-    // сжатие и очистка — команды самого Claude: идут вводом, как их набрал бы человек; событие сброса после очистки придёт от него
-    order: (method) => `/${method}`,
     memory: { files: memoryFiles, place: memoryPlace },
 
     ask(name, id, cwd, args, upto) {

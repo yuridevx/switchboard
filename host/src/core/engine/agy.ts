@@ -496,10 +496,6 @@ export function agyEngine(a: AgyOpts): Engine {
     },
 
     has: async (id) => existsSync(join(conversations, `${id}.db`)),
-    // сжатия и очистки agy не умеет (ABLE): ввода для них нет
-    order: (method) => {
-      throw new Unable(no(method));
-    },
     // память разговора agy — его база и всё с его номером в папке данных: рабочая папка в раскладку не входит
     memory: {
       files(id) {

@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { attached, holdSent, Refusal, TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, SessionApi, Store } from "./contract.ts";
-import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Step, type Tuning, type Wire } from "./engine/engine.ts";
+import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
 import type { Exit, Hold } from "./holders.ts";
 import type { Kernel } from "./kernel.ts";
 import { CURSOR, KEEP, type After, type CoreRecord, type Cursor, type Kept, type Waiting } from "./store.ts";
@@ -865,7 +865,7 @@ export class Session {
   // ───────────────────────── ввод и вызовы харнеса ─────────────────────────
 
   /** Ввод — строкой в базу, целиком и до ответа отправителю: с этого места его ведёт очередь ввода, память Host источником не служит. */
-  input(content: unknown, o: InputOpts = {}): void {
+  input(content: unknown, o: InputOpts & { /** приказ харнесу: его кладёт только ядро (act) */ order?: Order } = {}): void {
     // поля записи разговора процессу не идут: кто сказал и его слова без служебной обёртки, тег входящего, файлы, голос
     const { from, words, tag, files, voice, uuid, ...opts } = o;
     // номер сообщения есть у каждого ввода: по нему эхо процесса не становится второй записью
@@ -1003,13 +1003,14 @@ export class Session {
   }
 
   /** Действие над разговором: ответ действия договора session.call — по форме метода, её держит движок. Сжатие и очистку харнес исполняет
-   *  вводом (Engine.order): он встаёт в очередь ввода сессии и процесса не ждёт — перезапуск процесса его не теряет. args[0] — когда:
+   *  приказом во вводе (Input.order): он встаёт в очередь ввода сессии и процесса не ждёт — перезапуск процесса его не теряет. args[0] — когда:
    *  не назван — compact за идущим ходом, clear сейчас. Остальное исполняет живой процесс. */
   async act(method: CallMethod, args: unknown[]): Promise<unknown> {
     const can = this.engine.able.acts[method];
     if (can !== true) throw unable(can);
     if (method !== "compact" && method !== "clear") return this.run ? able(() => this.run!.wire.act(method, args)) : Promise.reject(new Error("процесс сессии не запущен"));
-    this.input(this.engine.order(method), { priority: whenOf(args[0], method === "compact" ? "next" : "now") });
+    // слова приказа — в запись разговора; харнесу идёт сам приказ (Input.order)
+    this.input(`/${method}`, { order: method, priority: whenOf(args[0], method === "compact" ? "next" : "now") });
     return method === "compact" ? formed(method, {}) : undefined;
   }
 
