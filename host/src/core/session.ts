@@ -39,12 +39,13 @@ export type Parts = { launch: Launching; options: Record<string, unknown>; confl
  *  остановки, откат, перевод на другой харнес), by — кто; died — процесс вышел сам; boot — подъём при старте Host без живого процесса;
  *  dropped — процесс снят Host (держатель не принят, поток шагов сломан); attach — подключение к пережившему процессу, не новый процесс; */
 export type Cause = { why: "open" | "asked" | "died" | "boot" | "dropped" | "attach"; by?: string };
+type Renewal = "spawn" | "resume";
 type Ev = (
   | { t: "start"; kind?: Launch; parts?: Parts; cause: Cause }
   | { t: "stop" }
   | { t: "remove"; by: string }
   /** снять процесс и поднять на записи после правки: перезапуск, откат, перевод на другой харнес */
-  | { t: "renew"; patch?: () => void; cause: Cause }
+  | { t: "renew"; kind: Renewal; patch?: () => void; cause: Cause }
   /** правка записи сессии */
   | { t: "edit"; fn: () => void; sync: boolean }
   /** операция «после хода» */
@@ -388,8 +389,9 @@ export class Session {
       this.save();
       const run = this.run;
       if (run || this.building) this.cause = ev.cause;
-      if (run && !run.closing) this.lower(run, "starting");
-      else if (this.building) this.raise("resume");
+      if (run?.closing) this.rise(ev.kind);
+      else if (run) this.lower(run, ev.kind);
+      else if (this.building) this.raise(ev.kind);
     },
 
     /** Правка записи без процесса: новый запуск возьмёт её сам. */
@@ -574,7 +576,8 @@ export class Session {
       this.left(run);
       if (this.k.shutting) return;
       if (!run.closing) return this.crashed(ev.x, run.ready, !!run.broken);
-      if (this.want === "run") return this.raise("resume");
+      // Способ запуска задан при переходе в starting: перевод начинает новый разговор, откат продолжает прежний.
+      if (this.want === "run") return this.raise(this.launched!);
       // держатель назвал процессы, оставшиеся в группе ОС. После «убей» группа снята целиком действием системы: остались — сессия не
       // «остановлена» и не убрана, её память и строки на месте, чинит агент. После обычного выхода это потомки, ушедшие из группы процессов
       // программы (рабочий процесс сервера инструментов в своём сеансе ОС): держатель их только считает, и сбоем это не является
@@ -677,13 +680,13 @@ export class Session {
   }
 
   /** Снять процесс ступенями с пределом: прерывание хода, закрытие ввода, «убей». Процесс, который ещё не готов, снимается сразу:
-   *  запуск отменён, предел готовности не ждётся. to — что видит страница: снимается по остановке или поднимается заново. */
-  private lower(run: Run, to: "stopping" | "starting"): void {
+   *  запуск отменён, предел готовности не ждётся. to — остановка или способ следующего запуска. */
+  private lower(run: Run, to: "stopping" | Renewal): void {
     const busy = isBusy(this.state);
     run.closing = "close";
     this.wake();
-    if (to === "starting") this.rise("resume");
-    else this.setState(to);
+    if (to === "stopping") this.setState(to);
+    else this.rise(to);
     if (!run.ready) {
       this.disarm("ready");
       // остановка отменяет запуск; «снять и поднять» — нет: кто ждал прежний запуск, получит исход нового
@@ -692,7 +695,7 @@ export class Session {
       return this.kill(run);
     }
     // ход прерывает только остановка: перезапуск, откат и перевод приходят, когда ход кончился или уже прерван запросом
-    if (!busy || to === "starting") return this.close(run);
+    if (!busy || to !== "stopping") return this.close(run);
     run.closing = "turn";
     void run.wire.interrupt().catch(() => {});
     this.arm("stage", STEP_MS, { t: "late", n: run.n, what: "turn" });
@@ -801,7 +804,7 @@ export class Session {
     if (a.op !== "restart") return this.k.after(this, a);
     // процесса нет: новый запуск возьмёт новый набор сам
     if (!this.live) return;
-    this.post({ t: "renew", cause: restartCause(a) });
+    this.post({ t: "renew", kind: "resume", cause: restartCause(a) });
   }
 
   /** Сессию нельзя вести: причина — в журнал и в состояние; процесс не запускается. */
@@ -1178,9 +1181,9 @@ export class Session {
 
   /** Снять процесс и поднять на записи после правки patch; запись ложится одной строкой, и только потом процесс снимается. Отказ — новый
    *  процесс вышел до готовности. Остановленной сессии правится только запись. */
-  async renew(by: string, patch?: () => void): Promise<void> {
+  async renew(by: string, patch?: () => void, kind: Renewal = "resume"): Promise<void> {
     const was = this.launches;
-    await this.ask({ t: "renew", cause: { why: "asked", by }, ...(patch ? { patch } : {}) });
+    await this.ask({ t: "renew", cause: { why: "asked", by }, kind, ...(patch ? { patch } : {}) });
     await this.when(() => !this.run?.closing, MOVE_MS);
     if (this.launches > was) await this.rising!.done;
   }

@@ -222,7 +222,7 @@ export function coreModule(k: Kernel): CoreModule {
           s.rec.fork = undefined;
           s.rec.upto = undefined;
           if (moved.text) s.remember(moved.text, history);
-        }))
+        }, "spawn"))
       : undefined;
     // имя, данное человеком, живёт только в документе сессии (spec.title) и в разговор харнеса не пишется: снятое имя (title: null)
     // уходит из документа, и заголовок снова даёт харнес — прежнему имени вернуться неоткуда. Строка в картину уйдёт после согласия хозяев

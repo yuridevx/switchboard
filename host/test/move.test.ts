@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { HISTORY_HEAD, HISTORY_TAIL, type TalkRecord } from "@sb/protocol";
+import { HISTORY_HEAD, HISTORY_TAIL, Refusal, type TalkRecord } from "@sb/protocol";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import type { Module } from "../src/core/contract.ts";
@@ -194,6 +194,35 @@ describe("перевод разговора между харнесами", () =
     const all = recordsOf(T1);
     expect(all.map((x) => x.seq)).toEqual(all.map((_, i) => i + 1));
     expect(marksOf(T1)).toMatchObject([{ way: "history", harness: "agy", was: "claude" }, { way: "history", harness: "claude", was: "agy", by: PULT }]);
+  });
+
+  // чьё: факт 15 дек. — на Windows после предела проверки памяти Host просил продолжить только что выданный номер.
+  it("перевод agy → Claude Code: проверка памяти молчит, новый номер запускается без неё", async () => {
+    const host = await fleet();
+    const { s } = await host.open("site", GEMINI);
+    const old = s.rec.sessionId;
+    let asked = false;
+    host.sdk.functions = { getSessionInfo: () => { asked = true; return new Promise(() => {}); } };
+    const moved = host.request("session.update", { to: CS, patch: CLAUDE }, PULT);
+    await until(() => host.sdk.last(CS) || (asked && host.clock.pending().includes(30_000)), "запуск или проверка памяти");
+    if (asked) host.clock.advance(30_000);
+    expect((await moved).ok).toBe(true);
+    expect(s.rec.sessionId).not.toBe(old);
+    const options = host.sdk.last(CS)!.options as Record<string, unknown>;
+    expect([options.sessionId, options.resume, asked]).toEqual([s.rec.sessionId, undefined, false]);
+  });
+
+  // чьё: код — при отказе хозяина настройки возвращается прежний разговор, а не новый с занятым номером.
+  it("отказ в переводе на agy: прежний номер Claude Code запускается продолжением", async () => {
+    const host = await fleet({ modules: [{ name: "own", applied: (_s, keys) => {
+      if (keys.includes("key")) throw new Refusal("nope", "хозяин отказал");
+    } }] });
+    const { s } = await host.open("site", CLAUDE);
+    await claudeTurn("Запомни слово", "Запомнил");
+    const old = s.rec.sessionId;
+    expect(await host.request("session.update", { to: CS, patch: GEMINI }, PULT)).toMatchObject({ ok: false, error: "nope" });
+    expect(s.rec.sessionId).toBe(old);
+    expect(host.sdk.last(CS)!.options).toMatchObject({ resume: old });
   });
 
   // чьё: устав — «система ловит и отказывает словом»; дизайн «Gemini во флоте», эталон 11
