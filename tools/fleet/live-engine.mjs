@@ -140,14 +140,16 @@ await check(async (t) => {
 
   await partInput("Ф8 второе сообщение посреди хода: оба взяты и дошли до конца хода, записи входящих — в порядке ввода", async () => {
     const hold = await q.hold(say("первое-" + tag));
-    const second = await q.send(script(say("второе-" + tag)));
+    const word = "second-" + tag;
+    const second = await q.send(script(say(word)));
     const first = await hold.release();
-    // второе взято тем же ходом или следующим — это дело харнеса; его запись стоит после первой, и за ней есть конец хода
+    // agy: уточнение принято до первого конца хода и дошло до модели — только оно несло эту метку.
+    if (process.env.SB2_HARNESS === "agy" && !first.has(word)) throw new Failed(`уточнение не учтено в первом ходе: ${first.quote}`);
     const next = await q.ended(second);
     const all = await q.records();
     const a = all.find((r) => r.kind === "in" && r.id === hold.uuid), b = all.find((r) => r.kind === "in" && r.id === second);
     if (!a || !b || !(a.seq < b.seq)) throw new Failed(`входящие: первое на месте ${a?.seq}, второе на месте ${b?.seq}`);
-    // какой из двух сценариев модель ответит словами, зависит от того, когда харнес отдал ей второе сообщение: закрепляется конец хода, а не текст
+    if (process.env.SB2_HARNESS === "agy" && (next.end.seq !== first.end.seq || all.filter((r) => r.kind === "in" && r.id === second).length !== 1)) throw new Failed(`уточнение не в одном ходе: ${first.end.seq}, ${next.end.seq}`);
     if (first.end.stop !== "done") throw new Failed(`конец хода за первым сообщением: ${short(first.end)}`);
     if (next.end.stop !== "done") throw new Failed(`конец хода за вторым сообщением: ${short(next.end)}`);
     return `места входящих ${a.seq} и ${b.seq}, конец хода за вторым — ${next.end.seq}`;

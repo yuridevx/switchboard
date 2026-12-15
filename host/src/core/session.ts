@@ -472,7 +472,7 @@ export class Session {
         run.wire = this.engine.start({
           id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
           ...(start === "attach" && isBusy(rec.state) ? { busy: true } : {}),
-          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => this.answer(run, unit, seq), answered: (unit) => this.answeredBy(run, unit), ...(same ? { kept: kept.keep } : {}), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
+          ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), stepInput: () => this.stepInput(run), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => this.answer(run, unit, seq), answered: (unit) => this.answeredBy(run, unit), ...(same ? { kept: kept.keep } : {}), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
         });
       } catch (e) {
         // процесса нет и не будет — та же ветка сбоя: файла харнеса нет на машине, запуск бросает сразу
@@ -885,6 +885,20 @@ export class Session {
     return !w.given && !this.run?.handed.has(id);
   }
 
+  /** Единый отбор из очереди для потока и запроса на шаге: отложенное не мешает обычным сообщениям за ним. */
+  private available(): [string, Waiting][] {
+    return this.paused ? [] : [...this.waiting].filter(([id, w]) => this.ours(id, w) && w.content !== undefined && !this.cutting.has(id) && (w.opts?.priority !== "later" || this.state === "idle"));
+  }
+
+  private stepInput(run: Run): Input[] {
+    if (this.run !== run || !run.ready || run.closing || !isBusy(this.state)) return [];
+    return this.available().map(([id, w]) => this.forEngine(id, w));
+  }
+
+  private forEngine(id: string, w: Waiting): Input {
+    return { ...w.opts, id, content: w.content, ...(w.carry?.length ? { carry: w.carry.map(({ name, text }) => ({ name, text })) } : {}) };
+  }
+
   /** Ввод запуска: движок берёт по одному сообщению, и только пока запуск текущий и готов — харнес забирает сообщение и у мёртвого
    *  процесса, оно бы пропало. Отдаётся то, что ещё у ядра; «после хода» — только свободному процессу: до того оно ждёт в базе.
    *  Пока идёт откат (прерывание хода и возврат файлов), ввод не отдаётся: пришедшее сообщение начало бы ход поверх возврата.
@@ -893,9 +907,9 @@ export class Session {
   private async *stream(run: Run): AsyncGenerator<Input> {
     await run.opened;
     while (this.run === run && !run.closing) {
-      const free = this.paused ? [] : [...this.waiting].filter(([id, w]) => this.ours(id, w) && w.content !== undefined && !this.cutting.has(id));
+      const free = this.available();
       const quiet = free.filter(([, w]) => w.opts?.attach);
-      const next = free.find(([, w]) => !w.opts?.attach && (w.opts?.priority !== "later" || this.state === "idle")) ?? (this.engine.steps && isBusy(this.state) ? quiet[0] : undefined);
+      const next = free.find(([, w]) => !w.opts?.attach) ?? (this.engine.steps && isBusy(this.state) ? quiet[0] : undefined);
       if (!next) {
         await new Promise<void>((r) => (this.wake = r));
         continue;
@@ -915,7 +929,7 @@ export class Session {
         this.waiting.delete(id);
         this.k.disk.dropInput(this.rec.serial, id);
       } else run.handed.add(id);
-      yield { ...w.opts, id, content: w.content, ...(w.carry?.length ? { carry: w.carry.map(({ name, text }) => ({ name, text })) } : {}) };
+      yield this.forEngine(id, w);
     }
   }
 

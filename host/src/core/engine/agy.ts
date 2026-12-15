@@ -185,7 +185,8 @@ export function agyEngine(a: AgyOpts): Engine {
   const conversations = join(a.dir, "antigravity-cli", "conversations");
   const hooks = join(a.dir, "config", "hooks.json");
   /** живые процессы agy этого Host: по номеру разговора в событии хука находится точка хода */
-  const wires = new Set<{ sid(): string; hook(event: Record<string, unknown>): Promise<unknown> }>();
+  type Hook = (event: Record<string, unknown>, sent: (done: () => void) => void) => Promise<unknown>;
+  const wires = new Set<{ sid(): string; hook: Hook }>();
   /** секрет двери событий: его называет запуск сессии (подписал посредник); до первого запуска дверь не пускает никого */
   let key = "";
   let server: Server | undefined, door = "";
@@ -208,7 +209,7 @@ export function agyEngine(a: AgyOpts): Engine {
       }
       const event = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
       const wire = [...wires].find((w) => w.sid() === event.conversationId);
-      if (wire) answer = await wire.hook(event);
+      if (wire) answer = await wire.hook(event, (done) => res.once("finish", done));
     } catch (e) {
       a.warn(`событие хука agy не обработано: ${(e as Error).message}`);
     }
@@ -438,7 +439,7 @@ export function agyEngine(a: AgyOpts): Engine {
         emit({ lines: [line], ...(sid !== o.id ? { conversation: sid } : {}) });
         return true;
       })();
-      // agy ведёт один ход разом: следующее сообщение берётся у ядра, только когда ход кончился, — до того оно ждёт в его очереди ввода
+      // Новый prompt — только после конца хода. Между шагами ту же очередь читает PreInvocation.
       void (async () => {
         if (!(await opened.catch(() => false))) return;
         const input = o.input[Symbol.asyncIterator]();
@@ -451,7 +452,7 @@ export function agyEngine(a: AgyOpts): Engine {
         }
       })();
 
-      const wire: Wire & { hook(event: Record<string, unknown>): Promise<unknown> } = {
+      const wire: Wire & { hook: Hook } = {
         steps: (async function* () {
           for (;;) {
             while (queue.length) yield queue.shift()!;
@@ -488,7 +489,7 @@ export function agyEngine(a: AgyOpts): Engine {
         },
         // событие хука agy → точка хода: ответ — в форме agy. Тексты в контекст — шагом-сообщением системы; запрет — с причиной;
         // возврат хода — «continue» со словами. Точки нет — пустой ответ
-        async hook(event) {
+        async hook(event, sent) {
           const p = o.points, name = event.hookEventName;
           const call = () => {
             const c = (event.toolCall ?? {}) as { name?: string; args?: Record<string, unknown> };
@@ -499,7 +500,22 @@ export function agyEngine(a: AgyOpts): Engine {
           if (name === "PreInvocation") {
             // точки — на начале хода: у его первого обращения к модели номер обращения 0 (опыт 2 дек., agy 1.5.21), у обращений после
             // инструментов — больше. Первое начало хода у этого запуска — fresh (как у Claude Code: и после подмены Host тоже), затем turn
-            if (Number(event.invocationNum ?? 0) > 0) return {};
+            if (Number(event.invocationNum ?? 0) > 0) {
+              if (!busy || interrupted || closing || over) return {};
+              // PreInvocation принимает userMessage только строкой. Блоки (например, картинку) и всё за ними оставляем для prompt.
+              // Конверт флота уже в тексте. Ни сообщения, ни вложения не становятся системными инструкциями.
+              const taken: string[] = [], injectSteps: { userMessage: string }[] = [];
+              for (const m of o.stepInput()) {
+                if (typeof m.content !== "string") break;
+                for (const a of m.carry ?? []) injectSteps.push({ userMessage: a.text });
+                injectSteps.push({ userMessage: m.content });
+                taken.push(m.id);
+              }
+              if (!taken.length) return {};
+              // При обрыве запроса до отправки ответа ввод остаётся в очереди ядра.
+              sent(() => emit({ taken }));
+              return { injectSteps };
+            }
             const first = !begun;
             begun = true;
             return added([...(first ? ((await p.fresh?.()) ?? []) : []), ...((await p.turn?.()) ?? [])]);
@@ -524,7 +540,7 @@ export function agyEngine(a: AgyOpts): Engine {
         // серверы инструментов живого разговора agy не меняет: новые встанут с новым процессом
         fit: async () => ({ agy: "серверы инструментов живого процесса agy не меняются — нужен перезапуск сессии" }),
       };
-      const mine = { sid: () => sid, hook: (event: Record<string, unknown>) => wire.hook(event) };
+      const mine = { sid: () => sid, hook: wire.hook };
       wires.add(mine);
       void hold.exited.then(() => wires.delete(mine));
       return wire;

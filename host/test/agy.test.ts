@@ -561,9 +561,9 @@ describe("запись результата инструмента: движок
 
 /** Флот с модулем-пробой точек и открытая сессия на ключе gemini; hook — событие agy тем путём, каким его шлёт настоящая хук-команда:
  *  POST в дверь событий движка agy, разговор — номер, который выдал agy. */
-async function pointed(says: Says) {
+async function pointed(says: Says, ...more: Module[]) {
   const p = probe("probe", says);
-  await fleet(p.module);
+  await fleet(p.module, ...more);
   const { s } = await st!.open("site", GEMINI);
   const agy = st!.agy(CS);
   await agy.settle();
@@ -683,6 +683,66 @@ describe("движок agy: точки хода хуками agy", () => {
 
   // чьё: слово пользователя 2 дек. — «юнификация, чтобы переиспользовать код модулей без дубликации»; дизайн «Gemini во флоте», эталон 25;
   // факт опыта 2 дек. — у первого обращения хода к модели invocationNum 0, у обращений после инструментов — больше
+  // чьё: слово владельца — «побудки и все остальное должно тоже приходить так стук и тд».
+  it("стук и побудка мастерской — одной сводкой на ближайшем шаге, не вторым ходом", async () => {
+    const { s, hook, agy } = await pointed({}, work());
+    await say("работай", 1);
+    await until(() => s.state === "busy", "ход идёт");
+    for (const text of ["стук", "запрос слит"]) {
+      expect(await st!.request("role.wake", { to: "@laptop", name: "site", text }, ".workshop")).toMatchObject({ ok: true, result: { queued: true } });
+    }
+    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 1 })).toEqual({ injectSteps: [
+      { userMessage: '<fleet from=".workshop" kind="wake">\nстук\nзапрос слит\n</fleet>' },
+    ] });
+    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 2 })).toEqual({});
+    agy.end();
+    await until(() => s.state === "idle", "ход кончился");
+    await say("дальше", 2);
+    expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "дальше" }]);
+    expect(st!.talk().filter((r) => r.kind === "in")).toMatchObject([
+      { text: "работай" }, { from: ".workshop", text: "стук\nзапрос слит", tag: { kind: "wake" } }, { text: "дальше" },
+    ]);
+  });
+
+  // чьё: слово владельца 14 дек. — ввод человека и флота между шагами, как у Claude. В agy 1.5.22 PreInvocation принимает userMessage.
+  it("между шагами: человек, сосед и итог дочери приходят в том же ходе с авторством, без повышения доверия, повтора или отмены; позже — отдельным ходом", async () => {
+    const { s, hook, agy } = await pointed({});
+    await say("начало", 1);
+    await until(() => s.state === "busy", "ход идёт");
+    agy.call("t", "run_command", "execute", { CommandLine: "echo 1" });
+    s.input("после", { priority: "later", uuid: "later", from: PULT });
+    const send = async (type: string, from: string, text: string, more = {}) => {
+      expect((await st!.request(type, { to: CS, text, ...more }, from)).ok).toBe(true);
+    };
+    await send("message", PULT, "уточнение");
+    await send("message", "peer@laptop", "от соседа");
+    await send("notice", "kid@laptop", "готово", { kind: "result" });
+    agy.result("t", "1");
+    const step = (invocationNum: number) => hook({ hookEventName: "PreInvocation", invocationNum });
+    expect(await step(1)).toEqual({ injectSteps: [
+      { userMessage: "уточнение" },
+      { userMessage: '<fleet from="peer@laptop" kind="message">\nот соседа\n</fleet>' },
+      { userMessage: '<fleet from="kid@laptop" kind="result">\nготово\n</fleet>' },
+    ] });
+    expect(st!.talk().filter((r) => r.kind === "in")).toMatchObject([
+      { from: PULT, text: "начало" }, { from: PULT, text: "уточнение" },
+      { from: "peer@laptop", text: "от соседа", tag: { kind: "message" } },
+      { from: "kid@laptop", text: "готово", tag: { kind: "result" } },
+    ]);
+    s.input("память", { attach: "memory", uuid: "memo" });
+    expect(await step(2)).toEqual({ injectSteps: [{ userMessage: "память" }] });
+    expect(await step(3)).toEqual({});
+    expect(agy.notes).toEqual([]);
+    expect(agy.prompts).toHaveLength(1);
+    expect(st!.kernel.disk.inputs(s.rec.serial).map(([id]) => id)).toEqual(["later"]);
+    agy.end();
+    await until(() => agy.prompts.length === 2, "отложенный ввод");
+    expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "после" }]);
+    agy.end();
+    await until(() => s.state === "idle", "второй ход кончился");
+    expect(st!.talk().map((r) => r.kind)).toEqual(["in", "out", "tool", "in", "in", "in", "end", "in", "end"]);
+  });
+
   it("точки хода: первое обращение процесса — тексты fresh, затем turn шагами systemMessage; следующий ход — только turn; обращение внутри хода — пустой ответ, точки не позваны", async () => {
     const { seen, hook } = await pointed({ fresh: ["оглавление 1", "оглавление 2"], turn: ["заметка"] });
     expect(await hook({ hookEventName: "PreInvocation", invocationNum: 0 })).toEqual(system("оглавление 1", "оглавление 2", "заметка"));
