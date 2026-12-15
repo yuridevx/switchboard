@@ -27,12 +27,12 @@ const NODE = {
   // https://nodejs.org/dist/v<версия>/SHASUMS256.txt
   sha256: { "linux-x64": "87245483164e626bcc267117435d5642609c53df37a26cc51d9545cc9956b49a", "win32-x64": "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25" },
 };
-// выпуск agy: адрес несёт версию и номер выпуска — манифест официального установщика (https://antigravity.google/cli/install.sh) на 2 дек. 2026
+// выпуск agy: адрес несёт версию и номер выпуска — манифест официального установщика (https://antigravity.google/cli/install.sh) на 15 дек. 2026
 const AGY = {
-  release: "5241614164164608",
+  release: "6688508300099584",
   sha512: {
-    "linux-x64": "eeaee801572073a8fa8c1b9faaac62fd2d7e9b76e8b9bd27d5f14707cfa5c64ee8661e08e57ebba8a25efe0714c5fe9d029a29e0412c352eb6714c9699d1fb35",
-    "win32-x64": "635c1024383e3779f3590a0e4462bc9ff1585c2eec4d6090f60ae5652f3a3b72d176449fbb064ec303e8c5df8785f8c7296fa85744ec929af334075b55f9b824",
+    "linux-x64": "b9ac5518d117a83a2e785a9d8e82f923a3b90fc2babf412fce90d374d82627a1b40e3b54896420e70b2cb2ecbdd92ba83f14b1400ca543d377da1ade3437bb9b",
+    "win32-x64": "3908c615d207cade5a119d94c91dfd00de7e23013fffa5fc7892911991de0fe9a24bd4b0a68a191fdf0cc510d44eb03dfd1ddd801973ee62bc5218986782a65f",
   },
 };
 const FETCH_MS = 30 * 60_000; // предел скачивания выпуска: сотни мегабайт

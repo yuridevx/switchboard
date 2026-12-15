@@ -427,7 +427,9 @@ export function agyEngine(a: AgyOpts): Engine {
         const init = await conn.call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
         const line: Line = { level: "info", msg: "agy.init", why: `agy ${init?.agentInfo?.version ?? "?"} · ${model ?? "модель по умолчанию"} · ${o.cwd}` };
         const mcpServers = serversOf(o.servers);
-        const meta = o.append ? { _meta: { antigravity: { systemPrompt: { append: o.append } } } } : {};
+        // инструменты серверов — объявлениями в запросе модели, как у закреплённого прежде выпуска: с 1.5.26 agy по умолчанию грузит их лениво
+        // (вызовом call_mcp_tool) — другие имена вызовов в записях, точках хода и вопросах о разрешении
+        const meta = { _meta: { antigravity: { eagerMcpServers: (mcpServers as { name: string }[]).map((x) => x.name), ...(o.append ? { systemPrompt: { append: o.append } } : {}) } } };
         // процесс пережил подмену Host: разговор и идущий ход — его, память он не перечитывает (перечитывание посреди хода ход снимает)
         const t0 = o.now();
         if (o.start === "spawn") sid = String((await conn.call("session/new", { cwd: o.cwd, mcpServers, ...meta })).sessionId);
