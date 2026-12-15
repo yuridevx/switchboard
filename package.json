@@ -25,6 +25,6 @@
     "esbuild@0.28.1": true,
     "esbuild@0.28.2": true,
     "workerd@1.20260815.1": true,
-    "workerd@1.20261109.1": true
+    "workerd@1.20261208.1": true
   }
 }
