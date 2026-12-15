@@ -3,7 +3,7 @@
 // чьё: дизайн «Мастерская вместо фабрики», закреплён словом владельца 10 дек.; «только показ» — его принцип того же дня.
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,7 +12,7 @@ vi.hoisted(() => {
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
-import { CallError } from "@sb/protocol";
+import { CallError, workshopGet } from "@sb/protocol";
 import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
 import { pageDown, pageUp } from "../test-page.ts";
@@ -54,6 +54,20 @@ describe("«Мастерская»", () => {
     expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Мастерская");
     await waitFor(() => expect(ids("problems").length).toBe(4));
     expect(screen.getAllByRole("tab").map((x) => [x.textContent, x.getAttribute("aria-selected")])).toEqual([["Обзор", "false"], ["Доски", "true"], ["Панель", "false"], ["Книга", "false"], ["Устройство", "false"]]);
+  });
+
+  // чьё: слово владельца 15 дек. — пауза мастерской, как у фабрики
+  it("переключатель «Пауза» в шапке ставит и снимает паузу мастерской: шапка её показывает после перечитывания", async () => {
+    open("/factory/arena");
+    const sw = (await screen.findByRole("switch", { name: "Пауза" })) as HTMLInputElement;
+    expect(sw.checked).toBe(false);
+    expect(document.querySelector(".fhead.paused")).toBeNull();
+    fireEvent.click(sw);
+    await waitFor(() => expect((screen.getByRole("switch", { name: "Пауза" }) as HTMLInputElement).checked).toBe(true));
+    expect(document.querySelector(".fhead.paused")).toBeTruthy();
+    expect((await apiModule.api.call(workshopGet, { project: "arena" })).paused).toBe(true);
+    fireEvent.click(screen.getByRole("switch", { name: "Пауза" }));
+    await waitFor(() => expect(document.querySelector(".fhead.paused")).toBeNull());
   });
 
   // чьё: слово владельца — закреплённая секция «Обзор отвечает на вопросы владельца» и его «да» прототипу 12 дек.

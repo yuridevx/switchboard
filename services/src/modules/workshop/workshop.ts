@@ -29,7 +29,7 @@
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
   boardDo, boardGet, CALL_MS, canReach, CHECK_EARLY, type CheckDef, checkLink, checkRun, errFields, fill, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, pileOf, type Project, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
-  workshopApply, WorkshopDef, workshopGet, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsState, type WsTicket,
+  workshopApply, WorkshopDef, workshopGet, workshopPause, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
@@ -87,8 +87,12 @@ const SCHEMA = [
   // последний ответ проверки с расписанием о тикете: yes — «да» (тикет ещё держит другое ожидание), early — «рано», no — «нет»,
   // failed — команда не запустилась; rounds — сколько раз «нет» пришло сразу после «рано»: круги правки
   "CREATE TABLE IF NOT EXISTS answers (n INTEGER NOT NULL, name TEXT NOT NULL, word TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, rounds INTEGER NOT NULL, PRIMARY KEY (n, name))",
+  // пауза мастерской проекта: строка есть — пауза; кто и когда поставил
+  "CREATE TABLE IF NOT EXISTS paused (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL, by TEXT NOT NULL)",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
+/** Мастерская проекта на паузе: никого не будят, такты, проходы чисел и проверок не идут — и соседу по службам (книге метрик). */
+export const paused = async (env: Env, fleet: string, project: string): Promise<boolean> => !!(await db(env, fleet, project).first("SELECT one FROM paused"));
 
 type Stored = {
   n: number; board: string; title: string; gist: string; ready: string; machine: string; links: string; state: WsState; holder: string | null;
@@ -771,7 +775,8 @@ const hold = async (d: Db, whose: string, events: string[]): Promise<void> =>
  *  остаётся свободному работнику роли, отметка роли не двигается. Остановленному работнику роли машине ничего не уходит: событие ждёт
  *  его самого, строки его тикетов остаются для него новыми — их скажет первая побудка после его запуска. */
 async function named(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, me: Worker, o: { source: string; events: string[]; trace: string }): Promise<Roused> {
-  if (me.role && stopped(me)) {
+  // пауза мастерской — так же: машине ничего не уходит, событие ждёт названного, отметки сказанного не двигаются
+  if ((me.role && stopped(me)) || (me.row?.serial && (await paused(env, fleet, project)))) {
     await hold(db(env, fleet, project), me.row!.serial!, o.events);
     return { to: me.callsign };
   }
@@ -785,7 +790,8 @@ async function rouse(env: Env, w: Outside, fleet: string, project: string, def: 
   const to = pick(await byLoad(db(env, fleet, project), workers));
   // все живые работники роли с человеком: побудки роли ждут его слова «дальше сама» — событие копится. Названного по имени — держателя тикета — это не касается
   // выбран остановленный — живых работников у роли нет: событие ждёт запуска так же
-  if (withHuman(to) || stopped(to)) {
+  // пауза мастерской — так же: событие ждёт роль до снятия
+  if (withHuman(to) || stopped(to) || (await paused(env, fleet, project))) {
     // заняты все — событие ждёт, как ждёт конца хода: строкой роли до её ближайшей побудки после слов «дальше сама»; отправки машине нет
     await hold(db(env, fleet, project), role, o.events);
     return { to: to.callsign };
@@ -838,12 +844,16 @@ on(TICK, async (env, fleet, input, w) => {
     return w.log.warn("такт роли не прошёл", { module: NAME, fleet, project, role, ...errFields(e) });
   }
   if (!def?.roles[role]) return w.log.warn("роли такта нет в определении мастерской", { module: NAME, fleet, project, role });
-  const d = db(env, fleet, project), trace = newId("t");
+  if (await paused(env, fleet, project)) return;
+  await tick(env, w, fleet, project, def, role, newId("t"));
+});
+async function tick(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, trace: string): Promise<void> {
+  const d = db(env, fleet, project);
   let told = 0;
   const sessions = await crew(env, w, fleet, project, trace);
   // сессию убрали — события, ждавшие её по имени, сняты: адресата нет
   await d.run("DELETE FROM pending WHERE role LIKE 's-%' AND role NOT IN (SELECT value FROM json_each(?))", JSON.stringify(sessions.map((x) => x.serial)));
-  for (const me of (await byLoad(d, workersOf(project, role, def.roles[role], sessions))).filter(free)) {
+  for (const me of (await byLoad(d, workersOf(project, role, def.roles[role]!, sessions))).filter(free)) {
     const all = await digest(d, project, def, me, true);
     const news = !told || all.fresh > told || all.held ? all : await digest(d, project, def, me, false);
     const idle = me.row?.serial ? await stalled(d, project, def, me.row.serial) : { lines: [], marks: [] };
@@ -853,7 +863,19 @@ on(TICK, async (env, fleet, input, w) => {
     if (!(await claimed(d, news.claim))) continue;
     if (!(await wake(env, w, fleet, project, me, [...idle.lines, ...news.numbers, ...news.own, ...news.board], [...news.marks, ...idle.marks], news.claim, "tick", trace)) && news.board.length) told++;
   }
-});
+}
+/** Пауза снята: накопленное сказано. Такт каждой роли раздаёт новое на досках и ждавшие события свободным работникам; потом каждой
+ *  неостановленной сессии проекта — новые строки её тикетов и события, ждавшие её по имени. Числа и проверки идут со своего срока. */
+async function resumed(env: Env, w: Outside, fleet: string, project: string, trace: string): Promise<void> {
+  const def = await live(env, w, fleet, project);
+  if (!def) return;
+  for (const role of Object.keys(def.roles)) await tick(env, w, fleet, project, def, role, trace);
+  const sessions = await sessionsOf(w, fleet);
+  for (const row of sessions) {
+    const me = workerOf(project, def, sessions, row);
+    if (me && !stopped(me)) await tell(env, w, fleet, project, def, me, { source: "resume", events: [], boards: false, trace });
+  }
+}
 
 // проход проверки с расписанием: без модели. Каждый открытый тикет со ссылкой на проверку спрашивается её командой. «Рано» — запись ответа,
 // ни строки, ни побудки: ждать игру — дело системы. «Да» — тикет закрыт «сделано» с фактом проверки, если больше ничего не ждёт. «Нет» сразу
@@ -869,6 +891,7 @@ on(CHECK, async (env, fleet, input, w) => {
     return w.log.warn("проход проверки не прошёл", { module: NAME, fleet, project, check, ...errFields(e) });
   }
   const c = def?.checks[check];
+  if (def && (await paused(env, fleet, project))) return;
   if (!def || !c?.every) return w.log.warn("проверки с расписанием нет в определении мастерской", { module: NAME, fleet, project, check });
   const d = db(env, fleet, project), link = checkLink(check), trace = newId("t");
   const open = await d.all<Stored>("SELECT * FROM tickets WHERE state <> 'closed' AND EXISTS (SELECT 1 FROM json_each(tickets.links) WHERE value = ?) ORDER BY n", link);
@@ -1186,7 +1209,21 @@ export const workshop: Module = {
     handle(workshopGet, async (i, ctx) => {
       const project = await shop(ctx, i.project);
       const { def, row } = await applied(ctx.env, ctx.fleet, project);
-      return { project, repo: row.repo, commit: row.sha, at: row.at, def };
+      return { project, repo: row.repo, commit: row.sha, at: row.at, paused: await paused(ctx.env, ctx.fleet, project), def };
+    }),
+
+    handle(workshopPause, async (i, ctx) => {
+      const project = await shop(ctx, i.project);
+      await applied(ctx.env, ctx.fleet, project);
+      const d = db(ctx.env, ctx.fleet, project), w = outside(ctx);
+      const changed = i.on
+        ? await d.all("INSERT INTO paused (one, at, by) VALUES (1, ?, ?) ON CONFLICT DO NOTHING RETURNING one", Date.now(), ctx.who.addr)
+        : await d.all("DELETE FROM paused RETURNING one");
+      // повтор того же слова ничего не меняет: ни строки истории, ни второй раздачи накопленного
+      if (changed.length)
+        ctx.after(history(ctx.env, w, ctx.fleet, { msg: "workshop", kind: i.on ? "paused" : "resumed", who: ctx.who.addr, text: "", data: { project, by: ctx.who.addr } })
+          .then(() => (i.on ? undefined : resumed(ctx.env, w, ctx.fleet, project, ctx.trace))).finally(() => said(w, ctx.fleet, ctx.trace)));
+      return { paused: i.on };
     }),
 
     handle(boardGet, async (i, ctx) => {

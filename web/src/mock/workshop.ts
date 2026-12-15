@@ -91,6 +91,7 @@ export function workshopHandlers(c: MockCtx): H {
     t(47, "problems", "Вернуть обход луж на Речном берегу", "closed", 620, 500, { outcome: "dropped", lines: [{ at: at(500), by: `move-owner${M}`, text: "снято: лужи урона не дают, 0 потерь за сутки" }] }),
   ];
   const role = (title: string, duties: string, boards: string[], more: Partial<WorkshopDef["roles"][string]> = {}) => ({ title, duties, boards, at: M, cwd: "~/poe2", key: "claude", model: "claude-opus-5-5", ...more });
+  let paused = false;
   const def: WorkshopDef = {
     project: WORKSHOP_PROJECT,
     roles: {
@@ -174,7 +175,11 @@ export function workshopHandlers(c: MockCtx): H {
     },
     "workshop.get": (f: { project?: string }): OutputOf<typeof workshopGet> => {
       shop(f.project);
-      return { project: WORKSHOP_PROJECT, repo: "example/arena-roles", commit: "4c1e9ab72d0f", at: T - 3 * HOUR, def };
+      return { project: WORKSHOP_PROJECT, repo: "example/arena-roles", commit: "4c1e9ab72d0f", at: T - 3 * HOUR, paused, def };
+    },
+    "workshop.pause": (f: { project?: string; on: boolean }): { paused: boolean } => {
+      shop(f.project);
+      return { paused: (paused = f.on) };
     },
     "board.get": (f: { project?: string; board?: string; ticket?: string }): OutputOf<typeof boardGet> => {
       shop(f.project ?? f.ticket?.replace(/-w\d+$/, ""));

@@ -6,6 +6,8 @@
 // её разговора, а не словами модели.
 // Стук роли будит её работника — сессию, которую открыло применение определения: свободному побудка приходит новым ходом, занятому —
 // после его хода, ход она не прерывает.
+// Пауза мастерской: стук роли принят, но работника не будит — его следующий ход кончается без записи побудки; снятие паузы говорит
+// накопленное побудкой вида wake.
 // Запись документа проекта будит роль, назвавшую это событие в будильниках (wake.work): тикета нет, побудка — запись её разговора.
 // Панель работы называет держателя и его тикет. Сессию держателя убирают — тикет снова свободен, в хронологии строка службы «держатель ушёл»:
 // мастерская узнаёт об этом из картины флота при чтении, срока нет.
@@ -99,6 +101,27 @@ await check(async (t) => {
     if (all[woke]?.tag?.kind !== "wake") throw new Failed(`побудка пришла не тегом вида wake: ${JSON.stringify(all[woke]?.tag)}`);
     if (!(start >= 0 && end > start && woke > end)) throw new Failed(`побудка вклинилась в идущий ход: ход ${start}…${end}, побудка на месте ${woke}`);
     return `${worker.callsign}: свободный разбужен · занятому побудка после хода (ход ${start}…${end}, побудка ${woke})`;
+  });
+
+  await t.step("пауза мастерской: стук принят, побудки нет до конца следующего хода работника; снятие паузы говорит накопленное", async () => {
+    t.defer("пауза мастерской", async (go) => {
+      const r = await go("workshop.pause", { project: PROJECT, on: false });
+      return r.ok ? undefined : r;
+    });
+    await t.must("workshop.pause", { project: PROJECT, on: true });
+    if (!(await t.must("workshop.get", { project: PROJECT })).paused) throw new Failed("чтение определения паузу не называет");
+    const word = mark(`wake-p-${tag}`), own = mark(`turn-p-${tag}`);
+    await t.must("role.knock", { project: PROJECT, role: ROLE, text: script(say(word)) });
+    // сигнал «побудки не было» — ход самого работника после стука: он кончился, а записи со словом стука в разговоре нет
+    await worker.turn(script(say(own)));
+    if ((await worker.records()).some((r) => r.kind === "in" && r.text.includes(word))) throw new Failed("стук на паузе дошёл до работника");
+    // ход начала проверка — работник встал «с человеком»: отметку снимаем, как человек словами «дальше сама»
+    await t.must("session.update", { to: worker.callsign, patch: { human: null } });
+    await t.must("workshop.pause", { project: PROJECT, on: false });
+    if (!(await worker.after(word)).has(word)) throw new Failed("после снятия паузы работник накопленный стук не исполнил");
+    const woke = (await worker.records()).findLast((r) => r.kind === "in" && r.text.includes(word));
+    if (woke?.tag?.kind !== "wake") throw new Failed(`накопленное пришло не тегом вида wake: ${JSON.stringify(woke?.tag)}`);
+    return `${worker.callsign}: на паузе стук ждал · после снятия пришёл побудкой вида wake`;
   });
 
   await t.step("сессия вне роли кладёт документ — работнику роли, назвавшей запись документа в будильниках, приходит побудка вида wake; тикетов на доске не прибавилось", async () => {

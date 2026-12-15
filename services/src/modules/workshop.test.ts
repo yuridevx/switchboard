@@ -440,9 +440,9 @@ describe("мастерская: доски и тикет", () => {
     });
   });
 
-  it("описания инструментов мастерской — не больше 4 400 знаков на все шесть", () => {
+  it("описания инструментов мастерской — не больше 4 600 знаков на все семь", () => {
     const tools = contract.tools().filter((d) => d.owner === "workshop");
-    expect(tools.map((d) => d.name).sort()).toEqual(["board.do", "board.get", "panel.get", "role.knock", "workshop.apply", "workshop.get"]);
-    expect(tools.reduce((n, d) => n + toolText(d).length, 0)).toBeLessThanOrEqual(4400);
+    expect(tools.map((d) => d.name).sort()).toEqual(["board.do", "board.get", "panel.get", "role.knock", "workshop.apply", "workshop.get", "workshop.pause"]);
+    expect(tools.reduce((n, d) => n + toolText(d).length, 0)).toBeLessThanOrEqual(4600);
   });
 });
