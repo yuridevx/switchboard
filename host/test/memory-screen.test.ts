@@ -40,7 +40,7 @@ const PLAN = record("plan", ["ui"], "Порты — в записи [порты]
 let base: string, root: string, made: string, remote: string, seed: string;
 // настроек git машины, на которой идёт тест, эталон не читает
 const gitEnv = () => ({ GIT_CONFIG_GLOBAL: join(base, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" });
-const sh = (cwd: string, args: string[], env: Record<string, string> = {}) => execFileSync("git", args, { cwd, env: { ...process.env, ...gitEnv(), ...env }, encoding: "utf8", stdio: "pipe" }).trim();
+const sh = (cwd: string, args: string[], env: Record<string, string> = {}, input?: string) => execFileSync("git", args, { cwd, env: { ...process.env, ...gitEnv(), ...env }, encoding: "utf8", stdio: "pipe", ...(input === undefined ? {} : { input }) }).trim();
 const tip = () => sh(remote, ["rev-parse", "main"]);
 const inBranch = (path: string) => sh(remote, ["show", `main:${path}`]);
 /** Коммит в ветку от имени by: файлы — путь и текст, null — убрать. Ответ — коммит. */
@@ -56,14 +56,27 @@ function commit(by: string, words: string, files: Record<string, string | null>)
   return sh(seed, ["rev-parse", "HEAD"]);
 }
 
+/** Вся история разом — одним процессом git (fast-import) прямо в удалённый репозиторий: коммит от имени by, файлы — путь и текст, null — убрать. Ответ — коммиты по порядку. */
+function history(steps: [by: string, words: string, files: Record<string, string | null>][]): string[] {
+  const data = (text: string) => `data ${Buffer.byteLength(text)}\n${text}\n`;
+  const stream = steps.map(([by, words, files], n) => [
+    `commit refs/heads/main\nmark :${n + 1}\nauthor ${by} <${by}> ${1_800_000_000 + n} +0000\ncommitter ${by} <${by}> ${1_800_000_000 + n} +0000\n${data(words)}`,
+    n ? `from :${n}\n` : "",
+    ...Object.entries(files).map(([path, text]) => (text === null ? `D ${path}\n` : `M 100644 inline ${path}\n${data(text)}`)),
+  ].join("")).join("");
+  sh(remote, ["fast-import", "--quiet"], {}, stream);
+  return sh(remote, ["rev-list", "--reverse", "main"]).split("\n");
+}
+
 /** История ветки эталонов: начало; порт изменён словом человека; предложена замена порта; порт назван нарушенным; запись убрана. */
 let c: { start: string; word: string; offer: string; broken: string; gone: string };
 const PORT_8800 = PORTS.replace("порт 8799", "порт 8800");
 const OFFERED = PORT_8800.replace("\n\n## Прод", "\n\n## 🟡 Порт стенда из настроек {#port-env instead=port}\nпорт называет переменная PORT\n\n## Прод");
 const BROKEN = OFFERED.replace("{#port held=code}\n", "{#port held=code}\nнарушена: в коде порт 8801\n");
 
-// историю ветки эталонов строит подготовка файла один раз — два десятка процессов git; тесту она возвращается копией папки, без git:
-// на Windows процесс git стоит сотни миллисекунд, и подготовка на каждый тест не укладывалась в свой предел
+// историю ветки эталонов строит подготовка файла один раз и четырьмя процессами git: создать удалённый, вся история одним потоком,
+// клон, номера коммитов; тесту она возвращается копией папки, без git. На Windows процесс git под нагрузкой соседних файлов стоит
+// до полусекунды: два десятка процессов (add, commit, push, rev-parse на каждый коммит) не укладывались в предел подготовки 10 с
 beforeAll(() => {
   base = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-memory-")));
   root = join(base, "world");
@@ -73,14 +86,15 @@ beforeAll(() => {
   mkdirSync(root);
   writeFileSync(join(base, "gitconfig"), "");
   sh(root, ["init", "-q", "--bare", "-b", "main", remote]);
+  const [start, word, offer, broken, gone] = history([
+    ["seed", "начало", { "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."), "site/memory/ports.md": PORTS, "site/memory/ui/plan.md": PLAN, "site/memory/old.md": record("old", [], "Старое.") }],
+    ["design@laptop", `design@laptop: ports\n\nСлово человека: ${YURI}\n> порт стенда теперь 8800\nСказано: lead@laptop, сообщение m-7`, { "site/memory/ports.md": PORT_8800 }],
+    ["a@laptop", "a@laptop: ports", { "site/memory/ports.md": OFFERED }],
+    ["check@laptop", "check@laptop: ports", { "site/memory/ports.md": BROKEN }],
+    ["a@laptop", "a@laptop: old", { "site/memory/old.md": null }],
+  ]) as [string, string, string, string, string];
+  c = { start, word, offer, broken, gone };
   sh(root, ["clone", "-q", remote, seed]);
-  c = {
-    start: commit("seed", "начало", { "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."), "site/memory/ports.md": PORTS, "site/memory/ui/plan.md": PLAN, "site/memory/old.md": record("old", [], "Старое.") }),
-    word: commit("design@laptop", `design@laptop: ports\n\nСлово человека: ${YURI}\n> порт стенда теперь 8800\nСказано: lead@laptop, сообщение m-7`, { "site/memory/ports.md": PORT_8800 }),
-    offer: commit("a@laptop", "a@laptop: ports", { "site/memory/ports.md": OFFERED }),
-    broken: commit("check@laptop", "check@laptop: ports", { "site/memory/ports.md": BROKEN }),
-    gone: commit("a@laptop", "a@laptop: old", { "site/memory/old.md": null }),
-  };
   cpSync(root, made, { recursive: true });
 });
 beforeEach(() => {
