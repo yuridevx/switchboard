@@ -8,7 +8,19 @@ import { pipeline, type Readable, type Transform } from "node:stream";
 /** Тишина провайдера дольше этого — запрос оборван: столько же ждёт ответа сам claude (API_TIMEOUT_MS по умолчанию). */
 export const IDLE_MS = 600_000;
 
-const agents = { "http:": new http.Agent({ keepAlive: true }), "https:": new https.Agent({ keepAlive: true }) };
+type Scheme = "http:" | "https:";
+const make = (scheme: Scheme, proxy?: string) => new (scheme === "http:" ? http : https).Agent({ keepAlive: true, ...(proxy ? { proxyEnv: { HTTP_PROXY: proxy, HTTPS_PROXY: proxy } } : {}) });
+/** Соединения с провайдером: напрямую — одни на схему; через прокси — свои у каждого адреса прокси. Ход через прокси — встроенный в Node (proxyEnv):
+ *  https идёт туннелем CONNECT, и заголовки запроса провайдер получает теми же. Обхода напрямую у соединения с прокси нет. */
+const agents = new Map<string, http.Agent>();
+function agentOf(scheme: Scheme, proxy?: string): http.Agent {
+  const key = `${scheme} ${proxy ?? ""}`;
+  let a = agents.get(key);
+  if (!a) agents.set(key, (a = make(scheme, proxy)));
+  return a;
+}
+/** Прокси словами журнала: хост и порт, без имени и пароля. */
+const proxyWord = (proxy: string) => new URL(proxy).host;
 
 export type Upstream = { status: number; headers: IncomingMessage["headers"]; body: Readable };
 
@@ -20,19 +32,20 @@ function decoded(res: IncomingMessage): Readable {
   return make ? pipeline(res, make(), () => {}) : res;
 }
 
-/** Ответ — когда пришли заголовки. Сеть или тишина дольше IDLE_MS — отказ словами. */
-export function send(url: string, o: { method: string; headers: Record<string, string | string[]>; body?: Buffer; signal: AbortSignal; decode?: boolean }): Promise<Upstream> {
+/** Ответ — когда пришли заголовки. Сеть или тишина дольше IDLE_MS — отказ словами.
+ *  proxy — статический прокси аккаунта, чьим токеном идёт запрос: запрос идёт только через него; прокси не пустил — отказ словами с его адресом. */
+export function send(url: string, o: { method: string; headers: Record<string, string | string[]>; body?: Buffer; signal: AbortSignal; decode?: boolean; proxy?: string }): Promise<Upstream> {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const mod = u.protocol === "http:" ? http : https;
     // как у reqwest Muse CLI: сжатие, хост и длина — последними
     const headers = { ...o.headers, ...(o.decode ? { "accept-encoding": "gzip,deflate,br" } : {}), host: u.host, ...(o.body ? { "content-length": String(o.body.length) } : {}) };
-    const req = mod.request(u, { method: o.method, headers, signal: o.signal, agent: agents[u.protocol as "http:" | "https:"] }, (res) => {
+    const req = mod.request(u, { method: o.method, headers, signal: o.signal, agent: agentOf(u.protocol as Scheme, o.proxy) }, (res) => {
       res.setTimeout(IDLE_MS, () => res.destroy(new Error(`провайдер молчит ${IDLE_MS / 1000} с`)));
       resolve({ status: res.statusCode ?? 502, headers: res.headers, body: o.decode ? decoded(res) : res });
     });
     req.setTimeout(IDLE_MS, () => req.destroy(new Error(`провайдер не ответил за ${IDLE_MS / 1000} с`)));
-    req.on("error", reject);
+    req.on("error", (e) => reject(o.proxy ? new Error(`через прокси ${proxyWord(o.proxy)}: ${e.message}`) : e));
     req.end(o.body);
   });
 }

@@ -8,7 +8,7 @@ type Json = Record<string, any>;
 export type SearchConfig = { maxUses: number | null; allowedDomains: string[] | null; blockedDomains: string[] | null };
 /** С кем говорит переводчик: dialect — Meta (свои заголовки и поиск) или OpenAI Responses как есть; window — окно модели по каталогу;
  *  author — «провайдер/модель»: идёт в подпись рассуждения; label — как назвать провайдера в словах отказа. */
-export type Creds = { key: string; base: string; version: string; dialect: "meta" | "openai" | "chatgpt"; author: string; label: string; window?: number };
+export type Creds = { key: string; base: string; version: string; dialect: "meta" | "openai" | "chatgpt"; author: string; label: string; window?: number; /** статический прокси аккаунта */ proxy?: string };
 
 export const SEARCH_TOOL = "web_search";
 const MAX_RESULTS = 10;
@@ -53,7 +53,7 @@ export async function runSearch(creds: Creds, query: string, cfg: SearchConfig, 
   if (!query || typeof query !== "string") return { error: true, content: { type: "web_search_tool_result_error", error_code: "invalid_tool_input" }, text: "Error: web_search needs a non-empty `query`." };
   let res;
   try {
-    res = await send(`${new URL(creds.base).origin}/muse-code/search`, { method: "POST", headers: apiHeaders(creds.key, creds.version, { "content-type": "application/json" }), body: Buffer.from(JSON.stringify({ query })), signal, decode: true });
+    res = await send(`${new URL(creds.base).origin}/muse-code/search`, { method: "POST", headers: apiHeaders(creds.key, creds.version, { "content-type": "application/json" }), body: Buffer.from(JSON.stringify({ query })), signal, decode: true, proxy: creds.proxy });
   } catch (err) {
     return { error: true, content: { type: "web_search_tool_result_error", error_code: "unavailable" }, text: `Error: search unavailable (${(err as Error).message}).` };
   }

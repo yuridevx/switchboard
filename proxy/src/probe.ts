@@ -7,7 +7,7 @@
 // Выбывший аккаунт (вход не принят) пробуется тоже: «обновить лимиты» — любой; обход — раз в RETRY_MS тот, чью организацию провайдер не пускал:
 // его вход цел, и после оплаты он отвечает тем же токеном. Ответил — служба снимает выбытие (answer.ts). Вернула его запись ключа — проба сразу.
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY, LIMIT_WORD, proxyProbe, fetched, reachable, READ_MS, RUN_MS, type AccountKind, type Ladder, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
+import { ANTIGRAVITY, LIMIT_WORD, proxyProbe, reachable, within, READ_MS, RUN_MS, type AccountKind, type Ladder, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
 import { ORG_BARRED } from "./answer.ts";
 import type { Channel } from "./channel.ts";
 import type { Known } from "./door.ts";
@@ -15,6 +15,7 @@ import { say } from "./fleet.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
 import type { Secrets } from "./secret.ts";
+import { send, textOf } from "./upstream.ts";
 
 /** Обход: раз в этот срок пробуются аккаунты, о которых флот столько же ничего не слышал, — открытые и закрытые: сброс лимитов человеком
  *  иначе не заметить до прежнего часа. */
@@ -38,8 +39,14 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
       const key = await o.keys.take(name), t = o.now();
       type Quota = { groups?: Array<{ buckets?: Array<{ bucketId?: string; resetTime?: string; remainingFraction?: number }> }> };
       // предел — на весь запрос вместе с телом; к пределу и после ответа запрос снят
-      const { status, body: j } = await fetched(fetch, `${(key.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:retrieveUserQuotaSummary`, { method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${key.value}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }) },
-        async (res) => ({ status: res.status, body: res.ok ? ((await res.json()) as Quota) : undefined }), READ_MS, `Antigravity не ответил о квоте за ${READ_MS / 1000} с`, o.clock);
+      // запрос идёт токеном аккаунта — тем же путём, что его вызовы: через прокси аккаунта, если он задан
+      const ac = new AbortController();
+      const ask = async () => {
+        const up = await send(`${(key.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:retrieveUserQuotaSummary`, { method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${key.value}` }, body: Buffer.from(JSON.stringify({ project: ANTIGRAVITY.project })), signal: ac.signal, decode: true, proxy: key.proxy });
+        const text = await textOf(up);
+        return { status: up.status, body: up.status >= 200 && up.status < 300 ? (JSON.parse(text) as Quota) : undefined };
+      };
+      const { status, body: j } = await within(ask(), READ_MS, `Antigravity не ответил о квоте за ${READ_MS / 1000} с`, o.clock).finally(() => ac.abort());
       if (status === 401) {
         o.keys.refused(name, key.tail);
         o.log.error("account.token", { account: name, probe: true, word: "bad_token", why: `${name}: Antigravity не принял вход аккаунта (401)` });

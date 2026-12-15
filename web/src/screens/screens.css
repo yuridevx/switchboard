@@ -106,11 +106,11 @@
 .rs-sum-one > b i { margin-left: 1px; font-size: 10.5px; font-weight: 500; color: var(--muted); }
 .rs-blind { font-size: 11px; font-weight: 600; color: var(--st-waiting); }
 /* строка ресурса */
-.rs-res { display: grid; grid-template-columns: 26px 92px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.rs-res { display: grid; grid-template-columns: 26px 112px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .rs-res:last-child { border-bottom: 0; }
 .rs-kindicon { justify-content: center; }
 .rs-name { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-weight: 600; }
-.rs-tier { flex: none; padding: 0 4px; border-radius: 4px; background: var(--surface-2); font-size: 10.5px; font-style: normal; font-weight: 600; color: var(--muted); }
+.rs-tier { display: inline-flex; align-items: center; flex: none; min-height: 15px; padding: 0 4px; border-radius: 4px; background: var(--surface-2); font-size: 10.5px; font-style: normal; font-weight: 600; color: var(--muted); }
 .rs-bad { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--st-failed); }
 .rs-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 82px; }
 .rs-bars { display: flex; flex-direction: column; gap: 5px; min-width: 0; }

@@ -19,6 +19,8 @@ export type Column = {
   tier?: Tier;
   /** до какого времени действует токен, мс */
   expires?: number;
+  /** статический прокси ресурса: хост и порт; не задан — поля нет */
+  proxy?: string;
   /** окна ресурса; у недели канала — срок, черта темпа, запас Fable и час «остынет в»: итог правила службы */
   limits: LimitRow[];
 };
@@ -46,7 +48,7 @@ export function columns(keys: KeyRow[], accounts: Account[]): Column[] {
     const bad = a && !a.ok;
     return [{
       name: k.name, kind, ok: !bad, ...(bad ? { why: a.why ?? REFUSED[kind] } : {}), channels: Object.fromEntries(KIND_CHANNELS[kind].map((ch) => [ch, k.channels?.[ch] ?? { mode: "auto" }])), keep: !!k.keep,
-      ...(k.tier ? { tier: k.tier } : {}), ...(k.expires !== undefined ? { expires: k.expires } : {}), limits: a?.limits ?? [],
+      ...(k.tier ? { tier: k.tier } : {}), ...(k.expires !== undefined ? { expires: k.expires } : {}), ...(k.proxy ? { proxy: k.proxy } : {}), limits: a?.limits ?? [],
     }];
   }).sort((x, y) => Number(y.ok) - Number(x.ok) || at(x.name) - at(y.name) || x.name.localeCompare(y.name));
 }

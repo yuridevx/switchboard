@@ -140,7 +140,7 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
     for (let round = 0; ; round++) {
       let up;
       try {
-        up = await send(`${creds.base}/responses`, { method: "POST", headers, body: Buffer.from(JSON.stringify(roundBody)), signal: ac.signal, decode: true });
+        up = await send(`${creds.base}/responses`, { method: "POST", headers, body: Buffer.from(JSON.stringify(roundBody)), signal: ac.signal, decode: true, proxy: creds.proxy });
       } catch (err) {
         if (res.destroyed) return;
         const why = `cannot reach ${creds.label}: ${(err as Error).message}`;
