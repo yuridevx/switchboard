@@ -478,6 +478,8 @@ function workerOf(project: string, def: WorkshopDef, sessions: SessionRow[], row
 }
 /** Ключ ждущей строки роли о событии: событие пришло, пока все работники роли были с человеком, и ждёт её ближайшей побудки. */
 const EVENT = "event:";
+/** Вид номера сессии в ждущих строках: под ним ждёт событие работника, названного по имени. */
+const SERIAL_GLOB = "s-????????-????-????-????-????????????";
 /** С работником говорит человек (отметка записи сессии): он занят, пока человек не скажет «дальше сама», — побудки роли (новое на
  *  досках, стук роли, событие на её адрес) идут мимо него. Строки своих тикетов держатель получает и с отметкой: они его, а не роли. */
 const withHuman = (x: Worker) => !!x.row?.spec?.human;
@@ -738,9 +740,13 @@ const CLAIM_TRIES = 3;
  *  текст чужой сессии. Ответ — причина отказа или ничего. */
 async function wake(env: Env, w: Outside, fleet: string, project: string, me: Worker, lines: string[], marks: Op[], claim: Claim, source: string, trace: string): Promise<string | undefined> {
   const data = { project, ...(me.role ? { role: me.role } : {}), worker: me.callsign, source, lines: lines.length };
+  const back: Op = ["UPDATE seen SET line = ?, ticket = ? WHERE who = ? AND line = ? AND ticket = ?", claim.was.line, claim.was.ticket, claim.who, claim.now.line, claim.now.ticket];
+  // пауза сверяется у самой отправки: такт, раздача после снятия и проход, начатые до паузы, побудок на паузе не доделывают — заявка
+  // возвращается, ждущие строки остаются ждать, новое остаётся новым
+  if (await paused(env, fleet, project)) return void (await db(env, fleet, project).batch([back])), PAUSED;
   const r = me.taken ? { ok: false as const, why: me.taken } : await ask(w, fleet, trace, WORKSHOP, { type: "role.wake", to: me.at, name: me.name, ...(me.spec ? { spec: me.spec } : {}), text: lines.join("\n") });
   if (!r.ok) {
-    await db(env, fleet, project).batch([["UPDATE seen SET line = ?, ticket = ? WHERE who = ? AND line = ? AND ticket = ?", claim.was.line, claim.was.ticket, claim.who, claim.now.line, claim.now.ticket]]);
+    await db(env, fleet, project).batch([back]);
     w.log.warn("сессия не разбужена", { module: NAME, fleet, project, role: me.role, callsign: me.callsign, why: r.why });
     await history(env, w, fleet, { msg: "wake", kind: "failed", who: me.callsign, text: r.why, data });
     return r.why;
@@ -750,6 +756,8 @@ async function wake(env: Env, w: Outside, fleet: string, project: string, me: Wo
   return undefined;
 }
 
+/** Причина, по которой побудка не ушла: мастерская на паузе. Событие такой побудки кладёт ждать тот, кто её просил. */
+const PAUSED = "мастерская на паузе";
 type Roused = { to?: string; failed?: string };
 /** Сводка одному: событие, числа условий роли вне цели и новое на досках роли (boards) и новые строки его тикетов. Сказать нечего —
  *  побудки нет. Ответ — кого разбудили. */
@@ -775,12 +783,14 @@ const hold = async (d: Db, whose: string, events: string[]): Promise<void> =>
  *  остаётся свободному работнику роли, отметка роли не двигается. Остановленному работнику роли машине ничего не уходит: событие ждёт
  *  его самого, строки его тикетов остаются для него новыми — их скажет первая побудка после его запуска. */
 async function named(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, me: Worker, o: { source: string; events: string[]; trace: string }): Promise<Roused> {
-  // пауза мастерской — так же: машине ничего не уходит, событие ждёт названного, отметки сказанного не двигаются
-  if ((me.role && stopped(me)) || (me.row?.serial && (await paused(env, fleet, project)))) {
-    await hold(db(env, fleet, project), me.row!.serial!, o.events);
-    return { to: me.callsign };
-  }
-  return tell(env, w, fleet, project, def, me, { ...o, boards: free(me) });
+  // пауза мастерской — так же: машине ничего не уходит, событие ждёт названного, отметки сказанного не двигаются.
+  // У работника роли без сессии (убрана) номера нет: его событие ждёт под ролью — на паузе машина не открывает и его
+  const d = db(env, fleet, project), whose = me.row?.serial ?? me.role;
+  const wait = async (): Promise<Roused> => (await hold(d, whose!, o.events), { to: me.callsign });
+  if (whose && ((me.role && stopped(me)) || (await paused(env, fleet, project)))) return wait();
+  const r = await tell(env, w, fleet, project, def, me, { ...o, boards: free(me) });
+  // пауза встала, пока собиралась сводка: событие ждёт так же
+  return r.failed === PAUSED && whose ? wait() : r;
 }
 /** Событие будит роль: работник — названный (стук себе) либо один свободный, из свободных — держащий меньше тикетов. */
 async function rouse(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, o: { source: string; events: string[]; to?: string; sessions: SessionRow[]; trace: string }): Promise<Roused> {
@@ -796,7 +806,10 @@ async function rouse(env: Env, w: Outside, fleet: string, project: string, def: 
     await hold(db(env, fleet, project), role, o.events);
     return { to: to.callsign };
   }
-  return tell(env, w, fleet, project, def, to, { ...o, boards: true });
+  const r = await tell(env, w, fleet, project, def, to, { ...o, boards: true });
+  // пауза встала, пока собиралась сводка: событие ждёт роль
+  if (r.failed === PAUSED) await hold(db(env, fleet, project), role, o.events);
+  return r.failed === PAUSED ? { to: to.callsign } : r;
 }
 /** Строка службы в тикете будит его держателя — правило одно, здесь: держатель — сессия своего проекта, работник роли или вне ролей;
  *  строка придёт ему сводкой как новая строка его тикета, events — то, чего в тикете уже не прочесть (тикет закрыт). Событие запроса
@@ -847,14 +860,17 @@ on(TICK, async (env, fleet, input, w) => {
   if (await paused(env, fleet, project)) return;
   await tick(env, w, fleet, project, def, role, newId("t"));
 });
-async function tick(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, trace: string): Promise<void> {
+async function tick(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, role: string, trace: string, o: { heldOnly?: boolean } = {}): Promise<void> {
   const d = db(env, fleet, project);
   let told = 0;
   const sessions = await crew(env, w, fleet, project, trace);
   // сессию убрали — события, ждавшие её по имени, сняты: адресата нет
-  await d.run("DELETE FROM pending WHERE role LIKE 's-%' AND role NOT IN (SELECT value FROM json_each(?))", JSON.stringify(sessions.map((x) => x.serial)));
+  // под номером сессии ждёт только названный по имени: номер — «s-» и UUID, роль с именем на «s-» под этот вид не подходит
+  await d.run(`DELETE FROM pending WHERE role GLOB '${SERIAL_GLOB}' AND role NOT IN (SELECT value FROM json_each(?))`, JSON.stringify(sessions.flatMap((x) => (x.serial ? [x.serial] : []))));
   for (const me of (await byLoad(d, workersOf(project, role, def.roles[role]!, sessions))).filter(free)) {
     const all = await digest(d, project, def, me, true);
+    // роль без такта будят только её события: на снятии паузы ей говорят ждавшее, а новое на досках без стука — нет
+    if (o.heldOnly && !all.held) continue;
     const news = !told || all.fresh > told || all.held ? all : await digest(d, project, def, me, false);
     const idle = me.row?.serial ? await stalled(d, project, def, me.row.serial) : { lines: [], marks: [] };
     // ждущее событие роли будит и без нового на досках: оно ждало, пока работники были с человеком
@@ -869,11 +885,11 @@ async function tick(env: Env, w: Outside, fleet: string, project: string, def: W
 async function resumed(env: Env, w: Outside, fleet: string, project: string, trace: string): Promise<void> {
   const def = await live(env, w, fleet, project);
   if (!def) return;
-  for (const role of Object.keys(def.roles)) await tick(env, w, fleet, project, def, role, trace);
+  for (const [role, r] of Object.entries(def.roles)) await tick(env, w, fleet, project, def, role, trace, { heldOnly: !r.wake?.every });
   const sessions = await sessionsOf(w, fleet);
   for (const row of sessions) {
     const me = workerOf(project, def, sessions, row);
-    if (me && !stopped(me)) await tell(env, w, fleet, project, def, me, { source: "resume", events: [], boards: false, trace });
+    if (me && alive(me)) await tell(env, w, fleet, project, def, me, { source: "resume", events: [], boards: false, trace });
   }
 }
 
@@ -1172,8 +1188,9 @@ export const workshop: Module = {
         place, got.commit, now, ctx.who.addr, JSON.stringify(def),
       );
       // ждущие строки чисел — копия состояния книги по прежнему определению: число убрано или роль его больше не называет — строки
-      // нет; число вне цели положит свою на следующем проходе
-      await d.run("DELETE FROM pending");
+      // нет; число вне цели положит свою на следующем проходе. Ждущие события — принятые стуки и события на адрес — не копия: они остаются
+      // и будут сказаны; роль убрана из определения — её события снимает эта же правка
+      await d.run("DELETE FROM pending WHERE key NOT LIKE ? OR (role NOT GLOB ? AND role NOT IN (SELECT value FROM json_each(?)))", EVENT + "%", SERIAL_GLOB, JSON.stringify(Object.keys(def.roles)));
       await schedule(ctx.env, ctx.fleet, project, def, now);
       // работники ролей: кого нет — открываются; сессии ролей, убранных из определения, и лишние по числу — останавливаются, их тикеты
       // снова свободны: остановленного работника без роли никто не разбудит. Не открылась — причина в ответе: работника откроет его первая побудка.
