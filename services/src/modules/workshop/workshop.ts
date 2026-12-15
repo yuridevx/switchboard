@@ -1450,7 +1450,7 @@ export const workshop: Module = {
         return have.length ? have : [{ role, tickets: [] }];
       });
       // сессия вне ролей видна, когда держит тикет или с ней работает человек: кто что делает, а не список сессий проекта
-      const others = sessions.filter((s) => !roleIn(def, project, s) && (s.spec?.human || held.some((t) => t.holder === s.serial))).map((s) => row(s));
+      const others = sessions.filter((s) => !roleIn(def, project, s) && ((ours(project, s) && s.spec?.human) || held.some((t) => t.holder === s.serial))).map((s) => row(s));
       return { project, workers: [...workers, ...others] };
     }),
 

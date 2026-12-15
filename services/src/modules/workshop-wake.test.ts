@@ -1214,6 +1214,18 @@ describe("мастерская: панель работы", () => {
     expect((await panel(s)).filter((r) => !r.role)).toEqual([]);
   });
 
+  // чьё: факт панели sbdev 15 дек. — 11 строк вне ролей, среди них сессии чужих проектов; панель проекта — о его работе
+  it("сессия чужого проекта, с которой работает человек, на панель не попадает; своя — видна; чужая со взятым тикетом проекта — видна", async () => {
+    const human = "~yuri@example.com", mine = session("design@laptop", 4);
+    const far = (name: string, n: number): SessionRow => ({ ...session(name, n), spec: { name: name.split("@")[0]!, cwd: "~", project: "other", human } });
+    const { s } = await shop(DEF, [...WORKERS, { ...mine, spec: { ...mine.spec, human } }, far("game@laptop", 5), far("orders@laptop", 6)]);
+    await apply(s);
+    const out = async () => (await panel(s)).filter((r) => !r.role).map((r) => r.callsign);
+    expect(await out()).toEqual(["design@laptop"]);
+    await act(s, "orders@laptop", { do: "take", ticket: await post(s, "coder@laptop", "Бот стоит у двери арены") });
+    expect(await out()).toEqual(["design@laptop", "orders@laptop"]);
+  });
+
   // чьё: факт флота test 10 дек. (проба wsprobe2) и устав — кодовых миграций нет: проект переводит агент повторным применением
   it("сохранённое определение прежней формы: чтения и такт отвечают словом с workshop_apply; применение проходит с первого вызова", async () => {
     const { s } = await shop(DEF, []);
