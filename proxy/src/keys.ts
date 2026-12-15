@@ -5,8 +5,8 @@
 import { keysValue, keyTail, Refusal, type Ladder, type Logger } from "@sb/protocol";
 import { say, type Fleet } from "./fleet.ts";
 
-/** Значение ключа: tail — его версия; base — адрес провайдера; until — когда спросить снова, мс. */
-export type Value = { value: string; tail: string; base?: string; until?: number };
+/** Значение ключа: tail — его версия; base — адрес провайдера; until — когда спросить снова, мс; proxy — статический прокси аккаунта. */
+export type Value = { value: string; tail: string; base?: string; until?: number; proxy?: string };
 export type Keys = ReturnType<typeof keys>;
 
 export function keys(o: { fleet: Fleet; now(): number; log: Logger }) {
@@ -19,7 +19,7 @@ export function keys(o: { fleet: Fleet; now(): number; log: Logger }) {
     const mine = epoch;
     try {
       const v = await o.fleet(keysValue, { name });
-      const value: Value = { value: v.value, tail: keyTail(v.value), ...(v.base ? { base: v.base } : {}), ...(v.until !== undefined ? { until: v.until } : {}) };
+      const value: Value = { value: v.value, tail: keyTail(v.value), ...(v.base ? { base: v.base } : {}), ...(v.until !== undefined ? { until: v.until } : {}), ...(v.proxy ? { proxy: v.proxy } : {}) };
       if (mine === epoch) held.set(name, value);
       return value;
     } catch (e) {

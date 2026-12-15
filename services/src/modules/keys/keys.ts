@@ -32,8 +32,8 @@ const SCHEMA = [
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
 /** channels — режимы каналов аккаунта (канал не записан — по счёту); paid — до какого часа оплачена подписка аккаунта Claude (пишет план);
- *  keep — метка «беречь Fable»; tier — тариф ресурса; since — когда записано значение, мс. */
-type Opts = { settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: true; tier?: Tier; since?: number; sub?: Sub; /** у пароля базы: проект, которому он принадлежит */ project?: string };
+ *  keep — метка «беречь Fable»; tier — тариф ресурса; since — когда записано значение, мс; proxy — статический прокси аккаунта: адрес с именем и паролем. */
+type Opts = { proxy?: string; settings?: Record<string, unknown>; env?: Record<string, string>; cache?: number; channels?: Partial<Record<Channel, ChannelUse>>; paid?: number; keep?: true; tier?: Tier; since?: number; sub?: Sub; /** у пароля базы: проект, которому он принадлежит */ project?: string };
 /** Действующая запись подписки ресурса любого вида: её пишет план подписок (счёт или границы руками); at — когда записана. */
 export type Sub = Omit<Bill, "account"> & { at: number };
 /** Что дано проекту — как лежит в записи: all — все ресурсы; pools — пулы поимённо. */
@@ -225,10 +225,23 @@ const kindOf = (provider: string): AccountKind | undefined => (isAccount(provide
 const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.fromEntries(KIND_CHANNELS[kindOf(s.provider) ?? CLAUDE].map((ch) => [ch, optsOf(s).channels?.[ch] ?? { mode: "auto" as const }]));
 /** Аккаунт выключен: все его каналы выключены — его токеном к провайдеру не ходит никто. */
 const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode === "off");
-/** Настройки аккаунта — только в список ключей. */
+/** Адрес прокси из записи человека: http или https, с хостом. Значение в отказ не идёт: в нём пароль. */
+function proxyOf(name: string, value: string): string {
+  let u: URL | undefined;
+  try {
+    u = new URL(value);
+  } catch {
+    // не адрес — отказ ниже
+  }
+  if (!u || (u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname) throw new Refusal("bad_input", `${name}: прокси аккаунта — адрес вида http://имя:пароль@хост:порт`);
+  return value;
+}
+/** Прокси аккаунта — машине вместе со значением: с именем и паролем. */
+const egress = (s: Stored) => { const proxy = kindOf(s.provider) && optsOf(s).proxy; return proxy ? { proxy } : {}; };
+/** Настройки аккаунта — только в список ключей; прокси — без имени и пароля. */
 const accountOf = (s: Stored) => {
   const o = optsOf(s);
-  return kindOf(s.provider) ? { channels: channelsOf(s), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true as const } : {}), ...(o.tier ? { tier: o.tier } : {}) } : {};
+  return kindOf(s.provider) ? { channels: channelsOf(s), ...(o.proxy ? { proxy: new URL(o.proxy).host } : {}), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true as const } : {}), ...(o.tier ? { tier: o.tier } : {}) } : {};
 };
 /** Версия значения ключа — его хвост: у ключа со входом — хвост токена доступа. */
 /** Новый вход аккаунта обменом его refresh-токена — у сервера входа его вида. */
@@ -449,7 +462,7 @@ export const keys: Module = {
       // новое имя записи — отдельной правкой: вместе с ним ничего не меняется
       if (i.rename !== undefined) {
         if (!was || was.provider !== i.protocol) throw new Refusal("not_found", `ключа ${i.name} вида ${i.protocol} нет`);
-        if (i.value !== undefined || i.channels || i.keep !== undefined || i.tier !== undefined) throw new Refusal("bad_input", `${i.name}: новое имя записывается отдельно от остальных правок`);
+        if (i.value !== undefined || i.channels || i.keep !== undefined || i.tier !== undefined || i.proxy !== undefined) throw new Refusal("bad_input", `${i.name}: новое имя записывается отдельно от остальных правок`);
         await rename(d, was, i.rename);
         await told(ctx);
         return {};
@@ -458,6 +471,8 @@ export const keys: Module = {
       // имя новой записи аккаунта — «вид/почта»: почта бывает общей у двух провайдеров
       if (!was && isAccount(i.protocol) && !isResourceName(i.name, i.protocol)) throw new Refusal("bad_input", `${i.name}: имя аккаунта вида ${i.protocol} — «${i.protocol}/почта»`);
       if ((i.keep !== undefined || i.tier !== undefined) && i.protocol !== CLAUDE) throw new Refusal("bad_input", `${i.name}: метка «беречь Fable» и тариф есть только у аккаунта Claude`);
+      if (i.proxy !== undefined && !isAccount(i.protocol)) throw new Refusal("bad_input", `${i.name}: прокси есть только у аккаунта подписки`);
+      const proxy = i.proxy ? proxyOf(i.name, i.proxy) : undefined;
       // без значения правятся свойства уже записанного ключа
       if (i.value === undefined && !was) throw new Refusal("not_found", `ключа ${i.name} нет: первому сохранению нужно значение`);
       // ключ другого вида аккаунтом ChatGPT без входа не становится: в его записи лежал бы не вход
@@ -493,6 +508,8 @@ export const keys: Module = {
         ...(kind ? (Object.keys(channels).length ? { channels } : {}) : {}),
         ...(i.protocol === CLAUDE ? { ...(before.paid ? { paid: before.paid } : {}), ...((i.keep ?? before.keep) ? { keep: true as const } : {}), ...(before.tier ? { tier: before.tier } : {}), since: i.value !== undefined ? now : before.since } : {}),
         ...(kind && before.sub ? { sub: before.sub } : {}),
+        // прокси стоит, пока его не сменили или не сняли (null)
+        ...(kind && (i.proxy === undefined ? before.proxy : proxy) ? { proxy: i.proxy === undefined ? before.proxy : proxy } : {}),
         ...(owner ? { project: owner } : {}),
       };
       // что сменилось в каналах: строки истории флота — кто и как
@@ -677,13 +694,13 @@ export const keys: Module = {
         if (Date.now() >= (expiryOf(login.access) ?? 0) - AHEAD_MS) {
           login = await saveLogin(d, s, await exchange(ctx, s.name, login.refresh));
         }
-        return { value: login.access, protocol: s.provider, until: expiryOf(login.access)! - AHEAD_MS, ...extras(s) };
+        return { value: login.access, protocol: s.provider, until: expiryOf(login.access)! - AHEAD_MS, ...extras(s), ...egress(s) };
       }
       if (s.provider === GEMINI) {
         const login = await googleToken(ctx, s);
-        return { value: login.access, protocol: s.provider, until: login.until! - GOOGLE_AHEAD_MS, ...extras(s) };
+        return { value: login.access, protocol: s.provider, until: login.until! - GOOGLE_AHEAD_MS, ...extras(s), ...egress(s) };
       }
-      return { value: s.value, protocol: s.provider, ...extras(s) };
+      return { value: s.value, protocol: s.provider, ...extras(s), ...egress(s) };
     }),
 
     /** Каталог провайдера — его ответ на этот запрос. Каталог аккаунтов Claude и Antigravity — токеном первого включённого аккаунта этого вида, который провайдер принял;

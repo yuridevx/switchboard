@@ -263,6 +263,16 @@ describe("строка ресурса", () => {
     expect(res(E("team")).querySelector(".rs-bad")!.textContent).toBe("Claude не принял токен");
   });
 
+  // слово владельца 15 дек.: «статические прокси ИП (например ипроял для каждого аккаунта)» — на экране видно, у кого прокси не задан
+  it("9а · ресурс без прокси помечен значком «без прокси»; у ресурса с прокси отметки нет, адрес прокси без пароля — в подсказке имени", async () => {
+    page();
+    await drawn();
+    await all();
+    const none = (name: string) => res(name).querySelector<HTMLElement>('[data-proxy="none"]')?.getAttribute("aria-label");
+    expect([none(E("night")), none(E("work")), none(GPT), none(G)]).toEqual(["без прокси", undefined, undefined, undefined]);
+    expect([res(E("work")).querySelector<HTMLElement>(".rs-name")!.title, res(E("night")).querySelector<HTMLElement>(".rs-name")!.title]).toEqual([`${E("work")} · прокси geo.proxy.example:12321`, E("night")]);
+  });
+
   it("10 · полоса: процент, время до сброса и пять часов малым индикатором — только у полосы, у которой они пришли; выбранные пять часов помечены и называют время до сброса", async () => {
     page();
     await drawn();

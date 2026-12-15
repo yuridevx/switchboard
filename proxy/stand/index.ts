@@ -81,7 +81,7 @@ export type Asked = { type: string; input: Record<string, any>; pass: string; re
 /** Поддельные службы ключей и правил: отвечают из своего состояния — его правит тест. hold — запросы этих имён ждут ответа теста (asked[n].reply);
  *  refuse — на запросы этих имён служба отвечает отказом словом; limits — чем ответить на keys.limits (по умолчанию — нынешней лестницей). */
 export type FakeFleet = {
-  ladder: Ladder; values: Record<string, { value: string; protocol: string; base?: string; until?: number }>; rules: ProxyRule[];
+  ladder: Ladder; values: Record<string, { value: string; protocol: string; base?: string; until?: number; proxy?: string }>; rules: ProxyRule[];
   asked: Asked[]; hold: Set<string>; refuse: Record<string, string>; limits?(input: Record<string, any>): Ladder;
 };
 

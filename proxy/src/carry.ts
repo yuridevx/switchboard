@@ -35,7 +35,7 @@ const versioned = (to: string) => { const root = to.replace(/\/+$/, ""); return 
 
 /** Куда идёт вызов. account и token — аккаунт флота: токен идёт только в Authorization; tail — версия его значения; fly — вызов в полёте.
  *  key — ключ провайдера, name — его имя; model — имя модели, которое слать вместо названного в вызове. */
-type Route = { to: string; protocol: Protocol; account?: string; kind?: AccountKind; token?: string; tail?: string; fly?: Flying; key?: string; name?: string; model?: string; window?: number };
+type Route = { to: string; protocol: Protocol; account?: string; kind?: AccountKind; token?: string; tail?: string; fly?: Flying; key?: string; name?: string; model?: string; window?: number; /** статический прокси аккаунта: его вызовы идут только через него */ proxy?: string };
 
 function readBody(req: IncomingMessage): Promise<Buffer> {
   return new Promise((done, fail) => {
@@ -95,13 +95,13 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
     return { to: v.base ?? ANTHROPIC, protocol: pair.protocol, key: v.value, name: pair.key, model: pair.model, ...(pair.window ? { window: pair.window } : {}) };
   }
   const accountRoute = async (name: string, kind: AccountKind): Promise<Omit<Route, "fly">> => {
-    const v = await o.keys.take(name);
+    const v = await o.keys.take(name), egress = v.proxy ? { proxy: v.proxy } : {};
     // аккаунт ChatGPT: вызов переводится, как у ключа провайдера, — токен идёт ключом перевода; адрес бэкенда подписки — поле записи
     if (kind === CHATGPT) {
       if (!v.base) throw new Refusal("no_key", `${name}: у аккаунта ChatGPT не записан адрес`);
-      return { to: v.base, protocol: kind, account: name, kind, key: v.value, name, tail: v.tail };
+      return { to: v.base, protocol: kind, account: name, kind, key: v.value, name, tail: v.tail, ...egress };
     }
-    return { to: v.base ?? (kind === GEMINI ? ANTIGRAVITY.base : ANTHROPIC), protocol: kind, account: name, kind, token: v.value, tail: v.tail };
+    return { to: v.base ?? (kind === GEMINI ? ANTIGRAVITY.base : ANTHROPIC), protocol: kind, account: name, kind, token: v.value, tail: v.tail, ...egress };
   };
 
   /** Маршрут вызова. tried — аккаунты, которые этот вызов уже пробовал; asked — имя модели из вызова; talks — вызов модели: он сажает сессию
@@ -207,7 +207,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           const meta = route.protocol === "meta", chatgpt = route.protocol === "chatgpt";
           const label = meta ? "Meta" : (route.name ?? "провайдер");
           if (!call) return refuse("not_supported", `${req.method} ${path}: у ${label} только /v1/messages`);
-          const creds = { key: route.key ?? "", base: chatgpt ? route.to.replace(/\/+$/, "") : versioned(route.to), version: meta ? await muse(route.to) : "", dialect: meta ? ("meta" as const) : chatgpt ? ("chatgpt" as const) : ("openai" as const), author: `${route.name ?? ""}/${route.model ?? ""}`, label, ...(route.window ? { window: route.window } : {}) };
+          const creds = { key: route.key ?? "", base: chatgpt ? route.to.replace(/\/+$/, "") : versioned(route.to), version: meta ? await muse(route.to) : "", dialect: meta ? ("meta" as const) : chatgpt ? ("chatgpt" as const) : ("openai" as const), author: `${route.name ?? ""}/${route.model ?? ""}`, label, ...(route.window ? { window: route.window } : {}), ...(route.proxy ? { proxy: route.proxy } : {}) };
           /** последний ответ провайдера этому вызову: у аккаунта его заголовки несут окна лимитов */
           let last: { status: number; headers: Answered["headers"] } | undefined;
           const refused = await messages(res, call, creds, signal, (why) => o.log.info("gap", { ...whose, why }), ticker, (status, headers) => (last = { status, headers }));
@@ -219,7 +219,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           return called(res.statusCode, refused);
         }
         const sent = out ? out.bytes : plain;
-        const up = await send(`${route.to.replace(/\/+$/, "")}${path}`, { method: req.method ?? "GET", headers: headersOf(req, route), body: sent.length ? sent : undefined, signal: route.fly ? AbortSignal.any([signal, route.fly.stop.signal]) : signal });
+        const up = await send(`${route.to.replace(/\/+$/, "")}${path}`, { method: req.method ?? "GET", headers: headersOf(req, route), body: sent.length ? sent : undefined, signal: route.fly ? AbortSignal.any([signal, route.fly.stop.signal]) : signal, proxy: route.proxy });
         // время провайдера — до заголовков ответа: у потока это время до первого слова
         const ms = o.now() - t1;
         // отказ — короткое тело с причиной: читается целиком, причина встаёт в строку журнала; программа модели получает те же байты
@@ -259,7 +259,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         res.destroy();
         return called(CUT, route?.fly?.stop.signal.aborted ? "вызов оборван при переводе сессии" : "вызов снят");
       }
-      refuse("upstream", say(e));
+      refuse("upstream", route?.account && route.proxy ? `${route.account}: ${say(e)}` : say(e));
     } finally {
       if (route?.fly) o.seats.done(route.fly);
     }

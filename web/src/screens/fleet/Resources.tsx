@@ -6,7 +6,7 @@
 // Полосы вида — функция договора; темп, недобор, запас Fable, час «остынет в» и порядок строк считает служба: страница их только рисует.
 import { CHANNEL_WORD, channelOf, CLAUDE, KINDS, MODE_WORD, MODES, resourceLabel, type Channel, type ChannelMode, type Pool, type Project, type ProjectRoute } from "@sb/protocol";
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
-import { IconArrowMerge, IconBoxMultiple, IconBrandOpenai, IconCalendarWeek, IconChevronsUp, IconDiamond, IconFlame, IconFolderMinus, IconKey, IconKeyOff, IconPlus, IconPower, IconScale, IconShield, IconSparkles, IconTrash } from "@tabler/icons-react";
+import { IconArrowMerge, IconBoxMultiple, IconBrandOpenai, IconCalendarWeek, IconChevronsUp, IconDiamond, IconFlame, IconFolderMinus, IconKey, IconKeyOff, IconPlus, IconPower, IconScale, IconShield, IconSparkles, IconTrash, IconWorldOff } from "@tabler/icons-react";
 import { useState } from "react";
 import { barRows, isCap, KIND_WORD, poolLeft, type BarRow, type Column } from "../../lib/accounts.ts";
 import { hhmm, leftWord } from "../../lib/time.ts";
@@ -125,7 +125,7 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
     return (
       <div key={c.name} className={`rs-res${c.ok ? "" : " bad"}`} data-account={c.name} data-kind={c.kind}>
         <KindIcon c={c} />
-        <b className="rs-name trunc" title={c.name}>{resourceLabel(c.name)}{c.tier === "5x" && <i className="rs-tier">5x</i>}{pool && held > 1 && <i className="rs-tier" data-pools={held} title={held === 2 ? "в двух пулах" : `в ${held} пулах`}>×{held}</i>}</b>
+        <b className="rs-name trunc" title={c.proxy ? `${c.name} · прокси ${c.proxy}` : c.name}>{resourceLabel(c.name)}{c.tier === "5x" && <i className="rs-tier">5x</i>}{!c.proxy && <i className="rs-tier" data-proxy="none" role="img" aria-label="без прокси" title="без прокси"><IconWorldOff size={12} /></i>}{pool && held > 1 && <i className="rs-tier" data-pools={held} title={held === 2 ? "в двух пулах" : `в ${held} пулах`}>×{held}</i>}</b>
         {c.ok
           ? <div className="rs-bars">{bars.map((b) => <BarLine key={b.name} c={c} b={b} now={now} admin={admin} onKeep={(keep) => onSave(c, { keep })} lever={<ChannelLever c={c} ch={b.channel} n={count(c, b.channel)} admin={admin} onMode={(mode) => onSave(c, { channels: { [b.channel]: { mode } } })} onPull={() => onSave(c, { channels: { [b.channel]: { pull: true } } })} />} />)}</div>
           : <span className="rs-bad"><IconKeyOff size={15} aria-hidden />{c.why}</span>}
