@@ -46,7 +46,12 @@ export function parse(text) {
   const steps = [];
   for (const line of text.slice(at + HEAD.length).split("\n")) {
     const m = STEP.exec(line.trim());
-    if (m) steps.push(m[1] ? tool(m[1], JSON.parse(m[2])) : say(m[3]));
+    if (m?.[1]) {
+      // сценарий пересказан в одну строку (запрос названия сессии у Claude Code 2.1.348): шаги слиты, поля — не JSON. Это не ход по сценарию
+      let fields;
+      try { fields = JSON.parse(m[2]); } catch { return null; }
+      steps.push(tool(m[1], fields));
+    } else if (m) steps.push(say(m[3]));
     else if (steps.length) break;
   }
   return steps;
