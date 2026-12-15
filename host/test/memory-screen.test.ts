@@ -56,12 +56,12 @@ function commit(by: string, words: string, files: Record<string, string | null>)
   return sh(seed, ["rev-parse", "HEAD"]);
 }
 
-/** Вся история разом — одним процессом git (fast-import) прямо в удалённый репозиторий: коммит от имени by, файлы — путь и текст, null — убрать. Ответ — коммиты по порядку. */
-function history(steps: [by: string, words: string, files: Record<string, string | null>][]): string[] {
+/** Вся история разом — одним процессом git (fast-import) прямо в удалённый репозиторий: коммит от имени by, файлы — путь и текст, null — убрать; onto — поверх нынешней ветки. Ответ — коммиты ветки по порядку. */
+function history(steps: [by: string, words: string, files: Record<string, string | null>][], onto = false): string[] {
   const data = (text: string) => `data ${Buffer.byteLength(text)}\n${text}\n`;
   const stream = steps.map(([by, words, files], n) => [
     `commit refs/heads/main\nmark :${n + 1}\nauthor ${by} <${by}> ${1_800_000_000 + n} +0000\ncommitter ${by} <${by}> ${1_800_000_000 + n} +0000\n${data(words)}`,
-    n ? `from :${n}\n` : "",
+    n ? `from :${n}\n` : onto ? "from refs/heads/main^0\n" : "",
     ...Object.entries(files).map(([path, text]) => (text === null ? `D ${path}\n` : `M 100644 inline ${path}\n${data(text)}`)),
   ].join("")).join("");
   sh(remote, ["fast-import", "--quiet"], {}, stream);
@@ -277,9 +277,12 @@ describe("машина читает память проекта из клона"
   it("реестр проекта в сотню записей — один проход истории: записи и секции все, время ответа на тёплом клоне — в выводе", async () => {
     const files: Record<string, string> = {};
     for (let i = 0; i < 100; i++) files[`site/memory/area${i % 10}/note-${i}.md`] = record(`note-${i}`, ["ui"], `Текст записи ${i}.\n\n## 🔒 Правило ${i} {#rule}\nправило ${i} действует\n\n## 🟡 Предложение ${i} {#idea}\nпредложение ${i}\n\n## Рабочее\n${"строка рабочего текста\n".repeat(40)}`);
-    commit("seed", `seed: сотня\n\nСлово человека: ${YURI}\n> закрепи`, files);
-    // у каждой записи — ещё четыре правки рабочего текста
-    for (let n = 1; n <= 4; n++) commit("a@laptop", `a@laptop: правка ${n}`, Object.fromEntries(Object.entries(files).map(([p, t]) => [p, `${t}правка ${n}\n`])));
+    // сотня записей и у каждой ещё четыре правки рабочего текста — пять коммитов одним процессом git: двадцать процессов на Windows
+    // подводили тест к его пределу (18,8 с из 20)
+    history([
+      ["seed", `seed: сотня\n\nСлово человека: ${YURI}\n> закрепи`, files],
+      ...[1, 2, 3, 4].map((n): [string, string, Record<string, string>] => ["a@laptop", `a@laptop: правка ${n}`, Object.fromEntries(Object.entries(files).map(([p, t]) => [p, `${t}правка ${n}\n`]))]),
+    ], true);
     const st = await machine();
     await ask(st, "memory.book");
     const t0 = performance.now();
