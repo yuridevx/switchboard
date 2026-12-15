@@ -225,7 +225,7 @@ const kindOf = (provider: string): AccountKind | undefined => (isAccount(provide
 const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.fromEntries(KIND_CHANNELS[kindOf(s.provider) ?? CLAUDE].map((ch) => [ch, optsOf(s).channels?.[ch] ?? { mode: "auto" as const }]));
 /** Аккаунт выключен: все его каналы выключены — его токеном к провайдеру не ходит никто. */
 const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode === "off");
-/** Адрес прокси из записи человека: http или https, с хостом. Значение в отказ не идёт: в нём пароль. */
+/** Адрес прокси из записи человека: SOCKS5, с хостом и портом. Значение в отказ не идёт: в нём пароль. */
 function proxyOf(name: string, value: string): string {
   let u: URL | undefined;
   try {
@@ -233,7 +233,7 @@ function proxyOf(name: string, value: string): string {
   } catch {
     // не адрес — отказ ниже
   }
-  if (!u || (u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname) throw new Refusal("bad_input", `${name}: прокси аккаунта — адрес вида http://имя:пароль@хост:порт`);
+  if (!u || u.protocol !== "socks5:" || !u.hostname || !u.port) throw new Refusal("bad_input", `${name}: прокси аккаунта — адрес вида socks5://имя:пароль@хост:порт`);
   return value;
 }
 /** Прокси аккаунта — машине вместе со значением: с именем и паролем. */

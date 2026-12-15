@@ -148,7 +148,7 @@ describe("пулы ресурсов и отбор кандидатов сесс�
   // слово владельца 15 дек.: «статические прокси ИП (например ипроял для каждого аккаунта)»
   it("прокси — свойство аккаунта любого вида: машине — адрес целиком вместе со значением, в списке ключей — хост и порт без пароля; новый токен его не стирает, null снимает", async () => {
     const s = await fleet();
-    const PROXY = "http://user:pa55@geo.proxy.test:12321";
+    const PROXY = "socks5://user:pa55@geo.proxy.test:12321";
     const row = async (name: string) => (await list(s)).keys.find((k) => k.name === name)!;
     const value = async (name: string) => good<{ proxy?: string }>(await s.ask("keys.value", { name }, "klaptop")).proxy;
     good(await s.ask("keys.set", { name: A, protocol: "claude", proxy: PROXY }));
@@ -161,9 +161,12 @@ describe("пулы ресурсов и отбор кандидатов сесс�
     good(await s.ask("keys.set", { name: A, protocol: "claude", proxy: null }));
     expect([await value(A), (await row(A)).proxy]).toEqual([undefined, undefined]);
     // не адрес — отказ, и пароль в слова отказа не идёт; у ключа провайдера прокси нет
-    const r = await s.ask("keys.set", { name: A, protocol: "claude", proxy: "user:pa55@geo.proxy.test" });
-    bad(r, "прокси аккаунта — адрес вида");
-    expect(JSON.stringify(r)).not.toContain("pa55");
+    // слово владельца 15 дек.: «прокси сокс5» — формат один: адрес HTTP-прокси не принимается
+    for (const proxy of ["user:pa55@geo.proxy.test", "http://user:pa55@geo.proxy.test:12321", "socks5://user:pa55@geo.proxy.test"]) {
+      const r = await s.ask("keys.set", { name: A, protocol: "claude", proxy });
+      bad(r, "прокси аккаунта — адрес вида socks5://");
+      expect(JSON.stringify(r)).not.toContain("pa55");
+    }
     good(await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-1", base: "https://api.example.com" }));
     bad(await s.ask("keys.set", { name: "orca", protocol: "anthropic", proxy: PROXY }), "только у аккаунта подписки");
   });
