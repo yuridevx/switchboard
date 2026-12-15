@@ -40,6 +40,8 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 type Place = { repo: string; roots: string[] };
 /** Раздел сессии: её рабочая копия и что ей дано. at — коммит ветки, с которым сессии дана память; whole — номер вложения
  *  «память целиком», которое ход ещё мог не взять: следующее целое его снимает. */
+/** Память целиком и из чего она собрана: число записей и пути файлов инструкций — по ним видно в журнале, что дошло до ввода сессии. */
+type Whole = { text: string; made: { records: number; instructions: string[] } };
 type Given = Place & {
   at: string; whole?: string;
   /** слово человека, названное сессией: действует на записи хода, который шёл, когда оно названо (turn — место начала хода) */
@@ -89,7 +91,7 @@ export function make(o: { /** адрес репозитория для git; те
   /** копии сессий на диске: позывной → репозиторий и папка. Поднимается из разделов сессий; по нему копия убирается, когда сессии уже нет */
   const copies = new Map<string, { repo: string; dir: string }>();
   /** память целиком, собранная к запуску процесса: уходит во ввод, когда процесс готов */
-  const texts = new Map<string, string>();
+  const texts = new Map<string, Whole>();
   /** очередь операций клона: рабочие копии делят его ссылки */
   const lines = new Map<string, Promise<unknown>>();
   function inLine<T>(repo: string, fn: () => Promise<T>): Promise<T> {
@@ -191,19 +193,22 @@ export function make(o: { /** адрес репозитория для git; те
     });
   }
 
-  /** Память целиком текстом: папки копии как они лежат на диске — общая, затем проект. Индекс и закреплённое собираются из файлов сейчас. */
-  async function whole(s: SessionApi, g: Given, signal = host.signal, cost?: Cost): Promise<string> {
+  /** Память целиком текстом: папки копии как они лежат на диске — общая, затем проект. Индекс и закреплённое собираются из файлов сейчас.
+   *  made — из чего она собрана: идёт в строку журнала о том, что память встала во ввод. */
+  async function whole(s: SessionApi, g: Given, signal = host.signal, cost?: Cost): Promise<Whole> {
     const dir = dirOf(s);
     const folders = await readCopy({ ...local(g.repo, cost), dir, roots: g.roots }, signal);
     const all = (kind: "records" | "skills" | "instructions") => folders.flatMap((f) => from(f.root, f[kind]));
     const instructions = all("instructions");
-    return memoryMessage({
-      project: basename(g.roots.at(-1)!) || basename(g.repo), dir, writes: profiles().writes(s.spec.model), records: all("records"),
+    const records = all("records");
+    const text = memoryMessage({
+      project: basename(g.roots.at(-1)!) || basename(g.repo), dir, writes: profiles().writes(s.spec.model), records,
       ...(instructions.length ? { instructions } : {}),
       ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}),
       // список скилов строками — только харнесу, который своих скилов из папки не берёт
       ...(host.harness(s.spec.key) === CLAUDE_HARNESS ? {} : { skills: all("skills") }),
     });
+    return { text, made: { records: records.length, instructions: instructions.map((f) => f.path) } };
   }
 
   /** Вложение памяти — во ввод сессии: хода оно не начинает. Память целиком несёт всё, что несло прежнее целое, которое ход не взял, — то снимается. */
@@ -221,8 +226,9 @@ export function make(o: { /** адрес репозитория для git; те
     const g = s.store<Given>().get();
     if (!g) return;
     void inLine(g.repo, async () => {
-      put(s, await whole(s, g), true);
-      host.log.info("memory", { callsign: s.callsign, why, at: g.at });
+      const w = await whole(s, g);
+      put(s, w.text, true);
+      host.log.info("memory", { callsign: s.callsign, why, at: g.at, ...w.made });
     }).catch(warn(s, "память целиком не собрана"));
   }
 
@@ -569,10 +575,10 @@ export function make(o: { /** адрес репозитория для git; те
       try {
         const given = await prepare(s, p, signal, cost, took);
         const read = host.clock.now();
-        const text = await inLine(given.repo, () => whole(s, given, signal, cost));
+        const w = await inLine(given.repo, () => whole(s, given, signal, cost));
         took.read = host.clock.now() - read;
         signal.throwIfAborted();
-        texts.set(s.callsign, text);
+        texts.set(s.callsign, w);
         // во что обошёлся вклад: процессы git и время по шагам — клон (холодный путь) или получение ветки, копия, чтение папок
         host.log.info("memory", { callsign: s.callsign, why: "prepared", cold: took.clone !== undefined, git: cost.git, ms: host.clock.now() - from, ...took });
         return part(dir, given.roots);
@@ -589,11 +595,11 @@ export function make(o: { /** адрес репозитория для git; те
       // процесс готов: память целиком встаёт во ввод раньше, чем он возьмёт первое сообщение
       state(s, _state, was) {
         if (was !== "starting" || !live(s) || !s.spec.memory) return;
-        const text = texts.get(s.callsign), g = s.store<Given>().get();
+        const w = texts.get(s.callsign), g = s.store<Given>().get();
         texts.delete(s.callsign);
-        if (text !== undefined) {
-          put(s, text, true);
-          host.log.info("memory", { callsign: s.callsign, why: "start", at: g?.at, dir: dirOf(s) });
+        if (w) {
+          put(s, w.text, true);
+          host.log.info("memory", { callsign: s.callsign, why: "start", at: g?.at, dir: dirOf(s), ...w.made });
         }
         // процесс пережил подмену Host: что ветка прошла за это время, сессия получает разницей
         else if (g) news(s, g.repo);
