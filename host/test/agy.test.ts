@@ -654,7 +654,23 @@ describe("движок agy: точки хода хуками agy", () => {
     expect((await fetch(door, { method: "POST", body: "{}" })).status).toBe(403);
   });
 
-  // чьё: код — порт двери событий движок берёт из прежнего файла хуков; файла нет или двери в нём нет — порт любой свободный (engine/agy.ts, open)
+  // чьё: дизайн «Паритет харнесов», решение 3 — дверь событий хуков одна на Host и порт хранит сама: в файле хуков agy его держала
+  // прежняя сборка, а хуки Codex файлом не пишутся вовсе
+  it("порт двери событий хранит сама дверь: Host стартует на порту из её файла, и когда файла хуков agy нет", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    const was = createServer();
+    await new Promise<void>((r) => was.listen(0, "127.0.0.1", r));
+    const port = (was.address() as { port: number }).port;
+    await new Promise((r) => was.close(r));
+    writeFileSync(join(home, "hook-door.port"), String(port));
+    st = await stand({ home, modules: [] });
+    expect(st.error).toBeUndefined();
+    expect([hookDoor(home), readFileSync(join(home, "hook-door.port"), "utf8")]).toEqual([`http://127.0.0.1:${port}/agy/hook`, String(port)]);
+    expect((await fetch(`http://127.0.0.1:${port}/agy/hook`, { method: "POST", body: "{}" })).status).toBe(403);
+  });
+
+  // чьё: код — у прежней сборки Host порт двери событий стоял только в файле хуков agy: новая сборка без своего файла порта берёт его оттуда;
+  // файла нет или двери в нём нет — порт любой свободный (engine/door.ts, open)
   it.each([
     ["нет", undefined],
     ["не разбирается", "{ не json"],

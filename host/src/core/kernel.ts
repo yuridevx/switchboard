@@ -16,7 +16,8 @@ import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
 import { AGY, GEMINI, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
-import { agyEngine, type AgyOpts } from "./engine/agy.ts";
+import { agyEngine, hookPort, type AgyOpts } from "./engine/agy.ts";
+import { hookDoor, type HookDoor } from "./engine/door.ts";
 import { claudeEngine } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
 import { fleetPrompt } from "./prompt.ts";
@@ -153,6 +154,7 @@ export class Kernel {
   readonly sdk: Sdk;
   /** движки сессий: харнес — по провайдеру документа сессии */
   private readonly engines: { claude: Engine; agy: Engine };
+  private readonly hooks: HookDoor;
   readonly version: string;
   readonly machine: string;
   readonly log: Logger;
@@ -200,7 +202,9 @@ export class Kernel {
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders, this.clock);
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
-    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), warn: (why) => this.log.warn("agy_hooks", { why }) };
+    // дверь событий хуков — одна на Host: её берут движки, чьи харнесы дают точки хода хук-командами
+    this.hooks = hookDoor({ file: join(o.home, "hook-door.port"), before: () => hookPort(join(o.home, AGY)), warn: (why) => this.log.warn("agy_hooks", { why }) });
+    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), door: this.hooks };
     this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion), agy: agyEngine(agy) };
     try {
       this.disk = new Disk(join(o.home, "store"), (ms) => this.meter.time("store.write", ms));
@@ -533,6 +537,8 @@ export class Kernel {
       if (why) this.refuseStart([`${m.name}: ${why}`]);
     }
     if (this.shutting) return;
+    const shut = await this.hooks.open().then(() => null, (x: unknown) => errFields(x).why);
+    if (shut) this.refuseStart([shut]);
     for (const e of Object.values(this.engines)) {
       const why = await Promise.resolve(e.open?.()).then(() => null, (x: unknown) => errFields(x).why);
       if (why) this.refuseStart([`${e.harness}: ${why}`]);
@@ -1031,6 +1037,7 @@ export class Kernel {
     this.link?.close();
     this.via?.close();
     for (const e of Object.values(this.engines)) e.close?.();
+    this.hooks.close();
     this.holders.close();
     this.disk.close();
     if (code === 0) this.log.info("exit", { stop: true, why: `выход 0 · ${why}` });
