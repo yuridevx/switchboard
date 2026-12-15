@@ -18,7 +18,7 @@
 // Записей о тикетах модуль не держит: что тикет у сессии и чем он кончился, записано в тикете; какой тикет дан и ходом ещё не взят,
 // говорит очередь ввода ядра — она переживает подмену Host. Своей памяти у модуля нет.
 import { randomUUID } from "node:crypto";
-import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, NO_REPLY, panelGet, Refusal, RUN_LIFE_MS, shellRun, siteList, type Spec, TICKET_SET_TOOL, ticketList, ticketSet, within, WORKSHOP } from "@sb/protocol";
+import { AGY, checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, NO_REPLY, panelGet, Refusal, RUN_LIFE_MS, shellRun, siteList, type Spec, TICKET_SET_TOOL, ticketList, ticketSet, within, WORKSHOP } from "@sb/protocol";
 import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { type ChatApi, envelope } from "../chat/contract.ts";
@@ -221,9 +221,10 @@ export function make(): Module {
           if (await s.cancel(q.id)) text = `${q.text}\n${text}`;
         }
         const queued = s.state !== "idle";
-        // побудка — новым ходом: ввод ждёт конца идущего хода, а не вклинивается в него
-        s.input(envelope(WORKSHOP, "wake", text), { priority: "later", uuid: randomUUID(), from: WORKSHOP, words: text, tag: { kind: "wake" } });
-        host.log.info("work", { callsign: s.callsign, kind: "woken", why: `${text.split("\n").length} строк${queued ? " · после хода" : ""}` });
+        // У agy сводка ждёт ближайшего шага в очереди ядра: пока шаг её не забрал, новые строки ещё можно объединить.
+        const priority = host.harness(s.spec.key) === AGY ? "next" : "later";
+        s.input(envelope(WORKSHOP, "wake", text), { priority, uuid: randomUUID(), from: WORKSHOP, words: text, tag: { kind: "wake" } });
+        host.log.info("work", { callsign: s.callsign, kind: "woken", why: `${text.split("\n").length} строк${queued ? priority === "next" ? " · на шаге" : " · после хода" : ""}` });
         return { callsign: s.callsign, queued };
       },
     },
