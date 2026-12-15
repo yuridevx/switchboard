@@ -307,7 +307,7 @@ export function Workshop({ project, tab: named, projects }: { project: string; t
             {TABS.map(([id, word]) => <Link key={id} role="tab" aria-selected={tab === id} to={path(project, id)}>{word}</Link>)}
           </nav>
           <span className="grow" />
-          {defRead.data && <Switch label="Пауза" checked={defRead.data.paused} onChange={async (e) => { const on = e.currentTarget.checked; await act(workshopPause, { project, on }); }} />}
+          {defRead.data && <Switch label="Пауза" checked={!!defRead.data.paused} onChange={async (e) => { const on = e.currentTarget.checked; await act(workshopPause, { project, on }); }} />}
         </header>
         {noDef ? <Text className="muted" data-no-def>{NO_DEF}</Text> : got.error ? <Failed error={got.error} retry={() => void got.refetch()} /> : body()}
       </div>
