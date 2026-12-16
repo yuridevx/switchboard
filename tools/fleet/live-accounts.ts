@@ -135,6 +135,28 @@ await check(async (t: any) => {
     return `${row.account}: ход дошёл, соединений через прокси ${got}`;
   });
 
+  // чьё: дизайн «Токен и каталоги — через прокси аккаунта» — запросов с токеном аккаунта мимо его прокси 0: обмен токена и каталог
+  // служба ключей ведёт через прокси аккаунта сама. Шаг идёт только у двойников коробки: настоящему аккаунту прокси не меняем
+  if (KIND === GEMINI && twin && SOCKS && SOCKS_LOG && real.every((n) => tame(n, keysNow))) await stepToken("служба ключей через прокси аккаунта: обмен токена и каталог Antigravity идут через SOCKS5-прокси аккаунта — в журнале прокси два соединения службы", async () => {
+    /** запросы службы ключей в журнале двойника прокси: обмен входа и каталог; запросы машины — другие (вызовы модели, квота) */
+    const asks = () => (fs.existsSync(SOCKS_LOG) ? fs.readFileSync(SOCKS_LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).ask as string | undefined) : []).filter((a) => a === "POST /token" || a === "POST /v1internal:fetchAvailableModels");
+    for (const name of real) {
+      await reread(() => t.must("keys.set", { name, protocol: GEMINI, proxy: SOCKS }));
+      t.defer(`прокси аккаунта ${name}`, (go: any) => go("keys.set", { name, protocol: GEMINI, proxy: null }));
+    }
+    const was = asks().length;
+    // запись нового аккаунта с прокси меняет его вход сразу — у сервера входа, через прокси из той же записи
+    const VIA = `gemini/${t.tag}-via@agy.test`;
+    await reread(() => t.must("keys.set", { name: VIA, protocol: GEMINI, base: twin, proxy: SOCKS, value: value(`${t.tag}-via-proxy-0000000000`) }));
+    const models = (await t.must("keys.models", { name: GEMINI })).models as Array<{ id: string }>;
+    // аккаунт шага уходит сразу: следующие шаги части считают сессии только на своих аккаунтах
+    await reread(() => t.must("keys.remove", { name: VIA }));
+    if (!models.length) throw new Failed("каталог Antigravity через прокси пуст");
+    const got = asks().slice(was);
+    if (got.length !== 2 || got[0] !== "POST /token" || got[1] !== "POST /v1internal:fetchAvailableModels") throw new Failed("запросы службы ключей в журнале прокси: " + JSON.stringify(got));
+    return `обмен принят, каталог — моделей ${models.length}; соединений службы через прокси ${got.length}: ${got.join(", ")}`;
+  });
+
   if (KIND === CLAUDE || twin) await stepToken("токен аккаунта не годен: вызов ушёл на следующий аккаунт, ход не оборван; аккаунт выбыл с причиной; происшествие", async () => {
     // посредник машины прочитал лестницу с новым аккаунтом — значит, его канал с Host открыт: слово «обновить лимиты», пришедшее Host до
     // открытия канала, посреднику не уходит (шаг первым идёт на только что поднятом флоте), и пробовать аккаунт было бы некому
