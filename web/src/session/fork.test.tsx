@@ -154,19 +154,19 @@ describe("форк сессии из ленты", () => {
     expect(sent[0].source.upto).toBeUndefined();
   });
 
-  // чьё: код машины — у движка Antigravity копий памяти нет (copies: false): форк всегда кончался бы отказом
-  it("у сессии Antigravity кнопок форка и строки меню нет; остальное меню на месте", async () => {
+  // чьё: дизайн «Паритет харнесов», кусок 3 — копию разговора Antigravity умеет: кнопки форка у его сессии те же, что у Claude
+  it("у сессии Antigravity есть строка меню «Форк сессии» и кнопка «Форк отсюда» у полученного сообщения", async () => {
     const AGY = "shots-diff@laptop";
     expect(useFleet.getState().sessions[AGY]!.spec.key).toBe("gemini");
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/work/${AGY}`]}><Steps /><Routes><Route path="/work/:c" element={<Talk />} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
     fireEvent.click(within(await screen.findByRole("group", { name: "Действия" })).getByRole("button", { name: "Ещё" }));
     await screen.findByText("Выгрузить разговор в Markdown");
-    expect(screen.queryByText("Форк сессии")).toBeNull();
-    // в ленте стоит полученное сообщение, а кнопки форка у него нет
+    expect(screen.queryByText("Форк сессии")).not.toBeNull();
+    // в ленте стоит полученное сообщение, и кнопка форка у него есть
     await waitFor(() => apiModule.api.call(message, { to: AGY, text: "Сверь снимки шапки" }));
     await waitFor(() => expect(document.querySelector(".feed .me")?.textContent).toContain("Сверь снимки шапки"));
-    expect(screen.queryAllByRole("button", { name: "Форк отсюда" })).toEqual([]);
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Форк отсюда" }).length).toBeGreaterThan(0));
   });
 
   it("флот отказал — причина словами, страница остаётся в исходной сессии", async () => {

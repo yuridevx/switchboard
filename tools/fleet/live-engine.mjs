@@ -330,6 +330,50 @@ await check(async (t) => {
     return `отметка сжатия · память заново: записей ${line.records}`;
   });
 
+  /** Сколько сообщений в памяти харнеса у разговора сессии: показ отката без названного сообщения — число называет сам харнес. */
+  const remembered = async (callsign) => (await t.must("session.rewind", { to: callsign, dry: true })).gone;
+  /** Входящие сообщения разговора по порядку. */
+  const incoming = async (x) => (await x.records()).filter((r) => r.kind === "in" && r.id);
+
+  await partActs("действие «откатить к сообщению»: сообщение и всё после него ушли из памяти харнеса, сессия ведёт разговор дальше", async () => {
+    await act.turn(script(say("первое-" + tag)));
+    await act.turn(script(say("второе-" + tag)));
+    const before = await remembered(act.callsign);
+    const second = (await incoming(act)).at(-1);
+    const r = await t.call("session.rewind", { to: act.callsign, upto: second.id });
+    const no = unable(r);
+    if (no) return `отказ с причиной: ${short(no, 160)}`;
+    if (!r.ok) throw new Failed(`откат: ${r.error} ${short(r.why ?? "")}`);
+    await act.idle();
+    const after = await remembered(act.callsign);
+    if (!(r.result.gone > 0 && after < before)) throw new Failed(`в памяти харнеса было ${before} сообщений, откат назвал ${r.result.gone}, осталось ${after}`);
+    const reply = await act.turn(script(say("дальше-" + tag)));
+    if (reply.end.stop !== "done") throw new Failed(`ход после отката: ${short(reply.end)}`);
+    return `в памяти харнеса было ${before}, ушло ${r.result.gone}, осталось ${after}; ход после отката кончен`;
+  });
+
+  await partActs("действие «копия до места»: новая сессия ведёт свой разговор с памятью исходного до названного места — что было после места, в ней нет; исходный разговор цел", async () => {
+    const kept = "kept-" + tag, cut = "cut-" + tag;
+    await act.turn(script(say(kept)));
+    await act.turn(script(say(cut)));
+    const whole = await remembered(act.callsign);
+    const last = (await incoming(act)).at(-1);
+    // копия до записи перед последним входящим: оно и ответ на него в копию не идут
+    const r = await t.call("session.open", { to: "@" + machine, spec: { name: "eng-copy" + tag, parent: null }, source: { session: act.callsign, upto: last.seq - 1 } });
+    const no = unable(r);
+    if (no) return `отказ с причиной: ${short(no, 160)}`;
+    if (!r.ok) throw new Failed(`копия: ${r.error} ${short(r.why ?? "")}`);
+    const copy = t.own(r.result.callsign, act.cwd);
+    await copy.idle();
+    // память копии — глазами её модели: слово до места в контексте есть, слова после места нет
+    const before = await copy.turn(script(say(`{в контексте ${kept}}`)));
+    const after = await copy.turn(script(say(`{в контексте ${cut}}`)));
+    if (!before.has(kept) || after.has(cut)) throw new Failed(`в копии: слово до места ${before.has(kept) ? "есть" : "нет"}, слово после места ${after.has(cut) ? "есть" : "нет"} · ${before.quote}`);
+    const theirs = await remembered(act.callsign);
+    if (theirs !== whole) throw new Failed(`исходный разговор изменился: было ${whole} сообщений, стало ${theirs}`);
+    return `${r.result.callsign}: слово до места в копии есть, слова после места нет; исходный разговор цел (${whole})`;
+  });
+
   if (!t.lacks("r2")) await partLife("Ф18 память переносится файлами: сессия убрана, разговор открыт из точки в другой папке — первая запись — отметка «открыт памятью», ход принят и кончен", async () => {
     const word = "файлами-" + tag;
     const a = await t.session({ name: "eng-mem", backup: true });
