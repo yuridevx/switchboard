@@ -42,6 +42,8 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     gates: [] as { name: string; machine: string }[],
     fetched: [] as Request[],
     net: [] as { url: string; init?: RequestInit }[],
+    /** типы запросов, на которые вход уже ответил: ответ готов раньше, чем кончена работа «после ответа» */
+    answered: [] as string[],
   };
   const state = {
     online: new Set<string>(),
@@ -134,6 +136,11 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     const exec = createExecutionContext();
     // путь — на адресе флота; полный адрес — как есть: так приходит запрос на адрес сайта
     const res = await serve(new Request(path.startsWith("https://") ? path : "https://fleet.test" + path, init), e, exec, deps);
+    try {
+      seen.answered.push(String(JSON.parse(String(init?.body ?? "{}")).type ?? path));
+    } catch {
+      seen.answered.push(path);
+    }
     await waitOnExecutionContext(exec);
     return res;
   }

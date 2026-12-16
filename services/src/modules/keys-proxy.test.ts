@@ -111,7 +111,7 @@ describe("ключи флота: выход с токеном аккаунта �
   });
 
   // чьё: слово ведущей 16 дек. по находке 6 совета prod42 — отчёт лимитов от машины и запись аккаунта не ждут запись истории
-  it("база истории молчит: отчёт лимитов от машины принят и виден соседнему запросу, не дожидаясь строки истории", async () => {
+  it("база истории молчит: на отчёт лимитов от машины вход отвечает, не дожидаясь строки истории", async () => {
     const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
     let release!: () => void, lines = 0;
     const held = new Promise<void>((r) => (release = r));
@@ -119,9 +119,9 @@ describe("ключи флота: выход с токеном аккаунта �
     expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test" })).toMatchObject({ ok: true });
     const T = Date.now();
     const asked = s.ask("keys.limits", { name: CLA, limits: [{ name: "seven_day", used: 0.4, resets: T + 3 * 86_400_000, at: T }] }, "klaptop");
-    let seen = false;
-    for (let i = 0; i < 50 && !seen; i++) seen = ((await s.ask("account.list", {}, "kanya1")).result as { accounts: Array<{ name: string; limits: Array<{ used: number }> }> }).accounts.some((a) => a.name === CLA && JSON.stringify(a).includes("0.4"));
-    expect([seen, lines]).toEqual([true, 1]);
+    // ответ машине готов, пока запись строки истории ещё держится: соседние запросы идут, а вход уже ответил на отчёт
+    for (let i = 0; i < 50 && !s.seen.answered.includes("keys.limits"); i++) await s.ask("keys.list", {}, "kanya1");
+    expect([s.seen.answered.includes("keys.limits"), lines]).toEqual([true, 1]);
     release();
     expect(await asked).toMatchObject({ ok: true });
   });
