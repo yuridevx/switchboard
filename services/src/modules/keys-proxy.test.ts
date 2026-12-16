@@ -1,0 +1,85 @@
+// Служба ключей ходит к провайдеру с токеном аккаунта через прокси этого аккаунта: обмен токена ChatGPT и Gemini, каталоги Gemini и Claude,
+// проверка входа при записи. В настоящей рабочей среде службы, против двойника прокси флота в коробке и двойника провайдера
+// (services/stand/doubles.mjs). Прямой запрос службы виден стенду (seen.net); запрос через прокси — счёту двойников.
+// чьё: слово владельца — «статические прокси ИП для каждого аккаунта», «прокси сокс5»; решение совета о выкладке 16 дек.;
+// дизайн «Токен и каталоги — через прокси аккаунта»; слово владельца 16 дек. — «Аккаунт может быть без прокси»
+import { describe, expect, inject, it } from "vitest";
+import { stand, type Stand } from "../../test/stand.ts";
+
+const d = inject("doubles" as never) as { proxy: string; dead: string; provider: string; stats: string };
+type Stats = { provider: number; via: number; asked: Array<{ path: string; auth: string }> };
+const stats = async () => (await (await fetch(d.stats)).json()) as Stats;
+/** Что дошло до провайдера с прошлого счёта: пути запросов и сколько соединений — всего и через прокси. */
+const since = async (was: Stats) => {
+  const now = await stats();
+  return { paths: now.asked.slice(was.asked.length).map((a) => a.path), provider: now.provider - was.provider, via: now.via - was.via };
+};
+/** Прямые запросы службы к двойнику провайдера: при аккаунте с прокси их нет. */
+const direct = (s: Stand) => s.seen.net.filter((n) => n.url.startsWith(d.provider)).map((n) => n.url);
+const agy = (refresh: string) => JSON.stringify({ refresh_token: refresh, client_id: "agy-client", client_secret: "agy-secret" });
+const GPT = "chatgpt/gpt@example.com", GEM = "gemini/g@example.com", CLA = "claude/c@example.com";
+/** Аккаунт в картине аккаунтов флота: версия входа и годность — «вход умер» снимает ok. */
+const row = async (s: Stand, name: string) => ((await s.ask("account.list", {}, "kanya1")).result as { accounts: Array<{ name: string; tail: string; ok: boolean }> }).accounts.find((k) => k.name === name)!;
+
+describe("ключи флота: выход с токеном аккаунта — через его прокси", () => {
+  it("обмен токена ChatGPT: проверка входа при записи и обмен по сроку идут через прокси аккаунта; мимо прокси — 0; новый вход записан", async () => {
+    const s = stand();
+    const was = await stats();
+    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: `${d.provider}/backend-api/codex`, proxy: d.proxy })).toMatchObject({ ok: true });
+    const first = (await s.ask("keys.value", { name: GPT }, "klaptop")).result as { value: string };
+    // токен двойника живёт два часа — меньше суток запаса: следующий вопрос меняет вход снова
+    expect(await since(was)).toEqual({ paths: ["/oauth/token", "/oauth/token"], provider: 2, via: 2 });
+    expect(first.value.startsWith("h.")).toBe(true);
+    expect(direct(s)).toEqual([]);
+  });
+
+  it("обмен токена Gemini и каталог Gemini: через прокси аккаунта; мимо прокси — 0", async () => {
+    const s = stand();
+    const was = await stats();
+    expect(await s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: d.provider, proxy: d.proxy })).toMatchObject({ ok: true });
+    expect((await s.ask("keys.models", { name: "gemini" }, "kanya1")).result).toMatchObject({ models: [{ id: "gemini-3-pro" }] });
+    expect(await since(was)).toEqual({ paths: ["/token", "/v1internal:fetchAvailableModels"], provider: 2, via: 2 });
+    expect(direct(s)).toEqual([]);
+  });
+
+  it("каталог Claude: запрос идёт через прокси того аккаунта, чьим токеном спрашивают; мимо прокси — 0", async () => {
+    const s = stand();
+    expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-тест".replace("тест", "test"), base: d.provider, proxy: d.proxy })).toMatchObject({ ok: true });
+    const was = await stats();
+    expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).result).toMatchObject({ models: [{ id: "claude-fable-5-2" }] });
+    const got = await since(was);
+    expect(got).toEqual({ paths: ["/v1/models"], provider: 1, via: 1 });
+    expect((await stats()).asked.at(-1)!.auth).toBe("Bearer sk-ant-oat-test");
+    expect(direct(s)).toEqual([]);
+  });
+
+  it("прокси не пустил: отказ словами с адресом прокси, запись входа та же, отметки «вход умер» нет; напрямую запрос не повторён; прокси вернулся — обмен проходит", async () => {
+    const s = stand();
+    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: `${d.provider}/backend-api/codex`, proxy: d.proxy })).toMatchObject({ ok: true });
+    const before = await row(s, GPT);
+    // прокси перестал принимать пароль
+    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", proxy: d.proxy.replace("box-proxy-secret", "wrong-pass") })).toMatchObject({ ok: true });
+    const was = await stats();
+    const no = await s.ask("keys.value", { name: GPT }, "klaptop");
+    expect(no).toMatchObject({ ok: false, error: "upstream" });
+    expect(String(no.why)).toContain(`через прокси ${new URL(d.proxy).host}: прокси не принял имя и пароль`);
+    expect(String(no.why)).not.toMatch(/wrong-pass|box-proxy-secret/);
+    expect(await since(was)).toEqual({ paths: [], provider: 0, via: 0 });
+    expect(direct(s)).toEqual([]);
+    const after = await row(s, GPT);
+    expect([after.tail, after.ok]).toEqual([before.tail, true]);
+    // прокси снова пускает: следующий вопрос пробует снова
+    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", proxy: d.proxy })).toMatchObject({ ok: true });
+    expect(await s.ask("keys.value", { name: GPT }, "klaptop")).toMatchObject({ ok: true });
+  });
+
+  it("аккаунт без прокси ходит напрямую, как раньше: запрос службы виден стенду, через прокси — 0", async () => {
+    const s = stand();
+    s.state.net = (url) => (url === `${d.provider}/v1/models?limit=1000` ? Response.json({ data: [{ id: "claude-direct" }] }) : new Response("нет", { status: 404 }));
+    expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: d.provider })).toMatchObject({ ok: true });
+    const was = await stats();
+    expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).result).toMatchObject({ models: [{ id: "claude-direct" }] });
+    expect(direct(s)).toEqual([`${d.provider}/v1/models?limit=1000`]);
+    expect((await since(was)).via).toBe(0);
+  });
+});

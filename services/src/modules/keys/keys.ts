@@ -3,6 +3,7 @@
 // пулы ресурсов и что дано проектам. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
+import { viaProxy } from "../../via-proxy.ts";
 import { accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
@@ -87,14 +88,22 @@ function agyLogin(name: string, value: string): { refresh: string; client: strin
   throw new Refusal("bad_input", `${name}: значение аккаунта Antigravity — вход agy { refresh_token, client_id, client_secret }: его записывает node tools/fleet/key-gemini.ts`);
 }
 
+/** Выход к провайдеру с токеном аккаунта. У аккаунта с прокси — через его прокси: провайдер видит аккаунт с одного адреса, того же, что у
+ *  вызовов моделей; прокси не пустил — ошибка словами, напрямую запрос не повторяется. У аккаунта без прокси — напрямую. ms — предел на всё. */
+async function out(ctx: Ctx, proxy: string | undefined, url: string, ask: { method?: string; headers?: Record<string, string>; body?: string }, ms: number): Promise<Response> {
+  if (!proxy) return ctx.fetch(url, { ...ask, signal: AbortSignal.timeout(ms) });
+  const r = await viaProxy(proxy, { url, ...ask }, ms);
+  return new Response(r.body || null, { status: r.status });
+}
+
 /** Обмен refresh-токена Google на токен доступа. Google отказал — bad_token его словами: вход умер. Сеть, срок и сбой сервера входа — upstream: вход цел. */
-async function exchangeGoogle(ctx: Ctx, name: string, login: { refresh: string; client?: string; secret?: string }, base: string | null): Promise<Login> {
+async function exchangeGoogle(ctx: Ctx, name: string, login: { refresh: string; client?: string; secret?: string }, base: string | null, proxy?: string): Promise<Login> {
   let res: Response;
   try {
-    res = await ctx.fetch(base ? `${base.replace(/\/+$/, "")}/token` : GOOGLE_TOKEN, {
-      method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(EXCHANGE_MS),
+    res = await out(ctx, proxy, base ? `${base.replace(/\/+$/, "")}/token` : GOOGLE_TOKEN, {
+      method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: login.client ?? "", client_secret: login.secret ?? "", grant_type: "refresh_token", refresh_token: login.refresh }).toString(),
-    });
+    }, EXCHANGE_MS);
   } catch (e) {
     throw new Refusal("upstream", `вход Antigravity ${name}: сервер входа Google не ответил — ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -126,7 +135,7 @@ async function saveLogin(d: Db, s: Stored, login: Login): Promise<Login> {
 async function googleToken(ctx: Ctx, s: Stored): Promise<Login> {
   let login = loginOf(s);
   if (Date.now() >= (login.until ?? 0) - GOOGLE_AHEAD_MS) {
-    login = await saveLogin(db(ctx.env, ctx.fleet), s, await exchangeGoogle(ctx, s.name, login, s.base));
+    login = await saveLogin(db(ctx.env, ctx.fleet), s, await exchangeGoogle(ctx, s.name, login, s.base, egress(s).proxy));
   }
   return login;
 }
@@ -138,9 +147,9 @@ async function agyCatalog(ctx: Ctx, s: Stored): Promise<{ models: Model[] } | { 
   const login = await googleToken(ctx, s);
   let res: Response;
   try {
-    res = await ctx.fetch(`${(s.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, {
-      method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${login.access}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }), signal: AbortSignal.timeout(CATALOG_MS),
-    });
+    res = await out(ctx, egress(s).proxy, `${(s.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, {
+      method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${login.access}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }),
+    }, CATALOG_MS);
   } catch (e) {
     return { status: 0, why: e instanceof Error ? e.message : String(e) };
   }
@@ -171,14 +180,14 @@ function expiryOf(access: string): number | undefined {
 }
 
 /** Обмен refresh-токена на новый вход. OpenAI отказал — bad_token его словами: вход умер. Сеть, срок и сбой сервера входа — upstream: вход цел. */
-async function exchange(ctx: Ctx, name: string, refresh: string, base: string | null | undefined): Promise<Login> {
+async function exchange(ctx: Ctx, name: string, refresh: string, base: string | null | undefined, proxy?: string): Promise<Login> {
   let res: Response;
   const own = ownGpt(base);
   try {
-    res = await ctx.fetch(own ? `${own}/oauth/token` : OPENAI_TOKEN, {
-      method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(EXCHANGE_MS),
+    res = await out(ctx, proxy, own ? `${own}/oauth/token` : OPENAI_TOKEN, {
+      method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ client_id: OPENAI_CLIENT, grant_type: "refresh_token", refresh_token: refresh, scope: "openid profile email" }),
-    });
+    }, EXCHANGE_MS);
   } catch (e) {
     throw new Refusal("upstream", `вход ChatGPT ${name}: сервер входа OpenAI не ответил — ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -248,7 +257,7 @@ const accountOf = (s: Stored) => {
 };
 /** Версия значения ключа — его хвост: у ключа со входом — хвост токена доступа. */
 /** Новый вход аккаунта обменом его refresh-токена — у сервера входа его вида. */
-const renew = (ctx: Ctx, s: Stored): Promise<Login> => (s.provider === CHATGPT ? exchange(ctx, s.name, loginOf(s).refresh, s.base) : exchangeGoogle(ctx, s.name, loginOf(s), s.base));
+const renew = (ctx: Ctx, s: Stored): Promise<Login> => (s.provider === CHATGPT ? exchange(ctx, s.name, loginOf(s).refresh, s.base, egress(s).proxy) : exchangeGoogle(ctx, s.name, loginOf(s), s.base, egress(s).proxy));
 const tailOf = (s: Stored) => keyTail(hasLogin(s.provider) ? loginOf(s).access : s.value);
 const routeOf = (r: { project: string; route: string }): ProjectRoute => { const x = JSON.parse(r.route) as Route; return { project: r.project, ...(x.all ? { all: true } : {}), ...(x.pools ? { pools: x.pools } : {}) }; };
 /** Пять часов аккаунта Claude. */
@@ -413,12 +422,12 @@ function modelOf(m: Listed, key: Protocol, protocol: Protocol): Model {
 
 /** Один вопрос провайдеру о его каталоге. status — статус отказа: по нему каталог Claude идёт к следующему аккаунту.
  *  Ключ OpenAI-вида спрашивает список по-OpenAI — без заголовка версии Anthropic: провайдер с двумя API называет виды API своих моделей только в нём. */
-async function catalog(ctx: Ctx, base: string, headers: Record<string, string>, key: Protocol): Promise<{ models: Model[] } | { status: number; why: string }> {
+async function catalog(ctx: Ctx, base: string, headers: Record<string, string>, key: Protocol, proxy?: string): Promise<{ models: Model[] } | { status: number; why: string }> {
   // адрес провайдера назван с версией API или без неё
   const root = base.replace(/\/+$/, "");
   let res: Response;
   try {
-    res = await ctx.fetch(`${/\/v\d+$/.test(root) ? root : `${root}/v1`}/models?limit=1000`, { headers: { ...(key === "openai" ? {} : { "anthropic-version": "2023-06-01" }), ...headers }, signal: AbortSignal.timeout(CATALOG_MS) });
+    res = await out(ctx, proxy, `${/\/v\d+$/.test(root) ? root : `${root}/v1`}/models?limit=1000`, { headers: { ...(key === "openai" ? {} : { "anthropic-version": "2023-06-01" }), ...headers } }, CATALOG_MS);
   } catch (e) {
     return { status: 0, why: e instanceof Error ? e.message : String(e) };
   }
@@ -488,7 +497,9 @@ export const keys: Module = {
       const owner = i.protocol === DATABASE ? i.project ?? (was?.provider === DATABASE ? optsOf(was).project : undefined) : undefined;
       if (i.protocol === DATABASE && !owner) throw new Refusal("bad_input", `${i.name}: паролю базы нужен проект, которому он принадлежит: project`);
       if (i.protocol !== DATABASE && i.project !== undefined) throw new Refusal("bad_input", `${i.name}: проект есть только у пароля базы (protocol: "${DATABASE}")`);
-      const login = i.value === undefined ? undefined : i.protocol === CHATGPT ? await exchange(ctx, i.name, i.value, i.base ?? was?.base) : i.protocol === GEMINI ? await exchangeGoogle(ctx, i.name, agyLogin(i.name, i.value), i.base ?? was?.base ?? null) : undefined;
+      // проверка входа идёт с адреса, с которого аккаунт будет работать: прокси из этой же записи, иначе — уже стоящий у аккаунта
+      const via = i.proxy === undefined ? (was ? egress(was).proxy : undefined) : proxy;
+      const login = i.value === undefined ? undefined : i.protocol === CHATGPT ? await exchange(ctx, i.name, i.value, i.base ?? was?.base, via) : i.protocol === GEMINI ? await exchangeGoogle(ctx, i.name, agyLogin(i.name, i.value), i.base ?? was?.base ?? null, via) : undefined;
       const before = was ? optsOf(was) : {};
       const now = Date.now();
       // канал: новый режим и (или) «все сюда» — час нажатия ставит служба; не названный канал остаётся как был
@@ -696,7 +707,7 @@ export const keys: Module = {
         let login = loginOf(s);
         // машинам «ключи изменились» не рассылается: прежний токен работает до своего срока, каждая машина придёт по своему until
         if (Date.now() >= (expiryOf(login.access) ?? 0) - AHEAD_MS) {
-          login = await saveLogin(d, s, await exchange(ctx, s.name, login.refresh, s.base));
+          login = await saveLogin(d, s, await exchange(ctx, s.name, login.refresh, s.base, egress(s).proxy));
         }
         return { value: login.access, protocol: s.provider, until: expiryOf(login.access)! - AHEAD_MS, ...extras(s), ...egress(s) };
       }
@@ -730,7 +741,7 @@ export const keys: Module = {
       let why = "";
       for (const a of accounts) {
         const r = i.name === CLAUDE
-          ? await catalog(ctx, a.base ?? ANTHROPIC, { authorization: `Bearer ${a.value}`, "anthropic-beta": "oauth-2025-04-20" }, CLAUDE)
+          ? await catalog(ctx, a.base ?? ANTHROPIC, { authorization: `Bearer ${a.value}`, "anthropic-beta": "oauth-2025-04-20" }, CLAUDE, egress(a).proxy)
           // вход аккаунта умер — спросить следующим: отказ обмена — тот же «токен не принят»
           : await agyCatalog(ctx, a).catch((e: unknown) => { if (e instanceof Refusal && e.word === "bad_token") return { status: 401, why: e.why ?? e.message }; throw e; });
         if (!("status" in r)) return r;
