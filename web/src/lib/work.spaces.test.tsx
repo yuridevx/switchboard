@@ -4,7 +4,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { found, spacesOf } from "@sb/protocol";
 import { createMock } from "../mock/fleet.ts";
-import { ModelIcon, modelFamily } from "./ModelIcon.tsx";
+import { ModelIcon, familyWord as modelFamily } from "./ModelIcon.tsx";
 import { shortCall } from "./work.ts";
 
 describe("неймспейсы на большом проекте мока", () => {

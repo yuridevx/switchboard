@@ -8,7 +8,7 @@ import type { Ev } from "./convo.ts";
 export type MockCtx = {
   now: () => number; T: number; ME: string; MY_ADDR: string;
   machines: Record<string, MachineRow>; sessions: Record<string, SessionRow>; people: PersonRow[]; projects: Project[]; passes: PassRow[]; devices: DeviceRow[];
-  keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[]; /** сессия архива идёт: по её постоянному номеру, как у архива */ liveOf(a: ArchSession): boolean;
+  keys: KeyRow[]; accounts: Record<string, Account[]>; catalogs: Record<string, { models: Array<{ id: string; name?: string; window?: number }> }>; moves: LogRow[]; pieces: Piece[]; archive: ArchSession[]; /** сессия архива идёт: по её постоянному номеру, как у архива */ liveOf(a: ArchSession): boolean;
   /** место точек сессии архива в разговоре флота, по точке */ places: Map<string, Array<{ talk: string; seq: number }>>;
   prefs: Record<string, unknown>; ledger: LedgerEvent[]; obs: ObsRow[];
   archPoints: (s: ArchSession) => ArchPoint[]; journal: (machine: string) => LogLine[];

@@ -492,17 +492,52 @@ export const keysSet = request("keys.set", {
   tool: "Записать ключ флота: name — имя (у аккаунта — «вид/почта»: claude/a@b.c), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Antigravity: его записывает tools/fleet/key-gemini.ts; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; clickhouse — пароль пользователя базы для подключения мастерской, не провайдер модели: project — номер проекта, которому он принадлежит, обязателен; подключение другого проекта его не получит), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у ChatGPT — codex, у Antigravity — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём; keep — метка «беречь Fable»; tier — тариф (5x, 10x; null — снять); proxy — статический прокси аккаунта, socks5://имя:пароль@хост:порт: все вызовы аккаунта с машин идут через него (null — снять). rename — новое имя записи: ключ со своими настройками, окнами, пулами и маршрутами переезжает на него.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
   input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional(), gemini: ChannelSet.optional(), "3p": ChannelSet.optional(), codex: ChannelSet.optional() }).optional(), /** метка «беречь Fable» */ keep: z.boolean().optional(), /** тариф ресурса; null — снять */ tier: Tier.nullable().optional(), /** статический прокси аккаунта: адрес SOCKS5 с именем и паролем; null — снять */ proxy: z.string().nullable().optional(), /** новое имя записи */ rename: z.string().trim().min(1).optional(), /** проект пароля базы */ project: z.string().min(1).optional(), ...KeyOpts }), output: Done,
 });
-/** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; family — семейство (группа в списке); window — окно контекста, токены;
+/** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; window — окно контекста, токены;
  *  protocol — каким API с ней говорить: что объявил о модели провайдер, иначе — вид ключа. */
-export const Model = z.object({ id: z.string(), name: z.string().optional(), family: z.string().optional(), window: z.number().optional(), protocol: Protocol.optional() });
+export const Model = z.object({ id: z.string(), name: z.string().optional(), window: z.number().optional(), protocol: Protocol.optional() });
 export type Model = z.infer<typeof Model>;
 /** Каталог моделей провайдера: служба спрашивает провайдера на каждый запрос и копии не держит. name — имя ключа; claude — каталог Claude по токену любого аккаунта. */
 export const keysModels = request("keys.models", {
-  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt или gemini (модели аккаунтов Antigravity). В ответе точные имена моделей для документа сессии (key и model), семейство, окно контекста и протокол.", example: {"name":"claude"}, reads: true,
+  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt или gemini (модели аккаунтов Antigravity). В ответе точные имена моделей для документа сессии (key и model), окно контекста и протокол.", example: {"name":"claude"}, reads: true,
   input: z.object({ name: z.string() }), output: z.object({ models: z.array(Model) }),
 });
 /** Предложение списка моделей: провайдер и модель каталога. */
-export type Offer = { key: string; model: string; name?: string; family?: string };
+export type Offer = { key: string; model: string; name?: string };
+
+/** Слова имени модели: без пометки окна ([1m]), строчными, по разделителям. */
+const modelTokens = (model: string): string[] => model.replace(/\[1m\]$/, "").toLowerCase().split(/[^a-z0-9а-яё]+/).filter(Boolean);
+const isNumber = (t: string) => /^\d+$/.test(t);
+/** Группа из восьми цифр в имени — дата выпуска, а не версия: claude-opus-4-5-20251101 — это Opus 4.5. */
+const isDate = (t: string) => /^\d{8}$/.test(t);
+/** Семейство модели — её имя без чисел версии: «claude-opus-5-5» → «claude-opus», «gpt-6.3-astra» → «gpt-astra», «gemini-4-neon-high» →
+ *  «gemini-neon-high». Таблицы семейств нет: новое семейство работает без правки кода. Правило одно на флот — его спрашивают список
+ *  пишущих память, модель роли, значок страницы и «/model». */
+export const modelFamily = (model: string): string => modelTokens(model).filter((t) => !isNumber(t)).join("-");
+/** Версия модели — числа её имени группами слева направо; дата версией не считается. */
+export const modelVersion = (model: string): number[] => modelTokens(model).filter((t) => isNumber(t) && !isDate(t)).map(Number);
+/** Подходит ли модель словам семейства: каждое слово есть в её имени целым словом. Версия не важна: словам «gpt astra» подходят
+ *  gpt-6.3-astra и gpt-7-astra; слову «sol» не подходит «solar». */
+export function modelFits(words: string, model: string): boolean {
+  const have = new Set(modelTokens(model)), want = modelTokens(words);
+  return want.length > 0 && want.every((w) => have.has(w));
+}
+const newer = (a: number[], b: number[]): number => {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? -1) !== (b[i] ?? -1)) return (a[i] ?? -1) - (b[i] ?? -1);
+  return 0;
+};
+/** Из найденных моделей — последняя версия семейства. Найдены модели нескольких семейств: семейство, чьи слова есть у каждого из остальных
+ *  («gpt-astra» при «gpt-astra-mini», «claude-opus» при «claude-opus-high»), выигрывает; такого нет — найденное как есть: слова подошли
+ *  разным семействам, выбирать за человека нельзя. Одна и та же последняя версия у двух провайдеров — обе. */
+export function latestModels<T extends Offer>(found: T[]): T[] {
+  if (found.length < 2) return found;
+  const families = [...new Set(found.map((o) => modelFamily(o.model)))];
+  const words = (f: string) => new Set(f.split("-"));
+  const top = families.find((f) => families.every((g) => [...words(f)].every((w) => words(g).has(w))));
+  if (!top) return found;
+  const mine = found.filter((o) => modelFamily(o.model) === top);
+  const last = mine.reduce((a, b) => (newer(modelVersion(b.model), modelVersion(a.model)) > 0 ? b : a));
+  return mine.filter((o) => newer(modelVersion(o.model), modelVersion(last.model)) === 0);
+}
 /** Одно правило «слова → модели»: его зовут и поиск списка на странице, и машина для «/model слова» из сообщения.
  *  Слово — часть имени модели, её семейства или провайдера; подходят модели, где нашлись все слова. Точное имя модели выигрывает у остальных. */
 export function findModels<T extends Offer>(words: string, offers: T[]): T[] {
@@ -512,7 +547,7 @@ export function findModels<T extends Offer>(words: string, offers: T[]): T[] {
   const exact = offers.filter((o) => flat(o.model) === parts.join(" "));
   if (exact.length) return exact;
   return offers.filter((o) => {
-    const hay = flat([o.key, o.model, o.name ?? "", o.family ?? ""].join(" "));
+    const hay = flat([o.key, o.model, o.name ?? ""].join(" "));
     return parts.every((p) => hay.includes(p));
   });
 }

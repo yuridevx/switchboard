@@ -22,8 +22,8 @@ const HOUR = 3_600_000;
 const T0 = Date.UTC(2026, 9, 30, 14, 0, 0);
 const FABLE = "claude-fable-5-2", OPUS = "claude-opus-4-8", HAIKU = "claude-haiku-4-5";
 const CATALOG = [
-  { id: FABLE, name: "Claude Fable 5.2", family: "Fable", window: 1_000_000 }, { id: OPUS, name: "Claude Opus 4.8", family: "Opus", window: 1_000_000 },
-  { id: "claude-opus-5-5", name: "Claude Opus 5.5", family: "Opus", window: 200_000 }, { id: HAIKU, name: "Claude Haiku 4.5", family: "Haiku", window: 200_000 },
+  { id: FABLE, name: "Claude Fable 5.2", window: 1_000_000 }, { id: OPUS, name: "Claude Opus 4.8", window: 1_000_000 },
+  { id: "claude-opus-5-5", name: "Claude Opus 5.5", window: 200_000 }, { id: HAIKU, name: "Claude Haiku 4.5", window: 200_000 },
 ];
 const ORCA = [{ id: "qwen-3.5-coder", window: 256_000 }, { id: "glm-5.3", window: 200_000 }];
 const RUN = "r-0a1b2c3d-0000-4000-8000-00000000000a";
@@ -393,16 +393,20 @@ describe("сверка модели и «/model»", () => {
     expect(q.calls.filter((c) => c.name === "setModel").map((c) => c.args[0])).toEqual([`${OPUS}[1m]`]);
   });
 
-  // чьё: слово пользователя 15 нояб. — «выбранная не точно работает»
-  it("сообщение «/model opus» — подходят две модели: модель не меняется, отправителю — список подходящих", async () => {
+  // чьё: слово пользователя 15 нояб. — «выбранная не точно работает»; дизайн «Семейство модели» (слово 16 дек.: «проблема что версия
+  // апдейтится»): слова одного семейства — его последняя версия, слова на несколько семейств — отказ со списком
+  it("сообщение «/model opus» ставит последний Opus каталога; «/model claude» — семейств несколько: модель не меняется, отправителю — список подходящих", async () => {
     await fleet({ extra: [chat()] });
     const { s, proc } = await st!.open("site", claude());
-    const r = await st!.request("message", { to: CS, text: "/model opus" }, "lead@laptop");
+    const r = await st!.request("message", { to: CS, text: "/model claude" }, "lead@laptop");
     expect(r).toMatchObject({ ok: false, error: "many_models" });
     expect(r.why).toContain(`claude/${OPUS}`);
     expect(r.why).toContain("claude/claude-opus-5-5");
     expect(await st!.request("message", { to: CS, text: "/model gpt" }, "lead@laptop")).toMatchObject({ ok: false, error: "no_model" });
     expect(s.rec.spec).toMatchObject(claude());
     expect(proc.inputs).toHaveLength(0);
+    // слова одного семейства: в каталоге Opus 4.8 и Opus 5.5 — встаёт последний
+    expect(await st!.request("message", { to: CS, text: "/model opus" }, "lead@laptop")).toMatchObject({ ok: true, result: { model: "claude-opus-5-5" } });
+    expect(s.rec.spec.model).toBe("claude-opus-5-5");
   });
 });
