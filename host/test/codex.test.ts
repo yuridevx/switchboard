@@ -165,7 +165,7 @@ describe("движок Codex", () => {
     cx.say("начинаю");
     const first = cx.turn;
     await say("стоп", 2, { priority: "now" });
-    expect(cx.notes.filter((n) => n.method === "turn/interrupt")).toEqual([{ method: "turn/interrupt", params: { threadId: cx.sid, turnId: first } }]);
+    expect(cx.requests.filter((n) => n.method === "turn/interrupt")).toEqual([{ method: "turn/interrupt", params: { threadId: cx.sid, turnId: first } }]);
     expect(cx.turns[1]!.input).toEqual([{ type: "text", text: "стоп" }]);
     cx.say("остановился");
     cx.end();
@@ -185,7 +185,7 @@ describe("движок Codex", () => {
     await until(() => st!.talk().some((r) => r.kind === "out"), "запись вызова");
     cx.noInterrupt = true;
     const stopped = st!.request("session.stop", { to: CS }, PULT);
-    await until(() => cx.notes.some((n) => n.method === "turn/interrupt") && st!.clock.pending().includes(30_000), "прерывание ушло, ядро ждёт конец хода");
+    await until(() => cx.requests.some((n) => n.method === "turn/interrupt") && st!.clock.pending().includes(30_000), "прерывание ушло, ядро ждёт конец хода");
     st!.clock.advance(30_000);
     expect((await stopped).ok).toBe(true);
     await until(() => s.state === "stopped", "сессия остановлена");
@@ -268,7 +268,7 @@ describe("движок Codex", () => {
     const second = cx.turn;
     expect(second).not.toBe(turn);
     await say("стоп", 3, { priority: "now" });
-    expect(cx.notes.filter((n) => n.method === "turn/interrupt").at(-1)!.params).toEqual({ threadId: cx.sid, turnId: second });
+    expect(cx.requests.filter((n) => n.method === "turn/interrupt").at(-1)!.params).toEqual({ threadId: cx.sid, turnId: second });
   });
 });
 

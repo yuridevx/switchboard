@@ -24,7 +24,7 @@ export type CodexUsage = { inputTokens: number; outputTokens: number; cachedInpu
 export class FakeCodex extends FakeHeld {
   /** запросы клиента по порядку: метод и параметры */
   requests: Array<{ method: string; params: any }> = [];
-  /** уведомления клиента: initialized, turn/interrupt */
+  /** уведомления клиента: initialized */
   notes: Array<{ method: string; params: any }> = [];
   /** принятые ходы и ввод посреди хода: параметры turn/start и turn/steer */
   turns: Array<{ threadId: string; input: Array<{ type: string; text?: string; url?: string }>; model?: string; effort?: string; clientUserMessageId?: string }> = [];
@@ -88,14 +88,17 @@ export class FakeCodex extends FakeHeld {
       return;
     }
     if (m.id === undefined) {
+      // прерывание без номера запроса настоящий Codex не видит: это запрос, а не уведомление (схема app-server 0.177.4)
       this.notes.push({ method: m.method, params: m.params });
-      // настоящий Codex на прерывание завершает идущий ход статусом interrupted
-      if (m.method === "turn/interrupt" && this.turn !== undefined && m.params?.turnId === this.turn && !this.noInterrupt) this.end("interrupted");
       return;
     }
     this.requests.push({ method: m.method, params: m.params });
     const p = m.params ?? {};
-    if (m.method === "initialize") this.reply(m.id, { userAgent: "switchboard/0.177.4 (stand)", codexHome: this.dir, platformFamily: "unix", platformOs: "linux" });
+    if (m.method === "turn/interrupt") {
+      // настоящий Codex отвечает на запрос и завершает идущий ход статусом interrupted
+      this.reply(m.id, {});
+      if (this.turn !== undefined && p.turnId === this.turn && !this.noInterrupt) this.end("interrupted");
+    } else if (m.method === "initialize") this.reply(m.id, { userAgent: "switchboard/0.177.4 (stand)", codexHome: this.dir, platformFamily: "unix", platformOs: "linux" });
     else if (m.method === "thread/start") {
       if (this.noThread && this.sid) return this.fail(m.id, -32603, "thread start failed");
       this.sid = randomUUID();

@@ -318,7 +318,8 @@ export function codexEngine(a: CodexOpts): Engine {
       const stop = () => {
         if (!interrupted || !turnId || stopped === turnId) return;
         stopped = turnId;
-        conn.note("turn/interrupt", { threadId: sid, turnId });
+        // прерывание — запрос протокола (схема app-server 0.177.4: у клиента одно уведомление — initialized): без номера запроса Codex его не видит
+        void conn.call("turn/interrupt", { threadId: sid, turnId }, limit).catch((e: unknown) => emit({ lines: [{ level: "warn", msg: "codex.error", why: `прерывание хода не принято: ${(e as Error)?.message ?? String(e)}` }] }));
       };
       const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()] } : {}) });
       /** Конец хода: остаток ответа и запись конца. */
