@@ -206,7 +206,7 @@ export function make(o: { /** адрес репозитория для git; те
       ...(instructions.length ? { instructions } : {}),
       ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}),
       // список скилов строками — только харнесу, который своих скилов из папки не берёт
-      ...(host.harness(s.spec.key) === CLAUDE_HARNESS ? {} : { skills: all("skills") }),
+      ...(s.harness === CLAUDE_HARNESS ? {} : { skills: all("skills") }),
     });
     return { text, made: { records: records.length, instructions: instructions.map((f) => f.path) } };
   }
@@ -253,7 +253,7 @@ export function make(o: { /** адрес репозитория для git; те
     if (to !== g.at) {
       const diff = await changed(c, g.roots, g.at, to, host.signal);
       const was = diff.map((d) => ({ root: d.root, ...folder(d.was) })), now = diff.map((d) => ({ root: d.root, ...folder(d.now) }));
-      const own = host.harness(s.spec.key) === CLAUDE_HARNESS;
+      const own = s.harness === CLAUDE_HARNESS;
       const all = (fs: typeof was, kind: "records" | "skills") => fs.flatMap((f) => from(f.root, f[kind]));
       const text = memoryChanged({
         was: all(was, "records"), now: all(now, "records"), ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}),
@@ -348,7 +348,7 @@ export function make(o: { /** адрес репозитория для git; те
     }
     const v = r.verdict as Passed;
     set({ held: undefined, torn: undefined });
-    if (host.harness(s.spec.key) === CLAUDE_HARNESS && put.paths.some((p) => g.roots.some((root) => p.startsWith(`${root}/skills/`)))) reload(s);
+    if (s.harness === CLAUDE_HARNESS && put.paths.some((p) => g.roots.some((root) => p.startsWith(`${root}/skills/`)))) reload(s);
     const notes = v.notes.length ? `Запись памяти принята (${r.commit.slice(0, 8)}), к ней замечания:\n${v.notes.map((n) => `- ${n.sign} · ${n.path}${n.section ? ` · ${n.section}` : ""}: ${n.text}`).join("\n")}` : "";
     // о новом коммите — службе: она шлёт машинам флота «изменилось» и делает события проекту; не дошло — машины получат ветку на
     // восстановлении связи. В ответе — адреса тронутых сайтов: автору они идут строкой вместе с замечаниями; без замечаний — когда

@@ -241,6 +241,9 @@ export class Session {
         get spec() {
           return self.rec.spec;
         },
+        get harness() {
+          return self.harness;
+        },
         get state() {
           return self.state;
         },
