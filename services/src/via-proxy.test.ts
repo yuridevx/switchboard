@@ -17,10 +17,20 @@ describe("выход службы через прокси аккаунта", () 
     expect(seen).toMatchObject({ method: "POST", url: "/echo?x=1", body: "grant_type=refresh_token&слово=да" });
     expect(seen.headers).toMatchObject({ "content-type": "application/x-www-form-urlencoded", connection: "close", "content-length": String(new TextEncoder().encode("grant_type=refresh_token&слово=да").length) });
     expect(await viaProxy(d.proxy, { url: `${d.provider}/chunked` }, 8000)).toEqual({ status: 200, body: "первый·второй" });
+    // чьё: совет о сборке 109, находка 6 — промежуточный 100 Continue не окончательный ответ
+    expect(JSON.parse((await viaProxy(d.proxy, { url: `${d.provider}/continue`, method: "POST", body: "x" }, 8000)).body)).toMatchObject({ url: "/continue", body: "x" });
     // отказ провайдера — его статус и тело, а не ошибка выхода
     expect((await viaProxy(d.proxy, { url: `${d.provider}/no` }, 8000)).status).toBe(400);
     const now = await stats();
-    expect([now.provider - was.provider, now.via - was.via]).toEqual([3, 3]);
+    expect([now.provider - was.provider, now.via - was.via]).toEqual([4, 4]);
+  });
+
+  // чьё: совет о сборке 109, находка 7 — токен через прокси без защиты допустим только у стенда
+  it("адрес провайдера без защиты не на этом компьютере: отказ словами до соединения с прокси", async () => {
+    const was = await stats();
+    const e = (await viaProxy(d.proxy, { url: "http://provider.example.com/token", method: "POST", body: "refresh_token=secret" }, 8000).catch((x: Error) => x)) as Error;
+    expect(e.message).toBe(`через прокси ${new URL(d.proxy).host}: адрес провайдера provider.example.com — без защиты: запрос не отправлен`);
+    expect((await stats()).via).toBe(was.via);
   });
 
   it("пароль не принят: отказ словами с адресом прокси, без имени и пароля; до провайдера соединений нет", async () => {

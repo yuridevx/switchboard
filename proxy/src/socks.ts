@@ -1,7 +1,7 @@
 // Соединение с провайдером через прокси SOCKS5 (RFC 1928, вход именем и паролем — RFC 1929). Имя хоста провайдера уходит прокси как есть:
 // его адрес узнаёт прокси, машина имя не разрешает. В Node хода через SOCKS нет: сокет, срок и обрыв — здесь, само рукопожатие — правило договора.
 import net from "node:net";
-import { socksAddress, socksConnect } from "@sb/protocol";
+import { socksAddress, socksConnect, socksName } from "@sb/protocol";
 
 /** Сколько прокси даётся на соединение и рукопожатие — срок на всё, а не на тишину между байтами. */
 export const SOCKS_MS = 30_000;
@@ -11,6 +11,8 @@ export const SOCKS_MS = 30_000;
  *  signal — сигнал вызова: снят — рукопожатие обрывается. */
 export async function tunnel(proxy: string, host: string, port: number, signal?: AbortSignal): Promise<net.Socket> {
   const at = socksAddress(proxy);
+  // имя длиннее предела прокси не примет: отказ до соединения, сокет не открывается
+  socksName(host);
   const sock = net.connect(at.port, at.host);
   /** ровно n байт ответа прокси */
   const take = (n: number) =>
