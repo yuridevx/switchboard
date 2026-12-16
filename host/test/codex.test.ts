@@ -117,7 +117,7 @@ describe("движок Codex", () => {
     expect(got.map((r) => [r.seq, r.kind])).toEqual([[1, "in"], [2, "out"], [3, "tool"], [4, "out"], [5, "out"], [6, "end"]]);
     expect(got[1]).toMatchObject({
       kind: "out", harness: "codex", model: GPT,
-      parts: [{ t: "think", text: "нужна одна команда" }, { t: "text", text: "запускаю" }, { t: "call", id: "c1", tool: "Bash", kind: "command", input: { command: "echo 1" } }],
+      parts: [{ t: "think", text: "нужна одна команда" }, { t: "text", text: "запускаю" }, { t: "call", id: "c1", tool: "exec_command", kind: "command", input: { command: "echo 1" } }],
     });
     expect(got[2]).toMatchObject({ kind: "tool", id: "c1", text: "1\n" });
     // вход — без прочитанного из кэша: его Codex считает внутри входа
@@ -248,7 +248,7 @@ describe("движок Codex: вопросы человеку", () => {
       await until(() => row()?.ask?.id === id || early.v, `вопрос ${id} в строке`);
       // ответ пришёл Codex раньше, чем человек его увидел, — его решил не человек
       expect(early.v).toBeUndefined();
-      expect(row().ask).toMatchObject({ id, kind: "permission", tool: "Bash" });
+      expect(row().ask).toMatchObject({ id, kind: "permission", tool: "exec_command" });
       expect(s.state).toBe("waiting");
       expect((await st!.request("answer", { to: CS, ask: id, answer }, PULT)).ok).toBe(true);
       return asked;
@@ -315,6 +315,12 @@ describe("движок Codex: точки хода хуками Codex", () => {
     again = undefined;
     expect((await hook({ ...base, hook_event_name: "Stop", turn_id: "t2", stop_hook_active: true, last_assistant_message: "теперь всё" })).body).toEqual({});
     expect(seen.at(-1)).toEqual(["end", { again: true, last: "теперь всё", pending: false }]);
+    // заплатка на два файла: точке — вызов на каждый файл с его путём; запрет одного — запрет всей заплатки
+    const patch = "*** Begin Patch\n*** Add File: /repo/a.md\n+раз\n*** Update File: /repo/b.md\n@@\n-было\n+стало\n*** End Patch\n";
+    await hook({ ...base, hook_event_name: "PreToolUse", turn_id: "t2", tool_name: "apply_patch", tool_input: { command: patch }, tool_use_id: "c3" });
+    expect(seen.slice(-2)).toEqual([["before", { tool: "apply_patch", kind: "edit", input: { path: "/repo/a.md", content: patch } }], ["before", { tool: "apply_patch", kind: "edit", input: { path: "/repo/b.md", content: patch } }]]);
+    why = "нельзя";
+    expect((await hook({ ...base, hook_event_name: "PreToolUse", turn_id: "t2", tool_name: "apply_patch", tool_input: { command: patch }, tool_use_id: "c4" })).body).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
     const calls = seen.length;
     // чужой тред и событие без секрета двери: точки не позваны
     expect((await hook({ ...base, session_id: "чужой", hook_event_name: "Stop" })).body).toEqual({});

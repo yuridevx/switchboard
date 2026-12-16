@@ -75,15 +75,17 @@ function inputOf(content: unknown): unknown[] {
     : []);
 }
 
+/** Инструмент команд, как его зовёт модель у Codex 0.177.4: элемент хода имени не несёт. В событии хука тот же инструмент Codex зовёт Bash. */
+const COMMAND = "exec_command";
 /** Элемент хода Codex, который есть вызов инструмента: имя у харнеса, род действия и вход в общих полях рода. */
 type Item = Record<string, any>;
 function callOf(it: Item): { tool: string; kind: Action; input: Record<string, unknown> } | undefined {
   if (it.type === "commandExecution") {
     // чтение и поиск Codex делает командами и сам называет, что команда значит: одно такое действие — род чтения или поиска
     const acts = (it.commandActions ?? []) as Array<{ type?: string; path?: string | null; query?: string | null }>, one = acts.length === 1 ? acts[0]! : undefined;
-    if (one?.type === "read" && one.path) return { tool: "Bash", kind: "read", input: { path: one.path } };
-    if (one?.type === "search" && one.query) return { tool: "Bash", kind: "search", input: { query: one.query, ...(one.path ? { path: one.path } : {}) } };
-    return { tool: "Bash", kind: "command", input: { command: String(it.command ?? "") } };
+    if (one?.type === "read" && one.path) return { tool: COMMAND, kind: "read", input: { path: one.path } };
+    if (one?.type === "search" && one.query) return { tool: COMMAND, kind: "search", input: { query: one.query, ...(one.path ? { path: one.path } : {}) } };
+    return { tool: COMMAND, kind: "command", input: { command: String(it.command ?? "") } };
   }
   if (it.type === "fileChange") {
     const changes = (it.changes ?? []) as Array<{ path?: string; diff?: string }>;
@@ -337,7 +339,7 @@ export function codexEngine(a: CodexOpts): Engine {
           if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
             const command = method === "item/commandExecution/requestApproval";
             emit({ state: "waiting" });
-            const answer = await waited(o.decide(command ? "Bash" : "apply_patch", command ? { command: String(p.command ?? "") } : { ...(p.reason ? { reason: p.reason } : {}) }, { toolUseID: id, signal: stop.signal }));
+            const answer = await waited(o.decide(command ? COMMAND : "apply_patch", command ? { command: String(p.command ?? "") } : { ...(p.reason ? { reason: p.reason } : {}) }, { toolUseID: id, signal: stop.signal }));
             if (answer.behavior === "allow") return { decision: "accept" };
             if ("by" in answer) denied.set(id, answer.why ? { why: answer.why } : {});
             return { decision: "decline" };
@@ -380,12 +382,13 @@ export function codexEngine(a: CodexOpts): Engine {
         if (busy) {
           // номер идущего хода называет ответ на его запрос: до него ввод ждёт
           while (busy && !turnId && !over) await new Promise<void>((r) => (known = r));
-          if (busy && turnId) {
+          // срочное сообщение идущий ход прерывает (это делает ядро) и начинает следующий: в прерываемый ход оно не идёт
+          if (busy && turnId && m.priority !== "now" && !interrupted) {
             const steered = await new Promise<boolean>((done) => conn.now("turn/steer", { threadId: sid, expectedTurnId: turnId, input }, { done: () => (emit({ taken: [m.id], moved: true }), done(true)), fail: () => done(false) }, m.id));
             if (steered) return;
-            // ход кончился раньше, чем Codex взял ввод: сообщение начинает следующий ход
-            while (busy && !over) await new Promise<void>((r) => (free = r));
           }
+          // срочное либо ход кончился раньше, чем Codex взял ввод: сообщение начинает следующий ход — после конца идущего
+          while (busy && !over) await new Promise<void>((r) => (free = r));
           if (over || closing) return;
         }
         busy = true;
@@ -464,9 +467,12 @@ export function codexEngine(a: CodexOpts): Engine {
         // возврат хода — block со словами. Точки нет — пустой ответ
         async hook(event) {
           const p = o.points, name = String(event.hook_event_name ?? "");
-          const call = () => {
-            const tool = String(event.tool_name ?? ""), kind = TOOL_KINDS[tool] ?? "other";
-            return { tool, kind, input: (event.tool_input ?? {}) as Record<string, unknown> };
+          // заплатка правит несколько файлов одним вызовом: точке — вызов на каждый файл, с его путём
+          const calls = () => {
+            const tool = String(event.tool_name ?? ""), kind = TOOL_KINDS[tool] ?? "other", input = (event.tool_input ?? {}) as Record<string, unknown>;
+            const patch = tool === "apply_patch" && typeof input.command === "string" ? input.command : undefined;
+            const paths = patch ? [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((m) => m[1]!.trim()) : [];
+            return paths.length ? paths.map((path) => ({ tool, kind, input: { path, content: patch } })) : [{ tool, kind, input }];
           };
           const added = (texts: string[]) => (texts.length ? { hookSpecificOutput: { hookEventName: name, additionalContext: texts.join("\n\n") } } : {});
           if (name === "UserPromptSubmit") {
@@ -480,10 +486,15 @@ export function codexEngine(a: CodexOpts): Engine {
             return added([...(first ? ((await p.fresh?.()) ?? []) : []), ...((await p.turn?.()) ?? [])]);
           }
           if (name === "PreToolUse") {
-            const why = await p.before?.(call());
+            let why: string | undefined | void;
+            for (const c of calls()) if ((why = await p.before?.(c))) break;
             return why ? { hookSpecificOutput: { hookEventName: name, permissionDecision: "deny", permissionDecisionReason: why } } : {};
           }
-          if (name === "PostToolUse") return added((await p.after?.(call())) ?? []);
+          if (name === "PostToolUse") {
+            const texts: string[] = [];
+            for (const c of calls()) for (const t of (await p.after?.(c)) ?? []) if (!texts.includes(t)) texts.push(t);
+            return added(texts);
+          }
           if (name === "Stop") {
             const text = typeof event.last_assistant_message === "string" ? event.last_assistant_message : last;
             const words = await p.end?.({ again: !!event.stop_hook_active, ...(text ? { last: text } : {}), pending: false });
