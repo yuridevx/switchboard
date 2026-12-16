@@ -1,7 +1,7 @@
 // История разговора текстом — вложение в первый ход харнеса, которому разговор переведён с другого харнеса.
 // чьё: дизайн «Gemini во флоте» — «история вложением: работает у любого харнеса»
 import { describe, expect, it } from "vitest";
-import { TalkRecord, transcript } from "./index.ts";
+import { HISTORY_MAX, TalkRecord, transcript } from "./index.ts";
 
 /** Запись разговора T: место, время и позывной — как их ставит ядро Host. */
 const rec = (seq: number, r: Record<string, unknown>): TalkRecord => ({ talk: "t-1", seq, at: seq, session: "site@laptop", ...r }) as TalkRecord;
@@ -59,6 +59,22 @@ describe("история текстом", () => {
       "[итог t2 · отклонено человеком] User rejected",
       "[итог t3 · ошибка] exit 1",
     ]);
+  });
+
+  // чьё: факт 16 дек., прод — первый ход переведённой на Codex сессии: «Input exceeds the maximum length of 1048576 characters»
+  it("разговор длиннее предела вложения: остаётся его конец по границе записи, первой строкой — что начала нет", () => {
+    const records = Array.from({ length: 400 }, (_, i) => rec(i + 1, { kind: "in", text: `слово-${i + 1} ${"я".repeat(1990)}` }));
+    const text = transcript(records);
+    const lines = text.split("\n");
+    expect(text.length).toBeLessThanOrEqual(HISTORY_MAX + 200);
+    expect(lines[0]).toMatch(/^\[начало разговора не вошло: записей — \d+; ниже — его конец\]$/);
+    // последняя запись на месте, каждая оставшаяся — целиком и подряд
+    expect(lines.at(-1)!.startsWith("[человек] слово-400 ")).toBe(true);
+    const kept = lines.slice(1).map((l) => Number(/слово-(\d+)/.exec(l)![1]));
+    expect(kept).toEqual(Array.from({ length: kept.length }, (_, i) => 400 - kept.length + 1 + i));
+    expect(kept.length).toBeGreaterThan(200);
+    // короткий разговор идёт целиком, без строки о начале
+    expect(transcript(records.slice(0, 3)).split("\n")).toHaveLength(3);
   });
 
   // чьё: дизайн «Договор: три формы», блок 3 — инвариант записи: denied только вместе с error

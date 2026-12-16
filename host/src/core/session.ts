@@ -662,20 +662,20 @@ export class Session {
     const has = await waitOr<boolean | undefined>(this.k.clock, this.engine.has(this.rec.sessionId), STEP_MS, () => undefined);
     if (has === undefined) this.k.log.warn("memory_check_late", { callsign: this.callsign, why: `проверка памяти разговора не ответила за ${STEP_MS / 1000} с — запуск ${kind}, как просили` });
     if (has !== false) return kind;
-    // памяти разговора у движка сессии нет, а у другого харнеса машины она есть: разговор вёл он — прежняя сборка вела этот ключ другим
-    // харнесом. Новый процесс начинает свой разговор с историей вложением — тот же перевод, что при смене ключа
-    const was = await waitOr<Engine | null | undefined>(this.k.clock, this.k.keeps(this.rec.sessionId, this.engine).then((e) => e ?? null), STEP_MS, () => undefined);
-    if (was === undefined) this.k.log.warn("memory_check_late", { callsign: this.callsign, why: `другие харнесы машины не ответили о памяти разговора за ${STEP_MS / 1000} с — разговор начат заново без истории` });
-    if (!was) return this.rec.fork ? "fork" : "spawn";
+    if (this.rec.fork) return "fork";
+    // памяти разговора у харнеса нет, а разговор флота с записями есть: разговор вёл другой харнес (прежняя сборка вела этот ключ им) либо
+    // память не дожила — первый ход не состоялся, файлы убраны. Новый процесс начинает свой разговор с историей вложением — тот же
+    // перевод, что при смене ключа. История не ответила — запуск отказывает словом, а не встаёт пустым
+    if (!this.rec.talk || !this.rec.seq) return "spawn";
     const past = await this.k.past(this.rec.talk);
     // запуск вытеснен, пока читалась история: перевод делает тот, кто вытеснил
     if (this.building !== n) return kind;
+    if (!past.text) return "spawn";
     this.rec.sessionId = randomUUID();
-    this.rec.fork = undefined;
     this.rec.upto = undefined;
-    if (past.text) this.remember(past.text);
+    this.remember(past.text);
     // разговор флота тот же: в нём отметка «открыт историей»
-    this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, was: was.harness, by: this.cause.by ?? this.callsign });
+    this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, ...(past.harness && past.harness !== this.harness ? { was: past.harness } : {}), by: this.cause.by ?? this.callsign });
     this.save();
     return "spawn";
   }

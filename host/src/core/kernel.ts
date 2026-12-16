@@ -831,16 +831,10 @@ export class Kernel {
     return Object.values(this.engines).find((e) => e.harness === s.harness)!;
   }
 
-  /** Движок, у которого есть память разговора id, — кроме but: по нему видно, что разговор вёл другой харнес. */
-  async keeps(id: string, but: Engine): Promise<Engine | undefined> {
-    for (const e of Object.values(this.engines)) if (e !== but && (await e.has(id))) return e;
-    return undefined;
-  }
-
   /** Прошлое разговора для другого харнеса: его записи текстом и размер контекста последнего ответа, токены. Записи — у машины (файл разговора —
    *  очередь истории: в нём и то, чего история ещё не приняла); начала разговора на машине уже нет — оно читается из истории флота.
    *  upto — до какого места включительно. История не ответила — отказ словом: харнес при этом ещё не тронут. */
-async past(talk: string | undefined, upto?: number): Promise<{ text: string; context: number }> {
+async past(talk: string | undefined, upto?: number): Promise<{ text: string; context: number; /** харнес последнего ответа модели */ harness?: string }> {
     if (!talk) return { text: "", context: 0 };
     let records = this.talk.after(talk, 0);
     if (!records) {
@@ -863,7 +857,8 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
     const shown = visible(upto === undefined ? records : records.filter((r) => r.seq <= upto));
     const last = shown.findLast((r) => r.kind === "out" && !r.under && r.usage);
     const u = last?.kind === "out" ? last.usage : undefined;
-    return { text: transcript(shown), context: u ? u.in + (u.cached ?? 0) + (u.written ?? 0) : 0 };
+    const said = shown.findLast((r) => r.kind === "out" && !!r.harness);
+    return { text: transcript(shown), context: u ? u.in + (u.cached ?? 0) + (u.written ?? 0) : 0, ...(said?.kind === "out" && said.harness ? { harness: said.harness } : {}) };
   }
 
   async open(given: Spec, o: OpenOpts): Promise<Session> {
