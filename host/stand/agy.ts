@@ -135,6 +135,16 @@ export class FakeAgy extends FakeHeld {
   }
 
   /** Кусок текста ответа. */
+  /** agy объявил свои команды: как настоящий — с первым ходом разговора. */
+  commands(names: string[]): void {
+    this.update({ sessionUpdate: "available_commands_update", availableCommands: names.map((name) => ({ name, description: `команда ${name}` })) });
+  }
+
+  /** agy назвал занятость окна контекста. */
+  filled(used: number, size: number): void {
+    this.update({ sessionUpdate: "usage_update", used, size });
+  }
+
   say(text: string): void {
     this.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
   }

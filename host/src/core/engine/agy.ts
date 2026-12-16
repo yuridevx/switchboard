@@ -122,21 +122,38 @@ function outputOf(u: { rawOutput?: unknown; content?: Array<{ content?: { type?:
   return text || (raw === undefined ? "" : JSON.stringify(raw));
 }
 
-/** Что умеет agy: из действий над разговором — прервать ход и начать разговор заново; режим разрешений — флаг запуска, вступает в силу
- *  с новым процессом.
+/** Что умеет agy: прервать ход, начать разговор заново, сжать его, назвать свои команды и занятость контекста; режим разрешений —
+ *  флаг запуска, вступает в силу с новым процессом.
  *  Остальное — с причиной. */
 const no = (what: string) => `agy не умеет ${what}`;
+/** Причины по группам действий: чего в протоколе agy (ACP) нет. */
+const SERVERS = "серверы инструментов agy получает при открытии разговора: состояние, вход и подключение у живого разговора он не отдаёт и не меняет";
+const TASKS = "фоновых работ agy в ACP не называет: списка, вывода и остановки работы у него нет";
 const ABLE: Able = {
   acts: {
-    interrupt: true, clear: true,
-    // проба 16 дек. 2026, agy 1.5.31: «/compact» в session/prompt уходит модели обычным текстом, события сжатия нет; среди команд, которые
-    // agy объявляет в ACP (goal, schedule, grill-me, learn, usage), сжатия нет
-    compact: "agy в режиме ACP сжимает разговор только сам: команды сжатия он не принимает", reload: no("reload"), restart: "перезапуск ведёт ядро Host", restoreFiles: no("restoreFiles"),
-    mcpToggle: no("mcpToggle"), mcpReconnect: no("mcpReconnect"), tasks: no("tasks"), taskStop: no("taskStop"), contextUsage: no("contextUsage"),
-    mcpStatus: no("mcpStatus"), permissionRules: no("permissionRules"), hooks: no("hooks"), agents: no("agents"), commands: no("commands"),
-    status: no("status"), taskOutput: no("taskOutput"), sideQuestion: no("sideQuestion"), mcpAuthenticate: no("mcpAuthenticate"),
+    interrupt: true, clear: true, commands: true, contextUsage: true,
+    // сжатие — командой agy «/compact» единственным блоком хода; её включает флаг опыта его бэкенда (находка 16 дек. 2026, agy 1.5.31):
+    // команда не объявлена — приказ не исполняется, причина в журнале
+    compact: true,
+    restart: "перезапуск ведёт ядро Host",
+    reload: "скилы и серверы agy читает при открытии разговора: перечитать их у живого разговора нечем",
+    restoreFiles: "снимков файлов agy не ведёт: вернуть файлы к сообщению нечем",
+    mcpToggle: SERVERS, mcpReconnect: SERVERS, mcpStatus: SERVERS, mcpAuthenticate: SERVERS,
+    tasks: TASKS, taskStop: TASKS, taskOutput: TASKS,
+    permissionRules: "правил разрешений agy в ACP не отдаёт",
+    hooks: "список своих хуков agy в ACP не отдаёт",
+    agents: "списка агентов agy в ACP не отдаёт",
+    status: "сводки состояния agy в ACP не отдаёт: расход и окно — действием «занятость контекста»",
+    // «/btw» у agy — не команда: текст уходит модели обычным сообщением хода (проба 16 дек. 2026)
+    sideQuestion: "побочного вопроса у agy нет: «/btw» он шлёт модели обычным сообщением",
   },
-  tunes: { mode: true, effort: "у agy нет настройки effort", fast: "у agy нет настройки fast", style: "у agy нет настройки style", thinking: "у agy нет настройки thinking" },
+  tunes: {
+    mode: true,
+    // уровень размышления у agy — выбор модели: её варианты стоят в каталоге отдельными моделями (проба 16 дек. 2026: thought_level=low
+    // меняет модель запроса на «…-low»)
+    effort: "уровень размышления у agy — это выбор модели: варианты low и high стоят в каталоге отдельными моделями",
+    fast: "быстрого режима у agy нет", style: "стиля ответа у agy нет", thinking: "размышление у agy включено всегда: выключателя нет",
+  },
 };
 
 /** Порт двери событий из файла хуков agy: там его держала прежняя сборка Host — своего файла порта у её двери не было. Файла или двери
@@ -219,6 +236,10 @@ export function agyEngine(a: AgyOpts): Engine {
       /** ход кончился или процесс вышел: будит взятие следующего сообщения */
       let free = () => {};
       let closing = false;
+      /** команды, которые agy объявил в этом разговоре (приходят с первым ходом и после смены настроек) */
+      let commands: Array<{ name: string; about?: string }> = [];
+      /** занятость окна контекста, как её последней назвал agy */
+      let filled: { used: number; size: number } | undefined;
       /** идёт перечитывание разговора: at — сообщение флота, место которого ищется (нет — весь разговор); gone — сколько сообщений уйдёт;
        *  last — номер последнего ответа до места; kept — им кончится память; text — слова сообщения на месте */
       let reread: { at?: string; gone: number; user: boolean; said: Set<unknown>; found: boolean; last?: string; kept?: string; text?: string } | undefined;
@@ -321,7 +342,10 @@ export function agyEngine(a: AgyOpts): Engine {
             }
             return;
           }
-          if (u.sessionUpdate === "agent_message_chunk") emit({ live: chunk("text", String(u.content?.text ?? "")) });
+          // команды, которые agy объявил, и занятость окна — память движка для действий «команды» и «занятость контекста»
+          if (u.sessionUpdate === "available_commands_update") commands = ((u.availableCommands ?? []) as Array<{ name?: unknown; description?: unknown }>).flatMap((c) => (typeof c.name === "string" ? [{ name: c.name, ...(typeof c.description === "string" && c.description ? { about: c.description } : {}) }] : []));
+          else if (u.sessionUpdate === "usage_update" && typeof u.used === "number" && typeof u.size === "number") filled = { used: u.used, size: u.size };
+          else if (u.sessionUpdate === "agent_message_chunk") emit({ live: chunk("text", String(u.content?.text ?? "")) });
           else if (u.sessionUpdate === "agent_thought_chunk") emit({ live: chunk("think", String(u.content?.text ?? "")) });
           else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") emit({ records: tool(u), moved: true });
         },
@@ -389,6 +413,22 @@ export function agyEngine(a: AgyOpts): Engine {
         }
       }
 
+      /** Сжать разговор: команда agy «/compact» единственным блоком хода — с любым другим блоком перед ней он после сжатия зовёт модель.
+       *  Конец сжатия ACP событием не называет: ход кончается без текста — отметку сжатия пишет движок по концу этого хода.
+       *  Команду включает флаг опыта бэкенда agy: не объявлена — текст ушёл бы модели обычным сообщением, поэтому приказ не исполняется. */
+      function compact(m: Input): void {
+        if (!commands.some((c) => c.name === "compact")) return emit({ taken: [m.id], lines: [{ level: "warn", msg: "agy.compact", why: "agy не объявил команду сжатия в этом разговоре: её включает флаг опыта его бэкенда, и объявляет он её с первым ходом — разговор не сжат" }] });
+        busy = true;
+        emit({ taken: [m.id], state: "busy" });
+        conn.now("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "/compact" }] }, {
+          done: (r) => {
+            if (r?.stopReason === "end_turn") emit({ records: [{ kind: "mark", what: "compact", ...(filled ? { size: filled.used } : {}) }] });
+            finish(String(r?.stopReason ?? "error"), r?.usage);
+          },
+          fail: (e) => finish("error", undefined, e.message),
+        }, m.id);
+      }
+
       const mcpServers = serversOf(o.servers);
       // инструменты серверов — объявлениями в запросе модели, как у закреплённого прежде выпуска: с 1.5.26 agy по умолчанию грузит их лениво
       // (вызовом call_mcp_tool) — другие имена вызовов в записях, точках хода и вопросах о разрешении
@@ -425,8 +465,9 @@ export function agyEngine(a: AgyOpts): Engine {
           if (over || closing) return;
           const m = await input.next();
           if (m.done) return;
-          // приказ начать разговор заново — запросами процессу; другой приказ agy не получает (ABLE)
+          // приказ начать разговор заново — запросами процессу; сжать — командой agy
           if (m.value.order === "clear") await clear(m.value);
+          else if (m.value.order === "compact") compact(m.value);
           else turn(m.value);
         }
       })();
@@ -478,8 +519,13 @@ export function agyEngine(a: AgyOpts): Engine {
           }
           throw new Unable(no(name));
         },
-        // из действий над разговором agy умеет одно — прервать ход (ABLE): другое сюда не приходит
-        async act() {
+        // действия живого разговора; чего agy не умеет (ABLE), сюда не приходит
+        async act(method) {
+          if (method === "commands") return formed(method, commands);
+          if (method === "contextUsage") {
+            if (!filled) throw new Unable("занятость контекста agy называет с первым ходом разговора: хода ещё не было");
+            return formed(method, { used: filled.used, max: filled.size, parts: [{ name: "Разговор", tokens: filled.used }] });
+          }
           await this.interrupt();
           return formed("interrupt", {});
         },

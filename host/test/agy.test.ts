@@ -359,12 +359,16 @@ describe("движок agy", () => {
   });
 
   // чьё: тикет «действия над разговором — названные действия движка»
-  it("сжатие и перечитывание у agy — отказ not_supported словом движка; командой Claude во ввод ничего не ушло", async () => {
+  it("перечитывание у agy — отказ not_supported словом движка; сжатие, пока agy не объявил свою команду, не исполняется — причина в журнале, во ввод ничего не ушло", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const lines = () => st!.agy(CS)!.prompts.length;
     const before = lines();
-    for (const method of ["compact", "reload"]) expect(await st!.request("session.call", { to: CS, method }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    expect(await st!.request("session.call", { to: CS, method: "reload" }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    // команду сжатия включает флаг опыта бэкенда agy: объявляет он её с первым ходом — до того текст ушёл бы модели обычным сообщением
+    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: true });
+    await until(() => st!.journal().some((l) => l.msg === "agy.compact"), "причина несжатия в журнале");
+    expect(st!.journal().filter((l) => l.msg === "agy.compact")).toMatchObject([{ level: "warn", callsign: CS }]);
     // сообщения с таким номером в разговоре agy нет — отказ его словом, а не «не умеет»
     expect(await st!.request("session.rewind", { to: CS, upto: "m1" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
     // след: сообщение после отказов — следующий ход agy, команд Claude перед ним нет
@@ -424,6 +428,44 @@ describe("движок agy", () => {
     expect(agy.prompts[0]!.sessionId).toBe(agy.sid);
   });
 
+  // чьё: находка 16 дек. 2026 (реверс agy 1.5.31, запись памяти проекта) — agy сжимает по команде «/compact» единственным блоком хода, когда
+  // бэкенд включил её флагом опыта; конца сжатия ACP событием не называет — ход кончается без текста
+  it("сжатие у agy: команда объявлена — приказ уходит единственным блоком «/compact» без ссылки-номера; по концу хода в записях отметка сжатия", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("раз", 1);
+    agy.commands(["goal", "compact", "usage"]);
+    agy.filled(51_000, 1_048_576);
+    agy.say("готово");
+    agy.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: true });
+    await until(() => agy.prompts.length === 2, "ход сжатия у agy");
+    expect([agy.prompts[1]!.prompt, agy.links[1]]).toEqual([[{ type: "text", text: "/compact" }], ""]);
+    agy.filled(9_000, 1_048_576);
+    agy.end("end_turn", { inputTokens: 5, outputTokens: 0 });
+    await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "compact"), "отметка сжатия");
+    expect(st!.talk().filter((r) => r.kind === "mark" && r.what === "compact")).toMatchObject([{ size: 9_000 }]);
+    await until(() => row().state === "idle", "сессия свободна после сжатия");
+  });
+
+  // чьё: дизайн «Паритет харнесов», кусок 4 и проба 16 дек. 2026 — команды и занятость окна agy называет событиями разговора
+  it("действия «команды» и «занятость контекста» у agy: список — из объявленного agy, окно — из его счёта; до первого счёта — отказ словами", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    expect(await st!.request("session.call", { to: CS, method: "contextUsage" }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    await say("раз", 1);
+    agy.commands(["goal", "usage"]);
+    agy.filled(51, 1_048_576);
+    agy.say("готово");
+    agy.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    expect(await st!.request("session.call", { to: CS, method: "commands" }, PULT)).toMatchObject({ ok: true, result: [{ name: "goal", about: "команда goal" }, { name: "usage", about: "команда usage" }] });
+    expect(await st!.request("session.call", { to: CS, method: "contextUsage" }, PULT)).toMatchObject({ ok: true, result: { used: 51, max: 1_048_576, parts: [{ name: "Разговор", tokens: 51 }] } });
+  });
+
   // чьё: дизайн «Паритет харнесов», кусок 3 — копия разговора у agy: свой разговор под новым номером, исходный жив
   it("копия сессии agy: новая сессия — свой разговор копией памяти исходного (session/fork), обе сессии живы и ведут разные разговоры", async () => {
     await fleet();
@@ -449,7 +491,7 @@ describe("движок agy", () => {
   // чьё: тикет «сжатие и очистка из модулей — действием движка»: команды Claude знает только его движок
   // чьё: дизайн «Паритет харнесов», кусок 2 и проба 16 дек. 2026 (agy 1.5.31): очистка — session/close и session/new в том же процессе;
   // сжатие по просьбе agy в ACP не исполняет — отказ со словами причины
-  it("граница тикетов у сессии agy: очистка «заново» — новый разговор в том же процессе, отметка очистки и точка fresh снова; сжатие — отказ с причиной; командой Claude во ввод ничего не ушло", async () => {
+  it("граница тикетов у сессии agy: очистка «заново» — новый разговор в том же процессе, отметка очистки и точка fresh снова; сжатие без объявленной команды agy не исполняется; командой Claude во ввод ничего не ушло", async () => {
     await fleet(work());
     await st!.open("site", GEMINI);
     const agy = st!.agy(CS);
@@ -481,9 +523,8 @@ describe("движок agy", () => {
     expect(texts.filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
     expect([2, 3, 4].map((n) => texts[n - 1]!.includes(`site-${n - 2}`))).toEqual([true, true, true]);
     expect(st!.journal().filter((l) => l.msg === "work" && l.kind === "edge_skipped")).toEqual([]);
-    const refused = st!.journal().filter((l) => l.msg === "edge_compact");
-    expect(refused).toMatchObject([{ callsign: CS, word: "not_supported" }]);
-    expect(String(refused[0]!.why)).toContain("сжимает разговор только сам");
+    // сжатие большого разговора на границе работ: команду agy в этом разговоре не объявил — приказ не исполнен, причина в журнале
+    expect(st!.journal().filter((l) => l.msg === "agy.compact").length).toBeGreaterThan(0);
   });
 
   // чьё: тикет «подмена Host и гонки хода»: «занята» после ответа на вопрос — только идущему ходу
