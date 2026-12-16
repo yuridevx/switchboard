@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
-import { formed, Unable, type Able, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { HookDoor } from "./door.ts";
 import { connect } from "./rpc.ts";
 import type { Line } from "./troubles.ts";
@@ -216,6 +216,8 @@ export function agyEngine(a: AgyOpts): Engine {
       /** ход кончился или процесс вышел: будит взятие следующего сообщения */
       let free = () => {};
       let closing = false;
+      /** идёт перечитывание разговора: счёт его сообщений — реплик человека и ответов модели */
+      let reread: { gone: number; user: boolean; said: Set<unknown> } | undefined;
       /** точка fresh в этом процессе уже названа */
       let begun = false;
       /** идущие вопросы о разрешении: ход кончился или процесс вышел — ждать ответа некому */
@@ -295,6 +297,12 @@ export function agyEngine(a: AgyOpts): Engine {
         note(method, params) {
           if (method !== "session/update") return;
           const u = params?.update ?? {};
+          // agy перечитывает свой разговор (session/load): события — его прошлое, а не идущий ход; здесь они только считаются
+          if (reread) {
+            if (u.sessionUpdate === "user_message_chunk") reread.user || (reread.gone++, (reread.user = true));
+            else if (u.sessionUpdate === "agent_message_chunk") (reread.user = false), reread.said.has(u.messageId) || (reread.said.add(u.messageId), reread.gone++);
+            return;
+          }
           if (u.sessionUpdate === "agent_message_chunk") emit({ live: chunk("text", String(u.content?.text ?? "")) });
           else if (u.sessionUpdate === "agent_thought_chunk") emit({ live: chunk("think", String(u.content?.text ?? "")) });
           else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") emit({ records: tool(u), moved: true });
@@ -413,6 +421,19 @@ export function agyEngine(a: AgyOpts): Engine {
           hold.stdin.end();
         },
         async call(name, args) {
+          // место отката без названного сообщения — весь разговор: сколько сообщений уйдёт, называет память самого agy — он перечитывает
+          // разговор событиями (проба 16 дек. 2026, agy 1.5.31: session/load у живого разговора повторяет его сообщения, разговор идёт дальше).
+          // Посреди хода перечитывание ход снимает — счёт только между ходами. Откат к сообщению agy пока не умеет
+          if (name === "rewindPoint" && args[0] === undefined) {
+            if (busy) throw new Unable("agy считает сообщения разговора только между ходами: дождитесь конца хода");
+            reread = { gone: 0, user: false, said: new Set() };
+            try {
+              await conn.call("session/load", { sessionId: sid, cwd: o.cwd, mcpServers, ...meta });
+              return { gone: reread.gone } satisfies Cut;
+            } finally {
+              reread = undefined;
+            }
+          }
           if (name === "interrupt") return void (busy && ((interrupted = true), conn.note("session/cancel", { sessionId: sid })));
           if (name === "setModel" && typeof args[0] === "string") {
             // предел смены держит её хозяин: второй аргумент — его сигнал. Хозяин уже отказал — поздний ответ agy тоже отказ, модель в записях ответов прежняя

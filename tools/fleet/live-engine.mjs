@@ -3,10 +3,12 @@
 // по умолчанию claude; ключ и модель пробных сессий — SB2_KEY и SB2_MODEL). Проверка не знает ни сообщений Claude SDK, ни событий ACP.
 // Фича — шаг; номер фичи — из дизайна «Gemini во флоте: один разговор, любые харнесы» (docs/designs/v2-gemini/test-plan/suite-engine.md).
 // Части (SB2_PART): turn — ход, инструменты, расход; input — ввод посреди хода; ask — разрешения; life — жизнь процесса;
-// points — точки хода модулей (идёт во флоте в коробке: проект с уставом документов — её).
+// points — точки хода модулей (идёт во флоте в коробке: проект с уставом документов — её);
+// acts — действия над разговором: шаг на действие договора — оно исполнено либо харнес отказал со словами причины из записи своего движка
+// (идёт во флоте в коробке: память проекта — её репозиторий кусочков).
 import { fleetTool } from "@sb/protocol";
 import { FOLDER as DOCS_FOLDER, KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
-import { REPO } from "../box/github.mjs";
+import { MEMORY, REPO } from "../box/github.mjs";
 import { answerOf, callsOf, check, Failed, resultOf, TOOLS } from "./harness.mjs";
 import { said, say, turn as script } from "./turn.mjs";
 
@@ -19,7 +21,7 @@ const counted = (records) => records.filter((r) => r.kind === "out" && r.usage);
 
 await check(async (t) => {
   const { tag, machine } = t;
-  const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life"), partPoints = t.only("points");
+  const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life"), partPoints = t.only("points"), partActs = t.only("acts");
 
   /* ===== ход, инструменты, расход ===== */
   let s, sdk;
@@ -293,6 +295,41 @@ await check(async (t) => {
   });
 
   // память харнеса едет файлами: снимок точки встаёт в другую папку, харнес открывает разговор по ним. Хранилище блоков — R2
+  /* ===== действия над разговором: одно действие — один шаг, на любом харнесе ===== */
+  // Действие исполнено — шаг сверяет его след в записях разговора и журнале машины. Харнес его не умеет — отказ not_supported со словами
+  // причины: шаг зелёный и называет причину. Молчаливый отказ и отказ другим словом — красный.
+  let act;
+  /** Строка журнала машины о сессии от модуля памяти: why — после чего память встала во ввод заново. */
+  const memoryAgain = (why) => t.wait(`строка журнала «память: ${why}» о ${act.callsign}`, async () =>
+    (await t.must("machine.journal", { to: "@" + act.machine, session: act.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.why === why));
+  /** Отказ «харнес не умеет» со словами причины; иначе — ничего. */
+  const unable = (r) => (!r.ok && r.error === "not_supported" && r.why ? String(r.why) : undefined);
+
+  await partActs("действие «очистить»: разговор начат заново — отметка очистки в записях, память проекта целиком приходит снова и видна модели нового разговора", async () => {
+    act = await t.session({ name: "eng-acts", project: DOCS, memory: true, tags: [DOCS_TAG] });
+    await act.turn(script(say("начали-" + tag)));
+    const r = await t.call("session.rewind", { to: act.callsign });
+    const no = unable(r);
+    if (no) return `отказ с причиной: ${short(no, 160)}`;
+    if (!r.ok) throw new Failed(`очистка: ${r.error} ${short(r.why ?? "")}`);
+    await t.wait("отметка очистки в записях разговора", async () => (await act.records()).some((x) => x.kind === "mark" && x.what === "clear"));
+    const line = await memoryAgain("clear");
+    // память нового разговора видна модели: строка индекса записи проекта — в её контексте
+    const reply = await act.turn(script(say("{в контексте Стенд коробки}")));
+    if (!reply.has(MEMORY.stand)) throw new Failed(`после очистки строки индекса с записью проекта в контексте модели нет · ${reply.quote}`);
+    return `ушло записей ${r.result.gone} · память заново: записей ${line.records}`;
+  });
+
+  await partActs("действие «сжать»: в записях отметка сжатия, память проекта целиком приходит снова — либо харнес отказал со словами причины", async () => {
+    const r = await t.call("session.call", { to: act.callsign, method: "compact" });
+    const no = unable(r);
+    if (no) return `отказ с причиной: ${short(no, 160)}`;
+    if (!r.ok) throw new Failed(`сжатие: ${r.error} ${short(r.why ?? "")}`);
+    await t.wait("отметка сжатия в записях разговора", async () => (await act.records()).some((x) => x.kind === "mark" && x.what === "compact"));
+    const line = await memoryAgain("compact");
+    return `отметка сжатия · память заново: записей ${line.records}`;
+  });
+
   if (!t.lacks("r2")) await partLife("Ф18 память переносится файлами: сессия убрана, разговор открыт из точки в другой папке — первая запись — отметка «открыт памятью», ход принят и кончен", async () => {
     const word = "файлами-" + tag;
     const a = await t.session({ name: "eng-mem", backup: true });
