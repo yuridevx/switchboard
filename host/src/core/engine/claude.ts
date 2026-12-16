@@ -327,6 +327,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
       // ───── куски вывода держателя: какой кусок дал какое сообщение SDK ─────
       /** шаги без сообщения SDK: служебные куски и строки журнала движка */
       const queue: Step[] = [];
+      /** хук отдал сводку: память движка ждёт отдачи ядру своим куском */
+      let keepDue = false;
       let wake = () => {};
       const emit = (s: Partial<Step>) => (queue.push({ records: [], live: [], lines: [], ...s }), wake());
       /** куски, которые SDK ещё не отдал сообщением: номер и uuid сообщения в строке. Строка без uuid — служебная (запрос и ответ
@@ -377,9 +379,10 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
       };
       const q = sdk.query({ prompt: said(o.input), options: { ...queryOptions(o, sdk.bin, decide, (text) => {
         summary = summaryText(text);
-        // хук приходит мимо сообщений SDK: память движка со сводкой уходит ядру своим куском — подмена Host до отметки её не теряет
-        const kept = keep();
-        if (kept !== undefined) emit({ keep: kept });
+        // хук приходит мимо сообщений SDK: память движка со сводкой уходит ядру своим куском — подмена Host до отметки её не теряет.
+        // Снимок берётся, когда кусок отдаётся ядру, а не здесь: снимок из хука, отданный после шага сообщения, затёр бы более новый
+        keepDue = true;
+        wake();
       }), ...launchOptions(o), spawnClaudeCodeProcess: (p: Parameters<StartOpts["hold"]>[0]) => {
         const hold = o.hold(p);
         hold.onUnit = tap;
@@ -438,7 +441,8 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         const at = typeof m?.uuid === "string" ? pend.findIndex((e) => e.uuid === m.uuid) : -1;
         const seq = at < 0 ? undefined : pend[at]!.seq;
         if (seq !== undefined) (pend.splice(0, at + 1), (done = seq), drain());
-        const out: Step = step(m) ?? { records: [], live: [], lines: [] };
+        // сводка встаёт в отметку до снимка памяти: в хранилище использованная сводка не остаётся
+        const out: Step = summarized(step(m) ?? { records: [], live: [], lines: [] });
         // сообщение ушло процессу, а шлюз его строку не узнал: отметки «отдаётся» нет — после смены Host оно ушло бы второй раз
         for (const id of out.taken ?? []) if (owners.waits(id)) out.lines.push({ level: "warn", msg: "input_unmarked", message: id, why: `сообщение ${id} взято ходом, а шлюз ввода его строку не узнал: отметки «отдаётся» у него не было` });
         // кусок ленты память переводчика не меняет
@@ -453,6 +457,11 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
           let next: Promise<{ r: IteratorResult<any> }> | undefined;
           for (;;) {
             while (queue.length) yield queue.shift()!;
+            if (keepDue) {
+              keepDue = false;
+              const kept = keep();
+              if (kept !== undefined) yield { records: [], live: [], lines: [], keep: kept };
+            }
             next ??= it.next().then((r) => ({ r }));
             const got = await Promise.race([next, new Promise<null>((r) => (wake = () => r(null)))]);
             if (!got) continue;
@@ -461,7 +470,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
               while (queue.length) yield queue.shift()!;
               return;
             }
-            yield summarized(taken(got.r.value));
+            yield taken(got.r.value);
           }
         })(),
         ready: () => q.initializationResult().then(() => true, () => false),

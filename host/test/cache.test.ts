@@ -120,6 +120,25 @@ describe("сводка сжатия в записях разговора", () =>
     expect(marks()).toEqual([expect.objectContaining({ text: "сводка до подмены" })]);
   });
 
+  // чьё: совет prod47 (16 дек.), находки Neon и Fable — использованная сводка оставалась в хранилище до следующего сообщения
+  it("сводка встала в отметку, Host подменён сразу после: отметка следующего сжатия без хука её не получает", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    await proc.point("PostCompact", { trigger: "manual", compact_summary: "Summary:\nсводка первого сжатия" });
+    // подмена — сразу за сообщением, с которым вышла отметка сжатия (итог хода), до следующего сообщения процесса
+    proc.play("tool", (m: any) => m.subtype === "session_state_changed" && m.state === "running");
+    proc.send(boundary);
+    proc.play("tool", (m: any) => m.type === "result", { result: "" });
+    await until(() => marks().length === 1, "отметка сжатия");
+    await proc.settle();
+    const { home, holders } = st;
+    await st.kernel.shutdown("подмена");
+    st = await stand({ home, holders, modules: [chat()] });
+    await until(() => st!.kernel.sessions.get(CS)?.state !== "starting", "подключение к процессу");
+    await st.turn(CS, [{ ...boundary, uuid: "b2" }], "");
+    expect(marks().map((m) => (m as { text?: string }).text)).toEqual(["сводка первого сжатия", undefined]);
+  });
+
   it("сжатие субагента и сводка до очистки разговора в отметку не идут", async () => {
     st = await stand({ modules: [chat()] });
     const { proc } = await st.open("site");
