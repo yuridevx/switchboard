@@ -1,11 +1,13 @@
 // Поддельный Codex: агент OpenAI в режиме сервера приложения (`codex app-server` — JSON-RPC строками, без поля jsonrpc в ответах) у
 // поддельного держателя. Сам отвечает на initialize, thread/start, thread/resume, thread/settings/update, turn/start, turn/steer; ход ведёт
 // тест: куски ответа, рассуждение, вызовы инструментов и их итоги, счёт токенов, вопросы человеку и конец хода. На turn/interrupt сам
-// завершает идущий ход «interrupted»; на закрытие ввода выходит с кодом 0 (held.ts). Порядок и формы уведомлений — записи пробы на настоящем
+// завершает идущий ход «interrupted»; на закрытие ввода выходит с кодом 0 (held.ts). Действия над разговором: thread/read отдаёт ходы
+// треда с сообщениями и их номерами клиента, thread/revert убирает ходы с названного, thread/compact/start ведёт ход сжатия сам,
+// thread/sample отвечает сбоку, mcpServerStatus/list и hooks/list — списками теста. Порядок и формы уведомлений — записи пробы на настоящем
 // Codex 0.177.4 (15–16 дек. 2026). Память разговора — файл хода <папка данных>/sessions/…/rollout-…-<тред>.jsonl: появляется с первым ходом,
 // по ней thread/resume продолжает тред — как у настоящего, неизвестный тред — ошибка JSON-RPC.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeHeld } from "./held.ts";
 import { signal, until } from "./signal.ts";
@@ -13,6 +15,7 @@ import { signal, until } from "./signal.ts";
 /** Файл codex стенда: держатель, которому заказан процесс с этой командой, поднимает поддельный Codex. Самого файла нет. */
 export const CODEX_BIN = "stand-codex";
 
+type Turn = { id: string; status: string; items: Array<Record<string, unknown>> };
 type Msg = { id?: number | string; method?: string; params?: any; result?: any; error?: { code: number; message: string } };
 /** Счёт токенов вызова модели, как его называет thread/tokenUsage/updated (last). */
 export type CodexUsage = { inputTokens: number; outputTokens: number; cachedInputTokens?: number };
@@ -23,7 +26,7 @@ export class FakeCodex extends FakeHeld {
   /** уведомления клиента: initialized, turn/interrupt */
   notes: Array<{ method: string; params: any }> = [];
   /** принятые ходы и ввод посреди хода: параметры turn/start и turn/steer */
-  turns: Array<{ threadId: string; input: Array<{ type: string; text?: string; url?: string }>; model?: string }> = [];
+  turns: Array<{ threadId: string; input: Array<{ type: string; text?: string; url?: string }>; model?: string; effort?: string; clientUserMessageId?: string }> = [];
   steers: Array<{ threadId: string; expectedTurnId: string; input: Array<{ type: string; text?: string }> }> = [];
   /** свой тред: выдан thread/start или продолжен thread/resume */
   sid = "";
@@ -33,6 +36,14 @@ export class FakeCodex extends FakeHeld {
   noInterrupt = false;
   /** на turn/steer — ошибка: ход успел кончиться */
   noSteer = false;
+  /** на thread/start второго треда — ошибка; на thread/compact/start — ошибка */
+  noThread = false;
+  noCompact = false;
+  /** серверы инструментов и хуки, как их отдаёт Codex */
+  servers: Array<Record<string, unknown>> = [];
+  hooks: Array<Record<string, unknown>> = [];
+  /** ответ на побочный вопрос */
+  aside = "";
   private answers = new Map<string, (r: { result?: any; error?: Msg["error"] }) => void>();
   private seq = 0;
   private items = 0;
@@ -81,6 +92,7 @@ export class FakeCodex extends FakeHeld {
     const p = m.params ?? {};
     if (m.method === "initialize") this.reply(m.id, { userAgent: "switchboard/0.177.4 (stand)", codexHome: this.dir, platformFamily: "unix", platformOs: "linux" });
     else if (m.method === "thread/start") {
+      if (this.noThread && this.sid) return this.fail(m.id, -32603, "thread start failed");
       this.sid = randomUUID();
       this.reply(m.id, { thread: { id: this.sid, historyMode: p.historyMode ?? null, model: p.model ?? null } });
       this.note("thread/started", { thread: { id: this.sid } });
@@ -91,24 +103,73 @@ export class FakeCodex extends FakeHeld {
     } else if (m.method === "thread/fork") {
       if (!this.known(String(p.threadId))) return this.fail(m.id, -32600, `no rollout found for thread id ${p.threadId}`);
       this.sid = randomUUID();
-      // память копии — её собственный файл хода
-      mkdirSync(join(this.rollout(this.sid), ".."), { recursive: true });
-      writeFileSync(this.rollout(this.sid), "");
+      // память копии — её собственный файл хода: ходы исходного, до места — по ход lastTurnId включительно
+      const src = this.mem(String(p.threadId)), at = p.lastTurnId ? src.findIndex((t) => t.id === p.lastTurnId) : src.length - 1;
+      this.keep(this.sid, src.slice(0, at + 1));
       this.reply(m.id, { thread: { id: this.sid, forkedFromId: p.threadId } });
     } else if (m.method === "thread/settings/update") this.reply(m.id, {});
+    else if (m.method === "thread/read") this.reply(m.id, { thread: { id: p.threadId, turns: this.mem(String(p.threadId)) } });
+    else if (m.method === "thread/revert") {
+      const turns = this.mem(String(p.threadId)), at = turns.findIndex((t) => t.id === p.beforeTurnId);
+      if (at < 0) return this.fail(m.id, -32600, `turn not found: ${p.beforeTurnId}`);
+      this.keep(String(p.threadId), turns.slice(0, at));
+      this.reply(m.id, { thread: { id: p.threadId } });
+    } else if (m.method === "thread/compact/start") {
+      if (this.noCompact) return this.fail(m.id, -32603, "compact failed");
+      // настоящий Codex ведёт сжатие своим ходом: начало хода, элемент сжатия, конец хода (запись пробы 16 дек. 2026)
+      this.reply(m.id, {});
+      this.turn = randomUUID();
+      const item = { type: "contextCompaction", id: randomUUID() };
+      const turn = this.turn;
+      this.edit(this.sid, (t) => t.push({ id: turn, status: "inProgress", items: [item] }));
+      this.note("turn/started", { threadId: this.sid, turn: { id: this.turn, status: "inProgress" } });
+      this.item("item/started", item);
+      this.item("item/completed", item);
+      this.end();
+    } else if (m.method === "thread/sample") {
+      const done = this.mem(String(p.threadId)).findLast((t) => t.status !== "inProgress");
+      if (!done || done.id !== p.expectedTurnId) return this.fail(m.id, -32600, "sample source turn must be the latest finished turn");
+      this.reply(m.id, { sourceTurnId: done.id, text: this.aside });
+    } else if (m.method === "mcpServerStatus/list") this.reply(m.id, { data: this.servers, nextCursor: null });
+    else if (m.method === "hooks/list") this.reply(m.id, { data: [{ cwd: this.cwd, hooks: this.hooks, warnings: [], errors: [] }] });
     else if (m.method === "turn/start") {
       this.turns.push(p);
       this.turn = randomUUID();
       // память треда — с первого хода
-      mkdirSync(join(this.rollout(this.sid), ".."), { recursive: true });
-      writeFileSync(this.rollout(String(p.threadId)), "");
+      const turn = this.turn;
+      this.edit(this.sid, (t) => t.push({ id: turn, status: "inProgress", items: [this.user(p)] }));
       this.reply(m.id, { turn: { id: this.turn, status: "inProgress", items: [], error: null } });
       this.note("turn/started", { threadId: this.sid, turn: { id: this.turn, status: "inProgress" } });
     } else if (m.method === "turn/steer") {
       if (this.noSteer || this.turn === undefined || p.expectedTurnId !== this.turn) return this.fail(m.id, -32600, "no active turn to steer");
       this.steers.push(p);
+      this.edit(this.sid, (t) => t.at(-1)!.items.push(this.user(p)));
       this.reply(m.id, { turnId: this.turn });
     } else this.fail(m.id, -32601, `Method not found: ${m.method}`);
+  }
+
+  /** Ходы треда — из его файла памяти: у хода сообщения человека с номерами клиента и ответы. Файла нет — ходов нет. */
+  mem(id: string): Turn[] {
+    const file = this.rollout(id);
+    return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Turn) : [];
+  }
+
+  /** Память треда — файлом: строка на ход. */
+  private keep(id: string, turns: Turn[]): void {
+    mkdirSync(join(this.rollout(id), ".."), { recursive: true });
+    writeFileSync(this.rollout(id), turns.map((t) => JSON.stringify(t) + "\n").join(""));
+  }
+
+  /** Правка памяти треда. */
+  private edit(id: string, fn: (turns: Turn[]) => void): void {
+    const turns = this.mem(id);
+    fn(turns);
+    this.keep(id, turns);
+  }
+
+  /** Сообщение человека элементом хода: номер клиента — как его прислал клиент. */
+  private user(p: { input?: Array<{ text?: string }>; clientUserMessageId?: string }): Record<string, unknown> {
+    return { type: "userMessage", id: randomUUID(), clientId: p.clientUserMessageId ?? null, content: (p.input ?? []).filter((b) => b.text !== undefined).map((b) => ({ type: "text", text: b.text })) };
   }
 
   private reply(id: number | string, result: unknown): void {
@@ -133,6 +194,7 @@ export class FakeCodex extends FakeHeld {
     this.item("item/started", { type: "agentMessage", id, text: "" });
     this.note("item/agentMessage/delta", { threadId: this.sid, turnId: this.turn, itemId: id, delta: text });
     this.item("item/completed", { type: "agentMessage", id, text });
+    this.edit(this.sid, (t) => t.at(-1)?.items.push({ type: "agentMessage", id, text }));
   }
 
   /** Рассуждение: кусок сводки и конец элемента. */
@@ -170,6 +232,7 @@ export class FakeCodex extends FakeHeld {
     if (this.turn === undefined) throw new Error(`${this.id}: хода нет — завершать нечего`);
     const id = this.turn;
     this.turn = undefined;
+    this.edit(this.sid, (t) => { const kept = t.find((x) => x.id === id); if (kept) kept.status = status; });
     this.note("turn/completed", { threadId: this.sid, turn: { id, status, items: [], error: error ? { message: error } : null } });
   }
 
