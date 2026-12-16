@@ -8,7 +8,7 @@ import type { ModulePoints, PermissionResult, PointName, ToolCall } from "../con
 import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
-import { formed, lineOwners, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { claudeCall, claudeTranslator as translate, isKept, type Kept as Translated } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
@@ -45,6 +45,22 @@ function rewindPoint(all: Said[], at: string | undefined): Cut {
   const text = at ? textOf(said[i]!) : "";
   return { gone: said.slice(i).filter((m) => m.type !== "system").length, ...(kept ? { kept } : {}), ...(text ? { text } : {}) };
 }
+
+/** Имя модели для процесса Claude Code: окно больше обычного — с суффиксом «[1m]», с ним процесс считает окно контекста в миллион
+ *  токенов; каталог окна не назвал — имя как есть. Знак — Claude Code: другим харнесам имя идёт без него. */
+const WIDE = "[1m]", NAME_WINDOW = 200_000;
+export const procModel = (model: string, window?: number): string => ((window ?? 0) > NAME_WINDOW && !model.endsWith(WIDE) ? model + WIDE : model);
+
+/** Перезапуск — просьба ядру Host: движок её не исполняет. */
+const RESTART = "перезапуск ведёт ядро Host";
+/** Claude Code умеет все действия над разговором и все настройки, кроме перезапуска. */
+const ABLE: Able = {
+  acts: {
+    interrupt: true, compact: true, clear: true, reload: true, restart: RESTART, restoreFiles: true, mcpToggle: true, mcpReconnect: true, tasks: true, taskStop: true,
+    contextUsage: true, mcpStatus: true, permissionRules: true, hooks: true, agents: true, commands: true, status: true, taskOutput: true, sideQuestion: true, mcpAuthenticate: true,
+  },
+  tunes: { mode: true, effort: true, fast: true, style: true, thinking: true },
+};
 
 /** Действие договора session.call → метод query() и ответ SDK в форме договора. reload — последовательность: её ведёт сам вход act.
  *  Ответ читается осторожно (?.): чего в нём нет, называет сверка с формой — именем поля. */
@@ -227,7 +243,7 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     // своего входа у процесса нет: вместо токена — секрет сессии, настоящий ключ ставит посредник машины
     env: { ...o.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ANTHROPIC_BASE_URL: o.proxy, CLAUDE_CODE_OAUTH_TOKEN: o.secrets[o.serial] },
     mcpServers: o.servers,
-    ...(o.model ? { model: o.model } : {}),
+    ...(o.model ? { model: procModel(o.model, o.window) } : {}),
     systemPrompt: { type: "preset", preset: "claude_code", ...(o.append ? { append: o.append } : {}) },
     pathToClaudeCodeExecutable: bin,
     canUseTool: decide,
@@ -242,6 +258,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     version,
     copies: true,
     steps: true,
+    able: ABLE,
 
     // до первого запуска: харнес не стирает разговоры по возрасту
     async open() {
@@ -288,8 +305,11 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
       /** строку ввода с сообщением узнаёт шлюз держателя — по номеру сообщения в ней */
       const owners = lineOwners();
       const said = async function* (input: AsyncIterable<Input>) {
-        for await (const { id, content: given, attach, carry, ...rest } of input) {
+        for await (const { id, content: words, attach, carry, order, ...rest } of input) {
           owners.expect(`"uuid":"${id}"`, id);
+          // приказ сжать разговор или начать его заново — команда самого Claude Code: идёт вводом, как её набрал бы человек;
+          // событие сброса после очистки придёт от него
+          const given = order ? `/${order}` : words;
           // вложения — блоками текста перед словами сообщения
           const content = carry?.length ? [...carry.map((a) => ({ type: "text", text: a.text })), ...(typeof given === "string" ? [{ type: "text", text: given }] : Array.isArray(given) ? given : [])] : given;
           // вложение посреди хода: процесс берёт его на границе шага (next); ход успел кончиться — shouldQuery: false кладёт его в разговор
@@ -428,17 +448,17 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         },
         call(name, args) {
           if (name === "renameSession") return q.renameSession(args[0], current);
-          // второй аргумент смены модели — сигнал её хозяина: он движку agy, в SDK не идёт
-          if (name === "setModel") return q.setModel(args[0]);
+          // второй аргумент смены модели — сигнал её хозяина: он движку agy, в SDK не идёт; третий — окно модели
+          if (name === "setModel") return q.setModel(procModel(String(args[0]), args[2] as number | undefined));
           return q[name](...args);
         },
         async act(method, args) {
           const run = (name: string, ...a: unknown[]) => {
-            if (typeof q[name] !== "function") throw new Refusal("not_supported", `Claude не умеет ${name}`);
+            if (typeof q[name] !== "function") throw new Unable(`Claude не умеет ${name}`);
             return q[name](...a);
           };
-          // перезапуск — просьба ядру Host, до движка она не доходит
-          if (method === "restart") throw new Refusal("not_supported", "перезапуск ведёт ядро Host");
+          // перезапуск — просьба ядру Host, до движка она не доходит (ABLE)
+          if (method === "restart") throw new Unable(RESTART);
           if (method === "reload") {
             // скилы и агенты с диска, затем внешние серверы плагинов: перечитывание запущенные серверы не трогает
             const { mcpServers = [] } = ((await run("reloadPlugins")) ?? {}) as { mcpServers?: Array<{ name: string; status: string }> };
@@ -466,8 +486,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     },
 
     has: (id) => hasConversation(sdk.functions, id),
-    // сжатие и очистка — команды самого Claude: идут вводом, как их набрал бы человек; событие сброса после очистки придёт от него
-    order: (method) => `/${method}`,
     memory: { files: memoryFiles, place: memoryPlace },
 
     ask(name, id, cwd, args, upto) {

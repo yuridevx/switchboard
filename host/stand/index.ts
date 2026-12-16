@@ -396,8 +396,10 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const st: Stand = {
     kernel, sdk, holders, link, services, proxy, clock, home, dir, exits, said,
     cut() {
-      // Host исчез — исчезли и его слушатели: дверь событий движка закрыта, порт свободен новому Host
-      for (const e of Object.values((kernel as unknown as { engines: Record<string, { close?(): void }> }).engines)) e.close?.();
+      // Host исчез — исчезли и его слушатели: дверь событий хуков закрыта, порт свободен новому Host
+      const gone = kernel as unknown as { engines: Record<string, { close?(): void }>; hooks: { close(): void } };
+      for (const e of Object.values(gone.engines)) e.close?.();
+      gone.hooks.close();
       api.cut();
       holders.cut();
     },

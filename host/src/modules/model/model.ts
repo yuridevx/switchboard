@@ -7,9 +7,9 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { channelOf, CLAUDE, findModels, GEMINI, isAccount, isProvider, KINDS, keysList, keysModels, MACHINE_RULES, proxyRun, READ_MS, Refusal, sessionHistory, ticketNew, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { channelOf, CLAUDE, findModels, isAccount, isProvider, KINDS, keysList, keysModels, MACHINE_RULES, proxyRun, READ_MS, Refusal, sessionHistory, ticketNew, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
-import { big, cacheOf, hours, launchEnv, launchSig, procModel, wireModel, type Cache, type Pair } from "./pair.ts";
+import { big, cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
 
 export const MODEL_MODULE = "host-model";
 /** Место сессии на аккаунте, как его назвал посредник: at — час, когда аккаунт места сменился. */
@@ -219,11 +219,12 @@ export function make(): Module {
   }
 
   /** Команда живому процессу с пределом шага по часам машины. Предел — здесь и только здесь: движку идёт сигнал отказа, по нему поздний ответ процесса сменой не считается. */
-  function swap(s: SessionApi, name: string): Promise<void> {
+  function swap(s: SessionApi, pair: Pick<Pair, "model" | "window">): Promise<void> {
     return new Promise((done, fail) => {
       const gone = new AbortController();
       const timer = host.clock.setTimeout(() => (gone.abort(), fail(Object.assign(new Error(`провайдер не ответил за ${SWAP_MS / 1000} с`), { late: true }))), SWAP_MS);
-      s.sdk("setModel", name, gone.signal).then(() => done(), fail).finally(() => host.clock.clearTimeout(timer));
+      // имя — как в каталоге, окно — рядом: каким именем назвать модель процессу, знает движок харнеса
+      s.sdk("setModel", pair.model, gone.signal, pair.window).then(() => done(), fail).finally(() => host.clock.clearTimeout(timer));
     });
   }
 
@@ -369,7 +370,7 @@ export function make(): Module {
       if (live) {
         if (s.state !== "idle") swapped.add(s.callsign);
         try {
-          await swap(s, procModel(pair));
+          await swap(s, pair);
         } catch (e) {
           back();
           throw new Refusal("model_refused", `${id}: ${say(e).replace(/^.*setModel — /, "")}`);
@@ -386,8 +387,7 @@ export function make(): Module {
       const pair = await pairOf(s);
       if (s.info.past) await carry(s, pair, s.info.past.talk, s.info.past.upto);
       return {
-        // имя модели Antigravity процессу идёт как есть: суффикс окна — правило Claude Code
-        model: pair.protocol === GEMINI ? pair.model : procModel(pair),
+        model: pair.model,
         ...(pair.window ? { window: pair.window } : {}),
         env: launchEnv(pair),
         ...(pair.settings ? { defaults: { settings: pair.settings } } : {}),
