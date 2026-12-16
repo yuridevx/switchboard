@@ -28,7 +28,7 @@
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, CHECK_EARLY, type CheckDef, checkLink, checkRun, errFields, fill, HUMAN, kindOf, latestModels, LINE_MAX, machineOf, type Model, modelFits, modelVersion, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, pileOf, type Project, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, CHECK_EARLY, type CheckDef, checkLink, checkRun, errFields, fill, HUMAN, kindOf, latestModels, LINE_MAX, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, pileOf, type Project, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, workshopPause, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -494,13 +494,14 @@ async function exact(r: Pick<RoleDef, "key" | "model">, catalog: Catalogs): Prom
   try {
     list = await catalog(r.key);
   } catch (e) {
-    if (!(e instanceof Refusal)) throw e;
-    return { why: `каталог ${r.key} не ответил — ${e.why ?? e.message}` };
+    // любой сбой каталога — отказ словом или обрыв ответа провайдера: побудка, которая уже взяла строки работника, из-за него не теряется
+    return { why: `каталог ${r.key} не ответил — ${(e as Refusal).why ?? (e as Error).message}` };
   }
   // имя модели без чисел версии называют целиком: оно выигрывает у слов
   const named = list.filter((m) => m.id === r.model);
   const found = latestModels((named.length ? named : list.filter((m) => modelFits(r.model, m.id))).map((m) => ({ key: r.key, model: m.id })));
-  if (found.length === 1) return { model: found[0]!.model };
+  // одна версия семейства записана в каталоге дважды (имя и оно же с датой выпуска) — это одна модель: берётся короткое имя
+  if (found.length && new Set(found.map((o) => modelFamily(o.model))).size === 1) return { model: found.map((o) => o.model).sort((a, b) => a.length - b.length || a.localeCompare(b))[0]! };
   if (!found.length) return { why: `словам «${r.model}» в каталоге ${r.key} не подошла ни одна модель`, bad: true };
   return { why: `словам «${r.model}» в каталоге ${r.key} подошли модели разных семейств: ${found.map((o) => o.model).join(", ")} — уточните слова`, bad: true };
 }

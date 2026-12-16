@@ -220,8 +220,9 @@ export function make(): Module {
         if (!opened && want?.model && want.model !== was) {
           if (want.key !== s.spec.key) host.log.info("work", { callsign: cs, kind: "model_kept", why: `модель роли ${want.model} не поставлена: работник на провайдере ${s.spec.key}, у роли — ${want.key}` });
           else
-            await host.call(sessionUpdate, { to: cs, patch: { key: want.key, model: want.model } }, { from: cs, trace: ctx.trace }).then(
-              () => host.log.info("work", { callsign: cs, kind: "model_set", why: `модель роли: ${was} → ${want.model}` }),
+            // смену не ждём: разговору больше окна новой модели сначала нужно сжатие — побудка встаёт во ввод сразу
+            void host.call(sessionUpdate, { to: cs, patch: { key: want.key, model: want.model } }, { from: cs, trace: ctx.trace }).then(
+              (r) => host.log.info("work", { callsign: cs, kind: r.later.includes("model") ? "model_later" : "model_set", why: `модель роли: ${was} → ${want.model}${r.later.includes("model") ? " — после хода" : ""}` }),
               (e: unknown) => host.log.warn("work", { callsign: cs, kind: "model_kept", word: (e as Refusal).word ?? "failed", why: `модель роли ${want.model} не поставлена — ${(e as Error).message}` }),
             );
         }
