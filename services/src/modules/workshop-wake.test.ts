@@ -1533,6 +1533,20 @@ describe("мастерская: роль называет семейство м�
     expect(sent(s, "role.wake").map((f) => f.spec?.model)).toEqual([undefined, "claude-opus-5-5"]);
   });
 
+  // чьё: совет о сборке 112 (16 дек.), находки 1 и 2
+  it("ответ каталога оборвался на чтении: побудка ушла без документа, строки работника не потеряны; одна версия записана в каталоге дважды — берётся короткое имя", async () => {
+    const list: { ids: string[] | null } = { ids: ["claude-opus-5", "claude-opus-5-5-20260301", "claude-opus-5-5"] };
+    const { s } = await family("opus", list);
+    expect(await apply(s)).toMatchObject({ ok: true, result: { failed: [] } });
+    expect(models(s, "session.open").map((m) => m[1])).toEqual(["claude-opus-5-5", "claude-opus-5-5", "claude-opus-5-5"]);
+    s.state.sessions = WORKERS;
+    const net = s.state.net;
+    s.state.net = (url, init) => (url.startsWith(CATALOG) ? new Response(new ReadableStream({ start: (c) => c.error(new Error("обрыв")) })) : net(url, init));
+    s.seen.delivered.length = 0;
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).toMatchObject({ ok: true });
+    expect(sent(s, "role.wake").map((f) => ["spec" in f, f.text!.includes("есть работа")])).toEqual([[false, true]]);
+  });
+
   it("слова роли подошли моделям разных семейств или не подошли ни одной: определение не принято, отказ называет роль и подошедшие", async () => {
     const { s, file } = await family("opus", { ids: ["claude-opus-high-5-5", "claude-opus-low-5-5", "claude-fable-5-2"] });
     const r = await apply(s);

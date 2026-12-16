@@ -403,6 +403,7 @@ describe("работник роли на модели роли", () => {
     const { s, q } = await st!.open("site", { key: "claude", model: OPUS });
     const queries = st!.sdk.queries.length, p = st!.proc(CS), inputs = p.inputs.length;
     expect(await wake({ key: "claude", model: FABLE })).toMatchObject({ ok: true, result: { callsign: CS } });
+    await until(() => journal("work").some((l) => l.kind === "model_set"), "модель роли поставлена");
     expect(s.rec.spec).toMatchObject({ key: "claude", model: FABLE });
     expect(swaps(q)).toEqual([`${FABLE}[1m]`]);
     expect(st!.sdk.queries.length).toBe(queries);
@@ -414,6 +415,21 @@ describe("работник роли на модели роли", () => {
     expect(swaps(q)).toHaveLength(1);
   });
 
+  // чьё: совет о сборке 112 (16 дек.), находка 6 — журнал называл смену сделанной и когда она отложена до конца сжатия; побудка её не ждёт
+  it("разговор работника больше окна модели роли: побудка во вводе сразу, не дожидаясь сжатия; в журнале смена названа отложенной", async () => {
+    await fleet({ work: true });
+    const { s } = await st!.open("site", { key: "claude", model: FABLE });
+    await st!.turn(CS, [{ type: "assistant", uuid: "a-big", parent_tool_use_id: null, message: { model: FABLE, content: [{ type: "text", text: "готово" }], usage: { input_tokens: 2, cache_read_input_tokens: 299_998, cache_creation_input_tokens: 0 } } }]);
+    expect(await wake({ key: "claude", model: HAIKU })).toMatchObject({ ok: true });
+    const texts = () => st!.proc(CS).inputs.map((i) => String(i.message.content));
+    await until(() => texts().includes("/compact"), "/compact во вводе");
+    expect(s.rec.spec.model).toBe(FABLE);
+    await st!.turn(CS, [{ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 300_000, post_tokens: 9_000 } }], "");
+    await until(() => s.rec.spec.model === HAIKU, "модель сменена после сжатия");
+    expect(journal("work").filter((l) => String(l.kind).startsWith("model_")).map((l) => l.kind)).toEqual(["model_later"]);
+    await until(() => texts().some((x) => x.includes('kind="wake"')), "побудка во вводе");
+  });
+
   // чьё: та же секция — «каталог не ответил или модель не встала — работник на прежней, побудка доставлена, причина в журнале»;
   // «переведён на другого провайдера — не трогаем»
   it("модель роли не встала или работник на другом провайдере: он на прежней модели, причина в журнале, побудка во вводе", async () => {
@@ -422,9 +438,10 @@ describe("работник роли на модели роли", () => {
     const p = st!.proc(CS), inputs = p.inputs.length;
     expect(await wake({ key: "claude", model: "claude-opus-9-9" })).toMatchObject({ ok: true });
     expect(await wake({ key: "oai", model: "grok-5" })).toMatchObject({ ok: true });
+    await until(() => journal("work").filter((l) => l.kind === "model_kept").length === 2, "причины в журнале");
     expect(s.rec.spec).toMatchObject({ key: "claude", model: OPUS });
     expect(swaps(q)).toEqual([]);
-    expect(journal("work").filter((l) => l.kind === "model_kept").map((l) => [l.level, l.word])).toEqual([["warn", "no_model"], ["info", undefined]]);
+    expect(journal("work").filter((l) => l.kind === "model_kept").map((l) => `${l.level} ${l.word}`).sort()).toEqual(["info undefined", "warn no_model"]);
     await until(() => p.inputs.length > inputs, "побудка во вводе");
   });
 });
