@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { useCall, useMyPrefs } from "../common.tsx";
 import { kilo } from "./time.ts";
+import { familyWord } from "./ModelIcon.tsx";
 import "./model-picker.css";
 
 /** Модель в списке: провайдер (claude или имя ключа флота), имя каталога, название и семейство из каталога; group — заголовок группы. */
@@ -17,12 +18,12 @@ export const offerId = (o: { key: string; model: string }) => `${o.key}/${o.mode
 export const PINS = "models.pins";
 const providerWord = (key: string) => (key === CLAUDE ? "Claude" : key === GEMINI ? "Gemini" : key);
 
-/** Каталоги → список: порядок — как отдали провайдеры; группа — провайдер и семейство модели. */
-export function offersOf(catalogs: Array<{ key: string; models: Array<{ id: string; name?: string; family?: string; window?: number }> }>): Offer[] {
+/** Каталоги → список: порядок — как отдали провайдеры; группа — провайдер и семейство модели на странице. */
+export function offersOf(catalogs: Array<{ key: string; models: Array<{ id: string; name?: string; window?: number }> }>): Offer[] {
   return catalogs.flatMap(({ key, models }) => models.map((m): Offer => ({
-    key, model: m.id, ...(m.name ? { name: m.name } : {}), ...(m.family ? { family: m.family } : {}),
-    // семейство называет каталог; не назвал — модели провайдера идут одной группой
-    group: m.family ? `${providerWord(key)} · ${m.family}` : providerWord(key), label: m.name ?? m.id, ...(m.window ? { window: m.window } : {}),
+    key, model: m.id, ...(m.name ? { name: m.name } : {}),
+    // группа — провайдер и семейство страницы (слово набора значков в имени модели); слова нет — модели провайдера идут одной группой
+    group: familyWord(m.id) ? `${providerWord(key)} · ${familyWord(m.id)}` : providerWord(key), label: m.name ?? m.id, ...(m.window ? { window: m.window } : {}),
   })));
 }
 

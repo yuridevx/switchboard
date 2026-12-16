@@ -193,7 +193,7 @@ describe("ввод и документ", () => {
   it("список моделей: группы «провайдер · семейство» в порядке каталога, закреплённые — сверху, поиск — правилом договора; имя для документа даёт договор", () => {
     // источник: слово пользователя 15 нояб. — «выбирать провайдера и модель из списка с поиском с закрепов»
     const offers = offersOf([
-      { key: "claude", models: [{ id: "claude-fable-5-2", name: "Fable 5.2", family: "Fable", window: 1_000_000 }, { id: "claude-opus-4-8", name: "Opus 4.8", family: "Opus", window: 1_000_000 }, { id: "claude-haiku-4-5-20251001", name: "Haiku 4.5", family: "Haiku", window: 200_000 }] },
+      { key: "claude", models: [{ id: "claude-fable-5-2", name: "Fable 5.2", window: 1_000_000 }, { id: "claude-opus-4-8", name: "Opus 4.8", window: 1_000_000 }, { id: "claude-haiku-4-5-20251001", name: "Haiku 4.5", window: 200_000 }] },
       { key: "orca", models: [{ id: "glm-5.3", window: 200_000 }, { id: "qwen-3.5-coder" }] },
     ]);
     expect(offers.map((o) => o.group)).toEqual(["Claude · Fable", "Claude · Opus", "Claude · Haiku", "orca", "orca"]);

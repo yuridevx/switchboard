@@ -307,7 +307,7 @@ export function make(): Module {
       const { keys } = await limit(host.call(keysList, {}), READ_MS, `список ключей флота: службы не ответили за ${READ_MS / 1000} с`);
       const names = [...KINDS.filter((kind) => keys.some((k) => k.protocol === kind)), ...keys.filter((k) => isProvider(k.protocol)).map((k) => k.name)];
       // каталог одного провайдера не ответил — остальные в списке остаются
-      const lists = await Promise.all(names.map((n) => catalog(n).then((ms) => ms.map((m) => ({ key: n, model: m.id, ...(m.name ? { name: m.name } : {}), ...(m.family ? { family: m.family } : {}) })), () => [])));
+      const lists = await Promise.all(names.map((n) => catalog(n).then((ms) => ms.map((m) => ({ key: n, model: m.id, ...(m.name ? { name: m.name } : {}) })), () => [])));
       return lists.flat();
     },
   };

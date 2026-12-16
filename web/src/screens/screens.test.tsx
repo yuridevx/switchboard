@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   alertsGet, alertsSet, answer, consent, createApi, fleetList, pricesSet, reposGet, reposSet, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
   profileList, profileSync, profileView, ProxyRule, reachBot, reachDevices, reachKey, reachRemove, reachSubscribe, revoke, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
+  modelFamily,
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
@@ -439,7 +440,8 @@ describe("аккаунты и провайдеры", () => {
     expect(await channels("yuri@example.com")).toEqual({ fable: { mode: "off" }, other: { mode: "auto" } });
     const claude = (await api.call(keysModels, { name: CLAUDE })).models;
     expect(claude).toHaveLength(15);
-    expect(new Set(claude.map((m) => m.family))).toEqual(new Set(["Fable", "Opus", "Sonnet", "Haiku"]));
+    // семейства каталог не называет: его считает правило договора по имени модели
+    expect(new Set(claude.map((m) => modelFamily(m.id)))).toEqual(new Set(["claude-fable", "claude-opus", "claude-sonnet", "claude-haiku"]));
     await expect(api.call(keysModels, { name: "nobody" })).rejects.toMatchObject({ word: "not_found" });
   });
   it("модель сессии проверяется по каталогу провайдера: нет в списке — отказ словом, документ прежний; провайдер и модель меняются вместе", async () => {

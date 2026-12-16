@@ -153,8 +153,7 @@ async function googleToken(ctx: Ctx, s: Stored): Promise<Login> {
   return login;
 }
 
-type AgyModel = { displayName?: string; maxTokens?: number; modelProvider?: string };
-const AGY_FAMILY: Record<string, string> = { MODEL_PROVIDER_GOOGLE: "Gemini", MODEL_PROVIDER_ANTHROPIC: "Claude", MODEL_PROVIDER_OPENAI: "GPT" };
+type AgyModel = { displayName?: string; maxTokens?: number };
 /** Каталог Antigravity: модели агента — те, что agy показывает в своём списке, в его порядке. */
 async function agyCatalog(ctx: Ctx, s: Stored): Promise<{ models: Model[] } | { status: number; why: string }> {
   const login = await googleToken(ctx, s);
@@ -174,8 +173,8 @@ async function agyCatalog(ctx: Ctx, s: Stored): Promise<{ models: Model[] } | { 
     if (!ids?.length || !j.models) return { status: res.status, why: "в ответе Antigravity нет списка моделей агента" };
     return {
       models: ids.filter((id) => j.models![id]).map((id) => {
-        const m = j.models![id]!, family = AGY_FAMILY[m.modelProvider ?? ""];
-        return { id, ...(m.displayName ? { name: m.displayName } : {}), ...(family ? { family } : {}), ...(m.maxTokens ? { window: m.maxTokens } : {}), protocol: GEMINI };
+        const m = j.models![id]!;
+        return { id, ...(m.displayName ? { name: m.displayName } : {}), ...(m.maxTokens ? { window: m.maxTokens } : {}), protocol: GEMINI };
       }),
     };
   } catch {
@@ -411,7 +410,7 @@ async function sessionsOn(ctx: Ctx): Promise<Map<string, string[]>> {
   return by;
 }
 
-type Listed = { id?: string; display_name?: string; name?: string; family?: string; owned_by?: string; max_input_tokens?: number; context_length?: number; context_window?: number; supported_endpoint_types?: unknown };
+type Listed = { id?: string; display_name?: string; name?: string; max_input_tokens?: number; context_length?: number; context_window?: number; supported_endpoint_types?: unknown };
 /** Каким API говорить с моделью: что объявил о ней провайдер — Anthropic, если он есть, иначе OpenAI; не объявил ничего — вид ключа.
  *  Объявил, но разговорного API среди объявленного нет (картинки, видео, эмбеддинги) — модели в каталоге сессий нет. */
 function protocolOf(m: Listed, key: Protocol): Protocol | undefined {
@@ -421,16 +420,11 @@ function protocolOf(m: Listed, key: Protocol): Protocol | undefined {
   return said.includes("openai-response") || said.includes("openai") ? "openai" : undefined;
 }
 /** Семейство модели Claude — слово её имени: claude-opus-4-8 → Opus. */
-const claudeFamily = (id: string) => {
-  const word = /^claude-(?:[\d.-]+-)?([a-z]+)/.exec(id)?.[1];
-  return word ? word[0]!.toUpperCase() + word.slice(1) : undefined;
-};
-/** Модель каталога — как её отдал провайдер: имя, семейство и окно, если он их назвал, и протокол. */
+/** Модель каталога — как её отдал провайдер: имя и окно, если он их назвал, и протокол. */
 function modelOf(m: Listed, key: Protocol, protocol: Protocol): Model {
   const name = m.display_name ?? m.name;
-  const family = m.family ?? (key === CLAUDE ? claudeFamily(m.id!) : m.owned_by);
   const window = m.max_input_tokens ?? m.context_length ?? m.context_window;
-  return { id: m.id!, ...(name && name !== m.id ? { name } : {}), ...(family ? { family } : {}), ...(window ? { window } : {}), protocol };
+  return { id: m.id!, ...(name && name !== m.id ? { name } : {}), ...(window ? { window } : {}), protocol };
 }
 
 /** Один вопрос провайдеру о его каталоге. status — статус отказа: по нему каталог Claude идёт к следующему аккаунту.

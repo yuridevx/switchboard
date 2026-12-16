@@ -344,7 +344,7 @@ export function createMock(o: MockOptions = {}) {
   for (const m of ["laptop", "server"]) accounts[m]!.push(...gAccounts.map((a) => ({ ...a })), ...cAccounts.map((a) => ({ ...a })));
   /** Каталоги провайдеров: служба ключей спрашивает провайдера на каждый запрос списка и копии не держит. */
   const W = (id: string, window: number) => ({ id, window });
-  const catalogs: Record<string, { models: Array<{ id: string; name?: string; family?: string; window?: number }> }> = {
+  const catalogs: Record<string, { models: Array<{ id: string; name?: string; window?: number }> }> = {
     orca: { models: [
       W("glm-5.3", 200_000), W("glm-5.3-flash", 128_000), W("glm-abliterated", 128_000), W("deepseek-v4", 164_000), W("deepseek-r2", 164_000), W("deepseek-coder-v4", 128_000),
       W("qwen-3.5-coder", 256_000), W("qwen-3.5-max", 256_000), W("qwen-3.5-turbo", 128_000), W("kimi-k3", 256_000), W("kimi-k3-thinking", 256_000), W("minimax-m3", 200_000),
@@ -352,18 +352,18 @@ export function createMock(o: MockOptions = {}) {
       W("grok-5", 256_000), W("grok-5-fast", 256_000), W("llama-5-405b", 128_000), W("llama-5-70b", 128_000), W("mistral-large-4", 128_000), W("codestral-3", 256_000),
     ] },
     "meta-muse": { models: [W("muse-spark-1.3", 256_000), W("muse-spark-mini", 128_000)] },
-    // каталог Antigravity — модели агента agy: семейство называет поставщик модели; модель Claude в нём идёт через подписку Google
+    // каталог Antigravity — модели агента agy; модель Claude в нём идёт через подписку Google
     [GEMINI]: { models: ([
       ["gemini-4-neon-high", "Gemini 4 Neon (High)", "Gemini", 1_048_576], ["gemini-4-neon-low", "Gemini 4 Neon (Low)", "Gemini", 1_048_576], ["gemini-4-hydrogen", "Gemini 4 Hydrogen", "Gemini", 1_048_576],
       ["claude-sonnet-5-5-high", "Claude Sonnet 5.5 (Thinking)", "Claude", 1_000_000],
-    ] as const).map(([id, name, family, window]) => ({ id, name, family, window })) },
+    ] as const).map(([id, name, , window]) => ({ id, name, window })) },
     [CHATGPT]: { models: [W("gpt-6.2-astra", 400_000), W("gpt-6.2-astra-mini", 400_000)] },
     [CLAUDE]: { models: ([
       ["claude-fable-5-2", "Fable 5.2", "Fable", 1_000_000], ["claude-fable-5-1", "Fable 5.1", "Fable", 1_000_000], ["claude-fable-5", "Fable 5", "Fable", 1_000_000],
       ["claude-opus-5-5", "Opus 5.5", "Opus", 1_000_000], ["claude-opus-5", "Opus 5", "Opus", 1_000_000], ["claude-opus-4-8", "Opus 4.8", "Opus", 1_000_000], ["claude-opus-4-7", "Opus 4.7", "Opus", 1_000_000], ["claude-opus-4-6", "Opus 4.6", "Opus", 1_000_000], ["claude-opus-4-5-20251101", "Opus 4.5", "Opus", 200_000],
       ["claude-sonnet-5-5", "Sonnet 5.5", "Sonnet", 1_000_000], ["claude-sonnet-5", "Sonnet 5", "Sonnet", 1_000_000], ["claude-sonnet-4-6", "Sonnet 4.6", "Sonnet", 1_000_000], ["claude-sonnet-4-5-20250929", "Sonnet 4.5", "Sonnet", 200_000],
       ["claude-haiku-5-5", "Haiku 5.5", "Haiku", 200_000], ["claude-haiku-4-5-20251001", "Haiku 4.5", "Haiku", 200_000],
-    ] as const).map(([id, name, family, window]) => ({ id, name, family, window })) },
+    ] as const).map(([id, name, , window]) => ({ id, name, window })) },
   };
   // час кэша разговора: until — до какого времени кэш тёплый; compact — час, когда машина сожмёт разговор сама (правило считает она, страница его не знает)
   const warm = (c: string, min: number, compact?: number, account?: string) => sessions[c] && Object.assign(sessions[c]!, { cache: { ...sessions[c]!.cache, until: T + min * MIN, ...(compact ? { compact: T + compact * MIN } : {}) }, ...(account ? { account } : {}) });

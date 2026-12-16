@@ -136,8 +136,8 @@ describe("ключи флота: каталог моделей", () => {
     ];
     s.state.net = (_url, init) => ((init?.headers as Record<string, string>).authorization === "Bearer sk-ant-oat01-good" ? Response.json({ data: listed, has_more: false }) : new Response("revoked", { status: 401 }));
     expect((await models(s, "claude")).result).toEqual({ models: [
-      { id: "claude-fable-5-2", name: "Claude Fable 5.2", family: "Fable", window: 1_000_000, protocol: "claude" }, { id: "claude-opus-4-8", name: "Claude Opus 4.8", family: "Opus", window: 1_000_000, protocol: "claude" },
-      { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", family: "Sonnet", window: 500_000, protocol: "claude" }, { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", family: "Haiku", window: 200_000, protocol: "claude" },
+      { id: "claude-fable-5-2", name: "Claude Fable 5.2", window: 1_000_000, protocol: "claude" }, { id: "claude-opus-4-8", name: "Claude Opus 4.8", window: 1_000_000, protocol: "claude" },
+      { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", window: 500_000, protocol: "claude" }, { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", window: 200_000, protocol: "claude" },
     ] });
     const asked = s.seen.net.filter((n) => n.url.includes("/v1/models"));
     expect(asked.map((n) => n.url)).toEqual(["https://api.anthropic.com/v1/models?limit=1000", "https://api.anthropic.com/v1/models?limit=1000"]);
@@ -158,7 +158,7 @@ describe("ключи флота: каталог моделей", () => {
     await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-orca-9999", base: "https://api.orca.example/" });
     let listed = [{ id: "qwen-3.5-coder", context_length: 256_000, owned_by: "qwen" }, { id: "glm-5.3", context_length: 200_000 }];
     catalogNet(s, { "https://api.orca.example": () => Response.json({ data: listed }) });
-    expect((await models(s, "orca")).result).toEqual({ models: [{ id: "qwen-3.5-coder", family: "qwen", window: 256_000, protocol: "anthropic" }, { id: "glm-5.3", window: 200_000, protocol: "anthropic" }] });
+    expect((await models(s, "orca")).result).toEqual({ models: [{ id: "qwen-3.5-coder", window: 256_000, protocol: "anthropic" }, { id: "glm-5.3", window: 200_000, protocol: "anthropic" }] });
     const asked = s.seen.net.at(-1)!;
     expect(asked.url).toBe("https://api.orca.example/v1/models?limit=1000");
     expect(asked.init!.headers).toMatchObject({ "x-api-key": "sk-orca-9999", authorization: "Bearer sk-orca-9999" });
@@ -608,8 +608,8 @@ describe("ключи флота: аккаунт Antigravity", () => {
     await s.ask("keys.set", { name: "gemini/a@example.com", protocol: "gemini", value: agy("rt-a") });
     await s.ask("keys.set", { name: "gemini/b@example.com", protocol: "gemini", value: agy("rt-b") });
     expect((await s.ask("keys.models", { name: "gemini" }, "kanya1")).result).toEqual({ models: [
-      { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", family: "Claude", window: 200_000, protocol: "gemini" },
-      { id: "gemini-3-pro", name: "Gemini 3 Pro", family: "Gemini", window: 1_048_576, protocol: "gemini" },
+      { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", window: 200_000, protocol: "gemini" },
+      { id: "gemini-3-pro", name: "Gemini 3 Pro", window: 1_048_576, protocol: "gemini" },
     ] });
     // первый аккаунт ответил 401 — каталог пришёл токеном второго
     expect(s.seen.net.filter((n) => n.url === CATALOG).map((n) => (n.init!.headers as Record<string, string>).authorization)).toEqual(["Bearer tok-rt-a", "Bearer tok-rt-b"]);

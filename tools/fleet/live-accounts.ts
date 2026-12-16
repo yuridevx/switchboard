@@ -9,7 +9,7 @@
 // Antigravity, сессии ведёт agy; иначе — аккаунты Claude), инструмент команды — харнеса (SB2_HARNESS).
 // Прокси аккаунта — шаг части token во флоте в коробке: адрес двойника SOCKS5 и файл его строк — SB2_SOCKS и SB2_SOCKS_LOG.
 import fs from "node:fs";
-import { CLAUDE, GEMINI, isAccount } from "@sb/protocol";
+import { CLAUDE, GEMINI, isAccount, modelFamily, modelFits } from "@sb/protocol";
 import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
 import { said, say, turn } from "./turn.mjs";
 
@@ -64,14 +64,14 @@ await check(async (t: any) => {
   let models: Array<{ id: string; family?: string; window?: number }> = [];
   let cheap = "";
   let real: string[] = [];
-  await t.step(`каталог ${WHO} по токену аккаунта: модели с семейством и окном`, async () => {
+  await t.step(`каталог ${WHO} по токену аккаунта: модели с окном`, async () => {
     real = (await t.must("keys.list", {})).keys.filter((k: any) => k.protocol === KIND).map((k: any) => k.name);
     if (!real.length) throw new Failed(`у флота нет аккаунта ${WHO}: keys.set { name: ${KIND}/почта, protocol: ${KIND}, value: … }`);
     models = (await t.must("keys.models", { name: KIND })).models;
     // у Antigravity модель сессий — модель пробных сессий харнеса (SB2_MODEL)
     cheap = KIND === GEMINI ? (process.env.SB2_MODEL ?? models[0]?.id ?? "") : (process.env.SB2_CLAUDE_MODEL ?? models.find((m) => /haiku/i.test(m.id))?.id ?? "");
     if (!cheap) throw new Failed("в каталоге нет Haiku: назовите модель в SB2_CLAUDE_MODEL");
-    if (models.some((m) => !m.family || !m.window)) throw new Failed("модель без семейства или окна: " + JSON.stringify(models.find((m) => !m.family || !m.window)));
+    if (models.some((m) => !m.window)) throw new Failed("модель без окна: " + JSON.stringify(models.find((m) => !m.window)));
     return `моделей ${models.length}, аккаунтов ${real.length}; сессии сценария — ${cheap}`;
   });
 
@@ -348,9 +348,9 @@ await check(async (t: any) => {
   await stepRest("«/model слова» сообщением ставит модель, в разговор команда не уходит; несколько подходящих — отказ; у каждого семейства Claude модель ответа совпала с каталогом", async () => {
     const many = await t.call("message", { to: first.callsign, text: "/model claude" });
     if (many.ok || many.error !== "many_models") throw new Failed("«/model claude»: " + (many.ok ? "принята" : many.error));
-    // по одной модели семейства — первая в каталоге; SB2_FAMILIES=Haiku,Sonnet сужает проверку
-    const only = process.env.SB2_FAMILIES?.split(",");
-    const firsts = models.filter((m, i) => models.findIndex((x) => x.family === m.family) === i && (!only || only.includes(m.family ?? "")));
+    // по одной модели семейства — первая в каталоге; семейство считает правило договора по имени модели. SB2_FAMILIES=haiku,sonnet сужает проверку
+    const only = process.env.SB2_FAMILIES?.toLowerCase().split(",");
+    const firsts = models.filter((m, i) => models.findIndex((x) => modelFamily(x.id) === modelFamily(m.id)) === i && (!only || only.some((w) => modelFits(w, m.id))));
     const drift: string[] = [];
     for (const [i, m] of firsts.entries()) {
       const set = await t.must("message", { to: first.callsign, text: `/model ${m.id}` });
