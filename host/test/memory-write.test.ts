@@ -292,6 +292,15 @@ describe("судья записи: кто вправе писать и слов�
     expect([a.s.state, soft()]).toEqual(["idle", 2]);
   });
 
+  // чьё: совет prod46 (16 дек.), довод Astra во всех трёх кругах — сессия без единого хода при молчащем словаре падала на новом процессе
+  it("словарь проекта замолчал у открытой сессии без единого хода: новый процесс поднимается, сбоя нет — отказ только первому открытию", async () => {
+    const st = await machine();
+    const a = await open(st, "a", { ...CLAUDE, project: "shop" });
+    st.services.handlers["work.dictionary"] = () => { throw new Refusal("offline", "работа проекта молчит"); };
+    await a.s.restart(PULT);
+    expect([a.s.state, a.s.rec.seq ?? 0]).toEqual(["idle", 0]);
+  });
+
   it("слабая модель правит запись — отказ сообщением со словами ядра, в ветке правки нет; она же кладёт файл сайта — принято", async () => {
     const st = await machine();
     const a = await open(st, "a", WEAK);
