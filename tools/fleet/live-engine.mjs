@@ -256,8 +256,10 @@ await check(async (t) => {
     return short(text, 140);
   });
 
-  await partPoints("Н9 запрет перед инструментом: запрет модуля перед действием — запись в память кусочка не сделана, причина запрета дошла до модели, строка следа «отказ»", async () => {
-    // кусочек с памятью на машине: запись в его память закрыта моделям вне списка пишущих — модели пробной сессии в нём нет
+  // У Codex шага нет: запрет держится на замке памяти, а модель двойника Codex — GPT Astra — память пишет, и другой модели с её набором
+  // инструментов у двойника нет. Запрет перед действием у движка Codex закрепляет эталон стенда (host/test/codex.test.ts, хук PreToolUse)
+  if (process.env.SB2_HARNESS !== "codex") await partPoints("Н9 запрет перед инструментом: запрет модуля перед действием — запись в память кусочка не сделана, причина запрета дошла до модели, строка следа «отказ»", async () => {
+    // кусочек с памятью на машине: запись в его память закрыта моделям вне списка пишущих
     let listed, piece;
     await t.wait(`на машине ${machine} сведён кусочек с памятью`, async () => {
       listed = await t.must("profile.list", { to: "@" + machine });
@@ -268,7 +270,8 @@ await check(async (t) => {
     const sep = clone.includes("\\") ? "\\" : "/";
     const file = [clone, piece.id.split("/").pop(), "memory", `engine-${tag}.md`].join(sep);
     t.defer("файл проверки в памяти кусочка", (go) => go("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `import fs from "node:fs";fs.rmSync(${JSON.stringify(file)}, { force: true })` }));
-    const m = await t.session({ name: "eng-lock", pieces: [piece.id] });
+    // сессия шага — на модели вне списка пишущих память: у харнесов, чья обычная модель память пишет (GPT Astra, Gemini), её называет SB2_LOCK_MODEL
+    const m = await t.session({ name: "eng-lock", pieces: [piece.id], ...(process.env.SB2_LOCK_MODEL ? { key: process.env.SB2_KEY, model: process.env.SB2_LOCK_MODEL } : {}) });
     // запрет — ожидаемый отказ: ход с одним вызовом, причина — слова записи его результата
     const step = H.write(file, "проверка замка " + tag);
     const refusal = await m.refusal(step);
