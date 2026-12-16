@@ -204,7 +204,7 @@ export class Kernel {
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
     // дверь событий хуков — одна на Host: её берут движки, чьи харнесы дают точки хода хук-командами
     this.hooks = hookDoor({ file: join(o.home, "hook-door.port"), before: () => hookPort(join(o.home, AGY)), warn: (why) => this.log.warn("agy_hooks", { why }) });
-    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), door: this.hooks };
+    const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), door: this.hooks, clock: this.clock };
     this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion), agy: agyEngine(agy) };
     try {
       this.disk = new Disk(join(o.home, "store"), (ms) => this.meter.time("store.write", ms));
