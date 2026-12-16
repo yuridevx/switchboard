@@ -12,6 +12,8 @@ import { listen } from "./double.mjs";
 
 /** Каталог ключа коробки: две модели с окном — проверкам смены модели и кольца контекста. */
 export const MODELS = [{ id: "box-1", display_name: "Box 1", max_input_tokens: 200_000 }, { id: "box-2", display_name: "Box 2", max_input_tokens: 200_000 }];
+/** Модель с окном меньше любого разговора — проверке «смена на меньшее окно: сначала сжатие». В пары проверки смены она не входит. */
+export const SMALL = { id: "box-small", display_name: "Box Small", max_input_tokens: 300 };
 /** Каталог Claude: по модели на семейство, с окном. */
 export const CLAUDE_MODELS = [
   { id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5", max_input_tokens: 200_000 },
@@ -330,7 +332,7 @@ export function serve(port, log = () => {}) {
         log(`аккаунт …${account.slice(-16)} → отказ ${no.status} ${no.type}`);
         return void res.writeHead(no.status, { ...no.headers, "content-type": "application/json", "request-id": "req_box_" + Date.now().toString(36) }).end(JSON.stringify({ type: "error", error: { type: no.type, message: no.message } }));
       }
-      if (req.method === "GET" && url.pathname === "/v1/models") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: account ? CLAUDE_MODELS : MODELS, has_more: false }));
+      if (req.method === "GET" && url.pathname === "/v1/models") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: account ? CLAUDE_MODELS : [...MODELS, SMALL], has_more: false }));
       // канал версии Muse: его спрашивает Host перед вызовом ключа Meta — у сервера из адреса ключа
       if (req.method === "GET" && url.pathname === "/muse-code/channels/muse-stable") return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ channel: "muse-stable", version: "1.4.14-R1.0" }));
       if (req.method === "POST" && url.pathname === "/v1/responses") {

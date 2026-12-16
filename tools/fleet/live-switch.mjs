@@ -64,6 +64,23 @@ await check(async (t) => {
     return `смена принята · команда хода: ${echoed(reply, "отпущено")}`;
   });
 
+  // модель с окном меньше разговора есть только у двойника коробки: на живом флоте такой разговор — сотни тысяч токенов
+  if (t.lacks("mind")) await t.step("модель с окном меньше разговора: сначала сжатие прежней моделью, потом смена — сессия отвечает", async () => {
+    await s.idle();
+    const [key] = target.split("/");
+    const size = (await s.row()).cache?.size ?? 0;
+    const small = (await t.must("keys.models", { name: key })).models.find((m) => m.window && m.window < size);
+    if (!small) throw new Failed(`в каталоге ${key} нет модели с окном меньше разговора (${size} токенов)`);
+    const marks = async () => (await s.records()).filter((r) => r.kind === "mark" && r.what === "compact").length;
+    const before = await marks();
+    const u = await t.must("session.update", { to: s.callsign, patch: { model: small.id } });
+    if (!(u.later ?? []).includes("model")) throw new Failed(`смена на ${small.id} не отложена до сжатия: ${short(u)}`);
+    await t.wait("отметка сжатия в записях разговора", async () => (await marks()) > before);
+    await t.wait(`модель в документе сессии — ${small.id}`, async () => (await s.row())?.spec.model === small.id);
+    const reply = await s.turn(task(9));
+    return `разговор ${size} токенов, окно ${small.id} — ${small.window} · сжат и переведён · команда хода: ${echoed(reply, "99")}`;
+  });
+
   // что о сменах записал журнал машины — строкой для чтения, не шагом
   const lines = (await t.must("machine.journal", { to: "@" + t.machine, session: s.callsign, limit: 400 })).lines;
   const switches = lines.filter((l) => l.msg === "model_switch");

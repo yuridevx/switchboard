@@ -68,6 +68,8 @@ export function make(): Module {
   const late = new Set<string>();
   /** в идущем ходе модель сменили: ответ прежней модели до конца хода — не тревога */
   const swapped = new Set<string>();
+  /** разговор только что сжат, нового сообщения ещё не было: размер его контекста до ответа модели неизвестен — окно новой модели не помеха */
+  const squeezed = new Set<string>();
   /** пара, только что сверенная с каталогом: проверка документа и запись о паре читают каталог один раз */
   const fresh = new Map<string, Pair>();
   /** идущие пробы аккаунтов: на аккаунт — одна */
@@ -345,6 +347,10 @@ export function make(): Module {
       const was = seatOf(s).get();
       // та же пара, что уже в документе: ни команды, ни перезапуска
       if (was?.pair && was.pair.key === pair.key && was.pair.model === pair.model) return void seatOf(s).update((x) => ({ ...x, pair }));
+      const live = s.state === "idle" || s.state === "busy" || s.state === "waiting";
+      // разговор живой сессии больше окна новой модели: она его не прочтёт. Отказ словом — ядро сначала сжимает разговор прежней моделью
+      const size = cacheOfSession(s)?.size ?? 0;
+      if (live && pair.window && size > pair.window && !squeezed.has(s.callsign)) throw new Refusal("too_long", `${s.callsign}: разговор — ${Math.round(size / 1000)} К токенов, окно модели ${pair.model} — ${Math.round(pair.window / 1000)} К`);
       const cached = caches.get(s.callsign);
       const t0 = now();
       const back = () => {
@@ -356,7 +362,6 @@ export function make(): Module {
       seatOf(s).set({ ...(pair.key === was?.pair?.key && was.seat ? { seat: was.seat } : {}), pair, ran: was?.ran });
       caches.delete(s.callsign);
       disarm(s.callsign);
-      const live = s.state === "idle" || s.state === "busy" || s.state === "waiting";
       // смена не закончена, пока посредник не применил снимок с новой парой; у сессии без процесса строки в снимке нет
       if (live || s.state === "starting") {
         try {
@@ -434,6 +439,9 @@ export function make(): Module {
         // разговор сжат: кэш написан заново, размер — после сжатия
         const c = cacheOfSession(s);
         if (r.kind === "mark" && r.what === "compact" && c) caches.set(s.callsign, { ...c, at: now(), size: r.size ?? 0 });
+        if (r.kind === "mark" && r.what === "compact") squeezed.add(s.callsign);
+        // слова приказа о сжатии — тоже входящее, но без отправителя и раньше отметки: сюда приходит следующее сообщение
+        else if (r.kind === "in") squeezed.delete(s.callsign);
       },
       state(s, state: SessionState, was: SessionState) {
         // процесс поднят: с каким окружением — в запись сессии. Сборка запуска её не трогает: ядро собирает запуск и для проверки (окно новой модели)
@@ -454,6 +462,7 @@ export function make(): Module {
         caches.delete(callsign);
         late.delete(callsign);
         swapped.delete(callsign);
+        squeezed.delete(callsign);
       },
     },
     requests: {
