@@ -305,6 +305,22 @@ describe("движок Codex", () => {
   });
 });
 
+describe("подмена Host у свободной сессии Codex с ждущим вводом", () => {
+  // чьё: факт 16 дек., прод — 16 строк input_judge «процесс готов, а приветствия держателя нет» за две выкладки у восьми сессий Codex
+  it("вложение ждёт следующего сообщения, Host подменён: новый Host судит очередь ввода после приветствия держателя — ошибки в журнале нет, вложение уходит с первым сообщением", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    s.remember("прошлое разговора");
+    await swap();
+    const next = st!.kernel.sessions.get(CS)!;
+    await until(() => next.launched === "attach" && next.state === "idle", "подключение к процессу Codex");
+    expect((st!.journal() as Array<{ msg: string }>).filter((l) => l.msg === "input_judge" || l.msg === "input_mark")).toEqual([]);
+    await say("что было раньше?", 1);
+    const input = st!.codex(CS).turns[0]!.input.map((i) => i.text ?? "").join("\n");
+    expect([input.includes("прошлое разговора"), input.includes("что было раньше?")]).toEqual([true, true]);
+  });
+});
+
 describe("сессия на аккаунте ChatGPT с процессом Claude Code прежней сборки", () => {
   // чьё: закреплённое «Новый процесс — по просьбе или после смерти» и «Обновление флота процесс не трогает»; слово ведущей 16 дек. —
   // «13 процессов не снимаем: новый процесс сессии на ключе chatgpt — уже Codex, на Claude Code остаются только живые процессы»
