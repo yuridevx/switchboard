@@ -1,0 +1,380 @@
+// Эталоны движка Codex: сессию на аккаунте ChatGPT ведёт официальный агент OpenAI в режиме сервера приложения (codex app-server). На стенде —
+// настоящее ядро, модуль «модель сессии» и чат, поддельный посредник машины, поддельный процесс Codex у поддельного держателя
+// (stand/codex.ts): формы его запросов и уведомлений — записи пробы на настоящем Codex 0.177.4. Источник свойства — над каждым эталоном.
+import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { CODEX_VERSION, codexSecret } from "@sb/protocol";
+import type { Module } from "../src/core/contract.ts";
+import { make as model } from "../src/modules/model/model.ts";
+import { make as chat } from "../src/modules/chat/chat.ts";
+import { Disk } from "../src/core/store.ts";
+import { CODEX_BIN, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Stand } from "../stand/index.ts";
+
+let st: Stand | undefined;
+afterEach(async () => {
+  await st?.stop();
+  st = undefined;
+});
+
+const CS = "site@laptop";
+const PULT = "pult~yuri@example.com";
+const C1 = "chatgpt/c1@example.com";
+const GPT = "gpt-5.5";
+const CHATGPT = { key: "chatgpt", model: GPT };
+
+/** Флот на стенде: один аккаунт ChatGPT у служб, каталог провайдера chatgpt, модуль «модель сессии» и чат; more — модули сверх них. */
+async function fleet(...more: Module[]): Promise<Stand> {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+  st = await stand({ home, modules: [chat(), model(), ...more] });
+  return answering(st);
+}
+function answering(s: Stand): Stand {
+  s.services.handlers["keys.list"] = () => ({ keys: [{ name: C1, protocol: "chatgpt", at: 1, tail: "tail" }] });
+  s.services.handlers["keys.models"] = () => ({ models: [{ id: GPT, window: 258_400 }] });
+  return s;
+}
+/** Подмена Host: прежний останавливается, процессы у держателей живут; новый Host на той же папке и тех же держателях подключается к ним. */
+async function swap(): Promise<Stand> {
+  const { home, holders } = st!;
+  await st!.kernel.shutdown("подмена");
+  st = answering(await stand({ home, holders, modules: [chat(), model()], start: false }));
+  await st.kernel.start();
+  return st;
+}
+/** Сообщение человека принято; ход дошёл до нынешнего процесса Codex — n-й ход этого процесса. */
+const say = async (text: string, n: number, more: Record<string, unknown> = {}) => {
+  expect((await st!.request("message", { to: CS, text, ...more }, PULT)).ok).toBe(true);
+  await until(() => st!.codex(CS)?.turns.length === n, `ход ${n} у Codex`);
+};
+/** Секреты, которые посредник стенда подписал общему входу Codex и двери событий. */
+const row = () => st!.link.rows(CS).at(-1)?.row as any;
+const ENTRY = FakeProxy.secretOf("codex"), HOOK = FakeProxy.secretOf("agy-hook");
+/** Событие хука Codex в дверь событий Host: адрес — из файла хуков папки данных. */
+async function hook(event: Record<string, unknown>, secret = HOOK): Promise<{ status: number; body: any }> {
+  const hooks = JSON.parse(readFileSync(join(st!.home, "codex", "hooks.json"), "utf8")).hooks;
+  const url = String(hooks.Stop[0].hooks[0].command).split(" ").at(-1)!;
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify(event) });
+  return { status: r.status, body: await r.json() };
+}
+
+describe("движок Codex", () => {
+  // чьё: дизайн «Паритет харнесов», решение 1; факты проб 15–16 дек. 2026 на Codex 0.177.4 — адреса двери ключами запуска (с ними прямых
+  // соединений с chatgpt.com нет), серверы инструментов и доверие хукам параметром thread/start, «разрешено всё» — granular с формами серверов
+  it("запуск: app-server с адресами двери посредника и номером сессии, папка данных — в папке Host; thread/start несёт папку, модель, «разрешено всё», сервер инструментов флота и добавку; запись входа — заглушка с секретом посредника", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await cx.settle();
+    const door = `${st!.proxy.door}/codex/${s.rec.serial}`;
+    expect(cx.command).toBe(CODEX_BIN);
+    expect(cx.args).toEqual(["app-server", "-c", `openai_base_url="${door}/codex"`, "-c", `chatgpt_base_url="${door}"`]);
+    expect(cx.env.CODEX_HOME).toBe(join(st!.home, "codex"));
+    expect(st!.holders.spawns[0]!.program).toEqual({ name: "codex", version: CODEX_VERSION });
+    expect(cx.requests.map((r) => r.method)).toEqual(["initialize", "thread/start"]);
+    expect(cx.notes.map((n) => n.method)).toEqual(["initialized"]);
+    expect(cx.of("initialize")[0].capabilities).toEqual({ experimentalApi: true });
+    const opened = cx.of("thread/start")[0];
+    expect(opened).toMatchObject({
+      cwd: s.rec.cwd, model: GPT, historyMode: "paginated", sandbox: "danger-full-access",
+      approvalPolicy: { granular: { mcp_elicitations: true, rules: false, sandbox_approval: false } },
+    });
+    expect(opened.config.bypass_hook_trust).toBe(true);
+    expect(opened.config.mcp_servers.fleet).toEqual({ url: `${st!.proxy.door}/mcp`, http_headers: { Authorization: `Bearer ${FakeProxy.secretOf(s.rec.serial)}` } });
+    expect(opened.developerInstructions).toContain(CS);
+    expect(s.rec.sessionId).toBe(cx.sid);
+    // запись входа — вид входа ChatGPT; вместо токена — заглушка с секретом общего входа, настоящего токена и пропуска машины в ней нет
+    const auth = JSON.parse(readFileSync(join(st!.home, "codex", "auth.json"), "utf8"));
+    expect(auth.auth_mode).toBe("chatgpt");
+    expect(codexSecret(auth.tokens.access_token)).toBe(ENTRY);
+    expect(codexSecret(auth.tokens.id_token)).toBe(ENTRY);
+    expect(JSON.stringify([auth, cx.args, cx.env, cx.requests])).not.toContain(MACHINE_PASS);
+    // общие настройки папки данных: обновления и аналитика выключены, сессионного в них нет
+    const config = readFileSync(join(st!.home, "codex", "config.toml"), "utf8");
+    expect(config).toContain("check_for_update_on_startup = false");
+    expect(config).not.toContain(s.rec.serial);
+  });
+
+  // чьё: факт пробы 15–16 дек. — порядок уведомлений хода с командой: элемент команды, его итог, счёт токенов вызова, сообщение, счёт, конец
+  it("ход записями: входящее, ответ с рассуждением, текстом и вызовом команды, итог команды, счёт токенов вызова, ответ со счётом и конец хода — места подряд; в ходе busy, после — idle", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("запусти echo", 1);
+    expect(cx.turns[0]).toMatchObject({ threadId: cx.sid, input: [{ type: "text", text: "запусти echo" }] });
+    await cx.settle();
+    expect(s.state).toBe("busy");
+    cx.think("нужна одна команда");
+    cx.say("запускаю");
+    cx.run("c1", "echo 1");
+    cx.ran("c1", "echo 1", "1\n");
+    cx.usage({ inputTokens: 100, outputTokens: 20, cachedInputTokens: 40 });
+    cx.say("сделано");
+    cx.usage({ inputTokens: 130, outputTokens: 5 });
+    cx.end();
+    await until(() => s.state === "idle", "ход кончился");
+    const got = st!.talk();
+    expect(got.map((r) => [r.seq, r.kind])).toEqual([[1, "in"], [2, "out"], [3, "tool"], [4, "out"], [5, "out"], [6, "end"]]);
+    expect(got[1]).toMatchObject({
+      kind: "out", harness: "codex", model: GPT,
+      parts: [{ t: "think", text: "нужна одна команда" }, { t: "text", text: "запускаю" }, { t: "call", id: "c1", tool: "exec_command", kind: "command", input: { command: "echo 1" } }],
+    });
+    expect(got[2]).toMatchObject({ kind: "tool", id: "c1", text: "1\n" });
+    // вход — без прочитанного из кэша: его Codex считает внутри входа
+    expect(got[3]!.kind === "out" && [got[3]!.parts, got[3]!.usage]).toEqual([[], { in: 60, out: 20, cached: 40 }]);
+    expect(got[4]).toMatchObject({ kind: "out", parts: [{ t: "text", text: "сделано" }], usage: { in: 130, out: 5 } });
+    expect(got[5]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
+  });
+
+  // чьё: дизайн «Паритет харнесов», решение 8 — ввод посреди хода запросом turn/steer; факт пробы 15 дек. — текст доходит модели вторым запросом
+  it("ввод посреди хода: сообщение уходит запросом turn/steer с номером идущего хода, нового хода нет; ход успел кончиться — оно начинает следующий ход", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("долгая задача", 1);
+    cx.say("начинаю");
+    expect((await st!.request("message", { to: CS, text: "и ещё проверь тесты" }, PULT)).ok).toBe(true);
+    await until(() => cx.steers.length === 1, "ввод посреди хода у Codex");
+    expect(cx.steers[0]).toEqual({ threadId: cx.sid, expectedTurnId: cx.turn, input: [{ type: "text", text: "и ещё проверь тесты" }] });
+    expect(cx.turns).toHaveLength(1);
+    cx.say("учёл");
+    cx.end();
+    await until(() => s.state === "idle", "ход кончился");
+    expect(st!.talk().map((r) => r.kind)).toEqual(["in", "in", "out", "end"]);
+    // Codex отказал вводу посреди хода — ход кончился раньше: сообщение начинает следующий ход
+    await say("вторая задача", 2);
+    cx.noSteer = true;
+    expect((await st!.request("message", { to: CS, text: "вдогонку" }, PULT)).ok).toBe(true);
+    await until(() => cx.requests.filter((r) => r.method === "turn/steer").length === 2, "отказанный ввод посреди хода");
+    cx.end();
+    await until(() => cx.turns.length === 3, "следующий ход");
+    expect(cx.turns[2]!.input).toEqual([{ type: "text", text: "вдогонку" }]);
+    cx.end();
+    await until(() => s.state === "idle", "третий ход кончился");
+  });
+
+  // чьё: факт пробы 15 дек. — turn/interrupt: ход кончается статусом interrupted, тред жив
+  it("прерывание: срочное сообщение посреди хода — Codex получил turn/interrupt с номером хода, конец хода «прерван»; тот же процесс берёт следующий ход", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("долгая задача", 1);
+    cx.say("начинаю");
+    const first = cx.turn;
+    await say("стоп", 2, { priority: "now" });
+    expect(cx.notes.filter((n) => n.method === "turn/interrupt")).toEqual([{ method: "turn/interrupt", params: { threadId: cx.sid, turnId: first } }]);
+    expect(cx.turns[1]!.input).toEqual([{ type: "text", text: "стоп" }]);
+    cx.say("остановился");
+    cx.end();
+    await until(() => st!.talk().filter((r) => r.kind === "end").length === 2 && s.state === "idle", "второй ход кончился");
+    expect(st!.talk().flatMap((r) => (r.kind === "end" ? [r.stop] : []))).toEqual(["interrupted", "done"]);
+    expect(st!.holders.spawns).toHaveLength(1);
+  });
+
+  // чьё: факт схемы app-server 0.177.4 — ход со статусом failed несёт слова ошибки
+  it("ход кончился ошибкой: запись конца «ошибка» со словами Codex, сессия свободна", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("раз", 1);
+    cx.end("failed", "usage limit reached");
+    await until(() => s.state === "idle", "ход кончился");
+    expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "error", why: "usage limit reached" });
+  });
+
+  // чьё: код — так продолжает разговор движок agy; факт пробы 15 дек. — thread/resume в новом процессе продолжает тред
+  it("процесс умер: сессия поднята снова, новый процесс продолжает тред — thread/resume с его номером, а не thread/start", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const first = st!.codex(CS);
+    await say("раз", 1);
+    first.end();
+    await until(() => s.state === "idle", "ход кончился");
+    first.exit(1, "упал");
+    await until(() => st!.holders.spawns.length === 2 && s.state === "idle", "resume");
+    const second = st!.codex(CS);
+    expect(second).not.toBe(first);
+    expect(second.requests.map((x) => x.method)).toEqual(["initialize", "thread/resume"]);
+    expect(second.of("thread/resume")[0]).toMatchObject({ threadId: first.sid, cwd: s.rec.cwd, config: { bypass_hook_trust: true } });
+    expect(s.rec.sessionId).toBe(first.sid);
+  });
+
+  // чьё: дизайн «Паритет харнесов», решение 5 — копия у Codex: thread/fork; факт пробы 15 дек. — запрос работает
+  it("копия сессии Codex: новая сессия — свой тред копией памяти исходного (thread/fork), обе сессии ведут разные треды", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const src = st!.codex(CS);
+    await say("раз", 1);
+    src.say("готово");
+    src.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+    const copy = "copy@laptop";
+    await until(() => !!st!.codex(copy) && st!.kernel.sessions.get(copy)?.state === "idle", "копия готова");
+    const twin = st!.codex(copy);
+    expect(twin.requests.map((r) => r.method)).toEqual(["initialize", "thread/fork"]);
+    expect(twin.of("thread/fork")[0]).toMatchObject({ threadId: src.sid, config: { bypass_hook_trust: true } });
+    expect([twin.sid === src.sid, st!.kernel.sessions.get(copy)!.rec.sessionId === twin.sid, st!.kernel.sessions.get(CS)!.rec.sessionId === src.sid]).toEqual([false, true, true]);
+  });
+
+  // чьё: закреплённое «Обновление флота процесс не трогает» — новый Host продолжает с живым процессом
+  it("подмена Host посреди хода с командой: запись вызова одна, итог один, конец хода — новому Host; прерывание после подмены называет номер подхваченного хода", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("запусти echo", 1);
+    cx.say("запускаю");
+    cx.run("c1", "echo 1");
+    await until(() => st!.talk().some((r) => r.kind === "out"), "запись вызова до подмены");
+    const turn = cx.turn;
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach", "подключение к процессу Codex");
+    expect(again.state).toBe("busy");
+    // новый Host процесс заново не открывает: запросов initialize и thread/start по-прежнему по одному
+    expect(cx.requests.map((r) => r.method)).toEqual(["initialize", "thread/start", "turn/start"]);
+    cx.ran("c1", "echo 1", "1\n");
+    cx.say("сделано");
+    cx.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && again.state === "idle", "подхваченный ход кончился");
+    const got = st!.talk();
+    expect(got.map((r) => r.kind)).toEqual(["in", "out", "tool", "out", "end"]);
+    expect(got.filter((r) => r.kind === "out" && r.parts.some((p) => p.t === "call" && p.id === "c1"))).toHaveLength(1);
+    expect(got.at(-1)).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
+    // следующий ход и его прерывание — у нового Host
+    await say("ещё", 2);
+    const second = cx.turn;
+    expect(second).not.toBe(turn);
+    await say("стоп", 3, { priority: "now" });
+    expect(cx.notes.filter((n) => n.method === "turn/interrupt").at(-1)!.params).toEqual({ threadId: cx.sid, turnId: second });
+  });
+});
+
+describe("сессия на аккаунте ChatGPT с процессом Claude Code прежней сборки", () => {
+  // чьё: закреплённое «Новый процесс — по просьбе или после смерти» и «Обновление флота процесс не трогает»; слово ведущей 16 дек. —
+  // «13 процессов не снимаем: новый процесс сессии на ключе chatgpt — уже Codex, на Claude Code остаются только живые процессы»
+  it("новый Host процесс не снимает и ведёт его движком Claude Code, у сессии знак «ждёт нового процесса»; ход идёт тому же процессу; перезапуск по просьбе поднимает Codex", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    st = await stand({ home, modules: [chat()] });
+    const { proc } = await st.open("site");
+    const { holders } = st;
+    await st.kernel.shutdown("подмена");
+    // запись сессии — как её оставила прежняя сборка: ключ chatgpt при процессе Claude Code
+    const d = new Disk(join(home, "store"));
+    const rec = d.records()[0]!;
+    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } as never });
+    d.close();
+    st = answering(await stand({ home, holders, modules: [chat(), model()], start: false }));
+    await st.kernel.start();
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.launched === "attach" && s.state === "idle", "подключение к процессу Claude Code");
+    expect([proc.alive, s.harness, s.rec.waits]).toEqual([true, "claude", expect.arrayContaining(["harness"])]);
+    expect(st.holders.ops.filter((o) => o.op === "kill")).toEqual([]);
+    expect(st.holders.spawns).toHaveLength(1);
+    // новый процесс — по просьбе — встаёт на движке ключа: Codex; знак снят
+    await s.restart(PULT);
+    await until(() => !!st!.codex(CS) && s.state === "idle", "новый процесс — Codex");
+    expect([s.harness, (s.rec.waits ?? []).includes("harness"), st.codex(CS).requests[0]!.method]).toEqual(["codex", false, "initialize"]);
+  });
+});
+
+describe("движок Codex: вопросы человеку", () => {
+  // чьё: факт схемы app-server 0.177.4 — item/commandExecution/requestApproval, решения accept и decline
+  it("вопрос о разрешении команды: сессия ждёт, «да» человека — accept, «нет» — decline, и запись итога команды несёт denied", async () => {
+    await fleet();
+    const { s } = await st!.open("site", { ...CHATGPT, mode: "ask" });
+    const cx = st!.codex(CS);
+    expect(cx.of("thread/start")[0]).toMatchObject({ approvalPolicy: "untrusted", sandbox: "danger-full-access" });
+    await say("удали файл", 1);
+    const decided = async (id: string, command: string, answer: unknown) => {
+      const early: { v?: unknown } = {};
+      cx.run(id, command);
+      const asked = cx.askCommand(id, command);
+      void asked.then((v) => ((early.v = v), signal()));
+      await until(() => row()?.ask?.id === id || early.v, `вопрос ${id} в строке`);
+      // ответ пришёл Codex раньше, чем человек его увидел, — его решил не человек
+      expect(early.v).toBeUndefined();
+      expect(row().ask).toMatchObject({ id, kind: "permission", tool: "exec_command" });
+      expect(s.state).toBe("waiting");
+      expect((await st!.request("answer", { to: CS, ask: id, answer }, PULT)).ok).toBe(true);
+      return asked;
+    };
+    expect(await decided("c1", "rm a.txt", "allow")).toEqual({ decision: "accept" });
+    cx.ran("c1", "rm a.txt", "");
+    expect(await decided("c2", "rm b.txt", { action: "deny", message: "не надо" })).toEqual({ decision: "decline" });
+    cx.ran("c2", "rm b.txt", "", -1, "declined");
+    cx.end();
+    await until(() => s.state === "idle", "ход кончился");
+    expect(st!.talk().filter((r) => r.kind === "tool")).toMatchObject([{ id: "c1" }, { id: "c2", error: true, denied: true, why: "не надо" }]);
+  });
+});
+
+describe("движок Codex: вызов инструмента сервера", () => {
+  // чьё: факт пробы 16 дек. 2026 в коробке на Codex 0.177.4 — о вызове инструмента сервера Codex спрашивает формой сервера с пометкой
+  // codex_approval_kind: mcp_tool_call и в режиме «разрешено всё»: без ответа сессия стояла «ждёт»
+  it("вопрос Codex о вызове инструмента сервера: «разрешено всё» — «да» сразу, человеку вопроса нет; режим ask — вопрос человеку с именем инструмента и входом", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("напиши соседу", 1);
+    expect(await cx.askMcp("fleet", "message", { to: "peer@laptop", text: "привет" })).toEqual({ action: "accept", content: {} });
+    expect([s.state, row()?.ask ?? null]).toEqual(["busy", null]);
+    cx.end();
+    await until(() => s.state === "idle", "ход кончился");
+    await st!.stop();
+    await fleet();
+    const asking = (await st!.open("site", { ...CHATGPT, mode: "ask" })).s;
+    const cy = st!.codex(CS);
+    await say("напиши соседу", 1);
+    const asked = cy.askMcp("fleet", "message", { to: "peer@laptop", text: "привет" });
+    await until(() => row()?.ask?.kind === "permission", "вопрос человеку");
+    expect(row().ask).toMatchObject({ kind: "permission", tool: "mcp__fleet__message" });
+    expect(asking.state).toBe("waiting");
+    expect((await st!.request("answer", { to: CS, ask: row().ask.id, answer: { action: "deny", message: "не надо" } }, PULT)).ok).toBe(true);
+    expect(await asked).toEqual({ action: "decline" });
+  });
+});
+
+describe("движок Codex: точки хода хуками Codex", () => {
+  // чьё: факт пробы 15 дек. — хуки Codex под app-server: события и ответы в форме хуков Claude Code; ввод посреди хода зовёт UserPromptSubmit повторно
+  it("запуск пишет хуки Codex в папку данных; первое начало хода — тексты fresh и turn, следующий ход — только turn, повтор события того же хода — ничего; запрет инструмента — deny с причиной; конец хода — block со словами модуля", async () => {
+    let why: string | undefined = "нельзя", again: string | undefined = "доделай";
+    const p = probe("probe", { fresh: ["ПАМЯТЬ"], turn: ["ХОД"], before: () => why, after: ["ПОСЛЕ"], end: () => again });
+    const seen = p.seen;
+    await fleet(p.module);
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    const hooks = JSON.parse(readFileSync(join(st!.home, "codex", "hooks.json"), "utf8")).hooks;
+    expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PreToolUse", "Stop", "UserPromptSubmit"]);
+    expect(String(hooks.Stop[0].hooks[0].command)).toContain(process.execPath);
+    const base = { session_id: cx.sid, cwd: "/", model: GPT };
+    expect((await hook({ ...base, hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt: "раз" })).body).toEqual({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "ПАМЯТЬ\n\nХОД" } });
+    expect((await hook({ ...base, hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt: "вдогонку" })).body).toEqual({});
+    expect((await hook({ ...base, hook_event_name: "UserPromptSubmit", turn_id: "t2", prompt: "два" })).body).toEqual({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "ХОД" } });
+    expect((await hook({ ...base, hook_event_name: "PreToolUse", turn_id: "t2", tool_name: "Bash", tool_input: { command: "rm -rf /" }, tool_use_id: "c1" })).body).toEqual({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "нельзя" } });
+    // запрещённый вызов Codex элементом хода не называет: запись вызова и его итога со словами запрета — от движка
+    await until(() => st!.talk().some((r) => r.kind === "tool" && r.id === "c1"), "запись запрещённого вызова");
+    expect(st!.talk().filter((r) => r.kind === "out" || r.kind === "tool").slice(-2)).toMatchObject([{ kind: "out", parts: [{ t: "call", id: "c1", tool: "exec_command", kind: "command", input: { command: "rm -rf /" } }] }, { kind: "tool", id: "c1", text: "нельзя", error: true }]);
+    why = undefined;
+    expect((await hook({ ...base, hook_event_name: "PreToolUse", turn_id: "t2", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "c2" })).body).toEqual({});
+    expect(seen.at(-1)).toEqual(["before", { tool: "Bash", kind: "command", input: { command: "ls" } }]);
+    expect((await hook({ ...base, hook_event_name: "PostToolUse", turn_id: "t2", tool_name: "Bash", tool_input: { command: "ls" }, tool_response: "a", tool_use_id: "c2" })).body).toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "ПОСЛЕ" } });
+    expect((await hook({ ...base, hook_event_name: "Stop", turn_id: "t2", stop_hook_active: false, last_assistant_message: "готово" })).body).toEqual({ decision: "block", reason: "доделай" });
+    expect(seen.at(-1)).toEqual(["end", { again: false, last: "готово", pending: false }]);
+    again = undefined;
+    expect((await hook({ ...base, hook_event_name: "Stop", turn_id: "t2", stop_hook_active: true, last_assistant_message: "теперь всё" })).body).toEqual({});
+    expect(seen.at(-1)).toEqual(["end", { again: true, last: "теперь всё", pending: false }]);
+    // заплатка на два файла: точке — вызов на каждый файл с его путём; запрет одного — запрет всей заплатки
+    const patch = "*** Begin Patch\n*** Add File: /repo/a.md\n+раз\n*** Update File: /repo/b.md\n@@\n-было\n+стало\n*** End Patch\n";
+    await hook({ ...base, hook_event_name: "PreToolUse", turn_id: "t2", tool_name: "apply_patch", tool_input: { command: patch }, tool_use_id: "c3" });
+    expect(seen.slice(-2)).toEqual([["before", { tool: "apply_patch", kind: "edit", input: { path: "/repo/a.md", content: patch } }], ["before", { tool: "apply_patch", kind: "edit", input: { path: "/repo/b.md", content: patch } }]]);
+    why = "нельзя";
+    expect((await hook({ ...base, hook_event_name: "PreToolUse", turn_id: "t2", tool_name: "apply_patch", tool_input: { command: patch }, tool_use_id: "c4" })).body).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    const calls = seen.length;
+    // чужой тред и событие без секрета двери: точки не позваны
+    expect((await hook({ ...base, session_id: "чужой", hook_event_name: "Stop" })).body).toEqual({});
+    expect((await hook({ ...base, hook_event_name: "Stop" }, "wrong-secret")).status).toBe(403);
+    expect(seen).toHaveLength(calls);
+  });
+});

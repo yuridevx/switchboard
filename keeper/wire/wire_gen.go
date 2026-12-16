@@ -83,6 +83,7 @@ const (
 	WireProgramNameNode   = WireProgramName("node")
 	WireProgramNameClaude = WireProgramName("claude")
 	WireProgramNameAgy    = WireProgramName("agy")
+	WireProgramNameCodex  = WireProgramName("codex")
 	WireProgramNameHolder = WireProgramName("holder")
 )
 

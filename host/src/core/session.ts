@@ -65,7 +65,7 @@ type Handler = "want" | "renew" | "patch" | "edit" | "defer" | "built" | "unbuil
 /** Причина перезапуска «после хода»: его попросили. */
 const restartCause = (a: After): Cause => ({ why: "asked", ...(a.by ? { by: a.by } : {}) });
 /** Что ждёт нового процесса помимо правок настроек: набор запуска новой сборки Host, версия движка и сама просьба о перезапуске. */
-export const WAITS = { build: "build", sdk: "sdk", restart: "restart" } as const;
+export const WAITS = { build: "build", sdk: "sdk", restart: "restart", harness: "harness" } as const;
 const ANY = { start: "want", stop: "want", remove: "want", edit: "edit", defer: "defer", late: "late" } as const;
 /** пока процесс есть */
 const PROC = { state: "named", ended: "ended", exit: "exited" } as const;
@@ -210,9 +210,17 @@ export class Session {
     if (this.k.sessions.get(this.callsign) === this) this.k.disk.saveRecord(this.rec);
   }
 
+  /** Движок живого процесса, если он не тот, что называет ключ сессии: процесс поднят сборкой, где этот ключ вёл другой харнес. Новый
+   *  Host процесс не снимает — ведёт его прежним движком до нового процесса; тот встанет на движке ключа. */
+  private kept?: Engine;
+  /** Процесс этой сессии пережил подмену Host и идёт на другом харнесе, чем называет её ключ: его ведёт движок engine. */
+  keepOn(engine: Engine): void {
+    this.kept = engine;
+  }
+
   /** Движок, который ведёт харнес этой сессии. */
   private get engine(): Engine {
-    return this.k.engine(this.rec.spec);
+    return this.kept ?? this.k.engine(this.rec.spec);
   }
 
   /** Имя харнеса сессии: оно стоит в отметках разговора и в журнале. */
@@ -444,6 +452,8 @@ export class Session {
       this.building = 0;
       if (k.shutting) return;
       const { parts, start, kind, n } = ev;
+      // новый процесс встаёт на движке ключа сессии
+      if (kind !== "attach") this.kept = undefined;
       if (parts.conflicts.length) {
         const why = parts.conflicts.join("; ");
         this.rising?.fail(new Error(why));
@@ -539,9 +549,9 @@ export class Session {
       // набор запуска или версия движка у пережившего процесса не те, что собрал бы новый Host: процесс работает на прежних — что ждёт
       // нового процесса, стоит в записи сессии; перезапуска нет
       if (run.kind === "attach") {
-        const mine: string[] = [WAITS.build, WAITS.sdk];
+        const mine: string[] = [WAITS.build, WAITS.sdk, WAITS.harness];
         // правки настроек, которые ждали нового процесса у прежнего Host, ждут и дальше
-        const waits = [...(rec.waits ?? []).filter((x) => !mine.includes(x)), ...(rec.applied !== run.print ? [WAITS.build] : []), ...(rec.sdk !== k.version ? [WAITS.sdk] : [])];
+        const waits = [...(rec.waits ?? []).filter((x) => !mine.includes(x)), ...(rec.applied !== run.print ? [WAITS.build] : []), ...(rec.sdk !== k.version ? [WAITS.sdk] : []), ...(this.kept ? [WAITS.harness] : [])];
         if (waits.join() !== (rec.waits ?? []).join()) {
           rec.waits = waits.length ? waits : undefined;
           this.save();

@@ -72,11 +72,11 @@ await check(async (t) => {
     const mine = (i) => String(i.path).endsWith(`kinds-${tag}.txt`);
     const seen = short(calls.map((c) => `${c.tool} → ${c.kind}`), 200);
     const edit = by("edit", mine), read = by("read", mine), search = by("search", (i) => i.query === "род " + tag), other = calls.find((c) => fleetTool(c.tool) === "fleet_list");
-    if (!edit || edit.input.content !== "род " + tag) throw new Failed(`правка: ${short(edit ?? seen)}`);
+    if (!edit || edit.input.content !== H.written("род " + tag)) throw new Failed(`правка: ${short(edit ?? seen, 400)}`);
     if (!read) throw new Failed(`чтения своего файла нет: ${seen}`);
     if (!search) throw new Failed(`поиска со своим словом нет: ${seen}`);
     if (!other || other.kind !== "other" || other.input.machine !== machine) throw new Failed(`прочее: ${short(other ?? seen)}`);
-    await t.wait("правка файла на диске машины", async () => (await s.file(`kinds-${tag}.txt`)) === "род " + tag);
+    await t.wait("правка файла на диске машины", async () => (await s.file(`kinds-${tag}.txt`)) === H.written("род " + tag));
     return calls.map((c) => `${c.tool} → ${c.kind}`).join(" · ");
   });
 

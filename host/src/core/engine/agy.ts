@@ -60,7 +60,7 @@ process.stdin.on("data", (d) => (s += d)).on("end", async () => {
 `;
 /** Общий файл папки данных agy встаёт целиком: файл рядом и переименование. Папка одна на все сессии agy машины, и живая сессия читает
  *  эти файлы на каждом вызове хука: читатель видит прежний файл или новый, обрезанного не бывает. Содержимое прежнее — файл не трогается. */
-function put(file: string, text: string, mode?: number): void {
+export function put(file: string, text: string, mode?: number): void {
   if (existsSync(file) && readFileSync(file, "utf8") === text) return;
   const part = `${file}.${process.pid}.part`;
   writeFileSync(part, text, mode === undefined ? {} : { mode });

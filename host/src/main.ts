@@ -2,7 +2,7 @@
 //   SB_HOME — папка флота (~/.switchboard2/<флот>): в ней machine.key и procs/ держателей; SB_DATA — папка данных Host (по умолчанию <SB_HOME>/host/data);
 //   SB_FLEET, SB_MACHINE, SB_BASE — флот, имя машины, адрес флота; SB_BUILD — номер сборки; SB_HOLDER — файл программы держателя;
 //   SB_BOOT — метка загрузки ОС от Keeper: по ней сверяются записи о процессах сессий;
-//   SB_CLAUDE и SB_AGY — файлы программ claude и agy: их ставит Keeper по плану машины, сам Host программ не ищет и не качает.
+//   SB_CLAUDE, SB_AGY и SB_CODEX — файлы программ claude, agy и codex: их ставит Keeper по плану машины, сам Host программ не ищет и не качает.
 // Ловушка процесса, сигналы и закрытый ввод — штатная остановка. --check — проверка набора и программ поставки: одна строка JSON,
 // код 0 или 1; на диск не пишет. Пути держателя и claude обязательны; у каждого названного пути файл должен быть на месте.
 // stdout Host читает Keeper: в него идёт одна строка «готов». Остальное Host пишет в журнал машины сам; причина отказа старта — ещё и в stderr.
@@ -47,6 +47,8 @@ function options() {
     sdk: { query: sdk.query as never, functions, cli: claudeCli(bin, realClock), bin },
     // файл agy — движок сессий на аккаунтах Antigravity; нет — такие сессии не запускаются
     agy: () => env.SB_AGY,
+    // файл codex — движок сессий на аккаунтах ChatGPT; нет — такие сессии не запускаются
+    codex: () => env.SB_CODEX,
     // держатель берёт папку флота только из SB_HOME: файлы procs/ лежат в ней
     holders: realHolders(home, env.SB_HOLDER, env.SB_BOOT, realClock),
     // часы одни на Host: ядро, команда claude и держатели
@@ -77,7 +79,7 @@ if (process.argv.includes("--check")) {
     // claude нужен всегда; agy — программа сессий на аккаунтах Antigravity: путь не назван — такие сессии не запускаются, Host работает
     if (!process.env.SB_CLAUDE) why.push("нет SB_CLAUDE — пути программы claude от Keeper");
     if (!process.env.SB_HOLDER) why.push("нет SB_HOLDER — пути программы держателя от Keeper");
-    for (const name of ["SB_HOLDER", "SB_CLAUDE", "SB_AGY"]) {
+    for (const name of ["SB_HOLDER", "SB_CLAUDE", "SB_AGY", "SB_CODEX"]) {
       const file = process.env[name];
       if (file && !existsSync(file)) why.push(`${name}: файла программы нет — ${file}`);
     }

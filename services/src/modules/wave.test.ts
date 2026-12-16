@@ -431,6 +431,19 @@ describe("ключи флота: аккаунт ChatGPT", () => {
   };
   const asked = (s: Stand) => s.seen.net.filter((n) => n.url === AUTH).map((n) => JSON.parse(String(n.init!.body)) as { refresh_token: string; client_id: string; grant_type: string });
   const value = (s: Stand) => s.ask("keys.value", { name: "chatgpt/gpt@example.com" }, "klaptop");
+  // чьё: код — тот же приём, что у аккаунта Antigravity: «адрес ключа назван (флот в коробке) — и обмен, и каталог идут на него»
+  it("адрес аккаунта назван не бэкендом OpenAI: вход меняет и каталог отдаёт сервер этого адреса; к OpenAI и его репо не ушло ничего", async () => {
+    const s = stand();
+    const BOX = "http://127.0.0.1:7001", exp = expOf(Date.now() + 9 * 24 * HOUR);
+    s.state.net = (url) => url === `${BOX}/oauth/token` ? Response.json({ access_token: access(exp, "a1"), refresh_token: "rt-1" })
+      : url === `${BOX}/codex-models.json` ? Response.json({ models: [{ slug: "gpt-box", visibility: "list", context_window: 272_000 }] })
+      : new Response("нет", { status: 404 });
+    expect(await s.ask("keys.set", { name: "chatgpt/box@example.com", protocol: "chatgpt", value: "rt-0", base: `${BOX}/backend-api/codex` })).toMatchObject({ ok: true });
+    expect((await s.ask("keys.value", { name: "chatgpt/box@example.com" }, "klaptop")).result).toMatchObject({ value: access(exp, "a1"), base: `${BOX}/backend-api/codex` });
+    expect((await s.ask("keys.models", { name: "chatgpt" }, "kanya1")).result).toEqual({ models: [{ id: "gpt-box", window: 272_000, protocol: "chatgpt" }] });
+    expect(s.seen.net.map((n) => n.url)).toEqual([`${BOX}/oauth/token`, `${BOX}/codex-models.json`]);
+  });
+
   /** Аккаунт записан: вход выдан на столько часов вперёд. */
   async function logged(hours: number) {
     const s = stand();

@@ -1,4 +1,4 @@
-// Программы машины — Node, claude, agy и держатель (holder): одно место закрепления версий и источников и один вид поставки.
+// Программы машины — Node, claude, agy, codex и держатель (holder): одно место закрепления версий и источников и один вид поставки.
 // Программа приходит на машину планом, отдельно от сборки: архив tar.gz с одним файлом <имя>[.exe], отпечаток — sha256 архива; Keeper
 // кладёт её в <папка флота>/programs/<имя>/<версия>/. Сборщик качает выпуск у издателя потоком, сверяет отпечатком издателя и
 // перекладывает в этот вид; готовые архивы лежат в кэше сборщика (SB2_PROGRAMS или ~/.cache/switchboard/programs) — второй раз издателя
@@ -13,7 +13,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import zlib from "node:zlib";
-import { ANTIGRAVITY } from "@sb/protocol";
+import { ANTIGRAVITY, CODEX_VERSION } from "@sb/protocol";
 
 /** Системы, под которые собирается поставка: платформа Node → ОС и процессор в словах каталога. */
 export const PLATFORMS = { "linux-x64": { os: "linux", arch: "amd64" }, "win32-x64": { os: "windows", arch: "amd64" } };
@@ -34,6 +34,15 @@ const AGY = {
     "linux-x64": "b9ac5518d117a83a2e785a9d8e82f923a3b90fc2babf412fce90d374d82627a1b40e3b54896420e70b2cb2ecbdd92ba83f14b1400ca543d377da1ade3437bb9b",
     "win32-x64": "3908c615d207cade5a119d94c91dfd00de7e23013fffa5fc7892911991de0fe9a24bd4b0a68a191fdf0cc510d44eb03dfd1ddd801973ee62bc5218986782a65f",
   },
+};
+// выпуск Codex: пакет @openai/codex-<система> реестра npm (версия пакета — <версия>-<система>), отпечаток — его integrity на 16 дек. 2026.
+// Программа — один файл bin/codex: app-server работает без соседних файлов пакета (проба 16 дек.)
+const CODEX = {
+  sha512: {
+    "linux-x64": "0d1bc20aa46de24ac3013cb17046151c79e20ac846912943380c995e9d003ded72f45dd91650e734a6529c656d41550f86347f879b7819e4fc8c2a7f9149df17",
+    "win32-x64": "0d8b300c6fffe45e84d7f6b9835eb2999579971e7fcdd862634b48306aa3da660e0f6fcb3b7ff29ae6ea8cffc715d31f62fdcbc77d2662bcfc171fd8b1c2fe76",
+  },
+  triple: { "linux-x64": "x86_64-unknown-linux-musl", "win32-x64": "x86_64-pc-windows-msvc" },
 };
 const FETCH_MS = 30 * 60_000; // предел скачивания выпуска: сотни мегабайт
 const GO_MS = 10 * 60_000; // предел сборки программы держателя
@@ -94,6 +103,8 @@ export function pins(root, agy = { version: ANTIGRAVITY.version, ...AGY }) {
       { name: "claude", version: sdk, platform, url: pkg.resolved, hash: { alg: "sha512", hex: Buffer.from(pkg.integrity.slice(7), "base64").toString("hex") }, member: `package/${exe("claude", platform)}` },
       { name: "agy", version: agy.version, platform, hash: { alg: "sha512", hex: agy.sha512[platform] },
         ...(win ? { url: `${agyBase}/windows-x64/cli_windows_x64.exe` } : { url: `${agyBase}/linux-x64/cli_linux_x64.tar.gz`, member: "antigravity" }) },
+      { name: "codex", version: CODEX_VERSION, platform, hash: { alg: "sha512", hex: CODEX.sha512[platform] },
+        url: `https://registry.npmjs.org/@openai/codex/-/codex-${CODEX_VERSION}-${platform}.tgz`, member: `package/vendor/${CODEX.triple[platform]}/bin/${exe("codex", platform)}` },
       { name: "holder", version: holder, platform, go: { dir: path.join(root, "keeper"), pkg: "./holder" } },
     ];
   });

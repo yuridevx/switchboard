@@ -10,12 +10,18 @@ import { holderSources, packed, pins, PLATFORMS, sdkVersion, sourcePrint } from 
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-test("закрепление: четыре программы под каждую систему; claude — версии SDK, с отпечатком пакета из package-lock.json", () => {
+test("закрепление: пять программ под каждую систему; claude — версии SDK, с отпечатком пакета из package-lock.json", () => {
   const all = pins(root);
-  assert.deepEqual(all.map((p) => `${p.name} ${p.platform}`).sort(), Object.keys(PLATFORMS).flatMap((p) => ["agy", "claude", "holder", "node"].map((n) => `${n} ${p}`)).sort());
+  assert.deepEqual(all.map((p) => `${p.name} ${p.platform}`).sort(), Object.keys(PLATFORMS).flatMap((p) => ["agy", "claude", "codex", "holder", "node"].map((n) => `${n} ${p}`)).sort());
   for (const p of all.filter((x) => x.name === "claude")) {
     assert.equal(p.version, sdkVersion(root));
     assert.match(p.url, new RegExp(`claude-agent-sdk-${p.platform}-${p.version.replaceAll(".", "\\.")}\\.tgz$`));
+    assert.match(p.hash.hex, /^[0-9a-f]{128}$/);
+  }
+  // codex — пакет своей системы в реестре npm, программа — один файл архива
+  for (const p of all.filter((x) => x.name === "codex")) {
+    assert.ok(p.url.endsWith(`codex-${p.version}-${p.platform}.tgz`));
+    assert.match(p.member, /^package\/vendor\/[^/]+\/bin\/codex(\.exe)?$/);
     assert.match(p.hash.hex, /^[0-9a-f]{128}$/);
   }
   // Node — 24.x: встроенная база Host

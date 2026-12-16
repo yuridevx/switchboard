@@ -57,6 +57,7 @@ export const newTag = () => crypto.randomBytes(3).toString("hex");
 
 /** Инструменты харнеса пробных сессий для родов действий — как их называет его движок; харнес — SB2_HARNESS (по умолчанию claude).
  *  asks — действие, на которое харнес в режиме «спрашивать» просит разрешения; fleet — инструмент сервера флота.
+ *  written — что окажется в файле после write: заплатка Codex кончает файл переводом строки, остальные пишут содержимое как есть.
  *  late — ответ харнеса на вызов инструмента сервера, чьи инструменты до него ещё не дошли. agy ждёт серверы при открытии разговора не дольше 5 с
  *  и открывает его без них; инструменты доходят после, сам он об этом не сообщает (опыт 4 дек. 2026, agy 1.5.23: ответ сервера на tools/list
  *  позже 5 с — «unknown tool» на первом ходе, тот же вызов после ответа сервера исполнен). Claude Code ждёт серверы до первого хода сам.
@@ -70,6 +71,7 @@ export const HARNESS = {
     fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
     asks: (path, content) => tool("Write", { file_path: path, content }),
     late: () => false,
+    written: (content) => content,
   },
   agy: {
     command: (command) => tool("run_command", { toolSummary: "Команда проверки", CommandLine: command, WaitMsBeforeAsync: 3_600_000 }),
@@ -80,7 +82,20 @@ export const HARNESS = {
     // правку файла agy делает без вопроса, о команде — спрашивает (факт 2 дек.): действие с вопросом — команда, которая пишет файл
     asks: (path, content) => tool("run_command", { toolSummary: "Запись файла командой", CommandLine: `node -e "require('fs').writeFileSync('${path}','${content}')"`, WaitMsBeforeAsync: 3_600_000 }),
     late: (text) => text.startsWith("unknown tool:"),
+    written: (content) => content,
   },
+};
+// Codex: команда — exec_command; правка файла — инструмент свободной формы apply_patch (вход — текст заплатки); чтение и поиск он делает
+// командами — род действия движок берёт из разбора команды самим Codex; инструменты сервера — mcp__<сервер>__<имя>
+HARNESS.codex = {
+  command: (command) => tool("exec_command", { cmd: command }),
+  write: (path, content) => tool("apply_patch", { input: `*** Begin Patch\n*** Add File: ${path}\n+${content}\n*** End Patch\n` }),
+  read: (path) => tool("exec_command", { cmd: `cat ${path}` }),
+  search: (query, path) => tool("exec_command", { cmd: `rg -n "${query}" ${path}` }),
+  fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
+  asks: (path, content) => tool("exec_command", { cmd: `node -e "require('fs').writeFileSync('${path}','${content}')"` }),
+  late: () => false,
+  written: (content) => content + "\n",
 };
 export const TOOLS = HARNESS[process.env.SB2_HARNESS ?? "claude"];
 if (!TOOLS) throw new Error(`харнеса ${process.env.SB2_HARNESS} в таблице инструментов нет: ${Object.keys(HARNESS).join(", ")}`);

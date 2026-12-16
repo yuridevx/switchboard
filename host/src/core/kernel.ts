@@ -15,8 +15,9 @@ import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, GEMINI, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CHATGPT, CODEX, GEMINI, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, hookPort, type AgyOpts } from "./engine/agy.ts";
+import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
 import { claudeEngine } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
@@ -69,6 +70,8 @@ export type KernelOptions = {
   sdk: Sdk;
   /** файл agy закреплённой версии на машине; нет — сессии на аккаунтах Antigravity не запускаются */
   agy?: () => string | undefined;
+  /** файл программы codex закреплённой версии: его называет Keeper; нет — сессии на аккаунтах ChatGPT не запускаются */
+  codex?: () => string | undefined;
   holders: HolderApi;
   /** настройки модулей из host.json */
   /** соединение с объектом машины; по умолчанию — настоящее */
@@ -153,7 +156,7 @@ export class Kernel {
   readonly clock: Clock;
   readonly sdk: Sdk;
   /** движки сессий: харнес — по провайдеру документа сессии */
-  private readonly engines: { claude: Engine; agy: Engine };
+  private readonly engines: { claude: Engine; agy: Engine; codex: Engine };
   private readonly hooks: HookDoor;
   readonly version: string;
   readonly machine: string;
@@ -205,7 +208,7 @@ export class Kernel {
     // дверь событий хуков — одна на Host: её берут движки, чьи харнесы дают точки хода хук-командами
     this.hooks = hookDoor({ file: join(o.home, "hook-door.port"), before: () => hookPort(join(o.home, AGY)), warn: (why) => this.log.warn("agy_hooks", { why }) });
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), door: this.hooks, clock: this.clock };
-    this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion), agy: agyEngine(agy) };
+    this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion), agy: agyEngine(agy), codex: codexEngine({ bin: o.codex ?? (() => undefined), dir: join(o.home, CODEX), door: this.hooks }) };
     try {
       this.disk = new Disk(join(o.home, "store"), (ms) => this.meter.time("store.write", ms));
     } catch (e) {
@@ -397,7 +400,7 @@ export class Kernel {
     if (!conflicts.length) {
       try {
         if (!door) throw new Refusal("no_proxy", "посредник машины не на связи");
-        const ids = [s.rec.serial, ...(this.engine(s.rec.spec).secrets ?? [])];
+        const ids = [s.rec.serial, ...((Object.values(this.engines).find((e) => e.harness === s.harness) ?? this.engine(s.rec.spec)).secrets ?? [])];
         const got = await Promise.all(ids.map((who) => this.via!.call(proxySecret, { who })));
         ids.forEach((who, i) => (secrets[who] = got[i]!.secret));
         claim("сервер инструментов", mcpServers, { fleet: { type: "http", url: `${door}/mcp`, headers: { Authorization: `Bearer ${secrets[s.rec.serial]}` } } }, "host-core");
@@ -579,7 +582,11 @@ export class Kernel {
         if (why) return s.fail(`${why}: процесс прежнего держателя не тронут, новый рядом не запущен — машину переводит агент`);
         // процесс прежнего харнеса: перевод разговора записан, а прежний Host ушёл раньше, чем снял процесс, — к такому не подключаются:
         // он снимается, новый харнес начинает свой разговор
-        const alien = !!held && held.programs.length > 0 && !held.programs.some((p) => p.name === this.engine(s.rec.spec).harness);
+        // процесс Claude Code у сессии на аккаунте ChatGPT — не перевод: прежняя сборка вела такие сессии на Claude Code, нынешняя — на Codex.
+        // Обновление процесс не снимает: он идёт дальше на своём движке, Codex встанет с новым процессом по просьбе
+        const before = !!held && s.rec.spec.key === CHATGPT && held.programs.some((p) => p.name === this.engines.claude.harness);
+        if (before) s.keepOn(this.engines.claude);
+        const alien = !!held && !before && held.programs.length > 0 && !held.programs.some((p) => p.name === this.engine(s.rec.spec).harness);
         if (alien) await this.killOrphan(held, "процесс прежнего харнеса: разговор переведён на другой");
         const live = held && !alien;
         // сборка подменяет Host и посредника друг за другом: канал, открытый к уходящему посреднику, рвётся под сбором частей запуска —
@@ -809,7 +816,7 @@ export class Kernel {
 
   /** Движок, который ведёт харнес сессии с таким документом: аккаунты Antigravity — agy, остальные провайдеры — Claude Code. */
   engine(spec: Pick<Spec, "key">): Engine {
-    return spec.key === GEMINI ? this.engines.agy : this.engines.claude;
+    return spec.key === GEMINI ? this.engines.agy : spec.key === CHATGPT ? this.engines.codex : this.engines.claude;
   }
 
   folder(cwd: string): string {

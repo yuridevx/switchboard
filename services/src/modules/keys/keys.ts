@@ -56,6 +56,8 @@ const OPENAI_TOKEN = "https://auth.openai.com/oauth/token";
 const OPENAI_CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann";
 const CHATGPT_BASE = "https://chatgpt.com/backend-api/codex";
 const CHATGPT_CATALOG = "https://raw.githubusercontent.com/openai/codex/main/codex-rs/models-manager/models.json";
+/** Адрес аккаунта ChatGPT назван не бэкендом OpenAI (флот в коробке) — и обмен входа, и каталог идут на его сервер, как у Antigravity. */
+const ownGpt = (base: string | null | undefined): string | null => (base && base.replace(/\/+$/, "") !== CHATGPT_BASE ? new URL(base).origin : null);
 /** Срок обмена токена: короче, чем машина ждёт ответ служб. */
 const EXCHANGE_MS = 8_000;
 /** Токен доступа меняется за сутки до своего срока: вызов, начатый на прежнем, успевает кончиться. */
@@ -169,10 +171,11 @@ function expiryOf(access: string): number | undefined {
 }
 
 /** Обмен refresh-токена на новый вход. OpenAI отказал — bad_token его словами: вход умер. Сеть, срок и сбой сервера входа — upstream: вход цел. */
-async function exchange(ctx: Ctx, name: string, refresh: string): Promise<Login> {
+async function exchange(ctx: Ctx, name: string, refresh: string, base: string | null | undefined): Promise<Login> {
   let res: Response;
+  const own = ownGpt(base);
   try {
-    res = await ctx.fetch(OPENAI_TOKEN, {
+    res = await ctx.fetch(own ? `${own}/oauth/token` : OPENAI_TOKEN, {
       method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(EXCHANGE_MS),
       body: JSON.stringify({ client_id: OPENAI_CLIENT, grant_type: "refresh_token", refresh_token: refresh, scope: "openid profile email" }),
     });
@@ -196,10 +199,11 @@ async function exchange(ctx: Ctx, name: string, refresh: string): Promise<Login>
 
 type Codex = { slug?: string; display_name?: string; context_window?: number; visibility?: string };
 /** Каталог аккаунта ChatGPT: модели, которые Codex показывает в списке. */
-async function chatgptCatalog(ctx: Ctx, name: string): Promise<{ models: Model[] }> {
+async function chatgptCatalog(ctx: Ctx, name: string, base: string | null | undefined): Promise<{ models: Model[] }> {
   let res: Response;
+  const own = ownGpt(base);
   try {
-    res = await ctx.fetch(CHATGPT_CATALOG, { signal: AbortSignal.timeout(CATALOG_MS) });
+    res = await ctx.fetch(own ? `${own}/codex-models.json` : CHATGPT_CATALOG, { signal: AbortSignal.timeout(CATALOG_MS) });
   } catch (e) {
     throw new Refusal("catalog_failed", `каталог ${name}: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -244,7 +248,7 @@ const accountOf = (s: Stored) => {
 };
 /** Версия значения ключа — его хвост: у ключа со входом — хвост токена доступа. */
 /** Новый вход аккаунта обменом его refresh-токена — у сервера входа его вида. */
-const renew = (ctx: Ctx, s: Stored): Promise<Login> => (s.provider === CHATGPT ? exchange(ctx, s.name, loginOf(s).refresh) : exchangeGoogle(ctx, s.name, loginOf(s), s.base));
+const renew = (ctx: Ctx, s: Stored): Promise<Login> => (s.provider === CHATGPT ? exchange(ctx, s.name, loginOf(s).refresh, s.base) : exchangeGoogle(ctx, s.name, loginOf(s), s.base));
 const tailOf = (s: Stored) => keyTail(hasLogin(s.provider) ? loginOf(s).access : s.value);
 const routeOf = (r: { project: string; route: string }): ProjectRoute => { const x = JSON.parse(r.route) as Route; return { project: r.project, ...(x.all ? { all: true } : {}), ...(x.pools ? { pools: x.pools } : {}) }; };
 /** Пять часов аккаунта Claude. */
@@ -484,7 +488,7 @@ export const keys: Module = {
       const owner = i.protocol === DATABASE ? i.project ?? (was?.provider === DATABASE ? optsOf(was).project : undefined) : undefined;
       if (i.protocol === DATABASE && !owner) throw new Refusal("bad_input", `${i.name}: паролю базы нужен проект, которому он принадлежит: project`);
       if (i.protocol !== DATABASE && i.project !== undefined) throw new Refusal("bad_input", `${i.name}: проект есть только у пароля базы (protocol: "${DATABASE}")`);
-      const login = i.value === undefined ? undefined : i.protocol === CHATGPT ? await exchange(ctx, i.name, i.value) : i.protocol === GEMINI ? await exchangeGoogle(ctx, i.name, agyLogin(i.name, i.value), i.base ?? was?.base ?? null) : undefined;
+      const login = i.value === undefined ? undefined : i.protocol === CHATGPT ? await exchange(ctx, i.name, i.value, i.base ?? was?.base) : i.protocol === GEMINI ? await exchangeGoogle(ctx, i.name, agyLogin(i.name, i.value), i.base ?? was?.base ?? null) : undefined;
       const before = was ? optsOf(was) : {};
       const now = Date.now();
       // канал: новый режим и (или) «все сюда» — час нажатия ставит служба; не названный канал остаётся как был
@@ -692,7 +696,7 @@ export const keys: Module = {
         let login = loginOf(s);
         // машинам «ключи изменились» не рассылается: прежний токен работает до своего срока, каждая машина придёт по своему until
         if (Date.now() >= (expiryOf(login.access) ?? 0) - AHEAD_MS) {
-          login = await saveLogin(d, s, await exchange(ctx, s.name, login.refresh));
+          login = await saveLogin(d, s, await exchange(ctx, s.name, login.refresh, s.base));
         }
         return { value: login.access, protocol: s.provider, until: expiryOf(login.access)! - AHEAD_MS, ...extras(s), ...egress(s) };
       }
@@ -722,7 +726,7 @@ export const keys: Module = {
       // токеном выключенного аккаунта к провайдеру не ходит никто
       const accounts = all.filter((a) => !isOff(a));
       if (!accounts.length) throw new Refusal("no_account", `включённых аккаунтов ${who} у флота нет: все выключены`);
-      if (i.name === CHATGPT) return chatgptCatalog(ctx, i.name);
+      if (i.name === CHATGPT) return chatgptCatalog(ctx, i.name, accounts[0]!.base);
       let why = "";
       for (const a of accounts) {
         const r = i.name === CLAUDE
