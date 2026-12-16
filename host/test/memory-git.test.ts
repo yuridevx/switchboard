@@ -179,6 +179,28 @@ describe("сессия с ключом memory: память целиком — �
     expect(text).toContain("- site/memory/ports.md — ports: о чём ports");
   });
 
+  // чьё: дизайн «Паритет харнесов», кусок 2 — после очистки у сессии на Antigravity память приходит заново, как у Claude
+  it("agy: разговор начат заново — память целиком приходит снова, ресурсом перед словами следующего сообщения нового разговора", async () => {
+    await fleet();
+    const { s } = await open(GEMINI);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "agy готов");
+    const agy = st!.agy(CS);
+    await tell("привет");
+    await until(() => agy.prompts.length === 1, "ход у agy");
+    agy.say("готово");
+    agy.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+    await until(() => s.state === "idle" && st!.talk().some((r) => r.kind === "end"), "ход кончился");
+    const was = agy.sid;
+    await st!.kernel.sessions.get(CS)!.act("clear", []);
+    await until(() => told("clear").length === 1, "память собрана после очистки");
+    await tell("дальше");
+    await until(() => agy.prompts.length === 2, "ход нового разговора у agy");
+    const next = agy.prompts[1] as { sessionId: string; prompt: Array<{ type: string; text?: string; resource?: { uri: string; text: string } }> };
+    expect([next.sessionId === agy.sid, agy.sid === was]).toEqual([true, false]);
+    expect(next.prompt.map((b) => b.resource?.uri ?? b.text)).toEqual(["fleet://memory", "дальше"]);
+    expect(next.prompt[0]!.resource!.text).toContain("- site/memory/ports.md — ports: о чём ports");
+  });
+
   it("сессия без ключа: память не приходит, документы дают своё — системный промпт и точки хода", async () => {
     await fleet();
     const { q } = await st!.open("site", { project: "site", ...CLAUDE }, PULT);

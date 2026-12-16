@@ -1,5 +1,5 @@
 // Поддельный agy: агент Google Antigravity в режиме сервера ACP (JSON-RPC 2.0, по одному JSON на строку) у поддельного держателя.
-// Сам отвечает на initialize, session/new, session/resume, session/set_model; ход ведёт тест: куски ответа, вызовы инструментов, их итоги,
+// Сам отвечает на initialize, session/new, session/close, session/resume, session/set_model; ход ведёт тест: куски ответа, вызовы инструментов, их итоги,
 // вопрос о разрешении и конец хода. На session/cancel сам завершает идущий ход «cancelled»; на закрытие ввода выходит с кодом 0 (held.ts).
 // Память разговора — файл <папка данных>/antigravity-cli/conversations/<номер>.db: появляется с первым ходом, по ней session/resume
 // продолжает разговор — как у настоящего, неизвестный разговор — ошибка JSON-RPC.
@@ -84,6 +84,9 @@ export class FakeAgy extends FakeHeld {
     } else if (m.method === "session/resume") {
       if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to read session ${p.sessionId}: conversation not found`);
       this.sid = String(p.sessionId);
+      this.reply(m.id, {});
+    } else if (m.method === "session/close") {
+      // разговор закрыт: следующий session/new откроет другой
       this.reply(m.id, {});
     } else if (m.method === "session/set_model") this.holdModel ? void this.heldModel.push(m.id) : this.reply(m.id, {});
     else if (m.method === "session/prompt") {
