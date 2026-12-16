@@ -78,7 +78,13 @@ function inputOf(content: unknown): unknown[] {
 /** Элемент хода Codex, который есть вызов инструмента: имя у харнеса, род действия и вход в общих полях рода. */
 type Item = Record<string, any>;
 function callOf(it: Item): { tool: string; kind: Action; input: Record<string, unknown> } | undefined {
-  if (it.type === "commandExecution") return { tool: "Bash", kind: "command", input: { command: String(it.command ?? "") } };
+  if (it.type === "commandExecution") {
+    // чтение и поиск Codex делает командами и сам называет, что команда значит: одно такое действие — род чтения или поиска
+    const acts = (it.commandActions ?? []) as Array<{ type?: string; path?: string | null; query?: string | null }>, one = acts.length === 1 ? acts[0]! : undefined;
+    if (one?.type === "read" && one.path) return { tool: "Bash", kind: "read", input: { path: one.path } };
+    if (one?.type === "search" && one.query) return { tool: "Bash", kind: "search", input: { query: one.query, ...(one.path ? { path: one.path } : {}) } };
+    return { tool: "Bash", kind: "command", input: { command: String(it.command ?? "") } };
+  }
   if (it.type === "fileChange") {
     const changes = (it.changes ?? []) as Array<{ path?: string; diff?: string }>;
     return { tool: "apply_patch", kind: "edit", input: changes.length === 1 ? { path: changes[0]!.path, content: changes[0]!.diff } : { changes } };
@@ -344,8 +350,16 @@ export function codexEngine(a: CodexOpts): Engine {
             const given = answer.behavior === "allow" ? ((answer.updatedInput?.answers ?? {}) as Record<string, string>) : {};
             return { answers: Object.fromEntries(qs.filter((q) => given[q.question] !== undefined).map((q) => [q.id, { answers: [String(given[q.question])] }])) };
           }
-          // форма сервера инструментов: её ведёт ядро
           if (method === "mcpServer/elicitation/request") {
+            // вопрос о разрешении вызова инструмента сервера Codex задаёт формой сервера с пометкой: «разрешено всё» — «да» без вопроса
+            // (формы серверов режим не глушит), иначе — тот же вопрос человеку, что о любом действии
+            if (p?._meta?.codex_approval_kind === "mcp_tool_call") {
+              if (o.free) return asking.delete(stop), { action: "accept", content: {} };
+              emit({ state: "waiting" });
+              const answer = await waited(o.decide(`mcp__${p.serverName}__${p._meta.tool_name}`, (p._meta.tool_params ?? {}) as Record<string, unknown>, { toolUseID: String(seq), signal: stop.signal }));
+              return answer.behavior === "allow" ? { action: "accept", content: {} } : { action: "decline" };
+            }
+            // форма сервера инструментов: её ведёт ядро
             emit({ state: "waiting" });
             return waited(o.elicit(p ?? {}, { signal: stop.signal, requestId: String(seq) }));
           }

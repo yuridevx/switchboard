@@ -184,6 +184,11 @@ export class FakeCodex extends FakeHeld {
     return this.request("item/tool/requestUserInput", { itemId, questions, isBlocking: true });
   }
 
+  /** Вопрос о разрешении вызова инструмента сервера: Codex задаёт его формой сервера с пометкой (запись пробы 16 дек. 2026). */
+  askMcp(server: string, tool: string, params: Record<string, unknown>): Promise<any> {
+    return this.request("mcpServer/elicitation/request", { serverName: server, mode: "form", _meta: { codex_approval_kind: "mcp_tool_call", persist: ["session", "always"], tool_name: tool, tool_params: params }, message: `Allow the ${server} MCP server to run tool "${tool}"?`, requestedSchema: { type: "object", properties: {} } });
+  }
+
   /** Барьер: запрос агента, которого клиент не знает, — тем же путём, что события процесса; пришёл отказ — клиент разобрал всё, что было до него. */
   async settle(): Promise<void> {
     const id = `mark-${++this.seq}`;

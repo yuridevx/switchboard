@@ -263,6 +263,32 @@ describe("движок Codex: вопросы человеку", () => {
   });
 });
 
+describe("движок Codex: вызов инструмента сервера", () => {
+  // чьё: факт пробы 16 дек. 2026 в коробке на Codex 0.177.4 — о вызове инструмента сервера Codex спрашивает формой сервера с пометкой
+  // codex_approval_kind: mcp_tool_call и в режиме «разрешено всё»: без ответа сессия стояла «ждёт»
+  it("вопрос Codex о вызове инструмента сервера: «разрешено всё» — «да» сразу, человеку вопроса нет; режим ask — вопрос человеку с именем инструмента и входом", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("напиши соседу", 1);
+    expect(await cx.askMcp("fleet", "message", { to: "peer@laptop", text: "привет" })).toEqual({ action: "accept", content: {} });
+    expect([s.state, row()?.ask ?? null]).toEqual(["busy", null]);
+    cx.end();
+    await until(() => s.state === "idle", "ход кончился");
+    await st!.stop();
+    await fleet();
+    const asking = (await st!.open("site", { ...CHATGPT, mode: "ask" })).s;
+    const cy = st!.codex(CS);
+    await say("напиши соседу", 1);
+    const asked = cy.askMcp("fleet", "message", { to: "peer@laptop", text: "привет" });
+    await until(() => row()?.ask?.kind === "permission", "вопрос человеку");
+    expect(row().ask).toMatchObject({ kind: "permission", tool: "mcp__fleet__message" });
+    expect(asking.state).toBe("waiting");
+    expect((await st!.request("answer", { to: CS, ask: row().ask.id, answer: { action: "deny", message: "не надо" } }, PULT)).ok).toBe(true);
+    expect(await asked).toEqual({ action: "decline" });
+  });
+});
+
 describe("движок Codex: точки хода хуками Codex", () => {
   // чьё: факт пробы 15 дек. — хуки Codex под app-server: события и ответы в форме хуков Claude Code; ввод посреди хода зовёт UserPromptSubmit повторно
   it("запуск пишет хуки Codex в папку данных; первое начало хода — тексты fresh и turn, следующий ход — только turn, повтор события того же хода — ничего; запрет инструмента — deny с причиной; конец хода — block со словами модуля", async () => {
