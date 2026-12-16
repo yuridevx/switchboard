@@ -650,11 +650,63 @@ describe("движок Codex: действия над разговором", () 
     expect(await call("sideQuestion", ["что дальше?"])).toMatchObject({ ok: true, result: { text: "дальше — тесты" } });
     expect(cx.of("thread/sample")).toEqual([{ threadId: cx.sid, expectedTurnId: cx.mem(cx.sid)[0]!.id, prompt: "что дальше?" }]);
     expect([st!.talk().length, cx.turns.length]).toEqual([records, 1]);
-    for (const [method, word] of [["reload", "сообщением памяти"], ["commands", "списка команд нет"], ["taskStop", "фоновых работ"], ["mcpReconnect", "при открытии треда"]] as const) {
+    for (const [method, word] of [["reload", "сообщением памяти"], ["commands", "списка команд нет"], ["tasks", "уводит сама модель"], ["mcpReconnect", "при открытии треда"]] as const) {
       const r = await call(method, ["x"]);
       expect(r).toMatchObject({ ok: false, error: "not_supported" });
       expect(String((r as { why?: string }).why)).toContain(word);
     }
+  });
+
+  // чьё: дизайн «Паритет харнесов», ячейка «Фоновые задачи · Codex»; факт — проба 16 дек. 2026, Codex 0.177.4: команда жива после конца хода,
+  // её конец — элементом команды, остановка — thread/backgroundTerminals/terminate по номеру процесса из списка
+  it("фоновая команда Codex — работа флота: идёт после конца хода, вывод — действием по её номеру, «стоп» кончает её у Codex; итог вызова — одной записью, вызов — одной", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    const call = (method: string, args?: unknown) => st!.request("session.call", { to: CS, method, ...(args !== undefined ? { args } : {}) }, PULT);
+    const lives: Array<Record<string, unknown>> = [];
+    st!.kernel.sessions.get(CS)!.tell = ((tell) => function (this: unknown, l: Record<string, unknown>) { if (l.t === "task") lives.push(l); return tell.call(this, l as never); })(s.tell) as typeof s.tell;
+    await say("подними сервер", 1);
+    cx.run("c1", "npm run dev");
+    await until(() => s.rec.tasks?.length === 1, "команда — идущая работа");
+    cx.printed("c1", "ready\n");
+    cx.say("сервер поднят");
+    cx.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился, команда идёт");
+    expect(lives).toMatchObject([{ t: "task", id: "c1", call: "c1", title: "npm run dev", bg: false }, { t: "task", id: "c1", bg: true }]);
+    expect([s.rec.tasks, st!.talk().map((r) => r.kind)]).toEqual([["c1"], ["in", "out", "out", "end"]]);
+    expect(await call("taskOutput", ["c1"])).toMatchObject({ ok: true, result: { text: "ready\n", total: 6 } });
+    expect(await call("taskStop", ["нет такой"])).toMatchObject({ ok: false, error: "not_found" });
+    expect(await call("taskStop", ["c1"])).toMatchObject({ ok: true });
+    expect(cx.of("thread/backgroundTerminals/terminate")).toEqual([{ threadId: cx.sid, processId: "p-c1" }]);
+    await until(() => !s.rec.tasks, "работа кончена");
+    expect(lives.at(-1)).toMatchObject({ t: "task", id: "c1", end: "stopped" });
+    const got = st!.talk();
+    expect(got.map((r) => r.kind)).toEqual(["in", "out", "out", "end", "tool"]);
+    expect(got.filter((r) => r.kind === "out" && r.parts.some((p) => p.t === "call" && p.id === "c1"))).toHaveLength(1);
+    expect(got.at(-1)).toMatchObject({ kind: "tool", id: "c1", text: "ready\n", error: true });
+    expect(await call("taskOutput", ["c1"])).toMatchObject({ ok: false, error: "not_found" });
+  });
+
+  // чьё: закреплённая секция «Обновление флота процесс не трогает» — то, что Host помнит о живом процессе, новая сборка читает у прежней
+  it("подмена Host при идущей фоновой команде Codex: её конец новый Host пишет итогом без второго вызова, работа кончена", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("подними сервер", 1);
+    cx.run("c1", "npm run dev");
+    cx.say("сервер поднят");
+    cx.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился, команда идёт");
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach", "подключение к процессу Codex");
+    expect(again.rec.tasks).toEqual(["c1"]);
+    cx.ran("c1", "npm run dev", "bye\n");
+    await until(() => !again.rec.tasks, "работа кончена");
+    const got = st!.talk();
+    expect(got.map((r) => r.kind)).toEqual(["in", "out", "out", "end", "tool"]);
+    expect(got.filter((r) => r.kind === "out" && r.parts.some((p) => p.t === "call" && p.id === "c1"))).toHaveLength(1);
   });
 
   // чьё: дизайн «Паритет харнесов», кусок 7 — усилие мысли и режим разрешений Codex берёт живому треду, со следующего хода

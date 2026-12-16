@@ -61,10 +61,12 @@ export const newTag = () => crypto.randomBytes(3).toString("hex");
  *  late — ответ харнеса на вызов инструмента сервера, чьи инструменты до него ещё не дошли. agy ждёт серверы при открытии разговора не дольше 5 с
  *  и открывает его без них; инструменты доходят после, сам он об этом не сообщает (опыт 4 дек. 2026, agy 1.5.23: ответ сервера на tools/list
  *  позже 5 с — «unknown tool» на первом ходе, тот же вызов после ответа сервера исполнен). Claude Code ждёт серверы до первого хода сам.
+ *  background — команда, которая идёт дальше хода; у харнеса без фоновых команд её нет.
  *  У agy команда ждёт конца сама (WaitMsBeforeAsync — час: раньше она в фон не уходит), у инструмента сервера обязательна подпись toolSummary. */
 export const HARNESS = {
   claude: {
     command: (command) => tool("Bash", { command }),
+    background: (command) => tool("Bash", { command, run_in_background: true }),
     write: (path, content) => tool("Write", { file_path: path, content }),
     read: (path) => tool("Read", { file_path: path }),
     search: (query, path) => tool("Grep", { pattern: query, path }),
@@ -89,6 +91,8 @@ export const HARNESS = {
 // командами — род действия движок берёт из разбора команды самим Codex; инструменты сервера — mcp__<сервер>__<имя>
 HARNESS.codex = {
   command: (command) => tool("exec_command", { cmd: command }),
+  // в фон команду уводит срок ожидания вызова: модель получает ответ через секунду, команда идёт дальше
+  background: (command) => tool("exec_command", { cmd: command, yield_time_ms: 1000 }),
   write: (path, content) => tool("apply_patch", { input: `*** Begin Patch\n*** Add File: ${path}\n+${content}\n*** End Patch\n` }),
   read: (path) => tool("exec_command", { cmd: `cat ${path}` }),
   search: (query, path) => tool("exec_command", { cmd: `rg -n "${query}" ${path}` }),
