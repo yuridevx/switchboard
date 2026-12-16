@@ -1207,6 +1207,11 @@ export class Session {
     await this.when(() => !this.rec.after && !this.building && (!this.run || (this.run.ready && !this.run.closing)), AFTER_MS + MOVE_MS);
   }
 
+  /** Ход начался — сессия занята; не начался за ступень — false. */
+  began(): Promise<boolean> {
+    return this.when(() => isBusy(this.state), STEP_MS);
+  }
+
   /** Операция «после хода»: в запись сессии; свободная сессия исполняет её сразу. */
   later(op: Omit<After, "at">): void {
     this.post({ t: "defer", op: { ...op, at: this.k.clock.now() } });

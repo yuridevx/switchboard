@@ -228,6 +228,46 @@ describe("смена на лету", () => {
   });
 });
 
+describe("смена на меньшее окно", () => {
+  /** Ответ модели с размером разговора — как его называет Claude. */
+  const sized = (size: number) => ({ type: "assistant", uuid: `a-${size}-${Math.random()}`, parent_tool_use_id: null, message: { model: FABLE, content: [{ type: "text", text: "готово" }], usage: { input_tokens: 2, cache_read_input_tokens: size - 2, cache_creation_input_tokens: 0 } } });
+  const boundary = { type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 300_000, post_tokens: 9_000 } };
+  const compacts = () => st!.proc(CS).inputs.filter((i) => i.message.content === "/compact").length;
+
+  // чьё: слово владельца 13 дек. — «Смена модели при меньшем контексте должна сначала тригерить компакт»; 16 дек. — «Сжатие перед сменой да»
+  it("разговор 300 К, новая модель с окном 200 К: сначала «/compact» прежней модели, документ и пара прежние; после отметки сжатия модель сменена командой", async () => {
+    await fleet();
+    const { s, q } = await st!.open("site", { key: "claude", model: FABLE });
+    await st!.turn(CS, [sized(300_000)]);
+    const asked = update({ model: HAIKU });
+    await until(() => compacts() === 1, "/compact во вводе");
+    expect([s.rec.spec.model, swaps(q), snapped()?.model]).toEqual([FABLE, [], FABLE]);
+    await st!.turn(CS, [boundary], "");
+    expect(await asked).toMatchObject({ ok: true, result: { now: [], later: ["model"] } });
+    await until(() => s.rec.spec.model === HAIKU && swaps(q).length === 1, "модель сменена после сжатия");
+    expect([swaps(q), snapped()?.model, compacts(), row().later]).toEqual([[HAIKU], HAIKU, 1, undefined]);
+    expect(journal("model_switch")).toMatchObject([{ callsign: CS, to: `claude/${HAIKU}` }]);
+  });
+
+  // чьё: то же слово; устав — «система ловит, агент чинит»: сжатие не помогло — отказ словами в журнале, второго сжатия нет
+  it("ход идёт: смена ждёт его конца, затем сжатие; сжатие отметки не дало — модель прежняя, причина в журнале, второй раз разговор не сжимается", async () => {
+    await fleet();
+    const { s, q } = await st!.open("site", { key: "claude", model: FABLE });
+    await st!.turn(CS, [sized(300_000)]);
+    await busy(s);
+    expect(await update({ model: HAIKU })).toMatchObject({ ok: true, result: { now: [], later: ["model"] } });
+    expect([compacts(), s.rec.spec.model, row().later]).toEqual([0, FABLE, ["model"]]);
+    // ход кончился: отложенная правка пришла к свободной сессии — во ввод ушло сжатие
+    await st!.turn(CS, []);
+    await until(() => compacts() === 1, "/compact во вводе");
+    await st!.turn(CS, [], "");
+    await until(() => journal("harness_move").length === 1, "отказ в журнале");
+    expect(journal("harness_move")[0]).toMatchObject({ level: "error", word: "too_long" });
+    expect(String(journal("harness_move")[0].why)).toContain("разговор — 300 К токенов, окно модели claude-haiku-4-5 — 200 К");
+    expect([s.rec.spec.model, swaps(q), compacts(), row().later]).toEqual([FABLE, [], 1, undefined]);
+  });
+});
+
 describe("смена и посредник", () => {
   // чьё: дизайн «посредник — часть машины», блок «канал»: перемена считается законченной только после ответа посредника на снимок
   it("смена модели не завершена до ответа на снимок: живой процесс команды не получил, запрос ждёт; ответ пришёл — команда ушла, смена принята", async () => {

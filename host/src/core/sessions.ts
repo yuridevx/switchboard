@@ -114,10 +114,10 @@ export function coreModule(k: Kernel): CoreModule {
   /** Отложенная операция сессии сработала: ход кончился (или процесса больше нет). */
   const after = (s: Session, op: After): void => {
     if (op.op === "remove") return void quiet(remove(s, { from: op.by ?? `@${k.machine}`, log: k.log }).catch((e: unknown) => k.log.warn("remove_after", { callsign: s.callsign, why: (e as Error).message })));
-    // перевод на другой харнес — та же правка документа, теперь у свободной сессии
+    // перевод на другой харнес и смена модели, ждавшая сжатия, — та же правка документа, теперь у свободной сессии
     const ctx: Ctx = { from: op.by ?? `@${k.machine}`, trace: op.trace, log: k.log.with({ module: self.name, trace: op.trace }), signal: new AbortController().signal };
-    quiet(Promise.resolve().then(() => self.requests!["session.update"]!({ to: s.callsign, patch: op.patch, pair: op.pair }, ctx))
-      .catch((e: unknown) => k.log.error("harness_move", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why: `${s.callsign}: перевод на ${op.patch?.key} не состоялся — ${(e as Refusal).why ?? (e as Error).message}` })));
+    quiet(Promise.resolve().then(() => self.requests!["session.update"]!({ to: s.callsign, patch: op.patch, pair: op.pair, ...(op.squeezed ? { squeezed: true } : {}) }, ctx))
+      .catch((e: unknown) => k.log.error("harness_move", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why: `${s.callsign}: ${op.patch?.key ? `перевод на ${op.patch.key}` : `смена модели на ${op.patch?.model}`} не состоялась после хода — ${(e as Refusal).why ?? (e as Error).message}` })));
   };
 
   /** Номер сообщения харнеса, которым кончается память копии «до записи upto»: запись после неё — входящее, память берётся до него.
@@ -176,7 +176,7 @@ export function coreModule(k: Kernel): CoreModule {
 
   /** Правка документа сессии. Порядок: проверка у хозяев ключей → запись документа одной строкой → согласие хозяев (applied) → и только после
    *  него настройки живому процессу и снятие ведомого. Отказ хозяина возвращает документ одной записью; процесс, заголовок и пара при этом не тронуты. */
-  async function update({ to, patch: given, pair }: { to: string; patch: SpecEdit; pair?: boolean }, ctx: Ctx) {
+  async function update({ to, patch: given, pair, squeezed }: { to: string; patch: SpecEdit; pair?: boolean; /** правка уже ждала сжатия: её ставит только отложенная операция */ squeezed?: boolean }, ctx: Ctx) {
     const s = session(to);
     const view = s.facade(self);
     // null — снять поле: в документ null не идёт, ключ из него уходит
@@ -245,6 +245,16 @@ export function coreModule(k: Kernel): CoreModule {
       const back = () => (Object.assign(s.rec, before), void quiet(k.snapshot()), void (moved && quiet(s.unsay(history))));
       if (moved) await s.renew(ctx.from, back).catch(() => {});
       else s.edit(back);
+      // разговор живой сессии не входит в окно новой модели (отказ хозяина пары): сначала сжатие прежней моделью, правка — после него.
+      // Документ до тех пор прежний. Идёт ход — правка ждёт его конца и приходит сюда снова, к свободной сессии; сжатие просят один раз
+      if (!moved && alive && !squeezed && e instanceof Refusal && e.word === "too_long") {
+        const wait = (o: { squeezed?: boolean }) => (s.later({ op: "move", by: ctx.from, patch: given, ...(pair ? { pair } : {}), keys, ...(ctx.trace ? { trace: ctx.trace } : {}), ...o }), { now: [], later: keys });
+        if (midTurn(s)) return wait({});
+        await s.act("compact", ["now"]).catch((no: unknown) => { throw new Refusal("too_long", `${e.why}; сжать разговор не вышло — ${(no as Refusal).why ?? (no as Error).message}`); });
+        if (!(await s.began())) throw new Refusal("too_long", `${e.why}; сжатие разговора не началось`);
+        ctx.log.info("update_squeeze", { callsign: to, keys, why: `${e.why}: сначала сжатие, правка — после него` });
+        return wait({ squeezed: true });
+      }
       throw e;
     }
     // режим и настройки живой сессии применяет её движок: сразу или — чего харнес не умеет на ходу — с новым процессом
