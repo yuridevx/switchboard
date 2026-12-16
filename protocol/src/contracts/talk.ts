@@ -125,12 +125,12 @@ export const TALK_FILE = /^talk-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
 /** Разговор в каталоге истории: чей, на какой машине, когда последняя запись и сколько их; title — первое входящее;
  *  hit — где нашлось слово: место записи и строка вокруг него. */
-export const TalkHit = z.object({ talk: z.string(), session: z.string(), machine: z.string(), last: z.number(), records: z.number(), title: z.string().optional(), hit: z.object({ seq: z.number(), text: z.string() }).optional() });
+export const TalkHit = z.object({ talk: z.string(), session: z.string(), machine: z.string(), last: z.number(), records: z.number(), title: z.string().optional(), hit: z.object({ seq: z.number(), text: z.string(), /** слово найдено только в размышлении модели: text — строка из него */ think: z.literal(true).optional() }).optional() });
 export type TalkHit = z.infer<typeof TalkHit>;
 /** Каталог разговоров флота и поиск слов по ним — из истории в ClickHouse; новые первыми. Человек видит разговоры машин, до которых достаёт. */
 export const talkFind = request("talk.find", {
   owner: "analytics", target: "service",
-  tool: "Разговоры сессий флота из истории: каталог, новые первыми, и поиск слов по ним. q — слова: у найденного разговора hit называет место записи и строку вокруг слова; session — позывной; project — проект. Разговор читает session_history.", example: { q: "кодовое слово" }, reads: true,
+  tool: "Разговоры сессий флота из истории: каталог, новые первыми, и поиск слов по ним. q — слова: ищутся в тексте записей и в размышлениях моделей; у найденного разговора hit называет место записи и строку вокруг слова (think: true — слово только в размышлении); session — позывной; project — проект. Разговор читает session_history.", example: { q: "кодовое слово" }, reads: true,
   input: z.object({ q: z.string().optional(), session: z.string().optional(), project: z.string().optional(), limit: z.number().optional() }),
   output: z.object({ talks: z.array(TalkHit) }),
 });

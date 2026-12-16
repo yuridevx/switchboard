@@ -5,7 +5,10 @@
 // Части (SB2_PART): turn — ход, инструменты, расход; input — ввод посреди хода; ask — разрешения; life — жизнь процесса;
 // points — точки хода модулей (идёт во флоте в коробке: проект с уставом документов — её);
 // acts — действия над разговором: шаг на действие договора — оно исполнено либо харнес отказал со словами причины из записи своего движка
-// (идёт во флоте в коробке: память проекта — её репозиторий кусочков).
+// (идёт во флоте в коробке: память проекта — её репозиторий кусочков);
+// video — видео из файлов сообщения: файл дошёл до папки сессии, настоящая модель ответила по его содержимому (идёт на живом флоте:
+// двойник модели видео не смотрит).
+import fs from "node:fs";
 import { CALL_REPLY, fleetTool } from "@sb/protocol";
 import { FOLDER as DOCS_FOLDER, KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
 import { MEMORY, REPO } from "../box/github.mjs";
@@ -21,7 +24,7 @@ const counted = (records) => records.filter((r) => r.kind === "out" && r.usage);
 
 await check(async (t) => {
   const { tag, machine } = t;
-  const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life"), partPoints = t.only("points"), partActs = t.only("acts");
+  const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life"), partPoints = t.only("points"), partActs = t.only("acts"), partVideo = t.only("video");
 
   /* ===== ход, инструменты, расход ===== */
   let s, sdk;
@@ -420,5 +423,22 @@ await check(async (t) => {
     const end = all.slice(at + 1).find((r) => r.kind === "end");
     if (at < 0 || end?.stop !== "interrupted") throw new Failed(`конец остановленного хода: ${short(end ?? "записи конца хода нет")}`);
     return `конец хода на месте ${end.seq} — «прерван»`;
+  });
+
+  /* ===== видео из файлов сообщения ===== */
+  // Ролик проверки (tools/fleet/fixtures/clip.mp4, 6 с): три сцены по 2 с — жёлтая с двумя белыми квадратами, фиолетовая с четырьмя,
+  // голубая с одним. Ответ «241» не выводится ни из имени файла, ни из вопроса: назвать его может только модель, которая видео посмотрела.
+  // Названное исключение правила живых проверок: шаг идёт только на флоте и читает слова настоящей модели — как метку
+  if (!t.lacks("mind")) await partVideo("видео: файл сообщения дошёл до папки сессии, модель ответила по его содержимому", async () => {
+    const bytes = fs.readFileSync(new URL("./fixtures/clip.mp4", import.meta.url));
+    const v = await t.session({ name: "eng-vid" });
+    const file = await t.put("clip.mp4", bytes);
+    const reply = await v.turn("Посмотри видео uploads/clip.mp4. В нём три сцены подряд, в каждой — белые квадраты на цветном фоне. Ответь одним числом из трёх цифр: сколько квадратов в первой, второй и третьей сцене, цифры слитно. Посмотреть видео не можешь — ответь словом «не вижу» и назови, что вернул инструмент; не угадывай.", { files: [file] });
+    // загрузка: в папке сессии лежит тот же файл — по размеру глазами машины
+    const size = await t.node(machine, `const p=${JSON.stringify(v.cwd + "/uploads/clip.mp4")};process.stdout.write(String(fs.existsSync(p)?fs.statSync(p).size:-1))`);
+    if (Number(size) !== bytes.length) throw new Failed(`файл в папке сессии: ${size} байт, отправлено ${bytes.length}`);
+    // обработка: число квадратов по сценам
+    if (reply.end.stop !== "done" || !reply.has("241")) throw new Failed(`видео не разобрано: ${reply.quote}`);
+    return `файл ${size} байт в папке сессии · сцены названы верно`;
   });
 });
