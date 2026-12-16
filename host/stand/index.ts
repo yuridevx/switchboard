@@ -12,6 +12,7 @@ import { Kernel, launchPrint, StartError } from "../src/core/kernel.ts";
 import type { Session } from "../src/core/session.ts";
 import { Disk, type CoreRecord } from "../src/core/store.ts";
 import { AGY_BIN, type AgyUsage } from "./agy.ts";
+import { CODEX_BIN, FakeCodex } from "./codex.ts";
 import { FakeClock } from "./clock.ts";
 import { FakeAgy, FakeHolders, serialOf, type FakeProc, type PointAnswer } from "./holders.ts";
 import { PINNED } from "./pinned.ts";
@@ -21,7 +22,7 @@ export { probe, type Says } from "./probe.ts";
 
 /** Пропуск машины стенда: до процессов сессий он доходить не должен. */
 export const MACHINE_PASS = "home:k00001:0123456789abcdef0123";
-export { AGY_BIN, FakeAgy, FakeClock, FakeHolders, FakeSdk, memoryDir, SDK_REPLIES, PINNED, StartError, signal, until };
+export { AGY_BIN, CODEX_BIN, FakeAgy, FakeCodex, FakeClock, FakeHolders, FakeSdk, memoryDir, SDK_REPLIES, PINNED, StartError, signal, until };
 export type { AgyUsage, FakeProc, FakeQuery, PointAnswer };
 
 /** Отпечаток запуска сессии прежнего Host на стенде без модулей с вкладом в запуск: с ним запись сессии стенда совпадает с тем, что соберёт новый. */
@@ -264,6 +265,8 @@ export type StandOptions = {
   sdkVersion?: string;
   /** файл agy на машине; по умолчанию — файл стенда */
   agy?: () => string | undefined;
+  /** файл codex на машине; по умолчанию — файл стенда */
+  codex?: () => string | undefined;
   /** стартовать сразу; по умолчанию да */
   start?: boolean;
 };
@@ -296,6 +299,8 @@ export type Stand = {
   proc(callsign: string): FakeProc;
   /** нынешний процесс agy сессии */
   agy(callsign: string): FakeAgy;
+  /** нынешний процесс Codex сессии */
+  codex(callsign: string): FakeCodex;
   /** Барьер ввода: метка тем же путём, что ввод сессии, — очередь ядра, SDK, процесс; пришла — всё, что ядро отдало процессу до неё, у процесса. */
   settle(callsign: string): Promise<void>;
   /** ход: занята → события → итог → свободна */
@@ -379,7 +384,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
   const pairStub: Module = { name: "stand-pair", spec: Object.fromEntries(free.map((k) => [k, () => {}])), compose: (s) => (s.spec.model ? { model: s.spec.model } : {}), proxied: (s) => ({ pair: { key: s.spec.key ?? "claude", model: s.spec.model ?? "stand-model", protocol: "claude" } }) };
   const kernel = new Kernel({
     home, machine, fleet: "home", base: "https://fleet.test", key: MACHINE_PASS, door: join(home, "door.json"), dial: proxy.dial, build: 1, sdkVersion: sdk.version,
-    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), holders: api, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
+    modules: given.some((m) => m.spec?.model) ? given : [...given, pairStub], sdk: sdk as never, agy: o.agy ?? (() => AGY_BIN), codex: o.codex ?? (() => CODEX_BIN), holders: api, connect: (c) => (linked = true, link.connect(c)), transport: services, clock, exit: (c) => void exits.push(c),
     ready: (line) => void said.push({ line, linked, procs: [...holders.procs.keys()] }),
   });
   // строка журнала Host — тоже событие на границе ядра: по ней ждут то, что модуль делает вне очереди ядра (git, диск)
@@ -429,6 +434,7 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
     },
     proc: (callsign) => holders.procs.get(callsign)!,
     agy: (callsign) => holders.agys.get(callsign)!,
+    codex: (callsign) => holders.codexes.get(callsign)!,
     async settle(callsign) {
       const id = newId("m");
       kernel.sessions.get(callsign)!.input("", { mark: id } as never);

@@ -240,6 +240,13 @@ export function codexEngine(a: CodexOpts): Engine {
         }
         return records;
       }
+      /** Просьба прервать идущий ход уходит Codex один раз — когда его номер известен: до ответа на запрос хода его ещё нет. */
+      let stopped = "";
+      const stop = () => {
+        if (!interrupted || !turnId || stopped === turnId) return;
+        stopped = turnId;
+        conn.note("turn/interrupt", { threadId: sid, turnId });
+      };
       const keep = (): Kept => ({ v: 1, turn: turnId ?? null });
       /** Конец хода: остаток ответа и запись конца. */
       function finish(stop: "done" | "interrupted" | "error", why?: string): void {
@@ -282,7 +289,7 @@ export function codexEngine(a: CodexOpts): Engine {
           if (method === "turn/started") {
             turnId = String(p.turn?.id ?? turnId ?? "");
             known();
-            if (interrupted) conn.note("turn/interrupt", { threadId: sid, turnId });
+            stop();
             emit({ keep: keep() });
           } else if (method === "item/agentMessage/delta") emit({ live: chunk("text", String(p.delta ?? ""), p.itemId) });
           else if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") emit({ live: chunk("think", String(p.delta ?? ""), p.itemId) });
@@ -373,7 +380,7 @@ export function codexEngine(a: CodexOpts): Engine {
           done: (r) => {
             turnId ??= r?.turn?.id ? String(r.turn.id) : undefined;
             known();
-            if (interrupted && turnId) conn.note("turn/interrupt", { threadId: sid, turnId });
+            stop();
           },
           fail: (e) => finish("error", e.message),
         }, m.id);
@@ -403,9 +410,10 @@ export function codexEngine(a: CodexOpts): Engine {
       })();
 
       const interrupt = async () => {
-        if (!busy) return;
+        // повторная просьба о том же ходе Codex не шлётся
+        if (!busy || interrupted) return;
         interrupted = true;
-        if (turnId) conn.note("turn/interrupt", { threadId: sid, turnId });
+        stop();
       };
       const wire: Wire & { hook: Hook } = {
         steps: (async function* () {

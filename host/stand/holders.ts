@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import net from "node:net";
 import { seen, type HoldFile, type HoldSeen, type HolderApi } from "../src/core/holders.ts";
 import { AGY_BIN, FakeAgy } from "./agy.ts";
+import { CODEX_BIN, FakeCodex } from "./codex.ts";
 import { FakeHeld } from "./held.ts";
 import { unknownKind } from "./pinned.ts";
 import { shape, type Scenario } from "./recorded.ts";
@@ -178,6 +179,8 @@ export class FakeHolders implements HolderApi {
   procs = new Map<string, FakeProc>();
   /** поддельные процессы agy по позывным */
   agys = new Map<string, FakeAgy>();
+  /** поддельные процессы Codex по позывным */
+  codexes = new Map<string, FakeCodex>();
   /** подключения и кадры Host: attach, close_input, kill */
   ops: Array<Record<string, unknown>> = [];
   /** запуски держателей */
@@ -214,14 +217,14 @@ export class FakeHolders implements HolderApi {
 
   /** Рычаг «обрыв Host» с этого момента: все держатели перестают слышать нынешних хозяев. */
   cut(): void {
-    for (const p of [...this.procs.values(), ...this.agys.values()]) p.cut();
+    for (const p of [...this.procs.values(), ...this.agys.values(), ...this.codexes.values()]) p.cut();
   }
 
   /** Рычаг «перезагрузка»: процессов и держателей больше нет — без выхода и прощания; их записи остались: у держателя по договору —
    *  с меткой прежней загрузки, у прежнего — как есть. Метка загрузки новая. На порту первой записи слушает чужой слушатель стенда:
    *  кто придёт к нему по старой записи, найдёт не держатель. */
   async reboot(): Promise<void> {
-    const gone = [...this.procs.values(), ...this.agys.values()];
+    const gone = [...this.procs.values(), ...this.agys.values(), ...this.codexes.values()];
     for (const p of gone) {
       this.dead.set(String(p.file.id), p.file);
       p.alive = false;
@@ -229,6 +232,7 @@ export class FakeHolders implements HolderApi {
     }
     this.procs.clear();
     this.agys.clear();
+    this.codexes.clear();
     this.boot = `boot-${++this.boots}`;
     const port = gone[0]?.port;
     if (port !== undefined) {
@@ -267,6 +271,12 @@ export class FakeHolders implements HolderApi {
       signal();
       return a.file as HoldFile;
     }
+    if (s.command === CODEX_BIN) {
+      const c = await new FakeCodex(this, id, ++this.pids, { ...s, serial: s.id }).listen();
+      this.codexes.set(id, c);
+      signal();
+      return c.file as HoldFile;
+    }
     const p = await new FakeProc(this, id, ++this.pids, { ...s, serial: s.id }).listen();
     if (this.failInitNext > 0) {
       this.failInitNext--;
@@ -279,7 +289,7 @@ export class FakeHolders implements HolderApi {
 
   /** Записи procs/, как они лежат на диске: живых держателей и тех, кого сняла перезагрузка. */
   files(): Array<Record<string, unknown>> {
-    return [...[...this.procs.values(), ...this.agys.values()].map((p) => p.file), ...this.dead.values()];
+    return [...[...this.procs.values(), ...this.agys.values(), ...this.codexes.values()].map((p) => p.file), ...this.dead.values()];
   }
 
   /** Записи procs/ глазами Host: сверены с договором и нынешней загрузкой тем же правилом, что у настоящих. */
@@ -291,6 +301,7 @@ export class FakeHolders implements HolderApi {
   gone(p: FakeHeld): void {
     // под тем же позывным уже мог встать новый процесс: уходит только сам вышедший
     if (this.agys.get(p.id) === p) this.agys.delete(p.id);
+    else if (this.codexes.get(p.id) === p) this.codexes.delete(p.id);
     else if (this.procs.get(p.id) === p) this.procs.delete(p.id);
   }
 
@@ -302,7 +313,7 @@ export class FakeHolders implements HolderApi {
   }
 
   async close(): Promise<void> {
-    for (const p of [...this.procs.values(), ...this.agys.values()]) await p.close();
+    for (const p of [...this.procs.values(), ...this.agys.values(), ...this.codexes.values()]) await p.close();
     const x = this.stranger;
     this.stranger = null;
     if (x) {
