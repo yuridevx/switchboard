@@ -222,7 +222,7 @@ export function make(): Module {
           else
             // смену не ждём: разговору больше окна новой модели сначала нужно сжатие — побудка встаёт во ввод сразу
             void host.call(sessionUpdate, { to: cs, patch: { key: want.key, model: want.model } }, { from: cs, trace: ctx.trace }).then(
-              (r) => host.log.info("work", { callsign: cs, kind: r.later.includes("model") ? "model_later" : "model_set", why: `модель роли: ${was} → ${want.model}${r.later.includes("model") ? " — после хода" : ""}` }),
+              (r) => host.log.info("work", { callsign: cs, kind: r.later.includes("model") ? "model_later" : "model_set", why: `модель роли: ${was} → ${want.model}${r.later.includes("model") ? " — отложена" : ""}` }),
               (e: unknown) => host.log.warn("work", { callsign: cs, kind: "model_kept", word: (e as Refusal).word ?? "failed", why: `модель роли ${want.model} не поставлена — ${(e as Error).message}` }),
             );
         }
