@@ -81,7 +81,7 @@ const TABLE: Record<SessionState, Partial<Record<Ev["t"], Handler>>> = {
   waiting: LIVE,
   stopping: { ...ANY, ...PROC, ready: "ready", unready: "unready" },
 };
-/** Отложенная операция у сессии одна: старшая вытесняет младшую. */
+/** Отложенная операция у сессии одна: старшая вытесняет младшую. Просьбу о перезапуске перевод не теряет: несёт её с собой. */
 const RANK: Record<After["op"], number> = { restart: 1, move: 2, remove: 3 };
 
 const words = (x: Exit) => `код ${x.code}${x.signal ? `, сигнал ${x.signal}` : ""}${x.stderr ? `: ${x.stderr}` : ""}`;
@@ -287,7 +287,7 @@ export class Session {
     // ведущий пары — тот, у кого эта сессия записана ведомым
     const lead = [...this.k.sessions.values()].find((x) => x.rec.spec.wing === callsign)?.callsign;
     // что ждёт нового процесса: ключи правок и подмены Host; просьба о перезапуске, пока она ждёт тишины
-    const later = [...(this.rec.after?.keys ?? []), ...(this.rec.waits ?? []), ...(this.rec.after?.op === "restart" ? [WAITS.restart] : [])];
+    const later = [...(this.rec.after?.keys ?? []), ...(this.rec.waits ?? []), ...(this.rec.after?.op === "restart" || this.rec.after?.restart ? [WAITS.restart] : [])];
     // чего харнес не умеет — из записи движка; перезапуск до движка не доходит: его ведёт ядро
     const unable = Object.entries(this.engine.able.acts).filter(([method, can]) => can !== true && method in CALL_REPLY && method !== "restart");
     return {
@@ -445,7 +445,10 @@ export class Session {
       const keys = [...new Set([...(was?.keys ?? []), ...(op.keys ?? [])])];
       // старшая вытесняет младшую; перезапуск к перезапуску — тот же, срок считается от первого
       const top = was && (RANK[was.op] > RANK[op.op] || (was.op === "restart" && op.op === "restart")) ? was : op;
-      this.rec.after = { ...top, ...(keys.length ? { keys } : {}) };
+      const low = top === was ? op : was;
+      // перезапуск, встретившийся с переводом, идёт следом за ним: смена модели на лету процесс не меняет
+      const restart = top.op === "move" ? (top.restart ?? (low?.op === "restart" ? { ...(low.by ? { by: low.by } : {}) } : low?.restart)) : undefined;
+      this.rec.after = { ...top, ...(keys.length ? { keys } : {}), ...(restart ? { restart } : {}) };
       this.save();
       this.sync();
       this.arm("after", this.rec.after.at + AFTER_MS - this.k.clock.now(), { t: "late", n: 0, what: "after" });

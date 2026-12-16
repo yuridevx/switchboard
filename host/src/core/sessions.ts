@@ -116,7 +116,14 @@ export function coreModule(k: Kernel): CoreModule {
     if (op.op === "remove") return void quiet(remove(s, { from: op.by ?? `@${k.machine}`, log: k.log }).catch((e: unknown) => k.log.warn("remove_after", { callsign: s.callsign, why: (e as Error).message })));
     // перевод на другой харнес и смена модели, ждавшая сжатия, — та же правка документа, теперь у свободной сессии
     const ctx: Ctx = { from: op.by ?? `@${k.machine}`, trace: op.trace, log: k.log.with({ module: self.name, trace: op.trace }), signal: new AbortController().signal };
-    quiet(Promise.resolve().then(() => self.requests!["session.update"]!({ to: s.callsign, patch: op.patch, pair: op.pair, ...(op.squeezed ? { squeezed: true } : {}) }, ctx))
+    const was = s.harness;
+    quiet(Promise.resolve().then(() => {
+      // смена ждала сжатия, а процесса больше нет: сжатие не дошло, и окно новой модели проверить нечем — документ прежний
+      if (op.squeezed && (s.state === "stopped" || s.state === "failed")) throw new Refusal("too_long", "процесс остановлен до конца сжатия разговора");
+      return self.requests!["session.update"]!({ to: s.callsign, patch: op.patch, pair: op.pair, ...(op.squeezed ? { squeezed: true } : {}) }, ctx);
+    })
+      // перезапуск, который просили вместе с переводом: перевод на другой харнес уже дал новый процесс, смена на лету — нет
+      .finally(() => void (op.restart && s.harness === was && k.sessions.get(s.callsign) === s && s.later({ op: "restart", ...op.restart })))
       .catch((e: unknown) => k.log.error("harness_move", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why: `${s.callsign}: ${op.patch?.key ? `перевод на ${op.patch.key}` : `смена модели на ${op.patch?.model}`} не состоялась после хода — ${(e as Refusal).why ?? (e as Error).message}` })));
   };
 
