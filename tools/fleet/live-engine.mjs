@@ -71,7 +71,9 @@ await check(async (t) => {
     const by = (kind, fits) => calls.find((c) => c.kind === kind && fits(c.input));
     const mine = (i) => String(i.path).endsWith(`kinds-${tag}.txt`);
     const seen = short(calls.map((c) => `${c.tool} → ${c.kind}`), 200);
-    const edit = by("edit", mine), read = by("read", mine), search = by("search", (i) => i.query === "род " + tag), other = calls.find((c) => fleetTool(c.tool) === "fleet_list");
+    // харнес, который читает и ищет командами оболочки, называет род только у разобранной им команды: иначе это команда со своим входом
+    const shelled = (text) => (H.shell ? calls.find((c) => c.kind === "command" && String(c.input.command).includes(text)) : undefined);
+    const edit = by("edit", mine), read = by("read", mine) ?? shelled(`kinds-${tag}.txt`), search = by("search", (i) => i.query === "род " + tag) ?? shelled("род " + tag), other = calls.find((c) => fleetTool(c.tool) === "fleet_list");
     if (!edit || edit.input.content !== H.written("род " + tag)) throw new Failed(`правка: ${short(edit ?? seen, 400)}`);
     if (!read) throw new Failed(`чтения своего файла нет: ${seen}`);
     if (!search) throw new Failed(`поиска со своим словом нет: ${seen}`);
