@@ -370,6 +370,25 @@ describe("эталоны «Скилы из документов» — экран
     expect(within(other).queryByRole("button", { name: "Теги" })).toBeNull();
   });
 
+  // чьё: слово владельца 16 дек. — «баг не видно и не возможно выбрать теги памяти в юай на примере мастерской слот ген»
+  it("теги сессии проекта-мастерской: словарь — из определения мастерской; кнопка есть, выбор уходит в документ сессии", async () => {
+    page(<Conversation callsign="show@server" />, "/work/show@server");
+    await screen.findByRole("group", { name: "Документ сессии" });
+    // сессия проекта-мастерской «Арена»: открыта запросом — в картине мока таких нет
+    await waitFor(() => apiModule.api.call(sessionOpen, { to: "@server", spec: { name: "arena-coder", cwd: "~/arena", key: "claude", model: "claude-fable-5-2", project: "arena" } }));
+    cleanup();
+    page(<Conversation callsign="arena-coder@server" />, "/work/arena-coder@server");
+    const row = await screen.findByRole("group", { name: "Документ сессии" });
+    const button = await within(row).findByRole("button", { name: "Теги" });
+    const spy = vi.spyOn(apiModule.api, "call");
+    fireEvent.click(button);
+    const box = await waitFor(() => { const el = one('[data-tag="бот"]'); expect(el).toBeTruthy(); return el!; });
+    expect(all("[data-tag]").map((x) => x.dataset.tag)).toEqual(["бот"]);
+    fireEvent.click(box.matches("input") ? box : box.querySelector("input")!);
+    await waitFor(() => expect(called(spy, sessionUpdate)).toEqual([{ to: "arena-coder@server", patch: { tags: ["бот"] } }]));
+    await waitFor(() => expect(within(row).getByRole("button", { name: "Теги" }).getAttribute("data-tags")).toBe("бот"));
+  });
+
   it("теги в форме открытия сессии: у проекта со словарём — группа «Теги», выбранный тег уходит в spec; у проекта без словаря группы нет", async () => {
     // чьё: код — теги из словаря устава выбранного проекта идут в spec.tags запроса session.open
     page(<NewForm />, "/new?machine=laptop&project=bot&cwd=" + encodeURIComponent("~/projects/bot"));
