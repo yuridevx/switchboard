@@ -338,6 +338,33 @@ await check(async (t) => {
     return `отметка сжатия · память заново: записей ${line.records}`;
   });
 
+  // модель с окном меньше разговора есть только у двойника коробки: на живом флоте такой разговор — сотни тысяч токенов.
+  // У Antigravity шага нет: на модели с маленьким окном agy 1.5.31 ход не начинает вовсе — и с запуска, и после смены («maxMessageTokens
+  // must be positive, got 0»: проба в коробке 16 дек., окно 64 тыс. — отказ, 200 тыс. — работает), а разговор больше 200 тыс. токенов
+  // проверка не набирает. Смена на лету между окнами 1 млн и 200 тыс. в обе стороны у него проходит
+  if (t.lacks("mind") && process.env.SB2_HARNESS !== "agy") await partActs("смена на модель с окном меньше разговора: сначала сжатие прежней моделью, потом смена — сессия отвечает", async () => {
+    // разговор заметно больше окна маленькой модели, а после сжатия — меньше: длинный вывод команды уходит со сжатием. Сжатый разговор
+    // больше окна смену не получает — это держит эталон стенда; здесь проверяется путь, которым смена проходит
+    // вывод длиннее 30 тыс. знаков Claude Code убирает в файл: два вывода по 25 тыс.
+    for (const n of [1, 2]) await act.turn(script(H.command(`node -e "process.stdout.write(String(7).repeat(25000))"`), say(`длинный вывод ${n} получен`)));
+    await act.idle();
+    const row = await act.row(), size = row.cache?.size ?? 0, { key, model } = row.spec;
+    const small = (await t.must("keys.models", { name: key })).models.find((m) => m.window && m.window < size);
+    if (!small) throw new Failed(`в каталоге ${key} нет модели с окном меньше разговора (${size} токенов)`);
+    const marks = async () => (await act.records()).filter((r) => r.kind === "mark" && r.what === "compact").length;
+    const before = await marks();
+    const u = await t.must("session.update", { to: act.callsign, patch: { model: small.id } });
+    if (!(u.later ?? []).includes("model")) throw new Failed(`смена на ${small.id} не отложена до сжатия: ${short(u)}`);
+    await t.wait("отметка сжатия в записях разговора", async () => (await marks()) > before);
+    await t.wait(`модель в документе сессии — ${small.id}`, async () => (await act.row())?.spec.model === small.id);
+    const reply = await act.turn(script(H.command("echo 99"), say("после смены")));
+    const out = answerOf(reply.records, H.command("").tool);
+    if (out.refused || !out.text.includes("99")) throw new Failed(`команда хода на ${small.id} не вернула «99»: ${short(out.text)}`);
+    // дальше сьют идёт на прежней модели
+    await t.must("session.update", { to: act.callsign, patch: { model } });
+    return `разговор ${size} токенов, окно ${small.id} — ${small.window} · сжат и переведён · команда хода: ${out.text.trim()}`;
+  });
+
   // вопросы о живом разговоре без аргументов: у каждого — ответ по форме договора либо отказ со словами причины из записи движка
   const ASKS = ["commands", "contextUsage", "mcpStatus", "permissionRules", "hooks", "agents", "status", "tasks"];
   await partActs(`вопросы о разговоре (${ASKS.length}): у каждого действия судьба — ответ по форме договора либо отказ харнеса со словами причины`, async () => {

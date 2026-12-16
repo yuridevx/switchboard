@@ -262,7 +262,8 @@ function replyGemini(res, body) {
 }
 /** Модели каталога подписки ChatGPT у двойника. */
 // имя — настоящей модели подписки: по нему Codex выбирает, как дать модели инструменты, — у gpt-6.3-astra это режим кода
-export const GPT_MODELS = [{ id: "gpt-6.3-astra", window: 272_000 }];
+// вторая — с окном меньше разговора: на неё проверка переводит сессию через сжатие
+export const GPT_MODELS = [{ id: "gpt-6.3-astra", window: 272_000 }, { id: "gpt-6-luna", window: 8000 }];
 const b64u = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
 /** Запросы подписки ChatGPT, как их шлют служба ключей (вход, каталог) и Codex через дверь посредника (вызовы модели — Responses API от
  *  корня бэкенда, служебные запросы); не её запрос — false. Аккаунт двойник узнаёт по токену: в нём refresh-токен входа. */
