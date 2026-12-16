@@ -126,7 +126,8 @@ function reply(res, body, account) {
 function fromResponses(body) {
   const said = (c) => (typeof c === "string" ? c : (c ?? []).map((p) => p.text ?? "").join("\n"));
   const messages = (body.input ?? []).flatMap((it) =>
-    it.type === "message" && (it.role === "user" || it.role === "assistant") ? [{ role: it.role, content: [{ type: "text", text: said(it.content) }] }]
+    // части сообщения — отдельными блоками: вложение, которое Codex несёт в одном сообщении со словами человека, — свой блок контекста
+    it.type === "message" && (it.role === "user" || it.role === "assistant") ? [{ role: it.role, content: typeof it.content === "string" ? [{ type: "text", text: it.content }] : (it.content ?? []).map((p) => ({ type: "text", text: p.text ?? "" })) }]
     // инструмент сервера Codex объявляет в пространстве имён сервера: имя вызова для сценария — <пространство>__<имя>
     : it.type === "function_call" ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, name: it.namespace ? `${it.namespace}__${it.name}` : it.name, input: JSON.parse(it.arguments || "{}") }] }]
     : it.type === "function_call_output" ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: it.call_id, content: said(it.output) }] }]
@@ -158,6 +159,15 @@ function replyResponses(res, body) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "x-request-id": "req_box_" + Date.now().toString(36) });
   const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
   ev("response.created", { response: { id, model: body.model, status: "in_progress" } });
+  // сжатие разговора Codex просит вызовом с элементом compaction_trigger и ждёт ровно один элемент compaction — сводку, которую хранит
+  // вместо прежних ходов (проба 15 дек. 2026, Codex 0.177.4)
+  if ((body.input ?? []).some((it) => it.type === "compaction_trigger")) {
+    const item = { type: "compaction", encrypted_content: "box-compaction" };
+    ev("response.output_item.done", { output_index: 0, item });
+    ev("response.completed", { response: { id, model: body.model, status: "completed", output: [item], usage: { input_tokens: size, output_tokens: 5, total_tokens: size + 5 } } });
+    res.end();
+    return { type: "text", text: "сжатие" };
+  }
   // инструмент свободной формы объявлен видом custom: его вызов — свой элемент с текстом входа
   const free = b.type !== "text" && (body.tools ?? []).some((t) => t.type === "custom" && t.name === b.name);
   const item = b.type === "text" ? { type: "message", role: "assistant", content: [{ type: "output_text", text: b.text }] }

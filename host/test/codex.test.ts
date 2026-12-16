@@ -136,7 +136,7 @@ describe("движок Codex", () => {
     cx.say("начинаю");
     expect((await st!.request("message", { to: CS, text: "и ещё проверь тесты" }, PULT)).ok).toBe(true);
     await until(() => cx.steers.length === 1, "ввод посреди хода у Codex");
-    expect(cx.steers[0]).toEqual({ threadId: cx.sid, expectedTurnId: cx.turn, input: [{ type: "text", text: "и ещё проверь тесты" }] });
+    expect(cx.steers[0]).toEqual({ threadId: cx.sid, expectedTurnId: cx.turn, input: [{ type: "text", text: "и ещё проверь тесты" }], clientUserMessageId: expect.any(String) });
     expect(cx.turns).toHaveLength(1);
     cx.say("учёл");
     cx.end();
@@ -376,5 +376,171 @@ describe("движок Codex: точки хода хуками Codex", () => {
     expect((await hook({ ...base, session_id: "чужой", hook_event_name: "Stop" })).body).toEqual({});
     expect((await hook({ ...base, hook_event_name: "Stop" }, "wrong-secret")).status).toBe(403);
     expect(seen).toHaveLength(calls);
+  });
+});
+
+// Формы запросов и порядок уведомлений — пробы на настоящем Codex 0.177.4 (15–16 дек. 2026): номер сообщения клиента Codex хранит при
+// сообщении и отдаёт в thread/read; сжатие — свой ход с элементом contextCompaction; thread/revert убирает ход и всё после него.
+describe("движок Codex: действия над разговором", () => {
+  /** n ходов «сообщение → готово»: каждый кончен, сессия свободна. */
+  const turns = async (...texts: string[]) => {
+    for (const [n, text] of texts.entries()) {
+      await say(text, st!.codex(CS).turns.length + 1);
+      st!.codex(CS).usage({ inputTokens: 40_000 + n, outputTokens: 2 });
+      st!.codex(CS).say("готово");
+      const ends = st!.talk().filter((r) => r.kind === "end").length;
+      st!.codex(CS).end();
+      await until(() => st!.talk().filter((r) => r.kind === "end").length === ends + 1 && row().state === "idle", `ход «${text}» кончился`);
+    }
+  };
+
+  // чьё: дизайн «Паритет харнесов», кусок 7 — очистка у Codex: thread/start в том же процессе; устав — у операции срок
+  it("очистка у Codex: новый тред в том же процессе с теми же настройками, отметка очистки, следующий ход — в новом треде; Codex отказал — причина в журнале, разговор прежний", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await turns("раз", "два");
+    const was = cx.sid;
+    // показ: два сообщения человека и два ответа — из памяти Codex, ничего не меняя
+    expect(await st!.request("session.rewind", { to: CS, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    expect([cx.of("thread/start").length, cx.sid]).toEqual([1, was]);
+    expect(await st!.request("session.rewind", { to: CS }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "clear"), "отметка очистки");
+    expect(cx.of("thread/start")[1]).toMatchObject({ cwd: s.rec.cwd, model: GPT, historyMode: "paginated", config: { bypass_hook_trust: true } });
+    expect([cx.sid === was, s.rec.sessionId === cx.sid, st!.holders.spawns.length]).toEqual([false, true, 1]);
+    await turns("три");
+    expect(cx.turns[2]!.threadId).toBe(cx.sid);
+    // отказ Codex: приказ взят, разговор прежний
+    const now = cx.sid;
+    cx.noThread = true;
+    await s.act("clear", []);
+    await until(() => st!.journal().some((l) => l.msg === "codex.clear"), "отказ очистки в журнале");
+    expect(String(st!.journal().find((l) => l.msg === "codex.clear")!.why)).toContain("не начал разговор заново: thread start failed");
+    expect([st!.talk().filter((r) => r.kind === "mark" && r.what === "clear").length, s.rec.sessionId]).toEqual([1, now]);
+  });
+
+  // чьё: дизайн «Паритет харнесов», кусок 7 — сжатие у Codex: thread/compact/start, отметка по элементу contextCompaction
+  it("сжатие у Codex: запрос thread/compact/start, в записях отметка сжатия и конец хода без слов модели; Codex отказал — конец «ошибка», отметки нет", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await turns("раз");
+    const before = st!.talk().length;
+    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: true });
+    await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "compact") && row().state === "idle", "отметка сжатия, сессия свободна");
+    expect(cx.of("thread/compact/start")).toEqual([{ threadId: cx.sid }]);
+    const after = st!.talk().slice(before);
+    expect(after.filter((r) => r.kind === "mark" && r.what === "compact")).toMatchObject([{ size: 40_002 }]);
+    expect([after.filter((r) => r.kind === "out").length, after.at(-1)]).toMatchObject([0, { kind: "end", stop: "done" }]);
+    expect(cx.turns).toHaveLength(1);
+    cx.noCompact = true;
+    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: true });
+    const ended = () => st!.talk().at(-1) as { kind: string; stop?: string; why?: string };
+    await until(() => ended().kind === "end" && ended().stop === "error" && row().state === "idle", "сжатие кончилось ошибкой");
+    expect([ended().why, st!.talk().filter((r) => r.kind === "mark" && r.what === "compact").length]).toEqual(["compact failed", 1]);
+  });
+
+  // чьё: дизайн «Паритет харнесов», кусок 7 — откат у Codex: thread/revert до хода; пробы 16 дек. — номер сообщения флота Codex отдаёт в памяти
+  it("откат к сообщению у Codex: место — ход сообщения в памяти Codex по номеру флота; показ ничего не меняет; откат — новый процесс и thread/revert с хода этого сообщения", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    let cx = st!.codex(CS);
+    await turns("раз", "два", "три");
+    const ins = st!.talk().filter((r) => r.kind === "in");
+    // каждое сообщение ушло Codex со своим номером флота
+    expect(cx.turns.map((t) => t.clientUserMessageId)).toEqual(ins.map((r) => r.id));
+    const was = cx.sid, second = ins[1]!.id!, ids = cx.mem(was).map((t) => t.id);
+    expect(await st!.request("session.rewind", { to: CS, upto: "нет-такого" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
+    // второе сообщение и всё после него: два сообщения человека и два ответа; его слова — в ответе
+    expect(await st!.request("session.rewind", { to: CS, upto: second, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 4, text: "два" } });
+    expect([cx.of("thread/revert"), st!.holders.spawns.length]).toEqual([[], 1]);
+    expect(await st!.request("session.rewind", { to: CS, upto: second }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    await until(() => st!.holders.spawns.length === 2 && row().state === "idle", "новый процесс после отката");
+    cx = st!.codex(CS);
+    // тред тот же; убраны ход второго сообщения и всё после него — память кончается первым ходом
+    expect(cx.of("thread/resume")).toMatchObject([{ threadId: was }]);
+    expect(cx.of("thread/revert")).toEqual([{ threadId: was, beforeTurnId: ids[1] }]);
+    expect([cx.mem(was).map((t) => t.id), s.rec.sessionId, s.rec.upto]).toEqual([[ids[0]], was, undefined]);
+    await turns("заново");
+    expect(cx.turns[0]!.threadId).toBe(was);
+  });
+
+  // чьё: факт пробы 16 дек. — ввод посреди хода Codex хранит вторым сообщением того же хода; thread/revert режет только по ходам
+  it("откат к сообщению, пришедшему посреди хода, — отказ словами: Codex откатывает по границе хода", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("долгая задача", 1);
+    expect((await st!.request("message", { to: CS, text: "и ещё проверь тесты" }, PULT)).ok).toBe(true);
+    await until(() => cx.steers.length === 1, "ввод посреди хода у Codex");
+    cx.say("учёл");
+    cx.end();
+    await until(() => row().state === "idle", "ход кончился");
+    const steered = st!.talk().filter((r) => r.kind === "in")[1]!.id!;
+    const r = await st!.request("session.rewind", { to: CS, upto: steered, dry: true }, PULT);
+    expect(r).toMatchObject({ ok: false, error: "not_supported" });
+    expect(String((r as { why?: string }).why)).toContain("по границе хода");
+  });
+
+  // чьё: дизайн «Паритет харнесов», решение 5 — копия до места у Codex: thread/fork по ход включительно
+  it("копия сессии Codex до места: тред копии — память исходного по ход перед названным сообщением (thread/fork с lastTurnId)", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const src = st!.codex(CS);
+    await turns("раз", "два");
+    const ids = src.mem(src.sid).map((t) => t.id), second = st!.talk().filter((r) => r.kind === "in")[1]!;
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, upto: second.seq - 1 } }, PULT)).toMatchObject({ ok: true });
+    const copy = "copy@laptop";
+    await until(() => !!st!.codex(copy) && st!.kernel.sessions.get(copy)?.state === "idle", "копия готова");
+    const twin = st!.codex(copy);
+    expect(twin.of("thread/fork")[0]).toMatchObject({ threadId: src.sid, lastTurnId: ids[0] });
+    expect([twin.mem(twin.sid).map((t) => t.id), src.mem(src.sid).map((t) => t.id)]).toEqual([[ids[0]], ids]);
+  });
+
+  // чьё: дизайн «Паритет харнесов», кусок 7 — справки Codex запросами app-server; чего он не умеет — отказ со словами причины из записи движка
+  it("справки у Codex: занятость контекста — из его счёта, серверы и хуки — его списками, побочный вопрос — от последнего хода мимо разговора; до первого хода и неумеемое — отказ словами", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    const call = (method: string, args?: unknown) => st!.request("session.call", { to: CS, method, ...(args !== undefined ? { args } : {}) }, PULT);
+    expect(await call("contextUsage")).toMatchObject({ ok: false, error: "not_supported" });
+    expect(await call("sideQuestion", ["что дальше?"])).toMatchObject({ ok: false, error: "not_supported" });
+    await turns("раз");
+    expect(await call("contextUsage")).toMatchObject({ ok: true, result: { used: 40_002, max: 258_400, parts: [{ name: "Разговор", tokens: 40_002 }] } });
+    cx.servers = [{ name: "fleet", runtimeStatus: "connected", tools: { message: {}, fleet_list: {} }, authStatus: "bearerToken" }, { name: "docs", runtimeStatus: "authenticationRequired", tools: {}, toolsError: "нужен вход" }];
+    expect(await call("mcpStatus")).toMatchObject({ ok: true, result: [{ name: "fleet", status: "connected", tools: 2 }, { name: "docs", status: "needs-auth", error: "нужен вход", tools: 0 }] });
+    expect(cx.of("mcpServerStatus/list")).toMatchObject([{ threadId: cx.sid }]);
+    cx.hooks = [{ eventName: "preToolUse", matcher: null, command: "node hook.mjs" }, { eventName: "stop", matcher: "Bash", command: "node stop.mjs" }];
+    expect(await call("hooks")).toMatchObject({ ok: true, result: [{ event: "preToolUse", text: "node hook.mjs" }, { event: "stop", matcher: "Bash", text: "node stop.mjs" }] });
+    const records = st!.talk().length;
+    cx.aside = "дальше — тесты";
+    expect(await call("sideQuestion", ["что дальше?"])).toMatchObject({ ok: true, result: { text: "дальше — тесты" } });
+    expect(cx.of("thread/sample")).toEqual([{ threadId: cx.sid, expectedTurnId: cx.mem(cx.sid)[0]!.id, prompt: "что дальше?" }]);
+    expect([st!.talk().length, cx.turns.length]).toEqual([records, 1]);
+    for (const [method, word] of [["reload", "сообщением памяти"], ["commands", "списка команд нет"], ["taskStop", "фоновых работ"], ["mcpReconnect", "при открытии треда"]] as const) {
+      const r = await call(method, ["x"]);
+      expect(r).toMatchObject({ ok: false, error: "not_supported" });
+      expect(String((r as { why?: string }).why)).toContain(word);
+    }
+  });
+
+  // чьё: дизайн «Паритет харнесов», кусок 7 — усилие мысли и режим разрешений Codex берёт живому треду, со следующего хода
+  it("настройки у Codex: усилие мысли из документа сессии идёт с первым ходом; правка усилия и режима — запросом живому треду без нового процесса; после «спрашивать» вызов инструмента сервера — вопрос человеку", async () => {
+    await fleet();
+    await st!.open("site", { ...CHATGPT, effort: "high" });
+    const cx = st!.codex(CS);
+    await turns("раз");
+    expect(cx.turns[0]).toMatchObject({ effort: "high" });
+    expect(await st!.request("session.update", { to: CS, patch: { effort: "low", mode: "ask" } }, PULT)).toMatchObject({ ok: true });
+    await until(() => cx.of("thread/settings/update").some((p) => p.effort === "low"), "правка ушла треду");
+    expect(cx.of("thread/settings/update").filter((p) => p.effort || p.approvalPolicy)).toEqual([{ threadId: cx.sid, approvalPolicy: "untrusted", effort: "low" }]);
+    expect(st!.holders.spawns).toHaveLength(1);
+    await say("два", 2);
+    expect(cx.turns[1]).toMatchObject({ effort: "low" });
+    // режим «спрашивать»: о вызове инструмента сервера Codex спрашивает формой — теперь её решает человек, а не «да» сразу
+    const asked = cx.askMcp("fleet", "message", { to: "a@b" });
+    await until(() => row().state === "waiting", "вопрос человеку");
+    cx.end("interrupted");
+    await asked;
   });
 });
