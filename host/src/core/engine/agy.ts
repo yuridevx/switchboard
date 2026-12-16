@@ -441,7 +441,7 @@ export function agyEngine(a: AgyOpts): Engine {
         busy = true;
         emit({ taken: [m.id], state: "busy" });
         conn.now("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "/compact" }] }, {
-          done: (r) => finish(String(r?.stopReason ?? "error"), r?.usage, undefined, r?.stopReason === "end_turn" ? [{ kind: "mark", what: "compact", ...(filled ? { size: filled.used } : {}) }] : []),
+          done: (r) => finish(String(r?.stopReason ?? "error"), r?.usage, undefined, r?.stopReason === "end_turn" ? [{ kind: "mark", what: "compact" }] : []),
           fail: (e) => finish("error", undefined, e.message),
         }, m.id);
       }

@@ -391,7 +391,8 @@ export function codexEngine(a: CodexOpts): Engine {
             else if (it.type === "agentMessage") last = String(it.text ?? last);
             else if (it.type === "reasoning" && !streamed.has(it.id)) emit({ live: chunk("think", [...(it.summary ?? []), ...(it.content ?? [])].join("\n")) });
             // разговор сжат: отметка — по элементу хода сжатия, сам ход кончается своим концом
-            else if (it.type === "contextCompaction") emit({ records: [{ kind: "mark", what: "compact", ...(filled ? { size: filled.used } : {}) }] });
+            // размера в отметке нет: Codex называет занятость до сжатия — новой он в этот миг ещё не знает
+            else if (it.type === "contextCompaction") emit({ records: [{ kind: "mark", what: "compact" }] });
             else {
               const records = tool(it, true), live = ended(it);
               if (records.length || live.length) emit({ records, live, ...(records.length ? { moved: true } : {}), ...(live.length ? { keep: keep() } : {}) });

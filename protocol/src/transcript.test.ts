@@ -78,6 +78,9 @@ describe("история текстом", () => {
     // одна запись длиннее предела: остаётся её конец, строка называет пропущенные записи и что последняя обрезана
     const one = transcript([rec(1, { kind: "in", text: "первая" }), rec(2, { kind: "in", text: `${"я".repeat(HISTORY_MAX)} КОНЕЦ` })]);
     expect([one.length <= HISTORY_MAX, one.split("\n")[0], one.endsWith(" КОНЕЦ")]).toEqual([true, "[начало разговора не вошло: записей — 1; последняя обрезана с начала]", true]);
+    // разговор ровно в предел идёт целиком: счёт — как у склейки строк
+    const exact = [rec(1, { kind: "in", text: "а" }), rec(2, { kind: "in", text: "б" })];
+    expect(transcript(exact, transcript(exact, 1000).length)).toBe(transcript(exact, 1000));
     // короткий разговор идёт целиком, без строки о начале
     expect(transcript(records.slice(0, 3)).split("\n")).toHaveLength(3);
   });
