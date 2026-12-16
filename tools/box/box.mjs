@@ -23,7 +23,7 @@ import * as docs from "./docs.mjs";
 import * as queue from "./queue.mjs";
 import * as github from "./github.mjs";
 import { killHolders, killTree } from "./holders.mjs";
-import { AGY_MODELS, MODELS, serve } from "./model.mjs";
+import { AGY_MODELS, GPT_MODELS, MODELS, serve } from "./model.mjs";
 import * as telegram from "./telegram.mjs";
 import * as socks from "./socks.mjs";
 import * as book from "./book.mjs";
@@ -192,6 +192,8 @@ async function up() {
   for (const a of ACCOUNTS) await call("keys.set", { name: `claude/${a}@box.test`, protocol: "claude", base: `http://127.0.0.1:${pModel}`, value: `sk-ant-oat01-box-${a}-0000000000000000` }, admin);
   // два аккаунта Antigravity: вход меняет и вызовы принимает тот же двойник (язык Antigravity), аккаунт он узнаёт по токену
   for (const a of ACCOUNTS) await call("keys.set", { name: `gemini/${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
+  // два аккаунта ChatGPT: вход меняет, каталог отдаёт и вызовы Codex принимает тот же двойник (язык подписки), аккаунт он узнаёт по токену
+  for (const a of ACCOUNTS) await call("keys.set", { name: `chatgpt/${a}@gpt.test`, protocol: "chatgpt", base: `http://127.0.0.1:${pModel}/backend-api/codex`, value: `box-gpt-${a}-0000000000000000` }, admin);
   await call("project.set", { project: "box", name: "Коробка", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: queue.PROJECT, name: "Очередь", members: ["~owner@fleet.test"] }, admin);
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"] }, admin);
@@ -210,7 +212,7 @@ async function up() {
 
 /** Команда в окружении коробки; код выхода — её. */
 const run = (dev) => new Promise((done) => {
-  const env = { ...process.env, SB2_DEV: dev, SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0], SB2_SOCKS: socksApi.url, SB2_SOCKS_LOG: path.join(state, "socks.log") };
+  const env = { ...process.env, SB2_DEV: dev, SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0], SB2_CODEX_MODEL: GPT_MODELS[0].id, SB2_SOCKS: socksApi.url, SB2_SOCKS_LOG: path.join(state, "socks.log") };
   delete env.SB2_ENV;
   const child = spawn(command[0], command.slice(1), { cwd: process.cwd(), stdio: "inherit", env, shell: win });
   child.on("error", (e) => (console.error(`команда не запустилась: ${e.message}`), done(1)));

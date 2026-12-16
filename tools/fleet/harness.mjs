@@ -82,6 +82,17 @@ export const HARNESS = {
     late: (text) => text.startsWith("unknown tool:"),
   },
 };
+// Codex: команда — exec_command; правка файла — инструмент свободной формы apply_patch (вход — текст заплатки); чтение и поиск он делает
+// командами — род действия движок берёт из разбора команды самим Codex; инструменты сервера — mcp__<сервер>__<имя>
+HARNESS.codex = {
+  command: (command) => tool("exec_command", { cmd: command }),
+  write: (path, content) => tool("apply_patch", { input: `*** Begin Patch\n*** Add File: ${path}\n+${content}\n*** End Patch\n` }),
+  read: (path) => tool("exec_command", { cmd: `cat ${path}` }),
+  search: (query, path) => tool("exec_command", { cmd: `rg -n "${query}" ${path}` }),
+  fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
+  asks: (path, content) => tool("exec_command", { cmd: `node -e "require('fs').writeFileSync('${path}','${content}')"` }),
+  late: () => false,
+};
 export const TOOLS = HARNESS[process.env.SB2_HARNESS ?? "claude"];
 if (!TOOLS) throw new Error(`харнеса ${process.env.SB2_HARNESS} в таблице инструментов нет: ${Object.keys(HARNESS).join(", ")}`);
 

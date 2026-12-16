@@ -16,6 +16,8 @@ export const BOX = "коробка", FLEET = "флот", PROD = "прод", HAND
 export const PLACES = [BOX, FLEET, PROD, HAND];
 /** Пробные сессии сьюта движка на харнесе agy: аккаунты Antigravity и модель из их каталога (в коробке её называет SB2_AGY_MODEL). */
 const AGY = { SB2_HARNESS: "agy", SB2_KEY: "gemini", SB2_MODEL: process.env.SB2_AGY_MODEL || "gemini-4-hydrogen-high" };
+/** То же на харнесе Codex: аккаунты ChatGPT и модель из их каталога (в коробке её называет SB2_CODEX_MODEL). */
+const CODEX = { SB2_HARNESS: "codex", SB2_KEY: "chatgpt", SB2_MODEL: process.env.SB2_CODEX_MODEL || "gpt-5.5" };
 
 /** Строки списка. c: fleet, device — флот и устройство; machine, second — первая и вторая машины; pairs — пары «ключ/модель» смены модели;
  *  bigMb — размер большого файла «файлов сессии». */
@@ -75,6 +77,12 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["движок agy: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life", ...AGY }, "коробка руками", QUIET, ["agy"]],
   // идёт до волны: в первые секунды волны тихих сессия agy начинает ход раньше, чем получает инструменты флота и индекс документов
   ["движок agy: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...AGY }, "коробка", ALONE, ["agy"]],
+  // тот же сьют на харнесе Codex: сессии на аккаунтах ChatGPT; программа codex приходит машине планом
+  ["движок codex: ход, инструменты, расход", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "turn", ...CODEX }, "коробка руками", QUIET, ["codex"]],
+  ["движок codex: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input", ...CODEX }, "коробка руками", QUIET, ["codex"]],
+  ["движок codex: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask", ...CODEX }, "коробка руками", QUIET, ["codex"]],
+  ["движок codex: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life", ...CODEX }, "коробка руками", QUIET, ["codex"]],
+  ["движок codex: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...CODEX }, "коробка", ALONE, ["codex"]],
   // беда сессии стоит в её истории за своей записью: беды истории — строки журнала машины в ClickHouse
   ["ошибки на виду", "live-errors.mjs", [fleet, device, machine], { SB2_KEY: "claude", SB2_MODEL: "claude-haiku-5-5" }, "коробка флот", QUIET, ["claude", "r2", "clickhouse"]],
   ["файлы сессии", "live-files.mjs", [fleet, device, machine], { SB2_BIG_MB: bigMb }, "коробка флот", QUIET, ["r2"]],

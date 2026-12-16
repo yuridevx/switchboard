@@ -129,6 +129,9 @@ function fromResponses(body) {
     it.type === "message" && (it.role === "user" || it.role === "assistant") ? [{ role: it.role, content: [{ type: "text", text: said(it.content) }] }]
     : it.type === "function_call" ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, name: it.name, input: JSON.parse(it.arguments || "{}") }] }]
     : it.type === "function_call_output" ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: it.call_id, content: said(it.output) }] }]
+    // инструмент свободной формы (правка файлов у Codex): вход — текст, а не поля
+    : it.type === "custom_tool_call" ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, name: it.name, input: { input: it.input } }] }]
+    : it.type === "custom_tool_call_output" ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: it.call_id, content: said(it.output) }] }]
     : []);
   return { model: body.model, messages, tools: (body.tools ?? []).filter((t) => t.type === "function").map((t) => ({ name: t.name })) };
 }
@@ -141,10 +144,14 @@ function replyResponses(res, body) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "x-request-id": "req_box_" + Date.now().toString(36) });
   const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
   ev("response.created", { response: { id, model: body.model, status: "in_progress" } });
-  const item = b.type === "text" ? { type: "message", role: "assistant", content: [{ type: "output_text", text: b.text }] } : { type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input) };
-  ev("response.output_item.added", { output_index: 0, item: b.type === "text" ? { ...item, content: [] } : { ...item, arguments: "" } });
+  // инструмент свободной формы объявлен видом custom: его вызов — свой элемент с текстом входа
+  const free = b.type !== "text" && (body.tools ?? []).some((t) => t.type === "custom" && t.name === b.name);
+  const item = b.type === "text" ? { type: "message", role: "assistant", content: [{ type: "output_text", text: b.text }] }
+    : free ? { type: "custom_tool_call", call_id: b.id, name: b.name, input: String(b.input.input ?? "") }
+    : { type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input) };
+  ev("response.output_item.added", { output_index: 0, item: b.type === "text" ? { ...item, content: [] } : free ? { ...item, input: "" } : { ...item, arguments: "" } });
   if (b.type === "text") ev("response.output_text.delta", { output_index: 0, delta: b.text });
-  else ev("response.function_call_arguments.delta", { output_index: 0, delta: item.arguments });
+  else if (!free) ev("response.function_call_arguments.delta", { output_index: 0, delta: item.arguments });
   ev("response.output_item.done", { output_index: 0, item });
   ev("response.completed", { response: { id, model: body.model, status: "completed", output: [item], usage: { input_tokens: size, output_tokens: 5, total_tokens: size + 5 } } });
   res.end();
@@ -227,6 +234,29 @@ function replyGemini(res, body) {
   res.end();
   return b;
 }
+/** Модели каталога подписки ChatGPT у двойника. */
+export const GPT_MODELS = [{ id: "gpt-box-codex", window: 272_000 }];
+const b64u = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
+/** Запросы подписки ChatGPT, как их шлют служба ключей (вход, каталог) и Codex через дверь посредника (вызовы модели — Responses API от
+ *  корня бэкенда, служебные запросы); не её запрос — false. Аккаунт двойник узнаёт по токену: в нём refresh-токен входа. */
+function chatgpt(req, res, url, raw, log) {
+  const json = (status, v) => void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(v));
+  if (req.method === "POST" && url.pathname === "/oauth/token") {
+    const refresh = String((raw ? JSON.parse(raw) : {}).refresh_token ?? "");
+    if (!refresh || refresh.includes("dead-login")) return json(400, { error: "invalid_grant", error_description: "Token has been expired or revoked." }), true;
+    // токен доступа вида JWT: срок и номер аккаунта — в утверждениях, как у OpenAI
+    return json(200, { access_token: `${b64u({ alg: "RS256" })}.${b64u({ exp: Math.floor(Date.now() / 1000) + 10 * 86_400, "https://api.openai.com/auth": { chatgpt_account_id: refresh } })}.box`, refresh_token: refresh }), true;
+  }
+  if (req.method === "GET" && url.pathname === "/codex-models.json") return json(200, { models: GPT_MODELS.map((m) => ({ slug: m.id, visibility: "list", context_window: m.window })) }), true;
+  if (!url.pathname.startsWith("/backend-api/")) return false;
+  if (req.method === "POST" && /\/responses$/.test(url.pathname)) {
+    const body = JSON.parse(raw);
+    const b = replyResponses(res, body);
+    return log(`${body.model} · язык Responses подписки · элементов ${body.input?.length} · инструментов ${(body.tools ?? []).map((t) => t.name ?? t.type).join(",")} → ${b.type === "text" ? b.text.slice(0, 60) : `${b.name} ${JSON.stringify(b.input).slice(0, 80)}`}`), true;
+  }
+  // служебные запросы Codex (каталог его моделей, проверка аккаунта, настройки) ответа по существу не ждут
+  return json(200, /\/models$/.test(url.pathname) ? { models: [] } : {}), true;
+}
 /** Запросы языка Antigravity; не его запрос — false. */
 function antigravity(req, res, url, raw, log) {
   const json = (status, v) => void res.writeHead(status, { "content-type": "application/json; charset=UTF-8" }).end(JSON.stringify(v));
@@ -266,6 +296,7 @@ export function serve(port, log = () => {}) {
     req.on("end", () => {
       const url = new URL(req.url, "http://box");
       if (antigravity(req, res, url, raw, log)) return;
+      if (chatgpt(req, res, url, raw, log)) return;
       const account = accountOf(req);
       const body = req.method === "POST" && raw ? JSON.parse(raw) : null;
       const no = account ? refusal(account, body) : null;
