@@ -13,7 +13,7 @@ import type { Caller } from "./door.ts";
 import { say } from "./fleet.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
-import { countTokens, messages, sendJson, type Ticker } from "./muse/handle.ts";
+import { countTokens, messages, sendJson, Unreached, type Ticker } from "./muse/handle.ts";
 import { museVersion } from "./muse/headers.ts";
 import type { Rules } from "./rules.ts";
 import type { Flying, Seats } from "./seats.ts";
@@ -191,6 +191,22 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       const plain = anth && fired ? Buffer.from(JSON.stringify(anth)) : raw;
       /** тело с именем модели маршрута: считается раз на имя и уходит на каждом проходе — повтор и следующий аккаунт */
       const renamed = new Map<string, { anth: Json; bytes: Buffer }>();
+      /** Прокси аккаунта не довёл вызов до провайдера, программе модели ещё ничего не отдано: аккаунт для этого вызова отказал — тот же
+       *  вызов уходит на следующий, как после отказа провайдера. Причина — строкой журнала уровня error: чинит агент. Не о прокси, вызов
+       *  снят либо это проба названного аккаунта — ошибка идёт дальше как есть. Следующего аккаунта нет — отказ его словами и причиной прокси. */
+      const hop = async (e: unknown): Promise<void> => {
+        const from = route!;
+        if (!from.account || !from.proxy || who.run?.account || signal.aborted || from.fly?.stop.signal.aborted) throw e;
+        const why = `${from.account}: ${say(e)}`;
+        o.log.error("account.proxy", { account: from.account, ...whose, why: `${why} — вызов уходит на следующий аккаунт` });
+        tried.add(from.account);
+        waited = false;
+        o.seats.done(from.fly!);
+        route = { ...from, fly: undefined };
+        route = await routeOf(who, tried, door.texts, asked).catch((x: unknown) => {
+          throw x instanceof Refusal ? new Refusal(x.word, `${x.why} · ${why}`) : x;
+        });
+      };
       for (;;) {
         const want = anth && route.model && route.model !== asked ? route.model : undefined;
         if (want && !renamed.has(want)) {
@@ -216,7 +232,14 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           const creds = { key: route.key ?? "", base: chatgpt ? route.to.replace(/\/+$/, "") : versioned(route.to), version: meta ? await muse(route.to) : "", dialect: meta ? ("meta" as const) : chatgpt ? ("chatgpt" as const) : ("openai" as const), author: `${route.name ?? ""}/${route.model ?? ""}`, label, ...(route.window ? { window: route.window } : {}), ...(route.proxy ? { proxy: route.proxy } : {}) };
           /** последний ответ провайдера этому вызову: у аккаунта его заголовки несут окна лимитов */
           let last: { status: number; headers: Answered["headers"] } | undefined;
-          const refused = await messages(res, call, creds, signal, (why) => o.log.info("gap", { ...whose, why }), ticker, (status, headers) => (last = { status, headers }));
+          let refused: string | undefined;
+          try {
+            refused = await messages(res, call, creds, signal, (why) => o.log.info("gap", { ...whose, why }), ticker, (status, headers) => (last = { status, headers }));
+          } catch (e) {
+            if (!(e instanceof Unreached)) throw e;
+            await hop(e.why);
+            continue;
+          }
           if (route.account && last) {
             // ответ уже у программы модели: вердикт «следующий аккаунт» исполнит её повтор — он выберет место по лестнице, где закрытие названо
             await o.seen({ account: route.account, kind: route.kind!, tail: route.tail!, ...(s?.project ? { project: s.project } : {}), who: whose }, { status: last.status, headers: last.headers, waited: true, ...(refused ? { refusal: refused } : {}), line: line(res.statusCode, o.now() - t1, refused) });
@@ -230,7 +253,13 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         const headers = headersOf(req, token !== undefined ? { token } : route);
         if (token !== undefined) d.sign?.(headers, token);
         if (packed) for (const name of Object.keys(headers)) if (name.toLowerCase() === "content-encoding") delete headers[name];
-        const up = await send(`${(d.root?.(route.to) ?? route.to).replace(/\/+$/, "")}${path}`, { method: req.method ?? "GET", headers, body: sent.length ? sent : undefined, signal: route.fly ? AbortSignal.any([signal, route.fly.stop.signal]) : signal, proxy: route.proxy });
+        let up: Awaited<ReturnType<typeof send>>;
+        try {
+          up = await send(`${(d.root?.(route.to) ?? route.to).replace(/\/+$/, "")}${path}`, { method: req.method ?? "GET", headers, body: sent.length ? sent : undefined, signal: route.fly ? AbortSignal.any([signal, route.fly.stop.signal]) : signal, proxy: route.proxy });
+        } catch (e) {
+          await hop(e);
+          continue;
+        }
         // время провайдера — до заголовков ответа: у потока это время до первого слова
         const ms = o.now() - t1;
         // отказ — короткое тело с причиной: читается целиком, причина встаёт в строку журнала; программа модели получает те же байты

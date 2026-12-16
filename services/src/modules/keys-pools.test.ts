@@ -170,6 +170,25 @@ describe("пулы ресурсов и отбор кандидатов сесс�
     good(await s.ask("keys.set", { name: "orca", protocol: "anthropic", value: "sk-1", base: "https://api.example.com" }));
     bad(await s.ask("keys.set", { name: "orca", protocol: "anthropic", proxy: PROXY }), "только у аккаунта подписки");
   });
+
+  // чьё: стоп совета о выкладке прокси на прод (16 дек.) — адрес, который служба приняла, не должен ронять каждый вызов на машине
+  it("адрес прокси судит одно правило с машиной: знак % не кодом, слишком длинное имя и пустая строка — отказ при записи без пароля в словах; пароль с %25 и адрес IPv6 приняты", async () => {
+    const s = await fleet();
+    const value = async (name: string) => good<{ proxy?: string }>(await s.ask("keys.value", { name }, "klaptop")).proxy;
+    for (const [proxy, why] of [["socks5://user:pa%1ss@1.2.3.4:1080", "знак %"], [`socks5://${"u".repeat(256)}:pa55@1.2.3.4:1080`, "не длиннее 255 байт"], ["", "это не адрес"]] as const) {
+      const r = await s.ask("keys.set", { name: A, protocol: "claude", proxy });
+      bad(r, why);
+      expect(JSON.stringify(r)).not.toContain("pa%1ss");
+    }
+    expect(await value(A)).toBeUndefined();
+    for (const proxy of ["socks5://user:pa%25ss@1.2.3.4:1080", "socks5://user:pa55@[2001:db8::1]:1080"]) {
+      good(await s.ask("keys.set", { name: A, protocol: "claude", proxy }));
+      expect(await value(A)).toBe(proxy);
+    }
+    // пустая строка прокси не снимает: снимает null
+    bad(await s.ask("keys.set", { name: A, protocol: "claude", proxy: "" }), "это не адрес");
+    expect(await value(A)).toBe("socks5://user:pa55@[2001:db8::1]:1080");
+  });
 });
 
 // чьё: слово тикета «остаток кредитов нести числом ресурса»; факт прода 6 дек. — ChatGPT отвечает при неделе 100 % за кредиты

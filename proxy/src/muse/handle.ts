@@ -97,6 +97,15 @@ export function countTokens(res: ServerResponse, anth: Json, creds: Creds): void
 }
 
 /** Часы такта ping: их даёт тот, кто везёт вызов. */
+/** Вызов через прокси аккаунта до провайдера не дошёл, ответа программе модели ещё нет: тот же вызов можно послать другим аккаунтом. */
+export class Unreached extends Error {
+  readonly why: Error;
+  constructor(why: Error) {
+    super(why.message);
+    this.why = why;
+  }
+}
+
 export type Ticker = { setInterval(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void };
 
 /** Вызов модели Meta. gap — что перевод не знает: строкой в журнал; clock — часы для такта ping; heard — каждый ответ провайдера: статус и заголовки.
@@ -143,6 +152,8 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
         up = await send(`${creds.base}/responses`, { method: "POST", headers, body: Buffer.from(JSON.stringify(roundBody)), signal: ac.signal, decode: true, proxy: creds.proxy });
       } catch (err) {
         if (res.destroyed) return;
+        // вызов аккаунта не дошёл до провайдера через его прокси, и программе модели ещё ничего не отдано: что с ним делать, решает провоз
+        if (!started && creds.proxy) throw new Unreached(err as Error);
         const why = `cannot reach ${creds.label}: ${(err as Error).message}`;
         if (!started) return refuse(anthropicError(502, "api_error", why));
         tr.error = { message: why };
