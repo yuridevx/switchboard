@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Провайдер видит у аккаунта один адрес</title>
+<style>
+:root { --bg:#f6f5f1; --card:#fff; --fg:#1c211f; --muted:#66706b; --line:#d9d8d0; --soft:#efeee8; --blue:#2f6fde; --go:#1f7a63; --bad:#c2412d; --amber:#c07a1e; }
+@media (prefers-color-scheme: dark) { :root { --bg:#151917; --card:#1d2320; --fg:#e8ece9; --muted:#98a39d; --line:#343c38; --soft:#262d29; --blue:#6f9cf0; --go:#4fb99b; --bad:#ef7a66; --amber:#e0a04a; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin:0; padding:16px 12px 80px; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
+main { max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+h1 { font-size:20px; margin:0 0 10px; } h2 { font-size:15px; margin:0 0 10px; }
+section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; min-width:0; }
+svg { width:100%; height:auto; display:block; font-family:system-ui, sans-serif; }
+[data-tip] { cursor:pointer; } [data-tip]:hover > rect, [data-tip]:hover > path, [data-tip]:hover > line { stroke:var(--blue); }
+.n { fill:var(--soft); stroke:var(--line); stroke-width:1.5; } .n.go { stroke:var(--go); } .n.bad { stroke:var(--bad); stroke-dasharray:5 4; fill:none; }
+.t { fill:var(--fg); font-size:13px; font-weight:600; } .s { fill:var(--muted); font-size:11.5px; } .g { fill:var(--go); font-size:12px; font-weight:600; } .b { fill:var(--bad); font-size:12px; font-weight:600; } .a { fill:var(--amber); font-size:12px; font-weight:600; }
+.ar { stroke:var(--go); stroke-width:2; fill:none; } .ar.bad { stroke:var(--bad); stroke-dasharray:5 4; } .ar.mu { stroke:var(--muted); }
+.hit { stroke:transparent; stroke-width:16; fill:none; }
+.sum { margin:10px 0 0; font-size:13.5px; } .sum b { color:var(--go); }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; } @media (max-width:520px) { .grid { grid-template-columns:1fr; } }
+.fork { border:1.5px solid var(--line); border-radius:10px; padding:10px; } .fork.rec { border-color:var(--go); } .fork h3 { margin:0 0 6px; font-size:13.5px; } .fork .tag { font-size:11.5px; color:var(--go); font-weight:600; } .fork.alt .tag { color:var(--muted); }
+.steps { display:flex; flex-direction:column; gap:8px; } .step { display:grid; grid-template-columns:26px 1fr; gap:8px; border:1px solid var(--line); border-radius:10px; padding:9px 10px; }
+.step i { font-style:normal; width:24px; height:24px; border-radius:50%; background:var(--soft); display:grid; place-items:center; font-weight:600; font-size:12.5px; } .step b { font-size:13.5px; } .step span { display:block; font-size:12.5px; color:var(--muted); } .step span u { text-decoration:none; color:var(--go); font-weight:600; }
+details summary { cursor:pointer; color:var(--muted); font-size:12.5px; margin-top:10px; } table { border-collapse:collapse; font-size:12.5px; margin-top:8px; width:100%; } td, th { border-top:1px solid var(--line); padding:4px 6px; text-align:left; }
+</style>
+</head>
+<body>
+<main>
+
+<section id="top" data-block>
+  <h1>Провайдер видит у аккаунта один адрес</h1>
+  <svg viewBox="0 0 732 300" role="img">
+    <defs>
+      <marker id="mg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--go)"/></marker>
+      <marker id="mb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--bad)"/></marker>
+      <marker id="mm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker>
+    </defs>
+    <g data-tip="Сейчас: служба ключей ходит к провайдеру напрямую, с адресов Cloudflare — меняет токены ChatGPT и Gemini и спрашивает каталоги токеном аккаунта. Вызовы моделей того же аккаунта идут через его прокси. Провайдер видит у аккаунта два адреса. Этот путь закрывается для аккаунта с прокси.">
+      <path class="ar bad" d="M89 70V34H643V66" marker-end="url(#mb)"/><path class="hit" d="M89 70V34H643V66"/>
+      <text class="b" x="366" y="24" text-anchor="middle">✕ сейчас: напрямую с адресов Cloudflare — второй адрес у аккаунта</text>
+    </g>
+    <g data-tip="Служба ключей флота в Cloudflare. Хранит вход каждого аккаунта и адрес его прокси, решает, когда менять токен, и собирает каталоги. Всё это остаётся у неё; меняется одно — куда она соединяется: не к провайдеру, а к прокси аккаунта. Долгий токен входа, как и сейчас, службу не покидает.">
+      <rect class="n go" x="4" y="70" width="170" height="64" rx="10"/><text class="t" x="89" y="98" text-anchor="middle">Служба ключей</text><text class="s" x="89" y="116" text-anchor="middle">Cloudflare · вход и каталог</text>
+    </g>
+    <g data-tip="Статический прокси аккаунта (SOCKS5), например IPRoyal: у каждого аккаунта свой адрес, имя и пароль. Через него уже идут вызовы моделей; теперь к нему же соединяется служба ключей.">
+      <rect class="n go" x="281" y="70" width="170" height="64" rx="10"/><text class="t" x="366" y="98" text-anchor="middle">Прокси аккаунта</text><text class="s" x="366" y="116" text-anchor="middle">статический адрес</text>
+    </g>
+    <g data-tip="Провайдер: серверы входа OpenAI и Google, каталоги моделей Anthropic и Google, сами модели. Все запросы с токеном аккаунта приходят к нему с одного адреса — адреса прокси.">
+      <rect class="n" x="558" y="70" width="170" height="64" rx="10"/><text class="t" x="643" y="98" text-anchor="middle">Провайдер</text><text class="s" x="643" y="116" text-anchor="middle">вход · каталог · модели</text>
+    </g>
+    <g data-tip="Новое: служба открывает соединение с прокси аккаунта, называет имя и пароль и просит соединить с провайдером. Это умеет сама рабочая среда Cloudflare: исходящие соединения — её документированная возможность. Машины флота в этом пути не участвуют.">
+      <path class="ar" d="M174 102H277" marker-end="url(#mg)"/><path class="hit" d="M174 102H281"/>
+      <text class="g" x="227" y="92" text-anchor="middle">новое</text>
+    </g>
+    <g data-tip="Прокси выходит к провайдеру со своего статического адреса — одного и для службы, и для машин. Запрос внутри защищён до самого провайдера: прокси его не читает.">
+      <path class="ar" d="M451 102H554" marker-end="url(#mg)"/><path class="hit" d="M451 102H558"/>
+    </g>
+    <g data-tip="Машина флота: её программа аккаунтов ведёт через прокси аккаунта все вызовы моделей и запрос квоты. Это уже работает и не меняется.">
+      <rect class="n" x="4" y="196" width="170" height="64" rx="10"/><text class="t" x="89" y="224" text-anchor="middle">Машина флота</text><text class="s" x="89" y="242" text-anchor="middle">вызовы моделей</text>
+    </g>
+    <g data-tip="Вызовы моделей идут через тот же прокси аккаунта — как сейчас. Этот путь дизайн не трогает.">
+      <path class="ar mu" d="M174 228H366V138" marker-end="url(#mm)"/><path class="hit" d="M174 228H366V134"/>
+      <text class="s" x="270" y="218" text-anchor="middle">как сейчас</text>
+    </g>
+    <g data-tip="Должно: обмен токена, каталоги и вызовы моделей одного аккаунта выходят к провайдеру с одного адреса. Слово владельца: статический прокси — свой у аккаунта; аккаунт может быть и без прокси."><text class="g" x="366" y="288" text-anchor="middle">должно: всё с токеном аккаунта — с одного адреса, адреса его прокси</text></g>
+  </svg>
+  <p class="sum">Служба ключей по-прежнему сама меняет токены и собирает каталоги, но соединяется <b>с прокси аккаунта, а не с провайдером</b>. Запросов с токеном аккаунта мимо его прокси — 0.</p>
+</section>
+
+<section id="what" data-block>
+  <h2>Что уходит на этот путь</h2>
+  <svg viewBox="0 0 732 150" role="img">
+    <g data-tip="Обновление токена доступа ChatGPT у сервера входа OpenAI: раз в несколько дней на аккаунт, за сутки до срока токена.">
+      <rect class="n go" x="4" y="6" width="138" height="60" rx="10"/><text class="t" x="73" y="32" text-anchor="middle">Токен ChatGPT</text><text class="s" x="73" y="50" text-anchor="middle">обмен у OpenAI</text></g>
+    <g data-tip="Обновление токена доступа Gemini у сервера входа Google: токен живёт час — это самый частый запрос. На рабочем флоте три аккаунта: 72 обмена в сутки.">
+      <rect class="n go" x="151" y="6" width="138" height="60" rx="10"/><text class="t" x="220" y="32" text-anchor="middle">Токен Gemini</text><text class="s" x="220" y="50" text-anchor="middle">у Google · раз в час</text></g>
+    <g data-tip="Список моделей Antigravity: Google отдаёт его только по токену аккаунта.">
+      <rect class="n go" x="298" y="6" width="138" height="60" rx="10"/><text class="t" x="367" y="32" text-anchor="middle">Каталог Gemini</text><text class="s" x="367" y="50" text-anchor="middle">токеном аккаунта</text></g>
+    <g data-tip="Список моделей Claude: Anthropic отдаёт его по токену аккаунта. Спрашивают по очереди аккаунты — каждый через свой прокси.">
+      <rect class="n go" x="445" y="6" width="138" height="60" rx="10"/><text class="t" x="514" y="32" text-anchor="middle">Каталог Claude</text><text class="s" x="514" y="50" text-anchor="middle">токеном аккаунта</text></g>
+    <g data-tip="Запись нового входа ChatGPT или Gemini и слово «лимиты сброшены»: служба сразу проверяет вход обменом. Проверка идёт через прокси, названный в той же записи или уже стоящий у аккаунта. Машина на связи для этого не нужна.">
+      <rect class="n go" x="592" y="6" width="136" height="60" rx="10"/><text class="t" x="660" y="32" text-anchor="middle">Проверка входа</text><text class="s" x="660" y="50" text-anchor="middle">при записи</text></g>
+    <g data-tip="Каталог моделей ChatGPT — открытый файл в репозитории OpenAI на GitHub: токена аккаунта в запросе нет, аккаунт по нему не виден. Остаётся как есть.">
+      <rect class="n" x="4" y="86" width="285" height="56" rx="10"/><text class="t" x="146" y="110" text-anchor="middle">Каталог ChatGPT — как есть</text><text class="s" x="146" y="128" text-anchor="middle">открытый файл, токена в запросе нет</text></g>
+    <g data-tip="Ключи провайдеров без подписки (ключ API с адресом): прокси у них нет, их каталог служба спрашивает напрямую, как сейчас.">
+      <rect class="n" x="298" y="86" width="285" height="56" rx="10"/><text class="t" x="440" y="110" text-anchor="middle">Ключи API — как есть</text><text class="s" x="440" y="128" text-anchor="middle">прокси у них нет</text></g>
+    <g data-tip="У Claude токен годовой: обмена нет вовсе. Через прокси уходит только каталог.">
+      <rect class="n" x="592" y="86" width="136" height="56" rx="10"/><text class="t" x="660" y="110" text-anchor="middle">Токен Claude</text><text class="s" x="660" y="128" text-anchor="middle">обмена нет</text></g>
+  </svg>
+</section>
+
+<section id="how" data-block>
+  <h2>Как служба проходит через прокси</h2>
+  <svg viewBox="0 0 732 164" role="img">
+    <g data-tip="Служба открывает обычное исходящее соединение с адресом прокси аккаунта. Адрес, имя и пароль — из записи аккаунта, которую служба и так хранит: спрашивать их не у кого.">
+      <rect class="n go" x="4" y="6" width="163" height="62" rx="10"/><text class="t" x="85" y="32" text-anchor="middle">1 · Соединение</text><text class="s" x="85" y="50" text-anchor="middle">с прокси аккаунта</text></g>
+    <g data-tip="Дальше — в том же соединении."><path class="ar" d="M167 37H187" marker-end="url(#mg)"/><path class="hit" d="M167 37H191"/></g>
+    <g data-tip="Рукопожатие SOCKS5: служба называет имя и пароль и просит соединить с провайдером по имени — адрес провайдера узнаёт сам прокси. Три обмена до первого байта запроса.">
+      <rect class="n go" x="191" y="6" width="163" height="62" rx="10"/><text class="t" x="272" y="32" text-anchor="middle">2 · Вход и просьба</text><text class="s" x="272" y="50" text-anchor="middle">«соедини с провайдером»</text></g>
+    <g data-tip="Прокси соединил — соединение ведёт к провайдеру."><path class="ar" d="M354 37H374" marker-end="url(#mg)"/><path class="hit" d="M354 37H378"/></g>
+    <g data-tip="Поверх соединения служба включает защиту до провайдера; сертификат сверяется с именем провайдера, а не прокси. Это один вызов рабочей среды Cloudflare.">
+      <rect class="n go" x="378" y="6" width="163" height="62" rx="10"/><text class="t" x="459" y="32" text-anchor="middle">3 · Защита</text><text class="s" x="459" y="50" text-anchor="middle">до самого провайдера</text></g>
+    <g data-tip="Защита включена — можно слать запрос."><path class="ar" d="M541 37H561" marker-end="url(#mg)"/><path class="hit" d="M541 37H565"/></g>
+    <g data-tip="Служба пишет в соединение тот же запрос, что слала провайдеру напрямую, и читает ответ до конца. На запрос — одно соединение: закрыто сразу после ответа. Разбор ответа — «новый вход», «вход умер», «каталог» — прежний.">
+      <rect class="n go" x="565" y="6" width="163" height="62" rx="10"/><text class="t" x="646" y="32" text-anchor="middle">4 · Запрос и ответ</text><text class="s" x="646" y="50" text-anchor="middle">те же, что сейчас</text></g>
+    <g data-tip="Рукопожатие с прокси — одно правило на весь флот: оно лежит в общем договоре рядом с правилом адреса прокси, им пользуются и служба, и машина. Второй копии правила нет: у каждой стороны своё только соединение.">
+      <rect class="n" x="4" y="94" width="236" height="62" rx="10"/><text class="t" x="122" y="120" text-anchor="middle">Правило рукопожатия — одно</text><text class="s" x="122" y="138" text-anchor="middle">у службы и у машины</text></g>
+    <g data-tip="Предел на весь запрос вместе с соединением, рукопожатием и защитой — прежний: 8 секунд у обмена токена, 15 секунд у каталога. Предел вышел — соединение закрыто, отказ словами.">
+      <rect class="n" x="248" y="94" width="236" height="62" rx="10"/><text class="t" x="366" y="120" text-anchor="middle">Предел — как сейчас</text><text class="s" x="366" y="138" text-anchor="middle">обмен 8 с · каталог 15 с</text></g>
+    <g data-tip="У аккаунта с прокси прямого пути к провайдеру нет: прокси не пустил — отказ, запрос напрямую не повторяется.">
+      <rect class="n" x="492" y="94" width="236" height="62" rx="10"/><text class="t" x="610" y="120" text-anchor="middle">Обхода нет</text><text class="s" x="610" y="138" text-anchor="middle">не пустил — отказ, не «напрямую»</text></g>
+  </svg>
+</section>
+
+<section id="fail" data-block>
+  <h2>Что бывает, когда не вышло</h2>
+  <svg viewBox="0 0 732 84" role="img">
+    <g data-tip="Провайдер отказал в обмене своими словами — вход умер. Аккаунт выбывает из выбора с причиной провайдера, как сейчас. Ничего нового.">
+      <rect class="n" x="4" y="8" width="236" height="66" rx="10"/><text class="t" x="122" y="36" text-anchor="middle">Провайдер отказал</text><text class="b" x="122" y="56" text-anchor="middle">вход умер · как сейчас</text></g>
+    <g data-tip="Прокси не ответил, не принял пароль или не соединил. Это та же ветка, что «сервер входа не ответил» сейчас: отказ словами, запись входа цела, отметки «вход умер» нет; прежний токен работает до своего срока, следующий вопрос пробует снова. Отказ называет адрес прокси без имени и пароля. Вызовы моделей этого аккаунта в это время тоже не идут — их уводит на другой аккаунт уже работающее правило.">
+      <rect class="n" x="248" y="8" width="236" height="66" rx="10"/><text class="t" x="366" y="36" text-anchor="middle">Прокси не пустил</text><text class="a" x="366" y="56" text-anchor="middle">отказ словами · вход цел</text></g>
+    <g data-tip="У аккаунта нет прокси: служба ходит напрямую, как раньше. Слово владельца: аккаунт может быть без прокси.">
+      <rect class="n" x="492" y="8" width="236" height="66" rx="10"/><text class="t" x="610" y="36" text-anchor="middle">Прокси не задан</text><text class="s" x="610" y="56" text-anchor="middle">пока напрямую</text></g>
+  </svg>
+</section>
+
+<section id="forks" data-block>
+  <h2>Развилка: кто соединяется с прокси</h2>
+  <div class="grid">
+    <div class="fork rec" data-tip="Служба соединяется с прокси сама. Путь — два перехода; новых запросов между службой и машинами нет; долгий токен службу не покидает; записать аккаунт и спросить каталог можно, когда ни одной машины нет на связи. Цена: у службы своя отправка запроса в открытое соединение — готовый способ рабочей среды прокси не умеет. Проверено опытом до «делай». Не скажете иначе — делаем так.">
+      <div class="tag">рекомендую</div><h3>Служба сама — через прокси</h3>
+      <svg viewBox="0 0 330 70"><rect class="n go" x="2" y="10" width="84" height="50" rx="8"/><text class="t" x="44" y="39" text-anchor="middle">служба</text><path class="ar" d="M86 35H102" marker-end="url(#mg)"/><rect class="n go" x="106" y="10" width="84" height="50" rx="8"/><text class="t" x="148" y="39" text-anchor="middle">прокси</text><path class="ar" d="M190 35H206" marker-end="url(#mg)"/><text class="g" x="270" y="24" text-anchor="middle">2 перехода</text><text class="s" x="270" y="41" text-anchor="middle">новых запросов 0</text><text class="s" x="270" y="57" text-anchor="middle">машина не нужна</text></svg>
+    </div>
+    <div class="fork alt" data-tip="Служба готовит запрос и просит машину флота сходить через прокси. Плюс: выход через прокси остаётся одним кодом — тем же, что у вызовов моделей, и провайдер видит один и тот же клиент. Минусы: пять переходов вместо двух — служба, узел связи флота, программа флота на машине, программа аккаунтов, прокси; машина, спросившая токен, получает встречный запрос от службы и ждёт саму себя; новый запрос «сходи куда скажут» на каждой машине; долгий токен проходит через машину; без машины на связи аккаунт не записать и каталог не спросить; пока программа флота на машине перезапускается, токен не меняется. Этот вариант возвращается новой итерацией, если настоящий прокси не примет соединение из Cloudflare.">
+      <div class="tag">иначе</div><h3>Служба просит машину</h3>
+      <svg viewBox="0 0 330 70"><rect class="n" x="2" y="10" width="60" height="50" rx="8"/><text class="t" x="32" y="39" text-anchor="middle">служба</text><path class="ar mu" d="M62 35H74" marker-end="url(#mm)"/><rect class="n" x="78" y="10" width="68" height="50" rx="8"/><text class="t" x="112" y="39" text-anchor="middle">машина</text><path class="ar mu" d="M146 35H158" marker-end="url(#mm)"/><rect class="n" x="162" y="10" width="60" height="50" rx="8"/><text class="t" x="192" y="39" text-anchor="middle">прокси</text><text class="b" x="278" y="24" text-anchor="middle">5 переходов</text><text class="s" x="278" y="41" text-anchor="middle">новых запросов 1</text><text class="s" x="278" y="57" text-anchor="middle">нужна машина</text></svg>
+    </div>
+  </div>
+</section>
+
+<section id="proofs" data-block>
+  <h2>Чем проверяем</h2>
+  <svg viewBox="0 0 732 222" role="img">
+    <g data-tip="Эталон службы ключей: у аккаунта с прокси кончился токен — запрос к серверу входа ушёл с прокси этого аккаунта, прямых запросов 0; новый вход записан. Так же — проверка входа при записи аккаунта. Источник: слово владельца «статические прокси ИП для каждого аккаунта», «прокси сокс5».">
+      <rect class="n" x="4" y="6" width="236" height="62" rx="10"/><text class="t" x="122" y="30" text-anchor="middle">Обмен: мимо прокси — 0</text><text class="s" x="122" y="50" text-anchor="middle">ChatGPT и Gemini</text></g>
+    <g data-tip="Эталон службы ключей: каталоги Claude и Gemini у аккаунта с прокси — прямых запросов к провайдеру 0; запрос ушёл с прокси того аккаунта, чьим токеном спрашивают. Источник: решение совета о выкладке 16 дек.">
+      <rect class="n" x="248" y="6" width="236" height="62" rx="10"/><text class="t" x="366" y="30" text-anchor="middle">Каталоги: мимо прокси — 0</text><text class="s" x="366" y="50" text-anchor="middle">Claude и Gemini</text></g>
+    <g data-tip="Эталон выхода службы, в её настоящей рабочей среде: запрос прошёл через двойник прокси к двойнику провайдера и вернул статус и тело; соединений мимо двойника прокси 0. Прокси не принял пароль, не слушает или молчит дольше предела — отказ словами с адресом прокси без пароля.">
+      <rect class="n" x="492" y="6" width="236" height="62" rx="10"/><text class="t" x="610" y="30" text-anchor="middle">Выход: только через прокси</text><text class="s" x="610" y="50" text-anchor="middle">ответ получен · отказ словами</text></g>
+    <g data-tip="Эталон службы ключей: прокси не пустил — отказ словами, запись входа не изменилась, отметки «вход умер» нет. Провайдер отказал — отметка есть, как сейчас.">
+      <rect class="n" x="4" y="80" width="236" height="62" rx="10"/><text class="t" x="122" y="104" text-anchor="middle">Прокси не пустил — вход цел</text><text class="s" x="122" y="124" text-anchor="middle">отметки «вход умер» нет</text></g>
+    <g data-tip="Строка живого списка на флоте в коробке — весь флот на одном компьютере с двойниками провайдера и прокси: у аккаунта Gemini с прокси прошли обмен токена и каталог; у двойника провайдера 2 запроса, в журнале двойника прокси 2 соединения службы.">
+      <rect class="n go" x="248" y="80" width="236" height="62" rx="10"/><text class="t" x="366" y="104" text-anchor="middle">Весь путь в коробке</text><text class="s" x="366" y="124" text-anchor="middle">обмен и каталог через прокси</text></g>
+    <g data-tip="После выкладки: первый аккаунт Gemini с настоящим прокси — за сутки 24 обмена из 24 прошли через прокси, отказов прокси 0. Здесь же впервые проверяется защищённое соединение с настоящим провайдером и то, что настоящий прокси принимает соединения из Cloudflare. Это число закрывает дело.">
+      <rect class="n go" x="492" y="80" width="236" height="62" rx="10"/><text class="t" x="610" y="104" text-anchor="middle">Живой флот: сутки</text><text class="s" x="610" y="124" text-anchor="middle">обменов через прокси 24 из 24</text></g>
+    <g data-tip="Опыт до «делай», 16 дек.: программа в рабочей среде Cloudflare на этом компьютере соединилась с двойником прокси по имени и паролю, включила защиту до сервера входа Google и получила его собственный ответ. Через двойник прошли 3 соединения из 3. Отказы «пароль не принят» и «прокси не слушает» пришли словами.">
+      <rect class="n go" x="4" y="154" width="358" height="62" rx="10"/><text class="t" x="183" y="178" text-anchor="middle">Опыт: служба проходит через прокси</text><text class="g" x="183" y="198" text-anchor="middle">3 соединения из 3 · ответ Google получен</text></g>
+    <g data-tip="Тот же опыт: код машины, которым она ходит через прокси, в рабочей среде Cloudflare прокси молча обходит — через двойник прошло 0 соединений из 3, запрос ушёл напрямую. Поэтому служба соединяется с прокси явно, а эталон выхода считает соединения мимо двойника.">
+      <rect class="n" x="370" y="154" width="358" height="62" rx="10"/><text class="t" x="549" y="178" text-anchor="middle">Опыт: код машины в службе не годится</text><text class="b" x="549" y="198" text-anchor="middle">0 из 3 через прокси — молча напрямую</text></g>
+  </svg>
+</section>
+
+<section id="gate" data-block>
+  <h2>Гейт</h2>
+  <svg viewBox="0 0 732 92" role="img">
+    <g data-tip="Работа: большая — меняет выход службы наружу: у службы новый канал «служба → прокси аккаунта», правило рукопожатия переезжает от машины в общий договор. Запросов и кадров между частями не прибавилось.">
+      <rect class="n" x="4" y="8" width="174" height="74" rx="10"/><text class="t" x="91" y="38" text-anchor="middle">Работа: большая</text><text class="s" x="91" y="58" text-anchor="middle">новый канал службы</text></g>
+    <g data-tip="Адресов, с которых провайдер видит аккаунт с прокси: 2 → 1. У аккаунта без прокси и у ключей API путь прежний — напрямую.">
+      <rect class="n go" x="187" y="8" width="174" height="74" rx="10"/><text class="t" x="274" y="38" text-anchor="middle">Адресов у аккаунта</text><text class="g" x="274" y="60" text-anchor="middle">2 → 1</text></g>
+    <g data-tip="Против пути через машину: переходов в обмене токена 5 → 2; запросов договора +1 → +0; мест, где бывает долгий токен, 2 → 1; частей с правкой поведения 4 → 1 (служба ключей; у машины правило рукопожатия только сменило место). Каналов +1: служба → прокси аккаунта. Секретов, настроек и записей не прибавилось.">
+      <rect class="n go" x="370" y="8" width="174" height="74" rx="10"/><text class="t" x="457" y="38" text-anchor="middle">Переходов в обмене</text><text class="g" x="457" y="60" text-anchor="middle">5 → 2 · запросов +0</text></g>
+    <g data-tip="Слепой проход 16 дек. В пути через машину найдено и убрано: круг «машина спрашивает службу — служба спрашивает ту же машину» 1 → 0; лишние коммуникации 2 → 0 — три пересыльных звена и встречный запрос. Дубликаты ответственности, состояния и смысла 0 → 0. Дубликат логики не появился: рукопожатие — одно правило. Новых веток восстановления нет: «прокси не пустил» — прежняя ветка «сервер входа не ответил».">
+      <rect class="n go" x="553" y="8" width="175" height="74" rx="10"/><text class="t" x="640" y="38" text-anchor="middle">Дубликаты и циклы</text><text class="g" x="640" y="60" text-anchor="middle">0 · круг 1 → 0</text></g>
+  </svg>
+</section>
+
+<section id="order" data-block>
+  <h2>Порядок реализации</h2>
+  <div class="steps">
+    <div class="step" data-tip="Правило рукопожатия с прокси переезжает в общий договор — к правилу адреса прокси; оно не знает, чьё соединение. Машина пользуется им вместо своего; её поведение то же."><i>1</i><div><b>Рукопожатие — одно правило</b><span><u>Готово:</u> тест правила — соединил, пароль не принят, прокси не соединил: 3 исхода из 3 словами; тесты машины через двойник прокси зелёные, как были.</span></div></div>
+    <div class="step" data-tip="Выход службы через прокси: соединение, рукопожатие по общему правилу, защита до провайдера, запрос и ответ, предел на всё. Проверяется в настоящей рабочей среде службы против двойников прокси и провайдера."><i>2</i><div><b>Служба умеет выйти через прокси</b><span><u>Готово:</u> тест выхода — ответ двойника провайдера получен, соединений мимо двойника прокси 0; отказов словами 3 из 3: пароль, прокси не слушает, предел.</span></div></div>
+    <div class="step" data-tip="Одна функция выхода аккаунта: есть прокси — через него, нет — напрямую. На неё переведены пять мест: обмен ChatGPT, обмен Gemini, каталог Gemini, каталог Claude, проверка входа при записи и по слову «лимиты сброшены»."><i>3</i><div><b>Служба ключей ходит через прокси аккаунта</b><span><u>Готово:</u> эталоны службы — у аккаунта с прокси прямых запросов к провайдеру 0 в 5 местах из 5; прокси не пустил — запись входа та же, отметки нет.</span></div></div>
+    <div class="step" data-tip="Строка живого списка: аккаунт Gemini с прокси меняет токен и отдаёт каталог через двойник прокси."><i>4</i><div><b>Весь путь в коробке</b><span><u>Готово:</u> у двойника провайдера 2 запроса — обмен и каталог; в журнале двойника прокси 2 соединения службы.</span></div></div>
+    <div class="step" data-tip="После слияния — дев-флот с настоящими службами; затем вопрос совету о выкладке. Настоящий прокси не принял соединение из Cloudflare — дело не закрыто: новая итерация на вариант «служба просит машину»."><i>5</i><div><b>Число на живом флоте</b><span><u>Готово:</u> сутки у первого аккаунта Gemini с настоящим прокси — обменов через прокси 24 из 24, отказов прокси 0.</span></div></div>
+  </div>
+  <details><summary>Факты, на которых стоит решение</summary>
+    <table>
+      <tr><th>факт</th><th>число</th></tr>
+      <tr><td>Места, где служба в Cloudflare ходит к провайдеру с токеном аккаунта</td><td>5</td></tr>
+      <tr><td>Аккаунты рабочего флота: Claude · Gemini · ChatGPT</td><td>6 · 3 · 1</td></tr>
+      <tr><td>Обменов токена Gemini в сутки (токен живёт час)</td><td>72</td></tr>
+      <tr><td>Аккаунтов с прокси на рабочем флоте сейчас</td><td>0 — прокси ещё не выложен</td></tr>
+      <tr><td>Опыт: соединений службы через двойник прокси до сервера входа Google</td><td>3 из 3</td></tr>
+      <tr><td>Опыт: код машины в рабочей среде Cloudflare — соединений через прокси</td><td>0 из 3</td></tr>
+      <tr><td>Переходов в обмене токена: служба сама · через машину</td><td>2 · 5</td></tr>
+    </table>
+  </details>
+</section>
+
+</main>
+</body>
+</html>
