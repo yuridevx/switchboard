@@ -139,7 +139,7 @@ export function coreModule(k: Kernel): CoreModule {
     // источника до этого места. У разговора без счёта записей места нет: лента читает его весь
     const last = (): number | undefined => src?.rec.seq;
     // другой харнес памяти прежнего не читает: сессия начинает свой разговор, прошлое идёт вложением в первый ход
-    if (src && !ask.point && !ask.move && k.engine({ ...src.rec.spec, ...spec }) !== k.engine(src.rec.spec)) {
+    if (src && !ask.point && !ask.move && k.engine({ ...src.rec.spec, ...spec }).harness !== src.harness) {
       if (o.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
       // прошлое вложением читается из истории флота: место берётся до чтения, история режется по нему же
       const taken = ask.upto ?? last();

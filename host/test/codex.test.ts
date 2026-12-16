@@ -320,6 +320,37 @@ describe("сессия на аккаунте ChatGPT с процессом Claud
     expect(input).toContain("Какое было слово?");
   });
 
+  // чьё: тикет pmx6r0757-w294 — «потом» совета prod37: модули и форк берут харнес живого процесса, а не ключа документа
+  it("живой процесс Claude Code у сессии на аккаунте ChatGPT: модуль видит харнес процесса; форк открывает Codex историей, а не копией памяти Claude Code", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    st = await stand({ home, modules: [chat()] });
+    await st.open("site");
+    expect((await st.request("message", { to: CS, text: "Запомни слово: ЛАЗУРИТ-733" }, PULT)).ok).toBe(true);
+    await st.settle(CS);
+    await st.turn(CS, [{ type: "assistant", uuid: "a1", user_message_uuids: st.proc(CS).inputs.map((i) => i.uuid), message: { id: "msg_a1", model: GPT, content: [{ type: "text", text: "Запомнил" }] } }]);
+    const { holders } = st;
+    await st.kernel.shutdown("подмена");
+    const d = new Disk(join(home, "store"));
+    const rec = d.records()[0]!;
+    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } as never });
+    d.close();
+    const seen = chat();
+    st = answering(await stand({ home, holders, modules: [seen, model()], start: false }));
+    await st.kernel.start();
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.launched === "attach" && s.state === "idle", "подключение к процессу Claude Code");
+    expect(s.facade(seen).harness).toBe("claude");
+    const COPY = "copy@laptop";
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+    await until(() => !!st!.codex(COPY) && st!.kernel.sessions.get(COPY)?.state === "idle", "копия — Codex");
+    const methods = st.codex(COPY).requests.map((r) => r.method);
+    expect([methods.includes("thread/start"), methods.includes("thread/fork")]).toEqual([true, false]);
+    const copy = st.kernel.sessions.get(COPY)!;
+    expect(st.talk().filter((r) => r.talk === copy.rec.talk && r.kind === "mark" && r.what === "open").at(-1)).toMatchObject({ way: "history", harness: "codex", was: "claude" });
+    // исходная не тронута: процесс тот же, харнес прежний
+    expect([s.harness, st.holders.ops.filter((o) => o.op === "kill")]).toEqual(["claude", []]);
+  });
+
   // чьё: тикет pmx6r0757-w293 — условие совета prod37: «запуск остановленной сессии с прежней памятью»
   it("остановленная сессия на аккаунте ChatGPT с разговором Claude Code: запуск поднимает Codex с историей вложением", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));

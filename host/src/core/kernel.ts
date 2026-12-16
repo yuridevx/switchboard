@@ -400,7 +400,7 @@ export class Kernel {
     if (!conflicts.length) {
       try {
         if (!door) throw new Refusal("no_proxy", "посредник машины не на связи");
-        const ids = [s.rec.serial, ...((Object.values(this.engines).find((e) => e.harness === s.harness) ?? this.engine(s.rec.spec)).secrets ?? [])];
+        const ids = [s.rec.serial, ...(this.engineOf(s).secrets ?? [])];
         const got = await Promise.all(ids.map((who) => this.via!.call(proxySecret, { who })));
         ids.forEach((who, i) => (secrets[who] = got[i]!.secret));
         claim("сервер инструментов", mcpServers, { fleet: { type: "http", url: `${door}/mcp`, headers: { Authorization: `Bearer ${secrets[s.rec.serial]}` } } }, "host-core");
@@ -826,6 +826,11 @@ export class Kernel {
     return realDir(dir);
   }
 
+  /** Движок, который ведёт сессию сейчас: по имени её харнеса — у живого процесса прежней сборки он не тот, что называет ключ. */
+  private engineOf(s: { harness: string }): Engine {
+    return Object.values(this.engines).find((e) => e.harness === s.harness)!;
+  }
+
   /** Движок, у которого есть память разговора id, — кроме but: по нему видно, что разговор вёл другой харнес. */
   async keeps(id: string, but: Engine): Promise<Engine | undefined> {
     for (const e of Object.values(this.engines)) if (e !== but && (await e.has(id))) return e;
@@ -1009,7 +1014,7 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
         cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
         module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
         // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-        memory: { of: (s) => this.engine(s.spec).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, key) => this.engine({ key }).memory.place(id, cwd) },
+        memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, key) => this.engine({ key }).memory.place(id, cwd) },
         clock: this.clock,
         meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
       };
