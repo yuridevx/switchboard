@@ -2,7 +2,7 @@
 // чьё: дизайн «Токен и каталоги — через прокси аккаунта», блок «Служба сама соединяется с прокси» — «Рукопожатие с прокси — одно
 // правило на службу и машину»; RFC 1928, RFC 1929
 import { describe, expect, it } from "vitest";
-import { proxyWord, socksConnect, type SocksWire } from "../index.ts";
+import { proxyWord, socksConnect, socksName, type SocksWire } from "../index.ts";
 
 const PROXY = "socks5://anna:s3cret@proxy.example.com:1080";
 /** Поддельное соединение: что рукопожатие записало и ответы прокси подряд, байтами. */
@@ -39,5 +39,17 @@ describe("рукопожатие SOCKS5", () => {
     const e = await socksConnect(wire([5, 2], [1, 0], [5, 5, 0, 1]), PROXY, "auth.openai.com", 443).catch((x: Error) => x);
     expect((e as Error).message).toBe("прокси не соединил с auth.openai.com:443: в соединении отказано");
     expect((e as Error).message).not.toMatch(/anna|s3cret/);
+  });
+});
+
+// чьё: совет о сборке 109, находка 9 — длинное имя хоста отказывает до открытия сокета
+describe("имя хоста для прокси", () => {
+  it("длиннее 255 байт — ошибка словами: правило зовут до соединения, рукопожатие ничего не пишет", async () => {
+    const long = `${"a".repeat(250)}.example.com`;
+    expect(() => socksName(long)).toThrow(/длиннее 255 байт/);
+    expect([...socksName("auth.openai.com")]).toEqual(ascii("auth.openai.com"));
+    const w = wire();
+    await expect(socksConnect(w, PROXY, long, 443)).rejects.toThrow(/длиннее 255 байт/);
+    expect(w.sent).toEqual([]);
   });
 });

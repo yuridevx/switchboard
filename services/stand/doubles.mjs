@@ -24,6 +24,8 @@ export default async function setup(project) {
     let body = "";
     req.on("data", (d) => (body += d)).on("end", () => {
       if (req.url === "/hang") return;
+      // промежуточный ответ перед настоящим
+      if (req.url === "/continue") res.writeContinue();
       const path = req.url.split("?")[0];
       if (canned[path]) {
         asked.push({ path, auth: req.headers.authorization ?? "" });

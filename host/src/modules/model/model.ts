@@ -439,7 +439,8 @@ export function make(): Module {
         // разговор сжат: кэш написан заново, размер — после сжатия
         const c = cacheOfSession(s);
         if (r.kind === "mark" && r.what === "compact" && c) caches.set(s.callsign, { ...c, at: now(), size: r.size ?? 0 });
-        if (r.kind === "mark" && r.what === "compact") squeezed.add(s.callsign);
+        // размер после сжатия назван — окно сверяется с ним; не назван — размер неизвестен, окно не помеха до следующего сообщения
+        if (r.kind === "mark" && r.what === "compact") r.size && c ? squeezed.delete(s.callsign) : squeezed.add(s.callsign);
         // слова приказа о сжатии — тоже входящее, но без отправителя и раньше отметки: сюда приходит следующее сообщение
         else if (r.kind === "in") squeezed.delete(s.callsign);
       },

@@ -354,6 +354,14 @@ const SOCKS_REPLY: Record<number, string> = {
   6: "истёк срок соединения", 7: "команда не поддерживается", 8: "вид адреса не поддерживается",
 };
 
+/** Имя хоста провайдера байтами, как оно уходит прокси. Длиннее 255 байт прокси не примет — ошибка словами: хозяин соединения зовёт
+ *  правило до того, как открыть сокет. */
+export function socksName(host: string): Uint8Array {
+  const name = new TextEncoder().encode(host);
+  if (name.length > 255) throw new Error(`имя хоста ${host.slice(0, 40)}… длиннее 255 байт: прокси его не примет`);
+  return name;
+}
+
 /** Соединение, по которому идёт рукопожатие: записать байты и взять ровно n байт ответа. Чьё оно — сокет машины или соединение службы
  *  в Cloudflare, — правило не знает; срок и обрыв ведёт хозяин соединения. */
 export type SocksWire = { write(bytes: Uint8Array): void | Promise<void>; take(n: number): Promise<Uint8Array> };
@@ -364,8 +372,7 @@ export type SocksWire = { write(bytes: Uint8Array): void | Promise<void>; take(n
  *  соединения (proxyWord). */
 export async function socksConnect(wire: SocksWire, proxy: string, host: string, port: number): Promise<void> {
   const text = new TextEncoder();
-  const at = socksAddress(proxy), user = text.encode(at.user), pass = text.encode(at.pass), name = text.encode(host);
-  if (name.length > 255) throw new Error(`имя хоста ${host.slice(0, 40)}… длиннее 255 байт: прокси его не примет`);
+  const at = socksAddress(proxy), user = text.encode(at.user), pass = text.encode(at.pass), name = socksName(host);
   const bytes = (...parts: Array<number[] | Uint8Array>) => Uint8Array.from(parts.flatMap((p) => [...p]));
   // способы входа: без входа и, если записаны имя и пароль, именем и паролем
   await wire.write(bytes(user.length ? [5, 2, 0, 2] : [5, 1, 0]));
