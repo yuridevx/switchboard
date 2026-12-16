@@ -329,10 +329,16 @@ await check(async (t: any) => {
     const after = (await journal("route", s.callsign)).length;
     if (started.ok) throw new Failed("запуск без годных аккаунтов принят: служебным запросам запуска провайдер должен был отказать");
     if (after !== before) throw new Failed(`служебный запрос без годных аккаунтов записал сессии решение о месте: строк route ${before} → ${after}`);
+    // процесс, вышедший до готовности, ядро поднимает один раз само; без годных аккаунтов и второй запуск отказан — сессия встаёт в сбой.
+    // Аккаунты возвращаются после этого сигнала, а не наперегонки с повторным запуском (CI 16 дек.: повтор успел раньше возврата).
+    // Строку читает запрос картины: чтение строки сессии обвязкой считает её сбой красным, а здесь сбой — ожидаемый исход
+    await t.wait("сессия в сбое: повторный запуск без годных аккаунтов тоже отказан", async () => (await t.must("fleet.list", { q: s.callsign.split("@")[0], full: true })).sessions.find((x: any) => x.callsign === s.callsign)?.state === "failed", () => "сессия ещё не в сбое");
     // аккаунты вернулись: свежие токены, окна спрошены заново
     // новое значение ключа — новая версия входа: «вход умер» прежней версии её не закрывает
     await reread(async () => { for (const [i, name] of real.entries()) await t.must("keys.set", { name, protocol: KIND, base: bases[name], value: value(`${t.tag}-${i}-back00000000000`) }); });
     await t.must("account.list", { fresh: true });
+    // сессию со сбоем поднимает просьба: теперь аккаунты годны — запуск принят
+    await t.must("session.start", { to: s.callsign });
     const word = `back-${t.tag}`;
     const next = await s.turn(turn(say(word)));
     if (next.end.stop !== "done" || !next.has(word)) throw new Failed(`ход после возврата аккаунтов: ${JSON.stringify(next.end).slice(0, 200)}`);
