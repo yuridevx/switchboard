@@ -153,7 +153,8 @@ describe("сессия с ключом memory: память целиком — �
     expect(o.systemPrompt.append ?? "").not.toContain(DOCS_BRIEF);
     expect(o.systemPrompt.append ?? "").not.toContain("Не автор");
     expect(st!.services.of("doc.session")).toHaveLength(0);
-    expect(Object.keys(o.hooks ?? {})).toEqual([]);
+    // хук «после сжатия» — свой у движка: точек модулей нет
+    expect(Object.keys(o.hooks ?? {})).toEqual(["PostCompact"]);
     expect(o.settings).toMatchObject({ autoMemoryEnabled: false });
     expect(o.settings).not.toHaveProperty("autoMemoryDirectory");
 
@@ -209,7 +210,7 @@ describe("сессия с ключом memory: память целиком — �
     const o = optsOf(q);
     expect(o.systemPrompt.append).toContain(DOCS_BRIEF);
     expect(o.systemPrompt.append).toContain("Не автор");
-    expect(Object.keys(o.hooks ?? {}).length).toBeGreaterThan(0);
+    expect(Object.keys(o.hooks ?? {}).filter((k) => k !== "PostCompact").length).toBeGreaterThan(0);
     expect(existsSync(join(st!.home, "memory"))).toBe(false);
   });
 });
