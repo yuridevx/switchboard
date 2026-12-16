@@ -34,16 +34,18 @@ const textOf = (m: Said): string => {
 };
 /** Предел чтения сводки сжатия из памяти разговора. */
 const SUMMARY_MS = 10_000;
-/** Сводка сжатия из памяти разговора: сообщение-сводка после границы сжатия с номером boundary. В потоке SDK сводка не приходит —
- *  она есть только в файле разговора, и читает её документированная функция SDK. Границы или сводки за ней нет — пусто. */
-async function summaryOf(fn: ClaudeSdk["functions"], id: string, dir: string, boundary: string): Promise<string> {
+/** Сводка сжатия из памяти разговора. В потоке SDK сводка не приходит — она есть только в файле разговора, и читает её документированная
+ *  функция SDK: без подшивки границ она отдаёт разговор от последней границы сжатия — граница, за ней сводка (проба 16 дек. на разговоре
+ *  в 50 МБ с девятью сжатиями: 146 мс, 7 МБ памяти). Весь разговор для этого не собирается. boundary — номер границы из потока, если движок
+ *  его видел: в файле последней стоит другая — сводка не от этого сжатия, пусто. Сводки нет — пусто. */
+async function summaryOf(fn: ClaudeSdk["functions"], id: string, dir: string, boundary: string | undefined): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error(`память разговора не прочитана за ${SUMMARY_MS / 1000} с`)), SUMMARY_MS)));
   try {
-    const all = ((await Promise.race([wholeConversation(fn, id, { dir, includeSystemMessages: true }), late])) ?? []) as Said[];
-    const at = all.findIndex((m) => m.uuid === boundary);
-    const sum = at < 0 ? undefined : all.slice(at + 1).find((m) => m.isCompactSummary && !m.parent_tool_use_id);
-    return sum ? summaryText(textOf(sum)) : "";
+    const all = ((await Promise.race([fn.getSessionMessages!(id, { dir, includeSystemMessages: true }), late])) ?? []) as Said[];
+    const at = all.findIndex((m) => m.isCompactSummary && !m.parent_tool_use_id);
+    if (at < 0 || (boundary && !all.slice(0, at).some((m) => m.uuid === boundary))) return "";
+    return summaryText(textOf(all[at]!));
   } finally {
     clearTimeout(timer);
   }
@@ -423,13 +425,13 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         return out;
       }
 
-      /** номер границы сжатия, чья отметка ещё не вышла записью */
+      /** номер границы сжатия, чья отметка ещё не вышла записью; Host подменён между границей и отметкой — номера нет, берётся последняя сводка файла */
       let boundary: string | undefined;
       /** Отметка сжатия без текста: сводку поток SDK не несёт — она читается из памяти разговора по номеру границы. Не прочиталась —
        *  отметка идёт без текста, причина — строкой журнала. */
       async function summarized(st: Step): Promise<Step> {
         const at = st.records.findIndex((r) => r.kind === "mark" && r.what === "compact");
-        if (at < 0 || !boundary) return st;
+        if (at < 0) return st;
         const of = boundary;
         boundary = undefined;
         if ((st.records[at] as { text?: string }).text) return st;
@@ -473,7 +475,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
               return;
             }
             const m = got.r.value;
-            if (m?.type === "system" && m.subtype === "compact_boundary" && typeof m.uuid === "string") boundary = m.uuid;
+            if (m?.type === "system" && m.subtype === "compact_boundary" && typeof m.uuid === "string" && !m.isReplay) boundary = m.uuid;
             yield await summarized(taken(m));
           }
         })(),

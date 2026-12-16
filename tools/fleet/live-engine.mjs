@@ -333,9 +333,11 @@ await check(async (t) => {
     const no = unable(r);
     if (no) return `отказ с причиной: ${short(no, 160)}`;
     if (!r.ok) throw new Failed(`сжатие: ${r.error} ${short(r.why ?? "")}`);
-    await t.wait("отметка сжатия в записях разговора", async () => (await act.records()).some((x) => x.kind === "mark" && x.what === "compact"));
+    const m = await t.wait("отметка сжатия в записях разговора", async () => (await act.records()).find((x) => x.kind === "mark" && x.what === "compact"));
+    // сводку Claude Code в потоке не отдаёт: движок берёт её из памяти разговора — у отметки должен быть текст
+    if ((process.env.SB2_HARNESS ?? "claude") === "claude" && !m.text) throw new Failed("у отметки сжатия нет текста сводки");
     const line = await memoryAgain("compact");
-    return `отметка сжатия · память заново: записей ${line.records}`;
+    return `отметка сжатия${m.text ? ` со сводкой, ${m.text.length} знаков` : ""} · память заново: записей ${line.records}`;
   });
 
   // модель с окном меньше разговора есть только у двойника коробки: на живом флоте такой разговор — сотни тысяч токенов.

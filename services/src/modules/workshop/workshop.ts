@@ -502,7 +502,7 @@ async function exact(r: Pick<RoleDef, "key" | "model">, catalog: Catalogs): Prom
   const found = latestModels((named.length ? named : list.filter((m) => modelFits(r.model, m.id))).map((m) => ({ key: r.key, model: m.id })));
   // одна версия семейства записана в каталоге дважды (имя и оно же с датой выпуска) — это одна модель: берётся короткое имя,
   // а из имён равной длины — с поздней датой
-  if (found.length && new Set(found.map((o) => modelFamily(o.model))).size === 1) return { model: found.map((o) => o.model).sort((a, b) => a.length - b.length || b.localeCompare(a))[0]! };
+  if (found.length && new Set(found.map((o) => modelFamily(o.model))).size === 1) return { model: found.map((o) => o.model).sort((a, b) => a.length - b.length || (b < a ? -1 : b > a ? 1 : 0))[0]! };
   if (!found.length) return { why: `словам «${r.model}» в каталоге ${r.key} не подошла ни одна модель`, bad: true };
   return { why: `словам «${r.model}» в каталоге ${r.key} подошли модели разных семейств: ${found.map((o) => o.model).join(", ")} — уточните слова`, bad: true };
 }

@@ -195,14 +195,14 @@ export function make(o: { /** адрес репозитория для git; те
 
   /** Память целиком текстом: папки копии как они лежат на диске — общая, затем проект. Индекс и закреплённое собираются из файлов сейчас.
    *  made — из чего она собрана: идёт в строку журнала о том, что память встала во ввод. */
-  async function whole(s: SessionApi, g: Given, signal = host.signal, cost?: Cost): Promise<Whole> {
+  async function whole(s: SessionApi, g: Given, writes: boolean, signal = host.signal, cost?: Cost): Promise<Whole> {
     const dir = dirOf(s);
     const folders = await readCopy({ ...local(g.repo, cost), dir, roots: g.roots }, signal);
     const all = (kind: "records" | "skills" | "instructions") => folders.flatMap((f) => from(f.root, f[kind]));
     const instructions = all("instructions");
     const records = all("records");
     const text = memoryMessage({
-      project: basename(g.roots.at(-1)!) || basename(g.repo), dir, writes: await writes(s), records,
+      project: basename(g.roots.at(-1)!) || basename(g.repo), dir, writes, records,
       ...(instructions.length ? { instructions } : {}),
       ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}),
       // список скилов строками — только харнесу, который своих скилов из папки не берёт
@@ -225,11 +225,12 @@ export function make(o: { /** адрес репозитория для git; те
   function again(s: SessionApi, why: string): void {
     const g = s.store<Given>().get();
     if (!g) return;
-    void inLine(g.repo, async () => {
-      const w = await whole(s, g);
+    // словарь спрашивается вне очереди репозитория: медленный ответ служб её не держит
+    void writes(s, false).then((can) => inLine(g.repo, async () => {
+      const w = await whole(s, g, can);
       put(s, w.text, true);
       host.log.info("memory", { callsign: s.callsign, why, at: g.at, ...w.made });
-    }).catch(warn(s, "память целиком не собрана"));
+    })).catch(warn(s, "память целиком не собрана"));
   }
 
   /** Ветка ушла вперёд: клон получает её, копия — правки, сессии уходит разница между тем, что ей дано, и нынешним — по её тегам. */
@@ -277,12 +278,19 @@ export function make(o: { /** адрес репозитория для git; те
   const answer = (s: SessionApi, text: string) => void host.call(message, { to: s.callsign, text }).catch(warn(s, "ответ о записи памяти не дошёл автору"));
 
   /** Пишет ли модель сессии память: список — строки-семейства словаря её проекта; сессия без проекта — список флота из договора.
-   *  Словарь не ответил в предел — отказ: сообщение памяти не собирается. Сказать «читаешь» наугад нельзя — судья записи спросит словарь
-   *  заново и запись пустит, а сессия уже решила не писать. */
-  const writes = async (s: SessionApi): Promise<boolean> => {
+   *  Словарь не ответил в предел. strict — открытие новой сессии: отказ, сказать «читаешь» наугад на весь разговор нельзя. Сессия, которая
+   *  уже говорила (новый процесс, сжатие, очистка, смена тегов), без памяти не остаётся и не падает: ей сказано «читаешь», причина в журнале —
+   *  запись при этом судит судья по словарю в момент записи. */
+  const writes = async (s: SessionApi, strict: boolean): Promise<boolean> => {
     if (!s.spec.project) return writesMemory(undefined, s.spec.model);
-    const dict = await within(host.call(workDictionary, { project: s.spec.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock);
-    return writesMemory(dict.writers, s.spec.model);
+    try {
+      const dict = await within(host.call(workDictionary, { project: s.spec.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock);
+      return writesMemory(dict.writers, s.spec.model);
+    } catch (e) {
+      if (strict) throw e;
+      warn(s, "список пишущих память не получен — сессии сказано «читаешь»")(e);
+      return false;
+    }
   };
 
   /** Судья записи: проверка ядра по каждой папке копии; первый отказ — отказ, замечания и исходы складываются. Словари видов,
@@ -587,8 +595,10 @@ export function make(o: { /** адрес репозитория для git; те
       const p = await placeOf(s.spec.project);
       try {
         const given = await prepare(s, p, signal, cost, took);
+        // словарь — вне очереди репозитория; отказ — только сессии, которая ещё не говорила: существующую молчание служб не роняет
+        const can = await writes(s, !s.info.seq);
         const read = host.clock.now();
-        const w = await inLine(given.repo, () => whole(s, given, signal, cost));
+        const w = await inLine(given.repo, () => whole(s, given, can, signal, cost));
         took.read = host.clock.now() - read;
         signal.throwIfAborted();
         texts.set(s.callsign, w);
