@@ -83,34 +83,49 @@ describe("ход с ответом", () => {
 });
 
 describe("сводка сжатия в записях разговора", () => {
-  const boundary = (uuid: string) => ({ type: "system", subtype: "compact_boundary", uuid, compact_metadata: { trigger: "manual", pre_tokens: 120_000, post_tokens: 9_000 } });
-  /** Память разговора, как её отдаёт SDK: граница сжатия и сводка за ней. */
-  const memory = (said: unknown[]) => ((st!.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (name === "getSessionMessages" ? said : {}) }));
+  const boundary = (uuid?: string) => ({ type: "system", subtype: "compact_boundary", ...(uuid ? { uuid } : {}), compact_metadata: { trigger: "manual", pre_tokens: 120_000, post_tokens: 9_000 } });
+  /** Память разговора, как её отдаёт SDK без подшивки границ (проба 16 дек. на настоящем SDK 0.3.348): от последней границы сжатия —
+   *  граница, за ней сводка. asked — какие функции SDK звали. */
+  const asked: string[] = [];
+  const memory = (said: unknown[]) => (asked.length = 0, (st!.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (asked.push(name), name === "getSessionMessages" ? said : {}) }));
+  const LAST = [
+    { type: "system", uuid: "b-new" },
+    { type: "user", uuid: "s-new", isCompactSummary: true, message: { content: [{ type: "text", text: "This session is being continued.\nSummary:\nновая сводка: слово ГРАНАТ\nPlease continue the conversation" }] } },
+    { type: "assistant", uuid: "a1", message: { content: [{ type: "text", text: "дальше" }] } },
+  ];
   const marks = () => st!.talk().filter((r) => r.kind === "mark" && r.what === "compact");
 
   // чьё: находка 16 дек. (сессия game-ux, запись 2784) — в потоке SDK 0.3.348 сводка после границы сжатия не приходит, она есть только в
-  // памяти разговора: отметка шла без текста, и вложение истории при переводе брало конец разговора до сжатия, а не сводку
-  it("поток сводку не принёс: отметка сжатия несёт текст сводки из памяти разговора — той, что за этой границей; без обёртки", async () => {
+  // памяти разговора; стоп совета prod46 — весь файл разговора (до 400 МБ) на каждом сжатии не собирается
+  it("поток сводку не принёс: отметка сжатия несёт текст сводки из памяти разговора, без обёртки; разговор читается одним вызовом, без полного импорта", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
-    memory([
-      { type: "system", uuid: "b-old", subtype: "compact_boundary" }, { type: "user", uuid: "s-old", isCompactSummary: true, message: { content: "Summary:\nстарая сводка" } },
-      { type: "system", uuid: "b-new", subtype: "compact_boundary" },
-      { type: "user", uuid: "s-new", isCompactSummary: true, message: { content: [{ type: "text", text: "This session is being continued.\nSummary:\nновая сводка: слово ГРАНАТ\nPlease continue the conversation" }] } },
-    ]);
+    memory(LAST);
     await st.turn(CS, [boundary("b-new")], "");
     expect(marks()).toEqual([expect.objectContaining({ text: "новая сводка: слово ГРАНАТ", size: 9_000 })]);
     expect(journal("compact_summary")).toEqual([]);
+    expect(asked).toEqual(["getSessionMessages"]);
   });
 
-  // чьё: устав — «система ловит, агент чинит»: сводки нет — отметка идёт как есть, причина в журнале
-  it("сводки за границей в памяти разговора нет: отметка без текста, причина — строкой журнала о сессии", async () => {
+  // чьё: совет prod46, находка 3 — номер границы живёт в памяти процесса Host: после его подмены номера нет — берётся последняя сводка файла
+  it("номера границы у движка нет: отметка несёт последнюю сводку памяти разговора", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
-    memory([{ type: "system", uuid: "b-old", subtype: "compact_boundary" }, { type: "user", uuid: "s-old", isCompactSummary: true, message: { content: "Summary:\nстарая сводка" } }]);
+    memory(LAST);
+    await st.turn(CS, [boundary()], "");
+    expect(marks()).toEqual([expect.objectContaining({ text: "новая сводка: слово ГРАНАТ" })]);
+  });
+
+  // чьё: устав — «система ловит, агент чинит»: сводка в файле — от другого сжатия или её нет — отметка идёт как есть, причина в журнале
+  it("последняя граница в памяти разговора — другая, или сводки нет: отметка без текста, причина — строкой журнала о сессии", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site");
+    memory([{ type: "system", uuid: "b-old" }, { type: "user", uuid: "s-old", isCompactSummary: true, message: { content: "Summary:\nстарая сводка" } }]);
     await st.turn(CS, [boundary("b-new")], "");
-    expect(marks()).toEqual([expect.not.objectContaining({ text: expect.anything() })]);
-    expect(journal("compact_summary")).toMatchObject([{ level: "warn", callsign: CS }]);
+    memory([]);
+    await st.turn(CS, [boundary("b-next")], "");
+    expect(marks()).toEqual([expect.not.objectContaining({ text: expect.anything() }), expect.not.objectContaining({ text: expect.anything() })]);
+    expect(journal("compact_summary")).toMatchObject([{ level: "warn", callsign: CS }, { level: "warn", callsign: CS }]);
   });
 });
 

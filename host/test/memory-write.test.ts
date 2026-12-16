@@ -276,6 +276,22 @@ describe("судья записи: кто вправе писать и слов�
     expect(r).toMatchObject({ ok: false, why: expect.stringContaining("работа проекта молчит") });
   });
 
+  // чьё: стоп совета prod46 (16 дек.) — молчание словаря оставляло живую сессию без памяти после сжатия и роняло новый процесс существующей сессии
+  it("словарь проекта замолчал у сессии, которая уже говорила: после сжатия память встаёт заново со словом «читаешь», новый процесс поднимается — сбоя нет, причина в журнале", async () => {
+    const st = await machine();
+    const a = await open(st, "a", { ...CLAUDE, project: "shop" });
+    await st.request("message", { to: a.cs, text: "начали" }, PULT);
+    await st.turn(a.cs, [], "ок");
+    st.services.handlers["work.dictionary"] = () => { throw new Refusal("offline", "работа проекта молчит"); };
+    const was = a.told("compact").length;
+    await st.turn(a.cs, [{ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 120_000, post_tokens: 9_000 } }], "");
+    await until(() => a.told("compact").length === was + 1, "память заново после сжатия");
+    const soft = () => st.journal().filter((l) => l.level === "warn" && l.callsign === a.cs && String(l.why).includes("сессии сказано «читаешь»")).length;
+    expect(soft()).toBe(1);
+    await a.s.restart(PULT);
+    expect([a.s.state, soft()]).toEqual(["idle", 2]);
+  });
+
   it("слабая модель правит запись — отказ сообщением со словами ядра, в ветке правки нет; она же кладёт файл сайта — принято", async () => {
     const st = await machine();
     const a = await open(st, "a", WEAK);
