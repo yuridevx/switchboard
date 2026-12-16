@@ -91,19 +91,20 @@ function agyLogin(name: string, value: string): { refresh: string; client: strin
 /** Выход к провайдеру с токеном аккаунта. У аккаунта с прокси — через его прокси: провайдер видит аккаунт с одного адреса, того же, что у
  *  вызовов моделей; прокси не пустил — ошибка словами, напрямую запрос не повторяется. У аккаунта без прокси — напрямую. ms — предел на всё. */
 async function out(ctx: Ctx, who: { account?: string; what: "exchange" | "catalog" }, proxy: string | undefined, url: string, ask: { method?: string; headers?: Record<string, string>; body?: string }, ms: number): Promise<Response> {
-  // строка истории флота на каждый выход аккаунта: каким путём ушёл запрос и чем кончился — по ней считается «мимо прокси — 0»
-  const told = async (end: { status: number } | { why: string }) => {
+  // строка истории флота на каждый выход аккаунта: каким путём ушёл запрос и чем кончился — по ней считается «мимо прокси — 0».
+  // Пишется после ответа: ответ провайдера записи не ждёт — задержка базы истории обмен токена не срывает (новый токен уже выдан)
+  const told = (end: { status: number } | { why: string }) => {
     if (!who.account) return;
     const via = proxy ? proxyWord(proxy) : "direct";
-    await line(ctx.env, ctx.fetch, ctx.fleet, [{ file: NAME, msg: "account.out", account: who.account, kind: who.what, text: `${who.account}: ${who.what === "exchange" ? "обмен токена" : "каталог"} — ${proxy ? `через прокси ${via}` : "напрямую"}, ${"status" in end ? `ответ ${end.status}` : end.why}`, data: { via, ...end } }])
-      .catch((e: unknown) => ctx.log.warn("строка истории о выходе аккаунта не записалась", { module: NAME, account: who.account, ...errFields(e) }));
+    ctx.after(line(ctx.env, ctx.fetch, ctx.fleet, [{ file: NAME, msg: "account.out", account: who.account, kind: who.what, text: `${who.account}: ${who.what === "exchange" ? "обмен токена" : "каталог"} — ${proxy ? `через прокси ${via}` : "напрямую"}, ${"status" in end ? `ответ ${end.status}` : end.why}`, data: { via, ...end } }])
+      .catch((e: unknown) => ctx.log.warn("строка истории о выходе аккаунта не записалась", { module: NAME, account: who.account, ...errFields(e) })));
   };
   try {
     const res = proxy ? await viaProxy(proxy, { url, ...ask }, ms).then((r) => new Response(r.body || null, { status: r.status })) : await ctx.fetch(url, { ...ask, signal: AbortSignal.timeout(ms) });
-    await told({ status: res.status });
+    told({ status: res.status });
     return res;
   } catch (e) {
-    await told({ why: e instanceof Error ? e.message : String(e) });
+    told({ why: e instanceof Error ? e.message : String(e) });
     throw e;
   }
 }
