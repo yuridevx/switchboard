@@ -107,6 +107,16 @@ describe("рассадка", () => {
     expect(frames(host, "proxy.seat").map((f: any) => f.wait)).toEqual([undefined, undefined]);
   });
 
+  // чьё: совет prod41 (16 дек.), находка Fable — «горяч» сессию больше не запирает, а побудка в час «остынет» осталась: её никто не ждёт
+  it("час «остынет в» посредника не будит: таймера на него нет; час «закрыт до» соседа — есть", async () => {
+    const { s, host, secret } = await model([rung(A, { hotUntil: T0 + HOUR / 2 })]);
+    expect(await call(s, secret)).toBe(A);
+    expect(s.clock.pending()).not.toContain(HOUR / 2);
+    fleetOf(s, [rung(A, { hotUntil: T0 + HOUR / 2 }), rung(B, { until: T0 + HOUR })]);
+    await changed(s, host, "keys");
+    expect([s.clock.pending().includes(HOUR), s.clock.pending().includes(HOUR / 2)]).toEqual([true, false]);
+  });
+
   it("аккаунт закрыт обычным моделям только запасом Fable: сессия ждёт с причиной «остаток сохранён для Fable» и в названный час получает его — без новых ответов провайдера", async () => {
     const opens = T0 + HOUR, plain = session(S1, "site@laptop", { pair: { ...pair, model: "claude-opus-5-5" } });
     const { s, host, secret } = await model([rung(A, { until: opens, kept: true })], [plain]);
