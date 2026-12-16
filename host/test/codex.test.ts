@@ -380,6 +380,37 @@ describe("сессия на аккаунте ChatGPT с процессом Claud
     expect([s.rec.sessionId, s.harness, st.holders.spawns.length, st.holders.ops.filter((o) => o.op === "kill")]).toEqual([rec.sessionId, "claude", 1, []]);
   });
 
+  // чьё: тикет pmx6r0757-w305 — прод 16 дек.: первый ход переведённой сессии не состоялся, вложение истории ушло с ним; памяти у Codex нет
+  it("сессия Codex без памяти харнеса, а записи разговора флота есть: перезапуск начинает новый разговор с историей вложением", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    st = await stand({ home, modules: [chat()] });
+    await st.open("site");
+    expect((await st.request("message", { to: CS, text: "Запомни слово: ЛАЗУРИТ-733" }, PULT)).ok).toBe(true);
+    await st.settle(CS);
+    await st.turn(CS, [{ type: "assistant", uuid: "a1", user_message_uuids: st.proc(CS).inputs.map((i) => i.uuid), message: { id: "msg_a1", model: GPT, content: [{ type: "text", text: "Запомнил" }] } }]);
+    const { holders } = st;
+    await st.kernel.shutdown("подмена");
+    const d = new Disk(join(home, "store"));
+    const rec = d.records()[0]!;
+    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } as never });
+    d.close();
+    st = answering(await stand({ home, holders, modules: [chat(), model()], start: false }));
+    await st.kernel.start();
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.launched === "attach" && s.state === "idle", "подключение к процессу Claude Code");
+    await s.restart(PULT);
+    await until(() => !!st!.codex(CS) && s.state === "idle", "первый процесс Codex");
+    const first = st.codex(CS);
+    // хода не было: памяти разговора у Codex нет, вложение истории процесс уже взял — с ним оно и уйдёт
+    // нового номера разговора нет в памяти ни одного харнеса машины — как на проде: стенд Claude Code иначе «помнит» любой номер
+    (st.sdk as unknown as { functions: unknown }).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? [] : undefined) });
+    await s.restart(PULT);
+    await until(() => !!st!.codex(CS) && st!.codex(CS) !== first && s.state === "idle", "второй процесс Codex");
+    expect(st.talk().filter((r) => r.talk === s.rec.talk && r.kind === "mark" && r.what === "open").slice(-2)).toMatchObject([{ way: "history", harness: "codex", was: "claude" }, { way: "history", harness: "codex", was: "claude" }]);
+    await say("Какое было слово?", 1);
+    expect(st.codex(CS).turns[0]!.input.map((i) => i.text ?? "").join("\n")).toContain("Запомни слово: ЛАЗУРИТ-733");
+  });
+
   // чьё: тикет pmx6r0757-w293 — условие совета prod37: «запуск остановленной сессии с прежней памятью»
   it("остановленная сессия на аккаунте ChatGPT с разговором Claude Code: запуск поднимает Codex с историей вложением", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
