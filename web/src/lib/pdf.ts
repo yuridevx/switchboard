@@ -5,17 +5,21 @@ export async function pdfText(file: File): Promise<string> {
   pdf.GlobalWorkerOptions.workerSrc = worker.default;
   // документ освобождает его задача загрузки: у самого документа pdf.js 6 метода нет
   const task = pdf.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
-  const doc = await task.promise;
-  const lines: string[] = [];
-  for (let n = 1; n <= doc.numPages; n++) {
-    let line = "";
-    for (const item of (await (await doc.getPage(n)).getTextContent()).items) {
-      if (!("str" in item)) continue;
-      line += item.str;
-      if (item.hasEOL) (lines.push(line), (line = ""));
+  // задача освобождается в любом исходе: файл не PDF или битый — отказ разбора память воркера за собой не оставляет
+  try {
+    const doc = await task.promise;
+    const lines: string[] = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      let line = "";
+      for (const item of (await (await doc.getPage(n)).getTextContent()).items) {
+        if (!("str" in item)) continue;
+        line += item.str;
+        if (item.hasEOL) (lines.push(line), (line = ""));
+      }
+      if (line) lines.push(line);
     }
-    if (line) lines.push(line);
+    return lines.join("\n");
+  } finally {
+    await task.destroy();
   }
-  await task.destroy();
-  return lines.join("\n");
 }
