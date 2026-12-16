@@ -135,7 +135,7 @@ function fromResponses(body) {
     : []);
   // слова машины модели — поле instructions и сообщения роли developer (так добавку к промпту несёт Codex)
   const system = [body.instructions ?? "", ...(body.input ?? []).filter((it) => it.type === "message" && (it.role === "developer" || it.role === "system")).map((it) => said(it.content))].filter(Boolean).join("\n");
-  return { model: body.model, ...(system ? { system } : {}), messages, tools: (body.tools ?? []).filter((t) => t.type === "function").map((t) => ({ name: t.name })) };
+  return { model: body.model, ...(system ? { system } : {}), messages, tools: coded(body) ? [{ name: "exec" }] : (body.tools ?? []).filter((t) => t.type === "function").map((t) => ({ name: t.name })) };
 }
 
 /** Режим кода Codex: у моделей с ним (gpt-6.3-astra) инструменты приходят не полем tools, а элементом additional_tools, и модель зовёт
