@@ -598,7 +598,8 @@ export function kit(o) {
           const at = all.findIndex((r) => r.kind === "in" && r.id === uuid);
           return at >= 0 && JSON.stringify(all.slice(at + 1).filter((r) => r.kind === "out")).includes(g.id);
         }, () => seen);
-        return { uuid, release: async (how) => (await g.open(), ended(uuid, how)) };
+        // gate — номер ворот: по нему проверка находит вызов той команды, которую держала, среди других вызовов хода
+        return { uuid, gate: g.id, release: async (how) => (await g.open(), ended(uuid, how)) };
       },
     };
     return s;
