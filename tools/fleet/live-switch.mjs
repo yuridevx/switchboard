@@ -20,8 +20,8 @@ await check(async (t) => {
   /** Ход n: команда печатает его число; ответ — метка хода и число прошлого хода. */
   const task = (n) => script(TOOLS.command(`echo ${n * 11}`), say(`${mark(n)}, прошлое число: {прошлый итог}`));
   /** Что напечатала команда хода — из записи её результата в ленте. */
-  const echoed = (reply, want) => {
-    const a = answerOf(reply.records, ECHO);
+  const echoed = (reply, want, fits) => {
+    const a = answerOf(reply.records, ECHO, fits);
     if (a.refused || !a.text.includes(want)) throw new Failed(`команда хода не вернула «${want}»: ${short(a.text)}`);
     return a.text.trim();
   };
@@ -61,7 +61,9 @@ await check(async (t) => {
     await t.must("session.update", { to: s.callsign, patch: doc(target) });
     const reply = await hold.release();
     await settled(mark("mid"));
-    return `смена принята · команда хода: ${echoed(reply, "отпущено")}`;
+    // итог — у той команды, что стояла на воротах: настоящая модель, принявшая ход посреди него, может позвать команду ещё раз своими
+    // словами (дев-флот 16 дек.: Muse повторила шаг с выдуманным именем файла ворот и ждала его 120 с) — её слов проверка не читает
+    return `смена принята · команда хода: ${echoed(reply, "отпущено", (input) => JSON.stringify(input).includes(hold.gate))}`;
   });
 
   // модель с окном меньше разговора есть только у двойника коробки: на живом флоте такой разговор — сотни тысяч токенов
