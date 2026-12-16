@@ -76,7 +76,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["движок agy: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask", ...AGY }, "коробка руками", QUIET, ["agy"]],
   ["движок agy: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life", ...AGY }, "коробка руками", QUIET, ["agy"]],
   // идёт до волны: в первые секунды волны тихих сессия agy начинает ход раньше, чем получает инструменты флота и индекс документов
-  ["движок agy: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...AGY }, "коробка", ALONE, ["agy"]],
+  ["движок agy: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...AGY, SB2_LOCK_MODEL: "claude-sonnet-5-5-high" }, "коробка", ALONE, ["agy"]],
   // тот же сьют на харнесе Codex: сессии на аккаунтах ChatGPT; программа codex приходит машине планом
   ["движок codex: ход, инструменты, расход", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "turn", ...CODEX }, "коробка руками", QUIET, ["codex"]],
   ["движок codex: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input", ...CODEX }, "коробка руками", QUIET, ["codex"]],
