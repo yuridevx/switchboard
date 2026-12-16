@@ -17,7 +17,7 @@ export const PLACES = [BOX, FLEET, PROD, HAND];
 /** Пробные сессии сьюта движка на харнесе agy: аккаунты Antigravity и модель из их каталога (в коробке её называет SB2_AGY_MODEL). */
 const AGY = { SB2_HARNESS: "agy", SB2_KEY: "gemini", SB2_MODEL: process.env.SB2_AGY_MODEL || "gemini-4-hydrogen-high" };
 /** То же на харнесе Codex: аккаунты ChatGPT и модель из их каталога (в коробке её называет SB2_CODEX_MODEL). */
-const CODEX = { SB2_HARNESS: "codex", SB2_KEY: "chatgpt", SB2_MODEL: process.env.SB2_CODEX_MODEL || "gpt-5.5" };
+const CODEX = { SB2_HARNESS: "codex", SB2_KEY: "chatgpt", SB2_MODEL: process.env.SB2_CODEX_MODEL || "gpt-6.3-astra" };
 
 /** Строки списка. c: fleet, device — флот и устройство; machine, second — первая и вторая машины; pairs — пары «ключ/модель» смены модели;
  *  bigMb — размер большого файла «файлов сессии». */

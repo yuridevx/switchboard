@@ -14,7 +14,7 @@
 // Место в памяти Codex — ход: сообщение флота находится по своему номеру, который Codex хранит при сообщении (clientUserMessageId).
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { AGY_HOOK, CODEX, CODEX_ENTRY, CODEX_VERSION, codexStub, Refusal, type Action, type EngineRecord, type Live, type McpState, type OutPart, type Usage } from "@sb/protocol";
+import { AGY_HOOK, CODEX, CODEX_ENTRY, CODEX_PROGRAM, CODEX_VERSION, codexStub, Refusal, type Action, type EngineRecord, type Live, type McpState, type OutPart, type Usage } from "@sb/protocol";
 import { hookScript, put } from "./agy.ts";
 import type { HookDoor } from "./door.ts";
 import { formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
@@ -162,7 +162,7 @@ export function codexEngine(a: CodexOpts): Engine {
 
   return {
     harness: CODEX,
-    version: CODEX_VERSION,
+    version: CODEX_PROGRAM,
     steps: true,
     secrets: [CODEX_ENTRY, AGY_HOOK],
     able: ABLE,
@@ -183,7 +183,8 @@ export function codexEngine(a: CodexOpts): Engine {
       a.door.key(key);
       put(join(a.dir, HOOK_KEY), key, 0o600);
       const door = `${o.proxy}/${CODEX_ENTRY}/${o.serial}`;
-      const args = ["app-server", "-c", `openai_base_url="${door}/codex"`, "-c", `chatgpt_base_url="${door}"`];
+      // адрес бэкенда — с сегментом backend-api: по нему Codex выбирает пути служебных запросов бэкенда подписки (wham/…), дверь сегмент снимает
+      const args = ["app-server", "-c", `openai_base_url="${door}/codex"`, "-c", `chatgpt_base_url="${door}/backend-api"`];
       const hold = o.hold({ command: bin, args, cwd: o.cwd, env: { ...o.env, CODEX_HOME: a.dir } });
 
       // шаги — очередью: ядро читает их по порядку

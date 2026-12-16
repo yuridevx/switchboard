@@ -127,8 +127,10 @@ const gemini: Dialect = {
 
 /** Codex: OpenAI Responses API бэкенда подписки ChatGPT. Сессия — префикс пути /codex/‹номер сессии›: адрес Codex называет Host при запуске.
  *  Путь двери считается от корня бэкенда: вызовы модели — codex/responses и codex/models, служебные — wham/… (проба 15 дек., Codex 0.177.4).
+ *  Адрес бэкенда Codex получает с сегментом backend-api — по нему он выбирает пути wham/… (без него зовёт /api/codex/…, которых у
+ *  бэкенда подписки нет: 404, проба на дев-флоте 16 дек.); сегмент дверь снимает: корень бэкенда — в адресе аккаунта.
  *  Области: instructions — system; сообщения input по ролям; вывод функции (function_call_output) — tool_result. */
-const CODEX = /^\/codex\/([^/?]+)(\/.*)$/;
+const CODEX = /^\/codex\/([^/?]+)(?:\/backend-api)?(\/.*)$/;
 const RESPONSES = /\/responses(\?|$)/;
 const OPENAI_SAYS: Record<string, [number, string]> = {
   // статуса 401 у двери нет: по нему Codex идёт обновлять свою заглушку входа у OpenAI — мимо посредника. Годных аккаунтов нет — отказ
