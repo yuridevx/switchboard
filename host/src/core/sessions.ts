@@ -192,7 +192,8 @@ export function coreModule(k: Kernel): CoreModule {
     // провайдер другого харнеса — перевод разговора: прежний харнес снимается, новый начинает свой разговор с историей вложением.
     // Перевод ждёт конца хода: до него документ прежний — вызовы идущего хода идут прежнему провайдеру. Ожидание — отложенная операция
     // в записи сессии: она переживает подмену Host и сработает, когда сессия освободится
-    const moving = patch.key !== undefined && k.engine({ ...s.rec.spec, ...patch }) !== k.engine(s.rec.spec);
+    // харнес — тот, что ведёт сессию сейчас: у живого процесса прежней сборки он не тот, что называет ключ документа
+    const moving = patch.key !== undefined && patch.key !== s.rec.spec.key && k.engine({ ...s.rec.spec, ...patch }).harness !== s.harness;
     if (moving && midTurn(s)) {
       s.later({ op: "move", by: ctx.from, patch: given, ...(pair ? { pair } : {}), keys, ...(ctx.trace ? { trace: ctx.trace } : {}) });
       return { now: [], later: keys };
@@ -288,6 +289,8 @@ export function coreModule(k: Kernel): CoreModule {
       const s = session(to);
       const api = s.facade(self);
       if (!live(api)) throw new Refusal("stopped", `session.rewind ${to}: сессия ${api.state}`);
+      // откат поднимает новый процесс: у сессии на харнесе прежней сборки он встал бы другим харнесом с неоткаченной историей
+      if (s.harness !== k.engine(s.rec.spec).harness) throw new Refusal("bad_input", `session.rewind ${to}: сессия идёт на харнесе ${s.harness}, а ключ её документа ведёт ${k.engine(s.rec.spec).harness} — откат после перезапуска`);
       const step = <T>(name: string, asked: Promise<unknown>) =>
         within(harness(to, name, asked) as Promise<T>, REWIND_MS, () => new Refusal("sdk_error", `${to}: ${name} — харнес не ответил за ${REWIND_MS / 1000} с`), k.clock) as Promise<T>;
       // место отката и возврат файлов готовит движок: форму памяти харнеса знает он

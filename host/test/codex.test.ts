@@ -9,6 +9,7 @@ import { CODEX_PROGRAM, codexSecret } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
+import { make as points } from "../src/modules/points/points.ts";
 import { Disk } from "../src/core/store.ts";
 import { hookCommand } from "../src/core/engine/codex.ts";
 import { CODEX_BIN, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Stand } from "../stand/index.ts";
@@ -349,6 +350,34 @@ describe("сессия на аккаунте ChatGPT с процессом Claud
     expect(st.talk().filter((r) => r.talk === copy.rec.talk && r.kind === "mark" && r.what === "open").at(-1)).toMatchObject({ way: "history", harness: "codex", was: "claude" });
     // исходная не тронута: процесс тот же, харнес прежний
     expect([s.harness, st.holders.ops.filter((o) => o.op === "kill")]).toEqual(["claude", []]);
+  });
+
+  // чьё: тикет pmx6r0757-w296 — совет prod38: перенос переходной сессии встал бы пустым разговором; откат перевёл бы её с неоткаченной
+  // историей; смена ключа на Claude Code сбросила бы родную память
+  it("живой процесс Claude Code у сессии на аккаунте ChatGPT: точка и перенос — отказ до остановки, откат — отказ, ключ Claude Code — без перевода", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    st = await stand({ home, modules: [chat()] });
+    await st.open("site");
+    const { holders } = st;
+    await st.kernel.shutdown("подмена");
+    const d = new Disk(join(home, "store"));
+    const rec = d.records()[0]!;
+    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } as never });
+    d.close();
+    st = answering(await stand({ home, holders, modules: [chat(), model(), points()], start: false }));
+    await st.kernel.start();
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.launched === "attach" && s.state === "idle", "подключение к процессу Claude Code");
+    for (const move of [false, true]) {
+      const r = await st.request("points.save", { to: CS, ...(move ? { move } : {}) }, PULT);
+      expect([r.ok, r.error, String(r.why).includes("после перезапуска")]).toEqual([false, "bad_input", true]);
+    }
+    const back = await st.request("session.rewind", { to: CS }, PULT);
+    expect([back.ok, back.error]).toEqual([false, "bad_input"]);
+    expect([s.state, s.harness, st.holders.ops.filter((o) => o.op === "kill" || o.op === "close_input")]).toEqual(["idle", "claude", []]);
+    // ключ Claude Code: харнес тот же, что ведёт процесс, — разговор и процесс прежние
+    expect((await st.request("session.update", { to: CS, patch: { key: rec.spec.key, model: rec.spec.model } }, PULT)).ok).toBe(true);
+    expect([s.rec.sessionId, s.harness, st.holders.spawns.length, st.holders.ops.filter((o) => o.op === "kill")]).toEqual([rec.sessionId, "claude", 1, []]);
   });
 
   // чьё: тикет pmx6r0757-w293 — условие совета prod37: «запуск остановленной сессии с прежней памятью»

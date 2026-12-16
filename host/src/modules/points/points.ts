@@ -146,7 +146,13 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
   }
 
   /** Точка по запросу: прервать ход перед ней, остановить сессию после; перенос — ведущий с ведомым не отпускается. */
+  /** Память разговора — харнеса, который называет ключ документа: точка несёт документ, и поднимают её по его ключу. У живого процесса
+   *  прежней сборки харнес другой — его память под этим ключом не поднять. */
+  const own = (s: SessionApi) => s.harness === host.harness(s.spec.key);
+
   async function saveNow(s: SessionApi, o: SaveOpts): Promise<{ point: string; same?: boolean; talk?: string; seq?: number }> {
+    // отказ до остановки и до точки: перенос такой сессии встал бы на другой машине пустым разговором, а исходную убрали бы
+    if (!own(s)) throw new Refusal("bad_input", `${s.callsign} идёт на харнесе ${s.harness}, а ключ её документа ведёт ${host.harness(s.spec.key)}: точка и перенос — после перезапуска сессии`);
     if (o.move && s.spec.wing) throw new Refusal("has_wing", `${s.callsign} ведёт ${s.spec.wing}: пара не переносится — сначала снимите ведомого`);
     if ((o.interrupt || o.move) && busy(s)) {
       // конец хода — событием состояния, предел — по часам машины
@@ -163,7 +169,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
 
   /** Точка по правилу машины: сбой — в журнале, запрашивать некому. */
   function auto(s: SessionApi): void {
-    if (down || !s.spec.backup || !host.memory.of(s).files.length) return;
+    if (down || !s.spec.backup || !own(s) || !host.memory.of(s).files.length) return;
     void save(s).catch(() => {});
   }
 
