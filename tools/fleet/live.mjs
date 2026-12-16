@@ -102,8 +102,9 @@ async function check([title, file, args, env, , laneOf]) {
     await must("project.set", { project, name, members: [] });
     await must("keys.route", { project, all: true });
   }
-  // папка памяти проекта docs — та же общая запись: её читают все проверки «память проекта», ставит запуск списка
-  if (LIST.some((c) => c[1].startsWith("live-memory-"))) {
+  // папка памяти проекта docs — та же общая запись: её читают все проверки «память проекта» и действия над разговором сьюта движка
+  // (память после очистки и сжатия), ставит запуск списка
+  if (LIST.some((c) => c[1].startsWith("live-memory-") || c[3]?.SB2_PART === "acts")) {
     const repo = (await must("repos.get")).repos[0];
     if (repo) await must("project.set", { project: DOCS, repo: `${repo}/${FOLDER}` });
   }

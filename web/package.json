@@ -22,7 +22,7 @@
     "@tanstack/react-virtual": "3.15.0",
     "dayjs": "1.11.23",
     "mermaid": "12.4.1",
-    "pdfjs-dist": "4.10.38",
+    "pdfjs-dist": "6.5.438",
     "qrcode-generator": "^2.0.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",

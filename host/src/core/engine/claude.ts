@@ -256,7 +256,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
   return {
     harness: "claude",
     version,
-    copies: true,
     steps: true,
     able: ABLE,
 

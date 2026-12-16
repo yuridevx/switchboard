@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 // процессом — поднять или снять. Конец действия — событие в ту же очередь; принимается оно только от своего запуска.
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
-import { attached, holdSent, Refusal, TEXT_MAX, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
+import { attached, fleetTool, holdSent, Refusal, TEXT_MAX, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, SessionApi, Store } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
@@ -1287,7 +1287,9 @@ export class Session {
 
   /** Запись разговора: ядро ставит ей разговор, следующее место, время и позывной, дописывает в файл разговора журнала машины и отдаёт модулям.
    *  Место сохраняется в записи сессии тем же шагом базы, что указатель на запись. Сессии, которой в списке ядра нет, запись не достаётся — как в save. */
-  record(r: EngineRecord): void {
+  record(given: EngineRecord): void {
+    // секреты вызова инструмента флота (токен, пароль) в запись не идут: правило одно на все харнесы — поля называет договор запроса
+    const r: EngineRecord = given.kind === "out" ? { ...given, parts: given.parts.map((p) => (p.t === "call" ? { ...p, input: unsecret(fleetTool(p.tool), p.input) } : p)) } : given;
     const rec = this.rec;
     const talk = this.talkId();
     // запись куска вывода, пришедшего повторно, уже в файле: второй раз не пишется, модулям идёт та, что записана

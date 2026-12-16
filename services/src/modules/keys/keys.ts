@@ -3,7 +3,7 @@
 // пулы ресурсов и что дано проектам. Каждое новое число окна лимита — строка истории флота: по ним видно расход аккаунта во времени.
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
-import { accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels } from "@sb/protocol";
+import { accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -229,15 +229,14 @@ const kindOf = (provider: string): AccountKind | undefined => (isAccount(provide
 const channelsOf = (s: Stored): Partial<Record<Channel, ChannelUse>> => Object.fromEntries(KIND_CHANNELS[kindOf(s.provider) ?? CLAUDE].map((ch) => [ch, optsOf(s).channels?.[ch] ?? { mode: "auto" as const }]));
 /** Аккаунт выключен: все его каналы выключены — его токеном к провайдеру не ходит никто. */
 const isOff = (s: Stored) => Object.values(channelsOf(s)).every((u) => u.mode === "off");
-/** Адрес прокси из записи человека: SOCKS5, с хостом и портом. Значение в отказ не идёт: в нём пароль. */
+/** Адрес прокси из записи человека: годность судит правило договора (socksAddress) — то же, по которому машина соединяется.
+ *  Значение в отказ не идёт: в нём пароль. */
 function proxyOf(name: string, value: string): string {
-  let u: URL | undefined;
   try {
-    u = new URL(value);
-  } catch {
-    // не адрес — отказ ниже
+    socksAddress(value);
+  } catch (e) {
+    throw new Refusal("bad_input", `${name}: ${(e as Error).message}`);
   }
-  if (!u || u.protocol !== "socks5:" || !u.hostname || !u.port) throw new Refusal("bad_input", `${name}: прокси аккаунта — адрес вида socks5://имя:пароль@хост:порт`);
   return value;
 }
 /** Прокси аккаунта — машине вместе со значением: с именем и паролем. */
@@ -476,7 +475,8 @@ export const keys: Module = {
       if (!was && isAccount(i.protocol) && !isResourceName(i.name, i.protocol)) throw new Refusal("bad_input", `${i.name}: имя аккаунта вида ${i.protocol} — «${i.protocol}/почта»`);
       if ((i.keep !== undefined || i.tier !== undefined) && i.protocol !== CLAUDE) throw new Refusal("bad_input", `${i.name}: метка «беречь Fable» и тариф есть только у аккаунта Claude`);
       if (i.proxy !== undefined && !isAccount(i.protocol)) throw new Refusal("bad_input", `${i.name}: прокси есть только у аккаунта подписки`);
-      const proxy = i.proxy ? proxyOf(i.name, i.proxy) : undefined;
+      // пустая строка — не адрес и не «снять»: снимает прокси null
+      const proxy = typeof i.proxy === "string" ? proxyOf(i.name, i.proxy) : undefined;
       // без значения правятся свойства уже записанного ключа
       if (i.value === undefined && !was) throw new Refusal("not_found", `ключа ${i.name} нет: первому сохранению нужно значение`);
       // ключ другого вида аккаунтом ChatGPT без входа не становится: в его записи лежал бы не вход

@@ -319,6 +319,31 @@ export const ProjectRoute = z.object({ project: z.string(), all: z.literal(true)
 export type ProjectRoute = z.infer<typeof ProjectRoute>;
 /** Версия значения ключа — его хвост: так её называют список ключей и лестница (tail), и так же её считает машина по значению, которым ушёл вызов. */
 export const keyTail = (value: string): string => value.slice(-4);
+/** Адрес статического прокси аккаунта по частям: socks5://имя:пароль@хост:порт. Правило одно — его зовут и служба ключей при записи,
+ *  и посредник машины перед соединением. Имя и пароль — как их ждёт SOCKS5 (RFC 1929): раскодированные, до 255 байт каждое; хост — имя
+ *  или адрес, IPv6 — в скобках. Негодный адрес — ошибка со словами причины; самого адреса в словах нет: в нём пароль. */
+export function socksAddress(value: string): { host: string; port: number; user: string; pass: string } {
+  const no = (why: string) => new Error(`прокси аккаунта — адрес вида socks5://имя:пароль@хост:порт: ${why}`);
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    throw no("это не адрес");
+  }
+  if (u.protocol !== "socks5:") throw no("нужен прокси SOCKS5");
+  if (!u.hostname || !Number(u.port)) throw no("нужны хост и порт");
+  let user: string, pass: string;
+  try {
+    [user, pass] = [decodeURIComponent(u.username), decodeURIComponent(u.password)];
+  } catch {
+    throw no("в имени или пароле знак % стоит не кодом — запишите его как %25");
+  }
+  if (!user && pass) throw no("пароль записан без имени");
+  const host = u.hostname.replace(/^\[(.*)\]$/, "$1");
+  const bytes = (text: string) => new TextEncoder().encode(text).length;
+  if ([user, pass, host].some((x) => bytes(x) > 255)) throw no("имя, пароль и хост — не длиннее 255 байт");
+  return { host, port: Number(u.port), user, pass };
+}
 /** Окно лимита аккаунта, как его назвал последний ответ провайдера любой машине флота. Доли 0..1; resets и at — мс.
  *  Имена окон и их слова — таблица окон каналов (WINDOWS, LIMIT_WORD).
  *  У недели канала — итог правила службы, страница его только рисует: due — срок, час, к которому надо потратить лимит, мс;
@@ -416,6 +441,8 @@ export const keysPool = request("keys.pool", {
 /** value не задан — правятся только свойства уже записанного ключа. */
 export const keysSet = request("keys.set", {
   owner: "keys", target: "service", admin: true,
+  // значение ключа и адрес прокси с паролем — секреты: в записи разговора о вызове инструмента их нет
+  secret: ["value", "proxy"],
   tool: "Записать ключ флота: name — имя (у аккаунта — «вид/почта»: claude/a@b.c), protocol — вид API (claude — аккаунт Claude, value — токен claude setup-token; chatgpt — аккаунт ChatGPT, value — refresh-токен входа; gemini — аккаунт Antigravity: его записывает tools/fleet/key-gemini.ts; anthropic — Messages API; openai — OpenAI Responses API; meta — Meta; clickhouse — пароль пользователя базы для подключения мастерской, не провайдер модели: project — номер проекта, которому он принадлежит, обязателен; подключение другого проекта его не получит), value — значение ключа, base — адрес API провайдера, cache — сколько минут живёт кэш разговора у провайдера. У аккаунта: channels — режим канала (у Claude — fable и other, у ChatGPT — codex, у Antigravity — gemini и 3p; off, auto, first; назван один канал — остальные не меняются); pull: true в канале — «все сюда»: сессии канала всего флота переходят на этот аккаунт сразу, идущие вызовы обрываются и повторяются на нём; keep — метка «беречь Fable»; tier — тариф (5x, 10x; null — снять); proxy — статический прокси аккаунта, socks5://имя:пароль@хост:порт: все вызовы аккаунта с машин идут через него (null — снять). rename — новое имя записи: ключ со своими настройками, окнами, пулами и маршрутами переезжает на него.", example: {"name":"router","protocol":"anthropic","base":"https://api.example.com"},
   input: z.object({ name: z.string(), protocol: Protocol, value: z.string().optional(), base: z.string().optional(), /** режим канала и «все сюда»: час нажатия ставит служба */ channels: z.object({ fable: ChannelSet.optional(), other: ChannelSet.optional(), gemini: ChannelSet.optional(), "3p": ChannelSet.optional(), codex: ChannelSet.optional() }).optional(), /** метка «беречь Fable» */ keep: z.boolean().optional(), /** тариф ресурса; null — снять */ tier: Tier.nullable().optional(), /** статический прокси аккаунта: адрес SOCKS5 с именем и паролем; null — снять */ proxy: z.string().nullable().optional(), /** новое имя записи */ rename: z.string().trim().min(1).optional(), /** проект пароля базы */ project: z.string().min(1).optional(), ...KeyOpts }), output: Done,
 });

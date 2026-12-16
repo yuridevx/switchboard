@@ -2,11 +2,16 @@
 // Источник свойств — слово владельца 15 дек.: «статические прокси ИП (например ипроял для каждого аккаунта)».
 // Прокси стенда — поддельный сервер SOCKS5 (слово владельца 15 дек.: «прокси сокс5»): он записывает, кто и куда просил соединить, и соединяет
 // не с названным адресом, а со своим сервером «за прокси» — так вызов, ушедший через прокси, у провайдера стенда не появляется.
+import { readFileSync } from "node:fs";
+import https from "node:https";
 import net from "node:net";
+import tls from "node:tls";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGY, CODEX, CODEX_ENTRY, codexStub, proxySecret } from "@sb/protocol";
 import { fakeServer, T0, until, type Seen } from "../stand/index.ts";
 import { ROUND_MS } from "../src/probe.ts";
+import { send, textOf } from "../src/upstream.ts";
 import { A, ask, asked, B, by, frames, model, rung, S1, session } from "./kit.ts";
 
 const open: Array<{ close(): void }> = [];
@@ -16,7 +21,7 @@ afterEach(() => {
 /** Просьба соединить, дошедшая до прокси: имя и пароль входа, названный адрес. */
 type Asked = { user: string; pass: string; to: string };
 /** Поддельный прокси SOCKS5: url — адрес с именем и паролем, как его записывает человек; asked — просьбы соединить; seen — запросы за прокси. */
-async function proxy() {
+async function proxy(o: { /** соединять с названным адресом, а не со своим сервером «за прокси» */ through?: true } = {}) {
   const behind = await fakeServer(), to = new URL(behind.base);
   const asked: Asked[] = [];
   const server = net.createServer((sock) => {
@@ -36,7 +41,7 @@ async function proxy() {
       sock.write(Buffer.from([1, 0]));
       const name = (await take((await take(5))[4]!)).toString(), port = (await take(2)).readUInt16BE(0);
       asked.push({ user, pass, to: `${name}:${port}` });
-      const up = net.connect(Number(to.port), to.hostname, () => (sock.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])), sock.pipe(up), up.pipe(sock)));
+      const up = net.connect(o.through ? port : Number(to.port), o.through ? name : to.hostname, () => (sock.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])), sock.pipe(up), up.pipe(sock)));
       up.on("error", () => sock.destroy());
       sock.on("error", () => up.destroy());
     })();
@@ -85,18 +90,76 @@ describe("статический прокси аккаунта", () => {
     expect([pa.seen.length, pb.seen.length, s.provider.seen.length]).toEqual([1, 1, 0]);
   });
 
-  it("прокси не отвечает: вызову отказ словами с аккаунтом и адресом прокси без пароля; напрямую к провайдеру — 0", async () => {
+  // чьё: стоп совета о выкладке прокси на прод (16 дек.) — отказ прокси не должен оставлять сессию на сломанном аккаунте
+  it("прокси аккаунта не отвечает: тот же вызов уходит на следующий аккаунт через его прокси; причина — строкой журнала с аккаунтом и адресом прокси без пароля; напрямую — 0", async () => {
+    const { s, host, secret } = await model([rung(A), rung(B, { pressure: 2 })]);
+    const dead = await proxy(), live = await proxy();
+    dead.close();
+    // сессия садится на B (верх лестницы): его прокси не отвечает
+    s.fleet.values[B]!.proxy = dead.url;
+    s.fleet.values[A]!.proxy = live.url;
+    const res = ask(s, secret);
+    const q = await via(live);
+    q.res.writeHead(200, { "content-type": "application/json" }).end('{"type":"message"}');
+    expect([(await res).status, by(q)]).toEqual([200, A]);
+    const line = s.journal.filter((l) => l.msg === "account.proxy");
+    expect(line).toMatchObject([{ level: "error", account: B }]);
+    expect(String(line[0]!.why)).toContain(`${B}: через прокси ${dead.host}`);
+    expect(JSON.stringify(line)).not.toContain("pass");
+    await until(() => frames(host, "proxy.called").length, "итог вызова");
+    expect(frames(host, "proxy.called")).toMatchObject([{ account: A, status: 200 }]);
+    expect(s.provider.seen).toHaveLength(0);
+  });
+
+  it("прокси аккаунта ChatGPT не отвечает: вызов, который идёт переводом, тоже уходит на следующий аккаунт", async () => {
+    const pair = { key: "chatgpt", model: "gpt-6.3-astra", protocol: "chatgpt" as const };
+    const { s, secret } = await model([rung(A, {}, { kind: "chatgpt" }), rung(B, { pressure: 2 }, { kind: "chatgpt" })], [session(S1, "gpt@laptop", { pair })]);
+    const dead = await proxy(), live = await proxy();
+    dead.close();
+    s.fleet.values[B]!.proxy = dead.url;
+    s.fleet.values[A]!.proxy = live.url;
+    const res = ask(s, secret, { body: JSON.stringify({ model: pair.model, max_tokens: 8, messages: [{ role: "user", content: "привет" }] }) });
+    const q = await via(live);
+    q.res.writeHead(503, { "content-type": "application/json" }).end('{"error":{"message":"down"}}');
+    await res;
+    expect([q.req.url, q.req.headers.authorization]).toEqual(["/responses", `Bearer tok:${A}:AAAA`]);
+    expect(s.journal.filter((l) => l.msg === "account.proxy")).toMatchObject([{ level: "error", account: B }]);
+    expect(s.provider.seen).toHaveLength(0);
+  });
+
+  it("прокси единственного аккаунта не отвечает: отказ словами — годных аккаунтов нет и почему: аккаунт и адрес прокси без пароля; напрямую — 0", async () => {
     const { s, host, secret } = await model([rung(A)]);
     const p = await proxy();
     p.close();
     s.fleet.values[A]!.proxy = p.url;
     const res = await ask(s, secret);
     const said = ((await res.json()) as { error: { message: string } }).error.message;
-    expect(res.status).toBe(502);
+    expect(res.status).toBe(429);
     expect(said).toContain(`${A}: через прокси ${p.host}`);
     expect(said).not.toContain("pass");
     await until(() => frames(host, "proxy.called").length, "итог вызова");
     expect(s.provider.seen).toHaveLength(0);
+  });
+
+  // чьё: стоп совета (16 дек.) — у настоящего провайдера вызов идёт по TLS поверх SOCKS5: этот путь не исполнял ни один тест
+  it("вызов по https через SOCKS5-прокси: TLS до провайдера встаёт поверх туннеля, имя хоста уходит прокси; второй запрос идёт по тому же соединению", async () => {
+    const dir = fileURLToPath(new URL("./tls/", import.meta.url));
+    const cert = readFileSync(dir + "cert.pem", "utf8");
+    // свой удостоверяющий сертификат стенда — к доверенным этого процесса
+    tls.setDefaultCACertificates([...tls.getCACertificates("default"), cert]);
+    const seen: string[] = [];
+    const server = https.createServer({ key: readFileSync(dir + "key.pem"), cert }, (req, res) => (seen.push(`${req.method} ${req.url} ${req.headers.authorization}`), res.end("за TLS")));
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    open.push({ close: () => (server.closeAllConnections(), server.close()) });
+    const p = await proxy({ through: true }), port = (server.address() as net.AddressInfo).port;
+    const call = async () => {
+      const up = await send(`https://localhost:${port}/v1/messages`, { method: "POST", headers: { authorization: "Bearer tok" }, body: Buffer.from("{}"), signal: new AbortController().signal, proxy: p.url });
+      return [up.status, await textOf(up)];
+    };
+    expect([await call(), await call()]).toEqual([[200, "за TLS"], [200, "за TLS"]]);
+    expect(seen).toEqual(["POST /v1/messages Bearer tok", "POST /v1/messages Bearer tok"]);
+    // одна просьба соединить на два запроса: имя хоста — как в адресе, не разрешённое машиной
+    expect(p.asked).toEqual([{ user: "user", pass: "pass", to: `localhost:${port}` }]);
   });
 
   it("запрос квоты Antigravity идёт через прокси аккаунта: окна уходят службе, напрямую к провайдеру — 0", async () => {

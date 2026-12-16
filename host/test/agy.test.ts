@@ -359,21 +359,139 @@ describe("движок agy", () => {
   });
 
   // чьё: тикет «действия над разговором — названные действия движка»
-  it("сжатие, перечитывание, очистка и откат у agy — отказ not_supported словом движка; командой Claude во ввод ничего не ушло", async () => {
+  it("перечитывание у agy — отказ not_supported словом движка; сжатие, пока agy не объявил свою команду, не исполняется — причина в журнале, во ввод ничего не ушло", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const lines = () => st!.agy(CS)!.prompts.length;
     const before = lines();
-    for (const method of ["compact", "reload"]) expect(await st!.request("session.call", { to: CS, method }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
-    expect(await st!.request("session.rewind", { to: CS }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
-    expect(await st!.request("session.rewind", { to: CS, upto: "m1", files: true }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    expect(await st!.request("session.call", { to: CS, method: "reload" }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    // команду сжатия включает флаг опыта бэкенда agy: объявляет он её с первым ходом — до того текст ушёл бы модели обычным сообщением
+    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: true });
+    await until(() => st!.journal().some((l) => l.msg === "agy.compact"), "причина несжатия в журнале");
+    expect(st!.journal().filter((l) => l.msg === "agy.compact")).toMatchObject([{ level: "warn", callsign: CS }]);
+    // сообщения с таким номером в разговоре agy нет — отказ его словом, а не «не умеет»
+    expect(await st!.request("session.rewind", { to: CS, upto: "m1" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
     // след: сообщение после отказов — следующий ход agy, команд Claude перед ним нет
     await say("дальше", before + 1);
     expect(st!.agy(CS)!.prompts.map((p) => JSON.stringify(p.prompt)).filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
   });
 
+  // чьё: дизайн «Паритет харнесов», кусок 2 — очистка со страницы у сессии agy: тот же запрос, что у Claude (откат без названного сообщения).
+  // Сколько сообщений уйдёт, называет память agy: он перечитывает разговор событиями (проба 16 дек. 2026, agy 1.5.31)
+  it("очистка разговора agy запросом отката без сообщения: показ называет число сообщений из памяти agy и ничего не меняет; очистка — новый разговор и отметка", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    for (const [n, text] of ["раз", "два"].entries()) {
+      await say(text, n + 1);
+      agy.say("готово");
+      agy.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+      await until(() => st!.talk().filter((r) => r.kind === "end").length === n + 1 && row().state === "idle", `ход ${n + 1} кончился`);
+    }
+    const was = agy.sid, records = st!.talk().length;
+    // два сообщения человека и два ответа модели; перечитывание записей разговора не добавило
+    expect(await st!.request("session.rewind", { to: CS, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    expect([agy.of("session/load"), agy.of("session/close"), st!.talk().length]).toEqual([[expect.objectContaining({ sessionId: was })], [], records]);
+    expect(await st!.request("session.rewind", { to: CS }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "clear"), "отметка очистки");
+    expect([agy.of("session/close"), agy.sid === was, st!.kernel.sessions.get(CS)!.rec.sessionId === agy.sid]).toEqual([[{ sessionId: was }], false, true]);
+    await say("три", 3);
+    expect((agy.prompts[2] as { sessionId: string }).sessionId).toBe(agy.sid);
+  });
+
+  // чьё: дизайн «Паритет харнесов», кусок 3 и пробы 16 дек. 2026 (agy 1.5.31): своих номеров сообщениям человека agy не даёт — номер флота
+  // идёт ссылкой на ресурс первым блоком хода, agy возвращает её при перечитывании; откат — ветка от ответа перед сообщением
+  it("откат к сообщению у agy: место — из памяти agy по ссылке-номеру сообщения; показ ничего не меняет; откат — новый процесс на ветке от ответа перед сообщением, записей за местом у agy нет", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    let agy = st!.agy(CS);
+    for (const [n, text] of ["раз", "два", "три"].entries()) {
+      await say(text, n + 1);
+      agy.say("готово");
+      agy.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+      await until(() => st!.talk().filter((r) => r.kind === "end").length === n + 1 && row().state === "idle", `ход ${n + 1} кончился`);
+    }
+    const ins = st!.talk().filter((r) => r.kind === "in");
+    // каждое сообщение ушло agy со своим номером флота
+    expect(agy.links).toEqual(ins.map((r) => `fleet://message/${r.id}`));
+    const was = agy.sid, second = ins[1]!.id!;
+    // второе сообщение и всё после него: два сообщения человека и два ответа; его слова — в ответе
+    expect(await st!.request("session.rewind", { to: CS, upto: second, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 4, text: "два" } });
+    expect([agy.of("session/fork"), st!.holders.spawns.length]).toEqual([[], 1]);
+    expect(await st!.request("session.rewind", { to: CS, upto: second }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    await until(() => st!.holders.spawns.length === 2 && row().state === "idle", "новый процесс после отката");
+    agy = st!.agy(CS);
+    // ветка — от ответа на первое сообщение: память agy кончается им
+    expect(agy.of("session/fork")).toMatchObject([{ sessionId: was, _meta: { jetbrains: { air: { fork: { messageId: "step-1" } } } } }]);
+    expect([agy.sid === was, st!.kernel.sessions.get(CS)!.rec.sessionId === agy.sid, st!.kernel.sessions.get(CS)!.rec.upto]).toEqual([false, true, undefined]);
+    await say("заново", 1);
+    expect(agy.prompts[0]!.sessionId).toBe(agy.sid);
+  });
+
+  // чьё: находка 16 дек. 2026 (реверс agy 1.5.31, запись памяти проекта) — agy сжимает по команде «/compact» единственным блоком хода, когда
+  // бэкенд включил её флагом опыта; конца сжатия ACP событием не называет — ход кончается без текста
+  it("сжатие у agy: команда объявлена — приказ уходит единственным блоком «/compact» без ссылки-номера; по концу хода в записях отметка сжатия", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("раз", 1);
+    agy.commands(["goal", "compact", "usage"]);
+    agy.filled(51_000, 1_048_576);
+    agy.say("готово");
+    agy.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    expect(await st!.request("session.call", { to: CS, method: "compact" }, PULT)).toMatchObject({ ok: true });
+    await until(() => agy.prompts.length === 2, "ход сжатия у agy");
+    expect([agy.prompts[1]!.prompt, agy.links[1]]).toEqual([[{ type: "text", text: "/compact" }], ""]);
+    agy.filled(9_000, 1_048_576);
+    agy.end("end_turn", { inputTokens: 5, outputTokens: 0 });
+    await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "compact"), "отметка сжатия");
+    expect(st!.talk().filter((r) => r.kind === "mark" && r.what === "compact")).toMatchObject([{ size: 9_000 }]);
+    await until(() => row().state === "idle", "сессия свободна после сжатия");
+  });
+
+  // чьё: дизайн «Паритет харнесов», кусок 4 и проба 16 дек. 2026 — команды и занятость окна agy называет событиями разговора
+  it("действия «команды» и «занятость контекста» у agy: список — из объявленного agy, окно — из его счёта; до первого счёта — отказ словами", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    expect(await st!.request("session.call", { to: CS, method: "contextUsage" }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    await say("раз", 1);
+    agy.commands(["goal", "usage"]);
+    agy.filled(51, 1_048_576);
+    agy.say("готово");
+    agy.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    expect(await st!.request("session.call", { to: CS, method: "commands" }, PULT)).toMatchObject({ ok: true, result: [{ name: "goal", about: "команда goal" }, { name: "usage", about: "команда usage" }] });
+    expect(await st!.request("session.call", { to: CS, method: "contextUsage" }, PULT)).toMatchObject({ ok: true, result: { used: 51, max: 1_048_576, parts: [{ name: "Разговор", tokens: 51 }] } });
+  });
+
+  // чьё: дизайн «Паритет харнесов», кусок 3 — копия разговора у agy: свой разговор под новым номером, исходный жив
+  it("копия сессии agy: новая сессия — свой разговор копией памяти исходного (session/fork), обе сессии живы и ведут разные разговоры", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const src = st!.agy(CS);
+    await say("раз", 1);
+    src.say("готово");
+    src.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    const r = await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT);
+    expect(r).toMatchObject({ ok: true });
+    const copy = "copy@laptop";
+    await until(() => !!st!.agy(copy) && st!.kernel.sessions.get(copy)?.state === "idle", "копия готова");
+    const twin = st!.agy(copy);
+    expect(twin.of("session/fork")).toMatchObject([{ sessionId: src.sid }]);
+    expect((twin.of("session/fork")[0] as { _meta?: { jetbrains?: unknown } })._meta?.jetbrains).toBeUndefined();
+    expect([twin.sid === src.sid, st!.kernel.sessions.get(copy)!.rec.sessionId === twin.sid, st!.kernel.sessions.get(CS)!.rec.sessionId === src.sid]).toEqual([false, true, true]);
+    // исходная сессия идёт дальше в своём разговоре
+    await say("два", 2);
+    expect(src.prompts[1]!.sessionId).toBe(src.sid);
+  });
+
   // чьё: тикет «сжатие и очистка из модулей — действием движка»: команды Claude знает только его движок
-  it("граница тикетов у сессии agy: очистка «заново» и сжатие большого разговора во ввод ничего не кладут — agy получает только тикеты, причина в журнале", async () => {
+  // чьё: дизайн «Паритет харнесов», кусок 2 и проба 16 дек. 2026 (agy 1.5.31): очистка — session/close и session/new в том же процессе;
+  // сжатие по просьбе agy в ACP не исполняет — отказ со словами причины
+  it("граница тикетов у сессии agy: очистка «заново» — новый разговор в том же процессе, отметка очистки и точка fresh снова; сжатие без объявленной команды agy не исполняется; командой Claude во ввод ничего не ушло", async () => {
     await fleet(work());
     await st!.open("site", GEMINI);
     const agy = st!.agy(CS);
@@ -392,13 +510,21 @@ describe("движок agy", () => {
     // первый тикет — сессия с человеком: границу не трогают; человек сказал «дальше сама», сессия сняла отметку — дальше ходы ведут тикеты
     await worked("site-0", 2);
     expect((await st!.request("session.update", { to: CS, patch: { human: null } }, CS)).ok).toBe(true);
+    const was = agy.sid;
     await worked("site-1", 3, { clear: true });
+    // очистка: прежний разговор закрыт, открыт новый — с той же моделью; тикет ушёл уже в него; процесс тот же
+    expect(agy.of("session/close")).toEqual([{ sessionId: was }]);
+    expect([agy.of("session/new").length, agy.sid === was, (agy.prompts[2] as { sessionId: string }).sessionId === agy.sid, agy.of("session/set_model").at(-1)]).toEqual([2, false, true, { sessionId: agy.sid, modelId: NEON }]);
+    expect(st!.holders.spawns).toHaveLength(1);
+    expect(st!.talk().filter((r) => r.kind === "mark" && r.what === "clear")).toHaveLength(1);
+    expect(st!.kernel.sessions.get(CS)!.rec.sessionId).toBe(agy.sid);
     await worked("site-2", 4);
     const texts = agy.prompts.map((p) => JSON.stringify(p.prompt));
     expect(texts.filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
     expect([2, 3, 4].map((n) => texts[n - 1]!.includes(`site-${n - 2}`))).toEqual([true, true, true]);
-    expect(st!.journal().filter((l) => l.msg === "work" && l.kind === "edge_skipped")).toMatchObject([{ callsign: CS, word: "not_supported" }]);
-    expect(st!.journal().filter((l) => l.msg === "edge_compact")).toMatchObject([{ callsign: CS, word: "not_supported" }]);
+    expect(st!.journal().filter((l) => l.msg === "work" && l.kind === "edge_skipped")).toEqual([]);
+    // сжатие большого разговора на границе работ: команду agy в этом разговоре не объявил — приказ не исполнен, причина в журнале
+    expect(st!.journal().filter((l) => l.msg === "agy.compact").length).toBeGreaterThan(0);
   });
 
   // чьё: тикет «подмена Host и гонки хода»: «занята» после ответа на вопрос — только идущему ходу

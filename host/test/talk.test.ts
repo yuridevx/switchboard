@@ -42,6 +42,21 @@ const say = async (s: Stand, text: string) => {
 };
 
 describe("запись разговора", () => {
+  // чьё: стоп совета о сборке 105 (16 дек.) — пароль прокси и токен, внесённые сессией, оставались в записи разговора
+  it("секреты вызова инструмента флота в запись не идут: у keys_set значения value и proxy заменены отметкой, остальные поля — как есть", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site", { model: "claude-fable-5-2" });
+    await say(st, "запиши ключ");
+    const took = st.proc("site@laptop").inputs.map((i) => i.uuid).filter((u): u is string => typeof u === "string").slice(-1);
+    const input = { name: "claude/a@b.c", protocol: "claude", value: "sk-ant-oat01-secret-token", proxy: "socks5://user:pa55word@1.2.3.4:1080" };
+    await st.turn("site@laptop", [
+      { type: "assistant", uuid: "a1", user_message_uuids: took, message: { id: "msg_1", model: "claude-fable-5-2", usage, content: [{ type: "tool_use", id: "toolu_1", name: "mcp__fleet__keys_set", input }, { type: "tool_use", id: "toolu_2", name: "Bash", input: { command: "echo value proxy" } }] } },
+    ], "готово");
+    const calls = talk(st).flatMap((r) => (r.kind === "out" ? r.parts : [])).filter((p) => p.t === "call");
+    expect(calls.map((p) => (p.t === "call" ? p.input : undefined))).toMatchObject([{ name: "claude/a@b.c", protocol: "claude", value: "•••", proxy: "•••" }, { command: "echo value proxy" }]);
+    expect(JSON.stringify(talk(st))).not.toMatch(/secret-token|pa55word/);
+  });
+
   // эталон 1 дизайна: «ход — записями» — чьё: слово пользователя 2 дек.
   it("ход: входящее, ответ с вызовом, результат, ответ и конец хода — записи с местами подряд; токены вызова — один раз", async () => {
     st = await stand({ modules: [chat()] });

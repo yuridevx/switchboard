@@ -1,8 +1,9 @@
 // Соединение с провайдером через прокси SOCKS5 (RFC 1928, вход именем и паролем — RFC 1929). Имя хоста провайдера уходит прокси как есть:
 // его адрес узнаёт прокси, машина имя не разрешает. В Node хода через SOCKS нет, поэтому рукопожатие — здесь: три обмена до первого байта запроса.
 import net from "node:net";
+import { socksAddress } from "@sb/protocol";
 
-/** Сколько прокси даётся на соединение и рукопожатие. */
+/** Сколько прокси даётся на соединение и рукопожатие — срок на всё, а не на тишину между байтами. */
 export const SOCKS_MS = 30_000;
 
 /** Отказ прокси на просьбу соединить — словами его кода ответа. */
@@ -14,10 +15,12 @@ const REPLY: Record<number, string> = {
 /** Прокси словами журнала: хост и порт, без имени и пароля. */
 export const proxyWord = (proxy: string) => new URL(proxy).host;
 
-/** Сокет, соединённый через прокси с host:port. proxy — socks5://имя:пароль@хост:порт. Прокси не ответил, не принял вход или не соединил — отказ словами. */
-export function tunnel(proxy: string, host: string, port: number): Promise<net.Socket> {
-  const u = new URL(proxy), user = Buffer.from(decodeURIComponent(u.username)), pass = Buffer.from(decodeURIComponent(u.password));
-  const sock = net.connect(Number(u.port) || 1080, u.hostname);
+/** Сокет, соединённый через прокси с host:port. proxy — socks5://имя:пароль@хост:порт (правило адреса — socksAddress договора).
+ *  Прокси не ответил за срок, не принял вход или не соединил — отказ словами. Срок — на всё рукопожатие, а не на тишину. */
+export async function tunnel(proxy: string, host: string, port: number): Promise<net.Socket> {
+  const at = socksAddress(proxy), user = Buffer.from(at.user), pass = Buffer.from(at.pass), name = Buffer.from(host);
+  if (name.length > 255) throw new Error(`имя хоста ${host.slice(0, 40)}… длиннее 255 байт: прокси его не примет`);
+  const sock = net.connect(at.port, at.host);
   /** ровно n байт ответа прокси */
   const take = (n: number) =>
     new Promise<Buffer>((ok) => {
@@ -37,19 +40,22 @@ export function tunnel(proxy: string, host: string, port: number): Promise<net.S
       sock.write(Buffer.concat([Buffer.from([1, user.length]), user, Buffer.from([pass.length]), pass]));
       if ((await take(2))[1] !== 0) throw new Error("прокси не принял имя и пароль");
     } else if (method !== 0) throw new Error("прокси не принял ни один способ входа");
-    const name = Buffer.from(host);
     sock.write(Buffer.concat([Buffer.from([5, 1, 0, 3, name.length]), name, Buffer.from([port >> 8, port & 255])]));
-    const [, rep, , atyp] = await take(4);
+    const [v, rep, , atyp] = await take(4);
+    if (v !== 5) throw new Error("ответ прокси на просьбу соединить — не SOCKS5");
     if (rep !== 0) throw new Error(`прокси не соединил с ${host}:${port}: ${REPLY[rep!] ?? `код ${rep}`}`);
+    if (atyp !== 1 && atyp !== 3 && atyp !== 4) throw new Error(`ответ прокси называет адрес неизвестного вида ${atyp}`);
     // адрес, с которого прокси вышел: дочитать и забыть
     await take((atyp === 1 ? 4 : atyp === 4 ? 16 : (await take(1))[0]!) + 2);
   }
   return new Promise<net.Socket>((ok, fail) => {
-    const bad = (e: Error) => (sock.destroy(), fail(e));
+    // сокет дальше живёт у запроса: слушатели и срок рукопожатия сняты в любом исходе — чужой простой его не трогает
+    const done = () => (clearTimeout(late), sock.off("error", bad), sock.off("close", closed));
+    const bad = (e: Error) => (done(), sock.destroy(), fail(e));
     const closed = () => bad(new Error("прокси закрыл соединение"));
-    sock.setTimeout(SOCKS_MS, () => bad(new Error(`прокси не ответил за ${SOCKS_MS / 1000} с`)));
+    const late = setTimeout(() => bad(new Error(`прокси не довёл соединение за ${SOCKS_MS / 1000} с`)), SOCKS_MS);
     sock.once("error", bad);
     sock.once("close", closed);
-    sock.once("connect", () => shake().then(() => (sock.setTimeout(0), sock.off("error", bad), sock.off("close", closed), ok(sock)), bad));
+    sock.once("connect", () => shake().then(() => (done(), ok(sock)), bad));
   });
 }

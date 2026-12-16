@@ -198,8 +198,9 @@ const AGY_SERVICE = {
   fetchUserInfo: { userSettings: {}, regionCode: "US" },
   fetchAdminControls: {},
   // флаги опытов, которые у настоящего Antigravity включены (опыты 2 дек.): без первых трёх agy подключает сервер MCP, но инструментов модели
-  // не отдаёт; без остальных не зовёт хуки-команды из config/hooks.json
-  listExperiments: { experimentIds: [], flags: ["mcp-lazy-load-tools", "enable-mcp-non-blocking-turn-load", "enable-customization-kind-mcp", "json-hooks-enabled", "enable-customization-kind-hooks", "enable-hook-status"].map((name) => ({ name, boolValue: true })) },
+  // не отдаёт; без следующих трёх не зовёт хуки-команды из config/hooks.json; без последнего не объявляет команду «/compact» и шлёт её текст
+  // модели обычным сообщением (находка 16 дек.: настоящий бэкенд этот флаг отдаёт)
+  listExperiments: { experimentIds: [], flags: ["mcp-lazy-load-tools", "enable-mcp-non-blocking-turn-load", "enable-customization-kind-mcp", "json-hooks-enabled", "enable-customization-kind-hooks", "enable-hook-status", "enable-compact-slash-command"].map((name) => ({ name, boolValue: true })) },
 };
 /** Аккаунты, которым двойник уже отказал по лимиту: их квота называет пять часов канала закрытыми — как у Google после настоящего 429.
  *  Единственное состояние двойника: без него машина, спросив квоту после отказа, вернула бы вызов на тот же аккаунт. */

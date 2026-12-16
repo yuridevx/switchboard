@@ -1,5 +1,5 @@
 // Поддельный agy: агент Google Antigravity в режиме сервера ACP (JSON-RPC 2.0, по одному JSON на строку) у поддельного держателя.
-// Сам отвечает на initialize, session/new, session/resume, session/set_model; ход ведёт тест: куски ответа, вызовы инструментов, их итоги,
+// Сам отвечает на initialize, session/new, session/fork, session/close, session/resume, session/set_model; ход ведёт тест: куски ответа, вызовы инструментов, их итоги,
 // вопрос о разрешении и конец хода. На session/cancel сам завершает идущий ход «cancelled»; на закрытие ввода выходит с кодом 0 (held.ts).
 // Память разговора — файл <папка данных>/antigravity-cli/conversations/<номер>.db: появляется с первым ходом, по ней session/resume
 // продолжает разговор — как у настоящего, неизвестный разговор — ошибка JSON-RPC.
@@ -25,6 +25,8 @@ export class FakeAgy extends FakeHeld {
   notes: Array<{ method: string; params: any }> = [];
   /** принятые ходы: параметры session/prompt */
   prompts: Array<{ sessionId: string; prompt: Array<{ type: string; text?: string }> }> = [];
+  /** ссылки-номера сообщений флота принятых ходов, по порядку prompts: адрес ресурса первого блока; блока нет — пусто */
+  links: string[] = [];
   /** свой разговор: выдан session/new или продолжен session/resume */
   sid = "";
   /** на session/cancel ход не завершается: процесс не отвечает на прерывание */
@@ -85,8 +87,33 @@ export class FakeAgy extends FakeHeld {
       if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to read session ${p.sessionId}: conversation not found`);
       this.sid = String(p.sessionId);
       this.reply(m.id, {});
+    } else if (m.method === "session/fork") {
+      // копия: новый разговор с памятью исходного; исходный жив
+      if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to fork session ${p.sessionId}: conversation not found`);
+      this.sid = randomUUID();
+      writeFileSync(this.conversation(this.sid), "");
+      this.reply(m.id, { sessionId: this.sid });
+    } else if (m.method === "session/load") {
+      // перечитывание: прошлое разговора — событиями, как у настоящего agy; ответ — после них
+      let i = 0;
+      for (const [n, p0] of this.prompts.entries()) {
+        if ((p0 as { sessionId?: string }).sessionId !== this.sid) continue;
+        // ссылка на ресурс и текст — кусками сообщения человека, как у настоящего agy (проба 16 дек. 2026)
+        if (this.links[n]) this.update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: `Resource link: message (${this.links[n]})\n` } });
+        for (const b of p0.prompt) if (b.type === "text") this.update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: b.text } });
+        this.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ок" }, messageId: `step-${i++ * 2 + 1}` });
+      }
+      this.reply(m.id, { sessionId: this.sid });
+    } else if (m.method === "session/close") {
+      // разговор закрыт: следующий session/new откроет другой
+      this.reply(m.id, {});
     } else if (m.method === "session/set_model") this.holdModel ? void this.heldModel.push(m.id) : this.reply(m.id, {});
     else if (m.method === "session/prompt") {
+      // ссылка-номер сообщения флота стоит первым блоком: она хранится отдельно — prompts несут слова и вложения, как их кладёт тест
+      const blocks = p.prompt as Array<{ type: string; uri?: string }>;
+      const link = blocks[0]?.type === "resource_link" ? blocks[0] : undefined;
+      this.links.push(link?.uri ?? "");
+      p.prompt = link ? blocks.slice(1) : blocks;
       this.prompts.push(p);
       this.turn = m.id;
       // память разговора — с первого хода
@@ -108,6 +135,16 @@ export class FakeAgy extends FakeHeld {
   }
 
   /** Кусок текста ответа. */
+  /** agy объявил свои команды: как настоящий — с первым ходом разговора. */
+  commands(names: string[]): void {
+    this.update({ sessionUpdate: "available_commands_update", availableCommands: names.map((name) => ({ name, description: `команда ${name}` })) });
+  }
+
+  /** agy назвал занятость окна контекста. */
+  filled(used: number, size: number): void {
+    this.update({ sessionUpdate: "usage_update", used, size });
+  }
+
   say(text: string): void {
     this.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
   }

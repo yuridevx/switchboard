@@ -53,6 +53,9 @@ export type ProxyPair = z.infer<typeof ProxyPair>;
 export const ProxySession = z.object({
   serial: Serial, callsign: Callsign, project: z.string().optional(), harness: z.string().min(1), pair: ProxyPair,
   seat: z.object({ account: z.string(), at: z.number() }).optional(),
+  /** сессия ждёт сброса: годных аккаунтов не было до этого часа, мс (0 — час не назван). Посредник, который о сессии не знает, ставит её
+   *  ждать так же: без этого он счёл бы её посаженной на прежний аккаунт и ожидание кончилось бы раньше сброса */
+  wait: z.number().nonnegative().optional(),
 });
 export type ProxySession = z.infer<typeof ProxySession>;
 /** Место сессии на аккаунте: account — посажена или переведена; wait — годных аккаунтов нет до этого часа, мс; broken — её вызов оборван при переводе;

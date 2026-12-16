@@ -3,10 +3,12 @@
 // по умолчанию claude; ключ и модель пробных сессий — SB2_KEY и SB2_MODEL). Проверка не знает ни сообщений Claude SDK, ни событий ACP.
 // Фича — шаг; номер фичи — из дизайна «Gemini во флоте: один разговор, любые харнесы» (docs/designs/v2-gemini/test-plan/suite-engine.md).
 // Части (SB2_PART): turn — ход, инструменты, расход; input — ввод посреди хода; ask — разрешения; life — жизнь процесса;
-// points — точки хода модулей (идёт во флоте в коробке: проект с уставом документов — её).
-import { fleetTool } from "@sb/protocol";
+// points — точки хода модулей (идёт во флоте в коробке: проект с уставом документов — её);
+// acts — действия над разговором: шаг на действие договора — оно исполнено либо харнес отказал со словами причины из записи своего движка
+// (идёт во флоте в коробке: память проекта — её репозиторий кусочков).
+import { CALL_REPLY, fleetTool } from "@sb/protocol";
 import { FOLDER as DOCS_FOLDER, KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
-import { REPO } from "../box/github.mjs";
+import { MEMORY, REPO } from "../box/github.mjs";
 import { answerOf, callsOf, check, Failed, resultOf, TOOLS } from "./harness.mjs";
 import { said, say, turn as script } from "./turn.mjs";
 
@@ -19,7 +21,7 @@ const counted = (records) => records.filter((r) => r.kind === "out" && r.usage);
 
 await check(async (t) => {
   const { tag, machine } = t;
-  const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life"), partPoints = t.only("points");
+  const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life"), partPoints = t.only("points"), partActs = t.only("acts");
 
   /* ===== ход, инструменты, расход ===== */
   let s, sdk;
@@ -293,6 +295,100 @@ await check(async (t) => {
   });
 
   // память харнеса едет файлами: снимок точки встаёт в другую папку, харнес открывает разговор по ним. Хранилище блоков — R2
+  /* ===== действия над разговором: одно действие — один шаг, на любом харнесе ===== */
+  // Действие исполнено — шаг сверяет его след в записях разговора и журнале машины. Харнес его не умеет — отказ not_supported со словами
+  // причины: шаг зелёный и называет причину. Молчаливый отказ и отказ другим словом — красный.
+  let act;
+  /** Строка журнала машины о сессии от модуля памяти: why — после чего память встала во ввод заново. */
+  const memoryAgain = (why) => t.wait(`строка журнала «память: ${why}» о ${act.callsign}`, async () =>
+    (await t.must("machine.journal", { to: "@" + act.machine, session: act.callsign, limit: 200 })).lines.find((l) => l.msg === "memory" && l.why === why));
+  /** Отказ «харнес не умеет» со словами причины; иначе — ничего. */
+  const unable = (r) => (!r.ok && r.error === "not_supported" && r.why ? String(r.why) : undefined);
+
+  await partActs("действие «очистить»: разговор начат заново — отметка очистки в записях, память проекта целиком приходит снова и видна модели нового разговора", async () => {
+    act = await t.session({ name: "eng-acts", project: DOCS, memory: true, tags: [DOCS_TAG] });
+    await act.turn(script(say("начали-" + tag)));
+    const r = await t.call("session.rewind", { to: act.callsign });
+    const no = unable(r);
+    if (no) return `отказ с причиной: ${short(no, 160)}`;
+    if (!r.ok) throw new Failed(`очистка: ${r.error} ${short(r.why ?? "")}`);
+    await t.wait("отметка очистки в записях разговора", async () => (await act.records()).some((x) => x.kind === "mark" && x.what === "clear"));
+    const line = await memoryAgain("clear");
+    // память нового разговора видна модели: строка индекса записи проекта — в её контексте
+    const reply = await act.turn(script(say("{в контексте Стенд коробки}")));
+    if (!reply.has(MEMORY.stand)) throw new Failed(`после очистки строки индекса с записью проекта в контексте модели нет · ${reply.quote}`);
+    return `ушло записей ${r.result.gone} · память заново: записей ${line.records}`;
+  });
+
+  await partActs("действие «сжать»: в записях отметка сжатия, память проекта целиком приходит снова — либо харнес отказал со словами причины", async () => {
+    const r = await t.call("session.call", { to: act.callsign, method: "compact" });
+    const no = unable(r);
+    if (no) return `отказ с причиной: ${short(no, 160)}`;
+    if (!r.ok) throw new Failed(`сжатие: ${r.error} ${short(r.why ?? "")}`);
+    await t.wait("отметка сжатия в записях разговора", async () => (await act.records()).some((x) => x.kind === "mark" && x.what === "compact"));
+    const line = await memoryAgain("compact");
+    return `отметка сжатия · память заново: записей ${line.records}`;
+  });
+
+  // вопросы о живом разговоре без аргументов: у каждого — ответ по форме договора либо отказ со словами причины из записи движка
+  const ASKS = ["commands", "contextUsage", "mcpStatus", "permissionRules", "hooks", "agents", "status", "tasks"];
+  await partActs(`вопросы о разговоре (${ASKS.length}): у каждого действия судьба — ответ по форме договора либо отказ харнеса со словами причины`, async () => {
+    const fate = [], lost = [];
+    for (const method of ASKS) {
+      const r = await t.call("session.call", { to: act.callsign, method });
+      const no = unable(r);
+      if (no) fate.push(`${method} — отказ`);
+      else if (r.ok && CALL_REPLY[method].safeParse(r.result).success) fate.push(`${method} — ответ`);
+      else lost.push(`${method}: ${short(r.ok ? r.result : `${r.error} ${r.why ?? ""}`, 120)}`);
+    }
+    if (lost.length) throw new Failed(`действий без судьбы ${lost.length}: ${lost.join("; ")}`);
+    return fate.join(", ");
+  });
+
+  /** Сколько сообщений в памяти харнеса у разговора сессии: показ отката без названного сообщения — число называет сам харнес. */
+  const remembered = async (callsign) => (await t.must("session.rewind", { to: callsign, dry: true })).gone;
+  /** Входящие сообщения разговора по порядку. */
+  const incoming = async (x) => (await x.records()).filter((r) => r.kind === "in" && r.id);
+
+  await partActs("действие «откатить к сообщению»: сообщение и всё после него ушли из памяти харнеса, сессия ведёт разговор дальше", async () => {
+    await act.turn(script(say("первое-" + tag)));
+    await act.turn(script(say("второе-" + tag)));
+    const before = await remembered(act.callsign);
+    const second = (await incoming(act)).at(-1);
+    const r = await t.call("session.rewind", { to: act.callsign, upto: second.id });
+    const no = unable(r);
+    if (no) return `отказ с причиной: ${short(no, 160)}`;
+    if (!r.ok) throw new Failed(`откат: ${r.error} ${short(r.why ?? "")}`);
+    await act.idle();
+    const after = await remembered(act.callsign);
+    if (!(r.result.gone > 0 && after < before)) throw new Failed(`в памяти харнеса было ${before} сообщений, откат назвал ${r.result.gone}, осталось ${after}`);
+    const reply = await act.turn(script(say("дальше-" + tag)));
+    if (reply.end.stop !== "done") throw new Failed(`ход после отката: ${short(reply.end)}`);
+    return `в памяти харнеса было ${before}, ушло ${r.result.gone}, осталось ${after}; ход после отката кончен`;
+  });
+
+  await partActs("действие «копия до места»: новая сессия ведёт свой разговор с памятью исходного до названного места — что было после места, в ней нет; исходный разговор цел", async () => {
+    const kept = "kept-" + tag, cut = "cut-" + tag;
+    await act.turn(script(say(kept)));
+    await act.turn(script(say(cut)));
+    const whole = await remembered(act.callsign);
+    const last = (await incoming(act)).at(-1);
+    // копия до записи перед последним входящим: оно и ответ на него в копию не идут
+    const r = await t.call("session.open", { to: "@" + machine, spec: { name: "eng-copy" + tag, parent: null }, source: { session: act.callsign, upto: last.seq - 1 } });
+    const no = unable(r);
+    if (no) return `отказ с причиной: ${short(no, 160)}`;
+    if (!r.ok) throw new Failed(`копия: ${r.error} ${short(r.why ?? "")}`);
+    const copy = t.own(r.result.callsign, act.cwd);
+    await copy.idle();
+    // память копии — глазами её модели: слово до места в контексте есть, слова после места нет
+    const before = await copy.turn(script(say(`{в контексте ${kept}}`)));
+    const after = await copy.turn(script(say(`{в контексте ${cut}}`)));
+    if (!before.has(kept) || after.has(cut)) throw new Failed(`в копии: слово до места ${before.has(kept) ? "есть" : "нет"}, слово после места ${after.has(cut) ? "есть" : "нет"} · ${before.quote}`);
+    const theirs = await remembered(act.callsign);
+    if (theirs !== whole) throw new Failed(`исходный разговор изменился: было ${whole} сообщений, стало ${theirs}`);
+    return `${r.result.callsign}: слово до места в копии есть, слова после места нет; исходный разговор цел (${whole})`;
+  });
+
   if (!t.lacks("r2")) await partLife("Ф18 память переносится файлами: сессия убрана, разговор открыт из точки в другой папке — первая запись — отметка «открыт памятью», ход принят и кончен", async () => {
     const word = "файлами-" + tag;
     const a = await t.session({ name: "eng-mem", backup: true });
