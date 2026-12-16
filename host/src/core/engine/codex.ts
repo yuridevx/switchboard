@@ -181,10 +181,12 @@ export function codexEngine(a: CodexOpts): Engine {
       // живому процессу файл программы не нужен: закреплённая версия сменилась — он работает на прежней до своего перезапуска
       const bin = a.bin() ?? (o.start === "attach" ? "" : undefined);
       if (bin === undefined) throw new Error("программы codex на машине нет");
+      const key = o.secrets[AGY_HOOK], entry = o.secrets[CODEX_ENTRY];
+      // файл входа и ключ двери хуков — общие всем сессиям Codex машины: без секрета запуск их не трогает
+      if (!key || (!entry && o.start !== "attach")) throw new Error("секретов запуска codex нет: вход и дверь хуков не тронуты");
       mkdirSync(a.dir, { recursive: true });
       // живой процесс вход уже прочёл; файл — Host: доступ только владельцу
-      if (o.start !== "attach") put(join(a.dir, "auth.json"), loginOf(o.secrets[CODEX_ENTRY]!, o.now()), 0o600);
-      const key = o.secrets[AGY_HOOK]!;
+      if (o.start !== "attach") put(join(a.dir, "auth.json"), loginOf(entry!, o.now()), 0o600);
       a.door.key(key);
       put(join(a.dir, HOOK_KEY), key, 0o600);
       const door = `${o.proxy}/${CODEX_ENTRY}/${o.serial}`;
