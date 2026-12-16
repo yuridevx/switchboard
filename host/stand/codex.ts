@@ -3,7 +3,8 @@
 // тест: куски ответа, рассуждение, вызовы инструментов и их итоги, счёт токенов, вопросы человеку и конец хода. На turn/interrupt сам
 // завершает идущий ход «interrupted»; на закрытие ввода выходит с кодом 0 (held.ts). Действия над разговором: thread/read отдаёт ходы
 // треда с сообщениями и их номерами клиента, thread/revert убирает ходы с названного, thread/compact/start ведёт ход сжатия сам,
-// thread/sample отвечает сбоку, mcpServerStatus/list и hooks/list — списками теста. Порядок и формы уведомлений — записи пробы на настоящем
+// thread/sample отвечает сбоку, mcpServerStatus/list и hooks/list — списками теста. Команда жива от начала до итога — и после конца хода:
+// thread/backgroundTerminals/list называет живые, terminate кончает названную. Порядок и формы уведомлений — записи пробы на настоящем
 // Codex 0.177.4 (15–16 дек. 2026). Память разговора — файл хода <папка данных>/sessions/…/rollout-…-<тред>.jsonl: появляется с первым ходом,
 // по ней thread/resume продолжает тред — как у настоящего, неизвестный тред — ошибка JSON-RPC.
 import { randomUUID } from "node:crypto";
@@ -47,6 +48,10 @@ export class FakeCodex extends FakeHeld {
   private answers = new Map<string, (r: { result?: any; error?: Msg["error"] }) => void>();
   private seq = 0;
   private items = 0;
+  /** живые команды: номер элемента → команда; их вывод кусками и ход, в котором каждая начата */
+  private live = new Map<string, string>();
+  private outputs = new Map<string, string>();
+  private ranIn = new Map<string, string | undefined>();
 
   /** Папка данных Codex — CODEX_HOME окружения процесса. */
   get dir(): string {
@@ -131,7 +136,14 @@ export class FakeCodex extends FakeHeld {
       if (!done || done.id !== p.expectedTurnId) return this.fail(m.id, -32600, "sample source turn must be the latest finished turn");
       this.reply(m.id, { sourceTurnId: done.id, text: this.aside });
     } else if (m.method === "mcpServerStatus/list") this.reply(m.id, { data: this.servers, nextCursor: null });
-    else if (m.method === "hooks/list") this.reply(m.id, { data: [{ cwd: this.cwd, hooks: this.hooks, warnings: [], errors: [] }] });
+    else if (m.method === "thread/backgroundTerminals/list") this.reply(m.id, { data: [...this.live].map(([itemId, command]) => ({ itemId, processId: `p-${itemId}`, command, cwd: this.cwd, osPid: null })), nextCursor: null });
+    else if (m.method === "thread/backgroundTerminals/terminate") {
+      const hit = [...this.live].find(([itemId]) => `p-${itemId}` === p.processId);
+      if (!hit) return this.fail(m.id, -32600, "invalid background terminal process id");
+      // настоящий Codex сначала отвечает, потом кончает элемент команды: статус failed, код −1 (запись пробы 16 дек. 2026)
+      this.reply(m.id, { terminated: true });
+      this.ran(hit[0], hit[1], this.outputs.get(hit[0]) ?? "", -1);
+    } else if (m.method === "hooks/list") this.reply(m.id, { data: [{ cwd: this.cwd, hooks: this.hooks, warnings: [], errors: [] }] });
     else if (m.method === "turn/start") {
       this.turns.push(p);
       this.turn = randomUUID();
@@ -205,14 +217,24 @@ export class FakeCodex extends FakeHeld {
     this.item("item/completed", { type: "reasoning", id, summary: [text], content: [] });
   }
 
-  /** Команда начата. */
+  /** Команда начата: жива, пока не кончена, — и после конца хода. Событие несёт номер её хода. */
   run(id: string, command: string): void {
-    this.item("item/started", { type: "commandExecution", id, command, cwd: this.cwd, status: "inProgress", aggregatedOutput: null, exitCode: null });
+    this.live.set(id, command);
+    this.ranIn.set(id, this.turn);
+    this.item("item/started", { type: "commandExecution", id, command, cwd: this.cwd, processId: `p-${id}`, status: "inProgress", aggregatedOutput: null, exitCode: null });
+  }
+
+  /** Кусок вывода идущей команды. */
+  printed(id: string, delta: string): void {
+    this.outputs.set(id, (this.outputs.get(id) ?? "") + delta);
+    this.note("item/commandExecution/outputDelta", { threadId: this.sid, turnId: this.ranIn.get(id), itemId: id, delta });
   }
 
   /** Итог команды: вывод и код выхода; declined — её отклонил человек. */
   ran(id: string, command: string, output: string, exitCode = 0, status = exitCode === 0 ? "completed" : "failed"): void {
-    this.item("item/completed", { type: "commandExecution", id, command, cwd: this.cwd, status, aggregatedOutput: output, exitCode });
+    const turnId = this.ranIn.get(id) ?? this.turn;
+    this.live.delete(id);
+    this.note("item/completed", { item: { type: "commandExecution", id, command, cwd: this.cwd, status, aggregatedOutput: output, exitCode }, threadId: this.sid, turnId });
   }
 
   /** Вызов инструмента сервера: начало и итог одним разом. */

@@ -399,6 +399,28 @@ await check(async (t) => {
     return `${r.result.callsign}: слово до места в копии есть, слова после места нет; исходный разговор цел (${whole})`;
   });
 
+  await partActs("действие «остановить задачу»: фоновая команда хода видна идущей работой сессии и останавливается по её номеру — либо харнес отказал со словами причины", async () => {
+    /** Идущие работы сессии — как их видит страница: снимок живого при подписке на ленту. */
+    const works = async () => ((await t.must("session.watch", { to: act.callsign })).live ?? []).filter((l) => l.t === "task" && !l.end);
+    if (!H.background) {
+      const no = unable(await t.call("session.call", { to: act.callsign, method: "taskStop", args: ["нет"] }));
+      if (!no) throw new Failed("харнес без фоновых команд на «остановить задачу» не отказал словами причины");
+      return `отказ с причиной: ${short(no, 160)}`;
+    }
+    // команда стоит на воротах, которых проверка не открывает: кончить её может только остановка
+    const g = t.gate(machine, act.cwd);
+    const { records } = await act.turn(script(H.background(g.command()), say("запустила-" + tag)));
+    const call = callsOf(records).find((c) => c.kind === "command" && String(c.input.command).includes(g.id));
+    if (!call) throw new Failed(`вызова фоновой команды нет: ${short(callsOf(records).map((c) => `${c.tool} → ${c.kind}`))}`);
+    await act.idle();
+    const work = await t.wait("фоновая команда — идущая работа сессии после конца хода", async () => (await works()).find((l) => l.call === call.id));
+    const r = await t.call("session.call", { to: act.callsign, method: "taskStop", args: [work.id] });
+    if (!r.ok) throw new Failed(`остановка работы ${work.id}: ${r.error} ${short(r.why ?? "")}`);
+    await t.wait("работы у сессии больше нет", async () => !(await works()).some((l) => l.id === work.id));
+    await t.must("session.unwatch", { to: act.callsign });
+    return `работа ${work.id}${work.bg ? " в фоне" : ""} остановлена`;
+  });
+
   if (!t.lacks("r2")) await partLife("Ф18 память переносится файлами: сессия убрана, разговор открыт из точки в другой папке — первая запись — отметка «открыт памятью», ход принят и кончен", async () => {
     const word = "файлами-" + tag;
     const a = await t.session({ name: "eng-mem", backup: true });
