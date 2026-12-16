@@ -172,6 +172,13 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
       full.set(account, n);
       return n;
     },
+    /** Аккаунт места не довёл вызов сессии до провайдера (его прокси не отвечает): место снято — следующий выбор идёт заново и сажает
+     *  сессию на аккаунт, которым вызов уйдёт. Без этого тёплая сессия час шла бы в сломанный прокси на каждом ходе. */
+    left(s: ProxySession, account: string, why: string): void {
+      if (all.get(s.serial)?.account !== account) return;
+      all.delete(s.serial);
+      o.log.info("account.left", { callsign: s.callsign, account, why: `${s.callsign}: место на ${account} снято · ${why}` });
+    },
     /** Принятый вызов разговора продлевает тёплую сессию на её аккаунте. */
     touch(serial: string, account: string): void {
       const seat = all.get(serial);

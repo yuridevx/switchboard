@@ -202,6 +202,8 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         tried.add(from.account);
         waited = false;
         o.seats.done(from.fly!);
+        // место вызова разговора на этом аккаунте снято: сессия сядет на тот, которым вызов уйдёт, и следующий ход пойдёт сразу на него
+        if (s && door.texts) o.seats.left(s, from.account, "прокси аккаунта не отвечает");
         route = { ...from, fly: undefined };
         route = await routeOf(who, tried, door.texts, asked).catch((x: unknown) => {
           throw x instanceof Refusal ? new Refusal(x.word, `${x.why} · ${why}`) : x;
