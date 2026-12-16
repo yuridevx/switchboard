@@ -15,15 +15,20 @@ const SYNC_MS = 60_000;
 const LEFT = "убран из списка";
 
 /** Модели, которым открыта запись в память (слово пользователя 19 нояб. 2026: «Opus 5.5 и более сильные»; 16 дек. 2026: «Запись должна быть
- *  разрешена для всех моделей астра и гемини», «Для всех передовых моделей память разрешена»). Claude — поимённо; GPT Astra и Gemini — семейством:
- *  любая версия. Любая другая и неизвестная модель память читает, но не пишет. Список один, здесь: справка флота называет правило без имён,
- *  свою модель сессия узнаёт из причины отказа. */
-const WRITERS = new Set(["claude-opus-5-5", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2"]);
-const WRITER_FAMILIES = [/^gpt-[\d.]+-astra$/, /^gemini-/];
+ *  разрешена для всех моделей астра и гемини», «Для всех передовых моделей память разрешена», «сол тоже», «проблема что версия апдейтится»).
+ *  Совпадение — по семейству, а не по версии: новая версия семейства пишет без правки кода. Claude Fable, GPT Astra, GPT Sol и Gemini — любая
+ *  версия; Claude Opus — с 5.5. Любая другая и неизвестная модель память читает, но не пишет. Список один, здесь: справка флота называет
+ *  правило без имён, свою модель сессия узнаёт из причины отказа. */
+const WRITER_FAMILIES = [/^claude-fable-/, /^gpt-[\d.]+-(astra|sol)$/, /^gemini-/];
+/** Claude Opus версии 5.5 и новее: «claude-opus-5-5», «claude-opus-6-0». */
+const strongOpus = (name: string) => {
+  const m = /^claude-opus-(\d+)-(\d+)$/.exec(name);
+  return !!m && (Number(m[1]) > 5 || (Number(m[1]) === 5 && Number(m[2]) >= 5));
+};
 /** Пометка окна в имени ([1m]) модель не меняет. */
 const writes = (model: string | undefined) => {
   const name = model?.replace(/\[1m\]$/, "");
-  return !!name && (WRITERS.has(name) || WRITER_FAMILIES.some((f) => f.test(name)));
+  return !!name && (strongOpus(name) || WRITER_FAMILIES.some((f) => f.test(name)));
 };
 /** Без кусочка с памятью встроенная память Claude Code выключена: память одна — общая, в папку машины сессия не пишет. */
 const NO_MEMORY: QueryPart = { settings: { autoMemoryEnabled: false } };
