@@ -402,6 +402,8 @@ describe("сессия на аккаунте ChatGPT с процессом Claud
     await until(() => !!st!.codex(CS) && s.state === "idle", "первый процесс Codex");
     const first = st.codex(CS);
     // хода не было: памяти разговора у Codex нет, вложение истории процесс уже взял — с ним оно и уйдёт
+    // нового номера разговора нет в памяти ни одного харнеса машины — как на проде: стенд Claude Code иначе «помнит» любой номер
+    (st.sdk as unknown as { functions: unknown }).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? [] : undefined) });
     await s.restart(PULT);
     await until(() => !!st!.codex(CS) && st!.codex(CS) !== first && s.state === "idle", "второй процесс Codex");
     expect(st.talk().filter((r) => r.talk === s.rec.talk && r.kind === "mark" && r.what === "open").slice(-2)).toMatchObject([{ way: "history", harness: "codex", was: "claude" }, { way: "history", harness: "codex", was: "claude" }]);
