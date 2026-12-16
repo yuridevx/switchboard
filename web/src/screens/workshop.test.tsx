@@ -266,6 +266,8 @@ describe("«Мастерская»", () => {
   it("книга: число вне цели показывает открытый тикет ссылкой на его страницу; знак, а не один цвет, различает «в цели» и «вне цели»", async () => {
     open("/factory/arena/book");
     const row = await number("crowd-deaths");
+    // книга и определение мастерской приходят двумя ответами: имена ролей встают с определением — его сигнал в строке числа — «будит»
+    await waitFor(() => expect(row.querySelector("[data-wakes]")).toBeTruthy());
     expect([...row.querySelectorAll("a[data-ticket]")].map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["arena-w60", "/factory/arena/t/arena-w60"]]);
     expect(row.querySelector("[data-value]")!.textContent).toBe("✕ 8,6 · цель ≤ 7,7");
     expect(row.querySelector("[role=img]")!.getAttribute("aria-label")).toBe("вне цели");
