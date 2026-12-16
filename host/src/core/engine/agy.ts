@@ -293,12 +293,14 @@ export function agyEngine(a: AgyOpts): Engine {
         return records;
       }
       /** Конец хода: остаток ответа со счётом токенов хода и запись конца. */
-      function finish(stop: string, usage: any, why?: string): void {
+      /** Конец хода: остаток ответа и запись конца. before — записи, которые тот же кусок вывода несёт перед концом (отметка сжатия): у куска
+       *  один шаг с записями — второй шаг того же куска ядро принимает за его повтор. */
+      function finish(stop: string, usage: any, why?: string, before: EngineRecord[] = []): void {
         const u: Usage | undefined = usage ? { in: usage.inputTokens ?? 0, out: usage.outputTokens ?? 0, ...(usage.cachedReadTokens ? { cached: usage.cachedReadTokens } : {}), ...(usage.cachedWriteTokens ? { written: usage.cachedWriteTokens } : {}) } : undefined;
         dropAsks();
         const refused = stop === "end_turn" ? REFUSED.exec(last.trimEnd())?.[1] : undefined;
         const end = interrupted ? "interrupted" : refused ? "error" : (STOPS[stop] ?? "error");
-        const records: EngineRecord[] = [...out(u), { kind: "end", stop: end, ...(last ? { text: last } : {}), ...(end === "error" ? { why: why ?? refused ?? `agy остановил ход: ${stop}` } : {}) }];
+        const records: EngineRecord[] = [...before, ...out(u), { kind: "end", stop: end, ...(last ? { text: last } : {}), ...(end === "error" ? { why: why ?? refused ?? `agy остановил ход: ${stop}` } : {}) }];
         emit({ records, ended: true, ...(said ? { answered: true } : {}), state: "idle" });
         last = "";
         said = false;
@@ -439,10 +441,7 @@ export function agyEngine(a: AgyOpts): Engine {
         busy = true;
         emit({ taken: [m.id], state: "busy" });
         conn.now("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: "/compact" }] }, {
-          done: (r) => {
-            if (r?.stopReason === "end_turn") emit({ records: [{ kind: "mark", what: "compact", ...(filled ? { size: filled.used } : {}) }] });
-            finish(String(r?.stopReason ?? "error"), r?.usage);
-          },
+          done: (r) => finish(String(r?.stopReason ?? "error"), r?.usage, undefined, r?.stopReason === "end_turn" ? [{ kind: "mark", what: "compact", ...(filled ? { size: filled.used } : {}) }] : []),
           fail: (e) => finish("error", undefined, e.message),
         }, m.id);
       }
