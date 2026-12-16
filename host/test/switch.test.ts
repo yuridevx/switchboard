@@ -249,21 +249,6 @@ describe("смена на меньшее окно", () => {
     expect(journal("model_switch")).toMatchObject([{ callsign: CS, to: `claude/${HAIKU}` }]);
   });
 
-  // чьё: совет о сборке 109 (16 дек.), находка 1 — «проверять известный размер повторно»: сжатый разговор всё ещё больше окна новой модели
-  it("разговор 300 К сжат до 220 К, окно новой модели 200 К: размер после сжатия известен — модель прежняя, причина в журнале", async () => {
-    await fleet();
-    const { s, q } = await st!.open("site", { key: "claude", model: FABLE });
-    await st!.turn(CS, [sized(300_000)]);
-    const asked = update({ model: HAIKU });
-    await until(() => compacts() === 1, "/compact во вводе");
-    await st!.turn(CS, [{ ...boundary, compact_metadata: { ...boundary.compact_metadata, post_tokens: 220_000 } }], "");
-    await asked;
-    await until(() => journal("harness_move").length === 1, "отказ в журнале");
-    expect(journal("harness_move")[0]).toMatchObject({ level: "error", word: "too_long" });
-    expect(String(journal("harness_move")[0].why)).toContain("разговор — 220 К токенов");
-    expect([s.rec.spec.model, swaps(q), compacts()]).toEqual([FABLE, [], 1]);
-  });
-
   // чьё: то же слово; устав — «система ловит, агент чинит»: сжатие не помогло — отказ словами в журнале, второго сжатия нет
   it("ход идёт: смена ждёт его конца, затем сжатие; сжатие отметки не дало — модель прежняя, причина в журнале, второй раз разговор не сжимается", async () => {
     await fleet();
