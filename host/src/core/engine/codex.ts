@@ -159,7 +159,8 @@ export function codexEngine(a: CodexOpts): Engine {
       a.door.key(key);
       put(join(a.dir, HOOK_KEY), key, 0o600);
       const door = `${o.proxy}/${CODEX_ENTRY}/${o.serial}`;
-      const args = ["app-server", "-c", `openai_base_url="${door}/codex"`, "-c", `chatgpt_base_url="${door}"`];
+      // адрес бэкенда — с сегментом backend-api: по нему Codex выбирает пути служебных запросов бэкенда подписки (wham/…), дверь сегмент снимает
+      const args = ["app-server", "-c", `openai_base_url="${door}/codex"`, "-c", `chatgpt_base_url="${door}/backend-api"`];
       const hold = o.hold({ command: bin, args, cwd: o.cwd, env: { ...o.env, CODEX_HOME: a.dir } });
 
       // шаги — очередью: ядро читает их по порядку

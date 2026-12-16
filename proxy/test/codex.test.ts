@@ -46,7 +46,8 @@ describe("дверь Codex", () => {
 
   it("служебные запросы Codex идут тем же входом от корня бэкенда; смену протокола дверь не ведёт — 426, и Codex идёт обычным запросом", async () => {
     const { s, call, stub } = await codex();
-    const res = call("/wham/usage");
+    // адрес бэкенда у Codex — с сегментом backend-api: с ним он зовёт пути wham/…; дверь сегмент снимает
+    const res = call("/backend-api/wham/usage");
     const q = await reply(s, 0, 200, {}, '{"plan_type":"pro"}');
     expect([(await res).status, q.req.method, q.req.url, q.req.headers.authorization, q.req.headers["chatgpt-account-id"]]).toEqual([200, "GET", "/backend-api/wham/usage", `Bearer ${token(`acc-${A}`)}`, `acc-${A}`]);
     const door = new URL(s.proxy.door);

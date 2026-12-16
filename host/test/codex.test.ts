@@ -69,7 +69,7 @@ describe("движок Codex", () => {
     await cx.settle();
     const door = `${st!.proxy.door}/codex/${s.rec.serial}`;
     expect(cx.command).toBe(CODEX_BIN);
-    expect(cx.args).toEqual(["app-server", "-c", `openai_base_url="${door}/codex"`, "-c", `chatgpt_base_url="${door}"`]);
+    expect(cx.args).toEqual(["app-server", "-c", `openai_base_url="${door}/codex"`, "-c", `chatgpt_base_url="${door}/backend-api"`]);
     expect(cx.env.CODEX_HOME).toBe(join(st!.home, "codex"));
     expect(st!.holders.spawns[0]!.program).toEqual({ name: "codex", version: CODEX_PROGRAM });
     expect(cx.requests.map((r) => r.method)).toEqual(["initialize", "thread/start"]);
