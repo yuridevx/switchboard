@@ -12,8 +12,9 @@ import { listen } from "./double.mjs";
 
 /** Каталог ключа коробки: две модели с окном — проверкам смены модели и кольца контекста. */
 export const MODELS = [{ id: "box-1", display_name: "Box 1", max_input_tokens: 200_000 }, { id: "box-2", display_name: "Box 2", max_input_tokens: 200_000 }];
-/** Модель с окном меньше любого разговора — проверке «смена на меньшее окно: сначала сжатие». В пары проверки смены она не входит. */
-export const SMALL = { id: "box-small", display_name: "Box Small", max_input_tokens: 300 };
+/** Маленькая модель: окно между размером сжатого разговора проверки (замер 16 дек.: около 4 тыс. токенов по счёту Claude Code) и
+ *  разговором с длинным выводом команды (больше 15 тыс.): смена на неё идёт через сжатие, и сжатый разговор в окно влезает. */
+export const SMALL = { id: "box-small", display_name: "Box Small", max_input_tokens: 8000 };
 /** Каталог Claude: по модели на семейство, с окном. */
 export const CLAUDE_MODELS = [
   { id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5", max_input_tokens: 200_000 },
