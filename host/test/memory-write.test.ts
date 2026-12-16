@@ -14,6 +14,7 @@ import { make as docs } from "../src/modules/docs/docs.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
+import { Refusal } from "@sb/protocol";
 import { callEnd, signal, stand, until, type Stand } from "../stand/index.ts";
 
 const stands: Stand[] = [];
@@ -265,6 +266,14 @@ describe("судья записи: кто вправе писать и слов�
     } finally {
       shopWriters = undefined;
     }
+  });
+
+  // чьё: совет о сборке 112 (16 дек.), находка Fable — словарь не ответил при сборке сообщения памяти: сессии сказано «читаешь», а запись позже проходит
+  it("словарь проекта не ответил при открытии сессии с памятью: сессия не открыта — отказ с причиной, а не сообщение «читаешь»", async () => {
+    const st = await machine();
+    st.services.handlers["work.dictionary"] = () => { throw new Refusal("offline", "работа проекта молчит"); };
+    const r = await st.request("session.open", { to: "@laptop", spec: { name: "a", cwd: st.home, ...CLAUDE, project: "shop", memory: true } }, PULT);
+    expect(r).toMatchObject({ ok: false, why: expect.stringContaining("работа проекта молчит") });
   });
 
   it("слабая модель правит запись — отказ сообщением со словами ядра, в ветке правки нет; она же кладёт файл сайта — принято", async () => {

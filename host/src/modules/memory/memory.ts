@@ -277,12 +277,12 @@ export function make(o: { /** адрес репозитория для git; те
   const answer = (s: SessionApi, text: string) => void host.call(message, { to: s.callsign, text }).catch(warn(s, "ответ о записи памяти не дошёл автору"));
 
   /** Пишет ли модель сессии память: список — строки-семейства словаря её проекта; сессия без проекта — список флота из договора.
-   *  Словарь не ответил в предел — запись закрыта, причина в журнале: сообщение памяти говорит «читаешь». */
+   *  Словарь не ответил в предел — отказ: сообщение памяти не собирается. Сказать «читаешь» наугад нельзя — судья записи спросит словарь
+   *  заново и запись пустит, а сессия уже решила не писать. */
   const writes = async (s: SessionApi): Promise<boolean> => {
     if (!s.spec.project) return writesMemory(undefined, s.spec.model);
-    const writers = await within(host.call(workDictionary, { project: s.spec.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock)
-      .then((d) => d.writers, (e: unknown) => (warn(s, "список пишущих память не получен — запись закрыта")(e), []));
-    return writesMemory(writers, s.spec.model);
+    const dict = await within(host.call(workDictionary, { project: s.spec.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock);
+    return writesMemory(dict.writers, s.spec.model);
   };
 
   /** Судья записи: проверка ядра по каждой папке копии; первый отказ — отказ, замечания и исходы складываются. Словари видов,

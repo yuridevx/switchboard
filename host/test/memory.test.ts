@@ -60,6 +60,17 @@ describe("память флота: один старт, запись по мод
     expect(part("weak@laptop")).toEqual(part("strong@laptop"));
   });
 
+  // чьё: совет о сборке 112 (16 дек.), находка Fable — словарь не ответил: замок называет настоящую причину, а не «модель не из пишущих»
+  it("словарь проекта не ответил замку: запись сильной модели закрыта, причина — «список пишущих не получен», файл прежний", async () => {
+    const { memory } = await fleet();
+    st!.services.handlers["work.dictionary"] = () => { throw new Error("работа проекта молчит"); };
+    st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "workshop" }] });
+    const { proc } = await st!.open("site", { key: "claude", model: OPUS, pieces: [GAME], project: "site" });
+    const fresh = join(memory, "new-note.md");
+    expect(await denied(proc, write(fresh))).toContain("список пишущих память не получен");
+    expect(existsSync(fresh)).toBe(false);
+  });
+
   // эталон 2 — чьё: слово пользователя 19 нояб. («память пишут сильные модели»); факт опыта — 1 попытка, 1 отказ, 0 файлов
   it("эталон 2 · Haiku 5.5 пишет файл в память кусочка — отказ с причиной до вызова, файл прежний, строка следа «отказ»", async () => {
     const { memory } = await fleet();

@@ -154,6 +154,15 @@ describe("выбор аккаунта: одно правило над факта
     }
     expect(orderAccounts([rung(A, { hotUntil: 900 }), rung(B, { hotUntil: 500 }), rung(C, { mode: "first", hotUntil: 950 })])).toEqual([C, B, A]);
   });
+  // чьё: совет о сборке 112 (16 дек.), находка Fable — сравнение счёта «разница меньше допуска» нетранзитивно: порядок зависел от входа
+  it("счета трёх аккаунтов отличаются на доли допуска цепочкой: порядок и выбор одни при любом порядке входа", () => {
+    const [a, b, c] = [rung(A, { pressure: 1 }), rung(B, { pressure: Math.sqrt(1 + 0.6e-9) }), rung(C, { pressure: Math.sqrt(1 + 1.2e-9) })];
+    const inputs = [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]];
+    expect(new Set(inputs.map((x) => orderAccounts(x).join())).size).toBe(1);
+    expect(new Set(inputs.map((x) => chooseAccount(x).account)).size).toBe(1);
+    // равные во всём — по имени
+    expect(orderAccounts([rung(B), rung(C), rung(A)])).toEqual([A, B, C]);
+  });
   it("закрытые и выключенные в выбор не идут; открытых нет — час ближайшего открытия, пропущенный вызовом ждёт вместе со всеми", () => {
     const rungs = [rung(A, { until: 900 }), rung(B, { until: 400 }), rung(C, { mode: "off", until: 0 })];
     expect(chooseAccount(rungs)).toEqual({ candidates: [], wait: 400 });
