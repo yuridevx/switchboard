@@ -43,12 +43,15 @@ function clickhouse(s: Stand) {
       // каталог и поиск: разговоры машин из параметра, со словом — только те, где оно есть
       const machines = (p.get("param_machines") ?? "[]").slice(1, -1).split(",").map((x) => x.slice(1, -1));
       const word = p.get("param_q")?.toLowerCase();
-      const has = (r: Row) => !!word && String(r.text).toLowerCase().includes(word);
+      // размышление модели — части think записи ответа из колонки data: запрос ищет и по ним
+      const thinkOf = (r: Row) => (r.kind === "out" && q.includes("'think'") ? ((JSON.parse(String(r.data)) as { parts?: Array<{ t: string; text?: string }> }).parts ?? []).filter((x) => x.t === "think").map((x) => x.text ?? "").join("\n") : "");
+      const inText = (r: Row) => !!word && String(r.text).toLowerCase().includes(word);
+      const has = (r: Row) => inText(r) || (!!word && thinkOf(r).toLowerCase().includes(word));
       const seen = mine.filter((r) => machines.includes(String(r.machine)) && (!q.includes("session = ") || r.session === p.get("param_session")));
       const data = [...new Set(seen.map((r) => String(r.talk)))].map((t) => {
         const rows = seen.filter((r) => r.talk === t).sort((a, b) => Number(a.seq) - Number(b.seq));
         const hit = rows.find(has);
-        return { talk: t, whose: rows.at(-1)!.session, host: rows.at(-1)!.machine, last: String(Math.round(Math.max(...rows.map((r) => Number(r.at))) * 1000)), records: String(rows.at(-1)!.seq), title: rows.find((r) => r.kind === "in")?.text ?? "", hit: hit?.seq ?? 0, hitText: hit?.text ?? "", found: !!hit };
+        return { talk: t, whose: rows.at(-1)!.session, host: rows.at(-1)!.machine, last: String(Math.round(Math.max(...rows.map((r) => Number(r.at))) * 1000)), records: String(rows.at(-1)!.seq), title: rows.find((r) => r.kind === "in")?.text ?? "", hit: hit?.seq ?? 0, hitText: hit ? (inText(hit) ? hit.text : thinkOf(hit)) : "", hitThink: hit && !inText(hit) ? 1 : 0, found: !!hit };
       }).filter((r) => !word || r.found).sort((a, b) => Number(b.last) - Number(a.last)).slice(0, Number(p.get("param_limit")));
       return Response.json({ data });
     }
@@ -165,6 +168,14 @@ describe("история разговоров: записи в ClickHouse", () =
     expect(hit[0]).toMatchObject({ talk: "t-1", session: "site@laptop", machine: "laptop", records: 5, title: "сделай раз", hit: { seq: 5 } });
     expect(hit[0]!.hit.text).toContain("кодовое слово барсук-41");
     expect(hit[0]!.hit.text.length).toBeLessThanOrEqual("барсук-41".length + 120);
+    // чьё: слово владельца 16 дек. — поиск видит и размышления моделей: фраза, что есть только в размышлении ответа, находится; слова из
+    // входа вызова инструмента — нет; найденное в видимом тексте — как прежде, без отметки
+    await write(s, [{ ...base("t-1", 6), kind: "out", harness: "agy", parts: [{ t: "think", text: "Initial impulse leans toward broad architectural reorganization" }, { t: "text", text: "готово" }, { t: "call", id: "c1", tool: "Bash", kind: "command", input: { command: "echo выдра-77" } }] } as TalkRecord]);
+    const thought = await find({ q: "leans toward broad" });
+    expect(thought).toMatchObject([{ talk: "t-1", hit: { seq: 6, think: true } }]);
+    expect(thought[0]!.hit.text).toContain("Initial impulse leans toward broad architectural");
+    expect(await find({ q: "выдра-77" })).toEqual([]);
+    expect((await find({ q: "Барсук-41" }))[0]!.hit).not.toHaveProperty("think");
     // каталог без слов: админ видит оба разговора, новые первыми; Аня до машины Олега не достаёт
     expect((await find({})).map((t) => t.talk)).toEqual(["t-2", "t-1"]);
     expect((await find({}, "kanya1")).map((t) => t.talk)).toEqual(["t-1"]);

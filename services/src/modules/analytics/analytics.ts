@@ -41,6 +41,9 @@ const TITLE = 120;
 /** История разговоров: по записи на строку. Ключ — флот, разговор и место записи: повтор пачки записей не добавляет. data — запись целиком;
  *  у полей, по которым история отбирает, ищет и считает расход, свои колонки. */
 const TALK = "sb2_talk";
+/** Текст размышлений модели в записи ответа: части think из колонки data, по строке на часть. У записи другого вида — пусто.
+ *  Зашифрованных и пустых размышлений в записи нет: их движок не пишет. */
+const THINK = "if(kind = 'out', arrayStringConcat(arrayMap(p -> JSONExtractString(p, 'text'), arrayFilter(p -> JSONExtractString(p, 't') = 'think', JSONExtractArrayRaw(data, 'parts'))), '\\n'), '')";
 const CREATE_TALK = `CREATE TABLE IF NOT EXISTS ${TALK} (fleet String, talk String, seq UInt32, at DateTime64(3), kind LowCardinality(String), session String, machine String,
   project String, harness LowCardinality(String), model String, account String, text String, data String) ENGINE = ReplacingMergeTree ORDER BY (fleet, talk, seq)`;
 
@@ -317,7 +320,8 @@ export const analytics: Module = {
 
     handle(talkWord, async (i, ctx) => cited(ctx, await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии"), i.project, i.at, FIXED_HINT)),
 
-    /** Каталог разговоров и поиск слов по ним — из истории. Слово ищется в тексте записей; у найденного разговора — первая запись со словом. */
+    /** Каталог разговоров и поиск слов по ним — из истории. Слово ищется в тексте записей и в размышлениях модели; у найденного разговора —
+     *  первая запись со словом. */
     handle(talkFind, async (i, ctx) => {
       if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
       const limit = Math.min(i.limit ?? 50, 200);
@@ -332,10 +336,13 @@ export const analytics: Module = {
       add(`talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND project = {project:String})`, "project", i.project);
       const q = i.q?.trim();
       // слово: разговоры, где оно есть, и первая запись с ним. Имена итогов не совпадают с именами колонок: ClickHouse подставил бы итог и в условие отбора
-      const found = q ? `, minIf(seq, positionCaseInsensitiveUTF8(text, {q:String}) > 0) AS hit, argMinIf(text, seq, positionCaseInsensitiveUTF8(text, {q:String}) > 0) AS hitText` : "";
+      // слово ищется в видимом тексте записи и в размышлении модели: его текст лежит в частях think записи ответа (колонка data), в поисковой
+      // колонке text его нет. Вызовы инструментов и их входы в поиск не идут. Найдено только в размышлении — hitThink
+      const inText = "positionCaseInsensitiveUTF8(text, {q:String}) > 0", has = `(${inText} OR positionCaseInsensitiveUTF8(${THINK}, {q:String}) > 0)`;
+      const found = q ? `, minIf(seq, ${has}) AS hit, argMinIf(if(${inText}, text, ${THINK}), seq, ${has}) AS hitText, argMinIf(NOT (${inText}), seq, ${has}) AS hitThink` : "";
       if (q) params.q = q;
       const query = `SELECT talk, argMax(session, seq) AS whose, argMax(machine, seq) AS host, toUnixTimestamp64Milli(max(at)) AS last, max(seq) AS records, argMinIf(text, seq, kind = 'in') AS title${found}
-        FROM ${TALK} FINAL WHERE ${where.join(" AND ")} GROUP BY talk ${q ? "HAVING countIf(positionCaseInsensitiveUTF8(text, {q:String}) > 0) > 0 " : ""}ORDER BY last DESC LIMIT {limit:UInt32} FORMAT JSON`;
+        FROM ${TALK} FINAL WHERE ${where.join(" AND ")} GROUP BY talk ${q ? `HAVING countIf(${has}) > 0 ` : ""}ORDER BY last DESC LIMIT {limit:UInt32} FORMAT JSON`;
       let text: string;
       try {
         await ensure(ctx.env, ctx.fetch, TALK, CREATE_TALK);
@@ -349,7 +356,7 @@ export const analytics: Module = {
       };
       const talks: TalkHit[] = (JSON.parse(text) as { data: Record<string, string | number>[] }).data.map((r) => ({
         talk: String(r.talk), session: String(r.whose), machine: String(r.host), last: Number(r.last), records: Number(r.records),
-        ...(r.title ? { title: String(r.title).slice(0, TITLE) } : {}), ...(q ? { hit: { seq: Number(r.hit), text: around(String(r.hitText)) } } : {}),
+        ...(r.title ? { title: String(r.title).slice(0, TITLE) } : {}), ...(q ? { hit: { seq: Number(r.hit), text: around(String(r.hitText)), ...(Number(r.hitThink) ? { think: true as const } : {}) } } : {}),
       }));
       return { talks };
     }),
