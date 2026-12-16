@@ -96,23 +96,15 @@ describe("рассадка", () => {
     expect(await call(s, secrets[1]!)).toBe(A);
   });
 
-  it("все аккаунты проекта горячие, и на каждом тёплая сессия машины: новая ждёт со своим словом причины; в час «остынет в» посредник сажает её сам — без новых ответов провайдера", async () => {
-    const cools = T0 + HOUR / 2;
+  // чьё: слово владельца 16 дек. — «Когда единственный аккаунт с горячим статусом… он очень сильно тормозит работу»: прод, сутки до правки —
+  // 40 отказов «аккаунты проекта горячие» у девяти сессий при одном открытом аккаунте
+  it("единственный открытый аккаунт горяч, и на нём тёплая сессия машины: вторая сессия получает его сразу — отказа и ожидания нет", async () => {
     const { s, host, secrets } = await model([rung(A)], [session(S1, "site@laptop"), session(S2, "shop@laptop")]);
     expect(await call(s, secrets[0]!)).toBe(A);
-    fleetOf(s, [rung(A, { hotUntil: cools })]);
+    fleetOf(s, [rung(A, { hotUntil: T0 + HOUR / 2 })]);
     await changed(s, host, "keys");
-    const refused = await ask(s, secrets[1]!);
-    expect([refused.status, ((await refused.json()) as { error: { message: string } }).error.message]).toEqual([429, expect.stringMatching(/аккаунты проекта горячие, до \d\d:\d\d$/)]);
-    await until(() => frames(host, "proxy.seat").length === 2, "место «ждёт»");
-    expect(frames(host, "proxy.seat")[1]).toMatchObject({ serial: S2, wait: cools });
-    // час пришёл: лестница та же, что была, — аккаунт остыл ходом времени
-    const asked = s.provider.seen.length;
-    s.clock.advance(HOUR / 2);
-    await until(() => frames(host, "proxy.seat").length === 3, "место после ожидания");
-    expect(frames(host, "proxy.seat")[2]).toEqual({ serial: S2, account: A, why: "аккаунт открылся" });
-    expect(s.provider.seen).toHaveLength(asked);
     expect(await call(s, secrets[1]!)).toBe(A);
+    expect(frames(host, "proxy.seat").map((f: any) => f.wait)).toEqual([undefined, undefined]);
   });
 
   it("аккаунт закрыт обычным моделям только запасом Fable: сессия ждёт с причиной «остаток сохранён для Fable» и в названный час получает его — без новых ответов провайдера", async () => {

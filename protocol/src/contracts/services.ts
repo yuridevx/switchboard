@@ -516,9 +516,9 @@ export type Rung = { account: string; mode: ChannelMode; pressure: number; until
 /** Кандидат — открытый факт с тем, что знает только машина: warm — тёплые сессии аккаунта на ней; score — квадрат давления, делённый на (1 + тёплые):
  *  вдвое теснее — вчетверо важнее, занятый уступает свободному. */
 export type Candidate<R extends Rung = Rung> = R & { warm: number; score: number };
-/** Решение: лучший аккаунт; wait — взять некого: час, когда ближайший откроется или остынет, мс; why — чего ждут в этот час: hot — открытые
- *  аккаунты горячие; kept — аккаунт закрыт запасом Fable; нет — сброса окна. */
-export type Choice<R extends Rung = Rung> = { account?: string; candidates: Candidate<R>[]; wait?: number; why?: "hot" | "kept" };
+/** Решение: лучший аккаунт; wait — взять некого: час, когда ближайший откроется, мс; why — чего ждут в этот час: kept — аккаунт закрыт
+ *  запасом Fable; нет — сброса окна. */
+export type Choice<R extends Rung = Rung> = { account?: string; candidates: Candidate<R>[]; wait?: number; why?: "kept" };
 const SCORE_EPS = 1e-9;
 const TIER: Record<ChannelMode, number> = { off: -1, auto: 0, first: 1 };
 
@@ -543,18 +543,17 @@ const top = <R extends Rung>(list: Candidate<R>[]): Candidate<R> | undefined => 
  *  Выбирает новая, остывшая или лишившаяся аккаунта сессия; тёплую с открытого аккаунта не переводит никто — перенос стоит перезаписи кэша разговора.
  *  Горячий аккаунт — его пять часов идут быстрее времени — сессию не получает: сверх окна он не отдаст. Среди не горячих — верхний на лестнице:
  *  в счёте давление делится на (1 + тёплые сессии), занятый уступает свободному, и сессии, открытые разом, расходятся по аккаунтам сами.
- *  Все кандидаты горячие — берётся горячий без тёплых сессий этой машины, тот, что остынет раньше всех: защищать на нём нечей кэш, а одинокий
- *  аккаунт пула не должен запирать новый разговор после короткого всплеска. Такого нет — ждать часа, когда первый остынет или откроется.
+ *  Все кандидаты горячие — берётся горячий: сначала без тёплых сессий этой машины, среди равных — тот, что остынет раньше. «Горяч» выбирает
+ *  между аккаунтами и сессию не запирает: открытый аккаунт отдаёт своё окно до конца, а закрывает его только выбранное окно (слово владельца
+ *  16 дек.: единственный открытый аккаунт в начале окна горяч от малого расхода, и отказ «горячие» дёргал всю работу). Открытых нет — ждать
+ *  часа, когда первый откроется.
  *  skip — аккаунты, которые этот вызов уже пробовал или машина сейчас взять не может. Час ожидания — по всем фактам: пропущенный в этом вызове
  *  откроется тем же сбросом. */
 export function chooseAccount<R extends Rung>(rungs: R[], warm: Record<string, number> = {}, skip: (name: string) => boolean = () => false): Choice<R> {
   const list = seated(rungs, warm, skip), cool = list.filter((c) => c.hotUntil === undefined);
-  const best = cool.length ? top(cool) : list.filter((c) => !c.warm).sort((x, y) => x.hotUntil! - y.hotUntil!)[0];
+  const best = cool.length ? top(cool) : [...list].sort((x, y) => Number(!!x.warm) - Number(!!y.warm) || x.hotUntil! - y.hotUntil!)[0];
   if (best) return { account: best.account, candidates: list };
-  const hours = [
-    ...list.map((c) => ({ at: c.hotUntil!, why: "hot" as const })),
-    ...rungs.filter((r) => r.mode !== "off" && r.until).map((r) => ({ at: r.until!, ...(r.kept ? { why: "kept" as const } : {}) })),
-  ].sort((x, y) => x.at - y.at);
+  const hours = rungs.filter((r) => r.mode !== "off" && r.until).map((r) => ({ at: r.until!, ...(r.kept ? { why: "kept" as const } : {}) })).sort((x, y) => x.at - y.at);
   return { candidates: list, ...(hours[0] ? { wait: hours[0].at, ...(hours[0].why ? { why: hours[0].why } : {}) } : {}) };
 }
 

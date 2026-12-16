@@ -189,11 +189,11 @@ describe("горячий аккаунт: пять часов идут быстр
     expect(choose(all, OTHER, {}, T0 + HOUR).account).toBe(A);
   });
 
-  it("без новых ответов провайдера: аккаунт горяч, на нём тёплая сессия машины — холодная ждёт до часа «остынет в» и в этот час получает его по прежней лестнице", () => {
+  // чьё: слово владельца 16 дек. — единственный открытый аккаунт в начале окна горяч от малого расхода и «очень сильно тормозит работу»
+  it("единственный аккаунт горяч, на нём тёплая сессия машины: холодная берёт его сразу, отказа и ожидания нет", () => {
     const all = book({ [A]: { week: 0.1, five: 0.6, fiveIn: 3 } });
-    expect(choose(all, OTHER, { [A]: 1 }, T0)).toMatchObject({ wait: T0 + HOUR, why: "hot" });
-    expect(chooseAccount(rungs(all, OTHER, T0 + HOUR - 1, T0), { [A]: 1 }).account).toBeUndefined();
-    expect(chooseAccount(rungs(all, OTHER, T0 + HOUR, T0), { [A]: 1 }).account).toBe(A);
+    expect(choose(all, OTHER, { [A]: 1 }, T0)).toMatchObject({ account: A });
+    expect(choose(all, OTHER, { [A]: 1 }, T0).wait).toBeUndefined();
     // одинокий горячий без тёплых сессий берётся сразу
     expect(choose(all, OTHER, {}, T0).account).toBe(A);
   });

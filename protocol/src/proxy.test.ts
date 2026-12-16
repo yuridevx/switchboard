@@ -119,17 +119,17 @@ describe("выбор аккаунта: одно правило над факта
     expect(chooseAccount([rung(A, { hotUntil: 500 }), rung(B), rung(C, { mode: "first" })]).account).toBe(C);
     expect(orderAccounts([rung(A, { pressure: 9, hotUntil: 500 }), rung(B), rung(C, { until: 900 })])).toEqual([B, A, C]);
   });
-  // решение совета (замечание Neon): одинокий горячий аккаунт не запирает новый разговор — защищать на нём нечей кэш
-  it("все кандидаты горячие: берётся горячий без тёплых сессий машины — тот, что остынет раньше; на каждом есть тёплая — ждать часа, когда первый остынет, причина — hot", () => {
+  // решение совета (замечание Neon): одинокий горячий аккаунт не запирает новый разговор; слово владельца 16 дек.: единственный открытый
+  // аккаунт с горячим статусом «очень сильно тормозит работу» — «горяч» сессию не запирает и при тёплых сессиях на нём
+  it("все кандидаты горячие: берётся горячий без тёплых сессий машины — тот, что остынет раньше; на каждом есть тёплая — берётся тот, что остынет раньше, отказа нет", () => {
     const rungs = [rung(A, { pressure: 9, hotUntil: 900 }), rung(B, { hotUntil: 500 })];
     expect(chooseAccount([rung(A, { hotUntil: 900 })]).account).toBe(A);
     expect(chooseAccount(rungs).account).toBe(B);
     expect(chooseAccount(rungs, { [B]: 1 }).account).toBe(A);
-    expect(chooseAccount(rungs, { [A]: 1, [B]: 2 })).toMatchObject({ wait: 500, why: "hot" });
-    expect(chooseAccount(rungs, { [A]: 1, [B]: 2 }).account).toBeUndefined();
-    // закрытый откроется раньше, чем остынет горячий, — ждут его часа
-    expect(chooseAccount([rung(A, { hotUntil: 900 }), rung(B, { until: 400 })], { [A]: 1 })).toMatchObject({ wait: 400 });
-    expect(chooseAccount([rung(A, { hotUntil: 900 }), rung(B, { until: 400 })], { [A]: 1 }).why).toBeUndefined();
+    expect(chooseAccount(rungs, { [A]: 1, [B]: 2 })).toMatchObject({ account: B });
+    expect(chooseAccount(rungs, { [A]: 1, [B]: 2 }).wait).toBeUndefined();
+    // единственный открытый горяч, на нём тёплые сессии: берётся он — закрытого соседа не ждут
+    expect(chooseAccount([rung(A, { hotUntil: 900 }), rung(B, { until: 400 })], { [A]: 4 })).toMatchObject({ account: A });
   });
   it("закрытые и выключенные в выбор не идут; открытых нет — час ближайшего открытия, пропущенный вызовом ждёт вместе со всеми", () => {
     const rungs = [rung(A, { until: 900 }), rung(B, { until: 400 }), rung(C, { mode: "off", until: 0 })];

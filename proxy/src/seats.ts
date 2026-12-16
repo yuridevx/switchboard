@@ -78,7 +78,6 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
     // ресурс сессия получает только через проект: что дано проекту — все ресурсы или пулы — записано у службы ключей
     return grant.kind === "none" ? (s.project ? `проекту ${s.project} не дано ни одного ресурса: аккаунт ${who} сессия не получит, пока проекту не дадут все ресурсы или пул` : `у сессии нет проекта: аккаунт ${who} получает только сессия проекта`)
       : !rungs.length ? `у проекта ${s.project} нет аккаунтов ${who}${grant.kind === "pools" ? " в его пулах" : ""}`
-      : pick.why === "hot" ? `аккаунты проекта горячие, до ${clock(pick.wait!)}`
       : pick.why === "kept" ? `годных аккаунтов ${who} нет: остаток сохранён для Fable, до ${clock(pick.wait!)}`
       : rungs.some((r) => r.mode !== "off") ? `годных аккаунтов ${who} нет${pick.wait ? `: ближайший сброс в ${clock(pick.wait)}` : ""}`
       : `открытых аккаунтов ${who} нет: канал «${CHANNEL_WORD[channel]}» выключен на всех аккаунтах${s.project ? ` проекта ${s.project}` : ""}`;
@@ -121,7 +120,7 @@ export function seats(o: { sessions(): Map<string, ProxySession> | null; ladder(
       : !bound ? "аккаунт не подключён к проекту"
       : !stays ? "кэш остыл, выбран заново" : !was.ok ? "вход не принят" : isFull(bound) && skipped.has(bound) ? "аккаунт полон" : "лимит";
     const got = pick.candidates.find((c) => c.account === to)!;
-    const note = (got.mode === "first" ? " · первым" : "") + (got.hotUntil ? " · все горячие, на этом тёплых нет" : "");
+    const note = (got.mode === "first" ? " · первым" : "") + (got.hotUntil ? " · все горячие" : "");
     return { account: to, commit: () => (decided(s, to, reason + note, pick.candidates), move(s, to, reason)) };
   }
 
