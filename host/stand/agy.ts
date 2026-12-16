@@ -36,6 +36,10 @@ export class FakeAgy extends FakeHeld {
   /** на session/set_model процесс молчит: ответы — по releaseModel() */
   holdModel = false;
   private heldModel: Array<number | string> = [];
+  /** session/new отвечает отказом с этими словами */
+  failNew = "";
+  /** на session/close процесс молчит */
+  silentClose = false;
   /** на session/new процесс молчит, как настоящий в ожидании серверов инструментов: ответ — по releaseNew() */
   holdNew = false;
   private heldNew: Array<number | string> = [];
@@ -80,6 +84,8 @@ export class FakeAgy extends FakeHeld {
     this.requests.push({ method: m.method, params: m.params });
     const p = m.params ?? {};
     if (m.method === "initialize") this.reply(m.id, { protocolVersion: 1, agentInfo: { name: "antigravity", version: this.version }, agentCapabilities: { loadSession: true } });
+    else if (m.method === "session/new" && this.failNew) this.fail(m.id, -32603, this.failNew);
+    else if (m.method === "session/close" && this.silentClose) return;
     else if (m.method === "session/new") {
       this.sid = randomUUID();
       this.holdNew ? void this.heldNew.push(m.id) : this.reply(m.id, { sessionId: this.sid });
