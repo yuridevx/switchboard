@@ -664,7 +664,8 @@ export class Session {
     if (has !== false) return kind;
     // памяти разговора у движка сессии нет, а у другого харнеса машины она есть: разговор вёл он — прежняя сборка вела этот ключ другим
     // харнесом. Новый процесс начинает свой разговор с историей вложением — тот же перевод, что при смене ключа
-    const was = await waitOr<Engine | undefined>(this.k.clock, this.k.keeps(this.rec.sessionId, this.engine), STEP_MS, () => undefined);
+    const was = await waitOr<Engine | null | undefined>(this.k.clock, this.k.keeps(this.rec.sessionId, this.engine).then((e) => e ?? null), STEP_MS, () => undefined);
+    if (was === undefined) this.k.log.warn("memory_check_late", { callsign: this.callsign, why: `другие харнесы машины не ответили о памяти разговора за ${STEP_MS / 1000} с — разговор начат заново без истории` });
     if (!was) return this.rec.fork ? "fork" : "spawn";
     const past = await this.k.past(this.rec.talk);
     // запуск вытеснен, пока читалась история: перевод делает тот, кто вытеснил
