@@ -121,15 +121,38 @@ describe("выбор аккаунта: одно правило над факта
   });
   // решение совета (замечание Neon): одинокий горячий аккаунт не запирает новый разговор; слово владельца 16 дек.: единственный открытый
   // аккаунт с горячим статусом «очень сильно тормозит работу» — «горяч» сессию не запирает и при тёплых сессиях на нём
-  it("все кандидаты горячие: берётся горячий без тёплых сессий машины — тот, что остынет раньше; на каждом есть тёплая — берётся тот, что остынет раньше, отказа нет", () => {
-    const rungs = [rung(A, { pressure: 9, hotUntil: 900 }), rung(B, { hotUntil: 500 })];
+  it("все кандидаты горячие: берётся горячий, отказа нет; равные на лестнице — тот, что остынет раньше", () => {
+    const rungs = [rung(A, { hotUntil: 900 }), rung(B, { hotUntil: 500 })];
     expect(chooseAccount([rung(A, { hotUntil: 900 })]).account).toBe(A);
     expect(chooseAccount(rungs).account).toBe(B);
     expect(chooseAccount(rungs, { [B]: 1 }).account).toBe(A);
-    expect(chooseAccount(rungs, { [A]: 1, [B]: 2 })).toMatchObject({ account: B });
-    expect(chooseAccount(rungs, { [A]: 1, [B]: 2 }).wait).toBeUndefined();
+    expect(chooseAccount(rungs, { [A]: 1, [B]: 1 })).toMatchObject({ account: B });
+    expect(chooseAccount(rungs, { [A]: 1, [B]: 1 }).wait).toBeUndefined();
     // единственный открытый горяч, на нём тёплые сессии: берётся он — закрытого соседа не ждут
     expect(chooseAccount([rung(A, { hotUntil: 900 }), rung(B, { until: 400 })], { [A]: 4 })).toMatchObject({ account: A });
+  });
+  // чьё: совет prod41 (16 дек.), находка Fable — при всех горячих порядок не знал режима «первым», давления и числа тёплых: новые сессии
+  // машины с тёплыми на каждом аккаунте садились на один; порядок строк страницы расходился с выбором
+  it("все кандидаты горячие: порядок — та же лестница, что у не горячих: «первым», затем счёт с тёплыми — сессии расходятся; строки страницы идут в порядке выбора", () => {
+    const hot = [rung(A, { hotUntil: 500 }), rung(B, { hotUntil: 700 }), rung(C, { hotUntil: 900 })];
+    // на каждом тёплая: шесть сессий подряд расходятся по двое, а не садятся на тот, что остынет раньше
+    const warm: Record<string, number> = { [A]: 1, [B]: 1, [C]: 1 };
+    const got: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const account = chooseAccount(hot, warm).account!;
+      got.push(account);
+      warm[account]!++;
+    }
+    expect(got).toEqual([A, B, C, A, B, C]);
+    // режим «первым» и давление — как у не горячих
+    expect(chooseAccount([rung(A, { hotUntil: 500 }), rung(B, { mode: "first", hotUntil: 900 })], { [A]: 1, [B]: 3 }).account).toBe(B);
+    expect(chooseAccount([rung(A, { hotUntil: 500 }), rung(B, { pressure: 2, hotUntil: 900 })]).account).toBe(B);
+    // страница: первая строка — тот, кого возьмёт новая сессия, при любых тёплых
+    for (const w of [{}, { [A]: 1 }, { [A]: 1, [B]: 1 }, { [A]: 2, [B]: 1, [C]: 1 }] as Array<Record<string, number>>) {
+      const rungs = [...hot, rung("d@example.com", { until: 950 })];
+      expect(orderAccounts(rungs, w)[0]).toBe(chooseAccount(rungs, w).account);
+    }
+    expect(orderAccounts([rung(A, { hotUntil: 900 }), rung(B, { hotUntil: 500 }), rung(C, { mode: "first", hotUntil: 950 })])).toEqual([C, B, A]);
   });
   it("закрытые и выключенные в выбор не идут; открытых нет — час ближайшего открытия, пропущенный вызовом ждёт вместе со всеми", () => {
     const rungs = [rung(A, { until: 900 }), rung(B, { until: 400 }), rung(C, { mode: "off", until: 0 })];

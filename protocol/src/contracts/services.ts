@@ -585,22 +585,25 @@ function above(x: Candidate, y: Candidate): boolean {
   if (Math.abs(x.score - y.score) > SCORE_EPS) return x.score > y.score;
   return x.warm < y.warm;
 }
-const top = <R extends Rung>(list: Candidate<R>[]): Candidate<R> | undefined => list.reduce<Candidate<R> | undefined>((b, c) => (!b || above(c, b) ? c : b), undefined);
+/** Кандидаты в порядке, в каком их берёт новая сессия: не горячие выше горячих; внутри — по лестнице; горячие, равные на лестнице, — тот, что
+ *  остынет раньше. Порядок один — его берут и выбор, и строки страницы. */
+const ranked = <R extends Rung>(list: Candidate<R>[]): Candidate<R>[] =>
+  [...list].sort((x, y) => ((x.hotUntil === undefined) !== (y.hotUntil === undefined) ? (x.hotUntil === undefined ? -1 : 1) : above(x, y) ? -1 : above(y, x) ? 1 : (x.hotUntil ?? 0) - (y.hotUntil ?? 0)));
 
 /** Одно правило выбора аккаунта на флот: его зовут машина — с тёплыми сессиями, для рассадки, — и служба ключей — без них, для порядка строк страницы.
  *  Вход — факты лестницы, а не окна: давление, «закрыт до» и «остынет в» считает хозяин окон.
  *  Выбирает новая, остывшая или лишившаяся аккаунта сессия; тёплую с открытого аккаунта не переводит никто — перенос стоит перезаписи кэша разговора.
  *  Горячий аккаунт — его пять часов идут быстрее времени — сессию не получает: сверх окна он не отдаст. Среди не горячих — верхний на лестнице:
  *  в счёте давление делится на (1 + тёплые сессии), занятый уступает свободному, и сессии, открытые разом, расходятся по аккаунтам сами.
- *  Все кандидаты горячие — берётся горячий: сначала без тёплых сессий этой машины, среди равных — тот, что остынет раньше. «Горяч» выбирает
+ *  Все кандидаты горячие — берётся горячий по той же лестнице: режим, счёт с тёплыми сессиями машины — сессии расходятся по аккаунтам, а не
+ *  садятся на один; среди равных — тот, что остынет раньше. «Горяч» выбирает
  *  между аккаунтами и сессию не запирает: открытый аккаунт отдаёт своё окно до конца, а закрывает его только выбранное окно (слово владельца
  *  16 дек.: единственный открытый аккаунт в начале окна горяч от малого расхода, и отказ «горячие» дёргал всю работу). Открытых нет — ждать
  *  часа, когда первый откроется.
  *  skip — аккаунты, которые этот вызов уже пробовал или машина сейчас взять не может. Час ожидания — по всем фактам: пропущенный в этом вызове
  *  откроется тем же сбросом. */
 export function chooseAccount<R extends Rung>(rungs: R[], warm: Record<string, number> = {}, skip: (name: string) => boolean = () => false): Choice<R> {
-  const list = seated(rungs, warm, skip), cool = list.filter((c) => c.hotUntil === undefined);
-  const best = cool.length ? top(cool) : [...list].sort((x, y) => Number(!!x.warm) - Number(!!y.warm) || x.hotUntil! - y.hotUntil!)[0];
+  const list = seated(rungs, warm, skip), best = ranked(list)[0];
   if (best) return { account: best.account, candidates: list };
   const hours = rungs.filter((r) => r.mode !== "off" && r.until).map((r) => ({ at: r.until!, ...(r.kept ? { why: "kept" as const } : {}) })).sort((x, y) => x.at - y.at);
   return { candidates: list, ...(hours[0] ? { wait: hours[0].at, ...(hours[0].why ? { why: hours[0].why } : {}) } : {}) };
@@ -608,7 +611,7 @@ export function chooseAccount<R extends Rung>(rungs: R[], warm: Record<string, n
 
 /** Аккаунты в порядке лестницы — как их возьмёт новая сессия: сначала открытые и не горячие, сверху вниз; за ними горячие; за ними остальные в порядке входа. */
 export function orderAccounts(rungs: Rung[], warm: Record<string, number> = {}): string[] {
-  const open = seated(rungs, warm, () => false).sort((x, y) => (!x.hotUntil !== !y.hotUntil ? (x.hotUntil ? 1 : -1) : above(x, y) ? -1 : above(y, x) ? 1 : 0)).map((c) => c.account);
+  const open = ranked(seated(rungs, warm, () => false)).map((c) => c.account);
   return [...open, ...rungs.map((r) => r.account).filter((n) => !open.includes(n))];
 }
 /* ===== Факты лестницы из окон: одно правило на флот — его зовут служба ключей и машина ===== */
