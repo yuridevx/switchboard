@@ -62,6 +62,7 @@ const SHOTS = [
   ["session-queued", "/work/site@laptop", async (p) => { const box = p.getByLabel("Сообщение сессии"); await box.fill("И подвал тоже проверь на 390"); await box.press("Enter"); }],
   ["session-focus", "/work/site@laptop", async (p) => { await p.getByLabel("Ещё").first().click(); await p.getByText("Фокус: только итоги ходов").click(); }, "wide"],
   ["session-background", "/work/ingest@server", async (p) => void (await p.getByText("Вывод", { exact: true }).first().click())],
+  ["session-unable", "/work/coders-3@server", tab("Контекст"), "wide"],
   ["session-inspector-files", "/work/site@laptop", tab("Файлы"), "wide"],
   ["session-inspector-log", "/work/hotfix@laptop", click("Почему"), "wide"],
   ["session-deny", "/work/deploy@server", async (p) => void (await p.locator(".askcard:not(.inline)").getByText("Отклонить", { exact: true }).click())],

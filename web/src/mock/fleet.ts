@@ -382,7 +382,9 @@ export function createMock(o: MockOptions = {}) {
   // сессии на Antigravity: аккаунт выбирает машина, как у Claude; канал — по модели: две на моделях Gemini, одна на модели Claude
   for (const [c, model, account] of [["shots-diff@laptop", "gemini-4-neon-high", "yuri.g@example.com"], ["ingest-check@server", "gemini-4-hydrogen", "yuri.g@example.com"], ["header-css@laptop", "claude-sonnet-5-5-high", "lab.g@example.com"]] as const) if (sessions[c]) Object.assign(sessions[c]!, { spec: { ...sessions[c]!.spec, key: GEMINI, model }, account });
   // сессия на ChatGPT: канал у вида один
-  if (sessions["coders-3@server"]) Object.assign(sessions["coders-3@server"]!, { spec: { ...sessions["coders-3@server"]!.spec, key: CHATGPT, model: "gpt-6.2-astra" }, account: cAccounts[0]!.name });
+  if (sessions["coders-3@server"]) Object.assign(sessions["coders-3@server"]!, { spec: { ...sessions["coders-3@server"]!.spec, key: CHATGPT, model: "gpt-6.2-astra" }, account: cAccounts[0]!.name,
+    // чего Codex не умеет — причинами из записи его движка: кнопки таких действий не активны
+    unable: { tasks: "увести идущую команду в фон у Codex нечем: в фон её уводит сама модель — сроком ожидания вызова", reload: "скилы сессии Codex приходят сообщением памяти, серверы инструментов — при открытии треда: перечитать у живого процесса нечего", mcpToggle: "серверы инструментов Codex получает при открытии треда: включить, переподключить и войти на сервер у живого треда нечем" } });
   // каталоги собраны: занятое в контексте — доля окна модели каждой сессии
   windowOf = (spec) => catalogs[spec.key ?? CLAUDE]?.models.find((m) => m.id === (spec.model ?? ""))?.window ?? WINDOW;
   for (const s of Object.values(sessions)) s.cache = { ...s.cache!, size: Math.round((shares.get(s.callsign) ?? 0.31) * windowOf(s.spec)) };

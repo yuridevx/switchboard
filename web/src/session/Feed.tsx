@@ -16,7 +16,7 @@ import { fleetTool } from "@sb/protocol";
 import { answer, Attachment, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, showKind, SvgView } from "./html.tsx";
 import "./session.css";
-import { AgentEffort, Lamp, STATE_WORD } from "../common.tsx";
+import { AgentEffort, Lamp, STATE_WORD, unableProps } from "../common.tsx";
 import { talkHref } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { useFleet } from "../store/fleet.ts";
@@ -36,6 +36,8 @@ export type FeedEnv = {
   me?: string;
   /** метод SDK живой сессии: «В фон», «Стоп» */
   act?(method: "tasks" | "taskStop", args: unknown[]): void;
+  /** действия, которых харнес сессии не умеет: действие → причина (строка сессии) */
+  unable?: Record<string, string>;
   cancel?(id: string): void;
   resend?(id: string): void;
   drop?(id: string): void;
@@ -51,6 +53,7 @@ export type FeedEnv = {
 };
 const Env = createContext<FeedEnv>({ canAct: false });
 export const FeedEnvProvider = Env.Provider;
+export const useFeedEnv = (): FeedEnv => useContext(Env);
 
 const ICONS: Record<string, typeof IconTool> = {
   terminal: IconTerminal2, "file-pen": IconFilePencil, "file-plus": IconFilePlus, "file-text": IconFileText, search: IconSearch, "folder-search": IconFolderSearch, globe: IconWorld,
@@ -217,8 +220,8 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
         </button>
         {running && !bg && env.canAct && isShell(tool) && (
           <span className="toolacts">
-            <button type="button" className="linkbtn" onClick={() => env.act?.("tasks", [tool.id])}>В фон</button>
-            {task && <button type="button" className="linkbtn" onClick={() => env.act?.("taskStop", [task.id])}>Стоп</button>}
+            <button type="button" className="linkbtn" {...unableProps(env, "tasks")} onClick={() => env.act?.("tasks", [tool.id])}>В фон</button>
+            {task && <button type="button" className="linkbtn" {...unableProps(env, "taskStop")} onClick={() => env.act?.("taskStop", [task.id])}>Стоп</button>}
           </span>
         )}
       </div>

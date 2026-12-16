@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 // процессом — поднять или снять. Конец действия — событие в ту же очередь; принимается оно только от своего запуска.
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
-import { attached, fleetTool, holdSent, Refusal, TEXT_MAX, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
+import { attached, CALL_REPLY, fleetTool, holdSent, Refusal, TEXT_MAX, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, SessionApi, Store } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
@@ -288,10 +288,13 @@ export class Session {
     const lead = [...this.k.sessions.values()].find((x) => x.rec.spec.wing === callsign)?.callsign;
     // что ждёт нового процесса: ключи правок и подмены Host; просьба о перезапуске, пока она ждёт тишины
     const later = [...(this.rec.after?.keys ?? []), ...(this.rec.waits ?? []), ...(this.rec.after?.op === "restart" ? [WAITS.restart] : [])];
+    // чего харнес не умеет — из записи движка; перезапуск до движка не доходит: его ведёт ядро
+    const unable = Object.entries(this.engine.able.acts).filter(([method, can]) => can !== true && method in CALL_REPLY && method !== "restart");
     return {
       serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(lead ? { lead } : {}), ...(error && this.state === "failed" ? { error } : {}),
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
       ...(later.length ? { later } : {}),
+      ...(unable.length ? { unable: Object.fromEntries(unable) as Record<string, string> } : {}),
       ...this.k.rowsOf(this),
     };
   }

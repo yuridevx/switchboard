@@ -182,3 +182,10 @@ export const useUi = create<Ui>((set) => ({ inspector: false, set: (p) => set(p)
 
 const WIDE = "(min-width: 861px)";
 export const useWide = (): boolean => useMediaQuery(WIDE, typeof window !== "undefined" && window.matchMedia(WIDE).matches, { getInitialValueInEffect: false }) ?? true;
+
+/** Кнопка действия над разговором, которого харнес сессии не умеет: не активна, причина — подсказкой. Причины называет строка сессии
+ *  (unable — запись движка харнеса на машине): своего списка «какой харнес что умеет» у страницы нет. */
+export function unableProps(of: { unable?: Record<string, string> } | undefined, method: string): { disabled?: true; title?: string } {
+  const why = of?.unable?.[method];
+  return why ? { disabled: true, title: why } : {};
+}

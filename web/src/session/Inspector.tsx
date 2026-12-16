@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { act, actSession, api, sayError } from "../api.ts";
 import type { View } from "../chat/fold.ts";
-import { AfterTurn, Failed, Lamp, personWord, STATE_WORD, useCall, useSessionCall } from "../common.tsx";
+import { AfterTurn, Failed, Lamp, personWord, STATE_WORD, unableProps, useCall, useSessionCall } from "../common.tsx";
 import { journalWord } from "../lib/journal.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
@@ -110,8 +110,8 @@ function Context({ s }: { s: SessionRow }) {
           <Progress value={Math.min(100, pct)} color={pct >= 80 ? "red" : "ink"} aria-label="Занятость контекста" />
           <dl className="kv" style={{ marginTop: 8 }}>{u.parts.map((c) => <span key={c.name} style={{ display: "contents" }}><dt>{c.name}</dt><dd>{kilo(c.tokens)}</dd></span>)}</dl>
           <Group gap="xs" mt="xs">
-            <Button size="xs" variant="default" disabled={!!s.compacting} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" }, "Сжатие контекста встало в очередь")}>{s.compacting ? "Сжимаю…" : "Сжать контекст"}</Button>
-            <Button size="xs" variant="default" onClick={async () => (await act(sessionCall, { to: s.callsign, method: "reload" }, "Инструменты перечитаны")) !== undefined && again()}>Перечитать инструменты</Button>
+            <Button size="xs" variant="default" disabled={!!s.compacting} {...unableProps(s, "compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" }, "Сжатие контекста встало в очередь")}>{s.compacting ? "Сжимаю…" : "Сжать контекст"}</Button>
+            <Button size="xs" variant="default" {...unableProps(s, "reload")} onClick={async () => (await act(sessionCall, { to: s.callsign, method: "reload" }, "Инструменты перечитаны")) !== undefined && again()}>Перечитать инструменты</Button>
           </Group>
         </div>
       )}
@@ -124,9 +124,9 @@ function Context({ s }: { s: SessionRow }) {
               <span className="mono trunc" title={m.error}>{m.name}</span>
               <Group gap={6} wrap="nowrap">
                 <Badge color={m.status === "connected" ? "teal" : m.status === "disabled" || m.status === "pending" ? "gray" : "red"}>{m.status === "connected" ? count(m.tools ?? 0, "инструмент", "инструмента", "инструментов") : MCP_WORD[m.status]}</Badge>
-                {m.status === "needs-auth" && <Button size="compact-xs" variant="default" onClick={async () => { const r = await actSession(s.callsign, "mcpAuthenticate", [m.name]); if (r?.url) window.open(r.url, "_blank", "noopener"); }}>Войти</Button>}
-                {m.status === "failed" && <Button size="compact-xs" variant="default" onClick={() => run("mcpReconnect", [m.name], "Переподключаю")}>Переподключить</Button>}
-                <Switch size="xs" aria-label={`${m.name}: включён`} checked={m.status !== "disabled"} onChange={(e) => run("mcpToggle", [m.name, e.currentTarget.checked], e.currentTarget.checked ? "Сервер включён" : "Сервер выключен")} />
+                {m.status === "needs-auth" && <Button size="compact-xs" variant="default" {...unableProps(s, "mcpAuthenticate")} onClick={async () => { const r = await actSession(s.callsign, "mcpAuthenticate", [m.name]); if (r?.url) window.open(r.url, "_blank", "noopener"); }}>Войти</Button>}
+                {m.status === "failed" && <Button size="compact-xs" variant="default" {...unableProps(s, "mcpReconnect")} onClick={() => run("mcpReconnect", [m.name], "Переподключаю")}>Переподключить</Button>}
+                <Switch size="xs" aria-label={`${m.name}: включён`} checked={m.status !== "disabled"} {...unableProps(s, "mcpToggle")} onChange={(e) => run("mcpToggle", [m.name, e.currentTarget.checked], e.currentTarget.checked ? "Сервер включён" : "Сервер выключен")} />
               </Group>
             </Group>
           );
