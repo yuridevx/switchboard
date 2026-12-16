@@ -1539,6 +1539,11 @@ describe("мастерская: роль называет семейство м�
     const { s } = await family("opus", list);
     expect(await apply(s)).toMatchObject({ ok: true, result: { failed: [] } });
     expect(models(s, "session.open").map((m) => m[1])).toEqual(["claude-opus-5-5", "claude-opus-5-5", "claude-opus-5-5"]);
+    // чьё: совет о сборке 113, находка «а» — короткого имени нет, два имени с датой: берётся поздняя дата
+    list.ids = ["claude-opus-5-5-20260301", "claude-opus-5-5-20260915", "claude-opus-5"];
+    s.seen.delivered.length = 0;
+    expect(await apply(s)).toMatchObject({ ok: true, result: { failed: [] } });
+    expect([...new Set(models(s, "session.open").map((m) => m[1]))]).toEqual(["claude-opus-5-5-20260915"]);
     s.state.sessions = WORKERS;
     const net = s.state.net;
     s.state.net = (url, init) => (url.startsWith(CATALOG) ? new Response(new ReadableStream({ start: (c) => c.error(new Error("обрыв")) })) : net(url, init));
