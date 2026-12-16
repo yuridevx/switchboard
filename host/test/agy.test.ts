@@ -428,6 +428,47 @@ describe("движок agy", () => {
     expect(agy.prompts[0]!.sessionId).toBe(agy.sid);
   });
 
+  // чьё: находка совета о сборке 105 (16 дек.) и устав — «у всех операций должен быть лимит»: молчащий agy не держит ввод сессии без предела
+  it("очистка у agy: session/close без ответа — по сроку отказ со словами в журнале, разговор прежний, следующее сообщение идёт в него же", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("раз", 1);
+    agy.say("готово");
+    agy.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    const was = agy.sid;
+    agy.silentClose = true;
+    await st!.kernel.sessions.get(CS)!.act("clear", []);
+    await until(() => agy.of("session/close").length === 1 && st!.clock.pending().includes(60_000), "запрос закрытия ждёт срок");
+    st!.clock.advance(60_000);
+    await until(() => st!.journal().some((l) => l.msg === "agy.clear"), "отказ очистки в журнале");
+    expect(String(st!.journal().find((l) => l.msg === "agy.clear")!.why)).toContain("не ответил на session/close за 60 с");
+    expect([agy.of("session/new").length, st!.talk().filter((r) => r.kind === "mark" && r.what === "clear").length, st!.kernel.sessions.get(CS)!.rec.sessionId]).toEqual([1, 0, was]);
+    await say("два", 2);
+    expect(agy.prompts[1]!.sessionId).toBe(was);
+  });
+
+  it("очистка у agy: разговор закрыт, а новый не открылся — процесс закрыт с причиной в журнале; ядро поднимает новый процесс на прежнем разговоре", async () => {
+    await fleet();
+    const { s } = await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("раз", 1);
+    agy.say("готово");
+    agy.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    const was = agy.sid;
+    agy.failNew = "квота разговоров исчерпана";
+    await s.act("clear", []);
+    await until(() => st!.holders.ops.some((x) => x.op === "close_input"), "движок закрыл ввод процесса");
+    expect(String(st!.journal().find((l) => l.msg === "agy.clear")!.why)).toContain("закрыл разговор и не открыл новый: квота разговоров исчерпана");
+    expect(st!.talk().filter((r) => r.kind === "mark" && r.what === "clear")).toEqual([]);
+    agy.exit(0);
+    await until(() => st!.holders.spawns.length === 2 && s.state === "idle", "новый процесс на прежнем разговоре");
+    expect(st!.agy(CS).of("session/resume")[0]).toMatchObject({ sessionId: was });
+    expect(s.rec.sessionId).toBe(was);
+  });
+
   // чьё: находка 16 дек. 2026 (реверс agy 1.5.31, запись памяти проекта) — agy сжимает по команде «/compact» единственным блоком хода, когда
   // бэкенд включил её флагом опыта; конца сжатия ACP событием не называет — ход кончается без текста
   it("сжатие у agy: команда объявлена — приказ уходит единственным блоком «/compact» без ссылки-номера; по концу хода в записях отметка сжатия", async () => {

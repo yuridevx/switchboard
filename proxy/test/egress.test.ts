@@ -9,7 +9,7 @@ import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGY, CODEX, CODEX_ENTRY, codexStub, proxySecret } from "@sb/protocol";
-import { fakeServer, T0, until, type Seen } from "../stand/index.ts";
+import { fakeServer, signal, T0, until, type Seen } from "../stand/index.ts";
 import { ROUND_MS } from "../src/probe.ts";
 import { send, textOf } from "../src/upstream.ts";
 import { A, ask, asked, B, by, frames, model, rung, S1, session } from "./kit.ts";
@@ -109,6 +109,34 @@ describe("статический прокси аккаунта", () => {
     await until(() => frames(host, "proxy.called").length, "итог вызова");
     expect(frames(host, "proxy.called")).toMatchObject([{ account: A, status: 200 }]);
     expect(s.provider.seen).toHaveLength(0);
+    // чьё: находка совета о сборке 105 — место сессии снято со сломанного аккаунта: следующий ход идёт сразу на ответивший, в сломанный
+    // прокси больше не ходит
+    expect(s.journal.filter((l) => l.msg === "account.left")).toMatchObject([{ account: B }]);
+    const next = ask(s, secret);
+    const q2 = await via(live, 1);
+    q2.res.writeHead(200, { "content-type": "application/json" }).end('{"type":"message"}');
+    expect([(await next).status, by(q2), s.journal.filter((l) => l.msg === "account.proxy").length]).toEqual([200, A, 1]);
+  });
+
+  // чьё: находка совета о сборке 105 и устав — операция останавливается вместе с вызовом: снятый вызов не ждёт срока рукопожатия
+  it("вызов снят посреди рукопожатия с молчащим прокси: соединение с прокси закрыто сразу, вызов кончен отказом", async () => {
+    let closed = false, met = false;
+    const silent = net.createServer((sock) => {
+      met = true;
+      sock.on("error", () => {});
+      sock.on("close", () => ((closed = true), signal()));
+      // поток читается: без этого сервер не увидит, что клиент закрыл соединение
+      sock.resume();
+      signal();
+    });
+    await new Promise<void>((done) => silent.listen(0, "127.0.0.1", done));
+    open.push({ close: () => silent.close() });
+    const ac = new AbortController();
+    const call = send("http://provider.test/v1/messages", { method: "POST", headers: {}, body: Buffer.from("{}"), signal: ac.signal, proxy: `socks5://user:pass@127.0.0.1:${(silent.address() as net.AddressInfo).port}` }).then(() => "ответ", (e: Error) => e.message);
+    await until(() => met, "прокси принял соединение");
+    ac.abort();
+    await until(() => closed, "соединение с прокси закрыто");
+    expect(await call).not.toBe("ответ");
   });
 
   it("прокси аккаунта ChatGPT не отвечает: вызов Codex тоже уходит на следующий аккаунт", async () => {

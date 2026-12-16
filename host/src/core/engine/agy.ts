@@ -20,7 +20,7 @@ import type { Line } from "./troubles.ts";
 /** bin — файл agy закреплённой версии на машине (нет — запуск отказывает словом); dir — папка данных agy внутри папки Host: его разговоры,
  *  настройки и запись-заглушка входа файлом. Файл agy читает на любой ОС: на Windows у пользователя службы личного входа в хранилище ОС нет
  *  (опыт 3 дек. на машине дев-флота: без файла session/new отвечает «Authentication required», с файлом — открывает разговор). */
-export type AgyOpts = { bin: () => string | undefined; dir: string; /** дверь событий хуков Host: её держит ядро */ door: HookDoor };
+export type AgyOpts = { bin: () => string | undefined; dir: string; /** дверь событий хуков Host: её держит ядро */ door: HookDoor; /** часы ядра: сроки запросов к agy */ clock: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void } };
 
 /** Род действия по виду инструмента ACP; остальные — «прочее»: имя и вход как у харнеса. */
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
@@ -82,6 +82,8 @@ function writeHooks(dir: string, door: string): void {
  *  обновлять agy нечего (с ним он идёт обновлять вход сам и перестаёт работать: опыт 2 дек.). */
 const loginOf = (secret: string) => ({ token: { access_token: secret, token_type: "Bearer", expiry: "2099-01-01T00:00:00Z", expires_in: 0 }, auth_method: "consumer", id_token_email: "fleet@stub" });
 
+/** Сколько движок ждёт ответа agy на запрос об очистке и перечитывании разговора: молчащий agy иначе держал бы ввод сессии без предела. */
+const RPC_MS = 60_000;
 /** Адрес ссылки-номера сообщения человека в разговоре agy: за ним — номер сообщения у флота. */
 const MESSAGE = "fleet://message/";
 /** Номер сообщения флота из куска перечитанного сообщения человека: ссылку agy возвращает текстом «Resource link: имя (адрес)». */
@@ -166,6 +168,10 @@ export function hookPort(dir: string): number | undefined {
   }
 }
 
+/** Счёт перечитывания разговора: at — сообщение флота, место которого ищется; gone — сколько сообщений уйдёт; last — номер последнего
+ *  ответа до места; kept — им кончится память; text — слова сообщения на месте. */
+type Reread = { at?: string; gone: number; user: boolean; said: Set<unknown>; found: boolean; last?: string; kept?: string; text?: string };
+
 export function agyEngine(a: AgyOpts): Engine {
   const conversations = join(a.dir, "antigravity-cli", "conversations");
   /** живые процессы agy этого Host: по номеру разговора в событии хука находится точка хода */
@@ -236,13 +242,15 @@ export function agyEngine(a: AgyOpts): Engine {
       /** ход кончился или процесс вышел: будит взятие следующего сообщения */
       let free = () => {};
       let closing = false;
+      /** срок запросов движка к живому agy: очистка, перечитывание */
+      const limit = { ms: RPC_MS, timer: a.clock };
       /** команды, которые agy объявил в этом разговоре (приходят с первым ходом и после смены настроек) */
       let commands: Array<{ name: string; about?: string }> = [];
       /** занятость окна контекста, как её последней назвал agy */
       let filled: { used: number; size: number } | undefined;
       /** идёт перечитывание разговора: at — сообщение флота, место которого ищется (нет — весь разговор); gone — сколько сообщений уйдёт;
        *  last — номер последнего ответа до места; kept — им кончится память; text — слова сообщения на месте */
-      let reread: { at?: string; gone: number; user: boolean; said: Set<unknown>; found: boolean; last?: string; kept?: string; text?: string } | undefined;
+      let reread: Reread | undefined;
       /** точка fresh в этом процессе уже названа */
       let begun = false;
       /** идущие вопросы о разрешении: ход кончился или процесс вышел — ждать ответа некому */
@@ -401,16 +409,26 @@ export function agyEngine(a: AgyOpts): Engine {
        *  agy 1.5.31: session/close + session/new дают новый номер, прежний — «Session not found»). Ядро узнаёт шагом conversation + cleared;
        *  точка fresh у нового разговора называется снова. Не вышло — приказ взят, причина в журнале: разговор прежний. */
       async function clear(m: Input): Promise<void> {
+        const failed = (why: string) => ({ level: "error" as const, msg: "agy.clear", why });
         try {
-          await conn.call("session/close", { sessionId: sid });
-          sid = String((await conn.call("session/new", { cwd: o.cwd, mcpServers, ...meta })).sessionId);
-          if (model) await conn.call("session/set_model", { sessionId: sid, modelId: model });
-          begun = false;
-          last = "";
-          emit({ taken: [m.id], conversation: sid, cleared: true });
+          await conn.call("session/close", { sessionId: sid }, limit);
         } catch (e) {
-          emit({ taken: [m.id], lines: [{ level: "error", msg: "agy.clear", why: `agy не начал разговор заново: ${(e as Error).message}` }] });
+          // прежний разговор не закрыт: он и остаётся разговором сессии
+          return emit({ taken: [m.id], lines: [failed(`agy не начал разговор заново: ${(e as Error).message}`)] });
         }
+        try {
+          sid = String((await conn.call("session/new", { cwd: o.cwd, mcpServers, ...meta }, limit)).sessionId);
+        } catch (e) {
+          // прежний разговор у процесса закрыт, нового нет: вести ход процессу не в чем — он закрывается, ядро поднимет новый на прежнем
+          // разговоре (его память на диске цела)
+          emit({ taken: [m.id], lines: [failed(`agy закрыл разговор и не открыл новый: ${(e as Error).message} — процесс закрыт, разговор прежний`)] });
+          return wire.close();
+        }
+        // новый разговор открыт: ядро узнаёт о нём сразу — отказ смены модели его не отменяет
+        begun = false;
+        last = "";
+        emit({ taken: [m.id], conversation: sid, cleared: true });
+        if (model) await conn.call("session/set_model", { sessionId: sid, modelId: model }, limit).catch((e: Error) => emit({ lines: [failed(`в новом разговоре agy не поставил модель ${model}: ${e.message} — идёт его модель по умолчанию`)] }));
       }
 
       /** Сжать разговор: команда agy «/compact» единственным блоком хода — с любым другим блоком перед ней он после сжатия зовёт модель.
@@ -498,11 +516,13 @@ export function agyEngine(a: AgyOpts): Engine {
           // начинается заново). Посреди хода перечитывание ход снимает — только между ходами
           if (name === "rewindPoint") {
             if (busy) throw new Unable("agy перечитывает разговор только между ходами: дождитесь конца хода");
+            // счёт перечитывания один на разговор: второй вопрос, пока идёт первый, спутал бы оба
+            if (reread) throw new Unable("agy уже перечитывает этот разговор: повторите вопрос");
             const at = args[0] === undefined ? undefined : String(args[0]);
-            const r: NonNullable<typeof reread> = { at, gone: 0, user: false, said: new Set(), found: false };
+            const r: Reread = { at, gone: 0, user: false, said: new Set(), found: false };
             reread = r;
             try {
-              await conn.call("session/load", { sessionId: sid, cwd: o.cwd, mcpServers, ...meta });
+              await conn.call("session/load", { sessionId: sid, cwd: o.cwd, mcpServers, ...meta }, limit);
             } finally {
               reread = undefined;
             }

@@ -59,7 +59,15 @@ export function connect(hold: Hold, who: string, on: {
   void hold.exited.then(() => { for (const w of waits.values()) w.fail(new Error(`процесс ${who} вышел`)); waits.clear(); });
   const ask = (method: string, params: unknown, w: { done(v: any): void; fail(e: Error): void }, input?: string) => { const id = `${mark}:${++n}`; waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); };
   return {
-    call: (method: string, params: unknown) => new Promise<any>((done, fail) => ask(method, params, { done, fail })),
+    /** Запрос с ответом. limit — срок ответа по часам ядра: не ответил — отказ словами; поздний ответ уже никто не ждёт. Без срока запрос
+     *  ждёт ответа или выхода процесса: так идут запросы, чей срок держит их хозяин. */
+    call: (method: string, params: unknown, limit?: { ms: number; timer: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void } }) =>
+      new Promise<any>((done, fail) => {
+        if (!limit) return ask(method, params, { done, fail });
+        const id = `${mark}:${n + 1}`;
+        const late = limit.timer.setTimeout(() => (waits.delete(id), fail(new Error(`${who} не ответил на ${method} за ${limit.ms / 1000} с`))), limit.ms);
+        ask(method, params, { done: (v) => (limit.timer.clearTimeout(late), done(v)), fail: (e) => (limit.timer.clearTimeout(late), fail(e)) });
+      }),
     /** запрос, чей ответ разбирается сразу, в разборе его строки; input — сообщение ввода, которое запрос несёт */
     now: ask,
     note: (method: string, params: unknown) => send({ jsonrpc: "2.0", method, params }),

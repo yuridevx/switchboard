@@ -11,13 +11,16 @@ import { proxyWord, tunnel } from "./socks.ts";
 export const IDLE_MS = 600_000;
 
 type Scheme = "http:" | "https:";
+/** Сигнал вызова — агенту своим полем запроса: штатный signal запроса Node агенту не передаёт, а рукопожатие с прокси должно оборваться
+ *  вместе со снятым вызовом. */
+type Calling = { call?: AbortSignal };
 /** Соединения через прокси аккаунта: сокет даёт рукопожатие SOCKS5, у https поверх него — TLS до провайдера. Обхода напрямую у них нет. */
 function make(scheme: Scheme, proxy?: string): http.Agent {
   const a = scheme === "http:" ? new http.Agent({ keepAlive: true }) : new https.Agent({ keepAlive: true });
   if (proxy) {
     a.createConnection = (o, cb) => {
       const host = String(o.host), name = (o as tls.ConnectionOptions).servername ?? host;
-      tunnel(proxy, host, Number(o.port)).then((sock) => cb!(null, scheme === "https:" ? tls.connect({ ...(o as tls.ConnectionOptions), socket: sock, servername: name }) : sock), (e: Error) => cb!(e, undefined as never));
+      tunnel(proxy, host, Number(o.port), (o as Calling).call).then((sock) => cb!(null, scheme === "https:" ? tls.connect({ ...(o as tls.ConnectionOptions), socket: sock, servername: name }) : sock), (e: Error) => cb!(e, undefined as never));
       return undefined;
     };
   }
@@ -28,7 +31,11 @@ const agents = new Map<string, http.Agent>();
 function agentOf(scheme: Scheme, proxy?: string): http.Agent {
   const key = `${scheme} ${proxy ?? ""}`;
   let a = agents.get(key);
-  if (!a) agents.set(key, (a = make(scheme, proxy)));
+  if (!a) {
+    // адрес прокси аккаунта сменили — соединения прежнего адреса больше не нужны: агенты через прокси без идущих запросов закрываются
+    for (const [k, old] of agents) if (!k.endsWith(" ") && !Object.keys(old.sockets).length && !Object.keys(old.requests).length) (old.destroy(), agents.delete(k));
+    agents.set(key, (a = make(scheme, proxy)));
+  }
   return a;
 }
 
@@ -50,7 +57,7 @@ export function send(url: string, o: { method: string; headers: Record<string, s
     const mod = u.protocol === "http:" ? http : https;
     // как у reqwest Muse CLI: сжатие, хост и длина — последними
     const headers = { ...o.headers, ...(o.decode ? { "accept-encoding": "gzip,deflate,br" } : {}), host: u.host, ...(o.body ? { "content-length": String(o.body.length) } : {}) };
-    const req = mod.request(u, { method: o.method, headers, signal: o.signal, agent: agentOf(u.protocol as Scheme, o.proxy) }, (res) => {
+    const req = mod.request(u, { method: o.method, headers, signal: o.signal, agent: agentOf(u.protocol as Scheme, o.proxy), ...({ call: o.signal } satisfies Calling) }, (res) => {
       res.setTimeout(IDLE_MS, () => res.destroy(new Error(`провайдер молчит ${IDLE_MS / 1000} с`)));
       resolve({ status: res.statusCode ?? 502, headers: res.headers, body: o.decode ? decoded(res) : res });
     });

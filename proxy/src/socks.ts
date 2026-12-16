@@ -16,8 +16,9 @@ const REPLY: Record<number, string> = {
 export const proxyWord = (proxy: string) => new URL(proxy).host;
 
 /** Сокет, соединённый через прокси с host:port. proxy — socks5://имя:пароль@хост:порт (правило адреса — socksAddress договора).
- *  Прокси не ответил за срок, не принял вход или не соединил — отказ словами. Срок — на всё рукопожатие, а не на тишину. */
-export async function tunnel(proxy: string, host: string, port: number): Promise<net.Socket> {
+ *  Прокси не ответил за срок, не принял вход или не соединил — отказ словами. Срок — на всё рукопожатие, а не на тишину.
+ *  signal — сигнал вызова: снят — рукопожатие обрывается. */
+export async function tunnel(proxy: string, host: string, port: number, signal?: AbortSignal): Promise<net.Socket> {
   const at = socksAddress(proxy), user = Buffer.from(at.user), pass = Buffer.from(at.pass), name = Buffer.from(host);
   if (name.length > 255) throw new Error(`имя хоста ${host.slice(0, 40)}… длиннее 255 байт: прокси его не примет`);
   const sock = net.connect(at.port, at.host);
@@ -50,7 +51,11 @@ export async function tunnel(proxy: string, host: string, port: number): Promise
   }
   return new Promise<net.Socket>((ok, fail) => {
     // сокет дальше живёт у запроса: слушатели и срок рукопожатия сняты в любом исходе — чужой простой его не трогает
-    const done = () => (clearTimeout(late), sock.off("error", bad), sock.off("close", closed));
+    const done = () => (clearTimeout(late), sock.off("error", bad), sock.off("close", closed), signal?.removeEventListener("abort", cut));
+    // вызов снят — рукопожатие обрывается сразу, срока не ждёт
+    const cut = () => bad(new Error("вызов снят"));
+    if (signal?.aborted) return void (sock.destroy(), fail(new Error("вызов снят")));
+    signal?.addEventListener("abort", cut, { once: true });
     const bad = (e: Error) => (done(), sock.destroy(), fail(e));
     const closed = () => bad(new Error("прокси закрыл соединение"));
     const late = setTimeout(() => bad(new Error(`прокси не довёл соединение за ${SOCKS_MS / 1000} с`)), SOCKS_MS);
