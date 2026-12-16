@@ -10,7 +10,8 @@
 // Снаружи коробка читает одно: описание клиента Claude Code по его публичному адресу https — на шаге «вход внешнего клиента».
 // Команда получает: SB2_DEV — папка настроек (адрес флота, пропуск устройства cli), SB2_KEY, SB2_MODEL, SB2_SWITCH — ключ и модели коробки,
 // SB2_SCRIPTS — имя машины для скриптов.
-// Сбой подъёма или красная команда — хвосты журналов частей. Папка коробки dist/box/<номер процесса> после зелёной команды убирается.
+// Сбой подъёма или красная команда — хвосты журналов частей. Папка коробки dist/box/<номер процесса> после зелёной команды убирается;
+// после красной остаётся для разбора — до следующего запуска коробки этой рабочей копии: он убирает папки вышедших прогонов.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -25,6 +26,7 @@ import * as github from "./github.mjs";
 import { killHolders, killTree } from "./holders.mjs";
 import { AGY_MODELS, MODELS, serve } from "./model.mjs";
 import * as telegram from "./telegram.mjs";
+import { sweep } from "./sweep.mjs";
 import * as socks from "./socks.mjs";
 import * as book from "./book.mjs";
 import * as workshop from "./workshop.mjs";
@@ -45,10 +47,13 @@ const UP_MS = 60_000; // предел подъёма одной части
 const MACHINES_MS = 5 * 60_000; // предел, за который службы машин ставят Host из сборки и выходят на связь
 const win = process.platform === "win32";
 const state = path.join(root, "dist", "box", String(process.pid));
+// папки прежних прогонов этой рабочей копии, чей процесс вышел, убираются: красный прогон оставляет гигабайты (tools/box/sweep.mjs)
+const swept = sweep(path.dirname(state));
 fs.mkdirSync(state, { recursive: true });
 
 const t0 = Date.now();
 const say = (what) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(5)} с · ${what}`);
+if (swept.length) say(`убраны папки прежних прогонов: ${swept.join(", ")}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // порт части — случайный из 20000–29999 и проверенный: ниже диапазона, из которого ОС раздаёт временные порты.
 // Порт, взятый у ОС (listen 0), до старта части успевал занять соседний процесс — сам из того же диапазона.
