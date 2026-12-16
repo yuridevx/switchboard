@@ -81,7 +81,7 @@ describe("ключи флота: выход с токеном аккаунта �
       if ((new URL(url).searchParams.get("query") ?? "").startsWith("INSERT INTO sb2_log")) for (const l of String(init?.body).split("\n")) if (l) rows.push(JSON.parse(l));
       return new Response("");
     };
-    const outs = () => rows.filter((r) => r.msg === "account.out").map((r) => ({ ...r, data: typeof r.data === "string" ? JSON.parse(r.data) : r.data })).map((r) => [r.account, r.kind, r.data.via, r.data.status ?? r.data.why]);
+    const outs = () => rows.filter((r) => r.msg === "account.out").map((r): Record<string, any> => ({ ...r, data: typeof r.data === "string" ? JSON.parse(r.data) : r.data })).map((r) => [r.account, r.kind, r.data.via, r.data.status ?? r.data.why]);
     const host = new URL(d.proxy).host;
     expect(await s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: d.provider, proxy: d.proxy })).toMatchObject({ ok: true });
     expect((await s.ask("keys.models", { name: "gemini" }, "kanya1")).ok).toBe(true);
