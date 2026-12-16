@@ -82,6 +82,38 @@ describe("ход с ответом", () => {
   });
 });
 
+describe("сводка сжатия в записях разговора", () => {
+  const boundary = (uuid: string) => ({ type: "system", subtype: "compact_boundary", uuid, compact_metadata: { trigger: "manual", pre_tokens: 120_000, post_tokens: 9_000 } });
+  /** Память разговора, как её отдаёт SDK: граница сжатия и сводка за ней. */
+  const memory = (said: unknown[]) => ((st!.sdk as any).functions = new Proxy({}, { get: (_t, name: string) => async () => (name === "getSessionMessages" ? said : {}) }));
+  const marks = () => st!.talk().filter((r) => r.kind === "mark" && r.what === "compact");
+
+  // чьё: находка 16 дек. (сессия game-ux, запись 2784) — в потоке SDK 0.3.348 сводка после границы сжатия не приходит, она есть только в
+  // памяти разговора: отметка шла без текста, и вложение истории при переводе брало конец разговора до сжатия, а не сводку
+  it("поток сводку не принёс: отметка сжатия несёт текст сводки из памяти разговора — той, что за этой границей; без обёртки", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site");
+    memory([
+      { type: "system", uuid: "b-old", subtype: "compact_boundary" }, { type: "user", uuid: "s-old", isCompactSummary: true, message: { content: "Summary:\nстарая сводка" } },
+      { type: "system", uuid: "b-new", subtype: "compact_boundary" },
+      { type: "user", uuid: "s-new", isCompactSummary: true, message: { content: [{ type: "text", text: "This session is being continued.\nSummary:\nновая сводка: слово ГРАНАТ\nPlease continue the conversation" }] } },
+    ]);
+    await st.turn(CS, [boundary("b-new")], "");
+    expect(marks()).toEqual([expect.objectContaining({ text: "новая сводка: слово ГРАНАТ", size: 9_000 })]);
+    expect(journal("compact_summary")).toEqual([]);
+  });
+
+  // чьё: устав — «система ловит, агент чинит»: сводки нет — отметка идёт как есть, причина в журнале
+  it("сводки за границей в памяти разговора нет: отметка без текста, причина — строкой журнала о сессии", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site");
+    memory([{ type: "system", uuid: "b-old", subtype: "compact_boundary" }, { type: "user", uuid: "s-old", isCompactSummary: true, message: { content: "Summary:\nстарая сводка" } }]);
+    await st.turn(CS, [boundary("b-new")], "");
+    expect(marks()).toEqual([expect.not.objectContaining({ text: expect.anything() })]);
+    expect(journal("compact_summary")).toMatchObject([{ level: "warn", callsign: CS }]);
+  });
+});
+
 describe("час кэша в строке сессии", () => {
   // чьё: слово пользователя 15 нояб. — «время кэша сессии»; факт опыта — кэш часовой
   it("ответ записал разговор в часовой кэш, разговор 120 К: в строке час кэша — час от ответа, часа сжатия нет", async () => {

@@ -64,7 +64,7 @@ const INTERRUPT = /^\[Request interrupted by user/;
 const SERVICE = /^\s*(<system-reminder>[\s\S]*<\/system-reminder>\s*$|Caveat:)/;
 
 /** Сводка сжатия: только суть, без служебных вставок и обёртки. */
-function summaryText(text: string): string {
+export function summaryText(text: string): string {
   const body = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>\s*/g, "");
   const at = body.indexOf("Summary:\n");
   return (at >= 0 ? body.slice(at + "Summary:\n".length) : body).replace(/\n(If you need specific details|Please continue|Continue the conversation)[\s\S]*$/, "").trim();
