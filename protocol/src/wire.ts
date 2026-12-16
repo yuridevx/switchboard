@@ -36,7 +36,7 @@ export const HelloOk = z.object({ type: z.literal("hello.ok"), addr: z.string() 
 /** sha256 не пуст: Keeper сверяет им и скачанное, и метку готовой сборки на диске — план без него он не исполняет */
 export const PlanFile = z.object({ url: z.string(), sha256: z.string().min(1) });
 export const MachinePart = z.enum(["keeper", "host", "proxy"]);
-export const ProgramName = z.enum(["node", "claude", "agy", "holder"]);
+export const ProgramName = z.enum(["node", "claude", "agy", "codex", "holder"]);
 export const PlanPart = z.object({
   name: MachinePart,
   /** отпечаток кода части: совпал со стоящим — часть не трогается */

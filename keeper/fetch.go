@@ -256,12 +256,12 @@ func (k *Keeper) fetch(what string, f planFile, dst string) error {
 }
 
 // env — окружение части сборки: с ним идут и запуск, и проверка; у всех частей оно одной формы. SB_DATA — папка данных части. SB_BOOT —
-// метка загрузки ОС: по ней Host сверяет записи о процессах своих сессий. SB_HOLDER, SB_CLAUDE и SB_AGY — готовые пути программ, которые
+// метка загрузки ОС: по ней Host сверяет записи о процессах своих сессий. SB_HOLDER, SB_CLAUDE, SB_AGY и SB_CODEX — готовые пути программ, которые
 // часть называет: путей она не выводит.
 func (k *Keeper) env(name string, build int, progs map[string]string) []string {
 	env := append(os.Environ(), "SB_HOME="+k.home, "SB_FLEET="+k.fleet, "SB_MACHINE="+k.machine, "SB_BASE="+k.c.Base,
 		"SB_BUILD="+strconv.Itoa(build), "SB_DATA="+k.partData(name), "SB_HOLDER="+progs[wire.WireProgramNameHolder], "SB_BOOT="+hold.Boot())
-	for _, p := range [][2]string{{wire.WireProgramNameClaude, "SB_CLAUDE"}, {wire.WireProgramNameAgy, "SB_AGY"}} {
+	for _, p := range [][2]string{{wire.WireProgramNameClaude, "SB_CLAUDE"}, {wire.WireProgramNameAgy, "SB_AGY"}, {wire.WireProgramNameCodex, "SB_CODEX"}} {
 		if path := progs[p[0]]; path != "" {
 			env = append(env, p[1]+"="+path)
 		}
