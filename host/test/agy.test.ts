@@ -359,17 +359,39 @@ describe("движок agy", () => {
   });
 
   // чьё: тикет «действия над разговором — названные действия движка»
-  it("сжатие, перечитывание, очистка и откат у agy — отказ not_supported словом движка; командой Claude во ввод ничего не ушло", async () => {
+  it("сжатие, перечитывание и откат к сообщению у agy — отказ not_supported словом движка; командой Claude во ввод ничего не ушло", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const lines = () => st!.agy(CS)!.prompts.length;
     const before = lines();
     for (const method of ["compact", "reload"]) expect(await st!.request("session.call", { to: CS, method }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
-    expect(await st!.request("session.rewind", { to: CS }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
     expect(await st!.request("session.rewind", { to: CS, upto: "m1", files: true }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
     // след: сообщение после отказов — следующий ход agy, команд Claude перед ним нет
     await say("дальше", before + 1);
     expect(st!.agy(CS)!.prompts.map((p) => JSON.stringify(p.prompt)).filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
+  });
+
+  // чьё: дизайн «Паритет харнесов», кусок 2 — очистка со страницы у сессии agy: тот же запрос, что у Claude (откат без названного сообщения).
+  // Сколько сообщений уйдёт, называет память agy: он перечитывает разговор событиями (проба 16 дек. 2026, agy 1.5.31)
+  it("очистка разговора agy запросом отката без сообщения: показ называет число сообщений из памяти agy и ничего не меняет; очистка — новый разговор и отметка", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    for (const [n, text] of ["раз", "два"].entries()) {
+      await say(text, n + 1);
+      agy.say("готово");
+      agy.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+      await until(() => st!.talk().filter((r) => r.kind === "end").length === n + 1 && row().state === "idle", `ход ${n + 1} кончился`);
+    }
+    const was = agy.sid, records = st!.talk().length;
+    // два сообщения человека и два ответа модели; перечитывание записей разговора не добавило
+    expect(await st!.request("session.rewind", { to: CS, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    expect([agy.of("session/load"), agy.of("session/close"), st!.talk().length]).toEqual([[expect.objectContaining({ sessionId: was })], [], records]);
+    expect(await st!.request("session.rewind", { to: CS }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "clear"), "отметка очистки");
+    expect([agy.of("session/close"), agy.sid === was, st!.kernel.sessions.get(CS)!.rec.sessionId === agy.sid]).toEqual([[{ sessionId: was }], false, true]);
+    await say("три", 3);
+    expect((agy.prompts[2] as { sessionId: string }).sessionId).toBe(agy.sid);
   });
 
   // чьё: тикет «сжатие и очистка из модулей — действием движка»: команды Claude знает только его движок

@@ -85,6 +85,13 @@ export class FakeAgy extends FakeHeld {
       if (!existsSync(this.conversation(String(p.sessionId)))) return this.fail(m.id, -32603, `Failed to read session ${p.sessionId}: conversation not found`);
       this.sid = String(p.sessionId);
       this.reply(m.id, {});
+    } else if (m.method === "session/load") {
+      // перечитывание: прошлое разговора — событиями, как у настоящего agy; ответ — после них
+      for (const [i, p0] of this.prompts.filter((x) => (x as { sessionId?: string }).sessionId === this.sid).entries()) {
+        this.update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: JSON.stringify((p0 as { prompt?: unknown }).prompt) } });
+        this.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ок" }, messageId: `step-${i * 2 + 1}` });
+      }
+      this.reply(m.id, { sessionId: this.sid });
     } else if (m.method === "session/close") {
       // разговор закрыт: следующий session/new откроет другой
       this.reply(m.id, {});
