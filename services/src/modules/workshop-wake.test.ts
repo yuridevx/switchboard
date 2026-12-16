@@ -1488,3 +1488,61 @@ describe("мастерская: сессия проекта вне ролей", 
     expect(await as(s, DESIGN, "role.knock", { text: "проверь выкладку" })).toMatchObject({ ok: false, error: "bad_input" });
   });
 });
+
+// чьё: слово владельца 16 дек. («проблема что версия апдейтится… нужна возможность закреплять память и роли за последней моделью семейства
+// в мастерской») и секция «Роль называет семейство — работник на последней версии» дизайна «Семейство модели»; номера — эталоны дизайна
+describe("мастерская: роль называет семейство модели", () => {
+  const CATALOG = "https://api.anthropic.com/v1/models";
+  /** Мастерская, чьи роли называют модель словами; каталог Claude в сети стенда — list: что провайдер отдаёт сейчас, null — не отвечает. */
+  async function family(model: string, list: { ids: string[] | null }, owner = model) {
+    const role = { ...ROLE, model };
+    const got = await shop({ ...DEF, roles: { coder: { ...role, size: 2 }, "move-owner": { ...role, model: owner, title: "Хозяин движения", duties: "Доска проблем не стареет" } } }, []);
+    const { s } = got, net = s.state.net;
+    s.state.net = (url, init) => (!url.startsWith(CATALOG) ? net(url, init) : list.ids ? Response.json({ data: list.ids.map((id) => ({ id })) }) : new Response("перегружен", { status: 529 }));
+    await s.ask("keys.set", { name: "claude/a@example.com", protocol: "claude", value: "sk-ant-oat01-a" });
+    return got;
+  }
+  const asked = (s: Stand) => s.seen.net.filter((n) => n.url.startsWith(CATALOG)).length;
+  const models = (s: Stand, type: string) => sent(s, type).map((f) => [f.name ?? f.spec?.name, f.spec?.model]);
+
+  it("5 · роль opus: работники открыты на последнем Opus каталога; в каталоге появилась 5.6 — побудка несёт документ с ней; каталог спрошен раз на проход", async () => {
+    const list = { ids: ["claude-opus-4-5-20251101", "claude-opus-5", "claude-opus-5-5", "claude-fable-5-2", "claude-opus-mini-7"] };
+    const { s } = await family("opus", list);
+    expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["coder@laptop", "coder-2@laptop", "move-owner@laptop"], failed: [] } });
+    expect(models(s, "session.open")).toEqual([["coder", "claude-opus-5-5"], ["coder-2", "claude-opus-5-5"], ["move-owner", "claude-opus-5-5"]]);
+    // три работника двух ролей одного провайдера — один вопрос каталогу
+    expect(asked(s)).toBe(1);
+    s.state.sessions = WORKERS;
+    list.ids.push("claude-opus-5-6");
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).toMatchObject({ ok: true });
+    expect(models(s, "role.wake")).toEqual([[expect.stringMatching(/^coder/), "claude-opus-5-6"]]);
+    expect(asked(s)).toBe(2);
+  });
+
+  it("6 · каталог не ответил: определение принято, работники роли-семейства не открыты с причиной, живого побудка будит без документа; роль с точным именем версии каталога не ждёт", async () => {
+    const { s } = await family("opus", { ids: null }, "claude-opus-5-5");
+    const r = await apply(s);
+    expect(r).toMatchObject({ ok: true, result: { opened: ["move-owner@laptop"] } });
+    expect((r.result as { failed: { worker: string; why: string }[] }).failed.map((f) => [f.worker, f.why.includes("каталог claude не ответил")])).toEqual([["coder@laptop", true], ["coder-2@laptop", true]]);
+    expect(models(s, "session.open")).toEqual([["move-owner", "claude-opus-5-5"]]);
+    s.state.sessions = WORKERS;
+    expect(await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).toMatchObject({ ok: true });
+    expect(sent(s, "role.wake").map((f) => "spec" in f)).toEqual([false]);
+    // точное имя держит версию: побудка несёт документ с ним
+    expect(await as(s, "coder@laptop", "role.knock", { role: "move-owner", text: "посмотри" })).toMatchObject({ ok: true });
+    expect(sent(s, "role.wake").map((f) => f.spec?.model)).toEqual([undefined, "claude-opus-5-5"]);
+  });
+
+  it("слова роли подошли моделям разных семейств или не подошли ни одной: определение не принято, отказ называет роль и подошедшие", async () => {
+    const { s, file } = await family("opus", { ids: ["claude-opus-high-5-5", "claude-opus-low-5-5", "claude-fable-5-2"] });
+    const r = await apply(s);
+    expect(r).toMatchObject({ ok: false, error: "bad_workshop" });
+    expect((r as { why: string }).why).toContain("roles.coder.model: словам «opus» в каталоге claude подошли модели разных семейств: claude-opus-high-5-5, claude-opus-low-5-5 — уточните слова");
+    file.text = file.text.replaceAll('"opus"', '"sol"');
+    expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("roles.coder.model: словам «sol» в каталоге claude не подошла ни одна модель") });
+    expect(sent(s, "session.open")).toEqual([]);
+    file.text = file.text.replaceAll('"sol"', '"opus-high"');
+    expect(await apply(s)).toMatchObject({ ok: true, result: { failed: [] } });
+    expect(models(s, "session.open").map((m) => m[1])).toEqual(["claude-opus-high-5-5", "claude-opus-high-5-5", "claude-opus-high-5-5"]);
+  });
+});

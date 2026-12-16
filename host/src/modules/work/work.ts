@@ -18,7 +18,7 @@
 // Записей о тикетах модуль не держит: что тикет у сессии и чем он кончился, записано в тикете; какой тикет дан и ходом ещё не взят,
 // говорит очередь ввода ядра — она переживает подмену Host. Своей памяти у модуля нет.
 import { randomUUID } from "node:crypto";
-import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, NO_REPLY, panelGet, Refusal, RUN_LIFE_MS, shellRun, siteList, type Spec, TICKET_SET_TOOL, ticketList, ticketSet, within, WORKSHOP } from "@sb/protocol";
+import { checkOutcome, checkRun, FACTORY, type FileIn, fleetTool, NO_REPLY, panelGet, Refusal, RUN_LIFE_MS, sessionUpdate, shellRun, siteList, type Spec, TICKET_SET_TOOL, ticketList, ticketSet, within, WORKSHOP } from "@sb/protocol";
 import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { type ChatApi, envelope } from "../chat/contract.ts";
@@ -212,7 +212,19 @@ export function make(): Module {
         // Работника, которого нет, машина открывает по документу роли; без документа убранной нет — отказ даст ready
         const cs = `${i.name}@${host.machine}`;
         if (host.session(cs)?.state === "stopped") throw new Refusal("stopped", `${cs} остановлена: побудка её не поднимает`);
-        const { s } = await ready(i.name, i.spec, WORKSHOP);
+        const { s, opened } = await ready(i.name, i.spec, WORKSHOP);
+        // роль держит свою модель: документ роли несёт её точное имя — последнюю версию семейства. Живой работник на другой модели того же
+        // провайдера переходит на неё на ходу, процесс тот же; не вышло или провайдер другой — причина в журнал, побудка идёт
+        const want = i.spec;
+        const was = s.spec.model;
+        if (!opened && want?.model && want.model !== was) {
+          if (want.key !== s.spec.key) host.log.info("work", { callsign: cs, kind: "model_kept", why: `модель роли ${want.model} не поставлена: работник на провайдере ${s.spec.key}, у роли — ${want.key}` });
+          else
+            await host.call(sessionUpdate, { to: cs, patch: { key: want.key, model: want.model } }, { from: cs, trace: ctx.trace }).then(
+              () => host.log.info("work", { callsign: cs, kind: "model_set", why: `модель роли: ${was} → ${want.model}` }),
+              (e: unknown) => host.log.warn("work", { callsign: cs, kind: "model_kept", word: (e as Refusal).word ?? "failed", why: `модель роли ${want.model} не поставлена — ${(e as Error).message}` }),
+            );
+        }
         // побудка, которую ход ещё не взял, ждёт в очереди ввода: её строки уходят в новую, прежняя снимается — сводка после хода одна.
         // Не снялась — ход её уже взял: новая придёт следующей
         let text = i.text;

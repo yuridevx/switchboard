@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as model, MODEL_MODULE } from "../src/modules/model/model.ts";
+import { make as work } from "../src/modules/work/work.ts";
 import { procModel } from "../src/core/engine/claude.ts";
 import { capOf } from "../src/modules/model/pair.ts";
 import { FakeProxy, stand, until, type Stand } from "../stand/index.ts";
@@ -33,10 +34,10 @@ const CATALOGS: Record<string, Array<Record<string, unknown>>> = {
 const raised: Array<{ on: string; key: string }> = [];
 
 /** Флот на стенде: каталоги аккаунта Claude и трёх ключей провайдеров; посредник — поддельный. */
-async function fleet(o: { home?: string; holders?: Stand["holders"] } = {}) {
+async function fleet(o: { home?: string; holders?: Stand["holders"]; work?: true } = {}) {
   raised.length = 0;
   const home = o.home ?? mkdtempSync(join(tmpdir(), "sb2-host-"));
-  st = await stand({ home, ...(o.holders ? { holders: o.holders } : {}), modules: [model()], start: false });
+  st = await stand({ home, ...(o.holders ? { holders: o.holders } : {}), modules: [model(), ...(o.work ? [work()] : [])], start: false });
   st.services.handlers["ticket.new"] = (f: any) => (raised.push(f), { id: "site-1" });
   const KEYS: Record<string, Record<string, unknown>> = { orca: { protocol: "anthropic" }, oai: { protocol: "openai" }, enved: { protocol: "anthropic", env: { PROVIDER_REGION: "eu" } } };
   st.services.handlers["keys.list"] = () => ({ keys: [{ name: A, protocol: "claude", at: 1, tail: "tail" }, ...Object.entries(KEYS).map(([name, k]) => ({ name, at: 1, tail: "tail", base: "https://provider.test", ...k }))] });
@@ -389,5 +390,41 @@ describe("окно, имена и сверка", () => {
     await st!.turn(CS, [said("zhipu/glm-5.3-20261101")]);
     expect(row().answers).toBeUndefined();
     expect([journal("model_drift"), raised]).toEqual([[], []]);
+  });
+});
+
+describe("работник роли на модели роли", () => {
+  const wake = (spec: Record<string, unknown>) => st!.request("role.wake", { to: "@laptop", name: "site", spec: { name: "site", cwd: join(st!.dir, "site"), ...spec }, text: "— новый на доске" }, ".workshop");
+
+  // эталон 5 дизайна «Семейство модели» — чьё: слово владельца 16 дек. («проблема что версия апдейтится… закреплять роли за последней моделью
+  // семейства») и секция «Роль называет семейство — работник на последней версии»: смена на побудке, без нового процесса
+  it("5 · побудка с документом роли на другой модели того же провайдера: работник переведён на неё на ходу — процесс тот же, побудка во вводе", async () => {
+    await fleet({ work: true });
+    const { s, q } = await st!.open("site", { key: "claude", model: OPUS });
+    const queries = st!.sdk.queries.length, p = st!.proc(CS), inputs = p.inputs.length;
+    expect(await wake({ key: "claude", model: FABLE })).toMatchObject({ ok: true, result: { callsign: CS } });
+    expect(s.rec.spec).toMatchObject({ key: "claude", model: FABLE });
+    expect(swaps(q)).toEqual([`${FABLE}[1m]`]);
+    expect(st!.sdk.queries.length).toBe(queries);
+    expect(journal("model_switch")).toMatchObject([{ callsign: CS, from: `claude/${OPUS}`, to: `claude/${FABLE}`, how: "hot" }]);
+    await until(() => p.inputs.length === inputs + 1, "побудка во вводе");
+    // та же модель в документе роли — команды нет
+    await st!.turn(CS);
+    expect(await wake({ key: "claude", model: FABLE })).toMatchObject({ ok: true });
+    expect(swaps(q)).toHaveLength(1);
+  });
+
+  // чьё: та же секция — «каталог не ответил или модель не встала — работник на прежней, побудка доставлена, причина в журнале»;
+  // «переведён на другого провайдера — не трогаем»
+  it("модель роли не встала или работник на другом провайдере: он на прежней модели, причина в журнале, побудка во вводе", async () => {
+    await fleet({ work: true });
+    const { s, q } = await st!.open("site", { key: "claude", model: OPUS });
+    const p = st!.proc(CS), inputs = p.inputs.length;
+    expect(await wake({ key: "claude", model: "claude-opus-9-9" })).toMatchObject({ ok: true });
+    expect(await wake({ key: "oai", model: "grok-5" })).toMatchObject({ ok: true });
+    expect(s.rec.spec).toMatchObject({ key: "claude", model: OPUS });
+    expect(swaps(q)).toEqual([]);
+    expect(journal("work").filter((l) => l.kind === "model_kept").map((l) => [l.level, l.word])).toEqual([["warn", "no_model"], ["info", undefined]]);
+    await until(() => p.inputs.length > inputs, "побудка во вводе");
   });
 });
