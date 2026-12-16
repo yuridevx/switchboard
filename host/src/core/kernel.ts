@@ -883,7 +883,7 @@ export class Kernel {
     const mem = o.memory;
     const copy = mem?.copy ? mem.id : undefined;
     // один разговор харнеса — одна сессия: занятый продолжается только копией
-    const talk = mem && (!copy || !this.engine(spec).copies) ? mem.id : undefined;
+    const talk = mem && !copy ? mem.id : undefined;
     const holder = talk ? [...this.sessions.values()].find((x) => x.rec.sessionId === talk) : undefined;
     if (holder) throw new Refusal("conversation_taken", `разговор ${talk} ведёт ${holder.callsign}`);
     // разговор занят на всё время открытия, как позывной: второе открытие той же памяти, пришедшее посреди проверок, получает отказ

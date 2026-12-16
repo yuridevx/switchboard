@@ -359,13 +359,14 @@ describe("движок agy", () => {
   });
 
   // чьё: тикет «действия над разговором — названные действия движка»
-  it("сжатие, перечитывание и откат к сообщению у agy — отказ not_supported словом движка; командой Claude во ввод ничего не ушло", async () => {
+  it("сжатие и перечитывание у agy — отказ not_supported словом движка; командой Claude во ввод ничего не ушло", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const lines = () => st!.agy(CS)!.prompts.length;
     const before = lines();
     for (const method of ["compact", "reload"]) expect(await st!.request("session.call", { to: CS, method }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
-    expect(await st!.request("session.rewind", { to: CS, upto: "m1", files: true }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    // сообщения с таким номером в разговоре agy нет — отказ его словом, а не «не умеет»
+    expect(await st!.request("session.rewind", { to: CS, upto: "m1" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
     // след: сообщение после отказов — следующий ход agy, команд Claude перед ним нет
     await say("дальше", before + 1);
     expect(st!.agy(CS)!.prompts.map((p) => JSON.stringify(p.prompt)).filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
@@ -392,6 +393,57 @@ describe("движок agy", () => {
     expect([agy.of("session/close"), agy.sid === was, st!.kernel.sessions.get(CS)!.rec.sessionId === agy.sid]).toEqual([[{ sessionId: was }], false, true]);
     await say("три", 3);
     expect((agy.prompts[2] as { sessionId: string }).sessionId).toBe(agy.sid);
+  });
+
+  // чьё: дизайн «Паритет харнесов», кусок 3 и пробы 16 дек. 2026 (agy 1.5.31): своих номеров сообщениям человека agy не даёт — номер флота
+  // идёт ссылкой на ресурс первым блоком хода, agy возвращает её при перечитывании; откат — ветка от ответа перед сообщением
+  it("откат к сообщению у agy: место — из памяти agy по ссылке-номеру сообщения; показ ничего не меняет; откат — новый процесс на ветке от ответа перед сообщением, записей за местом у agy нет", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    let agy = st!.agy(CS);
+    for (const [n, text] of ["раз", "два", "три"].entries()) {
+      await say(text, n + 1);
+      agy.say("готово");
+      agy.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+      await until(() => st!.talk().filter((r) => r.kind === "end").length === n + 1 && row().state === "idle", `ход ${n + 1} кончился`);
+    }
+    const ins = st!.talk().filter((r) => r.kind === "in");
+    // каждое сообщение ушло agy со своим номером флота
+    expect(agy.links).toEqual(ins.map((r) => `fleet://message/${r.id}`));
+    const was = agy.sid, second = ins[1]!.id!;
+    // второе сообщение и всё после него: два сообщения человека и два ответа; его слова — в ответе
+    expect(await st!.request("session.rewind", { to: CS, upto: second, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 4, text: "два" } });
+    expect([agy.of("session/fork"), st!.holders.spawns.length]).toEqual([[], 1]);
+    expect(await st!.request("session.rewind", { to: CS, upto: second }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    await until(() => st!.holders.spawns.length === 2 && row().state === "idle", "новый процесс после отката");
+    agy = st!.agy(CS);
+    // ветка — от ответа на первое сообщение: память agy кончается им
+    expect(agy.of("session/fork")).toMatchObject([{ sessionId: was, _meta: { jetbrains: { air: { fork: { messageId: "step-1" } } } } }]);
+    expect([agy.sid === was, st!.kernel.sessions.get(CS)!.rec.sessionId === agy.sid, st!.kernel.sessions.get(CS)!.rec.upto]).toEqual([false, true, undefined]);
+    await say("заново", 1);
+    expect(agy.prompts[0]!.sessionId).toBe(agy.sid);
+  });
+
+  // чьё: дизайн «Паритет харнесов», кусок 3 — копия разговора у agy: свой разговор под новым номером, исходный жив
+  it("копия сессии agy: новая сессия — свой разговор копией памяти исходного (session/fork), обе сессии живы и ведут разные разговоры", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const src = st!.agy(CS);
+    await say("раз", 1);
+    src.say("готово");
+    src.end("end_turn", { inputTokens: 10, outputTokens: 2 });
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    const r = await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT);
+    expect(r).toMatchObject({ ok: true });
+    const copy = "copy@laptop";
+    await until(() => !!st!.agy(copy) && st!.kernel.sessions.get(copy)?.state === "idle", "копия готова");
+    const twin = st!.agy(copy);
+    expect(twin.of("session/fork")).toMatchObject([{ sessionId: src.sid }]);
+    expect((twin.of("session/fork")[0] as { _meta?: { jetbrains?: unknown } })._meta?.jetbrains).toBeUndefined();
+    expect([twin.sid === src.sid, st!.kernel.sessions.get(copy)!.rec.sessionId === twin.sid, st!.kernel.sessions.get(CS)!.rec.sessionId === src.sid]).toEqual([false, true, true]);
+    // исходная сессия идёт дальше в своём разговоре
+    await say("два", 2);
+    expect(src.prompts[1]!.sessionId).toBe(src.sid);
   });
 
   // чьё: тикет «сжатие и очистка из модулей — действием движка»: команды Claude знает только его движок

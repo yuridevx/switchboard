@@ -7,11 +7,11 @@
 // этот движок на 127.0.0.1, — здесь оно становится точкой: PreInvocation — fresh и turn, PreToolUse — before, PostToolUse — after,
 // Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
 // Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
-// Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
+// Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; смену серверов
 // инструментов у живого процесса; откат до сообщения; сжатие по просьбе. Запрос об этом получает отказ словом.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import { formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { HookDoor } from "./door.ts";
 import { connect } from "./rpc.ts";
@@ -81,6 +81,11 @@ function writeHooks(dir: string, door: string): void {
  *  с которым посредник машины пускает общий вход agy (agy шлёт его сам: опыт 3 дек., agy 1.5.22); настоящий токен ставит посредник. В ней нет refresh-токена —
  *  обновлять agy нечего (с ним он идёт обновлять вход сам и перестаёт работать: опыт 2 дек.). */
 const loginOf = (secret: string) => ({ token: { access_token: secret, token_type: "Bearer", expiry: "2099-01-01T00:00:00Z", expires_in: 0 }, auth_method: "consumer", id_token_email: "fleet@stub" });
+
+/** Адрес ссылки-номера сообщения человека в разговоре agy: за ним — номер сообщения у флота. */
+const MESSAGE = "fleet://message/";
+/** Номер сообщения флота из куска перечитанного сообщения человека: ссылку agy возвращает текстом «Resource link: имя (адрес)». */
+const linked = (text: unknown): string | undefined => /^Resource link: message \(fleet:\/\/message\/([^)\s]+)\)\s*$/.exec(String(text ?? ""))?.[1];
 
 /** Предел объявлений инструментов серверов у agy, байт: всего он объявляет модели около 64 КБ (между 61 и 65 — опыт 2 дек. 2026, agy 1.5.22)
  *  и самые объёмные инструменты сверх этого молча выбрасывает. Предел называется серверу заголовком: сервер флота укладывает в него все инструменты. */
@@ -155,8 +160,6 @@ export function agyEngine(a: AgyOpts): Engine {
   return {
     harness: AGY,
     version: ANTIGRAVITY.version,
-    // копию своей памяти под новым номером agy не делает: запуск «копия» продолжает тот же разговор
-    copies: false,
     steps: false,
     secrets: [AGY_ENTRY, AGY_HOOK],
     able: ABLE,
@@ -216,8 +219,9 @@ export function agyEngine(a: AgyOpts): Engine {
       /** ход кончился или процесс вышел: будит взятие следующего сообщения */
       let free = () => {};
       let closing = false;
-      /** идёт перечитывание разговора: счёт его сообщений — реплик человека и ответов модели */
-      let reread: { gone: number; user: boolean; said: Set<unknown> } | undefined;
+      /** идёт перечитывание разговора: at — сообщение флота, место которого ищется (нет — весь разговор); gone — сколько сообщений уйдёт;
+       *  last — номер последнего ответа до места; kept — им кончится память; text — слова сообщения на месте */
+      let reread: { at?: string; gone: number; user: boolean; said: Set<unknown>; found: boolean; last?: string; kept?: string; text?: string } | undefined;
       /** точка fresh в этом процессе уже названа */
       let begun = false;
       /** идущие вопросы о разрешении: ход кончился или процесс вышел — ждать ответа некому */
@@ -299,8 +303,22 @@ export function agyEngine(a: AgyOpts): Engine {
           const u = params?.update ?? {};
           // agy перечитывает свой разговор (session/load): события — его прошлое, а не идущий ход; здесь они только считаются
           if (reread) {
-            if (u.sessionUpdate === "user_message_chunk") reread.user || (reread.gone++, (reread.user = true));
-            else if (u.sessionUpdate === "agent_message_chunk") (reread.user = false), reread.said.has(u.messageId) || (reread.said.add(u.messageId), reread.gone++);
+            if (u.sessionUpdate === "user_message_chunk") {
+              const id = linked(u.content?.text);
+              // новое сообщение человека: его номер — в ссылке первым куском; место найдено — дальше всё уходит
+              if (!reread.user) {
+                reread.user = true;
+                if (reread.at !== undefined && id === reread.at) (reread.found = true), (reread.kept = reread.last);
+                if (reread.at === undefined || reread.found) reread.gone++;
+              } else if (reread.found && id === undefined && reread.text === undefined) reread.text = String(u.content?.text ?? "");
+            } else if (u.sessionUpdate === "agent_message_chunk") {
+              reread.user = false;
+              if (!reread.said.has(u.messageId)) {
+                reread.said.add(u.messageId);
+                if (reread.at === undefined || reread.found) reread.gone++;
+                else reread.last = String(u.messageId);
+              }
+            }
             return;
           }
           if (u.sessionUpdate === "agent_message_chunk") emit({ live: chunk("text", String(u.content?.text ?? "")) });
@@ -346,7 +364,10 @@ export function agyEngine(a: AgyOpts): Engine {
         // ввод длиннее того, что agy отдаёт модели: конец он обрежет. Слова сообщения встают первыми — обрезан будет конец вложений, а не задача
         const bytes = [...(m.carry ?? []).map((a) => a.text), ...said.map((b) => (b as { text?: string }).text ?? "")].reduce((n, t) => n + Buffer.byteLength(t), 0);
         const cut = carried.length > 0 && bytes > INPUT_BYTES;
-        const prompt = cut ? [...said, ...carried] : [...carried, ...said];
+        // номер сообщения — ссылкой на ресурс первым блоком: своих номеров сообщениям человека agy не даёт, а ссылку хранит в разговоре и
+        // возвращает при перечитывании — по ней находится место отката и копии (проба 16 дек. 2026, agy 1.5.31; номер в полях запроса
+        // он молча выбрасывает). Модель видит её одной строкой перед словами сообщения
+        const prompt = [{ type: "resource_link", uri: MESSAGE + m.id, name: "message" }, ...(cut ? [...said, ...carried] : [...carried, ...said])];
         busy = true;
         emit({ taken: [m.id], state: "busy", moved: true, ...(cut ? { lines: [{ level: "warn" as const, msg: "agy.input_cut", why: `ввод хода ${bytes} байт — больше ${INPUT_BYTES}, которые agy отдаёт модели: слова сообщения ушли первыми, конец вложений (${(m.carry ?? []).map((a) => a.name).join(", ")}) модель не увидит` }] } : {}) });
         conn.now("session/prompt", { sessionId: sid, prompt }, { done: (r) => finish(String(r?.stopReason ?? "error"), r?.usage), fail: (e) => finish("error", undefined, e.message) }, m.id);
@@ -378,7 +399,16 @@ export function agyEngine(a: AgyOpts): Engine {
         // процесс пережил подмену Host: разговор и идущий ход — его, память он не перечитывает (перечитывание посреди хода ход снимает)
         const t0 = o.now();
         if (o.start === "spawn") sid = String((await conn.call("session/new", { cwd: o.cwd, mcpServers, ...meta })).sessionId);
-        else if (o.start !== "attach") await conn.call("session/resume", { sessionId: sid, cwd: o.cwd, mcpServers, ...meta });
+        // копия чужой памяти — свой разговор под новым номером: его называет agy; исходный разговор жив и не меняется. upto — номер сообщения
+        // agy, которым копия кончается: оно входит в неё вместе со своим ходом (проба 16 дек. 2026, agy 1.5.31; форму _meta agy принимает
+        // только такую — другую молча пропускает и копирует разговор целиком)
+        else if (o.start === "fork") sid = String((await conn.call("session/fork", { sessionId: o.fork, cwd: o.cwd, mcpServers, _meta: { ...meta._meta, ...(o.upto ? { jetbrains: { air: { fork: { messageId: o.upto } } } } : {}) } })).sessionId);
+        // откат: разговор продолжается веткой от сообщения, которым кончается память, — отдельного отката у agy нет. Ветка — новый номер
+        // разговора; обрезать при следующем запуске больше нечего (moved)
+        else if (o.start !== "attach" && o.upto) {
+          sid = String((await conn.call("session/fork", { sessionId: sid, cwd: o.cwd, mcpServers, _meta: { ...meta._meta, jetbrains: { air: { fork: { messageId: o.upto } } } } })).sessionId);
+          emit({ moved: true });
+        } else if (o.start !== "attach") await conn.call("session/resume", { sessionId: sid, cwd: o.cwd, mcpServers, ...meta });
         // разговор открыт позже предела ожидания серверов: первый ход может не знать их инструментов — причина видна в журнале
         const took = o.now() - t0;
         if (mcpServers.length && took >= SERVERS_MS) emit({ lines: [{ level: "warn", msg: "agy.tools_late", why: `agy открывал разговор ${took} мс — дольше ${SERVERS_MS / 1000} с ожидания серверов инструментов: их инструменты дойдут до него после открытия, вызов до того он отклонит как unknown tool` }] });
@@ -421,18 +451,22 @@ export function agyEngine(a: AgyOpts): Engine {
           hold.stdin.end();
         },
         async call(name, args) {
-          // место отката без названного сообщения — весь разговор: сколько сообщений уйдёт, называет память самого agy — он перечитывает
-          // разговор событиями (проба 16 дек. 2026, agy 1.5.31: session/load у живого разговора повторяет его сообщения, разговор идёт дальше).
-          // Посреди хода перечитывание ход снимает — счёт только между ходами. Откат к сообщению agy пока не умеет
-          if (name === "rewindPoint" && args[0] === undefined) {
-            if (busy) throw new Unable("agy считает сообщения разговора только между ходами: дождитесь конца хода");
-            reread = { gone: 0, user: false, said: new Set() };
+          // место отката — из памяти самого agy: он перечитывает разговор событиями (проба 16 дек. 2026, agy 1.5.31: session/load у живого
+          // разговора повторяет его сообщения, разговор идёт дальше). Без названного сообщения уходит весь разговор; с ним — оно и всё после
+          // него: память кончится ответом перед ним (kept — номер этого ответа у agy; перед первым сообщением ответа нет — разговор
+          // начинается заново). Посреди хода перечитывание ход снимает — только между ходами
+          if (name === "rewindPoint") {
+            if (busy) throw new Unable("agy перечитывает разговор только между ходами: дождитесь конца хода");
+            const at = args[0] === undefined ? undefined : String(args[0]);
+            const r: NonNullable<typeof reread> = { at, gone: 0, user: false, said: new Set(), found: false };
+            reread = r;
             try {
               await conn.call("session/load", { sessionId: sid, cwd: o.cwd, mcpServers, ...meta });
-              return { gone: reread.gone } satisfies Cut;
             } finally {
               reread = undefined;
             }
+            if (at !== undefined && !r.found) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
+            return { gone: r.gone, ...(r.kept ? { kept: r.kept } : {}), ...(r.text ? { text: r.text } : {}) } satisfies Cut;
           }
           if (name === "interrupt") return void (busy && ((interrupted = true), conn.note("session/cancel", { sessionId: sid })));
           if (name === "setModel" && typeof args[0] === "string") {

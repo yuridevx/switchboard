@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { CLAUDE, GEMINI, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { CLAUDE, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
@@ -383,7 +383,6 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   };
   // форк: новая сессия с копией разговора до места — одно нажатие. Имя, папку, модель и настройки машина берёт у этой сессии сама в момент
   // форка: страница называет только заголовок и «без родителя». Текст сообщения встаёт новой сессии черновиком поля ввода
-  const forks = s.spec.key !== GEMINI;
   const fork = async (o: { upto?: number; text?: string; from?: Element } = {}) => {
     const title = s.spec.title ?? s.title;
     const r = await act(sessionOpen, { to: `@${machineOf(s.callsign)}`, spec: { ...(title ? { title } : {}), parent: null }, source: { session: s.callsign, ...(o.upto !== undefined ? { upto: o.upto } : {}) } });
@@ -454,9 +453,9 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
     edit: (text) => composer.current?.setText(text),
     rewind: setRewindAt,
     // у Antigravity копии памяти разговора нет: машина форку откажет — кнопок нет
-    ...(forks ? { fork: (o) => void fork(o) } : {}),
-  }), [live, me, s.ask?.id, s.callsign, forks, talk.cancel, talk.resend, talk.drop]); // eslint-disable-line react-hooks/exhaustive-deps
-  const acts = slot ? <ColumnActs s={s} offline={offline} /> : <DocActs s={s} talk={talk} offline={offline} focus={focus} onFocus={onFocus} insp={insp} onInsp={onInsp} onFork={forks ? () => void fork() : undefined} />;
+    fork: (o) => void fork(o),
+  }), [live, me, s.ask?.id, s.callsign, talk.cancel, talk.resend, talk.drop]); // eslint-disable-line react-hooks/exhaustive-deps
+  const acts = slot ? <ColumnActs s={s} offline={offline} /> : <DocActs s={s} talk={talk} offline={offline} focus={focus} onFocus={onFocus} insp={insp} onInsp={onInsp} onFork={() => void fork()} />;
   return (
     <>
       <div className="feed-wrap">
