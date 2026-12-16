@@ -66,13 +66,18 @@ describe("история текстом", () => {
     const records = Array.from({ length: 400 }, (_, i) => rec(i + 1, { kind: "in", text: `слово-${i + 1} ${"я".repeat(1990)}` }));
     const text = transcript(records);
     const lines = text.split("\n");
-    expect(text.length).toBeLessThanOrEqual(HISTORY_MAX + 200);
+    // чьё: совет о сборке 108, находка 1 — строка о пропущенном начале входит в предел
+    expect(text.length).toBeLessThanOrEqual(HISTORY_MAX);
     expect(lines[0]).toMatch(/^\[начало разговора не вошло: записей — \d+; ниже — его конец\]$/);
     // последняя запись на месте, каждая оставшаяся — целиком и подряд
     expect(lines.at(-1)!.startsWith("[человек] слово-400 ")).toBe(true);
     const kept = lines.slice(1).map((l) => Number(/слово-(\d+)/.exec(l)![1]));
     expect(kept).toEqual(Array.from({ length: kept.length }, (_, i) => 400 - kept.length + 1 + i));
-    expect(kept.length).toBeGreaterThan(200);
+    expect(kept.length).toBeGreaterThan(100);
+    expect(lines[0]).toBe(`[начало разговора не вошло: записей — ${400 - kept.length}; ниже — его конец]`);
+    // одна запись длиннее предела: остаётся её конец, строка называет пропущенные записи и что последняя обрезана
+    const one = transcript([rec(1, { kind: "in", text: "первая" }), rec(2, { kind: "in", text: `${"я".repeat(HISTORY_MAX)} КОНЕЦ` })]);
+    expect([one.length <= HISTORY_MAX, one.split("\n")[0], one.endsWith(" КОНЕЦ")]).toEqual([true, "[начало разговора не вошло: записей — 1; последняя обрезана с начала]", true]);
     // короткий разговор идёт целиком, без строки о начале
     expect(transcript(records.slice(0, 3)).split("\n")).toHaveLength(3);
   });

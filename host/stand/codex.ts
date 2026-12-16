@@ -35,6 +35,8 @@ export class FakeCodex extends FakeHeld {
   turn: string | undefined;
   /** на turn/interrupt ход не завершается: процесс не отвечает на прерывание */
   noInterrupt = false;
+  /** запрос turn/interrupt получает отказ: ход идёт дальше */
+  refuseInterrupt = false;
   /** на turn/steer — ошибка: ход успел кончиться */
   noSteer = false;
   /** на thread/start второго треда — ошибка; на thread/compact/start — ошибка */
@@ -94,7 +96,8 @@ export class FakeCodex extends FakeHeld {
     }
     this.requests.push({ method: m.method, params: m.params });
     const p = m.params ?? {};
-    if (m.method === "turn/interrupt") {
+    if (m.method === "turn/interrupt" && this.refuseInterrupt) this.fail(m.id, -32600, "turn is not interruptible");
+    else if (m.method === "turn/interrupt") {
       // настоящий Codex отвечает на запрос и завершает идущий ход статусом interrupted
       this.reply(m.id, {});
       if (this.turn !== undefined && p.turnId === this.turn && !this.noInterrupt) this.end("interrupted");

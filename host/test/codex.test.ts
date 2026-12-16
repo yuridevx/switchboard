@@ -156,6 +156,26 @@ describe("движок Codex", () => {
     await until(() => s.state === "idle", "третий ход кончился");
   });
 
+  // чьё: совет о сборке 108 (16 дек.), находка 3 — после отказа прерывания естественный конец хода не «прерван», повтор возможен
+  it("прерывание не принято Codex: ход кончается сам — конец «done», причина в журнале; новая просьба прервать уходит снова", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    cx.refuseInterrupt = true;
+    await say("долгая задача", 1);
+    cx.say("начинаю");
+    expect((await st!.request("session.call", { to: CS, method: "interrupt" }, PULT)).ok).toBe(true);
+    await until(() => (st!.journal() as Array<{ msg: string }>).some((l) => l.msg === "codex.error"), "отказ прерывания в журнале");
+    // вторая просьба — второй запрос: признак «уже просили» снят отказом
+    expect((await st!.request("session.call", { to: CS, method: "interrupt" }, PULT)).ok).toBe(true);
+    await until(() => cx.requests.filter((n) => n.method === "turn/interrupt").length === 2, "второй запрос прерывания");
+    await until(() => (st!.journal() as Array<{ msg: string }>).filter((l) => l.msg === "codex.error").length === 2, "второй отказ в журнале");
+    cx.say("доделал");
+    cx.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && s.state === "idle", "ход кончился сам");
+    expect(st!.talk().flatMap((r) => (r.kind === "end" ? [r.stop] : []))).toEqual(["done"]);
+  });
+
   // чьё: факт пробы 15 дек. — turn/interrupt: ход кончается статусом interrupted, тред жив
   it("прерывание: срочное сообщение посреди хода — Codex получил turn/interrupt с номером хода, конец хода «прерван»; тот же процесс берёт следующий ход", async () => {
     await fleet();
