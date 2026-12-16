@@ -162,7 +162,8 @@ describe("сессия с ключом memory: память целиком — �
     expect(await said("ещё")).toEqual([{ type: "text", text: "ещё" }]);
   });
 
-  it("agy: память целиком пришла ресурсом перед словами первого сообщения; читающей модели — правило «Для памяти»", async () => {
+  // чьё: слово пользователя 16 дек. — «Запись должна быть разрешена для всех моделей астра и гемини»: сессии на Gemini сказано, что писать можно
+  it("agy: память целиком пришла ресурсом перед словами первого сообщения; модели Gemini сказано, что память она читает и пишет", async () => {
     await fleet();
     const { s } = await open(GEMINI);
     await until(() => !!st!.agy(CS) && s.state === "idle", "agy готов");
@@ -174,8 +175,8 @@ describe("сессия с ключом memory: память целиком — �
     const text = res!.resource!.text;
     expect(text.startsWith(`<fleet kind="memory">\n# Память проекта «site»`)).toBe(true);
     expect(text.endsWith(END)).toBe(true);
-    expect(text).toContain("Записывать в неё на твоей модели нельзя");
-    expect(text).toContain("«Для памяти: …»");
+    expect(text).toContain("Ты её читаешь и пишешь обычными инструментами файлов; коммит делает машина");
+    expect(text).not.toContain("Записывать в неё на твоей модели нельзя");
     expect(text).toContain("- site/memory/ports.md — ports: о чём ports");
   });
 
