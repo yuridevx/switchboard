@@ -4,7 +4,7 @@
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
 import { viaProxy } from "../../via-proxy.ts";
-import { accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress } from "@sb/protocol";
+import { proxyWord, accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -90,17 +90,29 @@ function agyLogin(name: string, value: string): { refresh: string; client: strin
 
 /** Выход к провайдеру с токеном аккаунта. У аккаунта с прокси — через его прокси: провайдер видит аккаунт с одного адреса, того же, что у
  *  вызовов моделей; прокси не пустил — ошибка словами, напрямую запрос не повторяется. У аккаунта без прокси — напрямую. ms — предел на всё. */
-async function out(ctx: Ctx, proxy: string | undefined, url: string, ask: { method?: string; headers?: Record<string, string>; body?: string }, ms: number): Promise<Response> {
-  if (!proxy) return ctx.fetch(url, { ...ask, signal: AbortSignal.timeout(ms) });
-  const r = await viaProxy(proxy, { url, ...ask }, ms);
-  return new Response(r.body || null, { status: r.status });
+async function out(ctx: Ctx, who: { account?: string; what: "exchange" | "catalog" }, proxy: string | undefined, url: string, ask: { method?: string; headers?: Record<string, string>; body?: string }, ms: number): Promise<Response> {
+  // строка истории флота на каждый выход аккаунта: каким путём ушёл запрос и чем кончился — по ней считается «мимо прокси — 0»
+  const told = async (end: { status: number } | { why: string }) => {
+    if (!who.account) return;
+    const via = proxy ? proxyWord(proxy) : "direct";
+    await line(ctx.env, ctx.fetch, ctx.fleet, [{ file: NAME, msg: "account.out", account: who.account, kind: who.what, text: `${who.account}: ${who.what === "exchange" ? "обмен токена" : "каталог"} — ${proxy ? `через прокси ${via}` : "напрямую"}, ${"status" in end ? `ответ ${end.status}` : end.why}`, data: { via, ...end } }])
+      .catch((e: unknown) => ctx.log.warn("строка истории о выходе аккаунта не записалась", { module: NAME, account: who.account, ...errFields(e) }));
+  };
+  try {
+    const res = proxy ? await viaProxy(proxy, { url, ...ask }, ms).then((r) => new Response(r.body || null, { status: r.status })) : await ctx.fetch(url, { ...ask, signal: AbortSignal.timeout(ms) });
+    await told({ status: res.status });
+    return res;
+  } catch (e) {
+    await told({ why: e instanceof Error ? e.message : String(e) });
+    throw e;
+  }
 }
 
 /** Обмен refresh-токена Google на токен доступа. Google отказал — bad_token его словами: вход умер. Сеть, срок и сбой сервера входа — upstream: вход цел. */
 async function exchangeGoogle(ctx: Ctx, name: string, login: { refresh: string; client?: string; secret?: string }, base: string | null, proxy?: string): Promise<Login> {
   let res: Response;
   try {
-    res = await out(ctx, proxy, base ? `${base.replace(/\/+$/, "")}/token` : GOOGLE_TOKEN, {
+    res = await out(ctx, { account: name, what: "exchange" }, proxy, base ? `${base.replace(/\/+$/, "")}/token` : GOOGLE_TOKEN, {
       method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: login.client ?? "", client_secret: login.secret ?? "", grant_type: "refresh_token", refresh_token: login.refresh }).toString(),
     }, EXCHANGE_MS);
@@ -147,7 +159,7 @@ async function agyCatalog(ctx: Ctx, s: Stored): Promise<{ models: Model[] } | { 
   const login = await googleToken(ctx, s);
   let res: Response;
   try {
-    res = await out(ctx, egress(s).proxy, `${(s.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, {
+    res = await out(ctx, { account: s.name, what: "catalog" }, egress(s).proxy, `${(s.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, {
       method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${login.access}` }, body: JSON.stringify({ project: ANTIGRAVITY.project }),
     }, CATALOG_MS);
   } catch (e) {
@@ -184,7 +196,7 @@ async function exchange(ctx: Ctx, name: string, refresh: string, base: string | 
   let res: Response;
   const own = ownGpt(base);
   try {
-    res = await out(ctx, proxy, own ? `${own}/oauth/token` : OPENAI_TOKEN, {
+    res = await out(ctx, { account: name, what: "exchange" }, proxy, own ? `${own}/oauth/token` : OPENAI_TOKEN, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ client_id: OPENAI_CLIENT, grant_type: "refresh_token", refresh_token: refresh, scope: "openid profile email" }),
     }, EXCHANGE_MS);
@@ -422,12 +434,12 @@ function modelOf(m: Listed, key: Protocol, protocol: Protocol): Model {
 
 /** Один вопрос провайдеру о его каталоге. status — статус отказа: по нему каталог Claude идёт к следующему аккаунту.
  *  Ключ OpenAI-вида спрашивает список по-OpenAI — без заголовка версии Anthropic: провайдер с двумя API называет виды API своих моделей только в нём. */
-async function catalog(ctx: Ctx, base: string, headers: Record<string, string>, key: Protocol, proxy?: string): Promise<{ models: Model[] } | { status: number; why: string }> {
+async function catalog(ctx: Ctx, base: string, headers: Record<string, string>, key: Protocol, account?: { name: string; proxy?: string }): Promise<{ models: Model[] } | { status: number; why: string }> {
   // адрес провайдера назван с версией API или без неё
   const root = base.replace(/\/+$/, "");
   let res: Response;
   try {
-    res = await out(ctx, proxy, `${/\/v\d+$/.test(root) ? root : `${root}/v1`}/models?limit=1000`, { headers: { ...(key === "openai" ? {} : { "anthropic-version": "2023-06-01" }), ...headers } }, CATALOG_MS);
+    res = await out(ctx, { ...(account ? { account: account.name } : {}), what: "catalog" }, account?.proxy, `${/\/v\d+$/.test(root) ? root : `${root}/v1`}/models?limit=1000`, { headers: { ...(key === "openai" ? {} : { "anthropic-version": "2023-06-01" }), ...headers } }, CATALOG_MS);
   } catch (e) {
     return { status: 0, why: e instanceof Error ? e.message : String(e) };
   }
@@ -741,7 +753,7 @@ export const keys: Module = {
       let why = "";
       for (const a of accounts) {
         const r = i.name === CLAUDE
-          ? await catalog(ctx, a.base ?? ANTHROPIC, { authorization: `Bearer ${a.value}`, "anthropic-beta": "oauth-2025-04-20" }, CLAUDE, egress(a).proxy)
+          ? await catalog(ctx, a.base ?? ANTHROPIC, { authorization: `Bearer ${a.value}`, "anthropic-beta": "oauth-2025-04-20" }, CLAUDE, { name: a.name, ...egress(a) })
           // вход аккаунта умер — спросить следующим: отказ обмена — тот же «токен не принят»
           : await agyCatalog(ctx, a).catch((e: unknown) => { if (e instanceof Refusal && e.word === "bad_token") return { status: 401, why: e.why ?? e.message }; throw e; });
         if (!("status" in r)) return r;

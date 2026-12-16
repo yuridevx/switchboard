@@ -73,6 +73,25 @@ describe("ключи флота: выход с токеном аккаунта �
     expect(await s.ask("keys.value", { name: GPT }, "klaptop")).toMatchObject({ ok: true });
   });
 
+  // чьё: дизайн «Токен и каталоги — через прокси аккаунта», шаг «число на рабочем флоте»: обменов через прокси из всех и отказов прокси
+  it("строка истории флота на каждый выход аккаунта: аккаунт, что за выход, каким путём и чем кончился; отказ прокси — строкой с причиной без пароля", async () => {
+    const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
+    const rows: Array<Record<string, any>> = [];
+    s.state.net = (url, init) => {
+      if ((new URL(url).searchParams.get("query") ?? "").startsWith("INSERT INTO sb2_log")) for (const l of String(init?.body).split("\n")) if (l) rows.push(JSON.parse(l));
+      return new Response("");
+    };
+    const outs = () => rows.filter((r) => r.msg === "account.out").map((r) => ({ ...r, data: typeof r.data === "string" ? JSON.parse(r.data) : r.data })).map((r) => [r.account, r.kind, r.data.via, r.data.status ?? r.data.why]);
+    const host = new URL(d.proxy).host;
+    expect(await s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: d.provider, proxy: d.proxy })).toMatchObject({ ok: true });
+    expect((await s.ask("keys.models", { name: "gemini" }, "kanya1")).ok).toBe(true);
+    expect(outs()).toEqual([[GEM, "exchange", host, 200], [GEM, "catalog", host, 200]]);
+    // прокси не пустил: строка с причиной, без имени и пароля
+    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: `${d.provider}/backend-api/codex`, proxy: d.proxy.replace("box-proxy-secret", "wrong-pass") })).toMatchObject({ ok: false, error: "upstream" });
+    expect(outs().at(-1)).toEqual([GPT, "exchange", host, `через прокси ${host}: прокси не принял имя и пароль`]);
+    expect(JSON.stringify(rows)).not.toMatch(/wrong-pass|box-proxy-secret/);
+  });
+
   it("аккаунт без прокси ходит напрямую, как раньше: запрос службы виден стенду, через прокси — 0", async () => {
     const s = stand();
     s.state.net = (url) => (url === `${d.provider}/v1/models?limit=1000` ? Response.json({ data: [{ id: "claude-direct" }] }) : new Response("нет", { status: 404 }));
