@@ -4,12 +4,12 @@ import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { IconChevronDown, IconChevronRight, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { act, api, sayError } from "../api.ts";
-import { AgentEffort } from "../common.tsx";
+import { AgentEffort, unableProps } from "../common.tsx";
 import { agentModel, type Task, type Tool, type View } from "../chat/fold.ts";
 import { agentSteps, isAgent } from "../chat/tools.ts";
 import { useLocal } from "../lib/local.ts";
 import { duration, plural } from "../lib/time.ts";
-import { Md, Rows } from "./Feed.tsx";
+import { Md, Rows, useFeedEnv } from "./Feed.tsx";
 import type { Aside } from "./talk.ts";
 
 const OUTPUT_EVERY_MS = 2000;
@@ -59,6 +59,7 @@ function RunRow({ callsign, run, view, now }: { callsign: string; run: Run; view
   const doing = task?.summary ?? (task?.last ? `сейчас: ${task.last}` : "");
   const steps = tool && agent ? agentSteps(tool, task) : (task?.steps ?? 0);
   const act1 = (method: "tasks" | "taskStop", id: string, said: string) => act(sessionCall, { to: callsign, method, args: [id] }, said);
+  const env = useFeedEnv(), noOutput = env.unable?.taskOutput;
   return (
     <>
       <div className="run-row" data-run={run.id}>
@@ -72,12 +73,12 @@ function RunRow({ callsign, run, view, now }: { callsign: string; run: Run; view
         </button>
         <span className="muted run-n steps">{steps > 0 ? `${steps} ${plural(steps, "шаг", "шага", "шагов")}` : ""}</span>
         <span className="muted run-n time">{runTime(run, now)}</span>
-        {task?.bg ? <span className="muted run-n bgw">в фоне</span> : tool ? <button type="button" className="linkbtn bgw" onClick={() => act1("tasks", tool.id, "Ушло в фон")}>в фон</button> : <span className="bgw" />}
-        {task && <button type="button" className="linkbtn" onClick={() => act1("taskStop", task.id, "Остановлено")}>стоп</button>}
+        {task?.bg ? <span className="muted run-n bgw">в фоне</span> : tool ? <button type="button" className="linkbtn bgw" {...unableProps(env, "tasks")} onClick={() => act1("tasks", tool.id, "Ушло в фон")}>в фон</button> : <span className="bgw" />}
+        {task && <button type="button" className="linkbtn" {...unableProps(env, "taskStop")} onClick={() => act1("taskStop", task.id, "Остановлено")}>стоп</button>}
       </div>
       {open && (agent
         ? <div className="run-steps">{tool?.input?.prompt && <pre>{String(tool.input.prompt)}</pre>}{tool?.steps.length ? <Rows rows={tool.steps} view={view} /> : <span className="muted">шагов пока нет</span>}</div>
-        : task && <TaskOutput callsign={callsign} id={task.id} />)}
+        : task && (noOutput ? <div className="bg-out"><pre>{noOutput}</pre></div> : <TaskOutput callsign={callsign} id={task.id} />))}
     </>
   );
 }

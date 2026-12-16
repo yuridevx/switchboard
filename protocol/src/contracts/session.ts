@@ -143,6 +143,9 @@ export const SessionRow = z.object({
   later: z.array(z.string()).min(1).optional(),
   /** модули, выключенные ядром в этой сессии после своей ошибки; выключенных нет — поля нет. Не хранится: Host собирает из состояния ядра, после его перезапуска поля нет */
   modulesFailed: z.array(z.string()).min(1).optional(),
+  /** действия над разговором (методы session.call), которых харнес сессии не умеет: действие → причина словами из записи его движка.
+   *  Вызов такого действия — отказ not_supported с теми же словами; страница кнопку не даёт нажать и называет причину. Умеет всё — поля нет */
+  unable: z.record(z.string(), z.string()).optional(),
 });
 export type SessionRow = z.infer<typeof SessionRow>;
 

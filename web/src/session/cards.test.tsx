@@ -23,12 +23,26 @@ const view = (tools: Tool[], tasks: Task[] = []): View => ({
   rows: [], tools: Object.fromEntries(tools.map((t) => [t.id, t])), tasks: Object.fromEntries(tasks.map((t) => [t.id, t])), hint: "", compacting: false, thinking: null, open: false,
 });
 /** Лента из одного ответа с вызовами инструментов. */
-function feed(tools: Tool[], o: { tasks?: Task[]; waiting?: string } = {}) {
+function feed(tools: Tool[], o: { tasks?: Task[]; waiting?: string; unable?: Record<string, string> } = {}) {
   const rows: Row[] = [{ k: "reply", key: "r", parts: tools.map((t) => ({ k: "tool" as const, id: t.id })) }];
-  return render(<MantineProvider><FeedEnvProvider value={{ canAct: true, waiting: o.waiting }}><Rows rows={rows} view={view(tools, o.tasks)} /></FeedEnvProvider></MantineProvider>);
+  return render(<MantineProvider><FeedEnvProvider value={{ canAct: true, waiting: o.waiting, unable: o.unable }}><Rows rows={rows} view={view(tools, o.tasks)} /></FeedEnvProvider></MantineProvider>);
 }
 const rows = (list: Row[]) => render(<MantineProvider><Rows rows={list} view={view([])} /></MantineProvider>);
 const line = () => screen.getAllByRole("button", { expanded: true })[0] ?? screen.getAllByRole("button")[0]!;
+
+describe("действие, которого харнес не умеет", () => {
+  // чьё: слово ведущей 16 дек. — кнопка действия с причиной отказа у движка не активна и называет причину; причина — из строки сессии
+  it("идущая команда: «В фон» у сессии с причиной отказа не активна и называет причину; без причины — активна", () => {
+    const run = () => feed([tool({ id: "b", name: "exec_command", kind: "command", input: { command: "npm run dev" } })], { unable: { tasks: "в фон команду уводит сама модель" } });
+    const { unmount } = run();
+    const no = screen.getByRole("button", { name: "В фон" }) as HTMLButtonElement;
+    expect([no.disabled, no.title]).toEqual([true, "в фон команду уводит сама модель"]);
+    unmount();
+    feed([tool({ id: "b", name: "exec_command", kind: "command", input: { command: "npm run dev" } })]);
+    const yes = screen.getByRole("button", { name: "В фон" }) as HTMLButtonElement;
+    expect([yes.disabled, yes.title]).toEqual([false, ""]);
+  });
+});
 
 describe("правки", () => {
   it("вход действия «правка» разбирается в правки: одна замена, список замен, новый текст целиком", () => {

@@ -10,7 +10,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { useLocal } from "../lib/local.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { AfterTurn, confirmDanger, EffortBars, EFFORTS, Failed, Lamp, MODES, STATE_WORD, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
+import { AfterTurn, confirmDanger, EffortBars, EFFORTS, Failed, Lamp, MODES, STATE_WORD, unableProps, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
 import { day, hhmm, kilo } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
@@ -118,7 +118,7 @@ function CtxRing({ s }: { s: SessionRow }) {
   const word = s.compacting ? "Сжимаю контекст" : `Контекст ${said} · сжать`;
   return (
     <Tooltip label={word}>
-      <button type="button" className={`ctxring${pct >= 85 ? " bad" : pct >= 65 ? " warn" : ""}`} aria-label={word} disabled={!!s.compacting} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" })}>
+      <button type="button" className={`ctxring${pct >= 85 ? " bad" : pct >= 65 ? " warn" : ""}`} aria-label={word} disabled={!!s.compacting} {...unableProps(s, "compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" })}>
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
           <circle cx="9" cy="9" r={r} className="track" />
           <circle cx="9" cy="9" r={r} className="arc" strokeDasharray={s.compacting ? "2.5 3" : `${(c * pct) / 100} ${c}`} transform="rotate(-90 9 9)" />
@@ -446,7 +446,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
   const todos = talk.view.todos?.some((t) => t.status !== "completed") ? talk.view.todos : undefined;
   const live = isLive(s) && !offline;
   const env = useMemo<FeedEnv>(() => ({
-    canAct: live, me, waiting: s.ask?.id,
+    canAct: live, me, waiting: s.ask?.id, unable: s.unable,
     act: (method, args) => void act(sessionCall, { to: s.callsign, method, args }, method === "tasks" ? "Ушло в фон" : "Остановлено"),
     // снятое с очереди сообщение возвращает свой текст в поле ввода
     cancel: (id) => void talk.cancel(id).then((text) => text && composer.current?.giveBack(text)), resend: talk.resend, drop: talk.drop,
@@ -454,7 +454,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
     rewind: setRewindAt,
     // у Antigravity копии памяти разговора нет: машина форку откажет — кнопок нет
     fork: (o) => void fork(o),
-  }), [live, me, s.ask?.id, s.callsign, talk.cancel, talk.resend, talk.drop]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [live, me, s.ask?.id, s.callsign, s.unable, talk.cancel, talk.resend, talk.drop]); // eslint-disable-line react-hooks/exhaustive-deps
   const acts = slot ? <ColumnActs s={s} offline={offline} /> : <DocActs s={s} talk={talk} offline={offline} focus={focus} onFocus={onFocus} insp={insp} onInsp={onInsp} onFork={() => void fork()} />;
   return (
     <>
