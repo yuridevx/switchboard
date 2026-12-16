@@ -301,6 +301,21 @@ describe("судья записи: кто вправе писать и слов�
     expect([a.s.state, a.s.rec.seq ?? 0]).toEqual(["idle", 0]);
   });
 
+  // чьё: совет prod47 (16 дек.) — у сессии, остановленной до старта Host, запуска в этом Host не было: молчание словаря её не роняет
+  it("словарь проекта замолчал у говорившей сессии, остановленной до старта Host: перевод на другой харнес проходит — отказа нет", async () => {
+    const old = await machine();
+    const a = await open(old, "a", { ...CLAUDE, project: "shop" });
+    await old.request("message", { to: a.cs, text: "начали" }, PULT);
+    await old.turn(a.cs, [], "ок");
+    await old.request("session.stop", { to: a.cs }, PULT);
+    await old.kernel.shutdown("подмена");
+    const st = await machine("laptop", { home: old.home, holders: old.holders });
+    st.services.handlers["work.dictionary"] = () => { throw new Refusal("offline", "работа проекта молчит"); };
+    const r = await st.request("session.update", { to: a.cs, patch: { ...GEMINI } }, PULT);
+    expect(r).toMatchObject({ ok: true });
+    expect(st.kernel.sessions.get(a.cs)?.rec.spec.model).toBe(NEON);
+  });
+
   it("слабая модель правит запись — отказ сообщением со словами ядра, в ветке правки нет; она же кладёт файл сайта — принято", async () => {
     const st = await machine();
     const a = await open(st, "a", WEAK);

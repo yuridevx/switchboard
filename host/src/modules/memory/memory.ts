@@ -597,8 +597,9 @@ export function make(o: { /** адрес репозитория для git; те
       const p = await placeOf(s.spec.project);
       try {
         // словарь — вне очереди репозитория и рядом с подготовкой копии: предел вклада у них общий. Отказ — только первому открытию сессии
-        // (запуска у неё ещё не было): существующую, даже без единого хода, молчание служб не роняет
-        const asked = quietly(writes(s, !s.info.launch));
+        // (ни запуска, ни записи разговора у неё ещё не было): существующую — без единого хода или остановленную до старта Host — молчание
+        // служб не роняет
+        const asked = quietly(writes(s, !s.info.launch && !s.info.seq));
         const given = await prepare(s, p, signal, cost, took);
         const can = await asked;
         const read = host.clock.now();
