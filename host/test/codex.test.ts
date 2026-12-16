@@ -156,6 +156,19 @@ describe("движок Codex", () => {
     await until(() => s.state === "idle", "третий ход кончился");
   });
 
+  // чьё: совет о сборке 108 (16 дек.), находка 2; слово ведущей 16 дек. — «откат без памяти харнеса — отказ до перезапуска»
+  it("откат без памяти харнеса: движок отказывает до перезапуска — процесс тот же, записей и отметок не прибавилось", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    const before = { id: s.rec.sessionId, records: st!.talk().length };
+    // хода не было: памяти разговора у Codex нет
+    const r = await st!.request("session.rewind", { to: CS, upto: "нет-такого" }, PULT);
+    expect(r.ok).toBe(false);
+    expect([st!.codex(CS) === cx, s.rec.sessionId, st!.talk().length, s.state, st!.holders.spawns.length]).toEqual([true, before.id, before.records, "idle", 1]);
+    expect(st!.holders.ops.filter((o) => o.op === "kill" || o.op === "close_input")).toEqual([]);
+  });
+
   // чьё: совет о сборке 108 (16 дек.), находка 3 — после отказа прерывания естественный конец хода не «прерван», повтор возможен
   it("прерывание не принято Codex: ход кончается сам — конец «done», причина в журнале; новая просьба прервать уходит снова", async () => {
     await fleet();
