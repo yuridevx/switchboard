@@ -396,7 +396,8 @@ export function make(): Module {
     proxied(s) {
       const st = seatOf(s).get(), pair = st?.pair;
       if (!pair || pair.key !== s.spec.key || pair.model !== s.spec.model) return undefined;
-      return { pair: wirePair(pair), ...(st.seat && isAccount(pair.key) ? { seat: st.seat } : {}) };
+      // ожидание сброса — вместе с местом: посредник после своего перезапуска о нём не знает
+      return { pair: wirePair(pair), ...(st.seat && isAccount(pair.key) ? { seat: st.seat } : {}), ...(st.wait !== undefined && isAccount(pair.key) ? { wait: st.wait } : {}) };
     },
     row(s) {
       const st = seatOf(s).get();

@@ -175,7 +175,7 @@ describe("пулы ресурсов и отбор кандидатов сесс�
   it("адрес прокси судит одно правило с машиной: знак % не кодом, слишком длинное имя и пустая строка — отказ при записи без пароля в словах; пароль с %25 и адрес IPv6 приняты", async () => {
     const s = await fleet();
     const value = async (name: string) => good<{ proxy?: string }>(await s.ask("keys.value", { name }, "klaptop")).proxy;
-    for (const [proxy, why] of [["socks5://user:pa%1ss@1.2.3.4:1080", "знак %"], [`socks5://${"u".repeat(256)}:pa55@1.2.3.4:1080`, "не длиннее 255 байт"], ["", "это не адрес"]] as const) {
+    for (const [proxy, why] of [["socks5://user:pa%1ss@1.2.3.4:1080", "знак %"], [`socks5://${"u".repeat(256)}:pa55@1.2.3.4:1080`, "не длиннее 255 байт"], ["", "это не адрес"], ["socks5://user:pa55@1.2.3.4:0", "нужны хост и порт"], ["socks5://:pa55@1.2.3.4:1080", "пароль записан без имени"]] as const) {
       const r = await s.ask("keys.set", { name: A, protocol: "claude", proxy });
       bad(r, why);
       expect(JSON.stringify(r)).not.toContain("pa%1ss");

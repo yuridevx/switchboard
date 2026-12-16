@@ -2,8 +2,8 @@
 // каждая перемена — кадр, будит только он) и условие совета 3 дек. (Astra: место из снимка не затирает свежий перевод).
 import { describe, expect, it } from "vitest";
 import { proxySessions } from "@sb/protocol";
-import { T0, until, type Stand } from "../stand/index.ts";
-import { A, ALL, ask, B, by, changed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session } from "./kit.ts";
+import { FakeHost, T0, until, type Stand } from "../stand/index.ts";
+import { A, ALL, ask, B, by, changed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
 
 const HOUR = 3_600_000;
 /** Вызов сессии от двери до ответа: каким аккаунтом он пришёл к провайдеру. */
@@ -31,6 +31,36 @@ describe("рассадка", () => {
     const was = frames(host, "proxy.seat").length;
     s.clock.advance(HOUR);
     await until(() => frames(host, "proxy.seat").length > was, "место после ожидания");
+    expect(frames(host, "proxy.seat").at(-1)).toMatchObject({ serial: S1, account: A });
+  });
+
+  // чьё: стоп совета о сборке 105 (16 дек.) — ожидание сброса не переживало перезапуск посредника: он получал прежний аккаунт без
+  // признака ожидания и возвращал его действующим — Host писал «Продолжай» раньше сброса
+  it("посредник перезапущен посреди ожидания сброса: по снимку Host сессия ждёт у нового экземпляра до того же часа — в ответе час, а не аккаунт; в час сброса он сажает её кадром", async () => {
+    const opens = T0 + HOUR;
+    const { s, host, secret } = await model([rung(A)]);
+    expect(await call(s, secret)).toBe(A);
+    fleetOf(s, [rung(A, { until: opens })]);
+    await changed(s, host, "keys");
+    expect((await ask(s, secret)).status).toBe(429);
+    await until(() => frames(host, "proxy.seat").some((f) => f.wait === opens), "место «ждёт»");
+    await s.restart();
+    const again = await FakeHost.open(s.data);
+    // Host помнит и место, и час ожидания
+    expect((await again.call(proxySessions, { sessions: [session(S1, "site@laptop", { seat: { account: A, at: T0 }, wait: opens })] })).seats).toEqual([{ serial: S1, wait: opens }]);
+    s.clock.advance(HOUR);
+    await until(() => frames(again, "proxy.seat").length > 0, "место после ожидания");
+    expect(frames(again, "proxy.seat").at(-1)).toMatchObject({ serial: S1, account: A });
+  });
+
+  it("сессия без прежнего аккаунта ждала сброса: новый экземпляр посредника по снимку Host ставит её ждать так же", async () => {
+    const opens = T0 + HOUR;
+    const s = await up();
+    fleetOf(s, [rung(A, { until: opens })]);
+    const host = await FakeHost.open(s.data);
+    expect((await host.call(proxySessions, { sessions: [session(S1, "site@laptop", { wait: opens })] })).seats).toEqual([{ serial: S1, wait: opens }]);
+    s.clock.advance(HOUR);
+    await until(() => frames(host, "proxy.seat").length > 0, "место после ожидания");
     expect(frames(host, "proxy.seat").at(-1)).toMatchObject({ serial: S1, account: A });
   });
 

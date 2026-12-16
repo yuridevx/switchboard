@@ -169,7 +169,7 @@ export interface Module {
   /** строка сессии в снимке посреднику — то, что о сессии знает хозяин пары «провайдер · модель»: готовая пара и место, которое помнит Host.
    *  Синхронно и из записи сессии: снимок уходит первым делом при открытии канала. Пара ещё не известна — undefined: сессии в снимке нет.
    *  Хозяин один */
-  proxied?(s: SessionApi): { pair: ProxyPair; seat?: ProxySession["seat"] } | undefined;
+  proxied?(s: SessionApi): { pair: ProxyPair; seat?: ProxySession["seat"]; wait?: ProxySession["wait"] } | undefined;
   /** что модуль отдаёт другим модулям этого Host */
   api?: unknown;
   start?(host: HostApi): void | Promise<void>;

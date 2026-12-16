@@ -35,6 +35,8 @@ export interface RequestDef<I = unknown, O = unknown> {
   tool?: string;
   /** пример вызова инструмента: проходит схему ввода без потерь — это проверяет тест договора; модель видит его строкой «Пример: {…}» */
   example?: unknown;
+  /** поля ввода — секреты (токен, пароль): в запись разговора о вызове инструмента их значения не идут — там стоит отметка, что значение было */
+  secret?: string[];
   /** запрос только читает: сервер MCP ставит инструменту пометку «только чтение». Пишет хозяин запроса, из имени не выводится */
   reads?: boolean;
   /** ответ собран ещё из записей этих модулей: их изменение делает его устаревшим так же, как изменение у хозяина */
@@ -69,7 +71,7 @@ function add<D extends AnyDef>(d: D): D {
 
 export function request<I, O>(
   name: string,
-  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; deviceOnly?: boolean; ownerOnly?: boolean; open?: boolean; toPerson?: string; tool?: string; example?: unknown; reads?: boolean; uses?: string[]; input: z.ZodType<I>; output: z.ZodType<O> },
+  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; deviceOnly?: boolean; ownerOnly?: boolean; open?: boolean; toPerson?: string; tool?: string; example?: unknown; secret?: string[]; reads?: boolean; uses?: string[]; input: z.ZodType<I>; output: z.ZodType<O> },
 ): RequestDef<I, O> {
   return add({ kind: "request", name, ...d });
 }
@@ -78,6 +80,16 @@ export function frame<P>(name: string, d: { owner: string; payload: z.ZodType<P>
 export function frame<P>(name: string, d: { owner: string }): FrameDef<P>;
 export function frame<P>(name: string, d: { owner: string; payload?: z.ZodType<P> }): FrameDef<P> {
   return add({ kind: "frame", name, ...d });
+}
+
+/** Отметка на месте значения-секрета в записи разговора: значение было, каким — запись не хранит. */
+export const SECRET_MARK = "•••";
+/** Вход вызова инструмента флота для записи разговора: значения полей-секретов запроса заменены отметкой. tool — имя инструмента у сервера
+ *  флота (имя запроса с «_» вместо точки). Инструмент не флота или без секретов — вход как есть. */
+export function unsecret(tool: string | undefined, input: Record<string, unknown>): Record<string, unknown> {
+  const def = tool === undefined ? undefined : [...all.values()].find((d): d is RequestDef => d.kind === "request" && !!d.secret && d.name.replaceAll(".", "_") === tool);
+  if (!def || !def.secret!.some((k) => input[k] !== undefined && input[k] !== null)) return input;
+  return { ...input, ...Object.fromEntries(def.secret!.filter((k) => input[k] !== undefined && input[k] !== null).map((k) => [k, SECRET_MARK])) };
 }
 
 /** Все имена договора. */
