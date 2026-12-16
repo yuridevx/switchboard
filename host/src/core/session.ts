@@ -452,8 +452,6 @@ export class Session {
       this.building = 0;
       if (k.shutting) return;
       const { parts, start, kind, n } = ev;
-      // новый процесс встаёт на движке ключа сессии
-      if (kind !== "attach") this.kept = undefined;
       if (parts.conflicts.length) {
         const why = parts.conflicts.join("; ");
         this.rising?.fail(new Error(why));
@@ -655,13 +653,27 @@ export class Session {
   // ───────────────────────── действия над процессом ─────────────────────────
 
   /** Как начать разговор: resume — только если у разговора уже есть память; до первого хода её нет, тогда тот же разговор заново или снова копия. */
-  private async plan(kind: Launch): Promise<Launch> {
+  private async plan(kind: Launch, n: number): Promise<Launch> {
     if (kind === "spawn" || kind === "fork" || kind === "attach") return kind;
     // предел вышел — это «не знаю», а не «памяти нет»: идём, как просили; разговор без памяти claude откажется продолжать сам, словом
     const has = await waitOr<boolean | undefined>(this.k.clock, this.engine.has(this.rec.sessionId), STEP_MS, () => undefined);
     if (has === undefined) this.k.log.warn("memory_check_late", { callsign: this.callsign, why: `проверка памяти разговора не ответила за ${STEP_MS / 1000} с — запуск ${kind}, как просили` });
     if (has !== false) return kind;
-    return this.rec.fork ? "fork" : "spawn";
+    // памяти разговора у движка сессии нет, а у другого харнеса машины она есть: разговор вёл он — прежняя сборка вела этот ключ другим
+    // харнесом. Новый процесс начинает свой разговор с историей вложением — тот же перевод, что при смене ключа
+    const was = await waitOr<Engine | undefined>(this.k.clock, this.k.keeps(this.rec.sessionId, this.engine), STEP_MS, () => undefined);
+    if (!was) return this.rec.fork ? "fork" : "spawn";
+    const past = await this.k.past(this.rec.talk);
+    // запуск вытеснен, пока читалась история: перевод делает тот, кто вытеснил
+    if (this.building !== n) return kind;
+    this.rec.sessionId = randomUUID();
+    this.rec.fork = undefined;
+    this.rec.upto = undefined;
+    if (past.text) this.remember(past.text);
+    // разговор флота тот же: в нём отметка «открыт историей»
+    this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, was: was.harness, by: this.cause.by ?? this.callsign });
+    this.save();
+    return "spawn";
   }
 
   /** Сессия поднимается: способ подъёма назван до события «стартует» — модуль видит его в этом событии. */
@@ -674,6 +686,8 @@ export class Session {
   private raise(kind: Launch, given?: Parts): void {
     const n = ++this.launches;
     this.building = n;
+    // новый процесс встаёт на движке ключа сессии — и части запуска, и способ собирает уже он
+    if (kind !== "attach") this.kept = undefined;
     // запуск, вытеснивший собираемый, продолжает его обещание: кто ждал прежний — открытие, запуск — получает исход нового
     if (!this.rising || this.rising.over) {
       const rising = { over: false, done: Promise.resolve(), ok: () => {}, fail: (_e: Error) => {} };
@@ -688,7 +702,9 @@ export class Session {
       if (kind === "attach" || parts.conflicts.length || this.building !== n) return;
       await this.k.snapshot().catch((e: Error & { why?: string }) => Promise.reject(new Error(`посредник не принял сессию: ${e.why ?? e.message}`)));
     };
-    Promise.all([given ?? this.k.parts(this), this.plan(kind)]).then(async (got) => (await known(got[0]), await this.k.turn(), got)).then(
+    // способ раньше частей: перевод разговора с другого харнеса меняет номер разговора, а части запуска его читают
+    const talk = this.rec.sessionId;
+    this.plan(kind, n).then(async (start) => [given && this.rec.sessionId === talk ? given : await this.k.parts(this), start] as const).then(async (got) => (await known(got[0]), await this.k.turn(), got)).then(
       ([parts, start]) => this.post({ t: "built", n, kind, parts, start }),
       (e: Error) => this.post({ t: "unbuilt", n, why: e.message }),
     );

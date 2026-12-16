@@ -274,11 +274,17 @@ describe("движок Codex", () => {
 describe("сессия на аккаунте ChatGPT с процессом Claude Code прежней сборки", () => {
   // чьё: закреплённое «Новый процесс — по просьбе или после смерти» и «Обновление флота процесс не трогает»; слово ведущей 16 дек. —
   // «13 процессов не снимаем: новый процесс сессии на ключе chatgpt — уже Codex, на Claude Code остаются только живые процессы»
-  it("новый Host процесс не снимает и ведёт его движком Claude Code, у сессии знак «ждёт нового процесса»; ход идёт тому же процессу; перезапуск по просьбе поднимает Codex", async () => {
+  // чьё: тикет pmx6r0757-w293 — совет prod37: «один запуск по просьбе, 0 session_exited, ответ по содержимому прежнего разговора»
+  it("новый Host процесс не снимает и ведёт его движком Claude Code, у сессии знак «ждёт нового процесса»; перезапуск по просьбе поднимает Codex одним запуском, прежний разговор — историей вложением", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
     st = await stand({ home, modules: [chat()] });
     const { proc } = await st.open("site");
     const { holders } = st;
+    // ход на Claude Code: слово, которое новый харнес должен получить историей
+    expect((await st.request("message", { to: CS, text: "Запомни слово: ЛАЗУРИТ-733" }, PULT)).ok).toBe(true);
+    await st.settle(CS);
+    await st.turn(CS, [{ type: "assistant", uuid: "a1", user_message_uuids: st.proc(CS).inputs.map((i) => i.uuid), message: { id: "msg_a1", model: GPT, content: [{ type: "text", text: "Запомнил" }] } }]);
+    const talk = st.kernel.sessions.get(CS)!.rec.talk, claudeId = st.kernel.sessions.get(CS)!.rec.sessionId;
     await st.kernel.shutdown("подмена");
     // запись сессии — как её оставила прежняя сборка: ключ chatgpt при процессе Claude Code
     const d = new Disk(join(home, "store"));
@@ -296,6 +302,50 @@ describe("сессия на аккаунте ChatGPT с процессом Claud
     await s.restart(PULT);
     await until(() => !!st!.codex(CS) && s.state === "idle", "новый процесс — Codex");
     expect([s.harness, (s.rec.waits ?? []).includes("harness"), st.codex(CS).requests[0]!.method]).toEqual(["codex", false, "initialize"]);
+    // запуск один: второй процесс сессии — Codex, третьего нет; вход Codex записан секретом посредника, а не пустым
+    expect(st.holders.spawns.map((x) => x.program.name)).toEqual(["claude", "codex"]);
+    const lines = st.journal() as Array<{ msg: string; why?: string; start?: string }>;
+    expect(lines.filter((l) => l.msg === "launch").map((l) => [l.start, l.why]).slice(-2)).toEqual([["attach", "attach"], ["spawn", "asked"]]);
+    expect(lines.filter((l) => l.msg === "session_exited" || l.msg === "session_failed")).toEqual([]);
+    expect(codexSecret(JSON.parse(readFileSync(join(home, "codex", "auth.json"), "utf8")).tokens.access_token)).toBe(ENTRY);
+    // разговор Codex — свой, не продолжение номера Claude Code; разговор флота тот же, в нём отметка перевода
+    expect(s.rec.sessionId).not.toBe(claudeId);
+    expect(st.codex(CS).requests.map((r) => r.method)).not.toContain("thread/resume");
+    expect(s.rec.talk).toBe(talk);
+    expect(st.talk().filter((r) => r.talk === talk && r.kind === "mark" && r.what === "open").at(-1)).toMatchObject({ way: "history", harness: "codex", was: "claude", by: PULT });
+    // следующий ход несёт прежний разговор вложением перед словами человека
+    await say("Какое было слово?", 1);
+    const input = st.codex(CS).turns[0]!.input.map((i) => i.text ?? "").join("\n");
+    expect(input).toContain("Запомни слово: ЛАЗУРИТ-733");
+    expect(input).toContain("Какое было слово?");
+  });
+
+  // чьё: тикет pmx6r0757-w293 — условие совета prod37: «запуск остановленной сессии с прежней памятью»
+  it("остановленная сессия на аккаунте ChatGPT с разговором Claude Code: запуск поднимает Codex с историей вложением", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    st = await stand({ home, modules: [chat()] });
+    await st.open("site");
+    expect((await st.request("message", { to: CS, text: "Запомни слово: ЛАЗУРИТ-733" }, PULT)).ok).toBe(true);
+    await st.settle(CS);
+    await st.turn(CS, [{ type: "assistant", uuid: "a1", user_message_uuids: st.proc(CS).inputs.map((i) => i.uuid), message: { id: "msg_a1", model: GPT, content: [{ type: "text", text: "Запомнил" }] } }]);
+    expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    const { holders } = st;
+    await st.kernel.shutdown("подмена");
+    const d = new Disk(join(home, "store"));
+    const rec = d.records()[0]!;
+    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } as never });
+    d.close();
+    st = answering(await stand({ home, holders, modules: [chat(), model()], start: false }));
+    await st.kernel.start();
+    const s = st.kernel.sessions.get(CS)!;
+    expect(s.state).toBe("stopped");
+    expect((await st.request("session.start", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => !!st!.codex(CS) && s.state === "idle", "запуск — Codex");
+    expect(st.holders.spawns.map((x) => x.program.name)).toEqual(["claude", "codex"]);
+    expect(s.rec.sessionId).not.toBe(rec.sessionId);
+    expect(st.talk().filter((r) => r.talk === s.rec.talk && r.kind === "mark" && r.what === "open").at(-1)).toMatchObject({ way: "history", harness: "codex", was: "claude" });
+    await say("Какое было слово?", 1);
+    expect(st.codex(CS).turns[0]!.input.map((i) => i.text ?? "").join("\n")).toContain("Запомни слово: ЛАЗУРИТ-733");
   });
 });
 
