@@ -111,18 +111,19 @@ describe("статический прокси аккаунта", () => {
     expect(s.provider.seen).toHaveLength(0);
   });
 
-  it("прокси аккаунта ChatGPT не отвечает: вызов, который идёт переводом, тоже уходит на следующий аккаунт", async () => {
+  it("прокси аккаунта ChatGPT не отвечает: вызов Codex тоже уходит на следующий аккаунт", async () => {
     const pair = { key: "chatgpt", model: "gpt-6.3-astra", protocol: "chatgpt" as const };
-    const { s, secret } = await model([rung(A, {}, { kind: "chatgpt" }), rung(B, { pressure: 2 }, { kind: "chatgpt" })], [session(S1, "gpt@laptop", { pair })]);
+    const { s, host } = await model([rung(A, {}, { kind: "chatgpt" }), rung(B, { pressure: 2 }, { kind: "chatgpt" })], [session(S1, "gpt@laptop", { harness: CODEX, pair })]);
+    const stub = codexStub((await host.call(proxySecret, { who: CODEX_ENTRY })).secret, { exp: 4_000_000_000 });
     const dead = await proxy(), live = await proxy();
     dead.close();
     s.fleet.values[B]!.proxy = dead.url;
     s.fleet.values[A]!.proxy = live.url;
-    const res = ask(s, secret, { body: JSON.stringify({ model: pair.model, max_tokens: 8, messages: [{ role: "user", content: "привет" }] }) });
+    const res = fetch(`${s.proxy.door}/codex/${S1}/codex/responses`, { method: "POST", headers: { authorization: `Bearer ${stub}`, "content-type": "application/json" }, body: JSON.stringify({ model: pair.model, input: [], stream: true }) });
     const q = await via(live);
     q.res.writeHead(503, { "content-type": "application/json" }).end('{"error":{"message":"down"}}');
     await res;
-    expect([q.req.url, q.req.headers.authorization]).toEqual(["/responses", `Bearer tok:${A}:AAAA`]);
+    expect([q.req.url, q.req.headers.authorization]).toEqual(["/codex/responses", `Bearer tok:${A}:AAAA`]);
     expect(s.journal.filter((l) => l.msg === "account.proxy")).toMatchObject([{ level: "error", account: B }]);
     expect(s.provider.seen).toHaveLength(0);
   });

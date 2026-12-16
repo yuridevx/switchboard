@@ -199,6 +199,24 @@ describe("движок Codex", () => {
     expect(s.rec.sessionId).toBe(first.sid);
   });
 
+  // чьё: дизайн «Паритет харнесов», решение 5 — копия у Codex: thread/fork; факт пробы 15 дек. — запрос работает
+  it("копия сессии Codex: новая сессия — свой тред копией памяти исходного (thread/fork), обе сессии ведут разные треды", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const src = st!.codex(CS);
+    await say("раз", 1);
+    src.say("готово");
+    src.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+    const copy = "copy@laptop";
+    await until(() => !!st!.codex(copy) && st!.kernel.sessions.get(copy)?.state === "idle", "копия готова");
+    const twin = st!.codex(copy);
+    expect(twin.requests.map((r) => r.method)).toEqual(["initialize", "thread/fork"]);
+    expect(twin.of("thread/fork")[0]).toMatchObject({ threadId: src.sid, config: { bypass_hook_trust: true } });
+    expect([twin.sid === src.sid, st!.kernel.sessions.get(copy)!.rec.sessionId === twin.sid, st!.kernel.sessions.get(CS)!.rec.sessionId === src.sid]).toEqual([false, true, true]);
+  });
+
   // чьё: закреплённое «Обновление флота процесс не трогает» — новый Host продолжает с живым процессом
   it("подмена Host посреди хода с командой: запись вызова одна, итог один, конец хода — новому Host; прерывание после подмены называет номер подхваченного хода", async () => {
     await fleet();

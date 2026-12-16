@@ -88,6 +88,13 @@ export class FakeCodex extends FakeHeld {
       if (!this.known(String(p.threadId))) return this.fail(m.id, -32600, `no rollout found for thread id ${p.threadId}`);
       this.sid = String(p.threadId);
       this.reply(m.id, { thread: { id: this.sid } });
+    } else if (m.method === "thread/fork") {
+      if (!this.known(String(p.threadId))) return this.fail(m.id, -32600, `no rollout found for thread id ${p.threadId}`);
+      this.sid = randomUUID();
+      // память копии — её собственный файл хода
+      mkdirSync(join(this.rollout(this.sid), ".."), { recursive: true });
+      writeFileSync(this.rollout(this.sid), "");
+      this.reply(m.id, { thread: { id: this.sid, forkedFromId: p.threadId } });
     } else if (m.method === "thread/settings/update") this.reply(m.id, {});
     else if (m.method === "turn/start") {
       this.turns.push(p);

@@ -139,8 +139,6 @@ export function codexEngine(a: CodexOpts): Engine {
   return {
     harness: CODEX,
     version: CODEX_VERSION,
-    // копия разговора — следующий кусок дизайна паритета: пока запуск «копия» продолжает тот же разговор
-    copies: false,
     steps: true,
     secrets: [CODEX_ENTRY, AGY_HOOK],
     able: ABLE,
@@ -413,6 +411,8 @@ export function codexEngine(a: CodexOpts): Engine {
         const policy = o.free ? { approvalPolicy: { granular: { mcp_elicitations: true, rules: false, sandbox_approval: false } }, sandbox: "danger-full-access" } : { approvalPolicy: "untrusted", sandbox: "danger-full-access" };
         const common = { cwd: o.cwd, ...(model ? { model } : {}), ...policy, config: { bypass_hook_trust: true, mcp_servers: serversOf(o.servers) }, ...(o.append ? { developerInstructions: o.append } : {}) };
         if (o.start === "spawn") sid = String((await conn.call("thread/start", { ...common, historyMode: "paginated" })).thread.id);
+        // копия: свой тред копией памяти исходного; до места — по ход с этим номером включительно
+        else if (o.start === "fork") sid = String((await conn.call("thread/fork", { ...common, threadId: o.fork, ...(o.upto ? { lastTurnId: o.upto } : {}) })).thread.id);
         else await conn.call("thread/resume", { ...common, threadId: sid, excludeTurns: true });
         emit({ lines: [line], ...(sid !== o.id ? { conversation: sid } : {}) });
         return true;
