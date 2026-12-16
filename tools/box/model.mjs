@@ -134,7 +134,9 @@ function fromResponses(body) {
     : it.type === "custom_tool_call" ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, name: it.name, input: { input: it.input } }] }]
     : it.type === "custom_tool_call_output" ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: it.call_id, content: said(it.output) }] }]
     : []);
-  return { model: body.model, messages, tools: (body.tools ?? []).filter((t) => t.type === "function").map((t) => ({ name: t.name })) };
+  // слова машины модели — поле instructions и сообщения роли developer (так добавку к промпту несёт Codex)
+  const system = [body.instructions ?? "", ...(body.input ?? []).filter((it) => it.type === "message" && (it.role === "developer" || it.role === "system")).map((it) => said(it.content))].filter(Boolean).join("\n");
+  return { model: body.model, ...(system ? { system } : {}), messages, tools: (body.tools ?? []).filter((t) => t.type === "function").map((t) => ({ name: t.name })) };
 }
 
 /** Имя вызова в запросе, где инструменты серверов объявлены пространствами имён (Codex): пространство и имя внутри него. */
