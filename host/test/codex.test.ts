@@ -9,6 +9,7 @@ import { CODEX_VERSION, codexSecret } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
+import { Disk } from "../src/core/store.ts";
 import { CODEX_BIN, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -247,6 +248,34 @@ describe("движок Codex", () => {
     expect(second).not.toBe(turn);
     await say("стоп", 3, { priority: "now" });
     expect(cx.notes.filter((n) => n.method === "turn/interrupt").at(-1)!.params).toEqual({ threadId: cx.sid, turnId: second });
+  });
+});
+
+describe("сессия на аккаунте ChatGPT с процессом Claude Code прежней сборки", () => {
+  // чьё: закреплённое «Новый процесс — по просьбе или после смерти» и «Обновление флота процесс не трогает»; слово ведущей 16 дек. —
+  // «13 процессов не снимаем: новый процесс сессии на ключе chatgpt — уже Codex, на Claude Code остаются только живые процессы»
+  it("новый Host процесс не снимает и ведёт его движком Claude Code, у сессии знак «ждёт нового процесса»; ход идёт тому же процессу; перезапуск по просьбе поднимает Codex", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    st = await stand({ home, modules: [chat()] });
+    const { proc } = await st.open("site");
+    const { holders } = st;
+    await st.kernel.shutdown("подмена");
+    // запись сессии — как её оставила прежняя сборка: ключ chatgpt при процессе Claude Code
+    const d = new Disk(join(home, "store"));
+    const rec = d.records()[0]!;
+    d.saveRecord({ ...rec, spec: { ...rec.spec, ...CHATGPT } as never });
+    d.close();
+    st = answering(await stand({ home, holders, modules: [chat(), model()], start: false }));
+    await st.kernel.start();
+    const s = st.kernel.sessions.get(CS)!;
+    await until(() => s.launched === "attach" && s.state === "idle", "подключение к процессу Claude Code");
+    expect([proc.alive, s.harness, s.rec.waits]).toEqual([true, "claude", expect.arrayContaining(["harness"])]);
+    expect(st.holders.ops.filter((o) => o.op === "kill")).toEqual([]);
+    expect(st.holders.spawns).toHaveLength(1);
+    // новый процесс — по просьбе — встаёт на движке ключа: Codex; знак снят
+    await s.restart(PULT);
+    await until(() => !!st!.codex(CS) && s.state === "idle", "новый процесс — Codex");
+    expect([s.harness, (s.rec.waits ?? []).includes("harness"), st.codex(CS).requests[0]!.method]).toEqual(["codex", false, "initialize"]);
   });
 });
 

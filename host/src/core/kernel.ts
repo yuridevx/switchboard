@@ -400,7 +400,7 @@ export class Kernel {
     if (!conflicts.length) {
       try {
         if (!door) throw new Refusal("no_proxy", "посредник машины не на связи");
-        const ids = [s.rec.serial, ...(this.engine(s.rec.spec).secrets ?? [])];
+        const ids = [s.rec.serial, ...((Object.values(this.engines).find((e) => e.harness === s.harness) ?? this.engine(s.rec.spec)).secrets ?? [])];
         const got = await Promise.all(ids.map((who) => this.via!.call(proxySecret, { who })));
         ids.forEach((who, i) => (secrets[who] = got[i]!.secret));
         claim("сервер инструментов", mcpServers, { fleet: { type: "http", url: `${door}/mcp`, headers: { Authorization: `Bearer ${secrets[s.rec.serial]}` } } }, "host-core");
@@ -582,7 +582,11 @@ export class Kernel {
         if (why) return s.fail(`${why}: процесс прежнего держателя не тронут, новый рядом не запущен — машину переводит агент`);
         // процесс прежнего харнеса: перевод разговора записан, а прежний Host ушёл раньше, чем снял процесс, — к такому не подключаются:
         // он снимается, новый харнес начинает свой разговор
-        const alien = !!held && held.programs.length > 0 && !held.programs.some((p) => p.name === this.engine(s.rec.spec).harness);
+        // процесс Claude Code у сессии на аккаунте ChatGPT — не перевод: прежняя сборка вела такие сессии на Claude Code, нынешняя — на Codex.
+        // Обновление процесс не снимает: он идёт дальше на своём движке, Codex встанет с новым процессом по просьбе
+        const before = !!held && s.rec.spec.key === CHATGPT && held.programs.some((p) => p.name === this.engines.claude.harness);
+        if (before) s.keepOn(this.engines.claude);
+        const alien = !!held && !before && held.programs.length > 0 && !held.programs.some((p) => p.name === this.engine(s.rec.spec).harness);
         if (alien) await this.killOrphan(held, "процесс прежнего харнеса: разговор переведён на другой");
         const live = held && !alien;
         // сборка подменяет Host и посредника друг за другом: канал, открытый к уходящему посреднику, рвётся под сбором частей запуска —

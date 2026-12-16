@@ -6,7 +6,7 @@ import { responsesHeaders } from "./headers.ts";
 import { estimateTokens, toMetaRequest } from "./request.ts";
 import { runSearch, type Creds } from "./search.ts";
 import { MessageReducer, messageId, messageStart, replayItems, StreamTranslator } from "./stream.ts";
-import { send, textOf } from "../upstream.ts";
+import { AUTH_DOWN, send, textOf } from "../upstream.ts";
 
 type Json = Record<string, any>;
 
@@ -31,6 +31,8 @@ function mapUpstreamError(status: number, text: string, metaBody: Json, creds: C
   msg = String(msg || `HTTP ${status}`).slice(0, 2000);
   if (status === 400 && /context|too long|maximum.*tokens|token limit|exceeds/i.test(msg)) return anthropicError(400, "invalid_request_error", `prompt is too long: ${estimateTokens(metaBody)} tokens > ${creds.window ?? UNKNOWN_WINDOW} maximum (${who}: ${msg})`);
   if (status === 400 || status === 422) return anthropicError(400, "invalid_request_error", `${who} rejected the request: ${msg}`);
+  // сбой сервера входа провайдера — не отказ входу: программа модели повторяет вызов, как на перегрузку
+  if (status === 401 && creds.dialect === "chatgpt" && AUTH_DOWN.test(msg)) return anthropicError(529, "overloaded_error", msg);
   if (status === 401) return anthropicError(401, "authentication_error", `${who} API key rejected (${msg})`);
   if (status === 403) return anthropicError(403, "permission_error", msg);
   if (status === 404) return anthropicError(404, "not_found_error", msg);
@@ -121,7 +123,8 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
   if (ctx.droppedTools.length) gap(`инструменты без пары у ${creds.label}: ${ctx.droppedTools.join(", ")}`);
   // заголовки клиента Meta — только её диалекту; OpenAI Responses — ключ и вид потока
   const plain = { authorization: `Bearer ${creds.key}`, accept: "text/event-stream", "content-type": "application/json" };
-  const headers = creds.dialect === "meta" ? responsesHeaders(creds.key, creds.version, ctx.sessionId) : plain;
+  // бэкенд подписки ChatGPT читает кэш разговора только с заголовком session_id, равным ключу кэша тела (замер 18 нояб.: без него 0 токенов из 8413, с ним 8192)
+  const headers = creds.dialect === "meta" ? responsesHeaders(creds.key, creds.version, ctx.sessionId) : creds.dialect === "chatgpt" && typeof body.prompt_cache_key === "string" ? { ...plain, session_id: body.prompt_cache_key } : plain;
   const ac = new AbortController();
   const abort = () => ac.abort();
   signal.addEventListener("abort", abort);
