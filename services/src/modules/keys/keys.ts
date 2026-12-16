@@ -9,6 +9,7 @@ import { type Ctx, type Env, type Module, type Outside, changed, handle } from "
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
 import { event } from "../work/contract.ts";
+import { catalogBy } from "../workshop/contract.ts";
 
 const NAME = "keys";
 const SCHEMA = [
@@ -88,9 +89,12 @@ function agyLogin(name: string, value: string): { refresh: string; client: strin
   throw new Refusal("bad_input", `${name}: значение аккаунта Antigravity — вход agy { refresh_token, client_id, client_secret }: его записывает node tools/fleet/key-gemini.ts`);
 }
 
+/** Что нужно выходу к провайдеру: записи ключей, сеть, журнал и «после ответа» — строка истории о выходе. Есть и у запроса, и у работы вне запроса. */
+type Out = Pick<Ctx, "env" | "fleet" | "fetch" | "log" | "after">;
+
 /** Выход к провайдеру с токеном аккаунта. У аккаунта с прокси — через его прокси: провайдер видит аккаунт с одного адреса, того же, что у
  *  вызовов моделей; прокси не пустил — ошибка словами, напрямую запрос не повторяется. У аккаунта без прокси — напрямую. ms — предел на всё. */
-async function out(ctx: Ctx, who: { account?: string; what: "exchange" | "catalog" }, proxy: string | undefined, url: string, ask: { method?: string; headers?: Record<string, string>; body?: string }, ms: number): Promise<Response> {
+async function out(ctx: Out, who: { account?: string; what: "exchange" | "catalog" }, proxy: string | undefined, url: string, ask: { method?: string; headers?: Record<string, string>; body?: string }, ms: number): Promise<Response> {
   // строка истории флота на каждый выход аккаунта: каким путём ушёл запрос и чем кончился — по ней считается «мимо прокси — 0».
   // Пишется после ответа: ответ провайдера записи не ждёт — задержка базы истории обмен токена не срывает (новый токен уже выдан)
   const told = (end: { status: number } | { why: string }) => {
@@ -110,7 +114,7 @@ async function out(ctx: Ctx, who: { account?: string; what: "exchange" | "catalo
 }
 
 /** Обмен refresh-токена Google на токен доступа. Google отказал — bad_token его словами: вход умер. Сеть, срок и сбой сервера входа — upstream: вход цел. */
-async function exchangeGoogle(ctx: Ctx, name: string, login: { refresh: string; client?: string; secret?: string }, base: string | null, proxy?: string): Promise<Login> {
+async function exchangeGoogle(ctx: Out, name: string, login: { refresh: string; client?: string; secret?: string }, base: string | null, proxy?: string): Promise<Login> {
   let res: Response;
   try {
     res = await out(ctx, { account: name, what: "exchange" }, proxy, base ? `${base.replace(/\/+$/, "")}/token` : GOOGLE_TOKEN, {
@@ -145,7 +149,7 @@ async function saveLogin(d: Db, s: Stored, login: Login): Promise<Login> {
 
 /** Токен доступа аккаунта Antigravity: прежний, пока до его срока больше пяти минут; иначе обмен — и новый вход в запись.
  *  Машинам «ключи изменились» не рассылается: прежний токен работает до своего срока, каждая машина придёт по своему until. */
-async function googleToken(ctx: Ctx, s: Stored): Promise<Login> {
+async function googleToken(ctx: Out, s: Stored): Promise<Login> {
   let login = loginOf(s);
   if (Date.now() >= (login.until ?? 0) - GOOGLE_AHEAD_MS) {
     login = await saveLogin(db(ctx.env, ctx.fleet), s, await exchangeGoogle(ctx, s.name, login, s.base, egress(s).proxy));
@@ -155,7 +159,7 @@ async function googleToken(ctx: Ctx, s: Stored): Promise<Login> {
 
 type AgyModel = { displayName?: string; maxTokens?: number };
 /** Каталог Antigravity: модели агента — те, что agy показывает в своём списке, в его порядке. */
-async function agyCatalog(ctx: Ctx, s: Stored): Promise<{ models: Model[] } | { status: number; why: string }> {
+async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { status: number; why: string }> {
   const login = await googleToken(ctx, s);
   let res: Response;
   try {
@@ -192,7 +196,7 @@ function expiryOf(access: string): number | undefined {
 }
 
 /** Обмен refresh-токена на новый вход. OpenAI отказал — bad_token его словами: вход умер. Сеть, срок и сбой сервера входа — upstream: вход цел. */
-async function exchange(ctx: Ctx, name: string, refresh: string, base: string | null | undefined, proxy?: string): Promise<Login> {
+async function exchange(ctx: Out, name: string, refresh: string, base: string | null | undefined, proxy?: string): Promise<Login> {
   let res: Response;
   const own = ownGpt(base);
   try {
@@ -220,7 +224,7 @@ async function exchange(ctx: Ctx, name: string, refresh: string, base: string | 
 
 type Codex = { slug?: string; display_name?: string; context_window?: number; visibility?: string };
 /** Каталог аккаунта ChatGPT: модели, которые Codex показывает в списке. */
-async function chatgptCatalog(ctx: Ctx, name: string, base: string | null | undefined): Promise<{ models: Model[] }> {
+async function chatgptCatalog(ctx: Out, name: string, base: string | null | undefined): Promise<{ models: Model[] }> {
   let res: Response;
   const own = ownGpt(base);
   try {
@@ -429,7 +433,7 @@ function modelOf(m: Listed, key: Protocol, protocol: Protocol): Model {
 
 /** Один вопрос провайдеру о его каталоге. status — статус отказа: по нему каталог Claude идёт к следующему аккаунту.
  *  Ключ OpenAI-вида спрашивает список по-OpenAI — без заголовка версии Anthropic: провайдер с двумя API называет виды API своих моделей только в нём. */
-async function catalog(ctx: Ctx, base: string, headers: Record<string, string>, key: Protocol, account?: { name: string; proxy?: string }): Promise<{ models: Model[] } | { status: number; why: string }> {
+async function catalog(ctx: Out, base: string, headers: Record<string, string>, key: Protocol, account?: { name: string; proxy?: string }): Promise<{ models: Model[] } | { status: number; why: string }> {
   // адрес провайдера назван с версией API или без неё
   const root = base.replace(/\/+$/, "");
   let res: Response;
@@ -448,6 +452,50 @@ async function catalog(ctx: Ctx, base: string, headers: Record<string, string>, 
     return { status: res.status, why: "ответ провайдера — не JSON" };
   }
 }
+
+/** Каталог провайдера — его ответ на этот запрос. Каталог аккаунтов Claude и Antigravity — токеном первого включённого аккаунта этого вида, который провайдер принял;
+ *  каталог аккаунтов ChatGPT — файл открытого репо, токен ему не нужен. */
+async function catalogOf(ctx: Out, name: string): Promise<{ models: Model[] }> {
+  const d = db(ctx.env, ctx.fleet);
+  if (!isAccount(name)) {
+    const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, name);
+    const kind = s && kindOf(s.provider);
+    if (!s || kind) throw new Refusal("no_key", kind ? `${name} — аккаунт ${KIND_WORD[kind]}: его модели — в каталоге ${kind}` : `ключа ${name} нет`);
+    if (s.provider === DATABASE) throw new Refusal("no_key", `${name} — пароль базы, а не провайдер модели: моделей у него нет`);
+    const r = await catalog(ctx, s.base ?? ANTHROPIC, { "x-api-key": s.value, authorization: `Bearer ${s.value}` }, s.provider);
+    if ("status" in r) throw new Refusal("catalog_failed", `каталог ${name}: ${r.why}`);
+    return r;
+  }
+  const who = KIND_WORD[name];
+  const all = await d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, name);
+  if (!all.length) throw new Refusal("no_account", `аккаунтов ${who} у флота нет`);
+  // токеном выключенного аккаунта к провайдеру не ходит никто
+  const accounts = all.filter((a) => !isOff(a));
+  if (!accounts.length) throw new Refusal("no_account", `включённых аккаунтов ${who} у флота нет: все выключены`);
+  if (name === CHATGPT) return chatgptCatalog(ctx, name, accounts[0]!.base);
+  let why = "";
+  for (const a of accounts) {
+    const r = name === CLAUDE
+      ? await catalog(ctx, a.base ?? ANTHROPIC, { authorization: `Bearer ${a.value}`, "anthropic-beta": "oauth-2025-04-20" }, CLAUDE, { name: a.name, ...egress(a) })
+      // вход аккаунта умер — спросить следующим: отказ обмена — тот же «токен не принят»
+      : await agyCatalog(ctx, a).catch((e: unknown) => { if (e instanceof Refusal && e.word === "bad_token") return { status: 401, why: e.why ?? e.message }; throw e; });
+    if (!("status" in r)) return r;
+    why = `${a.name}: ${r.why}`;
+    // токен не принят — спросить следующим аккаунтом; остальное — отказ самого провайдера
+    if (r.status !== 401 && r.status !== 403) break;
+  }
+  throw new Refusal("catalog_failed", `каталог ${who}: ${why}`);
+}
+/** Каталог провайдера «Мастерской» — тот же ответ, что у запроса keys.models: по нему она ставит работникам роли последнюю модель её
+ *  семейства. Строки истории о выходе аккаунта дописываются до ответа: у работы вне запроса «после ответа» нет. Отказы — те же слова. */
+catalogBy(async (env, w, fleet, name) => {
+  const later: Promise<unknown>[] = [];
+  try {
+    return (await catalogOf({ env, fleet, fetch: w.fetch, log: w.log, after: (work) => void later.push(work) }, name)).models;
+  } finally {
+    await Promise.all(later);
+  }
+});
 
 export const keys: Module = {
   name: NAME,
@@ -727,38 +775,6 @@ export const keys: Module = {
       return { value: s.value, protocol: s.provider, ...extras(s), ...egress(s) };
     }),
 
-    /** Каталог провайдера — его ответ на этот запрос. Каталог аккаунтов Claude и Antigravity — токеном первого включённого аккаунта этого вида, который провайдер принял;
-     *  каталог аккаунтов ChatGPT — файл открытого репо, токен ему не нужен. */
-    handle(keysModels, async (i, ctx) => {
-      const d = db(ctx.env, ctx.fleet);
-      if (!isAccount(i.name)) {
-        const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
-        const kind = s && kindOf(s.provider);
-        if (!s || kind) throw new Refusal("no_key", kind ? `${i.name} — аккаунт ${KIND_WORD[kind]}: его модели — в каталоге ${kind}` : `ключа ${i.name} нет`);
-        if (s.provider === DATABASE) throw new Refusal("no_key", `${i.name} — пароль базы, а не провайдер модели: моделей у него нет`);
-        const r = await catalog(ctx, s.base ?? ANTHROPIC, { "x-api-key": s.value, authorization: `Bearer ${s.value}` }, s.provider);
-        if ("status" in r) throw new Refusal("catalog_failed", `каталог ${i.name}: ${r.why}`);
-        return r;
-      }
-      const who = KIND_WORD[i.name];
-      const all = await d.all<Stored>(`${SELECT} WHERE keys.provider = ? ORDER BY keys.name`, i.name);
-      if (!all.length) throw new Refusal("no_account", `аккаунтов ${who} у флота нет`);
-      // токеном выключенного аккаунта к провайдеру не ходит никто
-      const accounts = all.filter((a) => !isOff(a));
-      if (!accounts.length) throw new Refusal("no_account", `включённых аккаунтов ${who} у флота нет: все выключены`);
-      if (i.name === CHATGPT) return chatgptCatalog(ctx, i.name, accounts[0]!.base);
-      let why = "";
-      for (const a of accounts) {
-        const r = i.name === CLAUDE
-          ? await catalog(ctx, a.base ?? ANTHROPIC, { authorization: `Bearer ${a.value}`, "anthropic-beta": "oauth-2025-04-20" }, CLAUDE, { name: a.name, ...egress(a) })
-          // вход аккаунта умер — спросить следующим: отказ обмена — тот же «токен не принят»
-          : await agyCatalog(ctx, a).catch((e: unknown) => { if (e instanceof Refusal && e.word === "bad_token") return { status: 401, why: e.why ?? e.message }; throw e; });
-        if (!("status" in r)) return r;
-        why = `${a.name}: ${r.why}`;
-        // токен не принят — спросить следующим аккаунтом; остальное — отказ самого провайдера
-        if (r.status !== 401 && r.status !== 403) break;
-      }
-      throw new Refusal("catalog_failed", `каталог ${who}: ${why}`);
-    }),
+    handle(keysModels, (i, ctx) => catalogOf(ctx, i.name)),
   ],
 };

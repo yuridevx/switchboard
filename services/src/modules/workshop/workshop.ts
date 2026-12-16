@@ -28,7 +28,7 @@
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, CHECK_EARLY, type CheckDef, checkLink, checkRun, errFields, fill, HUMAN, kindOf, LINE_MAX, machineOf, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, pileOf, type Project, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, CHECK_EARLY, type CheckDef, checkLink, checkRun, errFields, fill, HUMAN, kindOf, latestModels, LINE_MAX, machineOf, type Model, modelFits, modelVersion, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, pileOf, type Project, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, workshopPause, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -463,12 +463,47 @@ export async function byLink(env: Env, w: Pick<Outside, "platform">, fleet: stri
 /** Кого будят: имя, позывной и строка сессии в картине флота — нет строки, значит сессии сейчас нет; at — её машина. Работник роли (role)
  *  несёт spec — документ роли: по нему машина откроет его или поднимет; taken — его позывной занят чужой сессией: работника нет и открыть
  *  его нельзя. У сессии проекта вне ролей spec нет: открыл её не проект, остановил и убрал человек — побудка её не открывает и не поднимает. */
-type Worker = { name: string; callsign: string; role?: string; at: string; spec?: Spec; row?: SessionRow; taken?: string };
-const workersOf = (project: string, role: string, r: RoleDef, sessions: SessionRow[]): Worker[] =>
-  roleSessions(role, r).map((callsign) => {
+type Worker = { name: string; callsign: string; role?: string; at: string; open?: Opening; row?: SessionRow; taken?: string };
+/** Чем открыть работников роли: её определение и точное имя её модели — оно спрашивается у каталога раз на проход, общее у работников роли. */
+type Opening = { r: RoleDef; model?: Promise<Exact> };
+const workersOf = (project: string, role: string, r: RoleDef, sessions: SessionRow[]): Worker[] => {
+  const open: Opening = { r };
+  return roleSessions(role, r).map((callsign) => {
     const row = sessions.find((s) => s.callsign === callsign), why = taken(project, sessions, callsign), name = sessionName(callsign);
-    return { name, callsign, role, at: r.at, spec: openSpec(name, project, r), ...(row && ours(project, row) ? { row } : {}), ...(why ? { taken: why } : {}) };
+    return { name, callsign, role, at: r.at, open, ...(row && ours(project, row) ? { row } : {}), ...(why ? { taken: why } : {}) };
   });
+};
+/** Каталог моделей провайдера даёт хозяин ключей флота: key — имя ключа или вид аккаунтов. Он зовёт «Мастерскую» сам (события ключей
+ *  идут проекту через неё), поэтому каталог — его слово ей, а не её импорт. Не назвал — у мастерской каталога нет: отказ словом. */
+export type Catalog = (env: Env, w: Outside, fleet: string, key: string) => Promise<Model[]>;
+let CATALOG: Catalog = async () => { throw new Refusal("no_catalog", "каталога моделей у служб нет"); };
+export const catalogBy = (run: Catalog): void => void (CATALOG = run);
+/** Каталоги провайдеров на один проход: каждый спрашивается раз. */
+type Catalogs = (key: string) => Promise<Model[]>;
+const catalogs = (env: Env, w: Outside, fleet: string): Catalogs => {
+  const got = new Map<string, Promise<Model[]>>();
+  return (key) => got.get(key) ?? got.set(key, CATALOG(env, w, fleet, key)).get(key)!;
+};
+/** Точное имя модели роли — оно встаёт в документ работника. Имя с числами версии — точное: роль держит эту версию, каталог не нужен.
+ *  Слова без чисел — семейство: его последняя модель по каталогу провайдера роли, правилом договора. why — точного имени нет: каталог не
+ *  ответил; bad — каталог ответил, а слова негодны: им не подошла ни одна модель или подошли модели разных семейств. */
+type Exact = { model: string } | { why: string; bad?: true };
+async function exact(r: Pick<RoleDef, "key" | "model">, catalog: Catalogs): Promise<Exact> {
+  if (modelVersion(r.model).length) return { model: r.model };
+  let list: Model[];
+  try {
+    list = await catalog(r.key);
+  } catch (e) {
+    if (!(e instanceof Refusal)) throw e;
+    return { why: `каталог ${r.key} не ответил — ${e.why ?? e.message}` };
+  }
+  // имя модели без чисел версии называют целиком: оно выигрывает у слов
+  const named = list.filter((m) => m.id === r.model);
+  const found = latestModels((named.length ? named : list.filter((m) => modelFits(r.model, m.id))).map((m) => ({ key: r.key, model: m.id })));
+  if (found.length === 1) return { model: found[0]!.model };
+  if (!found.length) return { why: `словам «${r.model}» в каталоге ${r.key} не подошла ни одна модель`, bad: true };
+  return { why: `словам «${r.model}» в каталоге ${r.key} подошли модели разных семейств: ${found.map((o) => o.model).join(", ")} — уточните слова`, bad: true };
+}
 /** Сессия проекта, которую будят по имени, — держатель тикета или просившая разбудить: работник своей роли либо сессия вне ролей.
  *  Различие между ними — чем открыть и что в сводке — живёт здесь и в сводке; чужая сессия и сессия без проекта — undefined. */
 function workerOf(project: string, def: WorkshopDef, sessions: SessionRow[], row: SessionRow | undefined): Worker | undefined {
@@ -744,7 +779,15 @@ async function wake(env: Env, w: Outside, fleet: string, project: string, me: Wo
   // пауза сверяется у самой отправки: такт, раздача после снятия и проход, начатые до паузы, побудок на паузе не доделывают — заявка
   // возвращается, ждущие строки остаются ждать, новое остаётся новым
   if (await paused(env, fleet, project)) return void (await db(env, fleet, project).batch([back])), PAUSED;
-  const r = me.taken ? { ok: false as const, why: me.taken } : await ask(w, fleet, trace, WORKSHOP, { type: "role.wake", to: me.at, name: me.name, ...(me.spec ? { spec: me.spec } : {}), text: lines.join("\n") });
+  // документ роли — с точным именем её модели: по нему машина откроет работника, а живого переведёт на эту модель. Точного имени нет —
+  // побудка уходит без документа: живой работник будится как есть, причина — в журнале
+  let spec: Spec | undefined;
+  if (me.open && !me.taken) {
+    const x = await (me.open.model ??= exact(me.open.r, catalogs(env, w, fleet)));
+    if ("model" in x) spec = openSpec(me.name, project, { ...me.open.r, model: x.model });
+    else w.log.warn("побудка без документа роли: точного имени её модели нет", { module: NAME, fleet, project, role: me.role, callsign: me.callsign, why: x.why });
+  }
+  const r = me.taken ? { ok: false as const, why: me.taken } : await ask(w, fleet, trace, WORKSHOP, { type: "role.wake", to: me.at, name: me.name, ...(spec ? { spec } : {}), text: lines.join("\n") });
   if (!r.ok) {
     await db(env, fleet, project).batch([back]);
     w.log.warn("сессия не разбужена", { module: NAME, fleet, project, role: me.role, callsign: me.callsign, why: r.why });
@@ -1175,6 +1218,12 @@ export const workshop: Module = {
       const open = Object.fromEntries((await d.all<{ board: string; c: number }>("SELECT board, count(*) AS c FROM tickets WHERE state <> 'closed' GROUP BY board")).map((r) => [r.board, r.c]));
       const machines = new Map((await within(ctx.platform.machines(ctx.fleet), CALL_MS, "платформа не назвала машины")).map((m) => [m.name, canReach(ctx.who, m.name)]));
       const def = check(got.text, project, open, { repos, machines, members });
+      // модель роли словами семейства — в точное имя по каталогу её провайдера: каталог спрашивается раз. Слова негодны — определение
+      // не принято; каталог не ответил — определение принято, работника откроет его первая побудка
+      const catalog = catalogs(ctx.env, outside(ctx), ctx.fleet);
+      const exacts = new Map(await Promise.all(Object.entries(def.roles).map(async ([name, r]) => [name, await exact(r, catalog)] as const)));
+      const bad = [...exacts].flatMap(([name, x]) => ("bad" in x ? [`roles.${name}.model: ${x.why}`] : []));
+      if (bad.length) throw new Refusal("bad_workshop", bad.join("; "));
       for (const run of APPLYING) await run(ctx, project, def, { repo: from.repo, folder: piece?.folder ?? "", commit: got.commit });
       // прежнее определение прежней формы считается отсутствующим: останавливать по нему некого
       const was = await saved(ctx.env, ctx.fleet, project).catch((e: unknown) => {
@@ -1210,11 +1259,13 @@ export const workshop: Module = {
       }
       if (left.size)
         await release(ctx.env, outside(ctx), ctx.fleet, project, (await d.all<Omit<Gone, "text">>("SELECT n, board, holder, rev, urgent FROM tickets WHERE state = 'taken'")).flatMap((t) => (left.has(t.holder!) ? [{ ...t, text: left.get(t.holder!)! }] : [])), ctx.trace);
-      for (const { callsign, r } of want) {
+      for (const { callsign, role, r } of want) {
         if (have.has(callsign)) continue;
         const why = taken(project, sessions, callsign);
         if (why) { failed.push({ worker: callsign, why }); continue; }
-        const got = await toMachine({ type: "session.open", to: r.at, mkdir: true, spec: openSpec(sessionName(callsign), project, r) });
+        const x = exacts.get(role)!;
+        if (!("model" in x)) { failed.push({ worker: callsign, why: x.why }); continue; }
+        const got = await toMachine({ type: "session.open", to: r.at, mkdir: true, spec: openSpec(sessionName(callsign), project, { ...r, model: x.model }) });
         if (got.ok) opened.push(callsign);
         else failed.push({ worker: callsign, why: got.why });
       }

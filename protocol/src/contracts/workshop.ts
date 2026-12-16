@@ -30,7 +30,9 @@ export const WakeWork = z.strictObject({ when: z.enum(["doc", "site"]), kinds: z
 export const WakeDef = z.strictObject({ every: Term.optional(), numbers: z.array(Name).optional(), pr: z.boolean().optional(), hook: Name.optional(), work: z.array(WakeWork).optional() });
 /** Роль: слово для людей, обязанности словами, доски, которые она смотрит, будильники и число работников (нет — один); чем открыть её
  *  работников — машина, папка, ключ аккаунтов, модель, кусочки и теги памяти — общей формой с постом фабрики.
- *  memory общей формы — работники роли на памяти проекта вместо кусочков. */
+ *  memory общей формы — работники роли на памяти проекта вместо кусочков.
+ *  model — слова семейства без чисел версии (opus, gpt astra): работники держатся на последней его модели по каталогу провайдера роли;
+ *  точное имя с версией держит эту версию. */
 export const RoleDef = Opener.extend({
   title: z.string().min(1), duties: z.string().min(1), boards: z.array(Name).default([]), wake: WakeDef.optional(),
   size: z.number().int().min(1).optional(),
