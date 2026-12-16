@@ -92,6 +92,24 @@ describe("ключи флота: выход с токеном аккаунта �
     expect(JSON.stringify(rows)).not.toMatch(/wrong-pass|box-proxy-secret/);
   });
 
+  // чьё: совет о выкладке prod42 (16 дек.), стоп — обмен токена не ждёт запись строки истории: провайдер новый токен уже выдал
+  it("база истории молчит: обмен токена кончен и вход записан, не дожидаясь строки о выходе аккаунта", async () => {
+    const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
+    let release!: () => void, lines = 0;
+    const held = new Promise<void>((r) => (release = r));
+    s.state.net = async (url) => {
+      if (url.startsWith("https://ch.example")) return lines++, await held, new Response("");
+      return url === `${d.provider}/token` ? Response.json({ access_token: "g-direct", expires_in: 3599 }) : new Response("нет", { status: 404 });
+    };
+    // запрос записи аккаунта не кончен, пока идёт работа после ответа, — а вход уже в записи: его видит соседний запрос
+    const asked = s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: d.provider });
+    let saved = false;
+    for (let i = 0; i < 50 && !saved; i++) saved = ((await s.ask("keys.list", {}, "kanya1")).result as { keys: Array<{ name: string }> }).keys.some((k) => k.name === GEM);
+    expect([saved, lines]).toEqual([true, 1]);
+    release();
+    expect(await asked).toMatchObject({ ok: true });
+  });
+
   it("аккаунт без прокси ходит напрямую, как раньше: запрос службы виден стенду, через прокси — 0", async () => {
     const s = stand();
     s.state.net = (url) => (url === `${d.provider}/v1/models?limit=1000` ? Response.json({ data: [{ id: "claude-direct" }] }) : new Response("нет", { status: 404 }));
