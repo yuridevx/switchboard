@@ -129,7 +129,7 @@ const sdkAnswer = (r: PermissionResult): unknown =>
   r.behavior === "allow" ? r : { behavior: "deny", message: "cancelled" in r ? "cancelled" : "by" in r ? (r.why ? `${REFUSAL} Reason: ${r.why}` : REFUSAL) : r.message };
 
 /** Память движка между кусками вывода: память переводчика и отказы человека, ждущие записи результата. v — номер формы. */
-type Kept = { v: 1; t: Translated; denied: Array<[string, { why?: string }]> };
+type Kept = { v: 1; t: Translated; denied: Array<[string, { why?: string }]>; /** сводка сжатия от хука, ещё не вставшая в отметку */ summary?: string };
 const EMPTY: Translated = { v: 1, held: [], kinds: [], compacted: null, refused: null };
 
 /** Переводчик одного процесса сессии. sent — номера сообщений, которые ядро само положило во ввод: их запись ведёт ядро. now — часы машины.
@@ -249,7 +249,8 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
     canUseTool: decide,
     onElicitation: o.elicit,
     // сводку сжатия поток SDK не несёт: её отдаёт хук «после сжатия» — он приходит раньше итога хода сжатия
-    hooks: { ...hooksOf(o.points), PostCompact: [{ hooks: [async (i: { compact_summary?: unknown }) => (typeof i?.compact_summary === "string" && compacted(i.compact_summary), {})] }] },
+    // сжатие субагента (у события его номер) — не сжатие разговора сессии; хуки точек модулей на том же событии остаются
+    hooks: ((h) => ({ ...h, PostCompact: [...(h.PostCompact ?? []), { hooks: [async (i: { compact_summary?: unknown; agent_id?: unknown }) => (typeof i?.compact_summary === "string" && !i.agent_id && compacted(i.compact_summary), {})] }] }))(hooksOf(o.points)),
   };
 }
 
@@ -292,13 +293,18 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
       }, foreign ? undefined : kept?.t);
       /** память движка между кусками, как её в последний раз отдали хранить */
       let deniedStored = JSON.stringify([...denied]);
+      /** сводка последнего сжатия от хука «после сжатия»: её берёт отметка сжатия; хранится с памятью движка — подмена Host между хуком
+       *  и отметкой её не теряет */
+      let summary = foreign ? "" : (kept?.summary ?? "");
+      let summaryStored = summary;
       let translated: Translated | null = foreign ? null : (kept?.t ?? null);
       const keep = (): Kept | null | undefined => {
         const now = t.keep(), no = JSON.stringify([...denied]);
-        if (now === undefined && no === deniedStored) return undefined;
+        if (now === undefined && no === deniedStored && summary === summaryStored) return undefined;
         if (now !== undefined) translated = now;
         deniedStored = no;
-        return translated || denied.size ? { v: 1, t: translated ?? EMPTY, denied: [...denied] } : null;
+        summaryStored = summary;
+        return translated || denied.size || summary ? { v: 1, t: translated ?? EMPTY, denied: [...denied], ...(summary ? { summary } : {}) } : null;
       };
       /** свой разговор процесса: харнес может начать его заново */
       let current = o.id;
@@ -369,9 +375,12 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         asks.delete(ask);
         o.answer(unit, seq);
       };
-      /** сводка последнего сжатия от хука «после сжатия»: её берёт отметка сжатия */
-      let summary = "";
-      const q = sdk.query({ prompt: said(o.input), options: { ...queryOptions(o, sdk.bin, decide, (text) => (summary = summaryText(text))), ...launchOptions(o), spawnClaudeCodeProcess: (p: Parameters<StartOpts["hold"]>[0]) => {
+      const q = sdk.query({ prompt: said(o.input), options: { ...queryOptions(o, sdk.bin, decide, (text) => {
+        summary = summaryText(text);
+        // хук приходит мимо сообщений SDK: память движка со сводкой уходит ядру своим куском — подмена Host до отметки её не теряет
+        const kept = keep();
+        if (kept !== undefined) emit({ keep: kept });
+      }), ...launchOptions(o), spawnClaudeCodeProcess: (p: Parameters<StartOpts["hold"]>[0]) => {
         const hold = o.hold(p);
         hold.onUnit = tap;
         hold.gate = gate;
@@ -388,12 +397,14 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         if (m.type === "system" && m.subtype === "init" && m.session_id && m.session_id !== current) {
           // очистка: харнес начал свой разговор заново
           current = m.session_id;
+          summary = "";
           Object.assign(out, { conversation: current, cleared: true });
         }
         // то же событием самого SDK: о разговоре, который уже известен, второй раз не говорим
         if (m.type === "conversation_reset" && typeof m.new_conversation_id === "string") {
           if (m.new_conversation_id === current) return null;
           current = m.new_conversation_id;
+          summary = "";
           out.conversation = current;
         }
         // после отката разговор пошёл дальше: новая ветка — последняя

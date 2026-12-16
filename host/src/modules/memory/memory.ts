@@ -278,9 +278,11 @@ export function make(o: { /** адрес репозитория для git; те
   const answer = (s: SessionApi, text: string) => void host.call(message, { to: s.callsign, text }).catch(warn(s, "ответ о записи памяти не дошёл автору"));
 
   /** Пишет ли модель сессии память: список — строки-семейства словаря её проекта; сессия без проекта — список флота из договора.
-   *  Словарь не ответил в предел. strict — открытие новой сессии: отказ, сказать «читаешь» наугад на весь разговор нельзя. Сессия, которая
+   *  Словарь не ответил в предел. strict — первое открытие сессии: отказ, сказать «читаешь» наугад на весь разговор нельзя. Сессия, которая
    *  уже говорила (новый процесс, сжатие, очистка, смена тегов), без памяти не остаётся и не падает: ей сказано «читаешь», причина в журнале —
    *  запись при этом судит судья по словарю в момент записи. */
+  /** Обещание, которое ждут позже: отказ до этого не считается необработанным. */
+  const quietly = <T>(p: Promise<T>): Promise<T> => (p.catch(() => {}), p);
   const writes = async (s: SessionApi, strict: boolean): Promise<boolean> => {
     if (!s.spec.project) return writesMemory(undefined, s.spec.model);
     try {
@@ -594,9 +596,11 @@ export function make(o: { /** адрес репозитория для git; те
       const made = !existsSync(dir), from = host.clock.now(), cost: Cost = { git: 0 }, took: Record<string, number> = {};
       const p = await placeOf(s.spec.project);
       try {
+        // словарь — вне очереди репозитория и рядом с подготовкой копии: предел вклада у них общий. Отказ — только первому открытию сессии
+        // (запуска у неё ещё не было): существующую, даже без единого хода, молчание служб не роняет
+        const asked = quietly(writes(s, !s.info.launch));
         const given = await prepare(s, p, signal, cost, took);
-        // словарь — вне очереди репозитория; отказ — только сессии, которая ещё не говорила: существующую молчание служб не роняет
-        const can = await writes(s, !s.info.seq);
+        const can = await asked;
         const read = host.clock.now();
         const w = await inLine(given.repo, () => whole(s, given, can, signal, cost));
         took.read = host.clock.now() - read;

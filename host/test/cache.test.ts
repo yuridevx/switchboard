@@ -106,6 +106,33 @@ describe("сводка сжатия в записях разговора", () =>
     expect(asked).toEqual([]);
   });
 
+  // чьё: совет prod46 (16 дек.), круг 3 — находки Neon, Fable, Astra: сводка не переживала подмену Host, не сбрасывалась очисткой, бралась у субагента
+  it("хук отдал сводку, Host подменён до отметки: новый Host кладёт её в отметку — сводка хранится с памятью движка", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    await proc.point("PostCompact", { trigger: "manual", compact_summary: "Summary:\nсводка до подмены" });
+    await proc.settle();
+    const { home, holders } = st;
+    await st.kernel.shutdown("подмена");
+    st = await stand({ home, holders, modules: [chat()] });
+    await until(() => st!.kernel.sessions.get(CS)?.state === "idle", "подключение к процессу");
+    await st.turn(CS, [boundary], "");
+    expect(marks()).toEqual([expect.objectContaining({ text: "сводка до подмены" })]);
+  });
+
+  it("сжатие субагента и сводка до очистки разговора в отметку не идут", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc } = await st.open("site");
+    // сжатие субагента — не сжатие разговора сессии
+    await proc.point("PostCompact", { trigger: "auto", agent_id: "agent-1", compact_summary: "Summary:\nсводка субагента" });
+    await st.turn(CS, [boundary], "");
+    // сводка пришла, а разговор начат заново: отметке нового разговора она чужая
+    await proc.point("PostCompact", { trigger: "manual", compact_summary: "Summary:\nсводка прежнего разговора" });
+    proc.send({ type: "system", subtype: "init", session_id: "11111111-2222-4333-8444-555555555555", model: "m" });
+    await st.turn(CS, [{ ...boundary, uuid: "b2" }], "");
+    expect(marks().map((m) => (m as { text?: string }).text)).toEqual([undefined, undefined]);
+  });
+
   // чьё: устав — «система ловит, агент чинит»: сводки нет — отметка идёт как есть, причина в журнале
   it("хук сводку не отдал: отметка без текста, причина — строкой журнала о сессии", async () => {
     st = await stand({ modules: [chat()] });
