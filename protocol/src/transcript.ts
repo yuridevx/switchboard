@@ -41,7 +41,7 @@ export function transcript(records: TalkRecord[], max = HISTORY_MAX): string {
   }
   // длиннее предела — остаётся конец: последние записи целиком, сколько влезает; модель знает, что начала нет
   let size = 0, keep = lines.length;
-  if (lines.reduce((n, l) => n + l.length + 1, 0) <= max) return lines.join("\n");
+  if (lines.reduce((n, l) => n + l.length + 1, -1) <= max) return lines.join("\n");
   const room = max - NOTE_MAX;
   while (keep > 0 && size + lines[keep - 1]!.length + 1 <= room) size += lines[--keep]!.length + 1;
   // последняя запись одна длиннее предела — её конец, и строка говорит, что запись обрезана

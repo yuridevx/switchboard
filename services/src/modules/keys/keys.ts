@@ -560,7 +560,8 @@ export const keys: Module = {
       // тариф — своей записью: её же зовёт план подписок
       if (i.tier !== undefined) await setTier(ctx.env, ctx.fleet, ctx, i.name, i.tier);
       // история не ответила — режим всё равно сменён
-      if (turns.length) await line(ctx.env, ctx.fetch, ctx.fleet, turns).catch((e: unknown) => ctx.log.warn("строка истории о канале аккаунта не записалась", { module: NAME, account: i.name, ...errFields(e) }));
+      // строка истории — работой после ответа: запись аккаунта базу истории не ждёт
+      if (turns.length) ctx.after(line(ctx.env, ctx.fetch, ctx.fleet, turns).catch((e: unknown) => ctx.log.warn("строка истории о канале аккаунта не записалась", { module: NAME, account: i.name, ...errFields(e) })));
       return {};
     }),
 
@@ -697,8 +698,9 @@ export const keys: Module = {
       // история лимитов: число окна сменилось — строка; пишет одна служба, а не каждая машина, поэтому строка на смену одна
       const news = limits.filter((l) => { const w = was.find((x) => x.win === l.name); return !w || (l.at >= w.at && (w.used !== l.used || (w.resets ?? 0) !== (l.resets ?? 0) || !!w.over !== !!l.over)); });
       if (news.length) {
-        await line(ctx.env, ctx.fetch, ctx.fleet, news.map((l) => ({ file: NAME, msg: "account.limits", account: i.name, kind: l.name, text: `${resourceLabel(i.name)}: ${LIMIT_WORD[l.name] ?? l.name} ${Math.round(l.used * 100)} %`, data: { used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at, ...(l.over ? { over: true } : {}) } })))
-          .catch((e: unknown) => ctx.log.warn("строка истории лимитов не записалась", { module: NAME, account: i.name, ...errFields(e) }));
+        // строка истории — работой после ответа: отчёт лимитов от машины базу истории не ждёт
+        ctx.after(line(ctx.env, ctx.fetch, ctx.fleet, news.map((l) => ({ file: NAME, msg: "account.limits", account: i.name, kind: l.name, text: `${resourceLabel(i.name)}: ${LIMIT_WORD[l.name] ?? l.name} ${Math.round(l.used * 100)} %`, data: { used: l.used, ...(l.resets ? { resets: l.resets } : {}), at: l.at, ...(l.over ? { over: true } : {}) } })))
+          .catch((e: unknown) => ctx.log.warn("строка истории лимитов не записалась", { module: NAME, account: i.name, ...errFields(e) })));
       }
       if (died) {
         const why = `${i.name}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; ${i.dead!.why ? `провайдер: «${i.dead!.why}»` : `замените ${s.provider === CLAUDE ? "токен" : "вход"} во «Флоте»`}`;

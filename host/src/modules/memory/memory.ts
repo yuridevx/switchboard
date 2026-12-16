@@ -329,7 +329,7 @@ export function make(o: { /** адрес репозитория для git; те
     const set = (p: Partial<Given>) => s.store<Given>().update((cur) => cur && { ...cur, ...p });
     // копия свелась с веткой: что ветка прошла без этой сессии, она получает разницей; свой коммит — нет
     // правка посреди записи: коммит ждёт в копии — следующая запись несёт его в ветку вместе с новой правкой
-    if (r.state === "waits") return void set({ held: "race" });
+    if (r.state === "waits") return void (host.log.info("memory", { callsign: s.callsign, why: "write", state: r.state, git, ms: host.clock.now() - t0 }), set({ held: "race" }));
     if (r.state !== "conflict" && r.base) await advance(s, c, r.base, r.state === "sent" ? r.commit : r.base);
     if (r.state === "clean") {
       if (r.base) set({ held: undefined, torn: undefined });

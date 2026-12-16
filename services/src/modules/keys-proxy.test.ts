@@ -110,6 +110,22 @@ describe("ключи флота: выход с токеном аккаунта �
     expect(await asked).toMatchObject({ ok: true });
   });
 
+  // чьё: слово ведущей 16 дек. по находке 6 совета prod42 — отчёт лимитов от машины и запись аккаунта не ждут запись истории
+  it("база истории молчит: на отчёт лимитов от машины вход отвечает, не дожидаясь строки истории", async () => {
+    const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
+    let release!: () => void, lines = 0;
+    const held = new Promise<void>((r) => (release = r));
+    s.state.net = async (url) => (url.startsWith("https://ch.example") ? (lines++, await held, new Response("")) : new Response("нет", { status: 404 }));
+    expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test" })).toMatchObject({ ok: true });
+    const T = Date.now();
+    const asked = s.ask("keys.limits", { name: CLA, limits: [{ name: "seven_day", used: 0.4, resets: T + 3 * 86_400_000, at: T }] }, "klaptop");
+    // ответ машине готов, пока запись строки истории ещё держится: соседние запросы идут, а вход уже ответил на отчёт
+    for (let i = 0; i < 50 && !s.seen.answered.includes("keys.limits"); i++) await s.ask("keys.list", {}, "kanya1");
+    expect([s.seen.answered.includes("keys.limits"), lines]).toEqual([true, 1]);
+    release();
+    expect(await asked).toMatchObject({ ok: true });
+  });
+
   it("аккаунт без прокси ходит напрямую, как раньше: запрос службы виден стенду, через прокси — 0", async () => {
     const s = stand();
     s.state.net = (url) => (url === `${d.provider}/v1/models?limit=1000` ? Response.json({ data: [{ id: "claude-direct" }] }) : new Response("нет", { status: 404 }));

@@ -528,6 +528,8 @@ export class Session {
         // готовность — после приветствия держателя: по нему судится очередь ввода. Движок, которому при подключении к живому процессу
         // ждать нечего, называет себя готовым раньше, чем держатель ответил; держатель вышел — запуск кончит его выход
         if (run.held) await Promise.race([run.held.hello, run.held.exited]);
+        // держатель вышел, не поприветствовав: готовности нет — запуск кончит событие его выхода
+        if (run.held && !run.held.greet) return;
         // процесс пережил подмену Host на том же движке: набор серверов инструментов — как у нового Host; очередь это не держит
         if (kind === "attach" && rec.sdk === k.version && this.run === run && !run.closing) await this.fit(run, parts.launch.servers);
         this.post({ t: "ready", n });

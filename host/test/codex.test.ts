@@ -643,7 +643,7 @@ describe("движок Codex: действия над разговором", () 
     await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "compact") && row().state === "idle", "отметка сжатия, сессия свободна");
     expect(cx.of("thread/compact/start")).toEqual([{ threadId: cx.sid }]);
     const after = st!.talk().slice(before);
-    expect(after.filter((r) => r.kind === "mark" && r.what === "compact")).toMatchObject([{ size: 40_002 }]);
+    expect(after.filter((r) => r.kind === "mark" && r.what === "compact")).toEqual([expect.not.objectContaining({ size: expect.anything() })]);
     expect([after.filter((r) => r.kind === "out").length, after.at(-1)]).toMatchObject([0, { kind: "end", stop: "done" }]);
     expect(cx.turns).toHaveLength(1);
     cx.noCompact = true;
