@@ -1,0 +1,488 @@
+// Движок Codex: официальный агент OpenAI в режиме сервера приложения (`codex app-server` — JSON-RPC строками по stdio).
+// Единственное место Host, которое знает запросы и уведомления app-server и запуск Codex: события процесса → шаги для ядра (engine.ts).
+// Программу флот не меняет: закреплённая версия, проверка обновлений выключена, папка данных (CODEX_HOME) — одна на Host, внутри его папки.
+// Вызовы модели Codex шлёт посреднику машины: адреса двери с номером сессии — ключами запуска процесса (в них нет секрета). Вход у сессий
+// Codex общий: запись-заглушка входа в папке данных, её секрет даёт посредник, настоящий токен подписки ставит он же.
+// Серверы инструментов с их заголовками и доверие хукам идут параметром config запросов thread/start и thread/resume — вводом процесса,
+// не строкой запуска (проба 16 дек. 2026, Codex 0.177.4: адрес бэкенда ChatGPT из config треда запросы процесса не уводит — он нужен
+// процессу; с обоими адресами ключами запуска прямых соединений с chatgpt.com нет).
+// Точки хода модулей Codex даёт своими хуками-командами (hooks.json папки данных): команда шлёт событие в дверь событий Host. События и
+// ответы — формы хуков Claude Code: UserPromptSubmit — fresh и turn, PreToolUse — before, PostToolUse — after, Stop — end.
+// Ввод посреди хода — запросом turn/steer: Codex берёт его на границе шага.
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
+import { AGY_HOOK, CODEX, CODEX_ENTRY, CODEX_VERSION, codexStub, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { hookScript, put } from "./agy.ts";
+import type { HookDoor } from "./door.ts";
+import { formed, Unable, type Able, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { connect } from "./rpc.ts";
+import type { Line } from "./troubles.ts";
+
+/** bin — файл codex закреплённой версии на машине (нет — запуск отказывает словом); dir — папка данных Codex внутри папки Host: память
+ *  разговоров, общие настройки, хуки и запись-заглушка входа. */
+export type CodexOpts = { bin: () => string | undefined; dir: string; /** дверь событий хуков Host: её держит ядро */ door: HookDoor };
+
+/** События Codex, на которые встают точки хода, и предел хука, секунды. */
+const HOOK_EVENTS = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"], HOOK_S = 60;
+const HOOK_KEY = "fleet-hook.key", HOOK_PATH = "/codex/hook";
+/** Общие настройки папки данных: обновления, аналитика и то, что ходит к бэкенду ChatGPT мимо вызовов модели, выключены. Сессионного
+ *  здесь нет: папка одна на все сессии Codex машины. */
+const CONFIG = `check_for_update_on_startup = false
+
+[analytics]
+enabled = false
+
+[features]
+apps = false
+plugins = false
+recommended_plugins = false
+remote_models = false
+`;
+
+/** Настройки и хуки папки данных: door — адрес двери событий Host. Команда хука называет Node нынешнего Host. */
+function writeHome(dir: string, door: string): void {
+  mkdirSync(dir, { recursive: true });
+  const script = join(dir, "fleet-hook.mjs");
+  put(script, hookScript(HOOK_S * 1000 - 2_000));
+  put(join(dir, "config.toml"), CONFIG);
+  const one = [{ hooks: [{ type: "command", command: `"${process.execPath}" "${script}" ${door}`, timeout: HOOK_S }] }];
+  put(join(dir, "hooks.json"), JSON.stringify({ hooks: Object.fromEntries(HOOK_EVENTS.map((e) => [e, one])) }, null, 1));
+}
+
+/** Запись входа для процесса Codex — вид входа ChatGPT с токеном-заглушкой: в его третьей части секрет, с которым посредник машины пускает
+ *  общий вход Codex; настоящий токен подписки ставит посредник. Срок токена далёкий, а час обновления — нынешний: сам Codex вход не
+ *  обновляет (проба 15 дек. 2026, Codex 0.177.4). */
+function loginOf(secret: string, now: number): string {
+  const claims = { email: "fleet@stub.invalid", exp: Math.floor(now / 1000) + 10 * 365 * 86_400, "https://api.openai.com/profile": { email: "fleet@stub.invalid" }, "https://api.openai.com/auth": { chatgpt_plan_type: "pro", chatgpt_user_id: "fleet", chatgpt_account_id: "fleet" } };
+  return JSON.stringify({ auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: { id_token: codexStub(secret, claims), access_token: codexStub(secret, { ...claims, sub: "fleet" }), refresh_token: "stub", account_id: "fleet" }, last_refresh: new Date(now).toISOString() });
+}
+
+/** Серверы инструментов в форме настроек Codex: по HTTP — адрес и заголовки; по stdio — команда. */
+function serversOf(servers: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(servers).flatMap(([name, v]): [string, unknown][] => {
+    const s = v as { url?: string; headers?: Record<string, string>; command?: string; args?: string[]; env?: Record<string, string> };
+    if (s.url) return [[name, { url: s.url, ...(s.headers ? { http_headers: s.headers } : {}) }]];
+    if (s.command) return [[name, { command: s.command, args: s.args ?? [], ...(s.env ? { env: s.env } : {}) }]];
+    return [];
+  }));
+}
+/** Ввод сессии блоками Codex: текст и картинки; остальное он не принимает. */
+function inputOf(content: unknown): unknown[] {
+  if (typeof content === "string") return content ? [{ type: "text", text: content }] : [];
+  return (Array.isArray(content) ? content : []).flatMap((b: { type?: string; text?: string; source?: { data?: string; media_type?: string } }): unknown[] =>
+    b?.type === "text" && typeof b.text === "string" ? [{ type: "text", text: b.text }]
+    : b?.type === "image" && b.source?.data ? [{ type: "image", url: `data:${b.source.media_type ?? "image/png"};base64,${b.source.data}` }]
+    : []);
+}
+
+/** Элемент хода Codex, который есть вызов инструмента: имя у харнеса, род действия и вход в общих полях рода. */
+type Item = Record<string, any>;
+function callOf(it: Item): { tool: string; kind: Action; input: Record<string, unknown> } | undefined {
+  if (it.type === "commandExecution") return { tool: "Bash", kind: "command", input: { command: String(it.command ?? "") } };
+  if (it.type === "fileChange") {
+    const changes = (it.changes ?? []) as Array<{ path?: string; diff?: string }>;
+    return { tool: "apply_patch", kind: "edit", input: changes.length === 1 ? { path: changes[0]!.path, content: changes[0]!.diff } : { changes } };
+  }
+  if (it.type === "mcpToolCall") return { tool: `mcp__${it.server}__${it.tool}`, kind: "other", input: (it.arguments ?? {}) as Record<string, unknown> };
+  if (it.type === "webSearch") return { tool: "web_search", kind: "search", input: { query: String(it.query ?? "") } };
+  if (it.type === "dynamicToolCall" || it.type === "collabAgentToolCall" || it.type === "imageGeneration" || it.type === "imageView") return { tool: String(it.tool ?? it.type), kind: "other", input: (it.arguments ?? {}) as Record<string, unknown> };
+  return undefined;
+}
+/** Текст итога вызова. */
+function outputOf(it: Item): string {
+  if (typeof it.aggregatedOutput === "string") return it.aggregatedOutput;
+  if (it.error?.message) return String(it.error.message);
+  const text = ((it.result?.content ?? it.contentItems ?? []) as Array<{ text?: string }>).map((c) => c?.text ?? "").filter(Boolean).join("\n");
+  return text || (it.type === "fileChange" ? ((it.changes ?? []) as Array<{ path?: string }>).map((c) => c.path).join("\n") : "");
+}
+/** Вызов не удался: статус элемента или код выхода команды. */
+const failed = (it: Item) => it.status === "failed" || it.status === "declined" || (typeof it.exitCode === "number" && it.exitCode !== 0) || it.success === false || !!it.error;
+/** Род действия по имени инструмента в событии хука; остальные — «прочее». */
+const TOOL_KINDS: Record<string, Action> = { Bash: "command", apply_patch: "edit" };
+
+/** Чем кончился ход — по статусу хода Codex. */
+const STOPS: Record<string, "done" | "interrupted" | "error"> = { completed: "done", interrupted: "interrupted", failed: "error" };
+
+/** Что умеет этот движок Codex: ход, прерывание, смена модели. Остальные действия над разговором — следующий кусок дизайна паритета. */
+const no = (what: string) => `движок Codex пока не умеет ${what}`;
+const ABLE: Able = {
+  acts: {
+    interrupt: true, compact: no("compact"), clear: no("clear"), reload: no("reload"), restart: "перезапуск ведёт ядро Host", restoreFiles: no("restoreFiles"),
+    mcpToggle: no("mcpToggle"), mcpReconnect: no("mcpReconnect"), tasks: no("tasks"), taskStop: no("taskStop"), contextUsage: no("contextUsage"),
+    mcpStatus: no("mcpStatus"), permissionRules: no("permissionRules"), hooks: no("hooks"), agents: no("agents"), commands: no("commands"),
+    status: no("status"), taskOutput: no("taskOutput"), sideQuestion: no("sideQuestion"), mcpAuthenticate: no("mcpAuthenticate"),
+  },
+  tunes: { mode: true, effort: no("настройку effort"), fast: "у Codex нет настройки fast", style: "у Codex нет настройки style", thinking: no("настройку thinking") },
+};
+
+/** Память движка при курсоре: идущий ход — его номер нужен прерыванию и вводу посреди хода после подмены Host. */
+type Kept = { v: 1; turn: string | null };
+
+export function codexEngine(a: CodexOpts): Engine {
+  const sessions = join(a.dir, "sessions");
+  /** файлы памяти разговора: rollout-…-<номер треда>.jsonl в папке дня */
+  const rollouts = (id: string): string[] => (existsSync(sessions) ? readdirSync(sessions, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith(`${id}.jsonl`)).map((e) => relative(a.dir, join(e.parentPath, e.name)).split("\\").join("/")).sort() : []);
+  /** живые процессы Codex этого Host: по номеру треда в событии хука находится точка хода */
+  type Hook = (event: Record<string, unknown>) => Promise<unknown>;
+  const wires = new Set<{ sid(): string; hook: Hook }>();
+  // событие называет свой тред; сессии треда нет — пустой ответ: хук ничего не меняет
+  a.door.route(HOOK_PATH, async (event) => (await [...wires].find((w) => w.sid() === event.session_id)?.hook(event)) ?? {});
+
+  return {
+    harness: CODEX,
+    version: CODEX_VERSION,
+    // копия разговора — следующий кусок дизайна паритета: пока запуск «копия» продолжает тот же разговор
+    copies: false,
+    steps: true,
+    secrets: [CODEX_ENTRY, AGY_HOOK],
+    able: ABLE,
+
+    /** Настройки и хуки папки данных переписываются на адрес двери событий и Node нынешнего Host. Дверь к этому часу открыта. */
+    async open() {
+      writeHome(a.dir, a.door.url(HOOK_PATH));
+    },
+
+    start(o: StartOpts): Wire {
+      // живому процессу файл программы не нужен: закреплённая версия сменилась — он работает на прежней до своего перезапуска
+      const bin = a.bin() ?? (o.start === "attach" ? "" : undefined);
+      if (bin === undefined) throw new Error("программы codex на машине нет");
+      mkdirSync(a.dir, { recursive: true });
+      // живой процесс вход уже прочёл; файл — Host: доступ только владельцу
+      if (o.start !== "attach") put(join(a.dir, "auth.json"), loginOf(o.secrets[CODEX_ENTRY]!, o.now()), 0o600);
+      const key = o.secrets[AGY_HOOK]!;
+      a.door.key(key);
+      put(join(a.dir, HOOK_KEY), key, 0o600);
+      const door = `${o.proxy}/${CODEX_ENTRY}/${o.serial}`;
+      const args = ["app-server", "-c", `openai_base_url="${door}/codex"`, "-c", `chatgpt_base_url="${door}"`];
+      const hold = o.hold({ command: bin, args, cwd: o.cwd, env: { ...o.env, CODEX_HOME: a.dir } });
+
+      // шаги — очередью: ядро читает их по порядку
+      const queue: Step[] = [];
+      let wake = () => {};
+      let over = false;
+      /** кусок вывода, который сейчас разбирается: шаги из его разбора несут его номер; 0 — шаг не из куска */
+      let unit = 0;
+      const emit = (s: Partial<Step>) => { queue.push({ records: [], live: [], lines: [], ...(unit ? { seq: unit } : {}), ...s }); wake(); };
+      /** последний разобранный кусок и последний, названный ядру обработанным */
+      let read = 0, told = 0;
+      /** Граница: частей ответа, не ставших записью, нет и открытого вопроса агента нет — только до неё куски называются обработанными */
+      const settle = () => {
+        if (read === told || parts.length || open.size) return;
+        told = read;
+        const last = queue.at(-1);
+        if (last && last.seq === read) last.upto = read;
+        else queue.push({ records: [], live: [], lines: [], upto: read }), wake();
+      };
+      /** куски с вопросом агента, на который Host ещё не ответил */
+      const open = new Set<number>();
+      void hold.exited.then(() => { dropAsks(); over = true; wake(); free(); known(); });
+
+      /** свой тред Codex; у нового его называет thread/start */
+      let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
+      let model = o.model;
+      const kept = o.kept as Kept | undefined;
+      /** идущий ход: его номер называет ответ turn/start и уведомление turn/started; у подхваченного — память движка */
+      let turnId: string | undefined = o.start === "attach" && kept?.v === 1 ? (kept.turn ?? undefined) : undefined;
+      // ход: части идущего ответа, последний текст модели, было ли её слово, прерван ли ядром
+      let parts: OutPart[] = [], last = "", said = false, interrupted = false, busy = !!o.busy;
+      /** ход подхвачен у прежнего Host: записи вызовов, начатых до подмены, уже в разговоре */
+      let joined = busy;
+      /** расход последнего вызова модели: уходит с ближайшей записью ответа */
+      let usage: Usage | undefined;
+      /** ход кончился или процесс вышел: будит ждущих конца хода; known — номер идущего хода стал известен */
+      let free = () => {}, known = () => {};
+      let closing = false;
+      /** точка fresh в этом процессе уже названа; ход, чьё начало точки уже слышали (ввод посреди хода зовёт событие начала повторно) */
+      let begun = false, pointed = "";
+      /** вложения, пришедшие, когда ход уже кончился: уходят с ближайшим сообщением */
+      let pending: unknown[] = [];
+      /** идущие вопросы человеку: ход кончился или процесс вышел — ждать ответа некому */
+      const asking = new Set<AbortController>();
+      const dropAsks = () => { for (const x of asking) x.abort(); asking.clear(); };
+
+      const out = (): EngineRecord[] => {
+        if (!parts.length && !usage) return [];
+        const r: EngineRecord = { kind: "out", harness: CODEX, ...(model ? { model } : {}), parts, ...(usage ? { usage } : {}) };
+        parts = [];
+        usage = undefined;
+        return [r];
+      };
+      /** элементы, у которых кусок текста уже пришёл: целый текст элемента вторым разом в ответ не идёт */
+      const streamed = new Set<string>();
+      const chunk = (t: "text" | "think", text: string, item?: string): Live[] => {
+        if (!text) return [];
+        if (item) streamed.add(item);
+        const cur = parts.at(-1);
+        if (cur && cur.t === t) cur.text += text;
+        else parts.push({ t, text });
+        if (t === "text") (last += text), (said = true);
+        return [{ t: "delta", part: t, text }];
+      };
+      /** вызовы хода, уже ставшие записью, и те, что отклонил человек, с его причиной */
+      const called = new Set<string>();
+      const denied = new Map<string, { why?: string }>();
+      /** Вызов инструмента закрывает запись ответа: части до него и сам вызов. Итог вызова — своя запись. */
+      function tool(it: Item, done: boolean): EngineRecord[] {
+        const call = callOf(it), records: EngineRecord[] = [];
+        if (!call || typeof it.id !== "string") return records;
+        if (!called.has(it.id)) {
+          called.add(it.id);
+          // в подхваченном ходе о вызове, начатом до подмены Host, приходит только конец: его запись прежний Host уже сделал
+          if (!(joined && done)) {
+            parts.push({ t: "call", id: it.id, ...call });
+            last = "";
+            records.push(...out());
+          }
+        }
+        if (done) {
+          const no = denied.get(it.id);
+          records.push({ kind: "tool", id: it.id, text: outputOf(it), ...(failed(it) || no ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
+        }
+        return records;
+      }
+      const keep = (): Kept => ({ v: 1, turn: turnId ?? null });
+      /** Конец хода: остаток ответа и запись конца. */
+      function finish(stop: "done" | "interrupted" | "error", why?: string): void {
+        dropAsks();
+        const end = interrupted ? "interrupted" : stop;
+        const records: EngineRecord[] = [...out(), { kind: "end", stop: end, ...(last ? { text: last } : {}), ...(end === "error" ? { why: why ?? "Codex остановил ход с ошибкой" } : {}) }];
+        turnId = undefined;
+        emit({ records, ended: true, ...(said ? { answered: true } : {}), state: "idle", keep: keep() });
+        last = "";
+        said = false;
+        interrupted = false;
+        busy = false;
+        joined = false;
+        known();
+        called.clear();
+        denied.clear();
+        streamed.clear();
+        free();
+      }
+
+      const conn = connect(hold, "codex", {
+        line(seq, asks) {
+          unit = seq;
+          // ответ на этот вопрос держатель принял ещё при прежнем Host: второй раз вопрос не задаётся
+          return !(asks && o.answered(seq));
+        },
+        done(seq) {
+          unit = 0;
+          read = seq;
+          settle();
+        },
+        mark: (id, seq) => o.mark(id, seq),
+        answer(seq, line) {
+          o.answer(seq, line);
+          open.delete(seq);
+          settle();
+        },
+        note(method, p) {
+          if (p?.threadId !== undefined && p.threadId !== sid) return;
+          if (method === "turn/started") {
+            turnId = String(p.turn?.id ?? turnId ?? "");
+            known();
+            if (interrupted) conn.note("turn/interrupt", { threadId: sid, turnId });
+            emit({ keep: keep() });
+          } else if (method === "item/agentMessage/delta") emit({ live: chunk("text", String(p.delta ?? ""), p.itemId) });
+          else if (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") emit({ live: chunk("think", String(p.delta ?? ""), p.itemId) });
+          else if (method === "item/started") {
+            const records = tool(p.item ?? {}, false);
+            if (records.length) emit({ records, moved: true });
+          } else if (method === "item/completed") {
+            const it = (p.item ?? {}) as Item;
+            // текст элемента целиком — только если его куски не приходили (подхваченный ход)
+            if (it.type === "agentMessage" && !streamed.has(it.id)) emit({ live: chunk("text", String(it.text ?? "")) });
+            else if (it.type === "agentMessage") last = String(it.text ?? last);
+            else if (it.type === "reasoning" && !streamed.has(it.id)) emit({ live: chunk("think", [...(it.summary ?? []), ...(it.content ?? [])].join("\n")) });
+            else {
+              const records = tool(it, true);
+              if (records.length) emit({ records, moved: true });
+            }
+          } else if (method === "thread/tokenUsage/updated") {
+            const u = p.tokenUsage?.last;
+            if (!u) return;
+            const cached = Number(u.cachedInputTokens ?? 0);
+            usage = { in: Math.max(0, Number(u.inputTokens ?? 0) - cached), out: Number(u.outputTokens ?? 0), ...(cached ? { cached } : {}), ...(u.cacheWriteInputTokens ? { written: Number(u.cacheWriteInputTokens) } : {}) };
+            emit({ records: out() });
+          } else if (method === "turn/completed") {
+            const t = p.turn ?? {};
+            if (busy) finish(STOPS[String(t.status)] ?? "error", t.error?.message ? String(t.error.message) : undefined);
+          } else if (method === "error" && p?.willRetry === false) emit({ lines: [{ level: "warn", msg: "codex.error", why: String(p.error?.message ?? "ошибка Codex") }] });
+        },
+        async ask(method, p, seq) {
+          open.add(seq);
+          const stop = new AbortController();
+          asking.add(stop);
+          const waited = <T>(work: Promise<T>): Promise<T> => work.finally(() => {
+            asking.delete(stop);
+            // ход за время вопроса мог кончиться (прерван): «занята» — только идущему ходу
+            if (busy) emit({ state: "busy" });
+          });
+          const id = String(p?.itemId ?? "");
+          // вопрос о разрешении действия: решает ядро — тот же вопрос человеку, что у любого харнеса
+          if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
+            const command = method === "item/commandExecution/requestApproval";
+            emit({ state: "waiting" });
+            const answer = await waited(o.decide(command ? "Bash" : "apply_patch", command ? { command: String(p.command ?? "") } : { ...(p.reason ? { reason: p.reason } : {}) }, { toolUseID: id, signal: stop.signal }));
+            if (answer.behavior === "allow") return { decision: "accept" };
+            if ("by" in answer) denied.set(id, answer.why ? { why: answer.why } : {});
+            return { decision: "decline" };
+          }
+          // вопрос модели человеку: тот же вопрос, что AskUserQuestion у Claude Code
+          if (method === "item/tool/requestUserInput") {
+            const qs = (p.questions ?? []) as Array<{ id: string; header?: string; question: string; options?: Array<{ label: string; description?: string }> | null }>;
+            emit({ state: "waiting" });
+            const answer = await waited(o.decide("AskUserQuestion", { questions: qs.map((q) => ({ question: q.question, header: q.header ?? "", options: q.options ?? [], multiSelect: false })) }, { toolUseID: id, signal: stop.signal }));
+            const given = answer.behavior === "allow" ? ((answer.updatedInput?.answers ?? {}) as Record<string, string>) : {};
+            return { answers: Object.fromEntries(qs.filter((q) => given[q.question] !== undefined).map((q) => [q.id, { answers: [String(given[q.question])] }])) };
+          }
+          // форма сервера инструментов: её ведёт ядро
+          if (method === "mcpServer/elicitation/request") {
+            emit({ state: "waiting" });
+            return waited(o.elicit(p ?? {}, { signal: stop.signal, requestId: String(seq) }));
+          }
+          asking.delete(stop);
+          throw new Error(`${method}: Host этого не умеет`);
+        },
+        orphan: () => {},
+      });
+
+      /** Сообщение — в ход: новым ходом, а посреди идущего — вводом на границе шага. */
+      async function give(m: Input): Promise<void> {
+        const words = [...(m.carry ?? []).map((x) => ({ type: "text", text: x.text })), ...inputOf(m.content)];
+        // вложение само хода не начинает: ход успел кончиться — оно уходит с ближайшим сообщением
+        if (m.attach && !busy) return void (pending.push(...words), emit({ taken: [m.id] }));
+        const input = m.attach ? words : [...pending.splice(0), ...words];
+        // пустой ввод — не ход
+        if (!input.length) return emit({ taken: [m.id] });
+        if (busy) {
+          // номер идущего хода называет ответ на его запрос: до него ввод ждёт
+          while (busy && !turnId && !over) await new Promise<void>((r) => (known = r));
+          if (busy && turnId) {
+            const steered = await new Promise<boolean>((done) => conn.now("turn/steer", { threadId: sid, expectedTurnId: turnId, input }, { done: () => (emit({ taken: [m.id], moved: true }), done(true)), fail: () => done(false) }, m.id));
+            if (steered) return;
+            // ход кончился раньше, чем Codex взял ввод: сообщение начинает следующий ход
+            while (busy && !over) await new Promise<void>((r) => (free = r));
+          }
+          if (over || closing) return;
+        }
+        busy = true;
+        emit({ taken: [m.id], state: "busy", moved: true });
+        conn.now("turn/start", { threadId: sid, input, ...(model ? { model } : {}) }, {
+          done: (r) => {
+            turnId ??= r?.turn?.id ? String(r.turn.id) : undefined;
+            known();
+            if (interrupted && turnId) conn.note("turn/interrupt", { threadId: sid, turnId });
+          },
+          fail: (e) => finish("error", e.message),
+        }, m.id);
+      }
+
+      const opened = (async (): Promise<boolean> => {
+        if (o.start === "attach") return true;
+        const init = await conn.call("initialize", { clientInfo: { name: "switchboard", title: "Switchboard", version: CODEX_VERSION }, capabilities: { experimentalApi: true } });
+        conn.note("initialized", {});
+        const line: Line = { level: "info", msg: "codex.init", why: `${String(init?.userAgent ?? "codex")} · ${model ?? "модель по умолчанию"} · ${o.cwd}` };
+        // «разрешено всё» — без вопросов о действиях, но с формами серверов инструментов: never глушит и их. Иначе Codex спрашивает о каждом
+        // действии, которое не считает безопасным; песочницы флот не ведёт
+        const policy = o.free ? { approvalPolicy: { granular: { mcp_elicitations: true, rules: false, sandbox_approval: false } }, sandbox: "danger-full-access" } : { approvalPolicy: "untrusted", sandbox: "danger-full-access" };
+        const common = { cwd: o.cwd, ...(model ? { model } : {}), ...policy, config: { bypass_hook_trust: true, mcp_servers: serversOf(o.servers) }, ...(o.append ? { developerInstructions: o.append } : {}) };
+        if (o.start === "spawn") sid = String((await conn.call("thread/start", { ...common, historyMode: "paginated" })).thread.id);
+        else await conn.call("thread/resume", { ...common, threadId: sid, excludeTurns: true });
+        emit({ lines: [line], ...(sid !== o.id ? { conversation: sid } : {}) });
+        return true;
+      })();
+      // ввод берётся и посреди хода: Codex принимает его на границе шага
+      void (async () => {
+        if (!(await opened.catch(() => false))) return;
+        for await (const m of o.input) {
+          if (over || closing) return;
+          await give(m);
+        }
+      })();
+
+      const interrupt = async () => {
+        if (!busy) return;
+        interrupted = true;
+        if (turnId) conn.note("turn/interrupt", { threadId: sid, turnId });
+      };
+      const wire: Wire & { hook: Hook } = {
+        steps: (async function* () {
+          for (;;) {
+            while (queue.length) yield queue.shift()!;
+            if (over) return;
+            await new Promise<void>((r) => (wake = r));
+          }
+        })(),
+        // отказ открытия — строкой журнала: иначе от него виден только выход процесса
+        ready: () => opened.catch((e) => (emit({ lines: [{ level: "warn", msg: "codex.open_failed", why: (e as Error)?.message ?? String(e) }] }), false)),
+        interrupt,
+        close() {
+          closing = true;
+          hold.stdin.end();
+        },
+        async call(name, args) {
+          if (name === "interrupt") return interrupt();
+          if (name === "setModel" && typeof args[0] === "string") {
+            // предел смены держит её хозяин: второй аргумент — его сигнал. Хозяин уже отказал — поздний ответ тоже отказ
+            await conn.call("thread/settings/update", { threadId: sid, model: args[0] });
+            if ((args[1] as AbortSignal | undefined)?.aborted) throw new Error("Codex ответил на смену модели после отказа её хозяина");
+            model = args[0];
+            return;
+          }
+          throw new Unable(no(name));
+        },
+        // из действий над разговором движок умеет одно — прервать ход (ABLE): другое сюда не приходит
+        async act() {
+          await interrupt();
+          return formed("interrupt", {});
+        },
+        // событие хука Codex → точка хода: ответ — в форме хуков Claude Code. Тексты в контекст — additionalContext; запрет — с причиной;
+        // возврат хода — block со словами. Точки нет — пустой ответ
+        async hook(event) {
+          const p = o.points, name = String(event.hook_event_name ?? "");
+          const call = () => {
+            const tool = String(event.tool_name ?? ""), kind = TOOL_KINDS[tool] ?? "other";
+            return { tool, kind, input: (event.tool_input ?? {}) as Record<string, unknown> };
+          };
+          const added = (texts: string[]) => (texts.length ? { hookSpecificOutput: { hookEventName: name, additionalContext: texts.join("\n\n") } } : {});
+          if (name === "UserPromptSubmit") {
+            // ввод посреди хода зовёт событие начала повторно, с тем же номером хода: точки — только на начале хода
+            const turn = String(event.turn_id ?? "");
+            if (turn && turn === pointed) return {};
+            pointed = turn;
+            // первое начало хода у этого запуска — fresh (как у Claude Code: и после подмены Host тоже), затем turn
+            const first = !begun;
+            begun = true;
+            return added([...(first ? ((await p.fresh?.()) ?? []) : []), ...((await p.turn?.()) ?? [])]);
+          }
+          if (name === "PreToolUse") {
+            const why = await p.before?.(call());
+            return why ? { hookSpecificOutput: { hookEventName: name, permissionDecision: "deny", permissionDecisionReason: why } } : {};
+          }
+          if (name === "PostToolUse") return added((await p.after?.(call())) ?? []);
+          if (name === "Stop") {
+            const text = typeof event.last_assistant_message === "string" ? event.last_assistant_message : last;
+            const words = await p.end?.({ again: !!event.stop_hook_active, ...(text ? { last: text } : {}), pending: false });
+            return words ? { decision: "block", reason: words } : {};
+          }
+          return {};
+        },
+        // режим разрешений Codex берёт при открытии треда: новый вступит в силу с новым процессом
+        tune: async () => false,
+        // серверы инструментов живого треда не меняются: новые встанут с новым процессом
+        fit: async () => ({ codex: "серверы инструментов живого процесса Codex не меняются — нужен перезапуск сессии" }),
+      };
+      const mine = { sid: () => sid, hook: wire.hook };
+      wires.add(mine);
+      void hold.exited.then(() => wires.delete(mine));
+      return wire;
+    },
+
+    has: async (id) => rollouts(id).length > 0,
+    // память разговора Codex — файл его хода (rollout) в папке данных: рабочая папка в раскладку не входит
+    memory: { files: (id) => ({ root: a.dir, files: rollouts(id) }), place: () => a.dir },
+    ask: () => undefined,
+  };
+}

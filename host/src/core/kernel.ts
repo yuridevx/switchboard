@@ -15,8 +15,9 @@ import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, GEMINI, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CHATGPT, CODEX, GEMINI, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, hookPort, type AgyOpts } from "./engine/agy.ts";
+import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
 import { claudeEngine } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
@@ -69,6 +70,8 @@ export type KernelOptions = {
   sdk: Sdk;
   /** файл agy закреплённой версии на машине; нет — сессии на аккаунтах Antigravity не запускаются */
   agy?: () => string | undefined;
+  /** файл программы codex закреплённой версии: его называет Keeper; нет — сессии на аккаунтах ChatGPT не запускаются */
+  codex?: () => string | undefined;
   holders: HolderApi;
   /** настройки модулей из host.json */
   /** соединение с объектом машины; по умолчанию — настоящее */
@@ -153,7 +156,7 @@ export class Kernel {
   readonly clock: Clock;
   readonly sdk: Sdk;
   /** движки сессий: харнес — по провайдеру документа сессии */
-  private readonly engines: { claude: Engine; agy: Engine };
+  private readonly engines: { claude: Engine; agy: Engine; codex: Engine };
   private readonly hooks: HookDoor;
   readonly version: string;
   readonly machine: string;
@@ -205,7 +208,7 @@ export class Kernel {
     // дверь событий хуков — одна на Host: её берут движки, чьи харнесы дают точки хода хук-командами
     this.hooks = hookDoor({ file: join(o.home, "hook-door.port"), before: () => hookPort(join(o.home, AGY)), warn: (why) => this.log.warn("agy_hooks", { why }) });
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), door: this.hooks };
-    this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion), agy: agyEngine(agy) };
+    this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion), agy: agyEngine(agy), codex: codexEngine({ bin: o.codex ?? (() => undefined), dir: join(o.home, CODEX), door: this.hooks }) };
     try {
       this.disk = new Disk(join(o.home, "store"), (ms) => this.meter.time("store.write", ms));
     } catch (e) {
@@ -809,7 +812,7 @@ export class Kernel {
 
   /** Движок, который ведёт харнес сессии с таким документом: аккаунты Antigravity — agy, остальные провайдеры — Claude Code. */
   engine(spec: Pick<Spec, "key">): Engine {
-    return spec.key === GEMINI ? this.engines.agy : this.engines.claude;
+    return spec.key === GEMINI ? this.engines.agy : spec.key === CHATGPT ? this.engines.codex : this.engines.claude;
   }
 
   folder(cwd: string): string {
