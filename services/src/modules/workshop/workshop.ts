@@ -476,7 +476,7 @@ const workersOf = (project: string, role: string, r: RoleDef, sessions: SessionR
 /** Каталог моделей провайдера даёт хозяин ключей флота: key — имя ключа или вид аккаунтов. Он зовёт «Мастерскую» сам (события ключей
  *  идут проекту через неё), поэтому каталог — его слово ей, а не её импорт. Не назвал — у мастерской каталога нет: отказ словом. */
 export type Catalog = (env: Env, w: Outside, fleet: string, key: string) => Promise<Model[]>;
-let CATALOG: Catalog = async () => { throw new Refusal("no_catalog", "каталога моделей у служб нет"); };
+let CATALOG: Catalog = async () => { throw new Refusal("catalog_failed", "каталога моделей у служб нет"); };
 export const catalogBy = (run: Catalog): void => void (CATALOG = run);
 /** Каталоги провайдеров на один проход: каждый спрашивается раз. */
 type Catalogs = (key: string) => Promise<Model[]>;
