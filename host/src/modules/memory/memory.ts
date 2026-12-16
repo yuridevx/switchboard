@@ -328,6 +328,8 @@ export function make(o: { /** адрес репозитория для git; те
     });
     const set = (p: Partial<Given>) => s.store<Given>().update((cur) => cur && { ...cur, ...p });
     // копия свелась с веткой: что ветка прошла без этой сессии, она получает разницей; свой коммит — нет
+    // правка посреди записи: коммит ждёт в копии — следующая запись несёт его в ветку вместе с новой правкой
+    if (r.state === "waits") return void set({ held: "race" });
     if (r.state !== "conflict" && r.base) await advance(s, c, r.base, r.state === "sent" ? r.commit : r.base);
     if (r.state === "clean") {
       if (r.base) set({ held: undefined, torn: undefined });
@@ -503,6 +505,7 @@ export function make(o: { /** адрес репозитория для git; те
       });
       host.log.info("memory", { why: "say", by: i.by, state: r.state, git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit } : {}) });
       if (r.state === "refused") throw new Refusal(r.verdict.ok ? "refused" : r.verdict.refusal.word, r.verdict.ok ? "запись не принята" : r.verdict.refusal.why);
+      if (r.state === "waits") throw new Refusal("race", "слово не записано: в файлах копии правка посреди записи — повтори слово");
       if (r.state === "conflict" || r.state === "race") throw new Refusal(r.state, `слово не записано: ${r.why}. Запись изменилась, пока шло слово: открой её заново`);
       if (r.state !== "sent") throw new Refusal("no_part", "слово ничего не изменило: секции уже такие");
       const v = r.verdict as Passed;

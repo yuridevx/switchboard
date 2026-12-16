@@ -55,6 +55,9 @@ export type Written<V> =
   | { state: "sent"; commit: string; base: string; verdict: V }
   /** судья не принял: коммит остался в копии и дальше не идёт, файлы как есть */
   | { state: "refused"; base: string; verdict: V }
+  /** в файлах копии появилась незаписанная правка, пока шла запись: сессия посреди шага, git под ней не сводит. Не сбой: коммит ждёт в
+   *  копии и уйдёт в ветку со следующей записью — её вызовет эта же правка */
+  | { state: "waits" }
   /** правки не свелись: в файлах копии метки git. Следующая запись, когда меток в них нет, доводит сведение */
   | { state: "conflict"; files: string[]; why: string }
   /** отправку отклонила гонка столько кругов подряд, сколько дано */
@@ -326,6 +329,8 @@ export async function write<V extends { ok: boolean }>(c: Copy, w: { message: (p
   for (let round = 0; round < ROUNDS; round++) {
     await g.ok(["fetch", END, "origin", c.branch]);
     const r = await g(["rebase", tip(c)]);
+    // сведение не началось из-за незаписанной правки в файлах копии — то же правило, что у получения: копия ждёт записи шага
+    if (r.code !== 0 && !(await paused(g, c.dir)) && (await g(["diff", "--quiet"])).code !== 0) return { state: "waits" };
     if (r.code !== 0) return stuck(g, c.dir, "git rebase", r.out);
     const [tipNow, head] = (await g.ok(["rev-parse", tip(c), "HEAD"])).out.trim().split("\n") as [string, string];
     base = tipNow;
