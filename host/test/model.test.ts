@@ -247,6 +247,9 @@ describe("«Продолжай»", () => {
     await until(() => row().wait === T0 + 2 * HOUR, "час сброса в строке");
     // чьё: слово пользователя 16 нояб. — «показ ошибок вместо скрытия»: строка уровня warn о сессии и с причиной уходит в её ленту
     expect(journal("account.wait")).toMatchObject([{ callsign: CS, level: "warn", wait: T0 + 2 * HOUR, why }]);
+    // следующий снимок сессий несёт посреднику и час ожидания: после своего перезапуска он о нём не знает (стоп совета 16 дек.)
+    await st!.open("other", claude());
+    await until(() => st!.proxy.sessions?.find((x) => x.serial === s.rec.serial)?.wait === T0 + 2 * HOUR, "час ожидания в снимке сессий");
     await st!.turn(CS);
     // пока сессия ждёт, слова нет: своего таймера сброса у Host нет
     st!.clock.advance(2 * HOUR);
