@@ -83,6 +83,19 @@ it("ветку в клон получил вызывающий: копии эт�
   await expect(receive({ ...b, ...off })).rejects.toThrow("git fetch");
 });
 
+// чьё: факт — история флота 12–16 дек.: 6 раз «запись копии в ветку не прошла — git rebase: error: cannot rebase: You have unstaged changes»
+it("правка в файлах копии посреди записи: запись не сбой — ждёт; следующая запись несёт в ветку и коммит, и правку", async () => {
+  put(a, "memory/code/first.md", record("first", "первая правка\n"));
+  // сессия правит тот же файл ещё раз, пока запись идёт: после коммита, до сведения с веткой
+  const mid = await write(a, { message: () => (put(a, "memory/code/first.md", record("first", "первая правка\nправка посреди записи\n")), "запись первой"), judge: yes });
+  expect(mid).toEqual({ state: "waits" });
+  expect(get(a, "memory/code/first.md")).toContain("правка посреди записи");
+  const sent = await write(a, { message: () => "запись второй", judge: yes });
+  expect(sent.state).toBe("sent");
+  expect(remoteFile("memory/code/first.md")).toContain("первая правка\nправка посреди записи");
+  expect(sh(remote, "log", "-2", "--format=%s", "main").split("\n")).toEqual(["запись второй", "запись первой"]);
+});
+
 it("запись копии A после получения видна в копии B другого клона", async () => {
   put(a, "memory/code/stand.md", record("stand", "адрес стенда\n"));
   put(a, "skills/report/SKILL.md", record("report", "порядок отчёта\n"));
