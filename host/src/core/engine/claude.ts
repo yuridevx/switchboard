@@ -9,7 +9,7 @@ import { FLAGS, MODES } from "../flags.ts";
 import { hasConversation, wholeConversation } from "../history.ts";
 import { memoryFiles, memoryForever, memoryPlace } from "./memory.ts";
 import { formed, lineOwners, Unable, type Able, type Cut, type Engine, type Input, type Restored, type StartOpts, type Step, type Wire } from "./engine.ts";
-import { claudeCall, claudeTranslator as translate, isKept, type Kept as Translated } from "./translate.ts";
+import { claudeCall, claudeTranslator as translate, isKept, summaryText, type Kept as Translated } from "./translate.ts";
 import { troubles, type Line } from "./troubles.ts";
 
 /** SDK глазами движка: query() и функции о разговоре. Читаются на каждый вызов — стенд подменяет их по ходу теста. */
@@ -32,6 +32,23 @@ const textOf = (m: Said): string => {
   const c = m.message?.content;
   return typeof c === "string" ? c : Array.isArray(c) ? (c as Array<{ type?: string; text?: string }>).filter((b) => b.type === "text").map((b) => b.text ?? "").join("\n") : "";
 };
+/** Предел чтения сводки сжатия из памяти разговора. */
+const SUMMARY_MS = 10_000;
+/** Сводка сжатия из памяти разговора: сообщение-сводка после границы сжатия с номером boundary. В потоке SDK сводка не приходит —
+ *  она есть только в файле разговора, и читает её документированная функция SDK. Границы или сводки за ней нет — пусто. */
+async function summaryOf(fn: ClaudeSdk["functions"], id: string, dir: string, boundary: string): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error(`память разговора не прочитана за ${SUMMARY_MS / 1000} с`)), SUMMARY_MS)));
+  try {
+    const all = ((await Promise.race([wholeConversation(fn, id, { dir, includeSystemMessages: true }), late])) ?? []) as Said[];
+    const at = all.findIndex((m) => m.uuid === boundary);
+    const sum = at < 0 ? undefined : all.slice(at + 1).find((m) => m.isCompactSummary && !m.parent_tool_use_id);
+    return sum ? summaryText(textOf(sum)) : "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Место отката к сообщению at в основном разговоре (сообщения субагентов — не его часть); без at — весь разговор.
  *  Память Claude кончается сообщением перед at; после сжатия она начинается со сводки — с сообщения до неё Claude разговор не поднимает
  *  («No message found with message.uuid»): такое место — отказ словом, и в показе тоже. */
@@ -406,6 +423,27 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         return out;
       }
 
+      /** номер границы сжатия, чья отметка ещё не вышла записью */
+      let boundary: string | undefined;
+      /** Отметка сжатия без текста: сводку поток SDK не несёт — она читается из памяти разговора по номеру границы. Не прочиталась —
+       *  отметка идёт без текста, причина — строкой журнала. */
+      async function summarized(st: Step): Promise<Step> {
+        const at = st.records.findIndex((r) => r.kind === "mark" && r.what === "compact");
+        if (at < 0 || !boundary) return st;
+        const of = boundary;
+        boundary = undefined;
+        if ((st.records[at] as { text?: string }).text) return st;
+        let text = "", why = "сводки за границей сжатия нет";
+        try {
+          text = await summaryOf(sdk.functions, current, o.cwd, of);
+        } catch (e) {
+          why = (e as Error).message;
+        }
+        return text
+          ? { ...st, records: st.records.map((r, i) => (i === at ? { ...r, text } : r)) }
+          : { ...st, lines: [...st.lines, { level: "warn", msg: "compact_summary", why: `сводка сжатия не взята из памяти разговора: ${why}` }] };
+      }
+
       /** Сообщение SDK — шагом: кусок, из которого оно получено, и по какой кусок теперь разобрано всё. */
       function taken(m: any): Step {
         const at = typeof m?.uuid === "string" ? pend.findIndex((e) => e.uuid === m.uuid) : -1;
@@ -434,7 +472,9 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
               while (queue.length) yield queue.shift()!;
               return;
             }
-            yield taken(got.r.value);
+            const m = got.r.value;
+            if (m?.type === "system" && m.subtype === "compact_boundary" && typeof m.uuid === "string") boundary = m.uuid;
+            yield await summarized(taken(m));
           }
         })(),
         ready: () => q.initializationResult().then(() => true, () => false),
