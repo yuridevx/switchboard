@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Число токенов размышления — у каждого ответа</title>
+<style>
+:root { --bg:#f6f5f1; --card:#fff; --fg:#1c211f; --muted:#66706b; --line:#d9d8d0; --soft:#efeee8; --blue:#2f6fde; --go:#1f7a63; --bad:#c2412d; --amber:#c07a1e; }
+@media (prefers-color-scheme: dark) { :root { --bg:#151917; --card:#1d2320; --fg:#e8ece9; --muted:#98a39d; --line:#343c38; --soft:#262d29; --blue:#6f9cf0; --go:#4fb99b; --bad:#ef7a66; --amber:#e0a04a; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin:0; padding:16px 12px 80px; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
+main { max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+h1 { font-size:20px; margin:0 0 10px; } h2 { font-size:15px; margin:0 0 10px; }
+section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; min-width:0; }
+svg { width:100%; height:auto; display:block; font-family:system-ui, sans-serif; }
+[data-tip] { cursor:pointer; } [data-tip]:hover > rect, [data-tip]:hover > path { stroke:var(--blue); }
+.n { fill:var(--soft); stroke:var(--line); stroke-width:1.5; } .n.go { stroke:var(--go); } .n.bad { stroke:var(--bad); stroke-dasharray:5 4; fill:none; } .n.am { stroke:var(--amber); }
+.t { fill:var(--fg); font-size:13px; font-weight:600; } .s { fill:var(--muted); font-size:11.5px; } .g { fill:var(--go); font-size:12px; font-weight:600; } .b { fill:var(--bad); font-size:12px; font-weight:600; } .a { fill:var(--amber); font-size:12px; font-weight:600; }
+.big { fill:var(--fg); font-size:20px; font-weight:700; }
+.ar { stroke:var(--go); stroke-width:2; fill:none; } .ar.mu { stroke:var(--muted); }
+.hit { stroke:transparent; stroke-width:16; fill:none; }
+.sum { margin:10px 0 0; font-size:13.5px; } .sum b { color:var(--go); }
+.steps { display:flex; flex-direction:column; gap:8px; } .step { display:grid; grid-template-columns:26px 1fr; gap:8px; border:1px solid var(--line); border-radius:10px; padding:9px 10px; }
+.step i { font-style:normal; width:24px; height:24px; border-radius:50%; background:var(--soft); display:grid; place-items:center; font-weight:600; font-size:12.5px; } .step b { font-size:13.5px; } .step span { display:block; font-size:12.5px; color:var(--muted); } .step span u { text-decoration:none; color:var(--go); font-weight:600; }
+details summary { cursor:pointer; color:var(--muted); font-size:12.5px; margin-top:10px; } table { border-collapse:collapse; font-size:12.5px; margin-top:8px; width:100%; } td, th { border-top:1px solid var(--line); padding:4px 6px; text-align:left; }
+pre { margin:8px 0 0; font-size:12px; white-space:pre-wrap; color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+
+<section id="top" data-block>
+  <h1>Число токенов размышления — у каждого ответа</h1>
+  <svg viewBox="0 0 732 268" role="img">
+    <defs>
+      <marker id="mg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--go)"/></marker>
+    </defs>
+    <g data-tip="Сессия Claude Code. Провайдер называет число токенов размышления у каждого ответа — отдельной строкой внутри счёта выхода. Сейчас машина эту строку не читает.">
+      <rect class="n" x="4" y="34" width="160" height="56" rx="10"/><text class="t" x="84" y="58" text-anchor="middle">Claude Code</text><text class="s" x="84" y="76" text-anchor="middle">называет число</text>
+    </g>
+    <g data-tip="Сессия Antigravity. В итоге хода она называет число токенов размышления рядом с входом и выходом. Сейчас машина берёт вход, выход и кэш, а это число пропускает.">
+      <rect class="n" x="4" y="106" width="160" height="56" rx="10"/><text class="t" x="84" y="130" text-anchor="middle">Antigravity</text><text class="s" x="84" y="148" text-anchor="middle">называет число</text>
+    </g>
+    <g data-tip="Сессия Codex. После каждого вызова модели она называет расход последнего вызова, в нём — токены рассуждения. Сейчас машина это число пропускает.">
+      <rect class="n" x="4" y="178" width="160" height="56" rx="10"/><text class="t" x="84" y="202" text-anchor="middle">Codex</text><text class="s" x="84" y="220" text-anchor="middle">называет число</text>
+    </g>
+    <g data-tip="Движок Claude Code читает число из итогового счёта ответа. Сессии Claude Code на моделях ChatGPT и Meta идут через посредника машины: он отдаёт число в том же виде, что Anthropic, — у движка одно место чтения."><path class="ar" d="M164 62H250L282 110" marker-end="url(#mg)"/><path class="hit" d="M164 62H250L282 110"/></g>
+    <g data-tip="Движок Antigravity читает число из итога хода — там же, где уже берёт вход и выход."><path class="ar" d="M164 134H280" marker-end="url(#mg)"/><path class="hit" d="M164 134H284"/></g>
+    <g data-tip="Движок Codex читает число из расхода последнего вызова — там же, где уже берёт вход и выход."><path class="ar" d="M164 206H250L282 158" marker-end="url(#mg)"/><path class="hit" d="M164 206H250L282 158"/></g>
+    <g data-tip="Запись ответа модели — одна форма для любого харнеса: части ответа и счёт токенов вызова. В счёт добавляется одно необязательное число — размышление. Пример счёта: {&quot;in&quot;: 2331, &quot;out&quot;: 1912, &quot;think&quot;: 1735, &quot;cached&quot;: 80112}.">
+      <rect class="n go" x="284" y="92" width="180" height="84" rx="10"/><text class="t" x="374" y="118" text-anchor="middle">Запись ответа</text><text class="s" x="374" y="136" text-anchor="middle">вход · выход · кэш</text><text class="g" x="374" y="158" text-anchor="middle">+ размышление</text>
+    </g>
+    <g data-tip="Запись уходит в историю разговоров тем же путём, что сейчас: нового канала, кадра и запроса нет."><path class="ar" d="M464 134H560" marker-end="url(#mg)"/><path class="hit" d="M464 134H564"/></g>
+    <g data-tip="История разговоров в ClickHouse хранит запись ответа целиком. Число лежит рядом с входом и выходом и достаётся тем же запросом, каким сейчас считают расход. Отдельной колонки нет: это было бы второе место для одного числа.">
+      <rect class="n go" x="564" y="92" width="164" height="84" rx="10"/><text class="t" x="646" y="118" text-anchor="middle">История разговоров</text><text class="s" x="646" y="136" text-anchor="middle">ClickHouse</text><text class="g" x="646" y="158" text-anchor="middle">число — запросом</text>
+    </g>
+    <g data-tip="Сейчас: у счёта токенов в записи ответа нет места для размышления. Число доходит от провайдера до машины и там теряется; запись с незнакомым числом история бы молча урезала.">
+      <text class="b" x="374" y="20" text-anchor="middle">✕ сейчас: число доходит до машины и теряется</text>
+    </g>
+    <text class="s" x="374" y="258" text-anchor="middle">текст размышления уже сохраняется — он не меняется</text>
+  </svg>
+  <p class="sum"><b>У каждого ответа модели в истории — число токенов размышления.</b> Одно число, одинаково у Claude Code, Antigravity и Codex.</p>
+  <p class="sum">Иначе: отдельная колонка в истории — второе место для того же числа; не рекомендую.</p>
+</section>
+
+<section id="number" data-block>
+  <h2>Одно число: часть выхода</h2>
+  <svg viewBox="0 0 732 190" role="img">
+    <g data-tip="Живой ответ Claude Fable на этой машине, 16 дек.: выход 1 912 токенов, из них размышление 1 735. Размышление — часть выхода, а не добавка к нему: выход по-прежнему значит «всё, что модель написала», расход и цена не меняются.">
+      <rect class="n" x="4" y="30" width="724" height="40" rx="8"/>
+      <rect x="4" y="30" width="657" height="40" rx="8" fill="var(--go)" opacity=".28"/>
+      <text class="t" x="16" y="55">размышление 1 735</text><text class="s" x="672" y="55">177</text>
+      <text class="s" x="4" y="20">выход 1 912 токенов</text><text class="s" x="728" y="20" text-anchor="end">ответ и вызовы</text>
+    </g>
+    <g data-tip="Провайдер назвал число — оно в записи, даже если это ноль. Ноль значит: модель в этом вызове не размышляла.">
+      <rect class="n go" x="4" y="100" width="230" height="74" rx="10"/><text class="big" x="119" y="134" text-anchor="middle">1 735</text><text class="s" x="119" y="156" text-anchor="middle">назвал — число в записи</text>
+    </g>
+    <g data-tip="Ноль — тоже число: провайдер сказал, что размышления не было. У девяти из 24 живых ответов Claude в пробе — ноль.">
+      <rect class="n go" x="251" y="100" width="230" height="74" rx="10"/><text class="big" x="366" y="134" text-anchor="middle">0</text><text class="s" x="366" y="156" text-anchor="middle">назвал ноль — в записи ноль</text>
+    </g>
+    <g data-tip="Провайдер числа не назвал — в записи его нет. Нуля вместо «неизвестно» не пишем: ноль значил бы «не размышляла». Так же сейчас устроены числа кэша. Все прежние записи истории — такие: их не пересчитываем.">
+      <rect class="n am" x="498" y="100" width="230" height="74" rx="10"/><text class="big" x="613" y="134" text-anchor="middle">—</text><text class="s" x="613" y="156" text-anchor="middle">не назвал — числа нет</text>
+    </g>
+  </svg>
+  <p class="sum"><b>Размышление — часть выхода, одно необязательное число.</b> Провайдер не назвал — числа в записи нет; ноль значит «не размышляла».</p>
+  <p class="sum">Скрытое размышление тоже посчитано: текста нет, а число есть.</p>
+</section>
+
+<section id="sources" data-block>
+  <h2>Откуда число у каждого провайдера</h2>
+  <svg viewBox="0 0 732 290" role="img">
+    <text class="s" x="4" y="14">кто</text><text class="s" x="236" y="14">что называет</text><text class="s" x="476" y="14">входит в выход?</text>
+    <g data-tip="Anthropic называет токены размышления у каждого ответа, внутри счёта выхода. Проба 16 дек. на этой машине: 24 живых ответа Fable и Opus из трёх разговоров — число есть у всех 24, у 15 оно больше нуля и ни разу не больше выхода (например 1 735 из 1 912). Прежний вывод «у Anthropic отдельного числа нет» неверен.">
+      <rect class="n go" x="4" y="24" width="724" height="56" rx="10"/><text class="t" x="16" y="48">Claude Code · Anthropic</text><text class="s" x="16" y="66">Fable, Opus и другие</text>
+      <text class="t" x="236" y="48">размышление в счёте ответа</text><text class="s" x="236" y="66">24 из 24 живых ответов</text>
+      <text class="g" x="476" y="56">да · 1 735 из 1 912</text>
+    </g>
+    <g data-tip="Сессии Claude Code на моделях ChatGPT и Meta ходят через посредника машины: он переводит ответ провайдера в вид Anthropic. OpenAI называет токены рассуждения внутри выхода; посредник сейчас их отбрасывает. Должно: он кладёт число в то же место счёта, где его называет Anthropic, — движок читает одно место.">
+      <rect class="n go" x="4" y="92" width="724" height="56" rx="10"/><text class="t" x="16" y="116">Claude Code · ChatGPT</text><text class="s" x="16" y="134">через посредника машины</text>
+      <text class="t" x="236" y="116">токены рассуждения</text><text class="s" x="236" y="134">посредник отдаёт их в виде Anthropic</text>
+      <text class="g" x="476" y="124">да · по правилу OpenAI</text>
+    </g>
+    <g data-tip="Codex называет расход последнего вызова: вход, выход, рассуждение, всего. Проба 16 дек., живой разговор на этой машине, четыре вызова подряд: всего = вход + выход (например 87 096 = 86 947 + 149), рассуждение 6 — внутри выхода 149.">
+      <rect class="n go" x="4" y="160" width="724" height="56" rx="10"/><text class="t" x="16" y="184">Codex</text><text class="s" x="16" y="202">модели ChatGPT</text>
+      <text class="t" x="236" y="184">рассуждение последнего вызова</text><text class="s" x="236" y="202">4 из 4 живых вызовов</text>
+      <text class="g" x="476" y="192">да · 6 из 149</text>
+    </g>
+    <g data-tip="Antigravity называет в итоге хода вход, выход, размышление и «всего». Входит ли размышление в его «выход», по записям не видно: это число машина сейчас не сохраняет. Первый шаг работы — один живой ход: «всего = вход + выход» — входит, число пишется как есть; «всего = вход + выход + размышление» — не входит: тогда выход в записи — их сумма, а нынешний выход Antigravity занижен, и это чинится тем же шагом.">
+      <rect class="n am" x="4" y="228" width="724" height="56" rx="10"/><text class="t" x="16" y="252">Antigravity</text><text class="s" x="16" y="270">Gemini, а также Claude и GPT</text>
+      <text class="t" x="236" y="252">размышление в итоге хода</text><text class="s" x="236" y="270">рядом с входом, выходом и «всего»</text>
+      <text class="a" x="476" y="252">решает замер первого шага:</text><text class="s" x="476" y="270">«всего» включает размышление?</text>
+    </g>
+  </svg>
+  <p class="sum"><b>Все три харнеса число называют — машина его просто не читала.</b> В записи оно всегда часть выхода; у Antigravity это приводит к одному виду движок.</p>
+</section>
+
+<section id="same" data-block>
+  <h2>Что не меняется</h2>
+  <svg viewBox="0 0 732 150" role="img">
+    <g data-tip="Текст размышления уже лежит в записи ответа и в истории у всех трёх харнесов. Его не трогаем.">
+      <rect class="n" x="4" y="6" width="236" height="62" rx="10"/><text class="t" x="122" y="32" text-anchor="middle">текст размышления</text><text class="s" x="122" y="50" text-anchor="middle">сохраняется, как сейчас</text>
+    </g>
+    <g data-tip="Слово владельца 16 дек.: «зашифрованные не надо от них толку 0». Зашифрованные и скрытые блоки не сохраняются и потерей не считаются. Их токены при этом входят в число размышления: его называет провайдер.">
+      <rect class="n" x="248" y="6" width="236" height="62" rx="10"/><text class="t" x="366" y="32" text-anchor="middle">зашифрованные блоки</text><text class="s" x="366" y="50" text-anchor="middle">не сохраняются</text>
+    </g>
+    <g data-tip="Размышление — часть выхода и стоит как выход: отчёт расхода флота и цены считают по-прежнему. Строки «размышление» в отчёте расхода этот дизайн не добавляет.">
+      <rect class="n" x="492" y="6" width="236" height="62" rx="10"/><text class="t" x="610" y="32" text-anchor="middle">расход и цена</text><text class="s" x="610" y="50" text-anchor="middle">считаются, как сейчас</text>
+    </g>
+    <g data-tip="Показ числа на странице в работу не входит, пока владелец не сказал. Живая строка «Размышляет… N токенов» остаётся: это оценка на ходу, а не итог провайдера, и в запись она не идёт.">
+      <rect class="n" x="4" y="80" width="236" height="62" rx="10"/><text class="t" x="122" y="106" text-anchor="middle">страница</text><text class="s" x="122" y="124" text-anchor="middle">показа числа нет</text>
+    </g>
+    <g data-tip="Прежние записи истории остаются без числа: «провайдер не назвал». Перелива прошлой истории нет — только по отдельному слову владельца.">
+      <rect class="n" x="248" y="80" width="236" height="62" rx="10"/><text class="t" x="366" y="106" text-anchor="middle">прошлая история</text><text class="s" x="366" y="124" text-anchor="middle">без числа, не переливается</text>
+    </g>
+    <g data-tip="Поиск по тексту размышлений — отдельная работа и ждёт своего слова владельца. Сюда не входит.">
+      <rect class="n" x="492" y="80" width="236" height="62" rx="10"/><text class="t" x="610" y="106" text-anchor="middle">поиск по размышлениям</text><text class="s" x="610" y="124" text-anchor="middle">отдельная работа</text>
+    </g>
+  </svg>
+</section>
+
+<section id="etalons" data-block>
+  <h2>Эталоны</h2>
+  <svg viewBox="0 0 732 236" role="img">
+    <defs><marker id="mm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
+    <g data-tip="Эталон движка Claude Code на стенде: поддельный провайдер отдаёт ответ с выходом 40 и размышлением 25 — в записи ответа размышление 25, выход 40. Источник: факт пробы 16 дек.">
+      <rect class="n" x="4" y="6" width="330" height="48" rx="10"/><text class="t" x="16" y="27">Claude: выход 40, размышление 25</text><text class="s" x="16" y="44">поддельный провайдер стенда</text>
+      <path class="ar mu" d="M334 30H392" marker-end="url(#mm)"/>
+      <rect class="n go" x="396" y="6" width="332" height="48" rx="10"/><text class="g" x="408" y="35">запись: выход 40 · размышление 25</text>
+    </g>
+    <g data-tip="Эталон посредника машины: ответ ChatGPT с выходом 40 и рассуждением 25 выходит из посредника с числом в виде Anthropic — и движок Claude Code пишет размышление 25. Источник: правило счёта OpenAI.">
+      <rect class="n" x="4" y="64" width="330" height="48" rx="10"/><text class="t" x="16" y="85">ChatGPT: выход 40, рассуждение 25</text><text class="s" x="16" y="102">через посредника машины</text>
+      <path class="ar mu" d="M334 88H392" marker-end="url(#mm)"/>
+      <rect class="n go" x="396" y="64" width="332" height="48" rx="10"/><text class="g" x="408" y="93">запись: выход 40 · размышление 25</text>
+    </g>
+    <g data-tip="Эталон движка Codex: поддельный Codex стенда называет расход вызова с рассуждением 25 — в записи ответа размышление 25. Сейчас поддельный Codex всегда отдаёт ноль: такой эталон не мог бы упасть. Источник: факт пробы 16 дек.">
+      <rect class="n" x="4" y="122" width="330" height="48" rx="10"/><text class="t" x="16" y="143">Codex: выход 40, рассуждение 25</text><text class="s" x="16" y="160">поддельный Codex стенда</text>
+      <path class="ar mu" d="M334 146H392" marker-end="url(#mm)"/>
+      <rect class="n go" x="396" y="122" width="332" height="48" rx="10"/><text class="g" x="408" y="151">запись: выход 40 · размышление 25</text>
+    </g>
+    <g data-tip="Эталон движка Antigravity: поддельный agy стенда называет итог хода с размышлением 25 — в записи размышление 25, а выход — по правилу, которое дал замер первого шага. Второй эталон на всех движках общий: провайдер числа не назвал — в записи его нет, а не ноль.">
+      <rect class="n" x="4" y="180" width="330" height="48" rx="10"/><text class="t" x="16" y="201">Antigravity: размышление 25</text><text class="s" x="16" y="218">и «не назвал» — у любого движка</text>
+      <path class="ar mu" d="M334 204H392" marker-end="url(#mm)"/>
+      <rect class="n go" x="396" y="180" width="332" height="48" rx="10"/><text class="g" x="408" y="201">запись: размышление 25</text><text class="a" x="408" y="218">не назвал — числа нет</text>
+    </g>
+  </svg>
+  <p class="sum">Живой список: ответ с размышлением на каждом из трёх харнесов — запрос к истории возвращает число больше нуля.</p>
+</section>
+
+<section id="gate" data-block>
+  <h2>Гейт</h2>
+  <pre>Работа: большая — меняет форму записи разговора (одно необязательное число в счёте токенов ответа)
+Гейт: дубликаты ответственности 0 → 0 · состояния 0 → 0 · логики 0 → 0 · смысла 0 → 0 · других 0 → 0 · лишние коммуникации 0 → 0 · циклы 0 → 0
+Числа: модули 0 → 0 · имена договора +1 (число размышления в счёте ответа) · каналы 0 · кадры и запросы 0 · колонки истории 0 · секреты 0 · настройки 0 · эталоны +5
+Отклонено на гейте, чтобы дубликатов не появилось:
+  1. Отдельная колонка истории под число — второе место одного числа; число достаётся из записи тем же способом, что вход и выход.
+  2. Свои имена числа у каждого харнеса — одно понятие под тремя именами; имя одно, как у части ответа «размышление».
+  3. Второе место чтения в движке Claude Code для ChatGPT и Meta — посредник уже переводит ответ в вид Anthropic, число идёт тем же путём.
+  4. Ноль или особый знак вместо «провайдер не назвал» — одно значение с двумя смыслами; числа просто нет, как у чисел кэша.
+  5. Строка «размышление» в отчёте расхода — владелец просил сохранить; читать можно из записи. Не добавляется.
+Развилки пользователю: нет. Три развилки со входа решены рекомендованным: число одно на три харнеса; оно часть выхода; «не назвал» — числа нет.
+Цена отмены: низкая — число необязательное, прежние записи и читатели работают без него.</pre>
+</section>
+
+<section id="order" data-block>
+  <h2>Порядок реализации</h2>
+  <div class="steps">
+    <div class="step"><i>1</i><div><b>Число в записи ответа, Claude Code и посредник</b><span>Счёт токенов ответа получает необязательное число размышления; история принимает его без правок. Движок Claude Code читает число из итогового счёта ответа; посредник машины отдаёт рассуждение ChatGPT и Meta в виде Anthropic.</span><span><u>Готово:</u> тесты договора, движка и посредника — 3 новых эталона зелёные (число есть · нуль · не назвал); до правки падают 3 из 3.</span></div></div>
+    <div class="step"><i>2</i><div><b>Antigravity</b><span>Один живой ход на своей пробной сессии: «всего» против суммы входа, выхода и размышления. По замеру — число как есть или выход суммой. Движок читает число из итога хода.</span><span><u>Готово:</u> числа замера одного хода в куске; эталон движка — 1 новый зелёный.</span></div></div>
+    <div class="step"><i>3</i><div><b>Codex</b><span>Движок читает рассуждение из расхода последнего вызова; поддельный Codex стенда называет число по сценарию, а не ноль.</span><span><u>Готово:</u> эталон движка — 1 новый зелёный; до правки падает.</span></div></div>
+    <div class="step"><i>4</i><div><b>Живой список</b><span>Строка списка: ответ с размышлением на Claude Code, Antigravity и Codex; двойник модели в коробке отдаёт размышление и его число. После слияния — та же строка на дев-флоте с настоящими провайдерами.</span><span><u>Готово:</u> запрос к истории возвращает число больше нуля у 3 харнесов из 3 — в коробке и на дев-флоте; сейчас 0 из 3.</span></div></div>
+  </div>
+  <p class="sum">Мера дизайна: харнесов, у которых за сутки в истории рабочего флота есть ответы с числом размышления, — <b>3 из 3</b>; сейчас 0.</p>
+</section>
+
+</main>
+</body>
+</html>
