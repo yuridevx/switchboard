@@ -158,8 +158,9 @@ const MCP_STATES: Record<string, McpState> = { connected: "connected", failed: "
 type Turn = { id: string; status?: string; items?: Array<{ type?: string; clientId?: string | null; content?: Array<{ text?: string }> }> };
 
 /** Память движка при курсоре: идущий ход — его номер нужен прерыванию и вводу посреди хода после подмены Host; runs — идущие команды:
- *  конец команды, начатой при прежнем Host, новый узнаёт по её номеру. */
-type Kept = { v: 1; turn: string | null; runs?: string[] };
+ *  конец команды, начатой при прежнем Host, новый узнаёт по её номеру; last — слово модели в идущем ходе, уже ставшее записью ответа:
+ *  конец хода, пришедший новому Host, несёт его итогом, и ход считается отвеченным. */
+type Kept = { v: 1; turn: string | null; runs?: string[]; last?: string; said?: true };
 
 export function codexEngine(a: CodexOpts): Engine {
   const sessions = join(a.dir, "sessions");
@@ -231,6 +232,7 @@ export function codexEngine(a: CodexOpts): Engine {
       let turnId: string | undefined = o.start === "attach" && kept?.v === 1 ? (kept.turn ?? undefined) : undefined;
       // ход: части идущего ответа, последний текст модели, было ли её слово, прерван ли ядром
       let parts: OutPart[] = [], last = "", said = false, interrupted = false, busy = !!o.busy;
+      if (o.start === "attach" && kept?.v === 1 && busy) (last = kept.last ?? ""), (said = !!kept.said);
       /** ход подхвачен у прежнего Host: записи вызовов, начатых до подмены, уже в разговоре */
       let joined = busy;
       /** расход последнего вызова модели: уходит с ближайшей записью ответа */
@@ -326,16 +328,17 @@ export function codexEngine(a: CodexOpts): Engine {
           emit({ lines: [{ level: "warn", msg: "codex.error", why: `прерывание хода не принято: ${(e as Error)?.message ?? String(e)}` }] });
         });
       };
-      const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()] } : {}) });
+      const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()] } : {}), ...(last ? { last } : {}), ...(said ? { said: true as const } : {}) });
       /** Конец хода: остаток ответа и запись конца. */
       function finish(stop: "done" | "interrupted" | "error", why?: string): void {
         dropAsks();
         const end = interrupted ? "interrupted" : stop;
         const records: EngineRecord[] = [...out(), { kind: "end", stop: end, ...(last ? { text: last } : {}), ...(end === "error" ? { why: why ?? "Codex остановил ход с ошибкой" } : {}) }];
+        const answered = said;
         turnId = undefined;
-        emit({ records, ended: true, ...(said ? { answered: true } : {}), state: "idle", keep: keep() });
         last = "";
         said = false;
+        emit({ records, ended: true, ...(answered ? { answered: true } : {}), state: "idle", keep: keep() });
         interrupted = false;
         busy = false;
         joined = false;
@@ -377,7 +380,7 @@ export function codexEngine(a: CodexOpts): Engine {
             const it = (p.item ?? {}) as Item;
             // команды одного ответа модели начинаются подряд: друг друга в фон они не уводят
             const live = [...(it.type === "commandExecution" ? [] : behind()), ...began(it)], records = tool(it, false);
-            if (records.length || live.length) emit({ records, live, ...(records.length ? { moved: true } : {}), ...(live.length ? { keep: keep() } : {}) });
+            if (records.length || live.length) emit({ records, live, ...(records.length ? { moved: true } : {}), keep: keep() });
           } else if (method === "item/commandExecution/outputDelta") {
             const run = running.get(String(p.itemId)), delta = String(p.delta ?? "");
             if (!run) return;
@@ -395,7 +398,7 @@ export function codexEngine(a: CodexOpts): Engine {
             else if (it.type === "contextCompaction") emit({ records: [{ kind: "mark", what: "compact" }] });
             else {
               const records = tool(it, true), live = ended(it);
-              if (records.length || live.length) emit({ records, live, ...(records.length ? { moved: true } : {}), ...(live.length ? { keep: keep() } : {}) });
+              if (records.length || live.length) emit({ records, live, ...(records.length ? { moved: true } : {}), keep: keep() });
             }
           } else if (method === "thread/tokenUsage/updated") {
             const u = p.tokenUsage?.last;
@@ -403,7 +406,8 @@ export function codexEngine(a: CodexOpts): Engine {
             if (p.tokenUsage.modelContextWindow) filled = { used: Number(u.totalTokens ?? 0), size: Number(p.tokenUsage.modelContextWindow) };
             const cached = Number(u.cachedInputTokens ?? 0);
             usage = { in: Math.max(0, Number(u.inputTokens ?? 0) - cached), out: Number(u.outputTokens ?? 0), ...(cached ? { cached } : {}), ...(u.cacheWriteInputTokens ? { written: Number(u.cacheWriteInputTokens) } : {}) };
-            emit({ records: out() });
+            // запись ответа ушла ядру: слово модели дальше живёт только в памяти движка — она уходит тем же куском
+            emit({ records: out(), keep: keep() });
           } else if (method === "turn/completed") {
             const t = p.turn ?? {};
             if (!busy) return;
@@ -677,7 +681,7 @@ export function codexEngine(a: CodexOpts): Engine {
               called.add(id);
               parts.push({ t: "call", id, tool: all[0]!.tool === "Bash" ? COMMAND : all[0]!.tool, kind: all[0]!.kind, input: all[0]!.input });
               last = "";
-              emit({ records: [...out(), { kind: "tool", id, text: why, error: true }], moved: true });
+              emit({ records: [...out(), { kind: "tool", id, text: why, error: true }], moved: true, keep: keep() });
             }
             return why ? { hookSpecificOutput: { hookEventName: name, permissionDecision: "deny", permissionDecisionReason: why } } : {};
           }
