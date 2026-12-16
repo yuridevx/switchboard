@@ -487,7 +487,17 @@ export function codexEngine(a: CodexOpts): Engine {
           }
           if (name === "PreToolUse") {
             let why: string | undefined | void;
-            for (const c of calls()) if ((why = await p.before?.(c))) break;
+            const all = calls();
+            for (const c of all) if ((why = await p.before?.(c))) break;
+            // запрещённый вызов Codex элементом хода не называет (проба 15 дек. 2026: только hook/completed blocked): запись вызова и его
+            // итога — слова запрета — делает движок, номер вызова — из события
+            const id = typeof event.tool_use_id === "string" ? event.tool_use_id : "";
+            if (why && id && !called.has(id)) {
+              called.add(id);
+              parts.push({ t: "call", id, tool: all[0]!.tool === "Bash" ? COMMAND : all[0]!.tool, kind: all[0]!.kind, input: all[0]!.input });
+              last = "";
+              emit({ records: [...out(), { kind: "tool", id, text: why, error: true }], moved: true });
+            }
             return why ? { hookSpecificOutput: { hookEventName: name, permissionDecision: "deny", permissionDecisionReason: why } } : {};
           }
           if (name === "PostToolUse") {

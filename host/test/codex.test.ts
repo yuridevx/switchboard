@@ -306,6 +306,9 @@ describe("движок Codex: точки хода хуками Codex", () => {
     expect((await hook({ ...base, hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt: "вдогонку" })).body).toEqual({});
     expect((await hook({ ...base, hook_event_name: "UserPromptSubmit", turn_id: "t2", prompt: "два" })).body).toEqual({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "ХОД" } });
     expect((await hook({ ...base, hook_event_name: "PreToolUse", turn_id: "t2", tool_name: "Bash", tool_input: { command: "rm -rf /" }, tool_use_id: "c1" })).body).toEqual({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "нельзя" } });
+    // запрещённый вызов Codex элементом хода не называет: запись вызова и его итога со словами запрета — от движка
+    await until(() => st!.talk().some((r) => r.kind === "tool" && r.id === "c1"), "запись запрещённого вызова");
+    expect(st!.talk().filter((r) => r.kind === "out" || r.kind === "tool").slice(-2)).toMatchObject([{ kind: "out", parts: [{ t: "call", id: "c1", tool: "exec_command", kind: "command", input: { command: "rm -rf /" } }] }, { kind: "tool", id: "c1", text: "нельзя", error: true }]);
     why = undefined;
     expect((await hook({ ...base, hook_event_name: "PreToolUse", turn_id: "t2", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "c2" })).body).toEqual({});
     expect(seen.at(-1)).toEqual(["before", { tool: "Bash", kind: "command", input: { command: "ls" } }]);
