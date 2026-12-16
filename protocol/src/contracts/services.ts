@@ -521,6 +521,13 @@ export function modelFits(words: string, model: string): boolean {
   const have = new Set(modelTokens(model)), want = modelTokens(words);
   return want.length > 0 && want.every((w) => have.has(w));
 }
+/** Кто пишет память проекта, когда его определение списка не называет: строка — слова семейства, версия не важна (слово пользователя
+ *  16 дек. 2026: «Для всех передовых моделей память разрешена», «сол тоже», «только не гемини а конкретно неон»). Список флота один — здесь:
+ *  он же — значение поля writers определения мастерской и словаря проекта по умолчанию. */
+export const MEMORY_WRITERS = ["fable", "opus", "gpt astra", "gpt sol", "neon"];
+/** Пишет ли модель память: подходит хоть одной строке списка. Сравнивается только имя модели, без имени провайдера: Sonnet на аккаунте
+ *  Gemini строке «neon» не подходит. Списка нет — список флота. Модели нет — не пишет. */
+export const writesMemory = (writers: string[] | undefined, model: string | undefined): boolean => !!model && (writers ?? MEMORY_WRITERS).some((w) => modelFits(w, model));
 const newer = (a: number[], b: number[]): number => {
   for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? -1) !== (b[i] ?? -1)) return (a[i] ?? -1) - (b[i] ?? -1);
   return 0;

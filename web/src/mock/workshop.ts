@@ -2,7 +2,7 @@
 // свободные, срочный, взятые, со счётчиком повторов события, закрытые четырьмя исходами. Панель работы: работники ролей с фразой «сейчас»,
 // роль без сессии и сессия вне ролей, которая держит тикет. Книга: числа в цели и вне цели, с тикетом и без, мера-команда и число, чья база
 // не отвечает, — у него прошлый снимок. Только чтение: страница ничего не меняет.
-import { type boardGet, type bookGet, type Dictionary, HUMAN, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
+import { MEMORY_WRITERS, type boardGet, type bookGet, type Dictionary, HUMAN, type OutputOf, type PanelRow, type panelGet, pileOf, Refusal, type WorkshopDef, type workshopGet, type WsBoard, type WsPieces, type WsRow, type WsTicket } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
@@ -16,6 +16,7 @@ export const ARENA_WORDS: Dictionary = {
   places: [{ path: "fight", title: "Бой" }, { path: "move", title: "Движение" }, { path: "move/doors", title: "Двери арены", about: "Проход через двери без остановок" }],
   tags: [{ name: "бот", title: "Бот", about: "Всё о боте арены", index: true }],
   asks: ["Какое число за это отвечает"],
+  writers: MEMORY_WRITERS,
 };
 
 export function workshopHandlers(c: MockCtx): H {

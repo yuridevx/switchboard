@@ -1,7 +1,7 @@
 // Эталоны «Работы проекта» у проекта-мастерской: события служб и словарь документов (тикет pmx6r0757-806). чьё: дизайн «Мастерская вместо фабрики» («Адресного тикета нет. То, что
 // службы слали тикетом на позывной, идёт сообщением сессии; не должно потеряться — пост по ключу на доску»), тикет pmx6r0757-794.
 import { describe, expect, it, vi } from "vitest";
-import { fail, type Frame, ok, type ProjectSystem, type Reply, type SessionRow, type WsBoard, type WsTicket } from "@sb/protocol";
+import { fail, type Frame, ok, type ProjectSystem, type Reply, type SessionRow, type WsBoard, type WsTicket, MEMORY_WRITERS } from "@sb/protocol";
 import { factoryFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
 import { store } from "./files/contract.ts";
@@ -183,7 +183,7 @@ describe("словарь документов проекта — у систем
 
   it("запрос чтения словаря отдаёт виды, места, теги и просьбы определения мастерской и system", async () => {
     const s = await shop();
-    expect(result(await dictionary(s))).toEqual({ system: "workshop", kinds: KINDS, places: PLACES, tags: TAGS, asks: ASKS });
+    expect(result(await dictionary(s))).toEqual({ system: "workshop", kinds: KINDS, places: PLACES, tags: TAGS, asks: ASKS, writers: MEMORY_WRITERS });
   });
 
   it("перенесённый проект: читается словарь мастерской; вернули фабрику — словарь её определения", async () => {
@@ -191,14 +191,14 @@ describe("словарь документов проекта — у систем
     const s = await shop(DEF, [LEAD, AUTHOR], old);
     expect(result(await dictionary(s))).toMatchObject({ system: "workshop", kinds: KINDS, tags: TAGS, asks: ASKS });
     s.state.projects = s.state.projects.map((p) => ({ ...p, system: "factory" as ProjectSystem }));
-    expect(result(await dictionary(s))).toEqual({ system: "factory", kinds: old.kinds, places: [], tags: old.tags, asks: old.asks });
+    expect(result(await dictionary(s))).toEqual({ system: "factory", kinds: old.kinds, places: [], tags: old.tags, asks: old.asks, writers: MEMORY_WRITERS });
   });
 
   it("определение у ведущей системы не применено: словарь пуст, отказа нет", async () => {
     const s = await factoryFleet({ text: "", sha: "c1" });
-    expect(result(await dictionary(s))).toEqual({ system: "factory", kinds: [], places: [], tags: [], asks: [] });
+    expect(result(await dictionary(s))).toEqual({ system: "factory", kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS });
     s.state.projects = s.state.projects.map((p) => ({ ...p, system: "workshop" as ProjectSystem }));
-    expect(result(await dictionary(s))).toEqual({ system: "workshop", kinds: [], places: [], tags: [], asks: [] });
+    expect(result(await dictionary(s))).toEqual({ system: "workshop", kinds: [], places: [], tags: [], asks: [], writers: MEMORY_WRITERS });
   });
 });
 

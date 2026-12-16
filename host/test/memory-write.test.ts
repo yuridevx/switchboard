@@ -82,6 +82,8 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 /** Словарь проекта у работы проекта: у «shop» его держит мастерская; у остальных определение не применено — словарь пуст. */
 const EMPTY = { kinds: [], places: [], tags: [], asks: [] };
 const SHOP = { ...EMPTY, kinds: [{ name: "fact", title: "Факт" }], tags: [{ name: "ui" }] };
+/** Список пишущих память в определении мастерской проекта shop: не назван — словарь идёт без него, действует список флота. */
+let shopWriters: string[] | undefined;
 
 /** Машина флота: стенд Host на общем удалённом репозитории. Сигнал о новом коммите служба раздаёт всем машинам кадром «изменилось». */
 async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
@@ -92,7 +94,7 @@ async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Pr
   h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory", repo: `${REPO}/site` }, { id: "free", name: "Без определения", members: [], system: "factory", repo: `${REPO}/site` }, { id: "shop", name: "Мастерская", members: [], system: "workshop", repo: `${REPO}/site` }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
-  h["work.dictionary"] = (f: any) => (f.project === "shop" ? { ...SHOP, system: "workshop" } : { ...EMPTY, system: "factory" });
+  h["work.dictionary"] = (f: any) => (f.project === "shop" ? { ...SHOP, system: "workshop", ...(shopWriters ? { writers: shopWriters } : {}) } : { ...EMPTY, system: "factory" });
   h["memory.pushed"] = (f: any) => {
     for (const s of stands) s.link.deliver({ type: "changed", what: `memory/${f.repo}` });
     // служба даёт адрес тронутому сайту: первый коммит в папку — адрес новый
@@ -242,6 +244,29 @@ describe("запись сессии уходит в ветку и приходи
 });
 
 describe("судья записи: кто вправе писать и слово человека", () => {
+  // чьё: слово владельца 16 дек. — «доступ к памяти всем моделям по матчу из конфига вайтлиста мастерской»; дизайн «Семейство модели», эталон 4
+  it("список пишущих — из определения мастерской: модель семейства списка пишет; строку убрали из определения — та же модель читает, код тот же", async () => {
+    // строка определения решает сама: Haiku в списке флота нет, а в списке этой мастерской есть
+    shopWriters = ["fable", "haiku"];
+    try {
+      const st = await machine();
+      const a = await open(st, "a", { ...WEAK, project: "shop" });
+      await a.turn("запиши порт");
+      a.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 8443"));
+      await written(a, "sent");
+      expect(inBranch("site/memory/ports.md")).toContain("порт 8443");
+      // определение сменили: строки «haiku» больше нет — список читается у словаря на каждой записи
+      shopWriters = ["fable"];
+      const was = tip();
+      a.edit("site/memory/ports.md", PORTS.replace("порт 443", "порт 9443"));
+      await written(a, "refused");
+      await until(() => a.letters().some((l) => l.includes("писать в память проекта на твоей модели нельзя")), "отказ у автора");
+      expect(tip()).toBe(was);
+    } finally {
+      shopWriters = undefined;
+    }
+  });
+
   it("слабая модель правит запись — отказ сообщением со словами ядра, в ветке правки нет; она же кладёт файл сайта — принято", async () => {
     const st = await machine();
     const a = await open(st, "a", WEAK);
