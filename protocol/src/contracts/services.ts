@@ -579,16 +579,15 @@ function seated<R extends Rung>(rungs: R[], warm: Record<string, number>, skip: 
   });
 }
 
-/** Стоит ли x выше y на лестнице: режим; затем счёт; при равном счёте — у кого меньше тёплых. */
-function above(x: Candidate, y: Candidate): boolean {
-  if (TIER[x.mode] !== TIER[y.mode]) return TIER[x.mode] > TIER[y.mode];
-  if (Math.abs(x.score - y.score) > SCORE_EPS) return x.score > y.score;
-  return x.warm < y.warm;
-}
+/** Счёт на сетке допуска: равными считаются счета одной клетки. Сравнение «разница меньше допуска» порядком не было бы: a ≈ b и b ≈ c
+ *  при a < c — и итог сортировки зависел бы от порядка входа. */
+const grid = (score: number) => Math.round(score / SCORE_EPS);
+/** Порядок лестницы: режим; затем счёт; при равном счёте — у кого меньше тёплых. Меньше нуля — x выше y. */
+const ladderOrder = (x: Candidate, y: Candidate): number => TIER[y.mode] - TIER[x.mode] || grid(y.score) - grid(x.score) || x.warm - y.warm;
 /** Кандидаты в порядке, в каком их берёт новая сессия: не горячие выше горячих; внутри — по лестнице; горячие, равные на лестнице, — тот, что
- *  остынет раньше. Порядок один — его берут и выбор, и строки страницы. */
+ *  остынет раньше; равные во всём — по имени: итог не зависит от порядка входа. Порядок один — его берут и выбор, и строки страницы. */
 const ranked = <R extends Rung>(list: Candidate<R>[]): Candidate<R>[] =>
-  [...list].sort((x, y) => ((x.hotUntil === undefined) !== (y.hotUntil === undefined) ? (x.hotUntil === undefined ? -1 : 1) : above(x, y) ? -1 : above(y, x) ? 1 : (x.hotUntil ?? 0) - (y.hotUntil ?? 0)));
+  [...list].sort((x, y) => Number(x.hotUntil !== undefined) - Number(y.hotUntil !== undefined) || ladderOrder(x, y) || (x.hotUntil ?? 0) - (y.hotUntil ?? 0) || (x.account < y.account ? -1 : x.account > y.account ? 1 : 0));
 
 /** Одно правило выбора аккаунта на флот: его зовут машина — с тёплыми сессиями, для рассадки, — и служба ключей — без них, для порядка строк страницы.
  *  Вход — факты лестницы, а не окна: давление, «закрыт до» и «остынет в» считает хозяин окон.

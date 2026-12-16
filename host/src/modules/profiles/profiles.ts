@@ -185,8 +185,15 @@ export function make(o: { git?: Git } = {}): Module {
       async before(call) {
         const hit = call.kind === "edit" ? recordOf(call.input.path) : null;
         if (!hit) return;
-        const writers = !s.spec.project ? undefined : await within(host.call(workDictionary, { project: s.spec.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock)
-          .then((d) => d.writers, (e: unknown) => (host.log.warn("memory", { callsign: s.callsign, model: s.spec.model, ...errFields(e), why: `список пишущих память не получен — запись закрыта: ${(e as Error).message}` }), []));
+        let writers: string[] | undefined;
+        try {
+          if (s.spec.project) writers = (await within(host.call(workDictionary, { project: s.spec.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock)).writers;
+        } catch (e) {
+          // словарь не ответил: запись закрыта, и причина названа как есть — не «модель не из пишущих»
+          host.log.warn("memory", { callsign: s.callsign, model: s.spec.model, ...errFields(e), why: `список пишущих память не получен — запись закрыта: ${(e as Error).message}` });
+          trace(hit, "refused");
+          return `Память сейчас не пишется: список пишущих память не получен — ${(e as Error).message}. Повтори запись позже.`;
+        }
         if (writesMemory(writers, s.spec.model)) return;
         trace(hit, "refused");
         return `Память только для чтения: модель ${s.spec.model ?? "без имени"} не из пишущих память. Важное для памяти скажи в ответе тому, кто дал задачу.`;
