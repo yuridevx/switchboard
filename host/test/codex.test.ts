@@ -173,6 +173,25 @@ describe("движок Codex", () => {
     expect(st!.holders.spawns).toHaveLength(1);
   });
 
+  // чьё: факт пробы на Windows-машине дев-флота 16 дек. 2026 — Codex не кончил прерванный ход за предел остановки, записи конца хода не было
+  it("остановка посреди хода, Codex прерывание не подтвердил: процесс закрыт по пределу — запись конца хода «прерван» есть, сессия остановлена", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("долгая команда", 1);
+    cx.say("запускаю");
+    cx.run("c1", "ping -n 90 127.0.0.1");
+    await until(() => st!.talk().some((r) => r.kind === "out"), "запись вызова");
+    cx.noInterrupt = true;
+    const stopped = st!.request("session.stop", { to: CS }, PULT);
+    await until(() => cx.notes.some((n) => n.method === "turn/interrupt") && st!.clock.pending().includes(30_000), "прерывание ушло, ядро ждёт конец хода");
+    st!.clock.advance(30_000);
+    expect((await stopped).ok).toBe(true);
+    await until(() => s.state === "stopped", "сессия остановлена");
+    expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "interrupted" });
+    expect(st!.talk().filter((r) => r.kind === "end")).toHaveLength(1);
+  });
+
   // чьё: факт схемы app-server 0.177.4 — ход со статусом failed несёт слова ошибки
   it("ход кончился ошибкой: запись конца «ошибка» со словами Codex, сессия свободна", async () => {
     await fleet();

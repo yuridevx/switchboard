@@ -385,9 +385,14 @@ await check(async (t) => {
     if (!r.ok) throw new Failed(`копия: ${r.error} ${short(r.why ?? "")}`);
     const copy = t.own(r.result.callsign, act.cwd);
     await copy.idle();
-    // память копии — глазами её модели: слово до места в контексте есть, слова после места нет
-    const before = await copy.turn(script(say(`{в контексте ${kept}}`)));
-    const after = await copy.turn(script(say(`{в контексте ${cut}}`)));
+    // память копии — глазами её модели: слово до места в контексте есть, слова после места нет. Двойник модели называет строку своего
+    // контекста сам; настоящую модель спрашивают словами, не называя ни одного из двух слов: строка «{в контексте …}» — язык двойника,
+    // настоящая модель отвечала на неё «нет» при целой памяти копии (проба на дев-флоте 16 дек. 2026)
+    let before, after;
+    if (t.lacks("mind")) {
+      before = await copy.turn(script(say(`{в контексте ${kept}}`)));
+      after = await copy.turn(script(say(`{в контексте ${cut}}`)));
+    } else before = after = await copy.turn("Перечисли дословно тексты всех моих прошлых сообщений в этом разговоре, каждое с новой строки. Больше ничего не пиши.");
     if (!before.has(kept) || after.has(cut)) throw new Failed(`в копии: слово до места ${before.has(kept) ? "есть" : "нет"}, слово после места ${after.has(cut) ? "есть" : "нет"} · ${before.quote}`);
     const theirs = await remembered(act.callsign);
     if (theirs !== whole) throw new Failed(`исходный разговор изменился: было ${whole} сообщений, стало ${theirs}`);

@@ -211,7 +211,9 @@ export function codexEngine(a: CodexOpts): Engine {
       };
       /** куски с вопросом агента, на который Host ещё не ответил */
       const open = new Set<number>();
-      void hold.exited.then(() => { dropAsks(); over = true; wake(); free(); known(); });
+      // процесс вышел, не подтвердив прерванный ход: ход кончился вместе с ним — запись конца «прерван» делает движок. На Windows Codex не
+      // кончает ход за предел остановки, пока идёт команда (проба на машине дев-флота 16 дек. 2026: остановка ждала 30 с, записи конца не было)
+      void hold.exited.then(() => { if (busy && interrupted) finish("interrupted"); dropAsks(); over = true; wake(); free(); known(); });
 
       /** свой тред Codex; у нового его называет thread/start */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
