@@ -319,6 +319,30 @@ export const ProjectRoute = z.object({ project: z.string(), all: z.literal(true)
 export type ProjectRoute = z.infer<typeof ProjectRoute>;
 /** Версия значения ключа — его хвост: так её называют список ключей и лестница (tail), и так же её считает машина по значению, которым ушёл вызов. */
 export const keyTail = (value: string): string => value.slice(-4);
+/** Адрес статического прокси аккаунта по частям: socks5://имя:пароль@хост:порт. Правило одно — его зовут и служба ключей при записи,
+ *  и посредник машины перед соединением. Имя и пароль — как их ждёт SOCKS5 (RFC 1929): раскодированные, до 255 байт каждое; хост — имя
+ *  или адрес, IPv6 — в скобках. Негодный адрес — ошибка со словами причины; самого адреса в словах нет: в нём пароль. */
+export function socksAddress(value: string): { host: string; port: number; user: string; pass: string } {
+  const no = (why: string) => new Error(`прокси аккаунта — адрес вида socks5://имя:пароль@хост:порт: ${why}`);
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    throw no("это не адрес");
+  }
+  if (u.protocol !== "socks5:") throw no("нужен прокси SOCKS5");
+  if (!u.hostname || !u.port) throw no("нужны хост и порт");
+  let user: string, pass: string;
+  try {
+    [user, pass] = [decodeURIComponent(u.username), decodeURIComponent(u.password)];
+  } catch {
+    throw no("в имени или пароле знак % стоит не кодом — запишите его как %25");
+  }
+  const host = u.hostname.replace(/^\[(.*)\]$/, "$1");
+  const bytes = (text: string) => new TextEncoder().encode(text).length;
+  if ([user, pass, host].some((x) => bytes(x) > 255)) throw no("имя, пароль и хост — не длиннее 255 байт");
+  return { host, port: Number(u.port), user, pass };
+}
 /** Окно лимита аккаунта, как его назвал последний ответ провайдера любой машине флота. Доли 0..1; resets и at — мс.
  *  Имена окон и их слова — таблица окон каналов (WINDOWS, LIMIT_WORD).
  *  У недели канала — итог правила службы, страница его только рисует: due — срок, час, к которому надо потратить лимит, мс;
