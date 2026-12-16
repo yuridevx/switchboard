@@ -6,7 +6,7 @@
 // points — точки хода модулей (идёт во флоте в коробке: проект с уставом документов — её);
 // acts — действия над разговором: шаг на действие договора — оно исполнено либо харнес отказал со словами причины из записи своего движка
 // (идёт во флоте в коробке: память проекта — её репозиторий кусочков).
-import { fleetTool } from "@sb/protocol";
+import { CALL_REPLY, fleetTool } from "@sb/protocol";
 import { FOLDER as DOCS_FOLDER, KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
 import { MEMORY, REPO } from "../box/github.mjs";
 import { answerOf, callsOf, check, Failed, resultOf, TOOLS } from "./harness.mjs";
@@ -328,6 +328,21 @@ await check(async (t) => {
     await t.wait("отметка сжатия в записях разговора", async () => (await act.records()).some((x) => x.kind === "mark" && x.what === "compact"));
     const line = await memoryAgain("compact");
     return `отметка сжатия · память заново: записей ${line.records}`;
+  });
+
+  // вопросы о живом разговоре без аргументов: у каждого — ответ по форме договора либо отказ со словами причины из записи движка
+  const ASKS = ["commands", "contextUsage", "mcpStatus", "permissionRules", "hooks", "agents", "status", "tasks"];
+  await partActs(`вопросы о разговоре (${ASKS.length}): у каждого действия судьба — ответ по форме договора либо отказ харнеса со словами причины`, async () => {
+    const fate = [], lost = [];
+    for (const method of ASKS) {
+      const r = await t.call("session.call", { to: act.callsign, method });
+      const no = unable(r);
+      if (no) fate.push(`${method} — отказ`);
+      else if (r.ok && CALL_REPLY[method].safeParse(r.result).success) fate.push(`${method} — ответ`);
+      else lost.push(`${method}: ${short(r.ok ? r.result : `${r.error} ${r.why ?? ""}`, 120)}`);
+    }
+    if (lost.length) throw new Failed(`действий без судьбы ${lost.length}: ${lost.join("; ")}`);
+    return fate.join(", ");
   });
 
   /** Сколько сообщений в памяти харнеса у разговора сессии: показ отката без названного сообщения — число называет сам харнес. */
