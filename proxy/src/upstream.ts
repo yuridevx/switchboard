@@ -5,7 +5,8 @@ import https from "node:https";
 import tls from "node:tls";
 import zlib from "node:zlib";
 import { pipeline, type Readable, type Transform } from "node:stream";
-import { proxyWord, tunnel } from "./socks.ts";
+import { proxyWord } from "@sb/protocol";
+import { tunnel } from "./socks.ts";
 
 /** Тишина провайдера дольше этого — запрос оборван: столько же ждёт ответа сам claude (API_TIMEOUT_MS по умолчанию). */
 export const IDLE_MS = 600_000;
