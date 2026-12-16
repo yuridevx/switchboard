@@ -344,6 +344,45 @@ export function socksAddress(value: string): { host: string; port: number; user:
   if ([user, pass, host].some((x) => bytes(x) > 255)) throw no("имя, пароль и хост — не длиннее 255 байт");
   return { host, port: Number(u.port), user, pass };
 }
+
+/** Прокси словами журнала и отказа: хост и порт, без имени и пароля. */
+export const proxyWord = (proxy: string): string => new URL(proxy).host;
+
+/** Отказ прокси на просьбу соединить — словами его кода ответа (RFC 1928). */
+const SOCKS_REPLY: Record<number, string> = {
+  1: "сбой прокси", 2: "соединение запрещено правилами прокси", 3: "сеть недоступна", 4: "хост недоступен", 5: "в соединении отказано",
+  6: "истёк срок соединения", 7: "команда не поддерживается", 8: "вид адреса не поддерживается",
+};
+
+/** Соединение, по которому идёт рукопожатие: записать байты и взять ровно n байт ответа. Чьё оно — сокет машины или соединение службы
+ *  в Cloudflare, — правило не знает; срок и обрыв ведёт хозяин соединения. */
+export type SocksWire = { write(bytes: Uint8Array): void | Promise<void>; take(n: number): Promise<Uint8Array> };
+
+/** Рукопожатие SOCKS5 (RFC 1928, вход именем и паролем — RFC 1929) на уже открытом соединении с прокси: после него соединение ведёт к
+ *  host:port. Имя хоста уходит прокси как есть: адрес узнаёт прокси. proxy — адрес по правилу socksAddress. Правило одно — у посредника
+ *  машины и у службы ключей. Прокси не принял вход или не соединил — ошибка словами; адреса прокси в словах нет: его называет хозяин
+ *  соединения (proxyWord). */
+export async function socksConnect(wire: SocksWire, proxy: string, host: string, port: number): Promise<void> {
+  const text = new TextEncoder();
+  const at = socksAddress(proxy), user = text.encode(at.user), pass = text.encode(at.pass), name = text.encode(host);
+  if (name.length > 255) throw new Error(`имя хоста ${host.slice(0, 40)}… длиннее 255 байт: прокси его не примет`);
+  const bytes = (...parts: Array<number[] | Uint8Array>) => Uint8Array.from(parts.flatMap((p) => [...p]));
+  // способы входа: без входа и, если записаны имя и пароль, именем и паролем
+  await wire.write(bytes(user.length ? [5, 2, 0, 2] : [5, 1, 0]));
+  const [ver, method] = await wire.take(2);
+  if (ver !== 5) throw new Error("это не прокси SOCKS5");
+  if (method === 2) {
+    await wire.write(bytes([1, user.length], user, [pass.length], pass));
+    if ((await wire.take(2))[1] !== 0) throw new Error("прокси не принял имя и пароль");
+  } else if (method !== 0) throw new Error("прокси не принял ни один способ входа");
+  await wire.write(bytes([5, 1, 0, 3, name.length], name, [port >> 8, port & 255]));
+  const [v, rep, , atyp] = await wire.take(4);
+  if (v !== 5) throw new Error("ответ прокси на просьбу соединить — не SOCKS5");
+  if (rep !== 0) throw new Error(`прокси не соединил с ${host}:${port}: ${SOCKS_REPLY[rep!] ?? `код ${rep}`}`);
+  if (atyp !== 1 && atyp !== 3 && atyp !== 4) throw new Error(`ответ прокси называет адрес неизвестного вида ${atyp}`);
+  // адрес, с которого прокси вышел: дочитать и забыть
+  await wire.take((atyp === 1 ? 4 : atyp === 4 ? 16 : (await wire.take(1))[0]!) + 2);
+}
 /** Окно лимита аккаунта, как его назвал последний ответ провайдера любой машине флота. Доли 0..1; resets и at — мс.
  *  Имена окон и их слова — таблица окон каналов (WINDOWS, LIMIT_WORD).
  *  У недели канала — итог правила службы, страница его только рисует: due — срок, час, к которому надо потратить лимит, мс;
