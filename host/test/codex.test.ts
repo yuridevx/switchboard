@@ -10,6 +10,7 @@ import type { Module } from "../src/core/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { Disk } from "../src/core/store.ts";
+import { hookCommand } from "../src/core/engine/codex.ts";
 import { CODEX_BIN, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -348,6 +349,9 @@ describe("движок Codex: точки хода хуками Codex", () => {
     const hooks = JSON.parse(readFileSync(join(st!.home, "codex", "hooks.json"), "utf8")).hooks;
     expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PreToolUse", "Stop", "UserPromptSubmit"]);
     expect(String(hooks.Stop[0].hooks[0].command)).toContain(process.execPath);
+    // чьё: факт пробы на Windows-машине дев-флота 16 дек. 2026 — в PowerShell строка в кавычках без оператора вызова не исполняется: хук кончался кодом 1
+    expect([hookCommand("C:\\Program Files\\nodejs\\node.exe", "D:\\data\\fleet-hook.mjs", "http://127.0.0.1:7/codex/hook", "win32"), hookCommand("/usr/bin/node", "/data/fleet-hook.mjs", "http://127.0.0.1:7/codex/hook", "linux")])
+      .toEqual(['& "C:\\Program Files\\nodejs\\node.exe" "D:\\data\\fleet-hook.mjs" http://127.0.0.1:7/codex/hook', '"/usr/bin/node" "/data/fleet-hook.mjs" http://127.0.0.1:7/codex/hook']);
     const base = { session_id: cx.sid, cwd: "/", model: GPT };
     expect((await hook({ ...base, hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt: "раз" })).body).toEqual({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "ПАМЯТЬ\n\nХОД" } });
     expect((await hook({ ...base, hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt: "вдогонку" })).body).toEqual({});

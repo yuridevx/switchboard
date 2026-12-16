@@ -45,13 +45,18 @@ recommended_plugins = false
 remote_models = false
 `;
 
+/** Команда хука: Node, скрипт и адрес двери. На Windows Codex исполняет команду хука в PowerShell: строка в кавычках там — выражение, а не
+ *  вызов, и без оператора вызова хук кончается кодом 1, не прочитав события (проба на машине дев-флота 16 дек. 2026, Codex 0.177.4:
+ *  «hook exited with code 1» на каждое событие; с оператором — события доходят, контекст хука у модели). */
+export const hookCommand = (node: string, script: string, door: string, platform: string = process.platform): string => `${platform === "win32" ? "& " : ""}"${node}" "${script}" ${door}`;
+
 /** Настройки и хуки папки данных: door — адрес двери событий Host. Команда хука называет Node нынешнего Host. */
 function writeHome(dir: string, door: string): void {
   mkdirSync(dir, { recursive: true });
   const script = join(dir, "fleet-hook.mjs");
   put(script, hookScript(HOOK_S * 1000 - 2_000));
   put(join(dir, "config.toml"), CONFIG);
-  const one = [{ hooks: [{ type: "command", command: `"${process.execPath}" "${script}" ${door}`, timeout: HOOK_S }] }];
+  const one = [{ hooks: [{ type: "command", command: hookCommand(process.execPath, script, door), timeout: HOOK_S }] }];
   put(join(dir, "hooks.json"), JSON.stringify({ hooks: Object.fromEntries(HOOK_EVENTS.map((e) => [e, one])) }, null, 1));
 }
 

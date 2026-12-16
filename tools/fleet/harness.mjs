@@ -96,6 +96,9 @@ HARNESS.codex = {
   asks: (path, content) => tool("exec_command", { cmd: `node -e "require('fs').writeFileSync('${path}','${content}')"` }),
   late: () => false,
   written: (content) => content + "\n",
+  // чтение и поиск Codex делает командами: род чтения и поиска он называет, только когда сам разобрал команду — у оболочки POSIX;
+  // на Windows команда идёт в PowerShell и остаётся командой (проба на машине дев-флота 16 дек. 2026: commandActions — unknown)
+  shell: true,
 };
 export const TOOLS = HARNESS[process.env.SB2_HARNESS ?? "claude"];
 if (!TOOLS) throw new Error(`харнеса ${process.env.SB2_HARNESS} в таблице инструментов нет: ${Object.keys(HARNESS).join(", ")}`);
