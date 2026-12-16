@@ -7,6 +7,7 @@ import { Goal } from "./book.ts";
 import { KindDef, Opener, PlaceDef, RuleCheck, TagDef, Term } from "./factory.ts";
 import { Note } from "./note.ts";
 import { SessionNow, SessionState, Spec } from "./session.ts";
+import { MEMORY_WRITERS } from "./services.ts";
 
 /** Адрес службы «Мастерская»: от него работник роли получает побудку, а тикет — строки-факты. */
 export const WORKSHOP = ".workshop";
@@ -81,6 +82,9 @@ export const WorkshopDef = z.strictObject({
   kinds: z.array(KindDef).default([]), places: z.array(PlaceDef).default([]), tags: z.array(TagDef).default([]),
   /** готовые просьбы человеку на экране «Документы» — той же формы, что у фабрики */
   asks: z.array(z.string()).default([]),
+  /** кто пишет память проекта: строка — слова семейства модели («gpt astra», «neon»), версия не важна; модель, не подошедшая ни одной
+   *  строке, память читает. Не назван — список флота */
+  writers: z.array(z.string().min(1)).default(MEMORY_WRITERS),
 });
 export type WorkshopDef = z.infer<typeof WorkshopDef>;
 

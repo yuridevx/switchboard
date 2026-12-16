@@ -282,6 +282,45 @@ describe("смена на меньшее окно", () => {
     expect(String(journal("harness_move")[0].why)).toContain("разговор — 300 К токенов, окно модели claude-haiku-4-5 — 200 К");
     expect([s.rec.spec.model, swaps(q), compacts(), row().later]).toEqual([FABLE, [], 1, undefined]);
   });
+
+  // чьё: совет prod41 (16 дек.), находка Astra — отложенная смена при остановке процесса шла без проверки окна; строка журнала о сессии уходит в её ленту (errors.test.ts)
+  it("сжатие идёт, сессию остановили: смена не состоялась — документ прежний, причина в журнале", async () => {
+    await fleet();
+    const { s, q } = await st!.open("site", { key: "claude", model: FABLE });
+    await st!.turn(CS, [sized(300_000)]);
+    const asked = update({ model: HAIKU });
+    await until(() => compacts() === 1, "/compact во вводе");
+    await busy(s);
+    expect(await asked).toMatchObject({ ok: true, result: { now: [], later: ["model"] } });
+    await st!.request("session.stop", { to: CS });
+    await until(() => journal("harness_move").length === 1, "отказ в журнале");
+    expect(journal("harness_move")[0]).toMatchObject({ level: "error", word: "too_long" });
+    expect(String(journal("harness_move")[0].why)).toContain("процесс остановлен до конца сжатия разговора");
+    expect([s.state, s.rec.spec.model, swaps(q), s.rec.after]).toEqual(["stopped", FABLE, [], undefined]);
+  });
+
+  // чьё: совет prod41 (16 дек.), находка Fable — ждущая смена модели вытесняла просьбу о перезапуске: после смены на лету процесс оставался прежним
+  it.each(["смена, потом перезапуск", "перезапуск, потом смена"])("просьба о перезапуске и ждущая смена модели (%s): модель сменена после сжатия, затем новый процесс", async (order) => {
+    await fleet();
+    const { s, q } = await st!.open("site", { key: "claude", model: FABLE });
+    await st!.turn(CS, [sized(300_000)]);
+    await busy(s);
+    const queries = st!.sdk.queries.length;
+    const restart = () => st!.request("session.call", { to: CS, method: "restart" }, "pult~yuri@example.com");
+    if (order.startsWith("перезапуск")) expect(await restart()).toMatchObject({ ok: true });
+    expect(await update({ model: HAIKU })).toMatchObject({ ok: true, result: { now: [], later: ["model"] } });
+    if (order.startsWith("смена")) expect(await restart()).toMatchObject({ ok: true });
+    await until(() => s.rec.after?.op === "move" && !!s.rec.after.restart, "перевод несёт просьбу о перезапуске");
+    expect([...row().later].sort()).toEqual(["model", "restart"]);
+    await st!.turn(CS, []);
+    await until(() => compacts() === 1, "/compact во вводе");
+    expect(st!.sdk.queries.length).toBe(queries);
+    await st!.turn(CS, [boundary], "");
+    await until(() => swaps(q).length === 1 && st!.sdk.queries.length === queries + 1, "модель сменена, процесс новый");
+    await until(() => s.state === "idle" && !s.rec.after, "idle");
+    expect([swaps(q), s.rec.spec.model, (st!.sdk.queries.at(-1)!.options as any).model, st!.sdk.queries.length, row().later]).toEqual([[HAIKU], HAIKU, HAIKU, queries + 1, undefined]);
+    expect(journal("harness_move")).toEqual([]);
+  });
 });
 
 describe("смена и посредник", () => {

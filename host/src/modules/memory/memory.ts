@@ -20,7 +20,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, type Verdict, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
-import { ANSWER_MAX, CALL_MS, type Found, Held, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
+import { ANSWER_MAX, CALL_MS, writesMemory, type Found, Held, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import type { ProfilesApi } from "../profiles/contract.ts";
@@ -202,7 +202,7 @@ export function make(o: { /** адрес репозитория для git; те
     const instructions = all("instructions");
     const records = all("records");
     const text = memoryMessage({
-      project: basename(g.roots.at(-1)!) || basename(g.repo), dir, writes: profiles().writes(s.spec.model), records,
+      project: basename(g.roots.at(-1)!) || basename(g.repo), dir, writes: await writes(s), records,
       ...(instructions.length ? { instructions } : {}),
       ...(s.spec.tags?.length ? { tags: s.spec.tags } : {}),
       // список скилов строками — только харнесу, который своих скилов из папки не берёт
@@ -276,13 +276,23 @@ export function make(o: { /** адрес репозитория для git; те
   /** Ответ автору о его записи — обычным сообщением флота: оно приходит на границе шага, а свободную сессию будит. */
   const answer = (s: SessionApi, text: string) => void host.call(message, { to: s.callsign, text }).catch(warn(s, "ответ о записи памяти не дошёл автору"));
 
+  /** Пишет ли модель сессии память: список — строки-семейства словаря её проекта; сессия без проекта — список флота из договора.
+   *  Словарь не ответил в предел — запись закрыта, причина в журнале: сообщение памяти говорит «читаешь». */
+  const writes = async (s: SessionApi): Promise<boolean> => {
+    if (!s.spec.project) return writesMemory(undefined, s.spec.model);
+    const writers = await within(host.call(workDictionary, { project: s.spec.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock)
+      .then((d) => d.writers, (e: unknown) => (warn(s, "список пишущих память не получен — запись закрыта")(e), []));
+    return writesMemory(writers, s.spec.model);
+  };
+
   /** Судья записи: проверка ядра по каждой папке копии; первый отказ — отказ, замечания и исходы складываются. Словари видов,
    *  тегов и мест — у папки проекта: их отдаёт работа проекта из определения системы, которая его ведёт, в момент записи — копии словаря
    *  здесь нет. Общая папка флота словарей не несёт. Словарь пуст — проверка идёт без словарей. */
-  async function judge(by: { project: string; writes: boolean }, g: Place, c: Copy, w: Writing, word: Said | undefined): Promise<Verdict> {
+  async function judge(by: { project: string; model?: string; writes?: true }, g: Place, c: Copy, w: Writing, word: Said | undefined): Promise<Verdict> {
     const dict = await within(host.call(workDictionary, { project: by.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock);
     const types = dict.kinds.map((k) => k.name), tags = dict.tags.map((t) => t.name), places = dict.places.map((p) => p.path);
-    const writes = by.writes, yes = await agreed(c, g.roots, host.clock.now() - WEEK_MS, host.signal);
+    // кто пишет — список того же словаря: строки-семейства определения мастерской; слово человека пишет всегда
+    const writes = by.writes ?? writesMemory(dict.writers, by.model), yes = await agreed(c, g.roots, host.clock.now() - WEEK_MS, host.signal);
     const all: Passed = { ok: true, notes: [], fixed: [], dropped: [], asked: [], broken: [] };
     for (const f of w.folders) {
       const project = f.root === g.roots.at(-1);
@@ -323,7 +333,7 @@ export function make(o: { /** адрес репозитория для git; те
     const c: Copy = { ...(await copyOf(s, g)), ran: () => void git++ };
     const r = await write(c, {
       message: (changed) => commitWords({ by: s.callsign, paths: changed, roots: g.roots, ...(word ? { word } : {}) }),
-      judge: (w) => ((put = putOf(w, g)), judge({ project: s.spec.project!, writes: profiles().writes(s.spec.model) }, g, c, w, word)),
+      judge: (w) => ((put = putOf(w, g)), judge({ project: s.spec.project!, model: s.spec.model }, g, c, w, word)),
       signal: host.signal, held: !!g.held, again: again || g.held === "race",
     });
     const set = (p: Partial<Given>) => s.store<Given>().update((cur) => cur && { ...cur, ...p });

@@ -141,7 +141,7 @@ describe("память флота: один старт, запись по мод
     for (const model of ["claude-fable-5-3", "claude-fable-6", "claude-opus-5-6", "claude-opus-6-0", "gpt-7.0-astra", "gpt-6.4-sol", "gemini-5-neon-high"]) expect(await tryWith(model), model).toBe("allow");
     for (const model of ["claude-opus-5", "claude-opus-4-8"]) expect(await tryWith(model), model).toBe("allow");
     // «только не гемини а конкретно неон»: прочие модели Gemini память читают
-    for (const model of ["gemini-4-hydrogen-high", "gemini-3-pro", "claude-sonnet-5-5", "claude-haiku-5-5", "muse-wonder-1.0", "gpt-5.5", "gpt-6.2-mini", "claude-sonnet-5-5-high", "claude-sonnet-6-0", "anthropic/claude-opus-5-5", "model-of-tomorrow"]) expect(await tryWith(model), model).toBe("deny");
+    for (const model of ["gemini-4-hydrogen-high", "gemini-3-pro", "claude-sonnet-5-5", "claude-haiku-5-5", "muse-wonder-1.0", "gpt-5.5", "gpt-6.2-mini", "claude-sonnet-5-5-high", "claude-sonnet-6-0", "model-of-tomorrow"]) expect(await tryWith(model), model).toBe("deny");
   });
 
   // эталон 10 — чьё: вторая развилка дизайна, без ответа решена рекомендованным: память одна — общая
