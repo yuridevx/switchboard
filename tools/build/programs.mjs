@@ -1,5 +1,6 @@
 // Программы машины — Node, claude, agy, codex и держатель (holder): одно место закрепления версий и источников и один вид поставки.
-// Программа приходит на машину планом, отдельно от сборки: архив tar.gz с одним файлом <имя>[.exe], отпечаток — sha256 архива; Keeper
+// Программа приходит на машину планом, отдельно от сборки: архив tar.gz с файлом <имя>[.exe] и, у Codex, файлом, который программа ищет
+// рядом с собой; отпечаток — sha256 архива; Keeper
 // кладёт её в <папка флота>/programs/<имя>/<версия>/. Сборщик качает выпуск у издателя потоком, сверяет отпечатком издателя и
 // перекладывает в этот вид; готовые архивы лежат в кэше сборщика (SB2_PROGRAMS или ~/.cache/switchboard/programs) — второй раз издателя
 // не спрашивают. Версия claude — версия SDK из host/package.json, источник — пакет платформы по записи package-lock.json; версия agy — из
@@ -13,7 +14,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import zlib from "node:zlib";
-import { ANTIGRAVITY, CODEX_VERSION } from "@sb/protocol";
+import { ANTIGRAVITY, CODEX_PROGRAM, CODEX_VERSION } from "@sb/protocol";
 
 /** Системы, под которые собирается поставка: платформа Node → ОС и процессор в словах каталога. */
 export const PLATFORMS = { "linux-x64": { os: "linux", arch: "amd64" }, "win32-x64": { os: "windows", arch: "amd64" } };
@@ -36,7 +37,8 @@ const AGY = {
   },
 };
 // выпуск Codex: пакет @openai/codex-<система> реестра npm (версия пакета — <версия>-<система>), отпечаток — его integrity на 16 дек. 2026.
-// Программа — один файл bin/codex: app-server работает без соседних файлов пакета (проба 16 дек.)
+// Программа — файл bin/codex и рядом исполнитель режима кода bin/codex-code-mode-host: без него у моделей с этим режимом (gpt-6.3-astra)
+// не исполняется ни одна команда — «host executable was not found» (проба на дев-флоте 16 дек.); Codex ищет его рядом со своим файлом
 const CODEX = {
   sha512: {
     "linux-x64": "0d1bc20aa46de24ac3013cb17046151c79e20ac846912943380c995e9d003ded72f45dd91650e734a6529c656d41550f86347f879b7819e4fc8c2a7f9149df17",
@@ -86,7 +88,7 @@ export function holderSources(root) {
 export const holderVersion = (root) => sourcePrint(path.join(root, "keeper"), holderSources(root)).slice(0, 16);
 
 /** Закрепление: программа под каждую систему — откуда взять, чем сверить (отпечаток издателя) и какой файл архива издателя нужен
- *  (member; нет — выпуск и есть файл программы). agy — версия и выпуск одной записью, адреса обеих систем строятся из неё.
+ *  (member; нет — выпуск и есть файл программы); beside — файлы того же архива, которые программа ищет рядом с собой: идут в поставку под своими именами. agy — версия и выпуск одной записью, адреса обеих систем строятся из неё.
  *  holder — без издателя: go — папка модуля и пакет, из которых сборщик собирает файл под систему. */
 export function pins(root, agy = { version: ANTIGRAVITY.version, ...AGY }) {
   const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8")).packages;
@@ -103,8 +105,9 @@ export function pins(root, agy = { version: ANTIGRAVITY.version, ...AGY }) {
       { name: "claude", version: sdk, platform, url: pkg.resolved, hash: { alg: "sha512", hex: Buffer.from(pkg.integrity.slice(7), "base64").toString("hex") }, member: `package/${exe("claude", platform)}` },
       { name: "agy", version: agy.version, platform, hash: { alg: "sha512", hex: agy.sha512[platform] },
         ...(win ? { url: `${agyBase}/windows-x64/cli_windows_x64.exe` } : { url: `${agyBase}/linux-x64/cli_linux_x64.tar.gz`, member: "antigravity" }) },
-      { name: "codex", version: CODEX_VERSION, platform, hash: { alg: "sha512", hex: CODEX.sha512[platform] },
-        url: `https://registry.npmjs.org/@openai/codex/-/codex-${CODEX_VERSION}-${platform}.tgz`, member: `package/vendor/${CODEX.triple[platform]}/bin/${exe("codex", platform)}` },
+      { name: "codex", version: CODEX_PROGRAM, platform, hash: { alg: "sha512", hex: CODEX.sha512[platform] },
+        url: `https://registry.npmjs.org/@openai/codex/-/codex-${CODEX_VERSION}-${platform}.tgz`, member: `package/vendor/${CODEX.triple[platform]}/bin/${exe("codex", platform)}`,
+        beside: [`package/vendor/${CODEX.triple[platform]}/bin/${exe("codex-code-mode-host", platform)}`] },
       { name: "holder", version: holder, platform, go: { dir: path.join(root, "keeper"), pkg: "./holder" } },
     ];
   });
@@ -119,8 +122,15 @@ const sha256File = async (file) => {
 };
 const systemTar = () => (process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe") : "tar");
 
-/** Архив одного вида: tar.gz с одним файлом name, права 0755, время 0. */
-async function packOne(file, name, out) {
+/** Архив одного вида: tar.gz с файлами [файл, имя] — программа и то, что она ищет рядом с собой; права 0755, время 0. */
+async function pack(entries, out) {
+  await pipeline(Readable.from((async function* () {
+    for (const [file, name] of entries) yield* entry(file, name);
+    yield Buffer.alloc(1024);
+  })()), zlib.createGzip(), fs.createWriteStream(out));
+}
+/** Запись архива: заголовок ustar, файл, добивка до 512. */
+async function* entry(file, name) {
   const size = fs.statSync(file).size;
   const head = Buffer.alloc(512);
   const field = (at, len, text) => head.write(text, at, len, "latin1");
@@ -134,11 +144,9 @@ async function packOne(file, name, out) {
   field(156, 1, "0");
   field(257, 8, "ustar\x0000");
   field(148, 8, head.reduce((a, b) => a + b, 0).toString(8).padStart(6, "0") + "\0 ");
-  await pipeline(Readable.from((async function* () {
-    yield head;
-    yield* fs.createReadStream(file);
-    yield Buffer.alloc((512 - (size % 512)) % 512 + 1024);
-  })()), zlib.createGzip(), fs.createWriteStream(out));
+  yield head;
+  yield* fs.createReadStream(file);
+  yield Buffer.alloc((512 - (size % 512)) % 512);
 }
 
 /** Файл программы без издателя: go build пакета под систему — без путей сборщика и меток репозитория, версия вшита в файл. */
@@ -159,7 +167,7 @@ export async function packed(pin, dir = cacheDir()) {
     try {
       if (pin.go) {
         await goBuild(pin, path.join(tmp, "built"));
-        await packOne(path.join(tmp, "built"), exe(pin.name, pin.platform), path.join(tmp, "packed"));
+        await pack([[path.join(tmp, "built"), exe(pin.name, pin.platform)]], path.join(tmp, "packed"));
         fs.renameSync(path.join(tmp, "packed"), out);
         return { file: out, sha256: await sha256File(out), size: fs.statSync(out).size };
       }
@@ -171,10 +179,10 @@ export async function packed(pin, dir = cacheDir()) {
       if (hash.digest("hex") !== pin.hash.hex) throw new Error(`${pin.name} ${pin.version} ${pin.platform}: отпечаток скачанного не совпал с закреплённым`);
       let file = got;
       if (pin.member) {
-        await new Promise((done, fail) => execFile(systemTar(), ["-xzf", got, "-C", tmp, pin.member], { timeout: UNPACK_MS }, (e) => (e ? fail(new Error(`${pin.name} ${pin.version} ${pin.platform}: распаковка: ${e.message}`)) : done())));
+        await new Promise((done, fail) => execFile(systemTar(), ["-xzf", got, "-C", tmp, pin.member, ...(pin.beside ?? [])], { timeout: UNPACK_MS }, (e) => (e ? fail(new Error(`${pin.name} ${pin.version} ${pin.platform}: распаковка: ${e.message}`)) : done())));
         file = path.join(tmp, pin.member);
       }
-      await packOne(file, exe(pin.name, pin.platform), path.join(tmp, "packed"));
+      await pack([[file, exe(pin.name, pin.platform)], ...(pin.beside ?? []).map((m) => [path.join(tmp, m), path.basename(m)])], path.join(tmp, "packed"));
       fs.renameSync(path.join(tmp, "packed"), out);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });

@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CODEX_VERSION, codexSecret } from "@sb/protocol";
+import { CODEX_PROGRAM, codexSecret } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
@@ -71,7 +71,7 @@ describe("движок Codex", () => {
     expect(cx.command).toBe(CODEX_BIN);
     expect(cx.args).toEqual(["app-server", "-c", `openai_base_url="${door}/codex"`, "-c", `chatgpt_base_url="${door}"`]);
     expect(cx.env.CODEX_HOME).toBe(join(st!.home, "codex"));
-    expect(st!.holders.spawns[0]!.program).toEqual({ name: "codex", version: CODEX_VERSION });
+    expect(st!.holders.spawns[0]!.program).toEqual({ name: "codex", version: CODEX_PROGRAM });
     expect(cx.requests.map((r) => r.method)).toEqual(["initialize", "thread/start"]);
     expect(cx.notes.map((n) => n.method)).toEqual(["initialized"]);
     expect(cx.of("initialize")[0].capabilities).toEqual({ experimentalApi: true });

@@ -11,7 +11,7 @@
 // Ввод посреди хода — запросом turn/steer: Codex берёт его на границе шага.
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { AGY_HOOK, CODEX, CODEX_ENTRY, CODEX_VERSION, codexStub, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { AGY_HOOK, CODEX, CODEX_ENTRY, CODEX_PROGRAM, CODEX_VERSION, codexStub, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import { hookScript, put } from "./agy.ts";
 import type { HookDoor } from "./door.ts";
 import { formed, Unable, type Able, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
@@ -138,7 +138,7 @@ export function codexEngine(a: CodexOpts): Engine {
 
   return {
     harness: CODEX,
-    version: CODEX_VERSION,
+    version: CODEX_PROGRAM,
     steps: true,
     secrets: [CODEX_ENTRY, AGY_HOOK],
     able: ABLE,

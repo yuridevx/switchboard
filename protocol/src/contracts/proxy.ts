@@ -24,6 +24,9 @@ export const CODEX = "codex";
 export const CODEX_ENTRY = "codex";
 /** Закреплённый выпуск Codex: пакет @openai/codex этой версии — программу качает сборщик (tools/build/programs.mjs). */
 export const CODEX_VERSION = "0.177.4";
+/** Версия программы codex на машине: выпуск и номер поставки. Поставка 2 — с исполнителем режима кода (codex-code-mode-host) рядом с
+ *  файлом codex: без него у моделей с этим режимом не исполняется ни одна команда. Версию называют план машины и запись о процессе сессии. */
+export const CODEX_PROGRAM = `${CODEX_VERSION}-2`;
 const b64u = (text: string) => btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 /** Заглушка входа Codex: токен вида JWT, третья часть которого — секрет общего входа. claims — что Codex читает из токена сам (срок, номер
  *  аккаунта): их называет движок. Настоящий токен подписки ставит посредник машины. */

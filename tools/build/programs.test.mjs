@@ -18,9 +18,13 @@ test("закрепление: пять программ под каждую си
     assert.match(p.url, new RegExp(`claude-agent-sdk-${p.platform}-${p.version.replaceAll(".", "\\.")}\\.tgz$`));
     assert.match(p.hash.hex, /^[0-9a-f]{128}$/);
   }
-  // codex — пакет своей системы в реестре npm, программа — один файл архива
+  // codex — пакет своей системы в реестре npm
   for (const p of all.filter((x) => x.name === "codex")) {
-    assert.ok(p.url.endsWith(`codex-${p.version}-${p.platform}.tgz`));
+    // версия программы — выпуск и номер поставки; адрес — выпуска
+    assert.match(p.version, /^\d+\.\d+\.\d+-\d+$/);
+    assert.ok(p.url.endsWith(`codex-${p.version.split("-")[0]}-${p.platform}.tgz`));
+    // рядом с программой идёт исполнитель режима кода: без него у настоящих моделей не исполняется ни одна команда
+    assert.deepEqual(p.beside.map((m) => m.split("/").at(-1).replace(/\.exe$/, "")), ["codex-code-mode-host"]);
     assert.match(p.member, /^package\/vendor\/[^/]+\/bin\/codex(\.exe)?$/);
     assert.match(p.hash.hex, /^[0-9a-f]{128}$/);
   }
@@ -56,6 +60,30 @@ test("holder: версия — отпечаток кода держателя, �
     assert.equal(sourcePrint(dir, ["a.go"]), one);
     fs.writeFileSync(path.join(dir, "a.go"), "package a\nvar x = 2\n");
     assert.notEqual(sourcePrint(dir, ["a.go"]), one);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// чьё: факт пробы на дев-флоте 16 дек. 2026 — Codex ищет исполнитель режима кода рядом со своим файлом
+test("поставка: файлы, которые программа ищет рядом с собой, идут в тот же архив под своими именами, с правом запуска", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sb-programs-"));
+  try {
+    const src = path.join(dir, "src");
+    fs.mkdirSync(path.join(src, "package", "bin"), { recursive: true });
+    fs.writeFileSync(path.join(src, "package", "bin", "tool"), "программа");
+    fs.writeFileSync(path.join(src, "package", "bin", "tool-host"), "спутник");
+    fs.writeFileSync(path.join(src, "package", "README.md"), "лишнее");
+    execFileSync("tar", ["-czf", path.join(dir, "release.tgz"), "-C", src, "package"]);
+    const body = fs.readFileSync(path.join(dir, "release.tgz"));
+    const pin = { name: "tool", version: "1.0.0-2", platform: "linux-x64", url: "data:application/gzip;base64," + body.toString("base64"), hash: { alg: "sha256", hex: (await import("node:crypto")).createHash("sha256").update(body).digest("hex") }, member: "package/bin/tool", beside: ["package/bin/tool-host"] };
+    const a = await packed(pin, path.join(dir, "cache"));
+    const out = path.join(dir, "out");
+    fs.mkdirSync(out);
+    execFileSync("tar", ["-xzf", a.file, "-C", out]);
+    assert.deepEqual(fs.readdirSync(out).sort(), ["tool", "tool-host"]);
+    assert.deepEqual([fs.readFileSync(path.join(out, "tool"), "utf8"), fs.readFileSync(path.join(out, "tool-host"), "utf8")], ["программа", "спутник"]);
+    if (process.platform !== "win32") assert.equal(fs.statSync(path.join(out, "tool-host")).mode & 0o111, 0o111);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -127,11 +127,10 @@ function fromResponses(body) {
   const said = (c) => (typeof c === "string" ? c : (c ?? []).map((p) => p.text ?? "").join("\n"));
   const messages = (body.input ?? []).flatMap((it) =>
     it.type === "message" && (it.role === "user" || it.role === "assistant") ? [{ role: it.role, content: [{ type: "text", text: said(it.content) }] }]
-    // инструмент сервера Codex объявляет в пространстве имён сервера: имя вызова для сценария — <пространство>__<имя>
-    : it.type === "function_call" ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, name: it.namespace ? `${it.namespace}__${it.name}` : it.name, input: JSON.parse(it.arguments || "{}") }] }]
+    : it.type === "function_call" ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, name: it.name, input: JSON.parse(it.arguments || "{}") }] }]
     : it.type === "function_call_output" ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: it.call_id, content: said(it.output) }] }]
-    // инструмент свободной формы (правка файлов у Codex): вход — текст, а не поля
-    : it.type === "custom_tool_call" ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, name: it.name, input: { input: it.input } }] }]
+    // вызов exec режима кода Codex: шаг сценария — в его первой строке
+    : it.type === "custom_tool_call" ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, ...stepOf(it) }] }]
     : it.type === "custom_tool_call_output" ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: it.call_id, content: said(it.output) }] }]
     : []);
   // слова машины модели — поле instructions и сообщения роли developer (так добавку к промпту несёт Codex)
@@ -139,17 +138,18 @@ function fromResponses(body) {
   return { model: body.model, ...(system ? { system } : {}), messages, tools: (body.tools ?? []).filter((t) => t.type === "function").map((t) => ({ name: t.name })) };
 }
 
-/** Имя вызова в запросе, где инструменты серверов объявлены пространствами имён (Codex): пространство и имя внутри него. */
-function spaced(body, name) {
-  const ns = namespaces(body).find((t) => name.startsWith(`${t.name}__`));
-  return ns ? { namespace: ns.name, name: name.slice(ns.name.length + 2) } : { name };
+/** Режим кода Codex: у моделей с ним (gpt-6.3-astra) инструменты приходят не полем tools, а элементом additional_tools, и модель зовёт
+ *  один инструмент свободной формы exec — JavaScript, где вложенные инструменты лежат на объекте tools. Шаг сценария двойник несёт первой
+ *  строкой-пометкой сценария и исполняет вызовом вложенного инструмента; вход заплатки — текст, остальных — поля. */
+const coded = (body) => (body.input ?? []).some((it) => it.type === "additional_tools");
+const STEP_MARK = "// шаг ";
+const script = (b) => `${STEP_MARK}${JSON.stringify({ name: b.name, input: b.input })}\nconst r = await tools.${b.name}(${JSON.stringify(b.name === "apply_patch" ? String(b.input.input ?? "") : b.input)});\ntext(typeof r === "string" ? r : JSON.stringify(r));`;
+/** Шаг сценария из вызова exec, который двойник сам и написал; чужой код — вызов exec как есть. */
+function stepOf(it) {
+  const first = String(it.input ?? "").split("\n")[0];
+  if (it.name !== "exec" || !first.startsWith(STEP_MARK)) return { name: it.name, input: { input: it.input } };
+  return JSON.parse(first.slice(STEP_MARK.length));
 }
-/** Пространства имён инструментов, которые модель видит: объявленные в запросе и найденные поиском инструментов раньше в разговоре. */
-const namespaces = (body) => [...(body.tools ?? []), ...(body.input ?? []).filter((it) => it.type === "tool_search_output").flatMap((it) => it.tools ?? [])].filter((t) => t.type === "namespace");
-/** Инструмент серверов отложен за поиском инструментов (Codex у моделей с таким поиском): модель его не видит, пока не найдёт. Поиск уже
- *  был, а инструмента всё нет — вызов идёт как есть: харнес откажет словами. */
-const hidden = (body, name) => (body.tools ?? []).some((t) => t.type === "tool_search") && !(body.tools ?? []).some((t) => t.name === name)
-  && !namespaces(body).some((t) => name.startsWith(`${t.name}__`)) && !(body.input ?? []).some((it) => it.type === "tool_search_output");
 /** Ответ потоком OpenAI Responses: один элемент — сообщение или вызов инструмента. */
 function replyResponses(res, body) {
   const b = answer(fromResponses(body)).content[0];
@@ -158,13 +158,9 @@ function replyResponses(res, body) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", "x-request-id": "req_box_" + Date.now().toString(36) });
   const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
   ev("response.created", { response: { id, model: body.model, status: "in_progress" } });
-  // инструмент свободной формы объявлен видом custom: его вызов — свой элемент с текстом входа
-  const free = b.type !== "text" && (body.tools ?? []).some((t) => t.type === "custom" && t.name === b.name);
   const item = b.type === "text" ? { type: "message", role: "assistant", content: [{ type: "output_text", text: b.text }] }
-    : free ? { type: "custom_tool_call", call_id: b.id, name: b.name, input: String(b.input.input ?? "") }
-    // отложенный инструмент модель сначала ищет: поиск исполняет сам харнес и отдаёт найденное следующим запросом
-    : hidden(body, b.name) ? { type: "tool_search_call", call_id: `ts_${b.id}`, execution: "client", arguments: { query: b.name.split("__").at(-1), limit: 8 } }
-    : { type: "function_call", call_id: b.id, ...spaced(body, b.name), arguments: JSON.stringify(b.input) };
+    : coded(body) ? { type: "custom_tool_call", call_id: b.id, name: "exec", input: script(b) }
+    : { type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input) };
   ev("response.output_item.added", { output_index: 0, item: b.type === "text" ? { ...item, content: [] } : item.type === "function_call" ? { ...item, arguments: "" } : item });
   if (b.type === "text") ev("response.output_text.delta", { output_index: 0, delta: b.text });
   else if (item.type === "function_call") ev("response.function_call_arguments.delta", { output_index: 0, delta: item.arguments });
@@ -252,8 +248,8 @@ function replyGemini(res, body) {
   return b;
 }
 /** Модели каталога подписки ChatGPT у двойника. */
-// имя — настоящей модели: набор инструментов (заплатка apply_patch) Codex выбирает по семейству модели
-export const GPT_MODELS = [{ id: "gpt-5.5", window: 272_000 }];
+// имя — настоящей модели подписки: по нему Codex выбирает, как дать модели инструменты, — у gpt-6.3-astra это режим кода
+export const GPT_MODELS = [{ id: "gpt-6.3-astra", window: 272_000 }];
 const b64u = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
 /** Запросы подписки ChatGPT, как их шлют служба ключей (вход, каталог) и Codex через дверь посредника (вызовы модели — Responses API от
  *  корня бэкенда, служебные запросы); не её запрос — false. Аккаунт двойник узнаёт по токену: в нём refresh-токен входа. */
