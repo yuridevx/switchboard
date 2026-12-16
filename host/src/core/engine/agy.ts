@@ -8,7 +8,7 @@
 // Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
 // Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; копию своей памяти под новым номером; смену серверов
-// инструментов у живого процесса; откат до сообщения. Запрос об этом получает отказ словом.
+// инструментов у живого процесса; откат до сообщения; сжатие по просьбе. Запрос об этом получает отказ словом.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
@@ -117,12 +117,16 @@ function outputOf(u: { rawOutput?: unknown; content?: Array<{ content?: { type?:
   return text || (raw === undefined ? "" : JSON.stringify(raw));
 }
 
-/** Что умеет agy: из действий над разговором — прервать ход; режим разрешений — флаг запуска, вступает в силу с новым процессом.
+/** Что умеет agy: из действий над разговором — прервать ход и начать разговор заново; режим разрешений — флаг запуска, вступает в силу
+ *  с новым процессом.
  *  Остальное — с причиной. */
 const no = (what: string) => `agy не умеет ${what}`;
 const ABLE: Able = {
   acts: {
-    interrupt: true, compact: no("compact"), clear: no("clear"), reload: no("reload"), restart: "перезапуск ведёт ядро Host", restoreFiles: no("restoreFiles"),
+    interrupt: true, clear: true,
+    // проба 16 дек. 2026, agy 1.5.31: «/compact» в session/prompt уходит модели обычным текстом, события сжатия нет; среди команд, которые
+    // agy объявляет в ACP (goal, schedule, grill-me, learn, usage), сжатия нет
+    compact: "agy в режиме ACP сжимает разговор только сам: команды сжатия он не принимает", reload: no("reload"), restart: "перезапуск ведёт ядро Host", restoreFiles: no("restoreFiles"),
     mcpToggle: no("mcpToggle"), mcpReconnect: no("mcpReconnect"), tasks: no("tasks"), taskStop: no("taskStop"), contextUsage: no("contextUsage"),
     mcpStatus: no("mcpStatus"), permissionRules: no("permissionRules"), hooks: no("hooks"), agents: no("agents"), commands: no("commands"),
     status: no("status"), taskOutput: no("taskOutput"), sideQuestion: no("sideQuestion"), mcpAuthenticate: no("mcpAuthenticate"),
@@ -340,13 +344,29 @@ export function agyEngine(a: AgyOpts): Engine {
         conn.now("session/prompt", { sessionId: sid, prompt }, { done: (r) => finish(String(r?.stopReason ?? "error"), r?.usage), fail: (e) => finish("error", undefined, e.message) }, m.id);
       }
 
+      /** Разговор начинается заново в том же процессе: прежний закрыт, новый открыт с теми же серверами и моделью (проба 16 дек. 2026,
+       *  agy 1.5.31: session/close + session/new дают новый номер, прежний — «Session not found»). Ядро узнаёт шагом conversation + cleared;
+       *  точка fresh у нового разговора называется снова. Не вышло — приказ взят, причина в журнале: разговор прежний. */
+      async function clear(m: Input): Promise<void> {
+        try {
+          await conn.call("session/close", { sessionId: sid });
+          sid = String((await conn.call("session/new", { cwd: o.cwd, mcpServers, ...meta })).sessionId);
+          if (model) await conn.call("session/set_model", { sessionId: sid, modelId: model });
+          begun = false;
+          last = "";
+          emit({ taken: [m.id], conversation: sid, cleared: true });
+        } catch (e) {
+          emit({ taken: [m.id], lines: [{ level: "error", msg: "agy.clear", why: `agy не начал разговор заново: ${(e as Error).message}` }] });
+        }
+      }
+
+      const mcpServers = serversOf(o.servers);
+      // инструменты серверов — объявлениями в запросе модели, как у закреплённого прежде выпуска: с 1.5.26 agy по умолчанию грузит их лениво
+      // (вызовом call_mcp_tool) — другие имена вызовов в записях, точках хода и вопросах о разрешении
+      const meta = { _meta: { antigravity: { eagerMcpServers: (mcpServers as { name: string }[]).map((x) => x.name), ...(o.append ? { systemPrompt: { append: o.append } } : {}) } } };
       const opened = (async (): Promise<boolean> => {
         const init = await conn.call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
         const line: Line = { level: "info", msg: "agy.init", why: `agy ${init?.agentInfo?.version ?? "?"} · ${model ?? "модель по умолчанию"} · ${o.cwd}` };
-        const mcpServers = serversOf(o.servers);
-        // инструменты серверов — объявлениями в запросе модели, как у закреплённого прежде выпуска: с 1.5.26 agy по умолчанию грузит их лениво
-        // (вызовом call_mcp_tool) — другие имена вызовов в записях, точках хода и вопросах о разрешении
-        const meta = { _meta: { antigravity: { eagerMcpServers: (mcpServers as { name: string }[]).map((x) => x.name), ...(o.append ? { systemPrompt: { append: o.append } } : {}) } } };
         // процесс пережил подмену Host: разговор и идущий ход — его, память он не перечитывает (перечитывание посреди хода ход снимает)
         const t0 = o.now();
         if (o.start === "spawn") sid = String((await conn.call("session/new", { cwd: o.cwd, mcpServers, ...meta })).sessionId);
@@ -367,7 +387,9 @@ export function agyEngine(a: AgyOpts): Engine {
           if (over || closing) return;
           const m = await input.next();
           if (m.done) return;
-          turn(m.value);
+          // приказ начать разговор заново — запросами процессу; другой приказ agy не получает (ABLE)
+          if (m.value.order === "clear") await clear(m.value);
+          else turn(m.value);
         }
       })();
 

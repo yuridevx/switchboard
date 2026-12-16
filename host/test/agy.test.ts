@@ -373,7 +373,9 @@ describe("движок agy", () => {
   });
 
   // чьё: тикет «сжатие и очистка из модулей — действием движка»: команды Claude знает только его движок
-  it("граница тикетов у сессии agy: очистка «заново» и сжатие большого разговора во ввод ничего не кладут — agy получает только тикеты, причина в журнале", async () => {
+  // чьё: дизайн «Паритет харнесов», кусок 2 и проба 16 дек. 2026 (agy 1.5.31): очистка — session/close и session/new в том же процессе;
+  // сжатие по просьбе agy в ACP не исполняет — отказ со словами причины
+  it("граница тикетов у сессии agy: очистка «заново» — новый разговор в том же процессе, отметка очистки и точка fresh снова; сжатие — отказ с причиной; командой Claude во ввод ничего не ушло", async () => {
     await fleet(work());
     await st!.open("site", GEMINI);
     const agy = st!.agy(CS);
@@ -392,13 +394,22 @@ describe("движок agy", () => {
     // первый тикет — сессия с человеком: границу не трогают; человек сказал «дальше сама», сессия сняла отметку — дальше ходы ведут тикеты
     await worked("site-0", 2);
     expect((await st!.request("session.update", { to: CS, patch: { human: null } }, CS)).ok).toBe(true);
+    const was = agy.sid;
     await worked("site-1", 3, { clear: true });
+    // очистка: прежний разговор закрыт, открыт новый — с той же моделью; тикет ушёл уже в него; процесс тот же
+    expect(agy.of("session/close")).toEqual([{ sessionId: was }]);
+    expect([agy.of("session/new").length, agy.sid === was, (agy.prompts[2] as { sessionId: string }).sessionId === agy.sid, agy.of("session/set_model").at(-1)]).toEqual([2, false, true, { sessionId: agy.sid, modelId: NEON }]);
+    expect(st!.holders.spawns).toHaveLength(1);
+    expect(st!.talk().filter((r) => r.kind === "mark" && r.what === "clear")).toHaveLength(1);
+    expect(st!.kernel.sessions.get(CS)!.rec.sessionId).toBe(agy.sid);
     await worked("site-2", 4);
     const texts = agy.prompts.map((p) => JSON.stringify(p.prompt));
     expect(texts.filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
     expect([2, 3, 4].map((n) => texts[n - 1]!.includes(`site-${n - 2}`))).toEqual([true, true, true]);
-    expect(st!.journal().filter((l) => l.msg === "work" && l.kind === "edge_skipped")).toMatchObject([{ callsign: CS, word: "not_supported" }]);
-    expect(st!.journal().filter((l) => l.msg === "edge_compact")).toMatchObject([{ callsign: CS, word: "not_supported" }]);
+    expect(st!.journal().filter((l) => l.msg === "work" && l.kind === "edge_skipped")).toEqual([]);
+    const refused = st!.journal().filter((l) => l.msg === "edge_compact");
+    expect(refused).toMatchObject([{ callsign: CS, word: "not_supported" }]);
+    expect(String(refused[0]!.why)).toContain("сжимает разговор только сам");
   });
 
   // чьё: тикет «подмена Host и гонки хода»: «занята» после ответа на вопрос — только идущему ходу
