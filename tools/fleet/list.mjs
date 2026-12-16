@@ -160,9 +160,9 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // Идут по одной, до волны тихих: их сессия открывается на памяти проекта, а в первые секунды волны машина перегружена — на Windows
   // холодная сборка памяти сессии «память проекта» заняла 11,2 с из 12 с предела ядра, и вторая сессия на памяти, ждавшая её в очереди
   // того же репозитория, в предел не уложилась (CI main 16 дек., журнал машины красного прогона)
-  ["движок: действия над разговором", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "acts" }, "коробка", ALONE, ["github"]],
-  ["движок agy: действия над разговором", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "acts", ...AGY }, "коробка", ALONE, ["agy", "github"]],
-  ["движок codex: действия над разговором", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "acts", ...CODEX }, "коробка", ALONE, ["codex", "github"]],
+  ["движок: действия над разговором", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "acts" }, "коробка руками", ALONE, ["github"]],
+  ["движок agy: действия над разговором", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "acts", ...AGY }, "коробка руками", ALONE, ["agy", "github"]],
+  ["движок codex: действия над разговором", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "acts", ...CODEX }, "коробка руками", ALONE, ["codex", "github"]],
   // шов с настоящей моделью Antigravity: файл видео из сообщения дошёл до папки сессии, модель ответила по его содержимому;
   // двойник модели коробки видео не смотрит
   ["движок agy: видео", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "video", ...AGY }, "флот", QUIET, ["agy", "mind"]],

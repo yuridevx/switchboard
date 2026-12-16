@@ -489,6 +489,8 @@ describe("движок agy", () => {
     await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "compact"), "отметка сжатия");
     expect(st!.talk().filter((r) => r.kind === "mark" && r.what === "compact")).toMatchObject([{ size: 9_000 }]);
     await until(() => row().state === "idle", "сессия свободна после сжатия");
+    // ответ agy на ход сжатия несёт счёт токенов: отметка, запись со счётом и конец хода — все три в записях, по порядку
+    expect(st!.talk().slice(-3).map((r) => (r.kind === "out" ? `out ${r.usage?.in}` : r.kind))).toEqual(["mark", "out 5", "end"]);
   });
 
   // чьё: дизайн «Паритет харнесов», кусок 4 и проба 16 дек. 2026 — команды и занятость окна agy называет событиями разговора
