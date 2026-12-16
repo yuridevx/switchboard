@@ -2,7 +2,7 @@
 // Состояние репозитория живёт в памяти Host: следующее сведение узнает его заново. Список репозиториев флота ведёт служба GitHub; машина его не хранит.
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { CALL_MS, githubToken, READ_MS, Refusal, reposGet, sessionCall, splitPiece, type Piece as PieceOut, type RepoClone, within } from "@sb/protocol";
+import { CALL_MS, errFields, githubToken, READ_MS, Refusal, reposGet, sessionCall, splitPiece, type Piece as PieceOut, type RepoClone, within, workDictionary, writesMemory } from "@sb/protocol";
 import type { HostApi, Module, ModulePoints, QueryPart, SessionApi } from "../../core/contract.ts";
 import { assemble, BadPieces, indexMeasure, namesIn, nearMemory, readPiece, valuesOf, type Assembly } from "./pieces.ts";
 import { auth, gitWithin, syncRepo, unsent, type Git, type RepoState } from "./sync.ts";
@@ -14,17 +14,6 @@ const SYNC_MS = 60_000;
 /** Шаг состояния клона, чей репозиторий убран из списка флота, а работа в клоне не отправлена. */
 const LEFT = "убран из списка";
 
-/** Модели, которым открыта запись в память, — семейства, в любой версии (слово пользователя 16 дек. 2026: «Запись должна быть разрешена
- *  для всех моделей астра и гемини», «Для всех передовых моделей память разрешена», «сол тоже», «проблема что версия апдейтится»; закреплённое
- *  «Пишет сильная»: Fable, Opus, GPT Astra, GPT Sol, Neon; «только не гемини а конкретно неон» — прочие модели Gemini читают). Совпадение — по семейству, а не по версии: новая версия пишет без правки кода.
- *  Любая другая и неизвестная модель память читает, но не пишет. Список один, здесь — до переноса в определение мастерской (дизайн
- *  «Семейство модели»): справка флота называет правило без имён, свою модель сессия узнаёт из причины отказа. */
-const WRITER_FAMILIES = [/^claude-(fable|opus)-/, /^gpt-[\d.]+-(astra|sol)$/, /^gemini-[\d.]+-neon(-|$)/];
-/** Пометка окна в имени ([1m]) модель не меняет. */
-const writes = (model: string | undefined) => {
-  const name = model?.replace(/\[1m\]$/, "");
-  return !!name && WRITER_FAMILIES.some((f) => f.test(name));
-};
 /** Без кусочка с памятью встроенная память Claude Code выключена: память одна — общая, в папку машины сессия не пишет. */
 const NO_MEMORY: QueryPart = { settings: { autoMemoryEnabled: false } };
 /** Индекс памяти кусочка: путь внутри его папки. */
@@ -32,12 +21,10 @@ const INDEX = "memory/MEMORY.md";
 /** Сравнение путей: у Windows регистр букв в пути не значит ничего. */
 const same = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
 
-/** Что модуль отдаёт соседям (host.module("host-profiles")): вход в git репозитория флота и список пишущих память — у обоих хозяин один, здесь. */
+/** Что модуль отдаёт соседям (host.module("host-profiles")): вход в git репозитория флота — у обоих хозяин один, здесь. */
 export type ProfilesApi = {
   /** окружение команды git с токеном приложения GitHub флота для репозитория владелец/имя; токен служит до своего срока */
   auth(repo: string): Promise<Record<string, string>>;
-  /** модель из пишущих память */
-  writes(model: string | undefined): boolean;
 };
 
 /** gone — репозитория больше нет в списке флота: токен ему не берётся, сети нет; клон без неотправленной работы убирается, с ней — остаётся. */
@@ -192,10 +179,15 @@ export function make(o: { git?: Git } = {}): Module {
     /** След: строка журнала машины на чтение записи, запись и отказ. Уровень «инфо»: в ленту сессии она не идёт — отказ там уже виден ответом инструмента. */
     const trace = (hit: { piece: string; record: string }, op: "read" | "write" | "refused") => host.log.info("memory", { callsign: s.callsign, model: s.spec.model, ...hit, op });
     return {
-      // замок: запись в память кусочка — только модели из списка пишущих. Модель читается из документа на каждом вызове: смена модели действует со следующей записи
-      before(call) {
+      // замок: запись в память кусочка — только модели из списка пишущих. Список — строки-семейства словаря проекта сессии (определение
+      // мастерской; у сессии без проекта — список флота из договора); словарь не ответил в предел — запись закрыта, причина в журнале.
+      // Модель читается из документа на каждом вызове: смена модели действует со следующей записи
+      async before(call) {
         const hit = call.kind === "edit" ? recordOf(call.input.path) : null;
-        if (!hit || writes(s.spec.model)) return;
+        if (!hit) return;
+        const writers = !s.spec.project ? undefined : await within(host.call(workDictionary, { project: s.spec.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock)
+          .then((d) => d.writers, (e: unknown) => (host.log.warn("memory", { callsign: s.callsign, model: s.spec.model, ...errFields(e), why: `список пишущих память не получен — запись закрыта: ${(e as Error).message}` }), []));
+        if (writesMemory(writers, s.spec.model)) return;
         trace(hit, "refused");
         return `Память только для чтения: модель ${s.spec.model ?? "без имени"} не из пишущих память. Важное для памяти скажи в ответе тому, кто дал задачу.`;
       },
@@ -343,7 +335,7 @@ export function make(o: { git?: Git } = {}): Module {
         return { text: readFileSync(file, "utf8") };
       },
     },
-    api: { auth: async (repo) => auth(await token(repo)), writes } satisfies ProfilesApi,
+    api: { auth: async (repo) => auth(await token(repo)) } satisfies ProfilesApi,
     start(h) {
       host = h;
       git ??= gitWithin(host.clock, CALL_MS);

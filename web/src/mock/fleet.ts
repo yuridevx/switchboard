@@ -4,6 +4,7 @@ import {
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
   type CallReply, type Dictionary,
   accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
+  MEMORY_WRITERS,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -1104,7 +1105,7 @@ export function createMock(o: MockOptions = {}) {
     if (!p) throw new Refusal("no_project", `проекта ${String(f.project)} нет`);
     const applied = p.system === "workshop" || (H["factory.get"]!({}) as { projects: Array<{ project: string }> }).projects.some((x) => x.project === p.id);
     const def = !applied ? undefined : p.system === "workshop" ? (H["workshop.get"]!({ project: p.id }) as { def: Dictionary }).def : (H["factory.get"]!({ project: p.id }) as { factory: { def: Dictionary } }).factory.def;
-    return { system: p.system, kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags ?? [], asks: def?.asks ?? [] };
+    return { system: p.system, kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags ?? [], asks: def?.asks ?? [], writers: (p.system === "workshop" ? (def as { writers?: string[] } | undefined)?.writers : undefined) ?? MEMORY_WRITERS };
   };
 
   const SPANS: Record<string, string[]> ={ session: ["services", "platform", "host"], machine: ["services", "platform", "host"], fleet: ["services", "platform"] };
