@@ -4,7 +4,7 @@
 // не с названным адресом, а со своим сервером «за прокси» — так вызов, ушедший через прокси, у провайдера стенда не появляется.
 import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { AGY } from "@sb/protocol";
+import { AGY, CODEX, CODEX_ENTRY, codexStub, proxySecret } from "@sb/protocol";
 import { fakeServer, T0, until, type Seen } from "../stand/index.ts";
 import { ROUND_MS } from "../src/probe.ts";
 import { A, ask, asked, B, by, frames, model, rung, S1, session } from "./kit.ts";
@@ -69,17 +69,19 @@ describe("статический прокси аккаунта", () => {
   it("у каждого аккаунта свой прокси: вызовы двух сессий на разных аккаунтах приходят каждый на свой", async () => {
     const S2 = "s-0a1b2c3d-0000-4000-8000-000000000002";
     // второй аккаунт — другого вида: сессия ChatGPT садится только на него
-    const { s, secrets } = await model([rung(A), rung(B, {}, { kind: "chatgpt" })], [session(S1, "site@laptop"), session(S2, "gpt@laptop", { pair: { key: "chatgpt", model: "gpt-6.3-astra", protocol: "chatgpt" } })]);
+    const { s, host, secrets } = await model([rung(A), rung(B, {}, { kind: "chatgpt" })], [session(S1, "site@laptop"), session(S2, "gpt@laptop", { harness: CODEX, pair: { key: "chatgpt", model: "gpt-6.3-astra", protocol: "chatgpt" } })]);
     const pa = await proxy(), pb = await proxy();
     s.fleet.values[A]!.proxy = pa.url;
     s.fleet.values[B]!.proxy = pb.url;
-    const one = ask(s, secrets[0]!), two = ask(s, secrets[1]!, { body: JSON.stringify({ model: "gpt-6.3-astra", max_tokens: 8, messages: [{ role: "user", content: "привет" }] }) });
+    // сессию ChatGPT ведёт Codex: её вызов идёт дверью Codex, у процесса — заглушка входа
+    const stub = codexStub((await host.call(proxySecret, { who: CODEX_ENTRY })).secret, { exp: 4_000_000_000 });
+    const one = ask(s, secrets[0]!), two = fetch(`${s.proxy.door}/codex/${S2}/codex/responses`, { method: "POST", headers: { authorization: `Bearer ${stub}`, "content-type": "application/json" }, body: JSON.stringify({ model: "gpt-6.3-astra", input: [], stream: true }) });
     const qa = await via(pa), qb = await via(pb);
     qa.res.writeHead(200, { "content-type": "application/json" }).end('{"type":"message"}');
     qb.res.writeHead(503, { "content-type": "application/json" }).end('{"error":{"message":"down"}}');
     await Promise.all([one, two]);
-    // вызов аккаунта ChatGPT идёт переводом — и тоже через прокси своего аккаунта
-    expect([by(qa), qb.req.url, qb.req.headers.authorization]).toEqual([A, "/responses", `Bearer tok:${B}:AAAA`]);
+    // вызов аккаунта ChatGPT идёт проходом — и тоже через прокси своего аккаунта
+    expect([by(qa), qb.req.url, qb.req.headers.authorization]).toEqual([A, "/codex/responses", `Bearer tok:${B}:AAAA`]);
     expect([pa.seen.length, pb.seen.length, s.provider.seen.length]).toEqual([1, 1, 0]);
   });
 

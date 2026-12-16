@@ -26,8 +26,6 @@ export type Dialect = {
   walk(body: Json, edit: (scope: Scope, text: string) => string): void;
   /** Отказ прокси словом word: статус выбирается так, чтобы харнес повёл себя как надо — показал причину, повторил или ждал. */
   refuse(word: string, text: string): Refused;
-  /** Харнес говорит с провайдером аккаунта на его языке: вызов идёт проходом и там, где чужому харнесу нужен перевод. */
-  native?: true;
   /** От какого адреса считается путь двери: base — адрес аккаунта. Нет — от самого адреса аккаунта. */
   root?(base: string): string;
   /** Заголовки вызова, которые харнес взял из своей заглушки входа, — по настоящему токену аккаунта, на месте. */
@@ -149,7 +147,6 @@ function accountOf(token: string): string | undefined {
 const ACCOUNT_ID = "chatgpt-account-id";
 const codex: Dialect = {
   name: "codex",
-  native: true,
   enter(req) {
     const m = CODEX.exec(req.url ?? "");
     return m ? { session: decodeURIComponent(m[1]!), path: m[2]!, texts: req.method === "POST" && RESPONSES.test(m[2]!), shared: CODEX_HARNESS } : null;
