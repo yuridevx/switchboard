@@ -127,7 +127,8 @@ describe("память флота: один старт, запись по мод
   });
 
   // эталон 7 — чьё: слово пользователя 19 нояб. («Opus 5.5 и более сильные»): список один, неизвестная модель читает
-  it("эталон 7 · модель, которой нет в списке пишущих, — запись закрыта; четыре модели списка пишут, пометка окна [1m] модель не меняет", async () => {
+  // чьё: слово пользователя 19 нояб. — «Opus 5.5 и более сильные»; 16 дек. — «Запись должна быть разрешена для всех моделей астра и гемини», «сол тоже», «проблема что версия апдейтится», «только не гемини а конкретно неон»
+  it("эталон 7 · модель, которой нет в списке пишущих, — запись закрыта; Claude Fable и Opus, GPT Astra, GPT Sol и Gemini Neon любой версии пишут, пометка окна [1m] модель не меняет", async () => {
     const { memory } = await fleet();
     const { proc } = await open("site", OPUS, [GAME]);
     const note = write(join(memory, "new-note.md"));
@@ -135,8 +136,12 @@ describe("память флота: один старт, запись по мод
       await st!.request("session.update", { to: CS, patch: { model } }, PULT);
       return (await denied(proc, note)) === undefined ? "allow" : "deny";
     };
-    for (const model of ["claude-opus-5-5", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5-5[1m]"]) expect(await tryWith(model), model).toBe("allow");
-    for (const model of ["claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-haiku-5-5", "muse-wonder-1.0", "gpt-6.2-astra", "anthropic/claude-opus-5-5", "model-of-tomorrow"]) expect(await tryWith(model), model).toBe("deny");
+    for (const model of ["claude-opus-5-5", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5-5[1m]", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.2-sol", "gemini-4-neon-high", "gemini-4-neon-low"]) expect(await tryWith(model), model).toBe("allow");
+    // совпадение по семейству: версия, которой в коде нет, пишет — слово пользователя 16 дек. «проблема что версия апдейтится»
+    for (const model of ["claude-fable-5-3", "claude-fable-6", "claude-opus-5-6", "claude-opus-6-0", "gpt-7.0-astra", "gpt-6.4-sol", "gemini-5-neon-high"]) expect(await tryWith(model), model).toBe("allow");
+    for (const model of ["claude-opus-5", "claude-opus-4-8"]) expect(await tryWith(model), model).toBe("allow");
+    // «только не гемини а конкретно неон»: прочие модели Gemini память читают
+    for (const model of ["gemini-4-hydrogen-high", "gemini-3-pro", "claude-sonnet-5-5", "claude-haiku-5-5", "muse-wonder-1.0", "gpt-5.5", "gpt-6.2-mini", "claude-sonnet-5-5-high", "claude-sonnet-6-0", "anthropic/claude-opus-5-5", "model-of-tomorrow"]) expect(await tryWith(model), model).toBe("deny");
   });
 
   // эталон 10 — чьё: вторая развилка дизайна, без ответа решена рекомендованным: память одна — общая
