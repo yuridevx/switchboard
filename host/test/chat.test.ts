@@ -54,6 +54,47 @@ describe("chat", () => {
     expect(st.link.rows("site@laptop").at(-1)!.row).toMatchObject({ state: "idle", result: "сделано", unread: ["~yuri@example.com"] });
   });
 
+  // чьё: совет prod50 (17 дек.) — «ответила ли модель» и текст конца хода жили в памяти Host: подмена между ответом и концом хода их теряла
+  it("модель ответила, Host подменён, ход кончился с пустым итогом: ход остаётся отвеченным — время ответа и непрочитанное есть", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc, s } = await st.open("site");
+    await st.request("message", { to: "site@laptop", text: "работай" }, PULT);
+    proc.play("tool", (m: any) => m.subtype === "session_state_changed" && m.state === "running");
+    await until(() => s.state === "busy", "ход идёт");
+    proc.send({ type: "assistant", uuid: "a1", message: { content: [{ type: "text", text: "сделано" }] } });
+    await proc.settle();
+    const { home, holders } = st;
+    old = st;
+    await st.kernel.shutdown("подмена");
+    proc.play("tool", (m: any) => m.type === "result", { result: "", user_message_uuids: proc.inputs.map((i) => i.uuid) });
+    proc.play("tool", (m: any) => m.subtype === "session_state_changed" && m.state === "idle");
+    st = await stand({ home, holders, modules: [chat()] });
+    const again = st.kernel.sessions.get("site@laptop")!;
+    await until(() => again.launched === "attach" && again.state === "idle", "подключение к процессу");
+    expect(again.rec.last).toBeDefined();
+    expect(st.link.rows("site@laptop").at(-1)!.row).toMatchObject({ state: "idle", unread: ["~yuri@example.com"] });
+  });
+
+  it("итог хода принят прежним Host, «свободна» пришла новому: итог и непрочитанное пишет новый Host", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc, s } = await st.open("site");
+    await st.request("message", { to: "site@laptop", text: "работай" }, PULT);
+    proc.play("tool", (m: any) => m.subtype === "session_state_changed" && m.state === "running");
+    await until(() => s.state === "busy", "ход идёт");
+    proc.send({ type: "assistant", uuid: "a1", message: { content: [{ type: "text", text: "сделано" }] } });
+    proc.play("tool", (m: any) => m.type === "result", { result: "сделано", user_message_uuids: proc.inputs.map((i) => i.uuid) });
+    await until(() => st!.talk().some((r) => r.kind === "end"), "конец хода записан прежним Host");
+    const { home, holders } = st;
+    old = st;
+    await st.kernel.shutdown("подмена");
+    proc.play("tool", (m: any) => m.subtype === "session_state_changed" && m.state === "idle");
+    st = await stand({ home, holders, modules: [chat()] });
+    const again = st.kernel.sessions.get("site@laptop")!;
+    await until(() => again.launched === "attach" && again.state === "idle", "подключение к процессу");
+    expect(again.rec.last).toBeDefined();
+    expect(st.link.rows("site@laptop").at(-1)!.row).toMatchObject({ state: "idle", result: "сделано", unread: ["~yuri@example.com"] });
+  });
+
   it("ход на 1 000 событий даёт ровно 2 изменения состояния в строке", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");

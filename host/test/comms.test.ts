@@ -7,9 +7,12 @@ import { make as chat } from "../src/modules/chat/chat.ts";
 import { FakeHolders, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
+/** прежний Host после подмены: держатели у него общие с новым, останавливается вторым */
+let old: Stand | undefined;
 afterEach(async () => {
   await st?.stop();
-  st = undefined;
+  await old?.stop();
+  st = old = undefined;
 });
 
 const PULT = "pult~yuri@example.com";
@@ -53,6 +56,27 @@ describe("итог хода: открытая задача", () => {
     // итог родителю решается в конце хода и встаёт в его ввод в том же шаге: метка ввода пришла — итога нет
     await st.settle(BOSS);
     expect(results(st, BOSS, KID)).toHaveLength(2);
+  });
+
+  // чьё: совет prod50 (17 дек.), находка Fable — счёт идущих работ у нового Host был пуст: конец хода из буфера держателя сдавал задачу при живом фоне
+  it("дочь запустила фон, Host подменён, ход кончился, пока Host лежал: итог у родителя, задача открыта — итог хода после фона тоже у родителя", async () => {
+    st = await family();
+    const kid = st.proc(KID);
+    kid.play("tool", (m: any) => m.subtype === "session_state_changed" && m.state === "running");
+    await until(() => st!.kernel.sessions.get(KID)!.state === "busy", "ход дочери идёт");
+    kid.send(BG);
+    await kid.settle();
+    const { home, holders } = st;
+    old = st;
+    await st.kernel.shutdown("подмена");
+    kid.send({ type: "assistant", uuid: "a1", message: { content: [{ type: "text", text: "запустила проверку в фоне, жду" }] } });
+    kid.play("tool", (m: any) => m.type === "result", { result: "запустила проверку в фоне, жду", user_message_uuids: kid.inputs.map((i) => i.uuid) });
+    kid.play("tool", (m: any) => m.subtype === "session_state_changed" && m.state === "idle");
+    st = await stand({ home, holders, modules: [chat()] });
+    await until(() => results(st!, BOSS, KID).length === 1, "первый итог у родителя");
+    await st.turn(KID, [BG_DONE], "Итог проверки: спуф в 3 из 88 пакетов");
+    await until(() => results(st!, BOSS, KID).length === 2, "второй итог у родителя");
+    expect(results(st, BOSS, KID)).toEqual(["запустила проверку в фоне, жду", "Итог проверки: спуф в 3 из 88 пакетов"]);
   });
 
   // чьё: факт прода — 44 таких хода в выборке, родителю дочь написала сама 1 раз; факт описи — вести сбивали отчёт

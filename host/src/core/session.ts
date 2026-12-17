@@ -149,7 +149,12 @@ export class Session {
   launched: Launch | undefined;
   /** сколько раз модуль просил перезапуск: документ вступит в силу после хода */
   /** в последнем ходе модель ответила: только такой ход двигает «закончила … назад», непрочитанное и зов человека */
-  answered = false;
+  get answered(): boolean {
+    return !!this.rec.answered;
+  }
+  set answered(yes: boolean) {
+    this.rec.answered = yes ? true : undefined;
+  }
   /** сбои подряд без готовности: счёт в памяти — смена Host его обнуляет, наше снятие сбоем не считается */
   private falls: string[] = [];
   /** Откат ждёт запуска на обрезанном разговоре: обрезка, что была до него, — её вернёт записи несостоявшийся запуск. */
@@ -249,7 +254,7 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, since, last, turn } = self.rec;
-          return { sessionId, cwd, by, since, last, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, launch: self.launched, answered: self.answered, ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
+          return { sessionId, cwd, by, since, last, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, answered: self.answered, ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
@@ -561,10 +566,7 @@ export class Session {
       // ход шёл при прежнем Host и кончился, пока новый поднимался: его конец уже разобран из буфера держателя. Конец хода — переход
       // «занята → свободна»: по нему пишутся время ответа, непрочитанное и итог родителю; ответила ли модель, шаги уже сказали
       if (run.joined && this.state === "starting" && !isBusy(next)) {
-        const { answered, resulted } = this;
         this.setState("busy");
-        this.answered = answered;
-        this.resulted = resulted;
       }
       this.setState(next);
       // набор запуска или версия движка у пережившего процесса не те, что собрал бы новый Host: процесс работает на прежних — что ждёт
@@ -888,7 +890,8 @@ export class Session {
     if (state === "stopped" || state === "failed" || (state === "starting" && this.launched !== "attach")) this.rec.turn = undefined;
     // «закончила … назад» двигает только ход, где модель ответила
     if (state === "idle" && isBusy(was) && this.answered) this.rec.last = this.k.clock.now();
-    if (isBusy(state) && !isBusy(was)) {
+    // новый ход: «ответила» и «итог был» — о нём. Ход, подхваченный у прежнего Host, не новый: что модель в нём уже ответила, хранит запись
+    if (isBusy(state) && !isBusy(was) && !(was === "starting" && this.run?.joined)) {
       this.answered = false;
       this.resulted = false;
     }
@@ -1147,7 +1150,10 @@ export class Session {
       this.save();
     }
     // ответ модели в основном разговоре: только такой ход двигает «закончила … назад», непрочитанное и зов человека
-    if (step.answered) this.answered = true;
+    if (step.answered && !this.answered) {
+      this.answered = true;
+      this.save();
+    }
     // модель отвечает после итога хода: процесс сам начал новый ход — с итога фоновой работы, не назвав «свободна» между ходами.
     // Операция «после хода» ждёт его конца: ступени прежнего итога больше не о нём
     if (step.answered && !step.ended && this.resulted) {

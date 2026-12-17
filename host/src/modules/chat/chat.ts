@@ -28,7 +28,7 @@ const MODELS_SHOWN = 12;
 /** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа.
  *  opens — номера принятых входящих, которые откроют задачу родителя, когда ход их возьмёт; open — задача родителя открыта: итог хода уходит ему;
  *  owed — итог хода, кончившегося, пока Host останавливался: его дошлёт следующий Host. */
-type Part = { people?: string[]; unread?: string[]; result?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
+type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; asker?: string; opens?: string[]; open?: boolean; owed?: string; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
 /** Виды входящего, взятие которых открывает задачу родителя: его задача, итог своей дочери, весть о своей работе. */
 const OPENS = new Set<Kind>(["task", "result", "news"]);
 /** Идущая работа: живые куски о ней, сложенные в один. */
@@ -90,8 +90,6 @@ export function make(): Module {
   const compacting = new Set<string>();
   /** работы, которые идут сейчас: в записях разговора их нет, новый зритель получает их при подписке */
   const running = new Map<string, Map<string, Running>>();
-  /** текст итога идущего хода */
-  const results = new Map<string, string>();
   /** сказанное голосом ждёт первого слова ответа: номер сообщения, когда принято и перебил ли человек; taken — ход его взял */
   const voiced = new Map<string, { id: string; at: number; cut: boolean; taken?: boolean }>();
   const part = (s: SessionApi): Part => s.store<Part>().get() ?? {};
@@ -134,7 +132,8 @@ export function make(): Module {
   function report(s: SessionApi, text: string): void {
     const parent = s.spec.parent;
     if (!parent || !part(s).open) return;
-    const waits = running.get(s.callsign)?.size ?? 0;
+    // счёт идущих работ — у ядра, в записи сессии: у нового Host после подмены он тот же
+    const waits = s.info.tasks;
     if (!waits) merge(s, { open: false });
     if (!text) return;
     send(s, parent, text, waits > 0);
@@ -188,10 +187,9 @@ export function make(): Module {
   function turnEnd(s: SessionApi): void {
     const cs = s.callsign;
     const watching = new Set([...(viewers.get(cs) ?? [])].map((a) => personOf(a)));
-    const { people = [], unread = [] } = part(s);
-    const whole = results.get(cs) ?? "";
+    const { people = [], unread = [], ended: whole = "" } = part(s);
     const result = whole.slice(0, RESULT_MAX);
-    results.delete(cs);
+    if (part(s).ended !== undefined) merge(s, { ended: undefined });
     // ход без ответа модели (сжатие, очистка, команда): непрочитанного нет, человека не зовём — работу сессия не заканчивала
     if (!s.info.answered) return;
     report(s, whole);
@@ -394,7 +392,7 @@ export function make(): Module {
         if (r.under) return;
         if (r.kind === "in") taken(s, r);
         if (r.kind === "out") track(s, r);
-        if (r.kind === "end") results.set(cs, r.text ?? "");
+        if (r.kind === "end") merge(s, { ended: r.text ?? "" });
       },
       live(s, l) {
         const cs = s.callsign;
@@ -448,7 +446,6 @@ export function make(): Module {
         doing.delete(cs);
         compacting.delete(cs);
         running.delete(cs);
-        results.delete(cs);
         voiced.delete(cs);
         ask.forget(cs);
       },
