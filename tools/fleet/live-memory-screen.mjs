@@ -47,6 +47,9 @@ await check(async (t) => {
     // гонка за ветку (race) — промежуточный исход: коммит остался в копии, следующая запись отправит его сама — ждём её строку
     const sent = await told("write", (l) => l.state === "sent" || l.state === "refused" || l.state === "conflict");
     if (sent.state !== "sent") throw new Failed(`запись не ушла в ветку: ${sent.state}${sent.word ? ` (${sent.word})` : ""}`);
+    // дальше пишущая сессия не нужна, и её останавливаем: на замечания проверки записи настоящая модель отвечает новыми правками секции —
+    // страница перечитывается под рукой, и нажатие «Да» не находит выноску (полный список 16 дек.: три коммита сессии за шаг, нажатие ждало 176 с)
+    await t.must("session.stop", { to: writer.callsign });
     const got = await t.wait(`секция ${part} в реестре памяти`, inBook);
     if (got.state !== "ask") throw new Failed(`секция ${part} в реестре — ${got.state}, а не ждёт слова`);
     return `${writer.callsign} · коммит ${String(sent.commit).slice(0, 7)}${got.instead ? ` · заменит ${got.instead}` : ""}`;
