@@ -14,6 +14,7 @@ import { join, relative } from "node:path";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import { formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { HookDoor } from "./door.ts";
+import { readPic } from "./pics.ts";
 import { connect } from "./rpc.ts";
 import type { Line } from "./troubles.ts";
 
@@ -291,7 +292,9 @@ export function agyEngine(a: AgyOpts): Engine {
           }
         }
         const no = u.status === "failed" ? denied.get(u.toolCallId) : undefined;
-        if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: outputOf(u), ...(u.status === "failed" ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
+        // прочитанную картинку agy в итоге вызова не отдаёт — только слово «Showing binary file…»: её содержимое движок берёт с диска сам
+        const pics = u.status === "completed" && u.kind === "read" ? readPic((u.rawInput ?? u.args)?.Path, o.cwd) : [];
+        if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: pics.length ? "" : outputOf(u), ...(pics.length ? { pics } : {}), ...(u.status === "failed" ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
         return records;
       }
       /** Конец хода: остаток ответа со счётом токенов хода и запись конца. */

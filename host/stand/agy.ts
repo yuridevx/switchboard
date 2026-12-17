@@ -162,12 +162,15 @@ export class FakeAgy extends FakeHeld {
 
   /** Вызов инструмента начат. kind — вид ACP: execute, edit, read, search, fetch, other. */
   call(id: string, name: string, kind: string, input: Record<string, unknown>): void {
+    this.calls.set(id, { name, kind, rawInput: input });
     this.update({ sessionUpdate: "tool_call", toolCallId: id, name, title: name, status: "in_progress", kind, rawInput: input });
   }
+  /** вызовы процесса: итог повторяет имя, вид и вход вызова, как у настоящего agy */
+  private calls = new Map<string, { name: string; kind: string; rawInput: Record<string, unknown> }>();
 
   /** Итог инструмента: вывод — полем output; ошибка — строкой. */
   result(id: string, output: string, failed = false): void {
-    this.update({ sessionUpdate: "tool_call_update", toolCallId: id, status: failed ? "failed" : "completed", rawOutput: failed ? output : { output } });
+    this.update({ sessionUpdate: "tool_call_update", toolCallId: id, ...this.calls.get(id), status: failed ? "failed" : "completed", rawOutput: failed ? output : { output } });
   }
 
   /** Конец хода: ответ на идущий session/prompt. */

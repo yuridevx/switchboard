@@ -51,6 +51,13 @@ export function showKind(ext: string, code = ""): ShowKind | null {
   return TEXT.has(e) ? "text" : null;
 }
 
+/** Вид показа текста — блока кода или файла, записанного текстом. Картинкой текст бывает только SVG: блок с языком jpg или png — слова о
+ *  двоичном файле, а не картинка, показа у него нет. */
+export function textKind(ext: string, code: string): ShowKind | null {
+  const kind = showKind(ext, code);
+  return kind === "image" && ext.toLowerCase() !== "svg" && !svgText(code) ? null : kind;
+}
+
 /** SVG — картинкой из данных: как картинка он не исполняет скриптов и не ходит в сеть. */
 export const svgUrl = (code: string) => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(code);
 export function SvgView({ code, title = "Просмотр SVG" }: { code: string; title?: string }) {

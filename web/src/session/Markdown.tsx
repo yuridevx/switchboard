@@ -5,7 +5,7 @@ import { isValidElement, lazy, Suspense, useContext, useState, type ComponentPro
 import { AddrOpen, CALLSIGN, talkHref } from "./addr.ts";
 import { useFleet } from "../store/fleet.ts";
 import { Sheet } from "./files.tsx";
-import { fenceHtml, HtmlFrame, showKind, SvgView, textOf } from "./html.tsx";
+import { fenceHtml, HtmlFrame, textKind, SvgView, textOf } from "./html.tsx";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeRaw from "rehype-raw";
@@ -85,7 +85,7 @@ function toFootnote(e: MouseEvent<HTMLAnchorElement>, id: string) {
 
 function Code({ lang, code, children }: { lang: string; code: string; children: ReactNode }) {
   // показ блока — тем же правилом, что показ файла: язык блока вместо расширения
-  const kind = showKind(lang, code);
+  const kind = textKind(lang, code);
   const scheme = kind === "mermaid";
   const shown = kind === "image" || kind === "html" || scheme;
   // схема показывается сразу: её пишут, чтобы на неё смотреть
