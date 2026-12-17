@@ -9,12 +9,14 @@ const PIC = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"]);
 /** Предел размера картинки в записи разговора: больше — запись остаётся без картинки. */
 const PIC_MAX = 20 * 1024 * 1024;
 
-/** Картинка итога чтения файла: путь — из вызова, от рабочей папки сессии. Не картинка, файла уже нет или он больше предела — пусто. */
+/** Картинка итога чтения файла: путь — из вызова, от рабочей папки сессии. Не картинка, не обычный файл, пустой, больше предела или файла уже нет — пусто. */
 export function readPic(path: unknown, cwd: string): EnginePic[] {
   if (typeof path !== "string" || !PIC.has(extname(path).toLowerCase())) return [];
   const file = resolve(cwd, path);
   try {
-    if (statSync(file).size > PIC_MAX) return [];
+    const st = statSync(file);
+    // обычный непустой файл: чтение канала или устройства с именем картинки остановило бы цикл Host
+    if (!st.isFile() || !st.size || st.size > PIC_MAX) return [];
     return [{ name: basename(file), data: readFileSync(file).toString("base64") }];
   } catch {
     // файл убрали между чтением харнеса и записью итога: запись идёт без картинки

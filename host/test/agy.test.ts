@@ -152,9 +152,17 @@ describe("движок agy", () => {
     agy.result("t1", "Showing binary file of type image/jpeg");
     agy.call("t2", "read_file", "read", { Path: join(st!.home, "notes.txt") });
     agy.result("t2", "заметки");
+    // чьё: совет prod53 (17 дек.) — пустой файл картинкой не прикладывается; текст итога, который не слово о двоичном файле, остаётся
+    writeFileSync(join(st!.home, "empty.png"), "");
+    agy.call("t3", "read_file", "read", { Path: join(st!.home, "empty.png") });
+    agy.result("t3", "");
+    agy.call("t4", "read_file", "read", { Path: join(st!.home, "sheet.jpg") });
+    agy.result("t4", "строки 1–3 файла");
     agy.end();
     await until(() => s.state === "idle", "ход кончился");
-    const [pic, text] = st!.talk().filter((r) => r.kind === "tool");
+    const [pic, text, empty, said] = st!.talk().filter((r) => r.kind === "tool");
+    expect("pics" in empty!).toBe(false);
+    expect(said).toMatchObject({ id: "t4", text: "строки 1–3 файла", pics: [{ name: "sheet.jpg" }] });
     expect(pic).toMatchObject({ id: "t1", text: "", pics: [{ name: "sheet.jpg", hash: createHash("sha256").update(jpg).digest("hex"), size: jpg.length }] });
     expect(text).toMatchObject({ id: "t2", text: "заметки" });
     expect("pics" in text!).toBe(false);

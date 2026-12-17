@@ -25,6 +25,8 @@ export type AgyOpts = { bin: () => string | undefined; dir: string; /** двер
 
 /** Род действия по виду инструмента ACP; остальные — «прочее»: имя и вход как у харнеса. */
 const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: "read", search: "search", fetch: "fetch" };
+/** Слово agy вместо содержимого двоичного файла в итоге чтения. */
+const BINARY = /^Showing binary file\b/;
 /** Род действия по имени инструмента agy — для события хука: вида инструмента ACP в нём нет. */
 const TOOL_KINDS: Record<string, Action> = { run_command: "command", write_file: "edit", edit_file: "edit", read_file: "read", search_web: "search" };
 /** Вход вызова в общих полях рода — из полей инструментов agy. */
@@ -292,9 +294,10 @@ export function agyEngine(a: AgyOpts): Engine {
           }
         }
         const no = u.status === "failed" ? denied.get(u.toolCallId) : undefined;
-        // прочитанную картинку agy в итоге вызова не отдаёт — только слово «Showing binary file…»: её содержимое движок берёт с диска сам
+        // прочитанную картинку agy в итоге вызова не отдаёт — только слово «Showing binary file…»: её содержимое движок берёт с диска сам,
+        // а это слово в запись не идёт; любой другой текст итога остаётся
         const pics = u.status === "completed" && u.kind === "read" ? readPic((u.rawInput ?? u.args)?.Path, o.cwd) : [];
-        if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: pics.length ? "" : outputOf(u), ...(pics.length ? { pics } : {}), ...(u.status === "failed" ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
+        if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: pics.length && BINARY.test(outputOf(u)) ? "" : outputOf(u), ...(pics.length ? { pics } : {}), ...(u.status === "failed" ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
         return records;
       }
       /** Конец хода: остаток ответа со счётом токенов хода и запись конца. */
