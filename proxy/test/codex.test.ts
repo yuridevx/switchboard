@@ -70,6 +70,29 @@ describe("дверь Codex", () => {
     expect((await res).status).toBe(503);
   });
 
+  // чьё: факт дев-флота 17 дек. — ChatGPT ответил 429 «Codex is at capacity», retry-after 6, при неделе 18 %: вызов шёл отказом лимита,
+  // ход падал с «usage limit», «Продолжай» повторял вызов 5 раз за 1,7 с; устав — «короткая пауза: один повтор на том же аккаунте»
+  it("отказ 429 «мощности нет» с коротким сроком и невыбранным окном: пауза на названный срок и повтор на том же аккаунте — Codex получает ответ", async () => {
+    const { s, talk } = await codex();
+    const busy = { "retry-after": "6", "x-codex-primary-used-percent": "18", "x-codex-primary-window-minutes": "10080", "x-codex-primary-reset-at": String(T0 / 1000 + 3600) };
+    const res = talk();
+    await reply(s, 0, 429, busy, '{"error":{"message":"Codex is at capacity, please try again later"}}');
+    await until(() => s.clock.pending().includes(6000), "пауза поставлена");
+    expect(s.provider.seen).toHaveLength(1);
+    s.clock.advance(6000);
+    const again = await reply(s, 1, 200, { "content-type": "text/event-stream" }, "event: response.completed\ndata: {}\n\n");
+    expect([(await res).status, again.req.headers["chatgpt-account-id"]]).toEqual([200, `acc-${A}`]);
+  });
+
+  it("отказ 429 с выбранной неделей и коротким сроком — не пауза: отказ лимита сразу, окно сообщено службе", async () => {
+    const { s, talk } = await codex();
+    const res = talk();
+    await reply(s, 0, 429, { "retry-after": "6", "x-codex-primary-used-percent": "100", "x-codex-primary-window-minutes": "10080", "x-codex-primary-reset-at": String(T0 / 1000 + 3600) }, '{"error":{"type":"usage_limit_reached"}}');
+    expect((await res).status).toBe(429);
+    expect(s.provider.seen).toHaveLength(1);
+    await until(() => asked(s, "keys.limits").length, "окно сообщено службе");
+  });
+
   it("годных аккаунтов нет — отказ лимита подписки в форме OpenAI; чужой вход и чужая сессия к двери не проходят", async () => {
     const { s, host, call, talk } = await codex();
     const res = talk();
