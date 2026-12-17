@@ -20,6 +20,7 @@ import { join, relative } from "node:path";
 import { AGY_HOOK, CODEX, CODEX_ENTRY, CODEX_PROGRAM, CODEX_VERSION, codexStub, Refusal, type Action, type EngineRecord, type Live, type McpState, type OutPart, type Usage } from "@sb/protocol";
 import { hookScript, put } from "./agy.ts";
 import type { HookDoor } from "./door.ts";
+import { readPic } from "./pics.ts";
 import { formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { connect } from "./rpc.ts";
 import type { Line } from "./troubles.ts";
@@ -107,7 +108,9 @@ function callOf(it: Item): { tool: string; kind: Action; input: Record<string, u
   }
   if (it.type === "mcpToolCall") return { tool: `mcp__${it.server}__${it.tool}`, kind: "other", input: (it.arguments ?? {}) as Record<string, unknown> };
   if (it.type === "webSearch") return { tool: "web_search", kind: "search", input: { query: String(it.query ?? "") } };
-  if (it.type === "dynamicToolCall" || it.type === "collabAgentToolCall" || it.type === "imageGeneration" || it.type === "imageView") return { tool: String(it.tool ?? it.type), kind: "other", input: (it.arguments ?? {}) as Record<string, unknown> };
+  // просмотр картинки моделью — чтение файла: в элементе только путь
+  if (it.type === "imageView") return { tool: "view_image", kind: "read", input: { path: String(it.path ?? "") } };
+  if (it.type === "dynamicToolCall" || it.type === "collabAgentToolCall" || it.type === "imageGeneration") return { tool: String(it.tool ?? it.type), kind: "other", input: (it.arguments ?? {}) as Record<string, unknown> };
   return undefined;
 }
 /** Текст итога вызова. */
@@ -311,7 +314,9 @@ export function codexEngine(a: CodexOpts): Engine {
         }
         if (done) {
           const no = denied.get(it.id);
-          records.push({ kind: "tool", id: it.id, text: outputOf(it), ...(failed(it) || no ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
+          // картинку, которую модель посмотрела, Codex в элементе не отдаёт — только путь: её содержимое движок берёт с диска сам
+          const pics = it.type === "imageView" && !failed(it) ? readPic(it.path, o.cwd) : [];
+          records.push({ kind: "tool", id: it.id, text: outputOf(it), ...(pics.length ? { pics } : {}), ...(failed(it) || no ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
         }
         return records;
       }

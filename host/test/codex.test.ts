@@ -1,7 +1,8 @@
 // Эталоны движка Codex: сессию на аккаунте ChatGPT ведёт официальный агент OpenAI в режиме сервера приложения (codex app-server). На стенде —
 // настоящее ядро, модуль «модель сессии» и чат, поддельный посредник машины, поддельный процесс Codex у поддельного держателя
 // (stand/codex.ts): формы его запросов и уведомлений — записи пробы на настоящем Codex 0.177.4. Источник свойства — над каждым эталоном.
-import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -96,6 +97,25 @@ describe("движок Codex", () => {
     const config = readFileSync(join(st!.home, "codex", "config.toml"), "utf8");
     expect(config).toContain("check_for_update_on_startup = false");
     expect(config).not.toContain(s.rec.serial);
+  });
+
+  // чьё: слово владельца 17 дек. «баг в гемини возможно и в кодексе»; факт — протокол Codex 0.177.4: элемент imageView несёт только id и path
+  it("модель посмотрела картинку: вызов — чтение файла с путём, итог несёт саму картинку с диска", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    const png = Buffer.from("не настоящая картинка, но байты те же");
+    const file = join(st!.home, "shot.png");
+    writeFileSync(file, png);
+    await say("посмотри снимок", 1);
+    await cx.settle();
+    cx.view("v1", file);
+    cx.say("вижу");
+    cx.end();
+    await until(() => s.state === "idle", "ход кончился");
+    const got = st!.talk();
+    expect(got.find((r) => r.kind === "out")).toMatchObject({ parts: [{ t: "call", id: "v1", tool: "view_image", kind: "read", input: { path: file } }] });
+    expect(got.find((r) => r.kind === "tool")).toMatchObject({ id: "v1", text: "", pics: [{ name: "shot.png", hash: createHash("sha256").update(png).digest("hex"), size: png.length }] });
   });
 
   // чьё: факт пробы 15–16 дек. — порядок уведомлений хода с командой: элемент команды, его итог, счёт токенов вызова, сообщение, счёт, конец

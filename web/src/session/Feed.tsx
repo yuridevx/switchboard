@@ -14,7 +14,7 @@ import { duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
 import { fleetTool } from "@sb/protocol";
 import { answer, Attachment, Sent, Site } from "./files.tsx";
-import { extOf, HtmlFrame, showKind, SvgView } from "./html.tsx";
+import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
 import { AgentEffort, Lamp, STATE_WORD, unableProps } from "../common.tsx";
 import { talkHref } from "./addr.ts";
@@ -122,7 +122,7 @@ function ToolBody({ tool, view }: { tool: Tool; view: View }) {
     const text = edits.length === 1 ? edits[0]!.after : "";
     const path = String(input.path ?? "");
     // файл, записанный целиком, показывается тем же правилом, что отправленный: страница — в песочнице, SVG — картинкой
-    const kind = typeof input.content === "string" ? showKind(extOf(path), text) : null;
+    const kind = typeof input.content === "string" ? textKind(extOf(path), text) : null;
     const page = kind === "html" || kind === "image" ? kind : null;
     body = (
       <>

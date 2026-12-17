@@ -243,6 +243,12 @@ export class FakeCodex extends FakeHeld {
     this.note("item/completed", { item: { type: "commandExecution", id, command, cwd: this.cwd, status, aggregatedOutput: output, exitCode }, threadId: this.sid, turnId });
   }
 
+  /** Модель посмотрела картинку: в элементе только путь файла. */
+  view(id: string, path: string): void {
+    this.item("item/started", { type: "imageView", id, path });
+    this.item("item/completed", { type: "imageView", id, path });
+  }
+
   /** Вызов инструмента сервера: начало и итог одним разом. */
   mcp(id: string, server: string, tool: string, args: Record<string, unknown>, text: string, error?: string): void {
     this.item("item/started", { type: "mcpToolCall", id, server, tool, arguments: args, status: "inProgress", result: null, error: null });

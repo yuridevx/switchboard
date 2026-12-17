@@ -2,6 +2,7 @@
 // модуль «модель сессии» и чат, поддельный посредник машины, поддельный процесс agy у поддельного держателя (stand/agy.ts). Источник свойства — над каждым эталоном.
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,6 +136,28 @@ describe("движок agy", () => {
     expect(got[3]).toMatchObject({ kind: "out", harness: "agy", parts: [{ t: "text", text: "сделано" }] });
     expect(got[3]!.kind === "out" && got[3]!.usage).toEqual({ in: 100, out: 20, cached: 5 });
     expect(got[4]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
+  });
+
+  // чьё: слово владельца 17 дек. «баг в гемини возможно и в кодексе»; факт пробы 17 дек. — agy 1.5.31 на чтение jpg отдаёт в ACP только
+  // текст «Showing binary file of type image/jpeg», содержимого картинки в итоге вызова нет
+  it("чтение картинки: итог вызова несёт саму картинку с диска, а не слово agy о двоичном файле; чтение текста — текстом", async () => {
+    await fleet();
+    const { s } = await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    const jpg = Buffer.from("не настоящая картинка, но байты те же");
+    writeFileSync(join(st!.home, "sheet.jpg"), jpg);
+    await say("прочитай картинку", 1);
+    await agy.settle();
+    agy.call("t1", "read_file", "read", { Path: join(st!.home, "sheet.jpg") });
+    agy.result("t1", "Showing binary file of type image/jpeg");
+    agy.call("t2", "read_file", "read", { Path: join(st!.home, "notes.txt") });
+    agy.result("t2", "заметки");
+    agy.end();
+    await until(() => s.state === "idle", "ход кончился");
+    const [pic, text] = st!.talk().filter((r) => r.kind === "tool");
+    expect(pic).toMatchObject({ id: "t1", text: "", pics: [{ name: "sheet.jpg", hash: createHash("sha256").update(jpg).digest("hex"), size: jpg.length }] });
+    expect(text).toMatchObject({ id: "t2", text: "заметки" });
+    expect("pics" in text!).toBe(false);
   });
 
   // чьё: факт 2 дек. — session/cancel: ход кончается cancelled, сессия жива

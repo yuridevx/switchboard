@@ -11,7 +11,7 @@ import { askOutcome, seenWord } from "../chat/answers.ts";
 import { returned } from "./Composer.tsx";
 import { pairOf } from "./Conversation.tsx";
 import { diffLines } from "./diff.ts";
-import { showKind, svgUrl } from "./html.tsx";
+import { showKind, svgUrl, textKind } from "./html.tsx";
 import { pairRows } from "./Inspector.tsx";
 
 const ME = "~yuri@example.com";
@@ -150,6 +150,11 @@ describe("лента", () => {
     expect(showKind("", "<div>не svg</div>")).toBeNull();
     expect(showKind("", "<!doctype html><html></html>")).toBe("html");
     expect(showKind("", "<svg></svg>")).toBe("image");
+    // чьё: слово владельца 17 дек. — блок с языком jpg предлагал «Просмотр» и рисовал битую картинку как SVG
+    expect(textKind("jpg", "Showing binary file of type image/jpeg")).toBeNull();
+    expect(textKind("png", "<svg></svg>")).toBe("image");
+    expect(textKind("svg", "<svg></svg>")).toBe("image");
+    expect(textKind("html", "<p>x</p>")).toBe("html");
     expect(showKind("ts", "const a = 1")).toBeNull();
     expect(svgUrl("<svg/>")).toBe("data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E");
   });
