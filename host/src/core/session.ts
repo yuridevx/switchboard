@@ -29,7 +29,7 @@ type Stage = "turn" | "close" | "kill";
  *  seen — состояние от харнеса, пришедшее до готовности; closing — процесс снимаем мы, ступень; print — отпечаток набора этого запуска;
  *  dead — запуск списан без выхода процесса: держатель, взятый после этого, сразу снимается;
  *  handed — номера сообщений, которые движок этого запуска взял из очереди ввода: второй раз ему они не отдаются. */
-type Run = { n: number; kind: Launch; wire: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; opened: Promise<void>; open(): void; ready: boolean; closing?: Stage; seen?: SessionState; print: string; dead?: boolean; /** поток шагов сломался: процесс снят Host */ broken?: boolean };
+type Run = { n: number; kind: Launch; wire: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; opened: Promise<void>; open(): void; ready: boolean; closing?: Stage; seen?: SessionState; /** процесс подхвачен с идущим ходом */ joined?: boolean; print: string; dead?: boolean; /** поток шагов сломался: процесс снят Host */ broken?: boolean };
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. print — отпечаток набора:
  *  вклады модулей, которые процессу на ходу не сменить (окружение, серверы инструментов, плагины, настройки, прокси). */
 export type Parts = { launch: Launching; options: Record<string, unknown>; conflicts: string[]; print: string };
@@ -484,7 +484,7 @@ export class Session {
       const launched = () => k.log.info("launch", { callsign: this.callsign, start, ...cause, sdk: rec.sdk, sessionId: rec.sessionId, ms: Math.round(performance.now() - began) });
       let open!: () => void;
       const opened = new Promise<void>((r) => (open = r));
-      const run: Run = { n, kind, wire: null as never, opened, open, ready: false, print: parts.print, handed: new Set() };
+      const run: Run = { n, kind, wire: null as never, opened, open, ready: false, print: parts.print, handed: new Set(), ...(kind === "attach" && isBusy(rec.state) ? { joined: true } : {}) };
       // процесс харнеса у держателя: команду называет движок; процесс, переживший подмену Host, не поднимается заново — к нему подключаются
       const onHold = (o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }) => {
         const h = kind === "attach" ? k.holders.attach(rec.serial, this.cursor.get()) : k.holders.spawn({ id: rec.serial, program: { name: this.engine.harness, version: this.engine.version }, command: o.command, args: o.args, cwd: o.cwd, env: o.env });
@@ -557,7 +557,16 @@ export class Session {
       this.judge(run);
       run.open();
       this.rising?.ok();
-      this.setState(run.seen ?? (run.kind === "attach" && isBusy(rec.state) ? rec.state! : "idle"));
+      const next = run.seen ?? (run.kind === "attach" && isBusy(rec.state) ? rec.state! : "idle");
+      // ход шёл при прежнем Host и кончился, пока новый поднимался: его конец уже разобран из буфера держателя. Конец хода — переход
+      // «занята → свободна»: по нему пишутся время ответа, непрочитанное и итог родителю; ответила ли модель, шаги уже сказали
+      if (run.joined && this.state === "starting" && !isBusy(next)) {
+        const { answered, resulted } = this;
+        this.setState("busy");
+        this.answered = answered;
+        this.resulted = resulted;
+      }
+      this.setState(next);
       // набор запуска или версия движка у пережившего процесса не те, что собрал бы новый Host: процесс работает на прежних — что ждёт
       // нового процесса, стоит в записи сессии; перезапуска нет
       if (run.kind === "attach") {

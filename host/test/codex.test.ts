@@ -328,6 +328,44 @@ describe("подмена Host между ответом модели Codex и к
   });
 });
 
+// чьё: совет prod49 (17 дек.), находки Fable — слово модели, не ставшее записью, новому Host приходит заново кусками: память движка
+// его не несёт, иначе итог задвоится
+describe("подмена Host, пока ответ модели Codex ещё не стал записью", () => {
+  it("модель ответила, счёта вызова ещё нет, Host подменён: слово восстановлено из повторённых кусков — конец хода несёт его один раз", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("доложи", 1);
+    cx.say("подмена пережита");
+    await cx.settle();
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach", "подключение к процессу Codex");
+    cx.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && again.state === "idle", "подхваченный ход кончился");
+    expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "done", text: "подмена пережита" });
+  });
+
+  it("команда кончилась посреди ответа модели, Host подменён: итог хода — слово модели один раз, без задвоенного начала", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await say("запусти и доложи", 1);
+    cx.run("c1", "echo 1");
+    await until(() => st!.talk().some((r) => r.kind === "out"), "запись вызова");
+    cx.say("итог готов");
+    // конец команды — шаг с памятью движка посреди ответа, который записью ещё не стал
+    cx.ran("c1", "echo 1", "1\n");
+    await until(() => st!.talk().some((r) => r.kind === "tool"), "итог команды записан");
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach", "подключение к процессу Codex");
+    cx.end();
+    await until(() => st!.talk().some((r) => r.kind === "end") && again.state === "idle", "подхваченный ход кончился");
+    expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "done", text: "итог готов" });
+  });
+});
+
 describe("подмена Host у свободной сессии Codex с ждущим вводом", () => {
   // чьё: факт 16 дек., прод — 16 строк input_judge «процесс готов, а приветствия держателя нет» за две выкладки у восьми сессий Codex
   it("вложение ждёт следующего сообщения, Host подменён: новый Host судит очередь ввода после приветствия держателя — ошибки в журнале нет, вложение уходит с первым сообщением", async () => {
