@@ -92,6 +92,24 @@ describe("ключи флота: выход с токеном аккаунта �
     expect(JSON.stringify(rows)).not.toMatch(/wrong-pass|box-proxy-secret/);
   });
 
+  // чьё: замер code-dev 17 дек. — за сутки прода 6 671 строка из 6 769 была удачным каталогом напрямую
+  it("каталог напрямую с ответом 200 строки истории не пишет; отказ провайдера напрямую — пишет", async () => {
+    const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
+    const rows: Array<Record<string, any>> = [];
+    let status = 200;
+    s.state.net = (url, init) => {
+      if ((new URL(url).searchParams.get("query") ?? "").startsWith("INSERT INTO sb2_log")) for (const l of String(init?.body).split("\n")) if (l) rows.push(JSON.parse(l));
+      return url === `${d.provider}/v1/models?limit=1000` ? Response.json({ data: [{ id: "claude-direct" }] }, { status }) : new Response("");
+    };
+    const outs = () => rows.filter((r) => r.msg === "account.out").map((r): Record<string, any> => ({ ...r, data: typeof r.data === "string" ? JSON.parse(r.data) : r.data })).map((r) => [r.account, r.kind, r.data.via, r.data.status]);
+    expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: d.provider })).toMatchObject({ ok: true });
+    expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).result).toMatchObject({ models: [{ id: "claude-direct" }] });
+    expect(outs()).toEqual([]);
+    status = 500;
+    await s.ask("keys.models", { name: "claude" }, "kanya1");
+    expect(outs()).toEqual([[CLA, "catalog", "direct", 500]]);
+  });
+
   // чьё: совет о выкладке prod42 (16 дек.), стоп — обмен токена не ждёт запись строки истории: провайдер новый токен уже выдал
   it("база истории молчит: обмен токена кончен и вход записан, не дожидаясь строки о выходе аккаунта", async () => {
     const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
