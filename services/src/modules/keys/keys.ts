@@ -95,10 +95,11 @@ type Out = Pick<Ctx, "env" | "fleet" | "fetch" | "log" | "after">;
 /** Выход к провайдеру с токеном аккаунта. У аккаунта с прокси — через его прокси: провайдер видит аккаунт с одного адреса, того же, что у
  *  вызовов моделей; прокси не пустил — ошибка словами, напрямую запрос не повторяется. У аккаунта без прокси — напрямую. ms — предел на всё. */
 async function out(ctx: Out, who: { account?: string; what: "exchange" | "catalog" }, proxy: string | undefined, url: string, ask: { method?: string; headers?: Record<string, string>; body?: string }, ms: number): Promise<Response> {
-  // строка истории флота на каждый выход аккаунта: каким путём ушёл запрос и чем кончился — по ней считается «мимо прокси — 0».
+  // строка истории флота о выходе аккаунта: каким путём ушёл запрос и чем кончился — по ней считается «мимо прокси — 0».
+  // Удачный каталог напрямую строки не пишет: каталог спрашивают на каждый запрос моделей, и такая строка ничего не сообщает.
   // Пишется после ответа: ответ провайдера записи не ждёт — задержка базы истории обмен токена не срывает (новый токен уже выдан)
   const told = (end: { status: number } | { why: string }) => {
-    if (!who.account) return;
+    if (!who.account || (who.what === "catalog" && !proxy && "status" in end && end.status === 200)) return;
     const via = proxy ? proxyWord(proxy) : "direct";
     ctx.after(line(ctx.env, ctx.fetch, ctx.fleet, [{ file: NAME, msg: "account.out", account: who.account, kind: who.what, text: `${who.account}: ${who.what === "exchange" ? "обмен токена" : "каталог"} — ${proxy ? `через прокси ${via}` : "напрямую"}, ${"status" in end ? `ответ ${end.status}` : end.why}`, data: { via, ...end } }])
       .catch((e: unknown) => ctx.log.warn("строка истории о выходе аккаунта не записалась", { module: NAME, account: who.account, ...errFields(e) })));
