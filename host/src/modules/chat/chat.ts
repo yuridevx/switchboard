@@ -433,7 +433,11 @@ export function make(): Module {
           voiced.delete(s.callsign);
           if (part(s).opens?.length || part(s).open) merge(s, { opens: [], open: false });
         }
-        if (state === "stopped" || state === "failed" || (state === "starting" && s.info.launch !== "attach")) running.delete(s.callsign);
+        if (state === "stopped" || state === "failed" || (state === "starting" && s.info.launch !== "attach")) {
+          running.delete(s.callsign);
+          // процесс ушёл, не назвав «свободна»: текст конца его хода ничьим итогом уже не станет
+          if (part(s).ended !== undefined) merge(s, { ended: undefined });
+        }
         if (state === "idle" && (was === "busy" || was === "waiting")) turnEnd(s);
         if (state === "failed") {
           reach(s, "failed", "сессия остановилась со сбоем");

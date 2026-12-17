@@ -95,6 +95,27 @@ describe("chat", () => {
     expect(st.link.rows("site@laptop").at(-1)!.row).toMatchObject({ state: "idle", result: "сделано", unread: ["~yuri@example.com"] });
   });
 
+  // чьё: совет prod51 (17 дек.), находки Fable и Neon — текст конца хода, не дождавшегося «свободна», оставался в хранилище и уходил итогом другого хода
+  it("итог хода записан, процесс умер до «свободна»: следующему ходу без итога текст прежнего не достаётся", async () => {
+    st = await stand({ modules: [chat()] });
+    const { proc, s } = await st.open("site");
+    await st.request("message", { to: "site@laptop", text: "работай" }, PULT);
+    proc.play("tool", (m: any) => m.subtype === "session_state_changed" && m.state === "running");
+    await until(() => s.state === "busy", "ход идёт");
+    proc.play("tool", (m: any) => m.type === "result", { result: "первый", user_message_uuids: proc.inputs.map((i) => i.uuid) });
+    await until(() => st!.talk().some((r) => r.kind === "end"), "конец хода записан");
+    // процесс умер, не назвав «свободна»: один подъём на том же разговоре
+    proc.exit(1, "упал");
+    await until(() => st!.proc("site@laptop") !== proc && s.state === "idle", "поднята заново");
+    const next = st.proc("site@laptop");
+    next.play("tool", (m: any) => m.subtype === "session_state_changed" && m.state === "running");
+    await until(() => s.state === "busy", "второй ход идёт");
+    next.send({ type: "assistant", uuid: "a2", message: { content: [{ type: "text", text: "второй" }] } });
+    next.play("tool", (m: any) => m.subtype === "session_state_changed" && m.state === "idle");
+    await until(() => s.state === "idle", "второй ход кончился");
+    expect((st.link.rows("site@laptop").at(-1)!.row as any).result).toBeUndefined();
+  });
+
   it("ход на 1 000 событий даёт ровно 2 изменения состояния в строке", async () => {
     st = await stand({ modules: [chat()] });
     await st.open("site");
