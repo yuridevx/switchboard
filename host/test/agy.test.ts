@@ -605,6 +605,19 @@ describe("движок agy", () => {
     expect(st!.journal().filter((l) => l.msg === "agy.compact").length).toBeGreaterThan(0);
   });
 
+  // чьё: совет prod51 (17 дек.), находка Neon — запрос разрешения закрывал запись ответа без признака «ответила»
+  it("модель agy сказала слово и спросила разрешение: запись ответа ушла — «ответила» уже в записи сессии", async () => {
+    await fleet();
+    const { s } = await st!.open("site", { ...GEMINI, mode: "ask" });
+    const agy = st!.agy(CS);
+    await say("удали x", 1);
+    agy.say("сейчас удалю");
+    void agy.ask({ toolCallId: "p-1", name: "run_command", rawInput: { CommandLine: "rm -rf x" } }, OPTIONS);
+    await until(() => row()?.ask?.id === "p-1", "вопрос в строке");
+    expect(st!.talk().at(-1)).toMatchObject({ kind: "out", parts: [{ t: "text", text: "сейчас удалю" }, { t: "call", id: "p-1" }] });
+    expect(s.rec.answered).toBe(true);
+  });
+
   // чьё: тикет «подмена Host и гонки хода»: «занята» после ответа на вопрос — только идущему ходу
   it("вопрос о разрешении висит, ход прерван: после конца хода сессия свободна — ответ на снятый вопрос «занята» не возвращает", async () => {
     await fleet();

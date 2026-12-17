@@ -369,7 +369,7 @@ export function agyEngine(a: AgyOpts): Engine {
           const stop = new AbortController();
           asking.add(stop);
           // вопрос называет вызов: его запись уже в разговоре — по номеру страница находит карточку
-          emit({ records: tool({ ...call, status: "in_progress" }), state: "waiting" });
+          emit({ records: tool({ ...call, status: "in_progress" }), state: "waiting", ...(said ? { answered: true } : {}) });
           const answer = await o.decide(String(call.name ?? call.title ?? "tool"), (call.rawInput ?? {}) as Record<string, unknown>, { toolUseID: call.toolCallId, signal: stop.signal }).finally(() => asking.delete(stop));
           // ход за время вопроса мог кончиться (прерван): «занята» — только идущему ходу
           if (busy) emit({ state: "busy" });
