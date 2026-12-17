@@ -54,6 +54,13 @@ export function answers(o: { ladder: Ladders; seats: Seats; keys: Keys; quota(na
       return { act: "next" };
     }
     if (r.status === 429 && c.kind === CHATGPT) {
+      // «мощности нет»: окно не выбрано, а провайдер назвал короткий срок — пауза и тот же вызов на том же аккаунте (факт дев-флота 17 дек.:
+      // «Codex is at capacity», retry-after 5–6 с при неделе 18 %). Повторный такой отказ идёт дальше отказом лимита, как прежде
+      const after = Number(r.headers["retry-after"]);
+      if (after > 0 && after <= THROTTLE_MAX_S && !r.waited && !Object.values(fresh).some((w) => w.used >= 1)) {
+        line("throttle");
+        return { act: "wait", ms: after * 1000 };
+      }
       // ChatGPT закрытое окно называет теми же заголовками, что и открытое: выбранное окно служба узнаёт числом; заголовков нет — окон не видели
       line("limit");
       await o.ladder.report(name, told(c.kind, fresh, r.status));
