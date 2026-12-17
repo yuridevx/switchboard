@@ -313,6 +313,41 @@ describe("движок agy", () => {
   });
 
   // hostcore-session-1, проверка 2; дизайн «База и сессия», блок «Принятый ввод»: движок берёт у ядра по одному сообщению и ввод в памяти не копит
+  // чьё: совет prod50 (17 дек.) — у agy слово модели и «ответила» при подмене Host: слово после последнего вызова записью до конца хода
+  // не становится — новому Host его куски приходят заново; «ответила» хранит запись сессии
+  it("модель agy ответила, Host подменён, ход кончился при новом Host: конец хода несёт её слово, ход отвечен", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("доложи", 1);
+    agy.say("подмена пережита");
+    await agy.settle();
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && agy.of("initialize").length === 2, "подключение к процессу agy");
+    agy.end("end_turn");
+    await until(() => st!.talk().some((r) => r.kind === "end") && again.state === "idle", "подхваченный ход кончился");
+    expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "done", text: "подмена пережита" });
+    expect(again.rec.last).toBeDefined();
+  });
+
+  it("модель agy сказала слово и позвала инструмент, Host подменён, ход кончился без новых слов: ход отвечен", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    await say("запусти echo", 1);
+    agy.say("запускаю");
+    agy.call("t1", "run_command", "execute", { CommandLine: "echo 1" });
+    await until(() => st!.talk().some((r) => r.kind === "out"), "запись вызова до подмены");
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && agy.of("initialize").length === 2, "подключение к процессу agy");
+    agy.result("t1", "1");
+    agy.end("end_turn");
+    await until(() => st!.talk().some((r) => r.kind === "end") && again.state === "idle", "подхваченный ход кончился");
+    expect(again.rec.last).toBeDefined();
+  });
+
   it("подмена Host посреди хода с сообщением в очереди ввода: оно ждёт у ядра строкой базы, новый Host отдаёт его agy после конца хода — один раз", async () => {
     await fleet();
     await st!.open("site", GEMINI);

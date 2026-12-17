@@ -275,6 +275,8 @@ export function agyEngine(a: AgyOpts): Engine {
       const called = new Set<string>();
       /** вызовы хода, которые отклонил человек, и его причина: запись результата такого вызова несёт denied и why */
       const denied = new Map<string, { why?: string }>();
+      // слово модели до вызова уходит записью — с ней шаг говорит ядру «модель ответила»: признак хранит запись сессии, подмену Host
+      // он переживает; слово после последнего вызова записью до конца хода не становится — новому Host его куски приходят заново
       function tool(u: any): EngineRecord[] {
         const records: EngineRecord[] = [];
         if (typeof u.toolCallId !== "string") return records;
@@ -357,7 +359,7 @@ export function agyEngine(a: AgyOpts): Engine {
           else if (u.sessionUpdate === "usage_update" && typeof u.used === "number" && typeof u.size === "number") filled = { used: u.used, size: u.size };
           else if (u.sessionUpdate === "agent_message_chunk") emit({ live: chunk("text", String(u.content?.text ?? "")) });
           else if (u.sessionUpdate === "agent_thought_chunk") emit({ live: chunk("think", String(u.content?.text ?? "")) });
-          else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") emit({ records: tool(u), moved: true });
+          else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") emit({ records: tool(u), moved: true, ...(said ? { answered: true } : {}) });
         },
         async ask(method, params, seq) {
           open.add(seq);
