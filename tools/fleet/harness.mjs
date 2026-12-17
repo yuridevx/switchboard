@@ -435,12 +435,11 @@ export function kit(o) {
     return dirs.get(machine);
   }
   let seat = o.seat;
-  /** Провайдер и модель пробных сессий: SB2_KEY и SB2_MODEL; модель не названа — первая из каталога провайдера. */
+  /** Провайдер и модель пробных сессий: SB2_KEY и SB2_MODEL; модель не названа — первая из каталога провайдера. Провайдер не назван —
+   *  отказ до первого хода: угаданный провайдер ставил первой модель картинок, и ход падал отказом провайдера (дев-флот 17 дек.). */
   async function doc() {
-    if (!seat?.model) {
-      const key = seat?.key ?? "muse";
-      seat = { key, model: (await must("keys.models", { name: key })).models[0].id };
-    }
+    if (!seat?.key) throw new Failed("провайдер пробных сессий не назван: задайте SB2_KEY и SB2_MODEL, например SB2_KEY=claude SB2_MODEL=claude-opus-5-5");
+    if (!seat.model) seat = { key: seat.key, model: (await must("keys.models", { name: seat.key })).models[0].id };
     return seat;
   }
   const rowOf = async (cs) => {
