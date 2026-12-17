@@ -699,3 +699,12 @@ test("связь машины не вернулась: красный назыв
     assert.equal(other.clock.now(), new FakeClock().now());
   }
 });
+
+// чьё: факт дев-флота 17 дек. — провайдер не назван: обвязка брала первую модель каталога Muse, первой там стояла модель картинок, ход падал
+test("провайдер пробных сессий не назван: шаг красный до открытия сессии со словами, что задать", async () => {
+  const s = stand({ kit: { seat: {} } });
+  assert.equal(await s.finish(s.t.run((t) => t.step("открыть сессию", () => t.session({ name: "s" })))), 1);
+  assert.equal(s.sent("session.open").length, 0);
+  assert.equal(s.sent("keys.models").length, 0);
+  assert.match(s.out[0], /^✗ открыть сессию · .*провайдер пробных сессий не назван: задайте SB2_KEY и SB2_MODEL/);
+});
