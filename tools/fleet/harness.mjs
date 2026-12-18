@@ -529,6 +529,14 @@ export function kit(o) {
     /** Итог хода, который взял тикет: входящее с его номером в теге. Номер сверяется целиком, а не поиском в тексте: «queue-8» есть и в ключе
      *  «queue-83dea9» чужого тикета — тогда итогом вышел бы его ход. */
     const given = (ticket, how) => endOf((all) => all.findLastIndex((r) => r.kind === "in" && r.tag?.kind === "ticket" && r.tag.ticket === ticket), how);
+    /** Ход за сообщением uuid кончился отказом модели или ошибкой: ждать в нём шага, вызова или вопроса больше нечего — шаг красный сразу,
+     *  со словами записи конца хода. Зовётся из ожиданий посреди хода; ход идёт или кончен обычно — молчит. */
+    const alive = async (uuid, all) => {
+      all ??= await records();
+      const at = all.findIndex((r) => r.kind === "in" && r.id === uuid);
+      const end = at < 0 ? undefined : all.slice(at + 1).find((r) => r.kind === "end");
+      if (end && (end.stop === "refused" || end.stop === "error")) throw new Ended(cs, end);
+    };
     const send = async (text, more) => {
       const sent = await must("message", { to: cs, text, ...more });
       if (!sent.uuid) throw new Error(`message: номера сообщения нет — ${JSON.stringify(sent).slice(0, 120)}`);
@@ -584,7 +592,7 @@ export function kit(o) {
         if (!res.error) throw new Failed(`${step.tool} не отказан: ${String(res.text ?? "").slice(0, 200)}`);
         return String(res.text ?? "");
       },
-      ended, after, given,
+      ended, after, given, alive,
       /** «Посреди хода»: ход стоит на первом шаге сценария, пока проверка его не отпустит; then — шаги после (по умолчанию ответ «готово»).
        *  Ответ — release(): отпустить и дождаться итога хода. */
       async hold(...then) {
@@ -595,7 +603,9 @@ export function kit(o) {
           seen = `строка сессии — ${x?.state ?? "нет"}`;
           const all = await records();
           const at = all.findIndex((r) => r.kind === "in" && r.id === uuid);
-          return at >= 0 && JSON.stringify(all.slice(at + 1).filter((r) => r.kind === "out")).includes(g.id);
+          if (at >= 0 && JSON.stringify(all.slice(at + 1).filter((r) => r.kind === "out")).includes(g.id)) return true;
+          // ход кончился ошибкой, не дойдя до шага: ждать его весь бюджет незачем
+          await alive(uuid, all);
         }, () => seen);
         // gate — номер ворот: по нему проверка находит вызов той команды, которую держала, среди других вызовов хода
         return { uuid, gate: g.id, release: async (how) => (await g.open(), ended(uuid, how)) };

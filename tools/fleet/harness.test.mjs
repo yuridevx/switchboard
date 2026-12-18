@@ -15,8 +15,9 @@ const turnOf = () => new Promise((r) => setImmediate(r));
  *  never — сессия берёт ход и не кончает его; сценарий с шагом Bash держит ход, пока на машине не появится его файл.
  *  Текст «конец <stop>: <why>» кончает ход этой записью конца; вызов инструмента сценария отвечает его именем, инструмент из refuse — отказом,
  *  и ход на нём встаёт, как у настоящей модели; asks — после отказа модель задаёт вопрос человеку: сессия ждёт ответа, конца хода нет.
- *  Ответ модели — слово сценария с заглавной буквы. journal — строки журнала машины. */
-function fleet({ mode = "instant", refuse = {}, asks = false, journal = [], tmpdir = "/tmp" } = {}) {
+ *  Ответ модели — слово сценария с заглавной буквы. journal — строки журнала машины. broken — любой ход кончается ошибкой с этими словами,
+ *  не дойдя до первого шага сценария (провайдер отказал вызову модели). */
+function fleet({ mode = "instant", refuse = {}, asks = false, journal = [], tmpdir = "/tmp", broken = "" } = {}) {
   const calls = [], sessions = {}, history = {}, files = new Set(), held = [];
   const links = new Set();
   /** Кадр всем открытым соединениям страницы. */
@@ -69,6 +70,11 @@ function fleet({ mode = "instant", refuse = {}, asks = false, journal = [], tmpd
       const k = ++n, cs = f.to;
       rec(cs, { kind: "in", id: "u" + k, text: f.text });
       push(cs, { state: "busy" });
+      if (broken) {
+        rec(cs, { kind: "end", stop: "error", why: broken });
+        push(cs, { state: "idle" });
+        return { uuid: "u" + k };
+      }
       const gate = /existsSync\('([^']+)'\)/.exec(parse(f.text)?.[0]?.fields?.command ?? "")?.[1];
       if (gate) {
         rec(cs, { kind: "out", harness: "claude", parts: [{ t: "call", id: "t" + k, tool: "Bash", kind: "command", input: { command: parse(f.text)[0].fields.command } }] });
@@ -337,6 +343,31 @@ test("строка шага: три шага, последний красный 
     { level: "error", part: "check", module: "эталон", msg: "третий", ok: false, cause: "утверждение", why: "не сошлось" },
   ]);
   assert.deepEqual(s.out, ["✓ первый · заметка · 0 мс", "✓ второй · 0 мс", "✗ третий · утверждение · не сошлось"]);
+});
+
+// чьё: факт 18 дек. 2026 — списки 50318203408 и 50329695740: провайдер отказал вызову, ход кончился ошибкой, а шаги «ввод посреди хода» и
+// «разрешения» ждали свой шаг сценария и вопрос 210 с и вышли «ждал: … бюджет вышел» без слов отказа
+test("ожидание посреди хода кончается сразу, когда ход кончился ошибкой: шаг красный со словами записи конца хода, часы не шли", async () => {
+  const why = "The model is not supported", cs = "in-abc123@m1";
+  const line = { t: 0, part: "proxy", level: "warn", msg: "call", callsign: cs, status: 400 };
+  const held = stand({ broken: why, journal: [line] });
+  assert.equal(await held.finish(held.t.run(async (t) => {
+    const x = await t.session({ name: "in" });
+    await t.step("ход стоит на шаге сценария", () => x.hold());
+  })), 1);
+  assert.deepEqual(held.out, [`✗ ход стоит на шаге сценария · провайдер (400) · ошибка хода ${cs}: ${why}`]);
+  assert.equal(held.clock.now(), new FakeClock().now());
+  // то же у ожидания проверки, которое ждёт своего посреди хода (вопрос человеку): alive зовётся из её чтения
+  const asked = stand({ broken: why, journal: [line] });
+  await asked.finish(asked.t.run(async (t) => {
+    const x = await t.session({ name: "in" });
+    await t.step("вопрос в строке сессии", async () => {
+      const u = await x.send("спроси");
+      await t.wait("вопрос в строке сессии", async () => ((await x.row())?.ask ? true : void (await x.alive(u))));
+    });
+  }));
+  assert.deepEqual(asked.out, [`✗ вопрос в строке сессии · провайдер (400) · ошибка хода ${cs}: ${why}`]);
+  assert.equal(asked.clock.now(), new FakeClock().now());
 });
 
 // чьё: факт истории — «молния прерывает ход» красная в 9 прогонах живого флота из 55 (эталон «Посреди хода держится»)
