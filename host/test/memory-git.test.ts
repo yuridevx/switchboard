@@ -5,7 +5,7 @@
 // чьё: слово пользователя 10 дек. — «У сессии должен быть переключатель работает она по старой системе или новой памятью вместо
 // старых кусков»; «Работать через сообщения на новом шагу не хуки. На антигравити и клауди».
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -349,6 +349,38 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(ready).toBeLessThan(lines.findLastIndex((l) => l.why === "changed"));
     // раздача не потеряна: каждая копия стоит на коммите ветки
     expect(told("changed").map((l) => l.at)).toEqual(names.map(() => tip));
+  });
+
+  // чьё: находка совета о сборке 123 (18 дек. 2026) — каждый сигнал о ветке клал раздачу на копию, дубли не сводились
+  it("сигналы о ветке подряд: ждущая раздача у копии одна — получений в копию не больше, чем сигналов врозь; копия стоит на последнем коммите", async () => {
+    const trace = join(base, "trace.jsonl");
+    vi.stubEnv("GIT_TRACE2_EVENT", trace);
+    await fleet();
+    await open(CLAUDE);
+    /** Получения ветки в копию: запуски git merge --ff-only, как их пишет сам git. */
+    const merges = () => (existsSync(trace) ? readFileSync(trace, "utf8") : "").split("\n").filter((l) => l.includes(`"event":"start"`) && l.includes(`"--ff-only"`)).length;
+    const had = merges();
+    const first = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    changed();
+    changed();
+    await until(() => told("changed").at(-1)?.at === first, "копия на первом коммите");
+    // следующий сигнал встаёт в очередь клона за всем, что в ней ждёт: его раздача — знак, что прежние прошли
+    const tip = push({ "site/memory/stand2.md": record("stand2", ["ui"], "Стенд на машине s2.") });
+    changed();
+    await until(() => told("changed").at(-1)?.at === tip, "копия на последнем коммите");
+    // три сигнала подряд — одно получение, четвёртый — второе
+    expect(merges() - had).toBe(2);
+    rmSync(trace);
+  });
+
+  it("остановка Host: раздача, ждавшая в очереди клона, отпадает молча — строки «правки ветки не получены» в журнале нет", async () => {
+    await fleet();
+    await open(CLAUDE);
+    push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await st!.kernel.shutdown("подмена");
+    expect(st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => l.why)).toEqual([]);
   });
 
   it("подмена Host: «что дано» поднято из раздела сессии — на восстановлении связи сессия получает разницу с того коммита; процесс тот же, память целиком второй раз не идёт", async () => {
