@@ -92,12 +92,24 @@ export function make(o: { /** адрес репозитория для git; те
   const copies = new Map<string, { repo: string; dir: string }>();
   /** память целиком, собранная к запуску процесса: уходит во ввод, когда процесс готов */
   const texts = new Map<string, Whole>();
-  /** очередь операций клона: рабочие копии делят его ссылки */
-  const lines = new Map<string, Promise<unknown>>();
-  function inLine<T>(repo: string, fn: () => Promise<T>): Promise<T> {
-    const run = (lines.get(repo) ?? Promise.resolve()).then(fn);
-    lines.set(repo, run.catch(() => {}));
-    return run;
+  /** очередь операций клона: рабочие копии делят его ссылки. Операции идут по одной. Раздача правок ветки живым сессиям (later) уступает
+   *  остальному — открытию сессии, записи, чтению экрана: коммит в ветку раздаётся каждой копии, и на машине с десятками копий раздача
+   *  занимает очередь на секунды; открытие сессии за ней не укладывалось в предел вклада в запуск (factory-1, 18 дек.: 34 копии — 11 с) */
+  const lines = new Map<string, { busy: boolean; first: Array<() => Promise<void>>; later: Array<() => Promise<void>>; empty: Array<() => void> }>();
+  function inLine<T>(repo: string, fn: () => Promise<T>, later = false): Promise<T> {
+    let l = lines.get(repo);
+    if (!l) lines.set(repo, (l = { busy: false, first: [], later: [], empty: [] }));
+    const line = l;
+    const next = (): void => {
+      const job = line.first.shift() ?? line.later.shift();
+      line.busy = !!job;
+      if (job) void job().then(next);
+      else for (const done of line.empty.splice(0)) done();
+    };
+    return new Promise<T>((done, fail) => {
+      (later ? line.later : line.first).push(() => Promise.resolve().then(fn).then(done, fail));
+      if (!line.busy) next();
+    });
   }
 
   /** Получение ветки в клон — одно на всех, кто ждёт его в очереди клона: сессий у репозитория много, ветка одна. Кто пришёл, когда
@@ -236,7 +248,7 @@ export function make(o: { /** адрес репозитория для git; те
   /** Ветка ушла вперёд: клон получает её, копия — правки, сессии уходит разница между тем, что ей дано, и нынешним — по её тегам. */
   function news(s: SessionApi, repo: string): void {
     const branch = fetched(repo);
-    void inLine(repo, () => branch.then(() => told(s))).catch(warn(s, "правки ветки не получены"));
+    void inLine(repo, () => branch.then(() => told(s)), true).catch(warn(s, "правки ветки не получены"));
   }
   async function told(s: SessionApi): Promise<void> {
     const g = s.store<Given>().get();
@@ -718,7 +730,7 @@ export function make(o: { /** адрес репозитория для git; те
     },
     /** Остановка Host: идущая команда git доходит до конца, следующие не начинаются (сигнал остановки) — здесь дождаться конца очередей. */
     async stop() {
-      await Promise.all(lines.values());
+      await Promise.all([...lines.values()].map((l) => l.busy && new Promise<void>((done) => l.empty.push(done))));
     },
   };
 }
