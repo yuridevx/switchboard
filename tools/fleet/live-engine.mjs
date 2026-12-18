@@ -182,7 +182,9 @@ await check(async (t) => {
     const u = await x.send(script(H.asks(`${x.cwd}/${name}`, "ок " + tag), say("сделано")));
     const ask = (await t.wait("вопрос в строке сессии", async () => {
       const r = await x.row();
-      return r?.ask ? r : undefined;
+      if (r?.ask) return r;
+      // ход кончился ошибкой раньше вопроса: шаг красный сразу, с её словами
+      await x.alive(u);
     })).ask;
     // вопрос несёт номер вызова из записи ответа: по нему страница находит карточку
     const call = callsOf(await x.records()).find((c) => c.id === ask.id);
