@@ -496,3 +496,8 @@ it("слова коммита со словом человека называю�
   expect(said(text)).toEqual({ ...word, at });
   expect(said(message({ by: "site@laptop", paths: ["memory/code/ports.md"], roots: [""], word }))).toEqual(word);
 });
+
+// чьё: факт — 18 дек. жёсткое падение машины оставило в общем клоне памяти 9 объектов git нулевой длины
+it("git памяти сбрасывает на диск и объекты россыпью: каждая команда идёт с core.fsync=committed, настроек машины для этого не нужно", async () => {
+  expect((await runner({ cwd: a.clone, env: ENV, limit: 30_000 }).ok(["config", "--get", "core.fsync"])).out.trim()).toBe("committed");
+});
