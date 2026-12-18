@@ -13,8 +13,9 @@ afterEach(() => void vi.useRealTimers());
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const A = "claude/owl@example.com", B = "claude/fox@example.com";
 const TOKEN = "1:secret";
-/** Полночь UTC через два дня: часы теста впереди настоящих. */
-const D0 = Math.floor(Date.now() / DAY) * DAY + 2 * DAY;
+/** Полночь UTC часов теста — названный день, а не «через два дня от настоящих часов»: месяц 10x календарный, и в дни, когда
+ *  покупка «20 дней назад» ложилась на край месяца (прогон 18 дек.), шаг сдвигался на два дня вместо одного. */
+const D0 = Date.UTC(2027, 0, 10);
 /** Сброс недели аккаунтов. */
 const R = D0 + 3 * DAY + 10 * HOUR;
 const now = (t: number) => vi.setSystemTime(t);
