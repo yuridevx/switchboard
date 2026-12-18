@@ -40,7 +40,9 @@ export function runner(o: { cwd: string; env: Record<string, string>; limit: num
       const late = AbortSignal.timeout(o.limit);
       // вывод git читается разбором: язык сообщений — один; вопросов в терминал нет. Замок индекса ради обновления его отметок
       // (git status после каждого вызова оболочки) не берётся: оборванный посреди чтения git замка не оставляет
-      const child = spawn("git", ["-c", "credential.interactive=never", ...args], {
+      // объекты git пишутся на диск до ответа команды (core.fsync=committed: и объекты россыпью, которых git по умолчанию не сбрасывает):
+      // жёсткое падение машины не оставляет в общем клоне объектов нулевой длины
+      const child = spawn("git", ["-c", "credential.interactive=never", "-c", "core.fsync=committed", ...args], {
         cwd: o.cwd, env: { ...process.env, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true", GIT_OPTIONAL_LOCKS: "0", ...o.env },
         detached: process.platform !== "win32", windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
       });
