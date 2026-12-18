@@ -12,8 +12,8 @@ afterEach(() => vi.useRealTimers());
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const A = "claude/owl@example.com", B = "claude/fox@example.com";
-/** Полночь UTC через два дня: часы теста впереди настоящих. */
-const D0 = Math.floor(Date.now() / DAY) * DAY + 2 * DAY;
+/** Полночь UTC часов теста — названный день: настоящие часы тесту не вход (месяц плана календарный). */
+const D0 = Date.UTC(2027, 0, 10);
 const now = (t: number) => vi.setSystemTime(t);
 
 /** Флот с аккаунтами Claude; часы теста — с этого шага. */
