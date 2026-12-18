@@ -332,6 +332,25 @@ describe("после сжатия и когда ветка ушла вперёд
     expect(await said("а теперь?")).toEqual([{ type: "text", text: "а теперь?" }]);
   });
 
+  // чьё: факт 18 дек. 2026 — factory-1, 34 копии: коммит в ветку раздавался копиям 11 с, открытие сессии стояло в той же очереди
+  // клона за раздачей и трижды подряд не уложилось в предел вклада в запуск («compose не вернулся за 12 с»)
+  it("раздача правок ветки живым сессиям уступает открытию сессии: память новой сессии собрана раньше, чем раздача дошла до последней копии", async () => {
+    await fleet();
+    const names = ["site", "s1", "s2", "s3", "s4", "s5"];
+    for (const name of names) await st!.open(name, { project: "site", memory: true, tags: ["ui"], ...CLAUDE }, PULT);
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => told("changed").length >= 1, "раздача началась");
+    await st!.open("late", { project: "site", memory: true, tags: ["ui"], ...CLAUDE }, PULT);
+    await until(() => told("changed").length === names.length, "раздача дошла до всех копий");
+    const lines = st!.journal().filter((l) => l.msg === "memory");
+    const ready = lines.findIndex((l) => l.why === "prepared" && l.callsign === "late@laptop");
+    expect(ready).toBeGreaterThan(-1);
+    expect(ready).toBeLessThan(lines.findLastIndex((l) => l.why === "changed"));
+    // раздача не потеряна: каждая копия стоит на коммите ветки
+    expect(told("changed").map((l) => l.at)).toEqual(names.map(() => tip));
+  });
+
   it("подмена Host: «что дано» поднято из раздела сессии — на восстановлении связи сессия получает разницу с того коммита; процесс тот же, память целиком второй раз не идёт", async () => {
     const old = await fleet();
     await open(CLAUDE);
