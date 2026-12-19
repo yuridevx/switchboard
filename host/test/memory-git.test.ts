@@ -374,6 +374,24 @@ describe("после сжатия и когда ветка ушла вперёд
     rmSync(trace);
   });
 
+  it("первое получение ветки упало, получение второго сигнала прошло: ждущая раздача берёт последнее — копия на последнем коммите, строки «правки ветки не получены» нет", async () => {
+    await fleet();
+    // вход в git спрашивается у служб на каждое получение: первое получение теста ждёт ответа, который придёт отказом
+    let asked = 0, gate: Promise<never> | undefined, fail = (_: Error) => {};
+    st!.services.handlers["github.token"] = () => (asked++, gate ?? { token: "t", expires: 0 });
+    await open(CLAUDE);
+    const tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    const n = asked;
+    gate = new Promise<never>((_, no) => (fail = no));
+    changed();
+    await until(() => asked > n, "первое получение спросило вход в git");
+    gate = undefined;
+    changed();
+    fail(new Error("службы не ответили"));
+    await until(() => told("changed").at(-1)?.at === tip, "копия на последнем коммите");
+    expect(st!.journal().filter((l) => l.msg === "memory" && l.level === "warn").map((l) => l.why)).toEqual([]);
+  });
+
   it("остановка Host: раздача, ждавшая в очереди клона, отпадает молча — строки «правки ветки не получены» в журнале нет", async () => {
     await fleet();
     await open(CLAUDE);
