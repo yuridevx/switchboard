@@ -146,8 +146,9 @@ export function make(o: { /** адрес репозитория для git; те
   const local = (repo: string, cost?: Cost): Repo => ({ url: url(repo), branch: BRANCH, clone: cloneOf(repo), limit: CALL_MS, ...(cost ? { ran: () => void cost.git++ } : {}) });
   /** сессии, чья запись уже ждёт своей очереди у клона: второй раз в очередь она не встаёт */
   const writing = new Set<string>();
-  /** сессии, чья раздача правок ветки уже ждёт своей очереди у клона: ждущих раздач — не больше одной на копию */
-  const telling = new Set<string>();
+  /** сессии, чья раздача правок ветки уже ждёт своей очереди у клона, — и получение ветки последнего сигнала о ней: ждущих раздач —
+   *  не больше одной на копию, ждёт она последнее получение */
+  const telling = new Map<string, Promise<Branch>>();
   /** вызовы инструментов, которые могли изменить копию и чьего результата сессия ещё ждёт: позывной → номера вызовов */
   const calls = new Map<string, Set<string>>();
   const copyOf = async (s: SessionApi, p: Place, cost?: Cost): Promise<Copy> => ({ ...local(p.repo, cost), env: await profiles().auth(p.repo), dir: dirOf(s), roots: p.roots, author: { name: s.callsign, email: s.callsign } });
@@ -250,11 +251,12 @@ export function make(o: { /** адрес репозитория для git; те
   /** Ветка ушла вперёд: клон получает её, копия — правки, сессии уходит разница между тем, что ей дано, и нынешним — по её тегам. */
   function news(s: SessionApi, repo: string): void {
     // получение ветки — своё на каждый сигнал (одно на всех, кто ждёт) и в очереди стоит раньше раздач: раздача, которая уже ждёт,
-    // застанет и этот коммит — второй раз копия в очередь не встаёт
-    const branch = fetched(repo);
-    if (telling.has(s.callsign)) return;
-    telling.add(s.callsign);
+    // застанет и этот коммит — второй раз копия в очередь не встаёт, а ждёт раздача получение последнего сигнала
+    const waits = telling.has(s.callsign);
+    telling.set(s.callsign, fetched(repo));
+    if (waits) return;
     void inLine(repo, async () => {
+      const branch = telling.get(s.callsign);
       telling.delete(s.callsign);
       // Host останавливается: раздача отпадает молча, до входа в сеть и до git — сессия получит разницу с тем, что ей дано, после запуска
       if (host.signal.aborted) return;
