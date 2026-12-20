@@ -643,6 +643,37 @@ describe("мастерская: будильники роли", () => {
     expect(refused(await s.ask("role.knock", { project: "site", text: "проверь" }))).toBe("bad_input");
   });
 
+  // чьё: находка 20 дек. (прод): аналитик положил тикету ожидание «дата 19 дек.» — такого события никто не шлёт, ожидание сняли руками
+  it("стук себе в срок о своём тикете: тикет ждёт срока на доске, в срок — строка в тикет и побудка держателю; снятая ссылка стук отменяет", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "move-owner@laptop", "Замер суток после выкладки");
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    busy(s, "coder-2@laptop");
+    wakes(s);
+    const t0 = Date.now();
+    const r = await as(s, "coder@laptop", "role.knock", { in: "20m", ticket: id, text: "снять замер суток" });
+    const at = (r.result as { at: number }).at;
+    const mark = `wait:срок-${new Date(at).toISOString().slice(0, 16)}Z`;
+    const get = async () => (await s.ask("board.get", { project: "site", ticket: id })).result as { ticket: { links: string[]; waits?: string[]; lines: { text: string }[] } };
+    expect((await get()).ticket.waits).toEqual([mark]);
+    await fire(s.env, s.fleet, outside(s), t0 + 19 * MIN);
+    expect(wakes(s)).toEqual([]);
+    await fire(s.env, s.fleet, outside(s), at + 1);
+    expect(wakes(s).map((x) => x.to)).toEqual(["coder@laptop"]);
+    const after = (await get()).ticket;
+    expect(after.waits).toBeUndefined();
+    expect(after.lines.map((l) => l.text)).toContain("срок пришёл: снять замер суток");
+    // ссылку срока сняли до срока — стук не будит
+    const r2 = await as(s, "coder@laptop", "role.knock", { in: "40m", ticket: id, text: "второй замер" });
+    const mark2 = `wait:срок-${new Date((r2.result as { at: number }).at).toISOString().slice(0, 16)}Z`;
+    await act(s, "coder@laptop", { do: "add", ticket: id, unlink: [mark2] });
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), (r2.result as { at: number }).at + 1);
+    expect(wakes(s).flatMap((x) => x.lines).join("\n")).not.toMatch(/второй замер/);
+    expect((await get()).ticket.lines.map((l) => l.text).join("\n")).not.toMatch(/срок пришёл: второй замер/);
+  });
+
   // чьё: находка 11 дек. (прод): держатель тикета числа сделал работу и ждал снимка книги — такт будил его «тикет ничего не ждёт»
   it("тикет со ссылкой на число книги ждёт её: свободному держателю такт о нём не напоминает, панель называет число; тикету без ожиданий — напоминание прежнее", async () => {
     const { s } = await shop(NUMBERED);

@@ -1005,7 +1005,8 @@ on(CHECK, async (env, fleet, input, w) => {
 });
 
 /** Стук: кто, кому и о чём. to — позывной сессии, которой он назван: стук себе; без role — себе от сессии вне ролей. */
-type Knock = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string };
+/** mark — ссылка-ожидание срока в тикете того, кто стучит себе: в срок стук — её событие, а не побудка мимо тикета */
+type Knock = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string; mark?: string };
 /** Стук дошёл до роли: работник — названный, держатель названного тикета из этой роли либо свободный. Роли больше нет — отказ словом. */
 async function knocked(env: Env, w: Outside, fleet: string, k: Knock, trace: string): Promise<string> {
   const def = await live(env, w, fleet, k.project);
@@ -1032,6 +1033,12 @@ async function knocked(env: Env, w: Outside, fleet: string, k: Knock, trace: str
 // отложенный стук дождался срока; роли уже нет или машина отказала — строка журнала
 on(KNOCK, async (env, fleet, input, w) => {
   const k = input as Knock;
+  if (k.mark) {
+    // ожидание срока: строка в тикет со ссылкой и побудка его держателя; ссылку сняли или тикет закрыт — событие ложится в никуда
+    const def = await live(env, w, fleet, k.project);
+    if (def) await linked(env, w, fleet, k.project, def, { links: [k.mark], text: `срок пришёл: ${k.text}`, source: "knock", trace: newId("t") });
+    return;
+  }
   await knocked(env, w, fleet, k, newId("t")).catch((e: unknown) => w.log.warn("отложенный стук не дошёл", { module: NAME, fleet, project: k.project, role: k.role, ...errFields(e) }));
 });
 
@@ -1582,6 +1589,19 @@ export const workshop: Module = {
       const knock: Knock = { project, ...(role ? { role } : {}), by: me, text: i.text, ...(i.ticket ? { ticket: i.ticket } : {}), ...(i.role === undefined ? { to: me } : {}) };
       if (i.in !== undefined) {
         const at = Date.now() + termMs(i.in);
+        // стук себе в срок о своём тикете: тикет ждёт срока — ссылка-ожидание, видная на доске; её событие — сам стук
+        if (i.ticket !== undefined && i.role === undefined) {
+          const d = db(ctx.env, ctx.fleet, project), n = parse(i.ticket).n;
+          const t = await d.first<{ holder: string | null; links: string }>("SELECT holder, links FROM tickets WHERE n = ? AND state = 'taken'", n);
+          if (t && t.holder === actor(ctx, await sessionsOf(ctx, ctx.fleet)).holder) {
+            knock.mark = waitLink(`срок-${new Date(at).toISOString().slice(0, 16)}Z`);
+            const now = Date.now();
+            await d.batch([
+              ["UPDATE tickets SET links = ?, moved = ?, rev = ? WHERE n = ?", JSON.stringify([...new Set([...(JSON.parse(t.links) as string[]), knock.mark])]), now, newId("w"), n],
+              ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, 1)", n, now, me, `ждёт срока ${knock.mark.slice(waitLink("срок-").length)}: ${cut(i.text)}`],
+            ]);
+          }
+        }
         await set(ctx.env, ctx.fleet, { id: `${NAME}/${project}/knock/${newId("k")}`, kind: KNOCK, at, input: knock });
         return { at };
       }
