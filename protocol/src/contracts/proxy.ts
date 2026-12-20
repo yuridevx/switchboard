@@ -23,7 +23,7 @@ export const CODEX = "codex";
  *  Codex шлёт вход токеном вида JWT из своей записи входа: настоящего входа у процесса нет — в записи заглушка (codexStub). */
 export const CODEX_ENTRY = "codex";
 /** Закреплённый выпуск Codex: пакет @openai/codex этой версии — программу качает сборщик (tools/build/programs.mjs). */
-export const CODEX_VERSION = "0.177.4";
+export const CODEX_VERSION = "0.179.0";
 /** Версия программы codex на машине: выпуск и номер поставки. Поставка 2 — с исполнителем режима кода (codex-code-mode-host) рядом с
  *  файлом codex: без него у моделей с этим режимом не исполняется ни одна команда. Версию называют план машины и запись о процессе сессии. */
 export const CODEX_PROGRAM = `${CODEX_VERSION}-2`;
