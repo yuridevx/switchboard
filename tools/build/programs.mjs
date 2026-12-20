@@ -28,12 +28,12 @@ const NODE = {
   // https://nodejs.org/dist/v<версия>/SHASUMS256.txt
   sha256: { "linux-x64": "87245483164e626bcc267117435d5642609c53df37a26cc51d9545cc9956b49a", "win32-x64": "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25" },
 };
-// выпуск agy: адрес несёт версию и номер выпуска — манифест официального установщика (https://antigravity.google/cli/install.sh) на 15 дек. 2026
+// выпуск agy: адрес несёт версию и номер выпуска — манифест официального установщика (https://antigravity.google/cli/install.sh) на 20 дек. 2026
 const AGY = {
-  release: "6688508300099584",
+  release: "5833254750781440",
   sha512: {
-    "linux-x64": "b9ac5518d117a83a2e785a9d8e82f923a3b90fc2babf412fce90d374d82627a1b40e3b54896420e70b2cb2ecbdd92ba83f14b1400ca543d377da1ade3437bb9b",
-    "win32-x64": "3908c615d207cade5a119d94c91dfd00de7e23013fffa5fc7892911991de0fe9a24bd4b0a68a191fdf0cc510d44eb03dfd1ddd801973ee62bc5218986782a65f",
+    "linux-x64": "30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0",
+    "win32-x64": "1bc7d46da13a31c3520b108b31409274403a8dcb54266cd72e83e7415d5803d2542364e1880f0ddb51aa8de537a6e989bc4f0265a854c127e3ef2d5cfa31c410",
   },
 };
 // выпуск Codex: пакет @openai/codex-<система> реестра npm (версия пакета — <версия>-<система>), отпечаток — его integrity на 16 дек. 2026.
