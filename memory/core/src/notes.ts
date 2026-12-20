@@ -26,6 +26,8 @@ const SIGNS: [sign: string, re: RegExp, say: string][] = [
   ["подпорка", /думай по шагам|шаг за шагом|step by step|не ленись|будь внимател|будь тщател/i, "сильная модель делает это сама"],
 ];
 
+/** Во сколько раз рисунок ужмётся в поле шириной to: одна цифра после запятой. */
+const shrink = (wide: number, to: number) => (wide / to).toFixed(1).replace(".", ",");
 const cut = (s: string) => (s.length > 90 ? `${s.slice(0, 90)}…` : s);
 /** Слова строки для сверки подписи с пояснением: буквы и цифры, длиннее двух знаков, без регистра. */
 const wordsOf = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\d]{3,}/gu) ?? []);
@@ -77,7 +79,7 @@ export function recordNotes(path: string, rec: MemoryRecord & { head: Head }, o:
   for (const dest of new Set(all.flatMap((x) => [...x.s.body.matchAll(/\]\(((?:page|at)\/[^)\s]*)\)/g)].map((m) => m[1]!)))) {
     if (!o.known(dest)) note("ссылка", `${dest} — ${dest.startsWith("page/") ? "такой записи" : "такого места"} нет`);
   }
-  for (const f of all.flatMap((x) => x.figs)) if (f.wide > WIDTH) note("ширина", `рисунок шириной ${f.wide} при колонке ${WIDTH}`);
+  for (const f of all.flatMap((x) => x.figs)) if (f.wide > WIDTH) note("ширина", `рисунок с viewBox шириной ${f.wide}: колонка страницы записи — ${WIDTH}, шире рисунок ужмётся в ${shrink(f.wide, WIDTH)} раза и подписи помельчают. Поставь viewBox шириной не больше ${WIDTH}: блоки, которые не входят рядом, — столбцом`);
   // признак называется у каждой секции со знаком, где он есть: человек видит его у предложения, которое закрепляет;
   // в рабочем тексте записи — один раз, по первому месту
   const text = (x: (typeof all)[number]) => [x.s.title, ...x.lines].filter(Boolean);
@@ -116,13 +118,15 @@ export function recordNotes(path: string, rec: MemoryRecord & { head: Head }, o:
     const size = `рисуй под поле карточки на телефоне — viewBox не шире ${CARD.w} и не выше ${CARD.h}`;
     const wide = Math.max(0, ...x.figs.map((f) => f.wide)), tall = Math.max(0, ...x.figs.map((f) => f.tall));
     if (!x.figs.length) note("рисунок", `в секции, которая ждёт слова, нет рисунка: человек проверяет рисунок, а не текст — нарисуй её смысл, строки оставь короткими подписями; ${size}`, x.s);
-    if (wide > CARD.w) note("ширина", `рисунок шириной ${wide} в секции, которая ждёт слова: ${size}, блоки шире ставь столбцом`, x.s);
+    // замечание называет рисунок, что сделать и зачем: без числа сжатия и предела viewBox его правили реже меры (находка недели памяти, 20 дек.)
+    const over = x.figs.filter((f) => f.wide > CARD.w).length;
+    if (wide > CARD.w) note("ширина", `${over > 1 ? `рисунков шире ${CARD.w} в секции — ${over}, самый широкий` : "рисунок"} с viewBox шириной ${wide}: секцию, которая ждёт слова, человек проверяет в карточке разбора на телефоне шириной ${CARD.w} — там рисунок ужмётся в ${shrink(wide, CARD.w)} раза и подписи не прочесть. Поставь viewBox шириной не больше ${CARD.w} и высотой не больше ${CARD.h}: блоки, стоявшие рядом, — столбцом`, x.s);
     // пара «рисунок ↔ текст»: человек смотрит рисунок, агент читает подписи и пояснения — расхождение ловит запись, а не человек
     const q = (l: string[]) => l.slice(0, 3).map((c) => `«${cut(c)}»`).join(", ") + (l.length > 3 ? ` и ещё ${l.length - 3}` : "");
     const loose = x.figs.flatMap((f) => f.loose), many = loose.length > 1;
     if (loose.length) note("подпись", `${many ? "подписи" : "подпись"} ${q(loose)} на рисунке — вне узла с пояснением: агент получает ${many ? "их строками" : "её строкой"} без связи, человеку не на что нажать — внеси в узел (элемент с data-tip), к которому ${many ? "они относятся" : "она относится"}, или дай узлу с ${many ? "ними" : "ней"} своё пояснение`, x.s);
     const echo = x.figs.flatMap((f) => f.nodes).map((n) => ({ tip: n.tip, caps: n.caps.join(" ") })).filter((n) => { const had = wordsOf(n.caps); return n.caps && [...wordsOf(n.tip)].filter((w) => !had.has(w)).length < ADDS; });
-    for (const e of echo.slice(0, 3)) note("пояснение", `пояснение «${cut(e.tip)}» повторяет подпись узла «${cut(e.caps)}»: напиши, чего на рисунке не видно, — причину, условие, пример — или убери пояснение`, x.s);
+    for (const e of echo.slice(0, 3)) note("пояснение", `узел с подписью «${cut(e.caps)}» и пояснением «${cut(e.tip)}»: пояснение добавляет к подписи меньше ${ADDS} новых слов — человек, нажав на узел, и агент, читающий пояснение строкой под подписью, не узнают ничего сверх подписи. Допиши в data-tip этого узла то, чего на рисунке не видно, — причину, условие или пример; дописать нечего — убери data-tip`, x.s);
     // рисунок есть, а смысл остался в тексте: человек смотрит рисунок, абзацы рядом он не читает
     const pic = flat(x.figs.flatMap((f) => f.caps).join(" ")).length;
     if (x.figs.length && x.out > TEXT_MAX && x.out > pic) note("текст", `в секции ${x.out} знаков текста вне рисунка при ${pic} на нём и мере ${TEXT_MAX}: человек проверяет рисунок, а не абзацы — перенеси смысл в узлы рисунка и их пояснения, подробности — в рабочую секцию`, x.s);
