@@ -36,13 +36,13 @@ const AGY = {
     "win32-x64": "1bc7d46da13a31c3520b108b31409274403a8dcb54266cd72e83e7415d5803d2542364e1880f0ddb51aa8de537a6e989bc4f0265a854c127e3ef2d5cfa31c410",
   },
 };
-// выпуск Codex: пакет @openai/codex-<система> реестра npm (версия пакета — <версия>-<система>), отпечаток — его integrity на 16 дек. 2026.
+// выпуск Codex: пакет @openai/codex-<система> реестра npm (версия пакета — <версия>-<система>), отпечаток — его integrity на 20 дек. 2026.
 // Программа — файл bin/codex и рядом исполнитель режима кода bin/codex-code-mode-host: без него у моделей с этим режимом (gpt-6.3-astra)
 // не исполняется ни одна команда — «host executable was not found» (проба на дев-флоте 16 дек.); Codex ищет его рядом со своим файлом
 const CODEX = {
   sha512: {
-    "linux-x64": "0d1bc20aa46de24ac3013cb17046151c79e20ac846912943380c995e9d003ded72f45dd91650e734a6529c656d41550f86347f879b7819e4fc8c2a7f9149df17",
-    "win32-x64": "0d8b300c6fffe45e84d7f6b9835eb2999579971e7fcdd862634b48306aa3da660e0f6fcb3b7ff29ae6ea8cffc715d31f62fdcbc77d2662bcfc171fd8b1c2fe76",
+    "linux-x64": "e3edec707b872f22e4c2f7ae20489f4ef05e349abe3fae98d52fdefdbe83849d3b7a0a1bb34ca37cba83b7878b82b287a868e364e6463c2ec3e84c6519604ca8",
+    "win32-x64": "fb93d6a12cdcccfe29ab9222053492c9099ed246e9601458a8a6e967c971907dc89c46bddd694785810027fc967a6d73136fd86e81de178860a120bc023fa676",
   },
   triple: { "linux-x64": "x86_64-unknown-linux-musl", "win32-x64": "x86_64-pc-windows-msvc" },
 };
