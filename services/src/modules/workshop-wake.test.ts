@@ -654,8 +654,9 @@ describe("мастерская: будильники роли", () => {
     const t0 = Date.now();
     const r = await as(s, "coder@laptop", "role.knock", { in: "20m", ticket: id, text: "снять замер суток" });
     const at = (r.result as { at: number }).at;
-    const mark = `wait:срок-${new Date(at).toISOString().slice(0, 16)}Z`;
-    const get = async () => (await s.ask("board.get", { project: "site", ticket: id })).result as { ticket: { links: string[]; waits?: string[]; lines: { text: string }[] } };
+    const get = async (t = id) => (await s.ask("board.get", { project: "site", ticket: t })).result as { ticket: { links: string[]; waits?: string[]; lines: { text: string }[] } };
+    const mark = (await get()).ticket.links.at(-1)!;
+    expect(mark.startsWith(`wait:срок-${new Date(at).toISOString().slice(0, 16)}Z-`)).toBe(true);
     expect((await get()).ticket.waits).toEqual([mark]);
     await fire(s.env, s.fleet, outside(s), t0 + 19 * MIN);
     expect(wakes(s)).toEqual([]);
@@ -666,12 +667,29 @@ describe("мастерская: будильники роли", () => {
     expect(after.lines.map((l) => l.text)).toContain("срок пришёл: снять замер суток");
     // ссылку срока сняли до срока — стук не будит
     const r2 = await as(s, "coder@laptop", "role.knock", { in: "40m", ticket: id, text: "второй замер" });
-    const mark2 = `wait:срок-${new Date((r2.result as { at: number }).at).toISOString().slice(0, 16)}Z`;
+    const mark2 = (await get()).ticket.links.at(-1)!;
     await act(s, "coder@laptop", { do: "add", ticket: id, unlink: [mark2] });
     wakes(s);
     await fire(s.env, s.fleet, outside(s), (r2.result as { at: number }).at + 1);
     expect(wakes(s).flatMap((x) => x.lines).join("\n")).not.toMatch(/второй замер/);
     expect((await get()).ticket.lines.map((l) => l.text).join("\n")).not.toMatch(/срок пришёл: второй замер/);
+  });
+
+  // чьё: находка совета prod57 (20 дек.) — метка срока была общей у тикетов с одним сроком: событие одного ложилось в чужой тикет
+  it("два тикета с одним сроком у разных держателей: в срок каждый получает только свою строку", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const a = await post(s, "move-owner@laptop", "Замер у первого кодера");
+    const b = await post(s, "move-owner@laptop", "Замер у второго кодера");
+    await act(s, "coder@laptop", { do: "take", ticket: a });
+    await act(s, "coder-2@laptop", { do: "take", ticket: b });
+    const ra = await as(s, "coder@laptop", "role.knock", { in: "20m", ticket: a, text: "срок первого" });
+    await as(s, "coder-2@laptop", "role.knock", { in: "20m", ticket: b, text: "срок второго" });
+    wakes(s);
+    await fire(s.env, s.fleet, outside(s), (ra.result as { at: number }).at + 60_000);
+    const lines = async (t: string) => ((await s.ask("board.get", { project: "site", ticket: t })).result as { ticket: { lines: { text: string }[] } }).ticket.lines.map((l) => l.text).filter((x) => x.startsWith("срок пришёл"));
+    expect(await lines(a)).toEqual(["срок пришёл: срок первого"]);
+    expect(await lines(b)).toEqual(["срок пришёл: срок второго"]);
   });
 
   // чьё: находка 11 дек. (прод): держатель тикета числа сделал работу и ждал снимка книги — такт будил его «тикет ничего не ждёт»

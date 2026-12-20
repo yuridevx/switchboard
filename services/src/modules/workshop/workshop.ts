@@ -1588,21 +1588,22 @@ export const workshop: Module = {
       }
       const knock: Knock = { project, ...(role ? { role } : {}), by: me, text: i.text, ...(i.ticket ? { ticket: i.ticket } : {}), ...(i.role === undefined ? { to: me } : {}) };
       if (i.in !== undefined) {
-        const at = Date.now() + termMs(i.in);
+        const at = Date.now() + termMs(i.in), k = newId("k"), term = `${new Date(at).toISOString().slice(0, 16)}Z`;
         // стук себе в срок о своём тикете: тикет ждёт срока — ссылка-ожидание, видная на доске; её событие — сам стук
         if (i.ticket !== undefined && i.role === undefined) {
           const d = db(ctx.env, ctx.fleet, project), n = parse(i.ticket).n;
           const t = await d.first<{ holder: string | null; links: string }>("SELECT holder, links FROM tickets WHERE n = ? AND state = 'taken'", n);
           if (t && t.holder === actor(ctx, await sessionsOf(ctx, ctx.fleet)).holder) {
-            knock.mark = waitLink(`срок-${new Date(at).toISOString().slice(0, 16)}Z`);
+            // номер стука в метке: у двух тикетов с одним сроком ссылки разные — событие одного не ложится в другой
+            knock.mark = waitLink(`срок-${term}-${k}`);
             const now = Date.now();
             await d.batch([
               ["UPDATE tickets SET links = ?, moved = ?, rev = ? WHERE n = ?", JSON.stringify([...new Set([...(JSON.parse(t.links) as string[]), knock.mark])]), now, newId("w"), n],
-              ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, 1)", n, now, me, `ждёт срока ${knock.mark.slice(waitLink("срок-").length)}: ${cut(i.text)}`],
+              ["INSERT INTO lines (n, at, by, text, sys) VALUES (?, ?, ?, ?, 1)", n, now, me, `ждёт срока ${term}: ${cut(i.text)}`],
             ]);
           }
         }
-        await set(ctx.env, ctx.fleet, { id: `${NAME}/${project}/knock/${newId("k")}`, kind: KNOCK, at, input: knock });
+        await set(ctx.env, ctx.fleet, { id: `${NAME}/${project}/knock/${k}`, kind: KNOCK, at, input: knock });
         return { at };
       }
       return { to: await knocked(ctx.env, outside(ctx), ctx.fleet, knock, ctx.trace) };
