@@ -82,7 +82,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["движок codex: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input", ...CODEX }, "коробка руками", QUIET, ["codex"]],
   ["движок codex: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask", ...CODEX }, "коробка руками", QUIET, ["codex"]],
   ["движок codex: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life", ...CODEX }, "коробка руками", QUIET, ["codex"]],
-  ["движок codex: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...CODEX }, "коробка", ALONE, ["codex"]],
+  ["движок codex: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...CODEX, SB2_LOCK_MODEL: "gpt-5.5" }, "коробка", ALONE, ["codex"]],
   // уровень усилия из каталога модели: у Codex — параметр «ультра», у agy — модель линии; проверка — на настоящих провайдерах дев-флота
   ["движок codex: усилие из каталога", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "effort", ...CODEX, SB2_EFFORT: "ultra" }, "флот", QUIET, ["codex"]],
   ["движок agy: усилие из каталога", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "effort", ...AGY }, "флот", QUIET, ["agy"]],
