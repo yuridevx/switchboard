@@ -1,6 +1,6 @@
 // «Новая сессия»: одно поле и Enter — сессия пошла с разумными значениями; все поля — на одном уровне, ничего не спрятано.
 // Недавние места — пары «машина + папка»; папку можно создать; кусочки подхватываются от соседней сессии той же папки.
-import { CLAUDE, effortPick, keysList, machineDirs, peopleList, profileList, profileView, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
+import { CLAUDE, effortCarry, effortPick, keysList, machineDirs, peopleList, profileList, profileView, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -126,8 +126,11 @@ export function NewForm() {
   // модель обязательна: провайдер и точное имя из каталога; значения «по умолчанию» нет
   const model = chosen ?? modelFor(offers, sessions, machine, (prefs.values[PINS] as string[] | undefined) ?? []);
   // уровни выбранной модели — правилом договора: выбор уровня даёт effort документа либо другую модель линии Antigravity
-  const { models, levels, at: level } = useEfforts(model?.key, model?.model, effort ?? undefined);
+  const { models, levels } = useEfforts(model?.key, model?.model);
   const line = !!model && models.some((m) => m.id === model.model && m.line);
+  // выбранный уровень идёт с моделью, только если она его берёт: модель сменилась сама (другая машина) — правило договора его снимает
+  const kept = model ? effortCarry(models, model.model, effort ?? undefined).effort : null;
+  const level = models.find((m) => m.id === model?.model)?.line?.level ?? kept ?? undefined;
   // теги — из словаря устава выбранного проекта: у другого проекта свои
   const dict = useTags(project || undefined), tagged = tags.filter((x) => dict.some((t) => t.name === x));
   const start = async () => {
@@ -135,7 +138,7 @@ export function NewForm() {
     setBusy(true);
     const r = await act(sessionOpen, {
       to: "@" + machine,
-      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(effort ? { effort } : {}), mode: mode as never, pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}), ...(project ? { project } : {}) },
+      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: mode as never, pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}), ...(project ? { project } : {}) },
       ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), ...(pair ? { pair: true } : {}), ...(number ? { number: true } : {}),
     });
     setBusy(false);
@@ -192,7 +195,7 @@ export function NewForm() {
         )}
       </div>
       <SimpleGrid cols={{ base: 1, xs: 2, md: 3 }} spacing="sm">
-        <ModelPicker field value={model ? { key: model.key, model: model.model, ...(effort ? { effort } : {}) } : undefined} onPick={(o, e) => (setChosen(o), setEffort(e))}
+        <ModelPicker field value={model ? { key: model.key, model: model.model, ...(kept ? { effort: kept } : {}) } : undefined} onPick={(o, e) => (setChosen(o), setEffort(e))}
           face={model ? <span>{model.label}{model.key !== CLAUDE ? <span className="mp-on"> · {model.key}</span> : null}</span> : <span className="muted">выберите модель</span>} />
         {levels.length > 0 && <Select label="Усилие" placeholder={line ? undefined : from("effortLevel", "как у модели")} clearable={!line} allowDeselect={!line} data={levels.map((l) => ({ value: l.level, label: effortWord(l.level) }))}
           value={level ?? null}

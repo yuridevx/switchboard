@@ -29,13 +29,18 @@ export function offersOf(catalogs: Array<{ key: string; models: Model[] }>): Off
   })));
 }
 
+/** Закреплены ли модели строки o: у линии Antigravity строка одна на все её модели — закреп любой из них держит строку. */
+export const pinnedIds = (offers: Offer[], pins: string[], o: Offer): string[] =>
+  pins.filter((p) => p === offerId(o) || (!!o.line && offers.some((x) => offerId(x) === p && x.key === o.key && x.line?.name === o.line!.name)));
+const pinned = (offers: Offer[], pins: string[], o: Offer) => pinnedIds(offers, pins, o).length > 0;
+
 /** Что показать: подходящие словам, закреплённые — первыми, остальные — по группам в порядке каталога. */
 export function arrange(offers: Offer[], q: string, pins: string[]): { pinned: Offer[]; groups: Array<{ group: string; list: Offer[] }> } {
   // линия Antigravity — одна строка списка: её уровни выбирает «Усилие», а не список моделей
   const shown = (findModels(q, offers) as Offer[]).filter((o, i, all) => !o.line || all.findIndex((x) => x.key === o.key && x.line?.name === o.line!.name) === i);
 
-  const rest = shown.filter((o) => !pins.includes(offerId(o)));
-  return { pinned: shown.filter((o) => pins.includes(offerId(o))), groups: [...new Set(rest.map((o) => o.group))].map((group) => ({ group, list: rest.filter((o) => o.group === group) })) };
+  const rest = shown.filter((o) => !pinned(offers, pins, o));
+  return { pinned: shown.filter((o) => pinned(offers, pins, o)), groups: [...new Set(rest.map((o) => o.group))].map((group) => ({ group, list: rest.filter((o) => o.group === group) })) };
 }
 
 /** Все модели флота: каталог Claude — если у флота есть аккаунт Claude — и каталог каждого провайдера. */
@@ -75,7 +80,7 @@ export function ModelPicker({ value, onPick, face, title, field, loud, ask }: { 
     setOpen(false), setQ("");
   };
   const row = (o: Offer, withProvider: boolean) => {
-    const id = offerId(o), on = pins.includes(id);
+    const id = offerId(o), mine = pinnedIds(offers, pins, o), on = mine.length > 0;
     const cur = !!value?.model && (value.key ?? CLAUDE) === o.key && (value.model === o.model || (!!o.line && offers.some((x) => x.key === o.key && x.model === value.model && x.line?.name === o.line!.name)));
     return (
       <div key={id} className={`mp-row${cur ? " cur" : ""}`} role="option" aria-selected={cur} data-offer={id}>
@@ -84,7 +89,7 @@ export function ModelPicker({ value, onPick, face, title, field, loud, ask }: { 
           {withProvider && <span className="mp-note">{providerWord(o.key)}</span>}
           {o.window !== undefined && <span className="mp-note">{kilo(o.window)}</span>}
         </button>
-        <button type="button" className="mp-pin" aria-pressed={on} aria-label={`${on ? "Открепить" : "Закрепить"} ${o.label}`} title={on ? "Открепить" : "Закрепить"} onClick={() => prefs.save(PINS, on ? pins.filter((p) => p !== id) : [...pins, id])}>{on ? <IconPinFilled size={14} /> : <IconPin size={14} />}</button>
+        <button type="button" className="mp-pin" aria-pressed={on} aria-label={`${on ? "Открепить" : "Закрепить"} ${o.label}`} title={on ? "Открепить" : "Закрепить"} onClick={() => prefs.save(PINS, on ? pins.filter((p) => !mine.includes(p)) : [...pins, id])}>{on ? <IconPinFilled size={14} /> : <IconPin size={14} />}</button>
       </div>
     );
   };

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Эталоны страницы дизайна «Усилие у каждого харнеса»: уровни — из каталога модели сессии; у Antigravity уровень — модель линии;
 // смена модели переносит уровень правилом договора; кнопка ряда и форма новой сессии дают одно и то же.
-import { sessionOpen, sessionUpdate } from "@sb/protocol";
+import { prefsSet, sessionOpen, sessionUpdate } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -138,5 +138,50 @@ describe("эталоны страницы «Усилие у каждого ха�
     const spec = (spy.mock.calls.find((c) => c[0] === sessionOpen)![1] as { spec: Record<string, unknown> }).spec;
     expect(spec).toMatchObject({ key: "gemini", model: "gemini-4-neon-low" });
     expect("effort" in spec).toBe(false);
+  });
+
+  // чьё: находки совета о сборке 58 (21 дек.) — уровень на странице всегда тот, что примет машина
+  it("совет 58 · у сессии Antigravity с прежним effort выбор уровня линии снимает его тем же запросом", async () => {
+    const spy = vi.spyOn(apiModule.api, "call");
+    await spec("shots-diff@laptop", { effort: "high" });
+    const r = await row("shots-diff@laptop");
+    await waitFor(() => expect(bars(within(r).getByRole("button", { name: "Усилие" }))).toBe(4));
+    await levels(r);
+    fireEvent.click(screen.getByRole("menuitem", { name: /низкое/ }));
+    await waitFor(() => expect(patches(spy)).toHaveLength(1));
+    expect(patches(spy)[0]).toEqual({ model: "gemini-4-neon-low", effort: null });
+  });
+
+  it("совет 58 · закреп модели линии, что стоит в ней не первой, держит строку линии наверху списка", async () => {
+    await waitFor(() => apiModule.api.call(prefsSet, { name: "models.pins", value: ["gemini/gemini-4-neon-high"] }));
+    const r = await row("docs@laptop");
+    fireEvent.click(within(r).getByLabelText("Модель"));
+    const list = await screen.findByRole("listbox", { name: "Модели" });
+    await waitFor(() => expect(list.querySelector("[data-offer]")?.getAttribute("data-offer")).toMatch(/^gemini\/gemini-4-neon-/));
+    const first = list.querySelector<HTMLElement>("[data-offer]")!;
+    expect(first.querySelector(".mp-pin")!.getAttribute("aria-pressed")).toBe("true");
+    expect(list.querySelector(".mp-rule")).not.toBeNull();
+  });
+
+  it("совет 58 · форма: машина сменилась, модель с ней — уровень, которого у новой модели нет, в документ не идёт", async () => {
+    // последняя сессия server — на модели провайдера без уровней: её модель форма и возьмёт
+    mock.state.sessions["audit@server"]!.last = Date.now() + 3_600_000;
+    await frame();
+    page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));
+    const spy = vi.spyOn(apiModule.api, "call");
+    const effort = await waitFor(() => { const el = screen.getAllByLabelText("Усилие").find((x) => x.tagName === "INPUT"); expect(el).toBeTruthy(); return el!; });
+    fireEvent.click(effort);
+    fireEvent.click(await screen.findByRole("option", { name: "высокое" }));
+    await waitFor(() => expect((effort as HTMLInputElement).value).toBe("высокое"));
+    fireEvent.click(screen.getByText("server", { selector: "span.mono" }));
+    fireEvent.change(screen.getByLabelText("Папка"), { target: { value: "~/projects/ingest" } });
+    fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "moved" } });
+    await waitFor(() => expect(screen.queryAllByLabelText("Усилие").find((x) => x.tagName === "INPUT")).toBeUndefined());
+    fireEvent.click(screen.getByRole("button", { name: /Открыть сессию|Создать папку/ }));
+    await waitFor(() => expect(spy.mock.calls.filter((c) => c[0] === sessionOpen)).toHaveLength(1));
+    const sent = (spy.mock.calls.find((c) => c[0] === sessionOpen)![1] as { to: string; spec: Record<string, unknown> });
+    expect(sent.to).toBe("@server");
+    expect(sent.spec).toMatchObject({ key: "orca", model: "glm-5.3" });
+    expect("effort" in sent.spec).toBe(false);
   });
 });
