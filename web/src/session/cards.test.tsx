@@ -5,6 +5,7 @@ import { reply, seated, use } from "../mock/convo.ts";
 import { clampSplit } from "../lib/Split.tsx";
 import { askedOf } from "../chat/answers.ts";
 import { runningOf, runTime, startedOf } from "./Dock.tsx";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -25,9 +26,9 @@ const view = (tools: Tool[], tasks: Task[] = []): View => ({
 /** Лента из одного ответа с вызовами инструментов. */
 function feed(tools: Tool[], o: { tasks?: Task[]; waiting?: string; unable?: Record<string, string> } = {}) {
   const rows: Row[] = [{ k: "reply", key: "r", parts: tools.map((t) => ({ k: "tool" as const, id: t.id })) }];
-  return render(<MantineProvider><FeedEnvProvider value={{ canAct: true, waiting: o.waiting, unable: o.unable }}><Rows rows={rows} view={view(tools, o.tasks)} /></FeedEnvProvider></MantineProvider>);
+  return render(<MantineProvider><QueryClientProvider client={new QueryClient()}><FeedEnvProvider value={{ canAct: true, waiting: o.waiting, unable: o.unable }}><Rows rows={rows} view={view(tools, o.tasks)} /></FeedEnvProvider></QueryClientProvider></MantineProvider>);
 }
-const rows = (list: Row[]) => render(<MantineProvider><Rows rows={list} view={view([])} /></MantineProvider>);
+const rows = (list: Row[]) => render(<MantineProvider><QueryClientProvider client={new QueryClient()}><Rows rows={list} view={view([])} /></QueryClientProvider></MantineProvider>);
 const line = () => screen.getAllByRole("button", { expanded: true })[0] ?? screen.getAllByRole("button")[0]!;
 
 describe("действие, которого харнес не умеет", () => {

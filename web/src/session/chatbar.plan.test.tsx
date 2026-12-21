@@ -114,7 +114,8 @@ describe("эталоны страницы «Низ разговора»", () => 
     const row = await screen.findByRole("group", { name: "Документ сессии" });
     expect(within(row).getByRole("button", { name: "Режим" }).getAttribute("title")).toBe("Режим: разрешено всё");
     expect(within(row).getByRole("button", { name: "Режим" }).textContent).toBe("");
-    expect(within(row).getByRole("button", { name: "Усилие" }).getAttribute("title")).toMatch(/^Усилие: /);
+    // кнопка «Усилие» встаёт, когда пришёл каталог модели: ступенек — сколько уровней у неё
+    expect((await within(row).findByRole("button", { name: "Усилие" })).getAttribute("title")).toMatch(/^Усилие: /);
     expect(within(row).getByRole("button", { name: "Усилие" }).querySelectorAll("svg.effort rect")).toHaveLength(5);
     expect(within(row).getByRole("button", { name: "Кусочки" }).getAttribute("title")).toMatch(/^Кусочки: /);
     await waitFor(() => expect(within(row).getByLabelText("Модель").textContent).toContain("Fable 5.2"));

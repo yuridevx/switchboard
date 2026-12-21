@@ -586,7 +586,8 @@ describe("мок флота отвечает договору ресурсов",
   it("26 · каталог gemini — модели Gemini и модель Claude; новая сессия на модели Gemini встаёт на аккаунт Antigravity по каналу модели", async () => {
     const { models } = await waitFor(() => apiModule.api.call(keysModels, { name: GEMINI }));
     expect(models.filter((m) => channelOf(m.id, GEMINI) === "gemini").length).toBeGreaterThan(1);
-    expect(models.filter((m) => channelOf(m.id, GEMINI) === "3p")).toHaveLength(1);
+    // модель Claude у Antigravity — одна линия: её уровни — модели линии
+    expect(new Set(models.filter((m) => channelOf(m.id, GEMINI) === "3p").map((m) => m.line?.name ?? m.id)).size).toBe(1);
     // канал Gemini у yuri.g стоит «первым»: новая сессия канала идёт к нему; выключили — к следующему
     const opened = await waitFor(() => apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "g-new", cwd: "~/projects/site", key: GEMINI, model: "gemini-4-neon-low" } }));
     expect(mock.state.sessions[opened.callsign!]!.account).toBe(G);

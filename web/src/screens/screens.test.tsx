@@ -449,7 +449,8 @@ describe("аккаунты и провайдеры", () => {
     const m = quiet(), api = ask(m);
     await expect(api.call(sessionUpdate, { to: "docs@laptop", patch: { key: "orca", model: "qwen-9" } })).rejects.toMatchObject({ word: "no_model" });
     expect(m.state.sessions["docs@laptop"]!.spec).toMatchObject({ key: CLAUDE, model: "claude-fable-5-2" });
-    await api.call(sessionUpdate, { to: "docs@laptop", patch: { key: "orca", model: "qwen-3.5-coder" } });
+    // уровня high у модели без уровней нет — снимается тем же запросом
+    await api.call(sessionUpdate, { to: "docs@laptop", patch: { key: "orca", model: "qwen-3.5-coder", effort: null } });
     expect(m.state.sessions["docs@laptop"]!.spec).toMatchObject({ key: "orca", model: "qwen-3.5-coder" });
     // у сессии провайдера аккаунта Claude нет
     expect(m.state.sessions["docs@laptop"]!.account).toBeUndefined();

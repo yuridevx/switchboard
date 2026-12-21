@@ -4,7 +4,7 @@ import {
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, fail, machineOf, newId, ok, Refusal,
   type CallReply, type Dictionary,
   accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
-  MEMORY_WRITERS,
+  MEMORY_WRITERS, type Model, effortsOf,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -345,7 +345,8 @@ export function createMock(o: MockOptions = {}) {
   for (const m of ["laptop", "server"]) accounts[m]!.push(...gAccounts.map((a) => ({ ...a })), ...cAccounts.map((a) => ({ ...a })));
   /** Каталоги провайдеров: служба ключей спрашивает провайдера на каждый запрос списка и копии не держит. */
   const W = (id: string, window: number) => ({ id, window });
-  const catalogs: Record<string, { models: Array<{ id: string; name?: string; window?: number }> }> = {
+  const GPT = ["low", "medium", "high", "xhigh", "max", "ultra"];
+  const catalogs: Record<string, { models: Model[] }> = {
     orca: { models: [
       W("glm-5.3", 200_000), W("glm-5.3-flash", 128_000), W("glm-abliterated", 128_000), W("deepseek-v4", 164_000), W("deepseek-r2", 164_000), W("deepseek-coder-v4", 128_000),
       W("qwen-3.5-coder", 256_000), W("qwen-3.5-max", 256_000), W("qwen-3.5-turbo", 128_000), W("kimi-k3", 256_000), W("kimi-k3-thinking", 256_000), W("minimax-m3", 200_000),
@@ -353,18 +354,21 @@ export function createMock(o: MockOptions = {}) {
       W("grok-5", 256_000), W("grok-5-fast", 256_000), W("llama-5-405b", 128_000), W("llama-5-70b", 128_000), W("mistral-large-4", 128_000), W("codestral-3", 256_000),
     ] },
     "meta-muse": { models: [W("muse-spark-1.3", 256_000), W("muse-spark-mini", 128_000)] },
-    // каталог Antigravity — модели агента agy; модель Claude в нём идёт через подписку Google
+    // каталог Antigravity — модели агента agy; уровень у agy — сама модель: строки одной линии — её уровни
     [GEMINI]: { models: ([
-      ["gemini-4-neon-high", "Gemini 4 Neon (High)", "Gemini", 1_048_576], ["gemini-4-neon-low", "Gemini 4 Neon (Low)", "Gemini", 1_048_576], ["gemini-4-hydrogen", "Gemini 4 Hydrogen", "Gemini", 1_048_576],
-      ["claude-sonnet-5-5-high", "Claude Sonnet 5.5 (Thinking)", "Claude", 1_000_000],
-    ] as const).map(([id, name, , window]) => ({ id, name, window })) },
-    [CHATGPT]: { models: [W("gpt-6.2-astra", 400_000), W("gpt-6.2-astra-mini", 400_000)] },
+      ["gemini-4-neon-low", "Gemini 4 Neon", "low"], ["gemini-4-neon-medium", "Gemini 4 Neon", "medium"], ["gemini-4-neon-high", "Gemini 4 Neon", "high"], ["gemini-4-neon-xhigh", "Gemini 4 Neon", "xhigh"],
+      ["gemini-4-hydrogen-low", "Gemini 4 Hydrogen", "low"], ["gemini-4-hydrogen-medium", "Gemini 4 Hydrogen", "medium"], ["gemini-4-hydrogen-high", "Gemini 4 Hydrogen", "high"],
+      ["claude-sonnet-5-5-low", "Claude Sonnet 5.5", "low"], ["claude-sonnet-5-5-medium", "Claude Sonnet 5.5", "medium"], ["claude-sonnet-5-5-high", "Claude Sonnet 5.5", "high"],
+    ] as const).map(([id, line, level]) => ({ id, name: `${line} (${level === "xhigh" ? "XHigh" : level[0]!.toUpperCase() + level.slice(1)})`, window: /claude/.test(id) ? 1_000_000 : 1_048_576, line: { name: line, level, ...(level === "high" ? { main: true } : {}) } })) },
+    // каталог Codex: уровни — supported_reasoning_levels модели
+    [CHATGPT]: { models: [{ ...W("gpt-6.3-astra", 272_000), efforts: [...GPT, "persistent"] }, { ...W("gpt-6.2-astra", 272_000), efforts: GPT }, { ...W("gpt-6.2-sol", 500_000), efforts: GPT }, { ...W("gpt-6-luna", 272_000), efforts: GPT.slice(0, 5) }, { ...W("gpt-5.5", 272_000), efforts: GPT.slice(0, 4) }] },
+    // каталог Claude: уровни — capabilities.effort модели (живой каталог 21 дек.)
     [CLAUDE]: { models: ([
-      ["claude-fable-5-2", "Fable 5.2", "Fable", 1_000_000], ["claude-fable-5-1", "Fable 5.1", "Fable", 1_000_000], ["claude-fable-5", "Fable 5", "Fable", 1_000_000],
-      ["claude-opus-5-5", "Opus 5.5", "Opus", 1_000_000], ["claude-opus-5", "Opus 5", "Opus", 1_000_000], ["claude-opus-4-8", "Opus 4.8", "Opus", 1_000_000], ["claude-opus-4-7", "Opus 4.7", "Opus", 1_000_000], ["claude-opus-4-6", "Opus 4.6", "Opus", 1_000_000], ["claude-opus-4-5-20251101", "Opus 4.5", "Opus", 200_000],
-      ["claude-sonnet-5-5", "Sonnet 5.5", "Sonnet", 1_000_000], ["claude-sonnet-5", "Sonnet 5", "Sonnet", 1_000_000], ["claude-sonnet-4-6", "Sonnet 4.6", "Sonnet", 1_000_000], ["claude-sonnet-4-5-20250929", "Sonnet 4.5", "Sonnet", 200_000],
-      ["claude-haiku-5-5", "Haiku 5.5", "Haiku", 200_000], ["claude-haiku-4-5-20251001", "Haiku 4.5", "Haiku", 200_000],
-    ] as const).map(([id, name, , window]) => ({ id, name, window })) },
+      ["claude-fable-5-2", "Fable 5.2", 5, 1_000_000], ["claude-fable-5-1", "Fable 5.1", 5, 1_000_000], ["claude-fable-5", "Fable 5", 5, 1_000_000],
+      ["claude-opus-5-5", "Opus 5.5", 5, 1_000_000], ["claude-opus-5", "Opus 5", 5, 1_000_000], ["claude-opus-4-8", "Opus 4.8", 5, 1_000_000], ["claude-opus-4-7", "Opus 4.7", 5, 1_000_000], ["claude-opus-4-6", "Opus 4.6", 4, 1_000_000], ["claude-opus-4-5-20251101", "Opus 4.5", 3, 200_000],
+      ["claude-sonnet-5-5", "Sonnet 5.5", 5, 1_000_000], ["claude-sonnet-5", "Sonnet 5", 5, 1_000_000], ["claude-sonnet-4-6", "Sonnet 4.6", 4, 1_000_000], ["claude-sonnet-4-5-20250929", "Sonnet 4.5", 0, 200_000],
+      ["claude-haiku-5-5", "Haiku 5.5", 5, 1_000_000], ["claude-haiku-4-5-20251001", "Haiku 4.5", 0, 200_000],
+    ] as const).map(([id, name, n, window]) => ({ id, name, window, ...(n ? { efforts: (n === 4 ? ["low", "medium", "high", "max"] : ["low", "medium", "high", "xhigh", "max"].slice(0, n)) } : {}) })) },
   };
   // час кэша разговора: until — до какого времени кэш тёплый; compact — час, когда машина сожмёт разговор сама (правило считает она, страница его не знает)
   const warm = (c: string, min: number, compact?: number, account?: string) => sessions[c] && Object.assign(sessions[c]!, { cache: { ...sessions[c]!.cache, until: T + min * MIN, ...(compact ? { compact: T + compact * MIN } : {}) }, ...(account ? { account } : {}) });
@@ -381,8 +385,13 @@ export function createMock(o: MockOptions = {}) {
   // сессии на провайдере: аккаунта Claude у них нет
   for (const [c, model] of [["audit@server", "glm-5.3"], ["crawler@base2", "deepseek-v4"]] as const) if (sessions[c]) { sessions[c]!.spec = { ...sessions[c]!.spec, key: "orca", model }; delete sessions[c]!.account; }
   // сессии на Antigravity: аккаунт выбирает машина, как у Claude; канал — по модели: две на моделях Gemini, одна на модели Claude
-  for (const [c, model, account] of [["shots-diff@laptop", "gemini-4-neon-high", "yuri.g@example.com"], ["ingest-check@server", "gemini-4-hydrogen", "yuri.g@example.com"], ["header-css@laptop", "claude-sonnet-5-5-high", "lab.g@example.com"]] as const) if (sessions[c]) Object.assign(sessions[c]!, { spec: { ...sessions[c]!.spec, key: GEMINI, model }, account });
+  for (const [c, model, account] of [["shots-diff@laptop", "gemini-4-neon-high", "yuri.g@example.com"], ["ingest-check@server", "gemini-4-hydrogen-medium", "yuri.g@example.com"], ["header-css@laptop", "claude-sonnet-5-5-high", "lab.g@example.com"]] as const) if (sessions[c]) Object.assign(sessions[c]!, { spec: { ...sessions[c]!.spec, key: GEMINI, model, effort: undefined }, account });
   // сессия на ChatGPT: канал у вида один
+  // провайдер — по модели сессии: модели Codex и линии Antigravity идут своим провайдером
+  for (const x of Object.values(sessions)) if ((x.spec.key ?? CLAUDE) === CLAUDE && x.spec.model) {
+    if (catalogs[CHATGPT]!.models.some((m) => m.id === x.spec.model)) x.spec = { ...x.spec, key: CHATGPT };
+    else if (catalogs[GEMINI]!.models.some((m) => m.id === x.spec.model)) x.spec = { ...x.spec, key: GEMINI, effort: undefined };
+  }
   if (sessions["coders-3@server"]) Object.assign(sessions["coders-3@server"]!, { spec: { ...sessions["coders-3@server"]!.spec, key: CHATGPT, model: "gpt-6.2-astra" }, account: cAccounts[0]!.name,
     // чего Codex не умеет — причинами из записи его движка: кнопки таких действий не активны
     unable: { tasks: "увести идущую команду в фон у Codex нечем: в фон её уводит сама модель — сроком ожидания вызова", reload: "скилы сессии Codex приходят сообщением памяти, серверы инструментов — при открытии треда: перечитать у живого процесса нечего", mcpToggle: "серверы инструментов Codex получает при открытии треда: включить, переподключить и войти на сервер у живого треда нечем" } });
@@ -754,8 +763,15 @@ export function createMock(o: MockOptions = {}) {
         if (!catalogs[key]?.models.some((x) => x.id === model)) throw new Refusal("no_model", `у провайдера ${key} нет модели ${model}`);
         setRow(c, { account: (key === (s.spec.key ?? CLAUDE) ? s.account : undefined) ?? pickAccount(machineOf(c) ?? "", { key, model }), answers: undefined });
       }
+      // как Host: усилие — уровень из каталога модели, параметром; у модели без уровней-параметров (линия Antigravity, ключ без уровней) — отказ
+      if (patch.effort != null || "model" in patch) {
+        const key = String(patch.key ?? s.spec.key ?? CLAUDE), model = String(patch.model ?? s.spec.model ?? "");
+        const effort = patch.effort === null ? undefined : (patch.effort ?? s.spec.effort);
+        const own = effortsOf(catalogs[key]?.models ?? [], model).filter((e) => e.model === model).map((e) => e.level);
+        if (effort !== undefined && !own.includes(String(effort))) throw new Refusal("bad_effort", own.length ? `у ${model} уровни: ${own.join(", ")} — ${String(effort)} нет` : `у ${model} усилие параметром не задаётся`);
+      }
       // как Host: null снимает поле — в документ null не идёт, ключ из него уходит; ведомый уходит ниже, вместе со своей сессией
-      const gone = (["parent", "project", "style", "title"] as const).filter((key) => patch[key] === null);
+      const gone = (["parent", "project", "style", "title", "effort"] as const).filter((key) => patch[key] === null);
       for (const key of gone) delete patch[key];
       // как Host: проект — номер из списка проектов флота
       if (patch.project !== undefined && !projects.some((p) => p.id === patch.project)) throw new Refusal("no_project", `проекта ${String(patch.project)} нет`);

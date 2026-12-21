@@ -40,7 +40,8 @@ async function modelList(): Promise<string[]> {
   const rows = (await waitFor(() => apiModule.api.call(keysList, {}))).keys;
   const names = [...KINDS.filter((kind) => rows.some((k) => k.protocol === kind)), ...rows.filter((k) => !isAccount(k.protocol)).map((k) => k.name)];
   // каталог провайдера, который не ответил, моделей в список не даёт: остальные в списке остаются
-  const all = (await waitFor(() => Promise.all(names.map((name) => apiModule.api.call(keysModels, { name }).then((r) => r.models.length, () => 0))))).reduce((n, r) => n + r, 0);
+  // линия Antigravity — одна строка: её уровни выбирает «Усилие»
+  const all = (await waitFor(() => Promise.all(names.map((name) => apiModule.api.call(keysModels, { name }).then((r) => new Set(r.models.map((m) => m.line?.name ?? m.id)).size, () => 0))))).reduce((n, r) => n + r, 0);
   await waitFor(() => expect(offers().length).toBe(all));
   return offers();
 }
@@ -128,7 +129,7 @@ describe("эталоны страницы «Аккаунты и модели»",
     expect(search.value).toBe("qwen coder");
     await waitFor(() => expect(offers()).toEqual(["orca/qwen-3.5-coder"]));
     fireEvent.keyDown(search, { key: "Enter" });
-    await waitFor(() => expect(called(spy, sessionUpdate)).toEqual([{ to: "docs@laptop", patch: { key: "orca", model: "qwen-3.5-coder" } }]));
+    await waitFor(() => expect(called(spy, sessionUpdate)).toEqual([{ to: "docs@laptop", patch: { key: "orca", model: "qwen-3.5-coder", effort: null } }]));
     expect(called(spy, message)).toEqual([]);
     expect(box.value).toBe("");
     await waitFor(() => expect(mock.state.sessions["docs@laptop"]!.spec.key).toBe("orca"));

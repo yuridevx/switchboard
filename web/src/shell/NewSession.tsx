@@ -1,12 +1,13 @@
 // «Новая сессия»: одно поле и Enter — сессия пошла с разумными значениями; все поля — на одном уровне, ничего не спрятано.
 // Недавние места — пары «машина + папка»; папку можно создать; кусочки подхватываются от соседней сессии той же папки.
-import { CLAUDE, keysList, machineDirs, peopleList, profileList, profileView, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
+import { CLAUDE, effortPick, keysList, machineDirs, peopleList, profileList, profileView, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { act, sayError } from "../api.ts";
-import { EFFORTS, MODES, useCall, useMyPrefs } from "../common.tsx";
-import { ModelPicker, offerId, PINS, useOffers, type Offer } from "../lib/ModelPicker.tsx";
+import { MODES, useCall, useMyPrefs } from "../common.tsx";
+import { effortWord } from "../lib/Effort.tsx";
+import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 import { RoutePage } from "./Page.tsx";
 import { useFleet } from "../store/fleet.ts";
@@ -124,6 +125,9 @@ export function NewForm() {
   const finalName = name || freeName(nameOf(cwd), machine, sessions);
   // модель обязательна: провайдер и точное имя из каталога; значения «по умолчанию» нет
   const model = chosen ?? modelFor(offers, sessions, machine, (prefs.values[PINS] as string[] | undefined) ?? []);
+  // уровни выбранной модели — правилом договора: выбор уровня даёт effort документа либо другую модель линии Antigravity
+  const { models, levels, at: level } = useEfforts(model?.key, model?.model, effort ?? undefined);
+  const line = !!model && models.some((m) => m.id === model.model && m.line);
   // теги — из словаря устава выбранного проекта: у другого проекта свои
   const dict = useTags(project || undefined), tagged = tags.filter((x) => dict.some((t) => t.name === x));
   const start = async () => {
@@ -131,7 +135,7 @@ export function NewForm() {
     setBusy(true);
     const r = await act(sessionOpen, {
       to: "@" + machine,
-      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(effort ? { effort: effort as never } : {}), mode: mode as never, pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}), ...(project ? { project } : {}) },
+      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(effort ? { effort } : {}), mode: mode as never, pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}), ...(project ? { project } : {}) },
       ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), ...(pair ? { pair: true } : {}), ...(number ? { number: true } : {}),
     });
     setBusy(false);
@@ -188,9 +192,11 @@ export function NewForm() {
         )}
       </div>
       <SimpleGrid cols={{ base: 1, xs: 2, md: 3 }} spacing="sm">
-        <ModelPicker field value={model ? { key: model.key, model: model.model } : undefined} onPick={setChosen}
+        <ModelPicker field value={model ? { key: model.key, model: model.model, ...(effort ? { effort } : {}) } : undefined} onPick={(o, e) => (setChosen(o), setEffort(e))}
           face={model ? <span>{model.label}{model.key !== CLAUDE ? <span className="mp-on"> · {model.key}</span> : null}</span> : <span className="muted">выберите модель</span>} />
-        <Select label="Усилие" placeholder={from("effortLevel", "как у модели")} clearable data={EFFORTS.map(([value, label]) => ({ value, label }))} value={effort} onChange={setEffort} />
+        {levels.length > 0 && <Select label="Усилие" placeholder={line ? undefined : from("effortLevel", "как у модели")} clearable={!line} allowDeselect={!line} data={levels.map((l) => ({ value: l.level, label: effortWord(l.level) }))}
+          value={level ?? null}
+          onChange={(v) => { const doc = v ? effortPick(models, model!.model, v) : undefined; if (doc && "model" in doc) setChosen(offers.find((o) => o.key === model!.key && o.model === doc.model) ?? null); else setEffort(doc?.effort ?? null); }} />}
         <Select label="Режим" data={MODES.map(([value, label]) => ({ value, label }))} value={mode} onChange={(v) => v && setMode(v)} allowDeselect={false} />
         <Select label="Проект" placeholder="без проекта" clearable data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={setProject} />
         <TextInput label="Стиль ответа" placeholder={from("outputStyle", "обычный")} value={style} onChange={(e) => setStyle(e.currentTarget.value)} />

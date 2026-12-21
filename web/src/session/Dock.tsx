@@ -4,7 +4,8 @@ import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { IconChevronDown, IconChevronRight, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { act, api, sayError } from "../api.ts";
-import { AgentEffort, unableProps } from "../common.tsx";
+import { unableProps } from "../common.tsx";
+import { AgentEffort } from "../lib/Effort.tsx";
 import { agentModel, type Task, type Tool, type View } from "../chat/fold.ts";
 import { agentSteps, isAgent } from "../chat/tools.ts";
 import { useLocal } from "../lib/local.ts";
@@ -67,7 +68,7 @@ function RunRow({ callsign, run, view, now }: { callsign: string; run: Run; view
           <span className="st running" />
           {agent ? <IconRobot size={14} /> : <IconTerminal2 size={14} />}
           <span className="toolchip">{kind}</span>
-          {agent && <span className="run-who"><ModelIcon word model={agentModel(tool)} /><AgentEffort effort={tool?.input?.effort} /></span>}
+          {agent && <span className="run-who"><ModelIcon word model={agentModel(tool)} /><AgentEffort effort={tool?.input?.effort} model={agentModel(tool)} /></span>}
           <span className={`trunc${agent ? "" : " mono"}`} title={desc}>{desc}</span>
           {doing && <span className="trunc muted run-now">{doing}</span>}
         </button>
