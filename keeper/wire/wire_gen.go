@@ -203,7 +203,6 @@ type WireHoldExit struct {
 	Signal *string `json:"signal"`
 	Stderr string  `json:"stderr"`
 	OsStop bool    `json:"os_stop,omitempty"`
-	Word   string  `json:"word,omitempty"`
 	Left   int64   `json:"left"`
 }
 

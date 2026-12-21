@@ -175,7 +175,6 @@ type holder struct {
 	waiting     bool               // читатель вывода стоит: буфер полон
 	reads       int                // сколько раз читатель вывода продвинулся
 	exit        *wire.WireHoldExit // выход: единица номер last+1
-	word        string             // держатель сам снял процесс: слово причины
 	// ввод: in — номер последней принятой строки; queue — принятое и не дописанное процессу, nil — закрыть ввод
 	in      int64
 	queue   [][]byte
@@ -461,7 +460,6 @@ func (h *holder) exitOf(code int, sig string, left int, stderr string) wire.Wire
 	x := wire.WireHoldExit{Stderr: stderr, Left: int64(left)}
 	h.mu.Lock()
 	killed := h.killed
-	x.Word = h.word
 	h.mu.Unlock()
 	if sig == "" && killed {
 		sig = "SIGKILL"
@@ -541,22 +539,26 @@ func (h *holder) writeInput(w *os.File) {
 /* ===== Вывод ===== */
 
 // readOut — stdout кусками: кусок — целая строка с переводом строки, хвост без него — перед выходом. Вывод части машины — ещё и в журнал,
-// прочитанное одной записью: файл на строку держал бы чтение трубы. Строка длиннее предела — процесс снят, остаток вывода отброшен.
+// прочитанное одной записью: файл на строку держал бы чтение трубы. Строка длиннее предела хозяину не идёт: она отброшена целиком, до
+// своего перевода строки, в журнале — её размер; процесс живёт, следующие строки идут как шли. Обрезать её нельзя — строка JSON
+// перестала бы разбираться, — а снимать процесс за длинное законное сообщение программы незачем (Codex 21 дек.: сессия снята за строку больше 16 МиБ).
 func (h *holder) readOut(r *os.File) {
 	var rest, log []byte
-	over := false // строка длиннее предела уже была
+	dropped := 0 // строка длиннее предела: сколько её байт уже отброшено; 0 — такой строки нет
 	flush := func() {
 		h.j.Write(log)
 		log = nil
 	}
+	drop := func(n int, end bool) {
+		dropped += n
+		if end {
+			h.line("stop", "held_line_dropped", "bytes", dropped, "why", fmt.Sprintf("строка вывода длиннее %d байт — отброшена, процесс живёт", wire.WireHoldUnitMax))
+			dropped = 0
+		}
+	}
 	unit := func(b []byte) {
 		if len(b) > wire.WireHoldUnitMax {
-			over = true
-			h.mu.Lock()
-			h.word = wire.WireHoldWordTooLarge
-			h.kill()
-			h.mu.Unlock()
-			h.line("stop", "held_too_large", "why", fmt.Sprintf("строка вывода длиннее %d байт — процесс снят", wire.WireHoldUnitMax))
+			drop(len(b), true)
 			return
 		}
 		if h.spec.owner == "keeper" {
@@ -572,11 +574,22 @@ func (h *holder) readOut(r *os.File) {
 		h.mu.Lock()
 		h.reads++
 		h.mu.Unlock()
-		for data := buf[:n]; len(data) > 0 && !over; {
+		for data := buf[:n]; len(data) > 0; {
 			i := bytes.IndexByte(data, '\n')
+			if dropped > 0 {
+				// конец длинной строки ещё не пришёл: байты до перевода строки — её же
+				if i < 0 {
+					drop(len(data), false)
+					break
+				}
+				drop(i+1, true)
+				data = data[i+1:]
+				continue
+			}
 			if i < 0 {
 				if rest = append(rest, data...); len(rest) > wire.WireHoldUnitMax {
-					unit(rest)
+					drop(len(rest), false)
+					rest = nil
 				}
 				break
 			}
@@ -584,7 +597,10 @@ func (h *holder) readOut(r *os.File) {
 			rest, data = nil, data[i+1:]
 			unit(b)
 		}
-		if err != nil && len(rest) > 0 && !over {
+		if err != nil && dropped > 0 {
+			drop(0, true)
+		}
+		if err != nil && len(rest) > 0 {
 			unit(rest)
 		}
 		flush()

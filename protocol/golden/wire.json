@@ -302,7 +302,6 @@
     "signal": "SIGKILL",
     "stderr": "",
     "os_stop": true,
-    "word": "too_large",
     "left": 2
    }
   ],

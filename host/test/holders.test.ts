@@ -273,15 +273,15 @@ describe("клиент держателя: вывод, подтверждени�
     expect(w.said().slice(1)).toEqual([F.kill, `${F.ack}7`]);
   });
 
-  it("выход — последняя нумерованная единица: соединение живёт до подтверждения его номера; слово держателя и остаток группы — в выходе", async () => {
+  it("выход — последняя нумерованная единица: соединение живёт до подтверждения его номера; остаток группы — в выходе", async () => {
     const w = await wire();
     const { h, out } = client(w.file);
     await until(() => w.got.length === 1, "ключ у держателя");
     w.greet();
     await h.hello;
     w.unit(1, "строка\n");
-    w.exit({ seq: 2, code: null, signal: "SIGKILL", stderr: "конец", word: "too_large", left: 3 });
-    expect(await h.exited).toEqual({ code: null, signal: "SIGKILL", stderr: "конец", word: "too_large", left: 3, seq: 2 });
+    w.exit({ seq: 2, code: null, signal: "SIGKILL", stderr: "конец", left: 3 });
+    expect(await h.exited).toEqual({ code: null, signal: "SIGKILL", stderr: "конец", left: 3, seq: 2 });
     expect(w.closed, "выход не подтверждён — соединение живёт").toBe(false);
     // хозяин сохранил выход: подтверждает его номер — соединение закрыто
     h.ack(2);
