@@ -71,6 +71,8 @@ export class Hold extends EventEmitter {
   private waiting: Uint8Array[] = [];
   /** начало строки ввода без перевода строки */
   private rest: Buffer[] = [];
+  /** начало строки вывода длиннее предела: её куски без перевода строки, номер последнего — она уходит отводу и stdout целиком */
+  private head: { seq: number; bytes: Buffer[] } | undefined;
   private restSize = 0;
   /** номер последней строки ввода, отданной держателю */
   private in = 0;
@@ -164,8 +166,25 @@ export class Hold extends EventEmitter {
       const was = take(unit.seq, seen);
       if (was === "gap") return this.refuse("bad_seq", `единица вывода ${unit.seq} не следующая по порядку`, true);
       if (exit) this.exitSeq = exit.seq;
-      // отвод — раньше stdout: читатель stdout получит кусок, о котором отвод уже знает
-      if (was === "take" && !exit && !this.reap && this.onUnit(unit.seq, unit.bytes) !== false) this.stdout.write(Buffer.from(unit.bytes));
+      if (was === "take" && !this.reap) {
+        const line = (seq: number, bytes: Uint8Array) => {
+          // отвод — раньше stdout: читатель stdout получит кусок, о котором отвод уже знает
+          if (this.onUnit(seq, bytes) !== false) this.stdout.write(Buffer.from(bytes));
+        };
+        // кусок без перевода строки посреди вывода — начало длинной строки: он сам ничего не порождает и подтверждается сразу, иначе
+        // держатель упёрся бы в предел неподтверждённого; строка уходит, когда придёт её конец. Хвост перед выходом — так же, с выходом
+        const last = unit.bytes[unit.bytes.length - 1];
+        if (!exit && last !== 10) {
+          (this.head ??= { seq: 0, bytes: [] }).bytes.push(Buffer.from(unit.bytes));
+          this.head.seq = unit.seq;
+          this.ack(unit.seq);
+        } else if (this.head) {
+          const head = this.head;
+          this.head = undefined;
+          if (exit) line(head.seq, Buffer.concat(head.bytes));
+          else line(unit.seq, Buffer.concat([...head.bytes, unit.bytes]));
+        } else if (!exit) line(unit.seq, unit.bytes);
+      }
       // обработанное прежним Host пришло снова: подтверждается, как только дошла единица с номером курсора, — раньше подтверждение гонялось бы с повтором
       if (was === "skip" && unit.seq === seen) this.ack(seen);
       // выход, который прежний Host уже сохранил, процесса не возвращает: сессия узнаёт о нём так же
