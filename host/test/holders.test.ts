@@ -273,6 +273,26 @@ describe("клиент держателя: вывод, подтверждени�
     expect(w.said().slice(1)).toEqual([F.kill, `${F.ack}7`]);
   });
 
+  // чьё: прод 21 дек. — строка вывода Codex длиннее 16 МиБ; договор держателя — длинная строка идёт кусками без перевода строки
+  it("строка длиннее предела кусками: отвод и stdout получают её целой под номером последнего куска; начало подтверждено сразу; хвост перед выходом — с выходом", async () => {
+    const w = await wire();
+    const { h, out, units } = client(w.file);
+    await until(() => w.got.length === 1, "ключ у держателя");
+    w.greet();
+    await h.hello;
+    w.unit(1, "нач");
+    w.unit(2, "ало ");
+    await until(() => w.said().length === 3, "начало подтверждено");
+    expect([units, out, w.said().slice(1)]).toEqual([[], [], [`${F.ack}1`, `${F.ack}2`]]);
+    w.unit(3, "конец\n");
+    await until(() => units.length === 1, "строка у отвода");
+    expect([units, out.join("")]).toEqual([[[3, "начало конец\n"]], "начало конец\n"]);
+    w.unit(4, "хвост");
+    w.exit({ seq: 5, code: 0, signal: null, stderr: "", left: 0 });
+    await h.exited;
+    expect([units.at(-1), out.join("")]).toEqual([[4, "хвост"], "начало конец\nхвост"]);
+  });
+
   it("выход — последняя нумерованная единица: соединение живёт до подтверждения его номера; остаток группы — в выходе", async () => {
     const w = await wire();
     const { h, out } = client(w.file);

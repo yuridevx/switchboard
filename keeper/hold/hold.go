@@ -538,29 +538,17 @@ func (h *holder) writeInput(w *os.File) {
 
 /* ===== Вывод ===== */
 
-// readOut — stdout кусками: кусок — целая строка с переводом строки, хвост без него — перед выходом. Вывод части машины — ещё и в журнал,
-// прочитанное одной записью: файл на строку держал бы чтение трубы. Строка длиннее предела хозяину не идёт: она отброшена целиком, до
-// своего перевода строки, в журнале — её размер; процесс живёт, следующие строки идут как шли. Обрезать её нельзя — строка JSON
-// перестала бы разбираться, — а снимать процесс за длинное законное сообщение программы незачем (Codex 21 дек.: сессия снята за строку больше 16 МиБ).
+// readOut — stdout кусками: кусок — целая строка с переводом строки, хвост без него — перед выходом. Строка длиннее предела идёт
+// несколькими кусками подряд, все, кроме последнего, — без перевода строки: хозяин склеивает их в строку. Обрезать или отбросить её нельзя —
+// сообщение программы потерялось бы (Codex 21 дек.: строка вывода больше 16 МиБ). Вывод части машины — ещё и в журнал, прочитанное одной
+// записью: файл на строку держал бы чтение трубы.
 func (h *holder) readOut(r *os.File) {
 	var rest, log []byte
-	dropped := 0 // строка длиннее предела: сколько её байт уже отброшено; 0 — такой строки нет
 	flush := func() {
 		h.j.Write(log)
 		log = nil
 	}
-	drop := func(n int, end bool) {
-		dropped += n
-		if end {
-			h.line("stop", "held_line_dropped", "bytes", dropped, "why", fmt.Sprintf("строка вывода длиннее %d байт — отброшена, процесс живёт", wire.WireHoldUnitMax))
-			dropped = 0
-		}
-	}
 	unit := func(b []byte) {
-		if len(b) > wire.WireHoldUnitMax {
-			drop(len(b), true)
-			return
-		}
 		if h.spec.owner == "keeper" {
 			if l := strings.TrimRight(string(b), "\r\n"); l != "" {
 				log = append(log, h.record("note", "out", "line", l)...)
@@ -568,6 +556,7 @@ func (h *holder) readOut(r *os.File) {
 		}
 		h.put(b, flush)
 	}
+	const max = wire.WireHoldUnitMax
 	buf := make([]byte, 64<<10)
 	for {
 		n, err := r.Read(buf)
@@ -576,29 +565,19 @@ func (h *holder) readOut(r *os.File) {
 		h.mu.Unlock()
 		for data := buf[:n]; len(data) > 0; {
 			i := bytes.IndexByte(data, '\n')
-			if dropped > 0 {
-				// конец длинной строки ещё не пришёл: байты до перевода строки — её же
-				if i < 0 {
-					drop(len(data), false)
-					break
-				}
-				drop(i+1, true)
-				data = data[i+1:]
-				continue
-			}
 			if i < 0 {
-				if rest = append(rest, data...); len(rest) > wire.WireHoldUnitMax {
-					drop(len(rest), false)
-					rest = nil
+				// начало длинной строки уходит кусками предела, не дожидаясь её конца
+				for rest = append(rest, data...); len(rest) > max; rest = rest[max:] {
+					unit(rest[:max:max])
 				}
 				break
 			}
 			b := append(rest, data[:i+1]...)
 			rest, data = nil, data[i+1:]
+			for ; len(b) > max; b = b[max:] {
+				unit(b[:max:max])
+			}
 			unit(b)
-		}
-		if err != nil && dropped > 0 {
-			drop(0, true)
 		}
 		if err != nil && len(rest) > 0 {
 			unit(rest)

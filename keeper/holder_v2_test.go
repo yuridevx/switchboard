@@ -355,8 +355,8 @@ func TestUnitOfFailedWriteGoesToNextOwnerInOrder(t *testing.T) {
 	}
 }
 
-// Хвост без перевода строки перед выходом — кусок; строка длиннее предела хозяину не идёт и процесс не снимает: следующая строка
-// приходит, выход — обычный (Codex 21 дек.: сессию сняли за строку вывода больше 16 МиБ).
+// Хвост без перевода строки перед выходом — кусок; строка длиннее предела идёт кусками не длиннее предела, склейка — та же строка байт
+// в байт; процесс живёт и выходит сам (Codex 21 дек.: сессию сняли за строку вывода больше 16 МиБ).
 func TestTailUnitAndTooLargeLine(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
@@ -377,9 +377,10 @@ func TestTailUnitAndTooLargeLine(t *testing.T) {
 	}
 	o.in++
 	putUnit(o.c, wire.WireHoldFrameInput, o.in, []byte("\nпосле\n"))
+	first := o.got
 	out, exit = o.read("после\n")
-	if exit != nil || out != "после\n" {
-		t.Fatalf("строка длиннее предела: выход %+v, вывод %q", exit, out)
+	if want := strings.Repeat("x", 24<<20) + "\nпосле\n"; exit != nil || out != want || o.got-first < 3 {
+		t.Fatalf("строка длиннее предела: выход %+v, вывод %d байт из %d, кусков %d", exit, len(out), len(want), o.got-first)
 	}
 	hold.WriteFrame(o.c, 'c', nil)
 	out, exit = o.read("")
