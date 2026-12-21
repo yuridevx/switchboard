@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { CLAUDE, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { CLAUDE, effortPick, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
@@ -10,7 +10,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { useLocal } from "../lib/local.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { AfterTurn, confirmDanger, EffortBars, EFFORTS, Failed, Lamp, MODES, STATE_WORD, unableProps, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
+import { AfterTurn, confirmDanger, Failed, Lamp, MODES, STATE_WORD, unableProps, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
 import { day, hhmm, kilo } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
@@ -19,7 +19,9 @@ import { Asides, Running } from "./Dock.tsx";
 import { patchDoc } from "./doc.ts";
 import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx";
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
-import { ModelPicker, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
+
+import { EffortBars, effortWord } from "../lib/Effort.tsx";
+import { ModelPicker, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, leftAt, talkHref } from "./addr.ts";
 import { type Anchor, stuckAfter, hold, mark, wantsOlder } from "./anchor.ts";
@@ -55,7 +57,9 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
   const mode = (s.spec.mode ?? "all") as keyof typeof MODE_ICON;
   const modeWord = MODES.find(([m]) => m === mode)![1];
   const ModeIcon = MODE_ICON[mode];
-  const effort = EFFORTS.findIndex(([e]) => e === s.spec.effort) + 1;
+  // уровни модели сессии: параметром (Claude, Codex) или моделями одной линии (Antigravity); уровней нет — значения «Усилие» нет
+  const { models, levels, at } = useEfforts(s.spec.key, s.spec.model, s.spec.effort);
+  const effort = levels.findIndex((l) => l.level === at) + 1;
   const piecesWord = picked.length ? picked.map(d.title).join(" + ") : "нет";
   // теги проекта у сессии: только те, что есть в словаре устава
   const tags = (s.spec.tags ?? []).filter((x) => d.tags.some((t) => t.name === x));
@@ -66,12 +70,13 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
       <Chip label="Режим" word={modeWord} value={mode} options={MODES} loud={mode !== "all"} onPick={(m) => patchDoc(s, { mode: m as never })}
         face={<><ModeIcon size={15} />{mode !== "all" && <span className="w">{modeWord}</span>}</>}
         item={(v) => { const I = MODE_ICON[v as keyof typeof MODE_ICON]; return <span className="menu-face"><I size={15} />{MODES.find(([m]) => m === v)![1]}</span>; }} />
-      <ModelPicker value={s.spec} loud={!!s.answers} ask={ask} onPick={(o) => pickModel(s, o)}
+      <ModelPicker value={s.spec} loud={!!s.answers} ask={ask} onPick={(o, effort) => pickModel(s, o, effort)}
         title={s.answers ? `Модель: выбрана ${offerWord(s.spec.model)}, отвечает ${offerWord(s.answers)}` : `Модель: ${offerWord(s.spec.model)}`}
         face={<><ModelFace s={s} /><AfterTurn on={d.later.includes("model") || d.later.includes("key")} brief /></>} />
-      <Chip label="Усилие" word={effort ? EFFORTS[effort - 1]![1] : "как у модели"} value={s.spec.effort} options={d.efforts} later={d.later.includes("effort")} onPick={(e) => patchDoc(s, { effort: e as never })}
-        face={<EffortBars level={effort} />}
-        item={(v) => <span className="menu-face"><EffortBars level={EFFORTS.findIndex(([e]) => e === v) + 1} />{EFFORTS.find(([e]) => e === v)![1]}</span>} />
+      {levels.length > 0 && <Chip label="Усилие" word={at ? effortWord(at) : "как у модели"} value={at} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
+        later={d.later.includes("effort") || d.later.includes("model")} onPick={(v) => { const doc = effortPick(models, s.spec.model!, v); if (doc) void patchDoc(s, doc); }}
+        face={<EffortBars level={effort} of={levels.length} />}
+        item={(v) => <span className="menu-face"><EffortBars level={levels.findIndex((l) => l.level === v) + 1} of={levels.length} />{effortWord(v)}</span>} />}
       <button type="button" className="docval" aria-label="Кусочки" title={`Кусочки: ${piecesWord}`} onClick={() => setPiecesOpen(true)}>
         <IconPuzzle size={15} />{picked.length > 0 && <><span className="w word">{piecesWord}</span><span className="n">{picked.length}</span></>}<AfterTurn on={d.later.includes("pieces")} brief />
       </button>

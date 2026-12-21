@@ -38,7 +38,7 @@ const app = (to: string) => {
 const at = () => screen.getByTestId("at").textContent;
 const inFeed = (sel: string) => waitFor(() => { const el = document.querySelector<HTMLElement>(sel); expect(el).toBeTruthy(); return el!; });
 const feed = (...events: Ev[]) => fold(seated(events, CTO));
-const rows = (v: ReturnType<typeof fold>) => render(<MantineProvider><Rows rows={v.rows} view={v} /></MantineProvider>);
+const rows = (v: ReturnType<typeof fold>) => render(<MantineProvider><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Rows rows={v.rows} view={v} /></QueryClientProvider></MantineProvider>);
 const md = (t: string, open: ((a: string) => void) | null) => render(<MantineProvider><AddrOpen value={open}><Md text={t} /></AddrOpen></MantineProvider>);
 const calls = () => [...document.querySelectorAll<HTMLAnchorElement>("a.addr")].map((a) => a.dataset.addr);
 const card = (callsign: string) => [...document.querySelectorAll<HTMLElement>(".opened")].find((x) => x.querySelector(".sub .mono")?.textContent === callsign)!;
@@ -175,17 +175,20 @@ describe("модель субагента", () => {
     expect(answered.model).not.toBe("claude-opus-5-5");
   });
   // чьё: дизайн «модель и усилие субагента», вариант А (слово владельца 12 дек.)
-  it("усилие субагента — ступеньками, только когда сессия назвала его в вызове: high — 3 из 5; не названо или незнакомое — ничего", () => {
-    rows(agent({ effort: "high" }));
-    const mark = document.querySelector<HTMLElement>(".tool .effortmark")!;
+  // ступенек — сколько уровней у модели субагента в каталоге Claude (дизайн «Усилие у каждого харнеса»)
+  it("усилие субагента — ступеньками уровней его модели, только когда сессия назвала его в вызове: high у Opus 4.6 — 3 из 4; не названо, незнакомое или модели нет в каталоге — ничего", async () => {
+    const opus46 = (input: object) => agent(input, reply([use("g1", "Grep", "search", { query: "x" })], T, "a1", "claude-opus-4-6"));
+    rows(opus46({ effort: "high" }));
+    const mark = await inFeed(".tool .effortmark");
     expect(mark.getAttribute("aria-label")).toBe("усилие высокое");
-    expect([mark.querySelectorAll("rect").length, mark.querySelectorAll("rect.on").length]).toEqual([5, 3]);
+    expect([mark.querySelectorAll("rect").length, mark.querySelectorAll("rect.on").length]).toEqual([4, 3]);
     cleanup();
-    rows(agent({}));
-    expect(document.querySelector(".tool .effortmark")).toBeNull();
-    cleanup();
-    rows(agent({ effort: "огромное" }));
-    expect(document.querySelector(".tool .effortmark")).toBeNull();
+    for (const v of [opus46({}), opus46({ effort: "огромное" }), agent({ effort: "high", model: "haiku" })]) {
+      rows(v);
+      await inFeed(".tool .modelmark");
+      expect(document.querySelector(".tool .effortmark")).toBeNull();
+      cleanup();
+    }
   });
   it("строка субагента в ленте называет модель значком и словом", () => {
     rows(agent({}, reply([use("g1", "Grep", "search", { query: "x" })], T, "a1", "claude-opus-5-5")));
