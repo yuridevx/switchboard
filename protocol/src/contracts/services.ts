@@ -517,12 +517,12 @@ export function effortPick(models: Model[], id: string, level: string): { effort
   return !at ? undefined : at.model === id && !models.find((x) => x.id === id)!.line ? { effort: level } : { model: at.model };
 }
 /** Уровень при смене модели на to: was — уровень прежней модели (её effort или уровень её линии). Линия — модель того же уровня, нет такого —
- *  уровня линии по умолчанию; модель с параметром — тот же уровень, если он у неё есть, иначе снят (effort: null). */
+ *  уровень линии по умолчанию, его нет — первая модель линии; модель с параметром — тот же уровень, если он у неё есть, иначе снят (effort: null). */
 export function effortCarry(models: Model[], to: string, was: string | undefined): { model: string; effort: string | null } {
   const m = models.find((x) => x.id === to);
   if (m?.line) {
     const line = models.filter((x) => x.line?.name === m.line!.name);
-    return { model: (line.find((x) => x.line!.level === was) ?? line.find((x) => x.line!.main) ?? m).id, effort: null };
+    return { model: (line.find((x) => x.line!.level === was) ?? line.find((x) => x.line!.main) ?? line[0]!).id, effort: null };
   }
   return { model: to, effort: was !== undefined && m?.efforts?.includes(was) ? was : null };
 }

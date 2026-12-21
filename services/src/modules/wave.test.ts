@@ -631,8 +631,14 @@ describe("ключи флота: аккаунт Antigravity", () => {
     const answer = {
       models: Object.fromEntries([...neon.map((l) => [`gemini-4-neon-${l}`, { displayName: `Gemini 4 Neon (${l})` }]), ["gpt-oss-120b", { displayName: "GPT-OSS 120B" }]]),
       agentModelSorts: [{ groups: [{ modelIds: [...neon.map((l) => `gemini-4-neon-${l}`), "gpt-oss-120b"] }] }],
-      groupedModels: { "gemini-4-neon": { displayName: "Gemini 4 Neon", supportedThinkingLevels: neon.map((l) => ({ thinkingSuffix: l, thinkingDisplayName: l })), defaultThinkingSuffix: "high" } },
+      groupedModels: {
+        "gemini-4-neon": { displayName: "Gemini 4 Neon", supportedThinkingLevels: neon.map((l) => ({ thinkingSuffix: l, thinkingDisplayName: l })), defaultThinkingSuffix: "high" },
+        // уровень линии, чьей модели в списке нет: строка журнала
+        "gemini-4-carbon": { displayName: "Gemini 4 Carbon", supportedThinkingLevels: [{ thinkingSuffix: "low" }], defaultThinkingSuffix: "low" },
+      },
     };
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void logged.push(a.join(" ")));
     google(s, (refresh) => granted(`tok-${refresh}`), () => Response.json(answer));
     await s.ask("keys.set", { name: "gemini/a@example.com", protocol: "gemini", value: agy("rt-a") });
     const got = ((await s.ask("keys.models", { name: "gemini" }, "kanya1")).result as { models: Model[] }).models;
@@ -642,6 +648,9 @@ describe("ключи флота: аккаунт Antigravity", () => {
       ["gpt-oss-120b", undefined],
     ]);
     expect(effortsOf(got, "gemini-4-neon-high")).toEqual(neon.map((level) => ({ level, model: `gemini-4-neon-${level}` })));
+    spy.mockRestore();
+    // журнал — только о модели линии, которой нет в списке; модель вне линий законна и строки не даёт
+    expect(logged.filter((l) => l.includes("agy.unlined")).map((l) => JSON.parse(l).model)).toEqual(["gemini-4-carbon-low"]);
   });
 
   // эталон «Каталог Antigravity» — чьё: факт 2 дек. — agy показывает 20 моделей агента из agentModelSorts

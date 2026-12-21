@@ -30,5 +30,8 @@ describe("уровень усилия — одно правило договор
     expect(effortCarry(all, "claude-haiku-4-5", "high")).toEqual({ model: "claude-haiku-4-5", effort: null });
     expect(effortCarry(all, "carbon-low", "high")).toEqual({ model: "carbon-high", effort: null });
     expect(effortCarry(all, "carbon-high", "medium")).toEqual({ model: "carbon-low", effort: null });
+    // у линии без уровня по умолчанию — первая модель линии
+    const flat = ["low", "high"].map((level): Model => ({ id: `flat-${level}`, line: { name: "Flat", level } }));
+    expect(effortCarry(flat, "flat-high", "medium")).toEqual({ model: "flat-low", effort: null });
   });
 });
