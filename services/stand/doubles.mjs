@@ -16,8 +16,9 @@ export default async function setup(project) {
   const canned = {
     "/oauth/token": () => ({ access_token: `h.${b64({ exp: Math.floor(Date.now() / 1000) + 7200 })}.t${++issued}`, refresh_token: `rt-${issued}` }),
     "/token": () => ({ access_token: `g-${++issued}`, expires_in: 3599, token_type: "Bearer" }),
-    "/v1internal:fetchAvailableModels": () => ({ models: { "gemini-3-pro": { displayName: "Gemini 3 Pro", maxTokens: 1048576, modelProvider: "MODEL_PROVIDER_GOOGLE" } }, agentModelSorts: [{ groups: [{ modelIds: ["gemini-3-pro"] }] }] }),
-    "/v1/models": () => ({ data: [{ id: "claude-fable-5-2", display_name: "Claude Fable 5.2", max_input_tokens: 1000000 }] }),
+    "/v1internal:fetchAvailableModels": () => ({ models: { "gemini-3-pro": { displayName: "Gemini 3 Pro", maxTokens: 1048576, modelProvider: "MODEL_PROVIDER_GOOGLE" } }, agentModelSorts: [{ groups: [{ modelIds: ["gemini-3-pro"] }] }],
+      groupedModels: { "gemini-3": { displayName: "Gemini 3", supportedThinkingLevels: [{ thinkingSuffix: "pro" }], defaultThinkingSuffix: "pro" } } }),
+    "/v1/models": () => ({ data: [{ id: "claude-fable-5-2", display_name: "Claude Fable 5.2", max_input_tokens: 1000000, capabilities: { effort: { supported: true, high: { supported: true } } } }] }),
   };
   // провайдер: /echo — что пришло; /chunked — тело кусками; /hang — молчит; /no — отказ 400
   const provider = http.createServer((req, res) => {

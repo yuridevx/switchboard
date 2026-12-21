@@ -1,7 +1,7 @@
 // Эталоны служб, вторая волна: сервер MCP и вход OAuth, ключи флота, журнал вперёд, архив (уборка блоков, срок точек, каталог,
 // хозяин), стоимость расхода, наблюдение (сводка здоровья, оповещения). Источник — дизайн «Switchboard с нуля» и сверка функций старой системы.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type ArchPoint, type ArchSession, type HostMetrics, type KeyRow, type LedgerEvent, type ObsRow, type SessionRow, sha256hex } from "@sb/protocol";
+import { type ArchPoint, type ArchSession, effortsOf, type HostMetrics, type KeyRow, type LedgerEvent, type Model, type ObsRow, type SessionRow, sha256hex } from "@sb/protocol";
 import type { Env } from "../env.ts";
 import { drop } from "./clock/clock.ts";
 import { type Op, records } from "../records.ts";
@@ -121,6 +121,24 @@ describe("ключи флота: каталог моделей", () => {
     await models(s, "claude");
     expect(new URL(s.seen.net.at(-1)!.url).origin).toBe("http://127.0.0.1:4100");
     expect((await s.ask("keys.value", { name: "claude/a@example.com" }, "klaptop")).result).toMatchObject({ value: "sk-ant-oat01-a", base: "http://127.0.0.1:4100" });
+  });
+
+  // эталоны 1 и 4 дизайна «Усилие у каждого харнеса» — чьё: факт 21 дек. — /v1/models со входом аккаунта: 14 из 14 строк несут capabilities.effort;
+  // у Haiku 4.5 effort.supported=false, у Opus 4.5 — low, medium, high
+  it("1, 4 · уровни модели Claude — из capabilities.effort в порядке провайдера: Opus 5.5 — пять; Opus 4.5 — три; Haiku 4.5 — уровней нет", async () => {
+    const s = stand();
+    await s.ask("keys.set", { name: "claude/a@example.com", protocol: "claude", value: "sk-ant-oat01-a" });
+    const lv = (...on: string[]) => ({ supported: true, ...Object.fromEntries(["low", "medium", "high", "xhigh", "max"].map((k) => [k, { supported: on.includes(k) }])) });
+    s.state.net = () => Response.json({ data: [
+      { id: "claude-opus-5-5", capabilities: { effort: lv("low", "medium", "high", "xhigh", "max") } },
+      { id: "claude-opus-4-5", capabilities: { effort: lv("low", "medium", "high") } },
+      { id: "claude-haiku-4-5", capabilities: { effort: { supported: false, low: { supported: false } } } },
+    ] });
+    expect((await models(s, "claude")).result).toEqual({ models: [
+      { id: "claude-opus-5-5", protocol: "claude", efforts: ["low", "medium", "high", "xhigh", "max"] },
+      { id: "claude-opus-4-5", protocol: "claude", efforts: ["low", "medium", "high"] },
+      { id: "claude-haiku-4-5", protocol: "claude" },
+    ] });
   });
 
   // эталон: «Каталог Claude по токену аккаунта» — чьё: слово пользователя 15 нояб. — «все доступные в API модели»; факт опыта (15 моделей по токену подписки)
@@ -529,6 +547,19 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     expect(asked(s).at(-1)!.refresh_token).toBe("rt-1");
   });
 
+  // эталон 2 дизайна «Усилие у каждого харнеса» — чьё: факт 21 дек. — файл моделей Codex 0.179.0: у gpt-6.3-astra семь уровней, среди них ultra и persistent
+  it("2 · уровни модели Codex — supported_reasoning_levels в порядке файла: GPT 6.3 Astra — семь, с ultra и persistent; без списка — уровней нет", async () => {
+    const { s } = await logged(240);
+    const levels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+    s.state.net = (url) => (url === REPO ? Response.json({ models: [
+      { slug: "gpt-6.3-astra", context_window: 272_000, visibility: "list", supported_reasoning_levels: levels.map((effort) => ({ effort, description: effort })) },
+      { slug: "gpt-6-luna", context_window: 8000, visibility: "list" },
+    ] }) : new Response("нет", { status: 404 }));
+    expect((await s.ask("keys.models", { name: "chatgpt" }, "kanya1")).result).toEqual({ models: [
+      { id: "gpt-6.3-astra", window: 272_000, protocol: "chatgpt", efforts: levels }, { id: "gpt-6-luna", window: 8000, protocol: "chatgpt" },
+    ] });
+  });
+
   // эталон 7 — чьё: факт опыта 18 нояб. — бэкенд подписки Worker'у отвечает 403, репо OpenAI — 200 без токена
   it("7 · каталог — файл каталога Codex в репо OpenAI, без токена: только модели, видимые в списке, с окном", async () => {
     const { s } = await logged(240);
@@ -590,6 +621,27 @@ describe("ключи флота: аккаунт Antigravity", () => {
     expect((await s.ask("keys.value", { name: "gemini/g@example.com" }, "klaptop")).result).toEqual({ value: "ya29.a2", protocol: "gemini", until: T1 + LIFE * 1000 - 5 * MIN });
     expect((await s.ask("keys.value", { name: "gemini/g@example.com" }, "klaptop")).result).toMatchObject({ value: "ya29.a2" });
     expect(exchanges(s)).toHaveLength(before + 1);
+  });
+
+  // эталон 3 дизайна «Усилие у каждого харнеса» — чьё: факт 21 дек. — groupedModels каталога Antigravity (GroupedModelsEntry, agy 1.5.31):
+  // строка уровня — «ключ линии-суффикс»; на дев-флоте 21 строка из 23 с линией
+  it("3 · линия Antigravity: Neon Low…XHigh — четыре модели одной линии, уровень — суффикс, main — уровень по умолчанию; строка вне линий — без линии", async () => {
+    const s = stand();
+    const neon = ["low", "medium", "high", "xhigh"];
+    const answer = {
+      models: Object.fromEntries([...neon.map((l) => [`gemini-4-neon-${l}`, { displayName: `Gemini 4 Neon (${l})` }]), ["gpt-oss-120b", { displayName: "GPT-OSS 120B" }]]),
+      agentModelSorts: [{ groups: [{ modelIds: [...neon.map((l) => `gemini-4-neon-${l}`), "gpt-oss-120b"] }] }],
+      groupedModels: { "gemini-4-neon": { displayName: "Gemini 4 Neon", supportedThinkingLevels: neon.map((l) => ({ thinkingSuffix: l, thinkingDisplayName: l })), defaultThinkingSuffix: "high" } },
+    };
+    google(s, (refresh) => granted(`tok-${refresh}`), () => Response.json(answer));
+    await s.ask("keys.set", { name: "gemini/a@example.com", protocol: "gemini", value: agy("rt-a") });
+    const got = ((await s.ask("keys.models", { name: "gemini" }, "kanya1")).result as { models: Model[] }).models;
+    expect(got.map((m) => [m.id, m.line])).toEqual([
+      ["gemini-4-neon-low", { name: "Gemini 4 Neon", level: "low" }], ["gemini-4-neon-medium", { name: "Gemini 4 Neon", level: "medium" }],
+      ["gemini-4-neon-high", { name: "Gemini 4 Neon", level: "high", main: true }], ["gemini-4-neon-xhigh", { name: "Gemini 4 Neon", level: "xhigh" }],
+      ["gpt-oss-120b", undefined],
+    ]);
+    expect(effortsOf(got, "gemini-4-neon-high")).toEqual(neon.map((level) => ({ level, model: `gemini-4-neon-${level}` })));
   });
 
   // эталон «Каталог Antigravity» — чьё: факт 2 дек. — agy показывает 20 моделей агента из agentModelSorts

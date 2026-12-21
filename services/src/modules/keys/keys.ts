@@ -159,6 +159,16 @@ async function googleToken(ctx: Out, s: Stored): Promise<Login> {
 }
 
 type AgyModel = { displayName?: string; maxTokens?: number };
+/** Линия Antigravity: модели одной линии — её уровни; строка уровня — «ключ линии-суффикс» (описание протокола agy 1.5.31, GroupedModelsEntry). */
+type AgyLine = { displayName?: string; supportedThinkingLevels?: Array<{ thinkingSuffix?: string }>; defaultThinkingSuffix?: string };
+/** Место модели id в линиях каталога: строка «ключ-суффикс» с уровнем линии; не совпала ни с одной — без линии, без угадывания. */
+function lineOf(lines: Record<string, AgyLine>, id: string): Model["line"] {
+  for (const [key, l] of Object.entries(lines)) {
+    const at = l.supportedThinkingLevels?.find((t) => t.thinkingSuffix && id === `${key}-${t.thinkingSuffix}`);
+    if (at) return { name: l.displayName ?? key, level: at.thinkingSuffix!, ...(at.thinkingSuffix === l.defaultThinkingSuffix ? { main: true } : {}) };
+  }
+  return undefined;
+}
 /** Каталог Antigravity: модели агента — те, что agy показывает в своём списке, в его порядке. */
 async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { status: number; why: string }> {
   const login = await googleToken(ctx, s);
@@ -173,13 +183,15 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
   const text = await res.text();
   if (!res.ok) return { status: res.status, why: `Antigravity ответил ${res.status}: ${text.slice(0, 200)}` };
   try {
-    const j = JSON.parse(text) as { models?: Record<string, AgyModel>; agentModelSorts?: Array<{ groups?: Array<{ modelIds?: string[] }> }> };
+    const j = JSON.parse(text) as { models?: Record<string, AgyModel>; agentModelSorts?: Array<{ groups?: Array<{ modelIds?: string[] }> }>; groupedModels?: Record<string, AgyLine> };
     const ids = j.agentModelSorts?.[0]?.groups?.flatMap((g) => g.modelIds ?? []);
     if (!ids?.length || !j.models) return { status: res.status, why: "в ответе Antigravity нет списка моделей агента" };
     return {
       models: ids.filter((id) => j.models![id]).map((id) => {
         const m = j.models![id]!;
-        return { id, ...(m.displayName ? { name: m.displayName } : {}), ...(m.maxTokens ? { window: m.maxTokens } : {}), protocol: GEMINI };
+        const line = lineOf(j.groupedModels ?? {}, id);
+        if (!line && j.groupedModels) ctx.log.info("agy.unlined", { module: NAME, model: id, why: `модель ${id} каталога Antigravity не совпала ни с одной линией — уровней у неё нет` });
+        return { id, ...(m.displayName ? { name: m.displayName } : {}), ...(m.maxTokens ? { window: m.maxTokens } : {}), protocol: GEMINI, ...(line ? { line } : {}) };
       }),
     };
   } catch {
@@ -223,7 +235,7 @@ async function exchange(ctx: Out, name: string, refresh: string, base: string | 
   return { access: j.access_token, refresh: j.refresh_token ?? refresh };
 }
 
-type Codex = { slug?: string; display_name?: string; context_window?: number; visibility?: string };
+type Codex = { slug?: string; display_name?: string; context_window?: number; visibility?: string; supported_reasoning_levels?: Array<{ effort?: string }> };
 /** Каталог аккаунта ChatGPT: модели, которые Codex показывает в списке. */
 async function chatgptCatalog(ctx: Out, name: string, base: string | null | undefined): Promise<{ models: Model[] }> {
   let res: Response;
@@ -239,6 +251,7 @@ async function chatgptCatalog(ctx: Out, name: string, base: string | null | unde
   return {
     models: list.filter((m) => typeof m.slug === "string" && m.slug && m.visibility === "list").map((m) => ({
       id: m.slug!, ...(m.display_name && m.display_name !== m.slug ? { name: m.display_name } : {}), ...(m.context_window ? { window: m.context_window } : {}), protocol: CHATGPT,
+      ...efforts(m.supported_reasoning_levels?.flatMap((l) => (typeof l.effort === "string" && l.effort ? [l.effort] : []))),
     })),
   };
 }
@@ -415,7 +428,16 @@ async function sessionsOn(ctx: Ctx): Promise<Map<string, string[]>> {
   return by;
 }
 
-type Listed = { id?: string; display_name?: string; name?: string; max_input_tokens?: number; context_length?: number; context_window?: number; supported_endpoint_types?: unknown };
+type Listed = { id?: string; display_name?: string; name?: string; max_input_tokens?: number; context_length?: number; context_window?: number; supported_endpoint_types?: unknown;
+  capabilities?: { effort?: Record<string, unknown> & { supported?: boolean } } };
+/** Поле уровней модели: пустой список — уровней нет, поля нет. */
+const efforts = (list: string[] | undefined) => (list?.length ? { efforts: list } : {});
+/** Уровни модели Claude — capabilities.effort: каждый ключ, кроме supported, с supported: true, в порядке провайдера; effort.supported: false — уровней нет. */
+function claudeEfforts(m: Listed): string[] | undefined {
+  const e = m.capabilities?.effort;
+  if (!e || e.supported !== true) return undefined;
+  return Object.entries(e).filter(([k, v]) => k !== "supported" && (v as { supported?: unknown } | null)?.supported === true).map(([k]) => k);
+}
 /** Каким API говорить с моделью: что объявил о ней провайдер — Anthropic, если он есть, иначе OpenAI; не объявил ничего — вид ключа.
  *  Объявил, но разговорного API среди объявленного нет (картинки, видео, эмбеддинги) — модели в каталоге сессий нет. */
 function protocolOf(m: Listed, key: Protocol): Protocol | undefined {
@@ -429,7 +451,7 @@ function protocolOf(m: Listed, key: Protocol): Protocol | undefined {
 function modelOf(m: Listed, key: Protocol, protocol: Protocol): Model {
   const name = m.display_name ?? m.name;
   const window = m.max_input_tokens ?? m.context_length ?? m.context_window;
-  return { id: m.id!, ...(name && name !== m.id ? { name } : {}), ...(window ? { window } : {}), protocol };
+  return { id: m.id!, ...(name && name !== m.id ? { name } : {}), ...(window ? { window } : {}), protocol, ...efforts(claudeEfforts(m)) };
 }
 
 /** Один вопрос провайдеру о его каталоге. status — статус отказа: по нему каталог Claude идёт к следующему аккаунту.
