@@ -7,7 +7,7 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { channelOf, CLAUDE, findModels, isAccount, isProvider, KINDS, keysList, keysModels, MACHINE_RULES, proxyRun, READ_MS, Refusal, sessionHistory, ticketNew, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { channelOf, CLAUDE, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, MACHINE_RULES, proxyRun, READ_MS, Refusal, sessionHistory, ticketNew, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { big, cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
 
@@ -101,13 +101,19 @@ export function make(): Module {
     void host.call(ticketNew, { project, on: rule, key, text }).catch((e: unknown) => host.log.warn("rule_event", { word: (e as Refusal).word ?? "offline", why: `событие «${rule}» (${key}) проект ${project} не принял: ${say(e)}` }));
   }
 
-  /** Пара по каталогу и настройкам ключа провайдера: одно чтение каталога. Модели в каталоге нет — отказ словом с похожими именами. */
-  async function learn(key: string, model: string): Promise<Pair> {
+  /** Пара по каталогу и настройкам ключа провайдера: одно чтение каталога. Модели в каталоге нет — отказ словом с похожими именами.
+   *  effort назван — он сверяется с уровнями модели по правилу договора: чужой уровень — отказ bad_effort со списком; свой уровень машина не подбирает. */
+  async function learn(key: string, model: string, effort?: string): Promise<Pair> {
     const [models, opts] = await Promise.all([catalog(key), isAccount(key) ? undefined : keyConfig(key)]);
     const m = models.find((x) => x.id === model);
     if (!m) {
       const near = findModels(model.split(/[-./]/).filter((w) => w.length > 2 && w !== CLAUDE)[0] ?? model, models.map((x) => ({ key, model: x.id }))).slice(0, 6).map((o) => o.model);
       throw new Refusal("no_model", `у провайдера ${key} нет модели ${model}${near.length ? `; похожие: ${near.join(", ")}` : ""}`);
+    }
+    if (effort !== undefined && !(effortPick(models, model, effort) as { effort?: string } | undefined)?.effort) {
+      const levels = effortsOf(models, model);
+      throw new Refusal("bad_effort", m.line ? `у ${model} усилие параметром не задаётся: уровень — модель линии ${m.line.name} (${levels.map((l) => l.model).join(", ")})`
+        : levels.length ? `у ${model} уровни: ${levels.map((l) => l.level).join(", ")} — ${effort} нет` : `у ${model} усилие параметром не задаётся`);
     }
     return {
       key, model, protocol: m.protocol ?? (isAccount(key) ? key : ((opts?.protocol as Protocol | undefined) ?? "anthropic")), ...(m.window ? { window: m.window } : {}),
@@ -329,12 +335,15 @@ export function make(): Module {
         throw new Refusal("key_required", "назовите провайдера и модель: key — claude или имя ключа флота (keys.list), model — точное имя из его каталога (keys.models)");
       },
     },
-    /** Провайдер и модель согласованы: модель есть в каталоге провайдера. Нет — отказ словом, документ не меняется. */
+    /** Провайдер, модель и усилие согласованы: модель есть в каталоге провайдера, усилие — среди её уровней. Нет — отказ словом, документ не меняется.
+     *  Смена модели без effort: null при уровне, которого у новой нет, — тоже отказ: уровень снимает тот, кто меняет модель. */
     async doc(spec, keys) {
-      if (!keys.includes("key") && !keys.includes("model")) return;
+      const pair = keys.includes("key") || keys.includes("model");
+      if (!pair && !(keys.includes("effort") && spec.effort !== undefined)) return;
       if (!spec.key) throw new Refusal("key_required", "назовите провайдера: key — claude или имя ключа флота (keys.list)");
       if (!spec.model) throw new Refusal("model_required", `назовите модель: model — точное имя из каталога провайдера ${spec.key} (keys.models)`);
-      fresh.set(`${spec.key}/${spec.model}`, await learn(spec.key, spec.model));
+      const learned = await learn(spec.key, spec.model, spec.effort);
+      if (pair) fresh.set(`${spec.key}/${spec.model}`, learned);
     },
     /** Документ записан — пара доходит до посредника снимком и до живого процесса командой: посредник с этой секунды шлёт вызовы новой паре,
      *  и проба процесса идёт уже новому провайдеру. Посредник не ответил, процесс отказал или молчит — запись о паре возвращена, отказ словом:

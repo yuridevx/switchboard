@@ -194,7 +194,7 @@ export function coreModule(k: Kernel): CoreModule {
     if (dropParent && [...k.sessions.values()].some((x) => x.rec.spec.wing === to)) throw new Refusal("pair_inside", `${to} — ведомый: пару снимает ведущий, patch { wing: null }`);
     const patch = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== null)) as SpecPatch;
     const keys = [...Object.keys(patch).filter((key) => (patch as Record<string, unknown>)[key] !== undefined), ...dropped];
-    await k.checkSpec(patch as Record<string, unknown>, s);
+    await k.checkSpec(patch as Record<string, unknown>, s, dropped);
     const cwd = patch.cwd === undefined ? s.rec.cwd : k.folder(patch.cwd);
     // провайдер другого харнеса — перевод разговора: прежний харнес снимается, новый начинает свой разговор с историей вложением.
     // Перевод ждёт конца хода: до него документ прежний — вызовы идущего хода идут прежнему провайдеру. Ожидание — отложенная операция

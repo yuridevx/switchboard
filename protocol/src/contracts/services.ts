@@ -528,7 +528,7 @@ export function effortCarry(models: Model[], to: string, was: string | undefined
 }
 /** Каталог моделей провайдера: служба спрашивает провайдера на каждый запрос и копии не держит. name — имя ключа; claude — каталог Claude по токену любого аккаунта. */
 export const keysModels = request("keys.models", {
-  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt или gemini (модели аккаунтов Antigravity). В ответе точные имена моделей для документа сессии (key и model), окно контекста и протокол.", example: {"name":"claude"}, reads: true,
+  owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt или gemini (модели аккаунтов Antigravity). В ответе точные имена моделей для документа сессии (key и model), окно контекста, протокол и уровни усилия: efforts — уровни параметром effort; line — у Antigravity уровень — модель линии.", example: {"name":"claude"}, reads: true,
   input: z.object({ name: z.string() }), output: z.object({ models: z.array(Model) }),
 });
 /** Предложение списка моделей: провайдер и модель каталога. */
