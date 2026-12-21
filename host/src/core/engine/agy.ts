@@ -236,7 +236,8 @@ export function agyEngine(a: AgyOpts): Engine {
       };
       /** куски с вопросом агента, на который Host ещё не ответил */
       const open = new Set<number>();
-      void hold.exited.then(() => { dropAsks(); over = true; wake(); free(); });
+      // процесса нет — его фоновых работ тоже
+      void hold.exited.then(() => { dropAsks(); if (bg.size) emit({ live: [...bg].map((id) => ({ t: "task", id, end: "gone" }) as Live) }), bg.clear(); over = true; wake(); free(); });
 
       /** свой разговор agy; у нового его называет session/new */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
@@ -285,19 +286,26 @@ export function agyEngine(a: AgyOpts): Engine {
       };
       /** Вызов инструмента закрывает запись ответа: части до него и сам вызов. Итог инструмента — своя запись. */
       const called = new Set<string>();
+      /** вызовы без итога и их подпись: начаты, итога ещё нет */
+      const running = new Map<string, string>();
+      /** фоновые работы agy: вызовы, у которых итога нет к концу ответа модели (Stop) — agy держит их дальше, их итог придёт позже, в этот
+       *  или следующий ход. Ядро считает их фоновыми работами сессии, как у Claude Code: отложенный перезапуск и удаление ждут их конца */
+      const bg = new Set<string>();
       /** вызовы хода, которые отклонил человек, и его причина: запись результата такого вызова несёт denied и why */
       const denied = new Map<string, { why?: string }>();
       // слово модели до вызова уходит записью — с ней шаг говорит ядру «модель ответила»: признак хранит запись сессии, подмену Host
       // он переживает; слово после последнего вызова записью до конца хода не становится — новому Host его куски приходят заново
-      function tool(u: any): EngineRecord[] {
+      function tool(u: any, live: Live[] = []): EngineRecord[] {
         const records: EngineRecord[] = [];
         if (typeof u.toolCallId !== "string") return records;
-        if (!called.has(u.toolCallId)) {
+        // итог фоновой работы приходит в следующем ходе: запись её вызова уже есть
+        if (!called.has(u.toolCallId) && !bg.has(u.toolCallId)) {
           called.add(u.toolCallId);
           // в подхваченном ходе о вызове, начатом до подмены Host, приходит только продолжение: его запись прежний Host уже сделал
           if (!(joined && u.sessionUpdate === "tool_call_update")) {
             const kind = KINDS[u.kind] ?? "other", input = (u.rawInput ?? u.args ?? {}) as Record<string, unknown>;
             parts.push({ t: "call", id: u.toolCallId, tool: String(u.name ?? u.title ?? "tool"), kind, input: inputOf(kind, input) });
+            running.set(u.toolCallId, String(u.title ?? u.name ?? "tool"));
             last = "";
             records.push(...out());
           }
@@ -306,6 +314,10 @@ export function agyEngine(a: AgyOpts): Engine {
         // прочитанную картинку agy в итоге вызова не отдаёт — только слово «Showing binary file…»: её содержимое движок берёт с диска сам,
         // а это слово в запись не идёт; любой другой текст итога остаётся
         const pics = u.status === "completed" && u.kind === "read" ? readPic((u.rawInput ?? u.args)?.Path, o.cwd) : [];
+        if (u.status === "completed" || u.status === "failed") {
+          running.delete(u.toolCallId);
+          if (bg.delete(u.toolCallId)) live.push({ t: "task", id: u.toolCallId, end: u.status === "failed" ? "failed" : "done" });
+        }
         if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: pics.length && BINARY.test(outputOf(u)) ? "" : outputOf(u), ...(pics.length ? { pics } : {}), ...(u.status === "failed" ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
         return records;
       }
@@ -337,8 +349,9 @@ export function agyEngine(a: AgyOpts): Engine {
         interrupted = false;
         busy = false;
         joined = false;
-        // вызовы хвоста живут дальше фоном: их итог придёт в следующий ход — второй записи вызова он не даёт
-        if (!tail) called.clear();
+        called.clear();
+        // вызов без итога, не ушедший в фон, с концом хода кончился
+        for (const id of running.keys()) if (!bg.has(id)) running.delete(id);
         tail = false;
         denied.clear();
         free();
@@ -389,7 +402,10 @@ export function agyEngine(a: AgyOpts): Engine {
           else if (u.sessionUpdate === "usage_update" && typeof u.used === "number" && typeof u.size === "number") filled = { used: u.used, size: u.size };
           else if (u.sessionUpdate === "agent_message_chunk") emit({ live: chunk("text", String(u.content?.text ?? "")) });
           else if (u.sessionUpdate === "agent_thought_chunk") emit({ live: chunk("think", String(u.content?.text ?? "")) });
-          else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") emit({ records: tool(u), moved: true, ...(said ? { answered: true } : {}) });
+          else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
+            const live: Live[] = [], records = tool(u, live);
+            emit({ records, live, moved: true, ...(said ? { answered: true } : {}) });
+          }
         },
         async ask(method, params, seq) {
           open.add(seq);
@@ -628,7 +644,14 @@ export function agyEngine(a: AgyOpts): Engine {
             const words = await p.end?.({ again: !!event.continuationActive, ...(last ? { last } : {}), pending: false });
             if (words) return { decision: "continue", reason: words };
             // ответ кончен; держит ли agy ход ради фона, видно только по тому, что ответа на prompt нет — сообщение пойдёт новым ходом
-            if (busy && !interrupted) (tail = true), free();
+            if (busy && !interrupted) {
+              tail = true;
+              // вызовы без итога к концу ответа идут фоном — фоновые работы сессии
+              const fresh = [...running].filter(([id]) => !bg.has(id));
+              for (const [id] of fresh) bg.add(id);
+              if (fresh.length) emit({ live: fresh.map(([id, title]) => ({ t: "task", id, call: id, title, bg: true, at: o.now() }) as Live) });
+              free();
+            }
             return {};
           }
           return {};

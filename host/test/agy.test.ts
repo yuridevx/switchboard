@@ -1077,6 +1077,28 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(talk[8]).toMatchObject({ kind: "end", stop: "done", text: "здесь" });
   });
 
+  // чьё: совет prod60 (Astra, Neon) — перезапуск, попрошенный в хвосте хода, снимал живую фоновую команду agy и терял сообщение из хвоста;
+  // у Claude Code фоновые работы держат отложенный перезапуск до своего конца
+  it("хвост хода с фоном: вызов без итога к концу ответа — фоновая работа сессии; перезапуск в хвосте ждёт её конца — сообщение доходит тому же процессу", async () => {
+    const { s, hook, agy } = await pointed({});
+    await say("работай", 1);
+    agy.call("bg", "run_command", "execute", { CommandLine: "sleep 600" });
+    agy.say("фон пущен");
+    await agy.settle();
+    await hook({ hookEventName: "Stop", continuationActive: false });
+    await until(() => (s.rec.tasks ?? []).includes("bg"), "фоновая работа у сессии");
+    void s.restart(PULT).catch(() => {});
+    await say("тут?", 2);
+    await until(() => st!.talk().filter((r) => r.kind === "end").length === 1, "прежний ход кончился");
+    expect([st!.holders.spawns.length, st!.agy(CS), s.rec.after?.op, s.rec.tasks]).toEqual([1, agy, "restart", ["bg"]]);
+    expect(agy.prompts[1]!.prompt).toEqual([{ type: "text", text: "тут?" }]);
+    agy.result("bg", "фон готов");
+    agy.say("здесь");
+    agy.end();
+    await until(() => !s.rec.tasks && st!.holders.spawns.length === 2, "фон кончился — перезапуск после хода");
+    expect(st!.talk().filter((r) => r.kind === "in").map((r: any) => r.text)).toEqual(["работай", "тут?"]);
+  });
+
   // чьё: факт прода 21 дек. — schedule у agy держит ход ACP весь срок, ввод сессии ждёт; таймеров у сессий нет (у Claude — CLAUDE_CODE_DISABLE_CRON)
   it("таймер agy: вызов schedule — deny с причиной без точки модулей; остальные инструменты идут к точке before", async () => {
     const { seen, hook } = await pointed({ before: () => undefined });
