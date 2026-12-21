@@ -891,5 +891,11 @@ describe("движок Codex: действия над разговором", () 
     await until(() => row().state === "waiting", "вопрос человеку");
     cx.end("interrupted");
     await asked;
+    // снятый уровень (находка совета prod58, 21 дек.): треду — effort: null, следующий ход идёт без прежнего уровня
+    await until(() => row().state === "idle", "ход прерван");
+    expect(await st!.request("session.update", { to: CS, patch: { effort: null } }, PULT)).toMatchObject({ ok: true });
+    await until(() => cx.of("thread/settings/update").some((p) => "effort" in p && p.effort === null), "снятие ушло треду");
+    await turns("три");
+    expect(cx.turns.at(-1)).not.toHaveProperty("effort");
   });
 });

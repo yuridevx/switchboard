@@ -92,6 +92,16 @@ describe("ядро: открытие и документ", () => {
     expect(st.sdk.last(CS)!.options).toMatchObject({ cwd: other, settings: { fastMode: true, outputStyle: "short", alwaysThinkingEnabled: false } });
   });
 
+  // чьё: находка совета prod58 (21 дек.) — снятый уровень оставался у живого процесса; SDK: effortLevel: null возвращает уровень модели по умолчанию
+  it("session.update { effort: null }: уровень снят и в документе, и у живого процесса — Claude получает effortLevel: null", async () => {
+    st = await stand();
+    const { s } = await st.open("site", { effort: "high" });
+    const first = st.sdk.last(CS)!;
+    expect((await st.request("session.update", { to: CS, patch: { effort: null } })).ok).toBe(true);
+    expect(s.rec.spec.effort).toBeUndefined();
+    expect(first.calls.filter((c) => c.name === "applyFlagSettings").at(-1)!.args[0]).toEqual({ effortLevel: null });
+  });
+
   // чьё: устав — «система ловит»: отказ не проглочен, причина в журнале
   it("журнал событий флота отказал при открытии — сессия открыта, в журнале машины строка warn с причиной", async () => {
     st = await stand();

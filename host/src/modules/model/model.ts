@@ -7,7 +7,7 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { channelOf, CLAUDE, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, MACHINE_RULES, proxyRun, READ_MS, Refusal, sessionHistory, ticketNew, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { channelOf, CLAUDE, effortCarry, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, MACHINE_RULES, proxyRun, READ_MS, Refusal, sessionHistory, ticketNew, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { big, cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
 
@@ -27,6 +27,9 @@ export type ModelApi = {
   /** Граница работ сессии: большой разговор сжимается — «/compact» встаёт во ввод за идущим ходом, следующий ввод придёт после него.
    *  Порог тот же, что у сжатия при простое. Ответ — ушла ли команда. */
   squeeze(s: SessionApi): Promise<boolean>;
+  /** Правка смены модели на key/model для документа spec: уровень усилия — по правилу договора (effortCarry): тот же, если он у новой модели есть,
+   *  иначе снят (effort: null). Уровня у сессии нет — только key и model. Машина, меняя модель сама («/model», модель роли), зовёт это, а не шлёт голую пару. */
+  move(spec: { effort?: string }, key: string, model: string): Promise<{ key: string; model: string; effort?: string | null }>;
 };
 
 const CONTINUE = "Продолжай";
@@ -304,6 +307,10 @@ export function make(): Module {
   }
 
   const api: ModelApi = {
+    async move(spec, key, model) {
+      if (spec.effort === undefined) return { key, model };
+      return { key, model, effort: effortCarry(await catalog(key), model, spec.effort).effort };
+    },
     async squeeze(s) {
       const c = cacheOfSession(s);
       if (!c || !big(c) || stopping) return false;

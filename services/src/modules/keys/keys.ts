@@ -186,7 +186,11 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
     const j = JSON.parse(text) as { models?: Record<string, AgyModel>; agentModelSorts?: Array<{ groups?: Array<{ modelIds?: string[] }> }>; groupedModels?: Record<string, AgyLine> };
     const ids = j.agentModelSorts?.[0]?.groups?.flatMap((g) => g.modelIds ?? []);
     if (!ids?.length || !j.models) return { status: res.status, why: "в ответе Antigravity нет списка моделей агента" };
-    const models = ids.filter((id) => j.models![id]).map((id): Model => {
+    // модели линии — подряд в порядке уровней линии (supportedThinkingLevels), на месте её первой модели в списке агента: так их показывает «Усилие»
+    const listed = new Set(ids.filter((id) => j.models![id]));
+    const levelsOf = (id: string) => Object.entries(j.groupedModels ?? {}).map(([key, l]) => (l.supportedThinkingLevels ?? []).map((t) => `${key}-${t.thinkingSuffix}`)).find((line) => line.includes(id));
+    const ordered = [...new Set([...listed].flatMap((id) => (levelsOf(id) ?? [id]).filter((x) => listed.has(x))))];
+    const models = ordered.map((id): Model => {
       const m = j.models![id]!;
       const line = lineOf(j.groupedModels ?? {}, id);
       return { id, ...(m.displayName ? { name: m.displayName } : {}), ...(m.maxTokens ? { window: m.maxTokens } : {}), protocol: GEMINI, ...(line ? { line } : {}) };

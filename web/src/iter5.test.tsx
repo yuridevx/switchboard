@@ -33,7 +33,9 @@ describe("новая сессия", () => {
   it("форма одного уровня: поля видны сразу, раскрывать нечего; размышления включены, ведомый — на виду", async () => {
     page(<NewForm />);
     expect(screen.queryByRole("button", { name: /Скрыть настройки|Модель, аккаунт/ })).toBeNull();
-    for (const label of ["Модель", "Усилие", "Режим", "Проект"]) expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+    for (const label of ["Модель", "Режим", "Проект"]) expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+    // «Усилие» — когда каталог модели формы пришёл: уровни у неё есть
+    expect((await screen.findAllByText("Усилие")).length).toBeGreaterThan(0);
     expect((screen.getByLabelText("Размышлять перед ответом") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("С ведомым") as HTMLInputElement).checked).toBe(false);
     await waitFor(() => expect(screen.getByText("Кусочки")).toBeTruthy());
