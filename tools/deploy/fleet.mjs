@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { digests } from "../build/digest.mjs";
 import { buildPage } from "../build/page.mjs";
 import { fleetEnv, local } from "../dev.mjs";
-import { exec, fleetCall, fleetMust, pinnedAway, rollBad, rollLine, rollMachines, standWait } from "./machines.mjs";
+import { exec, fleetCall, fleetMust, pinnedAway, rollBad, rollLine, rollMachines, standAgain } from "./machines.mjs";
 import { probeCheck, probeStart } from "./probe.mjs";
 import { plan } from "./plan.mjs";
 import { ensureQueues, queuesOf, wranglerConf } from "./queues.mjs";
@@ -67,8 +67,10 @@ if (only || !todo.length) {
   console.log(todo.length ? `было бы выложено: ${todo.join(", ")}` : "выкладывать нечего: на флоте то же, что в дереве");
   if (!only) {
     await pinned();
-    // сборку этот прогон не несёт, но машина могла её ещё не исполнить: закрепление сняли — метку двигает только вставшая машина
-    const r = await standWait(call, fleetCall(fleet, device));
+    // сборку этот прогон не несёт, но машина могла её ещё не исполнить: закрепление сняли или прежний прогон упал на её сбое — метку
+    // двигает только вставшая машина. Не исполнила — назначение повторяется
+    const r = await standAgain(call, fleetCall(fleet, device));
+    if (r.again) console.log(`машины отстали от сборки флота: она назначена снова, ревизия ${r.again}`);
     console.log(`машины на сборке флота: ${r.on.join(", ") || "ни одной"}`);
   }
   process.exit(0);

@@ -1,7 +1,7 @@
 // Эталоны шага «машины» выкладки — кого она ждёт: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { backWait, behind, buildParts, fell, pinnedAway, rollBad, rollLine, rollWait, standWait } from "./machines.mjs";
+import { backWait, behind, buildParts, fell, pinnedAway, rollBad, rollLine, rollWait, standAgain, standWait } from "./machines.mjs";
 
 /** «Встала» этих тестов: Host на связи назвал сборку. */
 const onBuild = (build) => (name, row) => (row.build === build ? "" : "сборка не та");
@@ -142,6 +142,23 @@ test("прогон без сборки: машина со службой на с
   // служба не на связи, прежний Host на связи — машину ждут, а не пропускают
   const hostOnly = async (type) => (type === "fleet.list" ? { machines: [{ name: "h", online: true, keeper: false, build: 39 }] } : call(type));
   await assert.rejects(standWait(hostOnly, async () => ({ ok: false }), { wait: async () => {}, limit: -1 }), /служба машины не отвечает.*: h$/);
+});
+
+// чьё: прод 21 дек. — rog-wsl: сбой скачивания Keeper 128, повторный прогон того же коммита ждал до предела: ревизия 98 не исполнена
+test("прогон без сборки: машина не исполнила последнее назначение — та же сборка назначена снова, машина встала на новую ревизию; все стоят — назначения нет", async () => {
+  const catalog = { stable: 41, pins: {}, builds: [{ build: 41, parts: [{ name: "host.tgz", print: "h2", build: 41 }, { name: "keeper-linux-x64", print: "k1", build: 40 }] }] };
+  let rev = 7, done = 6;
+  const deploys = [];
+  const call = async (type, args) => {
+    if (type === "builds.deploy") return deploys.push(args), (rev += 1), { told: ["m1"], rev };
+    return type === "fleet.list" ? { machines: [{ name: "m1", online: true, keeper: true, build: 41 }] } : type === "builds.list" ? catalog : { events: [{ data: { rev } }] };
+  };
+  // служба исполняет только ревизию, о которой ей сказали после сбоя: прежнюю (7) она не повторяет
+  const ask = async () => ({ ok: true, result: state({ rev: (done = deploys.length ? rev : done) }) });
+  assert.deepEqual(await standAgain(call, ask, { wait: async () => {} }), { on: ["m1"], skipped: [], again: 8 });
+  assert.deepEqual(deploys, [{ build: 41 }]);
+  assert.deepEqual(await standAgain(call, ask, { wait: async () => {} }), { on: ["m1"], skipped: [] });
+  assert.equal(deploys.length, 1);
 });
 
 /** Флот после подмены Host: картина сессий по шагам ожидания и события «убрана» журнала флота; запрос журнала запоминается. */

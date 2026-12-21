@@ -416,6 +416,29 @@ func TestBadArchiveKeepsRunningHost(t *testing.T) {
 	}
 }
 
+// чьё: прод 21 дек. (rog-wsl, сборки 126 и 128) и код — сбой скачивания плана не запоминается: тот же план, о котором флот сказал снова,
+// исполняется заново, и сборка встаёт. Повтор назначения делает выкладка — сама служба план не повторяет.
+func TestFailedDownloadSamePlanAgain(t *testing.T) {
+	s := newStand(t)
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	k := s.start()
+	s.until("Host сборки 1 работает", running(k, 1))
+	p := s.f.hostPlan(2, "ok", nil)
+	part := planPart(p, "host")
+	var good []byte
+	s.f.locked(func() { good = s.f.files[part["sha256"].(string)] })
+	s.f.spoil(part)
+	s.f.setPlan(p)
+	s.f.push(map[string]any{"type": "plan.changed"})
+	s.until("сбой записан", func() bool { return s.f.ledgerHas("host.failed", "download_failed") })
+	if v := stateOf(k); v.Host.Build != 1 || !strings.Contains(v.Host.Why, "download_failed") {
+		t.Fatalf("после сбоя: %+v", v)
+	}
+	s.f.locked(func() { s.f.files[part["sha256"].(string)] = good })
+	s.f.push(map[string]any{"type": "plan.changed"})
+	s.until("Host сборки 2 работает", running(k, 2))
+}
+
 // Host не слушает конец ввода — держатель убивает его за предел, новая сборка встаёт.
 func TestDeafHostKilledOnSwap(t *testing.T) {
 	s := newStand(t)
