@@ -58,6 +58,7 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
   const modeWord = MODES.find(([m]) => m === mode)![1];
   const ModeIcon = MODE_ICON[mode];
   // уровни модели сессии: параметром (Claude, Codex) или моделями одной линии (Antigravity); уровней нет — значения «Усилие» нет
+  // уровень линии — смена модели; effort, оставшийся у документа сессии линии, снимается тем же запросом: у линии его машина не примет
   const { models, levels, at } = useEfforts(s.spec.key, s.spec.model, s.spec.effort);
   const effort = levels.findIndex((l) => l.level === at) + 1;
   const piecesWord = picked.length ? picked.map(d.title).join(" + ") : "нет";
@@ -74,7 +75,7 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
         title={s.answers ? `Модель: выбрана ${offerWord(s.spec.model)}, отвечает ${offerWord(s.answers)}` : `Модель: ${offerWord(s.spec.model)}`}
         face={<><ModelFace s={s} /><AfterTurn on={d.later.includes("model") || d.later.includes("key")} brief /></>} />
       {levels.length > 0 && <Chip label="Усилие" word={at ? effortWord(at) : "как у модели"} value={at} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
-        later={d.later.includes("effort") || d.later.includes("model")} onPick={(v) => { const doc = effortPick(models, s.spec.model!, v); if (doc) void patchDoc(s, doc); }}
+        later={d.later.includes("effort") || d.later.includes("model")} onPick={(v) => { const doc = effortPick(models, s.spec.model!, v); if (doc) void patchDoc(s, "model" in doc && s.spec.effort ? { ...doc, effort: null } : doc); }}
         face={<EffortBars level={effort} of={levels.length} />}
         item={(v) => <span className="menu-face"><EffortBars level={levels.findIndex((l) => l.level === v) + 1} of={levels.length} />{effortWord(v)}</span>} />}
       <button type="button" className="docval" aria-label="Кусочки" title={`Кусочки: ${piecesWord}`} onClick={() => setPiecesOpen(true)}>
