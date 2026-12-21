@@ -23,8 +23,11 @@ const T0 = Date.UTC(2026, 9, 30, 14, 0, 0);
 const FABLE = "claude-fable-5-2", OPUS = "claude-opus-4-8", HAIKU = "claude-haiku-4-5";
 const CATALOG = [
   { id: FABLE, name: "Claude Fable 5.2", window: 1_000_000 }, { id: OPUS, name: "Claude Opus 4.8", window: 1_000_000 },
-  { id: "claude-opus-5-5", name: "Claude Opus 5.5", window: 200_000 }, { id: HAIKU, name: "Claude Haiku 4.5", window: 200_000 },
+  { id: "claude-opus-5-5", name: "Claude Opus 5.5", window: 200_000, efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: HAIKU, name: "Claude Haiku 4.5", window: 200_000 },
+  { id: "claude-opus-4-5", name: "Claude Opus 4.5", window: 200_000, efforts: ["low", "medium", "high"] },
 ];
+/** Линия Antigravity: уровень — модель линии, параметра усилия у неё нет. */
+const NEON = ["low", "high"].map((level) => ({ id: `gemini-4-neon-${level}`, window: 1_000_000, line: { name: "Gemini 4 Neon", level, ...(level === "high" ? { main: true } : {}) } }));
 const ORCA = [{ id: "qwen-3.5-coder", window: 256_000 }, { id: "glm-5.3", window: 200_000 }];
 const RUN = "r-0a1b2c3d-0000-4000-8000-00000000000a";
 
@@ -38,7 +41,7 @@ function services(): void {
   st!.services.handlers["keys.list"] = () => ({
     keys: [...[A, B].map((n) => ({ name: n, protocol: "claude", at: 1, tail: "tail" })), { name: "orca", protocol: "anthropic", base: "https://orca.test", at: 1, tail: "orca" }],
   });
-  st!.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "claude" ? CATALOG : ORCA });
+  st!.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "claude" ? CATALOG : f.name === "gemini" ? NEON : ORCA });
 }
 async function fleet(o: { home?: string; extra?: Module[]; proxy?: FakeProxy } = {}): Promise<void> {
   raised.length = 0;
@@ -111,6 +114,40 @@ describe("пара сессии и снимок посреднику", () => {
     expect(await st!.request("session.update", { to: CS, patch: { model: `${OPUS}[1m]` } })).toMatchObject({ ok: false, error: "no_model" });
     expect(await st!.request("session.update", { to: CS, patch: { model: OPUS } })).toMatchObject({ ok: true });
     expect(shot()!.pair.model).toBe(OPUS);
+  });
+});
+
+describe("усилие — уровень из каталога модели", () => {
+  // эталоны 4 и 5 дизайна «Усилие у каждого харнеса» — чьё: слово владельца 21 дек. «добей неизвестности и делай»; сверка покрытия 21 дек.:
+  // оба пути — открытие и правка; смена модели без снятия уровня — отказ; effort: null снимает
+  it("5 · уровня нет у модели — отказ bad_effort со списком при открытии и правке; смена модели без effort: null — отказ, с ним — уровень снят", async () => {
+    await fleet();
+    const open = (spec: object) => st!.request("session.open", { to: "@laptop", spec: { name: "x", cwd: st!.dir, ...spec } });
+    expect(await open({ ...claude("claude-opus-4-5"), effort: "max" })).toMatchObject({ ok: false, error: "bad_effort", why: "у claude-opus-4-5 уровни: low, medium, high — max нет" });
+    const { s } = await st!.open("site", { ...claude("claude-opus-5-5"), effort: "max" });
+    expect(s.rec.spec.effort).toBe("max");
+    // (1) правка уровня вне уровней модели
+    expect(await st!.request("session.update", { to: CS, patch: { effort: "ultra" } })).toMatchObject({ ok: false, error: "bad_effort", why: expect.stringContaining("low, medium, high, xhigh, max — ultra нет") });
+    // (2) смена модели, у которой прежнего уровня нет, без снятия уровня — отказ, документ прежний
+    expect(await st!.request("session.update", { to: CS, patch: { model: "claude-opus-4-5" } })).toMatchObject({ ok: false, error: "bad_effort", why: expect.stringContaining("max нет") });
+    expect(s.rec.spec).toMatchObject({ model: "claude-opus-5-5", effort: "max" });
+    // (3) тот же патч с effort: null — проходит, уровень снят
+    expect(await st!.request("session.update", { to: CS, patch: { model: "claude-opus-4-5", effort: null } })).toMatchObject({ ok: true });
+    expect(s.rec.spec.model).toBe("claude-opus-4-5");
+    expect(s.rec.spec.effort).toBeUndefined();
+    expect(await st!.request("session.update", { to: CS, patch: { effort: "high" } })).toMatchObject({ ok: true });
+    expect(s.rec.spec.effort).toBe("high");
+  });
+
+  // эталон 4 — чьё: факт 21 дек. — у Haiku 4.5 effort.supported=false; у Antigravity уровень — модель линии
+  it("4 · у модели без уровней и у линии Antigravity усилие параметром не задаётся — отказ словами", async () => {
+    await fleet();
+    const open = (spec: object) => st!.request("session.open", { to: "@laptop", spec: { name: "x", cwd: st!.dir, ...spec } });
+    expect(await open({ ...claude(HAIKU), effort: "low" })).toMatchObject({ ok: false, error: "bad_effort", why: `у ${HAIKU} усилие параметром не задаётся` });
+    expect(await open({ key: "gemini", model: "gemini-4-neon-high", effort: "low" })).toMatchObject({ ok: false, error: "bad_effort",
+      why: "у gemini-4-neon-high усилие параметром не задаётся: уровень — модель линии Gemini 4 Neon (gemini-4-neon-low, gemini-4-neon-high)" });
+    await st!.open("site", claude(HAIKU));
+    expect(await st!.request("session.update", { to: CS, patch: { effort: "low" } })).toMatchObject({ ok: false, error: "bad_effort" });
   });
 });
 
