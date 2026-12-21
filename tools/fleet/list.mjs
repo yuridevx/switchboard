@@ -83,6 +83,9 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["движок codex: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask", ...CODEX }, "коробка руками", QUIET, ["codex"]],
   ["движок codex: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life", ...CODEX }, "коробка руками", QUIET, ["codex"]],
   ["движок codex: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...CODEX }, "коробка", ALONE, ["codex"]],
+  // уровень усилия из каталога модели: у Codex — параметр «ультра», у agy — модель линии; проверка — на настоящих провайдерах дев-флота
+  ["движок codex: усилие из каталога", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "effort", ...CODEX, SB2_EFFORT: "ultra" }, "флот", QUIET, ["codex"]],
+  ["движок agy: усилие из каталога", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "effort", ...AGY }, "флот", QUIET, ["agy"]],
   ["движок codex: подмена Host посреди хода", "live-comms.ts", [fleet, device, second], { SB2_PART: "swap", ...CODEX }, "коробка руками", NOISY, ["keeper", "codex"]],
   // беда сессии стоит в её истории за своей записью: беды истории — строки журнала машины в ClickHouse
   ["ошибки на виду", "live-errors.mjs", [fleet, device, machine], { SB2_KEY: "claude", SB2_MODEL: "claude-haiku-5-5" }, "коробка флот", QUIET, ["claude", "r2", "clickhouse"]],

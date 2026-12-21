@@ -6,11 +6,12 @@
 // points — точки хода модулей (идёт во флоте в коробке: проект с уставом документов — её);
 // acts — действия над разговором: шаг на действие договора — оно исполнено либо харнес отказал со словами причины из записи своего движка
 // (идёт во флоте в коробке: память проекта — её репозиторий кусочков);
+// effort — уровень усилия из каталога модели: выбор уровня по правилу договора принят, ход идёт на нём (Codex — параметр, agy — модель линии);
 // video — видео из файлов сообщения: файл дошёл до папки сессии, настоящая модель ответила по его содержимому (идёт на живом флоте:
 // двойник модели видео не смотрит).
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import { CALL_REPLY, fleetTool } from "@sb/protocol";
+import { CALL_REPLY, effortPick, effortsOf, fleetTool } from "@sb/protocol";
 import { FOLDER as DOCS_FOLDER, KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
 import { MEMORY, REPO } from "../box/github.mjs";
 import { answerOf, callsOf, check, Failed, resultOf, TOOLS } from "./harness.mjs";
@@ -25,7 +26,7 @@ const counted = (records) => records.filter((r) => r.kind === "out" && r.usage);
 
 await check(async (t) => {
   const { tag, machine } = t;
-  const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life"), partPoints = t.only("points"), partActs = t.only("acts"), partVideo = t.only("video");
+  const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life"), partPoints = t.only("points"), partActs = t.only("acts"), partVideo = t.only("video"), partEffort = t.only("effort");
 
   /* ===== ход, инструменты, расход ===== */
   let s, sdk;
@@ -491,6 +492,25 @@ await check(async (t) => {
     const end = all.slice(at + 1).find((r) => r.kind === "end");
     if (at < 0 || end?.stop !== "interrupted") throw new Failed(`конец остановленного хода: ${short(end ?? "записи конца хода нет")}`);
     return `конец хода на месте ${end.seq} — «прерван»`;
+  });
+
+  /* ===== уровень усилия из каталога модели ===== */
+  // Дизайн «Усилие у каждого харнеса»: уровни модели называет каталог её провайдера. Уровень — SB2_EFFORT (Codex — «ultra»); не назван —
+  // другой уровень модели (у линии Antigravity — соседняя модель). Что пишется в документ, решает правило договора effortPick, а не проверка
+  await partEffort("усилие: уровень из каталога модели принят по правилу договора, ход идёт на нём", async () => {
+    const e = await t.session({ name: "eng-eff" });
+    const { key, model } = (await e.row()).spec;
+    const { models } = await t.must("keys.models", { name: key });
+    const levels = effortsOf(models, model);
+    if (!levels.length) throw new Failed(`у ${model} в каталоге ${key} уровней нет`);
+    const level = process.env.SB2_EFFORT ?? levels.find((l) => l.model !== model)?.level ?? levels.at(-1).level;
+    const patch = effortPick(models, model, level);
+    if (!patch) throw new Failed(`у ${model} нет уровня ${level}: ${levels.map((l) => l.level).join(", ")}`);
+    await t.must("session.update", { to: e.callsign, patch });
+    await t.wait(`документ ${e.callsign}: ${short(patch)}`, async () => { const spec = (await e.row())?.spec ?? {}; return Object.entries(patch).every(([k, v]) => spec[k] === v); });
+    const reply = await e.turn(script(say("уровень-" + tag)));
+    if (reply.end.stop !== "done" || !said(String(reply.end.text), tag)) throw new Failed(`ход на уровне ${level}: ${short(reply.end)}`);
+    return `${model}: уровни ${levels.map((l) => l.level).join(", ")} · ${level} → ${short(patch)} · ход прошёл`;
   });
 
   /* ===== видео из файлов сообщения ===== */
