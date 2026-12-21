@@ -10,7 +10,8 @@ import type { Api } from "../client.ts";
 export const SessionState = z.enum(["starting", "idle", "busy", "waiting", "stopping", "stopped", "failed"]);
 export type SessionState = z.infer<typeof SessionState>;
 
-export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
+/** Усилие — уровень из каталога модели (Model.efforts): свой у каждой модели и харнеса; список уровней у флота не держится. */
+export const Effort = z.string().min(1);
 /** Режим разрешений: all — разрешено всё (по умолчанию), ask — спрашивать, plan — только план, edits — правки без вопросов, auto — решает классификатор Claude. */
 export const Mode = z.enum(["all", "ask", "plan", "edits", "auto"]);
 
@@ -56,7 +57,7 @@ export const SpecPatch = Spec.partial().omit({ name: true });
 export type SpecPatch = z.infer<typeof SpecPatch>;
 /** Правка документа запросом session.update: null — снять поле; одна форма на весь документ. */
 const drop = <T extends z.ZodType>(t: T) => t.nullable().optional();
-export const SpecEdit = SpecPatch.extend({ wing: drop(Callsign), parent: drop(Callsign), project: drop(z.string()), style: drop(z.string()), title: drop(z.string()), human: drop(Person) });
+export const SpecEdit = SpecPatch.extend({ wing: drop(Callsign), parent: drop(Callsign), project: drop(z.string()), style: drop(z.string()), title: drop(z.string()), effort: drop(Effort), human: drop(Person) });
 export type SpecEdit = z.infer<typeof SpecEdit>;
 
 /** Вопрос сессии человеку: живёт в строке сессии, пока не отвечен. */

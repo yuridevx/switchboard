@@ -15,11 +15,13 @@ export const MODELS = [{ id: "box-1", display_name: "Box 1", max_input_tokens: 2
 /** Маленькая модель: окно между размером сжатого разговора проверки (замер 16 дек.: около 4 тыс. токенов по счёту Claude Code) и
  *  разговором с длинным выводом команды (больше 15 тыс.): смена на неё идёт через сжатие, и сжатый разговор в окно влезает. */
 export const SMALL = { id: "box-small", display_name: "Box Small", max_input_tokens: 8000 };
-/** Каталог Claude: по модели на семейство, с окном. */
+/** Уровни усилия модели Claude, как их отдаёт каталог Anthropic (capabilities.effort): supported и каждый уровень со своим supported. */
+const effort = (...on) => ({ effort: { supported: on.length > 0, ...Object.fromEntries(["low", "medium", "high", "xhigh", "max"].map((k) => [k, { supported: on.includes(k) }])) } });
+/** Каталог Claude: по модели на семейство, с окном и уровнями усилия; у Haiku уровней нет, как у настоящей Haiku 4.5. */
 export const CLAUDE_MODELS = [
-  { id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5", max_input_tokens: 200_000 },
-  { id: "claude-sonnet-5-5", display_name: "Claude Sonnet 5.5", max_input_tokens: 500_000 },
-  { id: "claude-opus-5-5", display_name: "Claude Opus 5.5", max_input_tokens: 1_000_000 },
+  { id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5", max_input_tokens: 200_000, capabilities: effort() },
+  { id: "claude-sonnet-5-5", display_name: "Claude Sonnet 5.5", max_input_tokens: 500_000, capabilities: effort("low", "medium", "high", "max") },
+  { id: "claude-opus-5-5", display_name: "Claude Opus 5.5", max_input_tokens: 1_000_000, capabilities: effort("low", "medium", "high", "xhigh", "max") },
 ];
 const SEARCH = "ToolSearch";
 const U = "anthropic-ratelimit-unified";
@@ -202,6 +204,11 @@ const AGY_SERVICE = {
   loadCodeAssist: { currentTier: { id: "free-tier", name: "Antigravity" }, allowedTiers: [{ id: "free-tier", name: "Antigravity", isDefault: true }], cloudaicompanionProject: "aicode-consumers", gcpManaged: false, paidTier: { id: "g1-ultra-tier", name: "Google AI Ultra" } },
   fetchAvailableModels: {
     models: AGY_MODELS, defaultAgentModelId: "gemini-4-neon-high", agentModelSorts: [{ displayName: "Recommended", groups: [{ modelIds: Object.keys(AGY_MODELS) }] }],
+    // линии: уровень — модель «ключ линии-суффикс», как в настоящем каталоге (GroupedModelsEntry)
+    groupedModels: {
+      "gemini-4-neon": { displayName: "Gemini 4 Neon", supportedThinkingLevels: [{ thinkingSuffix: "low", thinkingDisplayName: "Low" }, { thinkingSuffix: "high", thinkingDisplayName: "High" }], defaultThinkingSuffix: "high" },
+      "claude-sonnet-5-5": { displayName: "Claude Sonnet 5.5", supportedThinkingLevels: [{ thinkingSuffix: "high", thinkingDisplayName: "High" }], defaultThinkingSuffix: "high" },
+    },
     commandModelIds: ["gemini-4-neon-low"], mqueryModelIds: ["gemini-4-neon-low"], webSearchModelIds: ["gemini-4-neon-low"], commitMessageModelIds: ["gemini-4-neon-low"],
   },
   fetchUserInfo: { userSettings: {}, regionCode: "US" },
@@ -263,7 +270,8 @@ function replyGemini(res, body) {
 /** Модели каталога подписки ChatGPT у двойника. */
 // имя — настоящей модели подписки: по нему Codex выбирает, как дать модели инструменты, — у gpt-6.3-astra это режим кода
 // вторая — с окном меньше разговора: на неё проверка переводит сессию через сжатие
-export const GPT_MODELS = [{ id: "gpt-6.3-astra", window: 272_000 }, { id: "gpt-6-luna", window: 8000 }];
+// уровни — как в файле моделей Codex: у gpt-6.3-astra семь, с ultra и persistent
+export const GPT_MODELS = [{ id: "gpt-6.3-astra", window: 272_000, efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] }, { id: "gpt-6-luna", window: 8000, efforts: ["low", "medium", "high"] }];
 const b64u = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
 /** Запросы подписки ChatGPT, как их шлют служба ключей (вход, каталог) и Codex через дверь посредника (вызовы модели — Responses API от
  *  корня бэкенда, служебные запросы); не её запрос — false. Аккаунт двойник узнаёт по токену: в нём refresh-токен входа. */
@@ -275,7 +283,7 @@ function chatgpt(req, res, url, raw, log) {
     // токен доступа вида JWT: срок и номер аккаунта — в утверждениях, как у OpenAI
     return json(200, { access_token: `${b64u({ alg: "RS256" })}.${b64u({ exp: Math.floor(Date.now() / 1000) + 10 * 86_400, "https://api.openai.com/auth": { chatgpt_account_id: refresh } })}.box`, refresh_token: refresh }), true;
   }
-  if (req.method === "GET" && url.pathname === "/codex-models.json") return json(200, { models: GPT_MODELS.map((m) => ({ slug: m.id, visibility: "list", context_window: m.window })) }), true;
+  if (req.method === "GET" && url.pathname === "/codex-models.json") return json(200, { models: GPT_MODELS.map((m) => ({ slug: m.id, visibility: "list", context_window: m.window, supported_reasoning_levels: m.efforts.map((effort) => ({ effort })) })) }), true;
   if (!url.pathname.startsWith("/backend-api/")) return false;
   if (req.method === "POST" && /\/responses$/.test(url.pathname)) {
     const body = JSON.parse(raw);

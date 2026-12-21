@@ -494,8 +494,38 @@ export const keysSet = request("keys.set", {
 });
 /** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; window — окно контекста, токены;
  *  protocol — каким API с ней говорить: что объявил о модели провайдер, иначе — вид ключа. */
-export const Model = z.object({ id: z.string(), name: z.string().optional(), window: z.number().optional(), protocol: Protocol.optional() });
+/** efforts — уровни усилия, которые модель берёт параметром, в порядке провайдера (Claude — capabilities.effort, Codex —
+ *  supported_reasoning_levels); нет — параметра усилия у модели нет. line — у Antigravity уровень — сама модель: строка — уровень level линии name,
+ *  соседи по линии — её остальные уровни; main — уровень линии по умолчанию (defaultThinkingSuffix каталога). */
+export const Model = z.object({ id: z.string(), name: z.string().optional(), window: z.number().optional(), protocol: Protocol.optional(),
+  efforts: z.array(z.string()).optional(), line: z.object({ name: z.string(), level: z.string(), main: z.boolean().optional() }).optional() });
 export type Model = z.infer<typeof Model>;
+/* Правило уровня усилия — одно для страницы и машины: какие уровни у модели, что пишется в документ при выборе уровня и что станет
+   с уровнем при смене модели. Списка уровней у флота нет: их называет каталог провайдера. */
+/** Уровни модели id в её каталоге: level — слово уровня, model — модель, на которой он идёт. У модели с параметром model — она сама
+ *  (уровень встаёт в effort документа); у линии Antigravity — соседняя строка линии (уровень — смена модели). Уровней нет — пустой список. */
+export function effortsOf(models: Model[], id: string): Array<{ level: string; model: string }> {
+  const m = models.find((x) => x.id === id);
+  if (!m) return [];
+  if (m.line) return models.filter((x) => x.line?.name === m.line!.name).map((x) => ({ level: x.line!.level, model: x.id }));
+  return (m.efforts ?? []).map((level) => ({ level, model: id }));
+}
+/** Что пишется в документ сессии на модели id при выборе уровня level: { effort } у модели с параметром, { model } соседа у линии.
+ *  Уровня у модели нет — undefined: отказ bad_effort со списком её уровней. */
+export function effortPick(models: Model[], id: string, level: string): { effort: string } | { model: string } | undefined {
+  const at = effortsOf(models, id).find((l) => l.level === level);
+  return !at ? undefined : at.model === id && !models.find((x) => x.id === id)!.line ? { effort: level } : { model: at.model };
+}
+/** Уровень при смене модели на to: was — уровень прежней модели (её effort или уровень её линии). Линия — модель того же уровня, нет такого —
+ *  уровня линии по умолчанию; модель с параметром — тот же уровень, если он у неё есть, иначе снят (effort: null). */
+export function effortCarry(models: Model[], to: string, was: string | undefined): { model: string; effort: string | null } {
+  const m = models.find((x) => x.id === to);
+  if (m?.line) {
+    const line = models.filter((x) => x.line?.name === m.line!.name);
+    return { model: (line.find((x) => x.line!.level === was) ?? line.find((x) => x.line!.main) ?? m).id, effort: null };
+  }
+  return { model: to, effort: was !== undefined && m?.efforts?.includes(was) ? was : null };
+}
 /** Каталог моделей провайдера: служба спрашивает провайдера на каждый запрос и копии не держит. name — имя ключа; claude — каталог Claude по токену любого аккаунта. */
 export const keysModels = request("keys.models", {
   owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt или gemini (модели аккаунтов Antigravity). В ответе точные имена моделей для документа сессии (key и model), окно контекста и протокол.", example: {"name":"claude"}, reads: true,
