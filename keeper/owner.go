@@ -229,9 +229,6 @@ func (h *held) why() string {
 	if x.OsStop {
 		s = "остановка ОС: " + s
 	}
-	if x.Word != "" {
-		s += " (" + x.Word + ")"
-	}
 	if x.Stderr != "" {
 		s += ": " + x.Stderr
 	}

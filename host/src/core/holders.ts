@@ -169,7 +169,7 @@ export class Hold extends EventEmitter {
       // обработанное прежним Host пришло снова: подтверждается, как только дошла единица с номером курсора, — раньше подтверждение гонялось бы с повтором
       if (was === "skip" && unit.seq === seen) this.ack(seen);
       // выход, который прежний Host уже сохранил, процесса не возвращает: сессия узнаёт о нём так же
-      if (exit) this.finish({ code: exit.code, signal: exit.signal, stderr: exit.stderr, ...(exit.os_stop ? { os_stop: true } : {}), ...(exit.word ? { word: exit.word } : {}), left: exit.left, seq: exit.seq });
+      if (exit) this.finish({ code: exit.code, signal: exit.signal, stderr: exit.stderr, ...(exit.os_stop ? { os_stop: true } : {}), left: exit.left, seq: exit.seq });
     });
     sock.on("data", (chunk: Buffer) => {
       try {

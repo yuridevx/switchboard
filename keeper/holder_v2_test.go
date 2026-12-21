@@ -355,7 +355,8 @@ func TestUnitOfFailedWriteGoesToNextOwnerInOrder(t *testing.T) {
 	}
 }
 
-// Хвост без перевода строки перед выходом — кусок; строка длиннее предела — процесс снят, выход со словом too_large.
+// Хвост без перевода строки перед выходом — кусок; строка длиннее предела хозяину не идёт и процесс не снимает: следующая строка
+// приходит, выход — обычный (Codex 21 дек.: сессию сняли за строку вывода больше 16 МиБ).
 func TestTailUnitAndTooLargeLine(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
@@ -374,11 +375,17 @@ func TestTailUnitAndTooLargeLine(t *testing.T) {
 		o.in++
 		putUnit(o.c, wire.WireHoldFrameInput, o.in, part)
 	}
-	out, exit = o.read("")
-	if exit == nil || exit.Word != "too_large" || exit.Signal == nil || out != "" {
-		t.Fatalf("строка длиннее предела: выход %+v, вывода %d байт", exit, len(out))
+	o.in++
+	putUnit(o.c, wire.WireHoldFrameInput, o.in, []byte("\nпосле\n"))
+	out, exit = o.read("после\n")
+	if exit != nil || out != "после\n" {
+		t.Fatalf("строка длиннее предела: выход %+v, вывод %q", exit, out)
 	}
-	gone(t, "процесс", big.Pid)
+	hold.WriteFrame(o.c, 'c', nil)
+	out, exit = o.read("")
+	if exit == nil || exit.Code == nil || *exit.Code != 0 || exit.Signal != nil || out != "" {
+		t.Fatalf("после длинной строки процесс вышел не сам: выход %+v, вывод %q", exit, out)
+	}
 }
 
 // Под тем же номером сессии встал новый держатель, пока прежний уходит: прежний свою запись не находит и запись нового не трогает.
