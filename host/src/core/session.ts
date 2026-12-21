@@ -1069,9 +1069,12 @@ export class Session {
 
   /** Правка режима и настроек живому процессу: false — вступит в силу только с новым процессом. */
   async tune(t: Tuning): Promise<boolean> {
-    const no = (Object.keys(t) as (keyof Tuning)[]).filter((k) => t[k] !== undefined).map((k) => this.engine.able.tunes[k]).filter((can) => can !== true);
+    // снятие (null) настройки, которой движок не держит, — не просьба к процессу: у него её и нет (уровень старой сессии agy)
+    const asked = Object.fromEntries(Object.entries(t).filter(([k, v]) => v !== undefined && !(v === null && this.engine.able.tunes[k as keyof Tuning] !== true))) as Tuning;
+    const no = (Object.keys(asked) as (keyof Tuning)[]).map((k) => this.engine.able.tunes[k]).filter((can) => can !== true);
     if (no.length) throw unable(no.join("; "));
-    return this.run ? this.run.wire.tune(t) : true;
+    if (!Object.keys(asked).length) return true;
+    return this.run ? this.run.wire.tune(asked) : true;
   }
 
   get live(): boolean {
