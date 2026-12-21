@@ -1052,6 +1052,17 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(seen.at(-1)).toEqual(["before", { tool: "run_command", kind: "command", input: { command: "ls -la" } }]);
   });
 
+  // чьё: факт прода 21 дек. — schedule у agy держит ход ACP весь срок, ввод сессии ждёт; таймеров у сессий нет (у Claude — CLAUDE_CODE_DISABLE_CRON)
+  it("таймер agy: вызов schedule — deny с причиной без точки модулей; остальные инструменты идут к точке before", async () => {
+    const { seen, hook } = await pointed({ before: () => undefined });
+    const answer = (await hook({ hookEventName: "PreToolUse", toolCall: { name: "schedule", args: { DurationSeconds: "2100", TimerCondition: "any", Prompt: "проверь" } } })) as { decision: string; reason: string };
+    expect(answer.decision).toBe("deny");
+    expect(answer.reason).toMatch(/таймеров у сессий флота нет/);
+    expect(seen).toEqual([]);
+    expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall })).toEqual({ decision: "allow" });
+    expect(seen).toHaveLength(1);
+  });
+
   // чьё: слово пользователя 2 дек. и эталон 25; факт опыта 2 дек. — Stop у agy: continuationActive — ход уже возвращали, «continue» с причиной возвращает ход
   it("конец хода: Stop — модулю «не возвращали» и последние слова хода; слова модуля — continue с ними; continuationActive — «возвращали»; слов нет — пустой ответ", async () => {
     let words: string | undefined = "тикет не сдан";

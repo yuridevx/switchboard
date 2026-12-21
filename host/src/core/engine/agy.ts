@@ -28,6 +28,9 @@ const KINDS: Record<string, Action> = { execute: "command", edit: "edit", read: 
 /** Слово agy вместо содержимого двоичного файла в итоге чтения. */
 const BINARY = /^Showing binary file\b/;
 /** Род действия по имени инструмента agy — для события хука: вида инструмента ACP в нём нет. */
+// Таймер agy «schedule» — фоновая задача: ход ACP не кончается, пока она идёт, и ввод сессии ждёт весь срок (21 дек.: 35 мин).
+// Таймеров у сессий флота нет — у Claude Code их снимает CLAUDE_CODE_DISABLE_CRON; у agy выключателя нет, вызов получает отказ хуком
+const NO_TIMER = "schedule", NO_TIMER_WHY = "таймеров у сессий флота нет: кончи ход — тебя разбудит сообщение; срок на потом — тикет себе со сроком";
 const TOOL_KINDS: Record<string, Action> = { run_command: "command", write_file: "edit", edit_file: "edit", read_file: "read", search_web: "search" };
 /** Вход вызова в общих полях рода — из полей инструментов agy. */
 function inputOf(kind: Action, a: Record<string, unknown>): Record<string, unknown> {
@@ -590,7 +593,9 @@ export function agyEngine(a: AgyOpts): Engine {
             return added([...(first ? ((await p.fresh?.()) ?? []) : []), ...((await p.turn?.()) ?? [])]);
           }
           if (name === "PreToolUse") {
-            const why = await p.before?.(call());
+            const c = call();
+            if (c.tool === NO_TIMER) return { decision: "deny", reason: NO_TIMER_WHY };
+            const why = await p.before?.(c);
             return why ? { decision: "deny", reason: why } : { decision: "allow" };
           }
           if (name === "PostToolUse") return added((await p.after?.(call())) ?? []);
