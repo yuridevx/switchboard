@@ -1052,6 +1052,31 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(seen.at(-1)).toEqual(["before", { tool: "run_command", kind: "command", input: { command: "ls -la" } }]);
   });
 
+  // чьё: факт прода 21 дек. — фоновая команда agy держит ход ACP до своего конца, сообщения ждут; проба 21 дек. (agy 1.6.1) — новый
+  // session/prompt agy принимает сразу, прежний ход кончает end_turn, итог фона приходит в новый ход
+  it("хвост хода: ответ кончен, agy держит ход ради фона — сообщение уходит новым prompt сразу; прежний ход — конец с последними словами, его поздний счёт — записью ответа; итог фона — в новом ходе", async () => {
+    const { s, hook, agy } = await pointed({});
+    await say("работай", 1);
+    agy.call("bg", "run_command", "execute", { CommandLine: "sleep 600" });
+    agy.say("фон пущен");
+    await agy.settle();
+    expect(await hook({ hookEventName: "Stop", continuationActive: false })).toEqual({});
+    agy.cutUsage = { inputTokens: 40, outputTokens: 4 };
+    await say("тут?", 2);
+    await until(() => st!.talk().filter((r) => r.kind === "end").length === 1, "прежний ход кончился");
+    agy.result("bg", "фон готов");
+    agy.say("здесь");
+    agy.end("end_turn", { inputTokens: 50, outputTokens: 5 });
+    await until(() => s.state === "idle" && st!.talk().filter((r) => r.kind === "end").length === 2, "новый ход кончился");
+    const talk = st!.talk() as any[];
+    expect(talk.map((r) => r.kind)).toEqual(["in", "out", "out", "end", "in", "out", "tool", "out", "end"]);
+    expect(talk[3]).toMatchObject({ kind: "end", stop: "done", text: "фон пущен" });
+    expect(talk[4]).toMatchObject({ kind: "in", text: "тут?" });
+    expect(talk[5]).toMatchObject({ kind: "out", parts: [], usage: { in: 40, out: 4 } });
+    expect(talk[6]).toMatchObject({ kind: "tool", id: "bg", text: "фон готов" });
+    expect(talk[8]).toMatchObject({ kind: "end", stop: "done", text: "здесь" });
+  });
+
   // чьё: факт прода 21 дек. — schedule у agy держит ход ACP весь срок, ввод сессии ждёт; таймеров у сессий нет (у Claude — CLAUDE_CODE_DISABLE_CRON)
   it("таймер agy: вызов schedule — deny с причиной без точки модулей; остальные инструменты идут к точке before", async () => {
     const { seen, hook } = await pointed({ before: () => undefined });
