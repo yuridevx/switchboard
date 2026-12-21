@@ -35,7 +35,7 @@ async function fleet(...more: Module[]): Promise<Stand> {
 }
 function answering(s: Stand): Stand {
   s.services.handlers["keys.list"] = () => ({ keys: [{ name: C1, protocol: "chatgpt", at: 1, tail: "tail" }] });
-  s.services.handlers["keys.models"] = () => ({ models: [{ id: GPT, window: 258_400 }] });
+  s.services.handlers["keys.models"] = () => ({ models: [{ id: GPT, window: 258_400, efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] }] });
   return s;
 }
 /** Подмена Host: прежний останавливается, процессы у держателей живут; новый Host на той же папке и тех же держателях подключается к ним. */

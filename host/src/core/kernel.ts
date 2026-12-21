@@ -802,15 +802,16 @@ export class Kernel {
   }
 
   /** Ключи документа проверяют их хозяева: негодное значение — отказ словом хозяина. */
-  async checkSpec(patch: Record<string, unknown>, s: Session | null): Promise<void> {
+  /** dropped — ключи, которые правка снимает (null): документ проверки — уже без них, и хозяева видят их среди изменённых. */
+  async checkSpec(patch: Record<string, unknown>, s: Session | null, dropped: string[] = []): Promise<void> {
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;
       const owner = this.specOwners.get(key);
       if (!owner) throw new Refusal("bad_spec", `ключ ${key}: хозяина нет на этой машине`);
       await this.bounded(owner, `spec.${key}`, () => owner.spec![key]!(value, s ? s.facade(owner) : null));
     }
-    const whole = { ...s?.rec.spec, ...patch } as Spec;
-    const keys = Object.keys(patch).filter((key) => patch[key] !== undefined);
+    const whole = Object.fromEntries(Object.entries({ ...s?.rec.spec, ...patch }).filter(([key]) => !dropped.includes(key))) as Spec;
+    const keys = [...Object.keys(patch).filter((key) => patch[key] !== undefined), ...dropped];
     for (const m of this.mods) if (m.doc) await this.bounded(m, "doc", () => m.doc!(whole, keys));
   }
 

@@ -186,14 +186,19 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
     const j = JSON.parse(text) as { models?: Record<string, AgyModel>; agentModelSorts?: Array<{ groups?: Array<{ modelIds?: string[] }> }>; groupedModels?: Record<string, AgyLine> };
     const ids = j.agentModelSorts?.[0]?.groups?.flatMap((g) => g.modelIds ?? []);
     if (!ids?.length || !j.models) return { status: res.status, why: "в ответе Antigravity нет списка моделей агента" };
-    return {
-      models: ids.filter((id) => j.models![id]).map((id) => {
-        const m = j.models![id]!;
-        const line = lineOf(j.groupedModels ?? {}, id);
-        if (!line && j.groupedModels) ctx.log.info("agy.unlined", { module: NAME, model: id, why: `модель ${id} каталога Antigravity не совпала ни с одной линией — уровней у неё нет` });
-        return { id, ...(m.displayName ? { name: m.displayName } : {}), ...(m.maxTokens ? { window: m.maxTokens } : {}), protocol: GEMINI, ...(line ? { line } : {}) };
-      }),
-    };
+    const models = ids.filter((id) => j.models![id]).map((id): Model => {
+      const m = j.models![id]!;
+      const line = lineOf(j.groupedModels ?? {}, id);
+      return { id, ...(m.displayName ? { name: m.displayName } : {}), ...(m.maxTokens ? { window: m.maxTokens } : {}), protocol: GEMINI, ...(line ? { line } : {}) };
+    });
+    // уровень линии, чьей модели «ключ-суффикс» нет в списке агента, — строка журнала; модели вне линий (оркестраторы) законны и без строки
+    for (const [key, l] of Object.entries(j.groupedModels ?? {})) {
+      for (const t of l.supportedThinkingLevels ?? []) {
+        const id = `${key}-${t.thinkingSuffix}`;
+        if (!models.some((m) => m.id === id)) ctx.log.info("agy.unlined", { module: NAME, model: id, why: `уровень ${t.thinkingSuffix} линии ${l.displayName ?? key}: модели ${id} в списке Antigravity нет` });
+      }
+    }
+    return { models };
   } catch {
     return { status: res.status, why: "ответ Antigravity — не JSON" };
   }
