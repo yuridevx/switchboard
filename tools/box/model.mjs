@@ -141,13 +141,15 @@ function fromResponses(body) {
     : []);
   // слова машины модели — поле instructions и сообщения роли developer (так добавку к промпту несёт Codex)
   const system = [body.instructions ?? "", ...(body.input ?? []).filter((it) => it.type === "message" && (it.role === "developer" || it.role === "system")).map((it) => said(it.content))].filter(Boolean).join("\n");
-  return { model: body.model, ...(system ? { system } : {}), messages, tools: coded(body) ? [{ name: "exec" }] : (body.tools ?? []).filter((t) => t.type === "function").map((t) => ({ name: t.name })) };
+  return { model: body.model, ...(system ? { system } : {}), messages, tools: coded(body) ? [{ name: "exec" }] : (body.tools ?? []).filter((t) => t.type === "function" || t.type === "custom").map((t) => ({ name: t.name })) };
 }
 
 /** Режим кода Codex: у моделей с ним (gpt-6.3-astra) инструменты приходят не полем tools, а элементом additional_tools, и модель зовёт
  *  один инструмент свободной формы exec — JavaScript, где вложенные инструменты лежат на объекте tools. Шаг сценария двойник несёт первой
  *  строкой-пометкой сценария и исполняет вызовом вложенного инструмента; вход заплатки — текст, остальных — поля. */
 const coded = (body) => (body.input ?? []).some((it) => it.type === "additional_tools");
+/** Инструмент name объявлен свободной формы (type custom). */
+const custom = (body, name) => (body.tools ?? []).some((t) => t.type === "custom" && t.name === name);
 const STEP_MARK = "// шаг ";
 const script = (b) => `${STEP_MARK}${JSON.stringify({ name: b.name, input: b.input })}\nconst r = await tools.${b.name}(${JSON.stringify(b.name === "apply_patch" ? String(b.input.input ?? "") : b.input)});\ntext(typeof r === "string" ? r : JSON.stringify(r));`;
 /** Шаг сценария из вызова exec, который двойник сам и написал; чужой код — вызов exec как есть. */
@@ -175,6 +177,8 @@ function replyResponses(res, body) {
   }
   const item = b.type === "text" ? { type: "message", role: "assistant", content: [{ type: "output_text", text: b.text }] }
     : coded(body) ? { type: "custom_tool_call", call_id: b.id, name: "exec", input: script(b) }
+    // инструмент свободной формы (apply_patch у моделей без режима кода) зовут его же формой: вход — текст, не поля
+    : custom(body, b.name) ? { type: "custom_tool_call", call_id: b.id, name: b.name, input: String(b.input?.input ?? "") }
     : { type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input) };
   ev("response.output_item.added", { output_index: 0, item: b.type === "text" ? { ...item, content: [] } : item.type === "function_call" ? { ...item, arguments: "" } : item });
   if (b.type === "text") ev("response.output_text.delta", { output_index: 0, delta: b.text });
@@ -271,7 +275,9 @@ function replyGemini(res, body) {
 // имя — настоящей модели подписки: по нему Codex выбирает, как дать модели инструменты, — у gpt-6.3-astra это режим кода
 // вторая — с окном меньше разговора: на неё проверка переводит сессию через сжатие
 // уровни — как в файле моделей Codex: у gpt-6.3-astra семь, с ultra и persistent
-export const GPT_MODELS = [{ id: "gpt-6.3-astra", window: 272_000, efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] }, { id: "gpt-6-luna", window: 8000, efforts: ["low", "medium", "high"] }];
+export const GPT_MODELS = [{ id: "gpt-6.3-astra", window: 272_000, efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] }, { id: "gpt-6-luna", window: 8000, efforts: ["low", "medium", "high"] },
+  // модель вне списка пишущих память, с полным окном: на ней шаг «запрет перед инструментом» у Codex
+  { id: "gpt-5.5", window: 272_000, efforts: ["low", "medium", "high", "xhigh"] }];
 const b64u = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
 /** Запросы подписки ChatGPT, как их шлют служба ключей (вход, каталог) и Codex через дверь посредника (вызовы модели — Responses API от
  *  корня бэкенда, служебные запросы); не её запрос — false. Аккаунт двойник узнаёт по токену: в нём refresh-токен входа. */
