@@ -10,7 +10,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { useLocal } from "../lib/local.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { AfterTurn, confirmDanger, EffortBars, EFFORTS, Failed, Lamp, MODES, STATE_WORD, unableProps, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
+import { AfterTurn, confirmDanger, EffortBars, effortWord, Failed, Lamp, MODES, STATE_WORD, unableProps, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
 import { day, hhmm, kilo } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
@@ -19,7 +19,7 @@ import { Asides, Running } from "./Dock.tsx";
 import { patchDoc } from "./doc.ts";
 import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx";
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
-import { ModelPicker, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
+import { ModelPicker, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, leftAt, talkHref } from "./addr.ts";
 import { type Anchor, stuckAfter, hold, mark, wantsOlder } from "./anchor.ts";
@@ -55,7 +55,10 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
   const mode = (s.spec.mode ?? "all") as keyof typeof MODE_ICON;
   const modeWord = MODES.find(([m]) => m === mode)![1];
   const ModeIcon = MODE_ICON[mode];
-  const effort = EFFORTS.findIndex(([e]) => e === s.spec.effort) + 1;
+  // уровни модели сессии: параметром (Claude, Codex) или моделями одной линии (Antigravity); уровней нет — значения «Усилие» нет
+  const levels = useEfforts(s.spec.key, s.spec.model);
+  const byModel = levels.some((l) => l.model !== s.spec.model);
+  const effort = levels.findIndex((l) => (byModel ? l.model === s.spec.model : l.level === s.spec.effort)) + 1;
   const piecesWord = picked.length ? picked.map(d.title).join(" + ") : "нет";
   // теги проекта у сессии: только те, что есть в словаре устава
   const tags = (s.spec.tags ?? []).filter((x) => d.tags.some((t) => t.name === x));
@@ -69,9 +72,10 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
       <ModelPicker value={s.spec} loud={!!s.answers} ask={ask} onPick={(o) => pickModel(s, o)}
         title={s.answers ? `Модель: выбрана ${offerWord(s.spec.model)}, отвечает ${offerWord(s.answers)}` : `Модель: ${offerWord(s.spec.model)}`}
         face={<><ModelFace s={s} /><AfterTurn on={d.later.includes("model") || d.later.includes("key")} brief /></>} />
-      <Chip label="Усилие" word={effort ? EFFORTS[effort - 1]![1] : "как у модели"} value={s.spec.effort} options={d.efforts} later={d.later.includes("effort")} onPick={(e) => patchDoc(s, { effort: e as never })}
-        face={<EffortBars level={effort} />}
-        item={(v) => <span className="menu-face"><EffortBars level={EFFORTS.findIndex(([e]) => e === v) + 1} />{EFFORTS.find(([e]) => e === v)![1]}</span>} />
+      {levels.length > 0 && <Chip label="Усилие" word={effort ? effortWord(levels[effort - 1]!.level) : "как у модели"} value={effort ? levels[effort - 1]!.level : undefined} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
+        later={d.later.includes("effort") || (byModel && d.later.includes("model"))} onPick={(v) => { const l = levels.find((x) => x.level === v)!; void patchDoc(s, l.model !== s.spec.model ? { model: l.model } : { effort: v }); }}
+        face={<EffortBars level={effort} of={levels.length} />}
+        item={(v) => <span className="menu-face"><EffortBars level={levels.findIndex((l) => l.level === v) + 1} of={levels.length} />{effortWord(v)}</span>} />}
       <button type="button" className="docval" aria-label="Кусочки" title={`Кусочки: ${piecesWord}`} onClick={() => setPiecesOpen(true)}>
         <IconPuzzle size={15} />{picked.length > 0 && <><span className="w word">{piecesWord}</span><span className="n">{picked.length}</span></>}<AfterTurn on={d.later.includes("pieces")} brief />
       </button>

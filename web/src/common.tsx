@@ -13,22 +13,26 @@ import { openStep } from "./shell/Page.tsx";
 import { machineOfCall, useFleet } from "./store/fleet.ts";
 
 export const STATE_WORD: Record<SessionState, string> = { starting: "запускается", idle: "свободна", busy: "работает", waiting: "ждёт вас", stopping: "останавливается", stopped: "остановлена", failed: "сбой" };
-export const EFFORTS = [["low", "низкое"], ["medium", "среднее"], ["high", "высокое"], ["xhigh", "очень высокое"], ["max", "предельное"]] as const;
-/** Усилие ступеньками: сколько закрашено — такое усилие; ни одной — как у модели. Ступенек столько, сколько усилий бывает. */
-export function EffortBars({ level }: { level: number }) {
-  const w = EFFORTS.length * 4 - 1;
+/** Слова уровней усилия. Какие уровни есть у модели, говорит её каталог (effortsOf); незнакомый уровень — словом провайдера. */
+const EFFORT_WORD: Record<string, string> = { minimal: "минимальное", low: "низкое", medium: "среднее", high: "высокое", xhigh: "очень высокое", max: "предельное", ultra: "ультра", persistent: "непрерывное" };
+export const effortWord = (level: string) => EFFORT_WORD[level] ?? level;
+/** Усилие ступеньками: ступенек — сколько уровней у модели, закрашено — до выбранного; ни одной — как у модели. */
+export function EffortBars({ level, of }: { level: number; of: number }) {
+  const w = of * 4 - 1;
   return (
     <svg className="effort" width={w} height="12" viewBox={`0 0 ${w} 12`} aria-hidden="true">
-      {EFFORTS.map((_, i) => <rect key={i} x={i * 4} y={9 - i * 2} width="3" height={3 + i * 2} rx="1" className={i < level ? "on" : undefined} />)}
+      {Array.from({ length: of }, (_, i) => <rect key={i} x={i * 4} y={11 - Math.round(((i + 1) * 11) / of)} width="3" height={Math.round(((i + 1) * 11) / of)} rx="1" className={i < level ? "on" : undefined} />)}
     </svg>
   );
 }
+/** Уровни субагента Claude Code — уровни SDK (EffortLevel): субагент называет свой во входе вызова. */
+const AGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** Усилие субагента — теми же ступеньками, что у сессии: только когда сессия назвала его во входе вызова (effort). Не названо или
  *  значение незнакомо — ничего: ни прочерка, ни серых ступенек. */
 export function AgentEffort({ effort }: { effort: unknown }) {
-  const at = EFFORTS.findIndex(([e]) => e === effort);
+  const at = AGENT_EFFORTS.indexOf(String(effort));
   if (at < 0) return null;
-  return <span className="effortmark" role="img" aria-label={`усилие ${EFFORTS[at]![1]}`} title={`усилие ${EFFORTS[at]![1]}`}><EffortBars level={at + 1} /></span>;
+  return <span className="effortmark" role="img" aria-label={`усилие ${effortWord(AGENT_EFFORTS[at]!)}`} title={`усилие ${effortWord(AGENT_EFFORTS[at]!)}`}><EffortBars level={at + 1} of={AGENT_EFFORTS.length} /></span>;
 }
 export const MODES = [["all", "разрешено всё"], ["ask", "спрашивать"], ["plan", "только план"], ["edits", "правки без вопросов"], ["auto", "решает Claude"]] as const;
 export const MODELS = [["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-5", "Opus 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"]] as const;

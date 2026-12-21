@@ -494,8 +494,21 @@ export const keysSet = request("keys.set", {
 });
 /** Модель каталога провайдера, как её отдал сам провайдер: id — точное имя для документа сессии; window — окно контекста, токены;
  *  protocol — каким API с ней говорить: что объявил о модели провайдер, иначе — вид ключа. */
-export const Model = z.object({ id: z.string(), name: z.string().optional(), window: z.number().optional(), protocol: Protocol.optional() });
+/** Модель каталога. efforts — уровни усилия, которые модель берёт параметром, в порядке провайдера (Claude — capabilities.effort,
+ *  Codex — supported_reasoning_levels); нет — параметра усилия у модели нет. line — у Antigravity уровень — сама модель: строка — уровень level
+ *  линии name, соседи по линии — её остальные уровни. */
+export const Model = z.object({ id: z.string(), name: z.string().optional(), window: z.number().optional(), protocol: Protocol.optional(),
+  efforts: z.array(z.string()).optional(), line: z.object({ name: z.string(), level: z.string() }).optional() });
 export type Model = z.infer<typeof Model>;
+/** Уровни усилия модели id в её каталоге — одно правило для страницы и Host: level — слово уровня, model — модель, на которой он идёт.
+ *  У модели с параметром усилия model — она сама (уровень встаёт в effort документа); у линии Antigravity — соседняя строка (уровень — смена модели).
+ *  Уровней нет — пустой список: усилие этой модели не задаётся. */
+export function effortsOf(models: Model[], id: string): Array<{ level: string; model: string }> {
+  const m = models.find((x) => x.id === id);
+  if (!m) return [];
+  if (m.line) return models.filter((x) => x.line?.name === m.line!.name).map((x) => ({ level: x.line!.level, model: x.id }));
+  return (m.efforts ?? []).map((level) => ({ level, model: id }));
+}
 /** Каталог моделей провайдера: служба спрашивает провайдера на каждый запрос и копии не держит. name — имя ключа; claude — каталог Claude по токену любого аккаунта. */
 export const keysModels = request("keys.models", {
   owner: "keys", target: "service", tool: "Каталог моделей провайдера: name — имя ключа флота либо вид аккаунтов: claude, chatgpt или gemini (модели аккаунтов Antigravity). В ответе точные имена моделей для документа сессии (key и model), окно контекста и протокол.", example: {"name":"claude"}, reads: true,

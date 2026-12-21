@@ -5,8 +5,8 @@ import { Badge, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Te
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { act, sayError } from "../api.ts";
-import { EFFORTS, MODES, useCall, useMyPrefs } from "../common.tsx";
-import { ModelPicker, offerId, PINS, useOffers, type Offer } from "../lib/ModelPicker.tsx";
+import { effortWord, MODES, useCall, useMyPrefs } from "../common.tsx";
+import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 import { RoutePage } from "./Page.tsx";
 import { useFleet } from "../store/fleet.ts";
@@ -124,6 +124,10 @@ export function NewForm() {
   const finalName = name || freeName(nameOf(cwd), machine, sessions);
   // модель обязательна: провайдер и точное имя из каталога; значения «по умолчанию» нет
   const model = chosen ?? modelFor(offers, sessions, machine, (prefs.values[PINS] as string[] | undefined) ?? []);
+  // уровни выбранной модели: параметром — в effort документа; у линии Antigravity уровень — модель линии. Уровня нет у новой модели — не идёт
+  const levels = useEfforts(model?.key, model?.model);
+  const byModel = levels.some((l) => l.model !== model?.model);
+  const given_effort = !byModel && effort && levels.some((l) => l.level === effort) ? effort : null;
   // теги — из словаря устава выбранного проекта: у другого проекта свои
   const dict = useTags(project || undefined), tagged = tags.filter((x) => dict.some((t) => t.name === x));
   const start = async () => {
@@ -131,7 +135,7 @@ export function NewForm() {
     setBusy(true);
     const r = await act(sessionOpen, {
       to: "@" + machine,
-      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(effort ? { effort: effort as never } : {}), mode: mode as never, pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}), ...(project ? { project } : {}) },
+      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(given_effort ? { effort: given_effort } : {}), mode: mode as never, pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}), ...(project ? { project } : {}) },
       ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), ...(pair ? { pair: true } : {}), ...(number ? { number: true } : {}),
     });
     setBusy(false);
@@ -190,7 +194,9 @@ export function NewForm() {
       <SimpleGrid cols={{ base: 1, xs: 2, md: 3 }} spacing="sm">
         <ModelPicker field value={model ? { key: model.key, model: model.model } : undefined} onPick={setChosen}
           face={model ? <span>{model.label}{model.key !== CLAUDE ? <span className="mp-on"> · {model.key}</span> : null}</span> : <span className="muted">выберите модель</span>} />
-        <Select label="Усилие" placeholder={from("effortLevel", "как у модели")} clearable data={EFFORTS.map(([value, label]) => ({ value, label }))} value={effort} onChange={setEffort} />
+        {levels.length > 0 && <Select label="Усилие" placeholder={byModel ? undefined : from("effortLevel", "как у модели")} clearable={!byModel} allowDeselect={!byModel} data={levels.map((l) => ({ value: l.level, label: effortWord(l.level) }))}
+          value={byModel ? (levels.find((l) => l.model === model?.model)?.level ?? null) : given_effort}
+          onChange={(v) => { const l = levels.find((x) => x.level === v); if (byModel && l) setChosen(offers.find((o) => o.key === model!.key && o.model === l.model) ?? null); else setEffort(v); }} />}
         <Select label="Режим" data={MODES.map(([value, label]) => ({ value, label }))} value={mode} onChange={(v) => v && setMode(v)} allowDeselect={false} />
         <Select label="Проект" placeholder="без проекта" clearable data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={setProject} />
         <TextInput label="Стиль ответа" placeholder={from("outputStyle", "обычный")} value={style} onChange={(e) => setStyle(e.currentTarget.value)} />

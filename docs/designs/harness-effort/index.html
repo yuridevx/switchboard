@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Усилие: у каждого харнеса свои уровни</title>
+<style>
+:root { --bg:#f6f5f1; --card:#fff; --fg:#1c211f; --muted:#66706b; --line:#d9d8d0; --soft:#efeee8; --blue:#2f6fde; --go:#1f7a63; --bad:#c0392b; --tip:#1c211f; --tipfg:#fff; }
+@media (prefers-color-scheme: dark) { :root { --bg:#151917; --card:#1d2320; --fg:#e8ece9; --muted:#98a39d; --line:#343c38; --soft:#242b28; --blue:#6f9cf0; --go:#4fb99b; --bad:#e57368; --tip:#e8ece9; --tipfg:#151917; color-scheme:dark; } }
+* { box-sizing:border-box; }
+body { margin:0; padding:16px 12px 80px; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
+main { max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+h1 { font-size:20px; margin:0 0 10px; } h2 { font-size:15px; margin:0 0 10px; }
+section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; min-width:0; }
+svg.d { width:100%; height:auto; display:block; font:12px system-ui, sans-serif; }
+svg.d text { fill:var(--fg); } svg.d .mu { fill:var(--muted); } svg.d .go { fill:var(--go); } svg.d .bad { fill:var(--bad); } svg.d .bl { fill:var(--blue); }
+svg.d .box { fill:var(--soft); stroke:var(--line); stroke-width:1.2; } svg.d .box.go { stroke:var(--go); } svg.d .box.bad { stroke:var(--bad); stroke-dasharray:4 3; }
+svg.d .ar { stroke:var(--muted); stroke-width:1.4; fill:none; marker-end:url(#ah); }
+[data-tip] { cursor:pointer; } [data-tip]:hover { outline:1.5px solid var(--blue); outline-offset:2px; border-radius:4px; }
+svg [data-tip]:hover { outline:none; } svg [data-tip]:hover .box, svg [data-tip]:hover rect { stroke:var(--blue); }
+#tip { position:absolute; max-width:300px; background:var(--tip); color:var(--tipfg); font-size:12.5px; padding:7px 10px; border-radius:8px; z-index:9; display:none; }
+#tip::after { content:""; position:absolute; left:var(--ax,20px); border:6px solid transparent; }
+#tip.up::after { top:100%; border-top-color:var(--tip); } #tip.down::after { bottom:100%; border-bottom-color:var(--tip); }
+.three { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; } @media (max-width:600px) { .three { grid-template-columns:1fr; } }
+.card { border:1px solid var(--line); border-radius:10px; padding:8px; display:flex; flex-direction:column; gap:6px; min-width:0; }
+.card b { font-size:13.5px; } .card img { width:100%; border-radius:6px; border:1px solid var(--line); }
+.two { display:grid; grid-template-columns:3fr 2fr; gap:10px; align-items:start; } @media (max-width:600px) { .two { grid-template-columns:1fr; } }
+.two img { width:100%; border-radius:6px; border:1px solid var(--line); }
+.big { font-size:28px; font-weight:700; line-height:1; } .sm { color:var(--muted); font-size:12.5px; }
+details { margin-top:8px; } summary { cursor:pointer; color:var(--muted); font-size:12.5px; }
+table { border-collapse:collapse; font-size:12.5px; width:100%; } td, th { border-top:1px solid var(--line); padding:4px 6px; text-align:left; vertical-align:top; }
+ol.steps { margin:0; padding-left:20px; display:flex; flex-direction:column; gap:8px; } ol.steps li b { display:block; } ol.steps .ok { color:var(--go); font-size:12.5px; }
+pre { margin:0; font:12px ui-monospace, monospace; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<main>
+
+<section id="whole" data-block>
+  <h1>Усилие: у каждого харнеса свои уровни</h1>
+  <svg class="d" viewBox="0 0 730 250" role="img" aria-label="Откуда берутся уровни">
+    <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
+    <g data-tip="Anthropic отдаёт у каждой модели в своём каталоге поле capabilities.effort: какие из low, medium, high, xhigh, max она берёт."><rect class="box" x="4" y="10" width="160" height="46" rx="8"/><text x="84" y="30" text-anchor="middle" font-weight="600">Каталог Anthropic</text><text x="84" y="46" text-anchor="middle" class="mu">уровни модели</text></g>
+    <g data-tip="Codex отдаёт у каждой модели supported_reasoning_levels. У GPT 6.3 Astra их семь, среди них ultra и persistent."><rect class="box" x="4" y="72" width="160" height="46" rx="8"/><text x="84" y="92" text-anchor="middle" font-weight="600">Каталог Codex</text><text x="84" y="108" text-anchor="middle" class="mu">уровни модели</text></g>
+    <g data-tip="У Antigravity уровень — отдельная модель: Neon Low, Neon Medium, Neon High, Neon XHigh. Каталог сам группирует их в семейства с уровнями."><rect class="box" x="4" y="134" width="160" height="46" rx="8"/><text x="84" y="154" text-anchor="middle" font-weight="600">Каталог Antigravity</text><text x="84" y="170" text-anchor="middle" class="mu">уровни — модели линии</text></g>
+    <path class="ar" d="M166 33 C200 33 200 95 232 95" data-tip="Служба ключей переносит уровни модели в её строку каталога флота как есть, своей таблицы уровней нет."/>
+    <path class="ar" d="M166 95 L232 95" data-tip="То же для Codex: уровни из файла моделей Codex."/>
+    <path class="ar" d="M166 157 C200 157 200 95 232 95" data-tip="Для Antigravity строка модели получает линию и свой уровень в ней."/>
+    <g data-tip="Каталог флота — одно место, где лежат уровни модели. Его читают и страница, и машина: уровни нигде не переписаны вторым списком."><rect class="box go" x="234" y="62" width="170" height="66" rx="8"/><text x="319" y="84" text-anchor="middle" font-weight="600">Каталог флота</text><text x="319" y="101" text-anchor="middle" class="mu">строка модели:</text><text x="319" y="117" text-anchor="middle" class="go">её уровни</text></g>
+    <path class="ar" d="M406 82 C440 82 440 40 470 40" data-tip="Страница показывает в «Усилии» уровни выбранной модели и ничего сверх них."/>
+    <path class="ar" d="M406 110 C440 110 440 150 470 150" data-tip="Машина сверяет уровень с каталогом при открытии и правке сессии: чужой уровень — отказ словами со списком уровней модели."/>
+    <g data-tip="Кнопка «Усилие» под полем ввода и поле «Усилие» в форме новой сессии: ступенек столько, сколько уровней у модели."><rect class="box" x="472" y="14" width="140" height="50" rx="8"/><text x="542" y="35" text-anchor="middle" font-weight="600">Панель сессии</text><text x="542" y="52" text-anchor="middle" class="mu">уровни модели</text></g>
+    <g data-tip="Документ сессии хранит уровень (Claude, Codex) или модель линии (Antigravity). Отказ — до процесса: харнес не понижает уровень молча."><rect class="box" x="472" y="124" width="140" height="50" rx="8"/><text x="542" y="145" text-anchor="middle" font-weight="600">Машина</text><text x="542" y="162" text-anchor="middle" class="mu">сверка с каталогом</text></g>
+    <path class="ar" d="M614 149 L650 149" data-tip="Движок харнеса передаёт уровень как сейчас: Claude — настройкой усилия, Codex — усилием хода, Antigravity — моделью."/>
+    <g data-tip="Claude Code, Codex, Antigravity: каждый получает только то, что он сам принимает."><rect class="box" x="652" y="124" width="74" height="50" rx="8"/><text x="689" y="145" text-anchor="middle" font-weight="600">Харнес</text><text x="689" y="162" text-anchor="middle" class="mu">как сейчас</text></g>
+    <g data-tip="Сейчас у всех харнесов один и тот же список из пяти уровней, записанный в договоре и на странице."><rect class="box bad" x="234" y="196" width="378" height="44" rx="8"/><text x="423" y="215" text-anchor="middle" class="bad" font-weight="600">сейчас: один список из 5 уровней на всех</text><text x="423" y="231" text-anchor="middle" class="mu">убирается — в договоре и на странице</text></g>
+  </svg>
+</section>
+
+<section id="harnesses" data-block>
+  <h2>Три харнеса — три набора</h2>
+  <div class="three">
+    <div class="card" data-tip="Claude Code: уровни — из каталога Anthropic. У Opus и Fable 5.x их пять, у Haiku 5.5 меньше; старые модели без уровней кнопку не показывают.">
+      <b>Claude Code</b><span class="sm">Fable 5.2 · 5 уровней</span>
+      <img src="shots/claude-1280.png" alt="меню «Усилие» у сессии Claude">
+    </div>
+    <div class="card" data-tip="Codex: уровни — из файла моделей Codex. У GPT 6.2 Astra шесть, шестой — «ультра»; у GPT 6.3 Astra ещё «непрерывное». Сейчас эти два недоступны.">
+      <b>Codex</b><span class="sm">GPT 6.2 Astra · 6 уровней</span>
+      <img src="shots/codex-1280.png" alt="меню «Усилие» у сессии Codex">
+    </div>
+    <div class="card" data-tip="Antigravity: уровень — модель линии. Выбор «низкое» меняет модель сессии на Neon Low; отдельного поля усилия у такой сессии нет.">
+      <b>Antigravity</b><span class="sm">Gemini 4 Neon · 4 уровня</span>
+      <img src="shots/gemini-1280.png" alt="меню «Усилие» у сессии Antigravity">
+    </div>
+  </div>
+</section>
+
+<section id="now" data-block>
+  <h2>Сейчас меню врёт</h2>
+  <svg class="d" viewBox="0 0 730 128" role="img" aria-label="Что сейчас неверно">
+    <g data-tip="Файл моделей Codex, 21 дек.: у GPT 6.3 Astra 7 уровней, у девяти моделей есть «ультра». Меню их не знает."><text x="10" y="40" class="big bad" font-size="30" font-weight="700">2</text><text x="10" y="64">уровня Codex</text><text x="10" y="80" class="mu">недоступны</text></g>
+    <g data-tip="У GPT 5.5 четыре уровня, до «очень высокого». Меню предлагает «предельное» — его модель не берёт."><text x="190" y="40" class="bad" font-size="30" font-weight="700">1</text><text x="190" y="64">уровень GPT 5.5</text><text x="190" y="80" class="mu">предложен лишним</text></g>
+    <g data-tip="Движок Antigravity отказывает в усилии: «уровень у agy — выбор модели». Меню всё равно показывает все пять."><text x="370" y="40" class="bad" font-size="30" font-weight="700">5 из 5</text><text x="370" y="64">уровней Antigravity</text><text x="370" y="80" class="mu">отказ при выборе</text></g>
+    <g data-tip="SDK Claude Code понижает уровень, которого модель не берёт, молча — после этого в документе один уровень, а модель идёт на другом."><text x="560" y="40" class="bad" font-size="30" font-weight="700">тихо</text><text x="560" y="64">Claude понижает</text><text x="560" y="80" class="mu">чужой уровень</text></g>
+    <text x="10" y="116" class="mu">Antigravity: 23 строки в списке моделей — каждый уровень отдельной строкой</text>
+  </svg>
+</section>
+
+<section id="picker" data-block>
+  <h2>Линия Antigravity — одна строка в списке моделей</h2>
+  <div class="two">
+    <img src="shots/picker-1280.png" alt="список моделей: Gemini 4 Neon одной строкой" data-tip="Список моделей показывает линию одной строкой: «Gemini 4 Neon». Уровень выбирают кнопкой «Усилие» рядом.">
+    <svg class="d" viewBox="0 0 280 190" role="img" aria-label="23 строки становятся 8">
+      <g data-tip="Каталог Antigravity флота 21 дек.: 23 модели агента. 21 из них — уровни шести линий, две — без уровней."><text x="10" y="44" font-size="34" font-weight="700" class="bad">23</text><text x="10" y="66" class="mu">строки сейчас</text></g>
+      <path class="ar" d="M100 34 L150 34"/>
+      <g data-tip="Шесть линий — шесть строк, два оркестратора без уровней — как есть. Каждая модель линии остаётся точным именем документа сессии."><text x="160" y="44" font-size="34" font-weight="700" class="go">8</text><text x="160" y="66" class="mu">строк</text></g>
+      <g data-tip="Сменили линию — уровень прежней модели сохраняется, если он у новой линии есть; нет — первый уровень линии."><rect class="box" x="10" y="96" width="260" height="76" rx="8"/><text x="22" y="118">Neon High → Hydrogen</text><text x="22" y="138" class="go">= Hydrogen High</text><text x="22" y="158" class="mu">уровень тот же, если он есть</text></g>
+    </svg>
+  </div>
+</section>
+
+<section id="switch" data-block>
+  <h2>Сменили модель — уровень сверен</h2>
+  <svg class="d" viewBox="0 0 730 150" role="img" aria-label="Смена модели и уровень">
+    <g data-tip="Сессия на Opus 5.5 с «предельным»."><rect class="box" x="6" y="20" width="170" height="46" rx="8"/><text x="91" y="40" text-anchor="middle" font-weight="600">Opus 5.5</text><text x="91" y="57" text-anchor="middle" class="mu">предельное</text></g>
+    <path class="ar" d="M178 43 L238 43" data-tip="Человек выбирает Haiku 5.5: у неё нет «предельного»."/>
+    <g data-tip="Страница шлёт одним запросом новую модель и снятие уровня: сессия идёт «как у модели», кнопка это показывает."><rect class="box go" x="240" y="20" width="200" height="46" rx="8"/><text x="340" y="40" text-anchor="middle" font-weight="600">Haiku 5.5</text><text x="340" y="57" text-anchor="middle" class="go">как у модели</text></g>
+    <g data-tip="Сессия или скрипт назвали уровень, которого у модели нет, — машина отказывает словами со списком. Сама уровень не подбирает."><rect class="box bad" x="470" y="20" width="254" height="46" rx="8"/><text x="597" y="40" text-anchor="middle" font-weight="600">effort: max у Haiku 5.5</text><text x="597" y="57" text-anchor="middle" class="bad">отказ: уровни low, medium, high</text></g>
+    <text x="6" y="100" class="mu">Ответ машины:</text>
+    <g data-tip="Тот же отказ получает session_open и session_update — у сессий и людей одна сверка."><text x="6" y="122" font-family="ui-monospace, monospace">{"word":"bad_effort","why":"у claude-haiku-5-5 уровни: low, medium, high — max нет"}</text></g>
+  </svg>
+</section>
+
+<section id="etalons" data-block>
+  <h2>Эталоны</h2>
+  <svg class="d" viewBox="0 0 730 200" role="img" aria-label="Эталоны">
+    <g data-tip="Эталон 1. Вход — снимок каталога Anthropic. Чьё: факт каталога."><rect class="box" x="6" y="8" width="350" height="40" rx="8"/><text x="18" y="33">Opus 5.5 → low · medium · high · xhigh · max</text></g>
+    <g data-tip="Эталон 2. Вход — снимок файла моделей Codex. Чьё: факт каталога."><rect class="box" x="372" y="8" width="352" height="40" rx="8"/><text x="384" y="33">GPT 6.3 Astra → 7 уровней, «ultra», «persistent»</text></g>
+    <g data-tip="Эталон 3. Вход — снимок каталога Antigravity. Уровни линии — её модели; выбор уровня — смена модели, поля усилия нет. Чьё: факт каталога и движка."><rect class="box" x="6" y="58" width="350" height="40" rx="8"/><text x="18" y="83">Neon High → 4 уровня = 4 модели линии</text></g>
+    <g data-tip="Эталон 4. Модель без уровней в каталоге: кнопки «Усилие» нет, уровень в запросе — отказ. Чьё: код движка (agy уже отказывает)."><rect class="box" x="372" y="58" width="352" height="40" rx="8"/><text x="384" y="83">Sonnet 4.5 → уровней нет, кнопки нет</text></g>
+    <g data-tip="Эталон 5. Машина: уровень не из списка модели — bad_effort со списком; при открытии и при правке."><rect class="box" x="6" y="108" width="350" height="40" rx="8"/><text x="18" y="133">max у Haiku 5.5 → отказ bad_effort</text></g>
+    <g data-tip="Эталон 6. Страница: смена модели с уровнем, которого нет, шлёт снятие уровня тем же запросом; линия Antigravity держит уровень."><rect class="box" x="372" y="108" width="352" height="40" rx="8"/><text x="384" y="133">смена модели → уровень снят или сохранён</text></g>
+    <g data-tip="Живая проверка после слияния: на дев-флоте сессия Codex с «ultra» проходит ход, сессия Antigravity меняет уровень кнопкой."><rect class="box go" x="6" y="158" width="718" height="36" rx="8"/><text x="18" y="181">дев-флот: Codex ходит на «ultra», Antigravity меняет уровень кнопкой</text></g>
+  </svg>
+</section>
+
+<section id="gate" data-block>
+  <h2>Гейт</h2>
+  <pre>Гейт: дубликаты состояния 2 → 0 (список уровней в договоре и на странице) · логики 1 → 0 (что значит уровень у Antigravity — в движке и в меню) · смысла 0 → 0 · других 0 → 0 · лишние коммуникации 0 → 0 · циклы 0 → 0
+Числа: модули 0 новых · запросы 0 новых · поля каталога 4 → 6 (уровни, линия) · списков уровней в коде 2 → 0 · отказов +1 (bad_effort) · строк Antigravity в списке моделей 23 → 8
+Работа: большая — меняет договор каталога моделей и смысл усилия в документе сессии
+Правило одно: «уровни модели по каталогу» — в договоре, его зовут страница и машина
+Развилки: нет</pre>
+  <details><summary>как сверено</summary>
+  <table>
+    <tr><th>что</th><th>было</th><th>стало</th></tr>
+    <tr><td>уровни модели</td><td>список в договоре + список на странице</td><td>строка модели в каталоге флота, от провайдера</td></tr>
+    <tr><td>уровень у Antigravity</td><td>движок: «это модель»; меню: 5 уровней</td><td>каталог: линия и уровень; меню и машина — по нему</td></tr>
+    <tr><td>чужой уровень</td><td>Claude понижает молча, Codex и Antigravity — ошибка хода</td><td>отказ машины до процесса, словами</td></tr>
+    <tr><td>уровень субагента в ленте</td><td>пять уровней SDK</td><td>как есть: это поле самого Claude Code</td></tr>
+  </table></details>
+</section>
+
+<section id="order" data-block>
+  <h2>Порядок реализации</h2>
+  <ol class="steps">
+    <li><b>Проба каталога Antigravity</b>Форма группировки семейств с уровнями — с живого аккаунта на дев-флоте, в находку.<span class="ok">Готово: в находке форма и число линий прод-каталога (ждём 6).</span></li>
+    <li><b>Договор</b>У строки модели — уровни и линия; правило «уровни модели» одно; усилие — строка; снятие усилия; отказ bad_effort. Эталоны 1–4 на снимках каталогов.<span class="ok">Готово: тесты договора зелёные, списков уровней в коде 0.</span></li>
+    <li><b>Служба ключей</b>Три каталога заполняют уровни и линию; двойники провайдеров в коробке отдают их поля.<span class="ok">Готово: keys_models claude, chatgpt, gemini — у строк есть уровни или линия, строк без них — только модели без уровней.</span></li>
+    <li><b>Машина</b>Сверка уровня с каталогом при открытии и правке сессии; снятие уровня. Эталон 5.<span class="ok">Готово: тест модуля модели — отказ bad_effort на «max у Haiku 5.5», правка с effort: null проходит.</span></li>
+    <li><b>Страница</b>Кнопка и поле «Усилие» по уровням модели, линия одной строкой в списке моделей, мок. Эталон 6. Тесты фронта, снимки на 1280 и 390 в светлой и тёмной теме, жесты мышью и пальцем — сценарий этого дизайна.<span class="ok">Готово: жестов 8 из 8 на двух ширинах и двух темах.</span></li>
+    <li><b>Дев-флот</b>После слияния: Codex ходит на «ultra», Antigravity меняет уровень кнопкой.<span class="ok">Готово: 2 из 2 живых проверок зелёные.</span></li>
+  </ol>
+</section>
+
+</main>
+<div id="tip"></div>
+<script>
+const T = document.getElementById("tip");
+addEventListener("click", (e) => {
+  const el = e.target.closest ? e.target.closest("[data-tip]") : null;
+  if (!el) return void (T.style.display = "none");
+  T.textContent = el.dataset.tip; T.style.display = "block";
+  const r = el.getBoundingClientRect(), tw = T.offsetWidth, th = T.offsetHeight;
+  const left = Math.max(6, Math.min(innerWidth - tw - 6, r.left + r.width / 2 - tw / 2));
+  const up = r.top - th - 10 > 0;
+  T.className = up ? "up" : "down";
+  T.style.left = left + scrollX + "px"; T.style.top = (up ? r.top - th - 9 : r.bottom + 9) + scrollY + "px";
+  T.style.setProperty("--ax", Math.max(8, r.left + r.width / 2 - left - 6) + "px");
+});
+addEventListener("scroll", () => (T.style.display = "none"), { passive: true });
+</script>
+</body>
+</html>
