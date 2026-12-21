@@ -767,6 +767,18 @@ describe("движок agy", () => {
   });
 });
 
+describe("движок agy: уровень усилия", () => {
+  // чьё: находка совета prod59 (21 дек.) — снятие уровня у старой сессии agy уходило движку и давало отказ; у agy уровень — модель линии
+  it("старая сессия agy с уровнем в документе: effort: null снимает его без просьбы к процессу — правка принята", async () => {
+    await fleet();
+    const { s } = await st!.open("site", GEMINI);
+    // документ сессии, открытой до того, как машина стала отказывать в уровне у линии
+    s.rec.spec = { ...s.rec.spec, effort: "high" };
+    expect(await st!.request("session.update", { to: CS, patch: { effort: null } }, PULT)).toMatchObject({ ok: true });
+    expect(s.rec.spec.effort).toBeUndefined();
+  });
+});
+
 describe("запись результата инструмента: движок agy", () => {
   const tools = () => st!.talk().flatMap((r) => (r.kind === "tool" ? [{ id: r.id, text: r.text, ...(r.error ? { error: true } : {}), ...(r.denied ? { denied: true } : {}), ...(r.why !== undefined ? { why: r.why } : {}) }] : []));
   /** Вопрос agy о разрешении вызова id и ответ человека на него. */
