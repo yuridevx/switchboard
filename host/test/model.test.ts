@@ -430,6 +430,15 @@ describe("сверка модели и «/model»", () => {
     expect(q.calls.filter((c) => c.name === "setModel").map((c) => c.args[0])).toEqual([`${OPUS}[1m]`]);
   });
 
+  // чьё: находка совета prod58 (21 дек.) — «/model» слал голую пару: уровень, которого у новой модели нет, давал отказ bad_effort
+  it("«/model» у сессии с уровнем усилия: уровня у новой модели нет — снят, модель встала", async () => {
+    await fleet({ extra: [chat()] });
+    const { s } = await st!.open("site", { ...claude("claude-opus-5-5"), effort: "xhigh" });
+    expect(await st!.request("message", { to: CS, text: "/model opus 4.5" }, "lead@laptop")).toMatchObject({ ok: true, result: { model: "claude-opus-4-5" } });
+    expect(s.rec.spec.model).toBe("claude-opus-4-5");
+    expect(s.rec.spec.effort).toBeUndefined();
+  });
+
   // чьё: слово пользователя 15 нояб. — «выбранная не точно работает»; дизайн «Семейство модели» (слово 16 дек.: «проблема что версия
   // апдейтится»): слова одного семейства — его последняя версия, слова на несколько семейств — отказ со списком
   it("сообщение «/model opus» ставит последний Opus каталога; «/model claude» — семейств несколько: модель не меняется, отправителю — список подходящих", async () => {
