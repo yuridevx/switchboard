@@ -630,7 +630,8 @@ describe("ключи флота: аккаунт Antigravity", () => {
     const neon = ["low", "medium", "high", "xhigh"];
     const answer = {
       models: Object.fromEntries([...neon.map((l) => [`gemini-4-neon-${l}`, { displayName: `Gemini 4 Neon (${l})` }]), ["gpt-oss-120b", { displayName: "GPT-OSS 120B" }]]),
-      agentModelSorts: [{ groups: [{ modelIds: [...neon.map((l) => `gemini-4-neon-${l}`), "gpt-oss-120b"] }] }],
+      // список агента называет уровни линии не по порядку (живой каталог 21 дек.: high, xhigh, medium, low) — флот ставит их по порядку линии
+      agentModelSorts: [{ groups: [{ modelIds: ["gemini-4-neon-high", "gpt-oss-120b", "gemini-4-neon-xhigh", "gemini-4-neon-medium", "gemini-4-neon-low"] }] }],
       groupedModels: {
         "gemini-4-neon": { displayName: "Gemini 4 Neon", supportedThinkingLevels: neon.map((l) => ({ thinkingSuffix: l, thinkingDisplayName: l })), defaultThinkingSuffix: "high" },
         // уровень линии, чьей модели в списке нет: строка журнала

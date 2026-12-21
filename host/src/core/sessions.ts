@@ -265,9 +265,11 @@ export function coreModule(k: Kernel): CoreModule {
       throw e;
     }
     // режим и настройки живой сессии применяет её движок: сразу или — чего харнес не умеет на ходу — с новым процессом
-    const tuned = [...(Object.keys(FLAGS) as Array<keyof typeof FLAGS>), "mode" as const].filter((key) => patch[key] !== undefined);
+    // снятый уровень усилия (effort: null) живой процесс тоже получает: движок возвращает уровень модели по умолчанию, а не держит прежний
+    const unset = dropped.includes("effort") && before.spec.effort !== undefined;
+    const tuned = [...(Object.keys(FLAGS) as Array<keyof typeof FLAGS>), "mode" as const].filter((key) => patch[key] !== undefined || (key === "effort" && unset));
     if (tuned.length && (alive || rising) && !moved) {
-      const applied = rising ? false : await s.tune(Object.fromEntries(tuned.map((key) => [key, patch[key]]))).catch((e: unknown) => {
+      const applied = rising ? false : await s.tune(Object.fromEntries(tuned.map((key) => [key, patch[key] ?? null]))).catch((e: unknown) => {
         // харнес отказал настройке: её ключи в документе — прежние, остальная правка принята
         s.edit(() => (s.rec.spec = { ...s.rec.spec, ...Object.fromEntries(tuned.map((key) => [key, before.spec[key]])) } as Spec));
         if (e instanceof Refusal) throw e;

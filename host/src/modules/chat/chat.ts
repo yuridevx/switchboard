@@ -219,7 +219,9 @@ export function make(): Module {
     if (!found.length) throw new Refusal("no_model", `/model ${words}: такой модели у провайдеров флота нет`);
     if (found.length > 1) throw new Refusal("many_models", `/model ${words}: подходят ${found.length} — ${names}${found.length > MODELS_SHOWN ? " и другие" : ""}; уточните слова`);
     const { key, model } = found[0]!;
-    await host.call(sessionUpdate, { to, patch: { key, model } }, { from: ctx.from, trace: ctx.trace });
+    // уровень усилия, которого у новой модели нет, снимается тем же правилом, что на странице: иначе машина откажет bad_effort
+    const patch = await api.move(host.session(to)?.spec ?? {}, key, model);
+    await host.call(sessionUpdate, { to, patch }, { from: ctx.from, trace: ctx.trace });
     return { model };
   }
 

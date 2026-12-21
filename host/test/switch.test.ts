@@ -21,7 +21,7 @@ const A = "a@example.com";
 const CS = "site@laptop";
 const FABLE = "claude-fable-5-2", OPUS = "claude-opus-4-8", HAIKU = "claude-haiku-4-5";
 const CATALOGS: Record<string, Array<Record<string, unknown>>> = {
-  claude: [{ id: FABLE, window: 1_000_000 }, { id: OPUS, window: 1_000_000 }, { id: HAIKU, window: 200_000 }],
+  claude: [{ id: FABLE, window: 1_000_000, efforts: ["low", "medium", "high", "xhigh", "max"] }, { id: OPUS, window: 1_000_000, efforts: ["low", "medium", "high"] }, { id: HAIKU, window: 200_000 }],
   // провайдер Anthropic-протокола: окна 256 К, 200 К и имя с «[1m]» в самом каталоге
   orca: [{ id: "qwen-3.5-coder", window: 256_000 }, { id: "glm-5.3", window: 200_000 }, { id: "big[1m]", window: 1_048_576 }],
   // провайдер OpenAI-протокола
@@ -413,6 +413,20 @@ describe("работник роли на модели роли", () => {
     await st!.turn(CS);
     expect(await wake({ key: "claude", model: FABLE })).toMatchObject({ ok: true });
     expect(swaps(q)).toHaveLength(1);
+  });
+
+  // чьё: находка совета prod58 (21 дек.) — смена модели работника на побудке слала голую пару: чужой уровень давал отказ bad_effort и model_kept
+  it("работник с уровнем усилия: модель роли встаёт, уровень — по правилу договора: есть у новой модели — тот же, нет — снят", async () => {
+    await fleet({ work: true });
+    const { s } = await st!.open("site", { key: "claude", model: FABLE, effort: "high" });
+    expect(await wake({ key: "claude", model: OPUS })).toMatchObject({ ok: true });
+    await until(() => s.rec.spec.model === OPUS, "модель роли поставлена");
+    expect(s.rec.spec.effort).toBe("high");
+    await st!.request("session.update", { to: CS, patch: { model: FABLE, effort: "max" } });
+    expect(await wake({ key: "claude", model: HAIKU })).toMatchObject({ ok: true });
+    await until(() => s.rec.spec.model === HAIKU, "модель роли без уровней поставлена");
+    expect(s.rec.spec.effort).toBeUndefined();
+    expect(journal("work").filter((l) => l.kind === "model_kept")).toEqual([]);
   });
 
   // чьё: совет о сборке 112 (16 дек.), находка 6 — журнал называл смену сделанной и когда она отложена до конца сжатия; побудка её не ждёт
