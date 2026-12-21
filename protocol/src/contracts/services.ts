@@ -496,9 +496,9 @@ export const keysSet = request("keys.set", {
  *  protocol — каким API с ней говорить: что объявил о модели провайдер, иначе — вид ключа. */
 /** Модель каталога. efforts — уровни усилия, которые модель берёт параметром, в порядке провайдера (Claude — capabilities.effort,
  *  Codex — supported_reasoning_levels); нет — параметра усилия у модели нет. line — у Antigravity уровень — сама модель: строка — уровень level
- *  линии name, соседи по линии — её остальные уровни. */
+ *  линии name, соседи по линии — её остальные уровни; main — уровень линии по умолчанию (defaultThinkingSuffix каталога). */
 export const Model = z.object({ id: z.string(), name: z.string().optional(), window: z.number().optional(), protocol: Protocol.optional(),
-  efforts: z.array(z.string()).optional(), line: z.object({ name: z.string(), level: z.string() }).optional() });
+  efforts: z.array(z.string()).optional(), line: z.object({ name: z.string(), level: z.string(), main: z.boolean().optional() }).optional() });
 export type Model = z.infer<typeof Model>;
 /** Уровни усилия модели id в её каталоге — одно правило для страницы и Host: level — слово уровня, model — модель, на которой он идёт.
  *  У модели с параметром усилия model — она сама (уровень встаёт в effort документа); у линии Antigravity — соседняя строка (уровень — смена модели).

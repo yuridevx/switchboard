@@ -67,9 +67,10 @@ export function ModelPicker({ value, onPick, face, title, field, loud, ask }: { 
   useEffect(() => { if (ask) (button.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" }), setQ(ask.q), setOpen(true)); }, [ask?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const { pinned, groups } = arrange(offers, q, pins);
   const first = pinned[0] ?? groups[0]?.list[0];
-  // линия: уровень прежней модели, если он у линии есть; иначе — первая модель линии в порядке каталога
+  // линия: уровень прежней модели, если он у линии есть; иначе — уровень линии по умолчанию (main), его нет — первая модель линии
   const level = offers.find((x) => x.key === (value?.key ?? CLAUDE) && x.model === value?.model)?.line?.level;
-  const pick = (o: Offer) => (onPick((o.line && offers.find((x) => x.key === o.key && x.line?.name === o.line!.name && x.line.level === level)) || o), setOpen(false), setQ(""));
+  const same = (o: Offer, ok: (x: Offer) => boolean) => offers.find((x) => x.key === o.key && x.line?.name === o.line!.name && ok(x));
+  const pick = (o: Offer) => (onPick((o.line && (same(o, (x) => x.line!.level === level) ?? same(o, (x) => !!x.line!.main))) || o), setOpen(false), setQ(""));
   const row = (o: Offer, withProvider: boolean) => {
     const id = offerId(o), on = pins.includes(id);
     const cur = !!value?.model && (value.key ?? CLAUDE) === o.key && (value.model === o.model || (!!o.line && offers.some((x) => x.key === o.key && x.model === value.model && x.line?.name === o.line!.name)));

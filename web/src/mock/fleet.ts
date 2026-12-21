@@ -359,15 +359,15 @@ export function createMock(o: MockOptions = {}) {
       ["gemini-4-neon-low", "Gemini 4 Neon", "low"], ["gemini-4-neon-medium", "Gemini 4 Neon", "medium"], ["gemini-4-neon-high", "Gemini 4 Neon", "high"], ["gemini-4-neon-xhigh", "Gemini 4 Neon", "xhigh"],
       ["gemini-4-hydrogen-low", "Gemini 4 Hydrogen", "low"], ["gemini-4-hydrogen-medium", "Gemini 4 Hydrogen", "medium"], ["gemini-4-hydrogen-high", "Gemini 4 Hydrogen", "high"],
       ["claude-sonnet-5-5-low", "Claude Sonnet 5.5", "low"], ["claude-sonnet-5-5-medium", "Claude Sonnet 5.5", "medium"], ["claude-sonnet-5-5-high", "Claude Sonnet 5.5", "high"],
-    ] as const).map(([id, line, level]) => ({ id, name: `${line} (${level === "xhigh" ? "XHigh" : level[0]!.toUpperCase() + level.slice(1)})`, window: /claude/.test(id) ? 1_000_000 : 1_048_576, line: { name: line, level } })) },
+    ] as const).map(([id, line, level]) => ({ id, name: `${line} (${level === "xhigh" ? "XHigh" : level[0]!.toUpperCase() + level.slice(1)})`, window: /claude/.test(id) ? 1_000_000 : 1_048_576, line: { name: line, level, ...(level === "high" ? { main: true } : {}) } })) },
     // каталог Codex: уровни — supported_reasoning_levels модели
     [CHATGPT]: { models: [{ ...W("gpt-6.3-astra", 272_000), efforts: [...GPT, "persistent"] }, { ...W("gpt-6.2-astra", 272_000), efforts: GPT }, { ...W("gpt-6.2-sol", 500_000), efforts: GPT }, { ...W("gpt-6-luna", 272_000), efforts: GPT.slice(0, 5) }, { ...W("gpt-5.5", 272_000), efforts: GPT.slice(0, 4) }] },
-    // каталог Claude: уровни — capabilities.effort модели
+    // каталог Claude: уровни — capabilities.effort модели (живой каталог 21 дек.)
     [CLAUDE]: { models: ([
       ["claude-fable-5-2", "Fable 5.2", 5, 1_000_000], ["claude-fable-5-1", "Fable 5.1", 5, 1_000_000], ["claude-fable-5", "Fable 5", 5, 1_000_000],
       ["claude-opus-5-5", "Opus 5.5", 5, 1_000_000], ["claude-opus-5", "Opus 5", 5, 1_000_000], ["claude-opus-4-8", "Opus 4.8", 5, 1_000_000], ["claude-opus-4-7", "Opus 4.7", 5, 1_000_000], ["claude-opus-4-6", "Opus 4.6", 4, 1_000_000], ["claude-opus-4-5-20251101", "Opus 4.5", 3, 200_000],
-      ["claude-sonnet-5-5", "Sonnet 5.5", 5, 1_000_000], ["claude-sonnet-5", "Sonnet 5", 4, 1_000_000], ["claude-sonnet-4-6", "Sonnet 4.6", 4, 1_000_000], ["claude-sonnet-4-5-20250929", "Sonnet 4.5", 0, 200_000],
-      ["claude-haiku-5-5", "Haiku 5.5", 3, 200_000], ["claude-haiku-4-5-20251001", "Haiku 4.5", 0, 200_000],
+      ["claude-sonnet-5-5", "Sonnet 5.5", 5, 1_000_000], ["claude-sonnet-5", "Sonnet 5", 5, 1_000_000], ["claude-sonnet-4-6", "Sonnet 4.6", 4, 1_000_000],
+      ["claude-haiku-5-5", "Haiku 5.5", 5, 1_000_000], ["claude-haiku-4-5-20251001", "Haiku 4.5", 0, 200_000],
     ] as const).map(([id, name, n, window]) => ({ id, name, window, ...(n ? { efforts: (n === 4 ? ["low", "medium", "high", "max"] : ["low", "medium", "high", "xhigh", "max"].slice(0, n)) } : {}) })) },
   };
   // час кэша разговора: until — до какого времени кэш тёплый; compact — час, когда машина сожмёт разговор сама (правило считает она, страница его не знает)
