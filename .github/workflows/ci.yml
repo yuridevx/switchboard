@@ -282,7 +282,9 @@ jobs:
   check:
     name: проверка
     needs: [changes, part, keeper-macos, box]
-    if: always()
+    # прогон снят новым коммитом — судить нечего, и слова «упали» мастерской он не шлёт. Работа, которую снял её предел, прогон не снимает:
+    # условие остаётся истинным, и ворота красные (опыт 22 дек., прогон 51056807044)
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -308,7 +310,7 @@ jobs:
       # исход проверок запроса — флоту: мастерская пишет его строкой в тикет со ссылкой на этот запрос и будит держателя.
       # Отправка не удалась — проверку это не красит: исход виден и в GitHub
       - name: исход проверок — флоту
-        if: always() && github.event_name == 'pull_request' && env.FLEET_PR_HOOK != ''
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && env.FLEET_PR_HOOK != '' }}
         env:
           PR: ${{ github.repository }}#${{ github.event.pull_request.number }}
           OUTCOME: ${{ job.status }}
