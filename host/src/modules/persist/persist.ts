@@ -137,6 +137,8 @@ export function make(): Module {
   function wake(s: SessionApi, by: "hour" | "check" | "number" | "broken", why: string): void {
     const text = part(s)?.rest?.text, now = host.clock.now();
     disarm(s.callsign);
+    // этот отдых кончен: пока ход не назовёт другой, следующий — час
+    merge(s, { rest: { until: now + REST_MS } });
     host.log.info("persist", { callsign: s.callsign, kind: "woke", by });
     say(s, `${hour(now)} — отдых кончился: ${why}. ${text ? `Проверить: ${text}` : "Отдых назван не был — его поставила машина"}. До срока режима — ${span(s.spec.persist! - now)}.`);
   }
@@ -165,14 +167,14 @@ export function make(): Module {
     }
   }
 
-  /** Ход кончился: расход — в счёт, отдых — названный или час. Прерванный ход оставляет сессию стоять до ввода; ход без ответа модели
-   *  (сжатие, очистка, команда) отдыха не меняет. */
+  /** Ход кончился: расход — в счёт, отдых — названный или час. Прерванный ход оставляет сессию стоять до ввода; ход без слов модели
+   *  (сжатие, очистка, команда) отдыха не меняет, если она его не назвала. */
   function ended(s: SessionApi, r: Extract<TalkRecord, { kind: "end" }>): void {
     const p = part(s);
     if (!p) return;
     const spent = (s.tail(p.seen) ?? []).reduce((n, x) => (x.kind === "out" && x.usage ? n + tokens(x.usage) : n), p.spent);
     const count = { spent, seen: r.seq };
-    if (r.stop === "done" && !s.info.answered) return void merge(s, count);
+    if (r.stop === "done" && !s.info.answered && !p.next) return void merge(s, count);
     const rest = r.stop === "interrupted" ? undefined : (p.next ?? { until: host.clock.now() + REST_MS });
     merge(s, { ...count, rest, next: undefined });
     if (rest) host.log.info("persist", { callsign: s.callsign, kind: "rest", named: !!p.next, until: rest.until });

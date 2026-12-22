@@ -24,7 +24,7 @@ const row = () => st!.link.rows(CS).at(-1)!.row as { state: string; rest?: { unt
 const now = () => st!.clock.now();
 
 /** Харнес глазами теста: ввод каждого взятого хода строкой, ответ модели с концом хода и начало разговора заново без ответа модели. */
-type Harness = { spec: { key: string; model: string }; inputs(): string[]; settle(): Promise<void>; /** ход взял ввод: процесс Claude Code говорит об этом сам, остальные берут его запросом */ took?(): void; answer(text: string): Promise<void>; anew(): Promise<void> };
+type Harness = { spec: { key: string; model: string }; inputs(): string[]; settle(): Promise<void>; /** ход кончился без единого слова модели */ silent(): Promise<void>; /** ход взял ввод: процесс Claude Code говорит об этом сам, остальные берут его запросом */ took?(): void; answer(text: string): Promise<void>; anew(): Promise<void> };
 const over = async (n: number) => until(() => st!.talk().filter((r) => r.kind === "end").length > n && s().state === "idle", "ход кончился");
 const ends = () => st!.talk().filter((r) => r.kind === "end").length;
 const marked = (what: string) => until(() => st!.talk().some((r) => r.kind === "mark" && r.what === what) && s().state === "idle", `отметка ${what}`);
@@ -33,6 +33,7 @@ const HARNESS: Record<string, Harness> = {
     spec: { key: "claude", model: FABLE },
     inputs: () => st!.proc(CS).inputs.map((i) => JSON.stringify(i.message.content)),
     settle: () => st!.settle(CS),
+    silent: () => st!.turn(CS, [{ type: "assistant", uuid: `t${ends()}`, message: { id: `mt${ends()}`, role: "assistant", content: [{ type: "tool_use", id: `tu${ends()}`, name: "mcp__fleet__session_rest", input: {} }] } }, { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: `tu${ends()}`, content: "ок" }] } }], ""),
     took: () => st!.proc(CS).play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running"),
     answer: (text) => st!.turn(CS, [{ type: "assistant", uuid: `a${ends()}`, message: { id: `m${ends()}`, role: "assistant", content: [{ type: "text", text }], usage: { input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 10 } } }, { type: "stream_event", parent_tool_use_id: null, event: { type: "message_delta", usage: { input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 10 } } }], text),
     anew: () => st!.turn(CS, [{ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 120_000, post_tokens: 9_000 } }], ""),
@@ -41,6 +42,11 @@ const HARNESS: Record<string, Harness> = {
     spec: { key: "gemini", model: NEON },
     inputs: () => st!.agy(CS).prompts.map((p) => JSON.stringify(p.prompt)),
     settle: () => st!.agy(CS).settle(),
+    async silent() {
+      const n = ends();
+      st!.agy(CS).end();
+      await over(n);
+    },
     async answer(text) {
       const n = ends();
       st!.agy(CS).say(text);
@@ -53,6 +59,11 @@ const HARNESS: Record<string, Harness> = {
     spec: { key: "chatgpt", model: GPT },
     inputs: () => st!.codex(CS).turns.map((t) => JSON.stringify(t.input)),
     settle: () => st!.codex(CS).settle(),
+    async silent() {
+      const n = ends();
+      st!.codex(CS).end();
+      await over(n);
+    },
     async answer(text) {
       const n = ends();
       st!.codex(CS).say(text);
@@ -102,6 +113,7 @@ async function going(h = claude, till = 8 * HOUR, spec: Record<string, unknown> 
 }
 /** Времени прошло ms: ни одного ввода. */
 async function quiet(h: Harness, ms: number): Promise<void> {
+  await h.settle();
   const n = h.inputs().length;
   st!.clock.advance(ms);
   await h.settle();
@@ -129,6 +141,24 @@ describe.each(Object.entries(HARNESS))("непрерывный режим · %s"
     await until(() => row().state === "busy" && !row().rest, "идёт ход — отдыха в строке нет");
     await h.answer("слит");
     expect(row().spent).toBe(2220);
+  });
+
+  // чьё: приёмка w557 (code-triage, 22 дек.) — у GPT и Gemini вызов session_rest без слов терял названный отдых, и будильник звонил подряд
+  it("разбуженная кончила ход без единого слова: названный отдых стоит, не названный — час; будильник подряд не звонит", async () => {
+    await going(h);
+    await rest("10m", "а");
+    await h.answer("отдыхаю");
+    st!.clock.advance(10 * MIN);
+    await taken(h, 2);
+    await rest("2h", "б");
+    await h.silent();
+    expect(row().rest).toEqual({ until: now() + 2 * HOUR, text: "б" });
+    await quiet(h, 2 * HOUR - 1000);
+    st!.clock.advance(1000);
+    await taken(h, 3);
+    await h.silent();
+    expect(row().rest!.until).toBe(now() + HOUR);
+    await quiet(h, 59 * MIN);
   });
 
   it("6 · сообщение человека посреди отдыха — ход сразу; прежний будильник молчит, отдых считается от конца этого хода", async () => {
@@ -284,6 +314,9 @@ describe("непрерывный режим", () => {
     st!.proc(CS).play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
     await over(n);
     expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "interrupted" });
+    expect(row().rest).toBeUndefined();
+    // сжатие при простое будильника прерванной не ставит
+    await claude.anew();
     expect(row().rest).toBeUndefined();
     await quiet(claude, 24 * HOUR);
     await say(claude, "дальше");
