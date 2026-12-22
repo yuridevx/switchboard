@@ -67,9 +67,17 @@ const context = (body) => [
   ...(body.messages ?? []).flatMap((m) => blocks(m).filter((b) => b.type === "text").map((b) => b.text)),
 ].filter(Boolean).flatMap(outside);
 
+/** Просьба записать суть разговора перед сменой модели: её тег ставит Host (protocol/src/transcript.ts, GIST). */
+const GIST = '<fleet kind="gist">';
+/** Суть глазами двойника: сказанное ему вне сценариев и вставок машины — начало каждого сообщения дословно; полученный им самим вид прошлого —
+ *  тоже его прошлое. */
+const gist = (msgs) => ["Суть разговора.", ...msgs.filter((m) => m.role === "user").flatMap((m) => blocks(m).flatMap((b) => (b.type === "text" && !/<(fleet|system-reminder)\b/.test(b.text ?? "") ? outside(b.text ?? "").filter((l) => l.trim()).slice(0, 60) : [])))].map((l) => l.slice(0, 300)).join("\n");
+
 /** Ответ модели на запрос: блоки и причина остановки. */
 export function answer(body) {
   const msgs = body.messages ?? [];
+  const asked = msgs.at(-1);
+  if (asked?.role === "user" && textOf(asked).includes(GIST)) return { content: [{ type: "text", text: gist(msgs.slice(0, -1)) }], stop: "end_turn" };
   let at = msgs.length - 1;
   while (at >= 0 && !(msgs[at].role === "user" && parse(textOf(msgs[at])))) at--;
   const text = (t) => ({ content: [{ type: "text", text: t }], stop: "end_turn" });

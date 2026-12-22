@@ -109,7 +109,8 @@ await check(async (t) => {
     // разговор флота один, места записей подряд, вложение записью не становится
     const all = await s.records();
     if (all.some((r, i) => r.seq !== i + 1 || r.talk !== talk)) throw new Failed("места записей разговора не подряд или разговор не один");
-    if (all.filter((r) => r.kind === "in").length !== 5) throw new Failed("вложенная история стала записью входящего");
+    // просьба о сути — запись машины со своим тегом
+    if (all.filter((r) => r.kind === "in" && r.tag?.kind !== "gist").length !== 5) throw new Failed("вложенная история стала записью входящего");
     return `${from} → ${to} · отметка на месте ${mark.seq}, ответ — ${out.seq}`;
   });
 

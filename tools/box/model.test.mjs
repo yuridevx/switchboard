@@ -139,3 +139,18 @@ test("вложенная история со сценариями прошлых
     server.close();
   }
 });
+
+// чьё: дизайн «Смена модели и харнеса» — перед уходом прежняя модель пишет суть; двойник обязан назвать в ней сказанное ему, иначе матрица
+// смены проверяла бы пустоту
+test("просьба о сути: ответ — сказанное людьми дословно; сценарии ходов и вставки машины в неё не идут", async () => {
+  const server = await serve(0);
+  const { port } = server.address();
+  try {
+    const user = (text) => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
+    const input = [user("Кодовое слово — fact-7. Запомни."), user(turn(say("сделано"))), user('<fleet kind="memory">\nпамять\n</fleet>'), user('<fleet kind="gist">\nнапиши суть\n</fleet>')];
+    const got = (await responses(port, { model: "gpt-6.3-astra", tools: [{ type: "function", name: "shell" }], input })).content[0].text;
+    assert.equal(got, "Суть разговора.\nКодовое слово — fact-7. Запомни.");
+  } finally {
+    server.close();
+  }
+});
