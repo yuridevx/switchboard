@@ -9,7 +9,7 @@
 // Antigravity, сессии ведёт agy; иначе — аккаунты Claude), инструмент команды — харнеса (SB2_HARNESS).
 // Прокси аккаунта — шаг части token во флоте в коробке: адрес двойника SOCKS5 и файл его строк — SB2_SOCKS и SB2_SOCKS_LOG.
 import fs from "node:fs";
-import { CLAUDE, GEMINI, isAccount, modelFamily, modelFits } from "@sb/protocol";
+import { channelOf, CLAUDE, GEMINI, isAccount, modelFamily, modelFits } from "@sb/protocol";
 import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
 import { said, say, turn } from "./turn.mjs";
 
@@ -348,9 +348,11 @@ await check(async (t: any) => {
   await stepRest("«/model слова» сообщением ставит модель, в разговор команда не уходит; несколько подходящих — отказ; у каждого семейства Claude модель ответа совпала с каталогом", async () => {
     const many = await t.call("message", { to: first.callsign, text: "/model claude" });
     if (many.ok || many.error !== "many_models") throw new Failed("«/model claude»: " + (many.ok ? "принята" : many.error));
-    // по одной модели семейства — первая в каталоге; семейство считает правило договора по имени модели. SB2_FAMILIES=haiku,sonnet сужает проверку
+    // по одной модели семейства — первая в каталоге; семейство считает правило договора по имени модели. Fable — последней: у неё своё узкое
+    // окно, и закрытое оно не загораживает остальные семейства. SB2_FAMILIES=haiku,sonnet сужает проверку
     const only = process.env.SB2_FAMILIES?.toLowerCase().split(",");
-    const firsts = models.filter((m, i) => models.findIndex((x) => modelFamily(x.id) === modelFamily(m.id)) === i && (!only || only.some((w) => modelFits(w, m.id))));
+    const firsts = models.filter((m, i) => models.findIndex((x) => modelFamily(x.id) === modelFamily(m.id)) === i && (!only || only.some((w) => modelFits(w, m.id))))
+      .sort((a, b) => Number(channelOf(a.id) === "fable") - Number(channelOf(b.id) === "fable"));
     const drift: string[] = [];
     for (const [i, m] of firsts.entries()) {
       const set = await t.must("message", { to: first.callsign, text: `/model ${m.id}` });
