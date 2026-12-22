@@ -78,10 +78,12 @@ const Mark = { ...Base, kind: z.literal("mark") };
 /** Сжатие: text — сводка, size — контекст после сжатия, токены. */
 export const CompactMark = z.object({ ...Mark, what: z.literal("compact"), text: z.string().optional(), size: z.number().optional() });
 /** Разговор открыт: харнесом harness, способом way (own — свой разговор харнеса, memory — из точки памяти, history — из записей флота), до записи upto;
- *  was — прежний харнес; from — исходный разговор копии; by — кто открыл; text — подпись отката. */
+ *  was — прежний харнес; from — исходный разговор копии; by — кто открыл; text — подпись отката. carried — смена без сути прежней модели:
+ *  сколько записей новая получила дословно и сколько их было. */
 export const OpenMark = z.object({
   ...Mark, what: z.literal("open"), harness: z.string(), way: z.enum(["own", "memory", "history"]), was: z.string().optional(),
   upto: z.number().optional(), from: z.string().optional(), by: z.string().optional(), text: z.string().optional(),
+  carried: z.object({ records: z.number(), of: z.number() }).optional(),
 });
 /** Очистка: харнес начал свой разговор заново, разговор флота тот же. */
 export const ClearMark = z.object({ ...Mark, what: z.literal("clear") });

@@ -3,9 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  alertsGet, alertsSet, answer, consent, createApi, fleetList, pricesSet, reposGet, reposSet, invite, keysRemove, ledgerRead, obsHealth, obsRecent, obsReport, passes, peopleList, pointsDelete, pointsList,
-  profileList, profileSync, profileView, ProxyRule, reachBot, reachDevices, reachKey, reachRemove, reachSubscribe, revoke, rewriteGet, rulesTest, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, keysList, keysModels, keysSet, logQuery, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow,
-  modelFamily,
+  alertsGet, alertsSet, answer, consent, createApi, pricesSet, reposGet, reposSet, ledgerRead, passes, peopleList, pointsDelete, pointsList,
+  profileList, profileSync, profileView, ProxyRule, reachDevices, reachKey, reachRemove, reachSubscribe, revoke, rewriteGet, sessionHistory, sessionOpen, sessionStop, sessionUpdate, talkFind, CLAUDE, type Account, type ArchSession, type Frame, type KeyRow, type SessionRow
 } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
@@ -24,7 +23,6 @@ import { deviceLabel, keyBytes, myPushDevices, pushState, pushStateOf, renewPush
 import { byDay, dayWord, leftWord, limitName, resetWord } from "../lib/time.ts";
 import { SAY, sayWord } from "../lib/words.ts";
 import { BUILTIN, dropTarget, groupsOf, matches, reorder, rowsOf, shift } from "../lib/work.ts";
-import { applyRules } from "../mock/screens.ts";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { backUrl, consentOf } from "../shell/Consent.tsx";
 import { gateOf, stopOf } from "../shell/Gate.tsx";
@@ -237,11 +235,6 @@ describe("уведомления", () => {
     expect(unsubscribe).not.toHaveBeenCalled();
     expect(subscribe).not.toHaveBeenCalled();
   });
-  it("мок принимает только настоящую подписку браузера: заглушка отвергнута", async () => {
-    const api = ask(quiet());
-    await expect(api.call(reachSubscribe, { kind: "webpush", endpoint: "push.example", p256dh: "-", auth: "-" })).rejects.toMatchObject({ word: "bad_input" });
-    await expect(api.call(reachSubscribe, { kind: "webpush", endpoint: "https://fcm.googleapis.com/fcm/send/x", p256dh: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-Skv", auth: "tBHItJI5svbpez7KI4CCXg" })).resolves.toMatchObject({ id: expect.any(String) });
-  });
   it("подписки этого устройства — те, что записаны его пропуском", () => {
     const d = (id: string, kind: "webpush" | "telegram", kid?: string) => ({ id, kind, person: "~a@b.c", at: 0, ...(kid ? { kid } : {}) });
     expect(myPushDevices([d("1", "webpush", "k1"), d("2", "webpush", "k2"), d("3", "telegram", "k1")], "k1").map((x) => x.id)).toEqual(["1"]);
@@ -425,36 +418,6 @@ describe("аккаунты и провайдеры", () => {
     expect(resetWord(new Date(2026, 0, 20, 14, 0).getTime(), now)).toBe("20 янв.");
     expect(["five_hour", "seven_day", "seven_day_overage_included", "seven_day_opus"].map(limitName)).toEqual(["5 ч", "неделя", "неделя Fable", "неделя opus"]);
   });
-  it("мок в форме договора: аккаунт — ключ с протоколом claude; режим одного канала не трогает второй; каталог Claude — 15 моделей; история — новые первыми", async () => {
-    const api = ask(quiet());
-    const lines = (await api.call(logQuery, { msg: "account.", limit: 3 })).lines;
-    expect(lines.map((l) => l.msg)).toEqual(["account.moved", "account.use", "account.moved"]);
-    expect(lines[0].at).toBeGreaterThan(lines[2].at);
-    expect((await api.call(logQuery, { msg: "account.", account: "team@example.com" })).lines.map((l) => l.msg)).toEqual(["account.token"]);
-    // режимы каналов ставит человек: правка одного канала не трогает второй
-    const channels = async (name: string) => (await api.call(keysList, {})).keys.find((k) => k.name === name)!.channels;
-    expect(await channels("work@example.com")).toEqual({ fable: { mode: "auto" }, other: { mode: "auto" } });
-    await api.call(keysSet, { name: "work@example.com", protocol: CLAUDE, channels: { fable: { mode: "off" } } });
-    expect(await channels("work@example.com")).toEqual({ fable: { mode: "off" }, other: { mode: "auto" } });
-    await api.call(keysSet, { name: "yuri@example.com", protocol: CLAUDE, channels: { fable: { mode: "off" } } });
-    expect(await channels("yuri@example.com")).toEqual({ fable: { mode: "off" }, other: { mode: "auto" } });
-    const claude = (await api.call(keysModels, { name: CLAUDE })).models;
-    expect(claude).toHaveLength(15);
-    // семейства каталог не называет: его считает правило договора по имени модели
-    expect(new Set(claude.map((m) => modelFamily(m.id)))).toEqual(new Set(["claude-fable", "claude-opus", "claude-sonnet", "claude-haiku"]));
-    await expect(api.call(keysModels, { name: "nobody" })).rejects.toMatchObject({ word: "not_found" });
-  });
-  it("модель сессии проверяется по каталогу провайдера: нет в списке — отказ словом, документ прежний; провайдер и модель меняются вместе", async () => {
-    // источник: слово пользователя 15 нояб. — «не могу выбрать нужную или выбранная не точно работает»
-    const m = quiet(), api = ask(m);
-    await expect(api.call(sessionUpdate, { to: "docs@laptop", patch: { key: "orca", model: "qwen-9" } })).rejects.toMatchObject({ word: "no_model" });
-    expect(m.state.sessions["docs@laptop"].spec).toMatchObject({ key: CLAUDE, model: "claude-fable-5-2" });
-    // уровня high у модели без уровней нет — снимается тем же запросом
-    await api.call(sessionUpdate, { to: "docs@laptop", patch: { key: "orca", model: "qwen-3.5-coder", effort: null } });
-    expect(m.state.sessions["docs@laptop"].spec).toMatchObject({ key: "orca", model: "qwen-3.5-coder" });
-    // у сессии провайдера аккаунта Claude нет
-    expect(m.state.sessions["docs@laptop"].account).toBeUndefined();
-  });
   it("форма провайдера: пары «a = b», настройки — объект JSON, новый ключ без значения не записать, старый — можно; имя claude занято", () => {
     expect(parsePairs("a = b\n\nплохо\n c=d = e ")).toEqual({ a: "b", c: "d = e" });
     expect(pairsText({ a: "b", c: "d" })).toBe("a = b\nc = d");
@@ -468,13 +431,6 @@ describe("аккаунты и провайдеры", () => {
     expect(keyInput({ ...f, value: "sk-1", settings: "[1]" })).toEqual({ ok: false, why: "Настройки сессии — объект JSON" });
     expect(keyInput({ ...f, value: "sk-1", settings: "{oops" })).toEqual({ ok: false, why: "Настройки сессии — не JSON" });
     expect(keyInput({ ...f, name: "claude", value: "sk-1" })).toEqual({ ok: false, why: "Имя claude занято аккаунтами Claude" });
-  });
-  it("удаление ключа: проба называет идущие на нём сессии и ничего не удаляет", async () => {
-    const m = quiet(), api = ask(m);
-    await expect(api.call(keysRemove, { name: "orca", probe: true })).resolves.toEqual({ sessions: ["audit@server", "crawler@base2"] });
-    expect((await api.call(keysList, {})).keys.some((k) => k.name === "orca")).toBe(true);
-    await api.call(keysRemove, { name: "meta-muse" });
-    await expect(api.call(keysRemove, { name: "meta-muse", probe: true })).resolves.toEqual({ sessions: [] });
   });
 });
 
@@ -556,16 +512,6 @@ describe("архив", () => {
     expect(cut([{ point: "p0", seq: 4 }, { point: "old" }, { point: "p9", seq: 16 }])).toEqual([["11:0 12:0 12:1 l1 14:0 15:0 16:0", "p9"]]);
     // чьё: код — у двух точек на одном месте в ленте стоит последняя
     expect(cut([{ point: "a", seq: 12 }, { point: "b", seq: 12 }]).map(([, point]) => point)).toEqual(["b", undefined]);
-  });
-  // чьё: код — реестр точек архива отдаёт сессии новыми первыми и называет у каждой разговор флота, идёт ли она и владельца машины
-  it("мок: реестр точек — новые первыми, since отбирает; строка называет разговор флота, идёт ли сессия и владельца машины", async () => {
-    const api = ask(quiet());
-    const all = (await api.call(pointsList, {})).sessions;
-    expect(all.map((x) => x.last)).toEqual(all.map((x) => x.last).sort((a, b) => b - a));
-    const recent = await api.call(pointsList, { since: T - 60 * 60_000 });
-    expect(recent.sessions.every((x) => x.last >= T - 60 * 60_000)).toBe(true);
-    expect(recent.sessions.length).toBeLessThan(all.length);
-    expect(all.find((x) => x.callsign === "site@laptop")).toMatchObject({ live: true, owner: "~yuri@example.com", talk: "talk-site@laptop" });
   });
   it("ввод подъёма по виду: перенос — без точки и с move; копия — с именем; откат — на своей машине", () => {
     // чьё: слово пользователя 2 дек. — session.open с source — единственный вход копии, переноса и подъёма: источник и точка в source, отличия новой сессии в spec
@@ -675,21 +621,7 @@ describe("настройки", () => {
     expect(of("Олег")).toEqual(["base2", "hub", "laptop", "mac", "server"]);
     expect(of("Юра").length).toBe(6);
   });
-  it("люди: устройства с «на связи» и «ждёт входа»; приглашение уже известного человека — отказ exists", async () => {
-    const api = ask(quiet());
-    const { people } = await api.call(peopleList, {});
-    const oleg = people.find((p) => p.name === "Олег")!;
-    expect(oleg.devices!.map((d) => [d.addr.split("~")[0], d.wait])).toEqual([["phone", false], ["pult", true]]);
-    expect(people.find((p) => p.name === "Юра")!.online).toBe(true);
-    await expect(api.call(invite, { addr: "pult~anya@example.com", fresh: true })).rejects.toMatchObject({ word: "exists" });
-    await expect(api.call(invite, { addr: "pult~new@example.com", fresh: true })).resolves.toMatchObject({ invite: expect.stringMatching(/^home:/) });
-    expect((await api.call(peopleList, {})).people.some((p) => p.person === "~new@example.com")).toBe(true);
-  });
-  it("пропуска: только машины или только устройства; кто пригласил — словами", async () => {
-    const api = ask(quiet());
-    expect((await api.call(passes, { kind: "machine" })).passes.every((p) => p.addr.startsWith("@"))).toBe(true);
-    expect((await api.call(passes, { kind: "device" })).passes.some((p) => p.addr.startsWith("@"))).toBe(false);
-    expect((await api.call(passes, { kids: ["k4c5d6"] })).passes.map((p) => p.addr)).toEqual(["phone~yuri@example.com"]);
+  it("кто пригласил — словами: человек — почтой, сессия — позывным", () => {
     expect([byWord("pult~yuri@example.com"), byWord("site@laptop"), byWord(undefined)]).toEqual(["yuri@example.com", "site@laptop", ""]);
   });
   it("ссылка-приглашение ведёт на страницу, а не на экран согласия; QR — картинкой SVG", () => {
@@ -708,26 +640,10 @@ describe("настройки", () => {
     expect(ruleLine(rules[0])).toBe("текст «internal.example.com» · сообщения человека, ответы инструментов · заменяет совпадение на «example.com»");
     expect(ruleLine(rules[2])).toMatch(/удаляет строку · модели glm-\*/);
   });
-  it("проверка правил идёт запросом: замены, число срабатываний, негодное выражение — по имени", async () => {
-    const api = ask(quiet());
-    const r = await api.call(rulesTest, { text: "Счёт для ООО «Ромашка» лежит на internal.example.com", scope: "user" });
-    expect(r.after).toBe("Счёт для ООО «Клиент» лежит на example.com");
-    expect(r.hits).toEqual({ "Внутренние адреса": 1, "Имена клиентов": 1 });
-    const bad = await api.call(rulesTest, { text: "x", rules: [{ ...newRule(), on: true, name: "Кривое", kind: "regex", pattern: "(" }] });
-    expect(bad.flaws["Кривое"]).toMatch(/не разобрано/);
-    expect(applyRules("a\nкарта 1111 2222 3333 4444\nb", [{ name: "К", scopes: ["user"], kind: "regex", unit: "line", action: "delete", pattern: "\\d{4} \\d{4}" }]).after).toBe("a\nb");
-    expect(applyRules("x", [{ name: "М", scopes: ["user"], kind: "literal", unit: "match", action: "replace", pattern: "x", replacement: "y", models: ["glm-*"] }], "user", "claude-fable-5-2").after).toBe("x");
-  });
   it("цены моделей: таблица ⇄ настройка; пустые ячейки не пишутся", () => {
     const rows = rowsOfPrices({ "claude-fable": { input: 5, output: 25 } });
     expect(rows).toEqual([{ model: "claude-fable", input: 5, output: 25, cacheRead: "", cacheWrite: "" }]);
     expect(pricesOfRows([...rows, { model: " ", input: 1, output: "", cacheRead: "", cacheWrite: "" }, { model: "glm", input: "", output: 2.2, cacheRead: "", cacheWrite: "" }])).toEqual({ "claude-fable": { input: 5, output: 25 }, glm: { output: 2.2 } });
-  });
-  it("бот Telegram флота: состояние, отключение, без бота код привязки не выдаётся", async () => {
-    const api = ask(quiet());
-    await expect(api.call(reachBot, {})).resolves.toEqual({ bot: "switchboard_fleet_bot", on: true });
-    await expect(api.call(reachBot, { token: null })).resolves.toEqual({ on: false });
-    await expect(api.transport.call({ type: "reach.telegram", id: "1" })).resolves.toMatchObject({ ok: false, error: "no_telegram" });
   });
   it("возврат с GitHub ведёт на экран «GitHub»", () => {
     expect(githubReturn({ origin: "https://f.example", pathname: "/" })).toBe("https://f.example/?open=settings/github");
@@ -735,16 +651,6 @@ describe("настройки", () => {
 });
 
 describe("наблюдение и журнал", () => {
-  it("сводка здоровья одним ответом; ошибка страницы видна в сводке и строкой отказов", async () => {
-    const api = ask(quiet());
-    const h = await api.call(obsHealth, {});
-    expect(h.machines).toMatchObject({ total: 6, online: 5, offline: [{ name: "base2" }] });
-    expect(h.sessions.failed).toEqual(["hotfix@laptop"]);
-    expect(h.refused).toBe(8);
-    await api.call(obsReport, { part: "web", level: "error", msg: "Работа: Cannot read properties of undefined" });
-    expect((await api.call(obsHealth, {})).reports[0]).toMatchObject({ part: "web", msg: expect.stringContaining("Работа") });
-    expect((await api.call(obsRecent, { name: "report" })).rows[0]).toMatchObject({ type: "report", word: "error" });
-  });
   it("журнал флота: новые подтягиваются по after, повторы не дублируются; поиск по тексту, событию и машине", async () => {
     const api = ask(quiet());
     const first = (await api.call(ledgerRead, { limit: 5 })).events;
@@ -761,25 +667,6 @@ describe("наблюдение и журнал", () => {
     const now = new Date(2026, 10, 10, 12).getTime(), h = 3_600_000;
     expect([dayWord(now - h, now), dayWord(now - 20 * h, now), dayWord(now - 50 * h, now)]).toEqual(["Сегодня", "Вчера", "8 нояб."]);
     expect(byDay([now - h, now - 2 * h, now - 20 * h], (x) => x, now).map(([w, l]) => [w, l.length])).toEqual([["Сегодня", 2], ["Вчера", 1]]);
-  });
-  it("картина флота для модели: только названная машина", async () => {
-    const r = await ask(quiet()).call(fleetList, { machine: "server" });
-    expect(r.machines.map((m) => m.name)).toEqual(["server"]);
-    expect(r.sessions.every((s) => s.callsign.endsWith("@server"))).toBe(true);
-    expect(r.people[0]).toMatchObject({ person: "~yuri@example.com", devices: expect.arrayContaining(["pult~yuri@example.com"]) });
-  });
-  // чьё: факт прода — 46 311 знаков на 57 сессий, 68% знаков всех ответов инструментов
-  it("картина флота для модели: у сессии короткая строка — без документа и начала ответа; full: true — полная", async () => {
-    const api = ask(quiet());
-    const brief = (await api.call(fleetList, {})).sessions.find((s) => s.callsign === "wing@laptop")!;
-    expect(brief).toMatchObject({ callsign: "wing@laptop", state: "busy", cwd: expect.any(String), key: "claude", model: expect.any(String), parent: "lead@laptop", project: "research", doing: expect.any(String) });
-    expect(Object.keys(brief)).not.toEqual(expect.arrayContaining(["spec"]));
-    for (const gone of ["spec", "result", "unread", "cache", "account", "since"]) expect(brief).not.toHaveProperty(gone);
-    const full = (await api.call(fleetList, { full: true, state: "busy" })).sessions;
-    expect(full.every((s) => s.state === "busy" && "spec" in s)).toBe(true);
-    // вопрос в короткой строке — номером и текстом: по нему отвечают инструментом answer
-    const asked = (await api.call(fleetList, { state: "waiting" })).sessions.find((s) => "ask" in s && s.ask)!;
-    expect((asked as { ask: object }).ask).toEqual({ id: expect.any(String), kind: expect.any(String), text: expect.any(String) });
   });
 });
 

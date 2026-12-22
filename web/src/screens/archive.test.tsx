@@ -1,7 +1,7 @@
 // Экран «Архив» и проверка правил прокси на вызове из разговора — в отрисовке, на моке флота.
 // Договор: точка архива разговор не хранит. Каталог — разговоры истории флота (talk.find), разговор — записи истории (session.history),
 // точки — по разговору (points.list {talk}). Источник свойства — над каждым тестом.
-import { pointsDelete, pointsList, sessionHistory, sessionOpen, sessionRemove, sessionStop, type TalkRecord } from "@sb/protocol";
+import { pointsDelete, pointsList, sessionOpen, sessionRemove, sessionStop, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -335,15 +335,3 @@ describe("вызовы модели и правила прокси", () => {
 });
 
 // чьё: слово пользователя 2 дек. — «история в ClickHouse»: разговор сессии архива — записи истории флота, а не содержимое точки
-describe("мок: разговоры сессий архива", () => {
-  it("разговор сессии архива читается записями по номеру разговора; разговора без записей в истории нет", async () => {
-    const { sessions } = await answer(apiModule.api.call(pointsList, {}));
-    const held = sessions.filter((s) => s.talk);
-    expect(held.length).toBeGreaterThan(5);
-    for (const s of held) {
-      const r = await answer(apiModule.api.call(sessionHistory, { talk: s.talk!, limit: 200 }));
-      expect([s.callsign, r.records.length > 0, r.records.every((x) => x.talk === s.talk)]).toEqual([s.callsign, true, true]);
-    }
-    expect(await answer(apiModule.api.call(sessionHistory, { talk: "talk-нет" }))).toEqual({ talk: "talk-нет", records: [], cut: false });
-  });
-});

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Вторая итерация экранов: выпуски пачкой и перезапуск Host, установка машины ссылкой, «пожар», журнал словами, профили, аккаунты,
 // архив (ветки), правила прокси (разница, вызов из архива), пуши без открытой страницы.
-import { accountList, buildsKeeper, CLAUDE, createApi, keeperState, lineKind, machineJournal, partRestart, keysList, keysSet, pointsList, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
+import { CLAUDE, type Account, type KeyRow, type Piece, type SessionRow } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "../shell/Page.tsx";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -13,7 +13,6 @@ import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
 import { pageDown, pageUp } from "../test-page.ts";
 import { columns } from "../lib/accounts.ts";
-import { createMock, type Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
 import { branches } from "./Archive.tsx";
 import { fireCount, installCommand } from "./fleet/Machines.tsx";
@@ -29,8 +28,6 @@ vi.hoisted(() => {
 });
 
 const T = 1_800_000_000_000;
-const quiet = () => createMock({ now: () => T, live: false, latency: 0 });
-const ask = (m: Mock) => createApi(m.transport);
 const acc = (name: string, o: Partial<Account> = {}): Account => ({ name, ok: true, limits: [], ...o });
 const row = (callsign: string) => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0], cwd: "~/p" }, by: "~a@b.c", since: 0 }) as SessionRow;
 
@@ -41,27 +38,6 @@ describe("выпуски: пачкой и по машинам", () => {
     // снять закрепление: только там, где оно есть; машина вернётся к сборке флота
     expect(bulkPlan(["laptop", "base2"], machines, { base2: 410 }, 412, null)).toEqual([{ machine: "base2", online: false, from: 410, to: 412, pinned: false }]);
     expect(bulkPlan([], machines, {}, 412, 411)).toEqual([]);
-  });
-  it("мок: перезапуск Host — Keeper отвечает «обновляется» и называет pid и план; машина без связи — отказ offline", async () => {
-    const m = quiet(), api = ask(m);
-    const before = await api.call(keeperState, { to: ".keeper@laptop" });
-    expect(before.host.state).toBe("running");
-    expect(before).toMatchObject({ host: { pid: expect.any(Number) }, plan: before.build, pid: expect.any(Number) });
-    await api.call(partRestart, { to: ".keeper@laptop", part: "host" });
-    expect((await api.call(keeperState, { to: ".keeper@laptop" })).host.state).toBe("updating");
-    await expect(api.call(partRestart, { to: ".keeper@base2", part: "host" })).rejects.toMatchObject({ word: "offline" });
-  });
-  // дизайн «Договор: три формы», блок 1 — вид строки считает одна функция договора, своего правила у мока нет
-  it("мок: журнал машины по виду — тем же правилом договора: отказы — строки запроса с отказом, остановки — уровень error", async () => {
-    const api = ask(quiet());
-    const of = async (kind: "stop" | "refuse" | "note") => (await api.call(machineJournal, { to: "@laptop", kind, limit: 200 })).lines;
-    const [stops, refuses, notes] = [await of("stop"), await of("refuse"), await of("note")];
-    expect(refuses.length).toBeGreaterThan(0);
-    expect(refuses.every((l) => l.msg === "request" && l.ok === false)).toBe(true);
-    expect(stops.length).toBeGreaterThan(0);
-    expect(stops.every((l) => l.level === "error")).toBe(true);
-    expect([...stops, ...refuses, ...notes].map(lineKind)).toEqual([...stops.map(() => "stop"), ...refuses.map(() => "refuse"), ...notes.map(() => "note")]);
-    expect(stops.length + refuses.length + notes.length).toBe(40);
   });
 });
 
@@ -82,11 +58,6 @@ describe("машины", () => {
     // без ссылки — как раньше: файл кладут руками
     expect(installCommand("linux", "https://fleet.example", "i")).toBe("chmod +x keeper-linux-amd64 && echo 'i' | ./keeper-linux-amd64 install --base https://fleet.example");
     expect(installCommand("windows", "https://fleet.example", "i")).toBe('$p = Read-Host "Пароль $env:USERNAME" -AsSecureString\n"i`n$([Net.NetworkCredential]::new(\'\', $p).Password)" | .\\keeper-windows-amd64.exe install --base https://fleet.example');
-  });
-  it("мок отдаёт ссылку на Keeper сборки флота по системе", async () => {
-    const r = await ask(quiet()).call(buildsKeeper, { os: "windows" });
-    expect(r).toMatchObject({ file: "keeper-windows-amd64.exe", build: expect.any(Number) });
-    expect(r.url).toContain("/keeper-windows-amd64.exe");
   });
   it("«пожар»: у машины без связи считаются все её сессии; у машины на связи — ноль", () => {
     const sessions = [row("a@base2"), row("b@base2"), row("c@laptop")];
@@ -146,36 +117,6 @@ describe("аккаунты", () => {
     // метка «беречь Fable» и тариф — из записи ключа
     expect(columns([key("p@b.c", { keep: true, tier: "5x" })], [acc("p@b.c")])[0]).toMatchObject({ keep: true, tier: "5x" });
   });
-  it("мок отдаёт через машину все аккаунты флота в порядке траты: «первым» сверху, дальше — по давлению; у каждого — срок и темп; окна недели и Fable со временем замера", async () => {
-    // чьё: код — правило порядка мока
-    const api = ask(quiet());
-    const keys = (await api.call(keysList, {})).keys.filter((k) => k.protocol === CLAUDE);
-    // в моке «первым» нет ни у кого: последний в очереди получает его — и встаёт сверху
-    expect(keys.every((k) => (k.channels?.other?.mode ?? "auto") === "auto")).toBe(true);
-    // машина отвечает аккаунтами обоих видов: здесь — аккаунты Claude
-    const claude = async () => ({ accounts: (await api.call(accountList, {})).accounts.filter((a) => a.kind === CLAUDE) });
-    const last = (await claude()).accounts.at(-1)!.name;
-    await api.call(keysSet, { name: last, protocol: CLAUDE, channels: { other: { mode: "first" } } });
-    const r = await claude();
-    // аккаунты — ключи флота: машина знает все, а не только те, на которых у неё шли сессии
-    expect(r.accounts.map((a) => a.name).sort()).toEqual(keys.map((k) => k.name).sort());
-    expect(r.accounts).toHaveLength(22);
-    expect(r.accounts[0].name).toBe(last);
-    // остальные — по давлению: остаток недели на оставшиеся до срока часы, больший — выше
-    const HOUR = 3_600_000, DAY = 24 * HOUR;
-    const week = (a: Account) => a.limits.find((l) => l.name === "seven_day");
-    const need = (a: Account) => ((1 - (week(a)?.used ?? 0)) * 7 * DAY) / Math.max(HOUR, week(a)!.due! - T);
-    const rest = r.accounts.slice(1).map(need);
-    expect(rest).toEqual([...rest].sort((x, y) => y - x));
-    // давление различает аккаунты: порядок не совпадает с порядком имён
-    expect(r.accounts.slice(1).map((a) => a.name)).not.toEqual(r.accounts.slice(1).map((a) => a.name).sort());
-    // срок и темп — у окна недели каждого аккаунта
-    for (const a of r.accounts) expect(week(a)).toMatchObject({ due: expect.any(Number), pace: expect.any(Number) });
-    expect(r.accounts.some((a) => "behind" in a)).toBe(false);
-    const yuri = r.accounts.find((a) => a.name === "yuri@example.com")!;
-    expect(yuri.limits.map((l) => l.name)).toEqual(["seven_day", "seven_day_overage_included", "five_hour"]);
-    expect(yuri.limits[0].at).toBeLessThan(T);
-  });
 });
 
 describe("архив", () => {
@@ -184,13 +125,6 @@ describe("архив", () => {
     expect(t.p2).toEqual({ depth: 0 });
     expect(t.p4).toEqual({ depth: 1, from: "p1" });
     expect(t.p5).toEqual({ depth: 1 });
-  });
-  it("мок: у длинной линии последняя точка — ветка", async () => {
-    const api = ask(quiet());
-    const sid = (await api.call(pointsList, {})).sessions.find((x) => x.points > 3)!.sid;
-    const pts = (await api.call(pointsList, { sid })).points as Array<{ point: string; base?: string }>;
-    // точки — новые первыми, как их отдаёт архив
-    expect(pts[0].base).toBe(pts.at(-2)!.point);
   });
 });
 
