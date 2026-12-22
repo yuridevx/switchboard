@@ -108,6 +108,8 @@ export const CURSOR = "core.cursor", KEEP = "core.keep";
 /** Раздел ядра на машину: разговоры харнесов убранных сессий, чья память ещё на диске. talk и seq — разговор флота и его последняя запись:
  *  память уходит, когда эта запись в истории флота. */
 export const GONE = "core.gone";
+/** Раздел ядра на машину: сессии своего имени машина забрала — база этого компьютера больше не «новая», сколько бы сессий в ней ни было. */
+export const SEATED = "core.seated";
 export type Gone = { id: string; key?: string; callsign: string; talk?: string; seq?: number };
 export type Kept = { start: number; keep: unknown };
 
@@ -247,6 +249,15 @@ export class Disk {
     } finally {
       this.wrote(performance.now() - t0);
     }
+  }
+
+  /** Сессия с другого компьютера: все её строки — вместе с соседями по операции или никак. */
+  seat(rec: CoreRecord, section: Record<string, unknown>, input: Array<[string, Waiting]>): void {
+    this.tx(() => {
+      this.saveRecord(rec);
+      for (const [owner, value] of Object.entries(section)) this.section(owner, rec.serial).set(value);
+      for (const [id, w] of input) this.putInput(rec.serial, id, w);
+    });
   }
 
   /** Сессии больше нет: её запись, принятый ввод и разделы у всех модулей — одной операцией. Указатели её разговора живут, пока жив файл дня. */

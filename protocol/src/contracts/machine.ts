@@ -1,6 +1,6 @@
 // Запросы машине: аккаунты, профили, точки, скрипты, сама машина, keeper.
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
-import { KeeperState, MachinePart, Run, Serial, ShellInfo, ShellRunIn, ShellRunRef } from "../wire.ts";
+import { KeeperState, MachinePart, Run, ShellInfo, ShellRunIn, ShellRunRef } from "../wire.ts";
 
 const toMachine = z.object({ to: MachineAddr });
 
@@ -71,9 +71,8 @@ export const pointsSave = request("points.save", {
   tool: "Сохранить точку сессии в архив сейчас. label — подпись точки; stop — после точки остановить сессию; interrupt — прервать идущий ход перед точкой. Ответ: point — номер точки.", example: {"to":"site@laptop","label":"перед рефакторингом"},
   /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается */
   input: z.object({ to: Callsign, label: z.string().optional(), stop: z.boolean().optional(), interrupt: z.boolean().optional(), move: z.boolean().optional() }),
-  /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя. talk и seq — разговор флота сессии и место его последней записи:
-   *  с них продолжает машина, на которую сессию переносят. serial — постоянный номер сессии: у перенесённой он прежний */
-  output: z.object({ point: z.string(), same: z.boolean().optional(), talk: z.string().optional(), seq: z.number().optional(), serial: Serial.optional() }),
+  /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя */
+  output: z.object({ point: z.string(), same: z.boolean().optional() }),
 });
 /* ===== Скрипты (keeper) =====
    Исполняет Keeper машины — обычной и машины для скриптов. Вызывающий называет машину (@laptop): адрес её Keeper по цели запроса ставит вход. */

@@ -3,7 +3,7 @@
 // Текст режима и сводка — одним вложением во ввод: режим включён, срок изменён, контекст модели начат заново. Точкой fresh они не идут:
 // у Codex и Antigravity её после сжатия нет. Сводку — файл рядом с данными Host — ведёт сама сессия; модуль её только читает.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { bookGet, type BookNumber, checkOutcome, checkRun, COMMAND_MS, errFields, fill, Refusal, REST_MAX, READ_MS, type RestWhen, sessionUpdate, shellRun, termMs, type TalkRecord, type Usage, within, workDictionary } from "@sb/protocol";
 import { anew, type Ctx, type HostApi, type Module, type SessionApi } from "../../core/contract.ts";
@@ -216,6 +216,8 @@ export function make(): Module {
         if (s && (v as number) <= host.clock.now()) throw new Refusal("bad_spec", "persist — час, до которого идёт режим, мс: названный уже прошёл");
       },
     },
+    // сводка — память сессии о деле: переезжает вместе с ней
+    files: (s) => (existsSync(sheetOf(s)) ? [`persist/${s.serial}.md`] : []),
     // новый процесс — новый разговор или прежний: понадобится ли текст, решает его готовность; живому процессу после подмены Host он не нужен
     async compose(s) {
       if (s.spec.persist !== undefined && s.info.launch !== "attach") texts.set(s.callsign, await modeOf(s));
