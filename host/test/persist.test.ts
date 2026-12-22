@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { fail, ok, Refusal } from "@sb/protocol";
+import { Refusal } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as persist, REST_MS } from "../src/modules/persist/persist.ts";
@@ -230,9 +230,9 @@ describe("непрерывный режим", () => {
   const MERGED = { run: "merged 412", for: "30s", every: "5m", title: "запрос #412 слит" };
   /** Keeper машины отвечает на команду условия по порядку. */
   const keeper = (...runs: { code: number; out?: string }[]) => {
-    st!.link.answers["shell.run"] = (f) => ok(f.id!, { run: "r1", state: runs[0]!.code ? "failed" : "done", out: "", ...runs.shift()!, files: [] });
+    st!.services.handlers["shell.run"] = () => ({ run: "r1", started: now(), state: runs[0]!.code ? "failed" : "done", out: "", ...runs.shift()!, files: [] });
   };
-  const asked = () => st!.link.of("shell.run");
+  const asked = () => st!.services.of("shell.run");
 
   it("3 · условие: «рано» дважды, потом «да» — один ввод в этот миг; час больше не будит", async () => {
     await going();
@@ -264,13 +264,14 @@ describe("непрерывный режим", () => {
     await taken(claude, 2);
     expect(claude.inputs()[1]).toContain("условие «запрос #412 слит» сломано");
     expect(claude.inputs()[1]).toContain("gh: not found");
-    delete st!.link.answers["shell.run"];
+    let late!: (r: unknown) => void;
+    st!.services.handlers["shell.run"] = () => new Promise((r) => (late = r));
     await rest("3h", "б", MERGED);
     await claude.answer("жду");
     await st!.clock.due(5 * MIN);
-    const late = await until(() => asked()[1], "команда спрошена");
+    await until(() => asked()[1], "команда спрошена");
     await say(claude, "как дела?");
-    st!.link.deliver(ok(late.id!, { run: "r2", state: "done", code: 0, out: "", files: [] }));
+    late({ run: "r2", started: now(), state: "done", code: 0, out: "", files: [] });
     await rest("3h", "в");
     await claude.answer("хорошо");
     await quiet(claude, 2 * HOUR);
@@ -279,7 +280,7 @@ describe("непрерывный режим", () => {
   // чьё: приёмка w558 (code-triage, 22 дек.) — выкладка подменяет Keeper, и каждая стоила бы отдыхающим лишнего хода
   it("4 · команда до Keeper не дошла — сессию не будит: строка журнала, и её спросят снова", async () => {
     await going();
-    st!.link.answers["shell.run"] = (f) => fail(f.id!, "offline", "Keeper машины laptop ушёл со связи");
+    st!.services.handlers["shell.run"] = () => { throw new Refusal("offline", "Keeper машины laptop ушёл со связи"); };
     await rest("3h", "а", MERGED);
     await claude.answer("жду");
     await st!.clock.due(5 * MIN);

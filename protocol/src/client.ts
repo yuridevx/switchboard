@@ -4,8 +4,8 @@ import { fetched, type Frame, isReply, newId, parseFrame, parsePass, PROTO, Refu
 
 /** Провод: как кадр-запрос доходит до входа и как открыть соединение. Настоящий — httpTransport; у страницы в прототипе — мок. */
 export interface Transport {
-  /** запрос: кадр с id → ответ */
-  call(f: Frame): Promise<Reply>;
+  /** запрос: кадр с id → ответ. as — от имени какой своей сессии просит машина: вход служб судит и доставляет от неё */
+  call(f: Frame, as?: string): Promise<Reply>;
   /** соединение: role page — картина флота; watch — лента сессий машины */
   /** onState: why — слово закрытия у stopped (revoked, bad_key, proto…); onPause — сколько мс до следующей попытки подключиться */
   open(role: "page" | "watch", opts: { machine?: string; onFrame: (f: Frame) => void; onState?: (s: LinkState, why?: string) => void; onPause?: (ms: number) => void }): Link;
@@ -30,7 +30,7 @@ export class CallError extends Refusal {
 
 export interface Api {
   /** вызвать запрос договора; отказ — исключение CallError со словом */
-  call<D extends RequestDef<any, any>>(def: D, input: InputOf<D>, opts?: { trace?: string }): Promise<OutputOf<D>>;
+  call<D extends RequestDef<any, any>>(def: D, input: InputOf<D>, opts?: { trace?: string; as?: string }): Promise<OutputOf<D>>;
   transport: Transport;
 }
 
@@ -39,7 +39,7 @@ export function createApi(transport: Transport): Api {
     transport,
     async call(def, input, opts) {
       const f: Frame = { ...(input as object), type: def.name, id: newId("r"), trace: opts?.trace ?? newId("t") };
-      const r = await transport.call(f);
+      const r = await transport.call(f, opts?.as);
       if (!r.ok) throw new CallError(r.error ?? "module_failed", r.why, r.trace ?? f.trace, r.spans);
       return r.result as never;
     },
@@ -150,10 +150,10 @@ export function httpTransport(o: { base: string; key: string; fetch?: typeof fet
   const f = o.fetch ?? fetch;
   const wsBase = o.base.replace(/^http/, "ws");
   return {
-    async call(frame) {
+    async call(frame, as) {
       let got: { text: string; status: number };
       try {
-        got = await fetched(f, o.base + "/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + o.key }, body: JSON.stringify(frame) }, async (res) => ({ text: await res.text(), status: res.status }));
+        got = await fetched(f, o.base + "/call", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + o.key, ...(as ? { "x-sb-as": as } : {}) }, body: JSON.stringify(frame) }, async (res) => ({ text: await res.text(), status: res.status }));
       } catch (e) {
         return { type: "reply", id: frame.id!, ok: false, error: e instanceof Refusal ? e.word : "offline", why: e instanceof Error ? e.message : String(e), trace: frame.trace };
       }

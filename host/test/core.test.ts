@@ -201,12 +201,26 @@ describe("ядро Host", () => {
     expect(await st.request("session.call", { to: "site@laptop", method: "interrupt" })).toMatchObject({ ok: false, error: "stopped" });
   });
 
-  it("запрос сессии другой машины уходит в соединение и ждёт ответ", async () => {
-    st = await stand();
-    st.link.answers["session.stop"] = (f) => ({ type: "reply", id: f.id!, ok: true, result: {} });
-    const { sessionStop } = await import("@sb/protocol");
+  // чьё: дизайн «Машины и места», «Дорога к машине одна» — права считает вход служб, второго расчёта нет
+  it("запрос другой машине и Keeper своей — входом служб, соединением не идёт; просит сессия — от её имени, служебное — от имени машины", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("site");
+    const SITE = "site@laptop", h = st.services.handlers;
+    h["session.stop"] = () => ({});
+    h["message"] = () => ({ queued: true });
+    h["notice"] = () => ({});
+    h["shell.info"] = () => ({ os: "linux", arch: "amd64", home: "/home/x", shells: ["bash"] });
+    const { message, notice, sessionStop, shellInfo } = await import("@sb/protocol");
     await expect(st.kernel.call(sessionStop, { to: "docs@server" })).resolves.toEqual({});
-    expect(st.link.of("session.stop")[0]).toMatchObject({ to: "docs@server", from: "@laptop" });
+    await st.kernel.call(message, { to: "docs@server", text: "привет" }, { from: SITE });
+    await st.kernel.call(notice, { to: "docs@server", kind: "news", text: "весть" }, { from: SITE });
+    await st.kernel.call(shellInfo, { to: "@laptop" }, { from: "pult~yuri@example.com" });
+    const sent = ["session.stop", "message", "notice", "shell.info"];
+    expect(sent.map((type) => st!.services.of(type).map((f) => f.from))).toEqual([["@laptop"], [SITE], ["@laptop"], ["@laptop"]]);
+    expect(st.link.sent.filter((f) => sent.includes(f.type))).toEqual([]);
+    // своей сессии — у себя, мимо служб
+    await st.kernel.call(message, { to: SITE, text: "себе" }, { from: "docs@server" });
+    expect(st.services.of("message")).toHaveLength(1);
   });
 
   it("штатная остановка: процессы остаются у держателей, выход 0", async () => {
