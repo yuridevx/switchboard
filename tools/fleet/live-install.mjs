@@ -110,7 +110,8 @@ await check(async (t) => {
       const now = main(), r = now !== "0" && now !== was ? await t.call("keeper.state", { to: `.keeper@${machine}` }) : null;
       last = `служба ${ctl("show", "--property=ActiveState,SubState,Result", "--value", unit).split("\n").join(" ")}, Host ${r?.result?.host?.state ?? r?.error ?? "не спрошен"}`;
       return r?.ok && r.result.host.state === "running";
-    }, () => last);
+      // не встала — причину знает только systemd: его строки о службе идут в отказ
+    }, () => `${last}\n${execFileSync("sh", ["-c", `systemctl --version | head -1; systemctl --user show -p Result,ExecMainStatus,NRestarts,ControlGroup,Delegate,DelegateControllers,DelegateSubgroup ${unit}; journalctl --user -u ${unit} -n 25 --no-pager -o short-monotonic`], { encoding: "utf8" })}`);
     const after = pids(), other = Object.keys(before).filter((id) => after[id] !== before[id] || !alive(before[id]));
     if (other.length) throw new Failed(`процессы сменились: ${other.map((id) => `${id} ${before[id]} → ${after[id]}`).join(", ")}`);
     const reply = await s.ended(await s.send(turn(say("тут"))));
