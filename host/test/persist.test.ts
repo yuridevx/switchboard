@@ -1,0 +1,352 @@
+// Эталоны непрерывного режима (docs/designs/persistent/contract.md): номер теста — номер эталона договора. На стенде — настоящее ядро, чат и
+// «модель сессии», поддельные харнесы, службы и часы.
+import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { make as chat } from "../src/modules/chat/chat.ts";
+import { make as model } from "../src/modules/model/model.ts";
+import { make as persist, REST_MS } from "../src/modules/persist/persist.ts";
+import { stand, until, type Stand } from "../stand/index.ts";
+
+let st: Stand | undefined;
+afterEach(async () => {
+  await st?.stop();
+  st = undefined;
+});
+
+const CS = "site@laptop", PULT = "pult~yuri@example.com";
+const MIN = 60_000, HOUR = 60 * MIN;
+const FABLE = "claude-fable-5-2", NEON = "gemini-4-neon-high", GPT = "gpt-5.5";
+const s = () => st!.kernel.sessions.get(CS)!;
+const row = () => st!.link.rows(CS).at(-1)!.row as { state: string; rest?: { until: number; text: string }; spent?: number; unread?: string[]; spec: { persist?: number } };
+const now = () => st!.clock.now();
+
+/** Харнес глазами теста: ввод каждого взятого хода строкой, ответ модели с концом хода и начало разговора заново без ответа модели. */
+type Harness = { spec: { key: string; model: string }; inputs(): string[]; settle(): Promise<void>; /** ход кончился без единого слова модели */ silent(): Promise<void>; /** ход взял ввод: процесс Claude Code говорит об этом сам, остальные берут его запросом */ took?(): void; answer(text: string): Promise<void>; anew(): Promise<void> };
+const over = async (n: number) => until(() => st!.talk().filter((r) => r.kind === "end").length > n && s().state === "idle", "ход кончился");
+const ends = () => st!.talk().filter((r) => r.kind === "end").length;
+const marked = (what: string) => until(() => st!.talk().some((r) => r.kind === "mark" && r.what === what) && s().state === "idle", `отметка ${what}`);
+const HARNESS: Record<string, Harness> = {
+  "Claude Code": {
+    spec: { key: "claude", model: FABLE },
+    inputs: () => st!.proc(CS).inputs.map((i) => JSON.stringify(i.message.content)),
+    settle: () => st!.settle(CS),
+    silent: () => st!.turn(CS, [{ type: "assistant", uuid: `t${ends()}`, message: { id: `mt${ends()}`, role: "assistant", content: [{ type: "tool_use", id: `tu${ends()}`, name: "mcp__fleet__session_rest", input: {} }] } }, { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: `tu${ends()}`, content: "ок" }] } }], ""),
+    took: () => st!.proc(CS).play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running"),
+    answer: (text) => st!.turn(CS, [{ type: "assistant", uuid: `a${ends()}`, message: { id: `m${ends()}`, role: "assistant", content: [{ type: "text", text }], usage: { input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 10 } } }, { type: "stream_event", parent_tool_use_id: null, event: { type: "message_delta", usage: { input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 10 } } }], text),
+    anew: () => st!.turn(CS, [{ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 120_000, post_tokens: 9_000 } }], ""),
+  },
+  Antigravity: {
+    spec: { key: "gemini", model: NEON },
+    inputs: () => st!.agy(CS).prompts.map((p) => JSON.stringify(p.prompt)),
+    settle: () => st!.agy(CS).settle(),
+    async silent() {
+      const n = ends();
+      st!.agy(CS).end();
+      await over(n);
+    },
+    async answer(text) {
+      const n = ends();
+      st!.agy(CS).say(text);
+      st!.agy(CS).end("end_turn", { inputTokens: 100, cachedReadTokens: 1000, outputTokens: 10 });
+      await over(n);
+    },
+    anew: async () => (await s().act("clear", []), marked("clear")).then(() => {}),
+  },
+  Codex: {
+    spec: { key: "chatgpt", model: GPT },
+    inputs: () => st!.codex(CS).turns.map((t) => JSON.stringify(t.input)),
+    settle: () => st!.codex(CS).settle(),
+    async silent() {
+      const n = ends();
+      st!.codex(CS).end();
+      await over(n);
+    },
+    async answer(text) {
+      const n = ends();
+      st!.codex(CS).say(text);
+      st!.codex(CS).usage({ inputTokens: 1100, cachedInputTokens: 1000, outputTokens: 10 });
+      st!.codex(CS).end();
+      await over(n);
+    },
+    anew: async () => (await s().act("compact", []), marked("compact")).then(() => {}),
+  },
+};
+const claude = HARNESS["Claude Code"]!;
+
+function serve(x: Stand): void {
+  x.services.handlers["keys.list"] = () => ({ keys: [
+    { name: "a@example.com", protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } },
+    { name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" },
+    { name: "chatgpt/c1@example.com", protocol: "chatgpt", at: 1, tail: "tail" },
+  ] });
+  x.services.handlers["keys.models"] = (f: any) => ({ models: [{ id: f.name === "gemini" ? NEON : f.name === "chatgpt" ? GPT : FABLE, window: 1_000_000 }] });
+}
+async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
+  st = await stand({ home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), persist()], start: false, ...o });
+  serve(st);
+  await st.kernel.start();
+  return st;
+}
+/** Сообщение человека взято ходом — n-й ввод процесса. */
+async function say(h: Harness, text: string): Promise<void> {
+  const n = h.inputs().length;
+  expect((await st!.request("message", { to: CS, text }, PULT)).ok).toBe(true);
+  await taken(h, n + 1);
+}
+const taken = async (h: Harness, n: number) => {
+  await until(() => h.inputs().length === n, `ввод ${n}`);
+  h.took?.();
+  await until(() => s().state === "busy", "ход идёт");
+};
+const rest = async (term: string, text: string) => st!.request("session.rest", { to: CS, in: term, text }, CS);
+/** Сессия в режиме на 8 часов, первый ход идёт. */
+async function going(h = claude, till = 8 * HOUR): Promise<number> {
+  await fleet();
+  const persist = now() + till;
+  await st!.open("site", { ...h.spec, persist }, PULT);
+  await until(() => s().state === "idle", "сессия готова");
+  await say(h, "удаляй дубликаты");
+  return persist;
+}
+/** Времени прошло ms: ни одного ввода. */
+async function quiet(h: Harness, ms: number): Promise<void> {
+  await h.settle();
+  const n = h.inputs().length;
+  st!.clock.advance(ms);
+  await h.settle();
+  expect(h.inputs()).toHaveLength(n);
+  expect(s().state).toBe("idle");
+}
+const calls = () => st!.services.of("reach.send").length;
+const journal = (kind: string) => st!.journal().filter((l) => l.msg === "persist" && l.kind === kind);
+
+describe.each(Object.entries(HARNESS))("непрерывный режим · %s", (_name, h) => {
+  // эталоны 1, 6, 10 и 13 — чьё: слова владельца 22 дек. («отдыхает до часа», «персистент режим не останавливается»); 10 — код и опыт 22 дек.
+  it("1 · отдых на 10 минут: на 9:59 тихо, на 10:00 — один ввод с тем, что сессия собиралась проверить; текст режима пришёл с первым ходом и один раз", async () => {
+    const till = await going(h);
+    expect(h.inputs()[0]).toContain("Непрерывный режим");
+    expect(h.inputs()[0]).toContain(`${s().rec.serial}.md`);
+    expect((await rest("10m", "слит ли запрос")).result).toEqual({ until: now() + 10 * MIN });
+    await h.answer("жду слияния");
+    expect(row()).toMatchObject({ state: "idle", rest: { until: now() + 10 * MIN, text: "слит ли запрос" }, spent: 1110, spec: { persist: till } });
+    await quiet(h, 10 * MIN - 1000);
+    st!.clock.advance(1000);
+    await taken(h, 2);
+    expect(h.inputs()[1]).toContain("Проверить: слит ли запрос");
+    expect(h.inputs()[1]).toContain('kind=\\"wake\\"');
+    expect(h.inputs()[1]).not.toContain("Непрерывный режим");
+    await until(() => row().state === "busy" && !row().rest, "идёт ход — отдыха в строке нет");
+    await h.answer("слит");
+    expect(row().spent).toBe(2220);
+  });
+
+  // чьё: приёмка w557 (code-triage, 22 дек.) — у GPT и Gemini вызов session_rest без слов терял названный отдых, и будильник звонил подряд
+  it("разбуженная кончила ход без единого слова: названный отдых стоит, не названный — час; будильник подряд не звонит", async () => {
+    await going(h);
+    await rest("10m", "а");
+    await h.answer("отдыхаю");
+    st!.clock.advance(10 * MIN);
+    await taken(h, 2);
+    await rest("2h", "б");
+    await h.silent();
+    expect(row().rest).toEqual({ until: now() + 2 * HOUR, text: "б" });
+    await quiet(h, 2 * HOUR - 1000);
+    st!.clock.advance(1000);
+    await taken(h, 3);
+    await h.silent();
+    expect(row().rest!.until).toBe(now() + HOUR);
+    await quiet(h, 59 * MIN);
+  });
+
+  it("6 · сообщение человека посреди отдыха — ход сразу; прежний будильник молчит, отдых считается от конца этого хода", async () => {
+    await going(h);
+    await rest("10m", "а");
+    await h.answer("отдыхаю");
+    await quiet(h, 3 * MIN);
+    await say(h, "как дела?");
+    await rest("1h", "б");
+    await h.answer("хорошо");
+    await quiet(h, 59 * MIN);
+    st!.clock.advance(MIN);
+    await taken(h, 3);
+    expect(h.inputs()[2]).toContain("Проверить: б");
+  });
+
+  it("10 · контекст начат заново посреди отдыха на 3 часа: час пробуждения прежний, текст режима и сводка приходят с ним", async () => {
+    await going(h);
+    writeFileSync(join(st!.home, "persist", `${s().rec.serial}.md`), "- **Направление** — удали дубликаты\n");
+    await rest("3h", "мерка");
+    await h.answer("отдыхаю");
+    const until3 = row().rest!.until, n = h.inputs().length;
+    await quiet(h, HOUR);
+    await h.anew();
+    expect(row().rest).toEqual({ until: until3, text: "мерка" });
+    st!.clock.advance(until3 - now());
+    await until(() => h.inputs().slice(n).some((x) => x.includes("Проверить: мерка")), "пробуждение в тот же час");
+    const told = h.inputs().slice(n).filter((x) => x.includes("# Непрерывный режим"));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain("удали дубликаты");
+  });
+
+  // чьё: слово пользователя 11 дек. — перезапуск разговора не меняет; данное сессии второй раз не приходит
+  it("новый процесс на том же разговоре: текст режима второй раз не приходит, отдых идёт до прежнего часа", async () => {
+    await going(h);
+    await rest("2h", "мерка");
+    await h.answer("отдыхаю");
+    const at = row().rest!.until;
+    await st!.request("session.stop", { to: CS }, PULT);
+    expect(row().rest).toBeUndefined();
+    await st!.request("session.start", { to: CS }, PULT);
+    await until(() => row().state === "idle", "сессия снова готова");
+    expect(row().rest?.until).toBe(at);
+    st!.clock.advance(at - now());
+    await until(() => h.inputs().at(-1)?.includes("Проверить: мерка"), "пробуждение");
+    expect(h.inputs().at(-1)).not.toContain("# Непрерывный режим");
+  });
+});
+
+describe("непрерывный режим", () => {
+  it("2 · ход кончился без отдыха — через час ввод: отдых поставила машина", async () => {
+    await going();
+    await claude.answer("сделано");
+    expect(journal("rest")).toMatchObject([{ named: false }]);
+    await quiet(claude, REST_MS - 1000);
+    st!.clock.advance(1000);
+    await taken(claude, 2);
+    expect(claude.inputs()[1]).toContain("Отдых назван не был");
+  });
+
+  // чьё: слово владельца — «остановили — стоит до вашего слова»
+  it("7 · ход прервали: отдыха нет, ввода нет до самого срока; сообщение — и отдых снова ставится концом хода", async () => {
+    await going(claude, 48 * HOUR);
+    await rest("10m", "а");
+    const n = ends();
+    await st!.request("session.call", { to: CS, method: "interrupt" }, PULT);
+    st!.proc(CS).play("interrupt", (m) => m.type === "result");
+    st!.proc(CS).play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+    await over(n);
+    expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "interrupted" });
+    expect(row().rest).toBeUndefined();
+    // сжатие при простое будильника прерванной не ставит
+    await claude.anew();
+    expect(row().rest).toBeUndefined();
+    await quiet(claude, 24 * HOUR);
+    await say(claude, "дальше");
+    await claude.answer("иду");
+    expect(row().rest).toEqual({ until: now() + HOUR, text: "" });
+  });
+
+  it("8 · до срока человека не зовут и непрочитанного нет; срок вышел — один ввод, ключ снят, конец этого хода зовёт человека", async () => {
+    const till = await going(claude, 2 * HOUR);
+    await rest("5h", "дольше срока не бывает");
+    await claude.answer("сделано");
+    expect(row().rest!.until).toBe(till);
+    expect([calls(), row().unread]).toEqual([0, []]);
+    st!.clock.advance(2 * HOUR);
+    await taken(claude, 2);
+    expect(claude.inputs()[1]).toContain("Срок непрерывного режима вышел");
+    expect(row()).not.toHaveProperty("spec.persist");
+    expect(row()).not.toHaveProperty("spent");
+    await claude.answer("итог");
+    expect([calls(), row().unread]).toEqual([1, ["~yuri@example.com"]]);
+    // режим кончен: дальше тихо
+    await quiet(claude, 24 * HOUR);
+  });
+
+  it("8 · срок вышел посреди хода — слова об этом приходят в него; у прерванной сессии — со следующим сообщением", async () => {
+    await going(claude, 2 * HOUR);
+    st!.clock.advance(2 * HOUR);
+    await taken(claude, 2);
+    expect(claude.inputs()[1]).toContain("Срок непрерывного режима вышел");
+    expect(s().state).toBe("busy");
+    await claude.answer("итог");
+    expect(calls()).toBe(1);
+    await st!.request("session.update", { to: CS, patch: { persist: now() + HOUR } }, PULT);
+    await say(claude, "ещё");
+    const n = ends();
+    await st!.request("session.call", { to: CS, method: "interrupt" }, PULT);
+    st!.proc(CS).play("interrupt", (m) => m.type === "result");
+    st!.proc(CS).play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+    await over(n);
+    await quiet(claude, HOUR);
+    await until(() => row().spec.persist === undefined, "ключ снят");
+    await say(claude, "что сделано?");
+    expect(claude.inputs().at(-1)).toContain("Срок непрерывного режима вышел");
+  });
+
+  // чьё: дизайн «Непрерываемый флот» — подмена Host процесс не трогает
+  it("9 · подмена Host посреди отдыха: ввод в тот же час; час прошёл, пока Host не было, — сразу", async () => {
+    await going();
+    await rest("1h", "мерка");
+    await claude.answer("отдыхаю");
+    const at = row().rest!.until;
+    const swap = async (ms: number) => {
+      const { home, holders, proxy, kernel, clock } = st!, was = clock.now();
+      await kernel.shutdown("подмена");
+      st = await stand({ home, holders, proxy, modules: [chat(), model(), persist()], start: false });
+      serve(st);
+      st.clock.advance(was + ms - st.clock.now());
+      await st.kernel.start();
+      await until(() => s().state === "idle", "сессия подхвачена");
+    };
+    await swap(10 * MIN);
+    await until(() => st!.link.rows(CS).length || st!.link.of("machine.hello").length, "строка ушла");
+    await quiet(claude, 49 * MIN);
+    st!.clock.advance(at - now());
+    await taken(claude, 2);
+    expect(claude.inputs()[1]).toContain("Проверить: мерка");
+    await rest("1h", "ещё");
+    await claude.answer("отдыхаю");
+    await swap(2 * HOUR);
+    st!.clock.advance(0);
+    await taken(claude, 3);
+    expect(claude.inputs()[2]).toContain("Проверить: ещё");
+    expect(claude.inputs().filter((x) => x.includes("# Непрерывный режим"))).toHaveLength(1);
+  });
+
+  it("11 · ход кончился ошибкой — отдых всё равно стоит; «продолжай» раньше часа — ход, и прежний будильник молчит", async () => {
+    await going();
+    const n = ends();
+    st!.proc(CS).play("tool", (m) => m.type === "result", { subtype: "error_during_execution", is_error: true, result: "лимит", user_message_uuids: st!.proc(CS).inputs.map((i) => i.uuid) });
+    st!.proc(CS).play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+    await over(n);
+    expect(st!.talk().at(-1)).toMatchObject({ kind: "end", stop: "error" });
+    expect(row().rest!.until).toBe(now() + HOUR);
+    st!.clock.advance(30 * MIN);
+    s().input("Продолжай", { uuid: "nudge", from: "@laptop", words: "Продолжай" });
+    await taken(claude, 2);
+    await claude.answer("иду");
+    await quiet(claude, 30 * MIN);
+  });
+
+  // чьё: замечание проверяющего к договору — с отметкой «с человеком» такая ошибка уже была (тикет w501)
+  it("14 · копия режима не наследует: ни срока, ни отдыха, ни сводки; убрали сессию — сводка ушла с диска", async () => {
+    await going();
+    const sheet = join(st!.home, "persist", `${s().rec.serial}.md`);
+    writeFileSync(sheet, "сводка");
+    await claude.answer("сделано");
+    const r = await st!.request("session.open", { to: "@laptop", spec: {}, source: { session: CS } }, PULT);
+    const copy = st!.kernel.sessions.get((r.result as { callsign: string }).callsign)!;
+    expect(copy.rec.spec.persist).toBeUndefined();
+    expect(copy.row()).not.toHaveProperty("rest");
+    expect((await st!.request("session.sheet", { to: copy.callsign }, PULT)).result).toEqual({ text: "" });
+    expect((await st!.request("session.sheet", { to: CS }, PULT)).result).toEqual({ text: "сводка" });
+    await st!.request("session.remove", { to: CS }, PULT);
+    expect(existsSync(sheet)).toBe(false);
+  });
+
+  it("отдых называет сама сессия и только в режиме; прошедший час срока — отказ; режим сняли — следующему ходу об этом сказано, будильника нет", async () => {
+    await going();
+    expect(await st!.request("session.rest", { to: CS, in: "10m", text: "а" }, PULT)).toMatchObject({ ok: false, error: "not_owner" });
+    expect(await rest("13h", "а")).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await st!.request("session.update", { to: CS, patch: { persist: now() - 1 } }, PULT)).toMatchObject({ ok: false, error: "bad_spec" });
+    await claude.answer("сделано");
+    expect((await st!.request("session.update", { to: CS, patch: { persist: null } }, PULT)).ok).toBe(true);
+    expect(await rest("10m", "а")).toMatchObject({ ok: false, error: "not_persist" });
+    await quiet(claude, 9 * HOUR);
+    await say(claude, "спасибо");
+    expect(claude.inputs().at(-1)).toContain("Непрерывный режим снят");
+  });
+});
