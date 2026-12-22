@@ -215,6 +215,9 @@ describe("запас Fable после сброса недели посреди �
     const said = async (week: number, at: number) => {
       vi.setSystemTime(at);
       good(await limits(s, A, [{ name: "seven_day", used: week, resets: due, at }, { name: "seven_day_overage_included", used: 0, resets: due, at }]));
+      return reserve();
+    };
+    const reserve = async () => {
       const r = await s.ask("account.list", {});
       expect(r).toMatchObject({ ok: true });
       return (r.result as { accounts: Array<{ limits: Array<{ name: string; reserve?: number }> }> }).accounts[0]!.limits.find((l) => l.name === "seven_day")!.reserve;
@@ -225,6 +228,9 @@ describe("запас Fable после сброса недели посреди �
     expect(await said(0, T)).toBeCloseTo(0.5);
     expect(await said(0.1, T + 12 * HOUR)).toBeCloseTo(0.375);
     expect(await said(0.09, T + 24 * HOUR)).toBeCloseTo(0.25);
+    // запись переехала на новое имя — час нуля с ней
+    expect(await s.ask("keys.set", { name: A, protocol: "claude", rename: "claude/lynx@example.com" })).toMatchObject({ ok: true });
+    expect(await reserve()).toBeCloseTo(0.25);
   });
 });
 

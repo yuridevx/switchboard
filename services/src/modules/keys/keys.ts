@@ -4,7 +4,7 @@
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
 import { viaProxy } from "../../via-proxy.ts";
-import { proxyWord, accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress, within } from "@sb/protocol";
+import { proxyWord, accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress, within } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -21,6 +21,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS windows (name TEXT NOT NULL, win TEXT NOT NULL, used REAL NOT NULL, resets INTEGER, at INTEGER NOT NULL, over INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, win))",
   // час последнего ответа, назвавшего окно нетронутым (LimitWindow.zero): от него считается запас Fable
   "CREATE TABLE IF NOT EXISTS zeros (name TEXT NOT NULL, win TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (name, win))",
+  // последний ответ каждого провайдера о его каталоге и час ответа: отдаётся, только когда провайдер молчит. Имя — как в запросе keys.models
+  "CREATE TABLE IF NOT EXISTS catalogs (name TEXT PRIMARY KEY, models TEXT NOT NULL, at INTEGER NOT NULL)",
   // что дано проекту: route — все ресурсы либо имена пулов, JSON; записи нет — ничего
   "CREATE TABLE IF NOT EXISTS projects (project TEXT PRIMARY KEY, route TEXT NOT NULL)",
   // записи подписки ресурса, все по порядку: действующая лежит в настройках ресурса, здесь — и она, и прежние: прошлые платежи на плане
@@ -54,9 +56,9 @@ const TOKEN_MS = 365 * 24 * 3_600_000;
 const ANTHROPIC = "https://api.anthropic.com";
 /** Срок ответа провайдера о каталоге. */
 const CATALOG_MS = 15_000;
-/** Через сколько служба отвечает о каталоге отказом, если провайдер молчит: раньше, чем машина перестаёт ждать службы (READ_MS), — иначе
- *  человек видит «службы не ответили», а не того, кто молчит (дев-флот 22 дек. 2026, GitHub и Google). Сам запрос идёт до своего срока. */
-const CATALOG_SAY_MS = READ_MS - 2_000;
+/** Сколько служба ждёт каталог, прежде чем счесть провайдера молчащим: замер 22 дек. — самый долгий ответ из 470 шёл 2,2 с, а зависший запрос
+ *  не доходит и за CATALOG_MS. Раньше, чем машина перестаёт ждать службы (READ_MS): отказ называет того, кто молчит. Сам запрос идёт до своего срока. */
+const CATALOG_SAY_MS = 4_000;
 /** Кто отдаёт каталог аккаунтов — словом отказа. */
 const CATALOG_FROM: Record<string, string> = { [CLAUDE]: "Anthropic", [CHATGPT]: "GitHub", [GEMINI]: "Google" };
 
@@ -441,6 +443,8 @@ async function rename(d: Db, s: Stored, to: string): Promise<void> {
     ["UPDATE keys SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE keyopts SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE windows SET name = ? WHERE name = ?", to, s.name],
+    ["UPDATE zeros SET name = ? WHERE name = ?", to, s.name],
+    ["UPDATE catalogs SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE refused SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE credits SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE subs SET name = ? WHERE name = ?", to, s.name],
@@ -647,6 +651,8 @@ export const keys: Module = {
       });
       await d.batch([
         ["INSERT OR REPLACE INTO keys (name, provider, value, base, at) VALUES (?, ?, ?, ?, ?)", i.name, i.protocol, login ? JSON.stringify(login) : (i.value ?? was!.value), i.base ?? was?.base ?? (i.protocol === CHATGPT ? CHATGPT_BASE : null), now],
+        // сменили адрес или значение — прежний каталог мог быть от другого провайдера
+        ...(i.value !== undefined || i.base !== undefined ? [["DELETE FROM catalogs WHERE name = ?", i.name] as Op] : []),
         // запись значения, пусть и прежнего, снимает выбытие: человек говорит «вход годен» — посредник машины пробует аккаунт сразу
         ...(i.value !== undefined ? [["DELETE FROM refused WHERE name = ?", i.name] as Op] : []),
         Object.keys(opts).length ? ["INSERT OR REPLACE INTO keyopts (name, opts) VALUES (?, ?)", i.name, JSON.stringify(opts)] : ["DELETE FROM keyopts WHERE name = ?", i.name],
@@ -711,6 +717,7 @@ export const keys: Module = {
         ["DELETE FROM keyopts WHERE name = ?", i.name],
         ["DELETE FROM windows WHERE name = ?", i.name],
         ["DELETE FROM zeros WHERE name = ?", i.name],
+        ["DELETE FROM catalogs WHERE name = ?", i.name],
         ["DELETE FROM refused WHERE name = ?", i.name],
         ["DELETE FROM credits WHERE name = ?", i.name],
         ["DELETE FROM subs WHERE name = ?", i.name],
@@ -831,11 +838,21 @@ export const keys: Module = {
       return { value: s.value, protocol: s.provider, ...extras(s), ...egress(s) };
     }),
 
-    handle(keysModels, (i, ctx) => {
-      const got = catalogOf(ctx, i.name);
-      // запрос доживает и после отказа: его исход — в истории флота
-      ctx.after(got.then(() => {}, () => {}));
-      return within(got, CATALOG_SAY_MS, () => new Refusal("catalog_failed", `каталог ${i.name}: ${CATALOG_FROM[i.name] ?? "провайдер"} не ответил за ${CATALOG_SAY_MS / 1000} с`));
+    /** Каталог спрашивается у провайдера каждый раз. Провайдер промолчал — отдаётся его последний ответ, со строкой истории о часе этого ответа:
+     *  выбрать известную модель его молчание не мешает. Ответа ещё не было — отказ. Отказал словами — отказ его словами, прежний ответ не нужен. */
+    handle(keysModels, async (i, ctx) => {
+      const d = db(ctx.env, ctx.fleet), got = catalogOf(ctx, i.name);
+      // запрос доживает и после ответа машине: его исход — в истории флота, поздний каталог — в записи
+      ctx.after(got.then((r) => d.run("INSERT OR REPLACE INTO catalogs (name, models, at) VALUES (?, ?, ?)", i.name, JSON.stringify(r.models), Date.now()), () => {}));
+      const silent = new Refusal("catalog_failed", `каталог ${i.name}: ${CATALOG_FROM[i.name] ?? "провайдер"} не ответил за ${CATALOG_SAY_MS / 1000} с`);
+      try {
+        return await within(got, CATALOG_SAY_MS, () => silent);
+      } catch (e) {
+        const last = e === silent ? await d.first<{ models: string; at: number }>("SELECT models, at FROM catalogs WHERE name = ?", i.name) : null;
+        if (!last) throw e;
+        ctx.after(line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, level: "warn", msg: "catalog.last", kind: i.name, text: `${silent.why} — отдан его ответ от ${new Date(last.at).toISOString()}`, data: { at: last.at } }));
+        return { models: JSON.parse(last.models) as Model[] };
+      }
     }),
   ],
 };

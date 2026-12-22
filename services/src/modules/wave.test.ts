@@ -455,7 +455,40 @@ describe("каталог моделей: провайдер молчит", () =>
     while (s.seen.net.length === asked) await new Promise((r) => setImmediate(r));
     vi.advanceTimersByTime(READ_MS - 1);
     end(new Response("поздно", { status: 500 }));
-    expect(await reply).toMatchObject({ ok: false, error: "catalog_failed", why: `каталог ${kind}: ${who} не ответил за 8 с` });
+    expect(await reply).toMatchObject({ ok: false, error: "catalog_failed", why: `каталог ${kind}: ${who} не ответил за 4 с` });
+  });
+
+  // чьё: слово заказчика (w444) — за 22 дек. шесть полных списков дев-флота красные: каталог завис, и сессия на известной модели не открылась
+  it("провайдер отвечал раньше, теперь молчит — отдан его последний ответ и строка истории о нём; ответил отказом — отказ его словами", async () => {
+    const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
+    const lines: string[] = [];
+    let answer: () => Response | Promise<Response> = () => Response.json({ data: [{ id: "m-1" }] });
+    s.state.net = (url, init) => (url.startsWith("https://ch.example") ? (lines.push(String(init?.body)), new Response("")) : answer());
+    expect(await s.ask("keys.set", { name: "muse", protocol: "openai", value: "sk-1", base: "https://muse.example" })).toMatchObject({ ok: true });
+    const ask = () => s.ask("keys.models", { name: "muse" }, "klaptop");
+    const silence = async () => {
+      let end = (_: Response) => {};
+      answer = () => new Promise<Response>((r) => (end = r));
+      const asked = s.seen.net.filter((n) => n.url.includes("/models")).length;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const reply = ask();
+      while (s.seen.net.filter((n) => n.url.includes("/models")).length === asked) await new Promise((r) => setImmediate(r));
+      vi.advanceTimersByTime(READ_MS - 1);
+      vi.useRealTimers();
+      end(new Response("поздно", { status: 500 }));
+      return reply;
+    };
+    expect((await ask()).result).toMatchObject({ models: [{ id: "m-1" }] });
+    // запись — последний ответ, а не первый
+    answer = () => Response.json({ data: [{ id: "m-1" }, { id: "m-2" }] });
+    await ask();
+    expect(await silence()).toMatchObject({ ok: true, result: { models: [{ id: "m-1" }, { id: "m-2" }] } });
+    expect(lines.filter((l) => l.includes("catalog.last"))).toEqual([expect.stringContaining("провайдер не ответил за 4 с — отдан его ответ от")]);
+    answer = () => new Response("ключ отозван", { status: 401 });
+    expect(await ask()).toMatchObject({ ok: false, error: "catalog_failed", why: expect.stringContaining("ключ отозван") });
+    // у ключа другой адрес: ответ прежнего провайдера о нём ничего не говорит
+    expect(await s.ask("keys.set", { name: "muse", protocol: "openai", value: "sk-2", base: "https://other.example" })).toMatchObject({ ok: true });
+    expect(await silence()).toMatchObject({ ok: false, error: "catalog_failed" });
   });
 
   // чьё: находка совета prod63 (все трое) — вход собирал работы «после ответа» один раз, и Worker мог уйти раньше строки истории
