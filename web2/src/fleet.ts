@@ -1,5 +1,5 @@
 // Картина флота и выборки из неё: чьё внимание нужно, что идёт, что закончено.
-import { applyFrame, asks, boardGet, emptyPicture, found, HUMAN, inTurn, type Link, type LinkState, peopleList, type Picture, type SessionRow, takesMessages, workshopGet, type WsRow } from "@sb/protocol";
+import { applyFrame, asks, boardGet, emptyPicture, forHuman, found, inTurn, type Link, type LinkState, peopleList, type Picture, type SessionRow, takesMessages, workshopGet, type WsRow } from "@sb/protocol";
 import { useMemo, useSyncExternalStore } from "react";
 import { api, useRead, useReads } from "./api.ts";
 
@@ -68,7 +68,7 @@ export function useRooms(): Room[] {
 export function useHumanTickets(rooms: Room[]): Array<{ room: Room; t: WsRow }> {
   const shops = rooms.filter((r) => r.workshop);
   const got = useReads(boardGet, shops.map((r) => ({ project: r.id })));
-  return shops.flatMap((room, i) => (got[i]?.data?.boards ?? []).filter((b) => b.owner === HUMAN).flatMap((b) => b.tickets.map((t) => ({ room, t }))));
+  return shops.flatMap((room, i) => (got[i]?.data?.boards ?? []).flatMap((b) => b.tickets.filter((t) => forHuman(b, t)).map((t) => ({ room, t }))));
 }
 
 const EN = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`", RU = "йцукенгшщзхъфывапролджэячсмитьбюё";

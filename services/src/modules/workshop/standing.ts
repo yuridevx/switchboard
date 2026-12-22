@@ -1,7 +1,7 @@
 // На чём держится работа: корень цепочки ожиданий, сколько тикетов за ним и с какого часа он стоит. Счёт один — у чтения досок и у прохода,
 // который говорит о стоящих; хранить его негде и незачем: всё выводится из открытых тикетов в момент вопроса.
-import { CALL_MS, HUMAN, kindOf, lost, type MachineRow, machineOf, roleSessions, type SessionRow, within, works, type WorkshopDef } from "@sb/protocol";
-import { bySerial, ours, ownOf, type Place, ROW, type Row, type Stored, waiting, type Waits } from "./base.ts";
+import { CALL_MS, forHuman, HUMAN, kindOf, linkOf, lost, type MachineRow, machineOf, pileOf, roleSessions, type SessionRow, within, works, type WorkshopDef, type WsOutcome, type WsPieces } from "@sb/protocol";
+import { bySerial, idOf, ours, ownOf, type Place, ROW, type Row, type Stored, tookLine, waiting, type Waits } from "./base.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 
@@ -15,13 +15,19 @@ export type Step = { to: "holder" | "asker" | "owner"; why?: string };
 export type Stand = { root?: number; behind: number[]; stands?: number; limit?: number; steps?: Step[] };
 export type World = { project: string; def: Pick<WorkshopDef, "roles" | "boards">; sessions: SessionRow[]; machines: Pick<MachineRow, "name" | "online">[]; now: number };
 
+/** Каких открытых тикетов ждёт каждый открытый. */
+function aheadOf(project: string, open: Pick<Open, "n" | "waits">[]): Map<number, number[]> {
+  const ns = new Set(open.map((t) => t.n));
+  return new Map(open.map((t) => [t.n, t.waits.flatMap((w) => ownOf(project, w) ?? []).filter((n) => ns.has(n) && n !== t.n)]));
+}
+
 /** Корень — тикет, который не ждёт другого тикета; у ждущего их может быть несколько, называется тот, что стоит дольше. Корень стоит, когда у него
  *  нет срока, он не двигался дольше предела, а держатель сейчас не работает. Предел — час: тикет взят и ничего не ждёт, либо за ним ждут, либо
  *  проект час молчит; иначе сутки. */
 export function standing(open: Open[], { project, def, sessions, machines, now }: World): Map<number, Stand> {
   const of = new Map(open.map((t) => [t.n, t]));
   /** каких открытых тикетов ждёт каждый и кто ждёт его самого */
-  const ahead = new Map(open.map((t) => [t.n, t.waits.flatMap((w) => ownOf(project, w) ?? []).filter((n) => of.has(n) && n !== t.n)]));
+  const ahead = aheadOf(project, open);
   const waiters = new Map<number, number[]>();
   for (const [n, on] of ahead) for (const x of on) waiters.set(x, [...(waiters.get(x) ?? []), n]);
 
@@ -103,6 +109,54 @@ export function loop(open: ReadonlyMap<string, readonly string[]>, self: string,
     if (path) return path;
   }
   return null;
+}
+
+/** Что нужно счёту кусков кроме открытых тикетов: исходы закрытых, круги открытых и сколько шёл от «взял» до «сделано» каждый сделанный за сутки. */
+export type Ended = { n: number; outcome: WsOutcome };
+export type Took = { board: string; ms: number };
+export type Past = { ended: Ended[]; took: Took[]; rounds: ReadonlyMap<number, number> };
+/** Куски тикета и, если он — дело, его дорога (WsPieces и WsRoad договора). */
+export type Deed = { pieces: WsPieces; road?: { left: number; pace?: number; on?: number } };
+/** Куски — тикеты этого проекта из ссылок: закрытые по исходам, открытые по стопкам (pileOf — то же правило, что у доски). Дело — тикет с двумя
+ *  кусками и больше, который сам не кусок другого дела: одна ссылка значит «жду соседа». Подряд — самая длинная цепочка от незакрытых кусков:
+ *  срок чужого дела, которого ждут, — срок и этого. Проверка самого дела дороги не держит: она начинается, когда куски кончились. */
+export function deeds(asked: { n: number; links: string[] }[], open: (Pick<Open, "n" | "board" | "state" | "holder"> & Waits & { links: string[] })[], { ended, took, rounds }: Past, project: string, def: Pick<WorkshopDef, "boards">): Map<number, Deed> {
+  const of = new Map(open.map((t) => [t.n, t])), ahead = aheadOf(project, open), out = new Map(ended.map((t) => [t.n, t.outcome]));
+  const partsOf = (t: { n: number; links: string[] }) => [...new Set(t.links.flatMap((l) => ownOf(project, l) ?? []))].filter((n) => n !== t.n && (of.has(n) || out.has(n))).sort((a, b) => a - b);
+  const inner = new Set(open.map(partsOf).filter((ns) => ns.length > 1).flat());
+  /** ждёт того, что от темпа не зависит: слова человека, события, проверки или своего срока */
+  const endless = (n: number) => { const t = of.get(n)!; return !!t.term || forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t) || t.waits.some((w) => ownOf(project, w) === undefined && linkOf(w).kind !== "pr"); };
+  type Road = { left: number; on?: number };
+  const longest = (ns: number[]): Road => ns.map(road).reduce((a, b) => { const on = a.on ?? b.on; return { left: Math.max(a.left, b.left), ...(on === undefined ? {} : { on }) }; }, { left: 0 });
+  const seen = new Map<number, Road>();
+  /** сколько подряд до конца этого тикета, считая его; кольцо, лёгшее двумя ссылками разом, второй раз не обходят */
+  function road(n: number): Road {
+    const was = seen.get(n);
+    if (was) return was;
+    seen.set(n, { left: 0 });
+    const before = longest(ahead.get(n)!), on = before.on ?? (endless(n) ? n : undefined), r = { left: before.left + 1, ...(on === undefined ? {} : { on }) };
+    seen.set(n, r);
+    return r;
+  }
+  const paceOn = (board: string): { pace?: number } => { const all = took.filter((t) => t.board === board).map((t) => t.ms).sort((a, b) => a - b); return all.length ? { pace: all[all.length >> 1]! } : {}; };
+  return new Map(asked.flatMap((t): [number, Deed][] => {
+    const ns = partsOf(t), pieces: WsPieces = {}, mine = of.get(t.n);
+    if (!ns.length) return [];
+    for (const n of ns) { const k = out.get(n) ?? pileOf(of.get(n)!); pieces[k] = (pieces[k] ?? 0) + 1; }
+    const still = ns.filter((n) => of.has(n)), round = still.filter((n) => rounds.get(n)).map((n) => idOf(project, n));
+    if (round.length) pieces.round = round;
+    return [[t.n, { pieces, ...(mine && ns.length > 1 && !inner.has(t.n) ? { road: { ...longest(still), ...paceOn(mine.board) } } : {}) }]];
+  }));
+}
+/** Те же куски и дороги у тикетов asked — из записей. all — открытые тикеты проекта (standings); одно чтение на все, сколько бы их ни спросили. */
+export async function deedsOf({ d, project }: Pick<Place, "d" | "project">, def: WorkshopDef, asked: { n: number; links: string }[], all: { open: (Row & { links: string })[]; waits: Map<number, Waits> }, rounds: Past["rounds"], now = Date.now()): Promise<Map<number, Deed>> {
+  const read = <T extends { links: string }>(t: T) => ({ ...t, links: JSON.parse(t.links) as string[] }), mine = asked.map(read), ns = mine.flatMap((t) => t.links.flatMap((l) => ownOf(project, l) ?? []));
+  if (!ns.length) return new Map();
+  const [ended, took] = await d.batch([
+    ["SELECT n, outcome FROM tickets WHERE state = 'closed' AND n IN (SELECT value FROM json_each(?))", JSON.stringify(ns)],
+    [`SELECT t.board, t.moved - min(l.at) AS ms FROM tickets t JOIN lines l ON l.n = t.n AND ${tookLine("l.sys")} WHERE t.state = 'closed' AND t.outcome = 'done' AND t.moved > ? GROUP BY t.n`, now - DAY],
+  ]) as unknown as [Ended[], Took[]];
+  return deeds(mine, all.open.map((t) => ({ ...read(t), ...all.waits.get(t.n)! })), { ended, took, rounds }, project, def);
 }
 
 /** Открытые тикеты проекта — срочные первыми, затем старшие, — чего каждый ждёт и на чём стоит. */

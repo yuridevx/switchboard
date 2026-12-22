@@ -41,6 +41,10 @@ describe("эталоны страницы «Связь сессий»", () => {
     expect(message.className).toBe("pcard pk-message");
     expect(message.querySelector(".pcard-head b")).toBeNull();
     expect(card("Весть от wing@laptop")[0].className).toBe("pcard pk-news");
+    // чьё: стык дизайнов 22 дек. — итог с поручением — «поручение вернулось», номер ведёт на тикет
+    const errand = card("Поручение вернулось от coder-2@server")[0];
+    expect(errand.className).toBe("pcard pk-result");
+    expect(within(errand).getByRole("link", { name: "arena-w66" }).getAttribute("href")).toBe("#/workshop/arena/t/arena-w66");
     // побудка от службы «Мастерская»: отправитель — служба, не ссылка
     const wake = card("Побудка от .workshop")[0];
     expect(wake.className).toBe("pcard pk-wake");
