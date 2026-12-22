@@ -80,7 +80,7 @@ describe("строка над вводом", () => {
     await waitFor(() => expect(bar()!.textContent).toContain(`до ${hour}`));
     expect(switching()).toBeNull();
     set(RESTS, { background: true, next: { key: "chatgpt", model: "gpt-6.3-astra" } });
-    await waitFor(() => expect(switching()!.textContent).toMatch(/astra.*после фоновых работ/i));
+    await waitFor(() => expect(switching()!.textContent).toMatch(/astra.*после фона/i));
     expect(bar()!.textContent).toContain(`идёт фоновая работа · отдых до ${hour}`);
     set(RESTS, { background: undefined, next: undefined });
     await waitFor(() => expect(switching()).toBeNull());
