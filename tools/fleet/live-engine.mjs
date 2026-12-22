@@ -12,8 +12,8 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { CALL_REPLY, effortPick, effortsOf, fleetTool } from "@sb/protocol";
-import { FOLDER as DOCS_FOLDER, KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
-import { MEMORY, REPO } from "../box/github.mjs";
+import { KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
+import { MEMORY } from "../box/github.mjs";
 import { answerOf, callsOf, check, Failed, resultOf, TOOLS } from "./harness.mjs";
 import { said, say, turn as script } from "./turn.mjs";
 
@@ -231,9 +231,6 @@ await check(async (t) => {
 
   /* ===== точки хода модулей ===== */
   await partPoints("Ф23 точки хода: добавка модуля к первому ходу дошла до модели — индекс документов проекта в её контексте", async () => {
-    // устав документов проекта коробки: место документов с названием — оно стоит в индексе, который модуль документов даёт началу разговора
-    // устав применяется тем же определением, что у проверки «документы»: паузу фабрики проекта эта проверка не трогает — её ведут соседи
-    await t.must("factory.apply", { project: DOCS, repo: `${REPO}/${DOCS_FOLDER}` });
     // документ проекта: его кладёт сессия этого же харнеса — файл страницы и инструмент флота
     const doc = `points-${tag}`, part = `pp-${tag}`, file = `docs/${doc}.html`;
     const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Точки хода ${tag}</title><meta name="description" content="Проверка точек хода"><meta name="doc-place" content="${DOCS_PLACE}"><meta name="doc-kind" content="${DOCS_KIND}"><meta name="keywords" content="${DOCS_TAG}"></head><body><main><section id="s" data-block data-part="${part}"><h2>Точки хода ${tag}</h2><p>Строка ${tag}</p></section></main><script type="text/markdown">Рабочий текст ${tag}</script></body></html>`;
