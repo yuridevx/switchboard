@@ -1,5 +1,5 @@
 // Мастерская проекта для человека: что держит остальных, что стоит, кто чего ждёт. Чем держится цепочка и с какого часа тикет стоит, считают службы.
-import { bookGet, boardGet, type BookNumber, HUMAN, numberLink, type OutputOf, pileOf, prOf, standsNow, workshopGet, type WsBoard, type WsPile, type WsRow } from "@sb/protocol";
+import { bookGet, boardGet, type BookNumber, forHuman, numberLink, type OutputOf, pileOf, prOf, standsNow, workshopGet, type WsBoard, type WsPile, type WsRow } from "@sb/protocol";
 import { useMemo } from "react";
 import { useRead } from "./api.ts";
 import type { Room } from "./fleet.ts";
@@ -41,9 +41,9 @@ export function useShop(room: Room): Shop {
 
 /** Тикеты в руках у сессии: стоят и остальные. Доска человека в работу не входит. */
 export function heldBy(shop: Shop): Map<string, { stuck: Ticket[]; holds: Ticket[] }> {
-  const human = new Set(shop.boards.filter((b) => b.owner === HUMAN).map((b) => b.name)), out = new Map<string, { stuck: Ticket[]; holds: Ticket[] }>();
+  const human = new Set(shop.boards.flatMap((b) => b.tickets.filter((t) => forHuman(b, t)).map((t) => t.id))), out = new Map<string, { stuck: Ticket[]; holds: Ticket[] }>();
   for (const t of shop.tickets.values()) {
-    if (!t.holder || human.has(t.board)) continue;
+    if (!t.holder || human.has(t.id)) continue;
     const mine = out.get(t.holder) ?? { stuck: [], holds: [] };
     mine[shop.pace(t) === "stuck" ? "stuck" : "holds"].push(t);
     out.set(t.holder, mine);
