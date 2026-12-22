@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { CALL_REPLY, fleetTool, GIST, holdSent, isReady, Refusal, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
+import { CALL_REPLY, fleetTool, GIST, holdSent, isBusy, isReady, Refusal, TEXT_MAX, transcript, unsecret, visible, type EngineRecord, type Live, type SessionRow, type SessionState, type Spec, type SpecEdit, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import { type InputOpts, type Module, type SessionApi, type Store, unseen } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
@@ -22,7 +22,6 @@ const AFTER_MS = 6 * 3_600_000;
 const GIST_MS = 120_000;
 /** предел запроса, который ждёт своего перехода: все ступени снятия и запас */
 const MOVE_MS = 4 * STEP_MS;
-const isBusy = (s: unknown) => s === "busy" || s === "waiting";
 
 /** Имя вложения с историей разговора: одно на сессию. */
 const HISTORY = "history";
@@ -522,7 +521,7 @@ export class Session {
       const began = performance.now();
       const cause = this.cause;
       const launched = () => k.log.info("launch", { callsign: this.callsign, start, ...cause, sdk: rec.sdk, sessionId: rec.sessionId, ms: Math.round(performance.now() - began) });
-      Object.assign(run, { phase: "open", print: parts.print, joined: kind === "attach" && isBusy(rec.state) } satisfies Partial<Run>);
+      Object.assign(run, { phase: "open", print: parts.print, joined: kind === "attach" && !!rec.state && isBusy(rec.state) } satisfies Partial<Run>);
       // процесс харнеса у держателя: команду называет движок; процесс, переживший подмену Host, не поднимается заново — к нему подключаются
       const onHold = (o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined> }) => {
         const h = kind === "attach" ? k.holders.attach(rec.serial, this.cursor.get()) : k.holders.spawn({ id: rec.serial, program: { name: this.engine.harness, version: this.engine.version }, command: o.command, args: o.args, cwd: o.cwd, env: o.env });
@@ -537,7 +536,7 @@ export class Session {
       try {
         run.wire = this.engine.start({
           id: rec.sessionId, cwd: rec.cwd, start, ...(rec.fork ? { fork: rec.fork } : {}), ...(rec.upto ? { upto: rec.upto } : {}), ...(this.title ? { title: this.title } : {}),
-          ...(start === "attach" && isBusy(rec.state) ? { busy: true } : {}),
+          ...(run.joined ? { busy: true } : {}),
           ...parts.launch, callsign: this.callsign, serial: rec.serial, options: parts.options, input: this.stream(run), stepInput: () => this.stepInput(run), mark: (id, seq) => this.given(run, id, seq), answer: (unit, seq) => this.answer(run, unit, seq), answered: (unit) => this.answeredBy(run, unit), ...(same ? { kept: kept.keep } : {}), hold: onHold, sent: (id) => this.said.has(id), now: () => k.clock.now(),
         });
       } catch (e) {
@@ -595,7 +594,7 @@ export class Session {
       }
       this.judge(run);
       this.rising?.ok();
-      const next = run.seen ?? (run.kind === "attach" && isBusy(rec.state) ? rec.state : "idle");
+      const next = run.seen ?? (run.joined ? rec.state! : "idle");
       // ход шёл при прежнем Host и кончился, пока новый поднимался: его конец уже разобран из буфера держателя. Конец хода — переход
       // «занята → свободна»: по нему пишутся время ответа и непрочитанное; ответила ли модель, шаги уже сказали
       if (run.joined && this.state === "starting" && !isBusy(next)) {
