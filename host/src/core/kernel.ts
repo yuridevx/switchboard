@@ -19,7 +19,7 @@ import { AGY, CHATGPT, CODEX, harnessOf, ledgerAdd, type Changed, type CheckedFr
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
-import { claudeEngine } from "./engine/claude.ts";
+import { claudeEngine, type ClaudeSdk } from "./engine/claude.ts";
 import type { Engine } from "./engine/engine.ts";
 import { fleetPrompt } from "./prompt.ts";
 import { OpenFailed, Session, quiet, type Parts } from "./session.ts";
@@ -43,12 +43,8 @@ const PROXY = ".proxy";
 /** Кадры посредника в Host: приёмник сверяет каждый схемой договора. */
 const PROXY_FRAMES = new Map<string, CheckedFrameDef>([proxyCalled, proxySeat, proxyProbe].map((d) => [d.name, d as CheckedFrameDef]));
 
-export type Sdk = {
-  query(p: { prompt: AsyncIterable<any>; options: Record<string, unknown> }): any;
-  functions: Record<string, (...a: any[]) => Promise<any>>;
-  cli(args: string[], env: Record<string, string | undefined>, input?: string): Promise<{ code: number | null; out: string }>;
-  bin?: string;
-};
+/** SDK машины: что нужно движку Claude и команда claude без сессии. */
+export type Sdk = ClaudeSdk & { cli(args: string[], env: Record<string, string | undefined>, input?: string): Promise<{ code: number | null; out: string }> };
 
 export type KernelOptions = {
   home: string;
@@ -80,7 +76,6 @@ export type KernelOptions = {
   transport?: Transport;
   clock?: Clock;
   exit?: (code: number) => void;
-  log?: Logger;
   /** куда сказать «готов»: строка в stdout процесса, её читает Keeper */
   ready?: (line: Ready) => void;
 };
@@ -144,6 +139,8 @@ export class Kernel {
   readonly version: string;
   readonly machine: string;
   readonly log: Logger;
+  /** папка журнала машины */
+  readonly journalDir: string;
   /** счётчики окна: сбои и возобновления процессов, время провайдера, записи хранилища (store.write) — модуль машины отдаёт их службе наблюдения */
   readonly meter = meter();
   /** очередь запусков: конец последнего занятого оборота цикла событий */
@@ -159,7 +156,6 @@ export class Kernel {
   private snapNext: Promise<void> | null = null;
   private abort = new AbortController();
   private inflight = new Set<Promise<unknown>>();
-  private hosts = new Map<Module, HostApi>();
   private link: Link | null = null;
   /** объект машины принял соединение (hello.ok): до него кадры не идут */
   private accepted = false;
@@ -184,7 +180,8 @@ export class Kernel {
     // вход agy на Linux и WSL — файл в его папке данных: там Host кладёт запись-заглушку; на Windows вход — в хранилище ОС, его Host не трогает
     this.version = o.sdkVersion;
     this.holders = new Holders(o.holders, this.clock);
-    this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
+    this.journalDir = o.journal ?? join(o.home, "journal");
+    this.log = hostLogger(this.journalDir, o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
     // дверь событий хуков — одна на Host: её берут движки, чьи харнесы дают точки хода хук-командами
     this.hooks = hookDoor({ file: join(o.home, "hook-door.port"), warn: (why) => this.log.warn("agy_hooks", { why }) });
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), door: this.hooks, clock: this.clock };
@@ -197,7 +194,7 @@ export class Kernel {
       throw e instanceof StoreError ? new StartError([e.message]) : e;
     }
     this.gone = this.disk.section<Gone[]>(GONE);
-    this.talk = new TalkLog(o.journal ?? join(o.home, "journal"), this.disk);
+    this.talk = new TalkLog(this.journalDir, this.disk);
     this.core = coreModule(this);
     this.mods = [this.core, ...o.modules];
     this.own = owners(this.mods);
@@ -1001,40 +998,35 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
   // ───────────────────────── Host глазами модуля ─────────────────────────
 
   hostFacade(m: Module): HostApi {
-    let host = this.hosts.get(m);
-    if (!host) {
-      const { home, build } = this.o;
-      host = {
-        machine: this.machine,
-        dataDir: home,
-        journalDir: this.o.journal ?? join(home, "journal"),
-        build,
-        log: this.log.with({ module: m.name }),
-        signal: this.abort.signal,
-        door: () => {
-          const door = this.via?.door();
-          if (!door) throw new Refusal("no_proxy", "посредник машины не на связи");
-          return door;
-        },
-        proxied: () => this.snapshot(),
-        session: (callsign) => this.sessions.get(callsign)?.facade(m),
-        sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
-        open: async (spec, o) => (await this.open(spec, o)).facade(m),
-        harness: (key) => this.engine({ key }).harness,
-        past: async (talk, upto) => (await this.past(talk, upto)).text,
-        call: (def, input, o) => this.call(def, input, o) as never,
-        emit: (f) => void this.send(f),
-        store: <T>() => this.disk.section<T>(m.name),
-        cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
-        module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
-        // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-        memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, key) => this.engine({ key }).memory.place(id, cwd), clean: () => quiet(this.clean()) },
-        clock: this.clock,
-        meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
-      };
-      this.hosts.set(m, host);
-    }
-    return host;
+    const { home, build } = this.o;
+    return {
+      machine: this.machine,
+      dataDir: home,
+      journalDir: this.journalDir,
+      build,
+      log: this.log.with({ module: m.name }),
+      signal: this.abort.signal,
+      door: () => {
+        const door = this.via?.door();
+        if (!door) throw new Refusal("no_proxy", "посредник машины не на связи");
+        return door;
+      },
+      proxied: () => this.snapshot(),
+      session: (callsign) => this.sessions.get(callsign)?.facade(m),
+      sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
+      open: async (spec, o) => (await this.open(spec, o)).facade(m),
+      harness: (key) => this.engine({ key }).harness,
+      past: async (talk, upto) => (await this.past(talk, upto)).text,
+      call: (def, input, o) => this.call(def, input, o) as never,
+      emit: (f) => void this.send(f),
+      store: <T>() => this.disk.section<T>(m.name),
+      cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
+      module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
+      // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
+      memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, key) => this.engine({ key }).memory.place(id, cwd), clean: () => quiet(this.clean()) },
+      clock: this.clock,
+      meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
+    };
   }
 
   // ───────────────────────── остановка ─────────────────────────
@@ -1068,7 +1060,6 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
     });
     this.link?.close();
     this.via?.close();
-    for (const e of Object.values(this.engines)) e.close?.();
     this.hooks.close();
     this.holders.close();
     this.disk.close();

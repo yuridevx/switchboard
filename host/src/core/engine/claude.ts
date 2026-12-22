@@ -229,7 +229,6 @@ function launchOptions(o: StartOpts): Record<string, unknown> {
  *  decide — решение о вызове: его ведёт движок поверх решения ядра. */
 function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: string, input: Record<string, unknown>, opts: Record<string, unknown>) => Promise<unknown>, compacted: (summary: string) => void): Record<string, unknown> {
   return {
-    permissionMode: "bypassPermissions",
     ...o.options,
     // пересказ размышления Claude отдаёт только по просьбе. Настройкой, а не опцией thinking: та перебила бы режим размышления сессии
     settings: { ...(o.options?.settings as Record<string, unknown> | undefined), showThinkingSummaries: true },

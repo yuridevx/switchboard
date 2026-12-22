@@ -43,7 +43,7 @@ function options() {
   const bin = env.SB_CLAUDE;
   const functions = Object.fromEntries(Object.entries(sdk).filter(([, f]) => typeof f === "function")) as never;
   return {
-    home: data, journal: join(home, "journal"), door: env.SB_PROXY_DOOR ?? join(home, "proxy", "data", PROXY_DOOR), machine, fleet, base: base.replace(/\/+$/, ""), key, build: Number(env.SB_BUILD ?? 0), sdkVersion: sdkVersion(), modules: modules(),
+    home: data, journal: join(home, "journal"), door: join(home, "proxy", "data", PROXY_DOOR), machine, fleet, base: base.replace(/\/+$/, ""), key, build: Number(env.SB_BUILD ?? 0), sdkVersion: sdkVersion(), modules: modules(),
     sdk: { query: sdk.query as never, functions, cli: claudeCli(bin, realClock), bin },
     // файл agy — движок сессий на аккаунтах Antigravity; нет — такие сессии не запускаются
     agy: () => env.SB_AGY,
