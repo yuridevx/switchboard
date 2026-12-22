@@ -1,12 +1,12 @@
 // Разговор с сессией: чистая логика — свёртка ленты, свои сообщения и очередь ввода, места записей, вопросы, документ, новая сессия — и формы мока, равные формам Host.
-import { CALL_REPLY, callSession, createApi, SDK_METHODS, type Ask, type Live, type MachineRow, type SdkMethod, type SessionRow } from "@sb/protocol";
+import { CALL_REPLY, callSession, createApi, SDK_METHODS, type Ask, type Live, type MachineRow, type SdkMethod } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { exportMd, focused } from "../chat/focus.ts";
 import { fold, isLocal, type Local, todoProgress } from "../chat/fold.ts";
 import { agentSteps, editStat } from "../chat/tools.ts";
 import { done, type Ev, got, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
 import { createMock } from "../mock/fleet.ts";
-import { nameOf, piecesFor, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
+import { nameOf, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
 import { actionAnswer, answeredAll, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
 import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
 import { arrange, offersOf, offerWord } from "../lib/ModelPicker.tsx";
@@ -180,6 +180,14 @@ describe("ввод и документ", () => {
     expect(commandPicks(sdk, "").map((p) => p.label)).toEqual(["/compact", "/review", "/btw", "/model"]);
     expect(commandPicks(sdk, "re")).toEqual([{ label: "/review", about: "[что] · Ревью", insert: "/review " }]);
     expect(commandPicks(undefined, "b").map((p) => p.label)).toEqual(["/btw"]);
+  });
+  // чьё: закреплённая секция «Меню и лента одинаковы у любой модели» (22 дек.)
+  it("скилы памяти стоят в меню первыми; скил, который программа знает и сама, — один раз, из памяти; список не обрезан", () => {
+    const skills = [{ name: "deliver", about: "из памяти" }, { name: "retro", about: "Ретро" }], sdk = [{ name: "/deliver", about: "из программы" }, { name: "compact" }];
+    expect(commandPicks(sdk, "", skills).map((p) => [p.label, p.about])).toEqual([["/deliver", "из памяти"], ["/retro", "Ретро"], ["/compact", undefined], ["/btw", expect.any(String)], ["/model", expect.any(String)]]);
+    expect(commandPicks([], "", Array.from({ length: 30 }, (_, i) => ({ name: `s${i}`, about: "" })))).toHaveLength(32);
+  });
+  it("вопрос сбоку — «/btw» с текстом", () => {
     expect(sideQuestion("/btw  а тесты зелёные?")).toBe("а тесты зелёные?");
     expect(sideQuestion("/btw")).toBeNull();
     expect(sideQuestion("обычный текст")).toBeNull();
@@ -226,7 +234,6 @@ describe("ввод и документ", () => {
 });
 
 describe("новая сессия", () => {
-  const row = (callsign: string, cwd: string, pieces: string[], last: number): SessionRow => ({ callsign, state: "idle", by: "~a@b.c", since: 1, last, spec: { name: callsign.split("@")[0], cwd, pieces } });
   it("имя из папки; путь делится на родителя и имя", () => {
     expect(nameOf("~/projects/My Site")).toBe("my-site");
     expect(splitPath("~/projects/si")).toEqual({ parent: "~/projects", leaf: "si" });
@@ -236,20 +243,17 @@ describe("новая сессия", () => {
     const m = (name: string, online: boolean, owner: string): MachineRow => ({ name, online, owner, since: 1 });
     expect(sortMachines([m("base2", false, "~me@x.y"), m("anya-pc", true, "~anya@x.y"), m("server", true, "~me@x.y")], "~me@x.y").map((x) => x.name)).toEqual(["server", "anya-pc", "base2"]);
   });
-  it("недавние места — пары «машина + папка» без повторов; кусочки — как у соседней сессии той же папки", () => {
+  it("недавние места — пары «машина + папка» без повторов", () => {
     const a = { machine: "laptop", cwd: "~/p/site" }, b = { machine: "server", cwd: "~/p/site" };
     expect(pushPlace([a, b], b)).toEqual([b, a]);
-    const sessions = { "site@laptop": row("site@laptop", "~/p/site", ["base", "web"], 5), "old@laptop": row("old@laptop", "~/p/site", ["base"], 2), "x@server": row("x@server", "~/p/site", ["ops"], 9) };
-    expect(piecesFor(sessions, "laptop", "~/p/site")).toEqual(["base", "web"]);
-    expect(piecesFor(sessions, "laptop", "~/p/other")).toEqual([]);
   });
 });
 
 describe("мок отвечает в формах Host", () => {
-  it("действия над сессией: ответ мока по каждому из 18 методов — в форме договора", async () => {
+  it("действия над сессией: ответ мока по каждому из 17 методов — в форме договора", async () => {
     const api = createApi(quiet().transport);
     const args: Partial<Record<SdkMethod, unknown>> = { taskOutput: ["t1"], tasks: ["t1"], taskStop: ["t1"], mcpToggle: ["sentry", true], mcpReconnect: ["sentry"], mcpAuthenticate: ["github"], sideQuestion: ["а тесты?"] };
-    expect(SDK_METHODS).toHaveLength(18);
+    expect(SDK_METHODS).toHaveLength(17);
     for (const method of SDK_METHODS) expect(CALL_REPLY[method].safeParse(await callSession(api, "site@laptop", method, args[method])).error?.issues, method).toBeUndefined();
     expect(CALL_REPLY.taskOutput.safeParse({ output: "x", total_bytes: 1 }).success).toBe(false);
   });

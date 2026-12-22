@@ -34,16 +34,13 @@ export function barRows(c: Pick<Column, "kind" | "limits">): BarRow[] {
 /** Полоса — свой потолок канала (окно Fable), а не неделя. */
 export const isCap = (b: Bar): boolean => WINDOWS[b.channel].cap?.name === b.name;
 
-/** Вход не принят, а причины служба не назвала. */
-const REFUSED: Record<AccountKind, string> = { claude: "Claude не принял токен", chatgpt: "ChatGPT не принял вход", gemini: "Google не принял вход" };
-
 /** Строки ресурсов: по ключу флота на ресурс любого вида; числа, годность и порядок — от службы ключей; негодный вход — в конце. */
 export function columns(keys: KeyRow[]): Column[] {
   return keys.flatMap((k): Column[] => {
     if (!isAccount(k.protocol)) return [];
     const kind = k.protocol, bad = k.ok === false;
     return [{
-      name: k.name, kind, ok: !bad, ...(bad ? { why: k.why ?? REFUSED[kind] } : {}), channels: Object.fromEntries(KIND_CHANNELS[kind].map((ch) => [ch, k.channels?.[ch] ?? { mode: "auto" }])), keep: !!k.keep,
+      name: k.name, kind, ok: !bad, ...(bad ? { why: k.why ?? `${KIND_WORD[kind]} не принял вход` } : {}), channels: Object.fromEntries(KIND_CHANNELS[kind].map((ch) => [ch, k.channels?.[ch] ?? { mode: "auto" }])), keep: !!k.keep,
       ...(k.tier ? { tier: k.tier } : {}), ...(k.expires !== undefined ? { expires: k.expires } : {}), ...(k.proxy ? { proxy: k.proxy } : {}), limits: k.limits ?? [],
     }];
   }).sort((x, y) => Number(y.ok) - Number(x.ok));

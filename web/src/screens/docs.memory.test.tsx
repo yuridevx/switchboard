@@ -36,7 +36,7 @@ describe("память проекта на экране", () => {
     const doc = (id: string) => ({ id, place: "", kind: "rules", title: id, state: "ok" as const });
     const part = (id: string, of: string) => ({ id, name: id, doc: of, place: "", title: id, text: id, state: "ask" as const });
     const got = shownOf({
-      commit: "c", docs: [{ ...doc("rules"), shared: true }, { ...doc("common"), shared: true }, doc("moved"), doc("rules")],
+      docs: [{ ...doc("rules"), shared: true }, { ...doc("common"), shared: true }, doc("moved"), doc("rules")],
       parts: [part("a", "moved"), { ...part("b", "rules"), shared: true }, part("c", "rules"), { ...part("d", "common"), shared: true }],
       refs: [{ from: "moved", to: "page/rules" }, { from: "rules", to: "page/moved", shared: true }],
     });

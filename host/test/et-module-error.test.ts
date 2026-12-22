@@ -32,7 +32,7 @@ function faulty() {
     name: NAME,
     requests: { "points.save": (input: { to: string }) => (hit("request", input.to), { point: `p-${input.to}` }) },
     on: { removed: (callsign) => void calls.removed.push(callsign) },
-    compose: (s) => ((calls.compose[s.callsign] = (calls.compose[s.callsign] ?? 0) + 1), { points: { after: () => (hit("point", s.callsign), [`точка ${s.callsign}`]) } }),
+    compose: (s) => ((calls.compose[s.callsign] = (calls.compose[s.callsign] ?? 0) + 1), { points: { before: () => (hit("point", s.callsign), `точка ${s.callsign}`) } }),
   };
   return { module, calls, throws };
 }
@@ -56,10 +56,10 @@ describe("эталон перехода: ошибка модуля в работ
     const next = await save(A);
     expect.soft([next.ok, next.error], "следующий запрос модулю в сессии A").toEqual([false, "module_failed"]);
     expect.soft(f.calls.request[A], "обработчик в сессии A после ошибки не вызван").toBe(1);
-    expect.soft([(await st.proc(A).point("PostToolUse", read)).texts, f.calls.point[A] ?? 0], "точка модуля в сессии A").toEqual([[], 0]);
+    expect.soft([(await st.proc(A).point("PreToolUse", read)).deny, f.calls.point[A] ?? 0], "точка модуля в сессии A").toEqual([undefined, 0]);
     // соседняя сессия: тот же модуль отвечает на запрос и на точку
     expect(await save(B)).toMatchObject({ ok: true, result: { point: `p-${B}` } });
-    expect((await st.proc(B).point("PostToolUse", read)).texts).toEqual([`точка ${B}`]);
+    expect((await st.proc(B).point("PreToolUse", read)).deny).toBe(`точка ${B}`);
     expect(failedIn(B)).toEqual([]);
   });
 
@@ -69,13 +69,13 @@ describe("эталон перехода: ошибка модуля в работ
     await st.open("a");
     await st.open("b");
     f.throws.point = (callsign) => (callsign === A && f.calls.point[A] === 1 ? new Error("сломалось") : undefined);
-    expect((await st.proc(A).point("PostToolUse", read)).texts).toEqual([]);
+    expect((await st.proc(A).point("PreToolUse", read)).deny).toBeUndefined();
     expect.soft(failedIn(A), "строка сессии A после ошибки модуля").toEqual([NAME]);
-    expect.soft([(await st.proc(A).point("PostToolUse", read)).texts, f.calls.point[A]], "следующая точка модуля в сессии A").toEqual([[], 1]);
+    expect.soft([(await st.proc(A).point("PreToolUse", read)).deny, f.calls.point[A]], "следующая точка модуля в сессии A").toEqual([undefined, 1]);
     const next = await save(A);
     expect.soft([next.ok, next.error, f.calls.request[A] ?? 0], "запрос модулю в сессии A").toEqual([false, "module_failed", 0]);
     expect(await save(B)).toMatchObject({ ok: true, result: { point: `p-${B}` } });
-    expect((await st.proc(B).point("PostToolUse", read)).texts).toEqual([`точка ${B}`]);
+    expect((await st.proc(B).point("PreToolUse", read)).deny).toBe(`точка ${B}`);
     expect(failedIn(B)).toEqual([]);
   });
 
@@ -91,7 +91,7 @@ describe("эталон перехода: ошибка модуля в работ
     expect((await st.request("session.stop", { to: A })).ok).toBe(true);
     expect((await st.request("session.start", { to: A })).ok).toBe(true);
     expect.soft(f.calls.compose[A], "compose выключенного модуля при новом запуске").toBe(composed);
-    expect.soft((await st.proc(A).point("PostToolUse", read)).texts, "точка выключенного модуля в новом процессе").toEqual([]);
+    expect.soft((await st.proc(A).point("PreToolUse", read)).deny, "точка выключенного модуля в новом процессе").toBeUndefined();
     expect((await st.request("session.stop", { to: A })).ok).toBe(true);
     expect((await st.request("session.remove", { to: A })).ok).toBe(true);
     expect(f.calls.removed).toEqual([A]);
@@ -104,9 +104,9 @@ describe("эталон перехода: ошибка модуля в работ
     f.throws.request = (callsign) => (f.calls.request[callsign] === 1 ? new Refusal("busy", "занят") : undefined);
     f.throws.point = (callsign) => (f.calls.point[callsign] === 1 ? new Refusal("busy", "занят") : undefined);
     expect(await save(A)).toMatchObject({ ok: false, error: "busy" });
-    expect((await st.proc(A).point("PostToolUse", read)).texts).toEqual([]);
+    expect((await st.proc(A).point("PreToolUse", read)).deny).toBeUndefined();
     expect(await save(A)).toMatchObject({ ok: true, result: { point: `p-${A}` } });
-    expect((await st.proc(A).point("PostToolUse", read)).texts).toEqual([`точка ${A}`]);
+    expect((await st.proc(A).point("PreToolUse", read)).deny).toBe(`точка ${A}`);
     expect([f.calls.request[A], f.calls.point[A], failedIn(A)]).toEqual([2, 2, []]);
   });
 });

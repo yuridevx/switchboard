@@ -130,7 +130,7 @@ export type Wire = {
  *  model — имя модели для процесса; window — её окно, токены;
  *  mode — режим разрешений документа;
  *  decide и elicit — вопрос о разрешении действия и форма сервера инструментов: их решает ядро;
- *  points — точки хода сессии, сведённые ядром из точек модулей в одну тройку: как дать точку харнесу, знает движок. */
+ *  points — точки хода сессии, сведённые ядром из точек модулей в одну пару: как дать точку харнесу, знает движок. */
 export type Launching = {
   env: Record<string, string | undefined>; servers: Record<string, unknown>; append?: string; proxy: string; secrets: Record<string, string>; model?: string; window?: number; mode: Mode;
   decide(tool: string, input: Record<string, unknown>, opts: Record<string, unknown>): Promise<PermissionResult>;
@@ -149,7 +149,7 @@ export type StartOpts = Launching & {
   busy?: boolean;
   /** fork — чья память копируется; upto — до какого сообщения харнеса она берётся; title — заголовок нового разговора */
   fork?: string; upto?: string; title?: string;
-  /** вклады модулей в форме опций Claude Code (плагины, настройки): их понимает только его движок */
+  /** вклады модулей в форме опций Claude Code (настройки): их понимает только его движок */
   options: Record<string, unknown>;
   /** ввод сессии: следующее сообщение движок берёт, только когда процесс может его принять, — взятое считается отданным харнесу */
   input: AsyncIterable<Input>;

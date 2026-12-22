@@ -6,7 +6,7 @@ import { HUMAN, machineOf, Refusal, Serial, type SessionRow, WORKSHOP, type WsTe
 import { ask } from "../../machine.ts";
 import type { Db } from "../../records.ts";
 import { applied, bySerial, cut, edit, history, holding, idOf, LINE, type Place, sessionsOf, type Shop, shopOf, type Stored, waiting } from "./base.ts";
-import { type Errand, type Hand, left, type Mine, oftenPassed, type Passed, returned, turnEnd, turnWords, unfit } from "./errands.ts";
+import { type Errand, type Hand, type Handing, left, type Mine, oftenPassed, returned, turnEnd, turnWords, unfit } from "./errands.ts";
 import { rouse, toHolder } from "./wake.ts";
 
 type Row = { n: number; asker: string; passes: number; told: number };
@@ -29,7 +29,7 @@ const letter = (id: string, t: Body, kind: "pass" | "back", o: Parcel): string =
   : [`${id} «${t.title}»`, t.gist, t.ready && `Готово, когда: ${t.ready}`, o.line, t.machine, `Сделано или не выходит — верни: board_do {do: "give", ticket: "${id}", line}, длинный ответ — в machine. Дело для другой сессии — передай: "give" и to.`]
 ).filter(Boolean).join("\n\n");
 /** Отвезти поручение новому держателю — запросом его машине, мимо сводки: каждое поручение — свой ввод. Не взяла — причина словами. */
-export async function deliver(sh: Shop, t: Body, p: Extract<Passed, { errand: Errand }>, o: Parcel): Promise<string | undefined> {
+export async function deliver(sh: Shop, t: Body, p: Handing, o: Parcel): Promise<string | undefined> {
   const to = bySerial(await sh.sessions(), p.holder), id = idOf(sh.project, t.n);
   if (!to) return "сессии нет";
   const r = await ask(sh.w, sh.fleet, sh.trace, o.from, { type: "notice", to: to.callsign, kind: p.kind === "back" ? "result" : "task", ticket: id, text: letter(id, t, p.kind, o) });
@@ -44,7 +44,7 @@ export async function wasOf({ d }: Pick<Place, "d">, t: Stored, errand?: Errand)
 }
 /** Передача записана — отвезти. Не дошло — тикет снова там, где был, со строкой почему; ответ — причина. С тех пор тикет изменили — новое не
  *  трогается. На каждой десятой передаче зовут хозяйку доски: предела у передач нет, решает она. */
-export async function handed(sh: Shop, was: Was, p: Extract<Passed, { errand: Errand }>, o: Parcel): Promise<string | undefined> {
+export async function handed(sh: Shop, was: Was, p: Handing, o: Parcel): Promise<string | undefined> {
   const read = () => sh.d.first<Stored>("SELECT * FROM tickets WHERE n = ?", was.t.n), now = (await read())!, sessions = await sh.sessions(), to = nameOf(sessions, p.holder);
   const why = await deliver(sh, now, p, o);
   if (why) {
