@@ -145,15 +145,14 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     return turn;
   }
 
-  /** Точка по запросу: прервать ход перед ней, остановить сессию после; перенос — ведущий с ведомым не отпускается. */
   /** Память разговора — харнеса, который называет ключ документа: точка несёт документ, и поднимают её по его ключу. У живого процесса
    *  прежней сборки харнес другой — его память под этим ключом не поднять. */
   const own = (s: SessionApi) => s.harness === host.harness(s.spec.key);
 
+  /** Точка по запросу: прервать ход перед ней, остановить сессию после. */
   async function saveNow(s: SessionApi, o: SaveOpts): Promise<{ point: string; same?: boolean; talk?: string; seq?: number }> {
     // отказ до остановки и до точки: перенос такой сессии встал бы на другой машине пустым разговором, а исходную убрали бы
     if (!own(s)) throw new Refusal("bad_input", `${s.callsign} идёт на харнесе ${s.harness}, а ключ её документа ведёт ${host.harness(s.spec.key)}: точка и перенос — после перезапуска сессии`);
-    if (o.move && s.spec.wing) throw new Refusal("has_wing", `${s.callsign} ведёт ${s.spec.wing}: пара не переносится — сначала снимите ведомого`);
     if ((o.interrupt || o.move) && busy(s)) {
       // конец хода — событием состояния, предел — по часам машины
       const calm = new Promise<void>((r) => halting.set(s.callsign, r));
@@ -268,9 +267,9 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       return { callsign: here.callsign };
     }
     // перенос — тот же разговор харнеса продолжает здесь; копия — новый разговор харнеса от памяти точки
-    // документ — тот, с каким сессия сохранялась: кусочки, модель, режим, аккаунт; пара и родитель остаются на прежнем месте.
+    // документ — тот, с каким сессия сохранялась: кусочки, модель, режим, аккаунт; родитель остаётся на прежнем месте.
     // Отметка «с человеком» идёт только с переносом — это та же сессия; копии человек ещё не писал
-    const { wing: _wing, parent: _parent, human, ...kept } = got.session.spec ?? ({} as Partial<Spec>);
+    const { parent: _parent, human, ...kept } = got.session.spec ?? ({} as Partial<Spec>);
     // провайдер и модель, названные при подъёме, сильнее документа точки: у точки прежней системы их нет, а модель точки провайдер мог уже снять
     const spec: Spec = { ...kept, ...(same && human ? { human } : {}), ...(got.session.project ? { project: got.session.project } : {}), ...given, name: given.name ?? sessionName(got.session.callsign) ?? basename(dir), cwd: tildePath(dir, homedir()), backup: true };
     // точка — снимок прошлого: её проекта во флоте может уже не быть (проект убран, у точки прежней системы записано имя вместо номера).

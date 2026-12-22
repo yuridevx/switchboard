@@ -95,7 +95,6 @@ export function NewForm() {
   const [thinking, setThinking] = useState(true);
   const [style, setStyle] = useState("");
   const [backup, setBackup] = useState(true);
-  const [pair, setPair] = useState(false);
   const [number, setNumber] = useState(false);
   const [project, setProject] = useState<string | null>(preset?.project ?? null);
   const [busy, setBusy] = useState(false);
@@ -140,7 +139,7 @@ export function NewForm() {
     const r = await act(sessionOpen, {
       to: "@" + machine,
       spec: { name: finalName, cwd, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: mode as never, pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
-      ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), ...(pair ? { pair: true } : {}), ...(number ? { number: true } : {}),
+      ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), ...(number ? { number: true } : {}),
     });
     setBusy(false);
     if (r?.callsign) {
@@ -208,7 +207,6 @@ export function NewForm() {
       <Group gap="lg">
         {own && <Switch label="Размышлять перед ответом" checked={thinking} onChange={(e) => setThinking(e.currentTarget.checked)} />}
         {own && <Switch label="Быстрый режим" checked={fast} onChange={(e) => setFast(e.currentTarget.checked)} />}
-        <Switch label="С ведомым" checked={pair} onChange={(e) => setPair(e.currentTarget.checked)} />
         <Switch label="Сохранять точки в архив" checked={backup} onChange={(e) => setBackup(e.currentTarget.checked)} />
         <Switch label="Номер к имени" checked={number} onChange={(e) => setNumber(e.currentTarget.checked)} />
       </Group>

@@ -278,7 +278,6 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     /* точки и архив */
     "points.save": (f) => {
       const { c: cs } = c.sess(f);
-      if (f.move && Object.values(sessions).some((s) => s.spec.wing && s.callsign === cs)) throw new Refusal("has_wing", `${cs} ведёт ведомого: сначала снимите пару`);
       // точку кладёт сессия со своим номером: запись архива — её
       const a = archive.find((x) => x.serial === sessions[cs]?.serial);
       // место точки в разговоре флота — его последняя запись на момент точки

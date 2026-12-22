@@ -878,7 +878,7 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
       if (this.shutting) throw new Refusal("shutting_down");
     }
     const taken = (name: string) => this.sessions.has(`${name}@${this.machine}`) || this.opening.has(`${name}@${this.machine}`);
-    // документ входит в ядро по договору, откуда бы он ни пришёл — из запроса, от ведущей пары, из точки архива или правила обращений:
+    // документ входит в ядро по договору, откуда бы он ни пришёл — из запроса, из точки архива или правила обращений:
     // ключа, которого в договоре нет, в документе новой сессии не будет
     const doc = SessionDoc.safeParse(given);
     if (!doc.success) throw new Refusal("bad_spec", doc.error.issues.map((i) => `${i.path.join(".")} — ${i.message}`).join("; "));

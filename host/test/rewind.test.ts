@@ -204,66 +204,53 @@ describe("откат разговора", () => {
   });
 });
 
-describe("ведущая и ведомый", () => {
-  const LEAD = "lead@laptop", WING = "lead-wing@laptop";
-  const pair = async () => {
+describe("родитель и дочь", () => {
+  const LEAD = "lead@laptop", KID = "kid@laptop";
+  const family = async () => {
     st = await stand({ modules: [chat()] });
-    await st.request("session.open", { to: "@laptop", spec: { name: "lead", cwd: st.dir }, pair: true }, PULT);
-    await until(() => st!.kernel.sessions.get(WING)?.state === "idle", "ведомый готов");
+    await st.open("lead");
+    await st.open("kid", {}, LEAD);
     return st;
   };
-  const news = (s: Stand) => s.proc(LEAD).inputs.map((i) => String(i.message.content)).filter((t) => t.startsWith(`<fleet from="${WING}" kind="news">`));
+  const news = (s: Stand) => s.proc(LEAD).inputs.map((i) => String(i.message.content)).filter((t) => t.startsWith(`<fleet from="${KID}" kind="news">`));
 
-  it("session.call инструментом: метод из закрытого списка исполнен у ведомого; метод вне списка — отказ словом; странице доступен весь список", async () => {
-    const s = await pair();
-    const q = s.sdk.last(WING)!;
-    expect((await s.request("session.call", { to: WING, method: "mcpReconnect", args: ["github"] }, LEAD)).ok).toBe(true);
+  it("session.call инструментом: метод из закрытого списка исполнен у дочери; метод вне списка — отказ словом; странице доступен весь список", async () => {
+    const s = await family();
+    const q = s.sdk.last(KID)!;
+    expect((await s.request("session.call", { to: KID, method: "mcpReconnect", args: ["github"] }, LEAD)).ok).toBe(true);
     expect(q.calls.find((c) => c.name === "reconnectMcpServer")!.args).toEqual(["github"]);
-    expect((await s.request("session.call", { to: WING, method: "interrupt" }, LEAD)).ok).toBe(true);
-    expect((await s.request("session.call", { to: WING, method: "compact" }, LEAD)).ok).toBe(true);
-    await until(() => s.proc(WING).inputs.some((i) => i.message.content === "/compact"), "ввод /compact");
-    expect(await s.request("session.call", { to: WING, method: "permissionRules" }, LEAD)).toMatchObject({ ok: false, error: "forbidden" });
-    expect((await s.request("session.call", { to: WING, method: "permissionRules" }, PULT)).ok).toBe(true);
+    expect((await s.request("session.call", { to: KID, method: "interrupt" }, LEAD)).ok).toBe(true);
+    expect((await s.request("session.call", { to: KID, method: "compact" }, LEAD)).ok).toBe(true);
+    await until(() => s.proc(KID).inputs.some((i) => i.message.content === "/compact"), "ввод /compact");
+    expect(await s.request("session.call", { to: KID, method: "permissionRules" }, LEAD)).toMatchObject({ ok: false, error: "forbidden" });
+    expect((await s.request("session.call", { to: KID, method: "permissionRules" }, PULT)).ok).toBe(true);
   });
 
-  // чьё: слово пользователя 15 нояб. — «пересмотреть управление контекста»: весть — только о том, что требует решения ведущей
-  it("ведомого откатил человек — ведущей одна весть; откатила или сжала сама ведущая — вести нет", async () => {
-    const s = await pair();
+  // чьё: слово пользователя 15 нояб. — «пересмотреть управление контекста»: весть — только о том, что требует решения родителя
+  it("дочь откатил человек — родителю одна весть; откатил или сжал сам родитель — вести нет", async () => {
+    const s = await family();
     withTalk(s, SIX);
-    await s.request("session.rewind", { to: WING, upto: "h2" }, PULT);
+    await s.request("session.rewind", { to: KID, upto: "h2" }, PULT);
     await until(() => news(s).some((t) => t.includes("откачен")), "весть об откате");
     expect(news(s).find((t) => t.includes("откачен"))).toContain("ушло ходов — 2");
     withTalk(s, SIX);
-    await until(() => s.kernel.sessions.get(WING)!.state === "idle", "ведомый после отката");
-    await s.request("session.rewind", { to: WING, upto: "h2" }, LEAD);
-    s.proc(WING).send({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 68_000, post_tokens: 12_000 } });
-    await s.proc(WING).settle();
+    await until(() => s.kernel.sessions.get(KID)!.state === "idle", "дочь после отката");
+    await s.request("session.rewind", { to: KID, upto: "h2" }, LEAD);
+    s.proc(KID).send({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 68_000, post_tokens: 12_000 } });
+    await s.proc(KID).settle();
     await s.settle(LEAD);
     expect(news(s)).toHaveLength(1);
   });
 
-  it("ведомый ждёт человека — разрешение: ведущей одна весть на вопрос", async () => {
-    const s = await pair();
-    await s.request("session.update", { to: WING, patch: { mode: "ask" } }, PULT);
-    await until(() => s.kernel.sessions.get(WING)!.state === "idle", "ведомый после смены режима");
-    void s.proc(WING).ask("Bash", { command: "rm -rf dist" }, "toolu_w1");
+  it("дочь ждёт человека — разрешение: родителю одна весть на вопрос", async () => {
+    const s = await family();
+    await s.request("session.update", { to: KID, patch: { mode: "ask" } }, PULT);
+    await until(() => s.kernel.sessions.get(KID)!.state === "idle", "дочь после смены режима");
+    void s.proc(KID).ask("Bash", { command: "rm -rf dist" }, "toolu_w1");
     await until(() => news(s).some((t) => t.includes("Ждёт ответа человека")), "весть");
-    s.kernel.sessions.get(WING)!.sync();
+    s.kernel.sessions.get(KID)!.sync();
     await s.settle(LEAD);
     expect(news(s).filter((t) => t.includes("Ждёт ответа человека"))).toHaveLength(1);
-  });
-
-  it("ведомый задал вопрос самой ведущей: ей одно сообщение — сам вопрос, вести «ждёт человека» нет", async () => {
-    const s = await pair();
-    // задачу ведомому дала ведущая — вопрос идёт ей
-    await s.request("message", { to: WING, text: "найди вызовы" }, LEAD);
-    void s.proc(WING).ask("AskUserQuestion", { questions: [{ question: "Какую ветку смотреть?", options: [{ label: "main" }, { label: "release" }] }] }, "toolu_q1");
-    const asked = () => s.proc(LEAD).inputs.map((i) => String(i.message.content)).filter((t) => t.includes('kind="question"'));
-    await until(() => asked().length, "вопрос ведущей");
-    await s.settle(LEAD);
-    expect(news(s)).toEqual([]);
-    // один тег вида question с номером вопроса: вложенного тега и приписки «ответь инструментом» нет
-    expect(asked()).toEqual([`<fleet from="${WING}" kind="question" ask="toolu_q1">\nКакую ветку смотреть?\n· main\n· release\n</fleet>`]);
   });
 });
 

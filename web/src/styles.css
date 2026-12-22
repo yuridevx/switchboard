@@ -38,11 +38,7 @@ body { overflow: hidden; }
 .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--list) minmax(0, 1fr); }
 .pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .pane.list { border-right: 1px solid var(--line); background: var(--surface); container: list / inline-size; }
-/* узкий список: имя не теряется, лампа остаётся; время уходит первым, ведомый пары встаёт своей строкой */
-@container list (max-width: 300px) {
-  .row .pairmate { display: block; overflow: hidden; text-overflow: ellipsis; }
-  .row .pairmate .arrow { display: none; }
-}
+/* узкий список: имя не теряется, лампа остаётся; время уходит первым */
 @container list (max-width: 260px) {
   .row .when .ago { display: none; }
 }
@@ -85,9 +81,8 @@ body { overflow: hidden; }
 .talk { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; flex: 1; position: relative; }
 .talk.pulling { cursor: col-resize; user-select: none; }
 .talk.with-insp { grid-template-columns: minmax(0, 1fr) var(--insp); }
-.talk.pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .conv { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.conv + .conv, .insp { border-left: 1px solid var(--line); }
+.insp { border-left: 1px solid var(--line); }
 .insp { background: var(--surface); min-height: 0; display: flex; flex-direction: column; }
 .feed { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: 18px 22px 8px; }
 .feed-in { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
@@ -167,8 +162,8 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
   .panes { grid-template-columns: minmax(0, 1fr); }
   .panes.has-detail .pane.list { display: none; }
   .panes:not(.has-detail) .pane.detail { display: none; }
-  .talk.with-insp, .talk.pair { grid-template-columns: minmax(0, 1fr); }
-  .talk .insp, .talk.pair .conv + .conv { display: none; }
+  .talk.with-insp { grid-template-columns: minmax(0, 1fr); }
+  .talk .insp { display: none; }
   .feed { padding: 12px 14px 6px; }
   .dock { padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)); }
   .page { padding: 12px 14px 32px; }
@@ -253,11 +248,9 @@ button.stat { cursor: pointer; }
   .cards { grid-template-columns: minmax(0, 1fr) !important; }
 }
 
-/* знаки строки сессии: «?» — ждёт ответа, точка — есть новое; пара одной строкой */
+/* знаки строки сессии: «?» — ждёт ответа, точка — есть новое */
 .row .when .qmark { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-right: 6px; border-radius: 50%; background: var(--st-waiting); color: var(--surface); font-size: 11px; font-weight: 700; vertical-align: -2px; }
 .row .when .newdot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--st-busy); vertical-align: 1px; }
-.row .pairmate { font-weight: 400; }
-.row .pairmate .lamp { display: inline-block; vertical-align: 1px; margin: 0 2px; }
 
 /* Порядок перетаскиванием: ручка и строка списка */
 .grip { flex: none; display: inline-flex; align-items: center; cursor: grab; color: var(--mantine-color-dimmed); touch-action: none; border-radius: 4px; padding: 2px; }
