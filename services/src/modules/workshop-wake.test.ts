@@ -1189,6 +1189,26 @@ describe("мастерская: держатель ушёл", () => {
     expect(await ticket(s, mine)).toMatchObject({ state: "taken" });
   });
 
+  // чьё: код-ревью code-3, 22 дек. — пока сессию переносят, строк с её номером в картине две: остановленная на прежней машине и новая
+  it("перенос идёт — у номера две строки: держатель и стук о тикете — новая, а не остановленная прежняя; новая упала — тикет держит прежняя", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
+    await act(s, "coder-2@laptop", { do: "take", ticket: id });
+    // сессия переехала на машину роли: прежняя строка — с другой машины — стоит в картине первой
+    const moved = s.state.sessions.find((r) => r.callsign === "coder-2@laptop")!, rest = s.state.sessions.filter((r) => r !== moved);
+    const old = { ...moved, callsign: "coder-2@server", state: "stopped" as const };
+    s.state.sessions = [old, moved, ...rest];
+    expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: "coder-2@laptop" });
+    wakes(s);
+    expect(await s.ask("role.knock", { project: "site", role: "coder", ticket: id, text: "посмотри" })).toMatchObject({ ok: true });
+    expect(wakes(s).map((w) => w.to)).toEqual(["coder-2@laptop"]);
+    s.state.sessions = [{ ...moved, state: "failed" }, old, ...rest];
+    const t = await ticket(s, id);
+    expect(t).toMatchObject({ state: "taken", holder: "coder-2@server" });
+    expect(t.lines.filter((l) => l.text.startsWith("держатель ушёл"))).toHaveLength(0);
+  });
+
   it("тикет закрыт или слит — тикетам, которые на него ссылаются, строка с исходом от того, кто закрыл, их держателю побудка", async () => {
     const { s } = await shop();
     await apply(s);

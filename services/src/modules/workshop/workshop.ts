@@ -218,8 +218,14 @@ function actor(ctx: Ctx, sessions: SessionRow[]): { addr: string; human: boolean
   if (kind === "person" || kind === "device") return { addr: ctx.who.person, human: true, holder: ctx.who.person };
   return { addr: ctx.who.addr, human: false, holder: sessions.find((s) => s.callsign === ctx.who.addr)?.serial ?? null };
 }
+/** Строка сессии с этим постоянным номером. Пока сессию переносят, их в картине две — на новой машине и остановленная на прежней: берётся живая,
+ *  за ней остановленная, упавшая — последней. */
+function bySerial(sessions: SessionRow[], serial?: string | null): SessionRow | undefined {
+  const rank = (s: SessionRow) => (s.state === "failed" ? 2 : s.state === "stopped" || s.state === "stopping" ? 1 : 0);
+  return serial ? sessions.filter((s) => s.serial === serial).sort((a, b) => rank(a) - rank(b))[0] : undefined;
+}
 /** Держатель словами: позывной сессии с этим номером сейчас; сессии нет в картине — её номер. */
-const holderName = (holder: string, sessions: SessionRow[]): string => sessions.find((s) => s.serial === holder)?.callsign ?? holder;
+const holderName = (holder: string, sessions: SessionRow[]): string => bySerial(sessions, holder)?.callsign ?? holder;
 
 const rowOf = (project: string, s: Row, sessions: SessionRow[]): WsRow => ({
   id: idOf(project, s.n), board: s.board, title: s.title, state: s.state, ...(s.holder ? { holder: holderName(s.holder, sessions) } : {}), ...(s.urgent ? { urgent: true } : {}),
@@ -281,7 +287,7 @@ async function crew(env: Env, w: Outside, fleet: string, project: string, trace?
   const sessions = await sessionsOf(w, fleet);
   const gone = (await db(env, fleet, project).all<Omit<Gone, "text">>("SELECT n, board, holder, rev, urgent FROM tickets WHERE state = 'taken'")).flatMap((t): Gone[] => {
     if (!Serial.safeParse(t.holder).success) return [];
-    const row = sessions.find((s) => s.serial === t.holder);
+    const row = bySerial(sessions, t.holder);
     return row && row.state !== "failed" ? [] : [{ ...t, text: row ? `держатель ушёл: сессия ${row.callsign} упала` : "держатель ушёл: сессия убрана" }];
   });
   await release(env, w, fleet, project, gone, trace);
@@ -868,7 +874,7 @@ async function rouse(env: Env, w: Outside, fleet: string, project: string, def: 
  *  на слияние (pr) работника будит, только если его роль назвала этот будильник; у сессии вне ролей выбора нет — её будит. Человека,
  *  чужую сессию и ушедшую не будят. Ответ — держателю сказано: событие его, роли о нём не говорят. */
 async function toHolder(env: Env, w: Outside, fleet: string, project: string, def: WorkshopDef, o: { holder: string | null | undefined; source: string; events: string[]; pr?: boolean; sessions: SessionRow[]; trace: string }): Promise<boolean> {
-  const me = workerOf(project, def, o.sessions, o.holder ? o.sessions.find((s) => s.serial === o.holder) : undefined);
+  const me = workerOf(project, def, o.sessions, bySerial(o.sessions, o.holder));
   if (!me) return false;
   if (!(o.pr && me.role && !def.roles[me.role]!.wake?.pr)) await named(env, w, fleet, project, def, me, o);
   return true;
@@ -1015,7 +1021,7 @@ async function knocked(env: Env, w: Outside, fleet: string, k: Knock, trace: str
   let to = k.to;
   if (!to && k.ticket) {
     const holder = (await db(env, fleet, k.project).first<{ holder: string | null }>("SELECT holder FROM tickets WHERE n = ? AND state = 'taken'", parse(k.ticket).n))?.holder;
-    const row = sessions.find((s) => s.serial === holder);
+    const row = bySerial(sessions, holder);
     if (roleIn(def, k.project, row) === k.role) to = row!.callsign;
   }
   const r = await rouse(env, w, fleet, k.project, def, k.role, { source: "knock", events: [line], to, sessions, trace });
