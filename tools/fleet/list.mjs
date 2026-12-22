@@ -52,7 +52,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["движок: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input" }, "коробка руками", QUIET],
   ["движок: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask" }, "коробка руками", QUIET],
   ["движок: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life" }, "коробка руками", QUIET],
-  // память проекта, правку которой ждут посреди хода, и кусочек с памятью кладёт коробка: на живом флоте проверка идёт только в ней
+  // память проекта, правку которой ждут посреди хода, кладёт коробка: на живом флоте проверка идёт только в ней
   ["движок: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points" }, "коробка", QUIET],
   // смена харнеса, матрица случаев по направлениям; прежний харнес — окружением, как у «движка», новый — аргументами. Остальные пять — в конце списка
   ["смена: claude → agy", "live-matrix.mjs", [fleet, device, machine, "agy", seatOf(AGY)], {}, "коробка руками", QUIET, ["agy"]],
@@ -62,13 +62,13 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["движок agy: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask", ...AGY }, "коробка руками", QUIET, ["agy"]],
   ["движок agy: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life", ...AGY }, "коробка руками", QUIET, ["agy"]],
   // идёт до волны: в первые секунды волны тихих сессия agy начинает ход раньше, чем получает инструменты флота и память проекта
-  ["движок agy: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...AGY, SB2_LOCK_MODEL: "claude-sonnet-5-5-high" }, "коробка", ALONE, ["agy"]],
+  ["движок agy: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...AGY }, "коробка", ALONE, ["agy"]],
   // тот же сьют на харнесе Codex: сессии на аккаунтах ChatGPT; программа codex приходит машине планом
   ["движок codex: ход, инструменты, расход", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "turn", ...CODEX }, "коробка руками", QUIET, ["codex"]],
   ["движок codex: ввод посреди хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "input", ...CODEX }, "коробка руками", QUIET, ["codex"]],
   ["движок codex: разрешения", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "ask", ...CODEX }, "коробка руками", QUIET, ["codex"]],
   ["движок codex: жизнь процесса", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "life", ...CODEX }, "коробка руками", QUIET, ["codex"]],
-  ["движок codex: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...CODEX, SB2_LOCK_MODEL: "gpt-5.5" }, "коробка", ALONE, ["codex"]],
+  ["движок codex: точки хода", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "points", ...CODEX }, "коробка", ALONE, ["codex"]],
   // уровень усилия из каталога модели: у Codex — параметр «ультра», у agy — модель линии; проверка — на настоящих провайдерах дев-флота
   ["движок codex: усилие из каталога", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "effort", ...CODEX, SB2_EFFORT: "ultra" }, "флот", QUIET, ["codex"]],
   ["движок agy: усилие из каталога", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "effort", ...AGY }, "флот", QUIET, ["agy"]],
@@ -80,9 +80,6 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["установка службы машины", "live-install.mjs", [fleet, device], {}, "коробка", ALONE, ["install"]],
   // подменяет Host на всех машинах флота — идёт до всех; на живой флот сборку доводит CI
   ["выкладка сборки", "live-roll.mjs", [fleet, device, machine, second], {}, "коробка", ALONE],
-  // память проекта — папка кусочка из git: замок записи по модели, след, кусочки родителя у дочерней; модели — аккаунты Claude.
-  // Пишет в репозиторий кусочков вместе со «сценариями: вторая машина» — в одной очереди с ней
-  ["память флота", "live-memory.mjs", [fleet, device, machine], {}, "коробка флот", NOISY, ["claude", "github"]],
   ["сценарии", "live-steps.ts", [fleet, device, machine], { SB2_PART: "one" }, "коробка руками", QUIET],
   ["связь сессий и карточки входящего", "live-comms.ts", [fleet, device, machine], { SB2_PART: "talk" }, "коробка руками", QUIET],
   // свой позывной и правила после сжатия называет только модель, которая понимает прочитанное
@@ -148,7 +145,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // вторая машина в секунду, когда шумная дорожка подменяла её Host: «memory.project.log: offline» (main 16 дек., два прогона подряд)
   ["память проекта: запись на экране и «Да»", "live-memory-screen.mjs", [fleet, device, machine], {}, "флот", ALONE, ["claude", "github", "sites"]],
   // действия над разговором сьюта движка: шаг на действие — исполнено либо отказ со словами причины из записи движка; память проекта —
-  // репозиторий кусочков коробки. Стоят в конце списка: доли коробки делятся по порядку строк
+  // репозиторий проектов коробки. Стоят в конце списка: доли коробки делятся по порядку строк
   // Идут по одной, до волны тихих: их сессия открывается на памяти проекта, а в первые секунды волны машина перегружена — на Windows
   // холодная сборка памяти сессии «память проекта» заняла 11,2 с из 12 с предела ядра, и вторая сессия на памяти, ждавшая её в очереди
   // того же репозитория, в предел не уложилась (CI main 16 дек., журнал машины красного прогона)

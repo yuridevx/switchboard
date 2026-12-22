@@ -1,17 +1,16 @@
-// GitHub для флота в коробке. Git — настоящий: репозиторий кусочков лежит на диске коробки, машины клонируют и отправляют как обычно —
+// GitHub для флота в коробке. Git — настоящий: репозиторий проектов лежит на диске коробки, машины клонируют и отправляют как обычно —
 // адрес https://github.com/ подменяет настройка самого git (insteadOf) в его общем файле настроек, который коробка даёт машинам.
 // Токены приложения GitHub на раннере не получить, поэтому на запросы API о них отвечает двойник; подпись приложения он сверяет по-настоящему.
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { listen } from "./double.mjs";
 
-/** Репозиторий кусочков коробки: владелец/имя, как на GitHub. */
-export const REPO = "box/pieces";
+/** Репозиторий проектов коробки: владелец/имя, как на GitHub. */
+export const REPO = "box/projects";
 /** Память проекта «документы» коробки (его папка — docs, см. tools/box/docs.mjs) и общая папка флота: их получает сессия с ключом memory;
  *  ищет проверка «память проекта» (tools/fleet/live-memory-git.mjs). Метки — то, что проверка ждёт в ответе модели. */
 export const MEMORY = { fleet: "box-fleet-3317", fleetFile: "fleet/CLAUDE.md", stand: "box-stand-8799", late: "box-late-5512", lateTag: "late", skill: "box-report" };
@@ -23,47 +22,26 @@ const MEMORY_FILES = {
   "docs/memory/late.md": memoryRecord("late", `Поздняя запись коробки, метка ${MEMORY.late}`, [MEMORY.lateTag], "Запись под тегом, которого у сессии сначала нет."),
 };
 
-/** Что в нём лежит: кусочек reviewer — ставит модель и несёт один скил; его ищут проверки «Новой сессии» и второй машины.
- *  Кусочек notes — с памятью: индекс и одна запись; его ищет проверка «память флота». */
-const FILES = {
-  "notes/.claude-plugin/plugin.json": JSON.stringify({ name: "notes", description: "Память проекта" }, null, 2),
-  "notes/memory/MEMORY.md": "- [Сборка](build.md) — как собирается проект\n",
-  "notes/memory/build.md": "Проект собирается одной командой.\n",
-  "reviewer/.claude-plugin/plugin.json": JSON.stringify({ name: "reviewer", description: "Ревью изменений" }, null, 2),
-  "reviewer/settings.json": JSON.stringify({ model: "claude-opus-5-5" }, null, 2),
-  "reviewer/skills/review/SKILL.md": "---\nname: review\ndescription: Пройтись по изменениям и назвать находки\n---\n\nПрочитай дифф и назови находки по убыванию важности.\n",
-  "base/.claude-plugin/plugin.json": JSON.stringify({ name: "base", description: "Общие правила" }, null, 2),
-  "base/CLAUDE.md": "Отвечай коротко.\n",
-  ...MEMORY_FILES,
-};
-
 /** Голый репозиторий коробки на её диске. */
 const bare = (state) => path.join(state, "git", REPO + ".git");
 
 /** Голый репозиторий на диске и файл общих настроек git с подменой адреса. Ответ — путь к файлу настроек: его получают машины в GIT_CONFIG_GLOBAL.
- *  extra — файлы сверх кусочков: определения мастерских проектов коробки, их собирает сама коробка. */
+ *  extra — файлы сверх памяти: определения мастерских проектов коробки, их собирает сама коробка. */
 export function seed(state, extra = {}) {
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_AUTHOR_NAME: "box", GIT_AUTHOR_EMAIL: "box@switchboard", GIT_COMMITTER_NAME: "box", GIT_COMMITTER_EMAIL: "box@switchboard" } });
   const work = path.join(state, "git-seed"), served = path.join(state, "git");
-  for (const [file, body] of Object.entries({ ...FILES, ...extra })) {
+  for (const [file, body] of Object.entries({ ...MEMORY_FILES, ...extra })) {
     fs.mkdirSync(path.dirname(path.join(work, file)), { recursive: true });
     fs.writeFileSync(path.join(work, file), body);
   }
   git(work, "init", "-q", "-b", "main");
   git(work, "add", "-A");
-  git(work, "commit", "-q", "-m", "кусочки коробки");
+  git(work, "commit", "-q", "-m", "проекты коробки");
   fs.mkdirSync(path.join(served, path.dirname(REPO)), { recursive: true });
   git(state, "clone", "-q", "--bare", work, path.join(served, REPO + ".git"));
   const config = path.join(state, "gitconfig");
   fs.writeFileSync(config, `[url "${pathToFileURL(served).href}/"]\n\tinsteadOf = https://github.com/\n[safe]\n\tdirectory = *\n[receive]\n\tdenyCurrentBranch = ignore\n`);
   return config;
-}
-
-/** Служба ОС окружения коробки не наследует: машина, которую ставит проверка «установка службы машины» (keeper install), читает настройки git
- *  пользователя. Подмена адреса подключается в них тем же файлом — строкой include; on: false — строка убирается. Только раннер CI (SB2_INSTALL=1). */
-export function share(config, on = true) {
-  const args = on ? ["--add", "include.path", config] : ["--fixed-value", "--unset-all", "include.path", config];
-  execFileSync("git", ["config", "--file", path.join(os.homedir(), ".gitconfig"), ...args], { stdio: ["ignore", "pipe", "pipe"] });
 }
 
 /** Двойник API GitHub: создание приложения, установки, токены; голова основной ветки и файл на ней — из настоящего репозитория коробки (state — её папка).
