@@ -6,7 +6,7 @@ import path from "node:path";
 export default class Steps {
   file = process.env.SB2_TESTS_STEPS;
   put(ev, module, more = {}) {
-    fs.appendFileSync(this.file, JSON.stringify({ ev, file: path.basename(module.moduleId), at: Date.now(), ...more }) + "\n");
+    fs.appendFileSync(this.file, JSON.stringify({ ev, file: path.relative(process.cwd(), module.moduleId), at: Date.now(), ...more }) + "\n");
   }
   onTestRunStart(list) { for (const m of list) this.put("queued", m); }
   onTestModuleStart(m) { this.put("start", m); }
@@ -18,7 +18,8 @@ export default class Steps {
 /** Незаконченное по строкам отчёта: идущие файлы — сколько идут и на каком тесте стоят, дольше идущие первыми; сколько файлов не начато. */
 export function unfinished(text, now) {
   const files = new Map();
-  for (const l of text.split("\n").filter(Boolean)) {
+  // последняя строка без перевода — оборванная снятием прогона
+  for (const l of text.split("\n").slice(0, -1)) {
     const e = JSON.parse(l), f = files.get(e.file) ?? files.set(e.file, { tests: new Set() }).get(e.file);
     if (e.ev === "start") f.at = e.at;
     if (e.ev === "end") files.delete(e.file);
