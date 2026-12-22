@@ -71,3 +71,15 @@ test("что ждёт нового процесса — словами; пере
   await press("Opus 5.5");
   expect(screen.getByText("С новым процессом встанет: новая сборка")).toBeTruthy();
 });
+
+test("пока откат идёт, показ не спрашивают заново: сессия поднимается, и отказ «starting» — не беда", async () => {
+  let done = (_: unknown) => {};
+  wire.state.on["session.rewind"] = (f) => (f.dry ? { gone: 1, text: "почини" } : new Promise((r) => (done = r)));
+  await open();
+  await press("Откатить");
+  const before = asked().length;
+  await act(async () => wire.picture({ state: "starting", last: 9 }));
+  expect(asked()).toHaveLength(before);
+  await act(async () => done({ gone: 1, text: "почини" }));
+  expect(screen.queryByText("Уйдёт ходов: 1")).toBeNull();
+});

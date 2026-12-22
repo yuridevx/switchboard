@@ -1,7 +1,8 @@
 // Состояние и проект сессии — правилами договора: где она стоит на табло, видно ли её ход, что делает «Убрать».
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { connect } from "./api.ts";
+import { keysModels, peopleList } from "@sb/protocol";
+import { again, connect } from "./api.ts";
 import { openFleet, useRooms } from "./fleet.ts";
 import { TalkPage } from "./Talk.tsx";
 import { useTalk } from "./talk.ts";
@@ -48,4 +49,42 @@ test("«Убрать» не рвёт ход: просит убрать посл�
   expect(wire.asked("session.remove")).toEqual([]);
   await press("Точно убрать");
   expect(wire.asked("session.remove").map(({ to, after_turn }) => ({ to, after_turn }))).toEqual([{ to: C, after_turn: true }]);
+});
+
+// чьё: слово code-front 22 дек. — сессия в отдыхе и ждущая смены модели не выглядят сломанными
+test("отдых, фон и сброс лимита — не «свободна»: лампа и слова говорят, чего сессия ждёт", async () => {
+  const until = new Date(new Date().setHours(23, 59, 0, 0)).getTime(), seen: unknown[] = [];
+  for (const row of [{ state: "idle", rest: { until, text: "сверю числа" } }, { state: "idle", background: true }, { state: "busy", wait: until }, { state: "idle" }] as const) {
+    wire.picture(row);
+    const { container } = render(<TalkPage callsign={C} />);
+    await act(async () => {});
+    seen.push([container.querySelector(".head .lamp")!.getAttribute("aria-label"), container.querySelector("[data-pause]")?.textContent]);
+    cleanup();
+  }
+  expect(seen).toEqual([["отдыхает", "отдыхает до 23:59: сверю числа"], ["работает", undefined], ["работает", "ждёт сброса лимита до 23:59"], ["свободна", undefined]]);
+});
+
+test("смена модели ждёт: в шапке — откуда и куда, выбрана новая; выбор прежней её снимает", async () => {
+  wire.state.on["keys.models"] = (f) => ({ models: f.name === "claude" ? [{ id: "claude-opus-5-5" }] : f.name === "chatgpt" ? [{ id: "gpt-6-luna" }] : [] });
+  wire.picture({ state: "busy", spec: { name: "site", cwd: "~", key: "claude", model: "claude-opus-5-5" }, next: { key: "chatgpt", model: "gpt-6-luna" } });
+  await act(async () => void render(<TalkPage callsign={C} />));
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Opus 5.5 → Luna 6" })));
+  // список моделей у страницы один на все тесты файла: прежний ответ был пуст
+  await act(async () => again(keysModels));
+  expect(screen.getByText("Модель сменится после хода")).toBeTruthy();
+  const model = screen.getByLabelText<HTMLSelectElement>("Модель");
+  expect(model.value).toBe("chatgpt gpt-6-luna");
+  await act(async () => void fireEvent.change(model, { target: { value: "claude claude-opus-5-5" } }));
+  expect(wire.asked("session.update").map((f) => f.patch)).toEqual([expect.objectContaining({ key: "claude", model: "claude-opus-5-5" })]);
+});
+
+test("определение без досок — не мастерская: проект показывает сделанное, а не пустые стопки", async () => {
+  wire.state.on["people.list"] = () => ({ people: [], projects: ["bare", "full"].map((id) => ({ id, name: id, members: [], repo: "acme/" + id })) });
+  wire.state.on["workshop.get"] = (f) => ({ def: { boards: f.project === "full" ? { code: { title: "Код" } } : {} } });
+  await act(async () => again(peopleList));
+  await act(async () => wire.picture({}, {}, ["bare", "full"].map((project) => ({ callsign: `${project}@box`, state: "idle", by: MY, since: 1, spec: { name: project, cwd: "~", project } }))));
+  const { result } = renderHook(useRooms);
+  await act(async () => {});
+  await act(async () => again(peopleList));
+  expect(result.current.map((r) => [r.id, r.workshop])).toEqual([["bare", false], ["full", true]]);
 });
