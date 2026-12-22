@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { inputs } from "../build/digest.mjs";
-import { nextBuild, plan } from "./plan.mjs";
+import { nextBuild, plan, unproven } from "./plan.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const stands = { platform: "p1", services: "s1", machines: "m1" };
@@ -37,4 +37,25 @@ test("договор — часть каждой: общий договор за
 test("номер сборки — последний в каталоге плюс один", () => {
   assert.equal(nextBuild([{ build: 41 }, { build: 3 }, { build: 40 }]), 42);
   assert.equal(nextBuild([]), 1);
+});
+
+// чьё: закреплённое дизайна «непрерываемый флот» — снят хоть один процесс: стоп, на прод сборка не идёт. Факт сверки 22 дек. 2026: повтор
+// выкладки после красной пробы видел «выкладывать нечего» и двигал метку дев-флота
+test("сборка, не прошедшая пробу: прогон без новой сборки машин красный — и пустой, и с одними службами; машина не встала — проба идёт с повтором", () => {
+  const build = { build: 407, commit: "31ed0a2e" };
+  const idle = plan(stands, stands), services = plan({ ...stands, services: "s2" }, stands);
+  for (const todo of [idle, services]) {
+    // проба прошла: коммит сборки накрыт меткой — и машина, отставшая позже, пробы не требует
+    assert.deepEqual(unproven({ todo, build, proved: true, late: true }), {});
+    // проба красная: все машины стоят на сборке, метка её не накрыла
+    assert.match(unproven({ todo, build, proved: false, late: false }).bad, /^сборка 407 \(коммит 31ed0a2e\) стоит на машинах, а пробу процессов не прошла \(или машина встала уже после предела\): нужна новая сборка/);
+    // машина не встала: прежний прогон упал раньше пробы — она идёт сейчас
+    assert.deepEqual(unproven({ todo, build, proved: false, late: true }), { probe: true });
+    // GitHub не ответил: ни «прошла», ни «не прошла»
+    assert.match(unproven({ todo, build, proved: null, late: false }).bad, /сверить с меткой fleet\/test не вышло — GitHub не ответил/);
+    // сборки или её коммита в каталоге нет: сверять нечем
+    assert.deepEqual(unproven({ todo, build: undefined, proved: false, late: false }), {});
+  }
+  // прогон несёт новую сборку: проба идёт с её выкладкой
+  assert.deepEqual(unproven({ todo: ["machines"], build, proved: false, late: false }), {});
 });

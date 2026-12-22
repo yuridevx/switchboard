@@ -65,11 +65,11 @@ const launches = async (call, machine, from, session) =>
   (await call("machine.journal", { to: "@" + machine, part: "host", since: from, limit: 1000, ...(session ? { session } : {}) })).lines.filter((l) => l.msg === "launch").reverse();
 
 /** Открыть пробные сессии перед подменой: на каждой машине с сессиями ход держит команду, в фоне идёт вторая работа.
- *  Итог — что сверять после подмены: сессии и время начала окна (часы машины — из её журнала не берём: окно с запасом по часам флота). */
-export async function probeStart(fleet, device, tag = Date.now().toString(36)) {
-  const call = fleetMust(fleet, device);
+ *  from — начало окна, за которое считаются снятые процессы (часы машины — из её журнала не берём: окно с запасом по часам флота).
+ *  Итог — что сверять после подмены: сессии и начало окна. */
+export async function probeStart(fleet, device, from = Date.now() - 60_000) {
+  const call = fleetMust(fleet, device), tag = Date.now().toString(36);
   const machines = (await call("fleet.list")).machines.filter((m) => m.online && m.kind !== "scripts").map((m) => m.name);
-  const from = Date.now() - 60_000;
   const probes = [];
   for (const machine of machines) {
     const name = `deploy-probe-${tag}`, callsign = `${name}@${machine}`;
