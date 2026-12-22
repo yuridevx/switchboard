@@ -14,7 +14,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { digest, hostBundle, prints, proxyBundle } from "./digest.mjs";
 import { KEEPER_ONLY, OWN, packed, pins, PLATFORMS, sha256File, TAR } from "./programs.mjs";
-import { fleetEnv, pass } from "../dev.mjs";
+import { fleetMust } from "../deploy/machines.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const require = createRequire(path.join(root, "package.json"));
@@ -29,14 +29,8 @@ const out = path.join(root, "dist", "builds", String(build));
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 
-const CALL_MS = 60_000; // предел запроса флоту
 const PUT_MS = 10 * 60_000; // предел загрузки одного файла: программа — сотни мегабайт
-const call = async (type, fields = {}) => {
-  const res = await fetch(fleetEnv.SB2_BASE + "/call", { method: "POST", headers: { authorization: "Bearer " + pass(fleet, device), "content-type": "application/json" }, body: JSON.stringify({ type, id: "b" + build, ...fields }), signal: AbortSignal.timeout(CALL_MS) });
-  const reply = await res.json();
-  if (!reply.ok) throw new Error(`${type}: ${reply.error} ${reply.why ?? ""}`);
-  return reply.result;
-};
+const call = fleetMust(fleet, device);
 // отметка времени шага в журнал: сколько занял шаг и сколько прошло от старта процесса — по ним видно, какая часть сборки гуляет
 let lapAt = 0;
 const lap = (what) => {

@@ -106,7 +106,7 @@ export function Switching({ s, view }: { s: SessionRow; view: View }) {
       <div className="run-row">
         <IconArrowsLeftRight size={14} />
         <span className="trunc">{word(s.next.model)}</span>
-        <span className="muted run-n switch-why">{s.wait ? "после сброса лимита" : WAITS[state] ?? (works.length || s.background ? "после фоновых работ" : "меняем")}</span>
+        <span className="muted run-n switch-why">{s.wait ? "после сброса лимита" : WAITS[state] ?? (works.length || s.background ? "после фона" : "меняем")}</span>
         {can && <button type="button" className="linkbtn" {...(works.length ? unableProps(s, "taskStop") : {})} onClick={() => void now()}>сейчас</button>}
         <button type="button" className="linkbtn" onClick={() => void act(sessionUpdate, { to, patch: { key: spec.key ?? CLAUDE, model: spec.model } })}>отменить</button>
       </div>

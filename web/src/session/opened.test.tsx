@@ -64,7 +64,7 @@ describe("карточка сессии, открытой ходом", () => {
     expect(card("poe2-judge-boss@server").querySelector(".sub")!.textContent).toBe("poe2-judge-boss@server · свободна");
     const s = useFleet.getState().sessions["poe2-judge-boss@server"];
     useFleet.setState({ sessions: { ...useFleet.getState().sessions, [s.callsign]: { ...s, state: "busy", doing: "читает журнал боя" } } });
-    await waitFor(() => expect(card(s.callsign).querySelector(".sub")!.textContent).toBe("poe2-judge-boss@server · работает · читает журнал боя"));
+    await waitFor(() => expect(card(s.callsign).querySelector(".sub")!.textContent).toBe("poe2-judge-boss@server · читает журнал боя"));
     expect(card(s.callsign).getAttribute("href")).toBe("#/work/poe2-judge-boss@server");
     drop(s.callsign);
     await waitFor(() => expect(card(s.callsign).querySelector(".sub")!.textContent).toBe("poe2-judge-boss@server · сессии уже нет"));

@@ -1,7 +1,7 @@
 // Беды Claude: какое сообщение SDK — беда сессии, какого она уровня и какими словами названа. Таблица одна, на машине:
 // строка уровня warn или error уходит в ленту сессии как есть, страница своих слов о бедах не держит.
 // У каждого вида сообщения закреплённой версии SDK здесь есть место — в таблице бед или в списке «не беда»: новый вид без места роняет эталон.
-import { LIMIT_WORD } from "@sb/protocol";
+import { LIMIT_WORD, utcWord } from "@sb/protocol";
 
 type Msg = Record<string, any>;
 export type Line = { level: "info" | "warn" | "error"; msg: string; why: string; [k: string]: unknown };
@@ -17,7 +17,6 @@ const first = (v: unknown) => String(v ?? "").split("\n")[0]!.slice(0, SAID_MAX)
 const TURN_LIMITS: Record<string, string> = { error_max_turns: "предел шагов", error_max_budget_usd: "предел бюджета", error_max_structured_output_retries: "предел повторов ответа" };
 const DISK: Record<string, string> = { ENOSPC: "диск полон", EDQUOT: "квота диска выбрана" };
 const LOST: Record<string, string> = { transcript: "часть разговора", global_config: "настройки claude" };
-const utc = (sec: number) => `${new Date(sec * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
 /** Итог хода, снятого прерыванием: так его называет сам процесс — и по просьбе ядра, и когда снял ход сам ради сообщения «сейчас». */
 export const aborted = (m: Msg): boolean => m.terminal_reason === "aborted_streaming" || m.terminal_reason === "aborted_tools";
@@ -41,17 +40,13 @@ const TROUBLES: Record<string, (m: Msg) => Line[]> = {
   rate_limit_event(m) {
     const i = m.rate_limit_info ?? {};
     if (i.status !== "rejected") return [];
-    return [{ level: "error", msg: "sdk.rate_limit", word: "rate_limit", why: `лимит аккаунта${i.rateLimitType ? ` (${LIMIT_WORD[i.rateLimitType] ?? i.rateLimitType})` : ""}: отказ${i.resetsAt ? ` до ${utc(i.resetsAt)}` : ""}` }];
+    return [{ level: "error", msg: "sdk.rate_limit", word: "rate_limit", why: `лимит аккаунта${i.rateLimitType ? ` (${LIMIT_WORD[i.rateLimitType] ?? i.rateLimitType})` : ""}: отказ${i.resetsAt ? ` до ${utcWord(i.resetsAt * 1000)}` : ""}` }];
   },
   auth_status: (m) => (m.error ? [{ level: "error", msg: "sdk.auth_status", why: `вход аккаунта не удался: ${first(m.error)}` }] : []),
-  /** init процесса: серверы инструментов и плагины, которые не поднялись. */
+  /** init процесса: серверы инструментов, которые не поднялись. */
   "system:init"(m) {
     const mcp = ((m.mcp_servers ?? []) as Msg[]).filter((x) => x.status === "failed").map((x) => x.name as string);
-    const plugins = (m.plugin_errors ?? []) as Msg[];
-    return [
-      ...(mcp.length ? [{ level: "error" as const, msg: "sdk.init", word: "mcp_failed", why: `серверы инструментов не поднялись: ${mcp.join(", ")}` }] : []),
-      ...(plugins.length ? [{ level: "error" as const, msg: "sdk.init", word: "plugin_failed", why: `плагины не загрузились: ${plugins.map((p) => `${p.plugin}: ${p.type} — ${first(p.message)}`).join(", ")}` }] : []),
-    ];
+    return mcp.length ? [{ level: "error", msg: "sdk.init", word: "mcp_failed", why: `серверы инструментов не поднялись: ${mcp.join(", ")}` }] : [];
   },
   "system:plugin_install": (m) => (m.status === "failed" ? [{ level: "error", msg: "sdk.plugin_install", why: `плагин не установился${m.name ? ` (${m.name})` : ""}${m.error ? `: ${first(m.error)}` : ""}` }] : []),
   "system:session_writes_lost": (m) => [{ level: "error", msg: "sdk.writes_lost", word: m.error_code, why: `записи потеряны — ${DISK[m.error_code] ?? m.error_code}: не сохранено ${((m.lost ?? []) as string[]).map((x) => LOST[x] ?? x).join(", ")}` }],

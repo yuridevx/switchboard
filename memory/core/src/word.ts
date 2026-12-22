@@ -1,26 +1,10 @@
 // Слово человека о записи — правкой файла: «да» ставит ждущей секции знак 🔒, «снять» убирает ждущую секцию из записи, а закреплённую
 // делает снова рабочей; слово о записи целиком ставит и снимает fixed: whole в шапке.
 // Чистая функция над текстом файла; кто сказал слово и как оно сверено, знает тот, кто зовёт, — в файл это не пишется.
-import { parse, type Section } from "./record.ts";
-
-const key = (s: Section) => s.name || s.title;
-
-/** Строки файла по секциям: с какой строки секция начинается (её заголовок) и где кончается. Заголовок в ограде кода секцию не начинает —
- *  как в разборе записи. */
-function spans(lines: string[]): { from: number; to: number }[] {
-  const starts: number[] = [];
-  // шапка между строками «---» секций не несёт
-  let i = lines[0] === "---" ? lines.indexOf("---", 1) + 1 : 0, fence = false;
-  for (; i < lines.length; i++) {
-    if (/^\s*(```|~~~)/.test(lines[i]!)) fence = !fence;
-    else if (!fence && lines[i]!.startsWith("## ")) starts.push(i);
-  }
-  return starts.map((from, n) => ({ from, to: starts[n + 1] ?? lines.length }));
-}
+import { keyOf as key, outline, parse } from "./record.ts";
 
 /** Слово человека о записи целиком: yes — шапка получает fixed: whole, drop — теряет. null — шапки нет либо запись уже такая. */
-function whole(lines: string[], word: "yes" | "drop"): string | null {
-  const end = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
+function whole(lines: string[], end: number, word: "yes" | "drop"): string | null {
   if (end < 0) return null;
   const at = lines.findIndex((l, n) => n > 0 && n < end && /^fixed\s*:/.test(l)), is = at > 0 && /^fixed\s*:\s*["']?whole["']?\s*$/.test(lines[at]!);
   if ((word === "yes") === is) return null;
@@ -34,9 +18,8 @@ function whole(lines: string[], word: "yes" | "drop"): string | null {
  *  name не названо — все ждущие секции записи разом. o.whole — слово о записи целиком: yes закрепляет её (fixed: whole в шапке),
  *  drop отпускает. Ответ — новый текст файла; null — слову не о чем: такой секции нет, она не в том состоянии, запись уже такая. */
 export function say(text: string, word: "yes" | "drop", name?: string, o: { whole?: boolean } = {}): string | null {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  if (o.whole) return whole(lines, word);
-  const at = spans(lines), sections = parse(text).sections;
+  const { lines, head, sections: at } = outline(text), { sections } = parse(text);
+  if (o.whole) return whole(lines, head, word);
   const told = sections.map((s, i) => ({ s, i })).filter(({ s }) => (name === undefined ? s.state === "ask" : key(s) === name && (s.state === "ask" || (s.state === "fixed" && word === "drop"))));
   if (!told.length) return null;
   const gone = new Set<number>(), off = new Set<number>();

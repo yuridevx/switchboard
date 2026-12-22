@@ -284,10 +284,10 @@ test("общее — только по объявлению: тихая пров
 test("проверка не запустилась: до первого шага нет нужного — красный с названием недостающего, код 1; отказ флота — словом", async () => {
   const s = stand();
   const code = await s.finish(s.t.run(async () => {
-    throw new Failed("на машине m1 нет сведённого кусочка с памятью");
+    throw new Failed("на машине m1 нет сведённой памяти проекта");
   }));
   assert.equal(code, 1);
-  assert.deepEqual(s.out, ["✗ проверка не запустилась · утверждение · на машине m1 нет сведённого кусочка с памятью"]);
+  assert.deepEqual(s.out, ["✗ проверка не запустилась · утверждение · на машине m1 нет сведённой памяти проекта"]);
   const refused = stand();
   await refused.finish(refused.t.run((t) => t.must("keys.models", { name: "нет" })));
   assert.deepEqual(refused.out, ["✗ проверка не запустилась · причина не установлена · keys.models: unknown_type keys.models"]);

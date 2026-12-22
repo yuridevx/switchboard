@@ -22,7 +22,7 @@ const RECORD = { path: "site/memory/plan.md", name: "plan", kind: "design" };
 let n = 0;
 /** Сигнал машины о коммите памяти: поля по умолчанию пусты. */
 const pushed = (s: Stand, fields: Record<string, unknown> = {}, as = "klaptop") =>
-  s.ask("memory.pushed", { repo: REPO, commit: `c${++n}`, base: "c0", project: "site", by: AUTHOR, paths: [], records: [], sites: [], fixed: [], dropped: [], asked: [], broken: [], ...fields }, as);
+  s.ask("memory.pushed", { repo: REPO, commit: `c${++n}`, project: "site", by: AUTHOR, paths: [], records: [], sites: [], fixed: [], dropped: [], asked: [], broken: [], ...fields }, as);
 const result = <T>(r: Reply): T => { expect(r).toMatchObject({ ok: true }); return r.result as T; };
 /** Запросы памяти, доставленные машинам. */
 const asked = (s: Stand, type: string) => s.seen.delivered.filter((f) => f.type === type) as (Frame & { to: string; from: string })[];
@@ -113,10 +113,10 @@ describe("память проекта: события из сигнала о к�
 });
 
 describe("память проекта: запросы экрана — машине проекта", () => {
-  const BOOK = { commit: "c9", docs: [], parts: [], refs: [], agreed: 0 };
+  const BOOK = { docs: [], parts: [], refs: [], agreed: 0 };
   /** Машина отвечает на запросы памяти: реестр, журнал и слово. */
   const answers = (s: Stand, book: unknown = BOOK) => {
-    s.state.answer = (f) => (f.type === "memory.book" ? ok(f.id!, book) : f.type === "memory.log" ? ok(f.id!, { log: [], commit: "c9" }) : f.type === "memory.say" ? ok(f.id!, { commit: "c10" }) : f.type === "memory.grep" ? fail(f.id!, "bad_pattern", "шаблон не разобран: Unterminated group") : ok(f.id!, {}));
+    s.state.answer = (f) => (f.type === "memory.book" ? ok(f.id!, book) : f.type === "memory.log" ? ok(f.id!, { log: [] }) : f.type === "memory.say" ? ok(f.id!, { commit: "c10" }) : f.type === "memory.grep" ? fail(f.id!, "bad_pattern", "шаблон не разобран: Unterminated group") : ok(f.id!, {}));
   };
 
   it("эталон 8 · запрос реестра уходит машине, где живут сессии проекта; без неё — другой на связи; без машин — отказ словом", async () => {

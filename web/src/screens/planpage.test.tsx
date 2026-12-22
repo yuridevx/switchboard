@@ -262,7 +262,7 @@ describe("экран «План»: полосы и окна", () => {
     expect(pctOf(live(WEEK).querySelector(".mt-reserve"), "width")).toBe(15);
     cleanup();
     vi.restoreAllMocks();
-    fixed(1);
+    fixed(1, { full: true });
     page();
     await drawn();
     await waitFor(() => expect(live(WEEK).classList.contains("wait")).toBe(true));

@@ -43,10 +43,10 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   const past: Bill[] = [];
   /** платежи, записанные часом: за день — один */
   const pays = new Map<string, PlanStep>();
-  keys.forEach((k, i) => { if (k.paid) bills.set(k.name, { account: k.name, invoice: `MOCK${1000 + i}-0001`, tier: k.tier ?? "10x", start: day(k.paid - 31 * DAY), end: day(k.paid), amount: k.tier === "5x" ? 100 : 200, currency: "USD", issued: day(k.paid - 31 * DAY), by: c.ME }); });
+  keys.forEach((k, i) => { if (k.paid) bills.set(k.name, { account: k.name, invoice: `MOCK${1000 + i}-0001`, tier: k.tier ?? "10x", start: day(k.paid - 31 * DAY), end: day(k.paid), amount: k.tier === "5x" ? 100 : 200, currency: "USD", by: c.ME }); });
   const seed = (kind: AccountKind, mail: string, tier: string, inDays: number, amount: number, currency: string) => {
     const k = keys.find((x) => x.protocol === kind && resourceMail(x.name) === mail);
-    if (k) bills.set(k.name, { account: k.name, invoice: `MOCK-${kind}-0001`, tier, start: day(now() + (inDays - 30) * DAY), end: day(now() + inDays * DAY), amount, currency, issued: day(now() + (inDays - 30) * DAY), by: c.ME });
+    if (k) bills.set(k.name, { account: k.name, invoice: `MOCK-${kind}-0001`, tier, start: day(now() + (inDays - 30) * DAY), end: day(now() + inDays * DAY), amount, currency, by: c.ME });
   };
   seed(CHATGPT, "yuri@example.com", "ChatGPT Pro", 3, 200, "USD");
   seed(GEMINI, "yuri.g@example.com", "Google AI Ultra", 19, 8999.99, "TRY");
@@ -116,7 +116,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
       if (!invoice || !k) throw new Refusal("bad_bill", `счёт не распознан — не найдено: ${[!invoice && "номер (Invoice number)", !k && "почта ресурса"].filter(Boolean).join(", ")}. Нужен весь текст счёта из PDF`);
       const tier = kind === CLAUDE ? (/max plan - 5x|max 5x/i.test(text) ? "5x" : "10x") : kind === CHATGPT ? "ChatGPT Pro" : "Google AI Ultra";
       const amount = Number(/(?:Amount due|Total)\s*[^\d]*([\d.,]+)/.exec(text)?.[1]?.replace(",", "") ?? (tier === "5x" ? 100 : 200));
-      return record(k.name, { invoice, tier, start: day(now()), end: day(addMonth(now())), amount, currency: kind === GEMINI ? "TRY" : "USD", issued: day(now()) });
+      return record(k.name, { invoice, tier, start: day(now()), end: day(addMonth(now())), amount, currency: kind === GEMINI ? "TRY" : "USD" });
     },
   };
 }
