@@ -10,7 +10,7 @@ import { effortWord } from "../lib/Effort.tsx";
 import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 import { RoutePage } from "./Page.tsx";
-import { useFleet } from "../store/fleet.ts";
+import { holdsSessions, useFleet } from "../store/fleet.ts";
 
 export const nameOf = (cwd: string) => (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "session").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "session";
 
@@ -80,8 +80,7 @@ export function NewForm() {
   const me = useFleet((f) => f.you?.person);
   const prefs = useMyPrefs();
   const places = (prefs.values.places as Place[] | undefined) ?? [];
-  // машина для скриптов сессий не держит: в выборе её нет
-  const machines = useMemo(() => sortMachines(Object.values(machineRows).filter((m) => m.kind !== "scripts"), me), [machineRows, me]);
+  const machines = useMemo(() => sortMachines(Object.values(machineRows).filter(holdsSessions), me), [machineRows, me]);
   const firstPlace = places.find((p) => machineRows[p.machine]?.online);
   const [machine, setMachine] = useState(preset?.machine ?? firstPlace?.machine ?? machines.find((m) => m.online)?.name ?? "");
   const [cwd, setCwdRaw] = useState(preset?.cwd ?? (!preset?.machine && firstPlace ? firstPlace.cwd : ""));
