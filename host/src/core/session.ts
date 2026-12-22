@@ -249,7 +249,7 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, since, last, turn } = self.rec;
-          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, since, last, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, answered: self.answered, ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
+          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, since, last, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
@@ -1149,7 +1149,7 @@ export class Session {
     this.rec.old = [...(this.rec.old ?? []).filter((o) => o.id !== id), { id: this.rec.sessionId, key: this.rec.spec.key }];
     this.rec.sessionId = id;
     this.rec.fork = undefined;
-    this.rec.upto = undefined;
+    this.rec.upto = this.rec.replaced = undefined;
   }
 
   private apply(run: Run, step: Step): void {
@@ -1160,8 +1160,8 @@ export class Session {
       this.save();
     }
     // после отката разговор пошёл дальше: новая ветка — последняя, обрезать при запуске больше нечего
-    if (this.rec.upto && step.moved) {
-      this.rec.upto = undefined;
+    if ((this.rec.upto || this.rec.replaced) && step.moved) {
+      this.rec.upto = this.rec.replaced = undefined;
       this.save();
     }
     // ответ модели в основном разговоре: только такой ход двигает «закончила … назад», непрочитанное и зов человека
@@ -1305,6 +1305,11 @@ export class Session {
     const turn = this.turns;
     void run.wire.interrupt().catch(() => {});
     return this.when(() => this.turns > turn || this.run !== run || !isBusy(this.state), STEP_MS);
+  }
+
+  /** Память харнеса подменена при стоящем процессе: возврат к точке. */
+  replaced(): void {
+    this.edit(() => (this.rec.replaced = true));
   }
 
   /** Откат разговора до записи at включительно: процесс снимается и поднимается на том же разговоре — его обрезает харнес при запуске.

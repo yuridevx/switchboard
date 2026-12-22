@@ -12,6 +12,7 @@ import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as docs } from "../src/modules/docs/docs.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
+import { make as points } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { stand, until, type FakeQuery, type Stand } from "../stand/index.ts";
 import { world } from "./memory-world.ts";
@@ -376,6 +377,92 @@ describe("после сжатия и когда ветка ушла вперёд
     const content = await said("что нового?");
     expect(content.map((c) => c.text.split("\n")[1])).toEqual(["Память проекта изменилась:", undefined]);
     expect(told("start")).toHaveLength(1);
+  });
+});
+
+// чьё: закреплённая секция «Память приходит сообщением на новом шаге» — целиком в начале разговора, после очистки и сжатия; находка
+// pmx6r0757-w584 — с 12 дек. 98 повторов у 76 сессий, у sbdev около 155 тысяч знаков каждый
+describe("новый процесс прежнего разговора: память целиком в нём уже есть", () => {
+  const heads = (content: Array<{ text: string }>) => content.map((c) => c.text.split("\n")[1]);
+  const FULL = "# Память проекта «site»", NEWS = "Память проекта изменилась:";
+  const restart = async (between: () => unknown = () => {}) => {
+    expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    await between();
+    expect((await st!.request("session.start", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => session().state === "idle", "процесс поднят заново");
+  };
+  const begun = async () => {
+    await fleet();
+    await open(CLAUDE);
+    expect(heads(await said("привет"))).toEqual([FULL, undefined]);
+    await st!.turn(CS);
+  };
+
+  it("остановлена и поднята: приходит только разница с тем, что дано; ничего не изменилось — ничего", async () => {
+    await begun();
+    const given = st!.stored("host-memory").sessions[CS].at;
+    await restart();
+    expect(heads(await said("ещё"))).toEqual([undefined]);
+    await st!.turn(CS);
+    let tip = "";
+    await restart(() => (tip = push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") })));
+    await until(() => told("changed").length === 1, "разница после запуска");
+    expect(told("changed")[0]).toMatchObject({ from: given, at: tip, told: true });
+    expect(heads(await said("что нового?"))).toEqual([NEWS, undefined]);
+    expect(told("start")).toHaveLength(1);
+  });
+
+  // чьё: приёмка #1053 (code-triage, 22 дек.) — память харнеса уже старая, из точки, а раздел помнил, что всё дано: правка после точки терялась
+  it("возврат к точке на той же машине — целиком: правка памяти, пришедшая после точки, из разговора ушла; следующий запуск — снова разницей", async () => {
+    await fleet({ modules: [chat(), model(), profiles(), docs(), points(), memory({ url: () => remote })] });
+    await open(CLAUDE);
+    expect(heads(await said("привет"))).toEqual([FULL, undefined]);
+    await st!.turn(CS);
+    const { talk, seq, sessionId, spec } = session().rec;
+    push({ "site/memory/stand.md": record("stand", ["ui"], "Стенд на машине s1.") });
+    changed();
+    await until(() => told("changed").length === 1, "разница");
+    expect(heads(await said("дальше"))).toEqual([NEWS, undefined]);
+    await st!.turn(CS);
+    expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    st!.services.handlers["points.get"] = () => ({ session: { sid: sessionId, machine: "laptop", callsign: CS, cwd: spec.cwd, points: 2, last: 1 }, point: { point: "p1", at: 1, talk, seq }, files: [] });
+    expect(await st!.request("session.open", { to: "@laptop", spec: {}, source: { session: CS, point: "p1" } }, PULT)).toMatchObject({ ok: true, result: { callsign: CS } });
+    await until(() => session().state === "idle", "поднята на памяти точки");
+    const got = await said("ещё");
+    expect(heads(got)).toEqual([FULL, undefined]);
+    expect(got[0]!.text).toContain("site/memory/stand.md");
+    await st!.turn(CS, [{ type: "assistant", uuid: "a9", message: { role: "assistant", content: [{ type: "text", text: "ок" }] } }]);
+    await restart();
+    expect(heads(await said("и ещё"))).toEqual([undefined]);
+  });
+
+  it("процесс вышел раньше первого хода: память целиком — один раз", async () => {
+    await fleet();
+    await open(CLAUDE);
+    await restart();
+    const content = await said("привет");
+    expect(heads(content)).toEqual([FULL, undefined]);
+  });
+
+  it("пока сессия стояла, ей сменили теги — целиком: разница с прежними тегами неполна", async () => {
+    await begun();
+    await restart(async () => expect((await st!.request("session.update", { to: CS, patch: { tags: ["db"] } }, PULT)).ok).toBe(true));
+    const content = await said("ещё");
+    expect(heads(content)).toEqual([FULL, undefined]);
+    expect(content[0]!.text).toContain("site/memory/base.md");
+  });
+
+  it("откат к сообщению — целиком: он мог унести и память, и её правки; следующий запуск — снова разницей", async () => {
+    await begun();
+    const talk = [["h1", "user", "привет"], ["a1", "assistant", "да"], ["h2", "user", "дальше"], ["a2", "assistant", "сделал"]].map(([uuid, role, text]) => ({ type: role, uuid, message: { role, content: [{ type: "text", text }] } }));
+    Object.assign(st!.sdk, { functions: new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? talk : {}) }) });
+    expect(await st!.request("session.rewind", { to: CS, upto: "h2" }, PULT)).toMatchObject({ ok: true, result: { gone: 1 } });
+    await until(() => session().state === "idle", "процесс поднят на обрезанном разговоре");
+    expect(heads(await said("ещё"))).toEqual([FULL, undefined]);
+    // разговор пошёл дальше отката: память в нём снова есть
+    await st!.turn(CS, [{ type: "assistant", uuid: "a3", message: { role: "assistant", content: [{ type: "text", text: "ок" }] } }]);
+    await restart();
+    expect(heads(await said("и ещё"))).toEqual([undefined]);
   });
 });
 
