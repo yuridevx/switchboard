@@ -100,11 +100,15 @@ export function make(): Module {
     else look(s, rest.when);
   }
 
-  /** Команда условия — через every: «рано» — спросить снова, «да» и поломка будят. Её запускает Keeper машины, одну за раз. */
+  /** Команда условия — через every: «рано» — спросить снова, «да» и поломка будят. Её запускает Keeper машины, одну за раз; не дошла до него
+   *  (подмена Keeper, обрыв связи) — не поломка: спросят снова. */
   function probe(s: SessionApi, when: Extract<When, { run: string }>): void {
     const alarm = alarms.get(s.callsign)!, { every: _every, title, ...cmd } = when;
     alarm.probe = host.clock.setTimeout(async () => {
-      const got = await host.call(shellRun, checkRun({ ...cmd, at: `@${host.machine}`, cwd: s.info.cwd })).then((r) => checkOutcome(cmd, r), (e: unknown) => ({ word: "fail" as const, text: `проверка «${cmd.run}» не запустилась: ${errFields(e).why}` }));
+      const got = await host.call(shellRun, checkRun({ ...cmd, at: `@${host.machine}`, cwd: s.info.cwd })).then((r) => checkOutcome(cmd, r), (e: unknown) => {
+        host.log.warn("persist", { callsign: s.callsign, kind: "check", why: `условие «${title}» не спрошено — ${errFields(e).why}` });
+        return { word: "early" as const, text: "" };
+      });
       if (alarms.get(s.callsign) !== alarm || host.signal.aborted) return;
       if (got.word === "early") return probe(s, when);
       wake(s, got.word === "pass" ? "check" : "broken", got.word === "pass" ? `условие «${title}» выполнено${got.text ? `, вывод: ${got.text}` : ""}` : `условие «${title}» сломано — ${got.text}`);
