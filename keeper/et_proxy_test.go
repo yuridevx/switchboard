@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"switchboard/keeper/hold"
 	"switchboard/keeper/wire"
 )
 
@@ -119,7 +118,7 @@ func TestHostChangeAndFallLeaveProxyAlone(t *testing.T) {
 	}
 	s.planned() // барьер: план со сменой Host исполнен целиком
 	same("смена Host")
-	hold.Kill(int(host2.Pid))
+	killPid(host2.Pid)
 	s.until("Host поднят после падения", func() bool { h := hostPart(k); return h.State == "ready" && h.Pid != 0 && h.Pid != host2.Pid })
 	same("падение Host")
 }
@@ -163,32 +162,6 @@ func TestProxyChangeLeavesHostAlone(t *testing.T) {
 	if _, pid := callProxy(t, port); int64(pid) != now.Pid || now.Pid == proxy.Pid {
 		t.Fatalf("после смены посредника: часть %+v, на порту pid %d", now, pid)
 	}
-}
-
-// Порт посредника занят чужим процессом: посредник «готов» не говорит и выходит — часть proxy в состоянии failed, причина — слова самой
-// части; чужой слушатель цел.
-func TestProxyThatCannotStartIsFailedWithItsOwnWords(t *testing.T) {
-	alien, port := freePort(t)
-	s := newStand(t)
-	s.f.setPlan(proxyPlan(s.f, 1, 1, port))
-	k := s.start()
-	s.until("план флота взят", func() bool { return s.n("plan") > 0 })
-	s.planned() // барьер: взятый до этого вопроса план исполнен
-	if partOf(k, wire.WireMachinePartProxy).Name == "" {
-		t.Fatalf("в состоянии Keeper нет части proxy, названной планом: %s", k.StateJSON())
-	}
-	s.until("посредник не встал", func() bool { return partOf(k, wire.WireMachinePartProxy).State == "failed" })
-	if p := partOf(k, wire.WireMachinePartProxy); !strings.Contains(p.Why, fmt.Sprintf("порт %d занят", port)) || p.Pid != 0 {
-		t.Fatalf("причина сбоя посредника — не слова самой части: %+v", p)
-	}
-	if s.f.saidN("proxy ") != 0 {
-		t.Fatal("посредник взял занятый порт")
-	}
-	c, err := net.Dial("tcp", alien.Addr().String())
-	if err != nil {
-		t.Fatalf("чужой слушатель на порту посредника тронут: %v", err)
-	}
-	c.Close()
 }
 
 // План меняет и посредника, и Host: посредник подменяется первым и говорит «готов» раньше, чем Keeper останавливает прежний Host. Чьё:

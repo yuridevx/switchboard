@@ -71,7 +71,7 @@ function add<D extends AnyDef>(d: D): D {
 
 export function request<I, O>(
   name: string,
-  d: { owner: string; target: Target; admin?: boolean; machineOnly?: boolean; deviceOnly?: boolean; ownerOnly?: boolean; open?: boolean; toPerson?: string; tool?: string; example?: unknown; secret?: string[]; reads?: boolean; uses?: string[]; input: z.ZodType<I>; output: z.ZodType<O> },
+  d: Omit<RequestDef<I, O>, "kind" | "name">,
 ): RequestDef<I, O> {
   return add({ kind: "request", name, ...d });
 }
@@ -87,9 +87,9 @@ export const SECRET_MARK = "•••";
 /** Вход вызова инструмента флота для записи разговора: значения полей-секретов запроса заменены отметкой. tool — имя инструмента у сервера
  *  флота (имя запроса с «_» вместо точки). Инструмент не флота или без секретов — вход как есть. */
 export function unsecret(tool: string | undefined, input: Record<string, unknown>): Record<string, unknown> {
-  const def = tool === undefined ? undefined : [...all.values()].find((d): d is RequestDef => d.kind === "request" && !!d.secret && d.name.replaceAll(".", "_") === tool);
-  if (!def || !def.secret!.some((k) => input[k] !== undefined && input[k] !== null)) return input;
-  return { ...input, ...Object.fromEntries(def.secret!.filter((k) => input[k] !== undefined && input[k] !== null).map((k) => [k, SECRET_MARK])) };
+  const def = [...all.values()].find((d): d is RequestDef => d.kind === "request" && !!d.secret && d.name.replaceAll(".", "_") === tool);
+  const named = def?.secret!.filter((k) => input[k] !== undefined && input[k] !== null) ?? [];
+  return named.length ? { ...input, ...Object.fromEntries(named.map((k) => [k, SECRET_MARK])) } : input;
 }
 
 /** Все имена договора. */

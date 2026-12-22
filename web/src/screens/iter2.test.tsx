@@ -192,7 +192,8 @@ describe("архив", () => {
     const api = ask(quiet());
     const sid = (await api.call(pointsList, {})).sessions.find((x) => x.points > 3)!.sid;
     const pts = (await api.call(pointsList, { sid })).points as Array<{ point: string; base?: string }>;
-    expect(pts.at(-1)!.base).toBe(pts[1]!.point);
+    // точки — новые первыми, как их отдаёт архив
+    expect(pts[0]!.base).toBe(pts.at(-2)!.point);
   });
 });
 

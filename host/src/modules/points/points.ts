@@ -6,12 +6,12 @@ import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
-import { machineOf, pointsGet, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, sessionStart, type Spec } from "@sb/protocol";
+import { machineOf, type PointGit, pointsGet, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, sessionStart, type Spec } from "@sb/protocol";
 import { waitOr } from "../../core/clock.ts";
 import type { Ctx, HostApi, Module, OpenAsk, SessionApi } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
 import { download, writeFiles } from "./files.ts";
-import { bring, BUNDLE, folderOf, snapshot, type Summary } from "./git.ts";
+import { bring, BUNDLE, folderOf, snapshot } from "./git.ts";
 
 const BLOCK = 1 << 20;
 /** Конец хода — точка не чаще раза в 2 мин; ход идёт 10 мин — точка посреди хода. */
@@ -79,7 +79,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     if (!files.length) throw new Refusal("no_file", `${s.callsign}: памяти разговора на диске ещё нет`);
     const git = await snapshot(s.info.cwd);
     // отпечаток: блоки разговора и состояние папки; сам пакет git каждый раз новый и в сравнение не идёт
-    const { snap: _snap, ...folder } = git?.summary ?? ({} as Partial<Summary>);
+    const { snap: _snap, ...folder } = git?.summary ?? ({} as Partial<PointGit>);
     const digest = sha256(Buffer.from(JSON.stringify([files, folder])));
     const was = markOf(s).get();
     if (was?.point && was.digest === digest && !label) return { point: was.point, same: true };
@@ -242,7 +242,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     // под другим именем — копия, и она берётся своей памятью машины (source без point, с upto), а не из точки
     if (here && given.name && given.name !== sessionName(here.callsign)) throw new Refusal("bad_input", `${here.callsign} стоит на этой машине: копия из её точки легла бы поверх её памяти — копию до записи открывает source.upto без point`);
     if (here && here.state !== "stopped" && here.state !== "failed") throw new Refusal("running", `${here.callsign} ещё идёт: остановите её перед откатом`);
-    const git = got.point.git ? (JSON.parse(got.point.git) as Summary) : undefined;
+    const git = got.point.git ? (JSON.parse(got.point.git) as PointGit) : undefined;
     const near = host.sessions().filter((s) => resolve(s.info.cwd) === resolve(dir) && s.state !== "stopped" && s !== here).map((s) => s.callsign);
     const check = await folderOf(dir, git, near);
     if (dryRun) return { check: { ...check, dir: tildePath(dir, homedir()) } };
@@ -302,8 +302,8 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     spec: { backup() {} },
     source,
     row(s) {
-      const { error, retryAt, failedAt } = markOf(s).get() ?? {};
-      return error ? { archiveError: error, ...(retryAt ? { archiveRetryAt: retryAt } : {}), ...(failedAt ? { archiveUntil: failedAt + waitMs } : {}) } : {};
+      const { error, retryAt } = markOf(s).get() ?? {};
+      return error ? { archiveError: error, ...(retryAt ? { archiveRetryAt: retryAt } : {}) } : {};
     },
     applied(s, keys) {
       if (keys.includes("backup")) auto(s);

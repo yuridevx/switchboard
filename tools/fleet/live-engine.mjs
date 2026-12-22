@@ -12,8 +12,8 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { CALL_REPLY, effortPick, effortsOf, fleetTool } from "@sb/protocol";
-import { FOLDER as DOCS_FOLDER, KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
-import { MEMORY, REPO } from "../box/github.mjs";
+import { KIND as DOCS_KIND, PLACE as DOCS_PLACE, PROJECT as DOCS, TAG as DOCS_TAG } from "../box/docs.mjs";
+import { MEMORY } from "../box/github.mjs";
 import { answerOf, callsOf, check, Failed, resultOf, TOOLS } from "./harness.mjs";
 import { said, say, turn as script } from "./turn.mjs";
 
@@ -208,6 +208,7 @@ await check(async (t) => {
   await partAsk("Ф11 разрешение: вопрос с номером вызова; «да» — действие выполнено; «нет» — не выполнено, модель получила отказ", async () => {
     a = await t.session({ name: "eng-ask", mode: "ask" });
     const yes = await asked(a, `yes-${tag}.txt`, "allow");
+    if (!yes.ask.to) throw new Failed("вопрос не назвал, кому он задан (ask.to)");
     await t.wait("после «да» файл на диске машины", async () => (await a.file(`yes-${tag}.txt`)) === "ок " + tag);
     const no = await asked(a, `no-${tag}.txt`, "deny");
     const refused = resultOf(no.turn.records, no.call.id);
@@ -217,7 +218,7 @@ await check(async (t) => {
     // итоги вопросов в разговоре: сначала «да», потом «нет»; сколько раз модель спросила — не предмет шага
     const marks = (await a.records()).filter((r) => r.kind === "mark" && r.what === "answer").map((r) => r.asked.answer);
     if (!/^allow( allow)*( deny)+$/.test(marks.join(" "))) throw new Failed(`итоги вопросов в разговоре: ${marks.join(" ")}`);
-    return `вопросы ${yes.ask.kind}: да — файл записан; нет — ${short(refused.text, 50)}`;
+    return `вопросы ${yes.ask.kind}, адресат ${yes.ask.to}: да — файл записан; нет — ${short(refused.text, 50)}`;
   });
 
   await partAsk("Ф12 «разрешено всё»: то же действие — вопросов нет, действие выполнено", async () => {
@@ -231,9 +232,6 @@ await check(async (t) => {
 
   /* ===== точки хода модулей ===== */
   await partPoints("Ф23 точки хода: добавка модуля к первому ходу дошла до модели — индекс документов проекта в её контексте", async () => {
-    // устав документов проекта коробки: место документов с названием — оно стоит в индексе, который модуль документов даёт началу разговора
-    // устав применяется тем же определением, что у проверки «документы»: паузу фабрики проекта эта проверка не трогает — её ведут соседи
-    await t.must("factory.apply", { project: DOCS, repo: `${REPO}/${DOCS_FOLDER}` });
     // документ проекта: его кладёт сессия этого же харнеса — файл страницы и инструмент флота
     const doc = `points-${tag}`, part = `pp-${tag}`, file = `docs/${doc}.html`;
     const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Точки хода ${tag}</title><meta name="description" content="Проверка точек хода"><meta name="doc-place" content="${DOCS_PLACE}"><meta name="doc-kind" content="${DOCS_KIND}"><meta name="keywords" content="${DOCS_TAG}"></head><body><main><section id="s" data-block data-part="${part}"><h2>Точки хода ${tag}</h2><p>Строка ${tag}</p></section></main><script type="text/markdown">Рабочий текст ${tag}</script></body></html>`;
@@ -342,6 +340,22 @@ await check(async (t) => {
     return `отметка сжатия${m.text ? ` со сводкой, ${m.text.length} знаков` : ""} · память заново: записей ${line.records}`;
   });
 
+  // у настоящей модели разговор до порога не довести; у Claude Code и Codex сжатие по порогу — то же событие, что по просьбе
+  if (t.lacks("mind") && process.env.SB2_HARNESS === "agy") await partActs("agy сжал разговор сам: окно полно — отметка сжатия, и память проекта целиком стоит в следующем ходе", async () => {
+    const marks = async () => (await act.records()).filter((r) => r.kind === "mark" && r.what === "compact").length;
+    const before = await marks();
+    // окно названо полным ответом первого хода; сжимает agy на обращении второго — его ответ уже идёт по сводке
+    await act.turn(script(say("занято 900000")));
+    await act.turn(script(say("после сводки")));
+    await t.wait("отметка сжатия по порогу", async () => (await marks()) > before);
+    await act.idle();
+    const reply = await act.turn(script(say("{в контексте Стенд коробки}")));
+    if (!reply.has(MEMORY.stand)) throw new Failed(`после сжатия по порогу строки индекса с записью проекта в контексте модели нет · ${reply.quote}`);
+    const got = (await marks()) - before;
+    if (got !== 1) throw new Failed(`отметок сжатия ${got}, ожидалась одна`);
+    return "отметка одна · память видна модели следующего хода";
+  });
+
   // модель с окном меньше разговора есть только у двойника коробки: на живом флоте такой разговор — сотни тысяч токенов.
   // У Antigravity шага нет: на модели с маленьким окном agy 1.5.31 ход не начинает вовсе — и с запуска, и после смены («maxMessageTokens
   // must be positive, got 0»: проба в коробке 16 дек., окно 64 тыс. — отказ, 200 тыс. — работает), а разговор больше 200 тыс. токенов
@@ -369,14 +383,16 @@ await check(async (t) => {
     return `разговор ${size} токенов, окно ${small.id} — ${small.window} · сжат и переведён · команда хода: ${out.text.trim()}`;
   });
 
-  // вопросы о живом разговоре без аргументов: у каждого — ответ по форме договора либо отказ со словами причины из записи движка
+  // вопросы о живом разговоре без аргументов: у каждого — ответ по форме договора либо отказ со словами причины из записи движка.
+  // Claude Code умеет их все, и часть зовётся вне публичных типов SDK: отказ «не умеет» у него — метод пропал при обновлении SDK, это красный
+  const all = (process.env.SB2_HARNESS ?? "claude") === "claude";
   const ASKS = ["commands", "contextUsage", "mcpStatus", "permissionRules", "hooks", "agents", "status", "tasks"];
   await partActs(`вопросы о разговоре (${ASKS.length}): у каждого действия судьба — ответ по форме договора либо отказ харнеса со словами причины`, async () => {
     const fate = [], lost = [];
     for (const method of ASKS) {
       const r = await t.call("session.call", { to: act.callsign, method });
       const no = unable(r);
-      if (no) fate.push(`${method} — отказ`);
+      if (no && !all) fate.push(`${method} — отказ`);
       else if (r.ok && CALL_REPLY[method].safeParse(r.result).success) fate.push(`${method} — ответ`);
       else lost.push(`${method}: ${short(r.ok ? r.result : `${r.error} ${r.why ?? ""}`, 120)}`);
     }

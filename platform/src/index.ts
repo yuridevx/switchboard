@@ -1,8 +1,8 @@
 // Вход платформы: адреса соединений, заведение флота и вход привязки для служб.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { errFields, fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, type MachineRow, NAME, parsePass, type Project, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
+import { errFields, fail, type Frame, fetched, keeperAddr, kindOf, machineAddr, machineOf, NAME, parsePass, READ_MS, type Reply, type SessionRow, type Who, within } from "@sb/protocol";
 import { type Audience, type PlatformApi, ROUTES } from "./contract.ts";
-import { type Drop, type Env, fleetStub, health, log, machineStub } from "./env.ts";
+import { type Drop, type Env, fleetStub, health, log, machineStub, spanned } from "./env.ts";
 
 export { FleetObject } from "./fleet.ts";
 export { MachineObject } from "./machine.ts";
@@ -54,113 +54,88 @@ export async function clientDoc(f: typeof fetch, client: string, back: string): 
   return { ...(typeof doc.client_name === "string" ? { name: doc.client_name } : {}), ...(typeof doc.client_uri === "string" ? { uri: doc.client_uri } : {}) };
 }
 
-/** Методы платформы для служб. Отдельной функцией — чтобы вызывать и из тестов; net — сеть (в тестах подменяется). */
-export function platformApi(env: Env, net: typeof fetch = fetch): PlatformApi {
-  return {
-    exists: (fleet) => listed(env, fleet),
-    async who(key, as) {
-      const p = parsePass(key);
-      if (!p) return { error: "bad_key", why: "пропуск не того вида" };
-      // имя флота из пропуска — чужое слово: адресом объекта оно становится только после «да» списка
-      if (!(await listed(env, p.fleet))) return { error: "bad_key", why: "пропуска нет" };
-      return fleetStub(env, p.fleet).who(key, as);
-    },
-    async fleetCall(fleet, who: Who | null, frame: Frame): Promise<Reply> {
-      const t0 = Date.now();
-      // у приёма приглашения флот — из самого приглашения
-      const name = fleet || parsePass(frame.invite)?.fleet || "";
-      if (!NAME.test(name)) return fail(frame.id ?? "", "bad_input", "флот не назван");
-      // неопознанный пришедший называет флот сам — приглашением: имя сверяется со списком; опознанного список уже назвал
-      if (!who && !(await listed(env, name))) return fail(frame.id ?? "", "bad_invite", "приглашения нет или оно уже принято");
-      const before = frame.type === "revoke" || frame.type === "people.remove" ? (await fleetStub(env, name).machines()).map((m) => m.name) : [];
-      // согласие OAuth: описание клиента сверяет вход — объект флота в сеть не ходит
-      let doc: { name?: string; uri?: string } | null = null;
-      if (frame.type === "consent") {
-        const got = await clientDoc(net, String(frame.client ?? ""), String(frame.back ?? ""));
-        if ("why" in got) {
-          log.warn("согласие отказано", { fleet: name, type: frame.type, trace: frame.trace, from: who?.addr, word: "bad_client", why: got.why });
-          return { ...fail(frame.id ?? "", "bad_client", got.why), trace: frame.trace, spans: [{ part: "platform", ms: Date.now() - t0 }] };
-        }
-        doc = got;
-      }
-      // ответ несёт произвольный result: типы RPC его не выводят
-      const { reply, drop } = (await fleetStub(env, name).call(name, who, frame)) as unknown as { reply: Reply; drop?: Drop };
-      if (drop) await dropAll(env, name, drop, before);
-      if (doc && reply.ok) (reply.result as { client: object }).client = doc;
-      const ms = Date.now() - t0;
-      log.info("запрос объекту флота", { fleet: name, type: frame.type, trace: frame.trace, from: who?.addr, ms, ok: reply.ok, ...(reply.ok ? {} : { word: reply.error, why: reply.why }) });
-      return { ...reply, trace: frame.trace, spans: [{ part: "platform", ms }] };
-    },
-    async deliver(fleet, frame) {
-      const to = typeof frame.to === "string" ? frame.to : "";
-      const machine = machineOf(to);
-      if (!machine) return frame.id ? fail(frame.id, "bad_input", "адресат — сессия, машина или keeper") : null;
-      return machineStub(env, fleet, machine).deliver(fleet, machine, frame);
-    },
-    async broadcast(fleet, frame, to) {
-      const { id: _id, ...rest } = frame;
-      const pages = to.includes("page") ? await fleetStub(env, fleet).tell(rest) : 0;
-      const roles = (["host", "keeper"] as const).filter((r) => to.includes(r));
-      // только страницам — объекты машин и их список не трогаются
-      const machines = roles.length ? await fleetStub(env, fleet).machines() : [];
-      const sent = await Promise.all(machines.map(async (m) =>
-        (await Promise.all(roles.map((role) => machineStub(env, fleet, m.name).push({ ...rest, to: role === "keeper" ? keeperAddr(m.name) : machineAddr(m.name) }, role)))).some(Boolean)));
-      const told = machines.filter((_, i) => sent[i]).map((m) => m.name);
-      log.info("рассылка", { fleet, type: frame.type, trace: frame.trace, role: to.join(","), n: told.length, of: machines.length, pages });
-      return told;
-    },
-    online: (fleet, person) => fleetStub(env, fleet).online(person),
-    alive: (fleet, kids) => fleetStub(env, fleet).alive(kids),
-    fetch: (request) => route(request, env),
-    gate: async (fleet, person, name, machine) => fleetStub(env, fleet).gate(person, name, machine),
-    machines: (fleet): Promise<MachineRow[]> => fleetStub(env, fleet).machines(),
-    sessions: (fleet): Promise<SessionRow[]> => fleetStub(env, fleet).sessions() as Promise<SessionRow[]>,
-    projects: (fleet): Promise<Project[]> => fleetStub(env, fleet).projects(),
-    admins: (fleet) => fleetStub(env, fleet).admins(),
-  };
-}
-
-/** Вход привязки служб. */
+/** Вход привязки служб: методы — по договору PlatformApi. */
 export class Platform extends WorkerEntrypoint<Env> implements PlatformApi {
+  /** сеть для описания клиента OAuth: в тестах подменяется */
+  net: typeof fetch = fetch;
+
+  exists(fleet: string) {
+    return listed(this.env, fleet);
+  }
+  async who(key: string, as?: string) {
+    const p = parsePass(key);
+    if (!p) return { error: "bad_key" as const, why: "пропуск не того вида" };
+    // имя флота из пропуска — чужое слово: адресом объекта оно становится только после «да» списка
+    if (!(await listed(this.env, p.fleet))) return { error: "bad_key" as const, why: "пропуска нет" };
+    return fleetStub(this.env, p.fleet).who(key, as);
+  }
+  async fleetCall(fleet: string, who: Who | null, frame: Frame): Promise<Reply> {
+    const t0 = Date.now();
+    // у приёма приглашения флот — из самого приглашения
+    const name = fleet || parsePass(frame.invite)?.fleet || "";
+    if (!NAME.test(name)) return fail(frame.id ?? "", "bad_input", "флот не назван");
+    // неопознанный пришедший называет флот сам — приглашением: имя сверяется со списком; опознанного список уже назвал
+    if (!who && !(await listed(this.env, name))) return fail(frame.id ?? "", "bad_invite", "приглашения нет или оно уже принято");
+    const before = frame.type === "revoke" || frame.type === "people.remove" ? (await fleetStub(this.env, name).machines()).map((m) => m.name) : [];
+    // согласие OAuth: описание клиента сверяет вход — объект флота в сеть не ходит
+    let doc: { name?: string; uri?: string } | null = null;
+    if (frame.type === "consent") {
+      const got = await clientDoc(this.net, String(frame.client ?? ""), String(frame.back ?? ""));
+      if ("why" in got) {
+        log.warn("согласие отказано", { fleet: name, type: frame.type, trace: frame.trace, from: who?.addr, word: "bad_client", why: got.why });
+        return spanned(fail(frame.id ?? "", "bad_client", got.why), frame, t0);
+      }
+      doc = got;
+    }
+    // ответ несёт произвольный result: типы RPC его не выводят
+    const { reply, drop } = (await fleetStub(this.env, name).call(name, who, frame)) as unknown as { reply: Reply; drop?: Drop };
+    if (drop) await dropAll(this.env, name, drop, before);
+    if (doc && reply.ok) (reply.result as { client: object }).client = doc;
+    log.info("запрос объекту флота", { fleet: name, type: frame.type, trace: frame.trace, from: who?.addr, ms: Date.now() - t0, ok: reply.ok, ...(reply.ok ? {} : { word: reply.error, why: reply.why }) });
+    return spanned(reply, frame, t0);
+  }
+  async deliver(fleet: string, frame: Frame) {
+    const to = typeof frame.to === "string" ? frame.to : "";
+    const machine = machineOf(to);
+    if (!machine) return frame.id ? fail(frame.id, "bad_input", "адресат — сессия, машина или keeper") : null;
+    return machineStub(this.env, fleet, machine).deliver(fleet, machine, frame);
+  }
+  async broadcast(fleet: string, frame: Frame, to: Audience[]) {
+    const { id: _id, ...rest } = frame;
+    const pages = to.includes("page") ? await fleetStub(this.env, fleet).tell(rest) : 0;
+    const roles = (["host", "keeper"] as const).filter((r) => to.includes(r));
+    // только страницам — объекты машин и их список не трогаются
+    const machines = roles.length ? await fleetStub(this.env, fleet).machines() : [];
+    const sent = await Promise.all(machines.map(async (m) =>
+      (await Promise.all(roles.map((role) => machineStub(this.env, fleet, m.name).push({ ...rest, to: role === "keeper" ? keeperAddr(m.name) : machineAddr(m.name) }, role)))).some(Boolean)));
+    const told = machines.filter((_, i) => sent[i]).map((m) => m.name);
+    log.info("рассылка", { fleet, type: frame.type, trace: frame.trace, role: to.join(","), n: told.length, of: machines.length, pages });
+    return told;
+  }
+  online(fleet: string, person: string) {
+    return fleetStub(this.env, fleet).online(person);
+  }
+  alive(fleet: string, kids: string[]) {
+    return fleetStub(this.env, fleet).alive(kids);
+  }
   /** Проход соединений /f и /m от служб: тот же разбор адресов, что у входа Worker'а. */
   override fetch(request: Request) {
     return route(request, this.env);
   }
-  exists(fleet: string) {
-    return platformApi(this.env).exists(fleet);
-  }
-  alive(fleet: string, kids: string[]) {
-    return platformApi(this.env).alive(fleet, kids);
-  }
-  who(key: string, as?: string) {
-    return platformApi(this.env).who(key, as);
-  }
-  fleetCall(fleet: string, who: Who | null, frame: Frame) {
-    return platformApi(this.env).fleetCall(fleet, who, frame);
-  }
-  deliver(fleet: string, frame: Frame) {
-    return platformApi(this.env).deliver(fleet, frame);
-  }
-  broadcast(fleet: string, frame: Frame, to: Audience[]) {
-    return platformApi(this.env).broadcast(fleet, frame, to);
-  }
-  online(fleet: string, person: string) {
-    return platformApi(this.env).online(fleet, person);
-  }
   gate(fleet: string, person: string, name: string, machine: string) {
-    return platformApi(this.env).gate(fleet, person, name, machine);
+    return fleetStub(this.env, fleet).gate(person, name, machine);
   }
   machines(fleet: string) {
-    return platformApi(this.env).machines(fleet);
+    return fleetStub(this.env, fleet).machines();
   }
   sessions(fleet: string) {
-    return platformApi(this.env).sessions(fleet);
+    return fleetStub(this.env, fleet).sessions() as Promise<SessionRow[]>;
   }
   projects(fleet: string) {
-    return platformApi(this.env).projects(fleet);
+    return fleetStub(this.env, fleet).projects();
   }
   admins(fleet: string) {
-    return platformApi(this.env).admins(fleet);
+    return fleetStub(this.env, fleet).admins();
   }
 }
 

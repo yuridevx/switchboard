@@ -7,10 +7,10 @@
   "ignorePatterns": [
     "docs/**",
     // тесты, стенды, моки и обвязка живых проверок
-    "**/*.test.*", "*/test/**", "memory/*/test/**", "*/stand/**", "protocol/testing/**", "web/src/mock/**", "web/shots/**",
+    "**/*.test.*", "*/test/**", "memory/*/test/**", "*/stand/**", "protocol/testing/**", "*/src/mock/**", "web/shots/**",
     "tools/test/**", "tools/fleet/**", "tools/box/**", "tools/deploy/**",
-    // правятся соседней работой: возвращаются в проверку с её слиянием
-    "services/src/modules/keys/**", "host/src/modules/model/**"
+    // путь службы ключей через прокси аккаунта решается заново: файл не правится до решения
+    "services/src/via-proxy.ts"
   ],
   "rules": {
     // приведение типа, которое ничего не меняет: за ним не видно, где тип и правда чужой

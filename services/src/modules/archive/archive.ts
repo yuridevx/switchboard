@@ -148,6 +148,14 @@ async function findBy(ctx: Ctx, i: { sid?: string; talk?: string; session?: stri
   return { machine: hit.machine, row: hit.row! };
 }
 
+/** Записи архива, которые положила сессия с этим постоянным номером, новые первыми. Номер у сессии один на всю жизнь, а запись — своя у каждой
+ *  памяти харнеса: очистка разговора и смена харнеса начинают новую. По позывному сессию здесь не узнают: его могла носить другая. */
+async function bySerial(ctx: Ctx, serial: string): Promise<{ machine: string; row: SessionRow }[]> {
+  const got = await Promise.all(ctx.who.machines.map(async (machine) =>
+    (await db(ctx.env, ctx.fleet, machine).all<SessionRow>("SELECT s.* FROM sessions s JOIN serials n ON n.sid = s.sid WHERE n.serial = ?", serial)).map((row) => ({ machine, row }))));
+  return got.flat().sort((a, b) => b.row.last - a.row.last);
+}
+
 /** Место точек сессии в разговоре флота: точка → разговор и место его записи. */
 async function placesOf(env: Env, fleet: string, machine: string, sid: string): Promise<Map<string, { talk: string; seq: number }>> {
   return new Map((await db(env, fleet, machine).all<{ point: string; talk: string; seq: number }>("SELECT point, talk, seq FROM places WHERE sid = ?", sid)).map((p) => [p.point, { talk: p.talk, seq: p.seq }]));
@@ -224,25 +232,30 @@ export const archive: Module = {
       const before = i.before ?? Number.MAX_SAFE_INTEGER, since = i.since ?? 0;
       const mark = await marks(ctx);
       const seen = (s: SessionRow & { serial: string | null }, m: string) => session(s, m, { live: !!s.serial && mark.live.has(s.serial), serial: s.serial, owner: mark.owner.get(m) });
-      if (i.sid || i.talk) {
-        const hit = await findBy(ctx, i.sid ? { sid: i.sid } : { talk: i.talk }).catch((e: unknown) => {
-          if (!i.sid && e instanceof Refusal && e.word === "not_found") return null;
-          throw e;
-        });
-        if (!hit || (!i.sid && i.machine && hit.machine !== i.machine)) return { sessions: [], points: [], cut: false };
-        const { machine, row } = hit;
-        if (i.machine && machine !== i.machine) throw new Refusal("not_found", `сессии ${row.sid} в архиве машины ${i.machine} нет`);
-        const pts = await db(ctx.env, ctx.fleet, machine).all<PointRow>("SELECT * FROM points WHERE sid = ? ORDER BY at DESC", row.sid);
+      /** Запись архива и её точки. */
+      const lineOf = async ({ machine, row }: { machine: string; row: SessionRow }) => {
+        const d = db(ctx.env, ctx.fleet, machine);
+        const pts = await d.all<PointRow>("SELECT * FROM points WHERE sid = ? ORDER BY at DESC", row.sid);
         const until = expiries(pts);
-        const bases = new Map((await db(ctx.env, ctx.fleet, machine).all<{ point: string; base: string }>("SELECT point, base FROM bases WHERE sid = ?", row.sid)).map((b) => [b.point, b.base]));
+        const bases = new Map((await d.all<{ point: string; base: string }>("SELECT point, base FROM bases WHERE sid = ?", row.sid)).map((b) => [b.point, b.base]));
         const places = await placesOf(ctx.env, ctx.fleet, machine, row.sid);
         // разговор сессии — тот, что она вела на последней точке
         const talk = places.get(pts[0]?.point ?? "")?.talk;
-        const serial = (await db(ctx.env, ctx.fleet, machine).first<{ serial: string }>("SELECT serial FROM serials WHERE sid = ?", row.sid))?.serial ?? null;
+        const serial = (await d.first<{ serial: string }>("SELECT serial FROM serials WHERE sid = ?", row.sid))?.serial ?? null;
         return {
-          sessions: (await withDoc(ctx, [seen({ ...row, serial }, machine)])).map((x) => ({ ...x, ...(talk ? { talk } : {}) })),
-          points: pts.map((p) => ({ ...point(p, until.get(p.point)), ...(bases.has(p.point) ? { base: bases.get(p.point)! } : {}), ...places.get(p.point) })), cut: false,
+          session: { ...seen({ ...row, serial }, machine), ...(talk ? { talk } : {}) },
+          points: pts.map((p) => ({ ...point(p, until.get(p.point)), ...(bases.has(p.point) ? { base: bases.get(p.point)! } : {}), ...places.get(p.point) })),
         };
+      };
+      if (i.sid || i.talk || i.serial) {
+        const hits = i.serial ? await bySerial(ctx, i.serial) : await findBy(ctx, i.sid ? { sid: i.sid } : { talk: i.talk }).then((hit) => [hit], (e: unknown) => {
+          if (!i.sid && e instanceof Refusal && e.word === "not_found") return [];
+          throw e;
+        });
+        const here = hits.filter((h) => !i.machine || h.machine === i.machine);
+        if (i.sid && !here.length) throw new Refusal("not_found", `сессии ${i.sid} в архиве машины ${i.machine} нет`);
+        const lines = await Promise.all(here.map(lineOf));
+        return { sessions: await withDoc(ctx, lines.map((l) => l.session)), points: lines.flatMap((l) => l.points).sort((a, b) => b.at - a.at), cut: false };
       }
       const per = await Promise.all(machinesOf(ctx, i.machine).map(async (m) => {
         const d = db(ctx.env, ctx.fleet, m);
@@ -301,18 +314,24 @@ export const archive: Module = {
     }),
 
     handle(pointsDelete, async (i, ctx) => {
-      const { machine } = await find(ctx, i.sid);
+      if (!i.sid === !i.serial || (i.serial && (i.point || i.expect))) throw new Refusal("bad_input", "что удалить, называет одно из двух: sid — запись архива, с ней point и expect; serial — все записи сессии");
+      const hits = i.sid ? [await find(ctx, i.sid)] : await bySerial(ctx, i.serial!);
       // хозяин сессии архива — владелец её машины
-      const owner = (await ctx.platform.machines(ctx.fleet)).find((m) => m.name === machine)?.owner;
-      if (!ctx.who.admin && ctx.who.person !== owner) throw new Refusal("not_owner", `хозяин сессии — ${owner ?? "владелец машины " + machine}`);
-      if (i.expect !== undefined) {
-        const head = await pointOf(ctx.env, ctx.fleet, machine, i.sid);
-        if (head.point !== i.expect) throw new Refusal("changed", `в архиве уже точка ${head.point}, а не ${i.expect}`);
+      const machines = await ctx.platform.machines(ctx.fleet);
+      for (const { machine } of hits) {
+        const owner = machines.find((m) => m.name === machine)?.owner;
+        if (!ctx.who.admin && ctx.who.person !== owner) throw new Refusal("not_owner", `хозяин сессии — ${owner ?? "владелец машины " + machine}`);
       }
-      if (i.point) await pointOf(ctx.env, ctx.fleet, machine, i.sid, i.point);
-      const blocks = await drop(ctx.env, ctx.fleet, machine, i.sid, i.point ? [i.point] : "all");
-      await changed(ctx, NAME);
-      ctx.log.info("архив: удалено", { machine, sid: i.sid, point: i.point, blocks });
+      for (const { machine, row: { sid } } of hits) {
+        if (i.expect !== undefined) {
+          const head = await pointOf(ctx.env, ctx.fleet, machine, sid);
+          if (head.point !== i.expect) throw new Refusal("changed", `в архиве уже точка ${head.point}, а не ${i.expect}`);
+        }
+        if (i.point) await pointOf(ctx.env, ctx.fleet, machine, sid, i.point);
+        const blocks = await drop(ctx.env, ctx.fleet, machine, sid, i.point ? [i.point] : "all");
+        ctx.log.info("архив: удалено", { machine, sid, point: i.point, blocks });
+      }
+      if (hits.length) await changed(ctx, NAME);
       return {};
     }),
   ],

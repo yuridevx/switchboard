@@ -4,11 +4,12 @@ import { roster, rosterDelta, type MachineRow } from "./contracts/fleet.ts";
 import type { SessionRow } from "./contracts/session.ts";
 
 export type You = { addr: string; person: string; admin: boolean };
-export type Picture = { rev: number; you: You | null; machines: Record<string, MachineRow>; sessions: Record<string, SessionRow> };
+/** you — кто смотрит; null — снимок картины ещё не приходил. */
+export type Picture = { you: You | null; machines: Record<string, MachineRow>; sessions: Record<string, SessionRow> };
 /** Итог шага: картина и, если кадр картины не прошёл свою схему, отказ словом — картина тогда прежняя. */
 export type Applied = { picture: Picture; error?: "bad_frame"; why?: string };
 
-export const emptyPicture: Picture = { rev: 0, you: null, machines: {}, sessions: {} };
+export const emptyPicture: Picture = { you: null, machines: {}, sessions: {} };
 
 const refuse = (picture: Picture, f: Frame, issue: { path: PropertyKey[]; message: string } | undefined): Applied =>
   ({ picture, error: "bad_frame", why: `${f.type}: ${issue?.path.join(".") ?? ""} — ${issue?.message ?? ""}` });
@@ -21,7 +22,7 @@ export function applyFrame(p: Picture, f: Frame): Applied {
     if (!r.success) return refuse(p, f, r.error.issues[0]);
     const machines = Object.fromEntries(r.data.machines.map((m) => [m.name, m]));
     const sessions = Object.fromEntries(r.data.sessions.map((s) => [s.callsign, s]));
-    return { picture: { rev: r.data.rev, you: r.data.you, machines, sessions } };
+    return { picture: { you: r.data.you, machines, sessions } };
   }
   if (f.type !== "roster.delta") return { picture: p };
   const r = rosterDelta.payload.safeParse(f);
@@ -33,5 +34,5 @@ export function applyFrame(p: Picture, f: Frame): Applied {
     if (row === null) delete sessions[callsign];
     else sessions[callsign] = row; // строка идёт целиком и заменяет прежнюю
   }
-  return { picture: { ...p, rev: r.data.rev, machines, sessions } };
+  return { picture: { ...p, machines, sessions } };
 }

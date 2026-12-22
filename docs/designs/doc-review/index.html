@@ -124,10 +124,10 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
 <section id="phone" data-block>
   <h2>Телефон</h2>
   <div class="phones">
-    <figure><div class="shot"><picture><source srcset="shots/phone-card-390-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/phone-card-390-light.jpg" alt="Телефон: карточка во весь экран разбора, под ней пять круглых кнопок" width="780" height="1688" loading="lazy"></picture></div><figcaption>карточка</figcaption></figure>
-    <figure><div class="shot"><picture><source srcset="shots/phone-swipe-390-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/phone-swipe-390-light.jpg" alt="Телефон: карточку ведут вправо, проступает печать «Да»" width="780" height="1688" loading="lazy"></picture></div><figcaption>ведут вправо — «Да»</figcaption></figure>
-    <figure><div class="shot"><picture><source srcset="shots/phone-comment-390-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/phone-comment-390-light.jpg" alt="Телефон: комментарий у элемента после долгого нажатия" width="780" height="1688" loading="lazy"></picture></div><figcaption>долгое нажатие</figcaption></figure>
-    <figure><div class="shot"><picture><source srcset="shots/phone-menu-390-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/phone-menu-390-light.jpg" alt="Телефон: структура проекта на весь экран" width="780" height="1688" loading="lazy"></picture></div><figcaption>структура</figcaption></figure>
+    <figure><figcaption>карточка</figcaption></figure>
+    <figure><figcaption>ведут вправо — «Да»</figcaption></figure>
+    <figure><figcaption>долгое нажатие</figcaption></figure>
+    <figure><figcaption>структура</figcaption></figure>
   </div>
   <div class="chips" style="margin-top:12px">
     <button type="button" class="chip" data-tip="p-enter" data-box="tip-phone">вход сразу в разбор</button>
@@ -169,7 +169,6 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
 <section id="card" data-block>
   <h2>Карточка на большом экране</h2>
   <figure class="one">
-    <div class="shot"><picture><source srcset="shots/card-pic-1280-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/card-pic-1280-light.jpg" alt="Разбор: полоса плиток, карточка с одной секцией документа, ряд слов под ней" width="1412" height="1240" loading="lazy"></picture></div>
     <figcaption>Снимок прототипа: <span>тот же ряд круглых кнопок, у каждой — её клавиша</span></figcaption>
   </figure>
 </section>
@@ -177,8 +176,8 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
 <section id="agent" data-block>
   <h2>Секция у агента — и обратно</h2>
   <div class="pair">
-    <figure><div class="shot"><picture><source srcset="shots/card-text-1280-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/card-text-1280-light.jpg" alt="Секция стоит текстом" width="1412" height="1240" loading="lazy"></picture></div><figcaption>секция текстом <kbd>D</kbd></figcaption></figure>
-    <figure><div class="shot"><picture><source srcset="shots/card-drawn-1280-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/card-drawn-1280-light.jpg" alt="Та же секция вернулась рисунком" width="1412" height="1240" loading="lazy"></picture></div><figcaption>вернулась рисунком <kbd>F</kbd></figcaption></figure>
+    <figure><figcaption>секция текстом <kbd>D</kbd></figcaption></figure>
+    <figure><figcaption>вернулась рисунком <kbd>F</kbd></figcaption></figure>
   </div>
   <div class="chips" style="margin-top:12px">
     <button type="button" class="chip" data-tip="s-ask" data-box="tip-agent"><i style="color:var(--ask)">■</i>ждёт слова</button>
@@ -191,7 +190,6 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
 <section id="whole" data-block>
   <h2>Документ целиком — та же карточка</h2>
   <figure class="one">
-    <div class="shot"><picture><source srcset="shots/card-whole-1280-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/card-whole-1280-light.jpg" alt="Запись-образец ждёт слова целиком: карточка — вся страница" width="1412" height="1240" loading="lazy"></picture></div>
     <figcaption>Запись, которая ждёт слова целиком («Эталоны на ревью»), проходит тем же рядом слов</figcaption>
   </figure>
 </section>
@@ -212,7 +210,6 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
     <g class="node" data-tip="m-observe" data-box="tip-menu"><rect x="616" y="134" width="168" height="30" rx="8"/><text class="c" x="700" y="154">Наблюдение</text></g>
   </svg>
   <figure class="one" style="margin-top:12px">
-    <div class="shot"><picture><source srcset="shots/settings-1280-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/settings-1280-light.jpg" alt="Левое меню из пяти значков и страница «Настройки» со ссылками на Архив, Расход и Наблюдение" width="2560" height="600" loading="lazy"></picture></div>
     <figcaption>Снимок прототипа</figcaption>
   </figure>
   <div class="tipbox" id="tip-menu"><span class="hint">Нажмите на раздел или стрелку.</span></div>
@@ -283,7 +280,6 @@ kbd { font: 600 12.5px var(--mono); border: 1px solid var(--line); border-bottom
     <button type="button" class="dec fork" data-tip="d-width" data-box="tip-forks"><b>Развилка: рисунки под телефон</b><span>рекомендую — секция, что ждёт слова, рисуется под 360 px</span></button>
   </div>
   <div class="forkpic">
-    <div class="shot"><picture><source srcset="shots/phone-svg-390-dark.jpg" media="(prefers-color-scheme: dark)"><img src="shots/phone-svg-390-light.jpg" alt="Рисунок шириной 730 на телефоне: подписи не читаются" width="780" height="1688" loading="lazy"></picture></div>
     <div><div class="big">4,9 px</div><p class="lead" style="margin-top:6px">Такой видна подпись 11,5 px на телефоне: рисунок под колонку 730 px сжимается до 314.</p></div>
   </div>
   <div class="tipbox" id="tip-forks"><span class="hint">Нажмите на решение.</span></div>

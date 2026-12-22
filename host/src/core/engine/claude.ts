@@ -236,6 +236,8 @@ function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: stri
   return {
     permissionMode: "bypassPermissions",
     ...o.options,
+    // пересказ размышления Claude отдаёт только по просьбе. Настройкой, а не опцией thinking: та перебила бы режим размышления сессии
+    settings: { ...(o.options?.settings as Record<string, unknown> | undefined), showThinkingSummaries: true },
     allowDangerouslySkipPermissions: true,
     // серверы инструментов — через ввод процесса, а не строкой запуска: в их заголовках секрет сессии, а строку запуска читает любой пользователь компьютера
     mcpServersDelivery: "initialize",

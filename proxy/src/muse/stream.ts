@@ -39,10 +39,14 @@ export class StreamTranslator {
   private addUsage(u: Json | undefined) {
     if (!u) return;
     const prev = this.usage ?? { input_tokens: 0, output_tokens: 0, input_tokens_details: { cached_tokens: 0 } };
+    const said = [prev, u].map((x) => x.output_tokens_details?.reasoning_tokens).filter((n) => typeof n === "number");
+    const think = said.length ? said.reduce((a, b) => a + b) : undefined;
     this.usage = {
       input_tokens: prev.input_tokens + (u.input_tokens ?? 0),
       output_tokens: prev.output_tokens + (u.output_tokens ?? 0),
       input_tokens_details: { cached_tokens: prev.input_tokens_details.cached_tokens + (u.input_tokens_details?.cached_tokens ?? 0) },
+      // размышление — часть выхода; не назвал ни один раунд — числа нет: ноль значил бы «не размышляла»
+      ...(think === undefined ? {} : { output_tokens_details: { reasoning_tokens: think } }),
     };
   }
 
@@ -250,6 +254,8 @@ export class StreamTranslator {
     const u = this.usage ?? {};
     const cached = u.input_tokens_details?.cached_tokens ?? 0;
     const usage: Json = { input_tokens: Math.max(0, (u.input_tokens ?? 0) - cached), cache_creation_input_tokens: 0, cache_read_input_tokens: cached, output_tokens: u.output_tokens ?? 0 };
+    const think = u.output_tokens_details?.reasoning_tokens;
+    if (think !== undefined) usage.output_tokens_details = { thinking_tokens: think };
     if (this.webSearches) usage.server_tool_use = { web_search_requests: this.webSearches };
     return usage;
   }
