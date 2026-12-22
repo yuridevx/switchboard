@@ -125,6 +125,36 @@ test("язык Responses без режима кода: инструмент св
   }
 });
 
+// чьё: факт — проба матрицы смены 22 дек. 2026: у Codex история и новое сообщение приходят одним сообщением, и двойник исполнял сценарий
+// прошлого хода; строки истории, где был хоть один сценарий, контекстом не считались
+test("вложенная история со сценариями прошлых ходов: исполняется сценарий нового сообщения, а сказанное в истории видно строкой контекста", async () => {
+  const server = await serve(0);
+  const { port } = server.address();
+  try {
+    const history = `История этого разговора.\n\n[~a@b.c] Кодовое слово — fact-1. Запомни.\n[~a@b.c] ${turn(say("помню: {в контексте Кодовое слово}"))}\n[ты] помню`;
+    const ask = async (text) => (await responses(port, { model: "gpt-6.3-astra", tools: [{ type: "function", name: "shell" }], input: [{ type: "message", role: "user", content: [{ type: "input_text", text: history }, { type: "input_text", text }] }] })).content[0].text;
+    assert.equal(await ask(turn(say("помню: {в контексте Кодовое слово}"))), "помню: [~a@b.c] Кодовое слово — fact-1. Запомни.");
+    assert.equal(await ask(turn(say("помню: {в контексте чего нет}"))), "помню: нет");
+  } finally {
+    server.close();
+  }
+});
+
+// чьё: дизайн «Смена модели и харнеса» — перед уходом прежняя модель пишет суть; двойник обязан назвать в ней сказанное ему, иначе матрица
+// смены проверяла бы пустоту
+test("просьба о сути: ответ — сказанное людьми дословно; сценарии ходов и вставки машины в неё не идут", async () => {
+  const server = await serve(0);
+  const { port } = server.address();
+  try {
+    const user = (text) => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
+    const input = [user("Кодовое слово — fact-7. Запомни."), user(turn(say("сделано"))), user('<fleet kind="memory">\nпамять\n</fleet>'), user('<fleet kind="gist">\nнапиши суть\n</fleet>')];
+    const got = (await responses(port, { model: "gpt-6.3-astra", tools: [{ type: "function", name: "shell" }], input })).content[0].text;
+    assert.equal(got, "Суть разговора.\nКодовое слово — fact-7. Запомни.");
+  } finally {
+    server.close();
+  }
+});
+
 // чьё: факт — проба 22 дек. 2026, Codex 0.179.0-2: субагент запускается вызовом с пространством имён, а задание приходит ему элементом
 // agent_message с текстом в encrypted_content; двойник его не видел — субагент отвечал «ок», и итога проверка не дождалась
 test("язык Responses: субагента модель зовёт в его пространстве имён, а его задание — элемент agent_message — исполняет как сценарий", async () => {

@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель — здесь.
-import { changedKind, fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenCheck, type OpenSource, within } from "@sb/protocol";
+import { changedKind, fleetList, GIST, GIST_ASK, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenCheck, type OpenSource, within } from "@sb/protocol";
 import { randomUUID } from "node:crypto";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
@@ -85,12 +85,21 @@ export function coreModule(k: Kernel): CoreModule {
     const was = s.harness;
     quiet(Promise.resolve().then(() => {
       // смена ждала сжатия, а процесса больше нет: сжатие не дошло, и окно новой модели проверить нечем — документ прежний
-      if (op.squeezed && (s.state === "stopped" || s.state === "failed")) throw new Refusal("too_long", "процесс остановлен до конца сжатия разговора");
-      return self.requests!["session.update"]!({ to: s.callsign, patch: op.patch, ...(op.squeezed ? { squeezed: true } : {}) }, ctx);
+      if (op.prior === "compact" && (s.state === "stopped" || s.state === "failed")) throw new Refusal("too_long", "процесс остановлен до конца сжатия разговора");
+      return self.requests!["session.update"]!({ to: s.callsign, patch: op.patch, ...(op.prior ? { prior: op.prior } : {}) }, ctx);
     })
       // перезапуск, который просили вместе с переводом: перевод на другой харнес уже дал новый процесс, смена на лету — нет
+      .finally(() => {
+        // ход о сути придержал ввод: сменилась модель или нет, ждавшие сообщения идут той, что осталась
+        if (op.prior === "gist") s.pause(false);
+      })
       .finally(() => void (op.restart && s.harness === was && k.sessions.get(s.callsign) === s && s.later({ op: "restart", ...op.restart })))
-      .catch((e: unknown) => k.log.error("harness_move", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why: `${s.callsign}: ${op.patch?.key ? `перевод на ${op.patch.key}` : `смена модели на ${op.patch?.model}`} не состоялась после хода — ${(e as Refusal).why ?? (e as Error).message}` })));
+      .catch((e: unknown) => {
+        const why = `${op.patch?.key ? `перевод на ${op.patch.key}` : `смена модели на ${op.patch?.model}`} не состоялась после хода — ${(e as Refusal).why ?? (e as Error).message}`;
+        k.log.error("harness_move", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why: `${s.callsign}: ${why}` });
+        // просившей сессии ответ уже ушёл — «позже»: отказа она иначе не узнает
+        if (kindOf(ctx.from) === "session") quiet(k.call(notice, { to: ctx.from, kind: "news", text: `${s.callsign}: ${why}` }, { from: s.callsign }).catch((no: unknown) => k.log.warn("news", { callsign: s.callsign, to: ctx.from, why: (no as Error).message })));
+      }));
   };
 
   /** Номер сообщения харнеса, которым кончается память копии «до записи upto»: запись после неё — входящее, память берётся до него.
@@ -146,7 +155,7 @@ export function coreModule(k: Kernel): CoreModule {
 
   /** Правка документа сессии. Порядок: проверка у хозяев ключей → запись документа одной строкой → согласие хозяев (applied) → и только после
    *  него настройки живому процессу. Отказ хозяина возвращает документ одной записью; процесс и заголовок при этом не тронуты. */
-  async function update({ to, patch: given, squeezed }: { to: string; patch: SpecEdit; /** правка уже ждала сжатия: её ставит только отложенная операция */ squeezed?: boolean }, ctx: Ctx) {
+  async function update({ to, patch: given, prior }: { to: string; patch: SpecEdit; /** ход прежней модели, который правка уже попросила: называет его только отложенная операция */ prior?: After["prior"] }, ctx: Ctx) {
     const s = session(to);
     const view = s.facade(self);
     // null — снять поле: в документ null не идёт, ключ из него уходит
@@ -160,10 +169,8 @@ export function coreModule(k: Kernel): CoreModule {
     // в записи сессии: она переживает подмену Host и сработает, когда сессия освободится
     // харнес — тот, что ведёт сессию сейчас: у живого процесса прежней сборки он не тот, что называет ключ документа
     const moving = patch.key !== undefined && patch.key !== s.rec.spec.key && k.engine({ ...s.rec.spec, ...patch }).harness !== s.harness;
-    if (moving && !s.free) {
-      s.later({ op: "move", by: ctx.from, patch: given, keys, ...(ctx.trace ? { trace: ctx.trace } : {}) });
-      return { now: [], later: keys };
-    }
+    const wait = (asked = prior) => (s.later({ op: "move", by: ctx.from, patch: given, keys, ...(ctx.trace ? { trace: ctx.trace } : {}), ...(asked ? { prior: asked } : {}) }), { now: [], later: keys });
+    if (moving && !s.free) return wait();
     const before = { spec: s.rec.spec, cwd: s.rec.cwd, sessionId: s.rec.sessionId, fork: s.rec.fork, upto: s.rec.upto, old: s.rec.old };
     // снятые ключи уходят из документа; без родителя итоги ходов и вести ему больше не идут: их шлют по этому ключу.
     const next = Object.fromEntries(Object.entries({ ...before.spec, ...patch }).filter(([key]) => !dropped.includes(key))) as Spec;
@@ -172,6 +179,12 @@ export function coreModule(k: Kernel): CoreModule {
     /** номер вложения с историей: перевод не состоялся — оно снимается */
     const history = randomUUID();
     if (moved && window && moved.context > window) throw new Refusal("too_long", `${to}: разговор — ${Math.round(moved.context / 1000)} К токенов, окно модели ${next.model} — ${Math.round(window / 1000)} К: сожмите разговор или выберите модель с окном больше`);
+    // последним своим ходом прежняя модель пишет суть того, что новая дословно не получит; смена — после него. Просят её один раз: ход прерван,
+    // кончился сбоем или лимитом — смена идёт без сути. Процесса нет — просить некого
+    if (moved?.untold && !prior && s.state === "idle" && (await s.brief(`<fleet kind="${GIST}">\n${GIST_ASK}\n</fleet>`))) {
+      ctx.log.info("update_gist", { callsign: to, keys, why: `${to}: прежняя модель пишет суть разговора, смена — после неё` });
+      return wait("gist");
+    }
     const alive = live(view);
     // процесс поднимается: что он успел взять из документа, неизвестно — правка вступит в силу после хода, если набор запуска не совпадёт
     const rising = s.state === "starting";
@@ -210,13 +223,12 @@ export function coreModule(k: Kernel): CoreModule {
       else s.edit(back);
       // разговор живой сессии не входит в окно новой модели (отказ хозяина пары): сначала сжатие прежней моделью, правка — после него.
       // Документ до тех пор прежний. Идёт ход — правка ждёт его конца и приходит сюда снова, к свободной сессии; сжатие просят один раз
-      if (!moved && alive && !squeezed && e instanceof Refusal && e.word === "too_long") {
-        const wait = (o: { squeezed?: boolean }) => (s.later({ op: "move", by: ctx.from, patch: given, keys, ...(ctx.trace ? { trace: ctx.trace } : {}), ...o }), { now: [], later: keys });
-        if (midTurn(s)) return wait({});
+      if (!moved && alive && !prior && e instanceof Refusal && e.word === "too_long") {
+        if (midTurn(s)) return wait();
         await s.act("compact", ["now"]).catch((no: unknown) => { throw new Refusal("too_long", `${e.why}; сжать разговор не вышло — ${(no as Refusal).why ?? (no as Error).message}`); });
         if (!(await s.began())) throw new Refusal("too_long", `${e.why}; сжатие разговора не началось`);
         ctx.log.info("update_squeeze", { callsign: to, keys, why: `${e.why}: сначала сжатие, правка — после него` });
-        return wait({ squeezed: true });
+        return wait("compact");
       }
       throw e;
     }
@@ -242,7 +254,7 @@ export function coreModule(k: Kernel): CoreModule {
     } else later.clear();
     if (moved) {
       // разговор флота тот же: в нём отметка «открыт историей»
-      s.record({ kind: "mark", what: "open", way: "history", harness: s.harness, was: moved.was, by: ctx.from });
+      s.record({ kind: "mark", what: "open", way: "history", harness: s.harness, was: moved.was, by: ctx.from, ...(moved.gist || !moved.of ? {} : { carried: { records: moved.records, of: moved.of } }) });
       await launched;
     }
     s.sync();

@@ -7,7 +7,7 @@
 // Тот же сервер играет Claude по аккаунту: запрос с токеном в Authorization без x-api-key — так его шлёт Host. Тогда каталог — модели Claude,
 // у ответа — заголовки недельного лимита и срок кэша, а отказ заказывает сам токен аккаунта (см. refusal).
 import http from "node:http";
-import { HEAD, parse } from "../fleet/turn.mjs";
+import { headAt, outside, parse } from "../fleet/turn.mjs";
 import { listen } from "./double.mjs";
 
 /** Каталог ключа коробки: две модели с окном — проверкам смены модели и кольца контекста. */
@@ -61,15 +61,23 @@ function resultOf(msgs, id) {
   return "";
 }
 
-/** Тексты контекста запроса вне сценария хода: системный промпт и блоки сообщений — так модель «видит» добавки машины. */
+/** Строки контекста запроса вне сценариев: системный промпт и блоки сообщений — так модель «видит» добавки машины и вложенную историю. */
 const context = (body) => [
   ...(Array.isArray(body.system) ? body.system.map((b) => b.text ?? "") : [String(body.system ?? "")]),
   ...(body.messages ?? []).flatMap((m) => blocks(m).filter((b) => b.type === "text").map((b) => b.text)),
-].filter((t) => t && !parse(t));
+].filter(Boolean).flatMap(outside);
+
+/** Просьба записать суть разговора перед сменой модели: её тег ставит Host (protocol/src/transcript.ts, GIST). */
+const GIST = '<fleet kind="gist">';
+/** Суть глазами двойника: сказанное ему вне сценариев и вставок машины — начало каждого сообщения дословно; полученный им самим вид прошлого —
+ *  тоже его прошлое. */
+const gist = (msgs) => ["Суть разговора.", ...msgs.filter((m) => m.role === "user").flatMap((m) => blocks(m).flatMap((b) => (b.type === "text" && !/<(fleet|system-reminder)\b/.test(b.text ?? "") ? outside(b.text ?? "").filter((l) => l.trim()).slice(0, 60) : [])))].map((l) => l.slice(0, 300)).join("\n");
 
 /** Ответ модели на запрос: блоки и причина остановки. */
 export function answer(body) {
   const msgs = body.messages ?? [];
+  const asked = msgs.at(-1);
+  if (asked?.role === "user" && textOf(asked).includes(GIST)) return { content: [{ type: "text", text: gist(msgs.slice(0, -1)) }], stop: "end_turn" };
   let at = msgs.length - 1;
   while (at >= 0 && !(msgs[at].role === "user" && parse(textOf(msgs[at])))) at--;
   const text = (t) => ({ content: [{ type: "text", text: t }], stop: "end_turn" });
@@ -94,8 +102,7 @@ export function answer(body) {
     .replace(/\{итог (\d+)\}/g, (_, n) => { const k = steps.slice(0, Number(n)).filter((s) => "tool" in s).length - 1; return toolUses[k] ? resultOf(after, toolUses[k].id) : ""; })
     .replace(/\{прошлый итог\}/g, () => { const last = before.flatMap(uses).at(-1); return (last && resultOf(before, last.id)) || "нет"; })
     .replace(/\{вызовов (\w+)\}/g, (_, t) => String(before.flatMap(uses).filter((u) => u.name === t || u.name.endsWith("__" + t)).length))
-    // строка контекста вне сценария: системный промпт и все блоки сообщений, кроме самого сценария
-    .replace(/\{в контексте ([^}]+)\}/g, (_, x) => context(body).flatMap((t) => t.split("\n")).find((l) => l.includes(x))?.trim().slice(0, 300) ?? "нет");
+    .replace(/\{в контексте ([^}]+)\}/g, (_, x) => context(body).find((l) => l.includes(x))?.trim().slice(0, 300) ?? "нет");
   return text(said);
 }
 
@@ -251,7 +258,7 @@ function agyRefusal(token, body) {
 /** Текст сообщения agy блоками: вложения (ресурсы) agy ставит в тот же текст перед словами сообщения — всё до сценария идёт
  *  своим блоком, как вложение у Claude Code: так оно остаётся контекстом модели, а не частью сценария. */
 const split = (text) => {
-  const at = text.indexOf(HEAD);
+  const at = headAt(text);
   return at > 0 && text.slice(0, at).trim() ? [text.slice(0, at), text.slice(at)] : [text];
 };
 /** Запрос Antigravity → вид Anthropic: части по порядку; вызов инструмента и его итог несёт один номер. */
