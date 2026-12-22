@@ -172,6 +172,7 @@ describe("о стоящем говорят по очереди", () => {
     const held = ((await act(s, "coder@laptop", { do: "post", board: "tasks", title: "Собрать отчёт", in: "1d", or: "собираю сам" })).result as { id: string }).id;
     expect(refused(await act(s, "coder@laptop", { do: "take", ticket: held }))).toBe("ok");
     expect(await s.ask("board.do", { project: "site", do: "post", board: "tasks", title: "Позвонить подрядчику" })).toMatchObject({ ok: true });
+    s.seen.net.length = 0; // зов о новых тикетах доски человека — не проход
     await at(s, t0 + 62 * MIN);
     expect([nudges(s).map((w) => w.to), texts(s)[0]]).toEqual([["coder@laptop"], expect.stringContaining("«Позвонить подрядчику»")]);
     await at(s, t0 + 26 * HOUR);
