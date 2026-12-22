@@ -41,6 +41,8 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
   const bills = new Map<string, Bill>();
   /** прежние записи подписки: их сменила новая */
   const past: Bill[] = [];
+  /** платежи, записанные часом: за день — один */
+  const pays = new Map<string, PlanStep>();
   keys.forEach((k, i) => { if (k.paid) bills.set(k.name, { account: k.name, invoice: `MOCK${1000 + i}-0001`, tier: k.tier ?? "10x", start: day(k.paid - 31 * DAY), end: day(k.paid), amount: k.tier === "5x" ? 100 : 200, currency: "USD", issued: day(k.paid - 31 * DAY), by: c.ME }); });
   const seed = (kind: AccountKind, mail: string, tier: string, inDays: number, amount: number, currency: string) => {
     const k = keys.find((x) => x.protocol === kind && resourceMail(x.name) === mail);
@@ -66,7 +68,8 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
     };
     const lanes: PlanLane[] = bars.map((b) => ({ name: b.name, windows: lane(resets(name, b.name)) }));
     const on = [...past, ...bills.values()].filter((b) => b.account === name && b.start >= day(from) && b.start <= day(to - 1));
-    return { account: name, kind, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(bill ? { bill } : {}), ...(on.length ? { bills: on } : {}) };
+    const hours = [...pays].filter(([id, p]) => id === `${name} ${day(p.at)}` && p.at >= from && p.at < to && !on.some((b) => b.start === day(p.at) && b.tier === p.tier)).map(([, p]) => p);
+    return { account: name, kind, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(bill ? { bill } : {}), ...(on.length ? { bills: on } : {}), ...(hours.length ? { pays: hours } : {}) };
   };
   /** Запись подписки ресурса — из счёта или руками: у Claude тариф 5x или 10x идёт в ресурс; запись, чей период ещё идёт, называет «оплачено до»,
    *  если срока нет или он раньше конца периода. */
@@ -99,6 +102,7 @@ export function strategyHandlers(c: MockCtx): Record<string, (f: any) => unknown
       const until = addMonth(f.since);
       k.paid = until;
       k.tier = f.tier;
+      pays.set(`${k.name} ${day(f.since)}`, { at: f.since, tier: f.tier });
       c.changed("keys");
       moves.push({ at: now(), machine: "", part: "services", level: "info", msg: "account.use", account: f.account, kind: "plan", text: `${who(k.name)}: оплачено до ${new Date(until).toLocaleString("ru", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${c.ME}` } as LogRow);
       return {};
