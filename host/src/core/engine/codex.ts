@@ -160,8 +160,8 @@ const policyOf = (free: boolean) => (free ? { granular: { mcp_elicitations: true
 const MCP_STATES: Record<string, McpState> = { connected: "connected", failed: "failed", cancelled: "failed", authenticationRequired: "needs-auth", notStarted: "pending", starting: "pending", disabled: "disabled" };
 /** Память движка при курсоре: идущий ход — его номер нужен прерыванию и вводу посреди хода после подмены Host; runs — идущие команды:
  *  конец команды, начатой при прежнем Host, новый узнаёт по её номеру; last — слово модели в идущем ходе, уже ставшее записью ответа:
- *  конец хода, пришедший новому Host, несёт его итогом, и ход считается отвеченным. */
-type Kept = { v: 1; turn: string | null; runs?: string[]; last?: string; said?: true };
+ *  конец хода, пришедший новому Host, несёт его итогом, и ход считается отвеченным; head — сообщение, которым ход начат. */
+type Kept = { v: 1; turn: string | null; runs?: string[]; last?: string; said?: true; head?: string };
 
 export function codexEngine(a: CodexOpts): Engine {
   const sessions = join(a.dir, "sessions");
@@ -233,7 +233,9 @@ export function codexEngine(a: CodexOpts): Engine {
       let turnId: string | undefined = o.start === "attach" && kept?.v === 1 ? (kept.turn ?? undefined) : undefined;
       // ход: части идущего ответа, последний текст модели, было ли её слово, прерван ли ядром
       let parts: OutPart[] = [], last = "", said = false, interrupted = false, busy = !!o.busy;
-      if (o.start === "attach" && kept?.v === 1 && busy) (last = kept.last ?? ""), (said = !!kept.said);
+      /** сообщение, которым начат идущий ход */
+      let head: string | undefined;
+      if (o.start === "attach" && kept?.v === 1 && busy) (last = kept.last ?? ""), (said = !!kept.said), (head = kept.head);
       /** ход подхвачен у прежнего Host: записи вызовов, начатых до подмены, уже в разговоре */
       let joined = busy;
       /** расход последнего вызова модели: уходит с ближайшей записью ответа */
@@ -331,7 +333,7 @@ export function codexEngine(a: CodexOpts): Engine {
           emit({ lines: [{ level: "warn", msg: "codex.error", why: `прерывание хода не принято: ${(e as Error)?.message ?? String(e)}` }] });
         });
       };
-      const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()] } : {}), ...(last ? { last } : {}), ...(said ? { said: true as const } : {}) });
+      const keep = (): Kept => ({ v: 1, turn: turnId ?? null, ...(running.size ? { runs: [...running.keys()] } : {}), ...(last ? { last } : {}), ...(said ? { said: true as const } : {}), ...(head ? { head } : {}) });
       /** Конец хода: остаток ответа и запись конца. */
       function finish(stop: "done" | "interrupted" | "error", why?: string): void {
         dropAsks();
@@ -339,6 +341,7 @@ export function codexEngine(a: CodexOpts): Engine {
         const records: EngineRecord[] = [...out(), { kind: "end", stop: end, ...(last ? { text: last } : {}), ...(end === "error" ? { why: why ?? "Codex остановил ход с ошибкой" } : {}) }];
         const answered = said;
         turnId = undefined;
+        head = undefined;
         last = "";
         said = false;
         emit({ records, ended: true, ...(answered ? { answered: true } : {}), state: "idle", keep: keep() });
@@ -486,6 +489,7 @@ export function codexEngine(a: CodexOpts): Engine {
           if (over || closing) return;
         }
         busy = true;
+        head = m.id;
         emit({ taken: [m.id], state: "busy", moved: true });
         conn.now("turn/start", { threadId: sid, input, clientUserMessageId: m.id, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }, {
           done: (r) => {
@@ -522,6 +526,7 @@ export function codexEngine(a: CodexOpts): Engine {
        *  contextCompaction, конец хода — как у любого. Отказ запроса или сбой хода — конец «ошибка» со словами Codex, отметки нет. */
       function compact(m: Input): void {
         busy = true;
+        head = m.id;
         emit({ taken: [m.id], state: "busy" });
         conn.now("thread/compact/start", { threadId: sid }, { done: () => {}, fail: (e) => finish("error", e.message) }, m.id);
       }
@@ -588,7 +593,7 @@ export function codexEngine(a: CodexOpts): Engine {
         },
         async call(name, args) {
           // место отката — из памяти самого Codex
-          if (name === "rewindPoint") return cutOf(ask, sid, args[0] === undefined ? undefined : String(args[0]));
+          if (name === "rewindPoint") return cutOf(ask, sid, args[0] === undefined ? undefined : String(args[0]), head);
           if (name === "interrupt") return interrupt();
           if (name === "setModel" && typeof args[0] === "string") {
             // предел смены держит её хозяин: второй аргумент — его сигнал. Хозяин уже отказал — поздний ответ тоже отказ

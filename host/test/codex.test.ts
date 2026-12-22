@@ -792,6 +792,28 @@ describe("движок Codex: действия над разговором", () 
     expect([twin.mem(twin.sid).map((t) => t.id), src.mem(src.sid).map((t) => t.id)]).toEqual([[ids[0]], ids]);
   });
 
+  // чьё: живая проба code-dev 22 дек. (codex 0.179.0) — пока память сжимается перед ходом, thread/turns/list отдаёт ход без сообщения
+  it("Codex сжимает память перед ходом: копия занятой сессии берёт разговор до этого хода — и после подмены Host; постороннее сообщение местом не становится", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS);
+    await turns("раз", "два");
+    const ids = cx.mem(cx.sid).map((t) => t.id);
+    cx.precompact = true;
+    await say("три", 3);
+    await until(() => row().state === "busy", "ход идёт");
+    const copy = async (name: string) => {
+      expect(await st!.request("session.open", { to: "@laptop", spec: { name }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+      await until(() => !!st!.codex(`${name}@laptop`)?.of("thread/fork").length, "копия открыта");
+      return st!.codex(`${name}@laptop`).of("thread/fork")[0];
+    };
+    expect(await copy("one")).toMatchObject({ threadId: cx.sid, lastTurnId: ids[1] });
+    expect(await st!.request("session.rewind", { to: CS, upto: "нет-такого", dry: true }, PULT)).toMatchObject({ ok: false, error: "not_found" });
+    await swap();
+    await until(() => st!.kernel.sessions.get(CS)!.launched === "attach" && row()?.state === "busy", "подключение к процессу Codex");
+    expect(await copy("two")).toMatchObject({ threadId: cx.sid, lastTurnId: ids[1] });
+  });
+
   // чьё: замер 22 дек. 2026 — разговоры прода одним ответом весили 41 и 54 МиБ, один ход — 27: строка длиннее 32 МиБ снимает процесс;
   // страницы элементов того же разговора — 47 МиБ: посреди хода они заняли бы буфер держателя, и ход встал бы (pmx6r0757-w422)
   it("длинный разговор: откат, копия и побочный вопрос читают память Codex страницами ходов; ни весь разговор одной строкой, ни элементы ходов Host не просит", async () => {
