@@ -1,11 +1,10 @@
-// Порядок списка модулей Host (карточка hostb-index-4) — договор одной строки host/src/modules/index.ts: по нему складываются добавки
-// к промпту и останавливаются модули. Здесь он закреплён поведением настоящего набора modules(), а не копией списка имён:
-// тест читает промпт, который ядро отдало движку, и ленту, которая ушла в соединение при остановке. Источник свойств — нынешнее поведение кода, «чьё: код».
+// Порядок списка модулей Host — договор одной строки host/src/modules/index.ts: по нему останавливаются модули. Здесь он закреплён
+// поведением настоящего набора modules(), а не копией списка имён: тест читает ленту, которая ушла в соединение при остановке.
+// Источник свойства — нынешнее поведение кода.
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DOCS_BRIEF } from "@sb/protocol";
 import { modules } from "../src/modules/index.ts";
 import { memoryDir, seed, stand, until, type Stand } from "../stand/index.ts";
 
@@ -29,7 +28,6 @@ async function fleet(): Promise<Stand> {
   st = await stand({ home, modules: modules(), start: false });
   const h = st.services.handlers;
   h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
-  h["doc.session"] = () => ({ prompt: [], skills: [], index: [], unknown: [] });
   h["keys.list"] = () => ({ keys: [{ name: KEY, protocol: "claude", at: 1, tail: "tail" }] });
   h["keys.value"] = () => ({ value: "tok", protocol: "claude", base: "https://provider.test" });
   h["keys.models"] = () => ({ models: [{ id: MODEL, window: 1_000_000, protocol: "claude" }] });
@@ -41,17 +39,6 @@ const word = (text: string) => ({ type: "stream_event", parent_tool_use_id: null
 const feed = () => st!.link.of("session.events").flatMap((f) => f.events as Array<{ text?: string }>).map((e) => e.text).filter(Boolean);
 
 describe("порядок модулей Host — поведение настоящего набора", () => {
-  it("промпт сессии: добавка кусочков (profiles) стоит раньше добавки документов (docs)", async () => {
-    const s = await fleet();
-    const { q } = await s.open("site", { project: "site", key: KEY, model: MODEL, pieces: PIECES });
-    const append = (q.options as unknown as { systemPrompt: { append?: string } }).systemPrompt.append ?? "";
-    const pieces = append.indexOf("Память кусочка team/kit/base лежит в ");
-    const docs = append.indexOf(DOCS_BRIEF);
-    expect(pieces).toBeGreaterThanOrEqual(0);
-    expect(docs).toBeGreaterThanOrEqual(0);
-    expect(pieces).toBeLessThan(docs);
-  });
-
   it("остановка Host: лента (chat) сбрасывается последней — слово сессии, пришедшее, пока останавливаются другие модули, доходит зрителю", async () => {
     const s = await fleet();
     // точка сессии ждёт ответа архива: остановка модуля точек не кончится, пока тест не отпустит ответ

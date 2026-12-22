@@ -5,3 +5,4 @@ export { Chat, Conversation } from "./Conversation.tsx";
 export { type FeedEnv, FeedEnvProvider, Rows } from "./Feed.tsx";
 export { Markdown } from "./Md.tsx";
 export { placed } from "./talk.ts";
+export { spoken } from "./voice.ts";

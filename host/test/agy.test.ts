@@ -970,7 +970,7 @@ describe("движок agy: точки хода хуками agy", () => {
   // чьё: факты опытов 2 дек. — хуки agy задаются файлом config/hooks.json папки данных, хук — команда, событие ей — stdin;
   // дизайн «Gemini во флоте», эталон 25 «модуль на точках ядра»
   it("запуск пишет хуки agy: в папке данных скрипт хука и config/hooks.json с PreInvocation, Stop, PreToolUse и PostToolUse; команда каждого называет скрипт и дверь событий Host", async () => {
-    const { agy, door } = await pointed({ turn: [] });
+    const { agy, door } = await pointed({ after: [] });
     const script = join(agy.dir, "fleet-hook.mjs");
     expect(agy.dir).toBe(join(st!.home, "agy"));
     expect(existsSync(script)).toBe(true);
@@ -1176,21 +1176,31 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(st!.talk().map((r) => r.kind)).toEqual(["in", "out", "tool", "in", "in", "in", "end", "in", "end"]);
   });
 
-  it("точки хода: первое обращение процесса — тексты fresh, затем turn шагами systemMessage; следующий ход — только turn; обращение внутри хода — пустой ответ, точки не позваны", async () => {
-    const { seen, hook } = await pointed({ fresh: ["оглавление 1", "оглавление 2"], turn: ["заметка"] });
-    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 0 })).toEqual(system("оглавление 1", "оглавление 2", "заметка"));
-    expect(seen).toEqual([["fresh"], ["turn"]]);
-    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 0 })).toEqual(system("заметка"));
-    expect(seen).toEqual([["fresh"], ["turn"], ["turn"]]);
-    expect(await hook({ hookEventName: "PreInvocation", invocationNum: 1 })).toEqual({});
-    expect(seen).toHaveLength(3);
+  // чьё: проба 22 дек. (agy 1.6.1) — модель видит у шага не больше предела; дизайн «Память проекта», «Память приходит сообщением»: память доходит целиком
+  it("вложение длиннее шага agy: в prompt — только слова сообщения, вложение — шагами начала хода, целиком и один раз", async () => {
+    const { s, hook, agy } = await pointed({});
+    const memory = "строка памяти\n".repeat(16_000);
+    s.input(memory, { attach: "memory", uuid: "memo" });
+    await say("начало", 1);
+    expect(agy.prompts[0]!.prompt.filter((b: { type: string }) => b.type !== "resource_link")).toEqual([{ type: "text", text: "начало" }]);
+    const start = async () => ((await hook({ hookEventName: "PreInvocation", invocationNum: 0 })) as { injectSteps?: { userMessage: string }[] }).injectSteps?.map((x) => x.userMessage);
+    const steps = (await start())!;
+    expect([steps.slice(0, -1).join("") === memory, steps.every((x) => Buffer.byteLength(x) <= 190_000), steps.length]).toEqual([true, true, 4]);
+    expect(await start()).toBeUndefined();
+  });
+
+  // чьё: код — у начала хода точек модулей нет: первое обращение без вложений и обращение без ввода отвечают пусто
+  it("начало хода и обращение внутри хода без вложений и ввода — пустой ответ, точки не позваны", async () => {
+    const { seen, hook } = await pointed({ before: "запрет", end: "слова" });
+    for (const invocationNum of [0, 1]) expect(await hook({ hookEventName: "PreInvocation", invocationNum })).toEqual({});
+    expect(seen).toEqual([]);
   });
 
   // чьё: проба 22 дек. (agy 1.6.1) — от сообщения системы длиннее 49 тыс. байт модель видит только начало
   it("текст точки длиннее сообщения системы agy — несколькими сообщениями, целиком", async () => {
     const text = "строка оглавления\n".repeat(4_000);
-    const { hook } = await pointed({ turn: [text] });
-    const steps = ((await hook({ hookEventName: "PreInvocation", invocationNum: 0 })) as ReturnType<typeof system>).injectSteps.map((x) => x.systemMessage.systemMessage);
+    const { hook } = await pointed({ after: [text] });
+    const steps = ((await hook({ hookEventName: "PostToolUse", toolCall: writeCall })) as ReturnType<typeof system>).injectSteps.map((x) => x.systemMessage.systemMessage);
     expect([steps.join("") === text, steps.every((x) => Buffer.byteLength(x) < 49_000)]).toEqual([true, true]);
   });
 
@@ -1429,7 +1439,7 @@ describe("движок agy: точки хода хуками agy", () => {
 
   // чьё: код — дверь прокси: сессии с этим разговором нет — пустой ответ, хук ничего не меняет
   it("чужой разговор: событие с номером, которого нет ни у одной сессии, — 200 и пустой ответ, точки не позваны", async () => {
-    const { seen, hook } = await pointed({ fresh: ["оглавление"], turn: ["заметка"], before: "запрет", end: "слова" });
+    const { seen, hook } = await pointed({ before: "запрет", end: "слова" });
     expect(await hook({ hookEventName: "PreInvocation", invocationNum: 0, conversationId: "нет-такого" })).toEqual({});
     expect(await hook({ hookEventName: "PreToolUse", toolCall: writeCall, conversationId: "нет-такого" })).toEqual({});
     expect(await hook({ hookEventName: "Stop", conversationId: "нет-такого" })).toEqual({});
@@ -1438,7 +1448,7 @@ describe("движок agy: точки хода хуками agy", () => {
 
   // чьё: условие совета программы «Switchboard на машине» — у хуков секрет файлом, не в строке запуска; дизайн «Пропуск машины не виден соседям»
   it("хук без секрета: событие своего разговора без секрета и со словом-заглушкой — 403, точки не позваны, строка журнала; хук-команда берёт секрет из файла рядом с собой", async () => {
-    const { seen, agy, door } = await pointed({ fresh: ["оглавление"], before: "запрет" });
+    const { seen, agy, door } = await pointed({ before: "запрет" });
     const event = JSON.stringify({ conversationId: agy.sid, hookEventName: "PreToolUse", toolCall: writeCall });
     for (const headers of [{}, { authorization: "Bearer fleet" }]) {
       const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: event });

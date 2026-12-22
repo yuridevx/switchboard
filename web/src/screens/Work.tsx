@@ -1,10 +1,10 @@
 // «Работа»: сессии по проектам. Свои фильтры, список или доска, закрепление, свой порядок; строка переносится в другой проект мышью и пальцем.
-import { asks, found, peopleList, projectRemove, projectSet, sessionUpdate, type SessionRow, type Space, spacesOf } from "@sb/protocol";
+import { asks, found, peopleList, projectRemove, projectSet, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, Popover, SegmentedControl, Stack, Switch, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
 import { IconAdjustmentsHorizontal, IconCheck, IconChevronDown, IconChevronRight, IconDots, IconFilter, IconPencil, IconPin, IconPinFilled, IconPlus, IconSearch, IconTrash, IconX } from "@tabler/icons-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { confirmDanger, Lamp, personWord, ROW_PARTS, SessionLine, useCall, useMyPrefs, useWide, type RowParts } from "../common.tsx";
@@ -12,13 +12,15 @@ import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
 import { useLocal } from "../lib/local.ts";
-import { clampSplit, useSplit } from "../lib/Split.tsx";
-import { ago } from "../lib/time.ts";
-import { BUILTIN, type Filter, groupsByMachine, groupsOf, heldBy, holderOf, litOf, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
+import { useSplit } from "../lib/Split.tsx";
+import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
+import { cellOf, holding, isShut, type Layout, layoutOf, type Pose, posed, toggled, within } from "../lib/worklist.ts";
 import { Conversation } from "../session/index.ts";
 import { groupOf, isMine, machineOfCall, useFleet } from "../store/fleet.ts";
+import { deedOf, humanOf, Stuck, Sum, useBoards } from "./WorkTop.tsx";
 
-const askLine = (s: SessionRow) => (s.ask ? (s.ask.kind === "plan" ? "ждёт решения по плану" : s.ask.text) : s.wait ? `ждёт сброса лимита до ${new Date(s.wait).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}` : s.doing);
+/** Группа списка — проект или машина — со своей раскладкой. */
+type Block = Layout & { id: string; name: string; rows: SessionRow[]; shut: boolean };
 const blank = (): Filter => ({ id: "f" + Date.now().toString(36), name: "", who: "all", states: [], projects: [], machines: [], pieces: [] });
 
 /** Свои фильтры: создать, править, порядок, удалить. Лежат в настройках человека и видны на всех его устройствах. */
@@ -78,7 +80,21 @@ export function pickOpen(sessions: Record<string, SessionRow>, shown: string[], 
 
 /** Ширина списка «Работы»: ни список, ни разговор не схлопываются. */
 export const LIST_W = 280, LIST_MIN = 220, TALK_MIN = 420;
-export const clampList = (w: number, total: number): number => clampSplit(w, total, LIST_MIN, TALK_MIN);
+
+/** Направляющие: по линии на каждый уровень выше строки. */
+const Guides = ({ n }: { n: number }) => <>{Array.from({ length: Math.min(n, 4) }, (_, k) => <span key={k} className="guide" style={{ left: 12 + k * 18 }} />)}</>;
+/** Заголовок в списке — проекта, машины, складки или папки: свернуть, лампы свёрнутого, действия. level — ступень; у проекта и машины её нет. add — подсказка, имя и действие плюса. */
+function Grp({ word, mono, level, n, shut, onToggle, lamps, add, children }: { word: string; mono?: boolean; level?: number; n?: number; shut: boolean; onToggle: () => void; lamps?: ReactNode; add?: [string, string, () => void]; children?: ReactNode }) {
+  const size = level === undefined ? 14 : 12, I = shut ? IconChevronRight : IconChevronDown;
+  return (
+    <div className={level === undefined ? "grp" : "grp sp"} style={level === undefined ? undefined : { paddingLeft: 6 + Math.min(level, 4) * 18 }}>
+      {level !== undefined && <Guides n={level} />}
+      <button type="button" className="grp-name" aria-expanded={!shut} onClick={onToggle}><I size={size} /><span className={`trunc${mono ? " mono" : ""}`}>{word}</span>{n !== undefined && <span className="n">{n}</span>}</button>
+      {lamps}
+      {(add || children) && <span className="grp-acts">{add && <Tooltip label={add[0]}><ActionIcon size="xs" variant="subtle" aria-label={`Новая сессия: ${add[1]}`} onClick={add[2]}><IconPlus size={13} /></ActionIcon></Tooltip>}{children}</span>}
+    </div>
+  );
+}
 
 export function Work() {
   const { callsign } = useParams();
@@ -121,40 +137,26 @@ export function Work() {
   // доска — вид широкого экрана: на телефоне те же сессии идут списком
   // доска раскладывает по состояниям; найденное идёт одним списком и на ней
   const board = wide && !callsign && view === "board" && !asked;
+  const { boards, hands, ready } = useBoards(people.data?.projects, picture.sessions);
+  // место открытых сессий: правило — holding. Вид запоминается сразу, тикеты к нему — с первым чтением досок. Живёт, пока открыт экран «Работы»
+  const poses = useRef(new Map<string, Pose>()), whole = useRef(false);
+  const now = (c: string): Pose | undefined => { const s = picture.sessions[c]; return s && { s, hands: hands.get(c) }; };
+  const seen = callsign ? now(callsign) : undefined;
+  if (seen && !poses.current.has(seen.s.callsign)) poses.current.set(seen.s.callsign, seen);
+  if (ready && !whole.current) { whole.current = true; for (const [c, was] of poses.current) poses.current.set(c, { ...was, hands: hands.get(c) }); }
+  const stays = poses.current = holding(poses.current, now, callsign, me), key = [...stays.keys()].join();
+  const placed = useMemo(() => posed(picture, stays), [picture.sessions, picture.you, key]); // eslint-disable-line react-hooks/exhaustive-deps
   // все сессии в порядке человека: по ним идёт поиск и в них встаёт перетащенная строка — сохранённый порядок не теряет тех, кого фильтр не показал
-  const all = useMemo(() => rowsOf(picture, BUILTIN[1], pins, order), [picture.sessions, picture.you, pins.join(), order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rows = useMemo(() => (asked ? all.filter((s) => found(s, asked)) : rowsOf(picture, filter, pins, order)), [all, filter, asked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const all = useMemo(() => rowsOf(placed, BUILTIN[1], pins, order), [placed, pins.join(), order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rows = useMemo(() => (asked ? all.filter((s) => found(s, asked)) : rowsOf(placed, filter, pins, order)), [all, filter, asked]); // eslint-disable-line react-hooks/exhaustive-deps
   const names = Object.fromEntries((people.data?.projects ?? []).map((p) => [p.id, p.name]));
-  // найденное идёт одним списком: без проектов, машин, папок и отступов
-  const groups = useMemo(() => (asked ? [{ project: NO_PROJECT, name: "", rows }] : groupBy === "machine" ? groupsByMachine(rows) : groupsOf(rows, projectOrder, names)), [rows, projectOrder.join(), people.data, groupBy, asked]); // eslint-disable-line react-hooks/exhaustive-deps
-  // строки группы деревом: пара — одной строкой, дочерние — под родителем; свёрнутый родитель держит своих потомков в своей строке
-  const trees = useMemo(() => new Map(groups.map((g) => [g.project, treeOf(picture, g.rows, nested && !asked, asked ? [] : closed)])), [groups, nested, closed.join(), asked]); // eslint-disable-line react-hooks/exhaustive-deps
-  // раскладка проекта: закреплённые сверху, дальше неймспейсы по алфавиту, одиночки — строками в конце. Ветка (корень и его дочерние) идёт целиком в неймспейс корня.
-  const layouts = useMemo(() => new Map(groups.map((g) => {
-    const blocks: TreeRow[][] = [];
-    for (const r of trees.get(g.project)!) r.depth ? blocks.at(-1)!.push(r) : blocks.push([r]);
-    const top = blocks.filter((b) => pins.includes(b[0].s.callsign));
-    // в поиске неймспейсов нет: найденное идёт одним списком с полными позывными
-    const { head, spaces, rest } = spaced && !asked && groupBy === "project" ? spacesOf(blocks.filter((b) => !top.includes(b)), (b) => b[0].s.callsign) : { head: "", spaces: [], rest: blocks.filter((b) => !top.includes(b)) };
-    // папки — плоским списком в порядке показа: у каждой уровень, свои строки, все строки внутри и папки над ней
-    type Sec = { id: string; space: string; prefix: string; level: number; rows: TreeRow[]; all: TreeRow[]; /** сессии папки: со свёрнутыми в родителя дочерними */ held: SessionRow[]; over: string[] };
-    const secs: Sec[] = [{ id: "", space: "", prefix: "", level: -1, rows: top.flat(), all: [], held: [], over: [] }];
-    const walk = (sp: Space<TreeRow[]>, level: number, over: string[]): TreeRow[] => {
-      // как в папке файлов: сначала подпапки, потом свои строки — они идут отдельной записью без заголовка на том же уровне
-      const sec: Sec = { id: `${g.project}/${sp.prefix}`, space: sp.space, prefix: sp.prefix, level, rows: [], all: [], held: [], over };
-      secs.push(sec);
-      const own = sp.items.flat(), under = [...over, sec.id];
-      sec.all = [...sp.spaces.flatMap((x) => walk(x, level + 1, under)), ...own];
-      sec.held = heldBy(g.rows, sec.all);
-      secs.push({ id: "", space: "", prefix: "", level, rows: own, all: [], held: [], over: under });
-      return sec.all;
-    };
-    spaces.forEach((sp) => walk(sp, 0, []));
-    secs.push({ id: "", space: "", prefix: "", level: -1, rows: rest.flat(), all: [], held: [], over: [] });
-    return [g.project, { head, secs }];
-  })), [trees, spaced, groupBy, pins.join(), asked]); // eslint-disable-line react-hooks/exhaustive-deps
-  const isShut = (id: string) => !asked && closed.includes(id);
-  const shown = groups.flatMap((g) => { const l = layouts.get(g.project)!; return isShut(g.project) ? [] : l.secs.flatMap((sp) => (sp.over.some(isShut) || (sp.id && isShut(sp.id)) ? [] : sp.rows)); });
+  const groups = useMemo(() => (groupBy === "machine" ? groupsByMachine(rows) : groupsOf(rows, projectOrder, names)), [rows, projectOrder.join(), people.data, groupBy]); // eslint-disable-line react-hooks/exhaustive-deps
+  // найденное идёт одним списком: без проектов, машин, складок, папок и отступов
+  const blocks = useMemo((): Block[] => (asked ? [{ id: NO_PROJECT, name: "", rows, shut: false, start: "", quiet: true, secs: [{ level: -1, rows: treeOf(placed, rows, false) }] }] : groups.map((g) => {
+    const shut = isShut(closed, g.project), cell = (s: SessionRow) => cellOf(s, me, (stays.get(s.callsign) ?? now(s.callsign))?.hands);
+    return { id: g.project, name: g.name, rows: g.rows, shut, ...(shut ? { start: "", quiet: true, secs: [] } : layoutOf(g.rows, { id: g.project, picture: placed, cell, pins, closed, open: callsign, nested, spaced: spaced && groupBy === "project" })) };
+  })), [groups, hands, spaced, nested, closed.join(), pins.join(), asked, callsign, me]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = blocks.flatMap((b) => b.secs.flatMap((x) => x.rows));
   const flat = shown.map((r) => r.s.callsign);
   // строка, в которой стоит открытая сессия: своя или строка свёрнутого родителя
   const held = callsign ? holderOf(shown, callsign) : undefined;
@@ -178,29 +180,36 @@ export function Work() {
   };
   useHotkeys([["j", () => move(1)], ["k", () => move(-1)], ["/", () => setFinding(true)]]);
   // открытая сессия видна в списке: прокрутка к её строке
+  const still = useRef(false);
   useEffect(() => {
+    // открыли клеткой карты: человек смотрит на карту, список под ней не уезжает
+    if (still.current) return void (still.current = false);
     if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" });
-  }, [held]);
+  }, [held, callsign]);
+  // порядок проектов приходит после картины: список встал заново — смотреть его с начала, а не с места, где строка стояла раньше
+  useEffect(() => {
+    box.current?.scrollTo?.({ top: 0 });
+    if (held) box.current?.querySelector(`[data-call="${CSS.escape(held)}"]`)?.scrollIntoView?.({ block: "nearest" });
+  }, [projectOrder.join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const drag = useRowDrag({
     box,
     onDrop: ({ id, before, group }) => {
       const s = picture.sessions[id];
       if (!s) return;
-      // папка строки читается из позывного: в чужой папке своего проекта строка не встанет — такой бросок не принимается
-      const moved = (s.spec.project ?? NO_PROJECT) !== group;
-      const secs = layouts.get(group)?.secs ?? [];
-      const at = (c: string) => secs.findIndex((sp) => sp.rows.some((r) => r.s.callsign === c));
-      if (!moved && at(id) !== (before === null ? secs.findLastIndex((sp) => sp.rows.length) : at(before))) return;
-      void prefs.save("order", reorder(all.map((r) => r.callsign), id, before));
+      const moved = (s.spec.project ?? NO_PROJECT) !== group, whole = all.map((r) => r.callsign);
+      const place = moved ? before : within(blocks.find((b) => b.id === group)?.secs ?? [], whole, id, before);
+      if (place === undefined) return;
+      void prefs.save("order", reorder(whole, id, place));
       // строка упала в другой проект — меняется документ сессии
       if (moved) void act(sessionUpdate, { to: id, patch: { project: group || null } }, `${id} → ${names[group] ?? (group || "без проекта")}`);
     },
   });
   const pin = (c: string) => prefs.save("pins", pins.includes(c) ? pins.filter((p) => p !== c) : [...pins, c]);
-  // свёрнутое — одним списком: проект, машина или сессия-родитель
-  const toggle = (id: string) => setClosed(closed.includes(id) ? closed.filter((x) => x !== id) : [...closed, id]);
+  // свёрнутое — одним списком: проект, машина, складка, папка или сессия-родитель
+  const toggle = (id: string, self?: boolean) => setClosed(toggled(closed, id, self));
   const [orderProjects, setOrderProjects] = useState(false);
+  const saveName = async () => { if (rename?.name.trim() && await act(projectSet, { project: rename.id, name: rename.name.trim() }, "Проект переименован")) setRename(null); };
   const projectIds = groups.map((g) => g.project).filter((p) => p !== NO_PROJECT);
   const admin = !!picture.you?.admin;
   const offline = (s: SessionRow) => picture.machines[machineOfCall(s.callsign)]?.online === false;
@@ -252,14 +261,7 @@ export function Work() {
               <div key={id} className="col" aria-label={word}>
                 <div className="grp" style={{ padding: "4px 6px" }}>{word}</div>
                 {rows.filter((s) => groupOf(s, me) === id).map((s) => (
-                  <div key={s.callsign} className="tile" role="button" tabIndex={0} onClick={() => go(`/work/${s.callsign}`)} onKeyDown={(e) => e.key === "Enter" && go(`/work/${s.callsign}`)}>
-                    <Group gap={8} wrap="nowrap" align="start">
-                      <Lamp state={s.state} offline={offline(s)} />
-                      <div style={{ minWidth: 0, flex: 1 }}><div className="t trunc" style={{ fontWeight: 500 }}>{s.title ?? s.spec.name}</div><div className="sub trunc muted mono" style={{ fontSize: 12 }}>{s.callsign}</div></div>
-                      <span className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{ago(s.last ?? s.since)}</span>
-                    </Group>
-                    {askLine(s) && <div className="clamp2 muted" style={{ fontSize: 12.5, marginTop: 4 }}>{askLine(s)}</div>}
-                  </div>
+                  <div key={s.callsign} className="tile"><SessionLine s={s} deed={deedOf(s, me, hands.get(s.callsign))} onPick={() => go(`/work/${s.callsign}`)} /></div>
                 ))}
               </div>
             ))}
@@ -268,76 +270,59 @@ export function Work() {
           <div className="scroll dragbox" ref={box}>
             {!rows.length && <div className="hole" style={{ height: "60%" }}>{asked ? "Ничего не найдено." : "Сессий нет. Клавиша N открывает новую."}</div>}
             {drag.line !== null && <div className="dragline" style={{ top: drag.line }} />}
-            {groups.map((g, gi) => {
-              const shut = isShut(g.project);
-              const l = layouts.get(g.project)!;
-              const real = g.project !== NO_PROJECT && groupBy === "project";
+            {blocks.map((b) => {
+              const real = b.id !== NO_PROJECT && groupBy === "project", tickets = humanOf(boards.get(b.id)), known = b.rows.map((s) => picture.sessions[s.callsign] ?? s);
               return (
-                <div key={g.project} data-drop-group={asked ? undefined : g.project}>
-                  {!asked && <div className="grp">
-                    <button type="button" className="grp-name" aria-expanded={!shut} onClick={() => toggle(g.project)}>
-                      {shut ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}<span className="trunc">{g.name}</span>
-                    </button>
-                    {shut && lamps(g.rows)}
-                    <span className="grp-acts">
-                      <Tooltip label={groupBy === "machine" ? "Новая сессия на машине" : "Новая сессия в проекте"}><ActionIcon size="xs" variant="subtle" aria-label={`Новая сессия: ${g.name}`} onClick={() => go(newPath(groupBy === "machine" ? { machine: g.project.slice(1) } : real ? { project: g.project } : null))}><IconPlus size={13} /></ActionIcon></Tooltip>
-                      {real && (
-                        <Menu withinPortal position="bottom-end">
-                          <Menu.Target><ActionIcon size="xs" variant="subtle" aria-label={`Действия с проектом ${g.name}`}><IconDots size={13} /></ActionIcon></Menu.Target>
-                          <Menu.Dropdown>
-                            <Menu.Item onClick={() => setOrderProjects(true)}>Порядок проектов…</Menu.Item>
-                            {admin && <Menu.Item onClick={() => setRename({ id: g.project, name: g.name })}>Переименовать</Menu.Item>}
-                            {admin && <Menu.Item color="red" onClick={() => confirmDanger({
-                              title: `Удалить проект «${g.name}»?`, confirm: "Удалить",
-                              body: "Люди проекта перестанут доставать до машин друг друга через него. Сессии останутся и встанут в «Без проекта».",
-                              onConfirm: async () => (await act(projectRemove, { project: g.project }, "Проект удалён")),
-                            })}>Удалить</Menu.Item>}
-                          </Menu.Dropdown>
-                        </Menu>
-                      )}
-                    </span>
-                  </div>}
-                  {!shut && l.secs.filter((sp) => !sp.over.some(isShut)).map((sp, si) => <div key={sp.id || si} className={sp.id ? "space" : undefined}>
-                  {sp.id && (
-                    <div className="grp sp" style={{ paddingLeft: 6 + Math.min(sp.level, 4) * 18 }}>
-                      {Array.from({ length: Math.min(sp.level, 4) }, (_, k) => <span key={k} className="guide" style={{ left: 12 + k * 18 }} />)}
-                      <button type="button" className="grp-name" aria-expanded={!isShut(sp.id)} onClick={() => toggle(sp.id)}>
-                        {isShut(sp.id) ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}<span className="trunc mono">{sp.space}</span><span className="n">{sp.held.length}</span>
-                      </button>
-                      {isShut(sp.id) && lamps(sp.held)}
-                      <span className="grp-acts"><Tooltip label="Новая сессия в неймспейсе"><ActionIcon size="xs" variant="subtle" aria-label={`Новая сессия: ${sp.prefix}`} onClick={() => go(newPath({ project: g.project, name: sp.prefix + "-" }))}><IconPlus size={13} /></ActionIcon></Tooltip></span>
-                    </div>
-                  )}
-                  {!(sp.id && isShut(sp.id)) && sp.rows.map(({ s, depth, kids, folded }) => {
-                    const pinned = pins.includes(s.callsign);
-                    const mine = isMine(picture, s);
-                    // строка неймспейса стоит на шаг глубже своего заголовка; направляющие — по линии на каждый уровень выше строки
-                    const d = depth + sp.level + 1;
-                    return (
-                      <div key={s.callsign} className={`rowwrap${drag.dragging === s.callsign ? " dragging" : ""}`} data-drag-id={s.callsign} data-drag-group={g.project} onPointerDown={groupBy === "project" && !asked ? drag.onPointerDown(s.callsign) : undefined}>
-                        {Array.from({ length: Math.min(d, 4) }, (_, k) => <span key={k} className="guide" style={{ left: 12 + k * 18 }} />)}
-                        {/* у родителя — шеврон: дочерние сворачиваются в его строку */}
-                        {kids && (
-                          <button type="button" className="kidsbtn" style={{ left: Math.min(d, 4) * 18 }} aria-expanded={!folded} aria-label={`${folded ? "Показать" : "Свернуть"} дочерние: ${s.callsign}`} onClick={() => toggle(s.callsign)}>
-                            {folded ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
-                          </button>
-                        )}
-                        <SessionLine s={s} depth={d} call={shortCall(s.callsign, l.head)} lamps={folded && lamps(folded)} parts={parts} why={whyMine(picture, s, pins)} selected={s.callsign === held} onPick={() => open(s.callsign)} sub={<>
-                          {askLine(s) ? <> · {askLine(s)}</> : s.state === "failed" ? <> · {s.error ?? "сбой"}</> : null}
-                          {!mine && <> <span className="chip">{personWord(s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : s.by)}</span></>}
-                          {(s.spec.pieces?.length ?? 0) > 1 && <> <span className="chip mono">{s.spec.pieces!.join(" + ")}</span></>}
-                        </>} />
-                        {/* закрепление: по наведению; на телефоне — в меню разговора, закреплённая помечена значком */}
-                        {(wide || pinned) && (
-                          <Tooltip label={pinned ? "Открепить" : "Закрепить"}>
-                            <ActionIcon size="xs" variant="subtle" className={`pinbtn${pinned ? " on" : ""}`} aria-label={pinned ? "Открепить" : "Закрепить"} onClick={() => pin(s.callsign)}>
-                              {pinned ? <IconPinFilled size={13} /> : <IconPin size={13} />}
-                            </ActionIcon>
-                          </Tooltip>
-                        )}
-                      </div>
-                    );
-                  })}
+                <div key={b.id} data-drop-group={asked ? undefined : b.id}>
+                  {!asked && <Grp word={b.name} shut={b.shut} onToggle={() => toggle(b.id)} lamps={b.shut && lamps(known)}
+                    add={[groupBy === "machine" ? "Новая сессия на машине" : "Новая сессия в проекте", b.name, () => go(newPath(groupBy === "machine" ? { machine: b.id.slice(1) } : real ? { project: b.id } : null))]}>
+                    {real && (
+                      <Menu withinPortal position="bottom-end">
+                        <Menu.Target><ActionIcon size="xs" variant="subtle" aria-label={`Действия с проектом ${b.name}`}><IconDots size={13} /></ActionIcon></Menu.Target>
+                        <Menu.Dropdown>
+                          <Menu.Item onClick={() => setOrderProjects(true)}>Порядок проектов…</Menu.Item>
+                          {admin && <Menu.Item onClick={() => setRename({ id: b.id, name: b.name })}>Переименовать</Menu.Item>}
+                          {admin && <Menu.Item color="red" onClick={() => confirmDanger({
+                            title: `Удалить проект «${b.name}»?`, confirm: "Удалить",
+                            body: "Люди проекта перестанут доставать до машин друг друга через него. Сессии останутся и встанут в «Без проекта».",
+                            onConfirm: async () => (await act(projectRemove, { project: b.id }, "Проект удалён")),
+                          })}>Удалить</Menu.Item>}
+                        </Menu.Dropdown>
+                      </Menu>
+                    )}
+                  </Grp>}
+                  {!b.shut && !asked && (!b.quiet || tickets.length > 0) && <Sum project={b.id} rows={groupBy === "machine" ? known : Object.values(picture.sessions).filter((s) => (s.spec.project ?? NO_PROJECT) === b.id)} hands={hands} me={me} open={callsign} tickets={tickets} onPick={(c) => { still.current = c !== callsign; open(c); }} />}
+                  {b.secs.map(({ level, head, rows }, i) => <div key={head?.id ?? i} className={head ? "space" : undefined}>
+                    {head && <Grp word={head.word} mono={head.prefix !== undefined} level={level} n={head.held.length} shut={head.shut} onToggle={() => toggle(head.id, head.self)} lamps={head.shut && head.prefix !== undefined && lamps(head.held)}
+                      add={head.prefix === undefined ? undefined : ["Новая сессия в неймспейсе", head.prefix, () => go(newPath({ project: b.id, name: head.prefix + "-" }))]} />}
+                    {rows.map(({ s: was, depth, kids, folded }) => {
+                      const s = picture.sessions[was.callsign] ?? was, pinned = pins.includes(s.callsign), mine = hands.get(s.callsign);
+                      // строка неймспейса стоит на шаг глубже своего заголовка; направляющие — по линии на каждый уровень выше строки
+                      const d = depth + level + 1;
+                      return (
+                        <div key={s.callsign} className={`rowwrap${drag.dragging === s.callsign ? " dragging" : ""}`} data-drag-id={s.callsign} data-drag-group={b.id} onPointerDown={groupBy === "project" && !asked ? drag.onPointerDown(s.callsign) : undefined}>
+                          <Guides n={d} />
+                          {/* у родителя — шеврон: дочерние сворачиваются в его строку */}
+                          {kids && (
+                            <button type="button" className="kidsbtn" style={{ left: Math.min(d, 4) * 18 }} aria-expanded={!folded} aria-label={`${folded ? "Показать" : "Свернуть"} дочерние: ${s.callsign}`} onClick={() => toggle(s.callsign)}>
+                              {folded ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
+                            </button>
+                          )}
+                          <SessionLine s={s} depth={d} call={shortCall(s.callsign, b.start)} deed={deedOf(s, me, mine)} lamps={<>{folded && lamps(folded)}<Stuck project={s.spec.project ?? ""} hands={mine} /></>} parts={parts} why={whyMine(picture, s, pins)} selected={s.callsign === held} onPick={() => open(s.callsign)} sub={<>
+                            {!isMine(picture, s) && <> <span className="chip">{personWord(s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : s.by)}</span></>}
+                            {(s.spec.pieces?.length ?? 0) > 1 && <> <span className="chip mono">{s.spec.pieces!.join(" + ")}</span></>}
+                          </>} />
+                          {/* закрепление: по наведению; на телефоне — в меню разговора, закреплённая помечена значком */}
+                          {(wide || pinned) && (
+                            <Tooltip label={pinned ? "Открепить" : "Закрепить"}>
+                              <ActionIcon size="xs" variant="subtle" className={`pinbtn${pinned ? " on" : ""}`} aria-label={pinned ? "Открепить" : "Закрепить"} onClick={() => pin(s.callsign)}>
+                                {pinned ? <IconPinFilled size={13} /> : <IconPin size={13} />}
+                              </ActionIcon>
+                            </Tooltip>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>)}
                 </div>
               );
@@ -358,9 +343,8 @@ export function Work() {
       <Page name="rename" opened={!!rename} onClose={() => setRename(null)} title="Переименовать проект">
         {rename && (
           <Stack gap="sm">
-            <TextInput aria-label="Название проекта" value={rename.name} onChange={(e) => setRename({ ...rename, name: e.currentTarget.value })} autoFocus
-              onKeyDown={(e) => e.key === "Enter" && rename.name.trim() && void act(projectSet, { project: rename.id, name: rename.name.trim() }, "Проект переименован").then((r) => r && setRename(null))} />
-            <Button disabled={!rename.name.trim()} onClick={async () => { if (await act(projectSet, { project: rename.id, name: rename.name.trim() }, "Проект переименован")) setRename(null); }}>Сохранить</Button>
+            <TextInput aria-label="Название проекта" value={rename.name} onChange={(e) => setRename({ ...rename, name: e.currentTarget.value })} autoFocus onKeyDown={(e) => e.key === "Enter" && void saveName()} />
+            <Button disabled={!rename.name.trim()} onClick={() => void saveName()}>Сохранить</Button>
           </Stack>
         )}
       </Page>

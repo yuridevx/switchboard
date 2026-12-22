@@ -286,12 +286,13 @@ export class FakeCodex extends FakeHeld {
     const aside = (method: string, p: Record<string, unknown>) => this.note(method, { ...p, threadId: thread, turnId: `turn-${thread}` });
     const activity = (id: string, kind: string) => { for (const m of ["item/started", "item/completed"] as const) this.item(m, { type: "subAgentActivity", id, kind, agentThreadId: thread, agentPath: `/root/${name}`, model: kind === "started" ? "gpt-6-luna" : null }); };
     activity(call, "started");
+    let total = 0;
     return {
       say: (text: string) => aside("item/completed", { item: { type: "agentMessage", id: `msg-${thread}`, text } }),
       run: (id: string, command: string, output: string) => { for (const method of ["item/started", "item/completed"]) aside(method, { item: { type: "commandExecution", id, command, commandActions: [], status: method === "item/started" ? "inProgress" : "completed", ...(method === "item/completed" ? { aggregatedOutput: output, exitCode: 0 } : {}) } }); },
       began: (id: string, command: string) => aside("item/started", { item: { type: "commandExecution", id, command, commandActions: [], status: "inProgress" } }),
       ended: (id: string, command: string, output: string) => aside("item/completed", { item: { type: "commandExecution", id, command, commandActions: [], status: "completed", aggregatedOutput: output, exitCode: 0 } }),
-      usage: (u: CodexUsage) => aside("thread/tokenUsage/updated", { tokenUsage: { last: { ...u, totalTokens: u.inputTokens + u.outputTokens } } }),
+      usage: (u: CodexUsage) => aside("thread/tokenUsage/updated", { tokenUsage: { last: { ...u, totalTokens: u.inputTokens + u.outputTokens }, total: { totalTokens: (total += u.inputTokens + u.outputTokens) } } }),
       end: () => (aside("turn/completed", { turn: { status: "completed" } }), activity(`subagent-completed-${thread}`, "completed")),
     };
   }
@@ -329,9 +330,12 @@ export class FakeCodex extends FakeHeld {
   }
 
   /** Счёт токенов последнего вызова модели. */
+  /** счёт треда: растёт с каждым вызовом */
+  private total = 0;
   usage(u: CodexUsage): void {
     const last = { totalTokens: u.inputTokens + u.outputTokens, inputTokens: u.inputTokens, cachedInputTokens: u.cachedInputTokens ?? 0, cacheWriteInputTokens: 0, outputTokens: u.outputTokens, reasoningOutputTokens: u.reasoningOutputTokens ?? 0 };
-    this.note("thread/tokenUsage/updated", { threadId: this.sid, turnId: this.turn, tokenUsage: { total: last, last, modelContextWindow: 258_400 } });
+    this.total += last.totalTokens;
+    this.note("thread/tokenUsage/updated", { threadId: this.sid, turnId: this.turn, tokenUsage: { total: { ...last, totalTokens: this.total }, last, modelContextWindow: 258_400 } });
   }
 
   /** Конец хода: статус и, у сбоя, слова ошибки. */

@@ -199,8 +199,8 @@ export function make(o: { git?: Git } = {}): Module {
         return `Память только для чтения: модель ${s.spec.model ?? "без имени"} не из пишущих память. Важное для памяти скажи в ответе тому, кто дал задачу.`;
       },
       after(call) {
-        const file = call?.input.path;
-        if (!call || typeof file !== "string" || (call.kind !== "edit" && call.kind !== "read")) return;
+        const file = call.input.path;
+        if (typeof file !== "string" || (call.kind !== "edit" && call.kind !== "read")) return;
         if (call.kind === "edit") {
           // сессия записала файл в клон кусочка — сведение сразу
           const path = resolve(file);

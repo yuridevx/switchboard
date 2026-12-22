@@ -1,11 +1,10 @@
 // Эталоны служб, третья итерация: обзор архива, фильтры каталога, CORS входа,
 // числа Host (ряд и сводка здоровья), оповещения о машине без связи и о сессии со сбоем.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type ArchSession, type HostMetrics, type SessionRow, sha256hex } from "@sb/protocol";
+import { b64url as b64u, type ArchSession, type HostMetrics, type SessionRow, sha256hex } from "@sb/protocol";
 import { blockKey } from "./archive/archive.ts";
 import { drop, list as timers } from "./clock/clock.ts";
 import { gzip } from "../r2.ts";
-import { b64u } from "./reach/webpush.ts";
 import { type Stand, stand, fire } from "../../test/stand.ts";
 
 /** Сохранить точку сессии от имени машины: память харнеса одним блоком. */

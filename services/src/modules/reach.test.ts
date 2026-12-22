@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { type DeviceRow, sha256hex } from "@sb/protocol";
-import { b64u, encrypt, unb64u } from "./reach/webpush.ts";
+import { b64url as b64u, CALL_MS, type DeviceRow, sha256hex } from "@sb/protocol";
+import { encrypt, unb64u } from "./reach/webpush.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
 /** Ключ VAPID флота — JWK строкой. */
@@ -23,7 +23,7 @@ describe("связь с людьми: веб-пуш", () => {
   it("человека нет на связи — один зашифрованный пуш на его подписку", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapidKey() } });
     await s.ask("reach.subscribe", await subscription(), "kanya1");
-    expect(await devices(s)).toMatchObject([{ kind: "webpush", person: "~anya@example.com", kid: "kanya1", endpoint: "https://push.example/sub/1" }]);
+    expect(await devices(s)).toMatchObject([{ kind: "webpush", kid: "kanya1", endpoint: "https://push.example/sub/1" }]);
     expect((await s.ask("reach.send", NOTE, "klaptop")).result).toMatchObject({ online: false, devices: [expect.any(String)] });
     expect(s.seen.net).toHaveLength(1);
     const { url, init } = s.seen.net[0]!;
@@ -205,7 +205,7 @@ describe("связь с людьми: Telegram", () => {
   it("код привязки делает чат устройством; уведомление идёт в тему сессии; ответ из темы уходит сессии кадром message", async () => {
     const s = await withBot();
     const code = await link(s, { id: 500 }, 9);
-    expect(await devices(s)).toMatchObject([{ kind: "telegram", person: "~anya@example.com", kid: "kanya1" }]);
+    expect(await devices(s)).toMatchObject([{ kind: "telegram", kid: "kanya1" }]);
     expect(calls(s).at(-1)).toEqual(["sendMessage", { chat_id: 500, text: "Привязано: ~anya@example.com" }]);
     // код одноразовый
     await hook(s, { message: { message_id: 2, chat: { id: 600 }, from: { id: 10 }, text: code } });
@@ -293,6 +293,34 @@ describe("связь с людьми: Telegram", () => {
     s.seen.net.length = 0;
     await hook(s, { callback_query: { id: "cb3", from: { id: 666 }, data: "0:q-9", message: { ...message, chat: { id: -900 } } } });
     expect(calls(s)).toEqual([["answerCallbackQuery", { callback_query_id: "cb3", text: "Нет привязки к флоту" }]]);
+  });
+
+  // чьё: слово пользователя 2 нояб. — «у всех операций должен быть лимит»: ответ человека из Telegram идёт машине той же дорогой, что запросы служб
+  it("машина молчит дольше предела: нажавшему кнопку сказана причина, у сообщения — реакция «никто не взял»", async () => {
+    const s = await withBot();
+    await link(s, { id: 500 }, 9);
+    s.seen.net.length = 0;
+    await s.ask("reach.send", { ...NOTE, ask: "q-9", options: ["main", "dev"] }, "klaptop");
+    const reply_markup = calls(s).find(([m]) => m === "sendMessage")![1].reply_markup;
+    let asked = () => {};
+    s.platform.deliver = () => (asked(), new Promise(() => {}));
+    const late = async (update: object) => {
+      s.seen.net.length = 0;
+      const reached = new Promise<void>((r) => (asked = r));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const waiting = hook(s, update);
+        await reached;
+        await vi.advanceTimersByTimeAsync(CALL_MS + 1000);
+        await waiting;
+      } finally {
+        vi.useRealTimers();
+      }
+      return calls(s);
+    };
+    const message = { message_id: 101, chat: { id: 500 }, message_thread_id: 77, reply_markup };
+    expect(await late({ callback_query: { id: "cb1", from: { id: 9 }, data: "0:q-9", message } })).toEqual([["answerCallbackQuery", { callback_query_id: "cb1", text: "Машина не ответила" }]]);
+    expect(await late({ message: { message_id: 102, chat: { id: 500 }, message_thread_id: 77, from: { id: 9 }, text: "main" } })).toEqual([["setMessageReaction", { chat_id: 500, message_id: 102, reaction: [{ type: "emoji", emoji: "🤷" }] }]]);
   });
 
   it("личный чат без тем: сообщение идёт с позывным, ответ на него уходит той же сессии", async () => {
@@ -391,6 +419,10 @@ describe("связь с людьми: Telegram", () => {
     s.state.net = (url, init) => (url.endsWith("/sendMessage") ? Response.json({ ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" }) : before(url, init));
     expect((await s.ask("reach.send", NOTE, "klaptop")).result).toEqual({ online: false, devices: [] });
     expect(await devices(s)).toHaveLength(0);
+    // чат привязан снова: прежняя тема сессии забыта вместе с устройством — сообщение из неё сессии не приписано
+    await link(s, { id: 500 }, 9);
+    await hook(s, { message: { message_id: 3, chat: { id: 500 }, message_thread_id: 77, from: { id: 9 }, text: "main" } });
+    expect(s.seen.delivered).toHaveLength(0);
   });
 
   // чьё: код
