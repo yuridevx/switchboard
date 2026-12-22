@@ -59,7 +59,7 @@ beforeEach(() => {
 });
 afterEach(() => (cleanup(), vi.restoreAllMocks(), vi.unstubAllGlobals(), mock.stop()));
 
-const session = (c: string): SessionRow => mock.state.sessions[c]!;
+const session = (c: string): SessionRow => mock.state.sessions[c];
 const fakeTalk = (): Talk => ({ view: {} as never, events: [], loading: false, error: null, more: false, older: "idle", loadMore() {}, send: vi.fn(async () => true), cancel: vi.fn(async () => null), resend() {}, drop() {}, asides: [], aside: vi.fn(), dropAside() {} });
 const sha = async (bytes: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.buffer as ArrayBuffer))].map((x) => x.toString(16).padStart(2, "0")).join("");
 const gets = () => calls.filter((c) => c.name === "files.get");
@@ -70,7 +70,7 @@ const show = (events: readonly Event[]) => {
 };
 /** Лента из записей мока: места им ставятся по порядку, как у ядра Host. */
 const feed = (events: Ev[]) => show(seated(events, "docs@laptop"));
-const sent = (path: string) => document.querySelector(`.fileshow[data-file="${path}"]`) as HTMLElement;
+const sent = (path: string) => document.querySelector<HTMLElement>(`.fileshow[data-file="${path}"]`)!;
 const turn = () => showTurn(Date.now() - 60_000, "docs@laptop", "Покажи время ответа за сутки.");
 /** Ответ вызова отправки файла с этим путём: имя, хэш, размер. */
 function answerOf(events: Rec[], path: string): { name: string; hash: string; size: number } {
@@ -87,7 +87,7 @@ describe("файлы: человек загружает", () => {
     const hash = await sha(bytes);
     // хэш браузер считает вне часов теста: ждём сам расчёт — n-й вызов
     const digest = vi.spyOn(crypto.subtle, "digest");
-    const hashed = async (n: number) => (await waitFor(() => expect(digest).toHaveBeenCalledTimes(n)), await digest.mock.results[n - 1]!.value);
+    const hashed = async (n: number) => (await waitFor(() => expect(digest).toHaveBeenCalledTimes(n)), await digest.mock.results[n - 1].value);
     fireEvent.paste(box, { clipboardData: { files: [new File([bytes], "dump.bin", { type: "application/octet-stream" })] } });
     await waitFor(() => expect(screen.getByText("dump.bin")).toBeTruthy());
     fireEvent.change(box, { target: { value: "Вот дамп, разбери его." } });
@@ -110,17 +110,17 @@ describe("файлы: человек загружает", () => {
   it("эталон 16 · сообщение человека с файлами: превью картинки; документ строкой с размером и «скачать»", async () => {
     feed(turn());
     const pic = await waitFor(() => {
-      const img = document.querySelector('.me-pic[data-file="maket.png"] img') as HTMLImageElement | null;
+      const img = document.querySelector<HTMLImageElement>('.me-pic[data-file="maket.png"] img');
       expect(img).toBeTruthy();
       return img!;
     });
     expect(pic.src).toMatch(/^blob:/);
-    const doc = document.querySelector('.me-file[data-file="spec.pdf"]') as HTMLElement;
+    const doc = document.querySelector<HTMLElement>('.me-file[data-file="spec.pdf"]')!;
     expect(doc.textContent).toContain("spec.pdf");
     expect(doc.textContent).toContain("2,3 МБ");
     expect(screen.getByRole("button", { name: "Скачать spec.pdf" })).toBeTruthy();
     // документ не читается, пока его не скачивают
-    expect(gets().map((c) => c.input.hash)).not.toContain((turn()[0] as Extract<Rec, { kind: "in" }>).files![1]!.hash);
+    expect(gets().map((c) => c.input.hash)).not.toContain((turn()[0] as Extract<Rec, { kind: "in" }>).files![1].hash);
   });
 });
 
@@ -176,13 +176,13 @@ describe("файлы: сессия отправила", () => {
 
   it("эталон 19 · вызов сайта с ответом: сайт в рамке-песочнице; адрес открывается в новой вкладке", () => {
     feed(turn());
-    const card = document.querySelector('.fileshow[data-site="out/site"]') as HTMLElement;
+    const card = document.querySelector<HTMLElement>('.fileshow[data-site="out/site"]')!;
     expect(card.textContent).toContain("Отчёт за сутки");
-    const frame = card.querySelector("iframe.htmlframe") as HTMLIFrameElement;
+    const frame = card.querySelector<HTMLIFrameElement>("iframe.htmlframe")!;
     // у сайта свой адрес: рамка оставляет ему его источник — без него панель сайта не достаёт до своей базы
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms allow-popups allow-same-origin");
     expect(frame.getAttribute("src")).toMatch(/\/s\/[0-9a-f]{32}\//);
-    const link = card.querySelector("a") as HTMLAnchorElement;
+    const link = card.querySelector<HTMLAnchorElement>("a")!;
     expect([link.getAttribute("href"), link.target, link.rel]).toEqual([frame.getAttribute("src"), "_blank", "noreferrer noopener"]);
     fireEvent.click(screen.getByRole("button", { name: "Открыть целиком: Отчёт за сутки" }));
     expect(document.querySelector('[data-step="file"] iframe.htmlframe')?.getAttribute("src")).toBe(frame.getAttribute("src"));
@@ -208,16 +208,16 @@ describe("файлы: сессия отправила", () => {
     const blocks = await waitFor(() => {
       const list = [...document.querySelectorAll(".codeblock")];
       expect(list).toHaveLength(2);
-      expect(list[0]!.querySelector("img.svgview")).toBeTruthy();
-      expect(list[1]!.querySelector("pre")?.textContent).toBe("это не схема");
+      expect(list[0].querySelector("img.svgview")).toBeTruthy();
+      expect(list[1].querySelector("pre")?.textContent).toBe("это не схема");
       return list;
     });
-    expect(blocks[1]!.querySelector("img")).toBeNull();
+    expect(blocks[1].querySelector("img")).toBeNull();
     // схема открывается тем же листом «целиком»; «Код» возвращает текст блока
     fireEvent.click(screen.getByRole("button", { name: "Открыть схему целиком" }));
     await waitFor(() => expect(document.querySelector('[data-step="file"] img.svgview')).toBeTruthy());
-    fireEvent.click(blocks[0]!.querySelector("button.linkbtn")!);
-    expect(blocks[0]!.querySelector("pre")?.textContent).toContain("sequenceDiagram");
+    fireEvent.click(blocks[0].querySelector("button.linkbtn")!);
+    expect(blocks[0].querySelector("pre")?.textContent).toContain("sequenceDiagram");
   });
 
   it("схема не собирается заново, пока ответ пишется дальше: тот же рисунок на месте", async () => {

@@ -10,7 +10,6 @@ import { HOLD, holdFrame, holdFrames, holdUnit, parseHoldUnit, type HoldExit, ty
 import { Hold, Holders, realHolders, seen, type HoldFile } from "../src/core/holders.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { FakeClock } from "../stand/clock.ts";
-import type { Held2 } from "../stand/held2.ts";
 import { crashed, signal, stand, until, type Stand } from "../stand/index.ts";
 
 const F = HOLD.frames;
@@ -373,7 +372,7 @@ describe("Host на стенде: перезапуск посреди вывод
   it("Host исчез посреди хода: что процесс сказал без хозяина, держатель хранит и отдаёт новому Host после подтверждённого — записи разговора не теряются, процесс тот же", async () => {
     const st = keep(await stand({ modules: [chat()] }));
     const { proc } = await st.open("site");
-    const w = proc.wire as Held2;
+    const w = proc.wire;
     await st.request("message", { to: CS, text: "раз" });
     await st.settle(CS);
     proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");

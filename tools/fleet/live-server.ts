@@ -16,7 +16,7 @@ await check(async (t) => {
   await near("MCP: вызов инструмента fleet_list", async () => {
     const r = (await t.mcp("tools/call", { name: "fleet_list", arguments: {} })) as { content: { text: string }[]; isError?: boolean };
     if (r.isError) throw new Failed(JSON.stringify(r).slice(0, 200));
-    return `ответ ${r.content[0]!.text.length} знаков`;
+    return `ответ ${r.content[0].text.length} знаков`;
   });
   await near("адрес установки с приглашением: страница зовёт манифест с ним, манифест запускает приложение с ним", async () => {
     // приглашение не принимается: шаг читает только разметку и манифест
@@ -91,6 +91,8 @@ await check(async (t) => {
   if (t.second) await far("перенос на другую машину: тот же разговор флота продолжается с места, ход после переноса принят и кончен, прежняя машина её убрала", async () => {
     const word = "moved-" + t.tag;
     const mover = await t.session({ name: "mv", backup: true, prompt: turn(tool("Bash", { command: "echo " + word }), say("запомнил")) });
+    // постоянный номер: на него записано, что за сессией числится, — взятые тикеты
+    const serial = (await mover.row())!.serial;
     const last = (await mover.records()).at(-1)!;
     // перенос идёт через архив: сессию он знает с её первой точки. Точку после хода машина снимает сама — ждём, пока она дойдёт до архива
     await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { talk: last.talk })).points.length > 0);
@@ -99,6 +101,8 @@ await check(async (t) => {
     if (!r.callsign) throw new Failed("сессия не перенесена: " + JSON.stringify(r));
     const moved = t.own(r.callsign, cwd);
     await moved.idle();
+    const now = (await moved.row())!.serial;
+    if (!serial || now !== serial) throw new Failed(`постоянный номер после переноса: был ${serial}, стал ${now}`);
     const asked = await moved.send(turn(say("слово: {прошлый итог}")));
     // записи новой машины — хвост её файла разговора после места, на котором прежняя остановилась: истории флота для этого не нужно
     const tail = await t.wait("ответ перенесённой сессии", async () => {

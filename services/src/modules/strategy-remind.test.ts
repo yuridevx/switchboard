@@ -20,7 +20,7 @@ const D0 = Date.UTC(2027, 0, 10);
 const R = D0 + 3 * DAY + 10 * HOUR;
 const now = (t: number) => vi.setSystemTime(t);
 const ok = async (r: Promise<{ ok: boolean }>) => expect((await r).ok).toBe(true);
-const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });
+const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } });
 
 /** Флот с аккаунтами Claude, у каждого назван сброс недели; чат админа привязан к боту. Часы теста — с этого шага. */
 async function fleet(names = [A]) {

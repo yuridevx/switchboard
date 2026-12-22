@@ -167,6 +167,6 @@ describe("история флота: журнал машин в ClickHouse", () 
 
   // источник: замечание совета о выкладке журнала платформы (5 дек.): получатель очереди — по точному имени
   it("очередь с похожим именем получателю журнала не достаётся: ошибка с именем очереди", () => {
-    expect(() => queued({ queue: "sb2-logs", messages: [], ackAll: () => {} } as unknown as MessageBatch<unknown>, {} as never)).toThrow("sb2-logs");
+    expect(() => queued({ queue: "sb2-logs", messages: [], ackAll: () => {} } as unknown as MessageBatch, {} as never)).toThrow("sb2-logs");
   });
 });

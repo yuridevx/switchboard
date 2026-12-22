@@ -21,7 +21,7 @@ it("отмеченные сессии ушедшей машины уходят �
   const opened = () => spy.mock.calls.filter((c) => (c[0] as unknown) === sessionOpen).map((c) => c[1]);
   page(<Fire machine="base2" onClose={closed} />);
   const box = await screen.findByRole("checkbox", { name: /crawler@base2/ });
-  const go = () => screen.getByRole("button", { name: /^Поднять \d/ }) as HTMLButtonElement;
+  const go = () => screen.getByRole<HTMLButtonElement>("button", { name: /^Поднять \d/ });
   expect(screen.getByText(/поднять нечего/).textContent).not.toContain("crawler@base2");
   fireEvent.click(box);
   expect(go().disabled).toBe(true);

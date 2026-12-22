@@ -118,8 +118,14 @@ export const quietly = (env: Env, w: Outside, fleet: string, project: string, lo
 export const running = async (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) =>
   (await paused(db(env, fleet, project))) ? null : quietly(env, w, fleet, project, lost, data);
 
+/** Строка сессии с этим постоянным номером. Пока сессию переносят, их в картине две — на новой машине и остановленная на прежней: берётся живая,
+ *  за ней остановленная, упавшая — последней. */
+export function bySerial(sessions: SessionRow[], serial?: string | null): SessionRow | undefined {
+  const rank = (s: SessionRow) => (s.state === "failed" ? 2 : s.state === "stopped" || s.state === "stopping" ? 1 : 0);
+  return serial ? sessions.filter((s) => s.serial === serial).sort((a, b) => rank(a) - rank(b))[0] : undefined;
+}
 /** Держатель словами: позывной сессии с этим номером сейчас; сессии нет в картине — её номер. */
-export const holderName = (holder: string, sessions: SessionRow[]): string => sessions.find((s) => s.serial === holder)?.callsign ?? holder;
+export const holderName = (holder: string, sessions: SessionRow[]): string => bySerial(sessions, holder)?.callsign ?? holder;
 export const sessionsOf = (w: Pick<Outside, "platform">, fleet: string): Promise<SessionRow[]> => within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии");
 /** Чья сессия: работник роли — сессия с позывным работника И проектом этой мастерской. Сессия с тем же позывным в другом проекте или без
  *  проекта работником не бывает: её не останавливают, не будят и строкой роли не показывают. Правило одно — здесь; через него идут применение,
@@ -142,7 +148,7 @@ export async function crew(p: Place): Promise<SessionRow[]> {
   const sessions = await sessionsOf(p.w, p.fleet);
   const gone = (await p.d.all<Omit<Gone, "text">>("SELECT n, board, holder, rev, urgent FROM tickets WHERE state = 'taken'")).flatMap((t): Gone[] => {
     if (!Serial.safeParse(t.holder).success) return [];
-    const row = sessions.find((s) => s.serial === t.holder);
+    const row = bySerial(sessions, t.holder);
     return row && row.state !== "failed" ? [] : [{ ...t, text: row ? `держатель ушёл: сессия ${row.callsign} упала` : "держатель ушёл: сессия убрана" }];
   });
   await release(p, gone);

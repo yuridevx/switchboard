@@ -49,7 +49,7 @@ const byTags: Fn = (f) => {
 async function fleet(answer: Fn, o: { home?: string; holders?: FakeHolders; modules?: Module[] } = {}) {
   st = await stand({ modules: [...(o.modules ?? []), docs()], home: o.home, holders: o.holders, start: false });
   st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
-  st.services.handlers["doc.session"] = answer as never;
+  st.services.handlers["doc.session"] = answer;
   await st.kernel.start();
   return st;
 }

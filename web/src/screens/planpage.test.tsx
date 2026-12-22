@@ -36,10 +36,10 @@ const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock
 /** Подменить ответ одного запроса, взяв за основу настоящий ответ мока. */
 function remap(names: Record<string, (real: any, input: any) => unknown>) {
   const real = apiModule.api.call.bind(apiModule.api);
-  return vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (names[def.name] ? real(def, input).then((r: unknown) => names[def.name]!(r, input)) : real(def, input))) as never);
+  return vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (names[def.name] ? real(def, input).then((r: unknown) => names[def.name](r, input)) : real(def, input))) as never);
 }
 /** Запрос флоту из теста: часы теста стоят — ответ мока дожидается внутри waitFor. */
-const ask: typeof apiModule.api.call = ((def: never, input: never) => waitFor(() => apiModule.api.call(def, input))) as never;
+const ask: typeof apiModule.api.call = ((def: never, input: never) => waitFor(() => apiModule.api.call(def, input)));
 
 beforeEach(async () => {
   apiModule.connect();
@@ -129,14 +129,14 @@ describe("экран «План»: отрезок и листание", () => {
     await waitFor(() => expect(days()).toHaveLength(35));
     const t0 = new Date(Date.now()).setHours(0, 0, 0, 0);
     expect(called(spy, strategyGet).at(-1)).toEqual({ from: t0, to: t0 + 35 * DAY });
-    expect(days()[0]!.classList.contains("today")).toBe(true);
+    expect(days()[0].classList.contains("today")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Позже" }));
     await waitFor(() => expect(called(spy, strategyGet).at(-1)).toEqual({ from: t0 + 35 * DAY, to: t0 + 70 * DAY }));
     fireEvent.click(screen.getByRole("radio", { name: "Неделя" }));
     await waitFor(() => expect(days()).toHaveLength(7));
     // неделя от сегодня уже прочитана: отрезок тот же, что при открытии
     expect(spanWord()).toBe(was);
-    expect(days()[1]!.classList.contains("today")).toBe(true);
+    expect(days()[1].classList.contains("today")).toBe(true);
   });
 
   it("4 · прошлые недели: окна и платежи на месте, заливки нет — идущее окно началось позже отрезка", async () => {
@@ -169,7 +169,7 @@ describe("экран «План»: платежи отрезка", () => {
     expect(paid.length).toBeGreaterThan(0);
     const marks = (name: string) => [...cal(name)!.querySelectorAll<HTMLElement>('[data-mark="bill"]')];
     await waitFor(() => expect(calRows().flatMap((r) => marks(r.dataset.account!)).length).toBe(paid.reduce((n, p) => n + p.bills!.length, 0)));
-    const one = paid.find((p) => p.kind === CLAUDE)!, bill = one.bills![0]!, m = marks(one.account)[0]!;
+    const one = paid.find((p) => p.kind === CLAUDE)!, bill = one.bills![0], m = marks(one.account)[0];
     expect(pctOf(m, "left")).toBeCloseTo(x(Date.parse(bill.start)), 1);
     expect(m.getAttribute("aria-label")!.split("\n")[0]).toBe(`${resourceLabel(one.account)} · платёж $${bill.amount} · Max ${bill.tier}`);
     fireEvent.click(m);
@@ -214,7 +214,7 @@ describe("экран «План»: полосы и окна", () => {
       expect(p.lanes.map((l) => l.name)).toEqual(bars.map((b) => b.name));
       expect([...cal(name)!.querySelectorAll(".cal-words i")].map((x) => x.textContent)).toEqual(bars.map((b) => b.word));
       for (const [i, b] of bars.entries()) {
-        const seen = p.lanes[i]!.windows.filter((w) => w.to > from && w.from < to);
+        const seen = p.lanes[i].windows.filter((w) => w.to > from && w.from < to);
         expect(blocks(name, b.name)).toHaveLength(seen.length);
         // ленты полос стоят одна под другой
         expect(blocks(name, b.name).every((x) => x.style.top === `${6 + i * 21}px`)).toBe(true);
@@ -302,7 +302,7 @@ describe("экран «План»: полосы и окна", () => {
     await drawn();
     fireEvent.pointerMove(live(WEEK), { clientX: 350, clientY: 80, pointerType: "mouse" });
     const tip = await waitFor(() => { const el = document.querySelector<HTMLElement>("[data-cross]"); expect(el).toBeTruthy(); return el!; });
-    expect(tip.textContent!.split("\n")).toEqual(["work · Неделя", `${when(from)} — ${when(to)}`, "7д 0ч"]);
+    expect(tip.textContent.split("\n")).toEqual(["work · Неделя", `${when(from)} — ${when(to)}`, "7д 0ч"]);
     expect(live(WEEK).getAttribute("aria-label")).toBe(tip.textContent);
     // линия наведения — через все строки
     expect(document.querySelectorAll(".cal-cross")).toHaveLength(calRows().length);
@@ -350,7 +350,7 @@ describe("экран «План»: оплата", () => {
     expect(pctOf(mark(inside.account, "5x"), "left")).toBeCloseTo(x(inside.paid!), 1);
     expect(mark(inside.account, "5x")!.textContent).toBe("5x");
     expect(mark(inside.account, "5x")!.getAttribute("aria-label")!.split("\n")).toEqual([`${resourceLabel(inside.account)} · купить 5x`, when(inside.paid!), "кенсел сразу"]);
-    expect(inside.steps![0]!.at).toBe(inside.paid);
+    expect(inside.steps![0].at).toBe(inside.paid);
     // шаг «10x» в отрезке: знак стоит в его часе; час прошёл — «пора»
     const due = claude.find((p) => ten(p)! >= span.from && ten(p)! < span.to)!;
     expect(pctOf(mark(due.account, "10x"), "left")).toBeCloseTo(x(ten(due)!), 1);
@@ -370,7 +370,7 @@ describe("экран «План»: оплата", () => {
     expect(document.querySelectorAll(`${CAL} .gl-win.five`).length).toBe(document.querySelectorAll(`${CAL} .gl-win[data-tier="5x"]`).length);
     // от конца 10x до шага «10x» — окна 5x встык (план отдаёт те, что задевают отрезок); вне фазы тарифа у окна нет
     const five = inside.lanes.find((l) => l.name === WEEK)!.windows.filter((w) => w.to > inside.paid! && w.from < ten(inside)!);
-    expect([five[0]!.from, five.every((w, i) => w.tier === "5x" && (!i || w.from === five[i - 1]!.to))]).toEqual([inside.paid, true]);
+    expect([five[0].from, five.every((w, i) => w.tier === "5x" && (!i || w.from === five[i - 1].to))]).toEqual([inside.paid, true]);
     for (const w of inside.lanes.find((l) => l.name === WEEK)!.windows) if (w.tier) expect(w.from >= inside.paid! && w.to <= ten(inside)!).toBe(true);
     // у аккаунта один знак на час: прошли оба шага — «пора» только у «10x»
     for (const p of claude) {
@@ -394,9 +394,9 @@ describe("экран «План»: оплата", () => {
     expect([...cal(GPT)!.querySelectorAll<HTMLElement>("[data-mark]")].map((m) => m.dataset.mark)).toEqual(["renew"]);
     expect(paidWord(GPT)!.textContent).toMatch(/^продление \d/);
     // окна стоят встык и за днём продления
-    const weeks = gpt.lanes[0]!.windows;
+    const weeks = gpt.lanes[0].windows;
     expect(weeks.some((w) => w.from < gpt.paid! && w.to > gpt.paid!)).toBe(true);
-    for (let i = 1; i < weeks.length; i++) expect(weeks[i]!.from).toBe(weeks[i - 1]!.to);
+    for (let i = 1; i < weeks.length; i++) expect(weeks[i].from).toBe(weeks[i - 1].to);
     // у Gemini день продления — за краем недели: знака в отрезке нет, пометка у имени есть
     expect(paidWord(G)!.textContent).toMatch(/^продление \d/);
     expect(mark(G, "renew")).toBeNull();
@@ -578,7 +578,7 @@ describe("экран «План»: длинные имена", () => {
       expect(paid.textContent).toMatch(/^(нужен срок|(до|кончилась|продление) \d{1,2} [а-я]+\.?)$/);
     }
     // три разных срока: у Claude — записанный и незаписанный, у Gemini — день продления из счёта
-    expect(new Set(long.map((r) => r.querySelector("[data-paid]")!.textContent!.split(" ")[0]))).toEqual(new Set(["до", "нужен", "продление"]));
+    expect(new Set(long.map((r) => r.querySelector("[data-paid]")!.textContent.split(" ")[0]))).toEqual(new Set(["до", "нужен", "продление"]));
   });
 });
 
@@ -588,9 +588,9 @@ describe("мок плана отвечает договору", () => {
     const past = await plans(span);
     expect(new Set(past.map((p) => p.kind))).toEqual(new Set([CLAUDE, CHATGPT, GEMINI]));
     const gpt = past.find((p) => p.account === GPT)!;
-    const weeks = gpt.lanes[0]!.windows;
+    const weeks = gpt.lanes[0].windows;
     expect(weeks.length).toBeGreaterThanOrEqual(2);
-    expect(weeks[0]!.from).toBeLessThanOrEqual(span.from);
+    expect(weeks[0].from).toBeLessThanOrEqual(span.from);
     expect(weeks.at(-1)!.to).toBeGreaterThanOrEqual(span.to);
     for (const w of weeks) expect(w.to - w.from).toBe(7 * DAY);
     // границы подписки руками — ресурсу любого вида: день продления сдвигается
