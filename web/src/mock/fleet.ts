@@ -4,7 +4,7 @@ import {
   type ObsRow, type PassRow, type PersonRow, type Piece, type Project, type Reply, type SessionRow, type Span, type Transport, contract, fail, machineOf, newId, ok, Refusal,
   type CallReply,
   accountLimits, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, KINDS, resourceName, WINDOWS, channelOf, isAccount, type AccountKind, type AccountSeen, type Channel, type FeedEvent, isRecord, kindOf, type Kind, type Live, type OpenCheck, type OpenSource, type TalkHit, type TalkRecord, toolLine, type TroubleAt, visible,
-  MEMORY_WRITERS, type Model, effortsOf, inTurn, type PointGit,
+  MEMORY_WRITERS, type Model, effortsOf, GIST, harnessOf, inTurn, isUp, type PointGit,
 } from "@sb/protocol";
 import { iter2Handlers } from "./iter2.ts";
 import { iter4Handlers } from "./iter4.ts";
@@ -25,6 +25,9 @@ const KEPT = 200;
 /** Занятое в контексте в строке сессии: доля окна модели → токены по последнему ответу. */
 const filled = (share: number, until = 0, window = WINDOW) => ({ until, size: Math.round(share * window) });
 const ANYA = "~anya@example.com", OLEG = "~oleg@example.com";
+
+/** Суть разговора, которую прежняя модель пишет новой. */
+const BRIEF = "**Задача.** Шапка и подвал сайта на узких экранах: на 390 px ссылки складываются в столбик, прокрутки вбок нет.\n\n**Правило человека:** «новых зависимостей не добавлять».\n\n**Решено.** Меню кнопкой до 640 px — `src/components/MenuButton.tsx`; медиазапросы отвергли: шапку рисует и печать.\n\n**Осталось.** Подвал — `src/components/Footer.tsx`, потом снимки на 390 и 1440.";
 
 /** Ход, который идёт сейчас: шаги по одному на такт мока. */
 type Turn = { steps: Array<() => Ev[]>; then?: () => void };
@@ -566,10 +569,37 @@ export function createMock(o: MockOptions = {}) {
           emit(c, [{ t: "hint", text: "Покажи, что изменилось в файлах" }]);
         }
         l.then?.();
+        turnover(c);
       } else if (call) setRow(c, { doing: toolLine({ name: call.tool, kind: call.kind, input: call.input }) });
     }
   };
   const timer = o.live === false ? null : setInterval(tick, 1600);
+
+  /** Модель другого харнеса, как у Host: ждёт тишины — конца хода, ответа, фоновых работ; прежняя модель пишет суть последним ходом, и новая встаёт. */
+  const briefs = new Set<string>();
+  const turnover = (c: string) => {
+    const s = sessions[c];
+    if (!s?.next || s.state !== "idle" || running.get(c)?.size || briefs.has(c)) return;
+    briefs.add(c);
+    setRow(c, { state: "busy", doing: undefined });
+    emit(c, [{ ...peer("@" + machineOf(c), "Разговор продолжит другая модель: напиши ей суть.", now()), tag: { kind: GIST } }]);
+    setTimeout(() => {
+      briefs.delete(c);
+      // ход сути прервали — смена идёт без неё
+      const cut = sessions[c]?.state !== "busy";
+      if (!cut) emit(c, [reply([text(BRIEF)], now(), undefined, s.spec.model), done(now(), 9_000)]);
+      change(c, sessions[c]?.next, cut);
+    }, 1200);
+  };
+  const change = (c: string, to: SessionRow["next"], whole: boolean) => {
+    const s = sessions[c];
+    if (!s) return;
+    // смену сняли, пока писалась суть, — остаётся прежняя модель
+    if (!to) return setRow(c, { state: s.state === "busy" ? "idle" : s.state });
+    const { effort: _effort, ...spec } = s.spec, of = visible(talk(c)).length;
+    setRow(c, { state: s.state === "busy" ? "idle" : s.state, next: undefined, later: undefined, answers: undefined, spec: { ...spec, ...to }, account: pickAccount(machineOf(c) ?? "", to), cache: filled(0.09, 0, windowOf({ ...spec, ...to })) });
+    emit(c, [{ kind: "mark", what: "open", way: "history", was: harnessOf(s.spec.key), harness: harnessOf(to.key), by: MY_ADDR, ...(whole ? { carried: { records: Math.min(of, 40), of } } : {}), at: now() }]);
+  };
 
   /** Снять своё сообщение с очереди: его ещё не взял ход. */
   const cancelQueued = (c: string, uuid: unknown) => {
@@ -761,6 +791,17 @@ export function createMock(o: MockOptions = {}) {
       if ("model" in patch || "key" in patch) {
         const key = String(patch.key ?? s.spec.key ?? CLAUDE), model = String(patch.model ?? s.spec.model ?? "");
         if (!catalogs[key]?.models.some((x) => x.id === model)) throw new Refusal("no_model", `у провайдера ${key} нет модели ${model}`);
+        // как Host: другой харнес — смена «после тишины»; выбрали нынешнюю модель — ждущая снята
+        if (s.next) {
+          setRow(c, { next: undefined });
+          if (key === s.spec.key && model === s.spec.model) return { now: ["key", "model"], later: [] };
+        }
+        if (harnessOf(key) !== harnessOf(s.spec.key)) {
+          const live = isUp(s.state), next = { key, model };
+          if (live) (setRow(c, { next }), turnover(c));
+          else change(c, next, true);
+          return { now: live ? [] : ["key", "model"], later: live ? ["key", "model"] : [] };
+        }
         setRow(c, { account: (key === (s.spec.key ?? CLAUDE) ? s.account : undefined) ?? pickAccount(machineOf(c) ?? "", { key, model }), answers: undefined });
       }
       // как Host: усилие — уровень из каталога модели, параметром; у модели без уровней-параметров (линия Antigravity, ключ без уровней) — отказ
@@ -825,7 +866,13 @@ export function createMock(o: MockOptions = {}) {
       if (f.method === "interrupt") {
         live.delete(c);
         emit(c, [{ kind: "end", stop: "interrupted", at: now() }]);
-        setRow(c, { state: "idle", doing: undefined });
+        setRow(c, { state: "idle", doing: undefined, ask: null });
+        turnover(c);
+        return {};
+      }
+      if (f.method === "taskStop") {
+        emit(c, [{ t: "task", id: String(args[0]), end: "stopped" }]);
+        turnover(c);
         return {};
       }
       // ответы — в форме договора (CALL_REPLY): как их отдаёт движок на машине
@@ -841,7 +888,7 @@ export function createMock(o: MockOptions = {}) {
       // как Host: просьба о перезапуске ждёт конца хода — знак в строке сессии; у свободной новый процесс встаёт сразу, и ждать больше нечего
       if (f.method === "restart") return void setRow(c, { later: sessions[c].state === "busy" ? [...new Set([...(sessions[c].later ?? []), "restart"])] : undefined }), {};
       if (f.method === "mcpToggle") return void (args[1] ? mcpOff.delete(args[0]) : mcpOff.add(args[0])), {};
-      if (f.method === "mcpReconnect" || f.method === "reload" || f.method === "taskStop" || f.method === "tasks") return {};
+      if (f.method === "mcpReconnect" || f.method === "reload" || f.method === "tasks") return {};
       if (f.method === "mcpAuthenticate") return { url: "https://github.com/login/oauth/authorize?client_id=mock&state=" + args[0] } satisfies CallReply<"mcpAuthenticate">;
       if (f.method === "taskOutput") return (String(args[0]).startsWith("big") ? { text: "…\n  ➜  Local:   http://localhost:5173/\n", total: 48_000, truncated: true } : { text: "> dev\n> vite\n\n  VITE v8.3.7  ready in 412 ms\n  ➜  Local:   http://localhost:5173/\n", total: 96, truncated: false }) satisfies CallReply<"taskOutput">;
       if (f.method === "commands") return [{ name: "compact", about: "Сжать контекст" }, { name: "clear", about: "Начать разговор заново" }, { name: "review", about: "Ревью текущих правок", hint: "[что смотреть]" }, { name: "deliver", about: "Довести принятое до конца" }, { name: "design", about: "Дизайн в персоне архитектора" }] satisfies CallReply<"commands">;
@@ -961,7 +1008,7 @@ export function createMock(o: MockOptions = {}) {
       const denied = a === "deny" || a?.action === "deny";
       // отказ человека — в записи результата вызова, как его ставит движок: denied и причина его словами
       if (denied && s.ask.kind !== "question") emit(c, [{ kind: "tool", id: s.ask.id, text: "The user doesn't want to proceed with this tool use.", error: true, denied: true, ...(a?.message ? { why: String(a.message) } : {}), at: now() }]);
-      if (denied || a?.action === "decline" || a?.action === "cancel") setRow(c, { state: "idle", ask: null, unread: [] });
+      if (denied || a?.action === "decline" || a?.action === "cancel") (setRow(c, { state: "idle", ask: null, unread: [] }), turnover(c));
       else {
         startLive(c, s.title ?? "задача");
         setRow(c, { state: "busy", ask: null, doing: "Продолжает после ответа", unread: [] });

@@ -33,6 +33,8 @@ function foldTurn(turn: Row[], tools: Record<string, Tool>, out: Item[]) {
   const lastReply = turn.findLastIndex((r) => r.k === "reply");
   turn.forEach((r, i) => {
     // беда сессии на виду и в фокусе
+    // суть для новой модели стоит после конца хода, а не среди его шагов
+    if (r.k === "sum" && ends.length) return void ends.push(r);
     if (r.k === "ban" || r.k === "sum" || r.k === "task" || (r.k === "sys" && r.tone === "wait") || (r.k === "line" && r.log)) return void shown.push(r);
     if (r.k === "res") return void ends.push(r);
     if (r.k !== "reply") return void hidden.push(r);

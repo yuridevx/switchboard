@@ -1,7 +1,7 @@
 // Вид разговора текстом — тому, кто его продолжит без своей памяти о нём.
 // чьё: дизайн «Смена модели и харнеса» (принят владельцем 22 дек.), секция «При смене переходит суть и последний ход», договор — «Вид разговора»
 import { describe, expect, it } from "vitest";
-import { GIST, ROOM, TalkRecord, transcript, VIEW_BRIEF, VIEW_HEAD, VIEW_TAIL } from "./index.ts";
+import { GIST, gistOf, ROOM, TalkRecord, transcript, VIEW_BRIEF, VIEW_HEAD, VIEW_TAIL } from "./index.ts";
 
 /** Запись разговора T: место, время и позывной — как их ставит ядро Host. */
 const rec = (seq: number, r: Record<string, unknown>): TalkRecord => ({ talk: "t-1", seq, at: seq, session: "site@laptop", ...r }) as TalkRecord;
@@ -160,6 +160,14 @@ describe("вид разговора: сводка и последний ход",
       expect(v.text).toContain("… [сводка обрезана, всего 20000 знаков]");
       if (room > 1200) expect(inner(v.text, VIEW_BRIEF).at(-1)!.endsWith(" КОНЕЦ")).toBe(true);
     }
+  });
+
+  // чьё: вопрос страницы 22 дек. — ответ человеку, пришедшему в ход о сути после отмены смены, шёл новой модели как суть
+  it("ход о сути взял чужое сообщение — это обычный ход: сути в нём нет, слова и ответ идут дословно, просьба Host — нет", () => {
+    const joined = [rec(7, { kind: "in", from: "@laptop", tag: { kind: GIST }, text: "напиши суть" }), asked(8, "Стой, лучше шапку"), said(9, "Шапка готова"), end(10)];
+    expect([gistOf(joined), gistOf(gist(7, "СУТЬ")), gistOf(gist(7, "СУТЬ", "interrupted"))]).toEqual([undefined, "СУТЬ", undefined]);
+    const v = transcript([asked(1, "Меню"), said(2, "Готово"), end(3), ...joined]);
+    expect([v.gist, inner(v.text)]).toEqual([false, [`[${PULT}] Меню`, "[ты] Готово", `[${PULT}] Стой, лучше шапку`, "[ты] Шапка готова"]]);
   });
 });
 
