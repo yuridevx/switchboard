@@ -27,7 +27,7 @@ it("чего ждёт смена, говорит состояние сессии
   page(<Conversation callsign="docs@laptop" />, "/work/docs@laptop");
   await screen.findByRole("group", { name: "Документ сессии" });
   expect(screen.queryByRole("group", { name: "Ждёт смены модели" })).toBeNull();
-  for (const [state, why] of [["starting", "после хода"], ["busy", "после хода"], ["waiting", "после вашего ответа"], ["idle", "меняем"]] as const) {
+  for (const [state, why] of [["starting", "после хода"], ["busy", "после хода"], ["waiting", "после ответа"], ["idle", "меняем"]] as const) {
     await put("docs@laptop", { state, next });
     await waitFor(async () => expect((await wait()).textContent).toMatch(new RegExp(`astra.*${why}`, "i")));
   }

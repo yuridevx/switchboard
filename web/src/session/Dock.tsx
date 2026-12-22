@@ -88,7 +88,7 @@ export function Running({ callsign, view }: { callsign: string; view: View }) {
   );
 }
 
-const WAITS: Partial<Record<SessionRow["state"], string>> = { starting: "после хода", busy: "после хода", waiting: "после вашего ответа" };
+const WAITS: Partial<Record<SessionRow["state"], string>> = { starting: "после хода", busy: "после хода", waiting: "после ответа" };
 /** Смена модели, которая ждёт тишины: на что меняем и чего ждём. «сейчас» снимает фоновые работы и ход, «отменить» выбирает нынешнюю модель. */
 export function Switching({ s, view }: { s: SessionRow; view: View }) {
   const word = useModelWord();
