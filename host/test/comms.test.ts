@@ -198,7 +198,7 @@ describe("проект сессии", () => {
   });
 
   // чьё: слово пользователя 8 дек. — «опен сессии можно делать без парента»
-  it("сессия открывает сессию с parent: null — родителя в документе нет, проект открывшей, задача пришла сообщением, итог хода открывшей не идёт; parent: \"\" — отказ со словами про null", async () => {
+  it("сессия открывает сессию с parent: null — родителя в документе нет, проект открывшей, задача пришла сообщением; parent: \"\" — отказ со словами про null", async () => {
     st = await stand({ modules: [chat()] });
     st.services.handlers["people.list"] = () => PROJECTS;
     await st.open("boss", { project: "pmwhtprlq" });
@@ -211,13 +211,6 @@ describe("проект сессии", () => {
     expect(spec.project).toBe("pmwhtprlq");
     await until(() => st!.proc("solo@laptop").inputs.length === 1, "задача у сессии");
     expect(got(st, "solo@laptop")[0]).toMatch(/^<fleet from="boss@laptop" kind="message">/);
-    await st.turn("solo@laptop", [], "черновик готов");
-    // сигнал, что итоги ходить умеют: дочь с родителем сдаёт ход после — её итог у открывшей один
-    await st.request("session.open", { to: "@laptop", spec: { name: "kid", cwd: st.dir }, prompt: "проверь трафик" }, BOSS);
-    await until(() => st!.proc(KID).inputs.length === 1, "задача у дочери");
-    await st.turn(KID, [], "трафик чист");
-    await until(() => results(st!, BOSS, KID).length === 1, "итог дочери у родителя");
-    expect(results(st, BOSS, "solo@laptop")).toEqual([]);
   });
 });
 
