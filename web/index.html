@@ -18,7 +18,8 @@
   </head>
   <body>
     <div id="root"></div>
-    <!-- Файл сборки страницы не загрузился (после выкладки файлов прежней версии уже нет) — страница один раз перечитывает себя.
+    <!-- Страница перечитывает себя один раз на сборку: не загрузился её главный файл (после выкладки файлов прежней версии уже нет) либо
+         просит сама страница — событием sb:reload (lib/chunk.tsx). Нарисованную страницу сбой файла не перечитывает: решает она.
          Для какой сборки уже перечитывала, помнит вкладка: второй сбой той же сборки нового перечитывания не даёт. Стоит в разметке,
          а не в скрипте сборки: тот мог и не загрузиться. -->
     <script>
@@ -33,9 +34,9 @@
         }
         addEventListener("error", function (e) {
           var url = e.target && (e.target.src || e.target.href);
-          if (typeof url === "string" && url.indexOf(location.origin + "/assets/") === 0) again();
+          if (!document.getElementById("root").childElementCount && typeof url === "string" && url.indexOf(location.origin + "/assets/") === 0) again();
         }, true);
-        addEventListener("vite:preloadError", again);
+        addEventListener("sb:reload", again);
       })();
     </script>
     <script type="module" src="/src/main.tsx"></script>

@@ -1,13 +1,13 @@
 // Инспектор сессии: обзор (документ и сведения), контекст, файлы, точки, журнал.
-import { isUp, CLAUDE, harnessOf, laterWord, machineJournal, peopleList, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
+import { isUp, CLAUDE, harnessOf, laterWord, peopleList, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { act, actSession, api, sayError } from "../api.ts";
+import { act, actSession, sayError } from "../api.ts";
 import type { View } from "../chat/fold.ts";
 import { CTX_FULL, AfterTurn, Failed, personWord, unableProps, useCall, useSessionCall } from "../common.tsx";
-import { journalWord } from "../lib/journal.ts";
+import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
 import { Sortable } from "../lib/Sortable.tsx";
 import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
@@ -153,44 +153,18 @@ function Points({ s }: { s: SessionRow }) {
   );
 }
 
-const PAGE = 60;
-type Line = { t: number; part: string; level: string; msg: string };
-
 /** Журнал машины о сессии: отбор по уровню и виду. */
 function Journal({ s }: { s: SessionRow }) {
   const [level, setLevel] = useState("all");
   const [kind, setKind] = useState("all");
+  const j = useJournal({ to: "@" + machineOfCall(s.callsign), session: s.callsign, limit: 60, ...(level !== "all" ? { level: level as "warn" | "error" } : {}), ...(kind !== "all" ? { kind: kind as "stop" | "refuse" } : {}) });
   return (
     <Stack gap={6} p="md">
       <SegmentedControl size="xs" value={level} onChange={setLevel} data={[{ value: "all", label: "Все" }, { value: "warn", label: "Предупреждения" }, { value: "error", label: "Ошибки" }]} />
       <SegmentedControl size="xs" value={kind} onChange={setKind} data={[{ value: "all", label: "Любые" }, { value: "stop", label: "Остановки" }, { value: "refuse", label: "Отказы" }]} />
-      <JournalLines key={s.callsign} s={s} level={level} kind={kind} />
+      {j.error ? <Failed error={j.error} retry={j.retry} /> : !j.loading && !j.lines.length ? <Text size="sm" className="muted">Строк об этой сессии нет</Text> : <JournalLines lines={j.lines} own />}
+      {j.more && <Button size="xs" variant="subtle" w="fit-content" loading={j.busy} onClick={j.earlier}>Раньше</Button>}
     </Stack>
-  );
-}
-
-function JournalLines({ s, level, kind }: { s: SessionRow; level: string; kind: string }) {
-  const [lines, setLines] = useState<Line[]>([]);
-  const [more, setMore] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const [loading, setLoading] = useState(true);
-  const load = (before?: number) =>
-    api.call(machineJournal, { to: "@" + machineOfCall(s.callsign), session: s.callsign, limit: PAGE, ...(level !== "all" ? { level: level as "warn" | "error" } : {}), ...(kind !== "all" ? { kind: kind as "stop" | "refuse" } : {}), ...(before ? { before } : {}) }).then(
-      (r) => (setLines((l) => (before ? [...l, ...r.lines] : r.lines)), setMore(r.cut), setError(null), setLoading(false)),
-      (e) => (setError(e), setLoading(false)),
-    );
-  useEffect(() => {
-    setLoading(true);
-    void load();
-  }, [s.callsign, level, kind]); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <>
-      {error ? <Failed error={error} retry={() => load()} /> : !loading && !lines.length ? <Text size="sm" className="muted">Строк об этой сессии нет</Text> : null}
-      {lines.map((l, i) => (
-        <Text key={i} size="xs" className="mono" c={l.level === "error" ? "red" : l.level === "warn" ? "orange" : undefined} style={{ overflowWrap: "anywhere" }}>{hhmm(l.t)} {l.part} · {journalWord({ ...l, callsign: undefined })}</Text>
-      ))}
-      {more && <Button size="xs" variant="subtle" w="fit-content" onClick={() => load(lines.at(-1)?.t)}>Раньше</Button>}
-    </>
   );
 }
 

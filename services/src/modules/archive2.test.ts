@@ -48,6 +48,17 @@ describe("архив: ветки и хозяин", () => {
     expect((await s.ask("points.get", { sid: "s1", by: "pult~anya@example.com" }, "klaptop")).ok).toBe(true);
     expect((await s.ask("points.get", { sid: "s1", move: true, by: "pult~yuri@example.com" }, "klaptop")).ok).toBe(true);
   });
+
+  // чьё: тикет pmx6r0757-w690 — прошлое убранной машины остаётся за её владельцем
+  it("машину убрали из флота: в каталоге у её сессий прежний хозяин, и удаляет их он, не будучи админом", async () => {
+    const s = await stand();
+    await save(s, "s1", "p1", { callsign: "site@oleg-mac" }, "kolegm");
+    s.machines.splice(s.machines.findIndex((m) => m.name === "oleg-mac"), 1);
+    s.state.gone = { "oleg-mac": "~oleg@example.com" };
+    expect((await s.ask("points.list", {}, "koleg1")).result).toMatchObject({ sessions: [{ sid: "s1", owner: "~oleg@example.com" }] });
+    expect(await s.ask("points.get", { sid: "s1", move: true, by: "pult~oleg@example.com" }, "kolegm")).toMatchObject({ ok: true });
+    expect(await s.ask("points.delete", { sid: "s1" }, "koleg1")).toMatchObject({ ok: true });
+  });
 });
 
 // Место точки в разговоре флота: по нему сессию архива называют при открытии (session.open, from.talk | from.session) и по нему копия

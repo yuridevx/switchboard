@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { type Frame, ok, type SessionRow } from "@sb/protocol";
 import { type Stand, stand } from "../../test/stand.ts";
-import { placePage } from "./sites/contract.ts";
+import { gitSite, published } from "./sites/contract.ts";
 import { KIT_LINE } from "./sites/sites.ts";
 
 const A = "a".repeat(64), B = "b".repeat(64), C = "c".repeat(64);
@@ -140,13 +140,13 @@ describe("сайты: адрес", () => {
     // комментарии переведены на роль — за сессией сайта нет
     await put(s, { name: "inbox", feedback: "check" });
     expect([await list(CS), await list("check")]).toEqual([[], ["inbox", "report"]]);
-    // сайт документов проекта в остаток не идёт: исполнителя его комментариев сессия не переводит (найдено живой проверкой в коробке)
-    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: "a".repeat(64), size: 14, by: CS });
+    // сайт записей проекта в остаток не идёт: исполнителя его комментариев сессия не переводит (найдено живой проверкой в коробке)
+    await gitSite(s.env, s.fleet, { name: "docs-site", project: "site", repo: "team/roles", folders: ["site", "fleet"], by: CS });
     expect(await list(CS)).toEqual([]);
   });
 
-  // чьё: код — адрес документов проекта ведёт служба документов: выкладка папкой на имя с началом docs- не проходит
-  it("имя docs-… занято документами проекта: sites.put — отказ taken, сайта под именем нет", async () => {
+  // чьё: код — адрес записей проекта ведёт служба памяти: выкладка папкой на имя с началом docs- не проходит
+  it("имя docs-… занято записями проекта: sites.put — отказ taken, сайта под именем нет", async () => {
     const s = await fleet();
     for (const name of ["docs-site", "docs-anything"]) expect(await put(s, { name })).toMatchObject({ ok: false, error: "taken" });
     expect(await s.ask("site.get", { name: "docs-site" })).toMatchObject({ ok: false, error: "no_site" });
@@ -213,16 +213,18 @@ describe("сайты: хозяин", () => {
     expect((await remove(s, "loner@laptop")).result).toEqual({ removed: true });
   });
 
-  it("адрес документов проекта удаляет только админ: сессии проекта и автору страницы — not_owner, страница на месте", async () => {
+  it("адрес записей проекта удаляет только админ: сессии проекта и автору записи — not_owner, адрес на месте", async () => {
     const s = await fleet();
-    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
-    const url = ((await s.ask("site.get", { name: "docs-site" })).result as { url: string }).url;
+    await gitSite(s.env, s.fleet, { name: "docs-site", project: "site", repo: "team/roles", folders: ["site", "fleet"], by: CS });
+    const at = async () => (await published(s.env, s.fleet, "docs-site"))?.url;
+    const url = await at();
+    expect(url).toBeTruthy();
     expect(await remove(s, CS, "docs-site")).toMatchObject({ ok: false, error: "not_owner" });
-    expect((await page(s, url, "/plan.html")).status).toBe(200);
+    expect(await at()).toBe(url);
     expect((await remove(s, "kyura1", "docs-site")).result).toEqual({ removed: true });
   });
 
-  it("база сайта — хозяевам: чужая сессия и участник не-админ в неё не пишут и не читают; сессия проекта, автор страницы документа и админ — да", async () => {
+  it("база сайта — хозяевам: чужая сессия и участник не-админ в неё не пишут и не читают; сессия проекта, автор записи и админ — да", async () => {
     const { s, url } = await owned();
     const db = (as: string, q: string, name = "inbox") => (as.includes("@") ? s.ask("site.db", { name, sql: q }, "klaptop", as) : s.ask("site.db", { name, sql: q }, as));
     for (const as of [ALIEN, "loner@laptop", "kanya1"]) {
@@ -231,8 +233,8 @@ describe("сайты: хозяин", () => {
     }
     await intact(s, url);
     for (const as of [CS, CODER, "kyura1"]) expect([as, (await db(as, "SELECT n FROM votes")).result]).toEqual([as, { rows: [{ n: 1 }] }]);
-    // комментарии к странице документа читает и отвечает на них сессия проекта; чужой — отказ
-    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
+    // комментарии к странице записи читает и отвечает на них сессия проекта; чужой — отказ
+    await gitSite(s.env, s.fleet, { name: "docs-site", project: "site", repo: "team/roles", folders: ["site", "fleet"], by: CS });
     expect((await db(CODER, "SELECT count(*) AS n FROM sb_comments", "docs-site")).result).toEqual({ rows: [{ n: 0 }] });
     expect(await db(ALIEN, "DELETE FROM sb_comments", "docs-site")).toMatchObject({ ok: false, error: "not_owner" });
   });
@@ -327,36 +329,6 @@ describe("сайты: база и панель", () => {
     expect(got[0]!.text).toContain("2. Страница pages/flow.html · Блок «order» · элемент «Шаг»\n   На схеме шага нет.");
   });
 
-  // чьё: слово пользователя 30 нояб. (дизайн «Документ — один файл»: страница документа — его версия, правит её тот, кто её положил)
-  it("комментарий к странице документа уходит автору её версии: две страницы двух авторов — два сообщения; новая версия — новому автору", async () => {
-    const s = await fleet(), got = mail(s);
-    s.state.sessions.push(session(CODER, "site"));
-    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
-    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "dodge.html", hash: B, size: 18, by: CODER });
-    const url = ((await s.ask("site.get", { name: "docs-site" })).result as { url: string }).url;
-    const add = (at: string, text: string) => sql(s, url, "INSERT INTO sb_comments (page, block, el, label, quote, text, at) VALUES (?, '', '0/1', 'Шаг', NULL, ?, 1)", at, text);
-    await add("plan.html", "В плане шаг лишний.");
-    await add("dodge.html", "У уворота нет отката.");
-    expect(await (await page(s, url, "/_sb/submit", {})).json()).toMatchObject({ comments: 2 });
-    expect(got.map((m) => [m.to, m.text.includes("В плане шаг лишний."), m.text.includes("У уворота нет отката.")]).sort()).toEqual([[CODER, false, true], [CS, true, false]].sort());
-    // новую версию плана положил другой автор — комментарий к ней идёт ему
-    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: C, size: 14, by: CODER });
-    await add("plan.html", "Теперь шаг на месте.");
-    await page(s, url, "/_sb/submit", {});
-    expect(got.slice(2)).toMatchObject([{ to: CODER, text: expect.stringContaining("Теперь шаг на месте.") }]);
-  });
-
-  // чьё: факт — CI 4 дек., коробка: два doc.put одного проекта разом, второй падал на «UNIQUE constraint failed: sites.name»
-  it("страницы одного адреса, положенные разом, встают все: адрес у проекта один, ни одна страница не потеряна — и на новом адресе, и на заведённом", async () => {
-    const s = await fleet();
-    const place = (paths: string[]) => Promise.all(paths.map((path) => placePage(s.env, s.fleet, { name: "docs-site", project: "site", path, hash: A, size: 14, by: CS })));
-    const listed = async () => Object.keys((await (await s.env.FILES.get(`sites/${new URL(((await s.ask("site.get", { name: "docs-site" })).result as { url: string }).url).hostname.slice(0, -TAIL.length)}.json`))!.json<{ files: object }>()).files).sort();
-    await place(["a.html", "b.html", "c.html", "d.html"]);
-    expect(await listed()).toEqual(["a.html", "b.html", "c.html", "d.html"]);
-    await place(["e.html", "f.html", "g.html", "h.html"]);
-    expect(await listed()).toEqual(["a.html", "b.html", "c.html", "d.html", "e.html", "f.html", "g.html", "h.html"]);
-  });
-
   // чьё: слово пользователя 2 дек. — жёлтая метка «прочитал» и клавиша A в документах сняты; 3 дек. — «Да» секции «Жёлтого на
   // страницах нет»: у сайта метки выключены, пока автор не включил их по просьбе человека
   it("метки «просмотрено» выключены, пока их не попросили: сайт, выложенный без слова о метках, — marks: false; с marks: true — включены; страница документа их не несёт, и адрес, заведённый с метками, теряет их со следующей версией страницы", async () => {
@@ -367,15 +339,13 @@ describe("сайты: база и панель", () => {
       const url = ((await s.ask("site.get", { name })).result as { url: string }).url;
       return JSON.parse((await (await withKit.http(new URL("/_sb/kit.js", url).href)).text()).split("\n")[0]!.replace(/^window\.sbSite=|;$/g, "")) as { marks: boolean; comments: boolean };
     };
-    await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
+    await gitSite(s.env, s.fleet, { name: "docs-site", project: "site", repo: "team/roles", folders: ["site", "fleet"], by: CS });
     expect(await about("docs-site")).toMatchObject({ marks: false, comments: true });
     await put(s);
     expect(await about("inbox")).toMatchObject({ marks: false, comments: true });
-    // сайт, которому метки включили, держит их; страница документа, положенная на тот же адрес, снимает
+    // сайт, которому метки включили, держит их
     await put(s, { marks: true });
     expect(await about("inbox")).toMatchObject({ marks: true });
-    await placePage(s.env, s.fleet, { name: "inbox", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
-    expect(await about("inbox")).toMatchObject({ marks: false });
   });
 
   // чьё: код — сайт по имени нужен пульту: адрес страниц документов и сессия, которая их ведёт

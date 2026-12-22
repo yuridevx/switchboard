@@ -35,11 +35,13 @@ export function waitsYou(p: Picture): boolean {
   return Object.values(p.sessions).some((s) => (asks(s, me) && p.machines[machineOfCall(s.callsign)]?.online !== false) || (s.state !== "failed" && s.unread?.includes(me)));
 }
 
+/** Открыл сессию сам этот человек — с любого своего устройства. */
+export const openedBy = (me: You, s: SessionRow): boolean => s.by === me.addr || s.by.endsWith(me.person);
 /** Моя ли сессия: открыл я или сессия, которую открыл я. */
 export function isMine(p: Picture, s: SessionRow, seen = new Set<string>()): boolean {
   const me = p.you;
   if (!me) return false;
-  if (s.by === me.addr || s.by === me.person || s.by.endsWith(me.person)) return true;
+  if (openedBy(me, s)) return true;
   if (seen.has(s.callsign)) return false;
   seen.add(s.callsign);
   const parent = p.sessions[s.by];

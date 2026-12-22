@@ -51,6 +51,8 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     /** строки сессий флота в картине */
     sessions: [] as SessionRow[],
     admins: ["~yuri@example.com"],
+    /** убранные из флота машины: имя → владелец */
+    gone: {} as Record<string, string>,
     /** проекты флота в записях объекта флота */
     projects: [] as Project[],
     /** ответ объекта флота на запрос; по умолчанию — эхо имени */
@@ -112,6 +114,7 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       return null;
     },
     machines: async () => machines,
+    owners: async () => ({ ...state.gone, ...Object.fromEntries(machines.map((m) => [m.name, m.owner])) }),
     sessions: async () => state.sessions,
     projects: async () => state.projects,
     admins: async () => state.admins,

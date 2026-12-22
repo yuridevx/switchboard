@@ -1,4 +1,4 @@
-// Снимки экранов страницы на моке флота: 1440 и 390, светлая и тёмная тема. node shots/run.mjs [часть имени]
+// Снимки экранов страницы на моке флота: 1440 и 390, светлая и тёмная тема. node shots/run.mjs [часть имени, ещё одна]
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ import { build, preview } from "vite";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const web = path.join(here, "..");
 const out = path.join(here, "out");
-const only = process.argv[2] ?? "";
+const only = (process.argv[2] ?? "").split(",");
 fs.mkdirSync(out, { recursive: true });
 
 // порт и папка сборки — из окружения: два прогона рядом не мешают друг другу (SHOTS_PORT, SHOTS_DIST)
@@ -21,6 +21,8 @@ const base = `http://localhost:${port}/?still`;
 const click = (text) => async (p) => void (await p.getByText(text, { exact: true }).first().click());
 /** Вкладка панели сессии: панель после загрузки закрыта — её открывает кнопка ряда под полем ввода. */
 const tab = (text) => async (p) => { await p.getByRole("button", { name: "Инспектор" }).first().click(); await p.getByText(text, { exact: true }).first().click(); };
+/** Большой экран: часть кнопок есть только на нём или только на телефоне. */
+const wide = (p) => p.viewportSize().width > 1000;
 const key = (k) => async (p) => void (await p.keyboard.press(k));
 
 /** Разговор site@laptop в архиве после запросов флоту: на широком экране раскрыта его последняя точка. */
@@ -28,18 +30,16 @@ const archiveAfter = (frames) => async (p) => {
   await p.evaluate(async (fs) => { for (const [i, f] of fs.entries()) await window.__mock.transport.call({ id: "shot" + i, ...f }); }, frames);
   await p.evaluate(() => void (location.hash = "#/archive/talk-site@laptop"));
   await p.locator(".pane-head").getByText("site@laptop").first().waitFor();
-  await p.locator(".insp .timeline .pt").first().click({ timeout: 1500 }).catch(() => {});
+  if (wide(p)) await p.locator(".insp .timeline .pt").first().click();
 };
 
 /** имя, путь, действия после загрузки, только широкий или только узкий */
 const SHOTS = [
-  ["inbox", "/inbox"],
-  ["inbox-question", "/inbox/site-tests@laptop"],
-  ["inbox-done", "/inbox/docs@laptop"],
+  ["session-question", "/work/site-tests@laptop"],
   ["work", "/work"],
   ["work-session", "/work/site@laptop"],
   ["work-board", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Доска", { exact: true }).click(); await p.keyboard.press("Escape"); }, "wide"],
-  ["work-view", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Список", { exact: true }).click({ timeout: 1500 }).catch(() => {}); await p.getByText("По машинам", { exact: true }).click(); }],
+  ["work-view", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); if (wide(p)) await p.getByText("Список", { exact: true }).click(); await p.getByText("По машинам", { exact: true }).click(); }],
   ["work-tree", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("По проектам", { exact: true }).click(); await p.keyboard.press("Escape"); await p.getByLabel("Фильтр списка").click(); await p.getByRole("menuitem", { name: "Все" }).click(); }],
   ["work-search", "/work", async (p) => { await p.getByRole("button", { name: "Поиск сессии" }).first().click(); await p.getByLabel("Поиск сессии").first().fill("e"); }],
   ["work-board-search", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Доска", { exact: true }).click(); await p.keyboard.press("Escape"); await p.getByRole("button", { name: "Поиск сессии" }).first().click(); await p.getByLabel("Поиск сессии").first().fill("e"); }, "wide"],
@@ -47,8 +47,7 @@ const SHOTS = [
   ["session-plan", "/work/api@server"],
   ["session-form", "/work/forms@anya-pc"],
   ["session-failed", "/work/hotfix@laptop"],
-  ["session-tool-open", "/work/docs@laptop", async (p) => void (await p.locator("button.tool").first().click().catch(() => {}))],
-  ["session-head-parts", "/work/site@laptop", async (p) => { await p.getByLabel("Ещё").first().click(); await p.getByText("Шапка", { exact: true }).hover(); await p.getByRole("menuitem", { name: "Машина" }).click(); }, "wide"],
+  ["session-tool-open", "/work/docs@laptop", async (p) => void (await p.locator("button.tool").first().click())],
   ["session-name", "/work/site@laptop", async (p) => void (await p.getByTitle("Назвать сессию").first().click()), "wide"],
   ["session-inspector-context", "/work/site@laptop", tab("Контекст"), "wide"],
   ["session-inspector-points", "/work/site@laptop", tab("Точки"), "wide"],
@@ -56,15 +55,14 @@ const SHOTS = [
   ["session-sheet", "/work/site@laptop", async (p) => void (await p.getByLabel("Инспектор").first().click()), "narrow"],
   ["session-offline", "/work/crawler@base2"],
   ["session-queued", "/work/site@laptop", async (p) => { const box = p.getByLabel("Сообщение сессии"); await box.fill("И подвал тоже проверь на 390"); await box.press("Enter"); }],
-  ["session-focus", "/work/site@laptop", async (p) => { await p.getByLabel("Ещё").first().click(); await p.getByText("Фокус: только итоги ходов").click(); }, "wide"],
-  ["session-background", "/work/ingest@server", async (p) => void (await p.getByText("Вывод", { exact: true }).first().click())],
+  ["session-focus", "/work/site@laptop", async (p) => void (await p.getByLabel("Фокус").first().click()), "wide"],
+  ["session-background", "/work/ingest@server", async (p) => void (await p.locator(".runs .run-main").first().click())],
   ["session-unable", "/work/coders-3@server", tab("Контекст"), "wide"],
-  ["session-inspector-files", "/work/site@laptop", tab("Файлы"), "wide"],
   ["session-inspector-log", "/work/hotfix@laptop", click("Почему"), "wide"],
   ["session-deny", "/work/deploy@server", async (p) => void (await p.locator(".askcard:not(.inline)").getByText("Отклонить", { exact: true }).click())],
   ["session-denied", "/work/deploy@server", async (p) => { const card = p.locator(".askcard:not(.inline)"); await card.getByText("Отклонить", { exact: true }).click(); await card.getByPlaceholder("Почему нельзя").fill("не трогай dist"); await card.getByText("Отклонить", { exact: true }).click(); await p.locator("button.tool").last().click(); await p.getByText("Отклонено: не трогай dist").first().waitFor({ timeout: 20_000 }); }],
   ["session-commands", "/work/docs@laptop", async (p) => void (await p.getByLabel("Сообщение сессии").fill("/"))],
-  ["inbox-answered", "/inbox/site-tests@laptop", async (p) => void (await p.locator(".askcard:not(.inline)").getByText("release/2.4", { exact: true }).click())],
+  ["session-answered", "/work/site-tests@laptop", async (p) => void (await p.locator(".askcard:not(.inline)").getByText("release/2.4", { exact: true }).click())],
   ["machine-offline", "/machine/base2"],
   ["machine-online", "/machine/server"],
   ["fleet-releases-confirm", "/fleet/releases", async (p) => { await p.getByText("Сборки", { exact: true }).click(); await p.getByText("Откатить флот сюда").first().click(); }],
@@ -75,8 +73,8 @@ const SHOTS = [
   ["settings-passes-confirm", "/settings/passes", async (p) => void (await p.getByRole("button", { name: "Отозвать" }).nth(1).click())],
   ["archive-live", "/work", archiveAfter([])],
   ["new-session", "/work", key("n")],
-  ["palette", "/inbox", async (p) => { await p.keyboard.press("Control+k"); await p.keyboard.type("site"); }, "wide"],
-  ["keys", "/inbox", key("Shift+?"), "wide"],
+  ["palette", "/work", async (p) => { await p.keyboard.press("Control+k"); await p.keyboard.type("site"); }, "wide"],
+  ["keys", "/keys", undefined, "wide"],
   // сессия остановлена, но стоит на машине: «идёт» нет, путь в разговор и откат остались
   ["archive-stopped", "/work", archiveAfter([{ type: "session.stop", to: "site@laptop" }])],
   // сессия убрана, позывной заняла другая: запись архива не её — действий живой сессии нет
@@ -94,7 +92,7 @@ const SHOTS = [
   ["fleet-plan", "/fleet/plan"],
   ["fleet-plan-month", "/fleet/plan", async (p) => void (await p.getByRole("radio", { name: "5 недель" }).click())],
   ["fleet-plan-step", "/fleet/plan", async (p) => { await p.getByRole("radio", { name: "5 недель" }).click(); await p.locator('[data-mark="5x"]').first().click(); }],
-  ["fleet-login", "/fleet/accounts", async (p) => { await p.getByRole("button", { name: "Войти", exact: true }).first().click(); await p.getByText("Получить ссылку входа").click(); }, "wide"],
+  ["fleet-account-new", "/fleet/accounts", async (p) => { await p.getByLabel("Добавить аккаунт", { exact: true }).click(); await p.getByLabel("Почта аккаунта").fill("a@example.com"); }, "wide"],
   ["fleet-profiles", "/fleet/profiles"],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
   ["workshop", "/workshop/arena"],
@@ -112,13 +110,13 @@ const SHOTS = [
   ["settings-alerts", "/settings/alerts"],
   ["settings-proxy", "/settings/proxy"],
   ["settings-github", "/settings/github"],
-  ["more", "/inbox", click("Ещё"), "narrow"],
+  ["more", "/work", click("Ещё"), "narrow"],
   // экраны второй волны: фильтры и проекты «Работы», аккаунты и ключи, профили, архив, настройки, согласие
   ["work-filters", "/work", async (p) => { await p.getByLabel("Фильтр списка").click(); await p.getByText("Свои фильтры…").click(); await p.getByText("Новый фильтр").click(); }],
   ["work-project-menu", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Список", { exact: true }).click(); await p.keyboard.press("Escape"); await p.getByLabel("Действия с проектом Сайт").click({ force: true }); }, "wide"],
-  ["fleet-key-form", "/fleet/accounts", async (p) => { await p.getByLabel("Действия: ключ orca-glm").click(); await p.getByText("Изменить", { exact: true }).click(); }],
-  ["fleet-key-remove", "/fleet/accounts", async (p) => { await p.getByLabel("Действия: ключ meta-muse").click(); await p.getByText("Удалить…").click(); }, "wide"],
-  ["fleet-profiles-settings", "/fleet/profiles", async (p) => { await p.getByText("Веб", { exact: true }).click(); await p.getByText("Эксплуатация", { exact: true }).click(); await p.getByRole("button", { name: "Что в наборе" }).click({ timeout: 1500 }).catch(() => {}); await p.getByRole("tab", { name: "Настройки" }).click(); }],
+  ["fleet-key-form", "/fleet/providers", async (p) => { await p.getByLabel("Действия: провайдер orca", { exact: true }).click(); await p.getByText("Изменить", { exact: true }).click(); }],
+  ["fleet-key-remove", "/fleet/providers", async (p) => { await p.getByLabel("Действия: провайдер meta-muse").click(); await p.getByText("Удалить…").click(); }, "wide"],
+  ["fleet-profiles-settings", "/fleet/profiles", async (p) => { await p.getByText("Веб", { exact: true }).click(); await p.getByText("Эксплуатация", { exact: true }).click(); if (!wide(p)) await p.getByRole("button", { name: "Что в наборе" }).click(); await p.getByRole("tab", { name: "Настройки" }).click(); }],
   ["fleet-profiles-files", "/fleet/profiles", async (p) => void (await p.getByRole("tab", { name: "Файлы" }).click()), "wide"],
   ["fleet-profiles-repos", "/fleet/profiles", click("Репозитории")],
   ["fleet-machine-invite", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("tower"); await p.getByText("Выдать приглашение").click(); }, "wide"],
@@ -138,7 +136,7 @@ const SHOTS = [
   ["settings-device", "/settings/device"],
   ["consent", "path:/consent?still&client_id=https://claude.ai/oauth/client.json&redirect_uri=https://claude.ai/api/mcp/auth_callback&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&state=s1"],
   ["consent-refused", "path:/consent?still&client_id=https://claude.ai/oauth/client.json&redirect_uri=javascript:alert(document.domain)&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&state=s1"],
-].filter(([name]) => name.includes(only));
+].filter(([name]) => only.some((x) => name.includes(x)));
 
 // на Windows системный Chrome на свежем профиле делает неудачный вход в систему: там — оболочка Chromium без окна, как в живых проверках
 const browser = await chromium.launch({ channel: process.platform === "win32" ? undefined : "chrome" });
@@ -155,6 +153,8 @@ for (const [w, h, size] of [[1440, 900, "wide"], [390, 844, "narrow"]]) {
       page.on("console", (m) => m.type() === "error" && !/favicon|fonts\.g/.test(m.text()) && problems.push(`${name} ${w} ${scheme}: console: ${m.text().slice(0, 200)}`));
       await page.goto(route.startsWith("path:") ? `http://localhost:${port}${route.slice(5)}` : `${base}#${route}`);
       await page.waitForTimeout(900);
+      // такого адреса у страницы больше нет — она уводит на «Работу», и снимок был бы не тот, что назван
+      if (route.startsWith("/") && !new URL(page.url()).hash.startsWith("#" + route)) problems.push(`${name} ${w} ${scheme}: страница ушла с ${route}`);
       try {
         if (act) await act(page);
       } catch (e) {

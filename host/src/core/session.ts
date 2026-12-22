@@ -1016,8 +1016,13 @@ export class Session {
   /** История разговора, переведённого с другого харнеса, — вложением в очередь ввода: своей памяти о нём у нового харнеса нет, она уйдёт
    *  с первым сообщением. Прежняя история, которую ход не взял, снимается: новая её включает. */
   remember(history: string, uuid?: string): void {
-    this.drop([...this.waiting].flatMap(([id, w]) => (w.opts?.attach === HISTORY ? [id] : [])));
+    this.unremember();
     this.input(history, { attach: HISTORY, ...(uuid ? { uuid } : {}) });
+  }
+
+  /** История, которую ход ещё не взял, снята с очереди. */
+  private unremember(): void {
+    this.drop([...this.waiting].flatMap(([id, w]) => (w.opts?.attach === HISTORY ? [id] : [])));
   }
 
   /** Строка ввода с сообщением уходит держателю: отметка «отдаётся» — запуск держателя и номер строки — в базу до отправки.
@@ -1070,6 +1075,8 @@ export class Session {
     if (method !== "compact" && method !== "clear") return this.run ? able(() => this.run!.wire.act(method, args)) : Promise.reject(new Error("процесс сессии не запущен"));
     const barred = this.run?.wire.barred?.(method);
     if (barred) throw unable(barred);
+    // очистка — и о прошлом, которое ждёт первого сообщения. Снимается в миг просьбы: сообщение, пришедшее, пока харнес очищает, унесло бы его
+    if (method === "clear") this.unremember();
     // слова приказа — в запись разговора; харнесу идёт сам приказ (Input.order)
     this.input(`/${method}`, { order: method, priority: whenOf(args[0], method === "compact" ? "next" : "now") });
     return method === "compact" ? formed(method, {}) : undefined;

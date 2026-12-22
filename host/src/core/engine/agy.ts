@@ -4,7 +4,7 @@
 // Вызовы модели agy шлёт посреднику машины: адрес с номером сессии в пути — своих заголовков сессии у agy нет; вход у сессий agy общий
 // (запись-заглушка входа в общей папке данных), его секрет даёт посредник.
 // Точки хода модулей agy даёт своими хуками-командами (config/hooks.json в папке данных): команда шлёт событие в дверь событий — её держит
-// этот движок на 127.0.0.1, — здесь оно становится точкой: PreInvocation — fresh и turn, PreToolUse — before, PostToolUse — after,
+// этот движок на 127.0.0.1, — здесь оно становится точкой: PreToolUse — before, PostToolUse — after,
 // Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
 // Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; форму сервера
@@ -331,9 +331,23 @@ export function agyEngine(a: AgyOpts): Engine {
       };
       /** куски вложений, которые не влезли в prompt: их берёт хук начала хода; ход прерван раньше него — следующего хода */
       let attached: string[] = [];
-      /** точка fresh в этом процессе уже названа */
-      let begun = false;
 
+      /** Вызовы модели этого процесса: номер первого шага каждого — из хука PreInvocation; шаг, чей ответ пишется сейчас, и его вызов. Оборванный вызов
+       *  agy повторяет сам: ответ идёт заново новым шагом того же вызова, хука перед ним нет (запись настоящей программы, 1.6.1). */
+      const calls: number[] = [];
+      let writing: { step: number; call: number; anew?: boolean } | undefined;
+      const chunk = (t: "text" | "think", text: string, id: unknown): Live[] => {
+        if (!text) return [];
+        const step = Number(/\d+$/.exec(String(id ?? ""))?.[0]), call = calls.findLast((n) => n <= step), live: Live[] = [];
+        if (call !== undefined && writing?.step !== step) {
+          const anew = writing?.call === call && !reply.empty;
+          if (anew) live.push(...reply.again());
+          writing = { step, call, anew };
+        }
+        // слова второго шага agy отделяет от первых переводом строки
+        if (t === "text" && writing?.anew) (text = text.trimStart()), (writing.anew = false);
+        return [...live, ...reply.chunk(t, text)];
+      };
       /** Вызов инструмента закрывает запись ответа: части до него и сам вызов. Итог инструмента — своя запись. Вызовы без итога, взятые у
        *  прежнего Host, он уже записал: вопрос о разрешении, на который не ответили, приходит новому Host снова и называет такой вызов */
       const called = new Set<string>(kept.running.map(([id]) => id));
@@ -443,8 +457,8 @@ export function agyEngine(a: AgyOpts): Engine {
           // команды, которые agy объявил, и занятость окна — память движка для действий «команды» и «занятость контекста»
           if (u.sessionUpdate === "available_commands_update") commands = ((u.availableCommands ?? []) as Array<{ name?: unknown; description?: unknown }>).flatMap((c) => (typeof c.name === "string" ? [{ name: c.name, ...(typeof c.description === "string" && c.description ? { about: c.description } : {}) }] : []));
           else if (u.sessionUpdate === "usage_update" && typeof u.used === "number" && typeof u.size === "number") filled = { used: u.used, size: u.size };
-          else if (u.sessionUpdate === "agent_message_chunk") conn.emit({ live: reply.chunk("text", String(u.content?.text ?? "")) });
-          else if (u.sessionUpdate === "agent_thought_chunk") conn.emit({ live: reply.chunk("think", String(u.content?.text ?? "")) });
+          else if (u.sessionUpdate === "agent_message_chunk") conn.emit({ live: chunk("text", String(u.content?.text ?? ""), u.messageId) });
+          else if (u.sessionUpdate === "agent_thought_chunk") conn.emit({ live: chunk("think", String(u.content?.text ?? ""), u.messageId) });
           else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update") {
             const live: Live[] = [], records = tool(u, live);
             conn.emit({ records, live, moved: true, ...(reply.said ? { answered: true } : {}) });
@@ -509,7 +523,7 @@ export function agyEngine(a: AgyOpts): Engine {
 
       /** Разговор начинается заново в том же процессе: прежний закрыт, новый открыт с теми же серверами и моделью (проба 16 дек. 2026,
        *  agy 1.5.31: session/close + session/new дают новый номер, прежний — «Session not found»). Ядро узнаёт шагом conversation + cleared;
-       *  точка fresh у нового разговора называется снова. Не вышло — приказ взят, причина в журнале: разговор прежний. */
+       *  Не вышло — приказ взят, причина в журнале: разговор прежний. */
       async function clear(m: Input): Promise<void> {
         const failed = (why: string) => ({ level: "error" as const, msg: "agy.clear", why });
         try {
@@ -528,8 +542,7 @@ export function agyEngine(a: AgyOpts): Engine {
           return wire.close();
         }
         // новый разговор открыт: ядро узнаёт о нём сразу — отказ смены модели его не отменяет
-        begun = false;
-        reply.last = "";
+        reply.start();
         // прежний разговор закрыт: итог его фоновых работ больше никто не пришлёт
         const gone: Live[] = [...bg].map((id) => ({ t: "task", id, end: "gone" }));
         bg.clear(), running.clear(), (attached = []);
@@ -664,8 +677,8 @@ export function agyEngine(a: AgyOpts): Engine {
           const system = (texts: string[]) => texts.flatMap((t) => pieces(t, SYSTEM_BYTES)).map((text) => ({ systemMessage: { systemMessage: text } }));
           const added = (texts: string[]) => (texts.length ? { injectSteps: system(texts) } : {});
           if (name === "PreInvocation") {
-            // точки — на начале хода: у его первого обращения к модели номер обращения 0 (опыт 2 дек., agy 1.5.21), у обращений после
-            // инструментов — больше. Первое начало хода у этого запуска — fresh (как у Claude Code: и после подмены Host тоже), затем turn
+            if (typeof event.initialNumSteps === "number") calls.push(event.initialNumSteps), calls.splice(0, calls.length - 2);
+            // у первого обращения хода к модели номер обращения 0 (опыт 2 дек., agy 1.5.21), у обращений после инструментов — больше
             if (Number(event.invocationNum ?? 0) > 0) {
               // модель снова работает в этом ходе (кончилась фоновая задача): это уже не хвост
               if (tail) (tail = false), conn.emit(remember({ tail }));
@@ -683,14 +696,11 @@ export function agyEngine(a: AgyOpts): Engine {
               sent(() => conn.emit({ taken }));
               return { injectSteps };
             }
-            const first = !begun;
-            begun = true;
-            const texts = [...(first ? ((await p.fresh?.()) ?? []) : []), ...((await p.turn?.()) ?? [])];
-            if (!attached.length) return added(texts);
+            if (!attached.length) return {};
             const taken = attached.length;
             // запрос оборван до отправки ответа — вложения остаются ждать
             sent(() => void attached.splice(0, taken));
-            return { injectSteps: [...system(texts), ...[...attached, ASKED].map((userMessage) => ({ userMessage }))] };
+            return { injectSteps: [...attached, ASKED].map((userMessage) => ({ userMessage })) };
           }
           if (name === "PreToolUse") {
             const c = call();

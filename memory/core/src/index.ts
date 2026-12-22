@@ -2,8 +2,9 @@
 export { head, parse, fixed, sectionText, words, type Head, type Section, type MemoryRecord } from "./record.ts";
 export { index, memoryMessage, memoryChanged, type Entry, type Memory } from "./message.ts";
 export { FLEET, home, layout, type Place } from "./layout.ts";
-export { check, queueMax, type Write, type Word, type Verdict, type Refusal, type Mark, type Note } from "./check.ts";
+export { check, QUEUE_DAYS, queueMax, type Write, type Word, type Verdict, type Refusal, type Mark, type Note } from "./check.ts";
 export { page, type Page, type PagePart } from "./page.ts";
 export { SERVICE, TEXT_MAX } from "./notes.ts";
 export { siteNotes } from "./site.ts";
 export { say } from "./word.ts";
+export { LINE_MAX } from "./notes.ts";
