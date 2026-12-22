@@ -58,6 +58,16 @@ export const HOUSES: House[] = [
     seats: [{ name: "brand-lead", title: "Ведущая: темы и черновики", unread: true, result: "Пять черновиков ждут слова. Первый — про то, как мы убрали 40 % кода и ничего не сломали: в нём есть число и история." }, { name: "brand-research", title: "Поиск: случаи из истории", result: "Нашла четыре случая с числами. Самый сильный — сбой, который заметила сессия, а не человек." }, { name: "brand-photo", title: "Обложки" }], crowd: [["brand-memcheck", 2]] },
   { id: "reports", name: "Отчёты", machine: "win-1", cwd: "D:/reports", quiet: 8,
     seats: [{ name: "reports-month", title: "Отчёт за месяц", ask: { kind: "permission", text: "Удалить папку с черновиками прошлого месяца", tool: "Bash", input: { command: "rm -r drafts/2026-11" } } }, { name: "reports-tax", title: "Сверка счетов", busy: true, now: "сверяю 214 счетов с выпиской" }], crowd: [["reports-scan", 6]] },
+  // большой живой проект: 88 сессий, работают 16 — размер, на котором список обязан читаться
+  { id: "stock", name: "Склад", machine: "hz-2", cwd: "~/stock", quiet: 6,
+    seats: [
+      ...([["own-dock", "Хозяин: приёмка", "сводит правку в общую ветку"], ["own-dock-pair", "Паллеты без метки", "ждёт конца прогона"], ["own-dock-scan", "Сканер читает дважды", "читает журнал смены"], ["own-pick", "Хозяин: сборка заказа", "сверяет путь с картой зала"], ["own-pick-pair", "Лишний круг по залу", "пишет сторожа"], ["own-pack", "Хозяин: упаковка", "мерит коробки по 300 заказам"], ["own-pack-pair", "Коробка не по размеру", "второй прогон"], ["own-ship", "Хозяин: отгрузка", "ждёт расписания машин"], ["own-ship-pair", "Опоздавшая машина", "правит окно приёма"], ["judge-dock", "Судья: приёмка", "смотрит 40 случаев"], ["judge-pick", "Судья: сборка", "смотрит 25 случаев"], ["judge-pack", "Судья: упаковка", "пересчитывает число"], ["test-night", "Испытатель: ночь", "прогон 3 из 5"], ["arch", "Архитектор", "делит модуль остатков"], ["arch-plan", "План деления остатков", "пишет куски"], ["data", "Остатки: сверка", "61 полка из 90"]] as const).map(([name, title, now]): Seat => ({ name: `stock-${name}`, title, now, busy: true })),
+      { name: "stock-duty", title: "Дежурная", now: "смена сдана" }, { name: "stock-own-return", title: "Хозяин: возвраты" }, { name: "stock-lead", title: "Ведущая", unread: true, result: "Приёмка быстрее на треть: 41 паллета в час против 31. Держится вторые сутки." },
+      ...["Критик", "Совет: первый", "Совет: второй", "Оператор", "Оператор ночи", "Дизайн процесса", "Разговор"].map((title, i): Seat => ({ name: `stock-${["critic", "sage", "elder", "operator", "nightshift", "design", "talk"][i]}`, title })),
+    ], crowd: [["stock-own-wing", 22], ["stock-job", 18], ["stock-judge-old", 11], ["stock-delo", 11]],
+    boards: [
+      { name: "human", title: "Ждёт вас", owner: "human", tickets: [{ title: "Закрывать ли приёмку на обед", age: 6 }] },
+      { name: "work", title: "Дела", owner: "stock-lead", tickets: [{ title: "Возврат висит без места двое суток", age: 26, holder: "stock-own-return" }, { title: "Смена не видит срочный заказ", age: 11, holder: "stock-duty" }, { title: "Метка печатается на пустой полке", age: 8, holder: "stock-duty" }, { title: "Лишний круг по залу", age: 4, holder: "stock-own-pick-pair" }, { title: "Полка 14 пропадает из карты", age: 16 }] }], numbers: [] },
   { id: "phone", name: "Телефония", machine: "hz-2", cwd: "~/phone", quiet: 200, asleep: true, seats: [{ name: "phone-root", title: "Корневая: разговор с владельцем", off: true }], crowd: [["phone-line", 9]] },
   { id: "infra", name: "Инфраструктура", machine: "hz-1", cwd: "~/infra", quiet: 1,
     seats: [{ name: "infra-watch", title: "Дежурная: серверы и сроки", busy: true, now: "переношу резервные копии, 61 из 90 ГБ" }, { name: "infra-certs", title: "Сертификаты", result: "Продлила три сертификата. Ближайший срок — 14 марта." }] },
@@ -71,8 +81,20 @@ export const MODELS: Record<string, unknown[]> = {
 };
 
 type Call = [kind: "read" | "edit" | "search" | "command" | "agent" | "other", what: string, result?: string, error?: true];
-export type Beat = { me?: string; from?: [string, string, Kind]; calls?: Call[]; said?: [string, string]; text?: string; live?: true };
+const mockup = (card: string, w: number, h: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="sans-serif"><rect width="100%" height="100%" fill="#f3efe6"/><rect x="40" y="40" width="${w - 80}" height="${h - 80}" rx="18" fill="#fff"/><text x="72" y="98" font-size="26" font-weight="600" fill="#2b2620">Быстрый заказ</text><rect x="72" y="130" width="${w - 144}" height="86" rx="10" fill="#efe7d8"/><text x="96" y="182" font-size="21" fill="#2b2620">${card}</text><rect x="72" y="${h - 134}" width="${w - 144}" height="60" rx="30" fill="#c4512d"/><text x="${w / 2}" y="${h - 96}" font-size="21" fill="#fff" text-anchor="middle">Заказать за 1 240 ₽</text></svg>`;
+/** Содержимое хранилища мока: имя файла — его текст. */
+export const STORE: Record<string, string> = {
+  "снимок.svg": mockup("Карта не привязана", 640, 400), "one-card.svg": mockup("Карта •• 4417", 860, 520),
+  "замер.csv": "вариант;нажатий;секунд\nсейчас;6;41\nбыстрый заказ;2;9\n",
+  "разбор.html": "<!doctype html><meta charset=utf-8><style>body{font:16px sans-serif;margin:32px}td{padding:6px 18px 6px 0}</style><h1>Где бросают заказ</h1><table><tr><td>Адрес<td>18 %<tr><td>Карта<td>11 %<tr><td>Подтверждение<td>4 %</table>",
+};
+export type Beat = { me?: string; from?: [string, string, Kind]; calls?: Call[]; said?: [string, string]; text?: string; live?: true; /** файлы слова человека; картинка, которую сессия посмотрела; отправленное человеку */ files?: string[]; looked?: string; sent?: Array<{ title: string; file?: string; site?: string }> };
 export const TALKS: Record<string, Beat[]> = {
+  "shop-design": [
+    { me: "Вот так сейчас выглядит, когда карты нет. Сделай заказ в два нажатия", files: ["снимок.svg"] },
+    { looked: "снимок.svg", calls: [["read", "src/order/quick.tsx"]], sent: [{ title: "Одна карта", file: "one-card.svg" }, { title: "Где бросают заказ", file: "разбор.html" }, { title: "Замер до и после", file: "замер.csv" }, { title: "Прототип: быстрый заказ", site: "https://quick-order.example.com/" }],
+      text: "Прототип готов: заказ в два нажатия вместо шести.\n\n```mermaid\nflowchart LR\n  A[Корзина] --> B{Карта есть?}\n  B -- да --> C[Заказать]\n  B -- нет --> D[Добавить карту] --> C\n```\n\nКогда карты нет, кнопка ведёт к ней и возвращает обратно с тем же заказом." },
+  ],
   "shop-lead": [
     { me: "Что с релизом?" },
     { calls: [["read", "docs/release.md"], ["read", "docs/migrations.md"], ["command", "Состояние стенда"]], text: "На стенде версия 4.2 без оплаты: ждёт приёмки возвратов. Сессия приёмки уже считает." },

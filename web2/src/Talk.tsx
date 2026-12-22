@@ -1,7 +1,8 @@
 // Разговор: слово → работа одной строкой → ответ. Работа раскрывается; ответ читается как текст, а не как лента событий.
 import { answer, type Ask, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, GEMINI, keysModels, KIND_WORD, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { act, api, sayError, useRead, useReads } from "./api.ts";
+import { Attached, FileView } from "./Files.tsx";
 import { isBusy, lampOf, machineOf, nameOf, titleOf, useFleet, useSession } from "./fleet.ts";
 import { go, href, useRoute } from "./route.ts";
 import { type Item, type Step, useMarkRead, useTalk } from "./talk.ts";
@@ -105,29 +106,38 @@ async function fork(s: SessionRow, upto?: number, text?: string): Promise<void> 
 /* ===== Лента ===== */
 
 function Feed({ callsign, s, rev, onDraft }: { callsign: string; s?: SessionRow; rev: number; onDraft(text: string): void }) {
-  const t = useTalk(callsign), box = useRef<HTMLDivElement>(null), stick = useRef(true);
+  const t = useTalk(callsign), box = useRef<HTMLDivElement>(null), stick = useRef(true), tall = useRef(0);
   useMarkRead(callsign);
-  useLayoutEffect(() => {
-    if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [t.items, s?.ask]);
+  // лента стоит у конца, что бы её ни меняло: новая запись, загрузившаяся картинка, выросшее поле ввода
+  useEffect(() => {
+    const el = box.current!, seen = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+      tall.current = el.scrollHeight - el.clientHeight;
+    });
+    seen.observe(el), seen.observe(el.firstElementChild!);
+    return () => seen.disconnect();
+  }, []);
   const f = useFleet(), me = f.you?.person ?? "";
   return (
     <>
-      <div className="feed" ref={box} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+      <div className="feed" ref={box} onScroll={({ currentTarget: el }) => {
+        // лента уже снова изменилась — это прокрутила не рука: место поставит наблюдатель в этом же кадре
+        if (el.scrollHeight - el.clientHeight === tall.current) stick.current = tall.current - el.scrollTop < 80;
+      }}>
         <div className="page">
           {t.more && <button className="quiet" onClick={t.older}>Раньше</button>}
           {t.error && <p className="mark" data-bad>{t.error}</p>}
-          {t.items.map((x) => <Entry key={x.key} x={x} me={me} s={s} onDraft={onDraft} resend={(text) => (t.drop(x.key), void t.send(text))} />)}
+          {t.items.map((x) => <Entry key={x.key} x={x} me={me} s={s} onDraft={onDraft} again={() => t.again(x.key)} />)}
           {s?.ask && <AskBox key={s.ask.id} to={callsign} ask={s.ask} />}
         </div>
       </div>
-      {s && <Composer key={rev} s={s} send={(text, now) => ((stick.current = true), t.send(text, now ? { priority: "now" } : {}))} />}
+      {s && <Composer key={rev} s={s} send={(text, files, now) => ((stick.current = true), t.send(text, { files, ...(now ? { priority: "now" } : {}) }))} />}
     </>
   );
 }
 
 const KINDS: Record<string, string> = { task: "задача", result: "итог", question: "вопрос", news: "событие", ticket: "тикет", wake: "побудка" };
-function Entry({ x, me, s, onDraft, resend }: { x: Item & { past?: boolean }; me: string; s?: SessionRow; onDraft(text: string): void; resend(text: string): void }) {
+function Entry({ x, me, s, onDraft, again }: { x: Item & { past?: boolean }; me: string; s?: SessionRow; onDraft(text: string): void; again(): void }) {
   const f = useFleet(), [full, setFull] = useState(false);
   if (x.t === "mark") return <p className="mark" data-bad={x.bad || undefined}>{x.text}</p>;
   if (x.t === "said") return <div className="said"><p>{x.q}</p><b>{x.a}</b></div>;
@@ -137,11 +147,11 @@ function Entry({ x, me, s, onDraft, resend }: { x: Item & { past?: boolean }; me
   return (
     <section className="word" data-mine={mine || undefined} data-wait={x.wait ? (lost ? "lost" : "on") : undefined}>
       {!mine && <header className="meta">{from ? <a href={href({ at: "session", id: x.from })}>{titleOf(from)}</a> : x.from.replace(/^\./, "")}{x.tag && KINDS[x.tag.kind] ? ` · ${KINDS[x.tag.kind]}` : ""}</header>}
-      {mine ? <p className="plain">{x.text}</p> : <Prose text={long && !full ? x.text.slice(0, 240) + "…" : x.text} />}
+      {mine ? x.text && <p className="plain">{x.text}</p> : <Prose text={long && !full ? x.text.slice(0, 240) + "…" : x.text} />}
       {long && <button className="quiet" onClick={() => setFull(!full)}>{full ? "Свернуть" : "Целиком"}</button>}
-      {x.files?.map((file) => <span key={file.name} className="meta">{file.name}</span>)}
+      {x.files?.map((file, i) => <FileView key={i} file={file} />)}
       <footer className="meta">
-        {x.wait === "queued" ? "ждёт конца хода" : x.wait === "sending" ? "уходит" : lost ? <><span data-bad>{x.wait}</span> <button className="quiet" onClick={() => resend(x.text)}>Ещё раз</button></> : null}
+        {x.wait === "queued" ? "ждёт конца хода" : x.wait === "sending" ? "уходит" : lost ? <><span data-bad>{x.wait}</span> <button className="quiet" onClick={again}>Ещё раз</button></> : null}
         {!x.wait && !x.past && s && mine && <span className="hover">
           <button className="quiet" onClick={() => void act(sessionRewind, { to: s.callsign, upto: x.key }).then((r) => r && onDraft(r.text ?? x.text))}>Откатить сюда</button>
           <button className="quiet" onClick={() => void fork(s, (x.seq ?? 1) - 1, x.text)}>Форк отсюда</button>
@@ -157,11 +167,11 @@ function StepRow({ s }: { s: Step }) {
   if (s.kind === "note") return <li className="note"><Prose text={s.label} /></li>;
   return (
     <li data-bad={s.error || undefined}>
-      <button aria-expanded={open} disabled={!s.text} onClick={() => setOpen(!open)}>
+      <button aria-expanded={open} disabled={!s.text && !s.files} onClick={() => setOpen(!open)}>
         <span className="verb">{VERB[s.kind] || "·"}</span><span className="what">{s.label}{s.count > 1 ? ` и ещё ${s.count - 1}` : ""}</span>
         <span className="meta">{[modelWord(s.model), s.steps && `шагов ${s.steps}`, s.open && "идёт", s.error && "ошибка"].filter(Boolean).join(" · ")}</span>
       </button>
-      {open && <pre>{s.text}</pre>}
+      {open && <>{s.text && <pre>{s.text}</pre>}{s.files?.map((file, i) => <FileView key={i} file={file} />)}</>}
     </li>
   );
 }
@@ -181,6 +191,9 @@ function Turn({ x, s, past }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow;
         const o = f.sessions[c];
         return o ? <a key={c} className="opened" href={href({ at: "session", id: c })}><LampDot lamp={lampOf(f, o)} /><b>{titleOf(o)}</b><span className="meta">{o.now?.text ?? c}</span></a> : <p key={c} className="mark">{c}: сессии уже нет</p>;
       })}
+      {x.sent.map((o, i) => "url" in o
+        ? <a key={o.url} className="opened" href={o.url} target="_blank" rel="noreferrer"><b>{o.title ?? "Сайт"}</b><span className="meta">{o.url.replace(/^https?:\/\//, "")}</span></a>
+        : <FileView key={i} file={o.file} title={o.title} />)}
       {(x.stop === "error" || x.stop === "refused") && <p className="mark" data-bad>{x.why ?? "Ход кончился ошибкой"}</p>}
       {x.stop === "interrupted" && <p className="mark">прервано</p>}
       {x.ms !== undefined && x.text && s && <footer className="meta hover">
@@ -235,21 +248,40 @@ const str = (v: unknown) => (typeof v === "object" && v && "command" in v ? Stri
 
 /* ===== Ввод ===== */
 
-function Composer({ s, send }: { s: SessionRow; send(text: string, now: boolean): Promise<boolean> }) {
+function Composer({ s, send }: { s: SessionRow; send(text: string, files: File[], now: boolean): Promise<boolean> }) {
   const [text, setText] = useState(() => localStorage.getItem(draftKey(s.callsign)) ?? "");
+  const [files, setFiles] = useState<File[]>([]), [over, setOver] = useState(false), pick = useRef<HTMLInputElement>(null);
+  /** Список поля и буфера живой: браузер опустошит его раньше, чем страница перерисуется. */
+  const add = (list: FileList) => { const got = [...list]; setFiles((was) => [...was, ...got]); };
+  // файл, брошенный в любое место страницы, — к этому слову; без этого браузер открыл бы его вместо страницы
+  useEffect(() => {
+    const on = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      setOver(e.type === "dragover");
+      if (e.type === "drop") add(e.dataTransfer.files);
+    };
+    const kinds = ["dragover", "dragleave", "drop"] as const;
+    kinds.forEach((k) => addEventListener(k, on));
+    return () => kinds.forEach((k) => removeEventListener(k, on));
+  }, []);
+  const some = !!text.trim() || files.length > 0;
   const busy = isBusy(s) || s.state === "waiting", off = s.state === "stopped" || s.state === "failed";
   useEffect(() => void setDraft(s.callsign, text), [text, s.callsign]);
   const push = (now = false) => {
-    if (!text.trim()) return;
-    void (off ? act(sessionStart, { to: s.callsign }).then((r) => r && send(text.trim(), now)) : send(text.trim(), now));
-    setText("");
+    if (!some) return;
+    void (off ? act(sessionStart, { to: s.callsign }).then((r) => r && send(text.trim(), files, now)) : send(text.trim(), files, now));
+    setText(""), setFiles([]);
   };
   return (
-    <form className="composer" onSubmit={(e) => (e.preventDefault(), push())}>
-      <Field value={text} onChange={setText} onSend={push} label={off ? "Написать и запустить" : "Написать"} autoFocus={matchMedia("(pointer: fine)").matches} />
-      {isBusy(s) && !text.trim() && <button type="button" onClick={() => void callSession(api, s.callsign, "interrupt").catch((e) => toast(sayError(e), true))}>Прервать</button>}
-      {busy && text.trim() && <button type="button" onClick={() => push(true)}>Прервать и отправить</button>}
-      {text.trim() && <button className="solid">{busy ? "В очередь" : "Отправить"}</button>}
+    <form className="composer" data-over={over || undefined} onSubmit={(e) => (e.preventDefault(), push())}>
+      {files.length > 0 && <ul className="files">{files.map((file, i) => <Attached key={i} file={file} onDrop={() => setFiles(files.filter((x) => x !== file))} />)}</ul>}
+      <input ref={pick} type="file" multiple hidden onChange={(e) => (add(e.target.files!), (e.target.value = ""))} />
+      <button type="button" className="clip" aria-label="Приложить файл" onClick={() => pick.current!.click()}><svg viewBox="0 0 20 20" aria-hidden><path d="m16.5 9-6.8 6.8a4 4 0 0 1-5.7-5.7l7-7a2.7 2.7 0 0 1 3.8 3.8l-7 7a1.3 1.3 0 0 1-1.9-1.9l6.3-6.3" /></svg></button>
+      <Field value={text} onChange={setText} onPaste={(e) => e.clipboardData.files.length && (e.preventDefault(), add(e.clipboardData.files))} onSend={push} label={off ? "Написать и запустить" : "Написать"} autoFocus={matchMedia("(pointer: fine)").matches} />
+      {isBusy(s) && !some && <button type="button" onClick={() => void callSession(api, s.callsign, "interrupt").catch((e) => toast(sayError(e), true))}>Прервать</button>}
+      {busy && some && <button type="button" onClick={() => push(true)}>Прервать и отправить</button>}
+      {some && <button className="solid">{busy ? "В очередь" : "Отправить"}</button>}
     </form>
   );
 }

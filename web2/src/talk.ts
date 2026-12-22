@@ -1,20 +1,25 @@
 // Разговор сессии: записи из истории флота, за ними — лента с машины; свёртка в то, что читает человек: слово → работа → ответ.
-import { type FeedEvent, type FileIn, type Frame, type InRecord, isRecord, type Live, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
+import { type FeedEvent, type FileNote, fleetTool, type Frame, type InRecord, isRecord, type Live, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, sayError } from "./api.ts";
+import { upload } from "./files.ts";
 import { machineOf, useFleet } from "./fleet.ts";
 
 /* ===== Свёртка ===== */
 
-export type Step = { id: string; kind: Extract<OutPart, { t: "call" }>["kind"] | "note"; label: string; count: number; text?: string; error?: boolean; open?: boolean; model?: string; steps?: number };
+export type Step = { id: string; kind: Extract<OutPart, { t: "call" }>["kind"] | "note"; label: string; count: number; text?: string; error?: boolean; open?: boolean; model?: string; steps?: number; /** картинки результата и его текст целиком, когда в записи только начало */ files?: FileNote[] };
+/** Отправленное сессией человеку: файл из хранилища или сайт. */
+export type Sent = { title?: string } & ({ file: FileNote } | { url: string });
 export type Item =
-  | { t: "in"; key: string; from: string; text: string; tag?: InRecord["tag"]; files?: Array<{ name: string }>; at?: number; seq?: number; wait?: "sending" | "queued" | string }
-  | { t: "turn"; key: string; steps: Step[]; text: string; opened: string[]; from: number; /** идёт сейчас */ live?: boolean; ms?: number; seq?: number; stop?: string; why?: string }
+  | { t: "in"; key: string; from: string; text: string; tag?: InRecord["tag"]; files?: FileNote[]; at?: number; seq?: number; wait?: "sending" | "queued" | string }
+  | { t: "turn"; key: string; steps: Step[]; text: string; opened: string[]; sent: Sent[]; from: number; /** идёт сейчас */ live?: boolean; ms?: number; seq?: number; stop?: string; why?: string }
   | { t: "said"; key: string; q: string; a: string }
   | { t: "mark"; key: string; text: string; bad?: boolean };
 type Turn = Extract<Item, { t: "turn" }>;
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
+/** Ответ инструмента флота полями; отказ и чужой текст — пусто. */
+const fields = (text: string): Record<string, unknown> => { try { return JSON.parse(text) ?? {}; } catch { return {}; } };
 const tail = (path: string) => path.split("/").slice(-2).join("/");
 /** Шаг словами: что сделано и над чем. */
 function labelOf(p: Extract<OutPart, { t: "call" }>): string {
@@ -32,13 +37,13 @@ const DECISION: Record<string, string> = { allow: "Разрешено", allow_al
 const answerWords = (a: unknown): string => (typeof a === "string" ? (a === "cancelled" ? "" : a) : a && typeof a === "object" ? Object.values((a as { answers?: object }).answers ?? a).map((v) => (!("answers" in a) && DECISION[v as string]) || v).join("; ") : "");
 
 export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
-  const out: Item[] = [], queue: Item[] = [], steps = new Map<string, Step>(), opens = new Map<string, Turn>();
+  const out: Item[] = [], queue: Item[] = [], steps = new Map<string, Step>(), calls = new Map<string, { turn: Turn; tool: string; title?: string }>();
   // работа субагента и фона: шаг, которым она начата, — по её номеру; вызовы субагента считают и записи, и сводка машины
   const tasks = new Map<string, Step>(), under = new Map<string, number>();
   const reached = (s: Step, n: number) => void (s.steps = Math.max(s.steps ?? 0, n));
   const unqueue = (id?: string) => { const i = queue.findIndex((x) => x.key === id); if (i >= 0) queue.splice(i, 1); };
   let turn: Turn | undefined, typing = "";
-  const begin = (key: string, at: number): Turn => (turn ??= (out.push({ t: "turn", key, steps: [], text: "", opened: [], from: at }), out.at(-1) as Turn));
+  const begin = (key: string, at: number): Turn => (turn ??= (out.push({ t: "turn", key, steps: [], text: "", opened: [], sent: [], from: at }), out.at(-1) as Turn));
   /** текст, за которым пошла работа, — не ответ, а слово по ходу: он встаёт шагом */
   const aside = (t: Turn) => void (t.text && (t.steps.push({ id: `${t.key}n${t.steps.length}`, kind: "note", label: t.text, count: 1 }), (t.text = "")));
   const seen = new Set(visible(events.filter(isRecord)).map((r) => r.seq));
@@ -92,14 +97,20 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
             const s: Step = { id: p.id, kind: p.kind, label, count: 1, open: true, ...(p.kind === "agent" ? { model: str(p.input.model) || undefined } : {}) };
             t.steps.push(s), steps.set(p.id, s);
           }
-          if (p.tool.endsWith("session_open")) opens.set(p.id, t);
+          const own = fleetTool(p.tool);
+          if (own) calls.set(p.id, { turn: t, tool: own, title: str(p.input.title) || undefined });
         }
       }
     } else if (r.kind === "tool") {
-      const s = steps.get(r.id);
+      const s = steps.get(r.id), call = calls.get(r.id), files = [...(r.pics ?? []), ...(r.more ? [r.more] : [])];
       if (s) (s.open = false), (s.error = r.error), (s.text = r.text);
-      const call = !r.error && /"callsign":\s*"([^"]+)"/.exec(r.text)?.[1];
-      if (call) opens.get(r.id)?.opened.push(call);
+      if (s && files.length) s.files = [...(s.files ?? []), ...files];
+      if (!call || r.error) continue;
+      const { turn: t, tool, title } = call, got = fields(r.text);
+      if (tool === "session_open" && str(got.callsign)) t.opened.push(str(got.callsign));
+      if (tool === "file_send" && str(got.hash)) t.sent.push({ title, file: got as FileNote });
+      // сайт выложен в том же ходе ещё раз — адрес прежний, карточка одна
+      if (tool === "site_publish" && str(got.url)) t.sent = [...t.sent.filter((x) => !("url" in x && x.url === got.url)), { title, url: str(got.url) }];
     } else if (r.kind === "end") {
       const t = begin(`r${r.seq}`, r.at);
       Object.assign(t, { ms: r.ms ?? r.at - t.from, stop: r.stop, why: r.why, seq: r.seq, text: t.text || (r.text ?? "") });
@@ -128,7 +139,7 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
 /* ===== Лента ===== */
 
 const PAGE = 80;
-type Local = { key: string; id?: string; text: string; files?: FileIn[]; bad?: string };
+type Local = { key: string; id?: string; text: string; files?: File[]; priority?: Priority; bad?: string };
 /** Откуда читать дальше назад: talk — чей разговор, before — раньше какого места; own — свой, иначе разговор, копией которого начат этот. */
 type Up = { talk: string; before?: number; own?: boolean };
 /** Верх прочитанного: отрезок упёрся в предел — дальше тот же разговор; прочитан с начала, и он копия — разговор-источник до места копии. */
@@ -144,7 +155,7 @@ const above = <T extends FeedEvent>(older: TalkRecord[], list: T[]): Array<T | T
   return [...older.filter((r) => r.seq < top), ...list];
 };
 /** past — из прошлого копии: откатить и ветвить отсюда нельзя, место записи — в другом разговоре. */
-export type Talk = { items: Array<Item & { past?: boolean }>; loading: boolean; error?: string; more: boolean; older(): void; send(text: string, o?: { files?: FileIn[]; priority?: Priority }): Promise<boolean>; drop(key: string): void };
+export type Talk = { items: Array<Item & { past?: boolean }>; loading: boolean; error?: string; more: boolean; older(): void; send(text: string, o?: { files?: File[]; priority?: Priority }): Promise<boolean>; /** не ушло — отправить ещё раз тем же */ again(key: string): void };
 
 export function useTalk(callsign: string): Talk {
   const [events, setEvents] = useState<FeedEvent[]>([]);
@@ -228,10 +239,16 @@ export function useTalk(callsign: string): Talk {
 
   const send = useCallback<Talk["send"]>(async (text, o = {}) => {
     const key = crypto.randomUUID(), put = (p: Partial<Local>) => setLocals((l) => l.map((x) => (x.key === key ? { ...x, ...p } : x)));
-    setLocals((l) => [...l, { key, text, ...(o.files ? { files: o.files } : {}) }]);
+    setLocals((l) => [...l, { key, text, ...o }]);
     try {
-      await ready.current;
-      const r = await api.call(message, { to: callsign, text, ...o });
+      // слова уходят по порядку: следующее не обгонит то, чьи файлы ещё грузятся
+      const before = ready.current, sent = (async () => {
+        const files = await Promise.all((o.files ?? []).map(upload));
+        await before;
+        return api.call(message, { to: callsign, text, ...(o.priority ? { priority: o.priority } : {}), ...(files.length ? { files } : {}) });
+      })();
+      ready.current = sent.catch(() => {});
+      const r = await sent;
       r.uuid ? put({ id: r.uuid }) : setLocals((l) => l.filter((x) => x.key !== key));
       return true;
     } catch (e) {
@@ -239,15 +256,19 @@ export function useTalk(callsign: string): Talk {
       return false;
     }
   }, [callsign]);
-  const drop = useCallback((key: string) => setLocals((l) => l.filter((x) => x.key !== key)), []);
+  const again = (key: string) => {
+    const was = locals.find((x) => x.key === key)!;
+    setLocals((l) => l.filter((x) => x !== was));
+    void send(was.text, { files: was.files, priority: was.priority });
+  };
 
   const items = useMemo(() => {
     // о сообщении уже сказала машина — своя строка лишняя
     const told = new Set(events.map((e) => (isRecord(e) ? e.kind === "in" && e.id : (e as Live).t === "queue" && (e as { id: string }).id)).filter(Boolean));
     const was = past.flatMap((p) => fold(p.records, false).map((x) => ({ ...x, key: p.talk + x.key, past: true })));
-    return [...was, ...fold(events, busy), ...locals.filter((l) => !l.id || !told.has(l.id)).map((l): Item => ({ t: "in", key: l.key, from: "", text: l.text, files: l.files, wait: l.bad ?? "sending" }))];
+    return [...was, ...fold(events, busy), ...locals.filter((l) => !l.id || !told.has(l.id)).map((l): Item => ({ t: "in", key: l.key, from: "", text: l.text, files: l.files?.map((x) => ({ name: x.name })), wait: l.bad ?? "sending" }))];
   }, [events, past, locals, busy]);
-  return { items, ...meta, more: !!up, older, send, drop };
+  return { items, ...meta, more: !!up, older, send, again };
 }
 
 /** Открытый разговор прочитан: пометка снимается у человека на всех устройствах. */

@@ -19,6 +19,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS keyopts (name TEXT PRIMARY KEY, opts TEXT NOT NULL)",
   // окна лимитов аккаунта, одни на флот: что последней увидела любая машина; over — окно выбрано, а аккаунт отвечает сверх него (LimitWindow.over).
   "CREATE TABLE IF NOT EXISTS windows (name TEXT NOT NULL, win TEXT NOT NULL, used REAL NOT NULL, resets INTEGER, at INTEGER NOT NULL, over INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, win))",
+  // час последнего ответа, назвавшего окно нетронутым (LimitWindow.zero): от него считается запас Fable
+  "CREATE TABLE IF NOT EXISTS zeros (name TEXT NOT NULL, win TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (name, win))",
   // что дано проекту: route — все ресурсы либо имена пулов, JSON; записи нет — ничего
   "CREATE TABLE IF NOT EXISTS projects (project TEXT PRIMARY KEY, route TEXT NOT NULL)",
   // записи подписки ресурса, все по порядку: действующая лежит в настройках ресурса, здесь — и она, и прежние: прошлые платежи на плане
@@ -44,6 +46,7 @@ type PoolRow = { name: string; accounts: string };
 const poolOf = (p: PoolRow): Pool => ({ name: p.name, accounts: JSON.parse(p.accounts) as string[] });
 type Stored = { name: string; provider: Protocol; value: string; base: string | null; at: number; opts: string | null };
 type Seen = { name: string; win: string; used: number; resets: number | null; at: number; over: number };
+type Zero = Pick<Seen, "name" | "win" | "at">;
 
 const SELECT = "SELECT keys.name, keys.provider, keys.value, keys.base, keys.at, keyopts.opts AS opts FROM keys LEFT JOIN keyopts ON keyopts.name = keys.name";
 /** Токен `claude setup-token` действует год. */
@@ -324,10 +327,11 @@ async function ladder(d: Db): Promise<Ladder> {
 
 /** Аккаунты флота глазами хозяина окон и лестница из них на этот час: одно чтение — и лестнице машин, и списку аккаунтов страницы. */
 async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; ladder: Ladder }> {
-  const [rows, seen, routes, dead, pools] = await Promise.all([
+  const [rows, seen, routes, dead, pools, zeros] = await Promise.all([
     d.all<Stored>(`${SELECT} ORDER BY keys.name`), d.all<Seen>("SELECT name, win, used, resets, at, over FROM windows"),
     d.all<{ project: string; route: string }>("SELECT project, route FROM projects ORDER BY project"),
     d.all<{ name: string; tail: string; why: string | null; at: number }>("SELECT name, tail, why, at FROM refused"), d.all<PoolRow>("SELECT name, accounts FROM pools ORDER BY name"),
+    d.all<Zero>("SELECT name, win, at FROM zeros"),
   ]);
   const accounts: Record<string, AccountSeen> = {};
   for (const s of rows) {
@@ -336,7 +340,10 @@ async function seenAll(d: Db): Promise<{ accounts: Record<string, AccountSeen>; 
     const o = optsOf(s), tail = tailOf(s), mark = dead.find((x) => x.name === s.name && x.tail === tail), ok = !mark;
     accounts[s.name] = {
       ok, ...(mark ? { why: mark.why ?? "вход не принят", refusedAt: mark.at } : {}), kind, tail, channels: channelsOf(s), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true } : {}),
-      limits: Object.fromEntries(seen.filter((l) => l.name === s.name).map((l) => [l.win, { used: l.used, resets: l.resets ?? 0, at: l.at, ...(l.over ? { over: true as const } : {}) }])),
+      limits: Object.fromEntries(seen.filter((l) => l.name === s.name).map((l) => {
+        const zero = zeros.find((z) => z.name === l.name && z.win === l.win);
+        return [l.win, { used: l.used, resets: l.resets ?? 0, at: l.at, ...(l.over ? { over: true as const } : {}), ...(zero ? { zero: zero.at } : {}) }];
+      })),
     };
   }
   return { accounts, ladder: ladderOf(accounts, routes.map(routeOf), pools.map(poolOf), Date.now()) };
@@ -703,6 +710,7 @@ export const keys: Module = {
         ["DELETE FROM keys WHERE name = ?", i.name],
         ["DELETE FROM keyopts WHERE name = ?", i.name],
         ["DELETE FROM windows WHERE name = ?", i.name],
+        ["DELETE FROM zeros WHERE name = ?", i.name],
         ["DELETE FROM refused WHERE name = ?", i.name],
         ["DELETE FROM credits WHERE name = ?", i.name],
         ["DELETE FROM subs WHERE name = ?", i.name],
@@ -767,10 +775,12 @@ export const keys: Module = {
       const heard = i.ok ? i.limits : i.limits.filter((l) => !l.over);
       const limits = i.ok && s.provider === CLAUDE && heard.length && !heard.some((l) => l.name === FIVE) && five && five.used >= 1 && at >= five.at
         ? [...heard, { name: FIVE, used: 0, ...(five.resets ? { resets: five.resets } : {}), at }] : heard;
-      if (limits.length) await d.batch(limits.map((l) => [
+      if (limits.length) await d.batch([...limits.map((l): Op => [
         "INSERT INTO windows (name, win, used, resets, at, over) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (name, win) DO UPDATE SET used = excluded.used, resets = excluded.resets, at = excluded.at, over = excluded.over WHERE excluded.at >= windows.at",
         i.name, l.name, l.used, l.resets ?? null, l.at, l.over ? 1 : 0,
-      ]));
+      ]), ...limits.filter((l) => l.used === 0).map((l): Op => [
+        "INSERT INTO zeros (name, win, at) VALUES (?, ?, ?) ON CONFLICT (name, win) DO UPDATE SET at = excluded.at WHERE excluded.at >= zeros.at", i.name, l.name, l.at,
+      ])]);
       // остаток кредитов — измерение, как процент окна: запись без кадра и без строки истории
       if (i.credits !== undefined) await d.run("INSERT INTO credits (name, balance, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET balance = excluded.balance, at = excluded.at", i.name, i.credits, Date.now());
       const died = !!i.dead && i.dead.tail === tailOf(s) && (await d.all("INSERT INTO refused (name, tail, why, at) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET tail = excluded.tail, why = excluded.why, at = excluded.at WHERE refused.tail <> excluded.tail RETURNING name", i.name, i.dead.tail, i.dead.why ?? null, Date.now())).length > 0;

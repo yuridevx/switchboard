@@ -1,0 +1,40 @@
+// Список проекта: вставшая работа видна у сессии, что её держит, а свободные не заслоняют занятых.
+import type { SessionRow, WsRow } from "@sb/protocol";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { connect } from "./api.ts";
+import type { Room } from "./fleet.ts";
+import { Sessions } from "./Lists.tsx";
+import { testWire } from "./test-wire.ts";
+
+let wire: ReturnType<typeof testWire>;
+vi.mock("./mock/wire.ts", () => ({ mockWire: () => wire.transport }));
+beforeEach(async () => {
+  localStorage.clear();
+  wire = testWire();
+  await connect();
+});
+afterEach(cleanup);
+
+const seat = (name: string, lamp: Room["sessions"][number]["lamp"]) => ({ lamp, s: { callsign: `${name}@box`, state: "idle", since: 1, spec: { name, cwd: "~", title: name } } as SessionRow });
+const ticket = (title: string, holder: string, more: Partial<WsRow> = {}): WsRow => ({ id: title, board: "work", title, state: "taken", holder: `${holder}@box`, since: 1, moved: 1, ...more });
+const show = async (id: string, sessions: Room["sessions"], tickets: WsRow[] = []) => {
+  wire.state.on["board.get"] = () => ({ boards: [{ name: "work", title: "Дела", about: "", owner: "lead", closed: {}, tickets }] });
+  render(<Sessions room={{ id, name: "Склад", workshop: true, sessions }} />);
+  await act(async () => {});
+};
+const rows = () => [...document.querySelectorAll(".list > .row b")].map((x) => x.textContent);
+
+test("стоит — тикет взят, ничего не ждёт, а держатель не работает; такая сессия идёт строкой раньше работающих", async () => {
+  await show("a", [seat("busy", "busy"), seat("idle", "idle"), seat("waits", "idle"), seat("free", "idle")], [ticket("стоящее", "idle"), ticket("идущее", "busy"), ticket("ждущее", "waits", { waits: ["acme/shop#1"] })]);
+  expect(rows()).toEqual(["idle", "busy"]);
+  expect([...document.querySelectorAll(".stuck")].map((x) => x.textContent)).toEqual(["стоит: стоящее"]);
+});
+
+test("свободные свёрнуты, пока есть занятые, и раскрыты, когда смотреть больше не на что", async () => {
+  await show("b", [seat("busy", "busy"), seat("free", "idle")]);
+  expect(screen.getByText("Свободны").closest("details")!.open).toBe(false);
+  cleanup();
+  await show("c", [seat("free", "idle"), seat("off", "off")]);
+  expect(screen.getByText("Свободны").closest("details")!.open).toBe(true);
+});
