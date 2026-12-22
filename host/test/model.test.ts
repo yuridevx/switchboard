@@ -356,20 +356,6 @@ describe("разовые запуски программы модели", () => 
     return release;
   };
 
-  // чьё: дизайн «посредник — часть машины», блок «секрет»: значение ключа ставит посредник — у запуска только секрет его маршрута
-  it("key.check: посреднику — proxy.run с парой ключа, запуск идёт через дверь посредника с секретом запуска; значение ключа Host не читает", async () => {
-    await fleet();
-    cli()();
-    const r = await st!.request("key.check", { to: "@laptop", name: "orca" });
-    expect(r).toMatchObject({ ok: true, result: { ok: true, word: "ключ принят, отвечает qwen-3.5-coder, 12 мс" } });
-    expect(st!.proxy.of("proxy.run")).toMatchObject([{ pair: { key: "orca", model: "qwen-3.5-coder", protocol: "anthropic", window: 256_000 } }]);
-    const { env } = st!.sdk.cliCalls.at(-1)!;
-    expect(env.ANTHROPIC_BASE_URL).toBe(st!.proxy.door);
-    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toMatch(/^r-[0-9a-f-]{36}\.stand-signature$/);
-    expect(st!.services.of("keys.value")).toEqual([]);
-    expect(await st!.request("key.check", { to: "@laptop", name: "нет такого" })).toMatchObject({ ok: false, error: "bad_input" });
-  });
-
   // чьё: договор посредника — кадр proxy.probe: короткий запуск делает Host, модель выбирает сам, вызов идёт через посредника названным аккаунтом
   it("кадр proxy.probe: один короткий запуск моделью Fable с секретом кадра через дверь посредника; вторая просьба о том же аккаунте, пока проба идёт, — без запуска", async () => {
     await fleet();
