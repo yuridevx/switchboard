@@ -76,10 +76,8 @@ export function Shell() {
   // «?» — символ: у каждой раскладки он на своей клавише
   useHotkeys([
     ["n", () => go(newPath()), KEY], ["i", () => ui.set({ inspector: !ui.inspector }), KEY],
-    ["shift+?", () => go("/keys")],
+    ["shift+?", () => go("/keys")], ["mod+K", () => go("/find"), KEY],
   ]);
-  // поиск зовут и из поля сообщения: набранное остаётся черновиком
-  useHotkeys([["mod+K", () => go("/find"), KEY]], []);
   const inTalk = /^\/(work|archive)\/.+/.test(loc.pathname);
   // экран машины — часть «Флота»: раздел в панели остаётся подсвеченным
   const path = "/" + (loc.pathname.split("/")[1] ?? "");
