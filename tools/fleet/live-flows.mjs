@@ -139,7 +139,7 @@ await check(async (t) => {
       if (!t.lacks("github"))
         await t.wait(`кусочек reviewer машины ${t.machine} доступен (profile.list: ok)`, async () => (await t.must("profile.list", { to: "@" + t.machine })).pieces.find((p) => (p.title ?? p.id) === "reviewer")?.ok,
           () => "репозиторий кусочков не сведён или кусочка нет");
-      await open(`/new?machine=${t.machine}&cwd=${encodeURIComponent(cwd)}`, page.getByLabel("Размышлять перед ответом"));
+      await open(`/new?machine=${t.machine}&cwd=${encodeURIComponent(cwd)}`, page.getByLabel("С ведомым"));
       if (await page.getByRole("button", { name: /Скрыть настройки|Модель, аккаунт/ }).count()) throw new Failed("настройки спрятаны");
       // кусочки машины берут из репозитория на GitHub
       if (!t.lacks("github")) {

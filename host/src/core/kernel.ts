@@ -15,7 +15,7 @@ import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, CHATGPT, CODEX, GEMINI, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CHATGPT, CODEX, harnessOf, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, hookPort, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
@@ -815,9 +815,9 @@ export class Kernel {
     for (const m of this.mods) if (m.doc) await this.bounded(m, "doc", () => m.doc!(whole, keys));
   }
 
-  /** Движок, который ведёт харнес сессии с таким документом: аккаунты Antigravity — agy, остальные провайдеры — Claude Code. */
+  /** Движок, который ведёт харнес сессии с таким документом. */
   engine(spec: Pick<Spec, "key">): Engine {
-    return spec.key === GEMINI ? this.engines.agy : spec.key === CHATGPT ? this.engines.codex : this.engines.claude;
+    return this.engines[harnessOf(spec.key)];
   }
 
   folder(cwd: string): string {

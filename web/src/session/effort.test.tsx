@@ -15,6 +15,7 @@ import { Steps } from "../shell/Page.tsx";
 import { NewForm } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
+import { Inspector } from "./Inspector.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -60,6 +61,26 @@ beforeEach(async () => {
 afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
 
 describe("эталоны страницы «Усилие у каждого харнеса»", () => {
+  it("настройки самого Claude Code — размышления, быстрый режим, стиль — стоят только у его сессий: форма и «Обзор»", async () => {
+    // чьё: слово владельца 21 дек. — «в юай должны быть видны уровни мылшения только под модель без мусора»; у Codex и Antigravity машина на них отказывает
+    const own = ["Размышлять перед ответом", "Быстрый режим", "Стиль ответа"];
+    const shown = () => own.filter((label) => screen.queryByLabelText(label));
+    page(<NewForm />, "/new?machine=laptop&cwd=" + encodeURIComponent("~/projects/site"));
+    for (const [offer, want] of [["chatgpt/gpt-6.3-astra", []], ["claude/claude-opus-5-5", own], ["gemini/gemini-4-neon-low", []]] as const) {
+      fireEvent.click(await screen.findByRole("button", { name: /Модель/ }));
+      const list = await screen.findByRole("listbox", { name: "Модели" });
+      fireEvent.click(await waitFor(() => { const el = list.querySelector(`[data-offer="${offer}"] .mp-pick`); expect(el).toBeTruthy(); return el as HTMLElement; }));
+      await waitFor(() => expect([offer, shown()]).toEqual([offer, want]));
+    }
+    for (const [key, model, want] of [["claude", "claude-opus-5-5", own], ["chatgpt", "gpt-6.3-astra", []], ["gemini", "gemini-4-neon-high", []]] as const) {
+      cleanup();
+      await spec("docs@laptop", { key, model });
+      page(<Inspector s={mock.state.sessions["docs@laptop"]!} tab="doc" />);
+      await screen.findByLabelText("Заголовок");
+      expect([key, shown()]).toEqual([key, want]);
+    }
+  });
+
   it("4 · у модели без уровней кнопки «Усилие» нет", async () => {
     // чьё: дизайн — уровни из каталога провайдера; Haiku 4.5 параметра усилия не берёт
     await spec("docs@laptop", { model: "claude-haiku-4-5-20251001", effort: undefined });
@@ -138,6 +159,8 @@ describe("эталоны страницы «Усилие у каждого ха�
     const spec = (spy.mock.calls.find((c) => c[0] === sessionOpen)![1] as { spec: Record<string, unknown> }).spec;
     expect(spec).toMatchObject({ key: "gemini", model: "gemini-4-neon-low" });
     expect("effort" in spec).toBe(false);
+    // настроек Claude Code у Antigravity нет: форма их не показывает и в документ не кладёт
+    expect(Object.keys(spec).filter((k) => ["thinking", "fast", "style"].includes(k))).toEqual([]);
   });
 
   // чьё: находки совета о сборке 58 (21 дек.) — уровень на странице всегда тот, что примет машина

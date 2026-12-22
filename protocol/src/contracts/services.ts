@@ -496,7 +496,7 @@ export const keysSet = request("keys.set", {
  *  protocol — каким API с ней говорить: что объявил о модели провайдер, иначе — вид ключа. */
 /** efforts — уровни усилия, которые модель берёт параметром, в порядке провайдера (Claude — capabilities.effort, Codex —
  *  supported_reasoning_levels); нет — параметра усилия у модели нет. line — у Antigravity уровень — сама модель: строка — уровень level линии name,
- *  соседи по линии — её остальные уровни; main — уровень линии по умолчанию (defaultThinkingSuffix каталога). */
+ *  соседи по линии — её остальные уровни; main — уровень линии по умолчанию (defaultThinkingSuffix каталога; не назван — первая модель линии в списке агента). */
 export const Model = z.object({ id: z.string(), name: z.string().optional(), window: z.number().optional(), protocol: Protocol.optional(),
   efforts: z.array(z.string()).optional(), line: z.object({ name: z.string(), level: z.string(), main: z.boolean().optional() }).optional() });
 export type Model = z.infer<typeof Model>;
