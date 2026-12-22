@@ -5,15 +5,16 @@ import { create } from "zustand";
 export { applyFrame, emptyPicture };
 export type { Picture, You };
 
-type Store = Picture & { link: LinkState; apply(f: Frame): void; setLink(s: LinkState): void };
+type Store = Picture & { link: LinkState; /** у флота версия новее, чем у этой страницы: её кадры, протокол или куски сборки уже другие */ stale: boolean; apply(f: Frame): void; setLink(s: LinkState): void };
 
 export const useFleet = create<Store>((set, get) => ({
   ...emptyPicture,
   link: "connecting",
+  stale: false,
   apply: (f) => {
     const r = applyFrame(get(), f);
-    // негодный кадр картины: картина прежняя, отказ — в консоль страницы
-    if (r.error) console.error(r.error, r.why);
+    // негодный кадр картины: картина прежняя, отказ — в консоль страницы, человеку — строка «Вышла новая версия»
+    if (r.error) (console.error(r.error, r.why), set({ stale: true }));
     else set(r.picture);
   },
   setLink: (link) => set({ link }),
