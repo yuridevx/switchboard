@@ -83,7 +83,7 @@ export function createMock(o: MockOptions = {}) {
     // прототип двух контроллеров: заказная машина под задачу, машина до утра (спит), два места без машины
     "aws-build": { name: "aws-build", owner: ME, online: true, since: T - 26 * HOUR, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: true, hired: { what: "machine", by: "AWS", keep: "sessions", price: 0.1, spent: 2.6 } },
     "aws-night": { name: "aws-night", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "Ubuntu 24.04", keeper: true, hired: { what: "machine", by: "AWS", keep: "work", price: 0.23, spent: 4.1, asleep: true } },
-    "p-7k2p": { name: "p-7k2p", owner: ME, online: true, since: T - 97 * MIN, build: 412, sdk: "0.3.321", os: "linux", keeper: true, hired: { what: "place", by: "Fargate", keep: "work", price: 0.13, spent: 0.21 } },
+    "p-7k2p": { name: "p-7k2p", owner: ME, online: true, since: T - 97 * MIN, build: 412, sdk: "0.3.321", os: "linux", keeper: true, hired: { what: "place", by: "AWS", keep: "work", price: 0.1, spent: 0.2 } },
     "p-m4xc": { name: "p-m4xc", owner: ME, online: true, since: T - 5 * HOUR, build: 412, sdk: "0.3.321", os: "linux", keeper: true, hired: { what: "place", by: "контейнер · server", keep: "work", price: 0, spent: 0, asleep: true } },
     base2: { name: "base2", owner: ME, online: false, since: T - 3 * HOUR, build: 410, sdk: "0.3.311", os: "Ubuntu 22.04", keeper: false },
   };
@@ -725,7 +725,7 @@ export function createMock(o: MockOptions = {}) {
     "project.remove": (f) => (projects.splice(projects.findIndex((p) => p.id === f.project), 1), {}),
 
     "session.open": (f) => {
-      const by = { "@container": ["контейнер · server", 0], "@fargate": ["Fargate", 0.13] }[String(f.to)] as [string, number] | undefined;
+      const by = { "@container": ["контейнер · server", 0], "@aws": ["AWS", 0.1] }[String(f.to)] as [string, number] | undefined;
       if (by) {
         const t = `p-${Math.random().toString(36).slice(2, 6)}`;
         machines[t] = { name: t, owner: ME, online: true, since: now(), build: 412, sdk: "0.3.321", os: "linux", keeper: true, hired: { what: "place", by: by[0], keep: "work", price: by[1], spent: 0, rising: true } };

@@ -103,7 +103,7 @@ export function NewForm() {
   const setCwd = (v: string) => (setCwdRaw(v), setPieces(null));
   const { parent, leaf } = splitPath(cwd);
   // место без машины: его ещё нет — папок и кусочков спросить не у кого, код приходит из репозитория
-  const temp = machine === "container" || machine === "fargate", [repo, setRepo] = useState("acme/site");
+  const temp = machine === "container" || machine === "aws", [repo, setRepo] = useState("acme/site");
   const dirs = useCall(machineDirs, machine && !temp ? { to: "@" + machine } : null);
   const inside = useCall(machineDirs, machine && !temp && parent ? { to: "@" + machine, path: parent } : null);
   const list = useCall(profileList, machine && !temp ? { to: "@" + machine } : null);
@@ -166,7 +166,7 @@ export function NewForm() {
       <Chip.Group value={machine} onChange={(v) => (setMachine(v), setCwd(""))}>
         <Group gap={6}>{machines.map((m) => <Chip key={m.name} value={m.name} size="sm" disabled={!m.online} variant="outline"><span className="mono">{m.name}</span>{m.online ? "" : " · нет связи"}</Chip>)}</Group>
         <Text size="sm" fw={500} mt="xs" mb={4}>Отдельное место</Text>
-        <Group gap={6}><Chip value="container" size="sm" variant="outline">контейнер</Chip><Chip value="fargate" size="sm" variant="outline">Fargate · $0,13 в час</Chip></Group>
+        <Group gap={6}><Chip value="container" size="sm" variant="outline">контейнер</Chip><Chip value="aws" size="sm" variant="outline">AWS · $0,10 в час</Chip></Group>
       </Chip.Group>
       {temp && <TextInput label="Репозиторий" className="mono" value={repo} onChange={(e) => setRepo(e.currentTarget.value.trim())} />}
       {!temp && <><Chip.Group value={cwd} onChange={(v) => setCwd(v)}>

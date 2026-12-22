@@ -131,7 +131,7 @@ export function Machines() {
   const [add, setAdd] = useState(false);
   return (
     <Stack>
-      <Group justify="space-between"><Button w="fit-content" size="xs" onClick={() => setAdd(true)}>Добавить машину</Button><Text size="sm">Заказано за месяц: <b>$6,91</b> из $50</Text></Group>
+      <Group justify="space-between"><Button w="fit-content" size="xs" onClick={() => setAdd(true)}>Добавить машину</Button><Text size="sm">Заказано за месяц: <b>$6,90</b> из $50</Text></Group>
       <div className="rows">{Object.values(machines).filter((m) => m.hired?.what !== "place").sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name)).map((m) => <MachineCard key={m.name} m={m} />)}</div>
       <Places list={Object.values(machines).filter((m) => m.hired?.what === "place")} />
       <Page name="add" opened={add} onClose={() => setAdd(false)} title="Добавить машину"><AddMachine onClose={() => setAdd(false)} /></Page>
