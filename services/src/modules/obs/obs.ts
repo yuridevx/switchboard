@@ -1,6 +1,6 @@
 // Наблюдение: строка на каждый отказ запросу флота со словом, причиной и временем по частям; ошибки страницы и Host; сводка здоровья;
 // оповещение админам о сбоях частей и о множестве отказов. Об удачном запросе строки нет. Хранится 7 дней: старое убирает минутный срок часов.
-import { type AlertPrefs, alertsGet, alertsSet, errFields, failWord, type HostMetrics, machineOf, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type SessionRow, type Who } from "@sb/protocol";
+import { type AlertPrefs, alertsGet, alertsSet, errFields, failWord, type HostMetrics, MACHINE_PART_WORD, machineOf, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type SessionRow, type Who } from "@sb/protocol";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 import { ensure, on } from "../clock/contract.ts";
@@ -29,8 +29,6 @@ type Stored = { trace: string; at: number; type: string; src: string; dst: strin
 
 /** Имя строки, которой среди отказов лежит ошибка, пойманная на месте: word — уровень, why — «часть: что случилось». */
 const REPORT = "report";
-/** Часть словами оповещения. */
-const PART_TITLE = { host: "Host", keeper: "Keeper", proxy: "Посредник" };
 
 /* ===== Оповещения =====
    Настройка оповещений флота: off — не оповещать; min — с какого числа отказов за окно звать; to — кого звать (по умолчанию админы). */
@@ -103,7 +101,7 @@ export async function watchFleet(env: Env, fleet: string, w: Outside): Promise<n
 }
 
 // сбой части машины записал журнал флота: позвать админов
-onFall(async (env, fleet, w, { part, machine, text }) => void (await alert(env, fleet, w, { kind: `${failWord(part)}/${machine}`, title: `${PART_TITLE[part]} машины ${machine}: сбой`, text: text ?? failWord(part) }, await alertPrefs(env, fleet))));
+onFall(async (env, fleet, w, { part, machine, text }) => void (await alert(env, fleet, w, { kind: `${failWord(part)}/${machine}`, title: `${MACHINE_PART_WORD[part]} машины ${machine}: сбой`, text: text ?? failWord(part) }, await alertPrefs(env, fleet))));
 
 // сверка картины и чистка старого идут по сроку часов: ни запросов людей, ни чисел машин им не нужно
 on(WATCH, async (env, fleet, _input, w) => {

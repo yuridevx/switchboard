@@ -13,7 +13,7 @@
 // прошлых недель на плане — и платежи, записанные часом: суммы у них нет, счёт того же дня и тарифа их заменяет. Своих записей у плана нет.
 // Окна и шаги считаются на каждый запрос из часов сброса, которые называет провайдер, и нигде не хранятся.
 // В час шага админам флота уходит уведомление: что купить и у какого аккаунта (слово пользователя 8 дек. 2026) — одно правило часов на ближайший шаг.
-import { barsOf, CLAUDE, errFields, Refusal, resourceLabel, resourceMail, Tier, type Bill, type PlanAccount, type PlanLane, type PlanStep, type PlanWindow, strategyGet, strategySet, strategyBill } from "@sb/protocol";
+import { utcWord, barsOf, CLAUDE, errFields, Refusal, resourceLabel, resourceMail, Tier, type Bill, type PlanAccount, type PlanLane, type PlanStep, type PlanWindow, strategyGet, strategySet, strategyBill } from "@sb/protocol";
 import { type Ctx, type Env, type Module, handle } from "../../env.ts";
 import { line } from "../analytics/contract.ts";
 import { drop, on, set } from "../clock/contract.ts";
@@ -139,7 +139,6 @@ async function record(ctx: Ctx, a: Resource, rec: Omit<Sub, "at" | "by">): Promi
 
 /** День часа (UTC), ГГГГ-ММ-ДД. */
 const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
-const stamp = (t: number): string => `${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
 /** Напоминание о шаге — одно разовое правило часов на ближайший будущий час шага всех аккаунтов Claude; у шага «10x», чей час прошёл без записи
  *  покупки, это его час через неделю. Час шага лежит и во вводе правила: по нему срабатывание узнаёт, что шаг с тех пор сдвинулся.
@@ -161,7 +160,7 @@ on(NAME, async (env, fleet, input, w) => {
   if (!due.length) return;
   const admins = await w.platform.admins(fleet);
   for (const { a, s } of due) {
-    const reset = stamp(s.tier === "10x" ? s.at + BURN : nextReset(leadOf(a)!, s.at));
+    const reset = utcWord(s.tier === "10x" ? s.at + BURN : nextReset(leadOf(a)!, s.at));
     const text = `${s.tier === "5x" ? "купить 5x" : "повысить до 10x"}, кенсел сразу · сброс недели ${reset}`;
     const sent = await Promise.all(admins.map((to) => sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to, title: resourceLabel(a.name), text, kind: "alert", subject: a.name, force: true })));
     await line(env, w.fetch, fleet, { file: NAME, msg: "account.use", account: a.name, kind: "plan", text: `${resourceLabel(a.name)}: шаг плана — ${text} · уведомление: ${admins.join(", ")}`, data: { at: s.at, tier: s.tier, devices: sent.reduce((n, x) => n + x.devices.length, 0) } })
@@ -200,7 +199,7 @@ export const strategy: Module = {
       await addPay(ctx.env, ctx.fleet, i.account, { at: i.since!, tier: bought.data });
       await setTier(ctx.env, ctx.fleet, ctx, i.account, bought.data);
       await setPaid(ctx.env, ctx.fleet, ctx, i.account, paid);
-      await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: i.account, kind: "plan", text: `${resourceLabel(i.account)}: ${bought.data} · оплачено до ${stamp(paid)} · ${ctx.who.addr}`, data: { by: ctx.who.addr, paid, tier: bought.data } })
+      await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: i.account, kind: "plan", text: `${resourceLabel(i.account)}: ${bought.data} · оплачено до ${utcWord(paid)} · ${ctx.who.addr}`, data: { by: ctx.who.addr, paid, tier: bought.data } })
         .catch((e: unknown) => ctx.log.warn("строка истории о плане не записалась", { module: NAME, account: i.account, ...errFields(e) }));
       await remind(ctx.env, ctx.fleet);
       return {};

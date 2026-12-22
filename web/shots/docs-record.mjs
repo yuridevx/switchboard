@@ -44,7 +44,7 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
     try {
       if (size === "wide") {
         await page.goto(`${base}#/docs/sb/at`);
-        // мышь 1: запись из git стоит в структуре рядом с документами — открыть её
+        // мышь 1: запись стоит в структуре — открыть её
         await page.locator('nav.ttree [data-page="d-memory"]').click(); gestures.mouse++;
         const f = doc(page);
         await f.locator('section[data-part="word-is-commit"]').waitFor();
@@ -104,7 +104,7 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
     await ctx.close();
   }
 }
-// реестр памяти отказал (нет машины на связи): документы службы открыты как прежде, отказ — вверху структуры словами и с «Повторить»
+// реестр памяти отказал (нет машины на связи): показывать нечего — отказ словами в середине экрана
 for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1, colorScheme: "light", locale: "ru-RU", ...(size === "narrow" ? { hasTouch: true, isMobile: true } : {}) });
   await ctx.addInitScript(() => localStorage.setItem("mantine-color-scheme-value", "light"));
@@ -113,13 +113,9 @@ for (const [w, h, size] of [[1280, 800, "wide"], [390, 844, "narrow"]]) {
   page.on("pageerror", (e) => problems.push(`${tag}: ${e.message}`));
   try {
     await page.goto(`http://localhost:${port}/?still&nomemory#/docs/sb/page/charter`);
-    await page.locator('iframe[name="sb-doc"]').waitFor();
-    if (size === "narrow") await page.getByRole("button", { name: "Показать структуру" }).tap();
-    const failed = page.locator("[data-memory-failed]");
-    await failed.waitFor({ timeout: 5000 });
+    const failed = page.locator(".tmain .hole");
+    await failed.getByRole("button", { name: "Повторить" }).waitFor({ timeout: 5000 });
     check((await failed.textContent()).includes("нет машины на связи"), `${tag}: отказ не назван словами`);
-    check(await failed.getByRole("button", { name: "Повторить" }).isVisible(), `${tag}: нет «Повторить»`);
-    check(await page.locator('nav.ttree [data-page="charter"]').isVisible(), `${tag}: документы не видны`);
     await page.waitForTimeout(500);
     await page.screenshot({ path: path.join(out, `docs-memory-refused.${w}.light.png`) }); shots++;
   } catch (e) {

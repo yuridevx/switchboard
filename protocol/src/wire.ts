@@ -22,19 +22,11 @@ export const Hello = z.object({ type: z.literal("hello"), proto: z.int(), key: z
 export const HelloOk = z.object({ type: z.literal("hello.ok"), addr: z.string() });
 
 /* ===== План машины =====
-   Прежние поля (build, host, keeper) читает прежний Keeper: иначе ему нечем прочитать план и обновиться. Переход: Keeper, который
-   читает части, называет это в вопросе о плане (parts) — ему каталог отдаёт назначенную сборку с частями; вопрос без поля получает
-   мост — ту же сборку только прежними полями: host — её архив Host, keeper — её файл Keeper, build — номер сборки, где этот файл
-   собран (его называет сам файл, и прежний Keeper сверяет им подмену себя). Прежний Keeper ставит Host и подменяет себя; новый
-   спрашивает уже с полем и получает части. Закрепление машины на сборке без частей отдаёт план этой сборки при любом вопросе.
-   Поле parts в вопросе, мост и прежние поля плана уходят, когда во флоте ноль машин с Keeper без поля, —
-   счёт ведёт агент (машины не на связи, закреплённые на сборке без частей, — в этом счёте). Новые: rev — имя назначения, растёт при каждом назначении; Keeper называет исполненную;
-   parts — части машины по отпечатку, каждая называет программы, которые ей нужны; programs — эти программы под ОС машины. В новых полях
-   ссылок нет: ссылку Keeper просит в момент скачивания. Файл части host и файл программы — архив tar.gz (у программы в нём файл
-   <имя>[.exe]), файл части keeper — сам файл Keeper; sha256 — содержимого файла. */
+   rev — имя назначения, растёт при каждом назначении; Keeper называет исполненную. parts — части машины по отпечатку, каждая называет
+   программы, которые ей нужны; пустой список — частей не назначено, плана без поля нет. programs — эти программы под ОС машины. Ссылок в
+   плане нет: ссылку Keeper просит в момент скачивания. Файл части host и файл программы — архив tar.gz (у программы в нём файл <имя>[.exe]),
+   файл части keeper — сам файл Keeper; sha256 — содержимого файла. */
 
-/** sha256 не пуст: Keeper сверяет им и скачанное, и метку готовой сборки на диске — план без него он не исполняет */
-export const PlanFile = z.object({ url: z.string(), sha256: z.string().min(1) });
 export const MachinePart = z.enum(["keeper", "host", "proxy"]);
 export const ProgramName = z.enum(["node", "claude", "agy", "codex", "holder"]);
 export const PlanPart = z.object({
@@ -51,18 +43,16 @@ export const PlanPart = z.object({
 export const PlanProgram = z.object({ name: ProgramName, version: z.string(), file: z.string(), sha256: z.string(), size: z.int() });
 export const Plan = z.object({
   build: z.int(),
-  host: PlanFile,
-  keeper: PlanFile,
-  rev: z.int().positive().optional(),
-  parts: z.array(PlanPart).optional(),
-  programs: z.array(PlanProgram).optional(),
+  rev: z.int().positive(),
+  parts: z.array(PlanPart),
+  programs: z.array(PlanProgram),
 });
 export type Plan = z.infer<typeof Plan>;
 
 /* ===== Состояние Keeper и строка «готов» ===== */
 
 export const MachinePartState = z.enum(["none", "installing", "started", "ready", "stopping", "failed"]);
-/** print — отпечаток кода части из плана с частями, которым она поставлена; у части, поставленной планом прежних полей, его нет */
+/** print — отпечаток кода части из плана, которым она поставлена; у части без процесса его нет */
 export const MachinePartStatus = z.object({ name: MachinePart, state: MachinePartState, build: z.int(), print: z.string().optional(), why: z.string().optional(), since: z.int(), pid: z.int().optional() });
 export const KeeperState = z.object({
   build: z.int(),
@@ -90,10 +80,10 @@ export type Ready = z.infer<typeof Ready>;
 export const RUN_LIFE_MS = 6 * 60 * 60 * 1000;
 
 /** Снимок запуска. state: killed — снят запросом или остановкой исполнителя, timeout — вышел предел timeout, stopped — снят пределом жизни запуска.
- *  out — stdout и stderr вместе, по порядку; stdout и stderr — они же раздельно; files — файлы, которые скрипт положил в папку $SB_OUT. */
+ *  out — всё, что запуск напечатал в оба потока, в порядке записи; files — файлы, которые скрипт положил в папку $SB_OUT. */
 export const Run = z.object({
   run: z.string(), state: z.enum(["running", "done", "failed", "killed", "timeout", "stopped"]), code: z.int().optional(),
-  out: z.string().optional(), stdout: z.string().optional(), stderr: z.string().optional(), started: z.int(), ended: z.int().optional(), ms: z.int().optional(),
+  out: z.string().optional(), started: z.int(), ended: z.int().optional(), ms: z.int().optional(),
   files: z.array(z.object({ name: z.string(), size: z.int(), base64: z.string().optional() })).optional(),
 });
 /** Что запустить: wait и timeout — секунды, бывают дробными. */
@@ -337,7 +327,7 @@ export const GO = {
   lists: { StopWords: [...STOP_WORDS] },
   /** имена файлов из полей структуры: функции <Группа><Имя>(запись) */
   names: { ProcFile: { of: "ProcRecord", files: PROC_FILES } },
-  structs: { Hello, HelloOk, PlanFile, PlanPart, PlanProgram, Plan, MachinePartStatus, KeeperState, Ready, ProcRecord, HoldKey, HoldGreet, HoldExit, Run, ShellRunIn, ShellRunRef, ShellInfo },
+  structs: { Hello, HelloOk, PlanPart, PlanProgram, Plan, MachinePartStatus, KeeperState, Ready, ProcRecord, HoldKey, HoldGreet, HoldExit, Run, ShellRunIn, ShellRunRef, ShellInfo },
   /** необязательные числа, у которых ноль значим: в Go — указатель, «поля нет» отличимо от нуля */
   zeros: { Run: ["code"] },
   enums: { MachinePart, ProgramName, MachinePartState },

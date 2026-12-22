@@ -9,12 +9,12 @@
 // называет секцию. Комментарий идёт тем же путём: строка базы сайта, сообщение рабочей сессии. Секция, о которой человек сказал,
 // уходит из разбора до новой версии её документа — она у агента; вернулась с новой версией — снова ждёт слова.
 // Полоса сверху — колода плиткой в её порядке: что ждёт, что у агента; плитка открывает свою карточку.
-import { PART_WORD, fixed, type Entity, type Part } from "@sb/protocol";
+import { PART_WORD, fixed, type MemoryDoc, type MemoryPart } from "@sb/protocol";
 import { IconArrowBackUp, IconBrush, IconCheck, IconLockOpen, IconMessage, IconPlayerSkipForward, IconX } from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocal } from "../../lib/local.ts";
 import { listOf } from "./pages.tsx";
-import { follow, onPage, sayOf, useDocs, verOf, type FromPage, type ListSpec } from "./shared.tsx";
+import { follow, onPage, sayOf, useDocs, type FromPage, type ListSpec } from "./shared.tsx";
 
 /** Готовые слова о секции: комментарий, который человек иначе писал бы руками. */
 const REDRAW = "перерисуй визуально: смысл тот же, вместо текста — рисунок и короткие подписи";
@@ -25,18 +25,18 @@ const PULL = 90;
 const CARD_MAX = 6;
 
 /** Карточка разбора: документ и его секции из отбора, в порядке реестра. id — имя документа, у второй и следующих — с номером. */
-export type Card = { id: string; doc: string; parts: Part[] };
+export type Card = { id: string; doc: string; parts: MemoryPart[] };
 const depth = (place: string) => (place ? place.split("/").length : 0);
 /** Колода из отбора: документ — карточка (по CARD_MAX секций); порядок — от корня проекта вглубь, в месте — от старшего предложения. */
-export function cardsOf(list: Part[]): Card[] {
-  const by = new Map<string, Part[]>();
+export function cardsOf(list: MemoryPart[]): Card[] {
+  const by = new Map<string, MemoryPart[]>();
   for (const s of list) by.set(s.doc, [...(by.get(s.doc) ?? []), s]);
-  const since = (ps: Part[]) => Math.min(...ps.map((s) => s.src?.at ?? Infinity));
+  const since = (ps: MemoryPart[]) => Math.min(...ps.map((s) => s.src?.at ?? Infinity));
   return [...by].sort(([, a], [, b]) => depth(a[0].place) - depth(b[0].place) || a[0].place.localeCompare(b[0].place) || since(a) - since(b))
     .flatMap(([doc, ps]) => Array.from({ length: Math.ceil(ps.length / CARD_MAX) }, (_, n) => ({ id: n ? `${doc}:${n + 1}` : doc, doc, parts: ps.slice(n * CARD_MAX, (n + 1) * CARD_MAX) })));
 }
 
-export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (tell: ((m: object) => void) | null) => void }) {
+export function Deck({ spec, row, bind }: { spec: ListSpec; row: MemoryDoc; bind: (tell: ((m: object) => void) | null) => void }) {
   const t = useDocs();
   const now = useRef(t);
   now.current = t;
@@ -44,7 +44,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (
   const docOf = (id: string) => t.rows.find((r) => r.id === id);
   // у агента: человек сказал о секции, и новой версии её документа с тех пор не было — хранится версия, при которой сказано
   const [sent, setSent] = useLocal<Record<string, number>>(`docs.sent.${t.project}`, {});
-  const away = (s: Part) => sent[s.id] === (docOf(s.doc)?.rev ?? 1);
+  const away = (s: MemoryPart) => sent[s.id] === (docOf(s.doc)?.rev ?? 1);
   /** Секции карточки, что ждут слова; but — о которых только что сказано. */
   const waits = (c: Card | undefined, but: string[] = []) => (c?.parts ?? []).filter((s) => s.state === "ask" && !away(s) && !but.includes(s.id));
   // на виду — карточка по имени: колода считается из реестра, место в ней не хранится
@@ -180,7 +180,6 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (
   // нажатая кнопка не держит фокус: следующая клавиша — снова слово о карточке
   const press = (run: () => void) => (e: React.MouseEvent<HTMLButtonElement>) => { e.currentTarget.blur(); run(); };
   const tileOf = (c: Card) => (waits(c).length ? "ask" : c.parts.some((s) => s.state === "ask") ? "work" : c.parts[0].state);
-  const signs = cur && doc ? (doc.notes ?? []).filter((n) => cur.parts.some((s) => s.id === n.part)) : [];
   // слова человека, с которых начались предложения карточки: одна фраза — одна строка
   const words = cur ? [...new Set(cur.parts.flatMap((s) => (s.src?.words ? [s.src.words] : [])))] : [];
   const ready = waits(cur).length;
@@ -199,7 +198,6 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (
             <header className="dkhead">
               <button type="button" className="gwhere" data-open-doc={doc.id} title="Открыть документ целиком" onClick={() => t.toPage(doc.id, undefined, cur.parts[0].id)}>{t.pathOf(doc.place)} / {doc.title}</button>
               <span className="grow" />
-              {signs.map((n, i) => <span key={`${n.sign}${i}`} className="schip bad" title={n.text}>{n.sign}</span>)}
               {ready ? null : cur.parts.some((s) => s.state === "ask") ? <span className="schip work">у агента</span> : <span className={`schip ${cur.parts[0].state}`}>{PART_WORD[cur.parts[0].state]}</span>}
             </header>
             {(doc.about || words.length > 0) && (
@@ -209,7 +207,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (
               </div>
             )}
             <div className="dkpage">
-              {url && <iframe ref={frame} key={`${url}#${verOf(doc)}`} name="sb-card" className="dkframe" title={doc.title} src={url} style={whole ? undefined : { height: h || 120 }} />}
+              {url && <iframe ref={frame} key={`${url}#${doc.hash}`} name="sb-card" className="dkframe" title={doc.title} src={url} style={whole ? undefined : { height: h || 120 }} />}
             </div>
             {/* печать слова проступает, пока карточку ведут: по ней видно, что скажет жест */}
             <span className="dkstamp yes" aria-hidden="true">Да</span>

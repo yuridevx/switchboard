@@ -67,8 +67,7 @@ export function createMock(o: MockOptions = {}) {
     { id: "site", name: "Сайт", members: [ME, ANYA] },
     { id: "infra", name: "Инфра", members: [ME, OLEG] },
     { id: "research", name: "Исследования", members: [ME] },
-    { id: "bot", name: "Бот", members: [ME] },
-    // проект переносят в git: у него есть папка памяти, и экран «Документы» показывает оба источника
+    { id: "bot", name: "Бот", members: [ME], repo: "acme/projects/bot" },
     { id: "sb", name: "Switchboard", members: [ME], repo: "acme/projects/switchboard" },
     { id: WORKSHOP_PROJECT, name: "Арена", members: [ME], repo: "example/arena-roles" },
     ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME] }] : []),
@@ -1081,7 +1080,7 @@ export function createMock(o: MockOptions = {}) {
   const docs = docsMock(screenCtx);
   turnOf = docs.turn;
   // память проекта в git: записи, слово человека и страница записи — memory.ts
-  const memory = memoryMock(screenCtx, { down: o.noMemory });
+  const memory = memoryMock(screenCtx, { down: o.noMemory, shelf: docs.shelf });
   Object.assign(H, workshopHandlers(screenCtx), docs.handlers, memory.handlers);
   // словарь документов — из определения мастерской; определения нет — словарь пуст
   H["work.dictionary"] = (f: { project?: string }) => {

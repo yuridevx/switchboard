@@ -61,6 +61,7 @@ export const newTag = () => crypto.randomBytes(3).toString("hex");
  *  late — ответ харнеса на вызов инструмента сервера, чьи инструменты до него ещё не дошли. agy ждёт серверы при открытии разговора не дольше 5 с
  *  и открывает его без них; инструменты доходят после, сам он об этом не сообщает (опыт 4 дек. 2026, agy 1.5.23: ответ сервера на tools/list
  *  позже 5 с — «unknown tool» на первом ходе, тот же вызов после ответа сервера исполнен). Claude Code ждёт серверы до первого хода сам.
+ *  question — вопрос модели человеку; helper — запуск субагента: нет поля — в коробке его харнесу не дать, причина — в проверке.
  *  background — команда, которая идёт дальше хода; у харнеса без фоновых команд её нет.
  *  У agy команда ждёт конца сама (WaitMsBeforeAsync — час: раньше она в фон не уходит), у инструмента сервера обязательна подпись toolSummary. */
 export const HARNESS = {
@@ -72,6 +73,9 @@ export const HARNESS = {
     search: (query, path) => tool("Grep", { pattern: query, path }),
     fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
     asks: (path, content) => tool("Write", { file_path: path, content }),
+    question: (question, options) => tool("AskUserQuestion", { questions: [{ question, header: "Проверка", options: options.map((label) => ({ label, description: label })), multiSelect: false }] }),
+    // без run_in_background: false вызов сразу отвечает «запущен», а слово субагента приходит уведомлением
+    helper: (name, prompt) => tool("Agent", { description: name, prompt, subagent_type: "general-purpose", run_in_background: false }),
     late: () => false,
     written: (content) => content,
   },
@@ -83,6 +87,7 @@ export const HARNESS = {
     fleet: (name, fields) => tool(`mcp_fleet_${name}`, { ...fields, toolSummary: "Инструмент флота" }),
     // правку файла agy делает без вопроса, о команде — спрашивает (факт 2 дек.): действие с вопросом — команда, которая пишет файл
     asks: (path, content) => tool("run_command", { toolSummary: "Запись файла командой", CommandLine: `node -e "require('fs').writeFileSync('${path}','${content}')"`, WaitMsBeforeAsync: 3_600_000 }),
+    question: (question, options) => tool("ask_question", { questions: [{ question, options }] }),
     late: (text) => text.startsWith("unknown tool:"),
     written: (content) => content,
   },
@@ -98,6 +103,7 @@ HARNESS.codex = {
   search: (query, path) => tool("exec_command", { cmd: `rg -n "${query}" ${path}` }),
   fleet: (name, fields) => tool(`mcp__fleet__${name}`, fields),
   asks: (path, content) => tool("exec_command", { cmd: `node -e "require('fs').writeFileSync('${path}','${content}')"` }),
+  helper: (name, prompt) => tool("spawn_agent", { task_name: name, message: prompt, fork_turns: "none" }),
   late: () => false,
   written: (content) => content + "\n",
   // чтение и поиск Codex делает командами: род чтения и поиска он называет, только когда сам разобрал команду — у оболочки POSIX;
@@ -402,8 +408,8 @@ export function kit(o) {
   /** Скрипт node на машине: что напечатал. */
   async function node(machine, code) {
     const r = await shell(machine, { shell: "node", script: `import fs from "node:fs";import os from "node:os";${code}` });
-    if (r.state !== "done") throw new Error(`скрипт на ${machine}: ${r.state} ${String(r.stderr ?? r.out ?? "").slice(0, 200)}`);
-    return String(r.out ?? r.stdout ?? "");
+    if (r.state !== "done") throw new Error(`скрипт на ${machine}: ${r.state} ${String(r.out ?? "").trim().slice(-200)}`);
+    return String(r.out ?? "");
   }
   /** Ворота: команда сценария стоит, пока проверка их не откроет. command(word) — текст команды: ждёт ворота и печатает слово;
    *  ею проверка держит и ход (hold), и фоновую команду, и ход чужой задачи. dir — папка на машине, где встанет файл ворот.
@@ -419,7 +425,7 @@ export function kit(o) {
       const r = await shell(machine, { shell: "node", script: `import fs from "node:fs";import os from "node:os";process.stdout.write(fs.realpathSync.native(os.tmpdir()))` });
       const base = String(r.out ?? "").trim().replaceAll("\\", "/");
       // пустой ответ собрал бы папку от корня диска: сессия работала бы не там, а шаг ждал бы её файл весь бюджет
-      if (r.state !== "done" || !base) throw new Error(`временная папка ${machine} не названа: запуск ${r.run} — ${r.state}, код ${r.code ?? "нет"}, вывод ${base ? "есть" : "пуст"}${r.stderr ? ` · ${String(r.stderr).slice(0, 200)}` : ""}`);
+      if (r.state !== "done" || !base) throw new Error(`временная папка ${machine} не названа: запуск ${r.run} — ${r.state}, код ${r.code ?? "нет"}, вывод ${base ? base.slice(-200) : "пуст"}`);
       dirs.set(machine, `${base}/sb2-${slug}-${tag}`);
     }
     return dirs.get(machine);
@@ -747,7 +753,7 @@ export function kit(o) {
     for (const d of done) if (d.status === "rejected") out(`уборка не прошла: ${String(d.reason?.message ?? d.reason).split("\n")[0]}`);
     for (const [machine, dir] of dirs) {
       const r = await raw("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `import fs from "node:fs";fs.rmSync(${JSON.stringify(dir)}, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })` });
-      if (!r.ok || r.result?.state !== "done") out(`уборка не прошла: папка ${dir} на ${machine} — ${r.error ?? r.result?.state ?? ""} ${String(r.why ?? r.result?.stderr ?? "").slice(0, 120)}`);
+      if (!r.ok || r.result?.state !== "done") out(`уборка не прошла: папка ${dir} на ${machine} — ${r.error ?? r.result?.state ?? ""} ${String(r.why ?? r.result?.out ?? "").trim().slice(-120)}`);
     }
     link?.close();
   }
