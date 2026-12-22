@@ -77,7 +77,8 @@ await check(async (t: any) => {
 
   let first: any;
   await stepRest("ход без входа: сессия ответила на аккаунте, который выбрала машина; кэш разговора часовой", async () => {
-    first = await open("acc", { key: CLAUDE, model: cheap });
+    // слова хода свои у каждого прогона: ответ, целиком взятый из кэша соседнего прогона, в кэш ничего не пишет и срока не называет
+    first = await open("acc", { key: CLAUDE, model: cheap }, `${PROMPT} Прогон ${t.tag}.`);
     const row = await settled(first, "аккаунт и срок кэша", (r) => r.account && r.cache);
     if (!real.includes(row.account)) throw new Failed("аккаунт в строке: " + row.account);
     if (row.answers) throw new Failed(`ответила ${row.answers}, а в документе ${row.spec.model}`);
