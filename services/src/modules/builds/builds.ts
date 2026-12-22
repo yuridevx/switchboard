@@ -22,13 +22,13 @@ const SCHEMA = [
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
-type Stored = { build: number; at: number; sha: string | null; note: string | null; files: string };
+type Stored = { build: number; at: number; sha: string | null; files: string };
+const PROGRAMS = "SELECT name, version, os, arch, sha256, size FROM programs";
 type FleetRow = { stable: number | null; pins: string };
 
 /** Ключ файла части и программы: по отпечатку содержимого. */
 const contentKey = (fleet: string, sha256: string) => `builds/${fleet}/sha256/${sha256}`;
-/** Имя файла Keeper по ОС и процессору. */
-// процессор не назван — тот, под который Keeper этой системы собирается: macOS — только Apple Silicon
+/** Имя файла Keeper по ОС и процессору. Процессор не назван — тот, под который Keeper этой системы собирается: macOS — только Apple Silicon. */
 export const keeperFile = (os: string, arch = os === "darwin" ? "arm64" : "amd64") => `keeper-${os}-${arch}${os === "windows" ? ".exe" : ""}`;
 const filesOf = (b: Stored) => JSON.parse(b.files) as BuildFile[];
 /** Ссылка на скачивание файла по отпечатку содержимого. */
@@ -39,7 +39,7 @@ export const builds: Module = {
   handlers: [
     handle(buildsList, async (_i, ctx) => {
       const [[fleet, rows, sums, programs], machines] = await Promise.all([
-        db(ctx.env, ctx.fleet).batch([["SELECT stable, pins FROM fleet WHERE one = 1"], ["SELECT * FROM builds ORDER BY build DESC LIMIT 100"], ["SELECT build, digest FROM digests"], ["SELECT name, version, os, arch, sha256, size FROM programs"]]),
+        db(ctx.env, ctx.fleet).batch([["SELECT stable, pins FROM fleet WHERE one = 1"], ["SELECT * FROM builds ORDER BY build DESC LIMIT 100"], ["SELECT build, digest FROM digests"], [PROGRAMS]]),
         ctx.platform.machines(ctx.fleet),
       ]);
       const row = fleet![0] as unknown as FleetRow;
@@ -49,7 +49,7 @@ export const builds: Module = {
       return {
         stable: row.stable,
         pins: Object.fromEntries(Object.entries(JSON.parse(row.pins) as Record<string, number>).filter(([m]) => names.has(m))),
-        builds: (rows as unknown as Stored[]).map((b) => ({ build: b.build, at: b.at, ...(b.sha ? { commit: b.sha } : {}), ...(b.note ? { note: b.note } : {}), ...(digest.has(b.build) ? { digest: digest.get(b.build)! } : {}), parts: filesOf(b) })),
+        builds: (rows as unknown as Stored[]).map((b) => ({ build: b.build, at: b.at, ...(b.sha ? { commit: b.sha } : {}), ...(digest.has(b.build) ? { digest: digest.get(b.build)! } : {}), parts: filesOf(b) })),
         programs: programs as unknown as BuildProgram[],
       };
     }),
@@ -57,7 +57,7 @@ export const builds: Module = {
     handle(buildsUpload, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const write = (): Op[] => [
-        ["INSERT OR REPLACE INTO builds (build, at, sha, note, files) VALUES (?, ?, ?, ?, ?)", i.build, Date.now(), i.commit ?? null, i.note ?? null, JSON.stringify(i.files)],
+        ["INSERT OR REPLACE INTO builds (build, at, sha, files) VALUES (?, ?, ?, ?)", i.build, Date.now(), i.commit ?? null, JSON.stringify(i.files)],
         i.digest ? ["INSERT OR REPLACE INTO digests (build, digest) VALUES (?, ?)", i.build, i.digest] : ["DELETE FROM digests WHERE build = ?", i.build],
         ...(i.programs ?? []).map((p): Op => ["INSERT OR REPLACE INTO programs (name, version, os, arch, sha256, size) VALUES (?, ?, ?, ?, ?, ?)", p.name, p.version, p.os, p.arch, p.sha256, p.size]),
       ];
@@ -65,7 +65,7 @@ export const builds: Module = {
       // Чего-то нет — в ответе ссылки на загрузку, записи нет: оборванная загрузка не оставляет в каталоге сборку без файлов
       const given = i.programs ?? [];
       const needs = i.files.flatMap((f) => f.needs ?? []);
-      const known = (await d.all<BuildProgram>("SELECT name, version, os, arch, sha256, size FROM programs")).filter((k) => needs.some((n) => n.name === k.name && n.version === k.version) && !given.some((g) => g.name === k.name && g.version === k.version && g.os === k.os && g.arch === k.arch));
+      const known = (await d.all<BuildProgram>(PROGRAMS)).filter((k) => needs.some((n) => n.name === k.name && n.version === k.version) && !given.some((g) => g.name === k.name && g.version === k.version && g.os === k.os && g.arch === k.arch));
       const content = [...new Set([...i.files, ...given, ...known].map((f) => f.sha256))];
       const links = await uploadLinks(ctx.env, content, (sha) => contentKey(ctx.fleet, sha));
       if (!Object.keys(links).length) {
@@ -121,7 +121,7 @@ export const builds: Module = {
       const name = keeperFile(i.os, i.arch), keeper = files.find((f) => f.name === name);
       if (!keeper) throw new Refusal("not_found", `в сборке ${b.build} нет файла ${name}`);
       const arch = i.arch ?? "amd64";
-      const known = await d.all<BuildProgram>("SELECT name, version, os, arch, sha256, size FROM programs WHERE os = ? AND arch = ?", i.os, arch);
+      const known = await d.all<BuildProgram>(PROGRAMS + " WHERE os = ? AND arch = ?", i.os, arch);
       // части плана — всё, что собрал сборщик: Keeper этой системы и каждый архив части; списка имён частей здесь нет
       // машина для скриптов: в плане один Keeper — Host, прокси и их программы на неё не идут
       const led = scripts ? [] : files.filter((f) => f.name.endsWith(".tgz") && partOf(f));

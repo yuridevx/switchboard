@@ -92,27 +92,26 @@ describe("«Работа»", () => {
     expect(spy.mock.calls.filter(([def]) => def === sessionUpdate).map(([, input]) => input)).toEqual([{ to: "docs@laptop", patch: { project: null } }]);
     flush(() => dragged.drop!({ id: "docs@laptop", before: null, group: "infra" }));
     await waitFor(() => expect(groupOf("docs@laptop")).toBe("infra"));
-    // в ту же группу — запроса на документ нет
+    // внутри своей группы — запроса на документ нет
     spy.mockClear();
-    flush(() => dragged.drop!({ id: "docs@laptop", before: null, group: "infra" }));
+    flush(() => dragged.drop!({ id: "coders-3@server", before: "coders-2@server", group: "infra" }));
     // барьер: тот же сброс записал порядок строк — запрос на документ, будь он, ушёл бы рядом
     await waitFor(() => expect(spy.mock.calls.filter(([def]) => def === prefsSet)).toHaveLength(1));
     expect(spy.mock.calls.filter(([def]) => def === sessionUpdate)).toHaveLength(0);
   });
 
-  it("5 · бросок в чужую папку своего проекта не принимается: порядок не сохраняется; в своей папке — сохраняется", async () => {
+  it("5 · бросок в чужой кусок своего проекта не принимается: порядок не сохраняется; в своём — сохраняется", async () => {
     // источник: дизайн, секция «Сессии видят те же папки и поиск» — перенос в другую папку есть смена позывного; на странице строку туда не переносят
     work("/work/docs@laptop");
     await waitFor(() => expect(groupOf("coders-2@server")).toBe("infra"));
-    // audit — одиночная строка проекта, coders-2 и coders-3 лежат в папке coders
+    // audit ждёт ответа человека, coders-2 и coders-3 работают: на виду они стоят разными кусками
     const single = "audit@server";
-    expect(document.querySelector('[data-drop-group="infra"] .space')).toBeTruthy();
     const spy = vi.spyOn(apiModule.api, "call");
     const saves = () => spy.mock.calls.filter(([def]) => def === prefsSet);
-    // одиночная строка проекта — в папку coders, строка папки — к одиночным
+    // строка одного рода — к другому, и обратно
     flush(() => dragged.drop!({ id: single, before: "coders-2@server", group: "infra" }));
     flush(() => dragged.drop!({ id: "coders-3@server", before: single, group: "infra" }));
-    // барьер: бросок внутри папки записал порядок — запись чужих бросков, будь она, ушла бы раньше
+    // барьер: бросок внутри своего рода записал порядок — запись чужих бросков, будь она, ушла бы раньше
     flush(() => dragged.drop!({ id: "coders-3@server", before: "coders-2@server", group: "infra" }));
     await waitFor(() => expect(saves()).toHaveLength(1));
     const saved = (saves()[0][1] as { value: string[] }).value;
@@ -128,12 +127,12 @@ describe("«Работа»", () => {
     const seen = [...document.querySelectorAll('[aria-label="Работа"] [data-call]')].map((x) => x.getAttribute("data-call")!);
     expect(seen.length).toBeLessThan(everyone.length);
     const spy = vi.spyOn(apiModule.api, "call");
-    const wrap = document.querySelector('[aria-label="Работа"] [data-drag-id="docs@laptop"]')!;
-    const near = [...wrap.parentElement!.querySelectorAll("[data-drag-id]")].map((x) => x.getAttribute("data-drag-id")!).find((c) => c !== "docs@laptop")!;
-    flush(() => dragged.drop!({ id: "docs@laptop", before: near, group: "site" }));
+    // двое соседей одного рода: перенос действует внутри него
+    const near = "coders-2@server";
+    flush(() => dragged.drop!({ id: "coders-3@server", before: near, group: "infra" }));
     await waitFor(() => expect(spy.mock.calls.filter(([def]) => def === prefsSet)).toHaveLength(1));
     const saved = (spy.mock.calls.find(([def]) => def === prefsSet)![1] as { value: string[] }).value;
     expect([...saved].sort()).toEqual([...everyone].sort());
-    expect(saved.indexOf("docs@laptop")).toBe(saved.indexOf(near) - 1);
+    expect(saved.indexOf("coders-3@server")).toBe(saved.indexOf(near) - 1);
   });
 });

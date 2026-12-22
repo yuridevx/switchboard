@@ -8,7 +8,7 @@ import { reorder } from "./work.ts";
 const ONE = "_";
 
 /** Сдвиг строки с клавиатуры: на одно место вверх или вниз; у края — тот же порядок. */
-export function nudge(ids: string[], id: string, d: -1 | 1): string[] {
+export function nudge<T>(ids: T[], id: T, d: -1 | 1): T[] {
   const i = ids.indexOf(id), j = i + d;
   if (i < 0 || j < 0 || j >= ids.length) return ids;
   const next = [...ids];
