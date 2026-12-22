@@ -422,6 +422,20 @@ await check(async (t) => {
     return `в памяти харнеса было ходов ${before}, ушло ${r.result.gone}, осталось ${after}; ход после отката кончен`;
   });
 
+  /** Какие из слов-меток помнит разговор сессии — глазами её модели. Двойник модели называет строку своего контекста сам; настоящую модель
+   *  спрашивают словами, не называя ни одной метки: строка «{в контексте …}» — язык двойника, настоящая модель отвечала на неё «нет» при целой
+   *  памяти копии (проба на дев-флоте 16 дек. 2026). Вопрос — о метках по их началу: на просьбу перечислить прошлые сообщения дословно модель
+   *  трижды за двое суток отказала («служебные блоки воспроизводить не стану»). */
+  const recalls = async (x, ...words) => {
+    if (!t.lacks("mind")) {
+      const reply = await x.turn("В этом разговоре я просила тебя ответить текстом-меткой. Такие метки начинаются на «kept-» или на «cut-», дальше идёт код. Напиши одной строкой целиком каждую метку, которая есть в разговоре. Метку, которой в разговоре нет, не придумывай.");
+      return words.map((w) => reply.has(w));
+    }
+    const got = [];
+    for (const w of words) got.push((await x.turn(script(say(`{в контексте ${w}}`)))).has(w));
+    return got;
+  };
+
   await partActs("действие «копия до места»: новая сессия ведёт свой разговор с памятью исходного до названного места — что было после места, в ней нет; исходный разговор цел", async () => {
     // слова — со своими случайными кодами, не с меткой прогона: метка стоит в имени и папке копии, и слово «после места» модель могла бы
     // собрать из неё, не помня разговора
@@ -438,19 +452,38 @@ await check(async (t) => {
     if (!r.ok) throw new Failed(`копия: ${r.error} ${short(r.why ?? "")}`);
     const copy = t.own(r.result.callsign, act.cwd);
     await copy.idle();
-    // память копии — глазами её модели: слово до места в контексте есть, слова после места нет. Двойник модели называет строку своего
-    // контекста сам; настоящую модель спрашивают словами, не называя ни одного из двух слов: строка «{в контексте …}» — язык двойника,
-    // настоящая модель отвечала на неё «нет» при целой памяти копии (проба на дев-флоте 16 дек. 2026). Вопрос — о двух метках по их
-    // началу: на просьбу перечислить прошлые сообщения дословно модель трижды за двое суток отказала («служебные блоки воспроизводить не стану»)
-    let before, after;
-    if (t.lacks("mind")) {
-      before = await copy.turn(script(say(`{в контексте ${kept}}`)));
-      after = await copy.turn(script(say(`{в контексте ${cut}}`)));
-    } else before = after = await copy.turn("В этом разговоре я просила тебя ответить текстом-меткой. Такие метки начинаются на «kept-» или на «cut-», дальше идёт код. Напиши одной строкой целиком каждую метку, которая есть в разговоре. Метку, которой в разговоре нет, не придумывай.");
-    if (!before.has(kept) || after.has(cut)) throw new Failed(`в копии: слово до места ${before.has(kept) ? "есть" : "нет"}, слово после места ${after.has(cut) ? "есть" : "нет"} · ${before.quote}`);
+    const [before, after] = await recalls(copy, kept, cut);
+    if (!before || after) throw new Failed(`в копии: слово до места ${before ? "есть" : "нет"}, слово после места ${after ? "есть" : "нет"}`);
     const theirs = await remembered(act.callsign);
     if (theirs !== whole) throw new Failed(`исходный разговор изменился: было ${whole} сообщений, стало ${theirs}`);
     return `${r.result.callsign}: слово до места в копии есть, слова после места нет; исходный разговор цел (${whole})`;
+  });
+
+  // разговор после отката — в новом файле, а точка снята до него: на Codex файл, которым точка встаёт рядом, пишет Host в форме этого выпуска
+  // программы (host/src/core/engine/codex-memory.ts). Сменился выпуск и форма — шаг красный здесь
+  if (!t.lacks("r2")) await partActs("возврат к точке на той же машине: разговор откатили и повели иначе — точка возвращает своё, сказанное после неё ушло, ход после возврата кончен", async () => {
+    const code = () => randomBytes(3).toString("hex");
+    const kept = "kept-" + code(), late = "kept-" + code(), cut = "cut-" + code();
+    const b = await t.session({ name: "eng-back" });
+    await b.turn(script(say(kept)));
+    await b.turn(script(say(late)));
+    await b.idle();
+    const saved = await t.must("points.save", { to: b.callsign, label: "сьют движка" });
+    const { serial } = await b.row();
+    t.defer(`точки сессии ${b.callsign}`, (go) => go("points.delete", { serial }));
+    const r = await t.call("session.rewind", { to: b.callsign, upto: (await incoming(b)).at(-1).id });
+    if (!r.ok && !unable(r)) throw new Failed(`откат: ${r.error} ${short(r.why ?? "")}`);
+    await b.idle();
+    await b.turn(script(say(cut)));
+    await b.idle();
+    await t.must("session.stop", { to: b.callsign });
+    await t.wait("сессия остановлена", async () => (await b.row())?.state === "stopped");
+    const back = await t.must("session.open", { to: "@" + machine, spec: {}, source: { session: b.callsign, point: saved.point, files: "keep" } });
+    if (back.callsign !== b.callsign || back.failed) throw new Failed(`возврат: ${short(back)}`);
+    await b.idle();
+    const [first, second, after] = await recalls(b, kept, late, cut);
+    if (!first || !second || after) throw new Failed(`помнит: до точки ${first ? "есть" : "нет"}, последнее в точке ${second ? "есть" : "нет"}, сказанное после точки ${after ? "есть" : "нет"}`);
+    return `точка ${saved.point}: сказанное до неё на месте, после неё — ушло`;
   });
 
   await partActs("действие «остановить задачу»: фоновая команда хода видна идущей работой сессии и останавливается по её номеру — либо харнес отказал со словами причины", async () => {
