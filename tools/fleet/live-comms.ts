@@ -232,6 +232,19 @@ await check(async (t: any) => {
     return `фразу ${s.callsign} сосед видит в fleet_list: 1 из 1 · длинная с замечанием · у убранной строки нет: 1 из 1`;
   });
 
+  await stepTalk("непрерывный режим: сессия называет отдых инструментом session_rest — в срок машина будит её новым ходом; человека конец хода не зовёт", async () => {
+    const s = await t.session({ name: "cm-rest", persist: Date.now() + 3_600_000 });
+    const text = `check merge ${t.tag}`;
+    const { records } = await s.turn(script(TOOLS.fleet("session_rest", { to: s.callsign, in: "5s", text }), say("отдыхаю")));
+    const r = answerOf(records, "session_rest", (i) => i.text === text);
+    if (r.refused) throw new Failed(`session_rest: ${short(r.text, 160)}`);
+    const [woke] = await more(s, `@${t.machine}`, "wake", 0);
+    if (!woke.includes(text)) throw new Failed(`пробуждение без намерения «${text}»: ${short(woke, 160)}`);
+    const row = (await t.must("fleet.list", { machine: t.machine, full: true })).sessions.find((x: any) => x.callsign === s.callsign);
+    if (!row?.spent || row.unread?.length) throw new Failed(`строка ${s.callsign}: токенов режима ${row?.spent}, непрочитано у ${row?.unread?.length ?? 0}`);
+    return `разбужена с намерением: 1 из 1 · токенов режима ${row.spent}`;
+  });
+
   await stepTalk("справка прочитана: сессия по просьбе читает страницу практик — инструмент вернул её текст", async () => {
     // что вернул инструмент — из записи его результата в ленте
     const a = answerOf((await child.turn(script(tool("ReadMcpResourceTool", { server: "fleet", uri: "fleet://guide/practices" }), say("прочитано")))).records, "ReadMcpResourceTool");
