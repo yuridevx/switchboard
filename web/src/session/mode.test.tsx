@@ -46,6 +46,20 @@ it("смена модели: режима у новой программы не�
   }
 });
 
+it("смена ждёт хода, её отменили — режим прежний: в запросе отмены его нет, документ не тронут", async () => {
+  const r = await row("claude", "plan"), spy = vi.spyOn(apiModule.api, "call");
+  mock.state.sessions[CS].state = "busy";
+  fireEvent.click(r.getByLabelText("Модель"));
+  await pick("chatgpt");
+  fireEvent.click(await screen.findByRole("button", { name: "отменить" }));
+  const sent = () => spy.mock.calls.filter((c) => c[0] === sessionUpdate).map((c) => (c[1] as { patch: object }).patch);
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()).toMatchObject([{ key: "chatgpt", mode: "ask" }, { key: "claude", model: MODELS.claude }]);
+  expect(sent()[1]).not.toHaveProperty("mode");
+  await waitFor(() => expect(mock.state.sessions[CS].next).toBeUndefined());
+  expect(mock.state.sessions[CS].spec).toMatchObject({ key: "claude", mode: "plan" });
+});
+
 it("список «Режим» — только режимы программы модели", async () => {
   for (const [key, want] of [["claude", ["разрешено всё", "спрашивать", "только план", "правки без вопросов", "решает Claude"]], ["gemini", ["разрешено всё", "спрашивать", "только план", "правки без вопросов"]], ["chatgpt", ["разрешено всё", "спрашивать"]]] as const) {
     fireEvent.click((await row(key)).getByLabelText("Режим"));
