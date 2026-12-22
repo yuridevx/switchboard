@@ -1,13 +1,12 @@
 // Живая проверка «Документы» во флоте в коробке: node tools/fleet/live-docs.mjs [флот] [устройство] [машина]
 // Поток между частями. Документ — один файл страницы: сессия проекта пишет его на диск и кладёт (файл читает машина, служба
 // документов читает из него шапку, секцию-часть и рабочий текст и ставит страницу на адрес проекта); человек говорит «да» —
-// секция закреплена, правило входа fixed заводит тикет своему посту; версию с изменённым текстом закреплённой секции служба не
+// секция закреплена, на доске событий проекта — тикет по ключу секции; сообщение «нарушена» — строка в этом же тикете; версию с изменённым текстом закреплённой секции служба не
 // принимает; вторая сессия берёт документ на правку и кладёт тот же файл; по слову человека сессия меняет закреплённое сама;
 // сессия с тегом документа узнаёт об этом заметкой в начале следующего хода (живая сверка); новая сессия с этим тегом получает
 // закреплённую секцию в системный промпт. Определение проекта — в репозитории кусочков коробки (tools/box/docs.mjs).
-import { FIXED_NOTE, FOLDER, KEEPER, KIND, PLACE, PROJECT, TAG } from "../box/docs.mjs";
-import { REPO } from "../box/github.mjs";
-import { answerOf, check, dropTicket, Failed } from "./harness.mjs";
+import { EVENTS, KIND, PLACE, PROJECT, TAG } from "../box/docs.mjs";
+import { answerOf, check, Failed } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
 await check(async (t) => {
@@ -20,6 +19,8 @@ await check(async (t) => {
   const list = async () => t.must("doc.book", { project: PROJECT });
   const rowNow = async () => (await list()).docs.find((d) => d.id === doc);
   const partNow = async () => (await list()).parts.find((p) => p.id === part);
+  /** Тикет доски событий целиком: событие о закреплённой секции ложится на неё по ключу документа и секции. */
+  const event = async (id) => (await t.must("board.get", { project: PROJECT, ticket: id })).ticket;
   let author, second, ticket;
   /** Файл страницы в папке автора: он не предмет проверки — его кладёт она сама. */
   const write = (text) => t.node(author.machine, `fs.mkdirSync(${JSON.stringify(`${author.cwd}/docs`)}, { recursive: true });fs.writeFileSync(${JSON.stringify(`${author.cwd}/${file}`)}, ${JSON.stringify(html(text))})`);
@@ -31,13 +32,10 @@ await check(async (t) => {
     return r.ok || r.error === "no_doc" ? undefined : r;
   });
 
-  await t.step("устав проекта применён: вид и место документов, словарь тегов, правило fixed; сайта в уставе нет", async () => {
-    const r = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
-    t.defer("фабрика проекта — на паузу", (go) => go("factory.pause", { project: PROJECT, on: true }));
-    await t.must("factory.pause", { project: PROJECT, on: false });
-    const def = (await t.must("factory.get", { project: PROJECT })).factory.def;
-    if (def.kinds[0]?.name !== KIND || def.places[0]?.path !== PLACE || def.tags[0]?.name !== TAG || !def.on.some((x) => x.name === "fixed")) throw new Failed(`устав не тот: ${JSON.stringify({ kinds: def.kinds, places: def.places, tags: def.tags, on: def.on })}`);
-    return `коммит ${r.commit.slice(0, 7)}: вид ${KIND}, место ${PLACE}`;
+  await t.step("определение проекта применено запуском списка: вид и место документов, словарь тегов, доска событий служб", async () => {
+    const { def, commit } = await t.must("workshop.get", { project: PROJECT });
+    if (def.kinds[0]?.name !== KIND || def.places[0]?.path !== PLACE || def.tags[0]?.name !== TAG || def.events !== EVENTS) throw new Failed(`определение не то: ${JSON.stringify({ kinds: def.kinds, places: def.places, tags: def.tags, events: def.events })}`);
+    return `коммит ${commit.slice(0, 7)}: вид ${KIND}, место ${PLACE}, события — на доску ${EVENTS}`;
   });
 
   await t.step("сессия проекта кладёт документ файлом страницы с диска: предложение ждёт слова, рабочий текст — в тексте для агента", async () => {
@@ -65,23 +63,19 @@ await check(async (t) => {
     return `${doc} · версия 1 · предложение от ${p.src.session} · рабочий текст в тексте для агента · поиск и чтение сошлись на строке ${n}`;
   });
 
-  await t.step("человек говорит «да»: часть закреплена «на слове», источник — его слово; правило fixed завело тикет своему посту", async () => {
+  await t.step("человек говорит «да»: часть закреплена «на слове», источник — его слово; на доске событий — тикет по ключу этой секции", async () => {
     const r = await t.must("doc.say", { project: PROJECT, says: [{ part, word: "yes" }] });
     ticket = r.ticket;
-    if (!ticket) throw new Failed("тикета правила fixed нет в ответе");
-    t.defer(`тикет ${ticket}`, (go) => dropTicket(go, ticket));
+    if (!ticket) throw new Failed("тикета о закреплённом нет в ответе");
+    t.defer(`тикет ${ticket}`, async (go) => {
+      const x = await go("board.do", { do: "close", ticket, outcome: "false", line: "проверка кончилась" });
+      return x.ok || x.error === "closed" ? undefined : x;
+    });
     const p = await partNow();
     if (p?.state !== "none" || !p.src?.who.startsWith("~") || p.src.words !== words || p.ticket !== ticket) throw new Failed(`часть не закреплена как надо: ${JSON.stringify(p)}`);
-    const x = (await t.must("ticket.list", { ticket })).tickets[0];
-    if (x.on !== "fixed" || x.to !== KEEPER || !x.text.includes(head)) throw new Failed(`тикет правила не тот: ${JSON.stringify({ on: x.on, to: x.to, text: x.text })}`);
-    // пост правила берёт тикет и сдаёт его: сессию поста открыла фабрика — уборка обвязки
-    await t.wait(`тикет ${ticket} сдан постом ${KEEPER}`, async () => {
-      for (const [cs, row] of Object.entries(t.picture.sessions)) if (cs.startsWith(KEEPER + "@")) t.own(cs, row.cwd);
-      const now = (await t.must("ticket.list", { ticket })).tickets[0];
-      if (now.state === "stop") throw new Failed(`тикет встал: ${now.why ?? ""}`);
-      return now.state === "done" && now.notes?.some((n) => n.text === FIXED_NOTE);
-    });
-    return `${part}: на слове · тикет ${ticket} посту ${KEEPER} сдан`;
+    const x = await event(ticket);
+    if (x.board !== EVENTS || x.state !== "free" || !x.key?.endsWith(`/${doc}/${part}`) || !x.machine.includes(head)) throw new Failed(`тикет доски событий не тот: ${JSON.stringify({ board: x.board, state: x.state, key: x.key, machine: x.machine })}`);
+    return `${part}: на слове · тикет ${ticket} на доске ${EVENTS}`;
   });
 
   await t.step("взять: вторая сессия проекта берёт документ на правку и кладёт тот же файл — хэш версии тот же, копия в репозитории не нужна", async () => {
@@ -139,8 +133,8 @@ await check(async (t) => {
   });
 
   // дизайн «Проверки вместо просьб»: расхождение закреплённой секции с жизнью сессия сообщает к самой секции, и его видят все
-  await t.step("расхождение — к секции: сессия сообщила «нарушена» с заметкой — посту правила fixed работа; файл прежней версии берётся по номеру; за двойником модели — новая сессия видит заметку в промпте", async () => {
-    const note = `ядро зовёт край ${tag}`;
+  await t.step("расхождение — к секции: сессия сообщила «нарушена» с заметкой — она легла повтором в тикет этой секции; файл прежней версии берётся по номеру; за двойником модели — новая сессия видит заметку в промпте", async () => {
+    const note = `ядро зовёт край ${tag}`, before = (await event(ticket)).count ?? 1;
     const reply = await second.turn(script(
       tool("mcp__fleet__doc_check", { part, state: "bad", note }),
       tool("mcp__fleet__doc_take", { to: second.callsign, doc, dir: "old", rev: 1 }),
@@ -150,20 +144,17 @@ await check(async (t) => {
     if (told.refused || take.refused) throw new Failed(`сообщить или взять прежнюю версию не вышло: ${told.text.slice(0, 200)} · ${take.text.slice(0, 200)}`);
     const p = await partNow(), row = await rowNow();
     if (p?.state !== "bad" || p.note !== note) throw new Failed(`часть не нарушена с заметкой: ${JSON.stringify(p)}`);
-    // новый исход «нарушена» — событие правила fixed: у части новый тикет с заметкой
-    if (!p.ticket || p.ticket === ticket) throw new Failed(`тикета правила fixed на нарушение нет: ${JSON.stringify({ was: ticket, now: p.ticket })}`);
-    const broken = p.ticket;
-    t.defer(`тикет ${broken}`, (go) => dropTicket(go, broken));
-    const x = (await t.must("ticket.list", { ticket: broken })).tickets[0];
-    if (x.on !== "fixed" || !x.text.includes(`нарушено: ${note}`)) throw new Failed(`тикет правила не несёт заметки: ${JSON.stringify({ on: x.on, text: x.text })}`);
+    // ключ события — секция: пока её тикет открыт, нарушение — строка в нём, а не второй тикет
+    const x = await event(ticket);
+    if (p.ticket !== ticket || x.count !== before + 1 || !x.machine.includes(`нарушено: ${note}`)) throw new Failed(`нарушение не легло в тикет секции: ${JSON.stringify({ was: ticket, now: p.ticket, before, count: x.count, machine: x.machine })}`);
     // прежняя версия — её файл: встал рядом под своим номером, хэш у службы не тот, что у последней
     const taken = JSON.parse(take.text), first = (await t.must("doc.get", { project: PROJECT, doc, rev: 1, lines: 1 })).doc;
     if (taken.path !== `old/${doc}.1.html` || taken.rev !== 1 || first.hash === row.hash) throw new Failed(`прежняя версия не та: ${JSON.stringify({ taken, first: first.hash, last: row.hash })}`);
-    if (!t.lacks("mind")) return `часть нарушена · тикет ${broken} посту правила · ${taken.path}`;
+    if (!t.lacks("mind")) return `часть нарушена · в тикете ${ticket} повтор ${x.count} · ${taken.path}`;
     const fresh = await t.session({ name: "docs-broken", project: PROJECT, tags: [TAG] });
     const seen = (await fresh.turn(script(say("{в контексте Сообщено, что секция нарушена}")))).scripted;
     if (!seen.includes(`Сообщено, что секция нарушена: ${note}`)) throw new Failed(`заметки нарушения нет в промпте новой сессии: ${seen.slice(0, 300)}`);
-    return `часть нарушена · тикет ${broken} посту правила · ${taken.path} · новая сессия видит заметку`;
+    return `часть нарушена · в тикете ${ticket} повтор ${x.count} · ${taken.path} · новая сессия видит заметку`;
   });
 
 });

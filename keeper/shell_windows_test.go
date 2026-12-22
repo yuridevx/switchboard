@@ -50,10 +50,10 @@ func TestShellKillEndsRunWhoseOutputIsHeldOutsideJob(t *testing.T) {
 	// оболочка вышла, вывод не кончился: запуск ждёт его без срока, и журнал это называет
 	s.until("строка журнала о запуске, который ждёт конца вывода", func() bool { return s.n("run_out_wait", "run", r["run"]) == 1 })
 	k := ran(t, s.shellAsk("shell.kill", person, map[string]any{"run": r["run"]}))
-	if k["state"] != runKilled {
+	if k["state"] != "killed" {
 		t.Fatalf("снятый запуск: %v", k)
 	}
-	if s.n("run_end", "state", runKilled, "drained", false) != 1 {
-		t.Fatalf("строк run_end killed с drained=false: %d", s.n("run_end", "state", runKilled, "drained", false))
+	if s.n("run_end", "state", "killed", "drained", false) != 1 {
+		t.Fatalf("строк run_end killed с drained=false: %d", s.n("run_end", "state", "killed", "drained", false))
 	}
 }

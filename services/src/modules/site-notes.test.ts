@@ -2,8 +2,8 @@
 // выкладка сайта отвечает замечаниями к страницам глазами человека; выкладку они не останавливают.
 import { describe, expect, it } from "vitest";
 import { SITE_CHECK, type Note, type Reply, type SessionRow } from "@sb/protocol";
-import { appliedFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
+import { appliedShop } from "../../test/workshop.ts";
 import { store } from "./files/contract.ts";
 import { siteNotes } from "./page/contract.ts";
 
@@ -93,7 +93,7 @@ describe("меры страницы сайта", () => {
 describe("выкладка сайта отвечает замечаниями", () => {
   const session = (callsign: string): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", project: "site" }, by: YURI, since: 1 });
   async function fleet(): Promise<Stand> {
-    const { s } = await appliedFleet({ project: "site", posts: {}, on: [], kinds: [], places: [], tags: [] });
+    const { s } = await appliedShop();
     s.state.sessions = [session(CS)];
     return s;
   }
