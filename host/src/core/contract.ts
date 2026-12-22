@@ -221,9 +221,10 @@ export interface HostApi {
   open(spec: Spec, opts: OpenOpts): Promise<SessionApi>;
   /** Харнес, который ведёт сессию с этим провайдером — ключом документа. */
   harness(key?: string): string;
-  /** Прошлое разговора текстом — тому, кто открывает его другим харнесом (OpenOpts.history); upto — до какого места включительно.
+  /** Прошлое разговора текстом — тому, кто открывает его другим харнесом (OpenOpts.history); upto — до какого места включительно; cwd — папка,
+   *  где он продолжится: по ней видно, на месте ли файлы сообщений.
    *  Записей нет ни на машине, ни в истории флота — отказ no_history. */
-  past(talk: string, upto?: number): Promise<string>;
+  past(talk: string, o?: { upto?: number; cwd?: string }): Promise<string>;
   /** запрос договора: службе и объекту флота — POST, сессии и машине — у себя или через соединение, посреднику машины — по каналу с ним.
    *  from — от чьего имени (сессия этой машины) */
   call<D extends RequestDef<any, any>>(def: D, input: InputOf<D>, opts?: { from?: string; trace?: string }): Promise<OutputOf<D>>;

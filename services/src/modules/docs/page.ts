@@ -2,7 +2,7 @@
 // разборщика HTML нет. Из одного прохода выходит всё: шапка, части со словами, блоки текста по порядку, рабочий текст агента,
 // ссылки и то, по чему служба называет замечания.
 import { HEAD, type Held, LINE_MAX, type Note, type Sign } from "@sb/protocol";
-import { SERVICE, TEXT_MAX } from "../page/contract.ts";
+import { SERVICE, TEXT_MAX } from "@memory/core";
 
 /** Часть на странице — секция: блок (data-block) с именем (data-part). Её слова — строки содержимого по порядку: заголовки,
  *  подписи рисунка, абзацы; block — элемент части и есть секция. Часть на элементе без data-block — показ части другого документа
