@@ -570,7 +570,9 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     const { s } = await logged(12);
     const soon = expOf(Date.now() + 12 * HOUR), far = expOf(Date.now() + 240 * HOUR);
     auth(s, (refresh) => (refresh === "rt-1" ? Response.json({ access_token: access(soon, "a2"), refresh_token: "rt-2" }) : Response.json({ access_token: access(far, "a3"), refresh_token: "rt-3" })));
-    expect((await value(s)).result).toMatchObject({ value: access(soon, "a2"), until: soon - 24 * HOUR });
+    // и у нового токена до срока меньше суток: машина спросит снова через минуту, а не на каждом вызове
+    const t = Date.now(), got = (await value(s)).result as { value: string; until: number };
+    expect([got.value, got.until >= t + 60_000, got.until <= Date.now() + 60_000]).toEqual([access(soon, "a2"), true, true]);
     // следующий обмен идёт уже новым refresh-токеном: вход записан
     expect((await value(s)).result).toMatchObject({ value: access(far, "a3"), until: far - 24 * HOUR });
     expect((await value(s)).result).toMatchObject({ value: access(far, "a3") });
@@ -600,14 +602,19 @@ describe("ключи флота: аккаунт ChatGPT", () => {
   });
 
   // эталон 3 — чьё: устав — «ошибки — словами»; правка архитектора: сбой сети — не смерть входа
-  it("3 · OpenAI отказал в обновлении — bad_token его словами; сервер входа не ответил или упал — upstream; вход в записях прежний", async () => {
-    const { s } = await logged(12);
+  it("3 · OpenAI отказал в обновлении — bad_token его словами; сервер входа не ответил или упал — прежний токен, а истёк он — upstream; вход в записях прежний", async () => {
+    const { s, exp } = await logged(12);
     auth(s, () => Response.json({ error: { code: "refresh_token_expired", message: "Your refresh token has expired" } }, { status: 401 }));
     expect(await value(s)).toMatchObject({ ok: false, error: "bad_token", why: expect.stringMatching(/вход ChatGPT chatgpt\/gpt@example.com: refresh_token_expired: Your refresh token has expired/) });
     auth(s, () => new Response("upstream", { status: 503 }));
-    expect(await value(s)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("503") });
+    expect((await value(s)).result).toMatchObject({ value: access(exp, "a1") });
     s.state.net = () => Promise.reject(new Error("connect timeout"));
-    expect(await value(s)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("connect timeout") });
+    expect((await value(s)).result).toMatchObject({ value: access(exp, "a1") });
+    const { s: late } = await logged(-1);
+    auth(late, () => new Response("upstream", { status: 503 }));
+    expect(await value(late)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("503") });
+    late.state.net = () => Promise.reject(new Error("connect timeout"));
+    expect(await value(late)).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("connect timeout") });
     // отказ ничего не записал: следующий обмен идёт прежним refresh-токеном
     const far = expOf(Date.now() + 240 * HOUR);
     auth(s, () => Response.json({ access_token: access(far, "a2"), refresh_token: "rt-2" }));
