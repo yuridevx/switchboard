@@ -213,9 +213,10 @@ export const history = (p: Place, l: { msg: string; kind: string; who: string; t
 export const tookLine = (sys: string) => `${sys} IN (${LINE.took}, ${LINE.tookWhy})`;
 
 /** Свободный тикет доски человека, о котором спросила сессия: со сроком — вопрос (дело идёт по рекомендации, человек может возразить до часа),
- *  без срока — проверка, которую он сам попросил показать. Тикет службы и взятый — не вопрос: дело человека и дело держателя. */
+ *  без срока — проверка, которую он сам попросил показать. Тикет человека и службы — его дело, взятый — дело держателя: не вопрос.
+ *  Держатель взятого ушёл — тикет, который завела сессия, читается проверкой намеренно: дело не доделано, ссылающиеся его и ждут. */
 export const asking = (def: WorkshopDef, t: Pick<Stored, "board" | "state" | "by">, term: boolean): "question" | "check" | null =>
-  def.boards[t.board]?.owner !== HUMAN || t.state !== "free" ? null : term ? "question" : kindOf(t.by) === "session" ? "check" : null;
+  def.boards[t.board]?.owner !== HUMAN || t.state !== "free" || kindOf(t.by) !== "session" ? null : term ? "question" : "check";
 /** Открытые тикеты, которые держат тех, кто на них ссылается: номер → ссылки. Доска человека не держит никого, кроме взятого держателем
  *  и проверки, которую человек просил показать. */
 export async function holding(d: Db, project: string, def: WorkshopDef): Promise<Map<string, string[]>> {

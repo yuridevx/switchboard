@@ -212,4 +212,47 @@ describe("вопрос человеку", () => {
     expect(await s.ask("board.do", { do: "add", ticket: held, line: "подписывайте" })).toMatchObject({ ok: true, result: { state: "taken" } });
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${held} «Договор с подрядчиком»: ${HUMAN} — подписывайте`] }]);
   });
+
+  // чьё: приёмка code-5, 22 дек. — вопрос начинает держать, когда его берут или уносят с доски человека
+  it("дело и вопрос ссылаются друг на друга: вопрос взяли или перенесли на доску роли — его ссылка на дело снята строкой, кольца нет", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const deal = await taken(s, "Дело");
+    for (const doing of [{ do: "take" }, { do: "move", board: "problems" }]) {
+      const q = idOf(await act(s, "coder@laptop", { do: "post", board: "human", title: `Вопрос ${doing.do}`, links: [deal], ...TERM }));
+      expect(refused(await act(s, "coder@laptop", { do: "add", ticket: deal, links: [q] }))).toBe("ok");
+      expect(refused(await act(s, "coder-2@laptop", { ...doing, ticket: q }))).toBe("ok");
+      expect((await ticket(s, deal)).waits).toContain(q);
+      const now = await ticket(s, q);
+      expect([now.waits, now.links, now.lines.at(-1)!.text]).toEqual([undefined, [], `снял ссылки: ${deal} — замкнули бы кольцо ожиданий`]);
+    }
+  });
+
+  it("держатель дела на доске человека ушёл — дело свободно без срока и по-прежнему держит тех, кто на него ссылается", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const held = await taken(s, "Договор с подрядчиком");
+    expect(refused(await act(s, "coder@laptop", { do: "move", ticket: held, board: "human" }))).toBe("ok");
+    const deal = await post(s, "move-owner@laptop", "Стройка", { links: [held] });
+    s.state.sessions = s.state.sessions.filter((r) => r.callsign !== "coder@laptop");
+    expect((await ticket(s, deal)).waits).toEqual([held]);
+    expect((await ticket(s, held)).state).toBe("free");
+  });
+
+  it("дело с закрытым куском и открытым вопросом закрывается «сделано»: факт называет только закрытые; человек назвал новый час строкой — вопрос открыт; его собственный тикет час не закрывает", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const piece = await taken(s, "Кусок", { links: ["team/site#5"] });
+    expect(await github(s, 5, true)).toBe(200);
+    expect(refused(await act(s, "coder@laptop", { do: "close", ticket: piece, outcome: "done" }))).toBe("ok");
+    const q = idOf(await act(s, "coder@laptop", { do: "post", board: "human", title: "Вопрос", ...TERM })), deal = await taken(s, "Дело", { links: [piece, q] });
+    expect(refused(await act(s, "coder@laptop", { do: "close", ticket: deal, outcome: "done" }))).toBe("ok");
+    expect((await ticket(s, deal)).fact).toBe(`тикеты из ссылок закрыты: ${piece} — сделано`);
+
+    expect(await s.ask("board.do", { do: "add", ticket: q, line: "подумаю до вечера", in: "8h", or: "выкладывайте" })).toMatchObject({ ok: true, result: { state: "free" } });
+    expect((await ticket(s, q)).term?.or).toBe("выкладывайте");
+    const own = idOf(await s.ask("board.do", { project: "site", do: "post", board: "human", title: "Позвонить", in: "1h", or: "напомнить себе" }));
+    await tick(s, (await ticket(s, own)).term!.at);
+    expect(await ticket(s, own)).toMatchObject({ state: "free", lines: [{}, { text: "срок пришёл: напомнить себе" }] });
+  });
 });

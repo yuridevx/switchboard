@@ -367,14 +367,15 @@ async function ran(w: Pick<Outside, "platform">, fleet: string, trace: string, p
 }
 
 /** Кольцо ожиданий, которое замкнула бы ссылка тикета self: путь по ссылкам открытых тикетов от него и обратно; кольца нет — null. Ссылка
- *  на себя — тоже кольцо. gone — тикет, который этим же действием закрывается (дубль при слиянии): через него путь не идёт. */
-async function ring({ d, project, def }: Pick<Shop, "d" | "project" | "def">, self: number, links: string[], gone?: number): Promise<string[] | null> {
+ *  на себя — тоже кольцо. gone — тикет, который этим же действием закрывается (дубль при слиянии): через него путь не идёт. holds — тикет этим
+ *  действием начинает держать: вопрос человеку взяли или унесли с его доски. */
+async function ring({ d, project, def }: Pick<Shop, "d" | "project" | "def">, self: number, links: string[], { gone, holds }: { gone?: number; holds?: boolean } = {}): Promise<string[] | null> {
   if (!links.length) return null;
   const me = idOf(project, self);
   // вопрос человеку никого не держит: через него путь не идёт
   const open = await holding(d, project, def);
   if (gone !== undefined) open.delete(idOf(project, gone));
-  if (!open.has(me)) return null;
+  if (!open.has(me) && !holds) return null;
   const seen = new Set<string>();
   const walk = (at: string, path: string[]): string[] | null => {
     if (at === me) return path;
@@ -394,7 +395,7 @@ async function ring({ d, project, def }: Pick<Shop, "d" | "project" | "def">, se
 }
 /** Ссылка, замыкающая кольцо, — отказ: тикеты ждали бы друг друга вечно. Он называет путь и оба выхода. */
 async function ringless(sh: Pick<Shop, "d" | "project" | "def">, self: number, links: string[], gone?: number): Promise<void> {
-  const path = await ring(sh, self, links, gone);
+  const path = await ring(sh, self, links, { gone });
   if (path) throw new Refusal("bad_input", `ссылка ${path[1]} замыкает кольцо ожиданий: ${path.join(" → ")} — тикеты ждали бы друг друга вечно. Справку о тикете пиши в часть для машин (machine), а не в ссылки; нужно именно это ожидание — сними встречную ссылку: do "add", ticket "${path[path.length - 2]}", unlink ["${path[0]}"]`);
 }
 
@@ -462,7 +463,8 @@ async function proof(ctx: Pick<Ctx, "env" | "fleet" | "fetch" | "platform" | "tr
   const pr = await d.first<{ link: string }>("SELECT link FROM facts WHERE n = ? AND word = 'merged' ORDER BY at DESC", t.n);
   if (pr) return { fact: `запрос ${pr.link} слит`, way: "pr" };
   const ns = [...new Set(links.flatMap((l) => ownOf(project, l) ?? []))].filter((n) => n !== t.n);
-  const refs = ns.length ? await d.all<Pick<Stored, "n" | "outcome">>("SELECT n, outcome FROM tickets WHERE n IN (SELECT value FROM json_each(?)) ORDER BY n", JSON.stringify(ns)) : [];
+  // открытым среди них бывает только вопрос человеку: он не держит и куском не считается
+  const refs = ns.length ? await d.all<Pick<Stored, "n" | "outcome">>("SELECT n, outcome FROM tickets WHERE n IN (SELECT value FROM json_each(?)) AND state = 'closed' ORDER BY n", JSON.stringify(ns)) : [];
   if (refs.some((r) => r.outcome === "done")) return { fact: `тикеты из ссылок закрыты: ${refs.map((r) => `${idOf(project, r.n)} — ${OUTCOME[r.outcome!]}`).join(", ")}`, way: "tickets" };
   throw no(refs.length ? `среди тикетов из ссылок (${refs.map((r) => idOf(project, r.n)).join(", ")}) нет закрытого «сделано»` : "факта у тикета нет");
 }
@@ -909,7 +911,7 @@ export const workshop: Module = {
         const title = need(i.title, "новому тикету нужен заголовок: title");
         const notes = noted(notesOf(i));
         const facts = await vetted(ctx, sh, null, i.links ?? []);
-                const f: Fresh = { board: to, title, gist: i.gist, ready: i.ready, machine: i.machine, links: i.links, urgent: i.urgent, line: i.line, by: me.addr };
+        const f: Fresh = { board: to, title, gist: i.gist, ready: i.ready, machine: i.machine, links: i.links, urgent: i.urgent, line: i.line, by: me.addr };
         if (i.key === undefined) mayTerm({ state: "free", holder: null, ...f });
         if (i.key !== undefined) {
           const p = await keyed(sh, i.key, f, now, facts), { t } = p;
@@ -1060,9 +1062,18 @@ export const workshop: Module = {
         }
       }
 
-      // строка человека в вопросе на его доске — сама или словом сессии — и есть ответ: вопрос закрыт
+      // вопрос человеку никого не держал; взяли его или унесли с доски — держит, и его ссылка, замыкающая кольцо, уходит
+      if ((i.do === "take" || i.do === "move") && def.boards[was.board]?.owner === HUMAN && was.state === "free" && (sets.state === "taken" || def.boards[sets.board ?? was.board]?.owner !== HUMAN)) {
+        const links = JSON.parse(sets.links ?? was.links) as string[], bad: string[] = [];
+        for (const l of links) if (await ring(sh, was.n, [l], { holds: true })) bad.push(l);
+        if (bad.length) {
+          sets.links = JSON.stringify(links.filter((l) => !bad.includes(l)));
+          lines.push({ text: `снял ссылки: ${bad.join(", ")} — замкнули бы кольцо ожиданий`, sys: LINE.service });
+        }
+      }
+      // строка человека в вопросе на его доске — сама или словом сессии — и есть ответ: вопрос закрыт. Назвал заодно новый час — вопрос открыт
       const answer = i.do !== "add" ? undefined : spoke ?? (me.human && i.line ? { by: me.addr, text: i.line } : undefined);
-      const open = answer && asking(def, was, !!(await d.first("SELECT n FROM terms WHERE n = ?", was.n)));
+      const open = answer && !term && asking(def, was, !!(await d.first("SELECT n FROM terms WHERE n = ?", was.n)));
       const { closed: ended, ...reply } = open ? closing("done", `ответил человек ${answer.by}: ${cut(answer.text)}`, `ответил человек ${answer.by}`, "human") : { closed };
       if ("set" in reply) { Object.assign(sets, reply.set); Object.assign(data, reply.data); lines.push(...reply.lines); }
       mayTerm({ ...was, ...sets });
