@@ -28,7 +28,7 @@ function Path({ r }: { r: ObsRow }) {
   if (r.type === "report") return <Stack gap={4} p="sm" style={{ background: "var(--surface-2)", borderRadius: 8 }}><Text size="sm" fw={600} style={{ overflowWrap: "anywhere" }}>{r.why}</Text><Text size="xs" className="muted">прислал <span className="mono">{r.from}</span></Text></Stack>;
   return (
     <Stack gap={8} p="sm" style={{ background: "var(--surface-2)", borderRadius: 8 }}>
-      <Text size="sm" fw={600}>{r.why ? r.why[0]!.toUpperCase() + r.why.slice(1) : sayWord(r.word)} <span className="mono muted" style={{ fontWeight: 400 }}>{r.word}</span></Text>
+      <Text size="sm" fw={600}>{r.why ? r.why[0].toUpperCase() + r.why.slice(1) : sayWord(r.word)} <span className="mono muted" style={{ fontWeight: 400 }}>{r.word}</span></Text>
       <div className="span-bar" role="img" aria-label="Время по частям">{spans.map((s, i) => <i key={i} style={{ width: `${(s.ms / total) * 100}%` }} />)}</div>
       <Group gap="lg">
         {spans.map((s, i) => {

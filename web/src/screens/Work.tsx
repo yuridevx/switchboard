@@ -1,5 +1,5 @@
 // «Работа»: сессии по проектам. Свои фильтры, список или доска, закрепление, свой порядок; строка переносится в другой проект мышью и пальцем.
-import { found, peopleList, projectRemove, projectSet, sessionUpdate, type SessionRow, type Space, spacesOf } from "@sb/protocol";
+import { asks, found, peopleList, projectRemove, projectSet, sessionUpdate, type SessionRow, type Space, spacesOf } from "@sb/protocol";
 import { ActionIcon, Button, Chip, Group, Menu, MultiSelect, Popover, SegmentedControl, Stack, Switch, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { useHotkeys } from "@mantine/hooks";
@@ -14,9 +14,9 @@ import { Sortable } from "../lib/Sortable.tsx";
 import { getLocal, useLocal } from "../lib/local.ts";
 import { clampSplit, useSplit } from "../lib/Split.tsx";
 import { ago } from "../lib/time.ts";
-import { BUILTIN, type Filter, groupsByMachine, groupsOf, heldBy, holderOf, litOf, NO_PROJECT, projectOf, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
+import { BUILTIN, type Filter, groupsByMachine, groupsOf, heldBy, holderOf, litOf, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, type TreeRow, whyMine } from "../lib/work.ts";
 import { Conversation, pairKey, type Side } from "../session/index.ts";
-import { isMine, machineOfCall, useFleet } from "../store/fleet.ts";
+import { groupOf, isMine, machineOfCall, useFleet } from "../store/fleet.ts";
 
 const askLine = (s: SessionRow) => (s.ask ? (s.ask.kind === "plan" ? "ждёт решения по плану" : s.ask.text) : s.wait ? `ждёт сброса лимита до ${new Date(s.wait).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}` : s.doing);
 const blank = (): Filter => ({ id: "f" + Date.now().toString(36), name: "", who: "all", states: [], projects: [], machines: [], pieces: [] });
@@ -38,7 +38,7 @@ function Filters({ filters, save, onClose }: { filters: Filter[]; save: (next: F
     return (
       <Stack gap="sm">
         <TextInput label="Название" value={edit.name} onChange={(e) => set({ name: e.currentTarget.value })} autoFocus />
-        <SegmentedControl value={edit.who} onChange={(who) => set({ who: who as Filter["who"] })} data={[{ value: "mine", label: "Мои" }, { value: "all", label: "Все" }]} aria-label="Чьи сессии" />
+        <SegmentedControl value={edit.who} onChange={(who) => set({ who: who })} data={[{ value: "mine", label: "Мои" }, { value: "all", label: "Все" }]} aria-label="Чьи сессии" />
         <Chip.Group multiple value={edit.states ?? []} onChange={(states) => set({ states })}>
           <Group gap={6}>{STATE_GROUPS.map(([id, word]) => <Chip key={id} value={id} size="xs">{word}</Chip>)}</Group>
         </Chip.Group>
@@ -69,11 +69,11 @@ function Filters({ filters, save, onClose }: { filters: Filter[]; save: (next: F
   );
 }
 
-/** Какую сессию «Работа» открывает сама: последнюю, с которой человек работал на этом устройстве; её нет — первую, что ждёт ответа; иначе самую свежую. */
-export function pickOpen(sessions: Record<string, SessionRow>, shown: string[], last?: string): string | undefined {
+/** Какую сессию «Работа» открывает сама: последнюю, с которой человек работал на этом устройстве; её нет — первую, что ждёт его ответа; иначе самую свежую. */
+export function pickOpen(sessions: Record<string, SessionRow>, shown: string[], me: string, last?: string): string | undefined {
   if (last && sessions[last]) return last;
   const rows = shown.map((c) => sessions[c]).filter((s): s is SessionRow => !!s);
-  return (rows.find((s) => s.ask) ?? [...rows].sort((a, b) => (b.last ?? b.since) - (a.last ?? a.since))[0])?.callsign;
+  return (rows.find((s) => asks(s, me)) ?? [...rows].sort((a, b) => (b.last ?? b.since) - (a.last ?? a.since))[0])?.callsign;
 }
 
 /** Ширина списка «Работы»: ни список, ни разговор не схлопываются. */
@@ -85,7 +85,7 @@ export function Work() {
   const { pathname } = useLocation();
   const go = useNavigate();
   const wide = useWide();
-  const picture = useFleet();
+  const picture = useFleet(), me = picture.you?.person ?? "";
   const people = useCall(peopleList, {});
   const prefs = useMyPrefs();
   // вид, выбранный фильтр и свёрнутые проекты помнит это устройство; фильтры, закрепление и порядок — настройки человека
@@ -117,25 +117,25 @@ export function Work() {
   const custom = (prefs.values.filters as Filter[] | undefined) ?? [];
   const projectOrder = (prefs.values.projects as string[] | undefined) ?? [];
   const filters = [...BUILTIN, ...custom];
-  const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0]!;
+  const filter = filters.find((f) => f.id === filterId) ?? BUILTIN[0];
   // доска — вид широкого экрана: на телефоне те же сессии идут списком
   // доска раскладывает по состояниям; найденное идёт одним списком и на ней
   const board = wide && !callsign && view === "board" && !asked;
   // все сессии в порядке человека: по ним идёт поиск и в них встаёт перетащенная строка — сохранённый порядок не теряет тех, кого фильтр не показал
-  const all = useMemo(() => rowsOf(picture, BUILTIN[1]!, pins, order), [picture.sessions, picture.you, pins.join(), order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const all = useMemo(() => rowsOf(picture, BUILTIN[1], pins, order), [picture.sessions, picture.you, pins.join(), order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => (asked ? all.filter((s) => found(s, asked)) : rowsOf(picture, filter, pins, order)), [all, filter, asked]); // eslint-disable-line react-hooks/exhaustive-deps
   const names = Object.fromEntries((people.data?.projects ?? []).map((p) => [p.id, p.name]));
   // найденное идёт одним списком: без проектов, машин, папок и отступов
-  const groups = useMemo(() => (asked ? [{ project: NO_PROJECT, name: "", rows }] : groupBy === "machine" ? groupsByMachine(rows) : groupsOf(picture, rows, projectOrder, names)), [rows, projectOrder.join(), people.data, groupBy, asked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const groups = useMemo(() => (asked ? [{ project: NO_PROJECT, name: "", rows }] : groupBy === "machine" ? groupsByMachine(rows) : groupsOf(rows, projectOrder, names)), [rows, projectOrder.join(), people.data, groupBy, asked]); // eslint-disable-line react-hooks/exhaustive-deps
   // строки группы деревом: пара — одной строкой, дочерние — под родителем; свёрнутый родитель держит своих потомков в своей строке
   const trees = useMemo(() => new Map(groups.map((g) => [g.project, treeOf(picture, g.rows, nested && !asked, asked ? [] : closed)])), [groups, nested, closed.join(), asked]); // eslint-disable-line react-hooks/exhaustive-deps
   // раскладка проекта: закреплённые сверху, дальше неймспейсы по алфавиту, одиночки — строками в конце. Ветка (корень и его дочерние) идёт целиком в неймспейс корня.
   const layouts = useMemo(() => new Map(groups.map((g) => {
     const blocks: TreeRow[][] = [];
     for (const r of trees.get(g.project)!) r.depth ? blocks.at(-1)!.push(r) : blocks.push([r]);
-    const top = blocks.filter((b) => pins.includes(b[0]!.s.callsign));
+    const top = blocks.filter((b) => pins.includes(b[0].s.callsign));
     // в поиске неймспейсов нет: найденное идёт одним списком с полными позывными
-    const { head, spaces, rest } = spaced && !asked && groupBy === "project" ? spacesOf(blocks.filter((b) => !top.includes(b)), (b) => b[0]!.s.callsign) : { head: "", spaces: [], rest: blocks.filter((b) => !top.includes(b)) };
+    const { head, spaces, rest } = spaced && !asked && groupBy === "project" ? spacesOf(blocks.filter((b) => !top.includes(b)), (b) => b[0].s.callsign) : { head: "", spaces: [], rest: blocks.filter((b) => !top.includes(b)) };
     // папки — плоским списком в порядке показа: у каждой уровень, свои строки, все строки внутри и папки над ней
     type Sec = { id: string; space: string; prefix: string; level: number; rows: TreeRow[]; all: TreeRow[]; /** сессии папки: со ведомыми пар и свёрнутыми в родителя дочерними */ held: SessionRow[]; over: string[] };
     const secs: Sec[] = [{ id: "", space: "", prefix: "", level: -1, rows: top.flat(), all: [], held: [], over: [] }];
@@ -166,15 +166,15 @@ export function Work() {
   // открытая сессия запоминается; на широком экране «Работа» без сессии в адресе сразу открывает её — пустого разговора нет
   useEffect(() => {
     if (callsign && picture.sessions[callsign] && callsign !== last) setLast(callsign);
-  }, [callsign, picture.rev]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [callsign, picture.sessions]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!picture.rev || !wide || callsign || view !== "list") return;
+    if (!picture.you || !wide || callsign || view !== "list") return;
     // человек уже ушёл с «Работы» (нажал «Новая сессия» до первой картины): экран ещё не снят, а адрес окна уже другой — его переход не перебивается
     const real = window.location.hash.slice(1).split("?")[0];
     if (real && real !== pathname) return;
-    const pick = pickOpen(picture.sessions, flat, last);
+    const pick = pickOpen(picture.sessions, flat, me, last);
     if (pick) go(`/work/${pick}`, { replace: true });
-  }, [picture.rev, wide, callsign, view]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [picture.sessions, wide, callsign, view]); // eslint-disable-line react-hooks/exhaustive-deps
   const move = (d: number) => {
     const at = held ? flat.indexOf(held) : -1;
     const next = flat[Math.max(0, Math.min(flat.length - 1, at + d))];
@@ -192,7 +192,7 @@ export function Work() {
       const s = picture.sessions[id];
       if (!s) return;
       // папка строки читается из позывного: в чужой папке своего проекта строка не встанет — такой бросок не принимается
-      const moved = projectOf(picture, s) !== group;
+      const moved = (s.spec.project ?? NO_PROJECT) !== group;
       const secs = layouts.get(group)?.secs ?? [];
       const at = (c: string) => secs.findIndex((sp) => sp.rows.some((r) => r.s.callsign === c));
       if (!moved && at(id) !== (before === null ? secs.findLastIndex((sp) => sp.rows.length) : at(before))) return;
@@ -239,8 +239,8 @@ export function Work() {
             <Popover.Target><Tooltip label="Вид списка"><ActionIcon variant="default" size="md" aria-label="Вид списка"><IconAdjustmentsHorizontal size={15} /></ActionIcon></Tooltip></Popover.Target>
             <Popover.Dropdown>
               <Stack gap="xs">
-                {wide && <SegmentedControl size="xs" fullWidth value={view} onChange={(v) => (setView(v as "list" | "board"), callsign && v === "board" && go("/work"))} data={[{ value: "list", label: "Список" }, { value: "board", label: "Доска" }]} aria-label="Вид" />}
-                <SegmentedControl size="xs" fullWidth value={groupBy} onChange={(v) => setGroupBy(v as "project" | "machine")} data={[{ value: "project", label: "По проектам" }, { value: "machine", label: "По машинам" }]} aria-label="Группы" />
+                {wide && <SegmentedControl size="xs" fullWidth value={view} onChange={(v) => (setView(v), callsign && v === "board" && go("/work"))} data={[{ value: "list", label: "Список" }, { value: "board", label: "Доска" }]} aria-label="Вид" />}
+                <SegmentedControl size="xs" fullWidth value={groupBy} onChange={(v) => setGroupBy(v)} data={[{ value: "project", label: "По проектам" }, { value: "machine", label: "По машинам" }]} aria-label="Группы" />
                 <Switch size="xs" label="Неймспейсы" checked={spaced} onChange={(e) => setSpaced(e.currentTarget.checked)} />
                 <Switch size="xs" label="Дочерние под родителем" checked={nested} onChange={(e) => setNested(e.currentTarget.checked)} />
                 <Switch size="xs" label="Позывной и владелец" checked={parts.call} onChange={(e) => setParts({ ...parts, call: e.currentTarget.checked })} />
@@ -252,10 +252,10 @@ export function Work() {
         </div>
         {board ? (
           <div className="board scroll">
-            {STATE_GROUPS.map(([id, word, st]) => (
+            {STATE_GROUPS.map(([id, word]) => (
               <div key={id} className="col" aria-label={word}>
                 <div className="grp" style={{ padding: "4px 6px" }}>{word}</div>
-                {rows.filter((s) => st.includes(s.state)).map((s) => (
+                {rows.filter((s) => groupOf(s, me) === id).map((s) => (
                   <div key={s.callsign} className="tile" role="button" tabIndex={0} onClick={() => go(`/work/${s.callsign}`)} onKeyDown={(e) => e.key === "Enter" && go(`/work/${s.callsign}`)}>
                     <Group gap={8} wrap="nowrap" align="start">
                       <Lamp state={s.state} offline={offline(s)} />

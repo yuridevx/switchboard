@@ -28,8 +28,10 @@ export function openFleet(): void {
   });
 }
 
-export const nameOf = (callsign: string) => callsign.split("@")[0]!;
+export const nameOf = (callsign: string) => callsign.split("@")[0];
 export const machineOf = (callsign: string) => callsign.split("@")[1] ?? "";
+/** До машины сессии достать можно: без связи ей не ответить, её не откатить и не скопировать. */
+export const onlineAt = (p: Picture, callsign: string) => p.machines[machineOf(callsign)]?.online !== false;
 export const titleOf = (s: SessionRow) => s.spec.title ?? s.title ?? nameOf(s.callsign);
 export const isBusy = (s: SessionRow) => s.state === "busy" || s.state === "starting";
 
@@ -42,7 +44,7 @@ export function projectOf(p: Picture, s: SessionRow, depth = 0): string {
 /** Чего сессия хочет от человека: ответа, починки, чтения. Это же — цвет её лампы. */
 export type Lamp = "ask" | "fail" | "new" | "busy" | "idle" | "off";
 export function lampOf(p: Picture, s: SessionRow): Lamp {
-  if (s.ask && p.machines[machineOf(s.callsign)]?.online !== false) return "ask";
+  if (s.ask && onlineAt(p, s.callsign)) return "ask";
   if (s.state === "failed") return "fail";
   if (isBusy(s)) return "busy";
   if (p.you && s.unread?.includes(p.you.person)) return "new";

@@ -4,8 +4,8 @@
 // хранилище флота, запись — doc.store.
 import { describe, expect, it } from "vitest";
 import type { Entity, LogEntry, Reply, SessionRow } from "@sb/protocol";
-import { appliedFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
+import { appliedShop } from "../../test/workshop.ts";
 import { store } from "./files/contract.ts";
 import { published } from "./sites/contract.ts";
 
@@ -15,10 +15,10 @@ const CS = "design@laptop", OTHER = "coder@laptop", LEAD = "lead@laptop", YURI =
 const AT = { session: LEAD, id: "m-yes" };
 
 const session = (callsign: string): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", project: "site" }, by: YURI, since: 1 });
-/** Флот с уставом проекта «site» и историей флота, где есть слово человека. Ответ истории — за барьером: запись, которая сверяет
+/** Флот с определением проекта «site» и историей флота, где есть слово человека. Ответ истории — за барьером: запись, которая сверяет
  *  слово, уже прочла реестр и ждёт; barrier(n) отпускает ответы, когда их ждут n записей. */
 async function fleet() {
-  const { s } = await appliedFleet({ project: "site", posts: {}, on: [], kinds: [{ name: "design", title: "Дизайны", one: "дизайн" }], places: [{ path: "fight", title: "Бой" }], tags: [] }, CH);
+  const { s } = await appliedShop({ kinds: [{ name: "design", title: "Дизайны", one: "дизайн" }], places: [{ path: "fight", title: "Бой" }], tags: [] }, { env: CH });
   s.state.sessions = [session(CS), session(OTHER), session(LEAD)];
   const rest = s.state.net!, held: Array<() => void> = [];
   let need = 1;

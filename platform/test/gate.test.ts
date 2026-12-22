@@ -5,8 +5,7 @@ import { listDurableObjectIds } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { READ_MS } from "@sb/protocol";
 import type { Env } from "../src/env.ts";
-import { platformApi } from "../src/index.ts";
-import { api, ask, boot, connect, E, hangUp, newFleet, pass } from "./kit.ts";
+import { api, ask, boot, connect, E, hangUp, newFleet, pass, platform } from "./kit.ts";
 
 afterEach(() => {
   hangUp();
@@ -61,7 +60,7 @@ describe("входы платформы спрашивают список фло
     const fleet = newFleet(), yuri = await boot(fleet), ghost = ghostName();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     // чтение списка не отвечает: предел чтения выходит на часах теста
-    const silent = platformApi({ ...E, FLEETS: { get: () => new Promise(() => {}) } } as unknown as Env);
+    const silent = platform({ ...E, FLEETS: { get: () => new Promise(() => {}) } } as unknown as Env);
     const waited = async <T>(p: Promise<T>) => {
       const got = p.then((value) => ({ value }), (error: unknown) => ({ error }));
       await vi.advanceTimersByTimeAsync(READ_MS);

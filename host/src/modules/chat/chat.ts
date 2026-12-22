@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { findModels, kindOf, latestModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, type FeedEvent, type FileIn, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { findModels, isHuman, latestModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -35,18 +35,12 @@ const OPENS = new Set<Kind>(["task", "result", "news"]);
 type Running = Extract<Live, { t: "task" }>;
 
 const down = (s: SessionApi) => s.state === "stopped" || s.state === "failed" || s.state === "stopping";
-const isHuman = (a: string) => kindOf(a) === "device" || kindOf(a) === "person";
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-/** Поля тега сверх вида: номер вопроса; ключ обращения; номер тикета, имя шага и правило входа. */
-export type Attrs = Omit<Tag, "kind">;
+/** Поля тега сверх вида: номер вопроса. */
+type Attrs = Omit<Tag, "kind">;
 /** Что модуль разговора отдаёт соседям этого Host. */
 export type ChatApi = {
-  /** Задачу сессии callsign дал from: ему пойдут её вопросы — как вопросы дочери идут родителю. Зовёт тот, кто даёт работу не сообщением.
-   *  Сессия называется позывным: хранилище сессии у каждого модуля своё. */
-  asked(callsign: string, from: string): void;
-  /** С сессией работает человек: он ей написал и ещё не сказал «дальше сама» — ключ human её записи. */
-  human(callsign: string): boolean;
   /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
    *  что работа делается по слову человека, и берёт его слова из самого сообщения, а не со слов модели. */
   word(callsign: string): { who: string; words: string; id?: string } | null;
@@ -54,7 +48,7 @@ export type ChatApi = {
 /** Всё входящее от флота — процессу сессии одним тегом с отправителем и видом. Собирает его только этот модуль: вид следует из пути сообщения, а не из текста.
  *  В запись разговора идут слова отправителя и поля тега, а не сам тег. */
 export const envelope = (from: string, kind: Kind, text: string, attrs: Attrs = {}): string =>
-  `<fleet from="${esc(from)}" kind="${kind}"${Object.entries(attrs).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${esc(v as string)}"`).join("")}>\n${text}\n</fleet>`;
+  `<fleet from="${esc(from)}" kind="${kind}"${Object.entries(attrs).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${esc(v)}"`).join("")}>\n${text}\n</fleet>`;
 /** Сказанное голосом — процессу тегом: человек слушает ответ, а не читает; heard — на каких словах ответа он её перебил.
  *  Запись разговора несёт слова человека и пометку voice. */
 export const voiceTag = (text: string, voice: Voice): string => `<voice${voice.heard ? ` heard="${esc(voice.heard)}"` : ""}>\n${text}\n</voice>`;
@@ -236,23 +230,19 @@ export function make(): Module {
   function taken(s: SessionApi, r: Extract<TalkRecord, { kind: "in" }>): void {
     const cs = s.callsign;
     const id = r.id ?? "";
-    const who = isHuman(r.from ?? "") ? (personOf(r.from!) ?? r.from!) : undefined;
+    const who = personOf(r.from ?? "") ?? undefined;
     if (who && s.spec.human !== who) void host.call(sessionUpdate, { to: cs, patch: { human: who } }).catch((e: unknown) => host.log.warn("chat", { callsign: cs, why: `отметка «с человеком» не поставлена — ${(e as Error).message}` }));
     const v = voiced.get(cs);
     if (v?.id === id) v.taken = true;
     took(s, id);
   }
 
-  /** С сессией работает человек: отметка её записи. */
-  const human = (cs: string): boolean => !!host.session(cs)?.spec.human;
-
-  /** Последнее сообщение человека, взятое идущим ходом, — и первое, и пришедшее посреди работы: из записей разговора с места начала хода. */
+  /** Последнее слово человека в идущем ходе — сообщение, взятое ходом, или ответ на вопрос сессии: из записей разговора с места начала хода. */
   function word(cs: string): { who: string; words: string; id?: string } | null {
     const s = host.session(cs);
     const turn = s?.info.turn;
     if (!turn) return null;
-    const r = s.tail(turn.since - 1)?.findLast((x) => x.kind === "in" && !x.under && isHuman(x.from ?? ""));
-    return r?.kind === "in" ? { who: r.from!, words: r.text, ...(r.id ? { id: r.id } : {}) } : null;
+    return s.tail(turn.since - 1)?.map(wordOf).findLast((w) => w) ?? null;
   }
 
   /** Ответ модели в основном разговоре → строка сессии: чем занят ход. Строка меняется не на каждый вызов. */
@@ -266,13 +256,13 @@ export function make(): Module {
     const now = host.clock.now();
     // новое дело запоминается всегда, в картину уходит не чаще предела; между ними его унесёт любая другая смена строки
     const fresh = !was || now - was.at >= DOING_GAP_MS;
-    doing.set(cs, { text, at: fresh ? now : was!.at });
+    doing.set(cs, { text, at: fresh ? now : was.at });
     if (fresh) s.sync();
   }
 
   return {
     name: "host-chat",
-    api: { asked: (callsign, from) => void merge(session(callsign), { asker: from }), human, word } satisfies ChatApi,
+    api: { word } satisfies ChatApi,
     start(h) {
       host = h;
     },

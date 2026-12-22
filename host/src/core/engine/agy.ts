@@ -10,7 +10,9 @@
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; смену серверов
 // инструментов у живого процесса. Запрос об этом получает отказ словом.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import { formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { HookDoor } from "./door.ts";
@@ -30,7 +32,7 @@ const BINARY = /^Showing binary file\b/;
 /** Род действия по имени инструмента agy — для события хука: вида инструмента ACP в нём нет. */
 // Таймер agy «schedule» — фоновая задача: ход ACP не кончается, пока она идёт, и ввод сессии ждёт весь срок (21 дек.: 35 мин).
 // Таймеров у сессий флота нет — у Claude Code их снимает CLAUDE_CODE_DISABLE_CRON; у agy выключателя нет, вызов получает отказ хуком
-const NO_TIMER = "schedule", NO_TIMER_WHY = "таймеров у сессий флота нет: кончи ход — тебя разбудит сообщение; срок на потом — тикет себе со сроком";
+const NO_TIMER = "schedule", NO_TIMER_WHY = "таймеров у сессий флота нет: кончи ход — тебя разбудит сообщение; срок на потом — стук себе: role_knock {in, text}";
 const TOOL_KINDS: Record<string, Action> = { run_command: "command", write_file: "edit", edit_file: "edit", read_file: "read", search_web: "search" };
 /** Вход вызова в общих полях рода — из полей инструментов agy. */
 function inputOf(kind: Action, a: Record<string, unknown>): Record<string, unknown> {
@@ -271,7 +273,7 @@ export function agyEngine(a: AgyOpts): Engine {
       /** куски с вопросом агента, на который Host ещё не ответил */
       const open = new Set<number>();
       // процесса нет — его фоновых работ тоже
-      void hold.exited.then(() => { dropAsks(); if (bg.size) emit({ live: [...bg].map((id) => ({ t: "task", id, end: "gone" }) as Live) }), bg.clear(); over = true; wake(); free(); });
+      void hold.exited.then(() => { dropAsks(); if (bg.size) emit({ live: [...bg].map((id) => ({ t: "task", id, end: "gone" })) }), bg.clear(); over = true; wake(); free(); });
 
       /** свой разговор agy; у нового его называет session/new */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
@@ -302,14 +304,32 @@ export function agyEngine(a: AgyOpts): Engine {
       const closed = new Set<string>(kept.closed);
       /** файл разговора agy — путь к нему несёт каждое событие хука — и докуда он прочитан */
       let log: { path: string; read: number } | undefined;
-      /** Сжал ли agy разговор с прошлого события хука. События сжатия у agy нет — ни в ACP, ни у хуков, ни у плагинов (проба 22 дек. 2026, agy 1.6.1
+      /** Сводка сжатия — целиком — из базы разговора agy: шаг сжатия лежит там под тем же номером, что в файле разговора, а в самих файлах agy
+       *  её режет (1 110 из 1 368 на 22 дек. 2026). Форма базы не документирована: не нашлась — отметка встаёт без сводки, причина в журнале. */
+      const summaryOf = (step: number): string | undefined => {
+        try {
+          const db = new DatabaseSync(join(conversations, `${sid}.db`), { readOnly: true });
+          try {
+            const raw = Buffer.from((db.prepare("SELECT step_payload FROM steps WHERE idx = ?").get(step) as { step_payload: Uint8Array }).step_payload);
+            const from = raw.indexOf("<summary>"), to = raw.lastIndexOf("</summary>");
+            if (from < 0 || to < from) throw new Error(`в шаге ${step} сводки нет`);
+            return raw.toString("utf8", from + "<summary>".length, to).trim();
+          } finally {
+            db.close();
+          }
+        } catch (e) {
+          emit({ lines: [{ level: "warn", msg: "agy.summary", why: `сводка сжатия не прочитана из базы разговора agy: ${(e as Error).message}` }] });
+          return undefined;
+        }
+      };
+      /** Сжал ли agy разговор с прошлого события хука: номер шага сжатия. События сжатия у agy нет — ни в ACP, ни у хуков, ни у плагинов (проба 22 дек. 2026, agy 1.6.1
        *  и 1.6.2); сжал он или нет, говорит шаг в файле разговора. Файл бывает в десятки мегабайт — читается только дописанное; первое событие
        *  этого Host и новый разговор начинают с конца файла: сжатое раньше уже учтено. */
-      const compacted = (path: unknown): boolean => {
-        if (typeof path !== "string" || !path) return false;
+      const compacted = (path: unknown): number | undefined => {
+        if (typeof path !== "string" || !path) return undefined;
         try {
           const size = statSync(path).size;
-          if (log?.path !== path || size < log.read) return (log = { path, read: size }), false;
+          if (log?.path !== path || size < log.read) return (log = { path, read: size }), undefined;
           const fresh = Buffer.alloc(size - log.read), fd = openSync(path, "r");
           try {
             readSync(fd, fresh, 0, fresh.length, log.read);
@@ -319,10 +339,11 @@ export function agyEngine(a: AgyOpts): Engine {
           // строка, которую agy ещё дописывает, ждёт следующего события
           const end = fresh.lastIndexOf(10) + 1;
           log.read += end;
-          return fresh.toString("utf8", 0, end).split("\n").some((l) => l.includes(`"${CHECKPOINT}"`) && (JSON.parse(l) as { type?: string }).type === CHECKPOINT);
+          const steps = fresh.toString("utf8", 0, end).split("\n").flatMap((l) => (l.includes(`"${CHECKPOINT}"`) ? [JSON.parse(l) as { type?: string; step_index: number }] : []));
+          return steps.findLast((x) => x.type === CHECKPOINT)?.step_index;
         } catch (e) {
           emit({ lines: [{ level: "warn", msg: "agy.transcript", why: `файл разговора agy не прочитан: ${(e as Error).message} — сжал ли agy разговор, неизвестно` }] });
-          return false;
+          return undefined;
         }
       };
       /** куски вложений, которые не влезли в prompt: их берёт хук начала хода; ход прерван раньше него — следующего хода */
@@ -562,7 +583,7 @@ export function agyEngine(a: AgyOpts): Engine {
         begun = false;
         last = "";
         // прежний разговор закрыт: итог его фоновых работ больше никто не пришлёт
-        const gone = [...bg].map((id) => ({ t: "task", id, end: "gone" }) as Live);
+        const gone: Live[] = [...bg].map((id) => ({ t: "task", id, end: "gone" }));
         bg.clear(), running.clear(), (attached = []);
         emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, ...remember({ running: [], bg: [], closed: [...closed] }) });
         if (model) await conn.call("session/set_model", { sessionId: sid, modelId: model }, limit).catch((e: Error) => emit({ lines: [failed(`в новом разговоре agy не поставил модель ${model}: ${e.message} — идёт его модель по умолчанию`)] }));
@@ -690,7 +711,11 @@ export function agyEngine(a: AgyOpts): Engine {
         // возврат хода — «continue» со словами. Точки нет — пустой ответ
         async hook(event, sent) {
           const p = o.points, name = event.hookEventName;
-          if (compacted(event.transcriptPath)) emit({ records: [{ kind: "mark", what: "compact" }] });
+          const step = compacted(event.transcriptPath);
+          if (step !== undefined) {
+            const text = summaryOf(step);
+            emit({ records: [{ kind: "mark", what: "compact", ...(text ? { text } : {}) }] });
+          }
           const call = () => {
             const c = (event.toolCall ?? {}) as { name?: string; args?: Record<string, unknown> };
             const tool = String(c.name ?? ""), kind = TOOL_KINDS[tool] ?? "other";
@@ -735,7 +760,7 @@ export function agyEngine(a: AgyOpts): Engine {
           }
           if (name === "PostToolUse") return added((await p.after?.(call())) ?? []);
           if (name === "Stop") {
-            const words = await p.end?.({ again: !!event.continuationActive, ...(last ? { last } : {}), pending: false });
+            const words = await p.end?.();
             if (words) return { decision: "continue", reason: words };
             // ответ кончен; держит ли agy ход ради фона, видно только по тому, что ответа на prompt нет — сообщение пойдёт новым ходом
             if (busy && !interrupted) {
@@ -743,7 +768,7 @@ export function agyEngine(a: AgyOpts): Engine {
               // вызовы без итога к концу ответа идут фоном — фоновые работы сессии
               const fresh = [...running].filter(([id]) => !bg.has(id));
               for (const [id] of fresh) bg.add(id);
-              emit({ live: fresh.map(([id, title]) => ({ t: "task", id, call: id, title, bg: true, at: o.now() }) as Live), ...remember({ bg: [...kept.bg, ...fresh.map(([id]) => id)], tail }) });
+              emit({ live: fresh.map(([id, title]) => ({ t: "task", id, call: id, title, bg: true, at: o.now() })), ...remember({ bg: [...kept.bg, ...fresh.map(([id]) => id)], tail }) });
               free();
             }
             return {};
@@ -771,6 +796,13 @@ export function agyEngine(a: AgyOpts): Engine {
         return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort() };
       },
       place: () => join(a.dir, "antigravity-cli"),
+      async drop(id) {
+        const root = join(a.dir, "antigravity-cli"), list = (dir: string) => readdir(join(root, dir)).catch(() => [] as string[]);
+        // субагент agy — отдельный разговор: родитель держит по файлу с его номером
+        for (const name of await list(`brain/${id}/.system_generated/subagents`)) if (/^[0-9a-f-]{36}\.json$/.test(name)) await this.drop(name.slice(0, 36));
+        for (const dir of ["conversations", "annotations"]) for (const name of await list(dir)) if (name.startsWith(`${id}.`)) await rm(join(root, dir, name), { force: true });
+        await rm(join(root, "brain", id), { recursive: true, force: true });
+      },
     },
     ask: () => undefined,
   };

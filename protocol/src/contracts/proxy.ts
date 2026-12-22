@@ -3,7 +3,7 @@
 // Кто чем владеет: состав живых сессий называет Host, место сессии на аккаунте — посредник; каждое открытие канала сверяет обе стороны целиком.
 // Нет канала — вызовы известных сессий идут по последнему снимку, новую сессию не запустить.
 import { Callsign, Empty, frame, request, z } from "../define.ts";
-import { PROTO } from "../frame.ts";
+import { b64url, PROTO } from "../frame.ts";
 import { Serial } from "../wire.ts";
 import { CHATGPT, CLAUDE, GEMINI, Protocol } from "./services.ts";
 
@@ -29,7 +29,7 @@ export const CODEX_VERSION = "0.179.0";
 /** Версия программы codex на машине: выпуск и номер поставки. Поставка 2 — с исполнителем режима кода (codex-code-mode-host) рядом с
  *  файлом codex: без него у моделей с этим режимом не исполняется ни одна команда. Версию называют план машины и запись о процессе сессии. */
 export const CODEX_PROGRAM = `${CODEX_VERSION}-2`;
-const b64u = (text: string) => btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64u = (text: string) => b64url(new TextEncoder().encode(text));
 /** Заглушка входа Codex: токен вида JWT, третья часть которого — секрет общего входа. claims — что Codex читает из токена сам (срок, номер
  *  аккаунта): их называет движок. Настоящий токен подписки ставит посредник машины. */
 export const codexStub = (secret: string, claims: Record<string, unknown>): string => `${b64u('{"alg":"none","typ":"JWT"}')}.${b64u(JSON.stringify(claims))}.${b64u(secret)}`;

@@ -108,11 +108,14 @@ async function check([title, file, args, env, , laneOf]) {
     await must("project.set", { project, name, members: [] });
     await must("keys.route", { project, all: true });
   }
-  // папка памяти проекта docs — та же общая запись: её читают все проверки «память проекта» и действия над разговором сьюта движка
-  // (память после очистки и сжатия), ставит запуск списка
-  if (LIST.some((c) => c[1].startsWith("live-memory-") || c[3]?.SB2_PART === "acts")) {
+  // проект docs — та же общая запись: папка его памяти и применённое определение мастерской. Их читают проверки документов и памяти
+  // проекта, точки хода и действия над разговором сьюта движка; ставит и применяет запуск списка, сами проверки — нет
+  if (LIST.some((c) => /^live-(memory-|doc)/.test(c[1]) || ["acts", "points"].includes(c[3]?.SB2_PART))) {
     const repo = (await must("repos.get")).repos[0];
-    if (repo) await must("project.set", { project: DOCS, repo: `${repo}/${FOLDER}` });
+    if (repo) {
+      await must("project.set", { project: DOCS, repo: `${repo}/${FOLDER}` });
+      await must("workshop.apply", { project: DOCS });
+    }
   }
 }
 const lane = (name) => LIST.filter((c) => c[5] === name);
@@ -130,4 +133,5 @@ if (missed && process.env.GITHUB_ACTIONS) console.log(`::warning title=живо�
 if (fell.length && !prod) await trails(fell, device);
 // итог прогона CI: одна сводка на странице прогона
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${[total, missed && `**${missed}**`, why].filter(Boolean).join("\n\n")}\n\n| | проверка | шагов | время | причина красного |\n|---|---|---|---|---|\n${table.join("\n")}\n`);
-process.exit(failed ? 1 : 0);
+// выход — концом скрипта: process.exit обрывает итог, который ещё не ушёл в канал журнала CI
+process.exitCode = failed ? 1 : 0;

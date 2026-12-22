@@ -135,8 +135,8 @@ export const pointsPut = request("points.put", {
 });
 export const pointsList = request("points.list", {
   owner: "archive", target: "service",
-  tool: "Реестр точек архива: сессии с точками, новые первыми. machine — только эта машина; sid или talk — точки одной сессии (talk — разговор флота); since — не старше этого времени. cut: true — ответ упёрся в limit: дальше читай с before — временем last последней сессии. Разговоры и поиск слов по ним — talk_find, чтение разговора — session_history.", example: {"machine":"laptop","limit":20}, reads: true,
-  input: z.object({ machine: z.string().optional(), sid: z.string().optional(), talk: z.string().optional(), before: z.number().optional(), since: z.number().optional(), limit: z.number().optional() }),
+  tool: "Реестр точек архива: сессии с точками, новые первыми. machine — только эта машина; sid, talk или serial — точки, новые первыми: одной записи архива (sid), разговора флота (talk) или сессии по её постоянному номеру (serial) — у сессии бывает несколько записей; since — не старше этого времени. cut: true — ответ упёрся в limit: дальше читай с before — временем last последней сессии. Разговоры и поиск слов по ним — talk_find, чтение разговора — session_history.", example: {"machine":"laptop","limit":20}, reads: true,
+  input: z.object({ machine: z.string().optional(), sid: z.string().optional(), talk: z.string().optional(), serial: Serial.optional(), before: z.number().optional(), since: z.number().optional(), limit: z.number().optional() }),
   output: z.object({ sessions: z.array(ArchSession), points: z.array(ArchPoint).optional(), cut: z.boolean() }),
 });
 /** Обзор архива по машинам, до которых человек достаёт: сколько в нём лежит и когда линии точек редели в последний раз. */
@@ -153,10 +153,12 @@ export const pointsGet = request("points.get", {
   input: z.object({ sid: z.string().optional(), talk: z.string().optional(), session: z.string().optional(), point: z.string().optional(), move: z.boolean().optional(), by: z.string().optional() }),
   output: z.object({ session: ArchSession, point: ArchPoint, files: z.array(z.object({ path: z.string(), size: z.number(), blocks: z.array(z.object({ hash: z.string(), url: z.string() })) })) }),
 });
-/** Удаляет владелец машины и админ, иначе not_owner. expect — последняя точка, которую видел удаляющий: в архиве уже другая — отказ changed. */
+/** Удаляет владелец машины и админ, иначе not_owner. Что удалить — одно из двух: sid — запись архива или одна её точка point; expect — последняя
+ *  точка, которую видел удаляющий: в архиве уже другая — отказ changed. serial — всё, что положила в архив сессия с этим постоянным номером:
+ *  записей у неё бывает несколько; нет ни одной — удалять нечего, это не отказ. */
 export const pointsDelete = request("points.delete", {
-  owner: "archive", target: "service", tool: "Удалить сессию архива или одну её точку.", example: {"sid":"a0a446ca-1c2d-4e5f-8a9b-0c1d2e3f4a5b"},
-  input: z.object({ sid: z.string(), point: z.string().optional(), expect: z.string().optional() }), output: Done,
+  owner: "archive", target: "service", tool: "Удалить запись архива (sid) или одну её точку (point); serial вместо sid — все записи сессии с этим постоянным номером.", example: {"sid":"a0a446ca-1c2d-4e5f-8a9b-0c1d2e3f4a5b"},
+  input: z.object({ sid: z.string().optional(), serial: Serial.optional(), point: z.string().optional(), expect: z.string().optional() }), output: Done,
 });
 
 /* ===== Связь с людьми (reach) ===== */
@@ -673,7 +675,7 @@ const CAPS: Record<string, { share: number; week: string }> = Object.fromEntries
 export const liveWindow = (a: Pick<AccountSeen, "limits">, name: string, now: number): LimitWindow | undefined => {
   const w = a.limits[name], fresh = (x?: LimitWindow) => (x && (x.resets === 0 || x.resets > now) ? x : undefined);
   const cap = CAPS[name], week = cap && fresh(a.limits[cap.week]);
-  return week && w && w.at < week.at && cap!.share * w.used > week.used + EPS ? undefined : fresh(w);
+  return week && w && w.at < week.at && cap.share * w.used > week.used + EPS ? undefined : fresh(w);
 };
 /** Два чтения одного окна. Потрачено — для счёта лестницы: число как названо, и у окна over тоже: подписки в нём не осталось, остаток и давление — 0,
  *  аккаунт на кредитах идёт после аккаунтов с живой подпиской (решение дизайна «Ресурсы и план» 7 дек.: кредиты к сбросу недели не сгорают). */
@@ -899,7 +901,7 @@ export type PlanStep = z.infer<typeof PlanStep>;
  *  от него до шага «10x» — окна с tier 5x, от шага «10x» на месяц — прогноз 10x; разрыва между ними нет. Шаги считаются из тарифа ресурса и paid:
  *  тарифа, срока или часа сброса недели нет — шагов нет.
  *  У ChatGPT и Antigravity paid — день продления: подписка продлевается сама, окна идут без разрыва, шагов нет. */
-export const PlanAccount = z.object({ account: z.string(), kind: z.enum(KINDS), lanes: z.array(PlanLane), paid: z.number().optional(), steps: z.array(PlanStep).optional(), bill: z.lazy(() => Bill).optional(), /** записи подписки, чей период начался в дни отрезка: платежи на ленте, и прошлые тоже */ bills: z.array(z.lazy(() => Bill)).optional() });
+export const PlanAccount = z.object({ account: z.string(), kind: z.enum(KINDS), lanes: z.array(PlanLane), paid: z.number().optional(), steps: z.array(PlanStep).optional(), bill: z.lazy(() => Bill).optional(), /** записи подписки, чей период начался в дни отрезка: платежи на ленте, и прошлые тоже */ bills: z.array(z.lazy(() => Bill)).optional(), /** платежи Claude на отрезке, записанные часом: час и что куплено, суммы у них нет; счёт того же дня и тарифа — тот же платёж, он стоит в bills */ pays: z.array(PlanStep).optional() });
 export type PlanAccount = z.infer<typeof PlanAccount>;
 /** Запись подписки ресурса — из счёта или записанная руками (границы подписки); файл и текст счёта нигде не хранятся. invoice — номер счёта или
  *  заказа: у ручной записи его нет. tier — тариф строкой, как его называет продавец (у Claude — 5x или 10x). start и end — дни периода, ГГГГ-ММ-ДД;
@@ -911,7 +913,7 @@ const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 /** План на отрезке: по каждому ресурсу флота — его полосы, оплата и запись подписки. Считается на каждый запрос из часов сброса окон ресурса. */
 export const strategyGet = request("strategy.get", {
   owner: "strategy", target: "service", reads: true, example: {"from":1796256000000,"to":1796860800000}, uses: ["keys"],
-  tool: "План подписок на отрезке from — to (мс): по каждому ресурсу флота любого вида (kind) — lanes: полосы его окон (name — имя окна, windows — недели окна, отрезки между сбросами счётчика, from и to — мс; отдаются целиком все, что задевают отрезок, и в прошлом тоже). Непотраченное к концу окна сгорает. paid — до какого часа оплачена подписка. У аккаунта Claude это конец подписки: кенсел нажат сразу после платежа, после этого часа аккаунт не берут; steps — шаги цикла оплаты по порядку, каждый {at — час, tier — что купить и сразу нажать кенсел}: у аккаунта на 10x — 5x в час paid и 10x за 36 часов до сброса недели, идущей после той, где кончился 10x; у аккаунта на 5x — один шаг 10x. Счётчики окон у каждого тарифа свои: окно с tier 5x — окно фазы 5x между концом 10x и шагом 10x; окна после шага 10x — прогноз на месяц. У ChatGPT и Antigravity paid — день продления: ресурс после него работает дальше. bill — действующая запись подписки: номер счёта, тариф, период, сумма, кто записал; bills — записи, чей период начался на отрезке: платежи, и прошлые тоже.",
+  tool: "План подписок на отрезке from — to (мс): по каждому ресурсу флота любого вида (kind) — lanes: полосы его окон (name — имя окна, windows — недели окна, отрезки между сбросами счётчика, from и to — мс; отдаются целиком все, что задевают отрезок, и в прошлом тоже). Непотраченное к концу окна сгорает. paid — до какого часа оплачена подписка. У аккаунта Claude это конец подписки: кенсел нажат сразу после платежа, после этого часа аккаунт не берут; steps — шаги цикла оплаты по порядку, каждый {at — час, tier — что купить и сразу нажать кенсел}: у аккаунта на 10x — 5x в час paid и 10x за 36 часов до сброса недели, идущей после той, где кончился 10x; у аккаунта на 5x — один шаг 10x. Счётчики окон у каждого тарифа свои: окно с tier 5x — окно фазы 5x между концом 10x и шагом 10x; окна после шага 10x — прогноз на месяц. У ChatGPT и Antigravity paid — день продления: ресурс после него работает дальше. bill — действующая запись подписки: номер счёта, тариф, период, сумма, кто записал; bills — записи, чей период начался на отрезке: платежи, и прошлые тоже; pays — платежи, записанные часом и ещё без счёта: {at — час, tier — что куплено}, суммы у них нет.",
   input: z.object({ from: z.number(), to: z.number() }), output: z.object({ accounts: z.array(PlanAccount) }),
 });
 /** Границы подписки ресурса руками либо час платежа аккаунта Claude с купленным тарифом — одним вызовом что-то одно. */

@@ -32,7 +32,7 @@ export function cardsOf(list: Part[]): Card[] {
   const by = new Map<string, Part[]>();
   for (const s of list) by.set(s.doc, [...(by.get(s.doc) ?? []), s]);
   const since = (ps: Part[]) => Math.min(...ps.map((s) => s.src?.at ?? Infinity));
-  return [...by].sort(([, a], [, b]) => depth(a[0]!.place) - depth(b[0]!.place) || a[0]!.place.localeCompare(b[0]!.place) || since(a) - since(b))
+  return [...by].sort(([, a], [, b]) => depth(a[0].place) - depth(b[0].place) || a[0].place.localeCompare(b[0].place) || since(a) - since(b))
     .flatMap(([doc, ps]) => Array.from({ length: Math.ceil(ps.length / CARD_MAX) }, (_, n) => ({ id: n ? `${doc}:${n + 1}` : doc, doc, parts: ps.slice(n * CARD_MAX, (n + 1) * CARD_MAX) })));
 }
 
@@ -120,8 +120,8 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (
     if (code === "KeyF") yes();
     else if (code === "KeyD") note(REDRAW);
     else if (code === "KeyS") note(FREE);
-    else if (code === "KeyA") { if (at > 0) setOn(cards[at - 1]!.id); }
-    else if (code === "KeyG") { if (at < cards.length - 1) setOn(cards[at + 1]!.id); }
+    else if (code === "KeyA") { if (at > 0) setOn(cards[at - 1].id); }
+    else if (code === "KeyG") { if (at < cards.length - 1) setOn(cards[at + 1].id); }
     else return false;
     return true;
   };
@@ -179,7 +179,7 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (
   if (!cards.length) return <div className="hole" data-list>Здесь ничто не ждёт слова.</div>;
   // нажатая кнопка не держит фокус: следующая клавиша — снова слово о карточке
   const press = (run: () => void) => (e: React.MouseEvent<HTMLButtonElement>) => { e.currentTarget.blur(); run(); };
-  const tileOf = (c: Card) => (waits(c).length ? "ask" : c.parts.some((s) => s.state === "ask") ? "work" : c.parts[0]!.state);
+  const tileOf = (c: Card) => (waits(c).length ? "ask" : c.parts.some((s) => s.state === "ask") ? "work" : c.parts[0].state);
   const signs = cur && doc ? (doc.notes ?? []).filter((n) => cur.parts.some((s) => s.id === n.part)) : [];
   // слова человека, с которых начались предложения карточки: одна фраза — одна строка
   const words = cur ? [...new Set(cur.parts.flatMap((s) => (s.src?.words ? [s.src.words] : [])))] : [];
@@ -197,10 +197,10 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (
           {more && <div className="dknext" aria-hidden="true" />}
           <article key={cur.id} ref={card} className={`dkcard${whole ? " whole" : ""}`} data-card={cur.id} data-parts={cur.parts.map((s) => s.id).join(" ")} data-state={tileOf(cur)}>
             <header className="dkhead">
-              <button type="button" className="gwhere" data-open-doc={doc.id} title="Открыть документ целиком" onClick={() => t.toPage(doc.id, undefined, cur.parts[0]!.id)}>{t.pathOf(doc.place)} / {doc.title}</button>
+              <button type="button" className="gwhere" data-open-doc={doc.id} title="Открыть документ целиком" onClick={() => t.toPage(doc.id, undefined, cur.parts[0].id)}>{t.pathOf(doc.place)} / {doc.title}</button>
               <span className="grow" />
               {signs.map((n, i) => <span key={`${n.sign}${i}`} className="schip bad" title={n.text}>{n.sign}</span>)}
-              {ready ? null : cur.parts.some((s) => s.state === "ask") ? <span className="schip work">у агента</span> : <span className={`schip ${cur.parts[0]!.state}`}>{PART_WORD[cur.parts[0]!.state]}</span>}
+              {ready ? null : cur.parts.some((s) => s.state === "ask") ? <span className="schip work">у агента</span> : <span className={`schip ${cur.parts[0].state}`}>{PART_WORD[cur.parts[0].state]}</span>}
             </header>
             {(doc.about || words.length > 0) && (
               <div className="dkabout" data-about>
@@ -219,14 +219,14 @@ export function Deck({ spec, row, bind }: { spec: ListSpec; row: Entity; bind: (
       ) : <div className="hole dkbody" data-deck-done>Здесь ничто не ждёт слова.</div>}
       {/* слова о карточке: назад, не закреплять, перерисовать, сказать своё, да, дальше; на большом экране у кнопки — её клавиша */}
       <footer className="dkbar">
-        <button type="button" data-go="prev" aria-label="Назад" title="Предыдущая карточка — A" disabled={at <= 0} onClick={press(() => setOn(cards[at - 1]!.id))}><IconArrowBackUp size={22} stroke={2} /><kbd className="wide-only">A</kbd></button>
+        <button type="button" data-go="prev" aria-label="Назад" title="Предыдущая карточка — A" disabled={at <= 0} onClick={press(() => setOn(cards[at - 1].id))}><IconArrowBackUp size={22} stroke={2} /><kbd className="wide-only">A</kbd></button>
         <button type="button" data-say="free" aria-label="Не закреплять" title="Не закреплять: оставить секции рабочими — S" disabled={!ready} onClick={press(() => note(FREE))}><IconX size={32} stroke={2.6} /><kbd className="wide-only">S</kbd></button>
         <button type="button" data-say="redraw" aria-label="Перерисовать" title="Перерисовать визуально — D" disabled={!ready} onClick={press(() => note(REDRAW))}><IconBrush size={24} stroke={2} /><kbd className="wide-only">D</kbd></button>
         <button type="button" data-say="own" aria-label="Сказать своё" title="Сказать своё: затем коснитесь секции — C" disabled={!cur} onClick={press(own)}><IconMessage size={24} stroke={2} /><kbd className="wide-only">C</kbd></button>
         {cur && !ready && cur.parts.every(fixed)
           ? <button type="button" data-word="drop" aria-label="Снять" title="Снять закреплённое" onClick={press(() => t.say(cur.parts.map((s) => sayOf(s, "drop"))))}><IconLockOpen size={26} stroke={2} /></button>
           : <button type="button" data-word="yes" aria-label="Да" title={ready > 1 ? `Да: закрепить секции (${ready}) — F` : "Да: закрепить — F"} disabled={!ready} onClick={press(yes)}>{ready > 1 ? <b className="dkcount">{ready}</b> : null}<IconCheck size={32} stroke={2.6} /><kbd className="wide-only">F</kbd></button>}
-        <button type="button" data-go="next" aria-label="Дальше" title="Дальше без слова — G" disabled={at >= cards.length - 1} onClick={press(() => setOn(cards[at + 1]!.id))}><IconPlayerSkipForward size={20} stroke={2} /><kbd className="wide-only">G</kbd></button>
+        <button type="button" data-go="next" aria-label="Дальше" title="Дальше без слова — G" disabled={at >= cards.length - 1} onClick={press(() => setOn(cards[at + 1].id))}><IconPlayerSkipForward size={20} stroke={2} /><kbd className="wide-only">G</kbd></button>
       </footer>
     </div>
   );

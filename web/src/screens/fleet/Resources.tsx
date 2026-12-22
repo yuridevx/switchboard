@@ -4,7 +4,7 @@
 // Два вида экрана. «По пулам»: сверху проекты — каждому даны все ресурсы или пулы поимённо; ниже пулы с общим остатком и своими ресурсами
 // (ресурс стоит в любом числе пулов); внизу ресурсы вне пулов — их берут только проекты с отметкой «Все». «Все ресурсы» — списком по видам.
 // Полосы вида — функция договора; темп, недобор, запас Fable, час «остынет в» и порядок строк считает служба: страница их только рисует.
-import { CHANNEL_WORD, channelOf, CLAUDE, KINDS, MODE_WORD, MODES, resourceLabel, type Channel, type ChannelMode, type Pool, type Project, type ProjectRoute } from "@sb/protocol";
+import { isUp, CHANNEL_WORD, channelOf, CLAUDE, KINDS, MODE_WORD, MODES, resourceLabel, type Channel, type ChannelMode, type Pool, type Project, type ProjectRoute } from "@sb/protocol";
 import { ActionIcon, Menu, Tooltip } from "@mantine/core";
 import { IconArrowMerge, IconBoxMultiple, IconBrandOpenai, IconCalendarWeek, IconChevronsUp, IconDiamond, IconFlame, IconFolderMinus, IconKey, IconKeyOff, IconPlus, IconPower, IconScale, IconShield, IconSparkles, IconTrash, IconWorldOff } from "@tabler/icons-react";
 import { useState } from "react";
@@ -15,7 +15,7 @@ import { WindowMeter } from "./WindowMeter.tsx";
 
 const MODE_ICON: Record<ChannelMode, React.ReactNode> = { off: <IconPower size={13} />, auto: <IconScale size={13} />, first: <IconChevronsUp size={13} /> };
 const CHANNEL_ICON: Record<Channel, React.ReactNode> = { fable: <IconSparkles size={14} />, other: <IconCalendarWeek size={14} />, gemini: <IconDiamond size={14} />, "3p": <IconBoxMultiple size={14} />, codex: <IconBrandOpenai size={14} /> };
-const modeWord = (m: ChannelMode) => MODE_WORD[m][0]!.toUpperCase() + MODE_WORD[m].slice(1);
+const modeWord = (m: ChannelMode) => MODE_WORD[m][0].toUpperCase() + MODE_WORD[m].slice(1);
 /** Значок строки истории о ресурсе: режим канала, «все сюда» или запись подписки. */
 export const useIcon = (kind: string): React.ReactNode => (kind === "pull" ? <IconArrowMerge size={14} /> : kind === "plan" ? <IconCalendarWeek size={14} /> : MODE_ICON[kind as ChannelMode]);
 /** Значок вида ресурса у его имени — на «Ресурсах» и на «Плане»: почта бывает общей у двух видов, различает их он. */
@@ -109,7 +109,7 @@ export function Resources({ cols, projects, routes, pools, admin, actions, onSav
   const [view, setView] = useState<"pools" | "all">("pools");
   const [fresh, setFresh] = useState("");
   const sessions = useFleet((f) => f.sessions);
-  const live = Object.values(sessions).filter((s) => s.account && s.state !== "stopped" && s.state !== "failed");
+  const live = Object.values(sessions).filter((s) => s.account && isUp(s.state));
   const now = Date.now();
   const count = (c: Column, ch: Channel) => live.filter((s) => s.account === c.name && (s.spec.key ?? CLAUDE) === c.kind && channelOf(s.spec.model, c.kind) === ch).length;
   // секция Claude есть всегда — в ней заводят аккаунт; секция другого вида — когда у флота есть его ресурсы

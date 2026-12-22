@@ -1,7 +1,7 @@
 // Разговор голосом: уши и рот — у поставщика речи (web/src/speech), мозг — сессия.
 // Страница делает три вещи: отдаёт сказанное человеком сообщением, отдаёт рту текст ответа по мере прихода
 // и глушит рот, когда человек заговорил поверх ответа.
-import type { SessionRow, Voice } from "@sb/protocol";
+import { inTurn, type SessionRow, type Voice } from "@sb/protocol";
 import { useEffect, useRef, useState } from "react";
 import type { View } from "../chat/fold.ts";
 import type { Mouth, Speech } from "../speech/index.ts";
@@ -26,7 +26,7 @@ export function spoken(md: string, open = false): string {
     if (said.trim()) out += said + "\n";
   }
   // строка, которая начинается со знака разметки, ждёт своего конца: это может быть код, таблица, список или заголовок
-  if (!code && /^\s*[^\s|`#>\-*+\d!\[]/.test(tail)) {
+  if (!code && /^\s*[^\s|`#>\-*+\d![]/.test(tail)) {
     const link = tail.lastIndexOf("[");
     const open = link >= 0 && !tail.includes(")", link);
     out += inline(open ? tail.slice(0, tail[link - 1] === "!" ? link - 1 : link) : tail);
@@ -116,7 +116,7 @@ export function useVoice(o: VoiceIn): VoiceApi {
   if (on && lastMe !== at.current.me) Object.assign(at.current, { me: lastMe, after: lastMe, fed: 0, heard: "", mute: false });
 
   // текст ответа растёт — рту уходит прирост; фразы режет рот
-  const busy = o.s.state === "busy" || o.s.state === "starting";
+  const busy = inTurn(o.s.state) && o.s.state !== "waiting";
   const text = on ? answerText(o.view, at.current.after, busy) : "";
   useEffect(() => {
     const a = at.current, m = mouth.current;

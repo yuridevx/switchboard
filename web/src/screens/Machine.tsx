@@ -19,7 +19,7 @@ export function Machine() {
   const { name = "" } = useParams();
   const go = useNavigate();
   const m = useFleet((f) => f.machines[name]);
-  const sessions = useFleet((f) => f.sessions);
+  const sessions = useFleet((f) => f.sessions), me = useFleet((f) => f.you?.person ?? "");
   const others = useFleet((f) => Object.values(f.machines).some((x) => x.online && x.name !== name));
   const [fire, setFire] = useState(false);
   const keeper = useCall(keeperState, m?.online ? { to: ".keeper@" + name } : null, { refetch: 15_000 });
@@ -30,7 +30,7 @@ export function Machine() {
   // числа Host: последнее окно — у самой машины; машина на старой сборке запроса не знает — блока нет
   const metrics = useCall(machineMetrics, m?.online && !scripts ? { to: "@" + name } : null, { refetch: 60_000 });
   if (!m) return <div className="hole">Такой машины нет: <span className="mono">&nbsp;{name}</span></div>;
-  const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === name).sort(byUrgency);
+  const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === name).sort(byUrgency(me));
   const k = keeper.data;
   const burning = fireCount(m, here);
   return (

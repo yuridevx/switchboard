@@ -44,7 +44,7 @@ func TestStartSweepsEmptyGroups(t *testing.T) {
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
 	k := s.startWith(tn)
 	s.until("Host сборки 1 работает", running(k, 1))
-	if fileExists(filepath.Join(group, "p", "dead.1")) || !fileExists(filepath.Join(group, "p", "live.2")) || !fileExists(filepath.Join(group, "holders")) {
+	if isFile(filepath.Join(group, "p", "dead.1")) || !isFile(filepath.Join(group, "p", "live.2")) || !isFile(filepath.Join(group, "holders")) {
 		t.Fatal("после старта: пустая группа должна уйти, непустая и holders — остаться")
 	}
 	if s.n("group_kept", "group", "live.2") != 1 || s.n("group_kept") != 1 {
@@ -58,8 +58,8 @@ func TestStartSweepsEmptyGroups(t *testing.T) {
 // standGroup — группа ОС стенда: своя подгруппа под группой процесса теста; drop убирает её с пустыми подгруппами. Создать нельзя — пусто:
 // держатели откажут словом no_group, тесты скажут это сами.
 func standGroup() (string, func()) {
-	dir := filepath.Join(ownGroup(), "kt."+strconv.Itoa(os.Getpid()))
-	if ownGroup() == "" || os.Mkdir(dir, 0o755) != nil {
+	dir := filepath.Join(keeperGroup(), "kt."+strconv.Itoa(os.Getpid()))
+	if keeperGroup() == "" || os.Mkdir(dir, 0o755) != nil {
 		return "", func() {}
 	}
 	return dir, func() { dropGroups(dir) }

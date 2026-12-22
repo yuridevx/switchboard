@@ -4,11 +4,10 @@
 // Запускается руками и одна: меняет состав проекта флота — дорожку «одна» называет себе сама, в списке проверок её нет.
 // Человек проверки не на связи страницей (away): иначе вопросы и итоги в чат не уходят.
 import fs from "node:fs";
-import path from "node:path";
 import { httpTransport } from "@sb/protocol";
 import { passFile as passFileOf } from "../dev.mjs";
 import { ALONE, check, Failed, MACHINES, Refused } from "../fleet/harness.mjs";
-import { account, Api, dev, lastId, newer, note, notes, reactions } from "./tg.mjs";
+import { account, Api, lastId, newer, note, notes, reactions } from "./tg.mjs";
 
 const TESTER = "~tester@fleet.test";
 

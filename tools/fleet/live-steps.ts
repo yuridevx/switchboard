@@ -1,19 +1,18 @@
 // Живые сценарии флота поверх своих тестовых сессий: node tools/fleet/live-steps.ts <флот> <устройство> <машина> [вторая машина]
-// Скрипт на машине, вопрос сессии и ответ (режим ask), остановка и старт, показ отката, пара, правило прокси, точка в архив и поиск по переписке,
-// числа Host в наблюдении, кусочки с другой машины. Сессии открываются на ключе флота (SB2_KEY) и убираются обвязкой.
+// Скрипт на машине, правило прокси, точка в архив и поиск по переписке, числа Host в наблюдении, кусочки с другой машины.
+// Вопрос человеку и остановку с запуском проверяет сьют движка (live-engine.mjs), показ отката и пару — live-rewind.ts. Сессии открываются на ключе флота (SB2_KEY) и убираются обвязкой.
 // Части (SB2_PART): one — шаги на своей машине; far — шаги, которым нужна вторая машина (идут в одной очереди с перезапуском её Host);
 // rule — только правило прокси: так оно идёт на любом харнесе.
-import { type InRecord, type TalkRecord } from "@sb/protocol";
 import { check, Failed, lacks } from "./harness.mjs";
-import { say, tool, turn as script } from "./turn.mjs";
+import { say, turn as script } from "./turn.mjs";
 
 await check(async (t: any) => {
   const stepOne = t.only("one"), stepFar = t.only("far"), stepRule = t.only("one", "rule");
   const machine: string = t.machine, second: string = t.second, tag: string = t.tag;
 
-  /* Скрипт на машине */
-  for (const m of [machine, second].filter(Boolean)) {
-    await t.step(`скрипт на машине ${m}`, async () => {
+  /* Скрипт на машине: первая — в своей части, вторая — в части второй машины */
+  for (const [step, m] of [[stepOne, machine], ...(second ? [[stepFar, second]] : [])]) {
+    await step(`скрипт на машине ${m}`, async () => {
       const info = await t.must("shell.info", { to: "@" + m });
       // оболочка — та, что у машины по умолчанию; запуск дольше ответа обвязка дожидается: исход не зависит от скорости машины
       const r = await t.shell(m, { script: "echo sb2-" + tag });
@@ -21,75 +20,6 @@ await check(async (t: any) => {
       return `${info.os}, вывод получен`;
     });
   }
-
-  /* Вопрос сессии и ответ: режим ask — запись файла ждёт разрешения человека */
-  let asker: any, askTo: string | undefined;
-  await stepOne("вопрос сессии: разрешение в строке, ответ человека, ход продолжается", async () => {
-    asker = await t.session({ name: "ask", mode: "ask" });
-    const u = await asker.send(script(tool("Write", { file_path: `${asker.cwd}/ask-${tag}.txt`, content: "ok" }), say("записан")));
-    const row = await t.wait("вопрос в строке сессии", async () => {
-      const r = await asker.row();
-      return r?.ask ? r : undefined;
-    });
-    const ask = row.ask;
-    askTo = ask.to;
-    await t.must("answer", { to: asker.callsign, ask: ask.id, answer: "allow" });
-    // модель может спросить ещё раз (вторая команда того же хода): каждому новому вопросу — тот же ответ
-    let asked = 1, last = ask.id;
-    await t.wait("вопрос снят и ход закончен", async () => {
-      const r = await asker.row();
-      if (r?.ask && r.ask.id !== last) {
-        last = r.ask.id;
-        asked++;
-        await t.must("answer", { to: asker.callsign, ask: last, answer: "allow" });
-      }
-      return r && !r.ask && r.state === "idle";
-    });
-    await asker.ended(u);
-    return `вид ${ask.kind}, инструмент ${ask.tool ?? "—"}${ask.to ? ", адресат " + ask.to : ""}, вопросов ${asked}`;
-  });
-  await stepOne("вопрос назван по адресату: в строке — кому он задан", async () => {
-    if (!askTo) throw new Failed("в вопросе сессии нет адресата (ask.to)");
-    return `адресат ${askTo}`;
-  });
-
-  /* Остановка и старт */
-  await stepOne("остановка и старт: разговор возобновляется", async () => {
-    await t.must("session.stop", { to: asker.callsign });
-    // картина увидела остановку — значит, «свободна» после запуска уже новая, а не прежняя
-    await t.wait("сессия остановлена", async () => (await asker.row())?.state === "stopped");
-    await t.must("session.start", { to: asker.callsign });
-    await asker.idle();
-    const records = await asker.records();
-    if (!records.length) throw new Failed("после старта записей разговора нет");
-    return `записей разговора ${records.length}`;
-  });
-
-  /* Откат файлов */
-  await stepOne("откат к сообщению: показ без отката — сколько записей и файлов уйдёт", async () => {
-    const first = ((await asker.records()) as TalkRecord[]).find((r): r is InRecord => r.kind === "in" && !!r.id);
-    if (!first?.id) throw new Failed("нет входящего с номером сообщения");
-    const r = await t.must("session.rewind", { to: asker.callsign, upto: first.id, files: true, dry: true });
-    return `уйдёт ходов ${r.gone}, файлов ${r.files?.length ?? 0}`;
-  });
-
-  /* Пара */
-  await stepOne("пара: ведомый открыт вместе с ведущим, в строке ведомого — ведущий; снятие пары", async () => {
-    const lead = await t.session({ name: "lead" });
-    const r = await t.must("session.update", { to: lead.callsign, patch: {}, pair: true });
-    if (!r.wing) throw new Failed("ведомый не назван в ответе");
-    const wing = t.own(r.wing, lead.cwd);
-    // ведущий встаёт в строку ведомого не тем же кадром, что сама строка: ждём строку с ведущим, а не первую попавшуюся
-    let seen = "строки ведомого нет";
-    await t.wait("строка ведомого с ведущим", async () => {
-      const row = await wing.row();
-      seen = row ? `у ведомого ведущий ${row.lead}` : "строки ведомого нет";
-      return row?.lead === lead.callsign;
-    }, () => seen);
-    await t.must("session.update", { to: lead.callsign, patch: { wing: null } });
-    await t.wait("ведомый убран", async () => !(await wing.row()));
-    return `${lead.callsign} ▸ ${wing.callsign}`;
-  });
 
   /* Правило прокси: текст запроса к модели правится по правилу флота. Шаг — фича сьюта движка (Ф15): харнес — ключ пробной сессии (SB2_KEY);
      часть rule — он один, без остальных сценариев (они пишут инструментами Claude Code) */

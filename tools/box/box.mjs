@@ -17,14 +17,13 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { obsMetrics, openPort } from "@sb/protocol";
 import { buildPage } from "../build/page.mjs";
-import { definition } from "./factory.mjs";
-import * as checks from "./checks.mjs";
 import * as docs from "./docs.mjs";
-import * as queue from "./queue.mjs";
 import * as github from "./github.mjs";
 import { killHolders, killTree } from "./holders.mjs";
 import { AGY_MODELS, GPT_MODELS, MODELS, serve } from "./model.mjs";
+import * as programs from "./programs.mjs";
 import * as telegram from "./telegram.mjs";
 import { sweep } from "./sweep.mjs";
 import * as socks from "./socks.mjs";
@@ -55,17 +54,12 @@ const t0 = Date.now();
 const say = (what) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(5)} с · ${what}`);
 if (swept.length) say(`убраны папки прежних прогонов: ${swept.join(", ")}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// порт части — случайный из 20000–29999 и проверенный: ниже диапазона, из которого ОС раздаёт временные порты.
-// Порт, взятый у ОС (listen 0), до старта части успевал занять соседний процесс — сам из того же диапазона.
-const taken = new Set();
-const freePort = () => new Promise((done) => {
-  const port = 20000 + Math.floor(Math.random() * 10000);
-  if (taken.has(port)) return void done(freePort());
-  taken.add(port);
-  const s = net.createServer();
-  s.once("error", () => done(freePort()));
-  s.listen(port, "127.0.0.1", () => s.close(() => done(port)));
-});
+/** Порты частям коробки — тем же правилом, что у дверей машины; заняты разом, поэтому разные, и отпущены перед стартом частей. */
+const freePorts = async (n) => {
+  const held = await Promise.all(Array.from({ length: n }, async () => { const s = net.createServer(); return { s, port: await openPort(s, 0) }; }));
+  await Promise.all(held.map(({ s }) => new Promise((done) => s.close(done))));
+  return held.map((h) => h.port);
+};
 async function until(what, fn, ms = UP_MS) {
   const end = Date.now() + ms;
   for (;;) {
@@ -110,9 +104,12 @@ async function teardown() {
 
 let model, socksApi, githubApi, telegramApi, human, shared;
 async function up() {
+  const harnesses = programs.spread(root, path.join(state, "programs")).then(() => say("программы харнесов распакованы"));
+  // отказ услышит ожидание ниже
+  harnesses.catch(() => {});
   buildPage(root);
   say("страница собрана");
-  const [pModel, pPlatform, pServices, iPlatform, iServices, pGithub, pTelegram, pSocks] = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(freePort));
+  const [pModel, pPlatform, pServices, iPlatform, iServices, pGithub, pTelegram, pSocks] = await freePorts(8);
   model = await serve(pModel, (line) => fs.appendFileSync(path.join(state, "model.log"), line + "\n"));
   // статический прокси аккаунта: двойник SOCKS5, строка на соединение — в socks.log (tools/box/socks.mjs)
   socksApi = await socks.serve(pSocks, (line) => fs.appendFileSync(path.join(state, "socks.log"), line + "\n"));
@@ -163,9 +160,9 @@ async function up() {
   human = `http://127.0.0.1:${pTelegram}`;
   // GitHub: токены приложения выдаёт двойник, репозиторий кусочков — настоящий git на диске коробки (tools/box/github.mjs)
   githubApi = await github.serve(pGithub, (line) => fs.appendFileSync(path.join(state, "github.log"), line + "\n"), state);
-  // в том же репозитории — определения фабрик двух проектов коробки: в корне — его применяет проверка «правила входа», в папке кусочка — «очередь поста»
+  // в том же репозитории — определения мастерских проектов коробки, каждое в папке своего кусочка
   const defs = { state, key: KEY, model: MODELS[0].id, machines: MACHINES };
-  const gitconfig = github.seed(state, { "factory.json": JSON.stringify(definition(defs), null, 2), [`${queue.FOLDER}/factory.json`]: JSON.stringify(queue.definition(defs), null, 2), [`${queue.FOLDER_ONE}/factory.json`]: JSON.stringify(queue.definition(defs, 1), null, 2), [`${docs.FOLDER}/factory.json`]: JSON.stringify(docs.definition(defs), null, 2), [`${checks.FOLDER}/factory.json`]: JSON.stringify(checks.definition(defs), null, 2), ...book.files({ ...defs, history }), [`${workshop.FOLDER}/workshop.json`]: JSON.stringify(workshop.definition(defs), null, 2) });
+  const gitconfig = github.seed(state, { [`${docs.FOLDER}/workshop.json`]: JSON.stringify(docs.definition(defs), null, 2), ...book.files({ ...defs, history }), [`${workshop.FOLDER}/workshop.json`]: JSON.stringify(workshop.definition(defs), null, 2) });
   // машина из keeper install — служба ОС: подмену адреса она берёт из настроек git пользователя
   if (process.env.SB2_INSTALL === "1") github.share((shared = gitconfig));
   await call("github.setup", { code: "box" }, admin);
@@ -176,9 +173,11 @@ async function up() {
   if (rolled !== 0) throw new Error(`сборка не дошла до каталога флота: код ${rolled}`);
   const build = (await call("builds.list", {}, admin)).stable;
   say(`сборка ${build} в каталоге флота`);
+  await harnesses;
   for (const m of [...MACHINES, SCRIPTS]) {
     const home = path.join(state, m);
     fs.mkdirSync(home, { recursive: true });
+    if (m !== SCRIPTS) programs.place(path.join(state, "programs"), home);
     // вид машины называет приглашение: служба и её настройки у машины для скриптов те же
     fs.writeFileSync(path.join(home, "machine.key"), (await call("redeem", { invite: (await call("invite", { addr: "@" + m, ...(m === SCRIPTS ? { kind: "scripts" } : {}) }, admin)).invite })).key + "\n");
     fs.writeFileSync(path.join(home, "keeper.json"), JSON.stringify({ base, machine: m }));
@@ -190,6 +189,7 @@ async function up() {
   }
   // обычная машина на связи — её Host сборки; машина для скриптов — её служба
   await until("машины на связи", async () => (await call("fleet.list", {}, admin)).machines.filter((m) => m.online && (m.kind === "scripts" || m.build === build)).length === MACHINES.length + 1, MACHINES_MS);
+  say(`машины на связи; планом доставлено программ: ${MACHINES.map((m) => programs.delivered(path.join(state, m))).map((got, i) => `${MACHINES[i]} — ${got.length} (${got.join(", ")})`).join(", ")}`);
   await call("keys.set", { name: KEY, protocol: "anthropic", base: `http://127.0.0.1:${pModel}`, value: "box-key-0000" }, admin);
   // ключи двух других языков провайдеров: тот же двойник, запрос и поток между языками переводит Host
   for (const protocol of DIALECTS) await call("keys.set", { name: `${KEY}-${protocol}`, protocol, base: `http://127.0.0.1:${pModel}/v1`, value: "box-key-0000" }, admin);
@@ -199,17 +199,17 @@ async function up() {
   for (const a of ACCOUNTS) await call("keys.set", { name: `gemini/${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
   // два аккаунта ChatGPT: вход меняет, каталог отдаёт и вызовы Codex принимает тот же двойник (язык подписки), аккаунт он узнаёт по токену
   for (const a of ACCOUNTS) await call("keys.set", { name: `chatgpt/${a}@gpt.test`, protocol: "chatgpt", base: `http://127.0.0.1:${pModel}/backend-api/codex`, value: `box-gpt-${a}-0000000000000000` }, admin);
-  await call("project.set", { project: "box", name: "Коробка", members: ["~owner@fleet.test"] }, admin);
-  await call("project.set", { project: queue.PROJECT, name: "Очередь", members: ["~owner@fleet.test"] }, admin);
-  await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"] }, admin);
-  await call("project.set", { project: checks.PROJECT, name: "Проверяющие", members: ["~owner@fleet.test"] }, admin);
-  // пятый проект ведёт мастерская: его определение — workshop.json в папке кусочка; папку называет запись проекта
-  await call("project.set", { project: workshop.PROJECT, name: "Мастерская", members: ["~owner@fleet.test"], system: "workshop", repo: `${github.REPO}/${workshop.FOLDER}` }, admin);
-  // шестой — мастерская с числами книги метрик; пароль её подключения к ClickHouse коробки — ключ флота
-  await call("project.set", { project: book.PROJECT, name: "Книга", members: ["~owner@fleet.test"], system: "workshop", repo: `${github.REPO}/${book.FOLDER}` }, admin);
+  // определение проекта — workshop.json в папке кусочка; папку называет запись проекта
+  await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"], repo: `${github.REPO}/${docs.FOLDER}` }, admin);
+  await call("project.set", { project: workshop.PROJECT, name: "Мастерская", members: ["~owner@fleet.test"], repo: `${github.REPO}/${workshop.FOLDER}` }, admin);
+  // у «Книги» — числа книги метрик; пароль её подключения к ClickHouse коробки — ключ флота
+  await call("project.set", { project: book.PROJECT, name: "Книга", members: ["~owner@fleet.test"], repo: `${github.REPO}/${book.FOLDER}` }, admin);
   if (history) await call("keys.set", { name: book.KEY, protocol: "clickhouse", value: decodeURIComponent(history.password), project: book.PROJECT }, admin);
   // аккаунт сессия получает только через проект: проектам коробки даны все ресурсы
-  for (const project of ["box", queue.PROJECT, docs.PROJECT, checks.PROJECT, workshop.PROJECT, book.PROJECT]) await call("keys.route", { project, all: true }, admin);
+  for (const project of [docs.PROJECT, workshop.PROJECT, book.PROJECT]) await call("keys.route", { project, all: true }, admin);
+  // первое число машины заводит сверку картины на часах флота. Свой Host шлёт его через минуту после старта, и проверка «часы флота» ждала
+  // обе минуты; коробка шлёт первое сама — пропуском машины и по договору, — а минуту сверки часы отсчитывают настоящую
+  await call("obs.metrics", obsMetrics.input.parse({ at: Date.now(), sessions: {}, queue: 0, provider: { n: 0, p50: 0, p95: 0, failed: 0, retries: 0 }, crashes: 0, resumes: 0 }), fs.readFileSync(path.join(state, MACHINES[0], "machine.key"), "utf8").trim());
   say(`флот ${FLEET}: машины ${MACHINES.join(", ")}, для скриптов ${SCRIPTS}, ключ ${KEY}, модели ${MODELS.map((m) => m.id).join(", ")}`);
 
   return { base, dev, admin, call };
@@ -217,7 +217,7 @@ async function up() {
 
 /** Команда в окружении коробки; код выхода — её. */
 const run = (dev) => new Promise((done) => {
-  const env = { ...process.env, SB2_DEV: dev, SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0], SB2_CODEX_MODEL: GPT_MODELS[0].id, SB2_SOCKS: socksApi.url, SB2_SOCKS_LOG: path.join(state, "socks.log") };
+  const env = { ...process.env, SB2_DEV: dev, SB2_BOX_PROGRAMS: path.join(state, "programs"), SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0], SB2_CODEX_MODEL: GPT_MODELS[0].id, SB2_SOCKS: socksApi.url, SB2_SOCKS_LOG: path.join(state, "socks.log") };
   delete env.SB2_ENV;
   const child = spawn(command[0], command.slice(1), { cwd: process.cwd(), stdio: "inherit", env, shell: win });
   child.on("error", (e) => (console.error(`команда не запустилась: ${e.message}`), done(1)));

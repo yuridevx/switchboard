@@ -1,6 +1,6 @@
 // Сессия: документ, строка картины, жизненный цикл (ядро Host) и разговор (модуль chat).
 import { Callsign, Done, Empty, frame, MachineAddr, Name, Person, request, SiteName, z } from "../define.ts";
-import { kindOf } from "../frame.ts";
+import { kindOf, personOf } from "../frame.ts";
 import { FeedEvent, Live, Voice } from "./talk.ts";
 import { Note } from "./note.ts";
 import { Serial } from "../wire.ts";
@@ -9,6 +9,15 @@ import type { Api } from "../client.ts";
 /** Состояния сессии. */
 export const SessionState = z.enum(["starting", "idle", "busy", "waiting", "stopping", "stopped", "failed"]);
 export type SessionState = z.infer<typeof SessionState>;
+// Вопросы к состоянию — у каждого одна функция на весь флот: вопросы разные, и сводить их к одному «жива» нельзя
+/** Идёт ход: работает, ждёт ответа на вопрос или запускается — после подмены Host ход идёт у держателя, пока процесс не назвал себя готовым. */
+export const inTurn = (s: SessionState): boolean => s === "starting" || s === "busy" || s === "waiting";
+/** Процесс готов: принимает вызовы методов. */
+export const isReady = (s: SessionState): boolean => s === "idle" || s === "busy" || s === "waiting";
+/** Сессия стоит на машине: не остановлена и не упала. */
+export const isUp = (s: SessionState): boolean => s !== "stopped" && s !== "failed";
+/** Примет сообщение: стоит и не останавливается. */
+export const takesMessages = (s: SessionState): boolean => isUp(s) && s !== "stopping";
 
 /** Усилие — уровень из каталога модели (Model.efforts): свой у каждой модели и харнеса; список уровней у флота не держится. */
 export const Effort = z.string().min(1);
@@ -130,8 +139,6 @@ export const SessionRow = z.object({
   archiveError: z.string().optional(),
   /** когда Host повторит неудавшуюся точку сам, мс; раньше — при конце хода */
   archiveRetryAt: z.number().optional(),
-  /** до какого времени Host повторяет неудавшуюся точку сам, мс; после — повторов нет, причина остаётся */
-  archiveUntil: z.number().optional(),
   /** идёт сжатие контекста */
   compacting: z.boolean().optional(),
   /** годных аккаунтов Claude нет: когда ближайший сброс лимита, мс — в этот час сессия продолжит сама */
@@ -149,6 +156,9 @@ export const SessionRow = z.object({
   unable: z.record(z.string(), z.string()).optional(),
 });
 export type SessionRow = z.infer<typeof SessionRow>;
+/** Сессия ждёт ответа именно этого человека (~почта): вопрос адресован ему. Вопрос родителю или другому человеку его не ждёт, хотя ответить
+ *  может любой зритель. */
+export const asks = (s: Pick<SessionRow, "ask">, person: string): boolean => !!s.ask?.to && !!person && personOf(s.ask.to) === person;
 
 const toSession = z.object({ to: Callsign });
 
@@ -366,7 +376,6 @@ export const sessionWatch = request("session.watch", {
 });
 export const sessionUnwatch = request("session.unwatch", { owner: "host-chat", target: "session", input: toSession, output: Done });
 
-/** «Прочитано»: человек дочитал сессию — пометка снимается у него на всех устройствах. */
 /** Откат разговора в той же сессии. upto — uuid сообщения человека или задачи от сессии: оно и всё после него уходит; без upto — разговор начинается заново.
  *  files — вернуть и файлы к тому же моменту; dry — только посчитать. text — текст ушедшего сообщения: страница кладёт его в поле ввода. */
 export const sessionRewind = request("session.rewind", {
@@ -376,6 +385,7 @@ export const sessionRewind = request("session.rewind", {
   /** nofiles — у показа: почему файлы к этому сообщению не вернуть (снимка нет); откат с файлами тогда отказывает словом */
   output: z.object({ gone: z.number(), text: z.string().optional(), files: z.array(z.string()).optional(), plus: z.number().optional(), minus: z.number().optional(), nofiles: z.string().optional() }),
 });
+/** «Прочитано»: человек дочитал сессию — пометка снимается у него на всех устройствах. */
 export const sessionRead = request("session.read", { owner: "host-chat", target: "session", input: toSession, output: Done });
 
 export const answer = request("answer", {

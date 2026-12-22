@@ -45,16 +45,16 @@ export function lineDiff(before: string, after: string): Array<{ kind: "same" | 
   const a = before.split("\n"), b = after.split("\n");
   // длина общей подпоследовательности строк
   const lcs = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
   const out: Array<{ kind: "same" | "del" | "add"; text: string }> = [];
   let i = 0, j = 0;
   while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) { out.push({ kind: "same", text: a[i]! }); i++; j++; }
-    else if (lcs[i + 1]![j]! >= lcs[i]![j + 1]!) out.push({ kind: "del", text: a[i++]! });
-    else out.push({ kind: "add", text: b[j++]! });
+    if (a[i] === b[j]) { out.push({ kind: "same", text: a[i] }); i++; j++; }
+    else if (lcs[i + 1][j] >= lcs[i][j + 1]) out.push({ kind: "del", text: a[i++] });
+    else out.push({ kind: "add", text: b[j++] });
   }
-  while (i < a.length) out.push({ kind: "del", text: a[i++]! });
-  while (j < b.length) out.push({ kind: "add", text: b[j++]! });
+  while (i < a.length) out.push({ kind: "del", text: a[i++] });
+  while (j < b.length) out.push({ kind: "add", text: b[j++] });
   return out;
 }
 
@@ -78,16 +78,16 @@ function Editor({ r, set }: { r: Rule; set: (p: Partial<Rule>) => void }) {
       <TextInput label="Название" value={r.name} onChange={(e) => set({ name: e.currentTarget.value })} />
       <div>
         <Text size="sm" fw={500} mb={4}>Где искать</Text>
-        <Chip.Group multiple value={r.scopes} onChange={(v) => set({ scopes: v as Rule["scopes"] })}><Group gap={6}>{SCOPES.map(([id, word]) => <Chip key={id} value={id} size="xs">{word}</Chip>)}</Group></Chip.Group>
+        <Chip.Group multiple value={r.scopes} onChange={(v) => set({ scopes: v })}><Group gap={6}>{SCOPES.map(([id, word]) => <Chip key={id} value={id} size="xs">{word}</Chip>)}</Group></Chip.Group>
       </div>
       <Group align="end" gap="sm">
-        <SegmentedControl value={r.kind} onChange={(v) => set({ kind: v as Rule["kind"] })} data={[{ value: "literal", label: "Текст" }, { value: "regex", label: "Выражение RE2" }]} aria-label="Что искать" />
+        <SegmentedControl value={r.kind} onChange={(v) => set({ kind: v })} data={[{ value: "literal", label: "Текст" }, { value: "regex", label: "Выражение RE2" }]} aria-label="Что искать" />
         <Switch label="Без учёта регистра" checked={!!r.icase} onChange={(e) => set({ icase: e.currentTarget.checked })} />
       </Group>
       <TextInput label="Что искать" className="mono" value={r.pattern} onChange={(e) => set({ pattern: e.currentTarget.value })} />
       <Group align="end" gap="sm">
-        <Select label="Что править" data={UNITS.map(([value, label]) => ({ value, label }))} value={r.unit} onChange={(v) => v && set({ unit: v as Rule["unit"] })} allowDeselect={false} w={170} />
-        <SegmentedControl value={r.action} onChange={(v) => set({ action: v as Rule["action"] })} data={[{ value: "replace", label: "Заменить" }, { value: "delete", label: "Удалить" }]} aria-label="Что сделать" />
+        <Select label="Что править" data={UNITS.map(([value, label]) => ({ value, label }))} value={r.unit} onChange={(v) => v && set({ unit: v })} allowDeselect={false} w={170} />
+        <SegmentedControl value={r.action} onChange={(v) => set({ action: v })} data={[{ value: "replace", label: "Заменить" }, { value: "delete", label: "Удалить" }]} aria-label="Что сделать" />
       </Group>
       {r.action === "replace" && <TextInput label="На что заменить" className="mono" value={r.replacement ?? ""} onChange={(e) => set({ replacement: e.currentTarget.value })} />}
       <TagsInput label="Только для моделей" placeholder="claude-*  — пусто: для всех" className="mono" value={r.models ?? []} onChange={(v) => set({ models: v.length ? v : undefined })} />
@@ -127,7 +127,7 @@ export function ProxyRules() {
   const box = useRef<HTMLDivElement>(null);
   const drag = useRowDrag({ box, enabled: admin, onDrop: ({ id, before }) => {
     const order = reorder((rules ?? []).map((_, i) => String(i)), id, before);
-    setRules(order.map((i) => (rules ?? [])[Number(i)]!));
+    setRules(order.map((i) => (rules ?? [])[Number(i)]));
     setOpen(null);
     setTested(null);
   } });
@@ -191,7 +191,7 @@ export function ProxyRules() {
         )}
         <Textarea aria-label="Текст для проверки" autosize minRows={2} maxRows={14} value={probe} onChange={(e) => (setProbe(e.currentTarget.value), setPart(""), setTested(null))} />
         <Group align="end" gap="sm">
-          <Select label="Где этот текст" data={SCOPES.map(([value, label]) => ({ value, label }))} value={scope} onChange={(v) => v && (setScope(v as typeof scope), setTested(null))} allowDeselect={false} w={220} />
+          <Select label="Где этот текст" data={SCOPES.map(([value, label]) => ({ value, label }))} value={scope} onChange={(v) => v && (setScope(v), setTested(null))} allowDeselect={false} w={220} />
           <Button variant="default" disabled={!probe.trim()} onClick={() => void test()}>Проверить</Button>
         </Group>
         {tested && (

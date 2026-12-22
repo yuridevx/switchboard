@@ -2,8 +2,8 @@
 // выкладка сайта отвечает замечаниями к страницам глазами человека; выкладку они не останавливают.
 import { describe, expect, it } from "vitest";
 import { SITE_CHECK, type Note, type Reply, type SessionRow } from "@sb/protocol";
-import { appliedFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
+import { appliedShop } from "../../test/workshop.ts";
 import { store } from "./files/contract.ts";
 import { siteNotes } from "./page/contract.ts";
 
@@ -88,12 +88,17 @@ describe("меры страницы сайта", () => {
     expect(notes[0]!.text).not.toContain("main.ts");
     expect(await siteNotes(page(`<section data-block id="s"><svg viewBox="0 0 360 120"><g data-tip="Источник: services/src/modules/docs/page.ts"><text>запись</text></g></svg></section>`), "index.html")).toEqual([]);
   });
+
+  // чьё: факт 22 дек. 2026 — слово в 65 тысяч знаков проверялось 1,8 с, страница в 512 КБ из одного слова — больше 5 минут: разбор шёл заново с каждой буквы
+  it("слово в 200 тысяч знаков проверяется сразу: предел теста — 2 с", async () => {
+    expect(signs(await siteNotes(page(`<section data-block id="a"><p>${"x".repeat(200_000)}</p></section>`), "index.html"))).toEqual(["текст"]);
+  }, 2_000);
 });
 
 describe("выкладка сайта отвечает замечаниями", () => {
   const session = (callsign: string): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", project: "site" }, by: YURI, since: 1 });
   async function fleet(): Promise<Stand> {
-    const { s } = await appliedFleet({ project: "site", posts: {}, on: [], kinds: [], places: [], tags: [] });
+    const { s } = await appliedShop();
     s.state.sessions = [session(CS)];
     return s;
   }
