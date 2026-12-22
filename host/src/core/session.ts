@@ -271,10 +271,10 @@ export class Session {
         sdk: (name, ...args) => self.call(name, args),
         compact: async () => void (await self.act("compact", [])),
         stop: (moving) => quiet(self.stop(moving)),
-        start: (memory) => {
+        start: (memory, moving) => {
           // память из точки полна до её места: вида к ней не нужно
           if (memory && memory !== self.rec.sessionId) self.edit(() => (self.turnTo(memory), (self.rec.view = undefined)));
-          return quiet(self.start(m.name));
+          return quiet(self.start(m.name, moving));
         },
         // те же три таблицы, что стирает dropSession
         rows: () => ({ session: self.rec, section: self.k.disk.sections(self.rec.serial), input: self.k.disk.inputs(self.rec.serial) }),
@@ -1338,8 +1338,8 @@ export class Session {
 
   /** Запуск: желаемое — «работает». Отказ — процесс вышел до готовности; сессия при этом ведёт свой сбой сама. Сессия уже работает
    *  или поднимается — запрос ничего не ждёт. */
-  async start(by?: string): Promise<void> {
-    this.moving = false;
+  async start(by?: string, moving = false): Promise<void> {
+    this.moving = moving;
     const was = this.launches, failed = this.state === "failed";
     this.post({ t: "start", cause: { why: "asked", ...(by ? { by } : {}) } });
     await this.risen(was, failed);

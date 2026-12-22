@@ -327,7 +327,7 @@ export function make(): Module {
         return host.seat([{ ...land, spec: { ...land.spec, project: undefined } }]);
       });
       landed(s!, got, land.rows, ctx.from);
-      await s!.start();
+      await s!.start(undefined, true);
     } catch (e) {
       if (s) await host.call(sessionRemove, { to: s.callsign }, { from: ctx.from, trace: ctx.trace }).catch(say("raise_return"));
       await host.call(sessionStart, { to: origin }, { from: ctx.from, trace: ctx.trace }).catch(say("raise_return"));

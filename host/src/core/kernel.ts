@@ -936,7 +936,7 @@ export class Kernel {
   /** Сессии с другого компьютера встают на своих строках, все или ни одной. Здешнее — позывной, папка, разговор харнеса; процесса, его хода,
    *  работ и сбоя здесь не было. Память проекта и прочее, что отдано разговору, даётся заново: файлы и пути тут другие (replaced). */
   async seat(list: Landing[]): Promise<Session[]> {
-    const ready: Array<{ moved: boolean; rec: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]> }> = [];
+    const ready: Array<{ rec: CoreRecord; section: Record<string, unknown>; input: Array<[string, Waiting]> }> = [];
     for (const { rows, cwd, memory, at = 0, spec: patch = {}, moved } of list) {
       const { turn: _turn, tasks: _tasks, error: _error, state: _state, waits: _waits, applied: _applied, service: _service, fork: _fork, ...was } = rows.session as CoreRecord;
       const spec = { ...was.spec, ...patch }, callsign = `${spec.name}@${this.machine}`;
@@ -955,13 +955,12 @@ export class Kernel {
       const view = was.view && was.view.msg === undefined ? was.view : was.talk ? { after: at } : undefined;
       ready.push({
         rec: { ...was, callsign, spec, cwd, sessionId: memory, replaced: true, ...(was.talk ? { seq: Math.max(at, later.at(-1)?.seq ?? 0) } : {}), view, ...(moved ? { stopped: false } : {}) },
-        section: rows.section, input, moved: !!moved,
+        section: rows.section, input,
       });
     }
     this.disk.tx(() => { for (const r of ready) this.disk.seat(r.rec, r.section, r.input); });
-    return ready.map(({ rec, moved }) => {
+    return ready.map(({ rec }) => {
       const s = new Session(this, rec);
-      s.moving = moved;
       // кэш провайдера — тот же, что у прошлого разговора: он и продолжается
       if (rec.talk) s.past = { talk: rec.talk };
       this.sessions.set(rec.callsign, s);

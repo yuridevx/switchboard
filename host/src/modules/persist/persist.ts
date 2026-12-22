@@ -213,7 +213,7 @@ export function make(): Module {
       },
     },
     // сводка — память сессии о деле: переезжает вместе с ней
-    files: (s) => (existsSync(sheetOf(s)) ? [`persist/${s.serial}.md`] : []),
+    files: (s) => (existsSync(sheetOf(s.serial)) ? [`persist/${s.serial}.md`] : []),
     // текст режима — к запуску: вложение встанет раньше первого сообщения. Продолженному разговору он уже дан
     async compose(s) {
       if (s.spec.persist !== undefined && anew(s, part(s)?.gave ?? [])) texts.set(s.callsign, await modeOf(s));
