@@ -8,8 +8,8 @@
 // Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
 // Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; смену серверов
-// инструментов у живого процесса; откат до сообщения; сжатие по просьбе. Запрос об этом получает отказ словом.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+// инструментов у живого процесса. Запрос об этом получает отказ словом.
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import { formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
@@ -92,6 +92,8 @@ const loginOf = (secret: string) => ({ token: { access_token: secret, token_type
 const RPC_MS = 60_000;
 /** Команда agy «сожми разговор». */
 const COMPACT = "/compact";
+/** Шаг сжатия в файле разговора agy: он встаёт там, где agy заменил прежний разговор сводкой, — и по порогу, и по команде. */
+const CHECKPOINT = "CHECKPOINT";
 /** Адрес ссылки-номера сообщения человека в разговоре agy: за ним — номер сообщения у флота. */
 const MESSAGE = "fleet://message/";
 /** Номер сообщения флота из куска перечитанного сообщения человека: ссылку agy возвращает текстом «Resource link: имя (адрес)». */
@@ -142,7 +144,7 @@ const TASKS = "фоновых работ agy в ACP не называет: сп�
 const ABLE: Able = {
   acts: {
     interrupt: true, clear: true, commands: true, contextUsage: true,
-    // сжатие — командой agy «/compact» единственным блоком хода; её включает флаг опыта его бэкенда (находка 16 дек. 2026, agy 1.5.31):
+    // сжатие по просьбе — командой agy «/compact» единственным блоком хода; её включает флаг опыта его бэкенда (находка 16 дек. 2026, agy 1.5.31):
     // команда не объявлена — приказ не исполняется, причина в журнале
     compact: true,
     restart: "перезапуск ведёт ядро Host",
@@ -283,6 +285,31 @@ export function agyEngine(a: AgyOpts): Engine {
       let reread: Reread | undefined;
       /** разговоры, которые закрыла очистка */
       const closed = new Set<string>(kept.closed);
+      /** файл разговора agy — путь к нему несёт каждое событие хука — и докуда он прочитан */
+      let log: { path: string; read: number } | undefined;
+      /** Сжал ли agy разговор с прошлого события хука. События сжатия у agy нет — ни в ACP, ни у хуков, ни у плагинов (проба 22 дек. 2026, agy 1.6.1
+       *  и 1.6.2); сжал он или нет, говорит шаг в файле разговора. Файл бывает в десятки мегабайт — читается только дописанное; первое событие
+       *  этого Host и новый разговор начинают с конца файла: сжатое раньше уже учтено. */
+      const compacted = (path: unknown): boolean => {
+        if (typeof path !== "string" || !path) return false;
+        try {
+          const size = statSync(path).size;
+          if (log?.path !== path || size < log.read) return (log = { path, read: size }), false;
+          const fresh = Buffer.alloc(size - log.read), fd = openSync(path, "r");
+          try {
+            readSync(fd, fresh, 0, fresh.length, log.read);
+          } finally {
+            closeSync(fd);
+          }
+          // строка, которую agy ещё дописывает, ждёт следующего события
+          const end = fresh.lastIndexOf(10) + 1;
+          log.read += end;
+          return fresh.toString("utf8", 0, end).split("\n").some((l) => l.includes(`"${CHECKPOINT}"`) && (JSON.parse(l) as { type?: string }).type === CHECKPOINT);
+        } catch (e) {
+          emit({ lines: [{ level: "warn", msg: "agy.transcript", why: `файл разговора agy не прочитан: ${(e as Error).message} — сжал ли agy разговор, неизвестно` }] });
+          return false;
+        }
+      };
       /** точка fresh в этом процессе уже названа */
       let begun = false;
       /** идущие вопросы о разрешении: ход кончился или процесс вышел — ждать ответа некому */
@@ -362,12 +389,12 @@ export function agyEngine(a: AgyOpts): Engine {
       /** Конец хода: остаток ответа со счётом токенов хода и запись конца. */
       /** Конец хода: остаток ответа и запись конца. before — записи, которые тот же кусок вывода несёт перед концом (отметка сжатия): у куска
        *  один шаг с записями — второй шаг того же куска ядро принимает за его повтор. */
-      function finish(stop: string, usage: any, why?: string, before: EngineRecord[] = []): void {
+      function finish(stop: string, usage: any, why?: string): void {
         const u = usageOf(usage);
         dropAsks();
         const refused = stop === "end_turn" ? REFUSED.exec(last.trimEnd())?.[1] : undefined;
         const end = interrupted ? "interrupted" : refused ? "error" : (STOPS[stop] ?? "error");
-        const records: EngineRecord[] = [...before, ...out(u), { kind: "end", stop: end, ...(last ? { text: last } : {}), ...(end === "error" ? { why: why ?? refused ?? `agy остановил ход: ${stop}` } : {}) }];
+        const records: EngineRecord[] = [...out(u), { kind: "end", stop: end, ...(last ? { text: last } : {}), ...(end === "error" ? { why: why ?? refused ?? `agy остановил ход: ${stop}` } : {}) }];
         emit({ records, ended: true, ...(said ? { answered: true } : {}), state: "idle" });
         last = "";
         said = false;
@@ -521,12 +548,12 @@ export function agyEngine(a: AgyOpts): Engine {
       }
 
       /** Сжать разговор: команда agy «/compact» единственным блоком хода — с любым другим блоком перед ней он после сжатия зовёт модель.
-       *  Конец сжатия ACP событием не называет: ход кончается без текста — отметку сжатия пишет движок по концу этого хода.
+       *  Отметку сжатия ставит то же событие хука, что и при сжатии по порогу (compacted).
        *  Команду включает флаг опыта бэкенда agy: не объявлена — текст ушёл бы модели обычным сообщением, поэтому приказ не исполняется. */
       function compact(m: Input): void {
         if (!commands.some((c) => c.name === "compact")) return emit({ taken: [m.id], lines: [{ level: "warn", msg: "agy.compact", why: "agy не объявил команду сжатия в этом разговоре: её включает флаг опыта его бэкенда, и объявляет он её с первым ходом — разговор не сжат" }] });
         busy = true;
-        const keep = prompt({ sessionId: sid, prompt: [{ type: "text", text: COMPACT }] }, m.id, (r) => finish(String(r?.stopReason ?? "error"), r?.usage, undefined, r?.stopReason === "end_turn" ? [{ kind: "mark", what: "compact" }] : []));
+        const keep = prompt({ sessionId: sid, prompt: [{ type: "text", text: COMPACT }] }, m.id, (r) => finish(String(r?.stopReason ?? "error"), r?.usage));
         emit({ ...keep, taken: [m.id], state: "busy" });
       }
 
@@ -642,6 +669,7 @@ export function agyEngine(a: AgyOpts): Engine {
         // возврат хода — «continue» со словами. Точки нет — пустой ответ
         async hook(event, sent) {
           const p = o.points, name = event.hookEventName;
+          if (compacted(event.transcriptPath)) emit({ records: [{ kind: "mark", what: "compact" }] });
           const call = () => {
             const c = (event.toolCall ?? {}) as { name?: string; args?: Record<string, unknown> };
             const tool = String(c.name ?? ""), kind = TOOL_KINDS[tool] ?? "other";
