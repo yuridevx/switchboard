@@ -273,10 +273,22 @@ describe("связь с людьми: Telegram", () => {
       ["editMessageReplyMarkup", { chat_id: 500, message_id: 101, reply_markup: { inline_keyboard: [] } }],
     ]);
     // на вопрос уже ответили со страницы: человек видит это, кнопки снимаются
-    s.state.answer = (f) => ({ type: "reply", id: f.id!, ok: false, error: "already_answered" });
+    s.state.answer = (f) => ({ type: "reply", id: f.id!, ok: false, error: "already_answered", why: "на вопрос уже ответили" });
     s.seen.net.length = 0;
     await hook(s, { callback_query: { id: "cb2", from: { id: 9 }, data: "0:q-9", message } });
     expect(calls(s)[0]).toEqual(["answerCallbackQuery", { callback_query_id: "cb2", text: "На вопрос уже ответили" }]);
+    // чьё: факт 22 дек. (тикет pmx6r0757-w515) — на любой отказ Telegram писал «Машина не на связи». Ответ ещё ждут — кнопки остаются
+    for (const [error, why] of [["bad_input", "q-9: ответ не распознан"], ["offline", "Host машины laptop не на связи"]] as const) {
+      s.state.answer = (f) => ({ type: "reply", id: f.id!, ok: false, error, why });
+      s.seen.net.length = 0;
+      await hook(s, { callback_query: { id: "cb4", from: { id: 9 }, data: "0:q-9", message } });
+      expect(calls(s)).toEqual([["answerCallbackQuery", { callback_query_id: "cb4", text: why.replace(/^q/, "Q") }]]);
+    }
+    // вопрос снят — кнопки тоже
+    s.state.answer = (f) => ({ type: "reply", id: f.id!, ok: false, error: "unknown_question", why: "вопрос уже снят" });
+    s.seen.net.length = 0;
+    await hook(s, { callback_query: { id: "cb5", from: { id: 9 }, data: "0:q-9", message } });
+    expect(calls(s).map(([m, x]) => [m, x.text])).toEqual([["answerCallbackQuery", "Вопрос уже снят"], ["editMessageReplyMarkup", undefined]]);
     // кнопка от того, кто не привязан
     s.seen.net.length = 0;
     await hook(s, { callback_query: { id: "cb3", from: { id: 666 }, data: "0:q-9", message: { ...message, chat: { id: -900 } } } });

@@ -334,7 +334,9 @@ export function make(): Module {
       if (!spec.key) throw new Refusal("key_required", "назовите провайдера: key — claude или имя ключа флота (keys.list)");
       if (!spec.model) throw new Refusal("model_required", `назовите модель: model — точное имя из каталога провайдера ${spec.key} (keys.models)`);
       const learned = await learn(spec.key, spec.model, spec.effort);
-      if (pair) fresh.set(`${spec.key}/${spec.model}`, learned);
+      if (!pair) return;
+      fresh.set(`${spec.key}/${spec.model}`, learned);
+      return { window: learned.window };
     },
     /** Документ записан — пара доходит до посредника снимком и до живого процесса командой: посредник с этой секунды шлёт вызовы новой паре,
      *  и проба процесса идёт уже новому провайдеру. Посредник не ответил, процесс отказал или молчит — запись о паре возвращена, отказ словом:
@@ -446,7 +448,7 @@ export function make(): Module {
         else if (r.kind === "in") squeezed.delete(s.callsign);
       },
       state(s, state: SessionState, was: SessionState) {
-        // процесс поднят: с каким окружением — в запись сессии. Сборка запуска её не трогает: ядро собирает запуск и для проверки (окно новой модели)
+        // процесс поднят: с каким окружением — в запись сессии.
         if (was === "starting" && state !== "stopped" && state !== "failed" && state !== "stopping") {
           const pair = seatOf(s).get()?.pair;
           if (pair && pair.key === s.spec.key && pair.model === s.spec.model) seatOf(s).update((x) => ({ ...x, ran: launchSig(pair) }));

@@ -5,7 +5,6 @@ import { IconMoon, IconSearch, IconSun } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
 import { personWord, STATE_WORD, useCall } from "../common.tsx";
-import { projectOf } from "../lib/work.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { linkWord } from "./link.ts";
 import { newPath } from "./NewSession.tsx";
@@ -32,7 +31,7 @@ export function Find() {
     return [
       { id: "new", label: "Новая сессия", about: "N", words: [], run: to(newPath()) },
       ...Object.values(picture.sessions).map((s) => {
-        const project = names[projectOf(picture, s)];
+        const project = names[s.spec.project ?? ""];
         return {
           id: "s:" + s.callsign, label: s.title ?? s.spec.name,
           about: `${s.callsign} · ${picture.machines[machineOfCall(s.callsign)]?.online === false ? "нет связи, последнее известное" : STATE_WORD[s.state]} · ${s.spec.cwd}${project ? ` · ${project}` : ""}`,

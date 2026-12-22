@@ -306,8 +306,8 @@ export class FakeHolders implements HolderApi {
   }
 
   /** Процесс, оставшийся от прежнего Host: запись — под номером сессии стенда с этим позывным; old — у держателя прежнего протокола. */
-  async addProcess(id: string, o: { old?: boolean } = {}): Promise<FakeProc> {
-    const p = await new FakeProc(this, id, ++this.pids, { ...o, serial: serialOf(id) }).listen();
+  async addProcess(id: string): Promise<FakeProc> {
+    const p = await new FakeProc(this, id, ++this.pids, { serial: serialOf(id) }).listen();
     this.procs.set(id, p);
     return p;
   }

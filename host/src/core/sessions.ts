@@ -96,14 +96,6 @@ export function coreModule(k: Kernel): CoreModule {
     });
   }
 
-  /** Контекст разговора входит в окно модели нового харнеса: окно называет хозяин пары в запуске сессии. Новый документ идёт сборке запуска
-   *  аргументом: запись и строка сессии, пока идёт проверка, несут прежний. */
-  async function fits(s: Session, spec: Spec, context: number): Promise<void> {
-    const { launch, conflicts } = await k.parts(s, spec);
-    if (conflicts.length) throw new Refusal("open_failed", conflicts.join("; "));
-    if (launch.window && context > launch.window) throw new Refusal("too_long", `${s.callsign}: разговор — ${Math.round(context / 1000)} К токенов, окно модели ${spec.model} — ${Math.round(launch.window / 1000)} К: сожмите разговор или выберите модель с окном больше`);
-  }
-
   /** Запросы, которые правят одну сессию (документ, откат), идут по одному: следующий начинается, когда прежний ответил. */
   const lines = new Map<string, Promise<unknown>>();
   function inLine<T>(callsign: string, work: () => Promise<T>): Promise<T> {
@@ -194,7 +186,7 @@ export function coreModule(k: Kernel): CoreModule {
     if (dropParent && [...k.sessions.values()].some((x) => x.rec.spec.wing === to)) throw new Refusal("pair_inside", `${to} — ведомый: пару снимает ведущий, patch { wing: null }`);
     const patch = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== null)) as SpecPatch;
     const keys = [...Object.keys(patch).filter((key) => (patch as Record<string, unknown>)[key] !== undefined), ...dropped];
-    await k.checkSpec(patch, s, dropped);
+    const { window } = await k.checkSpec(patch, s, dropped);
     const cwd = patch.cwd === undefined ? s.rec.cwd : k.folder(patch.cwd);
     // провайдер другого харнеса — перевод разговора: прежний харнес снимается, новый начинает свой разговор с историей вложением.
     // Перевод ждёт конца хода: до него документ прежний — вызовы идущего хода идут прежнему провайдеру. Ожидание — отложенная операция
@@ -205,15 +197,15 @@ export function coreModule(k: Kernel): CoreModule {
       s.later({ op: "move", by: ctx.from, patch: given, ...(pair ? { pair } : {}), keys, ...(ctx.trace ? { trace: ctx.trace } : {}) });
       return { now: [], later: keys };
     }
-    const before = { spec: s.rec.spec, cwd: s.rec.cwd, sessionId: s.rec.sessionId, fork: s.rec.fork, upto: s.rec.upto };
+    const before = { spec: s.rec.spec, cwd: s.rec.cwd, sessionId: s.rec.sessionId, fork: s.rec.fork, upto: s.rec.upto, old: s.rec.old };
     // снятые ключи уходят из документа; без родителя итоги ходов и вести ему больше не идут: их шлют по этому ключу. Ведомый уходит ниже,
     // вместе со своей сессией — после согласия хозяев ключей
     const next = Object.fromEntries(Object.entries({ ...before.spec, ...patch }).filter(([key]) => key === "wing" || !dropped.includes(key))) as Spec;
-    // историю и окно новой модели запрос берёт вне очереди сессии: документ идёт проверке аргументом
+    // историю запрос берёт вне очереди сессии; разговор больше окна новой модели — отказ до всякой записи: окно назвала проверка документа
     const moved = moving ? { was: s.harness, ...(await k.past(s.rec.talk)) } : undefined;
     /** номер вложения с историей: перевод не состоялся — оно снимается */
     const history = randomUUID();
-    if (moved) await fits(s, next, moved.context);
+    if (moved && window && moved.context > window) throw new Refusal("too_long", `${to}: разговор — ${Math.round(moved.context / 1000)} К токенов, окно модели ${next.model} — ${Math.round(window / 1000)} К: сожмите разговор или выберите модель с окном больше`);
     const alive = live(view);
     // процесс поднимается: что он успел взять из документа, неизвестно — правка вступит в силу после хода, если набор запуска не совпадёт
     const rising = s.state === "starting";
@@ -225,10 +217,8 @@ export function coreModule(k: Kernel): CoreModule {
     // процесс снимается. Прежний харнес на новом документе не поднимется, новый на старом разговоре — тоже
     const launched = moved
       ? quiet(s.renew(ctx.from, () => {
+          s.turnTo(randomUUID());
           put();
-          s.rec.sessionId = randomUUID();
-          s.rec.fork = undefined;
-          s.rec.upto = undefined;
           if (moved.text) s.remember(moved.text, history);
         }, "spawn"))
       : undefined;
