@@ -4,7 +4,7 @@ import { CLAUDE, effortPick, machineOf, sessionCall, sessionOpen, sessionRemove,
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
-import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconPuzzle, IconRefresh, IconRobot, IconTag, IconUserMinus, IconUserPlus } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowLeft, IconArrowUp, IconDots, IconEraser, IconFocus2, IconHandStop, IconInfinity, IconLayoutSidebarRight, IconListCheck, IconLockOpen, IconPencilCheck, IconPlayerPlay, IconPower, IconPuzzle, IconRefresh, IconRobot, IconTag, IconUserMinus, IconUserPlus } from "@tabler/icons-react";
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { act } from "../api.ts";
@@ -66,6 +66,7 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
   const tags = (s.spec.tags ?? []).filter((x) => d.tags.some((t) => t.name === x));
   const tagsWord = tags.length ? tags.map((x) => d.tags.find((t) => t.name === x)?.title ?? x).join(" + ") : "нет";
   const live = isLive(s);
+  const on = !!s.spec.persist;
   return (
     <div className="docvals" role="group" aria-label="Документ сессии">
       <Chip label="Режим" word={modeWord} value={mode} options={MODES} loud={mode !== "all"} onPick={(m) => patchDoc(s, { mode: m as never })}
@@ -74,6 +75,9 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
       <ModelPicker value={s.spec} loud={!!s.answers} ask={ask} onPick={(o, effort) => pickModel(s, o, effort)}
         title={s.answers ? `Модель: выбрана ${offerWord(s.spec.model)}, отвечает ${offerWord(s.answers)}` : `Модель: ${offerWord(s.spec.model)}`}
         face={<><ModelFace s={s} /><AfterTurn on={d.later.includes("model") || d.later.includes("key")} brief /></>} />
+      <button type="button" className={`docval${on ? " persist" : ""}`} aria-label="Непрерывно" aria-pressed={on} title={on ? "Непрерывно: работает, пока не выключите" : "Непрерывно: выключено"} onClick={() => patchDoc(s, { persist: !on })}>
+        <IconInfinity size={16} />{on && <span className="w">непрерывно</span>}
+      </button>
       {levels.length > 0 && <Chip label="Усилие" word={at ? effortWord(at) : "как у модели"} value={at} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
         later={d.later.includes("effort") || d.later.includes("model")} onPick={(v) => { const doc = effortPick(models, s.spec.model!, v); if (doc) void patchDoc(s, "model" in doc && s.spec.effort ? { ...doc, effort: null } : doc); }}
         face={<EffortBars level={effort} of={levels.length} />}
@@ -240,7 +244,7 @@ function ColumnActs({ s, offline }: { s: SessionRow; offline: boolean }) {
 }
 
 const nowWord = (x: SessionRow, offline: boolean): string => {
-  const now = x.compacting ? "сжимает контекст" : (x.doing ?? STATE_WORD[x.state]);
+  const now = x.compacting ? "сжимает контекст" : (x.doing ?? (x.rest && x.state === "idle" ? "отдыхает" : STATE_WORD[x.state]));
   return offline ? `нет связи · было: ${now}` : now;
 };
 
@@ -293,13 +297,27 @@ function Header({ s, onBack, title, more }: { s: SessionRow; onBack?: () => void
   return (
     <div className="pane-head conv-head">
       {onBack && <ActionIcon variant="subtle" className="narrow-only" aria-label="Назад" onClick={onBack}><IconArrowLeft size={18} /></ActionIcon>}
-      <Lamp state={s.state} offline={offline} />
+      <Lamp state={s.state} offline={offline} rest={!!s.rest} />
       <div className="h-title">
         {title ?? <NameButton s={s} shown={s.title ?? s.spec.name} />}
         <div className="trunc muted" style={{ fontSize: 12.5 }}><span className="mono">{s.callsign}</span> · {nowWord(s, offline)}{tree ? ` · ${tree}` : ""}</div>
       </div>
       {!title && !isLive(s) && !offline && <Button size="xs" leftSection={<IconPlayerPlay size={14} />} onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button>}
       {more}
+    </div>
+  );
+}
+
+/** Непрерывная сессия одной строкой над вводом: с какого времени, сколько ушло, что делает сейчас или до какого часа отдыхает и зачем проснётся. */
+function Persisting({ s }: { s: SessionRow }) {
+  if (!s.spec.persist || !s.persist) return null;
+  const resting = !!s.rest && s.state === "idle";
+  return (
+    <div className="persisting" role="group" aria-label="Непрерывный режим" data-rest={resting || undefined}>
+      <IconInfinity size={15} />
+      <span className="p-now trunc">{resting ? <>отдыхает до <b>{hhmm(s.rest!)}</b>{s.now && <> · {s.now.text}</>}</> : s.now?.text ?? s.doing ?? "работает"}</span>
+      <span className="p-n">с {hhmm(s.persist.since)}</span>
+      <span className="p-n">{kilo(s.persist.tokens)}<span className="p-u"> токенов</span></span>
     </div>
   );
 }
@@ -503,6 +521,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
         <div className="dock-in">
           {slot?.above}
           {!offline && todos && <TodoList todos={todos} fold />}
+          {live && <Persisting s={s} />}
           {live && <FeedEnvProvider value={env}><Running callsign={s.callsign} view={talk.view} /></FeedEnvProvider>}
           {!offline && <Asides asides={talk.asides} drop={talk.dropAside} />}
           {live && !!slot?.asks?.length && (

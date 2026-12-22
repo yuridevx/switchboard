@@ -41,8 +41,9 @@ export function later(o: { key: string; label: string; run: () => unknown; ms?: 
   });
 }
 
-export function Lamp({ state, offline }: { state: SessionState; offline?: boolean }) {
-  return <span className={`lamp ${offline ? "off" : state}`} role="img" aria-label={offline ? "нет связи" : STATE_WORD[state]} />;
+export function Lamp({ state, offline, rest }: { state: SessionState; offline?: boolean; rest?: boolean }) {
+  const resting = !!rest && !offline && state === "idle";
+  return <span className={`lamp ${offline ? "off" : resting ? "rest" : state}`} role="img" aria-label={offline ? "нет связи" : resting ? "отдыхает" : STATE_WORD[state]} />;
 }
 
 /** Кто кого ведёт: пометка в строке сессии. */
@@ -65,7 +66,7 @@ export function SessionLine({ s, selected, onPick, sub, depth = 0, wing, lamps, 
   const mark = rowMark(s, me) ?? (wing ? rowMark(wing, me) : null);
   return (
     <div className={`row${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 4) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && onPick()}>
-      <Lamp state={s.state} offline={offline} />
+      <Lamp state={s.state} offline={offline} rest={!!s.rest} />
       <div style={{ minWidth: 0 }}>
         <div className="t trunc">
           {s.title ?? s.spec.name}

@@ -91,6 +91,7 @@ export function NewForm() {
   const [tags, setTags] = useState<string[]>([]);
   const [chosen, setChosen] = useState<Offer | null>(null);
   const [effort, setEffort] = useState<string | null>(null);
+  const [persist, setPersist] = useState(false);
   const [mode, setMode] = useState("all");
   const [fast, setFast] = useState(false);
   const [thinking, setThinking] = useState(true);
@@ -140,7 +141,7 @@ export function NewForm() {
     setBusy(true);
     const r = await act(sessionOpen, {
       to: "@" + machine,
-      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: mode as never, pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
+      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: mode as never, ...(persist ? { persist } : {}), pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
       ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), ...(pair ? { pair: true } : {}), ...(number ? { number: true } : {}),
     });
     setBusy(false);
@@ -209,6 +210,7 @@ export function NewForm() {
       <Group gap="lg">
         {own && <Switch label="Размышлять перед ответом" checked={thinking} onChange={(e) => setThinking(e.currentTarget.checked)} />}
         {own && <Switch label="Быстрый режим" checked={fast} onChange={(e) => setFast(e.currentTarget.checked)} />}
+        <Switch label="Непрерывно" checked={persist} onChange={(e) => setPersist(e.currentTarget.checked)} />
         <Switch label="С ведомым" checked={pair} onChange={(e) => setPair(e.currentTarget.checked)} />
         <Switch label="Сохранять точки в архив" checked={backup} onChange={(e) => setBackup(e.currentTarget.checked)} />
         <Switch label="Номер к имени" checked={number} onChange={(e) => setNumber(e.currentTarget.checked)} />

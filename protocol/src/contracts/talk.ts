@@ -89,7 +89,9 @@ export const AnswerMark = z.object({
  *  отметка оставляет след в истории: что пропало и что можно отправить снова. Пишет только ядро Host — когда снимает сообщение очереди
  *  ввода, чей исход неизвестен; причина — словами, закрытого списка нет. */
 export const DroppedMark = z.object({ ...Mark, what: z.literal("dropped"), id: z.string(), from: z.string().optional(), text: z.string(), why: z.string() });
-export const MarkRecord = z.discriminatedUnion("what", [CompactMark, OpenMark, ClearMark, AnswerMark, DroppedMark]);
+/** Непрерывная сессия отдыхает: на сколько, мс, и что сделает, проснувшись. */
+export const RestMark = z.object({ ...Mark, what: z.literal("rest"), ms: z.number(), text: z.string().optional() });
+export const MarkRecord = z.discriminatedUnion("what", [RestMark, CompactMark, OpenMark, ClearMark, AnswerMark, DroppedMark]);
 
 export const TalkRecord = z.discriminatedUnion("kind", [InRecord, OutRecord, ToolRecord, EndRecord, MarkRecord]);
 export type TalkRecord = z.infer<typeof TalkRecord>;

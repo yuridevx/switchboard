@@ -123,5 +123,5 @@ export const catalogOf = (offers: Offer[], key: string): Model[] =>
 export function useEfforts(key: string | undefined, model: string | undefined, effort?: string): { models: Model[]; levels: Array<{ level: string; model: string }>; at?: string } {
   const models = catalogOf(useOffers(), key ?? CLAUDE);
   const at = models.find((m) => m.id === model)?.line?.level ?? effort;
-  return { models, levels: model ? effortsOf(models, model) : [], ...(at ? { at } : {}) };
+  return { models, levels: model ? effortsOf(models, model).filter((l) => l.level !== "persistent") : [], ...(at ? { at } : {}) };
 }

@@ -162,6 +162,10 @@ export function createMock(o: MockOptions = {}) {
   add(row("forms@anya-pc", "waiting", "site", { title: "Форма заявки", by: ANYA, last: T - 9 * MIN, account: "anya@example.com", pieces: ["base", "web"],
     ask: ask({ kind: "form", title: "Доступ к почтовому серверу", text: "Нужны данные почтового сервера для отправки заявок.", schema: { type: "object", required: ["host", "user"], properties: { host: { type: "string", title: "Сервер" }, port: { type: "number", title: "Порт", default: 587 }, user: { type: "string", title: "Пользователь" } } } }, 9) }));
   add(row("crawler@base2", "busy", "research", { title: "Сбор цен конкурентов", doing: "Обходит каталог цен", last: T - 3 * HOUR, pieces: ["base", "research"] }));
+  add(row("shop-deploy@server", "idle", "site", { title: "Выкладка магазина: довести до рабочего", last: T - 4 * MIN, context: 0.12, pieces: ["base", "ops"], persist: { since: T - 3 * HOUR - 20 * MIN, tokens: 4_120_000 }, rest: T + 11 * MIN, now: { text: "проверю ошибки: после правки прошло 20 минут", at: T - 4 * MIN } }));
+  sessions["shop-deploy@server"]!.spec.persist = true;
+  add(row("bench@server", "busy", "research", { title: "Ускорить разбор выгрузки", doing: "Выполняет node bench.mjs", last: T - 1 * MIN, context: 0.44, pieces: ["base"], persist: { since: T - 7 * HOUR, tokens: 11_800_000 }, now: { text: "третий подход: разбор кусками вместо целого файла", at: T - 9 * MIN } }));
+  sessions["bench@server"]!.spec.persist = true;
   add(row("backup@base2", "idle", "infra", { title: "Проверка резервных копий", last: T - 9 * HOUR, pieces: ["base", "ops"] }));
   // пост «Кодеры» фабрики «Инфра»: одна очередь, три сессии
   add(row("coders@server", "busy", "infra", { title: "Кодер служб", doing: "Правит src/entrance.ts", last: T - 1 * MIN, pieces: ["base", "ops"] }));
@@ -264,6 +268,15 @@ export function createMock(o: MockOptions = {}) {
     trouble("error", "sdk.result", "ход остановлен: API Error: Request rejected (429) · Subscription quota exhausted. Your usage window resets at 12:52.", T - 3 * MIN),
     { kind: "end", stop: "error", why: "API Error: Request rejected (429)", ms: 626, at: T - 3 * MIN },
   ]);
+  const rested = (ms: number, why: string, at: number) => ({ kind: "mark" as const, what: "rest" as const, ms, text: why, at });
+  const curl = (id: string, what: string, out: string, at: number) => [use(id, "Bash", "command", { command: `curl -s shop.example.com/${what}`, description: what === "status" ? "Состояние выкладки" : "Журнал ошибок" }), got(id, out, at + 900)] as const;
+  { const [a, a1] = curl("pr1", "status", '{"phase":"rolling","instances":"2/3"}', T - 41 * MIN), [b, b1] = curl("pr2", "status", '{"phase":"live","errors_per_min":38}', T - 32 * MIN), [d, d1] = curl("pr3", "status", '{"phase":"live","live_seconds":1212,"errors_per_min":0}', T - 5 * MIN);
+    emit("shop-deploy@server", [say("Выложи новую версию магазина и доведи выкладку до рабочего состояния.", T - 45 * MIN),
+      reply([text("Выложил, встаёт по одной машине."), a], T - 41 * MIN), a1, reply([text("Две машины из трёх. Проверю, когда встанут все.")], T - 40 * MIN), rested(2 * MIN, "все три машины встали?", T - 40 * MIN),
+      reply([text("Все три на месте, ошибок нет. Посмотрю под нагрузкой.")], T - 38 * MIN), rested(6 * MIN, "ошибки под нагрузкой", T - 38 * MIN),
+      reply([b], T - 32 * MIN), b1, reply([text("**Через пять минут пошли ошибки: 38 в минуту.** Не хватает соединений с базой: предел 5. Поднял до 30 и выложил снова.")], T - 30 * MIN), rested(5 * MIN, "новая версия встала?", T - 30 * MIN),
+      reply([d], T - 5 * MIN), d1, reply([text("Магазин работает: 20 минут без ошибок, предел соединений 30.")], T - 4 * MIN), rested(15 * MIN, "проверю ошибки: после правки прошло 20 минут", T - 4 * MIN)]);
+    emit("bench@server", [say("Ускорь разбор ночной выгрузки, сколько сможешь.", T - 7 * HOUR), reply([text("Второй подход дал 41 с против 96 с. Третий: разбирать кусками, а не файлом целиком."), use("bn1", "Bash", "command", { command: "node bench.mjs", description: "Замер" })], T - 9 * MIN)]); }
   emit("hotfix@laptop", [say("Форма входа падает при пустом пароле. Почини срочно.", T - 55 * MIN)]);
   emit("deploy@server", [...shortTurn(T - 25 * MIN, "Какая сборка статики сейчас на сервере?", "На сервере сборка от вчера, 18:40, коммит `a41f9c2`."), say("Пересобери с нуля и выложи.", T - 4 * MIN),
     // вызов, о котором спрашивают разрешение: номер вопроса — номер вызова
@@ -792,6 +805,8 @@ export function createMock(o: MockOptions = {}) {
           patch.wing = wing;
         }
         setRow(c, { spec: { ...s.spec, ...patch } });
+        // как Host: режим включён — счёт с этого часа; выключен — отдых снят, сессия стоит как обычная
+        if ("persist" in patch) setRow(c, patch.persist ? { persist: { since: now(), tokens: 0 } } : { persist: undefined, rest: undefined });
       }
       if (gone.length) {
         const spec = { ...sessions[c]!.spec };
