@@ -16,14 +16,12 @@ import { countTokens, messages, sendJson, Unreached, type Ticker } from "./muse/
 import { museVersion } from "./muse/headers.ts";
 import type { Rules } from "./rules.ts";
 import type { Flying, Seats } from "./seats.ts";
-import { bytesOf, refusalText, send } from "./upstream.ts";
+import { bytesOf, HOP, refusalText, send } from "./upstream.ts";
 
 type Json = Record<string, any>;
 export type Carry = (req: IncomingMessage, res: ServerResponse, who: Caller, door: ReturnType<typeof enter>, signal: AbortSignal) => Promise<void>;
 
 const ANTHROPIC = "https://api.anthropic.com";
-/** Запрос и ответ провайдера, которые посредник передаёт: заголовки соединения — свои у каждой стороны. */
-const HOP = new Set(["host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "content-length", "te", "trailer"]);
 /** Протоколы, которые посредник переводит в OpenAI Responses: Meta и ChatGPT — тот же перевод со своим диалектом. */
 const TRANSLATED = new Set<Protocol>(["openai", "meta", "chatgpt"]);
 /** Имена моделей Claude начинаются так: на пути Claude такие имена идут как есть — ими работают помощники сессии. */
