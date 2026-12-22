@@ -411,7 +411,7 @@ export function codexEngine(a: CodexOpts): Engine {
             if (!u) return;
             if (p.tokenUsage.modelContextWindow) filled = { used: Number(u.totalTokens ?? 0), size: Number(p.tokenUsage.modelContextWindow) };
             const cached = Number(u.cachedInputTokens ?? 0);
-            usage = { in: Math.max(0, Number(u.inputTokens ?? 0) - cached), out: Number(u.outputTokens ?? 0), ...(cached ? { cached } : {}), ...(u.cacheWriteInputTokens ? { written: Number(u.cacheWriteInputTokens) } : {}) };
+            usage = { in: Math.max(0, Number(u.inputTokens ?? 0) - cached), out: Number(u.outputTokens ?? 0), ...(typeof u.reasoningOutputTokens === "number" ? { think: u.reasoningOutputTokens } : {}), ...(cached ? { cached } : {}), ...(u.cacheWriteInputTokens ? { written: Number(u.cacheWriteInputTokens) } : {}) };
             // запись ответа ушла ядру: слово модели дальше живёт только в памяти движка — она уходит тем же куском
             emit({ records: out(), keep: keep() });
           } else if (method === "turn/completed") {
@@ -491,7 +491,8 @@ export function codexEngine(a: CodexOpts): Engine {
         busy = true;
         head = m.id;
         emit({ taken: [m.id], state: "busy", moved: true, keep: keep() });
-        conn.now("turn/start", { threadId: sid, input, clientUserMessageId: m.id, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }, {
+        // пересказ рассуждения Codex отдаёт только по просьбе: по умолчанию у всех моделей каталога его нет
+        conn.now("turn/start", { threadId: sid, input, clientUserMessageId: m.id, summary: "auto", ...(model ? { model } : {}), ...(effort ? { effort } : {}) }, {
           done: (r) => {
             turnId ??= r?.turn?.id ? String(r.turn.id) : undefined;
             known();

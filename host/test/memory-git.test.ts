@@ -1,14 +1,12 @@
 // Эталоны модуля памяти машины (дизайн «память проекта — папка в git», шаг 4): ключ документа сессии memory включает память
 // проекта вместо кусочков и документов. Стенд — настоящее ядро и модули, поддельные SDK, agy и службы; git — настоящий,
-// удалённый репозиторий — папка: он собирается командами git один раз на файл, каждому тесту возвращается копией папки —
-// на Windows процесс git стоит сотни миллисекунд. Ожидания — по сигналам стенда: строка журнала модуля, ввод у процесса.
+// удалённый репозиторий — папка (memory-world.ts). Ожидания — по сигналам стенда: строка журнала модуля, ввод у процесса.
 // чьё: слово пользователя 10 дек. — «У сессии должен быть переключатель работает она по старой системе или новой памятью вместо
 // старых кусков»; «Работать через сообщения на новом шагу не хуки. На антигравити и клауди».
-import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DOCS_BRIEF } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as docs } from "../src/modules/docs/docs.ts";
@@ -16,10 +14,7 @@ import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { stand, until, type FakeQuery, type Stand } from "../stand/index.ts";
-
-// Предел хука — от замера: хуки собирают и копируют мир настоящего git; на раннере Windows самый долгий тест файла — 5,0 с
-// (прогон CI 48643007687). 20 с — четыре самых долгих; предел теста — то же число в host/vitest.config.ts.
-vi.setConfig({ hookTimeout: 20_000 });
+import { world } from "./memory-world.ts";
 
 let st: Stand | undefined;
 afterEach(async () => {
@@ -36,54 +31,20 @@ const CLAUDE = { key: "claude", model: FABLE };
 const GEMINI = { key: "gemini", model: NEON };
 /** Репозиторий памяти флота и адрес папки проекта «site» в нём. */
 const REPO = "team/kit";
-const SEED = { GIT_AUTHOR_NAME: "seed", GIT_AUTHOR_EMAIL: "seed@test", GIT_COMMITTER_NAME: "seed", GIT_COMMITTER_EMAIL: "seed@test" };
 const record = (name: string, tags: string[], body: string, type = "fact") => `---\nname: ${name}\ndescription: о чём ${name}\ntype: ${type}\ntags: [${tags.join(", ")}]\n---\n${body}\n`;
 const END = "Конец памяти. Дальше — сообщение, на которое нужно ответить.";
 
-/** root — репозиторий теста, всегда по одному пути: клон seed помнит путь удалённого; made — каким его собрала подготовка. */
-let base: string, root: string, made: string, remote: string, seed: string;
-// настроек git машины, на которой идёт тест, эталон не читает
-const env = () => ({ GIT_CONFIG_GLOBAL: join(base, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" });
-const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: { ...process.env, ...env(), ...SEED }, encoding: "utf8", stdio: "pipe" }).trim();
+const { base, remote, commit } = world([["seed", "начало", {
+  "fleet/CLAUDE.md": "Общие инструкции флота\n",
+  "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."),
+  "fleet/skills/report/SKILL.md": "---\nname: report\ndescription: Когда пишешь итог выкладки\n---\nПорядок отчёта.\n",
+  "site/CLAUDE.md": "Инструкции проекта\n",
+  "site/memory/ports.md": record("ports", ["ui"], "## 🔒 Порт стенда {#port}\nпорт 8799"),
+  "site/memory/base.md": record("base", ["db"], "База на машине db1."),
+  "other/memory/secret.md": record("secret", [], "Чужой проект."),
+}]]);
 /** Чужой коммит в ветке памяти: файлы по путям репозитория. */
-function push(files: Record<string, string>, message = "правка"): string {
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(seed, path)), { recursive: true });
-    writeFileSync(join(seed, path), text);
-  }
-  sh(seed, "add", "-A");
-  sh(seed, "commit", "-q", "-m", message);
-  sh(seed, "push", "-q", "origin", "HEAD:main");
-  return sh(seed, "rev-parse", "HEAD");
-}
-
-beforeAll(() => {
-  base = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-memory-")));
-  root = join(base, "world");
-  made = join(base, "made");
-  remote = join(root, "remote.git");
-  seed = join(root, "seed");
-  mkdirSync(root);
-  writeFileSync(join(base, "gitconfig"), "");
-  sh(root, "init", "-q", "--bare", "-b", "main", remote);
-  sh(root, "clone", "-q", remote, seed);
-  push({
-    "fleet/CLAUDE.md": "Общие инструкции флота\n",
-    "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."),
-    "fleet/skills/report/SKILL.md": "---\nname: report\ndescription: Когда пишешь итог выкладки\n---\nПорядок отчёта.\n",
-    "site/CLAUDE.md": "Инструкции проекта\n",
-    "site/memory/ports.md": record("ports", ["ui"], "## 🔒 Порт стенда {#port}\nпорт 8799"),
-    "site/memory/base.md": record("base", ["db"], "База на машине db1."),
-    "other/memory/secret.md": record("secret", [], "Чужой проект."),
-  }, "начало");
-  cpSync(root, made, { recursive: true });
-});
-beforeEach(() => {
-  rmSync(root, { recursive: true, force: true });
-  cpSync(made, root, { recursive: true });
-  for (const [k, v] of Object.entries(env())) vi.stubEnv(k, v);
-});
-afterAll(() => rmSync(base, { recursive: true, force: true }));
+const push = (files: Record<string, string>) => commit(["seed", "правка", files])[0]!;
 
 /** Определение проекта, каким его отдают службы: оно есть только у проекта «site»; папку проекта называет запись проекта. */
 

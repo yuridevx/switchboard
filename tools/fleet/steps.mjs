@@ -3,9 +3,33 @@
 // и дописывает в файл SB2_STEPS прогона, работа CI сохраняет его при прогоне;
 // по этим файлам разбор истории (tools/test/history.mjs) считает красные работы и плавающие шаги.
 import fs from "node:fs";
+import { FLEET } from "./list.mjs";
 
 /** Слово причины красного, когда причину обвязка не назвала: в журнале машины свидетельства нет или проверка упала мимо шагов. */
 export const UNKNOWN = "причина не установлена";
+/** Слово причины: внешний мир не дал проверить — годных аккаунтов нет («аккаунты») либо провайдер промолчал о каталоге моделей («каталог»).
+ *  Чего не дали, стоит в скобках первым словом. Ставит обвязка (harness.mjs) по журналу машины и словам отказа. */
+export const ENVIRONMENT = "окружение";
+
+/** Исходы проверки. «Не проверена» — внешний мир не дал проверить: о продукте прогон ничего не сказал. */
+export const PASSED = "прошла", UNPROVEN = "не проверена", RED = "красная";
+/** Исход проверки по коду выхода её процесса и строкам шагов. «Не проверена» — только на живом тестовом флоте (place — слово списка), когда
+ *  процесс дошёл до конца сам и все красные шаги — «окружение». В коробке модель — двойник, прод держит проверка: там красное — красное. */
+export function verdict(status, steps, place) {
+  if (status === 0) return PASSED;
+  const reds = steps.filter((s) => !s.ok);
+  const closed = reds.length > 0 && reds.every((s) => wordOf(s) === ENVIRONMENT);
+  return place === FLEET && status === 1 && closed ? UNPROVEN : RED;
+}
+/** Непроверенные проверки словами итога: сколько, чего не дали — с числом, и каждая со своей причиной. checks: [{ title, cause }]; нет ни одной — пустая строка. */
+export function missing(checks) {
+  if (!checks.length) return "";
+  const n = new Map();
+  for (const c of checks) { const what = /\(([^:)]+)/.exec(c.cause)?.[1] ?? c.cause; n.set(what, (n.get(what) ?? 0) + 1); }
+  return `не проверено ${checks.length} (${[...n].map(([what, k]) => `${what} ${k}`).join(", ")}): ${checks.map((c) => `${c.title} — ${c.cause}`).join("; ")}`;
+}
+/** Слово причины красного шага — без подробностей в скобках. */
+const wordOf = (s) => String(s.cause ?? UNKNOWN).split(" (")[0];
 
 /** Текст для журнала прогона: журнал открыт всем, поэтому у пропуска и приглашения (`флот:номер:секрет`, в адресе — с %3A) секрет срезан. */
 export const sealed = (text) => String(text).replace(/\b([a-z0-9-]+(?::|%3A)[a-z0-9]{6,32}(?::|%3A))[^\s"'&<>·]{16,}/gi, "$1…");
@@ -28,7 +52,7 @@ export function stamp(title, steps, status, tail, ctx) {
 /** Счёт красных шагов по словам причины обвязки (поле cause строки шага): «провайдер 2 · утверждение 1»; код ответа провайдера в счёт не идёт. */
 export function causes(steps) {
   const n = new Map();
-  for (const s of steps) if (!s.ok) { const word = String(s.cause ?? UNKNOWN).split(" (")[0]; n.set(word, (n.get(word) ?? 0) + 1); }
+  for (const s of steps) if (!s.ok) { const word = wordOf(s); n.set(word, (n.get(word) ?? 0) + 1); }
   return [...n].sort((a, b) => b[1] - a[1]).map(([word, k]) => `${word} ${k}`).join(" · ");
 }
 
