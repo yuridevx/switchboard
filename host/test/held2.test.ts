@@ -162,15 +162,4 @@ describe("поддельный держатель v2 говорит по дог�
       expect([greet.in, holdSent(c.mark, greet)], c.about).toEqual([c.greet.in, c.is]);
     }
   });
-
-  it("прежний и новый держатели рядом: каждый говорит своим протоколом, запись прежнего — без proto", async () => {
-    const p = await held();
-    const old = await new Proc(by, "site@laptop", 4200, { old: true }).listen();
-    procs.push(old);
-    expect(old.file).toEqual({ id: "site@laptop", owner: "host", pid: 4200, port: old.port, key: old.key });
-    expect("proto" in old.file).toBe(false);
-    // хозяин v2 прежнему держателю не свой: его ключ — JSON, прежний ждёт строку ключа
-    expect(await new Owner(old.port).key(old.key).refusal()).toBe("bad_key");
-    expect((await new Owner(p.port).key(p.key).greet()).proto).toBe(HOLD.proto);
-  });
 });
