@@ -2,7 +2,7 @@
 // (секции «Машина для скриптов — один Keeper» и «Запускает тот, кто достаёт до машины», слово владельца 5 дек.).
 import { afterEach, describe, expect, it } from "vitest";
 import type { Frame, MachineRow } from "@sb/protocol";
-import { ANYA, api, ask, boot, connect, hangUp, host, newFleet, page, redeem, trio } from "./kit.ts";
+import { ANYA, api, ask, boot, connect, hangUp, newFleet, page, redeem, trio } from "./kit.ts";
 
 afterEach(async () => {
   await hangUp();
@@ -79,35 +79,5 @@ describe("машина для скриптов", () => {
     // пометка ownerOnly действует как прежде
     expect(await api.gate(t.fleet, ANYA, "part.restart", "laptop")).toMatchObject({ word: "forbidden" });
     expect(await api.gate(t.fleet, ANYA, "part.restart", "mac")).toBeNull();
-  });
-
-  it("кадр от Host: shell.run машине уходит её Keeper — чужой, своей и машине для скриптов; сессии на машину для скриптов — scripts_only; без общего проекта — forbidden", async () => {
-    const t = await trio();
-    const mac = await scripts(t.fleet, t.yuri, "mac");
-    const got: Frame[] = [];
-    await keeper(t.fleet, "mac", mac, got);
-    await keeper(t.fleet, "laptop", t.laptop, got);
-    await keeper(t.fleet, "anya-pc", t.apc, got);
-    const hl = await host(t.fleet, "laptop", t.laptop);
-    const ha = await host(t.fleet, "anya-pc", t.apc);
-    const reply = (c: typeof ha, id: string) => c.next((f) => f.type === "reply" && f.id === id);
-    // Аня достаёт до машин Юры через проект site: скрипт на машине для скриптов и на обычной идёт их Keeper, отправитель — её сессия
-    ha.send({ type: "shell.run", id: "s-1", to: "@mac", from: "site@anya-pc", script: "date" });
-    expect(await reply(ha, "s-1")).toMatchObject({ ok: true, result: { got: "shell.run" } });
-    ha.send({ type: "shell.run", id: "s-2", to: "@laptop", script: "date" });
-    expect(await reply(ha, "s-2")).toMatchObject({ ok: true });
-    // своей машине: Host сам скрипты не исполняет — запрос идёт её Keeper через флот
-    ha.send({ type: "shell.info", id: "s-3", to: "@anya-pc" });
-    expect(await reply(ha, "s-3")).toMatchObject({ ok: true, result: { got: "shell.info" } });
-    expect(got.map((f) => [f.type, f.to, f.from])).toEqual([["shell.run", ".keeper@mac", "site@anya-pc"], ["shell.run", ".keeper@laptop", "@anya-pc"], ["shell.info", ".keeper@anya-pc", "@anya-pc"]]);
-    // сессии машины для скриптов — отказ словом, Keeper кадра не видит
-    ha.send({ type: "message", id: "s-4", to: "x@mac", text: "z" });
-    expect(await reply(ha, "s-4")).toMatchObject({ ok: false, error: "scripts_only", why: "машина mac — для скриптов: сессий не держит" });
-    // Олег с Аней проектов не делит: до её машины не достаёт; до машины для скриптов Юры достаёт через infra
-    const ho = await host(t.fleet, "oleg-mac", t.omac);
-    ho.send({ type: "shell.run", id: "s-5", to: "@anya-pc", script: "date" });
-    expect(await reply(ho, "s-5")).toMatchObject({ ok: false, error: "forbidden" });
-    expect(await hl.sync()).toBe("pong");
-    expect(got).toHaveLength(3);
   });
 });

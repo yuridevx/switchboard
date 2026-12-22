@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { VIEW_HEAD, ok, visible, type TalkRecord } from "@sb/protocol";
+import { VIEW_HEAD, visible, type TalkRecord } from "@sb/protocol";
 import { sha256 } from "../src/modules/files/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
@@ -282,8 +282,8 @@ describe("открытие из точки архива", () => {
     st = await stand({ modules: [chat(), points()] });
     const { s: left } = await st.open("left");
     const asked: string[] = [], serial = left.rec.serial;
-    st.link.answers["points.save"] = (f) => ok(f.id!, { point: "p9", talk: "t-old", seq: 7, serial });
-    st.link.answers["session.start"] = (f) => (asked.push(`start ${String(f.to)}`), ok(f.id!, {}));
+    st.services.handlers["points.save"] = () => ({ point: "p9", talk: "t-old", seq: 7, serial });
+    st.services.handlers["session.start"] = (f) => (asked.push(`start ${String(f.to)}`), {});
     st.services.handlers["points.get"] = () => ({
       session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },
       point: { point: "p9", at: 1, talk: "t-old", seq: 7 },
@@ -298,8 +298,8 @@ describe("открытие из точки архива", () => {
     const text = JSON.stringify(user("u1", "привет")) + "\n", hash = sha256(Buffer.from(text)), store = await blobs(gzipSync(Buffer.from(text)));
     st = await stand({ modules: [chat(), points()] });
     const asked: string[] = [];
-    st.link.answers["points.save"] = (f) => ok(f.id!, { point: "p9", talk: "t-old", seq: 7, serial: MOVED });
-    st.link.answers["session.start"] = (f) => (asked.push(`start ${String(f.to)}, здесь сессий ${st!.kernel.sessions.size}`), ok(f.id!, {}));
+    st.services.handlers["points.save"] = () => ({ point: "p9", talk: "t-old", seq: 7, serial: MOVED });
+    st.services.handlers["session.start"] = (f) => (asked.push(`start ${String(f.to)}, здесь сессий ${st!.kernel.sessions.size}`), {});
     st.services.handlers["points.get"] = () => ({
       session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },
       point: { point: "p9", at: 1, talk: "t-old", seq: 7 },
@@ -317,9 +317,9 @@ describe("открытие из точки архива", () => {
     const store = await blobs(gzipSync(Buffer.from(text)));
     st = await stand({ modules: [chat(), points(), persist()] });
     const asked: string[] = [];
-    st.link.answers["points.save"] = (f) => (asked.push(`save ${String(f.to)} move=${String(f.move)}`), ok(f.id!, { point: "p9", talk: "t-old", seq: 7, serial: MOVED }));
-    st.link.answers["session.remove"] = (f) => (asked.push(`remove ${String(f.to)}`), ok(f.id!, {}));
-    st.link.answers["session.start"] = (f) => (asked.push(`start ${String(f.to)}`), ok(f.id!, {}));
+    st.services.handlers["points.save"] = (f) => (asked.push(`save ${String(f.to)} move=${String(f.move)}`), { point: "p9", talk: "t-old", seq: 7, serial: MOVED });
+    st.services.handlers["session.remove"] = (f) => (asked.push(`remove ${String(f.to)}`), {});
+    st.services.handlers["session.start"] = (f) => (asked.push(`start ${String(f.to)}`), {});
     const gets: any[] = [];
     st.services.handlers["points.get"] = (f) => {
       gets.push(f);
@@ -474,9 +474,9 @@ describe("открытие из точки архива", () => {
   // решение дизайна «Gemini во флоте»: «тот же харнес открывается родной памятью, история вложением — только другому харнесу»; перенос везёт память
   it("перенос с провайдером другого харнеса — отказ bad_input; прежнюю машину не просили отпустить сессию", async () => {
     st = await geminiStand();
-    st.link.answers["points.save"] = (f) => ok(f.id!, { point: "p9", talk: "t-old", seq: 7, serial: MOVED });
-    st.link.answers["session.start"] = (f) => ok(f.id!, {});
-    st.link.answers["session.remove"] = (f) => ok(f.id!, {});
+    st.services.handlers["points.save"] = () => ({ point: "p9", talk: "t-old", seq: 7, serial: MOVED });
+    st.services.handlers["session.start"] = () => ({});
+    st.services.handlers["session.remove"] = () => ({});
     st.services.handlers["points.get"] = (f) => ({
       session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },
       point: { point: f.point ?? "p8", at: 1, talk: "t-old", seq: f.point ? 7 : 5 },
@@ -484,7 +484,7 @@ describe("открытие из точки архива", () => {
     });
     const r = await st.request("session.open", { to: "@laptop", spec: GEMINI, source: { session: "docs@server", move: true } }, PULT);
     expect(r).toMatchObject({ ok: false, error: "bad_input" });
-    expect(st.link.of("points.save")).toEqual([]);
+    expect(st.services.of("points.save")).toEqual([]);
     expect(st.kernel.sessions.size).toBe(0);
     expect(st.holders.agys.size).toBe(0);
   });
@@ -497,7 +497,7 @@ describe("открытие из точки архива", () => {
     };
     const r = await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT);
     expect(r).toMatchObject({ ok: false, error: "no_memory" });
-    expect(st.link.of("points.save")).toEqual([]);
+    expect(st.services.of("points.save")).toEqual([]);
     expect(st.kernel.sessions.size).toBe(0);
   });
 

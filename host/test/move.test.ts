@@ -658,8 +658,8 @@ describe("суть перед сменой: последний ход прежн
     gistEnds(proc, "СУТЬ");
     await until(() => String(proc.inputs.at(-1)!.message.content).includes("И шапку"), "сообщение у прежней модели");
     expect([s.rec.spec.key, st!.holders.agys.has(CS), s.rec.after]).toEqual([CLAUDE.key, false, undefined]);
-    await until(() => st!.link.of("notice").length === 1, "весть просившей");
-    expect(st!.link.of("notice")[0]).toMatchObject({ to: "lead@server", kind: "news", text: expect.stringContaining("перевод на gemini не состоялась после хода") });
+    await until(() => st!.services.of("notice").length === 1, "весть просившей");
+    expect(st!.services.of("notice")[0]).toMatchObject({ to: "lead@server", kind: "news", text: expect.stringContaining("перевод на gemini не состоялась после хода") });
   });
 
   // чьё: приёмка запроса — второй выбор вытеснял ждущую смену вместе с её пометкой, и ввод оставался придержан навсегда

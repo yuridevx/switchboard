@@ -397,57 +397,15 @@ describe("доставка", () => {
     await p.next((f) => f.type === "roster.delta" && (f.machines as MachineRow[] | undefined)?.[0]?.online === false);
   });
 
-  it("кадр Host для сессии другой машины доходит до её Host и ответ возвращается", async () => {
-    const t = await trio();
-    const got: Frame[] = [];
-    await host(t.fleet, "server", t.server, (f) => (got.push(f), { result: { queued: true } }));
+  // чьё: дизайн «Машины и места», «Дорога к машине одна» — запросы машина шлёт входом служб, права считаются там
+  it("запрос соединением Host — отказ словом: ни чужой машине, ни Keeper он не доставлен", async () => {
+    const t = await trio(), got: Frame[] = [];
+    await host(t.fleet, "server", t.server, (f) => (got.push(f), { result: {} }));
     const hl = await host(t.fleet, "laptop", t.laptop);
-    hl.send({ type: "message", id: "m-7", to: "docs@server", from: "site@laptop", text: "Обнови раздел", trace: "t7" });
-    const r = await hl.next((f) => f.type === "reply" && f.id === "m-7");
-    expect(r).toMatchObject({ ok: true, result: { queued: true }, trace: "t7" });
-    expect((r.spans as Array<{ part: string }>).map((s) => s.part)).toEqual(["host", "platform", "platform"]);
-    expect(got[0]).toMatchObject({ type: "message", to: "docs@server", from: "site@laptop", text: "Обнови раздел" });
-    // отправителем Host может назвать только свою сессию
-    hl.send({ type: "message", id: "m-8", to: "docs@server", from: "x@oleg-mac", text: "y" });
-    await hl.next((f) => f.type === "reply" && f.id === "m-8");
-    expect(got[1]).toMatchObject({ from: "@laptop" });
-    // владелец машины не достаёт до адресата — forbidden; адресат не на связи — offline
-    const ha = await host(t.fleet, "anya-pc", t.apc);
-    ha.send({ type: "message", id: "m-9", to: "x@oleg-mac", text: "z" });
-    expect(await ha.next((f) => f.type === "reply")).toMatchObject({ id: "m-9", ok: false, error: "forbidden" });
-    ha.send({ type: "message", id: "m-10", to: "site@laptop", text: "z" });
-    expect(await ha.next((f) => f.type === "reply" && f.id === "m-10")).toMatchObject({ ok: true });
-    hl.send({ type: "message", id: "m-11", to: "x@oleg-mac", text: "z" });
-    expect(await hl.next((f) => f.type === "reply" && f.id === "m-11")).toMatchObject({ ok: false, error: "offline" });
-  });
-
-  it("запрос «только владельцу» между машинами: достаёт через общий проект — forbidden, Keeper кадра не видит; владелец и админ — доставлено", async () => {
-    const t = await trio();
-    const apc2 = await pass(t.fleet, t.anya, "@anya-2");
-    const got: Frame[] = [];
-    const keeper = (machine: string, key: string) =>
-      connect("/m/" + t.fleet + "/" + machine, key, "keeper", (f, c) => (got.push(f), c.send({ type: "reply", id: f.id!, ok: true, result: { restarted: true } })));
-    const kl = await keeper("laptop", t.laptop);
-    await keeper("anya-2", apc2);
-    await keeper("anya-pc", t.apc);
-    // Аня достаёт до laptop Юры через проект site, но не владелец и не админ
-    const ha = await host(t.fleet, "anya-pc", t.apc);
-    ha.send({ type: "part.restart", part: "host", id: "r-1", to: ".keeper@laptop" });
-    expect(await ha.next((f) => f.type === "reply" && f.id === "r-1")).toMatchObject({ ok: false, error: "forbidden", why: "part.restart — только владельцу машины laptop или админу флота" });
-    expect(await kl.sync()).toBe("pong");
+    hl.send({ type: "message", id: "m-7", to: "docs@server", from: "site@laptop", text: "Обнови раздел" });
+    expect(await hl.next((f) => f.type === "reply" && f.id === "m-7")).toMatchObject({ ok: false, error: "unknown_request" });
+    expect(await hl.sync()).toBe("pong");
     expect(got).toEqual([]);
-    // запрос без этой пометки тем же путём проходит: «достаёт» хватает
-    await host(t.fleet, "laptop", t.laptop);
-    ha.send({ type: "message", id: "r-2", to: "site@laptop", text: "z" });
-    expect(await ha.next((f) => f.type === "reply" && f.id === "r-2")).toMatchObject({ ok: true });
-    // владелец обеих машин
-    ha.send({ type: "part.restart", part: "host", id: "r-3", to: ".keeper@anya-2" });
-    expect(await ha.next((f) => f.type === "reply" && f.id === "r-3")).toMatchObject({ ok: true, result: { restarted: true } });
-    // админ флота — чужой машине
-    const hl = await host(t.fleet, "laptop2", await pass(t.fleet, t.yuri, "@laptop2"));
-    hl.send({ type: "part.restart", part: "host", id: "r-4", to: ".keeper@anya-pc" });
-    expect(await hl.next((f) => f.type === "reply" && f.id === "r-4")).toMatchObject({ ok: true, result: { restarted: true } });
-    expect(got.map((f) => [f.type, f.to, f.from])).toEqual([["part.restart", ".keeper@anya-2", "@anya-pc"], ["part.restart", ".keeper@anya-pc", "@laptop2"]]);
   });
 
   it("лента идёт зрителям по адресам, запросов с их соединения нет; зритель ушёл — Host узнаёт", async () => {

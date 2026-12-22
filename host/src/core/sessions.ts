@@ -87,7 +87,7 @@ export function coreModule(k: Kernel): CoreModule {
         // процесс не встал — причину уже сказала сама сессия, когда вернулась на прежнее
         if ((e as Refusal).word !== "open_failed") k.log.error("harness_move", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why: `${s.callsign}: ${why}` });
         // просившей сессии ответ уже ушёл — «позже»: отказа она иначе не узнает
-        if (kindOf(ctx.from) === "session") quiet(k.call(notice, { to: ctx.from, kind: "news", text: `${s.callsign}: ${why}` }, { from: s.callsign }).catch((no: unknown) => k.log.warn("news", { callsign: s.callsign, to: ctx.from, why: (no as Error).message })));
+        if (kindOf(ctx.from) === "session") quiet(k.call(notice, { to: ctx.from, kind: "news", text: `${s.callsign}: ${why}` }).catch((no: unknown) => k.log.warn("news", { callsign: s.callsign, to: ctx.from, why: (no as Error).message })));
       }));
   };
 

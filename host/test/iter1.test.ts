@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ok, TALK_FILE } from "@sb/protocol";
+import { TALK_FILE } from "@sb/protocol";
 import { DOING_GAP_MS, make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
 import { make as model } from "../src/modules/model/model.ts";
@@ -375,9 +375,9 @@ describe("points", () => {
     const gone = await server(() => ({ status: 404 }));
     st = await stand({ modules: [points()] });
     const asked: string[] = [];
-    st.link.answers["points.save"] = (f) => (asked.push(`save ${String(f.to)} move=${String(f.move)}`), ok(f.id!, { point: "p9" }));
-    st.link.answers["session.start"] = (f) => (asked.push(`start ${String(f.to)}`), ok(f.id!, {}));
-    st.link.answers["session.remove"] = (f) => (asked.push(`remove ${String(f.to)}`), ok(f.id!, {}));
+    st.services.handlers["points.save"] = (f) => (asked.push(`save ${String(f.to)} move=${String(f.move)}`), { point: "p9" });
+    st.services.handlers["session.start"] = (f) => (asked.push(`start ${String(f.to)}`), {});
+    st.services.handlers["session.remove"] = (f) => (asked.push(`remove ${String(f.to)}`), {});
     const got: any[] = [];
     st.services.handlers["points.get"] = (f) => {
       got.push(f.point);

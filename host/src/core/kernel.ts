@@ -5,7 +5,7 @@ import { mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
-  CALL_MS, contract, createApi, errFields, fail, httpTransport, isReply, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, visible,
+  CALL_MS, contract, createApi, errFields, fail, httpTransport, kindOf, machineOf, newId, newSerial, ok, PROTO, proxyCalled, proxyChanged, proxyProbe, proxySeat, proxySecret, proxySessions, READ_MS, Refusal, sessionHistory, socketLink, stopwatch, visible,
   type Api, type Frame, type Link, type LinkState, type Logger, type LogLine, type ProxySession, type Reply, type RequestDef, type Spec, type TalkRecord, type Transport,
 } from "@sb/protocol";
 import { realClock, waitOr, type Clock } from "./clock.ts";
@@ -159,7 +159,6 @@ export class Kernel {
   private link: Link | null = null;
   /** объект машины принял соединение (hello.ok): до него кадры не идут */
   private accepted = false;
-  private pending = new Map<string, (r: Reply) => void>();
   private api: Api;
   /** имена сессий и номера разговоров харнеса, которые открываются прямо сейчас */
   private opening = new Set<string>();
@@ -599,8 +598,6 @@ export class Kernel {
 
   private onLink(state: LinkState): void {
     if (state !== "open") this.accepted = false;
-    // соединение закрыто — с правом переподключения или без, до остановки или во время неё: ответа ждущие запросы уже не получат
-    if (state === "closed" || state === "stopped") for (const [id, done] of [...this.pending]) done(fail(id, "offline", "соединение оборвалось"));
     if (this.shutting) return;
     if (state === "open") {
       this.log.info("link_open");
@@ -619,7 +616,6 @@ export class Kernel {
   }
 
   private onFrame(f: Frame): void {
-    if (isReply(f)) return void this.pending.get(f.id)?.(f);
     if (f.type === "hello.ok") {
       // соединение принято — снимок машины: заменяет её строки в картине
       this.accepted = true;
@@ -734,25 +730,21 @@ export class Kernel {
     }
   }
 
-  /** Запрос договора от ядра и модулей: службе и объекту флота — POST, сессии и машине — у себя или через соединение. */
+  /** Запрос договора от ядра и модулей: своей сессии и машине — у себя, посреднику — каналом с ним, остальное — входом служб: и чужой машине, и
+   *  Keeper. Права считает только он. Просит сессия этой машины — от её имени; служебное (machineOnly) и прочее — от имени машины. */
   async call<I, O>(def: RequestDef<I, O>, input: I, opts: { from?: string; trace?: string } = {}): Promise<O> {
-    const trace = opts.trace ?? newId("t");
-    if (def.target === "service" || def.target === "fleet") return this.api.call(def, input, { trace });
+    const trace = opts.trace ?? newId("t"), from = opts.from ?? `@${this.machine}`;
     if (def.target === "proxy") {
       if (!this.via) throw new Refusal("no_proxy", `${def.name}: посредник машины не на связи`);
       return this.via.call(def, input);
     }
-    const f: Frame = { ...(input as object), type: def.name, id: newId("r"), trace, from: opts.from ?? `@${this.machine}` };
-    const target = machineOf(String(f.to ?? ""));
-    let r: Reply;
-    if (def.target !== "keeper" && target === this.machine) r = await this.begun(f);
-    else if (!this.send(f)) r = fail(f.id!, "offline", "нет соединения с флотом");
-    else {
-      r = await waitOr<Reply>(this.clock, new Promise((res) => this.pending.set(f.id!, res)), CALL_MS, () => fail(f.id!, "timeout", `${def.name}: нет ответа за ${CALL_MS / 1000} с`));
-      this.pending.delete(f.id!);
+    if ((def.target === "session" || def.target === "machine") && machineOf(String((input as { to?: unknown }).to ?? "")) === this.machine) {
+      const r = await this.begun({ ...(input as object), type: def.name, id: newId("r"), trace, from });
+      if (!r.ok) throw new Refusal(r.error ?? "module_failed", r.why);
+      return r.result as O;
     }
-    if (!r.ok) throw new Refusal(r.error ?? "module_failed", r.why);
-    return r.result as O;
+    const own = !def.machineOnly && kindOf(from) === "session" && machineOf(from) === this.machine;
+    return this.api.call(def, input, { trace, ...(own ? { as: from } : {}) });
   }
 
   // ───────────────────────── сессии ─────────────────────────

@@ -1,8 +1,8 @@
 // Объект машины: соединения её Host, Keeper и зрителей; доставка кадров и ответов. Один на машину; своих записей не ведёт:
 // в хранилище — только будильник сверки молчания.
 import { DurableObject } from "cloudflare:workers";
-import { CALL_MS, contract, deliverTo, fail, PING_MS, type Frame, hello, isReply, kindOf, machineAddr, machineHello, machineOf, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
-import { type Card, cardOf, closeBack, type Drop, type Env, fleetStub, health, helloLimit, log, machineStub, type RowsChange, send, shut, spanned } from "./env.ts";
+import { CALL_MS, fail, PING_MS, type Frame, hello, isReply, kindOf, machineAddr, machineHello, machineOf, parseFrame, parsePass, PROTO, type Reply, sessionState } from "@sb/protocol";
+import { type Card, cardOf, closeBack, type Drop, type Env, fleetStub, health, helloLimit, log, type RowsChange, send, shut, spanned } from "./env.ts";
 
 type Live = Extract<Card, { kid: string }>;
 /** Части машины, которые держат соединение: по одному на часть. */
@@ -268,31 +268,8 @@ export class MachineObject extends DurableObject<Env> {
       }
       return;
     }
-    if (typeof f.to !== "string") return;
-    const kind = kindOf(f.to);
-    if (kind === "device" || kind === "person") {
-      for (const o of this.ctx.getWebSockets()) {
-        const oc = cardOf(o);
-        if (oc.role === "watch" && (oc.addr === f.to || oc.person === f.to)) send(o, f);
-      }
-      return;
-    }
-    // адрес доставки — по цели запроса, как на входе служб: запрос Keeper идёт Keeper машины, названной адресом
-    const to = deliverTo(contract.request(f.type)?.target ?? "machine", f.to);
-    const other = machineOf(to);
-    // своей машине Host отвечает сам; через флот к ней идёт только запрос её Keeper
-    if (!other || (other === machine && kindOf(to) !== "keeper")) return;
-    // отправитель — эта машина или её сессия, которую назвал Host
-    const from = typeof f.from === "string" && machineOf(f.from) === machine ? f.from : c.addr;
-    const t0 = Date.now();
-    let r: Reply | null;
-    const fleet = fleetStub(this.env, c.fleet);
-    // права — те же, что на входе служб: «достаёт» и право запроса по договору и записи машины
-    const no = (await fleet.reaches(c.person, other)) ? await fleet.gate(c.person, f.type, other) : { word: "forbidden", why: "владелец машины " + machine + " не достаёт до " + other };
-    if (no) r = f.id ? fail(f.id, no.word, no.why) : null;
-    else if (other === machine) r = await this.deliver(c.fleet, machine, { ...f, to, from });
-    else r = await machineStub(this.env, c.fleet, other).deliver(c.fleet, other, { ...f, to, from });
-    if (r) send(ws, spanned(r, f, t0));
+    // запросы машина шлёт входом служб: права считает он один
+    if (f.id) send(ws, fail(f.id, "unknown_request", `${f.type}: соединением машина шлёт картину, ленту и ответы, запросы — входом служб`));
   }
 
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {

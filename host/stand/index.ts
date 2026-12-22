@@ -46,8 +46,6 @@ export class FakeLink {
   private onFrame: (f: Frame) => void = () => {};
   private onState: (s: LinkState) => void = () => {};
   private waits = new Map<string, (r: Reply) => void>();
-  /** ответы на запросы Host другим машинам: имя запроса → ответ */
-  answers: Record<string, (f: Frame) => Reply | undefined> = {};
 
   connect = (o: { onFrame: (f: Frame) => void; onState: (s: LinkState) => void }): Link => {
     this.onFrame = o.onFrame;
@@ -57,9 +55,7 @@ export class FakeLink {
       send: (f) => {
         this.sent.push(f);
         signal();
-        if (isReply(f)) return this.waits.get(f.id)?.(f), true;
-        const answer = f.id ? this.answers[f.type]?.(f) : undefined;
-        if (answer) queueMicrotask(() => this.onFrame(answer));
+        if (isReply(f)) this.waits.get(f.id)?.(f);
         return true;
       },
       close: () => void (this.state = "closed"),
@@ -109,20 +105,22 @@ const EMPTY_FLEET: Record<string, (f: Frame) => unknown> = {
   "rewrite.get": () => ({ rules: [] }),
 };
 
-/** Поддельные службы: POST /call. Отвечают, как настоящие: имя не из договора — отказ unknown_request, ввод не по схеме — bad_input,
+/** Поддельные службы: POST /call. Запрос другой машине и Keeper идёт им же: отправителя ставит вход — сессию, от имени которой просят, или машину. Отвечают, как настоящие: имя не из договора — отказ unknown_request, ввод не по схеме — bad_input,
  *  обработчика нет — unknown_request. Без обработчика отвечает только запрос, у которого результат по договору пуст (Done, Empty).
  *  Результат обработчика теста сверяется схемой результата. */
 export class FakeServices implements Transport {
   calls: Frame[] = [];
   /** имя запроса → результат или отказ */
   handlers: Record<string, (f: Frame) => unknown> = {};
-  call = async (f: Frame): Promise<Reply> => {
+  call = async (given: Frame, as?: string): Promise<Reply> => {
+    const def = contract.request(given.type), away = !!def && def.target !== "service" && def.target !== "fleet";
+    const f = away ? { ...given, from: as ?? "@laptop" } : given;
     this.calls.push(f);
     signal();
     try {
-      const def = contract.request(f.type);
-      if (!def || (def.target !== "service" && def.target !== "fleet")) return fail(f.id!, "unknown_request", `${f.type} здесь не обслуживается`);
-      const { type: _t, id: _i, trace: _r, ...fields } = f;
+      if (!def || def.target === "proxy") return fail(f.id!, "unknown_request", `${f.type} здесь не обслуживается`);
+      if (as && def.machineOnly) return fail(f.id!, "forbidden", `${def.name} — только машине`);
+      const { type: _t, id: _i, trace: _r, ...fields } = given;
       const input = def.input.safeParse(fields);
       if (!input.success) return fail(f.id!, "bad_input", input.error.issues.map((i) => `${i.path.join(".") || "ввод"}: ${i.message}`).join("; "));
       const h = this.handlers[f.type] ?? EMPTY_FLEET[f.type];

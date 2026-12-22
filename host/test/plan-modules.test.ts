@@ -172,9 +172,9 @@ describe("план v2: точки", () => {
   it("перенос: прежняя машина не на связи — здесь копия последней точки архива со своим разговором и отметкой «из разговора T до N»; session.start прежней не звали", async () => {
     st = await stand({ modules: [points()] });
     const asked: string[] = [];
-    st.link.answers["points.save"] = (f) => (asked.push("save"), { type: "reply", id: f.id!, ok: false, error: "offline", why: "машина server не на связи" });
-    st.link.answers["session.start"] = (f) => (asked.push("start"), { type: "reply", id: f.id!, ok: true, result: {} });
-    st.link.answers["session.remove"] = (f) => (asked.push("remove"), { type: "reply", id: f.id!, ok: true, result: {} });
+    st.services.handlers["points.save"] = () => { asked.push("save"); throw { word: "offline", why: "машина server не на связи" }; };
+    st.services.handlers["session.start"] = () => (asked.push("start"), {});
+    st.services.handlers["session.remove"] = () => (asked.push("remove"), {});
     st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } }, point: { point: "p9", at: 1, talk: "t-old", seq: 6 }, files: [] });
     const r = await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } });
     expect(r).toMatchObject({ ok: true, result: { callsign: "docs@laptop" } });
