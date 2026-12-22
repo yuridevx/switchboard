@@ -378,7 +378,7 @@ function Shop({ project, tab: named, projects }: { project: string; tab?: string
 export function WorkshopTicket() {
   const { project = "", id = "" } = useParams();
   const got = useCall(boardGet, { project, ticket: id });
-  const { def } = useDef(project);
+  const { read, def } = useDef(project), known = !read.isPending;
   const t = got.data?.ticket;
   const home = path(project);
   if (got.error) return <RoutePage title={id} home={home}><Failed error={got.error} retry={() => void got.refetch()} /></RoutePage>;
@@ -392,14 +392,15 @@ export function WorkshopTicket() {
           {t.state === "taken" && t.holder && <span>{!t.asker ? <>взял <Holder who={t.holder} /></> : t.asker === t.holder ? <>принимает <Holder who={t.asker} /></> : <>поручил <Holder who={t.asker} /> → <Holder who={t.holder} /></>} · {ago(t.moved)}</span>}
           <Passes t={t} />
           {t.state === "closed" && <span data-outcome={t.outcome}>закрыт: <b>{t.outcome ? OUTCOME[t.outcome] : ""}</b>{t.fact ? ` — ${t.fact}` : ""}</span>}
-          <span className="chip">{def?.boards[t.board]?.title ?? t.board}</span>
+          {/* служебного имени доски и чужих слов о сроке, пока определение читается, не показывают */}
+          {known && <span className="chip">{def?.boards[t.board]?.title ?? t.board}</span>}
           {t.urgent && <span className="chip warn">срочно</span>}
           {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
           <Marks t={t} />
           {t.root && <span data-root>ждёт <Link className="linkish mono" to={ticketPath(t.root)}>{t.root}</Link></span>}
         </div>
         {t.pieces && <p className="wpieces" data-pieces>куски: {[...OUTCOMES.map((o) => [t.pieces![o], OUTCOME[o]] as const), ...PILES.map(([pile, word]) => [t.pieces![pile], word] as const)].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ")}{t.pieces.round?.length ? ` · на круге: ${t.pieces.round.join(", ")}` : ""}</p>}
-        {t.term && (forHuman({ owner: def?.boards[t.board]?.owner ?? "" }, t)
+        {known && t.term && (forHuman({ owner: def?.boards[t.board]?.owner ?? "" }, t)
           ? <section><h3>Идём так</h3><p data-term>{t.term.or} · возразить до {resetWord(t.term.at)}</p></section>
           : <section><h3>Срок</h3><p data-term>до {resetWord(t.term.at)}: {t.term.or}</p></section>)}
         {t.gist && <section><h3>Суть</h3><p>{t.gist}</p></section>}
