@@ -26,18 +26,3 @@ export async function kvSet(key: string, value: string | null): Promise<void> {
     /* без IndexedDB ответ из уведомления не сработает; страница работает */
   }
 }
-
-export async function kvGet(key: string): Promise<string | null> {
-  try {
-    const db = await open();
-    const v = await new Promise<string | null>((res, rej) => {
-      const r = db.transaction(STORE).objectStore(STORE).get(key);
-      r.onsuccess = () => res((r.result as string | undefined) ?? null);
-      r.onerror = () => rej(r.error);
-    });
-    db.close();
-    return v;
-  } catch {
-    return null;
-  }
-}

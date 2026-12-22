@@ -269,6 +269,21 @@ describe("перевод разговора между харнесами", () =
     expect(marksOf(s.rec.talk)).toMatchObject([{ way: "history", harness: "agy", carried: { of: 3 } }]);
   });
 
+  // чьё: проба на дев-флоте 22 дек. — вид в 1,2 МБ у agy пропадал целиком, а отметка говорила «перенесено 12 из 12»
+  it("разговор больше, чем agy донесёт модели за раз: вид — начало, номера пропущенного и конец; отметка называет, сколько дошло", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CLAUDE);
+    await claudeTurn(`Слово: ГРАНАТ ${"я".repeat(140_000)}`, "Запомнила");
+    await told(`Слово два: БЕРЁЗА ${"ю".repeat(140_000)}`);
+    await st!.turn(CS, [answer("a2", [{ type: "text", text: `Записала ${"э".repeat(140_000)}` }])]);
+    expect((await st!.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    expect((await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).ok).toBe(true);
+    expect((await st!.request("session.start", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => marksOf(s.rec.talk).length === 1 && s.state === "idle", "смена");
+    const { carried } = marksOf(s.rec.talk)[0] as { carried: { records: number; of: number } };
+    expect(carried.records).toBeLessThan(carried.of);
+  });
+
   // чьё: факт — прод 7–19 дек.: семь переводов с Antigravity отказаны зря, например «7791 К»; дев-флот 22 дек. — занято 34 399, сумма хода 573 007.
   // Закреплено: «расход и цена считаются по-прежнему»
   it("счёт хода у agy — сумма его вызовов: расход в записи прежний, а размер разговора — занятость окна, и перевод идёт", async () => {
@@ -801,8 +816,9 @@ describe("своя память до места, остальное — из р�
     expect(first()).toBe("Ещё раз");
   });
 
-  // чьё: тикет pmx6r0757-w713 — перенос сразу после смены модели уносил память без записей, которых новая модель ещё не взяла, и молчал
-  it("перенос сразу после возврата на прежнюю модель: отказ словом, сессия не тронута; первое сообщение отвечено — перенос идёт", async () => {
+  // чьё: тикет pmx6r0757-w713 — перенос сразу после смены модели уносил память без записей, которых новая модель ещё не взяла, и молчал.
+  // Как она их берёт на новой машине — «перенос сразу после смены модели» в open.test.ts
+  it("перенос сразу после возврата на прежнюю модель: сессия отпущена, невзятое прошлое едет в её строках", async () => {
     await fleet({ modules: [points()] });
     st!.services.handlers["points.put"] = () => ({ upload: {}, done: true });
     const { s } = await st!.open("site", CLAUDE);
@@ -810,13 +826,10 @@ describe("своя память до места, остальное — из р�
     await to(GPT);
     await codexTurn("Слово два: БЕРЁЗА", "Записала", 1);
     await to(CLAUDE);
-    const runs = st!.sdk.last(CS), move = () => st!.request("points.save", { to: CS, move: true }, PULT);
-    expect(await move()).toMatchObject({ ok: false, error: "not_ready", why: expect.stringContaining("дождитесь ответа и перенесите снова") });
-    expect([s.state, s.rec.view?.after !== undefined, st!.sdk.last(CS) === runs]).toEqual(["idle", true, true]);
-    await told("Назови оба");
-    await st!.turn(CS, [answer("a2", [{ type: "text", text: "ГРАНАТ и БЕРЁЗА" }])]);
-    expect(await move()).toMatchObject({ ok: true, result: { talk: s.rec.talk } });
-    expect(s.state).toBe("stopped");
+    const view = s.rec.view;
+    expect(view).toMatchObject({ after: expect.any(Number) });
+    expect(await st!.request("points.save", { to: CS, move: true }, PULT)).toMatchObject({ ok: true });
+    expect([s.state, s.rec.view]).toEqual(["stopped", view]);
   });
 
   // чьё: договор смены, «Правило» — отметка очистки скрыла записи до ухода: память первой негодна

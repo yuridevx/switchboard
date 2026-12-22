@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ready } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
+import { Disk, SEATED } from "../src/core/store.ts";
 
 const MAIN = join(import.meta.dirname, "..", "src", "main.ts");
 const dir = () => mkdtempSync(join(tmpdir(), "sb2-main-"));
@@ -70,6 +71,10 @@ describe("процесс Host", () => {
   it("старт без связи с флотом: в stdout ровно одна строка — «готов» по договору; stderr пуст", async () => {
     const home = dir();
     writeFileSync(join(home, "machine.key"), "home:k00001:0123456789abcdef0123");
+    // компьютер не новый: сессии своего имени он уже забирал
+    const disk = new Disk(join(home, "host", "data", "store"));
+    disk.section(SEATED).set(true);
+    disk.close();
     // адрес флота, на котором никто не слушает: «готов» связи не ждёт
     const p = main([], { SB_HOME: home, SB_MACHINE: "laptop", SB_BASE: "http://127.0.0.1:9", SB_BUILD: "7" }, home);
     await p.first;
@@ -80,5 +85,14 @@ describe("процесс Host", () => {
     expect(p.err()).toBe("");
     const journal = readdirSync(join(home, "journal")).filter((f) => f.startsWith("host-")).flatMap((f) => readFileSync(join(home, "journal", f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)));
     expect(journal.map((l) => l.msg)).toContain("host_start");
+  });
+
+  // чьё: договор «Машины и места», раздел 2 — картина флота не прочитана: не зная своих сессий, новый компьютер на связь не выходит
+  it("новый компьютер без связи с флотом: «готов» сказан, старт отказал словом, код 1", async () => {
+    const home = dir();
+    writeFileSync(join(home, "machine.key"), "home:k00001:0123456789abcdef0123");
+    const p = main([], { SB_HOME: home, SB_MACHINE: "laptop", SB_BASE: "http://127.0.0.1:9", SB_BUILD: "7" }, home);
+    expect(await p.done).toBe(1);
+    expect(p.err()).toContain("сессии машины не забраны");
   });
 });

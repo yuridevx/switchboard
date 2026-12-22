@@ -8,7 +8,7 @@ import { WordAt } from "./memory.ts";
 import { Goal } from "./book.ts";
 import { Note } from "./note.ts";
 import { SessionNow, SessionState, Spec } from "./session.ts";
-import { MEMORY_WRITERS } from "./services.ts";
+import { MEMORY_WRITERS } from "./models.ts";
 import { KindDef, PlaceDef, TagDef } from "./work.ts";
 
 /** Адрес службы «Мастерская»: от него работник роли получает побудку, а тикет — строки-факты. */

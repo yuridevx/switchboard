@@ -11,6 +11,7 @@
 //            страницам проверок не хватает процессора раннера (22 дек. восемь проверок страницы встали на полном списке);
 //   шумная — перезапускает Host своей машины или делит общий ресурс с другой шумной: шумные идут по очереди, им отдана вторая машина;
 //   одна   — меняет общее для флота (аккаунты Claude, состав проекта): идёт до остальных, по одной.
+// Дорожка бывает своя у места: { коробка: …, флот: … } — чем проверка мешает соседям, решает и компьютер, на котором она идёт.
 // Что нужно — имена из lacks (tools/fleet/harness.mjs) и install — служба ОС ставится на этом компьютере (раннер CI, SB2_INSTALL=1).
 
 export const QUIET = "тихая", HEAVY = "тяжёлая", NOISY = "шумная", ALONE = "одна";
@@ -20,6 +21,10 @@ export const PLACES = [BOX, FLEET, PROD, HAND];
 const AGY = { SB2_HARNESS: "agy", SB2_KEY: "gemini", SB2_MODEL: process.env.SB2_AGY_MODEL || "gemini-4-hydrogen-high" };
 /** То же на харнесе Codex: аккаунты ChatGPT и модель из их каталога (в коробке её называет SB2_CODEX_MODEL). */
 const CODEX = { SB2_HARNESS: "codex", SB2_KEY: "chatgpt", SB2_MODEL: process.env.SB2_CODEX_MODEL || "gpt-6.3-astra" };
+
+/** Действия над разговором: в коробке — по одной, до волны: в первые её секунды сессия на памяти проекта на Windows не открывается;
+ *  на живом флоте тесноты нет — рядом с другими тяжёлыми. Память проекта они только читают. */
+const ACTS = { [BOX]: ALONE, [FLEET]: HEAVY };
 
 /** Пара «ключ/модель» — на что сменить; место Claude Code — пробных сессий списка, как у «движка». */
 const seatOf = (e) => `${e.SB2_KEY}/${e.SB2_MODEL}`;
@@ -35,25 +40,25 @@ const errands = (name, args, env, needs = []) => [["дочь", "child"], ["тр�
 export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" }) => [
   ["запросы", "smoke.ts", [fleet, device], {}, "коробка флот прод", QUIET],
   // копию на второй машине поднимает своя часть на шумной дорожке
-  ["серверные функции", "live-server.ts", [fleet, device, machine], { SB2_PART: "near" }, "коробка руками", QUIET],
+  ["серверные функции", "live-server.ts", [fleet, device, machine], { SB2_PART: "near" }, "коробка", QUIET],
   ["серверные функции: вторая машина", "live-server.ts", [fleet, device, machine, second], { SB2_PART: "far" }, "коробка руками", NOISY, ["r2"]],
   // ждёт одну минутную сверку: в коробке — первую, через минуту после подъёма (первое число машины шлёт сама коробка)
   ["часы флота", "live-clock.mjs", [fleet, device], {}, "коробка флот прод", QUIET],
   ["страница в браузере", "live-page.mjs", [fleet, device, machine], {}, "коробка флот прод", QUIET],
-  ["разделы страницы", "live-bar.mjs", [fleet, device, machine], {}, "коробка руками прод", QUIET],
+  ["разделы страницы", "live-bar.mjs", [fleet, device, machine], {}, "коробка прод", QUIET],
   // шов со службой пушей браузера: она приняла пуш настоящей подписке; показ уведомления — пушем от самого браузера
   ["уведомления", "live-alert.mjs", [fleet, device], {}, "флот", QUIET, ["push"]],
-  ["флоу без окон", "live-flows.mjs", [fleet, device, machine], { SB2_PART: "rest" }, "коробка руками", QUIET],
-  ["комментарии к странице", "live-comments.mjs", [fleet, device], {}, "коробка руками", QUIET],
+  ["флоу без окон", "live-flows.mjs", [fleet, device, machine], { SB2_PART: "rest" }, "коробка", QUIET],
+  ["комментарии к странице", "live-comments.mjs", [fleet, device], {}, "коробка", QUIET],
   // длинные проверки идут частями (SB2_PART): у каждой части свои сессии, части идут разом
-  ["откат разговора", "live-rewind.ts", [fleet, device, machine], {}, "коробка руками", QUIET],
-  ["разговор на странице: ходы", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "turn" }, "коробка руками", QUIET],
-  ["разговор на странице: живое", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "live" }, "коробка руками", QUIET],
-  ["разговор на странице: экран", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "screen" }, "коробка руками", QUIET],
+  ["откат разговора", "live-rewind.ts", [fleet, device, machine], {}, "коробка", QUIET],
+  ["разговор на странице: ходы", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "turn" }, "коробка", QUIET],
+  ["разговор на странице: живое", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "live" }, "коробка", QUIET],
+  ["разговор на странице: экран", "live-talk.mjs", [fleet, device, machine], { SB2_PART: "screen" }, "коробка", QUIET],
   ["аккаунты и модели", "live-accounts.ts", [fleet, device, machine], { SB2_PART: "rest" }, "коробка флот", QUIET, ["claude"]],
   // отказ провайдера на негодный PDF воспроизводится на Claude: у этой проверки свой ключ и модель
   // история разговоров идёт в ClickHouse путём журнала машины: без него проверке нечего читать. ClickHouse в коробке настоящий — шва с флотом у проверки нет
-  ["история разговоров", "live-history.mjs", [fleet, device, machine], {}, "коробка руками", QUIET, ["clickhouse"]],
+  ["история разговоров", "live-history.mjs", [fleet, device, machine], {}, "коробка", QUIET, ["clickhouse"]],
   // сьют фич движка сессии: одно тело на любой харнес, фича — шаг; харнес — SB2_HARNESS, ключ и модель — SB2_KEY и SB2_MODEL.
   // Обязательные фичи держат слияние в коробке; на флоте после слияния идут только швы с провайдером
   ["движок: ход, инструменты, расход", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "turn" }, "коробка руками", QUIET],
@@ -80,7 +85,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // уровень усилия из каталога модели: у Codex — параметр «ультра», у agy — модель линии; проверка — на настоящих провайдерах дев-флота
   ["движок codex: усилие из каталога", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "effort", ...CODEX, SB2_EFFORT: "ultra" }, "флот", QUIET, ["codex"]],
   ["движок agy: усилие из каталога", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "effort", ...AGY }, "флот", QUIET, ["agy"]],
-  ["движок codex: подмена Host посреди хода", "live-comms.ts", [fleet, device, second], { SB2_PART: "swap", ...CODEX }, "коробка руками", NOISY, ["keeper", "codex"]],
+  ["движок codex: подмена Host посреди хода", "live-comms.ts", [fleet, device, second], { SB2_PART: "swap", ...CODEX }, "коробка", NOISY, ["keeper", "codex"]],
   // беда сессии стоит в её истории за своей записью: беды истории — строки журнала машины в ClickHouse
   ["ошибки на виду", "live-errors.mjs", [fleet, device, machine], { SB2_KEY: "claude", SB2_MODEL: "claude-haiku-5-5" }, "коробка флот", QUIET, ["claude", "r2", "clickhouse"]],
   ["файлы сессии", "live-files.mjs", [fleet, device, machine], { SB2_BIG_MB: bigMb }, "коробка флот", QUIET, ["r2"]],
@@ -88,17 +93,18 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["установка службы машины", "live-install.mjs", [fleet, device], {}, "коробка", ALONE, ["install"]],
   // подменяет Host на всех машинах флота — идёт до всех; на живой флот сборку доводит CI
   ["выкладка сборки", "live-roll.mjs", [fleet, device, machine, second], {}, "коробка", ALONE],
-  ["сценарии", "live-steps.ts", [fleet, device, machine], { SB2_PART: "one" }, "коробка руками", QUIET],
-  ["связь сессий и карточки входящего", "live-comms.ts", [fleet, device, machine], { SB2_PART: "talk" }, "коробка руками", QUIET],
+  ["сценарии", "live-steps.ts", [fleet, device, machine], { SB2_PART: "one" }, "коробка", QUIET],
+  ["связь сессий и карточки входящего", "live-comms.ts", [fleet, device, machine], { SB2_PART: "talk" }, "коробка", QUIET],
   // свой позывной и правила после сжатия называет только модель, которая понимает прочитанное
   ["связь сессий: правила после сжатия", "live-comms.ts", [fleet, device, machine], { SB2_PART: "mind" }, "флот", QUIET, ["mind"]],
-  // описание клиента флот читает по публичному адресу https — клиент настоящий: Claude Code
-  ["вход внешнего клиента", "live-oauth.mjs", [fleet, device], {}, "коробка руками", QUIET],
+  // описание клиента флот читает по публичному адресу https — клиент настоящий: Claude Code. Чужой сайт — не вход ворот слияния: в коробке
+  // не идёт, там путь держат тесты платформы, служб и страницы входа
+  ["вход внешнего клиента", "live-oauth.mjs", [fleet, device], {}, "руками", QUIET],
   // вторая машина: её Host перезапускает подмена — всё, что трогает вторую машину, идёт с ней в одной очереди
-  ["сценарии: вторая машина", "live-steps.ts", [fleet, device, machine, second], { SB2_PART: "far" }, "коробка руками", NOISY],
+  ["сценарии: вторая машина", "live-steps.ts", [fleet, device, machine, second], { SB2_PART: "far" }, "коробка", NOISY],
   ["подмена Host посреди хода", "live-comms.ts", [fleet, device, second], { SB2_PART: "swap" }, "коробка руками", NOISY, ["keeper"]],
   // Ф21 сьюта движка на харнесе agy: та же подмена посреди хода сессии agy
-  ["движок agy: подмена Host посреди хода", "live-comms.ts", [fleet, device, second], { SB2_PART: "swap", ...AGY }, "коробка руками", NOISY, ["keeper", "agy"]],
+  ["движок agy: подмена Host посреди хода", "live-comms.ts", [fleet, device, second], { SB2_PART: "swap", ...AGY }, "коробка", NOISY, ["keeper", "agy"]],
   // шов с платформой: кадр «изменилось» хозяина записи доходит до второй открытой страницы
   ["страница узнаёт об изменении", "live-feed.mjs", [fleet, device], {}, "коробка флот", QUIET],
   // человека в Telegram играет двойник коробки; бот — общий для флота, а человек проверки не должен быть на связи страницей — идёт до всех
@@ -113,7 +119,7 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // Ф16 сьюта движка на харнесе agy: те же отказы аккаунтам Antigravity и «годных нет»; меняет аккаунты флота — идёт до всех
   ["движок agy: отказ провайдера", "live-accounts.ts", [fleet, device, machine, second], { SB2_PART: "token", ...AGY }, "коробка руками", ALONE, ["agy"]],
   // Ф15 сьюта движка на харнесе agy: правило прокси флота — общее; в «сценариях» тот же шаг идёт на Claude, эта строка — до них
-  ["движок agy: правило прокси", "live-steps.ts", [fleet, device, machine], { SB2_PART: "rule", ...AGY }, "коробка руками", ALONE, ["agy"]],
+  ["движок agy: правило прокси", "live-steps.ts", [fleet, device, machine], { SB2_PART: "rule", ...AGY }, "коробка", ALONE, ["agy"]],
   // ставит аккаунт Claude флота в план подписок, пишет ему платёж и убирает: отметка и срок оплаты меняют выбор аккаунта у машин — идёт до всех
   ["план подписок: срок оплаты Claude", "live-strategy.ts", [fleet, device, machine], {}, "коробка", ALONE, ["claude"]],
   // меняет состав проекта: платформа при этом рвёт соединения всех страниц человека — идёт до всех. Место строки — доля без «установки службы»:
@@ -123,42 +129,40 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   // Идёт одна, до остальных: «выкладка сборки» подменяет службу каждой машины, и этой тоже. Строка — последняя: долей прежних строк не сдвигает
   ["машина для скриптов", "live-scripts.mjs", [fleet, device, process.env.SB2_SCRIPTS ?? ""], {}, "коробка", ALONE],
   // роняет Host второй машины дважды и поднимает его запросом: в одной очереди с подменой Host. Строка — последняя: долей прежних строк не сдвигает
-  ["скрипты при остановленном Host", "live-scripts-host.mjs", [fleet, device, second], {}, "коробка руками", NOISY, ["keeper"]],
+  ["скрипты при остановленном Host", "live-scripts-host.mjs", [fleet, device, second], {}, "коробка", NOISY, ["keeper"]],
   // свойство страницы — якорь ленты и один запрос за раз: настоящая модель и облако его не меняют, а тридцать ходов на них — минуты и токены. Строка — последняя: долей прежних строк не сдвигает
   ["лента: страница раньше", "live-older.mjs", [fleet, device, machine], {}, "коробка", QUIET, ["clickhouse"]],
   // тикет мастерской идёт по определению пятого проекта коробки; событие «взял» в истории флота читается, когда у места есть ClickHouse.
   // Стоит в конце: доли остальных строк прежние
   ["мастерская: тикет на доске", "live-workshop.mjs", [fleet, device, machine], {}, "коробка", QUIET],
-  ["движок codex: действия над разговором", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "acts", ...CODEX }, "коробка руками", ALONE, ["codex", "github"]],
+  ["движок codex: действия над разговором", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "acts", ...CODEX }, "коробка руками", ACTS, ["codex", "github"]],
   // память проекта — папка в git по адресу из записи проекта docs — его ставит запуск списка (в коробке — её третий проект): сессия проекта получает её вложением в сообщение.
   // На дев-флоте — шов с настоящим Claude Code и GitHub: видит ли модель вложение, положенное посреди хода.
-  // Строка стоит последней: место строки в списке задаёт её долю, и новая строка в середине сдвинула бы доли остальных
-  // Идёт одна, до волны тихих, как и «события и сайт»: сессия на памяти проекта в первые секунды волны на Windows не открывается —
-  // машина перегружена (открытие любой сессии 5–11 с), и сборка памяти не укладывается в 12 с предела ядра (CI main 16 дек., 05:18 UTC)
-  ["память проекта", "live-memory-git.mjs", [fleet, device, machine], {}, "коробка флот", ALONE, ["github"]],
+  // Свойства, которым хватает двойника, — первый ход видит память, правка посреди хода — держат «точки хода» коробки
+  ["память проекта", "live-memory-git.mjs", [fleet, device, machine], {}, "флот", QUIET, ["github"]],
   // страница записи проекта — прямо из git: служба читает файл в момент запроса, после коммита адрес отдаёт новое без выкладки.
   // Строка — последняя: долей прежних строк не сдвигает
   ["память проекта: страница записи из git", "live-memory-pages.mjs", [fleet, device, machine], {}, "коробка", QUIET, ["github"]],
   // запись памяти: сессия первой машины правит файл копии — коммит уходит в ветку, сессия второй машины получает его вложением.
   // Шумная: ей нужна вторая машина. Читатель на agy — отдельной строкой, как остальные строки этого харнеса. Строки — последние: долей прежних не сдвигают
   ["память проекта: запись", "live-memory-write.mjs", [fleet, device, machine, second], {}, "коробка флот", NOISY, ["claude", "github"]],
-  ["память проекта: запись, читатель agy", "live-memory-write.mjs", [fleet, device, machine, second], { SB2_READER_KEY: AGY.SB2_KEY, SB2_READER_MODEL: AGY.SB2_MODEL }, "коробка руками", NOISY, ["claude", "github", "agy"]],
+  ["память проекта: запись, читатель agy", "live-memory-write.mjs", [fleet, device, machine, second], { SB2_READER_KEY: AGY.SB2_KEY, SB2_READER_MODEL: AGY.SB2_MODEL }, "коробка", NOISY, ["claude", "github", "agy"]],
   // события проекту и адрес сайта делает сигнал машины о коммите памяти: роль и доска событий — в определении третьего проекта коробки.
   // Слово человека, сказанное другой сессии, служба находит записью в истории флота: без ClickHouse её не прочесть
   // Строка — последняя: долей прежних строк не сдвигает
   ["память проекта: события и сайт", "live-memory-events.mjs", [fleet, device, machine], {}, "коробка", ALONE, ["claude", "github", "clickhouse"]],
   // запись из git на экране «Документы» и «Да» с устройства: страница записи стоит в рамке со своего поддомена — в коробке их нет,
   // шов идёт на живом флоте. Строка — последняя: долей прежних строк не сдвигает
-  // Идёт одна: журнал записи служба читает у любой машины флота с папкой проекта — выбор не за проверкой, и в волне им оказывалась
-  // вторая машина в секунду, когда шумная дорожка подменяла её Host: «memory.project.log: offline» (main 16 дек., два прогона подряд)
-  ["память проекта: запись на экране и «Да»", "live-memory-screen.mjs", [fleet, device, machine], {}, "флот", ALONE, ["claude", "github", "sites"]],
+  // Шумная: журнал записи служба читает у любой машины флота с папкой проекта, и рядом с подменой Host второй машины ответом было
+  // «memory.project.log: offline» (main 16 дек., два прогона подряд); там же второй писатель этой памяти — «память проекта: запись»
+  ["память проекта: запись на экране и «Да»", "live-memory-screen.mjs", [fleet, device, machine], {}, "флот", NOISY, ["claude", "github", "sites"]],
   // действия над разговором сьюта движка: шаг на действие — исполнено либо отказ со словами причины из записи движка; память проекта —
   // репозиторий проектов коробки. Стоят в конце списка: доли коробки делятся по порядку строк
-  // Идут по одной, до волны тихих: их сессия открывается на памяти проекта, а в первые секунды волны машина перегружена — на Windows
+  // В коробке идут по одной, до волны тихих: их сессия открывается на памяти проекта, а в первые секунды волны машина перегружена — на Windows
   // холодная сборка памяти сессии «память проекта» заняла 11,2 с из 12 с предела ядра, и вторая сессия на памяти, ждавшая её в очереди
   // того же репозитория, в предел не уложилась (CI main 16 дек., журнал машины красного прогона)
-  ["движок: действия над разговором", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "acts" }, "коробка руками", ALONE, ["github"]],
-  ["движок agy: действия над разговором", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "acts", ...AGY }, "коробка руками", ALONE, ["agy", "github"]],
+  ["движок: действия над разговором", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "acts" }, "коробка руками", ACTS, ["github"]],
+  ["движок agy: действия над разговором", "live-engine.mjs", [fleet, device, machine], { SB2_PART: "acts", ...AGY }, "коробка руками", ACTS, ["agy", "github"]],
   // числа книги метрик идут по определению шестого проекта коробки: мера-команда — на машине; мера-запрос и отказ записи — когда у места
   // есть ClickHouse
   ["книга: мера числа", "live-book.mjs", [fleet, device, machine], {}, "коробка", QUIET],
@@ -181,14 +185,21 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ...errands(" agy", [fleet, device, machine], AGY, ["agy"]),
   ...errands(" codex", [fleet, device, machine], CODEX, ["codex"]),
   ["поручение: десятая передача", "live-errand.mjs", [fleet, device, machine], { SB2_PART: "pass" }, "коробка", HEAVY],
+  // убивает и ставит заново свою машину — папку на этом компьютере: только коробка. Сессия поднимается из снимка в R2 и истории в ClickHouse
+  ["новый компьютер под прежним именем", "live-again.mjs", [fleet, device], {}, "коробка", HEAVY, ["r2", "clickhouse"]],
+  ["новый компьютер под прежним именем: agy", "live-again.mjs", [fleet, device], AGY, "коробка", HEAVY, ["agy", "r2", "clickhouse"]],
+  ["новый компьютер под прежним именем: codex", "live-again.mjs", [fleet, device], CODEX, "коробка", HEAVY, ["codex", "r2", "clickhouse"]],
 ];
 
-/** Выбор строк для места. place — коробка, флот или прод; all — на флоте весь список (ещё и «руками»); lacks(что) — у места этого нет;
+/** Дорожка строки на этом месте. */
+const laneAt = (lane, place) => (typeof lane === "string" ? lane : lane[place]);
+
+/** Выбор строк для места: у выбранной строки дорожка — своя для него. place — коробка, флот или прод; all — на флоте весь список (ещё и «руками»); lacks(что) — у места этого нет;
  *  only — одна строка по названию, мимо долей; shard из shards — доля списка: строка идёт ровно в одну долю. */
 export function select(list, { place, shard = 1, shards = 1, only = "", lacks = () => false, all = false }) {
   const goes = ([, , , , where, , needs = []]) => {
     const w = where.split(" ");
     return (w.includes(place) || (place === FLEET && all && w.includes(HAND))) && !needs.some(lacks);
   };
-  return list.filter(goes).filter((r, i) => (only ? r[0] === only : i % shards === shard - 1));
+  return list.filter(goes).filter((r, i) => (only ? r[0] === only : i % shards === shard - 1)).map((r) => r.with(5, laneAt(r[5], place)));
 }
