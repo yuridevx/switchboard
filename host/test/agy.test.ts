@@ -1205,6 +1205,31 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(seen).toEqual([]);
   });
 
+  // чьё: та же проба — граница: у предела вложения доходят целиком и молча, за ним лишнее отбрасывается и названо
+  it.each([["у самого предела", 990_000, 0], ["за пределом", 1_010_000, 1]] as const)("вложение %s ответа хука agy: в ответе не больше 1 МиБ, пропажа не молчит", async (_where, size, warned) => {
+    const { agy, hook, s } = await pointed({});
+    const text = "строка прошлого\n".repeat(Math.ceil(size / Buffer.byteLength(JSON.stringify("строка прошлого\n").slice(1, -1))));
+    s.input(text, { attach: "history" });
+    s.input("Дальше?", { uuid: "u1", from: PULT, words: "Дальше?" });
+    await until(() => agy.prompts.length === 1, "ход agy");
+    const { injectSteps } = (await hook({ hookEventName: "PreInvocation", invocationNum: 0 })) as { injectSteps: { userMessage: string }[] };
+    const got = injectSteps.slice(0, -1).map((x) => x.userMessage).join("");
+    expect([Buffer.byteLength(JSON.stringify({ injectSteps })) < 1_048_576, got === text, text.startsWith(got)]).toEqual([true, !warned, true]);
+    expect(st!.journal().filter((l) => l.msg === "agy.input_cut")).toHaveLength(warned);
+  });
+
+  // чьё: проба на дев-флоте 22 дек. (agy 1.6.1) — ответ хука длиннее 1 МиБ agy выбрасывает целиком: модель не видела ни строки, и об этом молчали
+  it("вложения не влезают в ответ хука agy: он остаётся в пределе, что не влезло — названо в журнале", async () => {
+    const { agy, hook, s } = await pointed({});
+    s.input("память ".repeat(12_000), { attach: "memory" });
+    s.input(Array.from({ length: 30_000 }, (_, i) => `строка ${i} «прошлого»`).join("\n"), { attach: "history" });
+    s.input("Дальше?", { uuid: "u1", from: PULT, words: "Дальше?" });
+    await until(() => agy.prompts.length === 1, "ход agy");
+    const reply = await hook({ hookEventName: "PreInvocation", invocationNum: 0 }), size = Buffer.byteLength(JSON.stringify(reply));
+    expect([size < 1_048_576, JSON.stringify(reply).includes("память память")]).toEqual([true, true]);
+    expect(st!.journal().filter((l) => l.msg === "agy.input_cut")).toMatchObject([{ level: "warn", why: expect.stringContaining("модель их не увидит") }]);
+  });
+
   // чьё: слово пользователя 2 дек. и эталон 25; факт опыта 2 дек. — у события инструмента agy вызов полем toolCall {name, args}, имена и поля — его
   it("точки инструмента: write_file — модулю род edit с путём; запрет — deny с причиной, без запрета — allow; после инструмента — тот же вызов, тексты шагами systemMessage; run_command — род command", async () => {
     let why: string | undefined = "память пишут только сильные модели";
