@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ok, Refusal } from "@sb/protocol";
+import { fail, ok, Refusal } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as persist, REST_MS } from "../src/modules/persist/persist.ts";
@@ -267,6 +267,21 @@ describe("непрерывный режим", () => {
     await rest("3h", "в");
     await claude.answer("хорошо");
     await quiet(claude, 2 * HOUR);
+  });
+
+  // чьё: приёмка w558 (code-triage, 22 дек.) — выкладка подменяет Keeper, и каждая стоила бы отдыхающим лишнего хода
+  it("4 · команда до Keeper не дошла — сессию не будит: строка журнала, и её спросят снова", async () => {
+    await going();
+    st!.link.answers["shell.run"] = (f) => fail(f.id!, "offline", "Keeper машины laptop ушёл со связи");
+    await rest("3h", "а", MERGED);
+    await claude.answer("жду");
+    await st!.clock.due(5 * MIN);
+    await until(() => journal("check").length === 1, "строка журнала");
+    expect(claude.inputs()).toHaveLength(1);
+    keeper({ code: 0 });
+    await st!.clock.due(5 * MIN);
+    await taken(claude, 2);
+    expect(claude.inputs()[1]).toContain("условие «запрос #412 слит» выполнено");
   });
 
   it("5 · число проекта перешло цель — один ввод по кадру книги; кадр без перехода и кадр чужого проекта — тихо; числа нет — отказ словом", async () => {
