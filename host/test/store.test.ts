@@ -97,7 +97,7 @@ describe("хранилище Host", () => {
     const holders: FakeHolders = first.holders;
     await first.kernel.shutdown("подмена");
     // новая папка данных — пустая база; держатели прежние
-    st = await stand({ holders });
+    st = await stand({ holders, refused: true });
     expect(st.error?.message).toMatch(/в базе нет ни одной сессии/);
     expect(proc.alive).toBe(true);
   });
