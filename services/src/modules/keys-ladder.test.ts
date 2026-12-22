@@ -1,9 +1,9 @@
 // Эталоны лестницы аккаунтов: её считает служба ключей — одним ответом по всем аккаунтам, каналам и проектам.
 // Источник: дизайн «Посредник и ключи» (шаг «служба: лестница»), согласован советом 9/9/9; условия совета — у каждого эталона.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { accountList, channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, type Reply, type Ticket } from "@sb/protocol";
-import { appliedFleet } from "../../test/factory.ts";
+import { accountList, channelRungs, chooseAccount, ladderRungs, type Ladder, type LadderAccount, type Reply } from "@sb/protocol";
 import { type Stand, stand } from "../../test/stand.ts";
+import { appliedShop, board, ticket } from "../../test/workshop.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -67,32 +67,28 @@ describe("лестница аккаунтов — служба ключей", ()
   });
 
   // чьё: совет, условие Neon — keys.limits несёт project при «вход умер»
-  it("4 · «вход умер» с проектом — событие правила account проекта: тикет с именем аккаунта; повтор о той же версии второго события не даёт", async () => {
-    const { s } = await appliedFleet({ project: "site", posts: { lead: { at: "@laptop", cwd: "~/work/lead", key: "claude", model: "claude-opus-5-5", for: "1d" } }, on: [{ name: "account", title: "Вход аккаунта умер", to: "lead" }], kinds: [], places: [], tags: [] });
+  it("4 · «вход умер» с проектом — событие проекту: тикет по ключу аккаунта на доске событий; повтор о той же версии второго события не даёт", async () => {
+    const { s } = await appliedShop();
     await accounts(s, [A]);
-    const tickets = async () => ((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets;
-    const before = (await tickets()).length;
     good(await limits(s, A, [], { dead: { tail: "aaaa", project: "site" } }));
     good(await limits(s, A, [], { dead: { tail: "aaaa", project: "site" } }));
-    const after = await tickets();
-    expect(after.length).toBe(before + 1);
-    expect(JSON.stringify(((await s.ask("ticket.list", { ticket: after[0]!.id })).result as { tickets: Ticket[] }).tickets[0])).toContain(`${A}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; замените токен во «Флоте»`);
+    const open = await board(s);
+    expect(open).toMatchObject([{ key: `account/${A}`, count: 1 }]);
+    expect((await ticket(s, open[0]!.id)).machine).toBe(`${A}: провайдер не принял вход аккаунта — аккаунт выбыл из выбора; замените токен во «Флоте»`);
   });
 
   // чьё: факт — прод, 5 дек.: Anthropic отказывает аккаунту с кончившейся подпиской 403 «OAuth authentication is currently not allowed for this organization.»;
   // совет «замените токен» для него неверен (тикет «причина словами провайдера», дизайн «Ресурсы и план»)
   it("4а · «вход умер» со словами провайдера: why ресурса — эти слова и в лестнице, и в account.list; событие называет их и совета «замените токен» не даёт; новый вход снимает причину вместе с отметкой", async () => {
     const WORDS = "OAuth authentication is currently not allowed for this organization.";
-    const { s } = await appliedFleet({ project: "site", posts: { lead: { at: "@laptop", cwd: "~/work/lead", key: "claude", model: "claude-opus-5-5", for: "1d" } }, on: [{ name: "account", title: "Вход аккаунта умер", to: "lead" }], kinds: [], places: [], tags: [] });
+    const { s } = await appliedShop();
     await accounts(s, [A]);
-    const tickets = async () => ((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets;
     const listed = async () => (good(await s.ask("account.list", {})) as { accounts: Array<{ name: string; ok: boolean; why?: string }> }).accounts.find((a) => a.name === A)!;
-    const before = (await tickets()).length;
     expect(of(good(await limits(s, A, [], { dead: { tail: "aaaa", project: "site", why: WORDS } })), A)).toMatchObject({ ok: false, why: WORDS });
     expect(await listed()).toMatchObject({ ok: false, why: WORDS });
-    const after = await tickets();
-    expect(after.length).toBe(before + 1);
-    const text = JSON.stringify(((await s.ask("ticket.list", { ticket: after[0]!.id })).result as { tickets: Ticket[] }).tickets[0]);
+    const open = await board(s);
+    expect(open).toHaveLength(1);
+    const text = (await ticket(s, open[0]!.id)).machine;
     expect(text).toContain(WORDS);
     expect(text).not.toContain("замените");
     await s.ask("keys.set", { name: A, protocol: "claude", value: "sk-ant-oat01-new-bbbb" });

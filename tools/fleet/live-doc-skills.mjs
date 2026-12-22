@@ -4,8 +4,7 @@
 // инструментом Skill под именем docs:имя документа и получает текст документа. Новая версия документа-скила доходит до уже
 // идущей сессии без перезапуска: сверка на границе хода переписывает папку и даёт Claude Code перечитать плагины.
 // Определение проекта — в репозитории кусочков коробки (tools/box/docs.mjs).
-import { FOLDER, PLACE, PROJECT, SKILL } from "../box/docs.mjs";
-import { REPO } from "../box/github.mjs";
+import { PLACE, PROJECT, SKILL } from "../box/docs.mjs";
 import { answerOf, check, Failed } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
@@ -22,11 +21,10 @@ await check(async (t) => {
 
   t.defer(`документ ${doc}`, async (go) => { const r = await go("doc.remove", { project: PROJECT, doc }); return r.ok || r.error === "no_doc" ? undefined : r; });
 
-  await t.step("устав проекта применён: в нём вид документов с пометкой «скил»", async () => {
-    const r = await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
-    const def = (await t.must("factory.get", { project: PROJECT })).factory.def;
+  await t.step("определение проекта применено запуском списка: в нём вид документов с пометкой «скил»", async () => {
+    const { def, commit } = await t.must("workshop.get", { project: PROJECT });
     if (!def.kinds.some((k) => k.name === SKILL && k.skill)) throw new Failed(`вида скилов в уставе нет: ${JSON.stringify(def.kinds)}`);
-    return `коммит ${r.commit.slice(0, 7)}: вид ${SKILL}`;
+    return `коммит ${commit.slice(0, 7)}: вид ${SKILL}`;
   });
 
   await t.step("сессия проекта кладёт документ-скил: служба называет его среди скилов проекта с текстом документа", async () => {
