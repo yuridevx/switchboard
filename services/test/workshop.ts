@@ -77,6 +77,27 @@ export const wakes = (s: Stand) => {
   s.seen.delivered.length = 0;
   return got;
 };
+// То, чего запросом не сделать или что запросами долго, — прямо в записях мастерской. Её таблицы и столбцы из тестов знает только этот файл.
+const shopDb = (s: Stand) => records(s.env, s.fleet, "workshop", [], "site");
+const numberOf = (id: string) => Number(id.split("-w")[1]);
+/** Рядом с тикетом — такие же, по одному на заголовок: та же доска, тот же держатель, те же ссылки и хронология. Одной записью, а не
+ *  парой запросов на тикет. Номера — по порядку заголовков. */
+export async function alike(s: Stand, id: string, titles: string[]): Promise<string[]> {
+  const n = numberOf(id), d = shopDb(s), same = "gist, ready, machine, links, state, holder, urgent, by, since, moved";
+  await d.batch([
+    [`INSERT INTO tickets (board, title, rev, ${same}) SELECT board, x.value, rev || '-' || x.key, ${same.split(", ").map((c) => `t.${c}`).join(", ")} FROM tickets t, json_each(?) x WHERE t.n = ? ORDER BY x.key`, JSON.stringify(titles), n],
+    ["INSERT INTO lines (n, at, by, text, sys) SELECT c.n, l.at, l.by, l.text, l.sys FROM tickets t, tickets c, lines l WHERE t.n = ? AND l.n = t.n AND c.rev LIKE t.rev || '-%'", n],
+  ]);
+  const last = (await d.first<{ n: number }>("SELECT max(n) AS n FROM tickets"))!.n;
+  return titles.map((_, i) => `${id.split("-w")[0]}-w${last - titles.length + 1 + i}`);
+}
+/** Тикет последний раз менялся в этот миг: сутки ожидания тест не ждёт. */
+export const movedAt = (s: Stand, id: string, at: number) => shopDb(s).run("UPDATE tickets SET moved = ? WHERE n = ?", at, numberOf(id));
+/** Сохранённое определение проекта — эти слова как есть, мимо проверки: такой его оставила прежняя сборка. */
+export const storedDef = (s: Stand, def: unknown) => shopDb(s).run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify(def));
+/** Отложенный стук, поставленный прежней сборкой: вид и номер правила часов — те, под которыми он лежит. */
+export const storedKnock = (s: Stand, at: number, knock: Record<string, unknown>) => setTimer(s.env, s.fleet, { id: "workshop/site/kick/k1", kind: "workshop.kick", at, input: { project: "site", ...knock } });
+
 /** Внешний мир для срока часов на стенде. */
 export const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });
 
@@ -85,21 +106,3 @@ export async function signed(raw: string, secret = WEBHOOK_SECRET): Promise<stri
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return "sha256=" + [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-
-/* Хранимое мастерской: её таблицы знает только это место. Тесты зовут его там, где запросом нужного не сделать */
-
-const db = (s: Stand) => records(s.env, s.fleet, "workshop", [], "site");
-const numberOf = (id: string) => Number(id.split("-w")[1]);
-/** Сохранённое определение проекта — def: так лежит запись прежней формы. */
-export const storedDef = (s: Stand, def: unknown) => db(s).run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify(def));
-/** Тикет не менялся с at. */
-export const aged = (s: Stand, id: string, at: number) => db(s).run("UPDATE tickets SET moved = ? WHERE n = ?", at, numberOf(id));
-/** Ещё count тикетов с той же доски у того же держателя, что у id, со ссылками links. Ответ — номера. */
-export async function heldMany(s: Stand, id: string, count: number, links: string[]): Promise<string[]> {
-  const cols = "board, title, gist, ready, machine, state, holder, urgent, by, since, moved, rev";
-  const rows = await db(s).all<{ n: number }>(`WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < ?)
-    INSERT INTO tickets (${cols}, links) SELECT ${cols}, ? FROM tickets, k WHERE n = ? RETURNING n`, count, JSON.stringify(links), numberOf(id));
-  return rows.map((r) => `site-w${r.n}`);
-}
-/** Отложенный стук, поставленный прежней сборкой: вид и номер правила часов — те, под которыми он лежит. */
-export const storedKnock = (s: Stand, at: number, knock: Record<string, unknown>) => setTimer(s.env, s.fleet, { id: "workshop/site/kick/k1", kind: "workshop.kick", at, input: { project: "site", ...knock } });

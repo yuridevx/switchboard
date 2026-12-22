@@ -7,7 +7,7 @@ import { fail, type Frame, ok, type SessionRow } from "@sb/protocol";
 import { serviceEvent } from "./workshop/contract.ts";
 import { act, apply, as, busy, DEF, github, hook, HUMAN, MIN, NUMBERED, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
-import { aged, FILE, heldMany, outside, storedDef, storedKnock } from "../../test/workshop.ts";
+import { alike, FILE, movedAt, outside, storedDef, storedKnock } from "../../test/workshop.ts";
 
 describe("мастерская: работники ролей", () => {
   it("применение открывает работников роли по её документу: с кусочками — с ними, на новой памяти — без; роль убрана или работник лишний — сессия остановлена, её тикеты свободны", async () => {
@@ -1020,7 +1020,7 @@ describe("мастерская: будильники роли", () => {
     await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
     expect(long()).toEqual([]);
     // тикет не менялся дольше предела: запись тикета состарена
-    await aged(s, id, t0 - 25 * 60 * MIN);
+    await movedAt(s, id, t0 - 25 * 60 * MIN);
     for (const n of [2, 3]) await fire(s.env, s.fleet, outside(s), t0 + n * 30 * MIN + 1);
     expect(long()).toEqual([expect.stringContaining("он ждёт wait:land-1 дольше 24 ч")]);
   });
@@ -1071,10 +1071,13 @@ describe("мастерская: будильники роли", () => {
     const { s } = await shop();
     await apply(s);
     const t0 = Date.now();
-    // первый заводят и берут запросами, остальные сто стоят в записях
-    const first = await post(s, "move-owner@laptop", "Дело 0");
-    expect((await act(s, "coder@laptop", { do: "take", ticket: first })).ok).toBe(true);
-    const ids = [first, ...(await heldMany(s, first, 100, ["wait:land"]))];
+    const ids: string[] = [];
+    for (const links of [[], ["wait:land"]]) {
+      const id = await post(s, "move-owner@laptop", `Дело ${ids.length}`);
+      expect((await act(s, "coder@laptop", { do: "take", ticket: id, links })).ok).toBe(true);
+      ids.push(id);
+    }
+    ids.push(...(await alike(s, ids[1]!, Array.from({ length: 99 }, (_, i) => `Дело ${i + 2}`))));
     const held = ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets;
     expect(held.map((x) => x.id).sort()).toEqual([...ids].sort());
     expect(held.filter((x) => x.waits.length).length).toBe(100);
