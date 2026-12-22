@@ -4,76 +4,118 @@
 
 Работа: большая — меняет хранилище истории (формат данных, язык запросов). Код — после «делай» владельца.
 
+## Хозяева
+
+| понятие | один хозяин | как спрашивают остальные |
+|---|---|---|
+| база истории: `HISTORY_URL`, драйвер, чистка пачки журнала | модуль истории `analytics` | `line`, `journal`, `cited` — как сейчас; книга метрик — новым входом `measured(текст, параметры)`: сама в базу не ходит |
+| таблицы, предел запроса, что такое «слова записи» и «слова запроса» | схема базы (функции ниже) | служба шлёт запрос человека как есть, правил поиска в TypeScript и на странице нет |
+| тексты готовых мер | мастерская, как сейчас | книга берёт меру по имени и отдаёт её истории |
+| подключения проектов к ClickHouse: клиент `clickhouse.ts` и дверь Cloudflare Access | книга метрик | — |
+
+Стрелки: книга → история, книга → мастерская → история. Циклов нет.
+
 ## Границы (согласовано с соседними дизайнами)
 
 | что | где | хозяин |
 |---|---|---|
-| записи разговора и журнал флота | база истории (Postgres) | модуль истории служб (`analytics`) |
+| записи разговора и журнал флота | база истории (Postgres) | модуль истории `analytics` |
 | вложения записей и длинный хвост вывода | R2 по хэшу, уходят раньше записи — как сейчас | файлы флота |
 | память харнеса и папка сессии | снимок точки в R2 | архив; дизайн `ephemeral` |
 | вид разговора при смене модели и харнеса | из записей разговора | дизайн `switch` |
 
 - Для `ephemeral`: запись, на которую служба ответила «принято», сразу видна чтению «после места» и отдаётся по порядку мест. Опыт: 30 из 30, дословно; повтор пачки — 0 новых строк.
+- Место в разговоре пишется один раз: пришла другая запись на занятое место — остаётся прежняя (сейчас ClickHouse оставляет последнюю). На замену опирается одна разовая заливка — `tools/talk-import/import.ts`: её примечание правит шаг 2, перезалить разговор — сначала удалить его записи. Поднятый разговор продолжает место от последнего в истории — это правило уже есть в `ephemeral`.
 - Для `switch`: весь разговор разом или отрезком мест. Опыт: 17 000 записей, 34 млн знаков — 1,3–1,8 с; 200 записей «после места» — 26 мс в середине, 119 в худшем. Срока хранения нет.
 - Открыто и не чинится этим дизайном: строка длиннее пачки (предел кадра / 8) в историю не уходит, остаётся в файле машины (`host/src/modules/machine/machine.ts`, `nextBatch`).
 
 ## Схема
 
 ```sql
--- одна база на флот (прод и test — две базы одного проекта Neon, у каждой свой пользователь)
+-- одна база на среду: прод и test — две базы одного проекта Neon, у каждой свой пользователь.
+-- fleet остаётся в ключе: один Worker служит всем флотам своего списка (platform: FLEETS), без колонки их строки смешались бы
 CREATE TABLE talk (
-  talk text, seq int, at timestamptz NOT NULL, kind text NOT NULL, session text NOT NULL, machine text NOT NULL,
-  project text, harness text, model text, account text,
+  fleet text, talk text, seq int, at timestamptz NOT NULL, kind text NOT NULL, session text NOT NULL, machine text NOT NULL,
+  project text, model text, account text,
   t_in int, t_out int, t_cached int, t_written int,      -- счёт вызова: только у записи ответа, которая его несёт
   data json NOT NULL,                                    -- запись дословно: json хранит текст как пришёл, jsonb — нет
-  PRIMARY KEY (talk, seq));
-CREATE INDEX ON talk (session, at DESC);
-CREATE INDEX ON talk (at) INCLUDE (model, machine, session, project, account, t_in, t_out, t_cached, t_written) WHERE t_in IS NOT NULL;
-CREATE INDEX ON talk USING gin (terms(said(kind, data)));
+  PRIMARY KEY (fleet, talk, seq));
+CREATE INDEX ON talk (fleet, session, at DESC);
+CREATE INDEX ON talk (fleet, machine, at DESC);
+CREATE INDEX ON talk (at) INCLUDE (fleet, model, machine, session, project, account, t_in, t_out, t_cached, t_written) WHERE t_in IS NOT NULL;
+CREATE INDEX ON talk USING gin (terms(said(kind, data, true)));
 
 CREATE TABLE log (
-  machine text, file text, pos bigint, n bigint, at timestamptz NOT NULL, part text, level text, msg text,
+  fleet text, machine text, file text, pos bigint, n bigint, at timestamptz NOT NULL, part text, level text, msg text,
   session text, account text, status int, kind text, text text, data json,
-  PRIMARY KEY (machine, file, pos, n));
-CREATE INDEX ON log (at DESC);
-CREATE INDEX ON log (msg text_pattern_ops, at DESC);
-CREATE INDEX ON log (session, at DESC) WHERE session IS NOT NULL;
+  PRIMARY KEY (fleet, machine, file, pos, n));
+CREATE INDEX ON log (fleet, at DESC);
+CREATE INDEX ON log (fleet, msg text_pattern_ops, at DESC);
+CREATE INDEX ON log (fleet, session, at DESC) WHERE session IS NOT NULL;
 ```
 
-- Колонки `text` у `talk` больше нет: это копия слов из `data` (4,1 ГБ из 10,5 ГБ сырья сейчас). Слова записи достаёт `said`, слова поиска строит `terms`.
-- Запись — `INSERT … SELECT … FROM json_to_recordset($1) ON CONFLICT DO NOTHING`. `FINAL` и слияние повторов уходят.
-- Таблицы заводит выкладка, а не Worker при первом запросе: `ensure` уходит.
+- Колонки `text` у `talk` больше нет: это копия слов из `data` (4,1 ГБ из 10,5 ГБ сырья сейчас). Колонки `harness` нет: её никто не читает, в `data` она есть.
+- Запись — `INSERT … SELECT …, data::json FROM json_to_recordset($1) AS x(…, data text) ON CONFLICT DO NOTHING`: `data` едет строкой, поэтому ложится дословно. `FINAL` и слияние повторов уходят.
+- Таблицы и функции заводит выкладка, а не Worker при первом запросе: `ensure` уходит.
+- Предел запроса — `statement_timeout = 30s` у пользователя базы: его держит сама база. Служба ждёт чуть дольше (сигнал в `fetch`), как книга сейчас.
+- Замеры сделаны на схеме без `fleet` и без указателя по машине: их прибавку к месту мерит шаг заливки.
+
+### Функции
+
+Тела зовут друг друга с именем схемы: без него Postgres не строит указатель (проверено), и копия не поднялась бы.
 
 ```sql
-CREATE FUNCTION said(kind text, data json) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT CASE WHEN strpos(data::text, '\u0000') > 0 OR strpos(data::text, '\ud') > 0 THEN data::text
-    WHEN kind = 'out' THEN (SELECT string_agg(p->>'text', E'\n') FROM pg_catalog.json_array_elements(data->'parts') p WHERE p->>'t' IN ('text','think'))
-    ELSE data->>'text' END $$;
+CREATE FUNCTION plain(data json) RETURNS json LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN strpos(data::text, '\u0000') > 0 OR strpos(data::text, '\ud') > 0
+    THEN regexp_replace(data::text, '\\u(0000|d[89a-f][0-9a-f]{2})', '\\ufffd', 'g')::json ELSE data END $$;
+CREATE FUNCTION said(kind text, data json, think boolean) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN kind = 'out' THEN (SELECT string_agg(p->>'text', E'\n') FROM pg_catalog.json_array_elements(public.plain(data)->'parts') p WHERE p->>'t' = 'text' OR think AND p->>'t' = 'think')
+    ELSE public.plain(data)->>'text' END $$;
+CREATE FUNCTION words(t text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT translate(t, '/._-:;,()[]{}<>=+*&|@#$%^~`"''\?!', '                                 ') $$;
 CREATE FUNCTION terms(t text) RETURNS tsvector LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-  SELECT to_tsvector('pg_catalog.russian', left(translate(t, '/._-:;,()[]{}<>=+*&|@#$%^~`"''\?!', '                                 '), 500000)) $$;
+  SELECT to_tsvector('pg_catalog.russian', public.words(left(t, 500000))) $$;
+CREATE FUNCTION sought(q text) RETURNS tsquery LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT to_tsquery('pg_catalog.russian', (SELECT string_agg(w || ':*', ' & ') FROM regexp_split_to_table(btrim(public.words(q)), '\s+') w WHERE w <> '')) $$;
 ```
 
-Две ловушки, найденные опытом:
-- Postgres отказывается доставать из json нулевой знак и половину суррогатной пары. Таких записей на рабочем флоте 384 из 2,95 млн; `said` ищет по ним как есть.
-- Перехват ошибок в функции (`EXCEPTION`) копит память на каждую строку: на 370 тыс. строк процесс вырос за 1 ГБ и был снят. Поэтому `said` — без перехвата.
+Проверено на Postgres в процессе (PGlite, выдуманные записи): дословность, повтор — 0 строк, поиск по указателю, все случаи ниже. На объёме `plain` и `sought` не мерены.
+
+Ловушки, найденные опытом:
+- Postgres отказывается доставать из json нулевой знак и половину суррогатной пары — и любым `data->>…`, не только словами. Таких записей на рабочем флоте 384 из 2,95 млн. Поэтому поля записи каждый запрос к `talk` (отметки отката, «только люди», сообщение по номеру) берёт через `plain(data)`: одна такая запись иначе роняет чтение всего разговора.
+- В колонку `text` такой знак не ложится вовсе: строка журнала с ним — отказ всей пачке, машина шлёт её снова без конца, и вся её история встаёт. Журнал дословности не обещает: служба перед вставкой меняет в тексте пачки журнала `\u0000` и `\ud8…–\udf…` на `\ufffd` — одно место на `log.write`, `line` и `journal`. То же — при заливке журнала.
+- Перехват ошибок в функции (`EXCEPTION`) копит память на каждую строку: на 370 тыс. строк процесс вырос за 1 ГБ и был снят. Поэтому функции — без перехвата.
+
+## Вход в базу
+
+`@neondatabase/serverless`, HTTP: один запрос — один обмен, ответ до 64 МБ. Простой Postgres по HTTP не отвечает, поэтому в коробке и CI рядом с контейнером Postgres стоит контейнер прокси Neon ([как](https://neon.com/guides/local-development-with-neon)); адрес входа (`fetchEndpoint`) коробка задаёт службам так же, как его задают для PlanetScale. Связка «Worker коробки → прокси → Postgres» опытом не проверена — это первое, что делает шаг 2.
 
 ## Поиск
 
-Слова запроса — все, в одной записи, любая форма, начало слова: `terms(said(kind,data)) @@ to_tsquery('russian', 'слово:* & …')`. Разговоры — новые первыми, 50. `hit` — последняя запись со словами (сейчас — первая). `think: true` — слов нет в видимом тексте. Строку вокруг найденного строит база (`ts_headline`): страница искала бы дословно и форму слова не нашла.
+`terms(said(kind, data, true)) @@ sought(запрос)`: слова запроса — все, в одной записи, любая форма, начало слова. Запрос режется тем же `words`, что и запись: без этого `pmx6r0757-w522` не нашёл бы сам себя (проверено). Разговоры — новые первыми, 50. `hit` — первая запись со словами, как сейчас. `think: true` — `NOT terms(said(kind, data, false)) @@ sought(запрос)`.
+
+Найденные формы слов база называет сама (`ts_headline` по `words(…)`), она же вырезает строку вокруг первой. Договор `talk.find`: `hit.words` — эти формы; страница подсвечивает их дословно и в строке, и в открытом разговоре вместо слова запроса.
 
 Почему не поиск по кускам слова (`pg_trgm`): на том же объёме частое слово — 7–36 с, из-за перепроверки длинных записей; по формам слов — до 1,1 с. Место: 1,46 ГБ против 1,74.
+
+## Состояние истории
+
+`analytics.state` сейчас считает все записи по машинам, а открытый экран «Наблюдение» спрашивает его каждые 15 с: в Postgres это просмотр всей таблицы. `rows` становится «принято за сутки», `last` — как сейчас; оба — по указателю машины.
 
 ## Готовые меры и права
 
 - 13 готовых мер (`services/src/modules/workshop/measures.ts`) переписываются на SQL Postgres. Готово, когда каждая даёт то же значение, что прежняя, на одних данных: 13 из 13.
-- Подключение проекта к базе (`ConnectionDef`) получает второй вид — `postgres`, тем же клиентом. Проект видит свои строки истории своим пользователем через представление. Опыт на Neon: своё — читает; общая таблица — отказ; запись — отказ.
-- Базы проектов на нашем сервере ClickHouse не переезжают. Подключений к базам сейчас 0 у трёх мастерских, поэтому служебный вход Cloudflare Access из кода служб уходит вместе с историей.
+- Мера — `{ params: [имена], sql }`: `$1` — флот, `$2` — проект, `$3` — позывные работников, дальше — `params` числа по порядку имён. Не хватает параметра — отказ при применении определения, а не ноль в числе.
+- `idle-sessions` берёт последнюю запись сессии по указателю `(fleet, session, at)`, а не просмотром всей таблицы.
+- Готовая мера идёт только доступом служб: `measure` вместе с `from` — отказ при применении (по подключению ClickHouse текст Postgres не пойдёт). В коробке число `urgent-free` теряет `from`.
+- Второго вида подключения (`postgres`) нет. Владелец закрепил: «своих коннекторов к другим базам не пишем», «другие базы — движками самого ClickHouse»; подключений сейчас 0 у трёх мастерских. Проекту понадобятся свои строки истории — сессия заводит представление и пользователя (опыт на Neon: своё — читает; общая таблица — отказ; запись — отказ), а подключает их ClickHouse проекта движком PostgreSQL (эта связка не проверена).
+- Подключения проектов к ClickHouse остаются рабочими: базы проектов стоят на сервере за Cloudflare Access, поэтому `accessOf` и его секреты остаются — у книги.
 
 ## Копия
 
-- Возврат на любую минуту последних 7 дней — у Neon.
+- Возврат на любую минуту последних 7 дней — у Neon. Он ведётся на ветку, а в ней и прод, и test: прошлое поднимают новой веткой рядом и переносят нужные строки, ветку назад не откатывают.
 - Раз в неделю CI снимает полную копию (`pg_dump`, сжатие zstd) в R2, держит две последние. Копию никто не читает: это не второе место правды.
-- Уйти: копия поднимается в любом Postgres. У PlanetScale тот же HTTP-драйвер — меняется адрес.
+- Уйти: копия поднимается в любом Postgres. У PlanetScale [тот же HTTP-драйвер](https://planetscale.com/docs/postgres/connecting/neon-serverless-driver) — меняются адрес и `fetchEndpoint`.
 
 ## Удаление и правка строки
 
@@ -84,20 +126,21 @@ CREATE FUNCTION terms(t text) RETURNS tsvector LANGUAGE sql IMMUTABLE PARALLEL S
 1. Полный снимок обеих таблиц прода файлами в R2. Это и первая копия истории, и источник заливки.
 2. Залить снимок в новую базу. Ключи те же, повтор заливки безопасен.
 3. Переключить службы секретом. Не принято — строки ждут в файлах машин и уходят снова, как сейчас.
-4. Долить всё, что ClickHouse принял после снимка.
-5. Сверка: по каждому разговору — счёт записей, последнее место, сумма длин; журнал — счёт по машине и дню. Сейчас: 4552 разговора, 2,95 млн записей, 3,76 млн строк.
+4. Сверка: по каждому разговору — счёт записей, последнее место, сумма длин; журнал — счёт по машине и дню. Сейчас: 4552 разговора, 2,95 млн записей, 3,76 млн строк.
+5. Где счёт не сошёлся — залить этот разговор или день журнала из ClickHouse целиком и сверить снова: это и есть долив принятого после снимка. По времени записи его не отобрать: машина, бывшая без связи, досылает старые записи.
 6. Семь дней прежние таблицы стоят нетронутыми. Удаление — отдельным словом владельца.
 
 Файл разговора прошлого дня машина стирает после ответа службы, поэтому до сверки ClickHouse — единственная копия: шаг 1 идёт первым.
 
 ## Что уходит из кода
 
-- `fleetBase`, `accessOf`, `ensure`, определения таблиц ClickHouse, `FINAL`, колонка `text`, выражение `THINK`;
-- секреты служб `CH_URL`, `CH_USER`, `CH_PASSWORD`, `CH_ACCESS_ID`, `CH_ACCESS_SECRET` → один `HISTORY_URL`;
-- туннель и вход Access к серверу ClickHouse для служб;
-- в коробке и CI контейнер ClickHouse → контейнер Postgres (подключения проектов к ClickHouse проверяет один тест книги на подделке).
+- `fleetBase`, `ensure`, определения таблиц ClickHouse, `FINAL`, колонки `text` и `harness`, выражение `THINK`;
+- секреты служб 5 → 4: `CH_USER` и `CH_PASSWORD` уходят, `HISTORY_URL` приходит; `CH_URL`, `CH_ACCESS_ID`, `CH_ACCESS_SECRET` остаются дверью подключений проектов;
+- слово «ClickHouse» там, где речь об истории: договоры `talk.ts` и `services.ts` (тексты инструментов), экран «Наблюдение», признак `lacks("clickhouse")` проверок истории → `history`.
 
-Клиент `clickhouse.ts` остаётся: он нужен подключениям проектов, принятым владельцем.
+Клиент `clickhouse.ts` остаётся с одним хозяином — книгой метрик.
+
+В коробке и CI к контейнеру ClickHouse добавляются Postgres и его прокси. ClickHouse остаётся: подключение проекта проверяется на настоящем — базы контейнерами, не подделкой (правило владельца 18 нояб.).
 
 ## Эталоны
 
@@ -106,10 +149,12 @@ CREATE FUNCTION terms(t text) RETURNS tsvector LANGUAGE sql IMMUTABLE PARALLEL S
 | повтор пачки разговора и журнала — 0 новых строк | код |
 | запись видна чтению «после места» сразу после ответа, дословно и по порядку | дизайны `ephemeral`, `switch` |
 | откат и очистка скрывают те же записи, что сейчас | код |
-| слово находится в другой форме, по-русски и по-английски; кусок номера `w522` находит `…-w522` | дизайн |
-| запись с нулевым знаком и половиной пары принята и находится | факт: 384 записи |
+| слово находится в другой форме, по-русски и по-английски; номер находится целиком и своим концом: `pmx6r0757-w522`, `w522` | дизайн |
+| запись с нулевым знаком и половиной пары принята, находится, и её разговор читается во всех видах | факт: 384 записи |
+| строка журнала с таким знаком принята, пачки за ней идут | факт: отказ Postgres |
+| один флот не видит строк другого | код |
 | расход по каждому из семи разрезов равен прежнему | код |
-| 13 готовых мер дают прежние значения | код |
+| 13 готовых мер дают прежние значения; без нужного параметра — отказ | код |
 | до чужой машины не достаёт ни лента, ни поиск, ни журнал | код |
 
 ## Откуда числа
