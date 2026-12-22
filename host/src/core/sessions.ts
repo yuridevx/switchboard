@@ -63,9 +63,9 @@ export function coreModule(k: Kernel): CoreModule {
     return (sessions.find((x) => x.callsign === parent) as SessionRow | undefined)?.spec;
   }
 
-  /** Документ, который берёт копия: без имени, родителя и заголовка — они остаются у источника — и без отметки «с человеком»:
-   *  новой сессии человек ещё не писал. */
-  const copied = ({ name: _name, parent: _parent, title: _title, human: _human, ...same }: Spec) => same;
+  /** Документ, который берёт копия: без имени, родителя и заголовка — они остаются у источника, — без отметки «с человеком»: новой
+   *  сессии человек ещё не писал, — и без непрерывного режима: его срок дан источнику. */
+  const copied = ({ name: _name, parent: _parent, title: _title, human: _human, persist: _persist, ...same }: Spec) => same;
 
   /** Запросы, которые правят одну сессию (документ, откат), идут по одному: следующий начинается, когда прежний ответил. */
   const lines = new Map<string, Promise<unknown>>();
