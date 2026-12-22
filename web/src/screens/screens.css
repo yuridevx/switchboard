@@ -700,6 +700,10 @@ button.lwhere:hover { color: var(--mantine-color-text); }
   .ttoggle { width: 36px; height: 36px; }
   .ttoggle.out { top: 2px; left: 6px; }
   .tphead .tsess { max-width: 46vw; }
+  /* имя и состояние — первой строкой, действия — второй: в одну на телефоне они не помещаются. Теги места не просят */
+  .tphead { flex-wrap: wrap; height: auto; min-height: 40px; padding-block: 5px; row-gap: 6px; }
+  .tphead h2 { max-width: 100%; }
+  .tphead .tclip { flex-basis: 0; }
   .dkstrip { flex-wrap: nowrap; overflow-x: auto; gap: 7px; padding: 10px 14px; scrollbar-width: none; }
   .dkstrip::-webkit-scrollbar { display: none; }
   .dkstrip .etile { width: 20px; height: 20px; border-radius: 6px; }
