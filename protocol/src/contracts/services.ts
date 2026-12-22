@@ -105,6 +105,8 @@ export const ArchSession = z.object({
   owner: z.string().optional(),
 });
 export type ArchSession = z.infer<typeof ArchSession>;
+/** Сводка git папки в точке — в поле git точки строкой JSON. snap — коммит пакета: правки поверх commit или неотправленный commit; папка не на ветке — branch «HEAD». */
+export type PointGit = { state: "clean" | "dirty"; files: number; unpushed: number; url?: string; branch?: string; commit: string; snap?: string };
 export const ArchPoint = z.object({
   point: z.string(), at: z.number(), label: z.string().optional(), bytes: z.number().optional(), git: z.string().optional(),
   /** до какого времени точка хранится; нет — без срока (последняя точка сессии) */
