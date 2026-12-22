@@ -1099,6 +1099,72 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(st!.talk().filter((r) => r.kind === "in").map((r: any) => r.text)).toEqual(["работай", "тут?"]);
   });
 
+  // чьё: находка code-dev 22 дек. к запросу 932 — список фоновых работ жил только в движке: новый Host конца работы ядру не сообщал,
+  // сессия числилась с фоном до смерти процесса, перезапуск ждал до 6 часов
+  it("подмена Host, пока у agy идёт фон между ходами: работа кончила при новом Host — счёт сессии снят, итог один, второй записи вызова нет; ждавший перезапуск прошёл", async () => {
+    const { hook, agy } = await pointed({});
+    await say("работай", 1);
+    agy.call("bg", "run_command", "execute", { CommandLine: "sleep 600" });
+    agy.say("фон пущен");
+    await agy.settle();
+    await hook({ hookEventName: "Stop", continuationActive: false });
+    await say("тут?", 2);
+    agy.say("здесь");
+    agy.end();
+    await until(() => row()?.state === "idle" && st!.talk().filter((r) => r.kind === "end").length === 2, "второй ход кончился, фон идёт");
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && agy.of("initialize").length === 2 && again.state === "idle", "подключение к процессу agy");
+    expect(again.rec.tasks).toEqual(["bg"]);
+    void again.restart(PULT).catch(() => {});
+    agy.result("bg", "фон готов");
+    await until(() => !again.rec.tasks, "фон кончился — счёт снят");
+    // ядро ждёт ступень: итог фона процесс мог бы отдать модели новым ходом
+    st!.clock.advance(30_000);
+    await until(() => st!.agy(CS) !== agy, "ждавший перезапуск прошёл");
+    const talk = st!.talk() as any[];
+    expect(talk.filter((r) => r.kind === "tool")).toMatchObject([{ id: "bg", text: "фон готов" }]);
+    expect(talk.filter((r) => r.kind === "out" && r.parts.some((p: any) => p.t === "call"))).toHaveLength(1);
+  });
+
+  it("подмена Host в хвосте хода: сообщение уходит новым prompt, не дожидаясь фона; его итог при новом Host снимает счёт", async () => {
+    const { hook, agy } = await pointed({});
+    await say("работай", 1);
+    agy.call("bg", "run_command", "execute", { CommandLine: "sleep 600" });
+    agy.say("фон пущен");
+    await agy.settle();
+    await hook({ hookEventName: "Stop", continuationActive: false });
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && agy.of("initialize").length === 2, "подключение к процессу agy");
+    await say("тут?", 2);
+    await until(() => st!.talk().some((r) => r.kind === "end"), "прежний ход кончился");
+    expect(st!.talk().find((r) => r.kind === "end")).toMatchObject({ stop: "done", text: "фон пущен" });
+    expect(again.rec.tasks).toEqual(["bg"]);
+    agy.result("bg", "фон готов");
+    agy.say("здесь");
+    agy.end();
+    await until(() => !again.rec.tasks && again.state === "idle", "фон кончился");
+    expect(st!.talk().map((r) => r.kind)).toEqual(["in", "out", "out", "end", "in", "tool", "out", "end"]);
+  });
+
+  it("вызов начат до подмены Host, ответ кончился после: вызов — фоновая работа сессии, как без подмены", async () => {
+    const { hook, agy } = await pointed({});
+    await say("работай", 1);
+    agy.call("bg", "run_command", "execute", { CommandLine: "sleep 600" });
+    await until(() => st!.talk().some((r) => r.kind === "out"), "запись вызова до подмены");
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && agy.of("initialize").length === 2, "подключение к процессу agy");
+    agy.say("фон пущен");
+    await agy.settle();
+    await hook({ hookEventName: "Stop", continuationActive: false });
+    await until(() => (again.rec.tasks ?? []).includes("bg"), "фоновая работа у сессии");
+    agy.result("bg", "фон готов");
+    agy.end();
+    await until(() => !again.rec.tasks && again.state === "idle", "фон кончился");
+  });
+
   // чьё: факт прода 21 дек. — schedule у agy держит ход ACP весь срок, ввод сессии ждёт; таймеров у сессий нет (у Claude — CLAUDE_CODE_DISABLE_CRON)
   it("таймер agy: вызов schedule — deny с причиной без точки модулей; остальные инструменты идут к точке before", async () => {
     const { seen, hook } = await pointed({ before: () => undefined });
