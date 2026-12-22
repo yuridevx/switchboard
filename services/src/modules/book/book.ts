@@ -16,10 +16,10 @@ import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
-import { list as timers, drop, on, set } from "../clock/contract.ts";
+import { drop, on, sync } from "../clock/contract.ts";
 import { file } from "../github/contract.ts";
 import { password } from "../keys/contract.ts";
-import { byLink, definition, lined, MEASURES, numberSaid, onApply, paused, post, settle } from "../workshop/contract.ts";
+import { applied, byLink, lined, MEASURES, numberSaid, onApply, post, running, settle } from "../workshop/contract.ts";
 
 const NAME = "book";
 /** Вид правила часов: срок меры числа. */
@@ -108,22 +108,15 @@ const shown = (v: number) => String(Number(v.toPrecision(6)));
 on(PASS, async (env, fleet, input, w) => {
   const { project, number: name } = input as { project: string; number: string };
   // мастерская на паузе: меры не идут; число спросят со следующего срока после снятия
-  if (await paused(env, fleet, project)) return;
-  let a: Awaited<ReturnType<typeof definition>>;
-  try {
-    a = await definition(env, fleet, project);
-  } catch (e) {
-    // определение прежней формы: отказ мастерской словом — проход тихий, срок не падает
-    if (!(e instanceof Refusal)) throw e;
-    return w.log.warn("проход числа не прошёл", { module: NAME, fleet, project, number: name, ...errFields(e) });
-  }
-  const x = a?.def.numbers[name];
-  if (!a || !x) return w.log.warn("числа нет в определении мастерской", { module: NAME, fleet, project, number: name });
+  const a = await running(env, w, fleet, project, "проход числа не прошёл", { number: name });
+  if (!a) return;
+  const x = a.def.numbers[name];
+  if (!x) return w.log.warn("числа нет в определении мастерской", { module: NAME, fleet, project, number: name });
   const d = db(env, fleet, project);
   const was = await d.first<Stored>("SELECT * FROM numbers WHERE name = ?", name);
   const got = x.check ? await run(w, fleet, x) : await query(env, w, fleet, a.def, x, was?.query ?? null);
   const history = (kind: string, text: string, data: Record<string, unknown> = {}) =>
-    historyLine(env, w.fetch, fleet, { file: NAME, msg: "number", kind, text: text.slice(0, 500), ...("failed" in got ? { level: "warn" as const } : {}), data: { project, number: name, goal: x.goal, commit: a.commit, ...data } })
+    historyLine(env, w.fetch, fleet, { file: NAME, msg: "number", kind, text: text.slice(0, 500), ...("failed" in got ? { level: "warn" as const } : {}), data: { project, number: name, goal: x.goal, commit: a.row.sha, ...data } })
       .catch((e: unknown) => w.log.warn("строка истории книги не записалась", { module: NAME, fleet, ...errFields(e) }));
   if (!("value" in got)) {
     await d.run("INSERT INTO numbers (name, asked, why) VALUES (?1, ?2, ?3) ON CONFLICT (name) DO UPDATE SET asked = ?2, why = ?3", name, w.now, got.why);
@@ -185,14 +178,7 @@ onApply(async (ctx, project, def, from) => {
     ...names.map((n): Op => ["INSERT INTO numbers (name, query) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET query = ?2", n, texts.get(n) ?? null]),
   ]);
   // сроки чисел: новое и число с другим расписанием ставится, снятое убирается; число с прежним расписанием идёт как шло
-  const base = timerBase(project);
-  const have = new Map((await timers(ctx.env, ctx.fleet, base)).map((t) => [t.id.slice(base.length), t]));
-  for (const n of names) {
-    const every = termMs(def.numbers[n]!.every);
-    if (have.get(n)?.every !== every) await set(ctx.env, ctx.fleet, { id: base + n, kind: PASS, input: { project, number: n }, every });
-    have.delete(n);
-  }
-  for (const gone of have.keys()) await drop(ctx.env, ctx.fleet, { id: base + gone });
+  await sync(ctx.env, ctx.fleet, PASS, timerBase(project), new Map(names.map((n) => [n, { every: termMs(def.numbers[n]!.every), input: { project, number: n } }])));
 });
 
 export const book: Module = {
@@ -205,8 +191,7 @@ export const book: Module = {
   handlers: [
     handle(bookGet, async (i, ctx) => {
       const project = (await projectFor(ctx, i.project)).id;
-      const a = await definition(ctx.env, ctx.fleet, project);
-      if (!a) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
+      const a = await applied(ctx.env, ctx.fleet, project);
       const [rows, open] = await Promise.all([db(ctx.env, ctx.fleet, project).all<Stored>("SELECT * FROM numbers"), byLink(ctx.env, ctx, ctx.fleet, project, numberLink(""))]);
       const numbers = Object.entries(a.def.numbers).map(([name, x]): BookNumber => {
         const s = rows.find((r) => r.name === name), t = open.find((o) => o.links.includes(numberLink(name)));

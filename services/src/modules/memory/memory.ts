@@ -10,7 +10,7 @@ import {
   CALL_MS, changedWhat, DOCS_SITE, kindOf, type LogEntry, machineOf, MEMORY, memoryBook, memoryGrep, memoryLog, type MemoryPart, memoryPushed, memorySay, memoryText, newId,
   PART_WORD, projectBook, projectGrep, projectLog, projectSay, projectText, Refusal, type RequestDef, SiteName, within,
 } from "@sb/protocol";
-import { type Bound, changed, type Ctx, type Env, handle, type Module, type Outside } from "../../env.ts";
+import { type Bound, changed, type Env, handle, type Module, type Outside, outside } from "../../env.ts";
 import { relay, standing } from "../../machine.ts";
 import { member, projects } from "../../project.ts";
 import { records } from "../../records.ts";
@@ -32,7 +32,6 @@ const QUEUE = "memory.queue";
 const FIXED = "memory/fixed", QUEUE_SUBJECT = "memory/queue";
 const SCHEMA = ["CREATE TABLE IF NOT EXISTS pushed (repo TEXT NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (repo, sha))"];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
-const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
 
 /** Машина, которая ответит о памяти проекта. Первой — та, где живут сессии проекта: клон у неё тёплый; иначе любая — ветку она получит. */
 export async function machineFor(w: Pick<Outside, "platform">, fleet: string, project: string): Promise<string> {
