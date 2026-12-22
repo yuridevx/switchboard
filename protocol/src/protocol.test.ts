@@ -559,3 +559,20 @@ describe("ключи флота: у кого есть каталог модел�
     expect(PROTOCOLS.filter(isProvider)).toEqual(["anthropic", "openai", "meta"]);
   });
 });
+
+import { asks, inTurn, isReady, isUp, SessionState, takesMessages } from "./index.ts";
+describe("вопросы к состоянию сессии", () => {
+  // чьё: код — ответы Host (host/src/core/sessions.ts: live, midTurn; host/src/modules/chat/chat.ts: down); тикет pmx6r0757-w525
+  it("идёт ход, процесс готов, стоит, примет сообщение — по каждому состоянию", () => {
+    const of = (f: (s: SessionState) => boolean) => SessionState.options.filter(f);
+    expect(of(inTurn)).toEqual(["starting", "busy", "waiting"]);
+    expect(of(isReady)).toEqual(["idle", "busy", "waiting"]);
+    expect(of(isUp)).toEqual(["starting", "idle", "busy", "waiting", "stopping"]);
+    expect(of(takesMessages)).toEqual(["starting", "idle", "busy", "waiting"]);
+  });
+  it("вопрос ждёт того, кому адресован: человеку или его устройству; родителю, другому человеку и без адресата — нет", () => {
+    const ask = (to?: string) => ({ ask: { id: "q", kind: "question" as const, text: "?", at: 1, ...(to ? { to } : {}) } });
+    expect(["~a@b.c", "pult~a@b.c", "~x@b.c", "lead@laptop", undefined].map((to) => asks(ask(to), "~a@b.c"))).toEqual([true, true, false, false, false]);
+    expect([asks({ ask: null }, "~a@b.c"), asks(ask("~a@b.c"), "")]).toEqual([false, false]);
+  });
+});

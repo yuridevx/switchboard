@@ -96,6 +96,19 @@ describe("эталоны страницы «Низ разговора»", () => 
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Инспектор" })).toBeNull());
   });
 
+  // чьё: факт — после подмены Host ход идёт у держателя, а сессия стоит «запускается» (host/src/core/sessions.ts); тикет pmx6r0757-w525
+  it("«Убрать» у запускающейся сессии ждёт конца хода: сессия на месте, пока он идёт", async () => {
+    const row = Object.assign(mock.state.sessions["docs@laptop"]!, { state: "starting" });
+    useFleet.setState((f) => ({ sessions: { ...f.sessions, "docs@laptop": { ...row } } }));
+    page(<Conversation callsign="docs@laptop" />, "/work/docs@laptop");
+    const spy = vi.spyOn(apiModule.api, "call");
+    fireEvent.click(await within(await screen.findByRole("group", { name: "Действия" })).findByRole("button", { name: "Ещё" }));
+    fireEvent.click(await screen.findByText("Убрать сессию"));
+    fireEvent.click(await screen.findByRole("button", { name: "Убрать после хода" }));
+    await waitFor(() => expect(spy.mock.calls.filter(([d]) => d.name === "session.remove").map(([, i]) => i)).toEqual([{ to: "docs@laptop", after_turn: true }]));
+    expect(mock.state.sessions["docs@laptop"]).toBeTruthy();
+  });
+
   it("6 · сессия свободна — кнопка отправки одна, молнии и «Прервать ход» нет", async () => {
     // чьё: код
     expect(mock.state.sessions["docs@laptop"]!.state).toBe("idle");

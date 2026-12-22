@@ -11,10 +11,8 @@
 // сверху — поиск по именам, описаниям, тегам и частям. В центре — одно: место или документ. Справа — рабочая сессия: разговор
 // с тем, кто рисует страницы. Человек просит показать, говорит у элемента страницы, как должно быть, и там же говорит «да» или
 // «нет»; слова копятся над полем ввода и применяются разом — «Закрепить изменения».
-import {
-  PART_WORD, docList, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, under, workDictionary,
-  type Entity, type EntityState, type KindDef, type Part, type SessionRow, type Ticket,
-} from "@sb/protocol";
+import { isUp, PART_WORD, docList, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, under, workDictionary,
+  type Entity, type EntityState, type KindDef, type Part, type SessionRow, type Ticket } from "@sb/protocol";
 /** Обязательные блоки вида, которых нет на странице документа, — из замечаний службы. */
 const lacks = (row: Entity) => (row.notes ?? []).flatMap((n) => (n.block ? [n.block] : []));
 import { Menu } from "@mantine/core";
@@ -513,7 +511,7 @@ function DocView({ row, bind, back }: { row: Row; bind: (tell: ((m: object) => v
 function SessionPick({ value, project, onPick }: { value: string; project: string; onPick: (callsign: string) => void }) {
   const sessions = useFleet((f) => f.sessions);
   const nameOf = (s: SessionRow) => s.title ?? s.spec.name;
-  const all = Object.values(sessions).filter((s) => s.state !== "stopped" && s.state !== "failed").sort((a, b) => a.callsign.localeCompare(b.callsign));
+  const all = Object.values(sessions).filter((s) => isUp(s.state)).sort((a, b) => a.callsign.localeCompare(b.callsign));
   const mine = all.filter((s) => s.spec.project === project), rest = all.filter((s) => s.spec.project !== project);
   const item = (s: SessionRow) => (
     <Menu.Item key={s.callsign} data-session={s.callsign} fw={s.callsign === value ? 700 : undefined} leftSection={<Lamp state={s.state} />} onClick={() => onPick(s.callsign)}>
