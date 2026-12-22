@@ -46,6 +46,8 @@ const TALK = "sb2_talk";
 const THINK = "if(kind = 'out', arrayStringConcat(arrayMap(p -> JSONExtractString(p, 'text'), arrayFilter(p -> JSONExtractString(p, 't') = 'think', JSONExtractArrayRaw(data, 'parts'))), '\\n'), '')";
 const CREATE_TALK = `CREATE TABLE IF NOT EXISTS ${TALK} (fleet String, talk String, seq UInt32, at DateTime64(3), kind LowCardinality(String), session String, machine String,
   project String, harness LowCardinality(String), model String, account String, text String, data String) ENGINE = ReplacingMergeTree ORDER BY (fleet, talk, seq)`;
+type Table = typeof LOG | typeof TALK;
+const CREATE: Record<Table, string> = { [LOG]: CREATE_LOG, [TALK]: CREATE_TALK };
 
 /** Строка файла разговора машины → строка истории; строка не формы записи — не запись. */
 function talkRow(fleet: string, machine: string, line: string): string | null {
@@ -74,24 +76,21 @@ type Segment = { talk: string; machine: string; session: string; records: TalkRe
  *  before и after — места: записи раньше before, позже after; limit — сколько с конца отрезка. Записи, скрытые отметкой отката или очистки, не отдаются.
  *  machine и session — чей разговор: по ним вход проверяет доступ и находит беды сессии. */
 export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { talk?: string; session?: string; before?: number; after?: number; limit?: number; people?: boolean }): Promise<Segment> {
-  await ensure(env, f, TALK, CREATE_TALK);
-  const data = async (query: string, params: Record<string, string>) => (JSON.parse(await ch(env, f, query, undefined, params)) as { data: Record<string, string>[] }).data;
+  const data = (query: string, params: Record<string, string>) => rowsOf<Record<string, string>>(env, f, TALK, query, params);
   const own = i.talk
-    ? await data(`SELECT talk, machine, session FROM ${TALK} WHERE fleet = {fleet:String} AND talk = {talk:String} ORDER BY seq DESC LIMIT 1 FORMAT JSON`, { fleet, talk: i.talk })
-    : await data(`SELECT talk, machine, session FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String} ORDER BY at DESC, seq DESC LIMIT 1 FORMAT JSON`, { fleet, session: i.session ?? "" });
+    ? await data(`SELECT talk, machine, session FROM ${TALK} WHERE fleet = {fleet:String} AND talk = {talk:String} ORDER BY seq DESC LIMIT 1`, { fleet, talk: i.talk })
+    : await data(`SELECT talk, machine, session FROM ${TALK} WHERE fleet = {fleet:String} AND session = {session:String} ORDER BY at DESC, seq DESC LIMIT 1`, { fleet, session: i.session ?? "" });
   const { talk, machine = "", session = "" } = own[0] ?? {};
   if (!talk) return { talk: "", machine: "", session: "", records: [], cut: false };
-  const params: Record<string, string> = { fleet, talk };
   // отметки отката и очистки разговора: что они скрывают, считает правило договора
-  const marks = (await data(`SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk = {talk:String} AND kind = 'mark' AND (JSONHas(data, 'upto') OR JSONExtractString(data, 'what') = 'clear') ORDER BY seq FORMAT JSON`, params)).map((r) => JSON.parse(r.data!) as TalkRecord);
-  const where = ["fleet = {fleet:String}", "talk = {talk:String}", ...hiddenBy(marks).map(([from, to]) => `NOT (seq > ${from} AND seq < ${to})`)];
-  if (i.before !== undefined) (where.push("seq < {before:UInt32}"), (params.before = String(i.before)));
-  if (i.after !== undefined) (where.push("seq > {after:UInt32}"), (params.after = String(i.after)));
-  if (i.people) where.push(PEOPLE);
+  const marks = (await data(`SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk = {talk:String} AND kind = 'mark' AND (JSONHas(data, 'upto') OR JSONExtractString(data, 'what') = 'clear') ORDER BY seq`, { fleet, talk })).map((r) => JSON.parse(r.data!) as TalkRecord);
+  const { where, params, add } = filter(["fleet = {fleet:String}", "talk = {talk:String}", ...hiddenBy(marks).map(([from, to]) => `NOT (seq > ${from} AND seq < ${to})`), ...(i.people ? [PEOPLE] : [])], { fleet, talk });
+  add("seq < {before:UInt32}", "before", i.before);
+  add("seq > {after:UInt32}", "after", i.after);
   const limit = Math.min(i.limit ?? 80, 200);
   // «после места» читается от него вперёд, остальное — с конца: ответ в обоих случаях по порядку мест
   const order = i.after !== undefined && i.before === undefined ? "ASC" : "DESC";
-  const rows = await data(`SELECT data FROM ${TALK} FINAL WHERE ${where.join(" AND ")} ORDER BY seq ${order} LIMIT {limit:UInt32} FORMAT JSON`, { ...params, limit: String(limit + 1) });
+  const rows = await data(`SELECT data FROM ${TALK} FINAL WHERE ${where.join(" AND ")} ORDER BY seq ${order} LIMIT {limit:UInt32}`, { ...params, limit: String(limit + 1) });
   const records = rows.slice(0, limit).map((r) => JSON.parse(r.data!) as TalkRecord);
   return { talk, machine, session, records: order === "ASC" ? records : records.reverse(), cut: rows.length > limit };
 }
@@ -99,10 +98,8 @@ export async function readTalk(env: Env, f: typeof fetch, fleet: string, i: { ta
 /** Сообщение человека в разговоре сессии по его номеру: кто и что сказал — из самой записи истории, её пишет ядро Host, когда ход берёт сообщение.
  *  Записи нет или отправитель не человек — null. */
 export async function spoken(env: Env, f: typeof fetch, fleet: string, i: { session: string; id: string }): Promise<{ who: string; words: string } | null> {
-  if (!env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
-  await ensure(env, f, TALK, CREATE_TALK);
-  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND session = {session:String} AND kind = 'in' AND JSONExtractString(data, 'id') = {id:String} LIMIT 1 FORMAT JSON`;
-  const row = (JSON.parse(await ch(env, f, query, undefined, { fleet, ...i })) as { data: { data: string }[] }).data[0];
+  const query = `SELECT data FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND session = {session:String} AND kind = 'in' AND JSONExtractString(data, 'id') = {id:String} LIMIT 1`;
+  const [row] = await rowsOf<{ data: string }>(env, f, TALK, query, { fleet, ...i });
   if (!row) return null;
   const r = JSON.parse(row.data) as { from?: string; text: string };
   const who = personOf(r.from ?? "");
@@ -125,29 +122,51 @@ export async function cited(c: { env: Env; fetch: typeof fetch; fleet: string },
 async function troublesOf(env: Env, f: typeof fetch, fleet: string, seg: Segment, tail: boolean): Promise<TroubleAt[]> {
   const first = seg.records[0], last = seg.records.at(-1);
   if (!first || !last) return [];
-  await ensure(env, f, LOG, CREATE_LOG);
-  const data = async (query: string, params: Record<string, string>) => (JSON.parse(await ch(env, f, query, undefined, params)) as { data: Record<string, string | number>[] }).data;
   const params: Record<string, string> = { fleet, machine: seg.machine, session: seg.session, from: String(first.at), limit: String(TROUBLES) };
   let upto = "";
   if (!tail) {
-    const next = await data(`SELECT toUnixTimestamp64Milli(min(at)) AS ms, count() AS n FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk = {talk:String} AND seq > {seq:UInt32} FORMAT JSON`, { fleet, talk: seg.talk, seq: String(last.seq) });
+    const next = await rowsOf(env, f, TALK, `SELECT toUnixTimestamp64Milli(min(at)) AS ms, count() AS n FROM ${TALK} FINAL WHERE fleet = {fleet:String} AND talk = {talk:String} AND seq > {seq:UInt32}`, { fleet, talk: seg.talk, seq: String(last.seq) });
     if (Number(next[0]?.n ?? 0) > 0) (upto = " AND at < fromUnixTimestamp64Milli({to:Int64})"), (params.to = String(next[0]!.ms));
   }
-  const rows = await data(`SELECT toUnixTimestamp64Milli(at) AS ms, level, msg, text FROM ${LOG} FINAL
+  const rows = await rowsOf(env, f, LOG, `SELECT toUnixTimestamp64Milli(at) AS ms, level, msg, text FROM ${LOG} FINAL
     WHERE fleet = {fleet:String} AND machine = {machine:String} AND session = {session:String} AND level IN ('warn', 'error') AND at >= fromUnixTimestamp64Milli({from:Int64})${upto}
-    ORDER BY at LIMIT {limit:UInt32} FORMAT JSON`, params);
+    ORDER BY at LIMIT {limit:UInt32}`, params);
   return rows.map((r) => {
     const at = Number(r.ms);
     return { after: seg.records.findLast((x) => x.at <= at)?.seq ?? 0, at, level: r.level === "error" ? "error" as const : "warn" as const, msg: String(r.msg), ...(r.text ? { why: String(r.text) } : {}) };
   });
 }
 
-/** Таблицы, заведённые в этом экземпляре Worker'а. */
+/** Таблицы, заведённые в этом экземпляре Worker'а: на свежем ClickHouse таблицы нет, пока её не завёл первый запрос — запись или чтение. */
 const created = new Set<string>();
-async function ensure(env: Env, f: typeof fetch, table: string, ddl: string): Promise<void> {
-  if (created.has(table)) return;
-  await ch(env, f, ddl);
-  created.add(table);
+/** Запрос к таблице истории флота: запрос — в адресе, данные вставки — телом. База не подключена, не ответила или отказала — analytics_unavailable. */
+async function ch(env: Env, f: typeof fetch, table: Table, query: string, o: { body?: string; params?: Record<string, string> } = {}): Promise<string> {
+  const base = fleetBase(env);
+  if (!base) throw new Refusal("analytics_unavailable", "аналитика не подключена");
+  try {
+    if (!created.has(table)) {
+      await clickhouse(f, base, CREATE[table], { body: "", ms: CH_MS });
+      created.add(table);
+    }
+    return await clickhouse(f, base, query, { body: "", ...o, ms: CH_MS });
+  } catch (e) {
+    throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
+  }
+}
+type Cell = string | number;
+/** Строки ответа на чтение: формат ответа называет этот вход, а не запрос. */
+const rowsOf = async <T extends Record<string, Cell> = Record<string, Cell>>(env: Env, f: typeof fetch, table: Table, query: string, params: Record<string, string>): Promise<T[]> =>
+  (JSON.parse(await ch(env, f, table, `${query} FORMAT JSON`, { params })) as { data: T[] }).data;
+const insert = (env: Env, f: typeof fetch, table: Table, lines: string[]) => ch(env, f, table, `INSERT INTO ${table} FORMAT JSONEachRow`, { body: lines.join("\n") });
+/** Список имён — значением параметра Array(String). */
+const list = (items: string[]) => `[${items.map((m) => `'${m}'`).join(",")}]`;
+/** Условия запроса и их параметры; условие без значения в запрос не идёт. */
+function filter(where: string[], params: Record<string, string>) {
+  return { where, params, add(cond: string, name: string, value: string | number | undefined) {
+    if (value === undefined || value === "") return;
+    where.push(cond);
+    params[name] = String(value);
+  } };
 }
 
 /** Строка журнала машины → строка истории; недописанная строка — не запись. */
@@ -176,11 +195,10 @@ export async function line(env: Env, f: typeof fetch, fleet: string, l: Line | L
   const all = Array.isArray(l) ? l : [l];
   if (!env.CH_URL || !all.length) return;
   const at = Date.now();
-  await ensure(env, f, LOG, CREATE_LOG);
-  await ch(env, f, `INSERT INTO ${LOG} FORMAT JSONEachRow`, all.map((x) => JSON.stringify({
+  await insert(env, f, LOG, all.map((x) => JSON.stringify({
     fleet, machine: x.machine ?? "", file: x.file, pos: at, n: Math.floor(Math.random() * 0xffffffff), at: at / 1000, part: "services", level: x.level ?? "info", msg: x.msg,
     session: x.session ?? "", account: x.account ?? "", status: 0, kind: x.kind ?? "", text: x.text ?? "", data: x.data === undefined ? "" : JSON.stringify(x.data),
-  })).join("\n"));
+  })));
 }
 
 /** Строки журнала части, у которой своего пути в историю нет (платформа): та же форма строки, что у журнала машины, и та же раскладка по колонкам.
@@ -189,8 +207,7 @@ export async function line(env: Env, f: typeof fetch, fleet: string, l: Line | L
 export async function journal(env: Env, f: typeof fetch, lines: LogLine[]): Promise<void> {
   const rows = lines.filter((l) => l.fleet).map((l) => logRow(l.fleet!, l.machine ?? "", l.part, l.t, Math.floor(Math.random() * 0xffffffff), JSON.stringify(l))).filter((r): r is string => r !== null);
   if (!env.CH_URL || !rows.length) return;
-  await ensure(env, f, LOG, CREATE_LOG);
-  await ch(env, f, `INSERT INTO ${LOG} FORMAT JSONEachRow`, rows.join("\n"));
+  await insert(env, f, LOG, rows);
 }
 
 /** Строка журнала о вызове инструмента сервером MCP: msg tool, сессия — кто звал, машина — его машина; в data — инструмент, знаков ответа, время. */
@@ -198,10 +215,6 @@ export function toolLine(env: Env, f: typeof fetch, fleet: string, machine: stri
   const { from, ...data } = l;
   return line(env, f, fleet, { file: "tools", msg: "tool", machine, session: from, level: l.ok ? "info" : "warn", data });
 }
-
-/** Запрос к базе истории флота: запрос — в адресе, данные вставки — телом. */
-const ch = (env: Env, f: typeof fetch, query: string, body?: string, params: Record<string, string> = {}): Promise<string> =>
-  clickhouse(f, fleetBase(env)!, query, { body: body ?? "", params, ms: CH_MS });
 
 /** Разрез расхода — колонка записи ответа. Человек — хозяин машины: его называет платформа, расход складывается по машинам. */
 const KEY: Record<string, string> = { day: "toString(toDate(at))", model: "model", machine: "machine", session: "session", person: "machine", project: "project", account: "account" };
@@ -223,7 +236,6 @@ export const analytics: Module = {
     }),
 
     handle(analyticsQuery, async (i, ctx) => {
-      if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
       if (i.machine && !canReach(ctx.who, i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
       const machines = i.machine ? [i.machine] : ctx.who.machines;
       // разрез и модель: стоимость считается по модели, затем складывается по разрезу. Записи, скрытые откатом, в расходе остаются: вызовы были сделаны.
@@ -231,16 +243,8 @@ export const analytics: Module = {
       const query = `SELECT ${KEY[i.by]} AS k, model AS m, count() AS calls, ${tokens("in")} AS input, ${tokens("out")} AS output, ${tokens("cached")} AS cacheRead, ${tokens("written")} AS cacheWrite
         FROM ${TALK} FINAL
         WHERE fleet = {fleet:String} AND has({machines:Array(String)}, machine) AND kind = 'out' AND JSONHas(data, 'usage') AND at >= parseDateTimeBestEffort({from:String}) AND at < parseDateTimeBestEffort({to:String})
-        GROUP BY k, m ORDER BY k FORMAT JSON`;
-      let text: string;
-      try {
-        // на свежем ClickHouse таблицы нет, пока её не завела первая запись: чтение заводит её так же, как запись
-        await ensure(ctx.env, ctx.fetch, TALK, CREATE_TALK);
-        text = await ch(ctx.env, ctx.fetch, query, undefined, { fleet: ctx.fleet, machines: `[${machines.map((m) => `'${m}'`).join(",")}]`, from: i.since, to: i.until });
-      } catch (e) {
-        throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
-      }
-      const data = (JSON.parse(text) as { data: Record<string, string | number>[] }).data;
+        GROUP BY k, m ORDER BY k`;
+      const data = await rowsOf(ctx.env, ctx.fetch, TALK, query, { fleet: ctx.fleet, machines: list(machines), from: i.since, to: i.until });
       const table = await prices(ctx.env, ctx.fleet);
       const owners = i.by === "person" ? new Map((await ctx.platform.machines(ctx.fleet)).map((m) => [m.name, m.owner])) : null;
       const rows = new Map<string, { key: string; calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost?: number }>();
@@ -263,13 +267,11 @@ export const analytics: Module = {
     handle(analyticsState, async (_i, ctx) => {
       if (!ctx.env.CH_URL) return { on: false, ok: false, machines: [] };
       const started = Date.now();
-      let data: Array<{ machine: string; rows: string | number; last: string | number }>;
+      let data: { machine: string; rows: Cell; last: Cell }[];
       try {
-        await ensure(ctx.env, ctx.fetch, TALK, CREATE_TALK);
-        const text = await ch(ctx.env, ctx.fetch, `SELECT machine, count() AS rows, toUnixTimestamp64Milli(max(at)) AS last FROM ${TALK} FINAL WHERE fleet = {fleet:String} GROUP BY machine FORMAT JSON`, undefined, { fleet: ctx.fleet });
-        data = (JSON.parse(text) as { data: typeof data }).data;
+        data = await rowsOf(ctx.env, ctx.fetch, TALK, `SELECT machine, count() AS rows, toUnixTimestamp64Milli(max(at)) AS last FROM ${TALK} FINAL WHERE fleet = {fleet:String} GROUP BY machine`, { fleet: ctx.fleet });
       } catch (e) {
-        return { on: true, ok: false, error: e instanceof Error ? e.message : String(e), machines: [] };
+        return { on: true, ok: false, error: (e as Refusal).why, machines: [] };
       }
       const ms = Date.now() - started;
       const machines = ctx.who.machines.map((machine) => {
@@ -282,40 +284,26 @@ export const analytics: Module = {
 
     /** Пачка строк журнала машины — в ClickHouse внутри запроса: ответ после записи. Не принял — отказ словом, машина пришлёт пачку снова с того же места. */
     handle(logWrite, async (i, ctx) => {
-      if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
       const machine = machineOf(ctx.who.addr)!;
       // файл разговора — записи истории разговоров; остальные файлы — строки журнала
       const talk = TALK_FILE.test(i.file);
       const rows = (talk ? i.lines.map((text) => talkRow(ctx.fleet, machine, text)) : i.lines.map((text, n) => logRow(ctx.fleet, machine, i.file, i.pos, n, text))).filter((r): r is string => r !== null);
-      if (!rows.length) return {};
-      const [table, ddl] = talk ? [TALK, CREATE_TALK] : [LOG, CREATE_LOG];
-      try {
-        await ensure(ctx.env, ctx.fetch, table, ddl);
-        await ch(ctx.env, ctx.fetch, `INSERT INTO ${table} FORMAT JSONEachRow`, rows.join("\n"));
-      } catch (e) {
-        throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
-      }
+      if (rows.length) await insert(ctx.env, ctx.fetch, talk ? TALK : LOG, rows);
       return {};
     }),
 
     /** Разговор сессии записями — из истории: машина сессии для чтения не нужна. Человек читает разговоры машин, до которых достаёт. */
     handle(sessionHistory, async (i, ctx) => {
-      if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
       if (!i.to && !i.talk) throw new Refusal("bad_input", "session.history: назовите to — позывной сессии — или talk — номер разговора");
       const reach = (machine: string | null) => {
         if (!machine || !canReach(ctx.who, machine)) throw new Refusal("forbidden", `до машины ${machine ?? i.to} вы не достаёте`);
       };
       // по позывному машина известна до чтения: чужой разговор не читается вовсе
       if (i.to && !i.talk) reach(machineOf(i.to));
-      try {
-        const seg = await readTalk(ctx.env, ctx.fetch, ctx.fleet, { ...(i.talk ? { talk: i.talk } : { session: i.to }), before: i.before, after: i.after, limit: i.limit, people: i.people });
-        if (seg.talk) reach(seg.machine);
-        const troubles = i.people ? [] : await troublesOf(ctx.env, ctx.fetch, ctx.fleet, seg, i.before === undefined);
-        return { talk: seg.talk, records: seg.records, cut: seg.cut, ...(troubles.length ? { troubles } : {}) };
-      } catch (e) {
-        if (e instanceof Refusal) throw e;
-        throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
-      }
+      const seg = await readTalk(ctx.env, ctx.fetch, ctx.fleet, { ...(i.talk ? { talk: i.talk } : { session: i.to }), before: i.before, after: i.after, limit: i.limit, people: i.people });
+      if (seg.talk) reach(seg.machine);
+      const troubles = i.people ? [] : await troublesOf(ctx.env, ctx.fetch, ctx.fleet, seg, i.before === undefined);
+      return { talk: seg.talk, records: seg.records, cut: seg.cut, ...(troubles.length ? { troubles } : {}) };
     }),
 
     handle(talkWord, async (i, ctx) => cited(ctx, await within(ctx.platform.sessions(ctx.fleet), CALL_MS, "платформа не назвала сессии"), i.project, i.at, FIXED_HINT)),
@@ -323,15 +311,7 @@ export const analytics: Module = {
     /** Каталог разговоров и поиск слов по ним — из истории. Слово ищется в тексте записей и в размышлениях модели; у найденного разговора —
      *  первая запись со словом. */
     handle(talkFind, async (i, ctx) => {
-      if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
-      const limit = Math.min(i.limit ?? 50, 200);
-      const params: Record<string, string> = { fleet: ctx.fleet, machines: `[${ctx.who.machines.map((m) => `'${m}'`).join(",")}]`, limit: String(limit) };
-      const where = ["fleet = {fleet:String}", "has({machines:Array(String)}, machine)"];
-      const add = (cond: string, name: string, value: string | undefined) => {
-        if (!value) return;
-        where.push(cond);
-        params[name] = value;
-      };
+      const { where, params, add } = filter(["fleet = {fleet:String}", "has({machines:Array(String)}, machine)"], { fleet: ctx.fleet, machines: list(ctx.who.machines), limit: String(Math.min(i.limit ?? 50, 200)) });
       add("session = {session:String}", "session", i.session);
       add(`talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND project = {project:String})`, "project", i.project);
       const q = i.q?.trim();
@@ -342,19 +322,12 @@ export const analytics: Module = {
       const found = q ? `, minIf(seq, ${has}) AS hit, argMinIf(if(${inText}, text, ${THINK}), seq, ${has}) AS hitText, argMinIf(NOT (${inText}), seq, ${has}) AS hitThink` : "";
       if (q) params.q = q;
       const query = `SELECT talk, argMax(session, seq) AS whose, argMax(machine, seq) AS host, toUnixTimestamp64Milli(max(at)) AS last, max(seq) AS records, argMinIf(text, seq, kind = 'in') AS title${found}
-        FROM ${TALK} FINAL WHERE ${where.join(" AND ")} GROUP BY talk ${q ? `HAVING countIf(${has}) > 0 ` : ""}ORDER BY last DESC LIMIT {limit:UInt32} FORMAT JSON`;
-      let text: string;
-      try {
-        await ensure(ctx.env, ctx.fetch, TALK, CREATE_TALK);
-        text = await ch(ctx.env, ctx.fetch, query, undefined, params);
-      } catch (e) {
-        throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
-      }
+        FROM ${TALK} FINAL WHERE ${where.join(" AND ")} GROUP BY talk ${q ? `HAVING countIf(${has}) > 0 ` : ""}ORDER BY last DESC LIMIT {limit:UInt32}`;
       const around = (s: string) => {
         const at = s.toLowerCase().indexOf(q!.toLowerCase());
         return s.slice(Math.max(0, at - AROUND), at + q!.length + AROUND);
       };
-      const talks: TalkHit[] = (JSON.parse(text) as { data: Record<string, string | number>[] }).data.map((r) => ({
+      const talks: TalkHit[] = (await rowsOf(ctx.env, ctx.fetch, TALK, query, params)).map((r) => ({
         talk: String(r.talk), session: String(r.whose), machine: String(r.host), last: Number(r.last), records: Number(r.records),
         ...(r.title ? { title: String(r.title).slice(0, TITLE) } : {}), ...(q ? { hit: { seq: Number(r.hit), text: around(String(r.hitText)), ...(Number(r.hitThink) ? { think: true as const } : {}) } } : {}),
       }));
@@ -363,34 +336,22 @@ export const analytics: Module = {
 
     /** История флота: строки журналов машин, до которых человек достаёт, и строки служб о них, новые первыми. Строку службы без машины видит админ. */
     handle(logQuery, async (i, ctx) => {
-      if (!ctx.env.CH_URL) throw new Refusal("analytics_unavailable", "аналитика не подключена");
       if (i.machine && !canReach(ctx.who, i.machine)) throw new Refusal("forbidden", `до машины ${i.machine} вы не достаёте`);
       const limit = Math.min(i.limit ?? 100, 1000);
-      const list = (items: string[]) => `[${items.map((m) => `'${m}'`).join(",")}]`;
-      const where = ["fleet = {fleet:String}", ctx.who.admin && !i.machine ? "(has({machines:Array(String)}, machine) OR machine = '')" : "has({machines:Array(String)}, machine)"];
-      const params: Record<string, string> = { fleet: ctx.fleet, machines: list(i.machine ? [i.machine] : ctx.who.machines), limit: String(limit + 1) };
-      const add = (cond: string, name: string, value: string | undefined) => {
-        if (value === undefined || value === "") return;
-        where.push(cond);
-        params[name] = value;
-      };
+      const { where, params, add } = filter(
+        ["fleet = {fleet:String}", ctx.who.admin && !i.machine ? "(has({machines:Array(String)}, machine) OR machine = '')" : "has({machines:Array(String)}, machine)"],
+        { fleet: ctx.fleet, machines: list(i.machine ? [i.machine] : ctx.who.machines), limit: String(limit + 1) },
+      );
       add("startsWith(msg, {msg:String})", "msg", i.msg);
       add("session = {session:String}", "session", i.session);
       add("account = {account:String}", "account", i.account);
       add("has({levels:Array(String)}, level)", "levels", i.level ? list(LEVELS[i.level]!) : undefined);
-      add("at >= fromUnixTimestamp64Milli({since:Int64})", "since", i.since === undefined ? undefined : String(i.since));
-      add("at < fromUnixTimestamp64Milli({before:Int64})", "before", i.before === undefined ? undefined : String(i.before));
+      add("at >= fromUnixTimestamp64Milli({since:Int64})", "since", i.since);
+      add("at < fromUnixTimestamp64Milli({before:Int64})", "before", i.before);
       // время строки отдаётся под своим именем: псевдоним at перекрыл бы колонку at в условии — since перестал бы отсекать, а before дал бы пусто
       const query = `SELECT toUnixTimestamp64Milli(at) AS ms, machine, part, level, msg, session, account, status, kind, text, data FROM ${LOG} FINAL
-        WHERE ${where.join(" AND ")} ORDER BY at DESC LIMIT {limit:UInt32} FORMAT JSON`;
-      let text: string;
-      try {
-        await ensure(ctx.env, ctx.fetch, LOG, CREATE_LOG);
-        text = await ch(ctx.env, ctx.fetch, query, undefined, params);
-      } catch (e) {
-        throw new Refusal("analytics_unavailable", e instanceof Error ? e.message : String(e));
-      }
-      const data = (JSON.parse(text) as { data: Record<string, string | number>[] }).data;
+        WHERE ${where.join(" AND ")} ORDER BY at DESC LIMIT {limit:UInt32}`;
+      const data = await rowsOf(ctx.env, ctx.fetch, LOG, query, params);
       const lines: LogRow[] = data.slice(0, limit).map((r) => ({
         at: Number(r.ms), machine: String(r.machine), part: String(r.part), level: String(r.level), msg: String(r.msg),
         ...(r.session ? { session: String(r.session) } : {}), ...(r.account ? { account: String(r.account) } : {}), ...(Number(r.status) ? { status: Number(r.status) } : {}),

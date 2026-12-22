@@ -6,14 +6,13 @@
 // У сайта два источника файлов: список «путь → хэш» выкладки и папки проекта в git — оттуда файл читается в момент запроса, копии нет:
 // записал файл в git — сайт уже новый. Из git идут сайт записей проекта (страница записи рисуется из её файла .md) и сайт из папки
 // sites/<имя> проекта.
-import { FLEET, home, layout, page as recordPage } from "@memory/core";
+import { FLEET, home, layout, page as recordPage, siteNotes as measured } from "@memory/core";
 import { CALL_MS, DOCS_SITE, docsSite, kindOf, MAX_FRAME, newId, type Note, Refusal, SITE_CHECK, within, sitesCheck, sitesPut, siteRemove, siteGet, siteDb, siteList } from "@sb/protocol";
 import { changed, log, outbound, type Ctx, type Deps, type Env, type Module, type Outside, handle } from "../../env.ts";
 import { member } from "../../project.ts";
 import { records, type Db } from "../../records.ts";
 import { read } from "../files/contract.ts";
 import { bytes } from "../github/contract.ts";
-import { siteNotes } from "../page/contract.ts";
 import { raise, worked } from "../workshop/contract.ts";
 
 const NAME = "sites";
@@ -370,12 +369,15 @@ export async function site(req: Request, env: Env, deps: Deps): Promise<Response
   return new Response(req.method === "HEAD" ? null : whole, { headers: { ...headers, "content-length": String(whole.length) } });
 }
 
+/** Замечания к странице: меры — одни с проверкой памяти проекта, у замечания службы место — блок страницы. */
+const siteNotes = (html: string, path: string): Note[] => measured(html, path).map(({ sign, text, section }) => ({ sign: sign as Note["sign"], text, ...(section === undefined ? {} : { block: section }) }));
+
 /** Замечания к страницам из списка файлов сайта, с путём страницы: читаются первые страницы и не длиннее предела. */
 async function pageNotes(ctx: { env: Env; fleet: string }, files: Array<{ path: string; hash: string; size: number }>): Promise<Array<{ path: string; note: Note }>> {
   const out: Array<{ path: string; note: Note }> = [];
   for (const f of files.filter((x) => x.path.endsWith(".html") && x.size <= SITE_CHECK.bytes).slice(0, SITE_CHECK.pages)) {
     const body = await read(ctx.env, ctx.fleet, f.hash);
-    for (const note of body ? await siteNotes(await body.text(), f.path) : []) out.push({ path: f.path, note });
+    for (const note of body ? siteNotes(await body.text(), f.path) : []) out.push({ path: f.path, note });
   }
   return out;
 }
@@ -433,7 +435,7 @@ export const sites: Module = {
     // те же замечания без выкладки: записи сайта, адреса, счёта повторов и события «сайт выложен» нет; текст страниц — в запросе
     handle(sitesCheck, async (i, ctx) => {
       const notes: Note[] = [];
-      for (const p of i.pages) notes.push(...(await siteNotes(p.text, p.path)));
+      for (const p of i.pages) notes.push(...siteNotes(p.text, p.path));
       ctx.log.info("страницы проверены", { pages: i.pages.length, from: i.callsign, notes: notes.length });
       return { notes };
     }),
