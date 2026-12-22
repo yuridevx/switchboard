@@ -27,6 +27,9 @@ const seatOf = (e) => `${e.SB2_KEY}/${e.SB2_MODEL}`;
 /** Матрица смены харнеса, одно направление: длинная проверка идёт частями, у каждой свои сессии и свой бюджет. */
 const moves = (name, args, env, where, needs) => [["", "talk"], [": ждёт", "wait"], [": прошлое", "past"]].map(([word, part]) => [`смена: ${name}${word}`, "live-matrix.mjs", args, { ...env, SB2_PART: part }, where, HEAVY, needs]);
 
+/** Поручения: дочь, три дочери разом, кто ушёл — по строке: у каждой свои сессии и свой бюджет. Харнес — окружением env. */
+const errands = (name, args, env, needs = []) => [["дочь", "child"], ["три дочери", "three"], ["кто ушёл", "gone"]].map(([word, part]) => [`поручение${name}: ${word}`, "live-errand.mjs", args, { ...env, SB2_PART: part }, "коробка руками", HEAVY, needs]);
+
 /** Строки списка. c: fleet, device — флот и устройство; machine, second — первая и вторая машины; pairs — пары «ключ/модель» смены модели;
  *  bigMb — размер большого файла «файлов сессии». */
 export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" }) => [
@@ -173,6 +176,11 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ...moves("agy → codex", [fleet, device, machine, "codex", seatOf(CODEX)], AGY, "коробка руками", ["agy", "codex"]),
   // младшей модели Codex хуже всех давалось прошлое текстом (проба 22 дек. 2026): что она его прочла, видно только на ней самой
   ...moves("claude → codex, младшая модель", [fleet, device, machine, "codex", "chatgpt/gpt-6-luna"], {}, "руками", ["codex", "mind"]),
+  // поручение: дочь с задачей и совет — на трёх харнесах; десятая передача правила машины не касается и идёт один раз, у двойника
+  ...errands("", [fleet, device, machine], {}),
+  ...errands(" agy", [fleet, device, machine], AGY, ["agy"]),
+  ...errands(" codex", [fleet, device, machine], CODEX, ["codex"]),
+  ["поручение: десятая передача", "live-errand.mjs", [fleet, device, machine], { SB2_PART: "pass" }, "коробка", HEAVY],
 ];
 
 /** Выбор строк для места. place — коробка, флот или прод; all — на флоте весь список (ещё и «руками»); lacks(что) — у места этого нет;
