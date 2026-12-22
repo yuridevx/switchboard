@@ -253,7 +253,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     // Читается до правок папки: история не ответила — отказ, ничего не тронуто. Откат на месте ведёт тот же харнес — та же сессия
     const foreign = !here && other(got, given);
     if (foreign && !got.point.talk) throw new Refusal("no_history", "у точки нет места в разговоре флота: другим харнесом она не открывается");
-    const history = foreign ? await host.past(got.point.talk!, got.point.seq) : undefined;
+    const history = foreign ? await host.past(got.point.talk!, { cwd: dir, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) }) : undefined;
     // сохранение этой сессии ещё идёт — дождаться: блоки точки могут быть в пути
     if (here) await queue.get(here.callsign)?.catch(() => {});
     const files = await download(got.files);

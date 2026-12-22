@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 // процессом — поднять или снять. Конец действия — событие в ту же очередь; принимается оно только от своего запуска.
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
-import { attached, CALL_REPLY, fleetTool, holdSent, Refusal, TEXT_MAX, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
+import { CALL_REPLY, fleetTool, holdSent, Refusal, TEXT_MAX, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, SessionApi, Store } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
@@ -691,7 +691,7 @@ export class Session {
     // память не дожила — первый ход не состоялся, файлы убраны. Новый процесс начинает свой разговор с историей вложением — тот же
     // перевод, что при смене ключа. История не ответила — запуск отказывает словом, а не встаёт пустым
     if (!this.rec.talk || !this.rec.seq) return "spawn";
-    const past = await this.k.past(this.rec.talk);
+    const past = await this.k.past(this.rec.talk, { cwd: this.rec.cwd });
     // запуск вытеснен, пока читалась история: перевод делает тот, кто вытеснил
     if (this.building !== n) return kind;
     if (!past.text) return "spawn";
@@ -1017,7 +1017,7 @@ export class Session {
    *  с первым сообщением. Прежняя история, которую ход не взял, снимается: новая её включает. */
   remember(history: string, uuid?: string): void {
     this.drop([...this.waiting].flatMap(([id, w]) => (w.opts?.attach === HISTORY ? [id] : [])));
-    this.input(attached(history), { attach: HISTORY, ...(uuid ? { uuid } : {}) });
+    this.input(history, { attach: HISTORY, ...(uuid ? { uuid } : {}) });
   }
 
   /** Строка ввода с сообщением уходит держателю: отметка «отдаётся» — запуск держателя и номер строки — в базу до отправки.
