@@ -133,4 +133,5 @@ if (missed && process.env.GITHUB_ACTIONS) console.log(`::warning title=живо�
 if (fell.length && !prod) await trails(fell, device);
 // итог прогона CI: одна сводка на странице прогона
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Живая проверка · флот ${fleet}\n\n${[total, missed && `**${missed}**`, why].filter(Boolean).join("\n\n")}\n\n| | проверка | шагов | время | причина красного |\n|---|---|---|---|---|\n${table.join("\n")}\n`);
-process.exit(failed ? 1 : 0);
+// выход — концом скрипта: process.exit обрывает итог, который ещё не ушёл в канал журнала CI
+process.exitCode = failed ? 1 : 0;
