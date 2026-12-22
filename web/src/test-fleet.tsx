@@ -2,7 +2,7 @@
 // Markdown, подсветка кода, схемы и рамки сайтов, и рисовать их стоит дороже самого экрана. Кому лента нужна — называет её.
 import { sessionHistory, sessionWatch } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
-import { Notifications } from "@mantine/notifications";
+import { Notifications, notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -35,15 +35,16 @@ export async function fleetUp(feed: "empty" | "sample" = "empty"): Promise<Mock>
   return apiModule.mock!;
 }
 
-/** Убрать экран, закрыть соединение, забыть прочитанное и остановить мок. */
+/** Убрать экран и его уведомления, закрыть соединение, забыть прочитанное и остановить мок. */
 export function fleetDown(): void {
   cleanup();
+  notifications.clean();
   pageDown();
   apiModule.mock!.stop();
 }
 
-/** Показать ui по адресу at. Чтения — в кэше страницы: чужая запись перечитывает экран, как у человека. Mantine — в режиме тестов (его
+/** Показать ui по адресу at; path — путь маршрута, когда экран берёт из него имя. Чтения — в кэше страницы: чужая запись перечитывает экран, как у человека. Mantine — в режиме тестов (его
  *  штатный способ): без переходов, и выпадающее не прячется оттого, что в DOM без раскладки у всего нулевые размеры. */
-export function page(ui: ReactNode, at = "/") {
-  return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
+export function page(ui: ReactNode, at = "/", path = "*") {
+  return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={reads}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path={path} element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
 }

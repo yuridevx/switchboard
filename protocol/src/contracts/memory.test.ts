@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { fixed, PartState, under } from "./docs.ts";
+import { fixed, PartState, under } from "./memory.ts";
 
-describe("правила договора документов", () => {
+describe("правила договора памяти", () => {
   it("место лежит в месте: корень держит всё, место — себя и то, что ниже", () => {
     expect(under("", "at/code")).toBe(true);
     expect(under("at/code", "at/code")).toBe(true);

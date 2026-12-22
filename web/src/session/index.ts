@@ -2,6 +2,7 @@
 // (правило гейта импортов); тесты собирают части целиком.
 export { AddrOpen, docsPath, type FromFeed } from "./addr.ts";
 export { Chat, Conversation } from "./Conversation.tsx";
+export { diffLines } from "./diff.ts";
 export { type FeedEnv, FeedEnvProvider, Rows } from "./Feed.tsx";
 export { Markdown } from "./Md.tsx";
 export { placed } from "./talk.ts";

@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { createServer, request, type Server } from "node:http";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pipeline } from "node:stream";
 import { createZstdDecompress } from "node:zlib";
 import { ANTIGRAVITY, CODEX_PROGRAM, CODEX_VERSION } from "@sb/protocol";
 import { FakeHeld, type HeldBy } from "./held.ts";
@@ -203,7 +204,7 @@ async function alive(h: Harness): Promise<{ bin: string; dir: string; home: stri
     const path = req.url!.replace(/^\/agy\/[^/]+/, "").replace(/^\/codex\/[^/]+\/codex/, "/backend-api/codex").replace(/^\/codex\/[^/]+/, "");
     // тело вызова Codex сжимает: двойник модели читает текст, у посредника машины тело раскрыто тоже
     const { "content-encoding": packed, "content-length": _size, ...headers } = req.headers;
-    const on = request({ host: "127.0.0.1", port: free, path, method: req.method, headers }, (r) => (res.writeHead(r.statusCode!, r.headers), r.pipe(res)));
+    const on = request({ host: "127.0.0.1", port: free, path, method: req.method, headers }, (r) => (res.writeHead(r.statusCode!, r.headers), pipeline(r, res, () => {}))); // обрыв у двойника — обрыв и у программы
     if (packed === "zstd") req.pipe(createZstdDecompress()).pipe(on);
     else req.pipe(on);
   });

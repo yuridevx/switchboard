@@ -2,7 +2,7 @@
 // и её условия» (слово владельца 10 дек.): будят такт, адрес с секретом, событие запроса на слияние и стук; тикет сам никого не будит.
 // Секция «Панель работы: кто что делает сейчас»: тикет ушедшего держателя снова свободен — по картине флота, а не по сроку; панель — вид
 // из картины флота и досок, своей копии не хранит.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fail, type Frame, ok, type SessionRow } from "@sb/protocol";
 import { post as event, serviceEvent } from "./workshop/contract.ts";
 import { act, apply, as, busy, DEF, github, hook, HUMAN, MIN, NUMBERED, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
@@ -1446,18 +1446,22 @@ describe("мастерская: роль называет семейство м�
 
 describe("ожидания тикета: кольцо через повтор, число книги, сбой между «рано» и «нет»", () => {
   // чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» — «Ссылка, замыкающая кольцо ожиданий, — отказ с путём»
-  it.each(["сессия", "адрес с секретом", "соседняя служба"])("эталон 6 · повтор по ключу — не движение тикета: час правки прежний; его ссылка, замыкающая кольцо, не легла, счёт вырос, годная легла: %s", async (who) => {
+  it.each(["сессия", "адрес с секретом", "соседняя служба"])("эталон 6 · повтор по ключу — не движение тикета: час правки прежний; его ссылка, замыкающая кольцо, не легла — о ней строка журнала с путём; счёт вырос, годная легла: %s", async (who) => {
     const { s } = await shop();
     await apply(s);
     const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
     const trouble = await post(s, "move-owner@laptop", "Сервер арены падает ночью", { key: "nightly" }), other = await post(s, "move-owner@laptop", "Журнал сервера");
     const piece = await post(s, "move-owner@laptop", "Кусок: порог памяти", { links: [trouble] });
     await movedAt(s, trouble, 1_000);
-    const again = { key: "nightly", links: [piece, other] };
+    const again = { key: "nightly", links: [piece, other] }, logged: Record<string, unknown>[] = [], w = outside(s);
+    const spy = vi.spyOn(console, "warn").mockImplementation((x: unknown) => void logged.push(JSON.parse(String(x)) as Record<string, unknown>));
+    w.log = { ...w.log, warn: (msg: string, fields?: object) => void logged.push({ msg, ...fields }) };
     if (who === "сессия") expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Сервер арены падает ночью", ...again })).toMatchObject({ ok: true, result: { id: trouble, count: 2 } });
     else if (who === "адрес с секретом") expect((await hook(s, url, { ...again, text: "Сервер арены падает ночью" })).status).toBe(202);
-    else expect(await event(s.env, outside(s), s.fleet, "site", "nightly", { board: "problems", title: "Сервер арены падает ночью", links: again.links, by: ".book" })).toEqual({ id: trouble, count: 2 });
+    else expect(await event(s.env, w, s.fleet, "site", "nightly", { board: "problems", title: "Сервер арены падает ночью", links: again.links, by: ".book" })).toEqual({ id: trouble, count: 2 });
     expect(await ticket(s, trouble)).toMatchObject({ count: 2, moved: 1_000, links: [other], waits: [other] });
+    spy.mockRestore();
+    expect(logged.filter((l) => String(l.msg).includes("не легла"))).toMatchObject([{ key: "nightly", link: piece, ring: `${trouble} → ${piece} → ${trouble}` }]);
   });
 
   // чьё: закреплённая секция «Три стопки» — «ожидание кончилось — тикет вернулся: строка службы и одна побудка держателю»

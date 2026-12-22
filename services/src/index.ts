@@ -6,13 +6,13 @@ import { errFields, type LogLine, READ_MS, within } from "@sb/protocol";
 import { log, logTo, outbound } from "./env.ts";
 import type { Deps, Env, Module } from "./env.ts";
 import { callHttp, handlersOf } from "./entrance.ts";
-import { analytics, journal, archive, book, builds, clock, ticks, docs, docsPage, files, github, githubHook, hook, hooks, keys, ledger, mcp, memory, obs, prefs, reach, rewrite, site, sites, strategy, telegram, workshop } from "./modules/index.ts";
+import { analytics, journal, archive, book, builds, clock, ticks, files, github, githubHook, hook, hooks, keys, ledger, mcp, memory, obs, prefs, reach, rewrite, site, sites, strategy, telegram, workshop } from "./modules/index.ts";
 import { oauth } from "./oauth.ts";
 
 export { Records } from "./records.ts";
 
 /** Модули служб: у каждого имени запроса один хозяин — двое не соберутся. */
-export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, hooks, sites, docs, strategy, rewrite, workshop, book, memory];
+export const MODULES: Module[] = [builds, ledger, archive, files, reach, prefs, keys, github, analytics, obs, clock, hooks, sites, strategy, rewrite, workshop, book, memory];
 const handlers = handlersOf(MODULES);
 
 // Строки warn и error журнала служб с именем флота — ещё и в историю флота: там их находит запрос журнала. Пишет хозяин истории — аналитика,
@@ -28,7 +28,7 @@ const CALL_PREFLIGHT = { "access-control-allow-origin": "*", "access-control-all
 /** Запрос к Worker'у; deps — подмена платформы и сети в тестах. */
 export async function serve(req: Request, env: Env, exec: ExecutionContext, deps: Deps = {}): Promise<Response> {
   // страница сайта спрашивает свои части у службы документов; остальной адрес сайта флота — весь его: другие пути входа на нём не действуют
-  const page = (await docsPage(req, env)) ?? (await site(req, env, deps));
+  const page = await site(req, env, deps);
   if (page) return page;
   const { pathname } = new URL(req.url);
   if (pathname === "/call") {

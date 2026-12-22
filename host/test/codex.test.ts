@@ -842,24 +842,21 @@ describe("движок Codex: вызов инструмента сервера",
 });
 
 describe("движок Codex: точки хода хуками Codex", () => {
-  // чьё: факт пробы 15 дек. — хуки Codex под app-server: события и ответы в форме хуков Claude Code; ввод посреди хода зовёт UserPromptSubmit повторно
-  it("запуск пишет хуки Codex в папку данных; первое начало хода — тексты fresh и turn, следующий ход — только turn, повтор события того же хода — ничего; запрет инструмента — deny с причиной; конец хода — block со словами модуля", async () => {
+  // чьё: факт пробы 15 дек. — хуки Codex под app-server: события и ответы в форме хуков Claude Code
+  it("запуск пишет хуки Codex в папку данных; запрет инструмента — deny с причиной; конец хода — block со словами модуля", async () => {
     let why: string | undefined = "нельзя", again: string | undefined = "доделай";
-    const p = probe("probe", { fresh: ["ПАМЯТЬ"], turn: ["ХОД"], before: () => why, after: ["ПОСЛЕ"], end: () => again });
+    const p = probe("probe", { before: () => why, after: ["ПОСЛЕ"], end: () => again });
     const seen = p.seen;
     await fleet(p.module);
     await st!.open("site", CHATGPT);
     const cx = st!.codex(CS);
     const hooks = JSON.parse(readFileSync(join(st!.home, "codex", "hooks.json"), "utf8")).hooks;
-    expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PreToolUse", "Stop", "UserPromptSubmit"]);
+    expect(Object.keys(hooks).sort()).toEqual(["PostToolUse", "PreToolUse", "Stop"]);
     expect(String(hooks.Stop[0].hooks[0].command)).toContain(process.execPath);
     // чьё: факт пробы на Windows-машине дев-флота 16 дек. 2026 — в PowerShell строка в кавычках без оператора вызова не исполняется: хук кончался кодом 1
     expect([hookCommand("C:\\Program Files\\nodejs\\node.exe", "D:\\data\\fleet-hook.mjs", "http://127.0.0.1:7/codex/hook", "win32"), hookCommand("/usr/bin/node", "/data/fleet-hook.mjs", "http://127.0.0.1:7/codex/hook", "linux")])
       .toEqual(['& "C:\\Program Files\\nodejs\\node.exe" "D:\\data\\fleet-hook.mjs" http://127.0.0.1:7/codex/hook', '"/usr/bin/node" "/data/fleet-hook.mjs" http://127.0.0.1:7/codex/hook']);
     const base = { session_id: cx.sid, cwd: "/", model: GPT };
-    expect((await hook({ ...base, hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt: "раз" })).body).toEqual({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "ПАМЯТЬ\n\nХОД" } });
-    expect((await hook({ ...base, hook_event_name: "UserPromptSubmit", turn_id: "t1", prompt: "вдогонку" })).body).toEqual({});
-    expect((await hook({ ...base, hook_event_name: "UserPromptSubmit", turn_id: "t2", prompt: "два" })).body).toEqual({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "ХОД" } });
     expect((await hook({ ...base, hook_event_name: "PreToolUse", turn_id: "t2", tool_name: "Bash", tool_input: { command: "rm -rf /" }, tool_use_id: "c1" })).body).toEqual({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "нельзя" } });
     // запрещённый вызов Codex элементом хода не называет: запись вызова и его итога со словами запрета — от движка
     await until(() => st!.talk().some((r) => r.kind === "tool" && r.id === "c1"), "запись запрещённого вызова");

@@ -19,9 +19,9 @@
 // «давно не отвечал» нет: держателей сверяет с картиной каждое чтение досок, действие, такт и панель. Остановленная сессия тикет держит;
 // работник, которого остановило применение определения (роль убрана, лишний по числу), — нет: его тикеты свободны сразу.
 // Панель работы — вид: работники ролей из картины флота и тикеты с досок, сложенные в момент чтения; своей таблицы у неё нет.
-import { SERVICE } from "@memory/core";
+import { LINE_MAX, SERVICE } from "@memory/core";
 import {
-  boardDo, boardGet, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, LINE_MAX, linkOf, MEMORY_WRITERS, newId, type Note, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, roleKnock, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitPiece, termMs, utcWord, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, linkOf, MEMORY_WRITERS, newId, type Note, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, roleKnock, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitPiece, termMs, utcWord, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, workshopPause, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsTerm, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, handle, type Module, outside, type Outside } from "../../env.ts";
@@ -160,7 +160,7 @@ function similar(title: string, gist: string, open: Row[]): Row[] {
 }
 
 /** Замечания к части для людей — подсказка, запись прошла: человек читает заголовок, суть и строки глазами. Мера строки и шаблон
- *  служебного — те же, что у секции документа, которая ждёт слова. */
+ *  служебного — те же, что у секции записи памяти, которая ждёт слова. */
 function notesOf(i: { title?: string; gist?: string; ready?: string; line?: string }): Note[] {
   const notes: Note[] = [];
   const cut = (l: string) => (l.length > 60 ? `${l.slice(0, 60)}…` : l);
@@ -184,16 +184,20 @@ const fresh = (f: Fresh, now: number) => [f.board, f.title, f.gist ?? "", f.read
 
 /** Тикет ключа — последний: по записи keys, а ключа без записи — по колонке тикета. Параметры — ключ дважды. */
 const KEY_OWNER = "n = COALESCE((SELECT n FROM keys WHERE key = ?), (SELECT max(n) FROM tickets WHERE key = ?))";
+/** Пост по ключу лёг: t — тикет ключа, again — событие легло в открытый; rings — пути колец, чьи ссылки не легли: ссылка в пути — вторая. */
+type Keyed = { t: Stored; again: boolean; key: string; rings: string[][] };
 /** Пост по ключу: открытый тикет ключа получает счёт и строку «повтор N», нового тикета нет; открытого нет — тикет заводится, ключ
  *  переходит к нему. Ключ помнит закрытое: новый тикет первой строкой называет прежний тикет ключа и его исход. Одна пачка.
  *  Повтор — не движение тикета: час последней правки прежний. Ссылка повтора, замыкающая кольцо ожиданий, не ложится, событие идёт.
  *  facts — исходы запросов из его ссылок.
  *  again — событие легло в открытый тикет. */
-async function keyed(d: Db, project: string, key: string, f: Fresh, now: number, facts: Fact[] = []): Promise<{ t: Stored; again: boolean; key: string }> {
+async function keyed(d: Db, project: string, key: string, f: Fresh, now: number, facts: Fact[] = []): Promise<Keyed> {
   const open = `${KEY_OWNER} AND state <> 'closed'`, more = f.machine ?? "";
   const prev = await d.first<Pick<Stored, "n" | "state" | "outcome" | "moved" | "count" | "links">>(`SELECT n, state, outcome, moved, count, links FROM tickets WHERE ${KEY_OWNER}`, key, key);
   const had = prev && prev.state !== "closed" ? (JSON.parse(prev.links) as string[]) : null;
-  const laid = had ? (await Promise.all((f.links ?? []).map(async (l) => (!had.includes(l) && (await ring(d, project, prev!.n, [l])) ? [] : [l])))).flat() : f.links ?? [];
+  const rings: string[][] = [];
+  for (const l of had ? (f.links ?? []).filter((l) => !had.includes(l)) : []) { const path = await ring(d, project, prev!.n, [l]); if (path) rings.push(path); }
+  const laid = (f.links ?? []).filter((l) => !rings.some((path) => path[1] === l));
   const row = fresh({ ...f, links: laid }, now), links = JSON.stringify(laid), rev = row.at(-1) as string;
   const [again, made] = await d.batch([
     [`UPDATE tickets SET count = count + 1, machine = CASE WHEN ? = '' THEN machine WHEN machine = '' THEN ? ELSE machine || char(10) || ? END,
@@ -207,7 +211,7 @@ async function keyed(d: Db, project: string, key: string, f: Fresh, now: number,
     ...(f.line ? [["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 0 FROM tickets WHERE rev = ?", now, f.by, f.line, rev] as Op] : []),
     ...facts.map((x): Op => factOf(x, now, [open, key, key])),
   ]);
-  return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length, key };
+  return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length, key, rings };
 }
 
 /** Тикет стал вопросом человеку — лёг на доску человека: людей из call определения зовут на их устройства, каждого один раз. Зовут только
@@ -228,7 +232,8 @@ async function asked({ env, w, fleet, project, def }: Shop, t: { n: number; boar
 }
 
 /** Пост по ключу лёг на доску (keyed): о новом вопросе человеку зовут людей, в историю флота — строка с этим текстом, страницам — «изменилось». */
-async function spread(sh: Shop, p: { t: Stored; again: boolean; key: string }, by: string, text: string): Promise<void> {
+async function spread(sh: Shop, p: Keyed, by: string, text: string): Promise<void> {
+  for (const path of p.rings) sh.w.log.warn("ссылка поста по ключу не легла: замкнула бы кольцо ожиданий", { module: NAME, fleet: sh.fleet, ticket: path[0], key: p.key, link: path[1], ring: path.join(" → "), by });
   // первым: зов людей и история могут отказать, а запись на доске уже есть
   await said(sh);
   if (!p.again) await asked(sh, p.t);
@@ -625,7 +630,7 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
   return { id: (await landed(sh, { board, role, key: e.key, text: e.text, links: e.links, by: e.by, source: "hook" })).id };
 }
 
-/** Событие работы автора — положена версия документа, выложен сайт — будит каждую роль, чей будильник work ему подходит: одна побудка
+/** Событие работы автора — положена запись памяти, выложен сайт — будит каждую роль, чей будильник work ему подходит: одна побудка
  *  свободному работнику, источник — вид события. Тикета нет и на доски ничего не ложится: проверяющий пишет строку в тикет автора или
  *  сообщение ему. Роль автора своей работой не будят. Мастерская не применена — событий нет. Событие идёт после записи работы: сбой
  *  (определение не прочлось, платформа не назвала сессии) запись не отменяет и ответом автору не становится — строка журнала; повторов нет. */
@@ -866,6 +871,7 @@ export const workshop: Module = {
       const spoke = quoted ? { by: quoted.who, text: `${quoted.words} (сообщение ${i.word!.id} в разговоре ${i.word!.session})` } : null;
 
       if ((i.in === undefined) !== (i.or === undefined)) throw new Refusal("bad_input", "срок — час и что будет сделано, когда он придёт: in и or вместе");
+      if (i.or && i.or.length > LINE_MAX) throw new Refusal("bad_input", `or — ${i.or.length} знаков при мере ${LINE_MAX}: одной фразой, что будет сделано в этот час`);
       const term = i.in !== undefined ? { at: now + termMs(i.in), or: i.or! } : undefined;
       /** Срок называет тот, на ком тикет после действия: держатель — своему, роль-хозяин доски — свободному; человек — любому. Свободному
        *  на доске человека — тот, кто его туда кладёт */

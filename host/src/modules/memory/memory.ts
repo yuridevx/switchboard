@@ -20,7 +20,7 @@ import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, type Verdict, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
-import { ANSWER_MAX, CALL_MS, writesMemory, type Found, Held, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
+import { CALL_MS, writesMemory, type Found, Held, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within, workDictionary } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import type { Ctx, HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import type { ProfilesApi } from "../profiles/contract.ts";
@@ -71,6 +71,9 @@ const from = (root: string, entries: Entry[]): Entry[] => entries.map((e) => ({ 
 const low = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
 /** Сколько коммитов несёт один ответ журнала. */
 const LOG_PAGE = 100;
+/** Предел текста в одном ответе поиска, знаков: ответ инструмента длиннее 25 000 токенов Claude Code модели не отдаёт, с 10 000
+ *  предупреждает; 20 000 знаков — под порогом (замер 1 дек.: токен — 2,12 знака). */
+const ANSWER_MAX = 20_000;
 /** Сколько потоку поиска даётся на один шаблон. */
 const GREP_MS = 2_000;
 /** Поток поиска: строки каждого текста, где шаблон совпал, парой «номер, текст». */
@@ -622,9 +625,10 @@ export function make(o: { /** адрес репозитория для git; те
         if (g) copies.set(s.callsign, { repo: g.repo, dir: dirOf(s) });
       }
     },
-    spec: { memory() {} },
+    // теги сессии — отбор её памяти: закреплённое и строки индекса
+    spec: { memory() {}, tags() {} },
     /** Ключ не назван — дочь в проекте родителя работает на том же, что он: на памяти проекта или на прежнем пути. */
-    fill: { memory: (doc, parent) => (parent?.memory && (doc.project ?? parent.project) === parent.project ? true : undefined) },
+    fill: { tags: (_doc, parent) => parent?.tags, memory: (doc, parent) => (parent?.memory && (doc.project ?? parent.project) === parent.project ? true : undefined) },
     /** Память — у проекта с адресом папки: без него ключ не ставится, и проект у сессии с ключом не снимается. */
     async doc(spec, keys) {
       if (spec.memory && (keys.includes("memory") || keys.includes("project"))) await placeOf(spec.project ?? undefined);

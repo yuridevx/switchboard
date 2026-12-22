@@ -38,6 +38,19 @@ export function keyed(a: Anchor | null): HTMLElement | null {
   return from("nextElementSibling") ?? from("previousElementSibling");
 }
 
+/** Чья запись и какая: ключ строки — «[разговор-источник:]запись:номер», у строк фокуса — с хвостом. Строка вне записей — null. */
+const recordOf = (key: string) => { const m = /^(?:(.+):)?(\d+):\d+/.exec(key); return m && { talk: m[1] ?? "", seq: Number(m[2]) }; };
+
+/** Строка с этим ключом; её в ленте уже нет (в фокусе итог хода сменился, разговор откатили) — ближайшая после той же записи.
+ *  undefined — до записи ещё не дочитано: выше прочитанного может лежать и она. */
+export function rowAt(box: Element, key: string): HTMLElement | null | undefined {
+  const rows = [...box.querySelectorAll<HTMLElement>("[data-row]")], want = recordOf(key);
+  const same = rows.find((r) => r.dataset.row === key);
+  if (same || !want) return same ?? null;
+  const near = rows.flatMap((el) => { const at = recordOf(el.dataset.row!); return at?.talk === want.talk ? [{ el, seq: at.seq }] : []; });
+  return near.some((r) => r.seq <= want.seq) ? (near.find((r) => r.seq >= want.seq) ?? near.at(-1)!).el : undefined;
+}
+
 /** Лента у низа: до конца меньше 80 px, а в низком окне — меньше его половины. Дочитка у низа (wantsOlder) встаёт на полутора окнах, запас
  *  прокрутки тогда — от половины окна: с порогом больше половины лента в окне ниже 160 px оставалась бы «у низа» и у самого верха,
  *  и прокрутка историю не дочитывала бы. */

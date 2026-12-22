@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still&stock");
@@ -17,13 +18,9 @@ vi.mock("../session/Conversation.tsx", () => ({ Conversation: () => null }));
 
 import * as apiModule from "../api.ts";
 import { setLocal } from "../lib/local.ts";
-import type { Mock } from "../mock/fleet.ts";
 import { failedReads } from "../shell/FailedBar.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Work } from "./Work.tsx";
-
-let mock: Mock;
-let link: { close(): void } | null = null;
 const At = () => <output data-testid="at">{useLocation().pathname}</output>;
 function work(at = "/work/stock-own-dock@server") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -40,15 +37,10 @@ const change = (c: string, o: object) => act(() => { const ss = useFleet.getStat
 const read = (c: string) => change(c, { unread: [] });
 
 beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await waitFor(() => new Promise<void>((done) => {
-    link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), done()) });
-  }));
-  localStorage.clear();
+  await fleetUp();
   for (const [k, v] of [["work.filter", "all"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true], ["work.spaces", true]] as const) setLocal(k, v as never);
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 /** Список собран: доски прочитаны, знаки стоят. */
 const ready = () => waitFor(() => expect(project().querySelector(".stuck")).toBeTruthy());
 
