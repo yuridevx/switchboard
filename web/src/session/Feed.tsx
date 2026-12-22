@@ -6,29 +6,25 @@ import {
   IconAlertTriangle, IconAnchor, IconArchive, IconArrowsLeftRight, IconBell, IconBolt, IconBook, IconBrain, IconCalendarClock, IconCheck, IconChecklist, IconCircleCheck, IconClipboardList,  IconFilePencil, IconFilePlus, IconFileText, IconFolderSearch,
   IconGitBranch, IconGauge, IconGitFork, IconInfoCircle, IconMessageQuestion, IconMicrophone, IconMessages, IconNotebook, IconPlayerStop, IconRadar, IconRefresh, IconRobot, IconRotate, IconSearch, IconShieldOff, IconSparkles, IconTerminal2, IconTool, IconWorld, IconX,
 } from "@tabler/icons-react";
-import { createContext, lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useState, type MouseEvent, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
 import { agentModel, todoProgress, type MeState, type Part, type Row, type Task, type Todo, type Tool, type View } from "../chat/fold.ts";
 import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
-import { duration, kilo, nActions, plural } from "../lib/time.ts";
+import { count, duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
-import { asks, fleetTool } from "@sb/protocol";
-import { Attachment, Sent, Site } from "./files.tsx";
+import { asks, fleetTool, machineOf, personOf } from "@sb/protocol";
+import { Attachments, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
-import { Lamp, STATE_WORD, unableProps } from "../common.tsx";
+import { Lamp, STATE_WORD, unableProps, useNow } from "../common.tsx";
 import { AgentEffort } from "../lib/Effort.tsx";
 import { talkHref } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
+import { Md } from "./Md.tsx";
+
 import { useFleet } from "../store/fleet.ts";
 
-/** Отрисованный Markdown: грузится по первому показу. */
-export const Markdown = lazy(() => import("./Markdown.tsx"));
-export const Md = ({ text }: { text: string }) => (
-  <Suspense fallback={<div className="md" style={{ whiteSpace: "pre-wrap" }}>{text}</div>}>
-    <Markdown text={text} />
-  </Suspense>
-);
+export { Md };
 
 /** Что лента может сделать с сессией: в архиве и у сессии без связи — ничего. */
 export type FeedEnv = {
@@ -50,7 +46,6 @@ export type FeedEnv = {
   fork?(o: { upto?: number; text?: string; from: Element }): void;
   /** номер вызова инструмента, который ждёт решения человека */
   waiting?: string;
-  /** как звать отправителя: имя сессии из настроек */
 };
 const Env = createContext<FeedEnv>({ canAct: false });
 export const FeedEnvProvider = Env.Provider;
@@ -140,7 +135,7 @@ function ToolBody({ tool, view }: { tool: Tool; view: View }) {
   else if (look.body === "plan") body = <><Md text={String(input.plan ?? "")} /><ErrorText tool={tool} /></>;
   else if (look.body === "ask") body = <><Asked tool={tool} /><ErrorText tool={tool} /></>;
   else body = <>{look.body === "output" && <Hint text={input.prompt} />}{look.body === "plain" && Object.keys(input).length > 0 && <pre>{JSON.stringify(input, null, 2)}</pre>}{out && <pre>{out}</pre>}</>;
-  return <>{isDenied(tool) && look.body !== "ask" && <Text size="sm" fw={600}>Отклонено{tool.result?.why ? `: ${tool.result.why}` : ""}</Text>}{body}{pics.map((f, i) => <Attachment key={i} file={f} md={(t) => <Md text={t} />} />)}</>;
+  return <>{isDenied(tool) && look.body !== "ask" && <Text size="sm" fw={600}>Отклонено{tool.result?.why ? `: ${tool.result.why}` : ""}</Text>}{body}<Attachments files={pics} /></>;
 }
 
 /** Список дел. В доке над вводом он свёрнут до «N из M» и текущего дела и раскрывается списком. */
@@ -171,14 +166,15 @@ export function TodoList({ todos, fold }: { todos: Todo[]; fold?: boolean }) {
 /** Сколько идёт инструмент: от времени его вызова на машине — после перезагрузки страницы и с другого устройства то же; времени вызова нет — то, что сказал харнес. */
 export const toolSecs = (tool: Pick<Tool, "at" | "secs">, now: number): number => (tool.at !== undefined ? Math.max(0, Math.floor((now - tool.at) / 1000)) : (tool.secs ?? 0));
 function Running({ tool }: { tool: Tool }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const n = toolSecs(tool, now);
+  const n = toolSecs(tool, useNow());
   return n >= 3 ? <span className="muted">идёт {duration(n * 1000)}</span> : null;
 }
+
+/** Модель и усилие субагента: на его вызове в ленте и в строке «Идут сейчас». */
+export const AgentWho = ({ tool }: { tool?: Tool }) => <><ModelIcon word model={agentModel(tool)} /><AgentEffort effort={tool?.input?.effort} model={agentModel(tool)} /></>;
+/** Тип субагента, как его назвал вызов. */
+export const agentKind = (tool?: Tool): string => (typeof tool?.input?.subagent_type === "string" ? tool.input.subagent_type : "");
+export const nSteps = (n: number) => count(n, "шаг", "шага", "шагов");
 
 const TOOL_STATE_WORD: Record<string, string> = { denied: "отклонено", error: "ошибка", stopped: "остановлено", bg: "в фоне" };
 /** Чего ждёт вызов от человека: план — одобрения, остальное — разрешения. */
@@ -186,20 +182,14 @@ const stateWord = (state: string, tool: Tool) => (state === "wait" ? (tool.kind 
 
 function ToolLine({ tool, view }: { tool: Tool; view: View }) {
   const env = useContext(Env);
-  const look = toolLook(tool);
   const [choice, setChoice] = useState<boolean | null>(null);
+  const look = toolLook(tool), agent = isAgent(tool), waiting = env.waiting === tool.id;
   const task: Task | undefined = tool.task ? view.tasks[tool.task] : undefined;
-  const waiting = env.waiting === tool.id;
-  const state = toolState(tool, task, waiting);
+  const state = toolState(tool, task, waiting), running = state === "running", bg = state === "bg" || startedInBackground(tool, task);
   // сам раскрыт: правка, список дел, вопрос; план — пока его не показывает карточка вопроса; шаги идущего субагента — в блоке «Идут сейчас» над полем ввода. Выбор человека главнее
-  const usual = look.body === "agent" ? false : look.body === "plan" ? !waiting : look.open;
-  const open = choice ?? usual;
-  const kind = isAgent(tool) && typeof tool.input?.subagent_type === "string" ? tool.input.subagent_type : "";
-  const now = isAgent(tool) && task && !task.end ? (task.summary ?? (task.last ? `сейчас: ${task.last}` : "")) : "";
-  const stat = editStat(tool);
-  const running = state === "running";
-  const steps = isAgent(tool) ? agentSteps(tool, task) : 0;
-  const bg = state === "bg" || startedInBackground(tool, task);
+  const open = choice ?? (look.body === "agent" ? false : look.body === "plan" ? !waiting : look.open);
+  const now = agent && task && !task.end ? (task.summary ?? (task.last ? `сейчас: ${task.last}` : "")) : "";
+  const stat = editStat(tool), steps = agent ? agentSteps(tool, task) : 0, word = !running && stateWord(state, tool);
   return (
     <div>
       <div className="toolrow">
@@ -209,20 +199,18 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
           <span className="w">{look.word}</span>
           <span className="trunc muted mono">{look.sum}</span>
           {stat && (stat.plus > 0 || stat.minus > 0) && <span className="stat-pm"><b className="plus">+{stat.plus}</b> <b className="minus">−{stat.minus}</b></span>}
-          {kind && <span className="toolchip">{kind}</span>}
-          {isAgent(tool) && <ModelIcon word model={agentModel(tool)} />}
-          {isAgent(tool) && <AgentEffort effort={tool.input?.effort} model={agentModel(tool)} />}
-          {steps > 0 && <span className="muted">{steps} {plural(steps, "шаг", "шага", "шагов")}</span>}
+          {agent && <>{agentKind(tool) && <span className="toolchip">{agentKind(tool)}</span>}<AgentWho tool={tool} /></>}
+          {steps > 0 && <span className="muted">{nSteps(steps)}</span>}
           {now && <span className="muted trunc">{now}</span>}
           {/* время и «в фон», «стоп» идущего субагента — в блоке «Идут сейчас»; в ленте они не повторяются */}
-          {running && !isAgent(tool) && <Running tool={tool} />}
-          {!running && stateWord(state, tool) && <span className="muted">{stateWord(state, tool)}</span>}
+          {running && !agent && <Running tool={tool} />}
+          {word && <span className="muted">{word}</span>}
           {bg && state !== "bg" && <span className="muted">в фоне</span>}
         </button>
         {running && !bg && env.canAct && isShell(tool) && (
           <span className="toolacts">
-            <button type="button" className="linkbtn" {...unableProps(env, "tasks")} onClick={() => env.act?.("tasks", [tool.id])}>В фон</button>
-            {task && <button type="button" className="linkbtn" {...unableProps(env, "taskStop")} onClick={() => env.act?.("taskStop", [task.id])}>Стоп</button>}
+            <EnvAct method="tasks" id={tool.id}>В фон</EnvAct>
+            {task && <EnvAct method="taskStop" id={task.id}>Стоп</EnvAct>}
           </span>
         )}
       </div>
@@ -232,12 +220,18 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
   );
 }
 
+/** «В фон» и «Стоп» у идущей работы — в ленте и в блоке «Идут сейчас»; харнес не умеет — кнопка не активна и называет причину. */
+export function EnvAct({ method, id, className = "", children }: { method: "tasks" | "taskStop"; id: string; className?: string; children: ReactNode }) {
+  const env = useContext(Env);
+  return <button type="button" className={`linkbtn${className}`} {...unableProps(env, method)} onClick={() => env.act?.(method, [id])}>{children}</button>;
+}
+
 /** Сессия, которую открыл этот ход: карточка с её нынешним состоянием из картины флота и переходом в её разговор. Позывной — поле callsign ответа машины; сессии уже нет — карточка говорит это и не ведёт никуда.
  *  Переход — ссылкой на разговор, как у позывного в тексте: место ленты запоминает сама лента. */
 function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const spec = call.input?.spec as { name?: string } | undefined;
   const s = useFleet((f) => f.sessions[callsign]), me = useFleet((f) => f.you?.person ?? "");
-  const offline = useFleet((f) => f.machines[callsign.slice(callsign.indexOf("@") + 1)]?.online === false);
+  const offline = useFleet((f) => f.machines[machineOf(callsign) ?? ""]?.online === false);
   const body = (
     <>
       {s ? <Lamp state={s.state} offline={offline} /> : <span className="st" />}
@@ -260,20 +254,21 @@ function ToolStack({ ids, view }: { ids: string[]; view: View }) {
   );
 }
 
-/** Размышление: одной строкой, раскрывается; пока идёт — «Размышляет…». */
-function Think({ text, live }: { text: string; live?: boolean }) {
+/** Строка ленты, которая раскрывается: размышление, сводка сжатия, шаги хода в фокусе. */
+function Fold({ icon: I, title, body = "think-body", children }: { icon: typeof IconTool; title: ReactNode; body?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  // размышление без текста (модель его не отдала) — строкой без раскрытия
-  if (!text.trim() && !live) return <div className="sysline"><IconBrain size={14} /> Размышлял</div>;
   return (
     <div>
-      <button type="button" className="sysline think" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <IconBrain size={14} /> <span className="trunc">{live ? "Размышляет…" : text.split("\n")[0]}</span>
-      </button>
-      {open && <div className="think-body"><Md text={text} /></div>}
+      <button type="button" className="sysline think" aria-expanded={open} onClick={() => setOpen((o) => !o)}><I size={14} /> <span className="trunc">{title}</span></button>
+      {open && <div className={body}>{children}</div>}
     </div>
   );
 }
+
+/** Размышление: пока идёт — «Размышляет…»; без текста (модель его не отдала) — строкой без раскрытия. */
+const Think = ({ text, live }: { text: string; live?: boolean }) => (!text.trim() && !live
+  ? <div className="sysline"><IconBrain size={14} /> Размышлял</div>
+  : <Fold icon={IconBrain} title={live ? "Размышляет…" : text.split("\n")[0]}><Md text={text} /></Fold>);
 
 function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** ключ строки ленты: по нему лента находит ответ заново */ row: string; /** ответ кончает ход: до какой записи брать копию разговора */ end?: { upto?: number } }) {
   const env = useContext(Env);
@@ -285,11 +280,10 @@ function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** кл�
   };
   for (const p of parts) {
     if (p.k === "tool") {
-      // отправленный файл — содержимое для человека: стоит в ленте сам, а не строкой в стопке вызовов
-      const sent = fleetTool(view.tools[p.id]?.name), made = view.tools[p.id] && openedBy(view.tools[p.id]);
-      if (sent === "file_send") (flush(), out.push(<Sent key={"f" + out.length} call={view.tools[p.id]} md={(t) => <Md text={t} />} />));
-      else if (made) (flush(), out.push(<Opened key={"f" + out.length} call={view.tools[p.id]} callsign={made} />));
-      else if (sent === "site_publish") (flush(), out.push(<Site key={"f" + out.length} call={view.tools[p.id]} />));
+      // отправленный файл, поднятый сайт и открытая сессия — содержимое для человека: стоят в ленте сами, а не строкой в стопке вызовов
+      const call = view.tools[p.id], sent = fleetTool(call?.name), key = "f" + out.length, made = call && openedBy(call);
+      const card = sent === "file_send" ? <Sent key={key} call={call} /> : sent === "site_publish" ? <Site key={key} call={call} /> : made ? <Opened key={key} call={call} callsign={made} /> : null;
+      if (card) (flush(), out.push(card));
       else stack.push(p.id);
       continue;
     }
@@ -318,35 +312,40 @@ function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** кл�
 const QUEUE_NOTE = { queued: "в очереди", cancelled: "снято с очереди" };
 const ME_NOTE: Partial<Record<MeState, string>> = { sending: "уходит…", lost: "не ушло", ...QUEUE_NOTE };
 
+/** Действия с места сообщения, которое сессия получила: откатить разговор к нему и взять копию разговора до него с его текстом в поле ввода.
+ *  Нечего — пусто. icons — значками в шапке карточки, иначе словами. */
+function fromHere({ canAct, rewind, fork }: FeedEnv, r: Extract<Row, { k: "me" | "in" }>, icons?: boolean): ReactNode[] {
+  if (!canAct) return [];
+  const act = (word: string, I: typeof IconTool, run: (e: MouseEvent<HTMLButtonElement>) => void) => (icons
+    ? <button key={word} type="button" className="pcard-act byhover" aria-label={word} title={word} onClick={run}><I size={14} stroke={1.7} /></button>
+    : <button key={word} type="button" className="linkbtn byhover" onClick={run}>{word}</button>);
+  return [
+    ...(rewind && r.uuid ? [act("Откатить сюда", IconRotate, () => rewind(r.uuid!))] : []),
+    ...(fork && r.seq !== undefined ? [act("Форк отсюда", IconGitFork, (e) => fork({ upto: r.seq! - 1, text: r.text, from: e.currentTarget }))] : []),
+  ];
+}
+
 function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   const env = useContext(Env);
-  const state = r.state;
-  const other = r.from && env.me && !r.from.endsWith(env.me) ? r.from : "";
-  const dim = state === "queued" || state === "sending" || state === "cancelled" || state === "lost";
-  const rewind = (!state || state === "sent") && !!r.uuid && !!env.rewind && env.canAct;
-  const fork = r.seq !== undefined && !!env.fork && env.canAct;
-  const note = !!state && !!ME_NOTE[state];
-  // сказано голосом — значок в строке пометок сообщения; перебил — на каких словах ответа
-  const mark = r.voice && <><IconMicrophone size={13} aria-label="Сказано голосом" />{r.voice.heard && <span>перебил на «…{r.voice.heard}»</span>}</>;
+  const { state, uuid } = r;
+  const from = personOf(r.from ?? ""), other = env.me && from !== env.me && from?.slice(1);
+  const note = state && ME_NOTE[state];
+  const button = (word: string, run?: (id: string) => void) => uuid && run && <button type="button" className="linkbtn" onClick={() => run(uuid)}>{word}</button>;
+  const acts = note ? [] : fromHere(env, r);
   return (
-    <div className={`me${dim ? " queued" : ""}${state === "cancelled" ? " gone" : ""}`} data-row={r.key} data-state={state}>
-      {other && <div className="me-from mono">{other.replace(/^.*~/, "")}</div>}
+    <div className={`me${note ? " queued" : ""}${state === "cancelled" ? " gone" : ""}`} data-row={r.key} data-state={state}>
+      {other && <div className="me-from mono">{other}</div>}
       <Long text={r.text} />
-      {r.files?.map((f, i) => <Attachment key={i} file={f} md={(t) => <Md text={t} />} />)}
-      {mark && !rewind && !fork && !note && <div className="me-note">{mark}</div>}
-      {(rewind || fork) && !note && (
+      <Attachments files={r.files} />
+      {(r.voice || note || acts.length > 0) && (
         <div className="me-note">
-          {mark}
-          {rewind && <button type="button" className="linkbtn byhover" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button>}
-          {fork && <button type="button" className="linkbtn byhover" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}>Форк отсюда</button>}
-        </div>
-      )}
-      {note && (
-        <div className="me-note">
-          {mark}{ME_NOTE[state]}{state === "lost" && r.why ? `: ${r.why}` : ""}
-          {state === "queued" && r.uuid && env.cancel && <button type="button" className="linkbtn" onClick={() => env.cancel!(r.uuid!)}>Отменить</button>}
-          {state === "lost" && r.uuid && env.resend && <button type="button" className="linkbtn" onClick={() => env.resend!(r.uuid!)}>Отправить ещё раз</button>}
-          {state === "lost" && r.uuid && env.drop && <button type="button" className="linkbtn" onClick={() => env.drop!(r.uuid!)}>Убрать</button>}
+          {/* сказано голосом — значок в строке пометок сообщения; перебил — на каких словах ответа */}
+          {r.voice && <><IconMicrophone size={13} aria-label="Сказано голосом" />{r.voice.heard && <span>перебил на «…{r.voice.heard}»</span>}</>}
+          {note}{state === "lost" && r.why ? `: ${r.why}` : ""}
+          {state === "queued" && button("Отменить", env.cancel)}
+          {state === "lost" && button("Отправить ещё раз", env.resend)}
+          {state === "lost" && button("Убрать", env.drop)}
+          {acts}
         </div>
       )}
     </div>
@@ -355,25 +354,24 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
 
 const VIA: Record<string, string> = { session: "сессия", service: "служба" };
 
-/** Сообщение от сессии флота или службы: разметкой; длинное свёрнуто и сворачивается обратно. */
-function Incoming({ r }: { r: Extract<Row, { k: "in" }> }) {
-  const env = useContext(Env);
+/** Текст входящего; длинный свёрнут и сворачивается обратно. */
+function Clamp({ text, children }: { text: string; children: ReactNode }) {
   const [whole, setWhole] = useState(false);
-  const long = r.text.length > LONG;
+  if (text.length <= LONG) return <div>{children}</div>;
+  return <><div className={whole ? undefined : "peer-clamp"}>{children}</div><button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "свернуть" : "показать всё"}</button></>;
+}
+
+/** Слова машины сессии и сообщение без вида — строкой с отправителем. */
+function Incoming({ r }: { r: Extract<Row, { k: "in" }> }) {
+  const env = useContext(Env), session = r.via === "session", acts = session ? fromHere(env, r) : [];
   return (
     <div className={`peer via-${r.via}`} data-row={r.key}>
       <Text size="xs" className="muted peer-from">
-        {r.via === "session" ? <Icon name="messages-square" size={13} /> : null}
-        <span><span className="mono">{r.from ? r.from : VIA[r.via]}</span>{r.from && r.via !== "session" ? ` · ${VIA[r.via]}` : ""}{r.at ? ` · ${r.at}` : ""}{r.state ? ` · ${QUEUE_NOTE[r.state]}` : ""}</span>
+        {session ? <Icon name="messages-square" size={13} /> : null}
+        <span><span className="mono">{r.from ? r.from : VIA[r.via]}</span>{r.from && !session ? ` · ${VIA[r.via]}` : ""}{r.at ? ` · ${r.at}` : ""}{r.state ? ` · ${QUEUE_NOTE[r.state]}` : ""}</span>
       </Text>
-      <div className={long && !whole ? "peer-clamp" : undefined}><Md text={r.text} /></div>
-      {long && <button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "свернуть" : "показать всё"}</button>}
-      {r.via === "session" && env.canAct && ((r.uuid && env.rewind) || (r.seq !== undefined && env.fork)) && (
-        <div className="me-note">
-          {r.uuid && env.rewind && <button type="button" className="linkbtn byhover" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button>}
-          {r.seq !== undefined && env.fork && <button type="button" className="linkbtn byhover" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}>Форк отсюда</button>}
-        </div>
-      )}
+      <Clamp text={r.text}><Md text={r.text} /></Clamp>
+      {acts.length > 0 && <div className="me-note">{acts}</div>}
     </div>
   );
 }
@@ -392,25 +390,20 @@ const PEER: Record<string, { word?: string; icon: string }> = {
  *  У вопроса дочери — чем на него ответила эта сессия. Длинный текст свёрнут. */
 function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
   const env = useContext(Env);
-  const [whole, setWhole] = useState(false);
   const look = PEER[r.kind ?? "message"] ?? PEER.message;
-  const name = r.from;
-  const long = r.text.length > LONG;
   // вопрос отвечен, если в этом разговоре есть вызов инструмента answer с его номером
   const answered = r.kind === "question" && r.ref ? Object.values(view.tools).find((t) => fleetTool(t.name) === "answer" && t.input?.ask === r.ref) : undefined;
   return (
-    <div className={`pcard pk-${r.kind ?? "message"}`} data-row={r.key} role="group" aria-label={`${look.word ?? "Сообщение"} от ${name}`}>
+    <div className={`pcard pk-${r.kind ?? "message"}`} data-row={r.key} role="group" aria-label={`${look.word ?? "Сообщение"} от ${r.from}`}>
       <div className="pcard-head">
         <Icon name={look.icon} size={15} />
         {look.word && <b>{look.word}</b>}
-        {r.via === "session" ? <a className="pcard-from mono" href={talkHref(r.from)}>{name}</a> : <span className="pcard-from mono">{name}</span>}
+        {r.via === "session" ? <a className="pcard-from mono" href={talkHref(r.from)}>{r.from}</a> : <span className="pcard-from mono">{r.from}</span>}
         {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
-        {r.via === "session" && r.uuid && env.rewind && env.canAct && <button type="button" className="pcard-act byhover" aria-label="Откатить сюда" title="Откатить сюда" onClick={() => env.rewind!(r.uuid!)}><IconRotate size={14} stroke={1.7} /></button>}
-        {r.via === "session" && r.seq !== undefined && env.fork && env.canAct && <button type="button" className="pcard-act byhover" aria-label="Форк отсюда" title="Форк отсюда" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}><IconGitFork size={14} stroke={1.7} /></button>}
+        {r.via === "session" && fromHere(env, r, true)}
       </div>
-      <div className={long && !whole ? "peer-clamp" : undefined}>{r.kind === "question" ? <div className="pcard-plain">{r.text}</div> : <Md text={r.text} />}</div>
-      {long && <button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "свернуть" : "показать всё"}</button>}
-      {r.files?.map((f, i) => <Attachment key={i} file={f} md={(t) => <Md text={t} />} />)}
+      <Clamp text={r.text}>{r.kind === "question" ? <div className="pcard-plain">{r.text}</div> : <Md text={r.text} />}</Clamp>
+      <Attachments files={r.files} />
       {answered && <div className="pcard-answer"><IconCheck size={13} /><span>отвечено: {String(answered.input?.answer ?? "")}</span></div>}
     </div>
   );
@@ -420,7 +413,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
   const env = useContext(Env);
   switch (r.k) {
     case "steps":
-      return <StepsRow title={r.title} rows={r.rows} view={view} />;
+      return <Fold icon={IconChecklist} title={r.title} body="steps-body"><Rows rows={r.rows} view={view} /></Fold>;
     case "me":
       return <Mine r={r} />;
     case "in":
@@ -451,9 +444,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
       // идущая задача стоит строкой в блоке «Идут сейчас» над полем ввода; в ленте — только законченная
       const t = view.tasks[r.id];
       return t?.end ? (
-        <div className="sysline"><IconRobot size={14} /><span>{t.desc}{t.summary ? ` — ${t.summary}` : ""}{t.steps ? ` · ${t.steps} ${plural(t.steps, "шаг", "шага", "шагов")}` : ""}</span>
-          {!t.end && env.canAct && <button type="button" className="linkbtn" onClick={() => env.act?.("taskStop", [t.id])}>Стоп</button>}
-        </div>
+        <div className="sysline"><IconRobot size={14} /><span>{t.desc}{t.summary ? ` — ${t.summary}` : ""}{t.steps ? ` · ${nSteps(t.steps)}` : ""}</span></div>
       ) : null;
     }
     case "ban":
@@ -467,31 +458,9 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
     case "res":
       return <div className="turn-end">{r.bits.join(" · ")}</div>;
     case "sum":
-      return <Summary stats={r.stats} text={r.text} />;
+      return <Fold icon={IconArchive} title={r.stats}><Md text={r.text} /></Fold>;
   }
 });
-
-/** Сжатие контекста: строка с числами, сводка раскрывается. */
-function Summary({ stats, text }: { stats: string; text: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div>
-      <button type="button" className="sysline think" aria-expanded={open} onClick={() => setOpen((o) => !o)}><IconArchive size={14} /><span>{stats}</span></button>
-      {open && <div className="think-body"><Md text={text} /></div>}
-    </div>
-  );
-}
-
-/** Шаги хода в режиме «Фокус»: одной строкой, раскрываются. */
-function StepsRow({ title, rows, view }: { title: string; rows: Row[]; view: View }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div>
-      <button type="button" className="sysline think" aria-expanded={open} onClick={() => setOpen((o) => !o)}><IconChecklist size={14} /><span className="trunc">{title}</span></button>
-      {open && <div className="steps-body"><Rows rows={rows} view={view} /></div>}
-    </div>
-  );
-}
 
 export function Rows({ rows, view }: { rows: Item[]; view: View }) {
   return <>{rows.map((r) => <RowView key={r.key} r={r} view={view} />)}</>;

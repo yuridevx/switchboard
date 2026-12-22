@@ -22,7 +22,7 @@ import { getLocal, setLocal } from "../lib/local.ts";
 import { deviceLabel, keyBytes, myPushDevices, pushState, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "../lib/push.ts";
 import { byDay, dayWord, leftWord, limitName, resetWord } from "../lib/time.ts";
 import { SAY, sayWord } from "../lib/words.ts";
-import { BUILTIN, dropTarget, groupsOf, matches, reorder, rowsOf, shift } from "../lib/work.ts";
+import { BUILTIN, dropTarget, groupsOf, matches, reorder, rowsOf } from "../lib/work.ts";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { backUrl, consentOf } from "../shell/Consent.tsx";
 import { gateOf, stopOf } from "../shell/Gate.tsx";
@@ -36,7 +36,7 @@ import { checkWord, raiseInput, stepsOf } from "./archive/Raise.tsx";
 import { keyInput, parsePairs, pairsText } from "./fleet/Accounts.tsx";
 import { pieceMatches, summary, VIEW_TABS } from "./fleet/Profiles.tsx";
 import { type Keeper, rollState } from "../lib/roll.ts";
-import { ledgerMatches, mergeLedger } from "./Observe.tsx";
+import { ledgerMatches } from "./Observe.tsx";
 import { Alerts } from "./settings/Alerts.tsx";
 import { pricesOfRows, rowsOfPrices } from "./settings/Fleetwide.tsx";
 import { InviteLink, linkOf, qrSvg } from "./settings/Invite.tsx";
@@ -236,7 +236,7 @@ describe("уведомления", () => {
     expect(subscribe).not.toHaveBeenCalled();
   });
   it("подписки этого устройства — те, что записаны его пропуском", () => {
-    const d = (id: string, kind: "webpush" | "telegram", kid?: string) => ({ id, kind, person: "~a@b.c", at: 0, ...(kid ? { kid } : {}) });
+    const d = (id: string, kind: "webpush" | "telegram", kid?: string) => ({ id, kind, at: 0, ...(kid ? { kid } : {}) });
     expect(myPushDevices([d("1", "webpush", "k1"), d("2", "webpush", "k2"), d("3", "telegram", "k1")], "k1").map((x) => x.id)).toEqual(["1"]);
     expect(myPushDevices([d("1", "webpush")], "")).toEqual([]);
   });
@@ -377,11 +377,9 @@ describe("«Работа»", () => {
     const loose = { ...p, sessions: { ...p.sessions, "z@laptop": { ...p.sessions["docs@laptop"], callsign: "z@laptop", spec: { ...p.sessions["docs@laptop"].spec, project: undefined } } } };
     expect(groupsOf(rowsOf(loose, all, [], []), [], names).at(-1)!.name).toBe("Без проекта");
   });
-  it("перестановка: перед строкой, в конец, на шаг", () => {
+  it("перестановка: перед строкой, в конец", () => {
     expect(reorder(["a", "b", "c"], "c", "a")).toEqual(["c", "a", "b"]);
     expect(reorder(["a", "b", "c"], "a", null)).toEqual(["b", "c", "a"]);
-    expect(shift(["a", "b", "c"], "b", -1)).toEqual(["b", "a", "c"]);
-    expect(shift(["a", "b", "c"], "c", 1)).toEqual(["a", "b", "c"]);
   });
   it("куда упала строка: над строкой под указателем, в конец группы, в чужую группу", () => {
     const rows = [{ id: "a", group: "site", top: 40, bottom: 80 }, { id: "b", group: "site", top: 80, bottom: 120 }, { id: "c", group: "infra", top: 160, bottom: 200 }];
@@ -663,17 +661,12 @@ describe("настройки", () => {
 });
 
 describe("наблюдение и журнал", () => {
-  it("журнал флота: новые подтягиваются по after, повторы не дублируются; поиск по тексту, событию и машине", async () => {
-    const api = ask(quiet());
-    const first = (await api.call(ledgerRead, { limit: 5 })).events;
-    expect(first.length).toBe(5);
-    await api.transport.call({ type: "builds.deploy", id: "d", build: 411 });
-    const fresh = (await api.call(ledgerRead, { after: first[0].at - 1 })).events;
-    const merged = mergeLedger(first, fresh);
-    expect(merged.length).toBe(new Set(merged.map((e) => e.id)).size);
-    expect(merged[0].text).toMatch(/Сборка 411 назначена/);
-    expect(merged.filter((e) => ledgerMatches(e, "base2")).every((e) => e.machine === "base2" || /base2/.test(e.text ?? ""))).toBe(true);
-    expect(ledgerMatches(first[0], "такого-нет")).toBe(false);
+  it("журнал флота: поиск по тексту, событию и машине", async () => {
+    const { events } = await ask(quiet()).call(ledgerRead, {});
+    const found = events.filter((e) => ledgerMatches(e, "base2"));
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.every((e) => e.machine === "base2" || /base2/.test(e.text ?? ""))).toBe(true);
+    expect(ledgerMatches(events[0], "такого-нет")).toBe(false);
   });
   it("по дням: «Сегодня», «Вчера», дальше — датой; порядок внутри дня сохраняется", () => {
     const now = new Date(2026, 10, 10, 12).getTime(), h = 3_600_000;
@@ -916,7 +909,7 @@ describe("экраны в отрисовке", () => {
     expect(getLocal<string[]>("work.closed", [])).toEqual(["site"]);
     expect(document.querySelectorAll(".grp .lamps .lamp").length).toBeGreaterThan(0);
     setLocal("work.filter", "all");
-    setLocal("work.closed", []);
+    setLocal("work.closed", ["+site/~free"]);
     await waitFor(() => expect(list().getByText("Новый первый экран")).toBeTruthy());
     // чужая сессия подписана владельцем
     expect(screen.getAllByText("anya@example.com").length).toBeGreaterThan(0);

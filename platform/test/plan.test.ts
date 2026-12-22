@@ -73,6 +73,24 @@ describe("приглашения и пропуска", () => {
     expect(await ask(t.fleet, t.anya, { type: "invite", addr: "@anya-pc" })).toMatchObject({ ok: true });
   });
 
+  // чьё: живой случай 22 дек. 2026 — машину убрали, и переписку её сессий больше не открывал никто, даже админ
+  it("машину убрали: в списке её нет, а до её прошлого достают те же люди; её имя чужому не отдаётся, владельцу — отдаётся", async () => {
+    const t = await trio();
+    const reach = async (key: string) => { const who = await api.who(key); if ("error" in who) throw new Error(who.error); return who.machines; };
+    const before = { yuri: await reach(t.yuri), anya: await reach(t.anya), oleg: await reach(t.oleg) };
+    expect(before.anya).toContain("anya-pc");
+    expect(before.oleg).not.toContain("anya-pc");
+    expect(await ask(t.fleet, t.anya, { type: "revoke", kid: t.apc.split(":")[1]! })).toMatchObject({ ok: true });
+    for (const key of [t.yuri, t.anya]) expect(names((await ask(t.fleet, key, { type: "fleet.list" })).result as Frame)).not.toContain("anya-pc");
+    expect((await api.machines(t.fleet)).map((m) => m.name)).not.toContain("anya-pc");
+    expect(await api.owners(t.fleet)).toMatchObject({ "anya-pc": ANYA, laptop: YURI });
+    for (const who of ["yuri", "anya", "oleg"] as const) expect((await reach(t[who])).sort()).toEqual(before[who].sort());
+    expect(await ask(t.fleet, t.oleg, { type: "invite", addr: "@anya-pc" })).toMatchObject({ ok: false, error: "name_taken" });
+    await pass(t.fleet, t.anya, "@anya-pc");
+    expect(names((await ask(t.fleet, t.anya, { type: "fleet.list" })).result as Frame)).toContain("anya-pc");
+    expect((await reach(t.anya)).sort()).toEqual(before.anya.sort());
+  });
+
   // устав: «система ловит» — отказ словом
   it("отзыв пропуска, которого нет, — not_found", async () => {
     const fleet = newFleet(), yuri = await boot(fleet);

@@ -1,5 +1,5 @@
 /// <reference types="node" />
-// «Работа» на большом проекте мока: папки неймспейсов сворачиваются и раскрываются, плюс у папки, поиск в шапке списка.
+// «Работа» на большом проекте мока: свободные — под «Свободны», папками неймспейсов: сворачиваются и раскрываются, плюс у папки; поиск в шапке списка.
 // чьё: дизайн «неймспейсы, поиск и переходы между сессиями» (слово владельца 10 дек.: «делай и в прод»).
 import { prefsSet } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
@@ -34,6 +34,8 @@ const rows = (project = "farm") => [...list().querySelectorAll(`[data-drop-group
 const found = () => [...list().querySelectorAll("[data-call]")].map((x) => x.getAttribute("data-call")!);
 const folder = (word: string) => [...list().querySelectorAll<HTMLElement>('[data-drop-group="farm"] .grp.sp')].find((g) => g.querySelector(".grp-name .mono")?.textContent === word)!;
 const folders = () => [...list().querySelectorAll('[data-drop-group="farm"] .grp.sp .grp-name .mono')].map((x) => x.textContent);
+/** «Свободны» и все папки раскрыты: сами они свёрнуты, раскрытое человеком устройство помнит с плюсом. */
+const FOLDERS = ["cdesign", "cto", "delo", "duty", "job", "judge", "own", "tester"], OPEN = ["+farm/~free", ...[...FOLDERS, "judge-boss"].map((w) => `+farm/poe2-${w}`)];
 const at = () => screen.getByTestId("at").textContent;
 // поле и кнопки шапки — по подписи в самой шапке: поиск по подписи через всю разметку сотни строк стоит десятых секунды на вызов
 const field = () => list()?.querySelector<HTMLInputElement>('.pane-head input[aria-label="Поиск сессии"]') ?? null;
@@ -45,18 +47,21 @@ beforeEach(async () => {
     link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), done()) });
   }));
   localStorage.clear();
-  for (const [k, v] of [["work.filter", "all"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true], ["work.spaces", true]] as const) setLocal(k, v as never);
+  for (const [k, v] of [["work.filter", "all"], ["work.view", "list"], ["work.closed", OPEN], ["work.group", "project"], ["work.nested", true], ["work.spaces", true]] as const) setLocal(k, v as never);
 });
 afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
 
 describe("«Работа»: неймспейсы-папки", () => {
-  it("проект POE2: 9 папок по алфавиту, подпапки — перед строками папки, позывной в строке — без общего слова проекта", async () => {
+  it("проект POE2: занятые — над складкой, свободные — 8 папок по алфавиту, подпапки — перед строками папки, позывной в строке — без общего слова проекта", async () => {
     work();
     await waitFor(() => expect(folder("judge")).toBeTruthy());
-    expect(folders().filter((w) => !["boss", "path", "town", "perf"].includes(w))).toEqual(["cdesign", "cto", "delo", "duty", "job", "judge", "op", "own", "tester"]);
-    const all = rows();
-    // подпапка path стоит перед своими строками judge; одиночки — после всех папок
-    expect(all.indexOf("poe2-judge-path-neon@server")).toBeLessThan(all.indexOf("poe2-judge-crowd@server"));
+    expect(folders()).toEqual(["cdesign", "cto", "delo", "duty", "job", "judge", "boss", "own", "tester"]);
+    const all = rows(), state = (c: string) => useFleet.getState().sessions[c].state;
+    // над складкой — все, у кого идёт ход, и никого из свободных
+    const above = all.slice(0, all.findIndex((c) => state(c) === "idle"));
+    expect(above.length).toBe(Object.values(useFleet.getState().sessions).filter((s) => s.spec.project === "farm" && s.state !== "idle").length);
+    // подпапка boss стоит перед своими строками judge; одиночки — после всех папок
+    expect(all.indexOf("poe2-judge-boss-neon@server")).toBeLessThan(all.indexOf("poe2-judge-crowd@server"));
     expect(all.indexOf("poe2-arch@server")).toBeGreaterThan(all.indexOf("poe2-tester@server"));
     expect(list().querySelector('[data-call="poe2-judge-crowd@server"] .sub .mono')!.textContent).toBe("judge-crowd@server");
     // значок семейства модели — в строке, из записи сессии
@@ -64,49 +69,40 @@ describe("«Работа»: неймспейсы-папки", () => {
     expect(list().querySelector('[data-call="poe2-judge-crowd@server"] .modelmark')!.getAttribute("data-family")).toBe("Opus");
   });
 
-  it("папка сворачивается в одну строку с числом сессий и раскрывается; что свёрнуто, помнит устройство", async () => {
+  it("папка сворачивается в одну строку с числом сессий и раскрывается; что раскрыто, помнит устройство", async () => {
     work();
     await waitFor(() => expect(folder("judge")).toBeTruthy());
     const was = rows().length;
-    expect(folder("judge").querySelector(".n")!.textContent).toBe("10");
+    expect(folder("judge").querySelector(".n")!.textContent).toBe("8");
     fireEvent.click(folder("judge").querySelector(".grp-name")!);
-    await waitFor(() => expect(rows().length).toBe(was - 10));
-    // свёрнутая папка прячет и свои подпапки, и светит занятыми
-    expect(folders()).not.toContain("path");
-    expect(folder("judge").querySelector(".lamps")).toBeTruthy();
-    expect(getLocal<string[]>("work.closed", [])).toEqual(["farm/poe2-judge"]);
+    await waitFor(() => expect(rows().length).toBe(was - 8));
+    // свёрнутая папка прячет и свои подпапки
+    expect(folders()).not.toContain("boss");
+    expect(getLocal<string[]>("work.closed", [])).toEqual(OPEN.filter((x) => x !== "+farm/poe2-judge"));
     fireEvent.click(folder("judge").querySelector(".grp-name")!);
     await waitFor(() => expect(rows().length).toBe(was));
-    expect(getLocal<string[]>("work.closed", [])).toEqual([]);
+    expect(getLocal<string[]>("work.closed", [])).toContain("+farm/poe2-judge");
   });
 
-  it("все папки свёрнуты: 51 корневая строка проекта → 9 папок и 5 одиночных строк", async () => {
-    setLocal("work.closed", ["cdesign", "cto", "delo", "duty", "job", "judge", "op", "own", "tester"].map((w) => `farm/poe2-${w}`) as never);
+  it("сами папки закрыты: под раскрытыми «Свободны» — 8 папок и 5 одиночных строк", async () => {
+    setLocal("work.closed", ["+farm/~free"] as never);
     work();
-    await waitFor(() => expect(folders()).toHaveLength(9));
-    expect(rows().sort()).toEqual(["poe2-arch@server", "poe2-chat-tokens@server", "poe2-critic@server", "poe2-done-check@server", "poe2-fight-ctl@server"]);
+    await waitFor(() => expect(folders()).toEqual(FOLDERS));
+    const free = rows().filter((c) => useFleet.getState().sessions[c].state === "idle");
+    expect(free.sort()).toEqual(["poe2-arch@server", "poe2-chat-tokens@server", "poe2-critic@server", "poe2-done-check@server", "poe2-op-2@server"]);
   });
 
-  it("свёрнутая папка считает и светит тем же, что раскрытая: дочерние, свёрнутые в родителя, в счёте", async () => {
-    // источник: дизайн, секция «Неймспейсы — папки из слов позывного» — свёрнутая группа: слово, число сессий и лампы тех, кто работает или ждёт
-    // duty-2 — дочь duty: свёрнута в неё и работает
-    const ss = useFleet.getState().sessions, lead = ss["poe2-duty@server"], wing = ss["poe2-duty-2@server"];
-    useFleet.setState({ sessions: { ...ss, [wing.callsign]: { ...wing, spec: { ...wing.spec, parent: lead.callsign }, state: "busy" } } });
+  it("свёрнутая папка считает то же, что раскрытая: дочерние, свёрнутые в родителя, в счёте", async () => {
+    // источник: дизайн, секция «Неймспейсы — папки из слов позывного»: в папке cto у строки cto-chat двое дочерних
     work();
-    await waitFor(() => expect(folder("duty")).toBeTruthy());
-    fireEvent.click(screen.getByLabelText("Свернуть дочерние: poe2-duty@server"));
-    await waitFor(() => expect(rows()).not.toContain("poe2-duty-2@server"));
-    expect(folder("duty").querySelector(".n")!.textContent).toBe("3");
-    // в папке cto у строки cto-chat двое дочерних: свёрнутые в неё, они остаются в счёте папки
+    await waitFor(() => expect(folder("cto")).toBeTruthy());
     expect(folder("cto").querySelector(".n")!.textContent).toBe("4");
     fireEvent.click(screen.getByLabelText("Свернуть дочерние: poe2-cto-chat@server"));
     await waitFor(() => expect(rows()).not.toContain("poe2-chat-chewbacca@server"));
     expect(folder("cto").querySelector(".n")!.textContent).toBe("4");
-    // свёрнутая папка duty светит работающей дочерью
-    fireEvent.click(folder("duty").querySelector(".grp-name")!);
-    await waitFor(() => expect(rows()).not.toContain("poe2-duty@server"));
-    expect(folder("duty").querySelector(".n")!.textContent).toBe("3");
-    expect(folder("duty").querySelectorAll(".lamps > *")).toHaveLength(1);
+    fireEvent.click(folder("cto").querySelector(".grp-name")!);
+    await waitFor(() => expect(rows()).not.toContain("poe2-cto-chat@server"));
+    expect(folder("cto").querySelector(".n")!.textContent).toBe("4");
   });
 
   it("закреплённая строка с другим началом позывного показывает позывной целиком; общее начало остальных срезано", async () => {
@@ -144,7 +140,7 @@ describe("«Работа»: поиск в шапке списка", () => {
 
   it("«/» ставит поле на место заголовка; запрос ищет в названии и позывном мимо фильтра «Мои» и свёрнутого, одним списком", async () => {
     setLocal("work.filter", "mine" as never);
-    setLocal("work.closed", ["farm", "farm/poe2-judge"] as never);
+    setLocal("work.closed", ["farm"] as never);
     work();
     await waitFor(() => expect(list().querySelector("h1")?.textContent).toBe("Работа"));
     expect(rows()).toEqual([]);

@@ -34,18 +34,16 @@ export const WEEK = 7 * DAY;
  *  в модели цикла 24 и 36 часов дают ту же работу, 48 — хуже. Такой длины первое окно 10x после шага. */
 export const BURN = 36 * HOUR;
 
-/** То же число следующего месяца, тот же час (UTC); числа нет — последний день месяца. Столько оплачивает один платёж. */
-export function addMonth(t: number): number {
-  const d = new Date(t), y = d.getUTCFullYear(), m = d.getUTCMonth() + 1;
+/** То же число соседнего месяца, тот же час (UTC); числа нет — последний день месяца. */
+function shift(t: number, by: 1 | -1): number {
+  const d = new Date(t), y = d.getUTCFullYear(), m = d.getUTCMonth() + by;
   const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
   return Date.UTC(y, m, Math.min(d.getUTCDate(), last), d.getUTCHours(), d.getUTCMinutes());
 }
-/** Обратная к addMonth: то же число прошлого месяца, тот же час; числа нет — последний день месяца. Начало периода, оплаченного до t. */
-export function subMonth(t: number): number {
-  const d = new Date(t), y = d.getUTCFullYear(), m = d.getUTCMonth() - 1;
-  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  return Date.UTC(y, m, Math.min(d.getUTCDate(), last), d.getUTCHours(), d.getUTCMinutes());
-}
+/** До какого часа оплачивает один платёж, сделанный в час t. */
+export const addMonth = (t: number): number => shift(t, 1);
+/** Обратная к addMonth: начало периода, оплаченного до t. */
+export const subMonth = (t: number): number => shift(t, -1);
 /** Первый сброс недели строго после t: сбросы идут от названного часа шагом в неделю. */
 const nextReset = (resets: number, t: number): number => resets + (Math.floor((t - resets) / WEEK) + 1) * WEEK;
 /** Отрезок, разложенный на недели лимита: границы — сбросы и края отрезка. tier — окна фазы 5x. */
@@ -113,6 +111,11 @@ function planOf(a: Resource, from: number, to: number, now: number, subs: Sub[] 
   return { account: a.name, kind: a.kind, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(a.sub ? { bill: { account: a.name, ...bill } } : {}), ...(subs.length ? { bills: subs.map(({ at: _at, ...b }) => ({ account: a.name, ...b })) } : {}), ...(pays.length ? { pays } : {}) };
 }
 
+/** Строка о плане — в журнал аккаунтов. Сбой истории записи плана не мешает: причина — в журнале службы. */
+const story = (c: Pick<Ctx, "env" | "fetch" | "log">, fleet: string, account: string, text: string, data: Record<string, unknown>): Promise<void> =>
+  line(c.env, c.fetch, fleet, { file: NAME, msg: "account.use", account, kind: "plan", text: `${resourceLabel(account)}: ${text}`, data })
+    .catch((e: unknown) => c.log.warn("строка истории о плане не записалась", { module: NAME, account, ...errFields(e) }));
+
 /** Запись подписки ресурса — из счёта или руками. Старшинство одно: действует запись с более поздним началом периода, при равном — записанная
  *  позже; запись с началом раньше действующей — отказ. У Claude тариф 5x или 10x идёт в ресурс, а запись, чей период ещё идёт, называет «оплачено до»,
  *  если срока нет или он раньше конца периода: срок двигает следующий платёж или счёт.
@@ -129,8 +132,7 @@ async function record(ctx: Ctx, a: Resource, rec: Omit<Sub, "at" | "by">): Promi
   const paid = end > sub.at && (a.paid === undefined || a.paid < end) ? end : undefined;
   if (paid) await setPaid(ctx.env, ctx.fleet, w, a.name, paid);
   const what = rec.invoice ? `счёт ${rec.invoice}` : "границы подписки";
-  await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: a.name, kind: "plan", text: `${resourceLabel(a.name)}: ${what} · ${rec.start} — ${rec.end} · ${rec.tier} · ${rec.amount} ${rec.currency} · ${ctx.who.addr}`, data: { by: ctx.who.addr, ...(rec.invoice ? { invoice: rec.invoice } : {}), start: rec.start, end: rec.end, ...(paid ? { paid } : {}) } })
-    .catch((e: unknown) => ctx.log.warn("строка истории о записи подписки не записалась", { module: NAME, account: a.name, ...errFields(e) }));
+  await story(ctx, ctx.fleet, a.name, `${what} · ${rec.start} — ${rec.end} · ${rec.tier} · ${rec.amount} ${rec.currency} · ${ctx.who.addr}`, { by: ctx.who.addr, ...(rec.invoice ? { invoice: rec.invoice } : {}), start: rec.start, end: rec.end, ...(paid ? { paid } : {}) });
   await remind(ctx.env, ctx.fleet);
   const { at: _at, ...bill } = sub;
   const now = paid ?? a.paid;
@@ -163,8 +165,7 @@ on(NAME, async (env, fleet, input, w) => {
     const reset = utcWord(s.tier === "10x" ? s.at + BURN : nextReset(leadOf(a)!, s.at));
     const text = `${s.tier === "5x" ? "купить 5x" : "повысить до 10x"}, кенсел сразу · сброс недели ${reset}`;
     const sent = await Promise.all(admins.map((to) => sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to, title: resourceLabel(a.name), text, kind: "alert", subject: a.name, force: true })));
-    await line(env, w.fetch, fleet, { file: NAME, msg: "account.use", account: a.name, kind: "plan", text: `${resourceLabel(a.name)}: шаг плана — ${text} · уведомление: ${admins.join(", ")}`, data: { at: s.at, tier: s.tier, devices: sent.reduce((n, x) => n + x.devices.length, 0) } })
-      .catch((e: unknown) => w.log.warn("строка истории о шаге плана не записалась", { module: NAME, account: a.name, ...errFields(e) }));
+    await story({ env, fetch: w.fetch, log: w.log }, fleet, a.name, `шаг плана — ${text} · уведомление: ${admins.join(", ")}`, { at: s.at, tier: s.tier, devices: sent.reduce((n, x) => n + x.devices.length, 0) });
   }
 });
 
@@ -199,8 +200,7 @@ export const strategy: Module = {
       await addPay(ctx.env, ctx.fleet, i.account, { at: i.since!, tier: bought.data });
       await setTier(ctx.env, ctx.fleet, ctx, i.account, bought.data);
       await setPaid(ctx.env, ctx.fleet, ctx, i.account, paid);
-      await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: i.account, kind: "plan", text: `${resourceLabel(i.account)}: ${bought.data} · оплачено до ${utcWord(paid)} · ${ctx.who.addr}`, data: { by: ctx.who.addr, paid, tier: bought.data } })
-        .catch((e: unknown) => ctx.log.warn("строка истории о плане не записалась", { module: NAME, account: i.account, ...errFields(e) }));
+      await story(ctx, ctx.fleet, i.account, `${bought.data} · оплачено до ${utcWord(paid)} · ${ctx.who.addr}`, { by: ctx.who.addr, paid, tier: bought.data });
       await remind(ctx.env, ctx.fleet);
       return {};
     }),

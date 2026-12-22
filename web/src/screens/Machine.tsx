@@ -6,7 +6,7 @@ import { Page } from "../shell/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { partWord, personWord, SessionLine, useCall } from "../common.tsx";
+import { personWord, SessionLine, useCall } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { HostNow, HostSeries } from "../lib/metrics.tsx";
 import { dueOf, filesOf, rollState } from "../lib/roll.ts";
@@ -14,7 +14,7 @@ import { ago, day, hhmm, nSessions } from "../lib/time.ts";
 import { byUrgency, machineOfCall, useFleet } from "../store/fleet.ts";
 import { Fire } from "./archive/Fire.tsx";
 import { fireCount, HOST_WORD, KIND_WORD } from "./fleet/Machines.tsx";
-import { journalWord } from "../lib/journal.ts";
+import { JournalLines } from "../lib/JournalLines.tsx";
 
 export function Machine() {
   const { name = "" } = useParams();
@@ -84,11 +84,7 @@ export function Machine() {
           {m.online && !scripts && (
             <div className="card" style={{ gridColumn: "1 / -1" }}>
               <Group justify="space-between"><Text fw={600}>Журнал машины</Text><Button size="compact-xs" variant="subtle" onClick={() => go(`/observe/machine?m=${m.name}`)}>Весь журнал</Button></Group>
-              <div>
-                {(journal.data?.lines ?? []).map((l, i) => (
-                  <Text key={i} size="xs" className="mono" c={l.level === "error" ? "red" : l.level === "warn" ? "orange" : undefined} style={{ overflowWrap: "anywhere", padding: "2px 0" }}>{hhmm(l.t)} {partWord(l.part)} · {journalWord(l)}</Text>
-                ))}
-              </div>
+              <JournalLines lines={journal.data?.lines ?? []} />
             </div>
           )}
           {!m.online && !scripts && <div className="card off"><Badge color="red" w="fit-content">нет связи</Badge><Text size="sm">Журнал машины и управление её сессиями вернутся вместе со связью. Разговоры сессий есть в архиве до последней сохранённой точки.</Text><Button size="xs" variant="default" w="fit-content" onClick={() => go("/archive")}>Открыть архив</Button></div>}

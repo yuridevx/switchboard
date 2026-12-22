@@ -43,8 +43,9 @@ function serve(x: Stand, window?: number): void {
   x.services.handlers["keys.list"] = () => ({ keys: [
     { name: A, protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } },
     { name: G1, protocol: "gemini", at: 1, tail: "tail" },
+    { name: "chatgpt/c1@example.com", protocol: "chatgpt", at: 1, tail: "tail" },
   ] });
-  x.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: window ?? 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: OPUS, window: 1_000_000 }] });
+  x.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "chatgpt" ? [{ id: "gpt-5.5", window: 258_400 }] : f.name === "gemini" ? [{ id: NEON, window: window ?? 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: OPUS, window: 1_000_000 }] });
 }
 
 /** Подмена Host: новый Host того же набора у тех же держателей. Без when — штатная: прежний остановлен, папка та же. С when — обрыв,
@@ -523,6 +524,40 @@ describe("эталон 27 «Открытие досылает очередь»: 
     expect(text.indexOf("[ты] На машине: ответ")).toBeGreaterThan(text.indexOf("[ты] Запомнил ГРАНАТ"));
     expect(marksOf("t-old")).toMatchObject([{ seq: 9, way: "history", harness: "agy", was: "claude" }]);
     expect(s.rec.talk).toBe("t-old");
+  });
+});
+
+// чьё: факт дев-флота 22 дек. — очистка сразу после смены отвечала «готово», а со следующим сообщением модель получала весь прежний разговор:
+// у Gemini 2 из 2, у GPT 2 из 2
+describe("очистка сразу после смены: прошлое, которое ждёт первого сообщения, уходит с ней", () => {
+  const GPT = { key: "chatgpt", model: "gpt-5.5" };
+  /** Всё, что новая модель получила вводом. */
+  const heard: Record<string, () => string> = {
+    gemini: () => JSON.stringify(st!.agy(CS).prompts.map((p) => p.prompt)),
+    chatgpt: () => JSON.stringify(st!.codex(CS).turns.map((t) => t.input)),
+    claude: () => JSON.stringify(st!.proc(CS).inputs.map((i) => i.message.content)),
+  };
+  it.each([
+    ["Claude Code → Antigravity", CLAUDE, GEMINI],
+    ["Claude Code → Codex", CLAUDE, GPT],
+    ["Antigravity → Claude Code", GEMINI, CLAUDE],
+  ] as const)("%s: модель получает только новое сообщение, пришедшее и до конца очистки", async (_way, from, to) => {
+    await fleet();
+    const { s } = await st!.open("site", from);
+    if (from === CLAUDE) await claudeTurn("Слово: ГРАНАТ", "Запомнила");
+    else {
+      await toldAgy("Слово: ГРАНАТ", 1);
+      st!.agy(CS).say("Запомнила");
+      st!.agy(CS).end();
+      await until(() => s.state === "idle" && recordsOf(s.rec.talk).at(-1)?.kind === "end", "ход кончен");
+    }
+    expect((await st!.request("session.update", { to: CS, patch: to }, PULT)).ok).toBe(true);
+    await until(() => s.state === "idle" && marksOf(s.rec.talk).length === 1, "смена");
+    // очистку и следующее сообщение просят подряд: харнес ещё очищает
+    expect((await st!.request("session.rewind", { to: CS }, PULT)).ok).toBe(true);
+    expect((await st!.request("message", { to: CS, text: "Какое слово?" }, PULT)).ok).toBe(true);
+    await until(() => heard[to.key]!().includes("Какое слово?"), "сообщение у новой модели");
+    expect(heard[to.key]!()).not.toContain("ГРАНАТ");
   });
 });
 

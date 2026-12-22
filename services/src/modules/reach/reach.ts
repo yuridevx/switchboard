@@ -16,8 +16,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS codes (code TEXT PRIMARY KEY, person TEXT, kid TEXT, at INTEGER)",
   // бот флота: одна строка
   "CREATE TABLE IF NOT EXISTS bot (one INTEGER PRIMARY KEY CHECK (one = 1), token TEXT NOT NULL, name TEXT NOT NULL)",
-  // чат: кто его привязал (номер человека в Telegram) и группа ли это с темами
-  "CREATE TABLE IF NOT EXISTS tg (chat INTEGER PRIMARY KEY, author INTEGER, forum INTEGER)",
+  // чат: кто его привязал (номер человека в Telegram)
+  "CREATE TABLE IF NOT EXISTS tg (chat INTEGER PRIMARY KEY, author INTEGER)",
   // сообщения бота о сессиях: ответ на такое сообщение и кнопка под ним идут этой сессии
   "CREATE TABLE IF NOT EXISTS sent (chat INTEGER, msg INTEGER, callsign TEXT, at INTEGER, PRIMARY KEY (chat, msg))",
 ];
@@ -66,13 +66,17 @@ export interface Sender {
 /** Сколько подписка считается только что записанной: вшестеро дольше самого долгого замеренного ожидания службы пушей. */
 const YOUNG_MS = 60_000;
 
-/** Один пуш одной подписке. Служба ответила «подписки нет» — устройство убирается, если подписка не только что записана. */
-/** Убрать мёртвые устройства — служба пушей или Telegram назвали подписку снятой, пропуск отозван: страницам «изменилось». */
-async function gone(c: Sender, ids: string[]): Promise<void> {
-  await db(c.env, c.fleet).batch(ids.map((id) => ["DELETE FROM devices WHERE id = ?", id]));
+/** Убрать устройства со всем, что записано о чате: человек попросил, служба пушей или Telegram назвали подписку снятой, пропуск отозван.
+ *  Страницам — «изменилось». */
+async function gone(c: Pick<Sender, "env" | "fleet" | "platform">, devices: Device[]): Promise<void> {
+  await db(c.env, c.fleet).batch(devices.flatMap((x): [string, string | number][] => [
+    ["DELETE FROM devices WHERE id = ?", x.id],
+    ...(x.chat == null ? [] : ["tg", "threads", "sent"].map((t): [string, number] => [`DELETE FROM ${t} WHERE chat = ?`, x.chat!])),
+  ]));
   await changed(c, NAME);
 }
 
+/** Один пуш одной подписке. Служба ответила «подписки нет» — устройство убирается, если подписка не только что записана. */
 async function push(c: Sender, d: Device, plain: Uint8Array): Promise<boolean> {
   const jwk = JSON.parse(c.env.VAPID_PRIVATE!) as JsonWebKey;
   const body = await encrypt(plain, unb64u(d.p256dh!), unb64u(d.auth!));
@@ -90,7 +94,7 @@ async function push(c: Sender, d: Device, plain: Uint8Array): Promise<boolean> {
   if (status >= 200 && status < 300) return true;
   // «подписки нет» только что записанной подписке — не снятие: служба пушей узнаёт новую подписку не сразу
   // (замер 3 дек.: 410 в первые секунды у 5 подписок из 17, та же подписка принята через 2–10 с)
-  if ((status === 404 || status === 410) && Date.now() - d.at >= YOUNG_MS) await gone(c, [d.id]);
+  if ((status === 404 || status === 410) && Date.now() - d.at >= YOUNG_MS) await gone(c, [d]);
   c.log.warn("пуш не принят", { device: d.id, status, host: new URL(d.endpoint!).host, why: said });
   return false;
 }
@@ -148,7 +152,7 @@ async function tell(c: Sender, token: string, d: Device, n: Note, again = true):
     await store.run("DELETE FROM threads WHERE chat = ? AND callsign = ?", d.chat, n.callsign);
     if (again) return tell(c, token, d, n, false);
   }
-  if (a.error_code === 403) await gone(c, [d.id]);
+  if (a.error_code === 403) await gone(c, [d]);
   c.log.warn("Telegram не принял сообщение", { device: d.id, why: a.description });
   return false;
 }
@@ -271,7 +275,7 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
       }
       await d.batch([
         ["INSERT OR REPLACE INTO devices (id, kind, person, label, at, kid, chat) VALUES (?, 'telegram', ?, ?, ?, ?, ?)", `tg${chat}`, row.person, isPrivate(chat) ? "Telegram" : "Telegram · группа", Date.now(), row.kid, chat],
-        ["INSERT OR REPLACE INTO tg (chat, author, forum) VALUES (?, ?, ?)", chat, m.from?.id ?? 0, m.chat.is_forum ? 1 : 0],
+        ["INSERT OR REPLACE INTO tg (chat, author) VALUES (?, ?)", chat, m.from?.id ?? 0],
         ["DELETE FROM codes WHERE code = ?", code[0]],
       ]);
       await changed({ platform, fleet }, NAME);
@@ -320,7 +324,7 @@ export async function sendTo(c: Sender, i: { to: string; title: string; text: st
     const alive = new Set(await c.platform.alive(c.fleet, kids));
     const dead = devices.filter((x) => x.kid && !alive.has(x.kid));
     if (dead.length) {
-      await gone(c, dead.map((x) => x.id));
+      await gone(c, dead);
       c.log.warn("устройство убрано", { module: NAME, fleet: c.fleet, person: i.to, devices: dead.map((x) => x.id).join(","), why: "пропуск отозван" });
     }
     devices = devices.filter((x) => !x.kid || alive.has(x.kid));
@@ -370,18 +374,13 @@ export const reach: Module = {
 
     handle(reachDevices, async (_i, ctx) => {
       const rows = await db(ctx.env, ctx.fleet).all<Device>("SELECT * FROM devices WHERE person = ? ORDER BY at", ctx.who.person);
-      return { devices: rows.map((x) => ({ id: x.id, kind: x.kind, person: x.person, at: x.at, ...(x.label ? { label: x.label } : {}), ...(x.kid ? { kid: x.kid } : {}), ...(x.endpoint ? { endpoint: x.endpoint } : {}) })) };
+      return { devices: rows.map((x) => ({ id: x.id, kind: x.kind, at: x.at, ...(x.label ? { label: x.label } : {}), ...(x.kid ? { kid: x.kid } : {}), ...(x.endpoint ? { endpoint: x.endpoint } : {}) })) };
     }),
 
     handle(reachRemove, async (i, ctx) => {
-      const d = db(ctx.env, ctx.fleet);
-      const dev = await d.first<Device>("SELECT * FROM devices WHERE id = ?", i.device);
+      const dev = await db(ctx.env, ctx.fleet).first<Device>("SELECT * FROM devices WHERE id = ?", i.device);
       if (!dev || (dev.person !== ctx.who.person && !ctx.who.admin)) throw new Refusal("not_found", "такого устройства у вас нет");
-      await d.batch([
-        ["DELETE FROM devices WHERE id = ?", i.device],
-        ...(dev.chat != null ? ([["DELETE FROM tg WHERE chat = ?", dev.chat], ["DELETE FROM threads WHERE chat = ?", dev.chat], ["DELETE FROM sent WHERE chat = ?", dev.chat]] as [string, number][]) : []),
-      ]);
-      await changed(ctx, NAME);
+      await gone(ctx, [dev]);
       return {};
     }),
 

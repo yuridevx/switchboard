@@ -247,7 +247,9 @@ describe("расход из записей", () => {
     expect(await spend(s, "project", "kanya1")).toEqual([{ key: "docs", ...neon }, { key: "site", ...fable }]);
     expect(await spend(s, "session", "kanya1")).toEqual([{ key: "site@laptop", calls: 3, input: 1200, output: 90, cacheRead: 10, cacheWrite: 14 }]);
     expect(await spend(s, "day", "kanya1")).toEqual([{ key: "2026-12-02", calls: 3, input: 1200, output: 90, cacheRead: 10, cacheWrite: 14 }]);
-    // человек — хозяин машины: его называет платформа; админ видит и машину Олега
+    // человек — хозяин машины: его называет платформа; админ видит и машину Олега, и когда она из флота уже убрана
+    s.machines.splice(s.machines.findIndex((m) => m.name === "oleg-mac"), 1);
+    s.state.gone = { "oleg-mac": "~oleg@example.com" };
     expect(await spend(s, "person")).toEqual([
       { key: "~oleg@example.com", calls: 1, input: 100, output: 20, cacheRead: 5, cacheWrite: 7 },
       { key: "~yuri@example.com", calls: 3, input: 1200, output: 90, cacheRead: 10, cacheWrite: 14 },

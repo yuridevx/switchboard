@@ -56,7 +56,7 @@ export const failWord = (part: string): string => part + ".failed";
 export const BuildProgram = z.object({ name: ProgramName, version: z.string(), os: z.enum(["windows", "linux"]), arch: z.string(), sha256: Hash, size: z.number() });
 export type BuildProgram = z.infer<typeof BuildProgram>;
 /** digest — отпечаток кода, из которого сборка собрана: по нему сверяют «в дереве то же, что загружено»; parts — файлы частей сборки. */
-export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), parts: z.array(BuildFile) });
+export const Build = z.object({ build: z.number(), at: z.number(), commit: z.string().optional(), digest: z.string().optional(), parts: z.array(BuildFile) });
 export const buildsList = request("builds.list", {
   owner: "builds", target: "service", tool: "Сборки флота: какая стоит (stable) и какие машины закреплены на другой.", example: {}, reads: true,
   input: Empty,
@@ -68,7 +68,7 @@ export const buildsList = request("builds.list", {
  *  Сборка записана, когда ссылок в ответе нет: чего-то не хватает — каталог её не знает; сборщик грузит недостающее и повторяет запрос. */
 export const buildsUpload = request("builds.upload", {
   owner: "builds", target: "service", admin: true,
-  input: z.object({ build: z.number(), commit: z.string().optional(), note: z.string().optional(), digest: z.string().optional(), files: z.array(BuildFile), programs: z.array(BuildProgram).optional() }),
+  input: z.object({ build: z.number(), commit: z.string().optional(), digest: z.string().optional(), files: z.array(BuildFile), programs: z.array(BuildProgram).optional() }),
   output: z.object({ links: z.record(z.string(), z.string()) }),
 });
 export const buildsDeploy = request("builds.deploy", {
@@ -194,7 +194,7 @@ export const pointsDelete = request("points.delete", {
 /* ===== Связь с людьми (reach) ===== */
 
 /** endpoint — адрес подписки браузера у записи пуша: устройство сверяет по нему, что служба пишет на его нынешнюю подписку. */
-export const DeviceRow = z.object({ id: z.string(), kind: z.enum(["webpush", "telegram"]), person: Person, label: z.string().optional(), at: z.number(), kid: z.string().optional(), endpoint: z.string().optional() });
+export const DeviceRow = z.object({ id: z.string(), kind: z.enum(["webpush", "telegram"]), label: z.string().optional(), at: z.number(), kid: z.string().optional(), endpoint: z.string().optional() });
 export type DeviceRow = z.infer<typeof DeviceRow>;
 /** Позвать человека: служба сама смотрит, на связи ли он; на связи — не шлёт. */
 export const reachSend = request("reach.send", {

@@ -24,6 +24,8 @@ jobs:
   # Решает tools/test/changed.mjs
   changes:
     name: изменённое
+    # запрос поезда нужен ради факта «слит» у его тикетов: проверка его вершины уже идёт на самой ветке
+    if: ${{ !startsWith(github.head_ref, 'train/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     outputs:
@@ -303,7 +305,7 @@ jobs:
     needs: [changes, part, keeper-macos, box]
     # прогон снят новым коммитом — судить нечего, и слова «упали» мастерской он не шлёт. Работа, которую снял её предел, прогон не снимает:
     # условие остаётся истинным, и ворота красные (опыт 22 дек., прогон 51056807044)
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !startsWith(github.head_ref, 'train/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:

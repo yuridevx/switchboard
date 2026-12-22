@@ -103,10 +103,10 @@ describe("память проекта: события из сигнала о к�
 });
 
 describe("память проекта: запросы экрана — машине проекта", () => {
-  const BOOK = { commit: "c9", docs: [], parts: [], refs: [] };
+  const BOOK = { commit: "c9", docs: [], parts: [], refs: [], agreed: 0 };
   /** Машина отвечает на запросы памяти: реестр, журнал и слово. */
-  const answers = (s: Stand, book: unknown = BOOK, log: unknown[] = []) => {
-    s.state.answer = (f) => (f.type === "memory.book" ? ok(f.id!, book) : f.type === "memory.log" ? ok(f.id!, { log, commit: "c9" }) : f.type === "memory.say" ? ok(f.id!, { commit: "c10" }) : f.type === "memory.grep" ? fail(f.id!, "bad_pattern", "шаблон не разобран: Unterminated group") : ok(f.id!, {}));
+  const answers = (s: Stand, book: unknown = BOOK) => {
+    s.state.answer = (f) => (f.type === "memory.book" ? ok(f.id!, book) : f.type === "memory.log" ? ok(f.id!, { log: [], commit: "c9" }) : f.type === "memory.say" ? ok(f.id!, { commit: "c10" }) : f.type === "memory.grep" ? fail(f.id!, "bad_pattern", "шаблон не разобран: Unterminated group") : ok(f.id!, {}));
   };
 
   it("эталон 8 · запрос реестра уходит машине, где живут сессии проекта; без неё — другой на связи; без машин — отказ словом", async () => {
@@ -165,6 +165,25 @@ describe("память проекта: запросы экрана — маши�
     const text = (await ticket(s, open[0]!.id)).machine;
     expect(text).toContain("Очередь на слово человека: 9 секций при пределе 8");
     expect(text).toContain("9. Секция 1 (запись plan, секция s1, ждёт");
+  });
+
+  // чьё: тикет pmx6r0757-w697, 22 дек. — служба считала закреплённое сама, по последним 100 правкам журнала, и предел выходил заниженным
+  it("предел очереди — по числу закреплённого из реестра машины: десять ждут при двенадцати закреплённых — тикета нет, журнал не спрашивают; числа нет — тикета нет", async () => {
+    const s = await fleet();
+    const DAY = 86_400_000, now = Date.now() + 2 * DAY;
+    const parts = Array.from({ length: 10 }, (_, k) => ({ id: `plan#s${k}`, name: `s${k}`, doc: "plan", place: "", title: `Секция ${k}`, text: `Секция ${k}`, state: "ask", src: { who: AUTHOR, at: now - 2 * DAY - k, session: AUTHOR } }));
+    answers(s, { ...BOOK, parts, agreed: 12 });
+    await pushed(s, { asked: [MARK("s1", "Секция 1")] });
+    expect(await fire(s.env, s.fleet, outside(s), now)).toBe(1);
+    expect(await board(s)).toEqual([]);
+    const { agreed: _, ...old } = BOOK;
+    answers(s, { ...old, parts });
+    expect(await fire(s.env, s.fleet, outside(s), now + DAY)).toBe(1);
+    expect(await board(s)).toEqual([]);
+    expect(asked(s, "memory.log")).toHaveLength(0);
+    answers(s, { ...BOOK, parts, agreed: 9 });
+    expect(await fire(s.env, s.fleet, outside(s), now + 2 * DAY)).toBe(1);
+    expect((await ticket(s, (await board(s))[0]!.id)).machine).toContain("10 секций при пределе 9");
   });
 
   // чьё: находка совета о выкладке на прод 11 дек. — секция без времени вставала старшей с возрастом ноль, и срок молчал при очереди выше предела
