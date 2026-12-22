@@ -1,0 +1,416 @@
+// Контроллер машин: заказывает компьютер у провайдера, держит его, усыпляет и убирает, считает деньги. Свои машины флота он не трогает: их ставят
+// приглашением. О сессиях знает одно — есть ли на компьютере работа. Всё решает такт: раз в минуту, пока есть хоть один заказ, и сразу, когда спящему
+// написали. Запись заказа всегда раньше компьютера, поэтому компьютер без записи — лишний. Список провайдера не ответил — в этот такт ничего не решено.
+import { env as bound } from "cloudflare:workers";
+import {
+  awake, canReach, contract, errFields, fail, type Frame, HIRE, type HireDriver, type HireKeep, type HireOrder, hireGet, hireOrder, hireRelease, hireSet, invite, keeperState, kindOf, machineOf,
+  machineSleep, type MachineRow, newId, notice, ok, passes, personOf, Refusal, type Reply, revoke, roleWake, type RequestDef, sessionName, sessionOpen, sessionRemove, type SessionRow, type Who,
+} from "@sb/protocol";
+import { type Ctx, type Env, type Module, type Outside, changed, handle, log, outbound } from "../../env.ts";
+import { ask, knock, onAsleep } from "../../machine.ts";
+import { projectFor } from "../../project.ts";
+import { type Op, records } from "../../records.ts";
+import { keeperLink } from "../builds/contract.ts";
+import { drop, on, set } from "../clock/contract.ts";
+import { onRepos } from "../github/contract.ts";
+import { cloudKey } from "../keys/contract.ts";
+import { record } from "../ledger/contract.ts";
+import { sendTo } from "../reach/contract.ts";
+import * as driver from "./driver.ts";
+
+const NAME = "hire", NOW = `${NAME}.now`, MINUTE = 60_000, HOUR = 60 * MINUTE;
+/** Провайдер говорит «нет такого» и связи нет — компьютер умер; жив, а связи нет — ждём дольше: он встаёт или меняет сборку. */
+const DEAD_MS = 2 * MINUTE, LATE_MS = 10 * MINUTE;
+/** За сколько до конца часа свободный компьютер усыпляют: следующий час провайдер ещё не посчитал. */
+const LEAD_MS = 3 * MINUTE;
+/** Такт, пока компьютер встаёт, а его ждут. */
+const SOON_MS = 10_000;
+/** Часов в самом длинном месяце. */
+const MONTH_H = 31 * 24;
+const SCHEMA = [
+  "CREATE TABLE IF NOT EXISTS drivers (name TEXT PRIMARY KEY, def TEXT NOT NULL)",
+  // предел месяца, доллары; пустой проект — весь флот
+  "CREATE TABLE IF NOT EXISTS limits (project TEXT PRIMARY KEY, month REAL NOT NULL)",
+  // base — адрес флота для нового компьютера; born, price, paid — о нынешнем компьютере: создан, цена часа, до какого часа посчитан; tries — сколько раз
+  // просили уснуть; met — был на связи; used — на нём были сессии; why — почему не встал или не уснул
+  "CREATE TABLE IF NOT EXISTS orders (name TEXT PRIMARY KEY, driver TEXT NOT NULL, size TEXT NOT NULL, keep TEXT NOT NULL, repos TEXT, project TEXT, owner TEXT NOT NULL, by TEXT NOT NULL, base TEXT NOT NULL, state TEXT NOT NULL, since INTEGER NOT NULL, born INTEGER NOT NULL DEFAULT 0, price REAL NOT NULL DEFAULT 0, paid INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, met INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0, why TEXT)",
+  // кадры, которые ждут, пока компьютер встанет, — по порядку
+  "CREATE TABLE IF NOT EXISTS waiting (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, frame TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS spent (month TEXT NOT NULL, name TEXT NOT NULL, project TEXT NOT NULL, sum REAL NOT NULL, PRIMARY KEY (month, name, project))",
+];
+const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
+type Order = { name: string; driver: string; size: string; keep: HireKeep; repos: string | null; project: string | null; owner: string; by: string; base: string; state: "up" | "asleep"; since: number; born: number; price: number; paid: number; tries: number; met: number; used: number; why: string | null };
+type Spent = { name: string; project: string; sum: number };
+/** Чем работает модуль — у запроса и у такта одно. */
+type World = Outside & { env: Env; fleet: string };
+
+const monthOf = (at: number) => new Date(at).toISOString().slice(0, 7);
+const dollars = (n: number) => `$${Number(n.toFixed(2))}`;
+const orderOf = (c: Pick<World, "env" | "fleet">, name: string) => db(c.env, c.fleet).first<Order>("SELECT * FROM orders WHERE name = ?", name);
+async function driversOf(c: Pick<World, "env" | "fleet">): Promise<Map<string, HireDriver>> {
+  return new Map((await db(c.env, c.fleet).all<{ name: string; def: string }>("SELECT * FROM drivers ORDER BY name")).map((d) => [d.name, JSON.parse(d.def) as HireDriver]));
+}
+/** Запись флота — и строка журнала, и страницам «изменилось». */
+async function told(c: World, o: Order, what: "hire.up" | "hire.asleep" | "hire.failed" | "hire.gone", text: string): Promise<void> {
+  c.log[what === "hire.failed" ? "error" : "info"](what, { module: NAME, fleet: c.fleet, machine: o.name, why: text });
+  await Promise.all([record(c.env, c.fleet, { what, who: HIRE, machine: o.name, text }), changed(c, NAME)]);
+}
+/** Слово отправителю или заказавшему: сессии — вестью, человеку — уведомлением, службе — строкой журнала. */
+async function tell(c: World, to: string, title: string, text: string): Promise<void> {
+  const person = personOf(to);
+  if (kindOf(to) === "session") {
+    const r = await ask(c, c.fleet, newId("t"), HIRE, { type: notice.name, to, kind: "news", text: `${title}: ${text}` });
+    if (!r.ok) c.log.warn("hire.tell", { module: NAME, fleet: c.fleet, to, why: r.why });
+  } else if (person) await sendTo(c, { to: person, title, text });
+  else c.log.warn("hire.tell", { module: NAME, fleet: c.fleet, to, why: `${title}: ${text}` });
+}
+
+/** Запрос объекту флота от имени того, кто заказал, а в такте — от имени службы: пропуск и вид компьютера ставит он. */
+async function fleetAsk<I, O>(c: World, def: RequestDef<I, O>, input: I, who: Who): Promise<O> {
+  const r = await c.platform.fleetCall(c.fleet, who, { ...input, type: def.name, id: newId("r"), trace: newId("t") });
+  if (!r.ok) throw new Refusal(r.error ?? "error", r.why);
+  return r.result as O;
+}
+const asService = (owner: string): Who => ({ kid: "", addr: HIRE, person: owner, admin: true, machines: [] });
+
+/* ===== Деньги ===== */
+
+const stepMs = (def: HireDriver) => (def.step === "hour" ? HOUR : 1000);
+/** До какого часа компьютер оплачен: провайдер считает шагами, и начатый шаг оплачен целиком. */
+const paidTo = (o: Order, def: HireDriver, now: number) => (now < o.paid ? o.paid : o.paid + (Math.floor((now - o.paid) / stepMs(def)) + 1) * stepMs(def));
+/** Счёт компьютера до этого часа. Посчитает один: второй увидит, что отметка paid уже сдвинута. */
+function bill(o: Order, def: HireDriver, now: number): Op[] {
+  const paid = paidTo(o, def, now);
+  if (o.state !== "up" || !o.price || paid === o.paid) return [];
+  return [
+    ["INSERT INTO spent (month, name, project, sum) SELECT ?1, name, coalesce(project, ''), ?2 FROM orders WHERE name = ?3 AND state = 'up' AND paid = ?4 ON CONFLICT (month, name, project) DO UPDATE SET sum = sum + excluded.sum", monthOf(now), ((paid - o.paid) / HOUR) * o.price, o.name, o.paid],
+    ["UPDATE orders SET paid = ? WHERE name = ? AND state = 'up' AND paid = ?", paid, o.name, o.paid],
+  ];
+}
+
+/** Хватит ли предела на час по цене price. Нет — почему, словами. always и sessions занимают предел до конца месяца, и полный месяц в него должен
+ *  влезать тоже: первого числа их никто не остановит. */
+async function short(c: World, o: Order, price: number, now: number): Promise<string | null> {
+  if (!price) return null;
+  const d = db(c.env, c.fleet);
+  const [limits, spent, orders] = (await d.batch([["SELECT * FROM limits"], ["SELECT name, project, sum FROM spent WHERE month = ?", monthOf(now)], ["SELECT * FROM orders WHERE name <> ? AND state = 'up' AND keep <> 'work'", o.name]])) as unknown as [{ project: string; month: number }[], Spent[], Order[]];
+  if (!limits.some((l) => !l.project)) return "у флота не назван предел денег на месяц: его ставит админ, hire_set {limit: {month}}";
+  const at = new Date(now), left = Math.ceil((Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1) - now) / HOUR);
+  for (const l of limits.filter((x) => !x.project || x.project === o.project)) {
+    const mine = (project: string | null) => !l.project || project === l.project;
+    const gone = spent.filter((s) => mine(s.project)).reduce((n, s) => n + s.sum, 0), hourly = orders.filter((x) => mine(x.project)).reduce((n, x) => n + x.price, 0);
+    const need = o.keep === "work" ? hourly * left + price : Math.max((hourly + price) * left, (hourly + price) * MONTH_H - gone);
+    if (gone + need > l.month + 1e-6) return `предел ${l.project ? `проекта ${l.project}` : "флота"} — ${dollars(l.month)} в месяц: потрачено ${dollars(gone)}, занято и нужно ещё ${dollars(need)}`;
+  }
+  return null;
+}
+
+/* ===== Компьютер ===== */
+
+/** Первый запуск: скачать Keeper, войти по приглашению, держать его и поднимать после подмены себя. Токен к репозиториям git берёт у флота в момент
+ *  вопроса: ключей на компьютере нет. */
+async function startOf(c: World, o: Order, input: string): Promise<driver.Start> {
+  const k = await keeperLink(c, "linux"), bin = `"$HOME/.switchboard2/${c.fleet}/keeper"`;
+  return {
+    input,
+    script: [
+      "set -eu", "d=$(mktemp -d)", `curl -fsSL --retry 5 '${k.url}' -o "$d/keeper"`, `echo "${k.sha256}  $d/keeper" | sha256sum -c - >/dev/null`, 'chmod +x "$d/keeper"',
+      `"$d/keeper" install --base '${o.base}' --bare`, 'mkdir -p "$HOME/.config/git"',
+      `printf '[credential "https://github.com"]\\n\\thelper = "!\\\\"%s\\\\" git --name ${c.fleet}"\\n\\tuseHttpPath = true\\n' ${bin} > "$HOME/.config/git/config"`,
+      `while :; do ${bin} run --name ${c.fleet} || sleep 1; done`,
+    ].join("\n"),
+  };
+}
+
+/** Новый компьютер под именем заказа. Поднимает его тот, кто снял отметку «спит»: другому такту делать нечего. Предел денег — до провайдера.
+ *  Не создан — заказ спит с причиной, отказ — спросившему. */
+async function start(c: World, o: Order, now: number, who: Who = asService(o.owner)): Promise<void> {
+  const d = db(c.env, c.fleet), def = (await driversOf(c)).get(o.driver), price = def?.sizes[o.size]?.price;
+  if (!def || price === undefined) throw new Refusal("no_driver", `провайдера ${o.driver} с размером ${o.size} больше нет`);
+  const over = await short(c, o, price, now);
+  if (over) throw new Refusal("over_limit", over);
+  if (!(await d.all("UPDATE orders SET state = 'up', since = ?1, born = ?1, price = ?2, paid = ?1, tries = 0, met = 0, why = NULL WHERE name = ?3 AND state = 'asleep' RETURNING name", now, price, o.name)).length) return;
+  try {
+    const got = await fleetAsk(c, invite, { addr: `@${o.name}`, owner: o.owner, kind: "hired", again: true, ...(def.foreign ? { foreign: true } : {}) }, who);
+    await driver.create(c, def, { name: o.name, size: o.size, start: await startOf(c, o, got.invite) });
+  } catch (e) {
+    const why = e instanceof Refusal ? e.why ?? e.word : errFields(e).why ?? String(e);
+    await d.run("UPDATE orders SET state = 'asleep', why = ? WHERE name = ?", why, o.name);
+    throw e instanceof Refusal ? e : new Refusal("provider", why);
+  }
+  await d.batch(bill({ ...o, state: "up", price, paid: now }, def, now));
+  await told(c, o, "hire.up", `компьютер ${o.name} заказан: ${o.driver}, ${o.size}${price ? `, ${dollars(price)} в час` : ""}`);
+}
+
+/** Компьютера больше нет: посчитать, отметить «спит» и уничтожить. Уничтожить не вышло — его добьёт сверка: у спящего компьютера быть не должно. */
+async function putAway(c: World, o: Order, now: number): Promise<boolean> {
+  const d = db(c.env, c.fleet), def = (await driversOf(c)).get(o.driver);
+  if (def) await d.batch(bill(o, def, now));
+  if (!(await d.all("UPDATE orders SET state = 'asleep', since = ?, why = NULL WHERE name = ? AND state = 'up' AND born = ? RETURNING name", now, o.name, o.born)).length) return false;
+  if (def) await driver.destroy(c, def, o.name).catch((e: unknown) => c.log.warn("hire.destroy", { module: NAME, fleet: c.fleet, machine: o.name, ...errFields(e) }));
+  return true;
+}
+
+/** Снять кадры, которые ждали: каждому отправителю — слово, почему его просьба не дошла. */
+async function dismiss(c: World, name: string, why: string): Promise<void> {
+  for (const x of await db(c.env, c.fleet).all<{ frame: string }>("DELETE FROM waiting WHERE name = ? RETURNING frame", name)) await undelivered(c, JSON.parse(x.frame) as Frame, why);
+}
+const undelivered = (c: World, f: Frame, why: string) => tell(c, f.from ?? "", `${String(f.to)} не получил ${f.type}`, why);
+
+/** Заказа больше нет: запись, ожидание, пропуск и строка машины вместе со строками её сессий. */
+async function forget(c: World, o: Order, why: string): Promise<void> {
+  await db(c.env, c.fleet).run("DELETE FROM orders WHERE name = ?", o.name);
+  await dismiss(c, o.name, `компьютер ${o.name} отпущен`);
+  const me = asService(o.owner), got = await fleetAsk(c, passes, { kind: "machine" }, me);
+  for (const p of got.passes.filter((x) => x.addr === `@${o.name}`)) await fleetAsk(c, revoke, { kid: p.kid }, me);
+  await told(c, o, "hire.gone", `компьютер ${o.name} убран: ${why}`);
+}
+
+/* ===== Такт ===== */
+
+/** Компьютер со связью: отдать ждавшее, усыпить свободный, убрать тот, где сессий не осталось. */
+async function live(c: World, o: Order, def: HireDriver, born: number, rows: SessionRow[], waits: number, now: number): Promise<void> {
+  const d = db(c.env, c.fleet);
+  if (!o.met || (rows.length && !o.used)) await d.run("UPDATE orders SET met = 1, used = max(used, ?) WHERE name = ?", rows.length ? 1 : 0, o.name);
+  if (waits) return deliver(c, o);
+  const tries = Math.floor((now - born + LEAD_MS) / HOUR), hour = tries > o.tries;
+  // последнюю сессию убрали или за час ни одной не открыли — держать нечего
+  const empty = o.keep !== "always" && !rows.length && (!!o.used || hour);
+  // оплаченное кончается, а на следующий шаг предела не хватит — уснуть и посреди хода
+  const broke = o.keep === "work" && now + LEAD_MS >= o.paid ? await short(c, o, (o.price * Math.max(stepMs(def), LEAD_MS)) / HOUR, now) : null;
+  if (!empty && !broke && !(o.keep === "work" && hour)) return;
+  if (hour && !(await d.all("UPDATE orders SET tries = ? WHERE name = ? AND tries < ? RETURNING name", tries, o.name, tries)).length) return;
+  const got = await settle(c, o, !!broke);
+  if ("busy" in got) return c.log.info("hire.busy", { module: NAME, fleet: c.fleet, machine: o.name, why: got.busy });
+  if ("why" in got) {
+    // не сохранился — не уничтожается; админам — один раз, пока не уснёт
+    if (!o.why) for (const a of await c.platform.admins(c.fleet)) await sendTo(c, { to: a, title: `Компьютер ${o.name} не уснул`, text: got.why });
+    return d.run("UPDATE orders SET why = ? WHERE name = ?", `не уснул: ${got.why}`, o.name);
+  }
+  if (!(await putAway(c, o, now))) return;
+  // пока он засыпал, могли написать — тогда он просто спит, и следующий такт его поднимет
+  if (empty && !(await d.first("SELECT 1 FROM waiting WHERE name = ?", o.name))) return forget(c, o, "сессий на нём не осталось");
+  await told(c, o, "hire.asleep", `компьютер ${o.name} уснул${broke ? `: ${broke}` : ""}`);
+}
+
+/** Попросить компьютер уснуть. Скрипты знает только его Keeper, сессии — Host. */
+async function settle(c: World, o: Order, force: boolean): Promise<{ saved: true } | { busy: string } | { why: string }> {
+  const to = (def: RequestDef<any, any>, input: object) => ask(c, c.fleet, newId("t"), HIRE, { type: def.name, ...input } as { type: string; to: string });
+  if (!force) {
+    const k = await to(keeperState, { to: `.keeper@${o.name}` });
+    if (!k.ok) return { why: `Keeper не ответил: ${k.why}` };
+    const { runs } = k.result as { runs?: number };
+    if (runs) return { busy: `идёт скриптов: ${runs}` };
+  }
+  const r = await to(machineSleep, { to: `@${o.name}`, ...(force ? { force } : {}) });
+  if (!r.ok) return { why: r.why };
+  const got = machineSleep.output.parse(r.result);
+  return got.saved ? { saved: true } : { busy: got.busy ?? "занят" };
+}
+
+/** Отдать ждавшие кадры по порядку, каждый один раз: снят с очереди раньше, чем ушёл. Связи снова нет — кадр ждёт дальше на своём месте; исход
+ *  неизвестен — не повторяется, отправитель узнаёт. */
+async function deliver(c: World, o: Order): Promise<void> {
+  const d = db(c.env, c.fleet);
+  for (;;) {
+    const [x] = await d.all<{ id: number; frame: string }>("DELETE FROM waiting WHERE id = (SELECT min(id) FROM waiting WHERE name = ?) RETURNING id, frame", o.name);
+    if (!x) return;
+    const f = JSON.parse(x.frame) as Frame & { to: string };
+    const r = await knock(c, c.fleet, f).catch((e: unknown): Reply => fail(f.id!, "timeout", `исход неизвестен: ${errFields(e).why}`));
+    if (r?.error === "offline") return d.run("INSERT INTO waiting (id, name, frame) VALUES (?, ?, ?)", x.id, o.name, x.frame);
+    if (r && !r.ok) await undelivered(c, f, `${r.error}${r.why ? ` — ${r.why}` : ""}`);
+  }
+}
+
+/** Не встал: второй попытки нет, пока не закажут снова или не напишут — нет, и письма ждать нечего. */
+async function broken(c: World, o: Order, why: string): Promise<void> {
+  await db(c.env, c.fleet).run("UPDATE orders SET state = 'asleep', why = ? WHERE name = ?", why, o.name);
+  await dismiss(c, o.name, `компьютер ${o.name} не встал: ${why}`);
+  await tell(c, o.by, `Компьютер ${o.name} не встал`, `${why}. Второй попытки не будет, пока его не закажут снова`);
+  await told(c, o, "hire.failed", `компьютер ${o.name} не встал: ${why}`);
+}
+
+/** Поднять в такте: спросить об отказе некого — он уходит тем, кто ждал, а сломанный заказ называет причину. */
+async function raise(c: World, o: Order, now: number): Promise<void> {
+  try {
+    await start(c, o, now);
+  } catch (e) {
+    if (!(e instanceof Refusal)) throw e;
+    if (e.word === "over_limit" && o.keep === "work") return dismiss(c, o.name, e.why ?? e.word);
+    await broken(c, o, e.why ?? e.word);
+  }
+}
+
+/** Компьютер без связи: ждём, пока встанет; умер — уничтожить, и новый под тем же именем, если под ним есть работа или его держат. */
+async function quiet(c: World, o: Order, m: MachineRow | undefined, alive: boolean, rows: SessionRow[], waits: number, now: number): Promise<void> {
+  const ms = now - Math.max(o.born, m?.since ?? 0);
+  if (ms < (alive ? LATE_MS : DEAD_MS)) return;
+  if (!(await putAway(c, o, now))) return;
+  if (!o.met) return broken(c, o, alive ? `за ${LATE_MS / MINUTE} минут не вышел на связь` : "провайдер его не держит");
+  // занятого по последним строкам — ход, сброс лимита, непрерывный режим — будить больше некому
+  if (o.keep !== "work" || waits || rows.some((s) => awake(s, now))) return raise(c, { ...o, state: "asleep" }, now);
+  await told(c, o, "hire.asleep", `компьютер ${o.name} умер свободным: спит, пока ему не напишут`);
+}
+
+on(NAME, async (env, fleet, _input, w) => {
+  const c: World = { ...w, env, fleet }, { now } = w, d = db(env, fleet), defs = await driversOf(c);
+  // сначала списки провайдеров, потом записи: компьютер, заказанный между ними, в списке ещё не стоит и лишним не покажется
+  const lists = new Map(await Promise.all([...defs].map(async ([name, def]) => [name, await driver.list(c, def).catch((e: unknown) => (c.log.warn("hire.list", { module: NAME, fleet, driver: name, ...errFields(e) }), null))] as const)));
+  const [[orders, waits], machines, sessions] = await Promise.all([
+    d.batch([["SELECT * FROM orders"], ["SELECT name, count(*) AS n FROM waiting GROUP BY name"]]) as unknown as Promise<[Order[], { name: string; n: number }[]]>, w.platform.machines(fleet), w.platform.sessions(fleet),
+  ]);
+  const work: Promise<void>[] = [];
+  for (const [name, got] of lists)
+    for (const x of got ?? [])
+      if (!orders.some((o) => o.name === x.name && o.driver === name && o.state === "up")) {
+        c.log.warn("hire.stray", { module: NAME, fleet, machine: x.name, driver: name, why: "у провайдера компьютер, которого заказ не держит, — уничтожен" });
+        work.push(driver.destroy(c, defs.get(name)!, x.name).then(() => {}));
+      }
+  for (const o of orders) {
+    const m = machines.find((x) => x.name === o.name), rows = sessions.filter((s) => machineOf(s.callsign) === o.name), n = waits.find((x) => x.name === o.name)?.n ?? 0, list = lists.get(o.driver);
+    work.push((async () => {
+      if (o.state === "asleep") return n ? raise(c, o, now) : undefined;
+      const def = defs.get(o.driver)!, own = list?.find((x) => x.name === o.name);
+      await d.batch(bill(o, def, now));
+      if (m?.online) return live(c, { ...o, paid: paidTo(o, def, now) }, def, own?.born ?? o.born, rows, n, now);
+      if (list) await quiet(c, o, m, !!own?.alive, rows, n, now);
+    })());
+  }
+  // кого-то ждут, а компьютер ещё встаёт — следующий такт раньше минуты
+  if (orders.some((o) => o.state === "up" && waits.some((x) => x.name === o.name) && !machines.find((m) => m.name === o.name)?.online)) await set(env, fleet, { id: NOW, kind: NAME, at: now + SOON_MS });
+  // сбой одного заказа других не держит: причина — в журнал, следующий такт решает заново
+  for (const r of await Promise.allSettled(work)) if (r.status === "rejected") c.log.error("hire.tick", { module: NAME, fleet, ...errFields(r.reason) });
+  if (!orders.length && [...lists.values()].every((l) => l && !l.length)) await drop(env, fleet, { id: NAME });
+});
+
+/* ===== Дорога к спящему ===== */
+
+// кадр машине без связи: у заказанной — в ожидание, и такт встаёт сразу. Запрос без пометки wakes ждать некому: он спрашивает о живом
+onAsleep(async (w, fleet, f) => {
+  const env = bound as unknown as Env, name = machineOf(f.to)!, d = db(env, fleet), o = await d.first<Order>("SELECT * FROM orders WHERE name = ?", name);
+  if (!o) return null;
+  const id = f.id ?? "", no = (word: string, why: string) => fail(id, word, why), def = contract.request(f.type);
+  const c: World = { env, fleet, platform: w.platform, fetch: outbound, log };
+  if (o.state === "asleep" && o.why) return no("asleep", `компьютер ${name} не встал: ${o.why}. Закажите его снова — hire_order {driver: "${o.driver}", name: "${name}"}`);
+  const rows = (await w.platform.sessions(fleet)).filter((s) => machineOf(s.callsign) === name);
+  const queued = (await d.all<{ frame: string }>("SELECT frame FROM waiting WHERE name = ?", name)).map((x) => JSON.parse(x.frame) as Frame);
+  if (def?.name === sessionRemove.name && o.state === "asleep" && !queued.length && rows.length === 1 && rows[0]!.callsign === f.to) {
+    await forget(c, o, `последняя сессия ${f.to} убрана`);
+    return ok(id, {});
+  }
+  if (!def?.wakes) return no("asleep", `компьютер ${name} ${o.state === "up" ? "ещё встаёт" : "спит"}: его поднимет сообщение сессии или session_open`);
+  // имя, под которым просьба поднимет сессию: открытие и побудка роли зовут машину, остальное — саму сессию
+  const open = def.name === sessionOpen.name, named = open ? (f.spec as { name?: string }).name : def.name === roleWake.name ? String(f.name) : sessionName(f.to), callsign = `${named}@${name}`;
+  const opens = queued.some((q) => (q.type === sessionOpen.name && (q.spec as { name: string }).name === named) || (q.type === roleWake.name && q.name === named)), known = opens || rows.some((s) => s.callsign === callsign);
+  if (open && (f.number || !named)) return no("asleep", `компьютер ${name} ещё не встал: назовите имя сессии сами, spec.name без number, — свободный номер знает только он`);
+  if (open && known) return no("name_taken", `имя ${callsign} занято`);
+  if (def.target === "session" && !known) return no("not_found", `${f.type}: сессии ${f.to} нет на ${name}`);
+  await d.run("INSERT INTO waiting (name, frame) VALUES (?, ?)", name, JSON.stringify(f));
+  await set(env, fleet, { id: NOW, kind: NAME, at: Date.now() });
+  return ok(id, def.target === "machine" ? { callsign, queued: true } : { queued: true });
+});
+
+// к репозиториям заказа GitHub даёт токен этому компьютеру сверх списка флота
+onRepos(async (env, fleet, machine) => {
+  const o = await orderOf({ env, fleet }, machine);
+  return o?.repos ? (JSON.parse(o.repos) as string[]) : [];
+});
+
+/** Заказ правит и отпускает заказавший человек или админ — как пропуск. */
+async function mine(ctx: Ctx, name: string): Promise<Order | null> {
+  const o = await orderOf(ctx, name);
+  if (o && o.owner !== ctx.who.person && !ctx.who.admin) throw new Refusal("forbidden", `компьютер ${name} заказал другой человек: правит и отпускает заказ он или админ флота`);
+  return o;
+}
+const world = (ctx: Ctx): World => ({ env: ctx.env, fleet: ctx.fleet, platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
+
+export const hire: Module = {
+  name: NAME,
+  handlers: [
+    handle(hireSet, async (i, ctx) => {
+      const d = db(ctx.env, ctx.fleet), ops: Op[] = [];
+      if (i.driver) {
+        const { name, def } = i.driver, used = await d.all<{ name: string; size: string }>("SELECT name, size FROM orders WHERE driver = ?", name), lost = used.filter((o) => !def?.sizes[o.size]);
+        if (lost.length) throw new Refusal("in_use", `провайдером ${name} держатся компьютеры: ${lost.map((o) => `${o.name} (${o.size})`).join(", ")} — сначала отпустите их`);
+        if (def) await cloudKey(ctx.env, ctx.fleet, def.key);
+        ops.push(def ? ["INSERT OR REPLACE INTO drivers (name, def) VALUES (?, ?)", name, JSON.stringify(def)] : ["DELETE FROM drivers WHERE name = ?", name]);
+      }
+      if (i.limit) ops.push(i.limit.month === null ? ["DELETE FROM limits WHERE project = ?", i.limit.project ?? ""] : ["INSERT OR REPLACE INTO limits (project, month) VALUES (?, ?)", i.limit.project ?? "", i.limit.month]);
+      await d.batch(ops);
+      await changed(ctx, NAME);
+      return {};
+    }),
+
+    handle(hireOrder, async (i, ctx) => {
+      const c = world(ctx), d = db(ctx.env, ctx.fleet), now = Date.now(), defs = await driversOf(c), def = defs.get(i.driver);
+      if (!def) throw new Refusal("no_driver", `провайдера ${i.driver} нет: ${[...defs.keys()].join(", ") || "ни одного не настроено — hire_set, только админ"}`);
+      const size = i.size ?? Object.keys(def.sizes)[0]!;
+      if (!def.sizes[size]) throw new Refusal("bad_input", `размера ${size} у ${i.driver} нет: ${Object.keys(def.sizes).join(", ")}`);
+      // репозитории флота компьютер получает и так; открыть сверх них — то же право, что у списка флота
+      if (i.repos?.length && !ctx.who.admin) throw new Refusal("forbidden", "repos открывает компьютеру репозитории сверх списка флота — это делает админ");
+      const project = await projectFor(ctx, i.project).then((p) => p.id, (e: unknown) => {
+        if (i.project === undefined && e instanceof Refusal && e.word === "no_project") return null;
+        throw e;
+      });
+      const name = i.name ?? `p-${newId().slice(0, 4)}`, had = await mine(ctx, name);
+      if (had) {
+        if (had.state === "up" && had.driver !== i.driver) throw new Refusal("in_use", `компьютер ${name} сейчас у ${had.driver}: другой провайдер — когда он уснёт или после hire_release`);
+        const next: Order = { ...had, driver: i.driver, size: i.size || had.driver !== i.driver ? size : had.size, keep: i.keep ?? had.keep, repos: i.repos ? JSON.stringify(i.repos) : had.repos, project: i.project ? project : had.project };
+        const over = next.keep !== "work" && had.keep === "work" ? await short(c, next, def.sizes[next.size]!.price, now) : null;
+        if (over) throw new Refusal("over_limit", over);
+        await d.run("UPDATE orders SET driver = ?, size = ?, keep = ?, repos = ?, project = ?, by = ?, base = ? WHERE name = ?", next.driver, next.size, next.keep, next.repos, next.project, ctx.who.addr, ctx.origin, name);
+        await changed(ctx, NAME);
+        if (had.state === "asleep" && (had.why || next.keep !== "work")) await start(c, next, now);
+        return { name };
+      }
+      const there = (await ctx.platform.machines(ctx.fleet)).find((m) => m.name === name);
+      if (there?.online) throw new Refusal("name_taken", `машина ${name} на связи: заказ ставит новый компьютер под этим именем, только когда её нет`);
+      const o: Order = { name, driver: i.driver, size, keep: i.keep ?? "work", repos: i.repos ? JSON.stringify(i.repos) : null, project, owner: there?.owner ?? ctx.who.person, by: ctx.who.addr, base: ctx.origin, state: "asleep", since: now, born: 0, price: 0, paid: 0, tries: 0, met: 0, used: 0, why: null };
+      if (there && there.owner !== ctx.who.person && !ctx.who.admin) throw new Refusal("name_taken", `имя ${name} носит машина другого человека`);
+      await d.run("INSERT INTO orders (name, driver, size, keep, repos, project, owner, by, base, state, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", o.name, o.driver, o.size, o.keep, o.repos, o.project, o.owner, o.by, o.base, o.state, o.since);
+      await set(ctx.env, ctx.fleet, { id: NAME, kind: NAME, every: MINUTE });
+      try {
+        await start(c, o, now, ctx.who);
+      } catch (e) {
+        // не заказан — записи нет: спросивший узнаёт сразу. Своя машина под этим именем остаётся; а отказал уже провайдер — остаётся и заказ: имя за ним
+        if (!there) await forget(c, o, "заказ не вышел");
+        else if (!(await orderOf(c, name))?.why) await d.run("DELETE FROM orders WHERE name = ?", name);
+        throw e;
+      }
+      return { name };
+    }),
+
+    handle(hireRelease, async ({ name }, ctx) => {
+      const c = world(ctx), o = await mine(ctx, name);
+      if (!o) throw new Refusal("no_order", `заказа ${name} нет`);
+      if (o.state === "up") await putAway(c, o, Date.now());
+      await forget(c, o, `отпустил ${ctx.who.addr}`);
+      return {};
+    }),
+
+    handle(hireGet, async (_i, ctx) => {
+      const [orders, waits, spent, limits] = (await db(ctx.env, ctx.fleet).batch([
+        ["SELECT * FROM orders ORDER BY name"], ["SELECT name, count(*) AS n FROM waiting GROUP BY name"], ["SELECT name, project, sum FROM spent WHERE month = ?", monthOf(Date.now())], ["SELECT * FROM limits ORDER BY project"],
+      ])) as unknown as [Order[], { name: string; n: number }[], Spent[], { project: string; month: number }[]];
+      const { who } = ctx, sum = (list: Spent[]) => Number(list.reduce((n, s) => n + s.sum, 0).toFixed(4)), mineOnly = new Set(who.admin ? [] : (await ctx.platform.projects(ctx.fleet)).filter((p) => p.members.includes(who.person)).map((p) => p.id));
+      const projects = [...new Set([...limits.map((l) => l.project), ...spent.map((s) => s.project)])].filter((p) => p && (who.admin || mineOnly.has(p))).sort();
+      const fleet = limits.find((l) => !l.project)?.month;
+      return {
+        orders: orders.filter((o) => who.admin || o.owner === who.person || canReach(who, o.name)).map((o): HireOrder => {
+          const n = waits.find((x) => x.name === o.name)?.n;
+          return {
+            name: o.name, driver: o.driver, size: o.size, keep: o.keep, owner: o.owner, by: o.by, state: o.state, since: o.since, spent: sum(spent.filter((s) => s.name === o.name)),
+            ...(o.repos ? { repos: JSON.parse(o.repos) as string[] } : {}), ...(o.project ? { project: o.project } : {}), ...(o.state === "up" ? { born: o.born } : {}), ...(n ? { waits: n } : {}), ...(o.why ? { why: o.why } : {}),
+          };
+        }),
+        drivers: [...(await driversOf(ctx))].map(([name, d]) => ({ name, ...(d.foreign ? { foreign: true } : {}), sizes: d.sizes })),
+        spent: sum(spent), ...(fleet === undefined ? {} : { limit: fleet }),
+        projects: projects.map((project) => { const limit = limits.find((l) => l.project === project)?.month; return { project, spent: sum(spent.filter((s) => s.project === project)), ...(limit === undefined ? {} : { limit }) }; }),
+      };
+    }),
+  ],
+  // предел убранного проекта — запись о нём; заказы остаются людям, которые их сделали, и тратят предел флота
+  async gone(env, _w, fleet, project) {
+    await db(env, fleet).batch([["DELETE FROM limits WHERE project = ?", project], ["UPDATE orders SET project = NULL WHERE project = ?", project]]);
+  },
+};

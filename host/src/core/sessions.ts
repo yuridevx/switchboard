@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель — здесь.
-import { changedKind, fleetList, GIST, GIST_ASK, kindOf, ledgerAdd, machineOf, message, modeOn, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
+import { changedKind, fleetList, GIST, GIST_ASK, HIRE, kindOf, ledgerAdd, machineOf, message, modeOn, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -358,6 +358,11 @@ export function coreModule(k: Kernel): CoreModule {
       return inLine(input.to, () => update(input, ctx).finally(() => {
         if (s.rec.after?.prior !== "gist") s.pause("move", false);
       }));
+    },
+
+    "machine.sleep"({ force }: { force?: boolean }, ctx) {
+      if (ctx.from !== HIRE) throw new Refusal("forbidden", "компьютер усыпляет только служба заказа");
+      return k.doze(!!force);
     },
 
     async "session.stop"({ to }: { to: string }) {

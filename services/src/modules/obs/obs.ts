@@ -1,6 +1,6 @@
 // Наблюдение: строка на каждый отказ запросу флота со словом, причиной и временем по частям; ошибки страницы и Host; сводка здоровья;
 // оповещение админам о сбоях частей и о множестве отказов. Об удачном запросе строки нет. Хранится 7 дней: старое убирает минутный срок часов.
-import { type AlertPrefs, alertsGet, alertsSet, errFields, failWord, type HostMetrics, MACHINE_PART_WORD, machineOf, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type SessionRow, type Who } from "@sb/protocol";
+import { type AlertPrefs, alertsGet, alertsSet, errFields, failWord, type HostMetrics, lost, MACHINE_PART_WORD, machineOf, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type SessionRow, type Who } from "@sb/protocol";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 import { ensure, on } from "../clock/contract.ts";
@@ -86,7 +86,7 @@ export async function watchFleet(env: Env, fleet: string, w: Outside): Promise<n
   const limit = (p.offline ?? OFFLINE_MIN) * 60_000;
   if (limit > 0)
     for (const m of machines)
-      if (!m.online && now - m.since >= limit)
+      if (lost(m) && now - m.since >= limit)
         told += await alert(env, fleet, w, { kind: `machine.offline/${m.name}/${m.since}`, title: `Машина ${m.name} без связи`, text: `нет связи ${Math.round((now - m.since) / 60_000)} мин` }, p, true);
   // сессия машины без связи — последнее известное: о ней уже сказано уходом машины
   const gone = new Set(machines.filter((m) => !m.online).map((m) => m.name));
@@ -206,7 +206,7 @@ export const obs: Module = {
       const seen = sessions.filter((s) => sees(machineOf(s.callsign) ?? ""));
       const watched = (got[3]![0] as { at: number } | undefined)?.at;
       return {
-        machines: { total: mine.length, online: mine.filter((m) => m.online).length, offline: mine.filter((m) => !m.online).map((m) => ({ name: m.name, since: m.since })) },
+        machines: { total: mine.length, online: mine.filter((m) => m.online).length, offline: mine.filter(lost).map((m) => ({ name: m.name, since: m.since })) },
         sessions: { total: seen.length, failed: seen.filter((s) => s.state === "failed").map((s) => s.callsign), waiting: seen.filter((s) => s.state === "waiting").length },
         refused: (got[0] as unknown as Pick<Stored, "dst">[]).filter(visible(ctx.who)).length,
         failures: failures.filter((f) => sees(f.machine!)),

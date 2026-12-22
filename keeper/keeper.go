@@ -964,5 +964,5 @@ func (k *Keeper) State() keeperState {
 	// plan — сборка последнего исполненного плана: расходится с host.build, пока новая сборка ставится или не встала
 	return keeperState{Plan: int64(want), WireKeeperState: wire.WireKeeperState{Build: int64(buildNumber()), Os: osName(), Pid: int64(os.Getpid()),
 		Host:  wire.WireKeeperStateHost{Build: host.Build, State: hostWord[host.State], Why: host.Why, Since: host.Since, Pid: host.Pid},
-		Parts: parts, Rev: k.rev}}
+		Parts: parts, Rev: k.rev, Runs: k.sh.running()}}
 }

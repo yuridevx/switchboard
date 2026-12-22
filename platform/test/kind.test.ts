@@ -111,3 +111,31 @@ describe("машина для скриптов", () => {
     expect(got).toHaveLength(3);
   });
 });
+
+describe("заказанный компьютер", () => {
+  // чьё: договор «Машины и места», раздел 4 — вид и чужой адрес выхода ставит приглашение; соседи читают их в строке машины и в «кто пришёл»
+  it("строка несёт вид и свой адрес выхода, и пропуск машины его называет; новый компьютер называет свой заново", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet);
+    const order = async (more = {}) => redeem(((await ask(fleet, yuri, { type: "invite", addr: "@p-1", kind: "hired", again: true, ...more })).result as { invite: string }).invite);
+    const key = await order({ foreign: true });
+    expect(await rowOf(fleet, yuri, "p-1")).toMatchObject({ kind: "hired", foreign: true, online: false });
+    expect(await api.who(key)).toMatchObject({ addr: "@p-1", foreign: true });
+    expect(await api.who(yuri)).not.toHaveProperty("foreign");
+    const next = await order();
+    expect(await rowOf(fleet, yuri, "p-1")).not.toHaveProperty("foreign");
+    expect(await api.who(next)).not.toHaveProperty("foreign");
+  });
+
+  // чьё: договор, раздел 4 — hire.release отзывает пропуск; не вставший компьютер принять приглашение не успел, а строка машины уже стоит
+  it("отозвано приглашение компьютера, который не встал, — машины нет; у машины остался прежний пропуск — она на месте, вид прежний", async () => {
+    const fleet = newFleet(), yuri = await boot(fleet);
+    const { kid } = (await ask(fleet, yuri, { type: "invite", addr: "@p-1", kind: "hired", again: true })).result as { kid: string };
+    expect(await rowOf(fleet, yuri, "p-1")).toBeDefined();
+    expect(await ask(fleet, yuri, { type: "revoke", kid })).toMatchObject({ ok: true });
+    expect(await rowOf(fleet, yuri, "p-1")).toBeUndefined();
+    await scripts(fleet, yuri, "mac");
+    const again = (await ask(fleet, yuri, { type: "invite", addr: "@mac", again: true })).result as { kid: string };
+    expect(await ask(fleet, yuri, { type: "revoke", kid: again.kid })).toMatchObject({ ok: true });
+    expect(await rowOf(fleet, yuri, "mac")).toMatchObject({ kind: "scripts" });
+  });
+});

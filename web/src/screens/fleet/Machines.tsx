@@ -16,7 +16,7 @@ export const HOST_WORD: Record<string, string> = { running: "работает", 
 export type MachineOs = "windows" | "linux" | "darwin";
 const OS_FILE: Record<MachineOs, string> = { windows: "keeper-windows-amd64.exe", linux: "keeper-linux-amd64", darwin: "keeper-darwin-arm64" };
 /** Слово вида машины в строке списка и на её странице. */
-export const KIND_WORD: Record<MachineKind, string> = { scripts: "для скриптов" };
+export const KIND_WORD: Record<MachineKind, string> = { scripts: "для скриптов", hired: "заказанная" };
 
 /** Команда установки Keeper — служба ОС: приглашение уходит в stdin, не в аргументы; на Windows второй строкой stdin — пароль пользователя
  * службы, его спрашивает PowerShell; на macOS установка сама спросит пароль sudo. link — ссылка на файл Keeper сборки флота: тогда команда

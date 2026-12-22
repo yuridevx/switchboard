@@ -33,6 +33,8 @@ const MODULE_MS = 12_000;
 /** Сколько память убранной сессии ждёт модуля, который её ещё читает (последняя точка идёт в архив). */
 const WANTED_MS = 10 * 60_000;
 const SHUTDOWN_MS = 30_000;
+/** Сон компьютера: дослать историю и снимки. Меньше, чем ждёт ответа служба: отказ должен дойти. */
+const DOZE_MS = 90_000;
 const KILL_MS = 30_000;
 /** Окружение машины, которое доходит до claude; остальное про Claude подброшено мимо Host. */
 const OWN_ENV = /^(CLAUDE|ANTHROPIC)_/i;
@@ -161,6 +163,8 @@ export class Kernel {
   private link: Link | null = null;
   /** объект машины принял соединение (hello.ok): до него кадры не идут */
   private accepted = false;
+  /** компьютер засыпает: Host отвечает, как машина без связи, — просьба подождёт, пока компьютер встанет. saved — всё сохранено, связь закрывается */
+  private dozing: "saving" | "saved" | null = null;
   private pending = new Map<string, (r: Reply) => void>();
   private api: Api;
   /** имена сессий и номера разговоров харнеса, которые открываются прямо сейчас */
@@ -645,6 +649,7 @@ export class Kernel {
       const work = this.begun(f).then((r) => {
         // соединение оборвалось, пока запрос исполнялся: ответ не уходит — спросивший получит отказ своим пределом
         if (!this.link?.send({ ...r, to: f.from })) this.log.warn("reply_lost", { why: `ответ на ${f.type} не ушёл: соединения с флотом нет`, trace: f.trace });
+        if (this.dozing === "saved") this.link?.close();
       });
       // ответ тоже уходит до stop модулей
       this.inflight.add(work);
@@ -719,6 +724,7 @@ export class Kernel {
       return { ...r, ...(f.trace ? { trace: f.trace } : {}), spans: [{ part: "host", ms }] };
     };
     if (this.shutting) return done(fail(id, "shutting_down", "Host останавливается"));
+    if (this.dozing) return done(fail(id, "offline", "компьютер засыпает"));
     const def = contract.request(f.type);
     const m = this.own.requests.get(f.type);
     const handler = m?.requests?.[f.type];
@@ -741,6 +747,30 @@ export class Kernel {
         s.sync();
       }
       return done(fail(id, "module_failed", `${m.name}: ${why}`), m.name);
+    }
+  }
+
+  /** Уснуть: нового не брать, довести начатое и сохранить своё у флота. Занят — остаётся как был; force — уснуть и под ходом: он продолжится на новом
+   *  компьютере со своего снимка. Не сохранилось — отказ, и Host работает дальше. */
+  async doze(force: boolean): Promise<{ saved: true } | { busy: string }> {
+    // сама эта просьба встаёт в список начатых позже
+    const begun = [...this.inflight];
+    this.dozing = "saving";
+    const work = async (): Promise<{ saved: true } | { busy: string }> => {
+      await Promise.allSettled(begun);
+      const held = force ? undefined : [...this.sessions.values()].find((s) => s.occupied);
+      if (held) return { busy: `${held.callsign}: ${held.occupied}` };
+      for (const m of this.mods) await m.save?.();
+      return { saved: true };
+    };
+    try {
+      const got = await within(work(), DOZE_MS, `не сохранился за ${DOZE_MS / 1000} с`, this.clock);
+      this.dozing = "saved" in got ? "saved" : null;
+      this.log.info("doze", "saved" in got ? { why: "сохранено — ухожу со связи" } : { why: got.busy });
+      return got;
+    } catch (e) {
+      this.dozing = null;
+      throw e;
     }
   }
 

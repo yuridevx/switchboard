@@ -285,7 +285,7 @@ export const roleKnock = request("role.knock", {
  *  Ход не прерывается: побудка ждёт его конца в очереди ввода, и новая дописывает свои строки в ждущую — после хода сводка одна.
  *  Зовёт только служба «Мастерская». text — строки сводки. */
 export const roleWake = request("role.wake", {
-  owner: "host-work", target: "machine",
+  owner: "host-work", target: "machine", wakes: true,
   input: z.object({ to: MachineAddr, name: Name, spec: Spec.optional(), text: z.string().min(1) }),
   output: z.object({ callsign: Callsign, queued: z.boolean() }),
 });
