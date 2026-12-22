@@ -10,6 +10,9 @@ export const CALLSIGN = "[A-Za-z0-9][\\w-]*@[A-Za-z0-9][\\w-]*";
 /** Ссылка страницы на разговор сессии. Лента, в которой она стоит, запоминает своё место по нажатию. */
 export const talkHref = (callsign: string): string => `#/work/${callsign}`;
 
+/** Путь страницы тикета; проект назван в самом номере: site-w12. */
+export const ticketPath = (id: string): string => `/workshop/${id.slice(0, id.lastIndexOf("-w"))}/t/${id}`;
+
 /** Путь экрана «Документы» по адресу. */
 export const docsPath = (project: string, addr: string): string => `/docs/${project}/${addr.replace(/\/$/, "")}`;
 

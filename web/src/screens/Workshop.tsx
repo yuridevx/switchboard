@@ -14,6 +14,7 @@ import { act } from "../api.ts";
 import { Failed, STATE_WORD, useCall, useShown } from "../common.tsx";
 import { useLocal } from "../lib/local.ts";
 import { ago, byDay, day, duration, hhmm, resetWord } from "../lib/time.ts";
+import { ticketPath } from "../session/index.ts";
 import { RoutePage } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Marks, standing, Stands } from "./WorkshopStands.tsx";
@@ -27,7 +28,6 @@ const OUTCOMES = Object.keys(OUTCOME) as WsOutcome[];
 /** Отказ «определение не применено»: им отвечают доски, панель и определение такого проекта. */
 const bare = (e: unknown) => (e instanceof CallError && e.word === "no_workshop" ? e : null);
 const path = (project: string, tab: Tab = "") => `/workshop/${project}${tab ? `/${tab}` : ""}`;
-const ticketPath = (project: string, id: string) => `/workshop/${project}/t/${id}`;
 const callName = (call: string) => (call.includes("@") ? sessionName(call) : call);
 /** Держатель: сессия — ссылкой на её разговор, человек — словом. */
 const Holder = ({ who }: { who: string }) => (kindOf(who) === "session" ? <Link className="linkish mono" to={`/work/${who}`} data-holder>{callName(who)}</Link> : <span className="mono" data-holder>{who}</span>);
@@ -57,7 +57,7 @@ const waitWord = ({ waits = [], term, root }: Pick<WsRow, "waits" | "term" | "ro
 function Tile({ t, project, human, titles }: { t: WsRow; project: string; human: boolean; titles: Titles }) {
   const pile = pileOf(t);
   return (
-    <Link className={`ftile ${human ? "human" : pile}`} to={ticketPath(project, t.id)} title={t.id} data-ticket={t.id} data-state={t.state} data-pile={pile}>
+    <Link className={`ftile ${human ? "human" : pile}`} to={ticketPath(t.id)} title={t.id} data-ticket={t.id} data-state={t.state} data-pile={pile}>
       <span className="ftile-h"><span className={`lamp ${pile === "ready" ? "stopped" : pile === "work" ? "busy" : "waiting"}`} role="img" aria-label={PILES.find(([p]) => p === pile)![1]} /><span className="clamp2">{t.title}</span></span>
       {t.holder && <span className="fnote mono" data-holder>{hands(t)}</span>}
       <Passes t={t} />
@@ -108,7 +108,7 @@ function Panel({ workers, def, project }: { workers: PanelRow[]; def?: WorkshopD
           <span className="wheld">
             {w.tickets.map((t) => (
               <Fragment key={t.id}>
-                <Link className="chip mono" to={ticketPath(project, t.id)} title={t.title} data-ticket={t.id}>{t.id}</Link>
+                <Link className="chip mono" to={ticketPath(t.id)} title={t.title} data-ticket={t.id}>{t.id}</Link>
                 {t.asker && <span className="fnote" data-asker>{t.asker === t.holder ? "принимает" : `от ${callName(t.asker)}`}</span>}
                 {pileOf(t) === "wait" && <span className="fnote" data-waits>{waitWord(t)}</span>}
               </Fragment>
@@ -161,7 +161,7 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
   const wall = (n: BookNumber, bare = false) => {
     const t = byId.get(n.ticket!), pile = t ? pileOf(t) : undefined;
     return (
-      <Link key={n.name} className="wwall" to={ticketPath(project, n.ticket!)} data-wall={n.name}>
+      <Link key={n.name} className="wwall" to={ticketPath(n.ticket!)} data-wall={n.name}>
         {!bare && <span className="wwall-h"><b>{n.title}</b><span className="why">✕ {valueWord(n)}</span><span className="fnote">цель {n.goal}</span>{t?.round ? <span className="fnote" data-round>круг {t.round}</span> : null}</span>}
         {bare && t?.round ? <span className="fnote" data-round>круг {t.round}</span> : null}
         {t && <span className="fnote" data-pile={pile}>{pile === "wait" ? `${waitWord(t, titles, (w) => waitHuman(w, def))} · ${ago(t.since)}` : pile === "work" ? `в работе · ${ago(t.since)}` : `можно брать · никто не взял ${ago(t.since)}`}</span>}
@@ -177,7 +177,7 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
           <div className="wtiles">{mine.slice(0, 3).map((t) => <Tile key={t.id} t={t} project={project} human titles={titles} />)}</div>
         </section>
       )}
-      <Stands rows={stands} to={(id) => ticketPath(project, id)} says={says} />
+      <Stands rows={stands} to={ticketPath} says={says} />
       {main && (
         <section className="wboard" aria-label="Главное число" data-over="main">
           <header className="wboard-h"><h2>{main.title}</h2><span className="fnote">{def?.roles[main.owner]?.title ?? main.owner}</span><span className="grow" /><span className="fnote">{main.at !== undefined ? ago(main.at, now) : ""}</span></header>
@@ -237,7 +237,7 @@ function Book({ numbers, now, def, project }: { numbers: BookNumber[]; now: numb
             </span>
             <span className="wheld">
               {Object.entries(def?.roles ?? {}).filter(([, r]) => r.wake?.numbers?.includes(n.name)).map(([name, r]) => <span key={name} className="chip" data-wakes>будит: {r.title}</span>)}
-              {n.ticket && <Link className="chip mono" to={ticketPath(project, n.ticket)} data-ticket={n.ticket}>{n.ticket}</Link>}
+              {n.ticket && <Link className="chip mono" to={ticketPath(n.ticket)} data-ticket={n.ticket}>{n.ticket}</Link>}
             </span>
             <span className="fwhen">{n.at !== undefined ? ago(n.at, now) : ""}</span>
           </div>
@@ -387,7 +387,7 @@ export function WorkshopTicket() {
           {t.urgent && <span className="chip warn">срочно</span>}
           {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
           <Marks t={t} />
-          {t.root && <span data-root>ждёт <Link className="linkish mono" to={ticketPath(project, t.root)}>{t.root}</Link></span>}
+          {t.root && <span data-root>ждёт <Link className="linkish mono" to={ticketPath(t.root)}>{t.root}</Link></span>}
         </div>
         {t.pieces && <p className="wpieces" data-pieces>куски: {[...OUTCOMES.map((o) => [t.pieces![o], OUTCOME[o]] as const), ...PILES.map(([pile, word]) => [t.pieces![pile], word] as const)].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ")}{t.pieces.round?.length ? ` · на круге: ${t.pieces.round.join(", ")}` : ""}</p>}
         {t.term && (forHuman({ owner: def?.boards[t.board]?.owner ?? "" }, t)

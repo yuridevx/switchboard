@@ -7,7 +7,7 @@ import { api } from "../api.ts";
 import { ago, resetWord } from "../lib/time.ts";
 import { phaseWord } from "../lib/work.ts";
 import { type Cell, cellOf, type Hands, handsOf } from "../lib/worklist.ts";
-import { spoken } from "../session/index.ts";
+import { spoken, ticketPath } from "../session/index.ts";
 import { phaseOf } from "../store/fleet.ts";
 import "./work.css";
 
@@ -20,7 +20,6 @@ export function useBoards(projects: Project[] | undefined, sessions: Record<stri
   return { boards, hands, ready: !!projects && got.every((x) => !x.isPending) };
 }
 export const humanOf = (boards: WsBoard[] = []): WsRow[] => boards.flatMap((b) => b.tickets.filter((t) => forHuman(b, t)));
-const ticketPath = (project: string, id: string) => `/workshop/${project}/t/${id}`;
 
 /** Чего ждёт тикет — коротко, для строки списка. */
 const waitWord = ({ waits, term }: WsRow) => {
@@ -43,7 +42,7 @@ export function deedOf(s: SessionRow, me: string, hands?: Hands): string | undef
 /** Знак вставшей работы: один тикет — открывает его, несколько — доски проекта. */
 export function Stuck({ project, stuck: all = [] }: { project: string; stuck?: WsRow[] }) {
   if (!all.length) return null;
-  return <Link className="stuck" to={all.length > 1 ? `/workshop/${project}/boards` : ticketPath(project, all[0].id)} title={all.map((t) => t.title).join("\n")} onClick={(e) => e.stopPropagation()}>стоп{all.length > 1 ? ` ${all.length}` : ""}</Link>;
+  return <Link className="stuck" to={all.length > 1 ? `/workshop/${project}/boards` : ticketPath(all[0].id)} title={all.map((t) => t.title).join("\n")} onClick={(e) => e.stopPropagation()}>стоп{all.length > 1 ? ` ${all.length}` : ""}</Link>;
 }
 
 const COUNT: Array<[Cell, string]> = [["ask", "ждут вас"], ["stuck", "встали"], ["run", "работают"], ["rest", "отдыхают"], ["free", "свободны"]];
@@ -59,7 +58,7 @@ export function Sum({ project, rows, hands, me, open, tickets, onPick }: { proje
     <div className="psum" data-project={project}>
       <div className="pcount">{COUNT.map(([c, word]) => n(c) > 0 && <span key={c}><i data-cell={c} />{word} <b>{n(c)}</b></span>)}</div>
       <div className="pmap">{cells.map(({ s, cell }) => <Dot key={s.callsign} c={s.callsign} name={s.title ?? s.spec.name} cell={cell} here={s.callsign === open} on={onPick} />)}</div>
-      {tickets.map((t) => <Link key={t.id} className="pask" to={ticketPath(project, t.id)}><span className="lamp waiting" /><span className="grow">{t.title}</span><span className="muted">{ago(t.since)}</span></Link>)}
+      {tickets.map((t) => <Link key={t.id} className="pask" to={ticketPath(t.id)}><span className="lamp waiting" /><span className="grow">{t.title}</span><span className="muted">{ago(t.since)}</span></Link>)}
     </div>
   );
 }
