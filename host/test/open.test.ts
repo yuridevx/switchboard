@@ -273,6 +273,24 @@ describe("открытие из точки архива", () => {
   const MOVED = "s-0a1b2c3d-0000-4000-8000-000000000007";
 
   // чьё: факт — дизайн «поручение», 22 дек.: держатель тикета записан постоянным номером; дизайн мастерской — «перенесённую находит постоянный номер»
+  // чьё: вопрос code-tests, 22 дек. — под одним номером две сессии ужиться не должны: строка базы Host у номера одна
+  it("перенос на машину, где прежняя запись с этим номером не убрана: отказ conversation_taken, она цела, прежняя машина запускает свою", async () => {
+    const text = JSON.stringify(user("u1", "привет")) + "\n", hash = sha256(Buffer.from(text)), store = await blobs(gzipSync(Buffer.from(text)));
+    st = await stand({ modules: [chat(), points()] });
+    const { s: left } = await st.open("left");
+    const asked: string[] = [], serial = left.rec.serial;
+    st.link.answers["points.save"] = (f) => ok(f.id!, { point: "p9", talk: "t-old", seq: 7, serial });
+    st.link.answers["session.start"] = (f) => (asked.push(`start ${String(f.to)}`), ok(f.id!, {}));
+    st.services.handlers["points.get"] = () => ({
+      session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },
+      point: { point: "p9", at: 1, talk: "t-old", seq: 7 },
+      files: [{ path: "sid-x.jsonl", size: text.length, blocks: [{ hash, url: `${store.url}/b/${hash}` }] }],
+    });
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: false, error: "conversation_taken", why: expect.stringContaining("left@laptop") });
+    expect([...st.kernel.sessions.keys()]).toEqual(["left@laptop"]);
+    expect(asked).toEqual(["start docs@server"]);
+  });
+
   it("перенос не удался после открытия: процесс здесь не встал — сессия отсюда убрана, прежняя машина запускает свою; номер в картине один", async () => {
     const text = JSON.stringify(user("u1", "привет")) + "\n", hash = sha256(Buffer.from(text)), store = await blobs(gzipSync(Buffer.from(text)));
     st = await stand({ modules: [chat(), points()] });
