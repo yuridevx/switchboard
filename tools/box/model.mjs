@@ -7,7 +7,7 @@
 // Тот же сервер играет Claude по аккаунту: запрос с токеном в Authorization без x-api-key — так его шлёт Host. Тогда каталог — модели Claude,
 // у ответа — заголовки недельного лимита и срок кэша, а отказ заказывает сам токен аккаунта (см. refusal).
 import http from "node:http";
-import { headAt, outside, parse, PUZZLE } from "../fleet/turn.mjs";
+import { filled, headAt, outside, parse, PUZZLE } from "../fleet/turn.mjs";
 import { listen } from "./double.mjs";
 
 /** Каталог ключа коробки: две модели с окном — проверкам смены модели и кольца контекста. */
@@ -106,7 +106,9 @@ export function answer(body) {
     if (!names.length) return text("ок");
     const searched = after.some((m) => uses(m).some((u) => u.name === SEARCH && String(u.input?.query).includes(step.tool)));
     if (!names.includes(step.tool) && names.includes(SEARCH) && !searched) return call(SEARCH, { query: `select:${step.tool}`, max_results: 1 });
-    return call(step.tool, step.fields);
+    // номер поручения — в теге входящего, которым пришёл этот сценарий
+    const errand = /<fleet[^>]* ticket="([^"]+)"/.exec(textOf(msgs[at]))?.[1];
+    return call(step.tool, errand ? filled(step.fields, errand) : step.fields);
   }
   const toolUses = made.flatMap(uses);
   const said = step.say

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
-import { serve } from "./model.mjs";
+import { answer, serve } from "./model.mjs";
 import { PUZZLE, tool, say, turn } from "../fleet/turn.mjs";
 
 // чьё: факт — шаг «ожидание тикета» коробки на Linux красный 30 нояб. 2026 (PR 128): тело запроса пришло двумя кусками, «пиши» стало «пи��и», сценарий не узнан
@@ -197,4 +197,15 @@ test("размышление на задаче проверки: число то
   } finally {
     server.close();
   }
+});
+
+// чьё: код — живая проверка поручений: номера проверка до доставки не знает, его называет тег входящего
+test("{поручение} в полях шага — номер из тега входящего; вложенный сценарий его не теряет", () => {
+  const inner = turn(tool("mcp__fleet__board_do", { do: "give", ticket: "{поручение}" }), say("вернула"));
+  const ask = (text) => answer({ tools: [{ name: "mcp__fleet__board_do" }], messages: [{ role: "user", content: text }] }).content[0].input;
+  assert.equal(ask(`<fleet from="lead@m1" kind="task" ticket="docs-w7">\nПоручение\n${inner}\n</fleet>`).ticket, "docs-w7");
+  assert.match(inner, /Вместо \{поручение\} в полях/);
+  const outer = turn(tool("mcp__fleet__board_do", { do: "post", machine: inner }), say("поручено"));
+  assert.equal(ask(outer).machine, inner);
+  assert.equal(outer.indexOf("Вместо {поручение}"), outer.lastIndexOf("Вместо {поручение}"));
 });
