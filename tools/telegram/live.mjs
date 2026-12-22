@@ -29,7 +29,8 @@ await check(async (t) => {
     return r.result;
   };
   // модель сессий второго человека — SB2_MODEL или первая из каталога провайдера
-  const SEAT = { key: process.env.SB2_KEY ?? "muse" };
+  if (!process.env.SB2_KEY) throw new Failed("провайдер сессий не назван: задайте SB2_KEY и SB2_MODEL");
+  const SEAT = { key: process.env.SB2_KEY };
   SEAT.model = process.env.SB2_MODEL ?? (await t.must("keys.models", { name: SEAT.key })).models[0].id;
   // своя сессия, о которой пишут в группу: у неё своя тема
   const pen = await t.session({ name: "tgtopic" });

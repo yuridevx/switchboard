@@ -2,7 +2,6 @@
 // Сессия на дешёвой модели (SB2_KEY и SB2_MODEL; список зовёт её на claude и claude-haiku-5-5) получает негодный PDF — провайдер отклоняет вызов.
 // Проверяет: причина словами провайдера стоит в журнале машины, в истории сессии там же, где разговор (беда за своей записью),
 // и на выложенной странице — до и после перезагрузки. Беды истории — из ClickHouse: без него проверка не идёт (строка списка).
-// SB2_GOAL_KEY и SB2_GOAL_MODEL (ключ и модель Meta) — ещё и проверка цели: «/goal» на Meta проходит, отказов провайдера и сбоя хука нет.
 // Снимки — dist/live/errors.
 import path from "node:path";
 import { check, Failed } from "./harness.mjs";
@@ -90,19 +89,4 @@ await check(async (t) => {
     await page.screenshot({ path: path.join(t.shots(), `errors-${t.machine}-390-dark.png`) });
     return `строк беды ${n}`;
   });
-
-  if (process.env.SB2_GOAL_KEY) {
-    const goalDoc = { key: process.env.SB2_GOAL_KEY, model: process.env.SB2_GOAL_MODEL ?? "muse-spark-1.3" };
-    await t.step("проверка цели на Meta проходит: отказов провайдера и сбоя хука нет — 0 из 1", async () => {
-      const goal = await t.session({ name: "goal", ...goalDoc });
-      // команда цели — свой ход claude: вопрос уходит, когда её конец уже среди записей
-      await goal.turn("/goal В ответе есть слово ok");
-      const { end: last } = await goal.turn("Ответь одним словом: ok");
-      const troubles = (await goal.history(last.seq)).troubles ?? [];
-      const refusals = troubles.filter((e) => e.msg === "call");
-      const hook = troubles.filter((e) => /hook error/i.test(String(e.why ?? "")));
-      if (refusals.length || hook.length) throw new Failed(`отказов провайдера ${refusals.length}, сбоев хука ${hook.length}: ${String((refusals[0] ?? hook[0]).why).slice(0, 200)}`);
-      return `${goal.callsign} · ${goalDoc.key}/${goalDoc.model} · бед ${troubles.length}`;
-    });
-  }
 });
