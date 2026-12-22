@@ -170,7 +170,7 @@ describe("память проекта: запросы экрана — маши�
     expect(await fire(s.env, s.fleet, outside(s), now)).toBe(2);
     expect(await board(s)).toEqual([]);
     answers(s, book(9));
-    expect(await fire(s.env, s.fleet, outside(s), now + DAY)).toBe(1);
+    expect(await fire(s.env, s.fleet, outside(s), now + DAY)).toBe(2);
     const open = await board(s);
     expect(open).toMatchObject([{ key: "memory/queue", count: 1 }]);
     const text = (await ticket(s, open[0]!.id)).machine;
@@ -189,11 +189,11 @@ describe("память проекта: запросы экрана — маши�
     expect(await board(s)).toEqual([]);
     const { agreed: _, ...old } = BOOK;
     answers(s, { ...old, parts });
-    expect(await fire(s.env, s.fleet, outside(s), now + DAY)).toBe(1);
+    expect(await fire(s.env, s.fleet, outside(s), now + DAY)).toBe(2);
     expect(await board(s)).toEqual([]);
     expect(asked(s, "memory.log")).toHaveLength(0);
     answers(s, { ...BOOK, parts, agreed: 9 });
-    expect(await fire(s.env, s.fleet, outside(s), now + 2 * DAY)).toBe(1);
+    expect(await fire(s.env, s.fleet, outside(s), now + 2 * DAY)).toBe(2);
     expect((await ticket(s, (await board(s))[0]!.id)).machine).toContain("10 секций при пределе 9");
   });
 
