@@ -74,17 +74,14 @@ export const PersonRow = z.object({
   devices: z.array(z.object({ kid: z.string(), addr: z.string(), wait: z.boolean(), online: z.boolean(), at: z.number(), seen: z.number().optional() })).optional(),
 });
 export type PersonRow = z.infer<typeof PersonRow>;
-/** Какая система ведёт проект: фабрика или мастерская. Значение одно на проект; его читают обе системы, хозяин — запись проекта. */
-export const ProjectSystem = z.enum(["factory", "workshop"]);
-export type ProjectSystem = z.infer<typeof ProjectSystem>;
 /** Папка проекта в git: репозиторий «владелец/имя» или папка в нём «владелец/имя/папка». Форма — та же, что у репозитория флота и кусочка в нём. */
 export const ProjectRepo = z.string().refine((s) => Repo.safeParse(s.split("/").length > 2 ? splitPiece(s)?.repo : s).success, "папка проекта вида владелец/имя или владелец/имя/папка");
 /** repo — папка проекта в git: в ней определение, память и скилы проекта. Хозяин адреса — запись проекта; не названа — поля нет. */
-export const Project = z.object({ id: Name, name: z.string(), members: z.array(Person), system: ProjectSystem, repo: ProjectRepo.optional() });
+export const Project = z.object({ id: Name, name: z.string(), members: z.array(Person), repo: ProjectRepo.optional() });
 export type Project = z.infer<typeof Project>;
 
 export const peopleList = request("people.list", {
-  owner: "fleet", target: "fleet", tool: "Люди флота и проекты. Бери, чтобы узнать номер проекта для spec.project: в ответе projects — id (номер), name (имя для людей) и system — какая система ведёт проект: factory (фабрика) или workshop (мастерская), repo — папка проекта в git (владелец/имя или владелец/имя/папка), если названа; people — люди, их проекты и кто админ.", example: {}, reads: true,
+  owner: "fleet", target: "fleet", tool: "Люди флота и проекты. Бери, чтобы узнать номер проекта для spec.project: в ответе projects — id (номер), name (имя для людей), repo — папка проекта в git (владелец/имя или владелец/имя/папка), если названа; people — люди, их проекты и кто админ.", example: {}, reads: true,
   input: Empty, output: z.object({ people: z.array(PersonRow), projects: z.array(Project) }),
 });
 export const peopleSet = request("people.set", {
@@ -98,10 +95,10 @@ export const peopleRemove = request("people.remove", {
 });
 export const projectSet = request("project.set", {
   owner: "fleet", target: "fleet", admin: true,
-  tool: "Изменить или завести проект — админу флота и его сессиям. project — номер проекта (из people_list). Меняется только названное: system — какая система ведёт проект: factory (фабрика) или workshop (мастерская); name — имя для людей; members — участники списком целиком; repo — папка проекта в git: владелец/имя или владелец/имя/папка (в ней определение, память и скилы проекта; папку не снимают — меняют на другую). Новому проекту нужно name; system не названа — фабрика. У проекта-мастерской фабрика тикетов не выдаёт, правил входа и мер не запускает, новых тикетов не принимает; её тикеты и определение остаются на месте. Вернули factory — очередь фабрики идёт со следующего события проекта; сразу — factory_pause {on: false}. Отказы: not_found (нового проекта без name или человека из members нет).",
-  example: {"project":"site","system":"workshop"},
+  tool: "Изменить или завести проект — админу флота и его сессиям. project — номер проекта (из people_list). Меняется только названное: name — имя для людей; members — участники списком целиком; repo — папка проекта в git: владелец/имя или владелец/имя/папка (в ней определение, память и скилы проекта; папку не снимают — меняют на другую). Новому проекту нужно name. Отказы: not_found (нового проекта без name или человека из members нет).",
+  example: {"project":"site","repo":"home/profiles/site"},
   /** project — номер проекта. */
-  input: z.object({ project: Name, name: z.string().optional(), members: z.array(Person).optional(), system: ProjectSystem.optional(), repo: ProjectRepo.optional() }), output: Done,
+  input: z.object({ project: Name, name: z.string().optional(), members: z.array(Person).optional(), repo: ProjectRepo.optional() }), output: Done,
 });
 export const projectRemove = request("project.remove", {
   owner: "fleet", target: "fleet", admin: true,
@@ -165,7 +162,6 @@ export const fleetList = request("fleet.list", {
 export const roster = frame("roster", {
   owner: "fleet",
   payload: z.object({
-    rev: z.number(),
     you: z.object({ addr: z.string(), person: Person, admin: z.boolean() }),
     machines: z.array(MachineRow),
     sessions: z.array(SessionRow),
@@ -175,7 +171,6 @@ export const roster = frame("roster", {
 export const rosterDelta = frame("roster.delta", {
   owner: "fleet",
   payload: z.object({
-    rev: z.number(),
     machines: z.array(MachineRow).optional(),
     gone: z.array(z.string()).optional(),
     sessions: z.array(z.object({ callsign: z.string(), row: SessionRow.nullable() })).optional(),

@@ -43,7 +43,7 @@ const show = () => render(<MantineProvider><MemoryRouter><Gate><p>экран «�
 afterEach(() => {
   cleanup();
   Object.assign(fleet, { invite: "", key: "", accepted: [], opened: 0, accept: async () => {}, whoami: async () => ({}) });
-  useFleet.setState({ rev: 0 });
+  useFleet.setState({ you: null });
 });
 
 describe("вход на флот", () => {
@@ -54,7 +54,7 @@ describe("вход на флот", () => {
     await waitFor(() => expect(fleet.opened).toBe(1));
     expect(fleet.accepted).toEqual(["home:k9z9z9:newnewnewnewnewnew"]);
     // картина флота пришла — экран открыт
-    useFleet.setState({ rev: 1 });
+    useFleet.setState({ you: { addr: "pult~a@b.c", person: "~a@b.c", admin: true } });
     expect(await screen.findByText("экран «Работа»")).toBeTruthy();
   });
 

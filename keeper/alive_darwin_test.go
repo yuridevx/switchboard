@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
-
-	"switchboard/keeper/hold"
 )
 
 // alive — процесс с этим номером жив; вышедший и ещё не убранный родителем — мёртв.
@@ -20,7 +18,7 @@ func pidAlive(pid int) bool {
 // waitGone — дождаться выхода процесса, и не своего потомка: событие ядра «процесс вышел».
 func pidGone(pid int) {
 	for {
-		if gone, err := hold.WaitGone(pid, time.Hour); gone || err != nil {
+		if gone, err := waitPid(pid, time.Hour); gone || err != nil {
 			return
 		}
 	}

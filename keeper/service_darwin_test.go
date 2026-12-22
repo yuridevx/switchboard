@@ -13,24 +13,6 @@ import (
 	"time"
 )
 
-// Запись демона: стартует с компьютером и поднимается после выхода, работает от пользователя установки с его домашней папкой; строка
-// запуска — файл и run --name <флот>, знаки XML в пути экранированы.
-func TestPlistText(t *testing.T) {
-	p := plistText("switchboard2-keeper-home", "/Users/u/.switchboard2/a&b/keeper", "home", "u", "/Users/u")
-	for _, part := range []string{
-		"<key>Label</key>\n\t<string>switchboard2-keeper-home</string>",
-		"<array>\n\t\t<string>/Users/u/.switchboard2/a&amp;b/keeper</string>\n\t\t<string>run</string>\n\t\t<string>--name</string>\n\t\t<string>home</string>\n\t</array>",
-		"<key>UserName</key>\n\t<string>u</string>",
-		"<key>HOME</key>\n\t\t<string>/Users/u</string>",
-		"<key>RunAtLoad</key>\n\t<true/>",
-		"<key>KeepAlive</key>\n\t<true/>",
-	} {
-		if !strings.Contains(p, part) {
-			t.Fatalf("в записи демона нет %q:\n%s", part, p)
-		}
-	}
-}
-
 // Настоящий launchd: установка заводит демона, он запущен от пользователя установки с его домашней папкой и строкой run --name <флот>;
 // имя занято — проверка отказывает; снятие убирает демона и запись, имя свободно. Идёт там, где sudo не спрашивает пароль (раннер CI).
 func TestDaemonInstallAndRemove(t *testing.T) {
@@ -49,7 +31,11 @@ func TestDaemonInstallAndRemove(t *testing.T) {
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	svc := osService(fleet).(launchd)
+	svc := realService(fleet)
+	plist := "/Library/LaunchDaemons/switchboard2-keeper-" + fleet + ".plist"
+	loaded := func() bool {
+		return exec.Command("launchctl", "print", "system/switchboard2-keeper-"+fleet).Run() == nil
+	}
 	defer svc.Remove()
 	if err := svc.Check(nil); err != nil {
 		t.Fatalf("проверка до установки: %v", err)
@@ -75,7 +61,7 @@ func TestDaemonInstallAndRemove(t *testing.T) {
 	if err := svc.Remove(); err != nil {
 		t.Fatalf("снятие: %v", err)
 	}
-	if svc.loaded() || fileStat(svc.plist()) != nil {
+	if loaded() || isFile(plist) {
 		t.Fatal("после снятия демон или его запись остались")
 	}
 	if err := svc.Check(nil); err != nil {

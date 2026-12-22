@@ -54,7 +54,7 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
   const d = useDoc(s);
   const offerWord = useModelWord();
   const picked = s.spec.pieces ?? [];
-  const mode = (s.spec.mode ?? "all") as keyof typeof MODE_ICON;
+  const mode = (s.spec.mode ?? "all");
   const modeWord = MODES.find(([m]) => m === mode)![1];
   const ModeIcon = MODE_ICON[mode];
   // уровни модели сессии: параметром (Claude, Codex) или моделями одной линии (Antigravity); уровней нет — значения «Усилие» нет
@@ -153,7 +153,7 @@ function CacheClock({ s }: { s: SessionRow }) {
   const warm = timed || !!share;
   const compact = timed ? s.cache!.compact : undefined;
   const r = 7, c = 2 * Math.PI * r;
-  const word = timed ? `Кэш разговора тёплый до ${hhmm(until!)}${compact ? ` · в ${hhmm(compact)} разговор сожмётся сам` : ""}`
+  const word = timed ? `Кэш разговора тёплый до ${hhmm(until)}${compact ? ` · в ${hhmm(compact)} разговор сожмётся сам` : ""}`
     : share !== undefined ? `Последний запрос прочитал из кэша ${share} %`
     : "Кэш разговора холодный: следующий ход запишет его заново";
   // засечка автосжатия: на том месте круга, где дуга окажется в час сжатия
@@ -331,7 +331,7 @@ function Rewind({ s, upto, onDone }: { s: SessionRow; upto: string; onDone(text?
   const d = dry.data;
   return (
     <Stack gap="sm">
-      <SegmentedControl value={what} onChange={(v) => setWhat(v as "talk" | "both")} data={[{ value: "talk", label: "Только разговор" }, { value: "both", label: "Разговор и файлы", disabled: !!dry.data?.nofiles }]} aria-label="Что откатить" />
+      <SegmentedControl value={what} onChange={(v) => setWhat(v)} data={[{ value: "talk", label: "Только разговор" }, { value: "both", label: "Разговор и файлы", disabled: !!dry.data?.nofiles }]} aria-label="Что откатить" />
       {dry.error ? <Failed error={dry.error} /> : !d ? <Loader size="sm" /> : (
         <>
           {d.text && <div className="me" style={{ alignSelf: "stretch", maxWidth: "none" }}><Text size="sm" className="clamp2">{d.text}</Text></div>}
@@ -474,7 +474,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, autoFocus, pair, onWh
           <div className="feed-in" ref={rows}>
             {offline && (
               <div className="ban" data-edge>
-                <Text fw={600} size="sm">Машина {machine} без связи с {hhmm(m!.since)}</Text>
+                <Text fw={600} size="sm">Машина {machine} без связи с {hhmm(m.since)}</Text>
                 <Text size="sm">Сессией нельзя управлять, пока машина не вернётся. <Link to={`/machine/${machine}`}>Что известно о машине</Link></Text>
               </div>
             )}

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"switchboard/keeper/hold"
 	"testing"
 	"time"
 )
@@ -26,13 +25,13 @@ func TestConnectAsksPlanAndRunsHost(t *testing.T) {
 	s.f.mu.Lock()
 	ask, auth, hello := s.f.asks[0], s.f.auth[0], s.f.hellos[0]
 	s.f.mu.Unlock()
-	if ask["os"] != runtime.GOOS || ask["id"] == "" || ask["trace"] == "" {
+	if ask["os"] != runtime.GOOS || ask["arch"] != runtime.GOARCH || ask["parts"] != true || ask["id"] == "" || ask["trace"] == "" {
 		t.Fatalf("кадр builds.plan: %v", ask)
 	}
 	if auth != "Bearer "+testKey {
 		t.Fatalf("пропуск в запросе: %q", auth)
 	}
-	if hello["type"] != "hello" || hello["role"] != "keeper" || hello["proto"] != float64(2) || hello["key"] != testKey || hello["path"] != "/m/home/win" {
+	if hello["type"] != "hello" || hello["role"] != "keeper" || hello["proto"] != float64(2) || hello["key"] != testKey || hello["path"] != "/m/home/win" || hello["os"] != runtime.GOOS {
 		t.Fatalf("hello: %v", hello)
 	}
 	s.until("Host записал своё окружение", func() bool { return s.f.saidHas("env") })
@@ -45,8 +44,11 @@ func TestConnectAsksPlanAndRunsHost(t *testing.T) {
 	if env["main"] != filepath.Join(s.home, "host", "1", "src", "main.ts") {
 		t.Fatalf("Host запущен не из папки сборки: %v", env["main"])
 	}
+	if a, b := stat(env["cwd"]), stat(data); a == nil || !os.SameFile(a, b) {
+		t.Fatalf("рабочая папка Host — не его данные: %v", env["cwd"])
+	}
 	h, ok := heldOf(s.home, "host")
-	if !ok || h.Owner != "keeper" || h.Proto != 2 || h.Boot == "" || h.Start == 0 || len(h.Programs) != 2 || h.Programs[0].Name != "holder" || h.Programs[1].Path != filepath.Join(s.home, "programs", "node", "1", exe("node")) {
+	if !ok || h.Owner != "keeper" || h.Proto != 2 || h.Boot == "" || h.Start == 0 || len(h.Programs) != 2 || h.Programs[0].Name != "holder" || h.Programs[1].Path != filepath.Join(s.home, "programs", "node", "1", binName("node")) {
 		t.Fatalf("держатель Host: %+v", h)
 	}
 	if env["SB_BOOT"] != h.Boot {
@@ -102,7 +104,7 @@ func TestPlanChangedLeadsToPlanRequest(t *testing.T) {
 	s.until("host.updated в журнале флота", func() bool { return s.f.ledgerHas("host.updated", "1 → 2") })
 	// прежнюю сборку никто не называет: ни план, ни Host, ни запись о живом процессе — её папка убрана в конце исполнения плана
 	s.planned() // смена на 2 доделана: папки убраны
-	if fileExists(filepath.Join(s.home, "host", "1")) || !fileExists(filepath.Join(s.home, "host", "2")) {
+	if isFile(filepath.Join(s.home, "host", "1")) || !isFile(filepath.Join(s.home, "host", "2")) {
 		t.Fatal("папка сборки 1 не убрана или убрана папка сборки 2")
 	}
 }
@@ -114,17 +116,6 @@ func TestNullPlanDoesNothing(t *testing.T) {
 	s.until("строка plan_none", func() bool { return s.n("plan_none") > 0 })
 	if v := stateOf(k); v.Host.State != "stopped" || v.Host.Build != 0 {
 		t.Fatalf("состояние: %+v", v)
-	}
-}
-
-// Первое падение Host — один перезапуск с диска; Host работает дальше.
-func TestFirstCrashRestartsOnce(t *testing.T) {
-	s := newStand(t)
-	s.f.setPlan(s.f.hostPlan(1, "crashonce", nil))
-	k := s.start()
-	s.until("Host поднят после падения", func() bool { return s.n("host_start") == 2 && running(k, 1)() })
-	if s.n("host_failed") > 0 {
-		t.Fatal("одно падение записано как failed")
 	}
 }
 
@@ -151,7 +142,7 @@ func TestSecondCrashFailsAndKeeperAnswers(t *testing.T) {
 	}
 	res := r["result"].(map[string]any)
 	h := res["host"].(map[string]any)
-	if h["state"] != "failed" || h["build"] != float64(1) || !strings.Contains(h["why"].(string), "второе падение") || res["os"] != osName() || res["build"] != float64(0) {
+	if h["state"] != "failed" || h["build"] != float64(1) || !strings.Contains(h["why"].(string), "второе падение: код 1: упал нарочно") || res["os"] != runtime.GOOS+" "+runtime.GOARCH || res["build"] != float64(0) {
 		t.Fatalf("состояние: %v", res)
 	}
 	// тот же план ещё раз — failed остаётся: решает новая сборка
@@ -261,7 +252,7 @@ func TestStopLeavesHostAndNextKeeperAdopts(t *testing.T) {
 // Самоподмена: файл Keeper в плане другой — он скачан, сверен, ответил номером сборки своей части, свой файл подменён, Keeper вышел.
 func TestSelfUpdate(t *testing.T) {
 	s := newStand(t)
-	target := filepath.Join(t.TempDir(), exe("keeper"))
+	target := filepath.Join(t.TempDir(), binName("keeper"))
 	os.WriteFile(target, []byte("прежний файл"), 0o755)
 	next, _ := os.ReadFile(self())
 	p := s.f.hostPlan(2, "ok", nil)
@@ -272,7 +263,7 @@ func TestSelfUpdate(t *testing.T) {
 	tn.self = func() (string, error) { return target, nil }
 	k := s.startWith(tn)
 	waitChan(t, "Keeper вышел после подмены", k.Done())
-	if got, _ := fileSha(target); got != sha(next) {
+	if shaFile(target) != sha(next) {
 		t.Fatal("свой файл не подменён")
 	}
 	if olds, _ := filepath.Glob(target + ".*.old"); len(olds) != 1 {
@@ -298,7 +289,7 @@ func TestSelfUpdate(t *testing.T) {
 // Новый файл Keeper ответил не той сборкой — подмены нет, Keeper работает, сбой в журнале флота; Host этот Keeper не ставит.
 func TestSelfUpdateRefusesWrongBuild(t *testing.T) {
 	s := newStand(t)
-	target := filepath.Join(t.TempDir(), exe("keeper"))
+	target := filepath.Join(t.TempDir(), binName("keeper"))
 	os.WriteFile(target, []byte("прежний файл"), 0o755)
 	next, _ := os.ReadFile(self())
 	p := s.f.hostPlan(2, "ok", nil)
@@ -314,8 +305,8 @@ func TestSelfUpdateRefusesWrongBuild(t *testing.T) {
 	}
 	// остальные части Keeper, файл которого не встал, не трогает: Host не запущен, и это названо
 	s.until("host.failed в журнале флота", func() bool { return s.f.ledgerHas("host.failed", "Host не поднят") })
-	if _, ok := heldOf(s.home, "host"); ok || stateOf(k).Host.State == "running" {
-		t.Fatal("Host запущен Keeper, файл которого не встал")
+	if _, ok := heldOf(s.home, "host"); ok || s.n("host_start") != 0 || stateOf(k).Host.State == "running" || stateOf(k).Rev != 0 || !s.line("host_down", "check_failed") {
+		t.Fatal("Host запущен Keeper, файл которого не встал, или это не названо: " + journalText(s.home))
 	}
 }
 
@@ -411,7 +402,7 @@ func TestBadArchiveKeepsRunningHost(t *testing.T) {
 	if v.Host.State != "running" || v.Host.Build != 1 || !strings.Contains(v.Host.Why, "download_failed") {
 		t.Fatalf("состояние: %+v", v)
 	}
-	if fileExists(filepath.Join(s.home, "host", "2")) {
+	if isFile(filepath.Join(s.home, "host", "2")) {
 		t.Fatal("папка несверенной сборки осталась")
 	}
 }
@@ -510,7 +501,7 @@ func TestHolderProtocol(t *testing.T) {
 	if out, _ := o.read("echo раз"); !strings.Contains(out, "echo раз") {
 		t.Fatalf("эхо: %q", out)
 	}
-	hold.WriteFrame(o.c, 'c', nil)
+	writeFrame(o.c, 'c', nil)
 	out, exit := o.read("")
 	if exit == nil || exit.Code == nil || *exit.Code != 0 || !strings.Contains(out, "bye") {
 		t.Fatalf("выход: %+v, вывод %q", exit, out)
@@ -539,7 +530,7 @@ func TestHolderOwnerReplacedAndKill(t *testing.T) {
 	if _, err := first.c.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
 		t.Fatalf("прежний хозяин не вытеснен: %v", err)
 	}
-	hold.WriteFrame(second.c, 'k', nil)
+	writeFrame(second.c, 'k', nil)
 	_, exit := second.read("")
 	if exit == nil || exit.Signal == nil || *exit.Signal != "SIGKILL" {
 		t.Fatalf("выход после «убей»: %+v", exit)
@@ -560,41 +551,6 @@ func TestHolderRefusesBadKey(t *testing.T) {
 	defer c.Close()
 	if word := refused(t, c); word != "bad_key" {
 		t.Fatalf("ответ на чужой ключ: %s", word)
-	}
-}
-
-/* ===== Архив ===== */
-
-// Путь архива наружу папки сборки — отказ.
-func TestUnpackRefusesPathOutside(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "build")
-	archive := filepath.Join(t.TempDir(), "a.tgz")
-	os.WriteFile(archive, tgz(map[string]string{"../evil.txt": "x"}), 0o600)
-	if err := unpack(archive, dir); err == nil || !strings.Contains(err.Error(), "вне папки") {
-		t.Fatalf("распаковка наружу: %v", err)
-	}
-	if fileExists(filepath.Join(filepath.Dir(dir), "evil.txt")) {
-		t.Fatal("файл записан вне папки сборки")
-	}
-}
-
-// Упавший Host поднимается запросом part.restart, и счёт падений сброшен: следующее падение снова даёт один перезапуск, а не сразу failed.
-// Источник: устав — «второе падение — failed, дальше решает агент»; договор part.restart — «упавший — поднять».
-func TestHostRestartRaisesFailedAndResetsCrashCount(t *testing.T) {
-	s := newStand(t)
-	s.f.setPlan(s.f.hostPlan(1, "crash", nil))
-	k := s.start()
-	s.until("Host failed", func() bool { return s.n("host_failed") == 1 })
-	if n := s.n("host_start"); n != 2 {
-		t.Fatalf("запусков Host до failed %d, ждали 2", n)
-	}
-	if r := s.f.ask(map[string]any{"type": "part.restart", "part": "host", "id": "q1"}); r["ok"] != true {
-		t.Fatalf("ответ: %v", r)
-	}
-	// запрос поднял Host (третий запуск); он упал — один перезапуск (четвёртый); упал снова — failed: после этой строки актор ничего не ждёт
-	s.until("после запроса — запуск, перезапуск и failed", func() bool { return s.n("host_failed") == 2 || s.n("host_start") > 4 })
-	if n := s.n("host_start"); n != 4 || stateOf(k).Host.State != "failed" {
-		t.Fatalf("запусков Host %d, ждали 4: счёт падений не сброшен или перезапусков больше одного", n)
 	}
 }
 

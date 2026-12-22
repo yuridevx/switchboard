@@ -2,22 +2,13 @@
 // расхождение закреплённой секции с жизнью сообщают к самой секции — исходом её проверки; файл прежней версии документа
 // берётся по номеру. Версию кладёт машина так же, как в жизни: файл — в хранилище флота, запись — doc.store.
 import { describe, expect, it } from "vitest";
-import type { DocsFixed, Entity, Part, Reply, SessionRow, Ticket } from "@sb/protocol";
-import { appliedFleet } from "../../test/factory.ts";
+import type { DocsFixed, Entity, Part, Reply } from "@sb/protocol";
 import type { Stand } from "../../test/stand.ts";
+import { appliedShop, board, session, ticket } from "../../test/workshop.ts";
 import { store } from "./files/contract.ts";
 
-const CS = "design@laptop", OTHER = "coder@laptop", YURI = "~yuri@example.com";
-const POST = { at: "@laptop", cwd: "~/work/lead", key: "claude", model: "claude-opus-5-5", for: "1d" };
-const RULE = { name: "fixed", title: "Свести к закреплённому", to: "lead" };
-const KINDS = [{ name: "design", title: "Дизайны", one: "дизайн" }];
-const session = (callsign: string): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", project: "site" }, by: YURI, since: 1 });
-
-async function fleet(): Promise<Stand> {
-  const { s } = await appliedFleet({ project: "site", posts: { lead: POST }, on: [RULE], kinds: KINDS, places: [], tags: [] });
-  s.state.sessions = [session(CS), session(OTHER)];
-  return s;
-}
+const CS = "design@laptop", OTHER = "coder@laptop";
+const fleet = async (): Promise<Stand> => (await appliedShop({ kinds: [{ name: "design", title: "Дизайны", one: "дизайн" }] }, { sessions: [session("lead@laptop", 1), session(CS, 2), session(OTHER, 3)] })).s;
 const result = <T>(r: Reply): T => {
   expect(r).toMatchObject({ ok: true });
   return r.result as T;
@@ -36,28 +27,25 @@ async function fixedPlan(s: Stand, attrs = "") {
   result(await s.ask("doc.say", { project: "site", says: [{ part: "p1", word: "yes" }] }, "kyura1"));
 }
 const check = (s: Stand, fields: Record<string, unknown>, as = OTHER) => s.ask("doc.check", { part: "p1", ...fields }, "klaptop", as);
-const tickets = async (s: Stand) => result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { project: "site" })).tickets;
-const ticketText = async (s: Stand) => {
-  const all = await tickets(s);
-  const full = await Promise.all(all.map(async (t) => result<{ tickets: Ticket[] }>(await s.ask("ticket.list", { ticket: t.id })).tickets[0]!));
-  return JSON.stringify(full);
+/** Тикет о части p1 на доске событий: он один — ключ у него от документа и части. */
+const event = async (s: Stand) => {
+  const open = await board(s);
+  expect(open).toMatchObject([{ key: "docs/fixed/plan/p1" }]);
+  return ticket(s, open[0]!.id);
 };
 const brief = async (s: Stand) => result<{ prompt: DocsFixed[] }>(await s.ask("doc.session", { project: "site" })).prompt;
 const NOTE = "в папке checks нет run-all.sh: проверки запускает node checks/held.mjs";
 
 describe("расхождение с закреплённым — к самой секции", () => {
   // чьё: слово пользователя 3 дек. (секция «Расхождение с закреплённым — к самой секции»: ведущему сразу приходит работа)
-  it("сессия сообщила bad с заметкой: часть нарушена, посту правила fixed — событие с заметкой, что и где", async () => {
+  it("сессия сообщила bad с заметкой: часть нарушена, в тикете этой части на доске событий — заметка, что и где", async () => {
     const s = await fleet();
     await fixedPlan(s, ` data-held="code"`);
-    const before = await ticketText(s);
-    expect(before).not.toContain("held.mjs");
+    expect((await event(s)).machine).not.toContain("held.mjs");
     result(await check(s, { state: "bad", note: NOTE }));
     const part = result<{ parts: Part[] }>(await s.ask("doc.book", { project: "site" })).parts.find((p) => p.id === "p1");
     expect(part).toMatchObject({ state: "bad", note: NOTE });
-    const after = await ticketText(s);
-    expect(after).toContain(`нарушено: ${NOTE}`);
-    expect(after).toContain("часть p1");
+    expect((await event(s)).machine).toContain(`нарушено: ${NOTE} (документ page/plan, часть p1)`);
   });
 
   // чьё: слово пользователя (устав: «лишние и избыточные коммуникации не пропускаются») — суточная проверка и вторая сессия
@@ -66,14 +54,17 @@ describe("расхождение с закреплённым — к самой �
     const s = await fleet();
     await fixedPlan(s, ` data-held="code"`);
     result(await check(s, { state: "bad", note: NOTE }));
-    const once = await ticketText(s);
+    // закрепление и нарушение — два события одной части
+    const once = await event(s);
+    expect(once.count).toBe(2);
     result(await check(s, { state: "bad", note: NOTE }, CS));
-    expect(await ticketText(s)).toBe(once);
+    expect(await event(s)).toEqual(once);
     result(await check(s, { state: "bad", note: "run-all.sh снова нет, теперь и в ветке" }));
-    const twice = await ticketText(s);
-    expect(twice).toContain("теперь и в ветке");
+    const twice = await event(s);
+    expect(twice.count).toBe(3);
+    expect(twice.machine).toContain("теперь и в ветке");
     result(await check(s, { state: "ok" }));
-    expect((await ticketText(s)).split("нарушено").length).toBe(twice.split("нарушено").length);
+    expect(await event(s)).toEqual(twice);
   });
 
   // чьё: слово пользователя 3 дек. («секция помечена — видят все»): до сессий исход доходит вместе с закреплённым

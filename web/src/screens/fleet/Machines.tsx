@@ -48,9 +48,9 @@ function AddMachine({ onClose }: { onClose: () => void }) {
     <Stack gap="sm">
       <TextInput label="Имя машины" placeholder="laptop" className="mono" value={name} onChange={(e) => setName(e.currentTarget.value.toLowerCase())} disabled={!!made} autoFocus />
       {/* вид несёт приглашение: после выдачи он не меняется. Host под macOS не собирается — macOS бывает только машиной для скриптов */}
-      <SegmentedControl value={kind} disabled={!!made} onChange={(v) => { setKind(v as "host" | MachineKind); if (v === "host" && os === "darwin") setOs("linux"); }}
+      <SegmentedControl value={kind} disabled={!!made} onChange={(v) => { setKind(v); if (v === "host" && os === "darwin") setOs("linux"); }}
         data={[{ value: "host", label: "С сессиями" }, { value: "scripts", label: "Для скриптов" }]} aria-label="Вид машины" />
-      <SegmentedControl value={os} onChange={(v) => setOs(v as MachineOs)}
+      <SegmentedControl value={os} onChange={(v) => setOs(v)}
         data={[{ value: "windows", label: "Windows" }, { value: "linux", label: "Linux" }, { value: "darwin", label: "macOS", disabled: kind !== "scripts" }]} aria-label="Система машины" />
       {!made ? (
         <Button disabled={!/^[a-z0-9][a-z0-9_-]*$/.test(name)} onClick={async () => { const r = await act(invite, { addr: "@" + name, ...(kind === "scripts" ? { kind } : {}) }); if (r) setMade(r.invite); }}>Выдать приглашение</Button>
