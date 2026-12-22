@@ -218,6 +218,7 @@ function mark(w: Work, r: Rec<"mark">) {
     // копия: её разговор начинается отметкой — откуда он взят; место в исходном разговоре записей этого не скрывает
     if (r.from) push(w, { k: "sys", icon: "git-branch", text: r.text || "Копия разговора" });
     else if (r.upto !== undefined) push(w, { k: "sys", icon: "rotate-ccw", text: r.text || "разговор откачен" });
+    else if (r.harness && r.was && r.gist) push(w, { k: "sum", stats: `${WHO[r.was] ?? r.was} → ${WHO[r.harness] ?? r.harness} · суть разговора`, text: r.gist });
     else if (r.harness && r.was) push(w, { k: "sys", icon: "arrow-left-right", text: carriedText(r) });
   } else {
     // итог вопроса человеку: кто ответил и чем; ход снял вопрос — «вопрос снят»

@@ -80,6 +80,8 @@ export const OpenMark = z.object({
   upto: z.number().optional(), from: z.string().optional(), by: z.string().optional(), text: z.string().optional(),
   /** сколько записей разговора получила новая модель и сколько их всего */
   carried: z.object({ records: z.number(), of: z.number() }).optional(),
+  /** прототип: суть, которую прежняя модель записала для новой */
+  gist: z.string().optional(),
 });
 /** Очистка: харнес начал свой разговор заново, разговор флота тот же. */
 export const ClearMark = z.object({ ...Mark, what: z.literal("clear") });

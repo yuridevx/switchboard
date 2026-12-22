@@ -517,7 +517,7 @@ export function createMock(o: MockOptions = {}) {
   const swap = (c: string, spec: SessionRow["spec"]) => {
     const was = harnessOf(sessions[c]!.spec.key), of = c === "site@laptop" ? 2740 : 214;
     setRow(c, { spec, next: undefined, answers: undefined, account: pickAccount(machineOf(c) ?? "", { key: spec.key!, model: spec.model! }), cache: filled(0.09, 0, windowOf(spec)) });
-    emit(c, [{ kind: "mark", what: "open", way: "history", was, harness: harnessOf(spec.key), by: MY_ADDR, carried: { records: Math.min(of, 412), of }, at: now() }]);
+    emit(c, [{ kind: "mark", what: "open", way: "history", was, harness: harnessOf(spec.key), by: MY_ADDR, ...(sessions[c]!.state === "stopped" ? { carried: { records: Math.min(of, 412), of } } : { gist: "**Задача.** Шапка и подвал сайта на узких экранах: на 390 px ссылки складываются в столбик, прокрутки вбок нет.\n\n**Правило владельца:** «новых зависимостей не добавлять».\n\n**Решено.** Меню кнопкой до 640 px — `src/components/MenuButton.tsx`; медиазапросы отвергли: шапку рисует и печать.\n\n**Сделано.** Шапка: тесты 6 из 6, снимки в `shots/header/`.\n\n**Осталось.** Подвал — `src/components/Footer.tsx`, только начат; потом снимки на 390 и 1440." }), at: now() }]);
   };
   const setRow = (c: string, patch: Partial<SessionRow> | null) => {
     if (patch === null) delete sessions[c];
