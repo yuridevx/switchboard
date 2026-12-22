@@ -27,11 +27,7 @@ await check(async (t: any) => {
   /* Откат и очистка одной сессии */
   let s: any, u1 = "", u2 = "", u3 = "";
   /** Ход с записью файла; ответ — номер своего сообщения: к нему потом идёт откат. */
-  const write = async (content: string, word: string): Promise<string> => {
-    const u = await s.send(script(tool("Write", { file_path: `${s.cwd}/note.txt`, content }), say("записано: " + word)));
-    await s.ended(u);
-    return u;
-  };
+  const write = (content: string, word: string): Promise<string> => s.edit(tool("Write", { file_path: `${s.cwd}/note.txt`, content }), say("записано: " + word));
 
   await stepRewind("сессия на ключе флота: три хода правят один файл", async () => {
     s = await t.session({ name: "rw" });
