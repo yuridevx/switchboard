@@ -36,6 +36,7 @@ import {
   applied, asking, checksOf, crew, cut, db, defOf, type Edit, edit, type Gone, history, holderName, holding, hot, idOf, type Line, LINE, NAME, numberOf, OUTCOME, ours, ownOf, parse, paused, type Place, placeOf, quietly, release, roleIn, ROW, type Row, running, said, saved, sessionsOf, type Shop, shopOf, type Stored, taken, waiting, type Waits,
 } from "./base.ts";
 import { MEASURES } from "./measures.ts";
+import { type Stand, standings } from "./standing.ts";
 import { boxesFor, exact, type Knock, knocked, put, resumed, rouse, tick, toHolder, workersOf } from "./wake.ts";
 
 /** Вид правила часов: такт расписания роли. */
@@ -143,6 +144,8 @@ const rowOf = (project: string, s: Row, sessions: SessionRow[]): WsRow => ({
 
 /** Ожидания в чтении досок: ссылок нет — поля нет. */
 const shown = (is: Waits) => ({ ...(is.waits.length ? { waits: is.waits } : {}), ...(is.term ? { term: is.term } : {}) });
+/** На чём держится тикет — в том же чтении: за ним никого — поля нет. */
+const chained = (project: string, is: Stand) => ({ ...(is.root === undefined ? {} : { root: idOf(project, is.root) }), ...(is.behind.length ? { behind: is.behind.length } : {}), ...(is.stands === undefined ? {} : { stands: is.stands }) });
 
 /** Значимые слова текста: от четырёх знаков, без повторов — предлоги и союзы сходства не дают. */
 const keyWords = (text: string): string[] => [...new Set(text.toLowerCase().match(/[\p{L}\d]{4,}/gu) ?? [])];
@@ -854,28 +857,26 @@ export const workshop: Module = {
         const s = found![0] as unknown as Stored | undefined;
         if (!s) throw new Refusal("no_ticket", `тикета ${i.ticket} нет`);
         // чего ждёт открытый тикет — тем же правилом, что доска и панель: и ответ «рано» проверки с расписанием
-        const open = s.state === "closed" ? { waits: [] } : (await waiting(d, project, (await applied(ctx.env, ctx.fleet, project)).def, [s])).get(s.n)!;
+        const all = s.state === "closed" ? undefined : await standings(p, (await applied(ctx.env, ctx.fleet, project)).def, sessions);
+        const open = all?.waits.get(s.n), stand = all?.stand.get(s.n);
         const round = (await roundsOf(d, [s.n])).get(s.n);
         const pieces = await piecesOf(ctx.env, ctx.fleet, d, project, JSON.parse(s.links) as string[]);
         const ticket: WsTicket = {
-          ...rowOf(project, s, sessions), ...shown(open), ...(round ? { round } : {}), ...(pieces ? { pieces } : {}), by: s.by, gist: s.gist, ready: s.ready, ...(s.fact ? { fact: s.fact } : {}), machine: s.machine, links: JSON.parse(s.links) as string[],
+          ...rowOf(project, s, sessions), ...(open ? shown(open) : {}), ...(stand ? chained(project, stand) : {}), ...(round ? { round } : {}), ...(pieces ? { pieces } : {}), by: s.by, gist: s.gist, ready: s.ready, ...(s.fact ? { fact: s.fact } : {}), machine: s.machine, links: JSON.parse(s.links) as string[],
           lines: (lines as unknown as (Omit<WsLine, "sys"> & { sys: number })[]).map((l) => ({ at: l.at, by: l.by, text: l.text, ...(l.sys ? { sys: true } : {}) })),
         };
         return { ticket };
       }
       const { def } = await applied(ctx.env, ctx.fleet, project);
       if (i.board !== undefined && !def.boards[i.board]) throw new Refusal("no_board", `доски ${i.board} нет; есть: ${Object.keys(def.boards).join(", ") || "досок нет"}`);
-      const [open, closed] = await d.batch([
-        [`SELECT ${ROW}, links FROM tickets WHERE state <> 'closed' ORDER BY urgent DESC, since, n`],
-        ["SELECT board, outcome, count(*) AS c FROM tickets WHERE state = 'closed' GROUP BY board, outcome"],
-      ]);
-      // чего ждёт каждый открытый тикет — взятый и свободный: одним чтением на все доски, тем же правилом, что у панели и такта
-      const rows = (open as unknown as (Row & { links: string })[]).filter((s) => i.board === undefined || s.board === i.board);
-      const waits = await waiting(d, project, def, rows), rounds = await roundsOf(d, rows.map((s) => s.n));
+      const closed = await d.all<{ board: string; outcome: WsOutcome; c: number }>("SELECT board, outcome, count(*) AS c FROM tickets WHERE state = 'closed' GROUP BY board, outcome");
+      // цепочка идёт через доски: чего ждёт и на чём держится тикет, считается по всем открытым, какую бы доску ни спросили
+      const { open, waits, stand } = await standings(p, def, sessions), rows = open.filter((s) => i.board === undefined || s.board === i.board);
+      const rounds = await roundsOf(d, rows.map((s) => s.n));
       const boards: WsBoard[] = Object.entries(def.boards).filter(([name]) => i.board === undefined || name === i.board).map(([name, b]) => ({
         name, title: b.title, about: b.about, owner: b.owner,
-        tickets: rows.filter((s) => s.board === name).map((s) => ({ ...rowOf(project, s, sessions), ...shown(waits.get(s.n)!), ...(rounds.get(s.n) ? { round: rounds.get(s.n)! } : {}) })),
-        closed: Object.fromEntries((closed as unknown as { board: string; outcome: WsOutcome; c: number }[]).filter((c) => c.board === name).map((c) => [c.outcome, c.c])),
+        tickets: rows.filter((s) => s.board === name).map((s) => ({ ...rowOf(project, s, sessions), ...shown(waits.get(s.n)!), ...chained(project, stand.get(s.n)!), ...(rounds.get(s.n) ? { round: rounds.get(s.n)! } : {}) })),
+        closed: Object.fromEntries(closed.filter((c) => c.board === name).map((c) => [c.outcome, c.c])),
       }));
       return { boards };
     }),
