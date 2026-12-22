@@ -7,7 +7,7 @@ import type { Hold } from "../holders.ts";
  *  с номером: разбор строки идёт сразу, в отводе, и всё, что строка породила, шаг называет её номером. on.line — до разбора строки
  *  (false — кусок пришёл повторно и разбору не подлежит), on.done — после него. */
 export function connect(hold: Hold, who: string, on: {
-  note(method: string, params: any): void; ask(method: string, params: any, unit: number): Promise<unknown>; orphan(reply: { result?: any; error?: { message?: unknown } }): void;
+  note(method: string, params: any): void; ask(method: string, params: any, unit: number): Promise<unknown>; orphan(reply: { id?: unknown; result?: any; error?: { message?: unknown } }): void;
   line(unit: number, asks: boolean): boolean; done(unit: number): void;
   /** ответ на запрос агента из куска unit уходит строкой ввода seq — до отправки */
   answer(unit: number, seq: number): void;
@@ -57,7 +57,7 @@ export function connect(hold: Hold, who: string, on: {
   };
   // процесса больше нет — ждать ответа некому
   void hold.exited.then(() => { for (const w of waits.values()) w.fail(new Error(`процесс ${who} вышел`)); waits.clear(); });
-  const ask = (method: string, params: unknown, w: { done(v: any): void; fail(e: Error): void }, input?: string) => { const id = `${mark}:${++n}`; waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); };
+  const ask = (method: string, params: unknown, w: { done(v: any): void; fail(e: Error): void }, input?: string) => { const id = `${mark}:${++n}`; waits.set(id, w); send({ jsonrpc: "2.0", id, method, params }, input); return id; };
   return {
     /** Запрос с ответом. limit — срок ответа по часам ядра: не ответил — отказ словами; поздний ответ уже никто не ждёт. Без срока запрос
      *  ждёт ответа или выхода процесса: так идут запросы, чей срок держит их хозяин. */
@@ -68,7 +68,7 @@ export function connect(hold: Hold, who: string, on: {
         const late = limit.timer.setTimeout(() => (waits.delete(id), fail(new Error(`${who} не ответил на ${method} за ${limit.ms / 1000} с`))), limit.ms);
         ask(method, params, { done: (v) => (limit.timer.clearTimeout(late), done(v)), fail: (e) => (limit.timer.clearTimeout(late), fail(e)) });
       }),
-    /** запрос, чей ответ разбирается сразу, в разборе его строки; input — сообщение ввода, которое запрос несёт */
+    /** запрос, чей ответ разбирается сразу, в разборе его строки; input — сообщение ввода, которое запрос несёт. Отдаёт номер запроса */
     now: ask,
     note: (method: string, params: unknown) => send({ jsonrpc: "2.0", method, params }),
   };

@@ -1178,6 +1178,56 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(st!.talk().map((r) => r.kind)).toEqual(["in", "out", "out", "end", "in", "tool", "out", "end"]);
   });
 
+  // чьё: находка совета prod61 (Opus) — очистка закрывала разговор, который прислал бы итог фона, а счёт оставался; у Codex счёт снимается
+  it("очистка разговора при идущем фоне: работа снята со счёта сессии; поздний итог закрытого разговора в новый не попадает", async () => {
+    const { s, hook, agy } = await pointed({});
+    await say("работай", 1);
+    agy.call("bg", "run_command", "execute", { CommandLine: "sleep 600" });
+    agy.say("фон пущен");
+    await agy.settle();
+    await hook({ hookEventName: "Stop", continuationActive: false });
+    agy.end();
+    await until(() => s.state === "idle" && (s.rec.tasks ?? []).includes("bg"), "ход кончился, фон идёт");
+    const was = agy.sid;
+    await s.act("clear", []);
+    await until(() => agy.sid !== was && st!.talk().some((r) => r.kind === "mark" && r.what === "clear"), "разговор начат заново");
+    await until(() => !s.rec.tasks, "фон снят со счёта");
+    const now = agy.sid;
+    agy.sid = was;
+    agy.result("bg", "фон готов");
+    agy.sid = now;
+    await say("заново", 2);
+    agy.say("здесь");
+    agy.end();
+    await until(() => s.state === "idle" && st!.talk().filter((r) => r.kind === "end").length === 2, "ход нового разговора кончился");
+    expect(st!.talk().filter((r) => r.kind === "tool")).toEqual([]);
+  });
+
+  // чьё: находка совета prod61 (Astra, Opus, Neon) — после подмены Host ответ на прежний session/prompt кончал идущий ход, а слова прежнего
+  // хода, чьи куски остались неподтверждёнными, приклеивались к ответу нового
+  it("сообщение из хвоста ушло новым prompt, Host подменён: поздний ответ на прежний prompt хода не кончает, слова прежнего хода в новый не попадают", async () => {
+    const { hook, agy } = await pointed({});
+    await say("работай", 1);
+    agy.say("фон пущен");
+    await agy.settle();
+    await hook({ hookEventName: "Stop", continuationActive: false });
+    agy.holdCut = true;
+    agy.cutUsage = { inputTokens: 40, outputTokens: 4 };
+    await say("тут?", 2);
+    await until(() => st!.talk().some((r) => r.kind === "end") && row()?.state === "busy", "прежний ход кончился, новый идёт");
+    await swap();
+    const again = st!.kernel.sessions.get(CS)!;
+    await until(() => again.launched === "attach" && agy.of("initialize").length === 2 && again.state === "busy", "подключение к процессу agy");
+    agy.releaseCut();
+    await until(() => st!.talk().some((r: any) => r.kind === "out" && r.usage?.in === 40), "счёт прежнего хода записан");
+    expect(st!.talk().filter((r) => r.kind === "end")).toHaveLength(1);
+    expect(again.state).toBe("busy");
+    agy.say("здесь");
+    agy.end("end_turn", { inputTokens: 50, outputTokens: 5 });
+    await until(() => again.state === "idle" && st!.talk().filter((r) => r.kind === "end").length === 2, "новый ход кончился");
+    expect(st!.talk().filter((r) => r.kind === "end").map((r: any) => r.text)).toEqual(["фон пущен", "здесь"]);
+  });
+
   it("вызов начат до подмены Host, ответ кончился после: вызов — фоновая работа сессии, как без подмены", async () => {
     const { hook, agy } = await pointed({});
     await say("работай", 1);

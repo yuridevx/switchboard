@@ -193,7 +193,7 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
     const ordered = [...new Set([...listed].flatMap((id) => (levelsOf(id) ?? [id]).filter((x) => listed.has(x))))];
     const models = ordered.map((id): Model => {
       const m = j.models![id]!;
-      const line = lineOf(j.groupedModels ?? {}, id, ids);
+      const line = lineOf(j.groupedModels ?? {}, id, [...listed]);
       return { id, ...(m.displayName ? { name: m.displayName } : {}), ...(m.maxTokens ? { window: m.maxTokens } : {}), protocol: GEMINI, ...(line ? { line } : {}) };
     });
     // уровень линии, чьей модели «ключ-суффикс» нет в списке агента, — строка журнала; модели вне линий (оркестраторы) законны и без строки

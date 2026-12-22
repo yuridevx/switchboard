@@ -631,11 +631,11 @@ describe("ключи флота: аккаунт Antigravity", () => {
     const answer = {
       models: Object.fromEntries([...neon.map((l) => [`gemini-4-neon-${l}`, { displayName: `Gemini 4 Neon (${l})` }]), ["gpt-oss-120b", { displayName: "GPT-OSS 120B" }], ...["low", "high"].map((l) => [`helium-${l}`, { displayName: `Helium (${l})` }])]),
       // список агента называет уровни линии не по порядку (живой каталог 21 дек.: high, xhigh, medium, low) — флот ставит их по порядку линии
-      agentModelSorts: [{ groups: [{ modelIds: ["gemini-4-neon-high", "gpt-oss-120b", "gemini-4-neon-xhigh", "gemini-4-neon-medium", "gemini-4-neon-low", "helium-high", "helium-low"] }] }],
+      agentModelSorts: [{ groups: [{ modelIds: ["gemini-4-neon-high", "gpt-oss-120b", "gemini-4-neon-xhigh", "gemini-4-neon-medium", "gemini-4-neon-low", "helium-xhigh", "helium-high", "helium-low"] }] }],
       groupedModels: {
         "gemini-4-neon": { displayName: "Gemini 4 Neon", supportedThinkingLevels: neon.map((l) => ({ thinkingSuffix: l, thinkingDisplayName: l })), defaultThinkingSuffix: "high" },
-        // уровня по умолчанию линия не назвала (живой каталог 22 дек.: ни одна из шести) — первая её модель в списке агента
-        helium: { displayName: "Helium", supportedThinkingLevels: [{ thinkingSuffix: "low" }, { thinkingSuffix: "high" }] },
+        // уровня по умолчанию линия не назвала (живой каталог 22 дек.: ни одна из шести) — первая её модель в списке агента из тех, что есть в каталоге
+        helium: { displayName: "Helium", supportedThinkingLevels: [{ thinkingSuffix: "low" }, { thinkingSuffix: "high" }, { thinkingSuffix: "xhigh" }] },
         // уровень линии, чьей модели в списке нет: строка журнала
         "gemini-4-carbon": { displayName: "Gemini 4 Carbon", supportedThinkingLevels: [{ thinkingSuffix: "low" }], defaultThinkingSuffix: "low" },
       },
@@ -654,7 +654,7 @@ describe("ключи флота: аккаунт Antigravity", () => {
     expect(effortsOf(got, "gemini-4-neon-high")).toEqual(neon.map((level) => ({ level, model: `gemini-4-neon-${level}` })));
     spy.mockRestore();
     // журнал — только о модели линии, которой нет в списке; модель вне линий законна и строки не даёт
-    expect(logged.filter((l) => l.includes("agy.unlined")).map((l) => JSON.parse(l).model)).toEqual(["gemini-4-carbon-low"]);
+    expect(logged.filter((l) => l.includes("agy.unlined")).map((l) => JSON.parse(l).model)).toEqual(["helium-xhigh", "gemini-4-carbon-low"]);
   });
 
   // эталон «Каталог Antigravity» — чьё: факт 2 дек. — agy показывает 20 моделей агента из agentModelSorts
