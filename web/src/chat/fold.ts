@@ -1,7 +1,7 @@
 // Свёртка разговора: события ленты по порядку → строки ленты, карточки инструментов, задачи и состояние хода.
 // Вход — записи разговора и живые куски договора (одна форма у любого харнеса) и свои строки страницы; чистая функция: история и живое идут одним шагом,
 // шаг на вид события — своя функция. Формы харнеса свёртка не знает: её знает переводчик движка.
-import { type Action, contextOf, type FeedEvent, type FileNote, GIST, isHuman, isRecord, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
+import { type Action, contextOf, type FeedEvent, type FileNote, GIST, gistOf, isHuman, isRecord, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
 import { duration, hhmm, kilo, num, plural } from "../lib/time.ts";
 import { askedOf, askOutcome } from "./answers.ts";
 import { harnessWord, TASK_END } from "./words.ts";
@@ -74,8 +74,8 @@ type Work = {
   steps: number;
   ctx: number;
   said?: string;
-  /** ход, которым прежняя модель пишет суть для новой: сам он в ленту не идёт, кончился сутью — её строка */
-  gist?: { text: string; row?: Extract<Row, { k: "sum" }> };
+  /** ход, которым прежняя модель пишет суть для новой: его записи ждут конца — в ленту идёт одна строка сути */
+  gist?: { turn: TalkRecord[]; row?: Extract<Row, { k: "sum" }> };
 };
 /** Прежняя модель ещё пишет суть. */
 const writing = (w: Work) => !!w.gist && !w.gist.row;
@@ -107,12 +107,20 @@ function message(w: Work, m: { id?: string; from?: string; text: string; at?: nu
   return push(w, { k: "in", uuid: m.id, ...at, via: viaOf(m.from), from: m.from, ...(m.tag ? { kind: m.tag.kind } : {}), ...(ref ? { ref } : {}), text: m.text, at: m.at ? hhmm(m.at) : "", ...files, ...(state ? { state } : {}) });
 }
 
+/** Ход просьбы о сути взял чужое сообщение — это обычный ход (gistOf договора): его ответы, которые ждали конца, встают в ленту на свои места. */
+function usual(w: Work) {
+  const held = writing(w) ? w.gist!.turn : [], { at, sub } = w;
+  w.gist = undefined;
+  for (const r of held) if (r.kind === "out") (w.at = r.seq), (w.sub = 0), answer(w, r);
+  Object.assign(w, { at, sub });
+}
+
 function incoming(w: Work, r: Rec<"in">) {
   // входящее субагента — его задача: она видна в карточке вызова
   if (r.under) return;
   w.v.hint = "";
-  w.gist = r.tag?.kind === GIST ? { text: "" } : undefined;
-  if (w.gist) return;
+  if (r.tag?.kind === GIST) return void (w.gist = { turn: [r] });
+  usual(w);
   if (r.from) {
     const row = message(w, r);
     if (row.k === "me") w.said = r.text;
@@ -144,7 +152,7 @@ function answer(w: Work, r: Rec<"out">) {
   v.thinking = null;
   const main = !r.under;
   const said = r.parts.flatMap((p) => (p.t === "text" ? [p.text] : [])).join("\n");
-  if (main && writing(w)) return void ((v.open = true), (w.gist!.text += said));
+  if (main && writing(w)) return void ((v.open = true), w.gist!.turn.push(r));
   // вывод команды харнеса — его ответ без вызова модели сразу за её строкой
   const last = v.rows.at(-1);
   if (main && !r.model && last?.k === "cmd" && last.out === undefined) return void (last.out = said);
@@ -197,7 +205,8 @@ function ended(w: Work, r: Rec<"end">) {
   for (const m of w.mine) if (m.state === "queued") m.state = "sent";
   if (writing(w)) {
     // сути нет, если ход прерван, кончился ошибкой или ничего не сказал: сколько перенесено, скажет отметка смены
-    if (r.stop === "done" && w.gist!.text.trim()) w.gist!.row = push(w, { k: "sum", icon: "arrow-left-right", stats: "суть разговора", text: w.gist!.text }) as Extract<Row, { k: "sum" }>;
+    const text = gistOf([...w.gist!.turn, r]);
+    if (text) w.gist!.row = push(w, { k: "sum", icon: "arrow-left-right", stats: "суть разговора", text }) as Extract<Row, { k: "sum" }>;
     else w.gist = undefined;
   } else if (r.stop === "done") {
     const steps = w.steps ? `${w.steps} ${plural(w.steps, "шаг", "шага", "шагов")}` : "";
@@ -213,7 +222,6 @@ function ended(w: Work, r: Rec<"end">) {
 /** Сессия на другом харнесе: суть, которую записала прежняя модель, получает подпись, откуда и куда; без сути — сколько записей перенесено. */
 function moved(w: Work, was: string, harness: string, carried?: { records: number; of: number }) {
   const way = `${harnessWord(was)} → ${harnessWord(harness)}`, row = w.gist?.row;
-  w.gist = undefined;
   if (row) return void (row.stats = `${way} · ${row.stats}`);
   push(w, { k: "sys", icon: "arrow-left-right", text: !carried ? way : `${way} · ${carried.records < carried.of ? `перенесено ${num(carried.records)} из ${num(carried.of)} записей` : "разговор перенесён целиком"}` });
 }
@@ -225,14 +233,17 @@ function mark(w: Work, r: Rec<"mark">) {
     const stats = `${NO_STATS}${r.size ? ` · → ${kilo(r.size)}` : ""}`;
     if (r.text) push(w, { k: "sum", stats, text: r.text });
     else push(w, { k: "sys", icon: "archive", text: stats });
-  } else if (r.what === "clear") push(w, { k: "sys", icon: "rotate-ccw", text: "Разговор очищен" });
-  // принятое сообщение снято с очереди и до сессии не дошло: что пропало — словами отправителя, его можно отправить снова
-  else if (r.what === "dropped") ban(w, "wait", "Сообщение не дошло до сессии", r.text, "triangle-alert");
+  } else if (r.what === "clear") {
+    push(w, { k: "sys", icon: "rotate-ccw", text: "Разговор очищен" });
+    w.gist = undefined;
+    // принятое сообщение снято с очереди и до сессии не дошло: что пропало — словами отправителя, его можно отправить снова
+  } else if (r.what === "dropped") ban(w, "wait", "Сообщение не дошло до сессии", r.text, "triangle-alert");
   else if (r.what === "open") {
     // копия: её разговор начинается отметкой — откуда он взят; место в исходном разговоре записей этого не скрывает
     if (r.from) push(w, { k: "sys", icon: "git-branch", text: r.text || "Копия разговора" });
     else if (r.upto !== undefined) push(w, { k: "sys", icon: "rotate-ccw", text: r.text || "разговор откачен" });
     else if (r.harness && r.was) moved(w, r.was, r.harness, r.carried);
+    w.gist = undefined;
   } else {
     // итог вопроса человеку: кто ответил и чем; ход снял вопрос — «вопрос снят»
     const q = r.asked?.q as Parameters<typeof askedOf>[0] | undefined;

@@ -27,12 +27,21 @@ it("чего ждёт смена, говорит состояние сессии
   page(<Conversation callsign="docs@laptop" />, "/work/docs@laptop");
   await screen.findByRole("group", { name: "Документ сессии" });
   expect(screen.queryByRole("group", { name: "Ждёт смены модели" })).toBeNull();
-  for (const [state, why] of [["busy", "после хода"], ["waiting", "после вашего ответа"], ["idle", "меняем"]] as const) {
+  for (const [state, why] of [["starting", "после хода"], ["busy", "после хода"], ["waiting", "после вашего ответа"], ["idle", "меняем"]] as const) {
     await put("docs@laptop", { state, next });
     await waitFor(async () => expect((await wait()).textContent).toMatch(new RegExp(`astra.*${why}`, "i")));
   }
-  // снимать нечего — и кнопки нет
-  expect(within(await wait()).queryByRole("button", { name: "сейчас" })).toBeNull();
+  const now = async () => within(await wait()).queryByRole("button", { name: "сейчас" });
+  // снимать нечего — и кнопки нет; запуск не прерывают
+  expect(await now()).toBeNull();
+  await put("docs@laptop", { state: "starting" });
+  expect(await now()).toBeNull();
+  // после подмены Host номера работы у ленты нет, а признак в строке есть: ждём её, снять нечем
+  await put("docs@laptop", { state: "idle", background: true });
+  expect([(await wait()).textContent?.includes("после фоновых работ"), await now()]).toEqual([true, null]);
+  await put("docs@laptop", { state: "busy", background: undefined, wait: Date.now() + 3_600_000 });
+  expect((await wait()).textContent).toContain("после сброса лимита");
+  expect(await now()).toBeTruthy();
   await put("docs@laptop", { state: "stopped" });
   expect(screen.queryByRole("group", { name: "Ждёт смены модели" })).toBeNull();
 });
@@ -59,6 +68,11 @@ it("харнес не умеет снимать работы — «сейчас�
   const spy = vi.spyOn(apiModule.api, "call"), { key, model } = mock.state.sessions["ingest@server"].spec;
   fireEvent.click(row.getByRole("button", { name: "отменить" }));
   await waitFor(() => expect(sent(spy)).toEqual([{ key, model }]));
+  // провайдер в документе не назван — это Claude: отмена всё равно называет обоих
+  await put("ingest@server", { next, spec: { ...mock.state.sessions["ingest@server"].spec, key: undefined } });
+  spy.mockClear();
+  fireEvent.click(within(await wait()).getByRole("button", { name: "отменить" }));
+  await waitFor(() => expect(sent(spy)).toEqual([{ key: "claude", model }]));
 });
 
 it("весь путь на моке: выбрали модель у занятой сессии — ждёт; прервали ход и фон — суть в ленте и новая модель", async () => {

@@ -196,7 +196,7 @@ describe("смена модели на другой харнес", () => {
   it("ход сути — одна строка с её текстом; откуда и куда, говорит отметка смены", () => {
     const v = feed(...talk, ask, reply([text("Шапка готова, ")], T), reply([text("остался подвал.")], T), done(T, 900), open());
     expect(kinds(v.rows)).toEqual(["me", "reply", "res", "sum"]);
-    expect(v.rows.at(-1)).toMatchObject({ stats: "Claude → Gemini · суть разговора", text: "Шапка готова, остался подвал." });
+    expect(v.rows.at(-1)).toMatchObject({ stats: "Claude → Gemini · суть разговора", text: "Шапка готова, \nостался подвал." });
     expect(v.open).toBe(false);
   });
 
@@ -215,6 +215,14 @@ describe("смена модели на другой харнес", () => {
     expect(kinds(cut.rows)).toEqual(["me", "reply", "res", "sys"]);
     const mute = feed(...talk, ask, reply([text(" ")], T), done(T, 900), open({ carried: { records: 4, of: 4 } }));
     expect(mute.rows.slice(3)).toMatchObject([{ k: "sys", text: "Claude → Gemini · разговор перенесён целиком" }]);
+  });
+
+  // чьё: договор, gistOf — ход, в который вошло чужое сообщение, обычный: смену отменили, пока суть писалась, и ввод отпустили
+  it("в ход сути вошло сообщение человека — ход обычный: ответы на своих местах, строки сути нет; очистка ход сути кончает", () => {
+    const v = feed(...talk, ask, reply([text("Шапка готова.")], T), say("И подвал", T), reply([text("Берусь.")], T), done(T, 900));
+    expect(v.rows.slice(3)).toMatchObject([{ k: "reply", key: "5:0", parts: [{ text: "Шапка готова." }] }, { k: "me", key: "6:0", text: "И подвал" }, { k: "reply", parts: [{ text: "Берусь." }] }, { k: "res" }]);
+    const cleared = feed(...talk, ask, reply([text("Полов")], T), { kind: "mark", what: "clear", at: T }, say("Заново", T), reply([text("Слушаю")], T), done(T, 900));
+    expect(kinds(cleared.rows)).toEqual(["sys", "me", "reply", "res"]);
   });
 
   it("в фокусе строка сути стоит после итога хода, а не над ним", () => {
