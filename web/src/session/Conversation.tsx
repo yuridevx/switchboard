@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { inTurn, isUp, CLAUDE, effortPick, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { inTurn, isUp, CLAUDE, effortPick, laterWord, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
@@ -212,16 +212,17 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s
 }
 
 /** Кнопки сессии — одни на большой разговор и на разговор-колонку: запустить или остановить, перезапустить, очистить разговор.
- *  Перезапуск — просьба: новый процесс встанет, когда сессия затихнет; пока она ждёт, у кнопки тот же знак, что у полей. Сразу — остановить и запустить. */
+ *  Перезапуск — просьба: новый процесс встанет, когда сессия затихнет. Знак у кнопки — тот же, что у полей: просьба ждёт либо новому процессу есть
+ *  что принести — новую сборку, версию движка, правки. Сразу — остановить и запустить. */
 function SessionActs({ s, offline }: { s: SessionRow; offline: boolean }) {
   const live = isUp(s.state);
-  const waits = !!s.later?.includes("restart");
+  const waits = !!s.later?.includes("restart"), brings = laterWord(s.later);
   return (
     <>
       {live
         ? <Tooltip label="Остановить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Остановить сессию" disabled={offline} onClick={() => act(sessionStop, { to: s.callsign })}><IconPower size={16} /></ActionIcon></Tooltip>
         : <Tooltip label="Запустить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Запустить сессию" disabled={offline} onClick={() => act(sessionStart, { to: s.callsign })}><IconPlayerPlay size={16} /></ActionIcon></Tooltip>}
-      <Tooltip label={waits ? "Перезапуск ждёт: ход и фоновые работы" : "Перезапустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" disabled={offline || !live} onClick={() => act(sessionCall, { to: s.callsign, method: "restart" }, "Перезапуск попросили")}><IconRefresh size={16} /><AfterTurn on={waits} brief /></ActionIcon></Tooltip>
+      <Tooltip label={waits ? "Перезапуск ждёт: ход и фоновые работы" : brings ? `Перезапустить: встанет ${brings}` : "Перезапустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" disabled={offline || !live} onClick={() => act(sessionCall, { to: s.callsign, method: "restart" }, "Перезапуск попросили")}><IconRefresh size={16} /><AfterTurn on={waits || !!brings} brief /></ActionIcon></Tooltip>
       <Tooltip label="Очистить разговор"><ActionIcon variant="subtle" color="gray" size="md" className="far" aria-label="Очистить" disabled={offline || !live} onClick={() => confirmDanger({ title: `Очистить разговор ${s.callsign}?`, body: "Разговор начнётся заново: сессия забудет всё, что было сказано. Файлы останутся как есть.", confirm: "Очистить", onConfirm: async () => void (await act(sessionRewind, { to: s.callsign })) })}><IconEraser size={16} /></ActionIcon></Tooltip>
     </>
   );

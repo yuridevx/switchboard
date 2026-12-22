@@ -1,5 +1,5 @@
 // Инспектор сессии: обзор (документ и сведения), контекст, файлы, точки, журнал.
-import { isUp, CLAUDE, harnessOf, machineJournal, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
+import { isUp, CLAUDE, harnessOf, laterWord, machineJournal, peopleList, pointsDelete, pointsList, pointsSave, sessionCall, type CallReply, type McpState, type SessionRow } from "@sb/protocol";
 import { Badge, Button, Group, Progress, SegmentedControl, Select, Stack, Switch, Tabs, Text, TextInput } from "@mantine/core";
 import { openStep } from "../shell/Page.tsx";
 import { useQueryClient } from "@tanstack/react-query";
@@ -52,6 +52,7 @@ function Overview({ s }: { s: SessionRow }) {
         <dt>Открыта</dt><dd>{ago(s.since)}</dd>
         {s.spec.parent && <><dt>Задачу дала</dt><dd><Link className="mono" to={`/work/${s.spec.parent}`}>{s.spec.parent}</Link></dd></>}
         <dt>Кусочки</dt><dd>{(s.spec.pieces ?? []).join(", ") || "нет"}</dd>
+        {laterWord(later) && <><dt>С новым процессом</dt><dd>{laterWord(later)}</dd></>}
         {(s.spec.tags?.length ?? 0) > 0 && <><dt>Теги</dt><dd>{s.spec.tags!.join(", ")}</dd></>}
       </dl>
     </Stack>
