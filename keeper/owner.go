@@ -28,7 +28,7 @@ const (
 // кусок вывода, сказала ли часть «готов». Курсор и «готова» пишутся до подтверждения: после своего перезапуска Keeper знает, что уже обработал.
 type partState struct {
 	Build int `json:"build"`
-	// Print и Needs — отпечаток кода и программы, с которыми часть запущена планом с частями: по ним Keeper видит, нужна ли смена.
+	// Print и Needs — отпечаток кода и программы, с которыми часть запущена: по ним Keeper видит, нужна ли смена.
 	Print string `json:"print,omitempty"`
 	Needs []need `json:"needs,omitempty"`
 	Pid   int64  `json:"pid"`

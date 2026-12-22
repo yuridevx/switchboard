@@ -55,36 +55,32 @@ func (k *Keeper) programFile(n need) string {
 	return filepath.Join(k.home, "programs", n.Name, n.Version, exe(n.Name))
 }
 
-// errNoLink — файла нет на диске и взять его неоткуда: в плане с диска нет ссылки или, у плана с частями с диска, нет связи с флотом,
-// чтобы её спросить.
+// errNoLink — файла нет на диске и взять его неоткуда: план — с диска, а связи с флотом, чтобы спросить ссылку, нет.
 var errNoLink = errors.New("файла нет на диске, и ссылку взять неоткуда")
 
 // install — сборка части из плана готова на диске: что лежит с нужным отпечатком, не качается; иначе архив потоком на диск, сверка, распаковка.
 // План без sha256 архива не исполняется: метка на диске сверяется только с ним. Архив на диске не остаётся.
-func (k *Keeper) install(name string, build int, f planFile) (string, error) {
-	if f.Sha256 == "" {
+func (k *Keeper) install(name string, build int, sha string) (string, error) {
+	if sha == "" {
 		return "", fmt.Errorf("download_failed: в плане нет sha256 архива %s %d", title(name), build)
 	}
 	dir := filepath.Join(k.partDir(name), strconv.Itoa(build))
 	stamp := filepath.Join(dir, "build.sha256")
-	if b, err := os.ReadFile(stamp); err == nil && strings.TrimSpace(string(b)) == f.Sha256 {
+	if b, err := os.ReadFile(stamp); err == nil && strings.TrimSpace(string(b)) == sha {
 		return dir, nil
-	}
-	if !f.linked() {
-		return "", errNoLink
 	}
 	os.RemoveAll(dir)
 	os.MkdirAll(k.partDir(name), 0o700)
 	archive := dir + ".tgz"
 	defer os.Remove(archive)
-	err := k.fetch(fmt.Sprintf("%s %d", title(name), build), f, archive)
+	err := k.fetch(fmt.Sprintf("%s %d", title(name), build), sha, archive)
 	if err == nil {
 		if err = unpack(archive, dir); err != nil {
 			err = fmt.Errorf("download_failed: распаковка: %v", err)
 		}
 	}
 	if err == nil {
-		err = os.WriteFile(stamp, []byte(f.Sha256+"\n"), 0o600)
+		err = os.WriteFile(stamp, []byte(sha+"\n"), 0o600)
 	}
 	if err != nil {
 		os.RemoveAll(dir)
@@ -139,13 +135,13 @@ func (k *Keeper) program(n need, from []wire.WirePlanProgram) (string, error) {
 	if fileExists(path) {
 		return path, nil
 	}
-	var f planFile
+	sha := ""
 	for _, p := range from {
 		if p.Name == n.Name && p.Version == n.Version {
-			f = asked(p.Sha256)
+			sha = p.Sha256
 		}
 	}
-	if f.Sha256 == "" {
+	if sha == "" {
 		return "", fmt.Errorf("download_failed: %s: на диске её нет, и план её не называет", what)
 	}
 	archive, next := dir+".tgz", dir+".new"
@@ -153,7 +149,7 @@ func (k *Keeper) program(n need, from []wire.WirePlanProgram) (string, error) {
 	os.MkdirAll(filepath.Dir(dir), 0o700)
 	defer os.Remove(archive)
 	defer os.RemoveAll(next)
-	err := k.fetch(what, f, archive)
+	err := k.fetch(what, sha, archive)
 	if err == nil {
 		if err = unpack(archive, next); err != nil {
 			err = fmt.Errorf("download_failed: распаковка: %s: %v", what, err)
@@ -172,7 +168,7 @@ func (k *Keeper) program(n need, from []wire.WirePlanProgram) (string, error) {
 	return path, nil
 }
 
-// askLink — ссылка на файл каталога по отпечатку: её просят в момент скачивания, в плане с частями ссылок нет. План с диска (его не
+// askLink — ссылка на файл каталога по отпечатку: её просят в момент скачивания. План с диска (его не
 // принёс вопрос флоту), а связи нет — errNoLink: файл принесёт план флота. План флота, а ссылка не пришла — сбой с причиной.
 func (k *Keeper) askLink(what, sha string) (string, error) {
 	var disk bool
@@ -205,20 +201,18 @@ func (k *Keeper) askLink(what, sha string) (string, error) {
 	return res.URL, nil
 }
 
-// fetch — файл по ссылке потоком в dst, sha256 считается на лету. Предел — на простой потока, а не на весь файл. Не скачался или отпечаток
+// fetch — файл с отпечатком sha потоком в dst, sha256 считается на лету. Предел — на простой потока, а не на весь файл. Не скачался или отпечаток
 // не сошёлся — файла на диске нет. В ошибке нет ссылки: её подпись — секрет.
-func (k *Keeper) fetch(what string, f planFile, dst string) error {
-	if f.Url == "" {
-		var err error
-		if f.Url, err = k.askLink(what, f.Sha256); err != nil {
-			return err
-		}
+func (k *Keeper) fetch(what, sha, dst string) error {
+	link, err := k.askLink(what, sha)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithCancel(k.ctx)
 	defer cancel()
 	idle := time.AfterFunc(k.o.Download, cancel)
 	defer idle.Stop()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.Url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 	if err != nil {
 		return fmt.Errorf("download_failed: GET %s: ссылка не разобрана", what)
 	}
@@ -248,9 +242,9 @@ func (k *Keeper) fetch(what string, f planFile, dst string) error {
 		}
 		return fmt.Errorf("download_failed: GET %s: %v", what, err)
 	}
-	if got := hex.EncodeToString(sum.Sum(nil)); got != f.Sha256 {
+	if got := hex.EncodeToString(sum.Sum(nil)); got != sha {
 		os.Remove(dst)
-		return fmt.Errorf("download_failed: sha256 %s — в плане %s, у файла %s", what, f.Sha256, got)
+		return fmt.Errorf("download_failed: sha256 %s — в плане %s, у файла %s", what, sha, got)
 	}
 	return nil
 }

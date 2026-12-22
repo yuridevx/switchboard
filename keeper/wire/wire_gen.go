@@ -111,11 +111,6 @@ type WireHelloOk struct {
 	Addr string `json:"addr"`
 }
 
-type WirePlanFile struct {
-	Url    string `json:"url"`
-	Sha256 string `json:"sha256"`
-}
-
 type WirePlanPart struct {
 	Name   WireMachinePart         `json:"name"`
 	Print  string                  `json:"print"`
@@ -136,11 +131,9 @@ type WirePlanProgram struct {
 
 type WirePlan struct {
 	Build    int64             `json:"build"`
-	Host     WirePlanFile      `json:"host"`
-	Keeper   WirePlanFile      `json:"keeper"`
-	Rev      int64             `json:"rev,omitempty"`
-	Parts    []WirePlanPart    `json:"parts,omitzero"`
-	Programs []WirePlanProgram `json:"programs,omitzero"`
+	Rev      int64             `json:"rev"`
+	Parts    []WirePlanPart    `json:"parts"`
+	Programs []WirePlanProgram `json:"programs"`
 }
 
 type WireMachinePartStatus struct {

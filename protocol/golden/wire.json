@@ -20,12 +20,6 @@
     "addr": "@laptop"
    }
   ],
-  "PlanFile": [
-   {
-    "url": "https://files.example/host.tgz",
-    "sha256": "ab12"
-   }
-  ],
   "PlanPart": [
    {
     "name": "host",
@@ -57,26 +51,7 @@
   ],
   "Plan": [
    {
-    "build": 103,
-    "host": {
-     "url": "https://files.example/host.tgz",
-     "sha256": "ab12"
-    },
-    "keeper": {
-     "url": "https://files.example/keeper",
-     "sha256": "ef56"
-    }
-   },
-   {
     "build": 104,
-    "host": {
-     "url": "https://files.example/host.tgz",
-     "sha256": "ab12"
-    },
-    "keeper": {
-     "url": "https://files.example/keeper",
-     "sha256": "ef56"
-    },
     "rev": 7,
     "parts": [
      {
@@ -115,14 +90,6 @@
    },
    {
     "build": 105,
-    "host": {
-     "url": "https://files.example/host.tgz",
-     "sha256": "ab12"
-    },
-    "keeper": {
-     "url": "https://files.example/keeper",
-     "sha256": "ef56"
-    },
     "rev": 1,
     "parts": [],
     "programs": []
