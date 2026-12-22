@@ -5,17 +5,12 @@ package main
 // ОС поднимает новый; Host и сессии живут у держателей.
 // Сбой — строка в журнале машины и в журнале флота; тот же план в следующий раз пробует снова.
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
-
-	"switchboard/keeper/hold"
 )
 
 // selfUpdate — файл Keeper сборки build из плана; true — файл подменён, keeper выходит. Почему файл не встал, называет и ответ о состоянии.
@@ -52,23 +47,15 @@ func (k *Keeper) selfUpdate(build int, sha string) bool {
 	if err != nil {
 		return failed(err.Error())
 	}
-	ctx, cancel := context.WithTimeout(k.ctx, k.o.Stop)
-	check := exec.CommandContext(ctx, bin, "check")
-	check.Env = append(os.Environ(), "SB_HOME="+k.home)
-	check.WaitDelay = waitDelay
-	hold.Detached(check) // своя группа, без окна: у службы консоли нет
-	out, err := check.Output()
-	late := ctx.Err() == context.DeadlineExceeded
-	cancel()
+	r, err := k.ask(fmt.Sprintf("новый файл Keeper %d", build), k.o.Stop, "", append(os.Environ(), "SB_HOME="+k.home), bin, "check")
 	if k.ctx.Err() != nil {
 		return false // остановка прервала проверку: это не сбой подмены
 	}
-	if late {
-		return failed(fmt.Sprintf("check_failed: новый файл не ответил за %v", k.o.Stop))
+	if err == nil && r.Build != build {
+		err = fmt.Errorf("check_failed: новый файл Keeper назвал сборку %d, а в плане %d", r.Build, build)
 	}
-	var r checked
-	if got := strings.TrimSpace(string(out)); json.Unmarshal([]byte(got), &r) != nil || err != nil || !r.Ok || r.Build != build {
-		return failed(fmt.Sprintf("check_failed: новый файл ответил «%s» (%v), а в плане сборка %d", got, err, build))
+	if err != nil {
+		return failed(err.Error())
 	}
 	target, err := k.o.Self()
 	if err == nil {
@@ -80,13 +67,6 @@ func (k *Keeper) selfUpdate(build int, sha string) bool {
 	k.note("self_update", "from", buildNumber(), "to", build, "why", "файл подменён — выход, ОС поднимет новый")
 	k.ledger("keeper.updated", fmt.Sprintf("Keeper %d → %d", buildNumber(), build), map[string]any{"from": buildNumber(), "to": build})
 	return true
-}
-
-// checked — ответ команды check: папка флота прочитана этой сборкой Keeper.
-type checked struct {
-	Ok    bool   `json:"ok"`
-	Build int    `json:"build"`
-	Why   string `json:"why,omitempty"`
 }
 
 // checkHome — команда check: файл Keeper читает папку флота своими формами — keeper.json, plan.json, parts.json. Файла нет — это не отказ:
