@@ -160,7 +160,7 @@ const counts = `<svg viewBox="0 0 720 86" role="img" aria-label="Сколько 
 
 writeFileSync(new URL("index.html", import.meta.url), `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Смена модели и харнеса</title><style>${css}</style></head><body><main>
-<section id="rule" data-block><h1>Смена модели: разговор хранит флот</h1><p>Дизайн после вашего слова «передавать суть». Нажмите на узел — пояснение.</p>${rule}</section>
+<section id="rule" data-block><h1>Смена модели: разговор хранит флот</h1><p>Принят 22 дек., код — у кодеров. Нажмите на узел — пояснение.</p>${rule}</section>
 <section id="view" data-block><h2>Что получает новая модель</h2>${strip}</section>
 <section id="when" data-block><h2>Когда встаёт смена</h2>${when}${shot("wait-1280.png", "wait-390.png", "Строка ждущей смены над полем ввода")}<p class="mut"><a href="https://design-switch-proto-qu34kiyggotukaki-s.pfarm.app/?mock#/work/site@laptop">Живой прототип</a>: выберите у сессии модель Gemini.</p></section>
 <section id="done" data-block><h2>Суть видна в ленте</h2><img src="done-crop.png" alt="Строка ленты: Claude → Antigravity, суть разговора, раскрыта"></section>
