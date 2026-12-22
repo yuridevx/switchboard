@@ -114,7 +114,7 @@ test("сырой текст ответа в проверке: поле text ит
       "  const { text } = await s.ended();", "  console.log(next.text, s.first.text, textOf(reply.records), text);", "});", ""].join("\n"),
     "tools/fleet/live-y.ts": [head, "await check(async (t: any) => {", "  const s = await t.session({ name: \"y\" });", "  const reply = await s.turn(\"раз\");",
       "  if (!reply.has(\"слово\") || !s.first.has()) throw new Error(\"метки нет\");", "  const put = answerOf(reply.records, \"doc_put\");", "  if (put.refused || !put.text.includes(\"rev\")) throw new Error(put.text);",
-      "  if (t.lacks(\"mind\") && reply.scripted !== \"раз\") throw new Error(reply.scripted);", "  const note = (await t.must(\"ticket.list\", {})).tickets[0].notes[0];", "  if (note.text !== \"сдано\" || reply.end.stop !== \"done\") throw new Error(note.text);",
+      "  if (t.lacks(\"mind\") && reply.scripted !== \"раз\") throw new Error(reply.scripted);", "  const note = (await t.must(\"board.get\", {})).ticket.lines[0];", "  if (note.text !== \"сдано\" || reply.end.stop !== \"done\") throw new Error(note.text);",
       "  await page.locator(\"nav a\").first().click();",
       // то же имя в другой области — не итог хода: у ответа инструмента поле text своё
       "  const said = async () => { const a = await s.turn(\"два\"); return a.has(); };", "  const a = answerOf(reply.records, \"Read\");", "  if (!a.text || !(await said())) throw new Error(a.text);", "});", ""].join("\n"),

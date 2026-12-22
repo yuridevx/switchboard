@@ -17,7 +17,7 @@ const pushed = (s: Stand, project: string, commit: string) =>
 describe("проект убран из флота", () => {
   it("project.remove стирает записи модулей о проекте и его правила часов; соседний проект цел; не-админу — отказ и ничего не стёрто; повторный — «ок»", async () => {
     const { s } = await appliedShop({ roles: { lead: { ...ROLE, wake: { every: "1h" } } } });
-    s.state.projects = [...s.state.projects.map((p) => ({ ...p, repo: `${REPO}/site` })), { id: "other", name: "Сосед", members: [YURI], system: "workshop" as const, repo: `${REPO}/other` }];
+    s.state.projects = [...s.state.projects.map((p) => ({ ...p, repo: `${REPO}/site` })), { id: "other", name: "Сосед", members: [YURI], repo: `${REPO}/other` }];
     // у проекта: определение и тикет мастерской, правило часов такта её роли, срок очереди памяти, сайт записей; у соседа — срок и сайт
     expect(await s.ask("board.do", { project: "site", do: "post", board: "events", title: "Шапка" })).toMatchObject({ ok: true });
     for (const [project, commit] of [["site", "c1"], ["other", "c2"]] as const) {

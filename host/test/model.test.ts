@@ -31,20 +31,15 @@ const NEON = ["low", "high"].map((level) => ({ id: `gemini-4-neon-${level}`, win
 const ORCA = [{ id: "qwen-3.5-coder", window: 256_000 }, { id: "glm-5.3", window: 200_000 }];
 const RUN = "r-0a1b2c3d-0000-4000-8000-00000000000a";
 
-/** События машины правилам входа: запросы ticket.new службам. */
-const raised: Array<{ project: string; on: string; key: string; text: string }> = [];
-
 /** Службы флота стенда: два аккаунта Claude и ключ провайдера orca в списке ключей, каталоги моделей. Значений ключей Host не читает. */
 function services(): void {
-  st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory" }] });
-  st!.services.handlers["ticket.new"] = (f: any) => (raised.push(f), { id: "site-1" });
+  st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
   st!.services.handlers["keys.list"] = () => ({
     keys: [...[A, B].map((n) => ({ name: n, protocol: "claude", at: 1, tail: "tail" })), { name: "orca", protocol: "anthropic", base: "https://orca.test", at: 1, tail: "orca" }],
   });
   st!.services.handlers["keys.models"] = (f: any) => ({ models: f.name === "claude" ? CATALOG : f.name === "gemini" ? NEON : ORCA });
 }
 async function fleet(o: { home?: string; extra?: Module[]; proxy?: FakeProxy } = {}): Promise<void> {
-  raised.length = 0;
   st = await stand({ ...(o.home ? { home: o.home } : {}), ...(o.proxy ? { proxy: o.proxy } : {}), modules: [...(o.extra ?? []), model()] });
   services();
 }
@@ -395,7 +390,7 @@ describe("разовые запуски программы модели", () => 
 
 describe("сверка модели и «/model»", () => {
   // чьё: слово пользователя 15 нояб. — «убрать любой десинк»
-  it("ответ пришёл от другой модели — в строке сессии обе модели, строка журнала, происшествие; ответила названная — расхождения нет", async () => {
+  it("ответ пришёл от другой модели — в строке сессии обе модели, строка журнала; ответила названная — расхождения нет", async () => {
     await fleet();
     const { q } = await st!.open("site", { ...claude(FABLE), project: "site" });
     expect((q.options as any).model).toBe(`${FABLE}[1m]`);
@@ -403,19 +398,11 @@ describe("сверка модели и «/model»", () => {
     expect(row().answers).toBeUndefined();
     await st!.turn(CS, [said("claude-opus-5-5")]);
     expect(row()).toMatchObject({ spec: { model: FABLE }, answers: "claude-opus-5-5" });
-    expect(journal("model_drift")).toMatchObject([{ callsign: CS, level: "error" }]);
-    await until(() => raised.length === 1, "событие о модели");
-    expect(raised[0]).toMatchObject({ project: "site", on: "model", key: CS, text: expect.stringContaining("ответила claude-opus-5-5") });
+    expect(journal("model_drift")).toMatchObject([{ callsign: CS, level: "error", why: expect.stringContaining("ответила claude-opus-5-5") }]);
     // ответ субагента в сверку не идёт; названная модель снимает расхождение
     await st!.turn(CS, [{ ...said(HAIKU), parent_tool_use_id: "toolu_1" }, said(FABLE)]);
     expect(row().answers).toBeUndefined();
-    expect(raised).toHaveLength(1);
-    // у сессии без проекта правила нет: событие остаётся строкой журнала
-    await st!.open("free", claude(FABLE));
-    await st!.turn("free@laptop", [said("claude-opus-5-5")]);
-    expect(journal("model_drift")).toHaveLength(2);
-    expect(journal("rule_event")).toMatchObject([{ word: "no_project", level: "warn" }]);
-    expect(raised).toHaveLength(1);
+    expect(journal("model_drift")).toHaveLength(1);
   });
 
   // чьё: слово пользователя 15 нояб. — «/model должно правильно отрабатываться»
