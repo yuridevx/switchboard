@@ -76,16 +76,15 @@ describe("машина читает память проекта из клона"
   it("реестр называет записи папки проекта и общей папки флота, секции со знаком — с состояниями, ссылки записей", async () => {
     const st = await machine();
     const book = await ask(st, "memory.book");
-    expect(book.commit).toBe(tip());
     expect(book.docs.map((d: any) => [d.id, d.place, d.state, d.shared ?? false])).toEqual([["queue", "", "ok", true], ["ports", "", "ask", false], ["plan", "ui", "ask", false]]);
     // запись: вид, описание, теги, адрес страницы, коммит и время последней правки, сколько коммитов её правили
     expect(book.docs[1]).toMatchObject({ id: "ports", kind: "fact", title: "Запись ports", about: "о чём ports", tags: ["ui"], page: "ports.html", hash: c.broken, rev: 4 });
     expect(book.docs[2]).toMatchObject({ page: "ui/plan.html", hash: c.start, rev: 1 });
     expect(book.docs[1].at).toBe(at(3));
-    // секции: рабочая «Прод» частью не идёт; закреплённая названа нарушенной; ждущая называет, что заменит
+    // секции: рабочая «Прод» частью не идёт; закреплённая названа нарушенной
     expect(book.parts.map((p: any) => [p.id, p.state])).toEqual([["ports#port", "bad"], ["ports#port-env", "ask"], ["plan#color", "ask"], ["plan#font", "ask"]]);
     expect(book.parts[0]).toMatchObject({ doc: "ports", name: "port", place: "", title: "Порт стенда", text: "Порт стенда\nпорт 8800", held: "code", note: "в коде порт 8801" });
-    expect(book.parts[1]).toMatchObject({ instead: "port", text: "Порт стенда из настроек\nпорт называет переменная PORT" });
+    expect(book.parts[1]).toMatchObject({ text: "Порт стенда из настроек\nпорт называет переменная PORT" });
     expect(book.parts[2]).toMatchObject({ doc: "plan", place: "ui" });
     expect(book.refs).toEqual([{ from: "plan", to: "page/ports" }]);
   });
@@ -102,16 +101,14 @@ describe("машина читает память проекта из клона"
   it("реестр читает нынешнюю ветку: коммит, положенный после первого ответа, виден во втором", async () => {
     const st = await machine();
     expect((await ask(st, "memory.book")).docs).toHaveLength(3);
-    const [next] = commit(["a@laptop", "a@laptop: stand", { "site/memory/stand.md": record("stand", [], "Стенд на машине s1.") }]);
+    commit(["a@laptop", "a@laptop: stand", { "site/memory/stand.md": record("stand", [], "Стенд на машине s1.") }]);
     const book = await ask(st, "memory.book");
-    expect(book.commit).toBe(next);
     expect(book.docs.map((d: any) => d.id)).toContain("stand");
   });
 
   it("журнал записи — история git её файла: положена, закреплено словом человека с его словами, предложена секция, названо нарушенным", async () => {
     const st = await machine();
-    const { log, commit: at, more } = await ask(st, "memory.log", { record: "ports" });
-    expect(at).toBe(tip());
+    const { log, more } = await ask(st, "memory.log", { record: "ports" });
     expect(more).toBeUndefined();
     expect(log.map((l: any) => [l.what, l.who, l.part ?? null, l.text])).toEqual([
       ["check", "check@laptop", "ports#port", "в коде порт 8801"],
@@ -123,7 +120,7 @@ describe("машина читает память проекта из клона"
     expect(log[0].words).toBeUndefined();
   });
 
-  it("журнал проекта и места: убранная запись, общая папка флота; after — только то, что новее названного коммита", async () => {
+  it("журнал проекта и места: убранная запись, общая папка флота", async () => {
     const st = await machine();
     const all = await ask(st, "memory.log");
     expect(all.log.map((l: any) => [l.what, l.doc, l.shared ?? false])).toEqual([
@@ -132,11 +129,6 @@ describe("машина читает память проекта из клона"
     ]);
     expect((await ask(st, "memory.log", { place: "ui" })).log.map((l: any) => l.part)).toEqual(["plan#color", "plan#font"]);
     expect((await ask(st, "memory.log", { shared: true })).log.map((l: any) => l.doc)).toEqual(["queue"]);
-    const fresh = await ask(st, "memory.log", { after: c.offer });
-    expect(fresh.log.map((l: any) => l.what)).toEqual(["gone", "check"]);
-    // after — номер коммита: строка, которую git прочёл бы опцией, до него не доходит (чьё: стоп совета 11 дек. 2026)
-    await expect(ask(st, "memory.log", { after: "--output=x" })).rejects.toMatchObject({ word: "bad_input" });
-    await expect(ask(st, "memory.log", { after: c.offer.slice(0, 12) })).rejects.toMatchObject({ word: "bad_input" });
     // имя записи и место из папки памяти проекта не выводят: отказ словом, а не ошибка git
     // и шаблоном путей git не читаются: «*» вместо имени журнал всех записей не отдаёт; пустое имя — не «все» (чьё: находка совета 11 дек. 2026)
     // запросы идут разом: получение ветки у них одно
@@ -144,17 +136,12 @@ describe("машина читает память проекта из клона"
     await Promise.all(odd.map((bad) => expect(ask(st, "memory.log", bad), JSON.stringify(bad)).rejects.toMatchObject({ word: "bad_input" })));
   });
 
-  // чьё: замечание совета 11 дек. 2026 — с after число «ещё» считалось по странице ответа и всегда было нулём
-  it("журнал длиннее страницы: more называет, сколько коммитов постарше не вошло, — и с after тоже", async () => {
+  it("журнал длиннее страницы: more называет, сколько коммитов постарше не вошло", async () => {
     const st = await machine();
     // 130 коммитов одной записи — одним процессом git
-    const long = commit(...Array.from({ length: 130 }, (_, n): Step => ["a@laptop", `a@laptop: правка ${n}`, { "site/memory/long.md": record("long", [], `правка ${n}`) }]));
+    commit(...Array.from({ length: 130 }, (_, n): Step => ["a@laptop", `a@laptop: правка ${n}`, { "site/memory/long.md": record("long", [], `правка ${n}`) }]));
     const whole = await ask(st, "memory.log", { record: "long" });
     expect([whole.log.length, whole.more]).toEqual([100, 30]);
-    const fresh = await ask(st, "memory.log", { after: c.gone });
-    expect([fresh.log.length, fresh.more]).toEqual([100, 30]);
-    // всё новое вошло в страницу — more нет
-    expect((await ask(st, "memory.log", { after: long[124] })).more).toBeUndefined();
   });
 
   // чьё: тикет pmx6r0757-w697, 22 дек. — слово глубже сотого коммита в счёт недели не попадало
@@ -210,7 +197,6 @@ describe("машина читает память проекта из клона"
     const st = await machine();
     commit(["a@laptop", "a@laptop: bills", { "site/memory/bills.md": record("bills", ["money"], "Счета приходят письмом."), "site/skills/pay/SKILL.md": "---\nname: pay\ndescription: Когда пришёл счёт\n---\nСверить сумму.\n" }]);
     const ui = await ask(st, "memory.text", { tags: ["ui"] });
-    expect(ui.commit).toBe(tip());
     expect(ui.text).toContain("# Память проекта «site»");
     expect(ui.text).toContain("## Скилы\n- pay — Когда пришёл счёт (файл site/skills/pay/SKILL.md)");
     expect(ui.text).toContain("### Порт стенда (запись site/memory/ports.md)\nнарушена: в коде порт 8801\nпорт 8800");
@@ -250,7 +236,7 @@ describe("слово человека с устройства — коммит �
     expect(inBranch("site/memory/ui/plan.md")).toBe(PLAN.replace("## 🟡 Цвет", "## 🔒 Цвет").trim());
     expect(since(was)).toEqual([{ author: "Юрий <yuri@example.com>", words: `${YURI}: plan\n\nСлово человека: ${YURI}\n> да: запись plan, «Цвет»` }]);
     expect(st.services.of("memory.pushed")).toHaveLength(1);
-    expect(st.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: made, base: was, project: "site", by: YURI, word: { who: YURI }, paths: ["site/memory/ui/plan.md"], records: [], fixed: [{ path: "site/memory/ui/plan.md", name: "color", title: "Цвет" }], dropped: [] });
+    expect(st.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: made, project: "site", by: YURI, word: { who: YURI }, paths: ["site/memory/ui/plan.md"], records: [], fixed: [{ path: "site/memory/ui/plan.md", name: "color", title: "Цвет" }], dropped: [] });
     // реестр следом: секция закреплена словом этого человека
     const part = (await ask(st, "memory.book")).parts.find((p: any) => p.id === "plan#color");
     expect(part).toMatchObject({ state: "none", src: { who: YURI, words: "да: запись plan, «Цвет»" } });

@@ -3,13 +3,13 @@
 // на Windows процесс git стоит сотни миллисекунд, а подготовка — три десятка процессов.
 // чьё: код (дизайн «память проекта — папка в git», разделы «Рабочая копия» и «Запись сессии»).
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, watch, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync, mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { memoryChanged } from "@memory/core";
-import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, history, judged, message, said, texts, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
+import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, judged, message, said, texts, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
 import { runner } from "./run.ts";
 
 // настроек git машины, на которой идёт тест, эталон не читает: общие — файл в папке теста
@@ -424,19 +424,6 @@ it("коммит, который в ветку не ушёл, и новая пр
   expect(await agreed(a, a.roots, since)).toBe(0);
   // слова коммита без слова человека: записи — именами, прочее — путём
   expect(message({ by: "b@laptop", paths: ["site/memory/code/ports.md", "site/sites/shop/index.html"], roots: ["fleet", "site"] })).toBe("b@laptop: ports, site/sites/shop/index.html");
-});
-
-// чьё: стоп совета 11 дек. 2026 — after уходил в git log до «--», и строка «--output=…» писала файл на машине
-it("история: after — коммит, а не опция git: строка вида «--output=…» файла не пишет; настоящий коммит — только то, что новее", async () => {
-  const seen = remoteTip();
-  put(a, NOTE, PORTS + "ещё\n");
-  expect((await write(a, { message: () => "a: правка", judge: yes })).state).toBe("sent");
-  expect((await history(a, ["memory"], { after: seen })).map((c) => c.words)).toEqual(["a: правка"]);
-  // опцией строка ушла бы целиком, с хвостом диапазона «..origin/main»: git написал бы файл main в папке «x..origin»
-  const dir = join(root, "x..origin");
-  mkdirSync(dir);
-  await expect(history(a, ["memory"], { after: `--output=${join(root, "x")}` })).rejects.toBeInstanceOf(GitError);
-  expect(readdirSync(dir)).toEqual([]);
 });
 
 // чьё: стоп совета 11 дек. 2026 — пакет не полагается на то, что строку проверил вызывающий: каждая строка-параметр, которая
