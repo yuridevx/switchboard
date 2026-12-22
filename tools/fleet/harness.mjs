@@ -109,7 +109,7 @@ if (!TOOLS) throw new Error(`харнеса ${process.env.SB2_HARNESS} в таб
 
 /** Чего у флота нет — список в SB2_WITHOUT через пробел. Флот в коробке (tools/box/box.mjs) называет им то, чего на одном компьютере не бывает:
  *  mind — модель, которая понимает прочитанное; claude — аккаунты Claude; clickhouse — история флота; r2 — подписанные ссылки хранилища; sites — свои поддомены сайтов флота;
- *  push — уведомления браузера; github — репозитории проектов; keeper — служба машины со сборками Host.
+ *  push — уведомления браузера; github — репозитории проектов; keeper — служба машины со сборками Host; podman — контейнеры без прав root на машине прогона.
  *  Шаг или проверка, которым это нужно, на таком флоте не идут. */
 export const lacks = (what) => (process.env.SB2_WITHOUT ?? "").split(" ").includes(what);
 
@@ -484,6 +484,7 @@ export function kit(o) {
     mine.push(cs);
     return handle(cs, cwd);
   }
+  /** Сессия, которую уберут без обвязки: она уйдёт вместе со своим компьютером. */
   function handle(cs, cwd) {
     const machine = cs.slice(cs.indexOf("@") + 1);
     let seen = "строки сессии нет";
@@ -777,7 +778,7 @@ export function kit(o) {
     base: o.base, key: o.key,
     /** Запрос серверу MCP флота пропуском проверки: результат или ошибка его словами. */
     mcp: (method, params) => mcpCall({ base: o.base, key: o.key, fetch: get }, method, params),
-    call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, page, feed, shots, lacks: o.lacks ?? lacks,
+    call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, handle, page, feed, shots, lacks: o.lacks ?? lacks,
     /** Картина флота на сейчас. */
     get picture() { return picture; },
   };

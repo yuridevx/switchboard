@@ -13,7 +13,6 @@ import { type Op, records } from "../../records.ts";
 import { keeperLink } from "../builds/contract.ts";
 import { drop, on, set } from "../clock/contract.ts";
 import { onRepos } from "../github/contract.ts";
-import { cloudKey } from "../keys/contract.ts";
 import { record } from "../ledger/contract.ts";
 import { sendTo } from "../reach/contract.ts";
 import * as driver from "./driver.ts";
@@ -77,7 +76,9 @@ const asService = (owner: string): Who => ({ kid: "", addr: HIRE, person: owner,
 
 /* ===== Деньги ===== */
 
-const stepMs = (def: HireDriver) => (def.step === "hour" ? HOUR : 1000);
+/** Свой ли у компьютера адрес выхода: контейнер выходит с адреса своей машины. */
+const foreignOf = (def: HireDriver) => def.kind === "address" && !!def.foreign;
+const stepMs = (def: HireDriver) => (def.kind === "address" && def.step === "hour" ? HOUR : 1000);
 /** До какого часа компьютер оплачен: провайдер считает шагами, и начатый шаг оплачен целиком. */
 const paidTo = (o: Order, def: HireDriver, now: number) => (now < o.paid ? o.paid : o.paid + (Math.floor((now - o.paid) / stepMs(def)) + 1) * stepMs(def));
 /** Счёт компьютера до этого часа. Посчитает один: второй увидит, что отметка paid уже сдвинута. */
@@ -149,7 +150,7 @@ async function start(c: World, o: Order, now: number, who: Who = asService(o.own
   const why = overWord(over);
   if (why) throw new Refusal("over_limit", why);
   try {
-    const got = await fleetAsk(c, invite, { addr: `@${o.name}`, owner: o.owner, kind: "hired", again: true, ...(def.foreign ? { foreign: true } : {}) }, who);
+    const got = await fleetAsk(c, invite, { addr: `@${o.name}`, owner: o.owner, kind: "hired", again: true, ...(foreignOf(def) ? { foreign: true } : {}) }, who);
     await driver.create(c, def, { name: o.name, size: o.size, start: await startOf(c, o, got.invite) });
   } catch (e) {
     const why = e instanceof Refusal ? e.why ?? e.word : errFields(e).why ?? String(e);
@@ -398,7 +399,8 @@ export const hire: Module = {
         const { name, def } = i.driver, used = await d.all<{ name: string; size: string }>("SELECT name, size FROM orders WHERE driver = ?", name), lost = used.filter((o) => !def?.sizes[o.size]);
         if (lost.length) throw new Refusal("in_use", `провайдером ${name} держатся компьютеры: ${lost.map((o) => `${o.name} (${o.size})`).join(", ")} — сначала отпустите их`);
         for (const x of Object.values(def?.sizes ?? {})) allowed(ctx.env, x.price);
-        if (def) await cloudKey(ctx.env, ctx.fleet, def.key);
+        // провайдер отвечает и пускает — видно сразу, а не на первом заказе
+        if (def) await driver.list(world(ctx), def);
         ops.push(def ? ["INSERT OR REPLACE INTO drivers (name, def) VALUES (?, ?)", name, JSON.stringify(def)] : ["DELETE FROM drivers WHERE name = ?", name]);
       }
       if (i.limit && (i.limit.month !== null || !i.limit.project)) {
@@ -479,7 +481,7 @@ export const hire: Module = {
             ...(o.repos ? { repos: JSON.parse(o.repos) as string[] } : {}), ...(o.project ? { project: o.project } : {}), ...(o.state === "up" ? { born: o.born } : {}), ...(frames.length ? { waits: frames.length } : {}), ...(opens.length ? { opens } : {}), ...(o.why ? { why: o.why } : {}),
           };
         }),
-        drivers: [...(await driversOf(ctx))].map(([name, d]) => ({ name, ...(d.foreign ? { foreign: true } : {}), sizes: d.sizes })),
+        drivers: [...(await driversOf(ctx))].map(([name, d]) => ({ name, ...(foreignOf(d) ? { foreign: true } : {}), sizes: d.sizes })),
         spent: sum(spent), ...(fleet === undefined ? {} : { limit: fleet }),
         projects: projects.map((project) => { const limit = limits.find((l) => l.project === project)?.month; return { project, spent: sum(spent.filter((s) => s.project === project)), ...(limit === undefined ? {} : { limit }) }; }),
       };

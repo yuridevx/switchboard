@@ -13,7 +13,7 @@
 // SB2_SCRIPTS — имя машины для скриптов.
 // Сбой подъёма или красная команда — хвосты журналов частей. Папка коробки dist/box/<номер процесса> после зелёной команды убирается;
 // после красной остаётся для разбора — до следующего запуска коробки этой рабочей копии: он убирает папки вышедших прогонов.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -41,7 +41,9 @@ const FLEET = "box", DEVICE = "cli", MACHINES = ["m1", "m2"], SCRIPTS = "s1", KE
 const history = process.env.SB2_BOX_CH ? new URL(process.env.SB2_BOX_CH) : null;
 // sites — своих поддоменов на одном компьютере нет: сайт флота в коробке выкладывается и хранится (его читает служба документов),
 // но адрес его не открывается — шаги, которым нужна страница сайта, здесь не идут
-const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"]), ...(process.platform === "win32" ? ["cloud"] : [])].join(" ");
+/** есть ли контейнеры без прав root: Podman, которому systemd отдал счёт памяти, и pasta — до петли, на которой живёт коробка */
+const podman = process.platform === "linux" && spawnSync("sh", ["-c", "podman info --format '{{.Host.CgroupManager}} {{.Host.CgroupControllers}}' | grep -q 'systemd.*memory' && command -v pasta"], { stdio: "ignore", timeout: 10_000 }).status === 0;
+const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"]), ...(process.platform === "win32" ? ["cloud"] : []), ...(podman ? [] : ["podman"])].join(" ");
 const ACCOUNTS = ["a", "b"];
 const DIALECTS = ["openai", "meta"];
 const UP_MS = 60_000; // предел подъёма одной части

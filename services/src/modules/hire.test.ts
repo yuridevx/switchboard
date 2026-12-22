@@ -631,3 +631,66 @@ describe("соседи", () => {
     expect(await token("team/site", "klaptop")).toMatchObject({ error: "forbidden" });
   });
 });
+
+describe("драйвер container: место на своей машине", () => {
+  /** Podman машины laptop: контейнеры по имени; скрипт службы разбирается так, как его увидела бы оболочка. */
+  async function podman() {
+    const w = await world(), boxes = new Map<string, { alive: boolean; born: string }>(), ran: Frame[] = [], answer = w.s.state.answer;
+    const d = { w, boxes, ran, code: 0, out: "" };
+    w.s.state.answer = (f) => {
+      if (f.type !== "shell.run" || !w.machine(String(f.to).split("@")[1]!)!.online) return answer(f);
+      ran.push(f);
+      const script = String(f.script), done = (out = d.out) => ok(f.id!, { run: "r1", state: "done", code: d.code, out, started: 1 });
+      if (d.code) return done();
+      const made = /podman create .*--label sb2\.machine=(\S+)/.exec(script), gone = /name=\^sb2-[^-]+-(.+?)\$/.exec(script);
+      if (made) boxes.set(made[1]!, { alive: true, born: new Date(w.now).toISOString() });
+      else if (gone) boxes.delete(gone[1]!);
+      else return done([...boxes].map(([name, b]) => `${name} ${b.alive} "${b.born}"`).join("\n"));
+      return done("");
+    };
+    return d;
+  }
+  const SEAT = { kind: "container", machine: "laptop", sizes: { small: { price: 0, cpu: 2, ram: 4 } } };
+
+  // чьё: договор, раздел «Драйвер» — shell.run Keeper названной машины; приглашение — вводом; группы процессов пишутся, clone3 открыт; цена 0 и без предела денег
+  it("место заказано — на машине создан контейнер с пределами размера, приглашение ушло вводом; отпущено — контейнера нет", async () => {
+    const d = await podman(), { w } = d;
+    expect(await w.s.ask("hire.set", { driver: { name: "seat", def: SEAT }, limit: { month: null } })).toMatchObject({ ok: true });
+    const { name } = (await w.order({ driver: "seat" })).result as { name: string };
+    expect([...d.boxes.keys()]).toEqual([name]);
+    const made = d.ran.at(-1)!;
+    expect(made).toMatchObject({ to: ".keeper@laptop", from: ".hire", stdin: "inv1" });
+    expect(made.script).not.toContain("inv1");
+    for (const part of [`--name sb2-${w.s.fleet}-${name} `, "--cpus 2 --memory 4g --memory-swap 4g", "unmask=/sys/fs/cgroup", "seccomp=unconfined", "install --base"]) expect(made.script).toContain(part);
+    expect(made.script).not.toContain("--network");
+    expect(w.machine(name)).toMatchObject({ kind: "hired" });
+    expect(w.machine(name)).not.toHaveProperty("foreign");
+    expect(await w.s.ask("hire.release", { name })).toMatchObject({ ok: true });
+    expect(d.boxes.size).toBe(0);
+  });
+
+  // чьё: правило «система ловит, агент чинит» — провайдер не пускает: видно при настройке, а не на первом заказе
+  it("Podman на машине не стоит — провайдер не записан, причина словами оболочки", async () => {
+    const d = await podman();
+    Object.assign(d, { code: 1, out: "bash: podman: command not found" });
+    expect(await d.w.s.ask("hire.set", { driver: { name: "seat", def: SEAT } })).toMatchObject({ ok: false, error: "provider", why: expect.stringContaining("podman: command not found") });
+    // машины нет на связи — молчание, а не отказ: по этому слову контроллер решает, вернуть ли занятые деньги
+    d.w.machine("laptop")!.online = false;
+    expect(await d.w.s.ask("hire.set", { driver: { name: "seat", def: SEAT } })).toMatchObject({ ok: false, error: "timeout", why: expect.stringContaining("laptop") });
+    expect((await d.w.get()).drivers.map((x) => x.name)).toEqual(["cloud"]);
+  });
+
+  // чьё: эталон 10 — чужой контейнер флота убран сверкой; машина с Podman молчит — не убран никто
+  it("контейнер без заказа убран; машина не на связи — в этот такт ничего не решается", async () => {
+    const d = await podman(), { w } = d;
+    await w.s.ask("hire.set", { driver: { name: "seat", def: SEAT } });
+    await w.order({ driver: "seat", name: "box" });
+    d.boxes.set("p-lost", { alive: true, born: new Date(w.now - HOUR).toISOString() });
+    w.machine("laptop")!.online = false;
+    await w.tick();
+    expect([...d.boxes.keys()]).toEqual(["box", "p-lost"]);
+    w.machine("laptop")!.online = true;
+    await w.tick();
+    expect([...d.boxes.keys()]).toEqual(["box"]);
+  });
+});

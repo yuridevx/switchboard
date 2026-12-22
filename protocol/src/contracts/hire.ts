@@ -11,12 +11,16 @@ export const HireKeep = z.enum(["always", "sessions", "work"]);
 export type HireKeep = z.infer<typeof HireKeep>;
 /** Размер компьютера у провайдера: цена часа и что в нём — ядра и память, ГБ. */
 export const HireSize = z.strictObject({ price: z.number().min(0), cpu: z.number().positive(), ram: z.number().positive() });
-/** Драйвер — три действия у провайдера. kind address — три просьбы POST на названный адрес: {do: create | list | destroy, …} с ключом флота key.
- *  step — шаг счёта провайдера; foreign — у компьютера свой адрес выхода в сеть, а не адрес машины флота. sizes: первый — по умолчанию. */
-export const HireDriver = z.strictObject({
-  kind: z.literal("address"), url: z.url(), key: z.string().min(1), step: z.enum(["hour", "second"]), foreign: z.boolean().optional(),
-  sizes: z.record(Name, HireSize).refine((s) => Object.keys(s).length > 0, "нужен хоть один размер"),
-});
+const sizes = z.record(Name, HireSize).refine((s) => Object.keys(s).length > 0, "нужен хоть один размер");
+/** Драйвер address — три просьбы POST на названный адрес: {do: create | list | destroy, …} с ключом флота key. step — шаг счёта провайдера;
+ *  foreign — у компьютера свой адрес выхода в сеть, а не адрес машины флота. */
+export const HireAddress = z.strictObject({ kind: z.literal("address"), url: z.url(), key: z.string().min(1), step: z.enum(["hour", "second"]), foreign: z.boolean().optional(), sizes });
+export type HireAddress = z.infer<typeof HireAddress>;
+/** Драйвер container — место в контейнере на машине флота machine: от обычного пользователя, без прав root. loopback — место видит петлю машины: нужно, когда флот живёт на ней же. */
+export const HireContainer = z.strictObject({ kind: z.literal("container"), machine: Name, loopback: z.boolean().optional(), sizes });
+export type HireContainer = z.infer<typeof HireContainer>;
+/** Драйвер — три действия у провайдера. sizes: первый — по умолчанию. */
+export const HireDriver = z.discriminatedUnion("kind", [HireAddress, HireContainer]);
 export type HireDriver = z.infer<typeof HireDriver>;
 
 /** Заказ глазами читателя. state: rising — компьютер создан и на связи ещё не был, up — был, asleep — компьютера нет, сессии сохранены. born — когда
@@ -31,7 +35,7 @@ export type HireOrder = z.infer<typeof HireOrder>;
 
 export const hireSet = request("hire.set", {
   owner: "hire", target: "service", admin: true,
-  tool: "Настроить заказ компьютеров: только админ, по слову человека — это его деньги. driver — имя провайдера и def, как к нему ходить: kind address — три просьбы POST на url с ключом флота key (сам ключ кладёт keys_set), sizes — размеры с ценой часа в долларах — настоящей: по ней держится предел, 0 — только тому, за что никто не платит, step — шаг счёта (hour или second), foreign: true — у компьютера свой адрес выхода; def: null — убрать. limit — сколько долларов можно потратить за месяц: month, project — для одного проекта, без него — на весь флот; month: null — снять. Без предела флота платный компьютер не закажется.",
+  tool: "Настроить заказ компьютеров: только админ, по слову человека — это его деньги. driver — имя провайдера и def, как к нему ходить: kind address — три просьбы POST на url с ключом флота key (сам ключ кладёт keys_set), sizes — размеры с ценой часа в долларах — настоящей: по ней держится предел, 0 — только тому, за что никто не платит, step — шаг счёта (hour или second), foreign: true — у компьютера свой адрес выхода; kind container — контейнер на своей машине machine: только sizes с ценой 0, на машине должен стоять podman, прав root ему не нужно; def: null — убрать. limit — сколько долларов можно потратить за месяц: month, project — для одного проекта, без него — на весь флот; month: null — снять. Без предела флота платный компьютер не закажется.",
   example: { limit: { month: 100 } },
   input: z.object({
     driver: z.object({ name: Name, def: HireDriver.nullable() }).optional(),
