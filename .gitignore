@@ -4,7 +4,7 @@ node_modules/
 dist/
 .dev.vars
 
-# снимки сценария этого дизайна: в репо — только два, что стоят на его странице
-docs/designs/account-scope/shots/
-docs/designs/plan-cancel/shots/
-docs/designs/resources-plan/shots/
+# снимки экранов пересобирают сценарии: в репо их нет
+docs/**/*.png
+docs/**/*.jpg
+web/shots/out/
