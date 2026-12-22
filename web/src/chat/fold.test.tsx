@@ -5,9 +5,9 @@ import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hhmm } from "../lib/time.ts";
-import { done, type Ev, got, type Rec, reply, say, seated, text, use } from "../mock/convo.ts";
+import { done, type Ev, got, peer, type Rec, reply, say, seated, text, use } from "../mock/convo.ts";
 import { Rows } from "../session/Feed.tsx";
-import { fold, type Row } from "./fold.ts";
+import { fold, type Local, type Row } from "./fold.ts";
 import { startedInBackground, toolLook, toolState } from "./tools.ts";
 
 vi.hoisted(() => {
@@ -222,5 +222,53 @@ describe("живые куски", () => {
     const v = feed(reply([use("c1", "Bash", "command", { command: "npm test" })], T), { t: "run", id: "c1", secs: 12 }, { t: "run", id: "c1", note: "тесты прошли" }, { t: "run", id: "нет", secs: 3 });
     expect(v.tools.c1).toMatchObject({ secs: 12, note: "тесты прошли", at: T });
     expect(Object.keys(v.tools)).toEqual(["c1"]);
+  });
+});
+
+describe("кто написал и чем кончился ход", () => {
+  it("входящее от флота — строка с отправителем и видом из тега записи", () => {
+    const v = feed(
+      peer("lead@laptop", "Найди вызовы", T, "task"),
+      peer("wing@laptop", "Какую ветку брать?", T, "question", { ask: "q7" }),
+      peer(".workshop", "— новый на доске", T, "wake"),
+    );
+    expect(v.rows[0]).toMatchObject({ k: "in", via: "session", from: "lead@laptop", kind: "task", text: "Найди вызовы" });
+    expect(v.rows[1]).toMatchObject({ k: "in", from: "wing@laptop", kind: "question", ref: "q7", text: "Какую ветку брать?" });
+    expect(v.rows[2]).toMatchObject({ k: "in", via: "service", from: ".workshop", kind: "wake", text: "— новый на доске" });
+  });
+  // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — отправителя называет запись; текст страница не разбирает
+  it("кто написал, решает отправитель записи: человек — пузырь, машина без отправителя — её строка или команда харнеса", () => {
+    const v = feed(
+      say("Привет", T, { from: "phone~anya@example.com" }),
+      { kind: "in", text: "/compact сохрани список файлов", at: T },
+      { kind: "out", harness: "claude", parts: [text("Сжато до 12 тыс.")], at: T },
+      { kind: "in", text: "Сессия продолжена после перезапуска машины", at: T },
+    );
+    expect(v.rows[0]).toMatchObject({ k: "me", from: "phone~anya@example.com", text: "Привет" });
+    // ответ харнеса без вызова модели сразу за командой — её вывод, а не реплика
+    expect(v.rows[1]).toMatchObject({ k: "cmd", name: "/compact", args: "сохрани список файлов", out: "Сжато до 12 тыс." });
+    expect(v.rows[2]).toMatchObject({ k: "in", via: "service", from: "@laptop", text: "Сессия продолжена после перезапуска машины" });
+    expect(v.rows).toHaveLength(3);
+  });
+  // чьё: дизайн «Gemini во флоте» — конец хода — запись: строки «ход закончен» без записи конца страница не ставит
+  it("конец хода — запись: без неё новый ввод строку итога не ставит, ход остаётся открытым", () => {
+    const v = feed(say("Первый вопрос", T), reply([text("Первый ответ")], T), say("Второй вопрос", T), reply([text("Второй ответ")], T));
+    expect(v.rows.map((r) => r.k)).toEqual(["me", "reply", "me", "reply"]);
+    expect(v.open).toBe(true);
+    const w = feed(say("Вопрос", T), reply([text("Ответ")], T), done(T, 2000), say("Ещё", T));
+    expect(w.rows.map((r) => r.k)).toEqual(["me", "reply", "res", "me"]);
+    expect(w.open).toBe(false);
+  });
+  it("своё сообщение видно сразу: уходит, принято, не ушло; конец хода переводит принятое в очередь в «отправлено»", () => {
+    const base = [...seated([say("Начни", T), reply([text("Работаю")], T)], "site@laptop")];
+    const local = (state: Local["state"], more: Partial<Local> = {}): Local => ({ local: "local-1", text: "И подвал", state, ...more });
+    const v = fold([...base, local("sending")]);
+    expect(v.rows.map((r) => r.k)).toEqual(["me", "reply", "me"]);
+    expect(v.rows[2]).toMatchObject({ k: "me", text: "И подвал", state: "sending", uuid: "local-1" });
+    // сессия приняла сообщение: строка несёт его номер — по нему отмена
+    expect(fold([...base, local("queued", { id: "m7" })]).rows[2]).toMatchObject({ state: "queued", uuid: "m7" });
+    expect(fold([...base, local("lost", { why: "Машина не на связи" })]).rows[2]).toMatchObject({ state: "lost", why: "Машина не на связи" });
+    // ход кончился — сообщение ушло сессии
+    expect(fold([...base, local("queued", { id: "m7" }), ...seated([done(T, 1000)], "site@laptop", 2)]).rows[2]).toMatchObject({ state: "sent" });
   });
 });
