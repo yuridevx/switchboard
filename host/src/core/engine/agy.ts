@@ -745,9 +745,14 @@ export function agyEngine(a: AgyOpts): Engine {
         if (!existsSync(join(root, base))) return { root, files: [] };
         const under = (dir: string) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split("\\").join("/")) : []);
         // разговор — в базе; .system_generated — вывод каждого шага и задачи файлом (22 дек. 2026: до 14 тысяч файлов и 2,5 ГБ у сессии) и
-        // куски файла разговора: из них сессии нужен он сам — по нему видно сжатие
-        const own = `brain/${id}/.system_generated/`;
-        const beside = [...under(`brain/${id}`).filter((p) => !p.startsWith(own) || p === `${own}logs/transcript.jsonl`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))];
+        // куски файла разговора: из них сессии нужен он сам — по нему видно сжатие. Обходить папку ради него нельзя: на холодном диске это секунда
+        const brain = `brain/${id}`, told = `${brain}/.system_generated/logs/transcript.jsonl`;
+        const parts = existsSync(join(root, brain)) ? readdirSync(join(root, brain), { withFileTypes: true }).filter((e) => e.name !== ".system_generated") : [];
+        const beside = [
+          ...parts.flatMap((e) => (e.isDirectory() ? under(`${brain}/${e.name}`) : e.isFile() ? [`${brain}/${e.name}`] : [])),
+          ...(existsSync(join(root, told)) ? [told] : []),
+          ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`)),
+        ];
         // базу agy пишет, пока живёт: файлы .db и .db-wal по отдельности не сходятся, -shm исчезает под чтением (11 дек. 2026)
         const copy = async (to: string) => {
           const db = new DatabaseSync(join(root, base), { readOnly: true });
