@@ -4,17 +4,16 @@
 import { type FeedEvent, isRecord, notice, sessionHistory, sessionRewind, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { usePending } from "../common.tsx";
 import type { Event } from "../chat/fold.ts";
 import { reply, say, seated, text } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
-import { useFleet } from "../store/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
 import { placed, useTalk } from "./talk.ts";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -29,14 +28,7 @@ let calls: Array<{ name: string; input: any; done?: true }>;
 let stub: (name: string, input: any, real: () => Promise<any>) => Promise<any>;
 
 beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  // картина флота: машины на связи
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
-  usePending.setState({ items: {} });
-  localStorage.clear();
+  mock = await fleetUp("sample");
   calls = [];
   stub = (_name, _input, real) => real();
   const call = apiModule.api.call.bind(apiModule.api);
@@ -46,7 +38,7 @@ beforeEach(async () => {
     return stub(def.name, input, () => call(def, input, o)).finally(() => (asked.done = true));
   }) as never);
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 /** Запрос моку вне страницы: ответ приходит по часам теста. */
 const ask = async <T,>(p: Promise<T>): Promise<T> => (await vi.runAllTimersAsync(), p);
@@ -303,6 +295,34 @@ describe("страница раньше", () => {
     Object.defineProperties(feed, { scrollHeight: { get: () => 2000 }, clientHeight: { get: () => 300 }, scrollTop: { get: () => top, set: (v: number) => void (top = Math.min(v, 1700)) } });
     act(() => seen!.changed());
     expect(top).toBe(1700);
+    vi.unstubAllGlobals();
+  });
+
+  // чьё: находка снимков 22 дек. — вопрос уместился без прокрутки, потом под лентой выросла панель идущих работ, и кнопки ушли за край
+  it("лента открылась на вопросе, а окно стало ниже — конец вопроса с кнопками остаётся виден", async () => {
+    const watched: Array<{ on: Element[]; changed(): void }> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      on: Element[] = [];
+      changed: () => void;
+      constructor(changed: () => void) { this.changed = changed; watched.push(this); }
+      observe(el: Element) { this.on.push(el); }
+      disconnect() {}
+    });
+    let height = 600;
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? height : 0; });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? 500 : 0; });
+    // как у браузера: место не сменилось — события прокрутки нет
+    let top = 0;
+    vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(() => top);
+    vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation((v) => void (top = Math.max(0, Math.min(v, 500 - height))));
+    talkAt("audit@server");
+    // разговор пришёл — лента встала на вопрос
+    await screen.findByText(/Раздаю проверку трём субагентам/);
+    expect(document.querySelector("[data-ask][data-open]")).toBeTruthy();
+    const feed = document.querySelector<HTMLElement>(".feed")!;
+    height = 300;
+    act(() => watched.find((w) => w.on.includes(feed))!.changed());
+    expect(top).toBe(200);
     vi.unstubAllGlobals();
   });
 

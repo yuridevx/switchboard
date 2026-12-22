@@ -5,16 +5,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still&farm");
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
-import * as apiModule from "../api.ts";
 import { agentModel, fold } from "../chat/fold.ts";
 import { done, type Ev, got, reply, say, seated, text, use } from "../mock/convo.ts";
-import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
 import { AddrOpen } from "./addr.ts";
 import { Conversation } from "./Conversation.tsx";
@@ -24,8 +23,6 @@ import "./Markdown.tsx";
 
 const T = Date.UTC(2026, 11, 10, 12, 30);
 const CTO = "poe2-cto-chat@server";
-let mock: Mock;
-let link: { close(): void } | null = null;
 const At = () => <output data-testid="at">{useLocation().pathname}</output>;
 const Back = () => { const go = useNavigate(); return <button onClick={() => void go(-1)}>Назад</button>; };
 const Talk = () => { const c = useParams().callsign!; return <Conversation key={c} callsign={c} />; };
@@ -44,13 +41,8 @@ const calls = () => [...document.querySelectorAll<HTMLAnchorElement>("a.addr")].
 const card = (callsign: string) => [...document.querySelectorAll<HTMLElement>(".opened")].find((x) => x.querySelector(".sub .mono")?.textContent === callsign)!;
 const drop = (callsign: string) => { const { [callsign]: _, ...rest } = useFleet.getState().sessions; useFleet.setState({ sessions: rest }); };
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await waitFor(() => new Promise<void>((ok) => { link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), ok()) }); }));
-  localStorage.clear();
-});
-afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
+beforeEach(() => fleetUp("sample"));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("карточка сессии, открытой ходом", () => {
   const opened = (result: string, error = false) => feed(say("Открой судью", T),
