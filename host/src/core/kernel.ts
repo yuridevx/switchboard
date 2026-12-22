@@ -971,7 +971,8 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
    *  (слово пользователя 22 дек.: «удалять с диска»): переписка остаётся в истории флота. */
   private erase(rec: CoreRecord, why?: string): void {
     const gone = (x: { id: string; key?: string }): Gone => ({ ...x, callsign: rec.callsign, talk: rec.talk, seq: rec.seq });
-    const own = [...(rec.old ?? []), { id: rec.sessionId, key: rec.spec.key }].map(gone);
+    // от нынешнего к первому: Codex держит разговор, пока на нём стоит более поздний
+    const own = [...(rec.old ?? []), { id: rec.sessionId, key: rec.spec.key }].reverse().map(gone);
     this.disk.tx(() => {
       this.disk.dropSession(rec.serial);
       this.gone.update((was = []) => {
@@ -996,6 +997,8 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
     const list = [...(this.gone.get() ?? [])];
     for (const g of list) {
       if (this.shutting) break;
+      // ушёл раньше своей очереди — вместе с разговором, который на нём стоял
+      if (!this.gone.get()?.some((x) => x.id === g.id)) continue;
       try {
         const under = await this.wipe(g);
         if (!under) continue;

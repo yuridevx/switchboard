@@ -110,7 +110,7 @@ export class FakeCodex extends FakeHeld {
   }
 
   private lay(file: string, head: Head, turns: Turn[]): void {
-    writeFileSync(join(this.dir, DAY, file), [head, ...turns].map((x) => JSON.stringify(x) + "\n").join(""));
+    writeFileSync(join(this.dir, DAY, file), [head, ...turns].map((x, ordinal) => JSON.stringify({ ...x, ordinal }) + "\n").join(""));
   }
 
   /** Идёт ли ход. */

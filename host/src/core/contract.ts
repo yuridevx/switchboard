@@ -71,7 +71,7 @@ export interface SessionApi {
   readonly harness: string;
   readonly state: SessionState;
   /** разговор claude, папка, кто открыл */
-  readonly info: { sessionId: string; cwd: string; by: string; since: number; last?: number; /** разговор открыт с прошлым своей памятью харнеса (копия, перенос): чей это был разговор флота и до какого места он взят — пока процесс новой сессии ещё не поднят */ past?: { talk: string; upto?: number }; /** разговор флота сессии и место его последней записи */ talk?: string; seq: number; /** сколько сообщений ждёт во вводе */ queue: number; /** сколько работ процесса идёт сейчас — агенты и команды, в том числе фоновые; подмену Host переживает */ tasks: number; /** в последнем ходе модель ответила: ход без ответа (сжатие, очистка, команда) не зовёт человека */ answered: boolean; /** идущий ход: from — кто его начал (отправитель первого взятого сообщения), since — место записи разговора, с которой идут взятые им входящие; подмену Host переживает */ turn?: { from?: string; since: number }; /** причина сбоя словами, пока сессия failed */ error?: string; /** сессия сама попросила убрать себя после хода, и ход ещё идёт */ leaving?: true; /** как поднят нынешний процесс, у поднимающегося — как его поднимают (названо до события starting): attach — процесс пережил подмену Host и ввод у него на руках */ launch?: "spawn" | "resume" | "attach" | "fork" };
+  readonly info: { sessionId: string; /** прежние разговоры харнеса этой сессии */ old: string[]; cwd: string; by: string; since: number; last?: number; /** разговор открыт с прошлым своей памятью харнеса (копия, перенос): чей это был разговор флота и до какого места он взят — пока процесс новой сессии ещё не поднят */ past?: { talk: string; upto?: number }; /** разговор флота сессии и место его последней записи */ talk?: string; seq: number; /** сколько сообщений ждёт во вводе */ queue: number; /** сколько работ процесса идёт сейчас — агенты и команды, в том числе фоновые; подмену Host переживает */ tasks: number; /** в последнем ходе модель ответила: ход без ответа (сжатие, очистка, команда) не зовёт человека */ answered: boolean; /** идущий ход: from — кто его начал (отправитель первого взятого сообщения), since — место записи разговора, с которой идут взятые им входящие; подмену Host переживает */ turn?: { from?: string; since: number }; /** причина сбоя словами, пока сессия failed */ error?: string; /** сессия сама попросила убрать себя после хода, и ход ещё идёт */ leaving?: true; /** как поднят нынешний процесс, у поднимающегося — как его поднимают (названо до события starting): attach — процесс пережил подмену Host и ввод у него на руках */ launch?: "spawn" | "resume" | "attach" | "fork" };
   /** текст или блоки — в очередь ввода */
   input(content: unknown, opts?: InputOpts): void;
   /** метод query() или функция SDK о разговоре */
@@ -80,7 +80,8 @@ export interface SessionApi {
    *  идёт. Процесса в этот миг нет — действие ждёт его во вводе */
   compact(): Promise<void>;
   stop(): Promise<void>;
-  start(): Promise<void>;
+  /** memory — разговор харнеса, который сессия ведёт с этого запуска: его память уже на месте; не назван — прежний */
+  start(memory?: string): Promise<void>;
   /** раздел этого модуля у сессии */
   store<T>(): Store<T>;
   /** строка сессии изменилась у модуля — отдать разницу в картину */
@@ -198,6 +199,8 @@ export type OpenAsk = { source: OpenSource; spec: Partial<Spec>; dry?: boolean; 
 
 /** Файл памяти разговора: путь от корня; bytes — к разговору относится только столько байт от начала, дальше в файле чужое. */
 export type MemoryFile = { path: string; bytes?: number };
+/** Память разговора из снимка: что и куда положить. id — номер, под которым она встаёт: разговор на машине ушёл от снимка — номер новый. */
+export type Placed = { id: string; root: string; files: Map<string, Buffer> };
 
 /** Host глазами модуля. */
 export interface HostApi {
@@ -235,7 +238,7 @@ export interface HostApi {
   /** память харнеса на диске машины — её раскладку знает движок: of — файлы памяти разговора сессии и их корень (разговора ещё нет — пусто);
    *  place — куда и что из файлов снимка положить, чтобы разговор id встал в рабочей папке cwd; key — провайдер документа сессии, которая
    *  откроется на этой памяти: по нему ядро находит движок */
-  readonly memory: { of(s: SessionApi): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): { root: string; files: Map<string, Buffer> }; /** история флота приняла всё, что у машины было: память убранных сессий можно убирать */ clean(): void };
+  readonly memory: { of(s: SessionApi): { root: string; files: MemoryFile[] }; place(id: string, cwd: string, files: Map<string, Buffer>, key?: string): Placed; /** история флота приняла всё, что у машины было: память убранных сессий можно убирать */ clean(): void };
   /** часы ядра: такты и пределы модуля идут по ним */
   readonly clock: Clock;
   /** счётчики Host за окно: сколько раз и сколько длилось. Окно закрывает его хозяин — Module.window */
