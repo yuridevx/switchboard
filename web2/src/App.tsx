@@ -8,7 +8,7 @@ import { NewSession } from "./New.tsx";
 import { Rooms } from "./Rooms.tsx";
 import { go, href, useRoute } from "./route.ts";
 import { TalkPage } from "./Talk.tsx";
-import { TicketPage, Work } from "./Work.tsx";
+import { RolePage, TicketPage, Work } from "./Work.tsx";
 import { Toast, useKey } from "./ui.tsx";
 
 export function App() {
@@ -35,7 +35,7 @@ function Desk() {
       <Rooms rooms={rooms} waiting={waiting} q={q} setQ={setQ} />
       <aside>{q ? <Found rooms={rooms} q={q} /> : room ? <Sessions key={room.id} room={room} /> : <Today rooms={rooms} />}</aside>
       <main>
-        {r.at === "session" ? <TalkPage callsign={r.id} /> : r.at === "ticket" ? <TicketPage key={r.id} id={r.id} /> : r.at === "new" ? <NewSession key={r.id + r.name} rooms={rooms} />
+        {r.at === "session" ? <TalkPage callsign={r.id} /> : r.at === "ticket" ? <TicketPage key={r.id} id={r.id} rooms={rooms} /> : r.at === "role" && room ? <RolePage key={r.id} room={room} role={r.id} /> : r.at === "new" ? <NewSession key={r.id + r.name} rooms={rooms} />
           : r.at === "fleet" ? <FleetPage /> : room ? <Work key={room.id} room={room} /> : <Digest rooms={rooms} />}
       </main>
       <nav className="tabs" aria-label="Разделы">
