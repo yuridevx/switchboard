@@ -1,5 +1,5 @@
 // Картина флота на странице: один стор из кадров roster и roster.delta. Разбор кадра — общий, из @sb/protocol.
-import { asks, applyFrame, emptyPicture, type Frame, type LinkState, type MachineRow, type Picture, type SessionRow, type SessionState, works, type You } from "@sb/protocol";
+import { asks, applyFrame, emptyPicture, type Frame, type HireOrder, lost, type LinkState, type MachineRow, type Picture, type SessionRow, type SessionState, works, type You } from "@sb/protocol";
 import { create } from "zustand";
 
 export { applyFrame, emptyPicture };
@@ -23,12 +23,19 @@ export const useFleet = create<Store>((set, get) => ({
 /* ===== Выборки ===== */
 
 export const machineOfCall = (c: string) => c.slice(c.indexOf("@") + 1);
+/** До сессии не достать: её машина потеряна. Заказанная без связи спит — сообщение её поднимет. Машины нет в картине — ещё не беда. */
+export const outOf = (p: Pick<Picture, "machines">, c: string): boolean => { const m = p.machines[machineOfCall(c)]; return !!m && lost(m); };
+export const useOut = (c: string): boolean => useFleet((f) => outOf(f, c));
 /** Что с сессией прямо сейчас — порядок один на все экраны: ждёт сброса лимита (упёршейся в него машина тоже ставит отдых), работает — ходом или
  *  фоном, — отдыхает до своего часа. Иначе — её состояние. */
 export const phaseOf = (s: SessionRow): "limit" | "works" | "rest" | null => (s.wait ? "limit" : works(s) ? "works" : s.rest ? "rest" : null);
 /** Лампа сессии: идущий фон светит работой, хотя ход и кончен; у отдыхающей своя. */
 export const lampOf = (s: SessionRow): SessionState | "rest" => { const p = phaseOf(s); return p === "rest" ? p : p === "works" && s.state === "idle" ? "busy" : s.state; };
 
+/** Отдельное место — заказ без имени на одну работу: такое имя ему дала служба. Своя машина с похожим именем — не место: она не заказанная. */
+export const isPlace = (m: Pick<MachineRow, "name" | "kind">): boolean => m.kind === "hired" && /^p-[a-z0-9]{4}$/.test(m.name);
+/** Почему заказанный компьютер в прошлый раз не встал. У работающего why — почему он не уснул. */
+export const notUp = (o?: Pick<HireOrder, "state" | "why">): string | undefined => (o?.state === "asleep" ? o.why : undefined);
 /** Машина держит сессии; машина для скриптов — нет: на ней один Keeper. */
 export const holdsSessions = (m: Pick<MachineRow, "kind">): boolean => m.kind !== "scripts";
 /** Где сейчас можно открыть или поднять сессию. */
@@ -37,7 +44,7 @@ export const openOn = (machines: Record<string, MachineRow>): string[] => Object
 /** Ждёт ли что-то этого человека: вопрос ему от сессии на машине со связью или законченное, которого он не читал. Лампа на пункте «Работа». */
 export function waitsYou(p: Picture): boolean {
   const me = p.you?.person ?? "";
-  return Object.values(p.sessions).some((s) => (asks(s, me) && p.machines[machineOfCall(s.callsign)]?.online !== false) || (s.state !== "failed" && s.unread?.includes(me)));
+  return Object.values(p.sessions).some((s) => (asks(s, me) && !outOf(p, s.callsign)) || (s.state !== "failed" && s.unread?.includes(me)));
 }
 
 /** Открыл сессию сам этот человек — с любого своего устройства. */

@@ -1,17 +1,19 @@
 // «Новая сессия»: одно поле и Enter — сессия пошла с разумными значениями; все поля — на одном уровне, ничего не спрятано.
 // Недавние места — пары «машина + папка»; папку можно создать.
-import { CLAUDE, effortCarry, effortPick, harnessOf, keysList, machineDirs, type Mode, modeCarry, modeOn, peopleList, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
-import { Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
+import { CallError, CLAUDE, effortCarry, effortPick, githubApp, harnessOf, hireGet, hireOrder, hireRelease, keysList, lost, machineDirs, type Mode, modeCarry, modeOn, NO_REPLY, peopleList, Repo, sessionOpen, type MachineRow, type SessionRow } from "@sb/protocol";
+import { Autocomplete, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { notifications } from "@mantine/notifications";
 import { act, sayError } from "../api.ts";
 import { MODES, useCall, useMyPrefs, usePins } from "../common.tsx";
 import { effortWord } from "../lib/Effort.tsx";
+import { plural, usd } from "../lib/time.ts";
 import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer, providerWord } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 import { RoutePage } from "./Page.tsx";
 import { termEnd, TERMS } from "../session/index.ts";
-import { holdsSessions, useFleet } from "../store/fleet.ts";
+import { holdsSessions, isPlace, notUp, useFleet } from "../store/fleet.ts";
 
 export const nameOf = (cwd: string) => (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "session").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "session";
 
@@ -48,36 +50,59 @@ export function tabInto(parent: string, leaf: string, dirs: string[]): string | 
   return `${parent}${/[\\/]$/.test(parent) ? "" : sep}${fit.length === 1 ? fit[0] + sep : common}`;
 }
 
+/** Цена места в час: у своего контейнера её нет. */
+const priceWord = (price: number) => (price ? `${usd(price)} в час` : "бесплатно");
+
+/** Репозиторий из набранного: адрес целиком — страница GitHub, https или ssh, с .git и с хвостом — приводится к «владелец/имя»; прочее остаётся как есть. */
+export const repoOf = (v: string): string => v.trim().replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\/|^(?:ssh:\/\/)?git@github\.com[:/]/i, "").replace(/^([^/\s]+\/[^/\s?#]+?)(?:\.git)?(?:[/?#].*)?$/, "$1");
+
+/** На заказанном компьютере доступ к коду есть только у git по https. */
+const codeLine = (repo: string) => `Код: https://github.com/${repo} — клонируй в эту папку.`;
+/** Набранное в форме: едет с адресом разговора — компьютер не встал или сессия не открылась, и форма открывается с ним же. */
+type Form = { machine: string; cwd: string; seat: string | null; size: string | null; repo: string; name: string; prompt: string; tags: string[]; chosen: Offer | null; effort: string | null; mode: Mode; term: string | null; fast: boolean; thinking: boolean; style: string; project: string | null };
+
+/** Ответа не было: просьба могла и исполниться — это не отказ. */
+const unsaid = (e: unknown) => e instanceof CallError && NO_REPLY.has(e.word);
+
 export function NewForm() {
   const go = useNavigate();
   // с какой машины или проекта пришли — в адресе страницы
   const [at] = useSearchParams();
   const preset = { machine: at.get("machine") ?? undefined, cwd: at.get("cwd") ?? undefined, project: at.get("project") ?? undefined };
+  // вернулись с сессии, которая не открылась, — в форме всё, что было набрано
+  const was = (useLocation().state as { form?: Form } | null)?.form;
   const machineRows = useFleet((f) => f.machines);
   const sessions = useFleet((f) => f.sessions);
-  const me = useFleet((f) => f.you?.person);
+  const me = useFleet((f) => f.you?.person), admin = useFleet((f) => !!f.you?.admin);
   const prefs = useMyPrefs(), { pins } = usePins(PINS);
   const places = (prefs.values.places as Place[] | undefined) ?? [];
-  const machines = useMemo(() => sortMachines(Object.values(machineRows).filter(holdsSessions), me), [machineRows, me]);
+  const machines = useMemo(() => sortMachines(Object.values(machineRows).filter((m) => holdsSessions(m) && !isPlace(m)), me), [machineRows, me]);
+  // отдельное место: заказ без имени на одну работу. Компьютера ещё нет — папок спросить не у кого, код приходит из репозитория
+  const [seat, setSeat] = useState(was?.seat ?? null), hire = useCall(hireGet, {}, { quiet: !seat }), [size, setSize] = useState(was?.size ?? null), [repo, setRepo] = useState(was?.repo ?? ""), [typing, setTyping] = useState(false);
+  // репозитории флота спрашивают, когда место выбрано: за ними служба ходит в GitHub
+  const app = useCall(githubApp, seat ? {} : null, { quiet: true }), known = app.data?.repos ?? [];
+  const driver = hire.data?.drivers.find((d) => d.name === seat), sizes = Object.entries(driver?.sizes ?? {});
+  /** заказанный в прошлый раз не встал. Встанет ли теперь, решает служба: предел денег проходит сам, прочее — после нового заказа */
+  const failed = (name: string) => notUp(hire.data?.orders.find((o) => o.name === name));
   const firstPlace = places.find((p) => machineRows[p.machine]?.online);
-  const [machine, setMachine] = useState(preset?.machine ?? firstPlace?.machine ?? machines.find((m) => m.online)?.name ?? "");
-  const [cwd, setCwd] = useState(preset?.cwd ?? (!preset?.machine && firstPlace ? firstPlace.cwd : ""));
-  const [name, setName] = useState(at.get("name") ?? "");
-  const [prompt, setPrompt] = useState("");
-  const [tags, setTags] = useState<string[]>([]);
-  const [chosen, setChosen] = useState<Offer | null>(null);
-  const [effort, setEffort] = useState<string | null>(null);
-  const [mode, setMode] = useState<Mode>("all");
-  const [term, setTerm] = useState<string | null>(null);
-  const [fast, setFast] = useState(false);
-  const [thinking, setThinking] = useState(true);
-  const [style, setStyle] = useState("");
+  const [machine, setMachine] = useState(was?.machine ?? preset?.machine ?? firstPlace?.machine ?? machines.find((m) => m.online)?.name ?? "");
+  const [cwd, setCwd] = useState(was?.cwd ?? preset?.cwd ?? (!preset?.machine && firstPlace ? firstPlace.cwd : ""));
+  const [name, setName] = useState(was?.name ?? at.get("name") ?? "");
+  const [prompt, setPrompt] = useState(was?.prompt ?? "");
+  const [tags, setTags] = useState(was?.tags ?? []);
+  const [chosen, setChosen] = useState(was?.chosen ?? null);
+  const [effort, setEffort] = useState(was?.effort ?? null);
+  const [mode, setMode] = useState<Mode>(was?.mode ?? "all");
+  const [term, setTerm] = useState(was?.term ?? null);
+  const [fast, setFast] = useState(was?.fast ?? false);
+  const [thinking, setThinking] = useState(was?.thinking ?? true);
+  const [style, setStyle] = useState(was?.style ?? "");
   const [number, setNumber] = useState(false);
-  const [project, setProject] = useState<string | null>(preset?.project ?? null);
+  const [project, setProject] = useState<string | null>(was?.project ?? preset?.project ?? null);
   const [busy, setBusy] = useState(false);
-  const { parent, leaf } = splitPath(cwd);
-  const dirs = useCall(machineDirs, machine ? { to: "@" + machine } : null);
-  const inside = useCall(machineDirs, machine && parent ? { to: "@" + machine, path: parent } : null);
+  const { parent, leaf } = splitPath(cwd), here0 = !seat && machineRows[machine]?.online ? machine : "";
+  const dirs = useCall(machineDirs, here0 ? { to: "@" + here0 } : null);
+  const inside = useCall(machineDirs, here0 && parent ? { to: "@" + here0, path: parent } : null);
   const offers = useOffers();
   // у флота нет ни аккаунта Claude, ни провайдера — сессии не на чем идти
   const providers = useCall(keysList, {});
@@ -89,7 +114,13 @@ export function NewForm() {
   // подпапки, имя которых начинается с набранного; папки с таким именем нет — её можно создать
   const sub = (inside.data?.dirs ?? []).filter((d) => d.toLowerCase().startsWith(leaf.toLowerCase()) && d !== leaf).slice(0, 8);
   const missing = !!leaf && !!inside.data && inside.data.path === parent && !inside.data.dirs.includes(leaf);
-  const finalName = name || nameOf(cwd);
+  // набрано не то — компьютер заказали бы, а код взять было бы неоткуда
+  const code = repoOf(repo), badRepo = !!code && !Repo.safeParse(code).success, folder = seat ? `~/${code.split("/")[1] || "work"}` : cwd;
+  /** Какой код взять, сессии на пустом компьютере узнать неоткуда: строка о нём встаёт в поле задачи первой, меняется вместе с выбором, и человек её правит. */
+  const seated = (seat: string | null, repo: string) => { const line = seat && Repo.safeParse(repo).success ? codeLine(repo) : "", bare = prompt.replace(codeLine(code), "").trimStart(); setPrompt([line, bare].filter(Boolean).join("\n")); };
+  /** Своя машина вместо отдельного места: выбор на экране один. */
+  const home = (machine: string, cwd: string) => { setSeat(null); seated(null, code); setMachine(machine); setCwd(cwd); };
+  const finalName = name || nameOf(folder);
   // модель обязательна: провайдер и точное имя из каталога; значения «по умолчанию» нет
   const model = chosen ?? modelFor(offers, sessions, machine, pins);
   // уровни выбранной модели — правилом договора: выбор уровня даёт effort документа либо другую модель линии Antigravity
@@ -104,18 +135,29 @@ export function NewForm() {
   const dict = useTags(project || undefined), tagged = tags.filter((x) => dict.some((t) => t.name === x));
   // второй Enter приходит раньше, чем busy перерисует форму: пока на просьбу не ответили, новой нет
   const asked = useRef(false);
+  /** Есть ли где открыть. Место выбрано, а провайдеры ещё не прочитаны — ждём их: на своей машине эту сессию не просили. */
+  const can = seat ? !!driver && !badRepo : !!machine && !!cwd;
   const start = async () => {
-    if (asked.current || !machine || !cwd || !model) return;
+    if (asked.current || !can || !model) return;
     setBusy(asked.current = true);
+    const at = driver ? (await act(hireOrder, { driver: driver.name, ...(size ? { size } : {}), /* репозиторий не из списка флота — доступ к нему даёт заказ, и только словом админа */ ...(admin && Repo.safeParse(code).success && !known.includes(code) ? { repos: [code] } : {}), ...(project ? { project } : {}) }, undefined, (e) => unsaid(e) && !!notifications.show({ message: "Ответа нет, заказ мог пройти: посмотрите во «Флоте → Машины»", color: "red", autoClose: 15_000 })))?.name : machine;
+    if (!at) return setBusy(asked.current = false);
+    const awake = !!machineRows[at]?.online;
+    let silent = false;
     const r = await act(sessionOpen, {
-      to: "@" + machine,
-      spec: { name: finalName, cwd, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: modeCarry(model.key, mode), ...(term ? { persist: termEnd(term) } : {}), ...(tagged.length ? { tags: tagged } : {}), ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
-      ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), /* имя из папки может быть занято: номер к нему подбирает машина */ ...(number || !name ? { number: true } : {}),
-    });
+      to: "@" + at,
+      spec: { name: finalName, cwd: folder, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: modeCarry(model.key, mode), ...(term ? { persist: termEnd(term) } : {}), ...(tagged.length ? { tags: tagged } : {}), ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
+      ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing || driver ? { mkdir: true } : {}), /* имя из папки может быть занято: номер к нему подбирает машина */ /* спящий имён не знает */ ...(awake && (number || !name) ? { number: true } : {}),
+    }, undefined, (e) => { silent = unsaid(e); });
+    // открыть отказали словом — место заказано зря: сессии на нём не было, и убрать его, кроме нас, некому, а час его оплачен.
+    // Ответа не было — сессия могла и открыться: что с ней, покажет её страница, имя спящему компьютеру мы назвали сами
+    const callsign = r?.callsign ?? (silent && !awake ? `${finalName}@${at}` : undefined);
+    if (!callsign && driver) await act(hireRelease, { name: at });
     setBusy(asked.current = false);
-    if (r?.callsign) {
-      void prefs.save("places", pushPlace(places, { machine, cwd }));
-      go(`/work/${r.callsign}`, { replace: true });
+    if (callsign) {
+      if (r && !driver) void prefs.save("places", pushPlace(places, { machine, cwd }));
+      const form: Form = { machine, cwd, seat, size, repo, name, prompt, tags, chosen, effort, mode, term, fast, thinking, style, project };
+      go(`/work/${callsign}`, { replace: true, state: { form } });
     }
   };
   return (
@@ -126,12 +168,25 @@ export function NewForm() {
         onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (e.preventDefault(), void start())} />
       {places.length > 0 && (
         <Group gap={6} aria-label="Недавние места">
-          {places.slice(0, 4).map((p) => <Chip key={p.machine + p.cwd} size="xs" variant="outline" checked={p.machine === machine && p.cwd === cwd} disabled={!machineRows[p.machine]?.online} onChange={() => (setMachine(p.machine), setCwd(p.cwd))}><span className="mono">{p.machine} · {p.cwd}</span></Chip>)}
+          {places.slice(0, 4).map((p) => <Chip key={p.machine + p.cwd} size="xs" variant="outline" checked={!seat && p.machine === machine && p.cwd === cwd} disabled={!machineRows[p.machine]?.online} onChange={() => home(p.machine, p.cwd)}><span className="mono">{p.machine} · {p.cwd}</span></Chip>)}
         </Group>
       )}
-      <Chip.Group value={machine} onChange={(v) => (setMachine(v), setCwd(""))}>
-        <Group gap={6}>{machines.map((m) => <Chip key={m.name} value={m.name} size="sm" disabled={!m.online} variant="outline"><span className="mono">{m.name}</span>{m.online ? "" : " · нет связи"}</Chip>)}</Group>
+      <Chip.Group value={seat ? "+" + seat : machine} onChange={(v) => v.startsWith("+") ? (setSeat(v.slice(1)), setSize(null), seated(v, code)) : home(v, "")}>
+        <Group gap={6}>{machines.map((m) => { const why = m.online || lost(m) ? undefined : failed(m.name); return <Chip key={m.name} value={m.name} size="sm" disabled={lost(m)} variant="outline" maw="100%" styles={{ label: { maxWidth: "100%" } }} title={why}><span className="trunc" style={{ display: "block" }}><span className="mono">{m.name}</span>{m.online ? "" : lost(m) ? " · нет связи" : why ? ` · не встал: ${why}` : " · спит"}</span></Chip>; })}</Group>
+        {!!hire.data?.drivers.length && (
+          <div>
+            <Text size="sm" fw={500} mb={4}>Отдельное место</Text>
+            <Group gap={6}>{hire.data.drivers.map((d) => <Chip key={d.name} value={"+" + d.name} size="sm" variant="outline"><span className="mono">{d.name}</span> · {priceWord(Object.values(d.sizes)[0].price)}</Chip>)}</Group>
+          </div>
+        )}
       </Chip.Group>
+      {seat ? (
+        <Group gap="sm" align="end">
+          <Autocomplete label="Репозиторий" className="mono" style={{ flex: "2 1 220px" }} placeholder="владелец/имя" data={known} value={repo} onChange={(v) => (seated(seat, repoOf(v)), setRepo(v))}
+            onFocus={() => setTyping(true)} onBlur={() => (setTyping(false), setRepo(code))} error={badRepo && !typing ? "Нужен репозиторий GitHub: владелец/имя" : undefined} />
+          {sizes.length > 1 && <Select label="Размер" style={{ flex: "1 1 220px" }} allowDeselect={false} value={size ?? sizes[0][0]} onChange={setSize} data={sizes.map(([name, x]) => ({ value: name, label: `${name} · ${x.cpu} ${plural(x.cpu, "ядро", "ядра", "ядер")}, ${x.ram} ГБ · ${priceWord(x.price)}` }))} />}
+        </Group>
+      ) : <>
       <Chip.Group value={cwd} onChange={(v) => setCwd(v)}>
         <Group gap={6}>{recent.map((d) => <Chip key={d} value={d} size="xs" variant="outline"><span className="mono">{d}</span></Chip>)}</Group>
       </Chip.Group>
@@ -146,6 +201,7 @@ export function NewForm() {
           {sub.map((d) => <Button key={d} size="compact-xs" variant="default" className="mono" onClick={() => setCwd(`${parent}${/[\\/]$/.test(parent) ? "" : "/"}${d}`)}>{d}</Button>)}
         </Group>
       )}
+      </>}
       {dict.length > 0 && (
         <div>
           <Text size="sm" fw={500} mb={4}>Теги</Text>
@@ -168,12 +224,12 @@ export function NewForm() {
       <Group gap="lg">
         {own && <Switch label="Размышлять перед ответом" checked={thinking} onChange={(e) => setThinking(e.currentTarget.checked)} />}
         {own && <Switch label="Быстрый режим" checked={fast} onChange={(e) => setFast(e.currentTarget.checked)} />}
-        <Switch label="Номер к имени" checked={number} onChange={(e) => setNumber(e.currentTarget.checked)} />
+        {here0 && <Switch label="Номер к имени" checked={number} onChange={(e) => setNumber(e.currentTarget.checked)} />}
       </Group>
       {noModels && <Text size="sm" c="red" role="alert">У флота нет ни аккаунта Claude, ни провайдера: добавьте во «Флот → Аккаунты» или «Флот → Провайдеры».</Text>}
       <Group justify="space-between">
-        <Text size="sm" className="mono muted">{finalName}@{machine}</Text>
-        <Button loading={busy} disabled={!machine || !cwd || !model} onClick={start}>{missing ? "Создать папку и открыть" : prompt.trim() ? "Открыть и отправить" : "Открыть сессию"}</Button>
+        <Text size="sm" className="mono muted">{seat ? `${finalName} · ${seat}` : `${finalName}@${machine}`}</Text>
+        <Button loading={busy} disabled={!can || !model} onClick={start}>{missing && !seat ? "Создать папку и открыть" : prompt.trim() ? "Открыть и отправить" : "Открыть сессию"}</Button>
       </Group>
     </Stack>
   );

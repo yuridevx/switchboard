@@ -11,6 +11,7 @@ import { iter4Handlers } from "./iter4.ts";
 import { docsMock } from "./docs.ts";
 import { memoryMock } from "./memory.ts";
 import { persistPatch, persistSeats, persistTalk, sheetOf } from "./persist.ts";
+import { hireMock } from "./hire.ts";
 import { STOCK_PROJECT, stockHandlers, stockSeats } from "./stock.ts";
 import { DICTIONARIES, WORKSHOP_PROJECT, workshopHandlers } from "./workshop.ts";
 import { type Account, screenHandlers } from "./screens.ts";
@@ -36,7 +37,7 @@ type Task = Extract<Live, { t: "task" }>;
 /** Субагент или фоновая команда начались: кусок ленты, как его строит движок. */
 const started = (id: string, title: string, at: number, o: { call?: string; agent?: boolean; bg?: boolean } = {}): Task => ({ t: "task", id, title, at, bg: !!o.bg, ...(o.call ? { call: o.call } : {}), ...(o.agent ? { agent: true } : {}) });
 
-export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
+export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** заказанные машины и места (адрес страницы: ?hired) */ hired?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
 
 /** Записи мока, о которых хозяин говорит страницам «изменилось», — как объект флота и службы: модуль → запросы, что пишут его записи.
  *  Документы и база сайта говорят сами, там, где пишут (docs.ts): у них запись бывает и вне запроса — в ходе сессии. */
@@ -1141,6 +1142,28 @@ export function createMock(o: MockOptions = {}) {
   const memory = memoryMock(screenCtx, { down: o.noMemory, shelf: docs.shelf });
   Object.assign(H, workshopHandlers(screenCtx), docs.handlers, memory.handlers);
   if (o.stock) Object.assign(H, stockHandlers(T, { ...H }));
+  // заказанные компьютеры: просьба спящему ждёт его подъёма, прочее он отказывает, как у службы
+  if (o.hired) {
+    const hire = hireMock({ now, T, ME, MY_ADDR, machines, sessions, add: (c, state, r) => add(row(c, state, "site", r)), tell: (m) => delta({ machines: [m] }), gone: (name) => delta({ gone: [name] }), changed });
+    const { "session.open": open, message } = H;
+    Object.assign(H, hire.handlers, {
+      "session.open": (f: Frame) => {
+        const name = hire.asleep(String(f.to));
+        if (!name) return open!(f);
+        if (!catalogs[String((f.spec as { key?: string }).key)]?.models.some((x) => x.id === (f.spec as { model?: string }).model)) throw new Refusal("no_model", "такой модели у провайдера нет");
+        if (f.number) throw new Refusal("asleep", `${name} спит: имя называйте сами — занятые знает только машина`);
+        const callsign = `${(f.spec as { name: string }).name}@${name}`;
+        hire.wake(name, () => void open!(f), callsign);
+        return { callsign, queued: true };
+      },
+      message: (f: Frame) => {
+        const name = hire.asleep(String(f.to));
+        if (!name) return message!(f);
+        hire.wake(name, () => void message!(f));
+        return { queued: true, uuid: uid("m") };
+      },
+    });
+  } else H["hire.get"] = () => ({ orders: [], drivers: [], spent: 0, projects: [] });
   // словарь документов — из определения мастерской; определения нет — словарь пуст
   H["work.dictionary"] = (f: { project?: string }) => {
     if (!projects.some((x) => x.id === f.project)) throw new Refusal("no_project", `проекта ${String(f.project)} нет`);
