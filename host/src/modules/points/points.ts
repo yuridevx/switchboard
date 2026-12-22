@@ -2,9 +2,9 @@
 // Точка — место в разговоре флота, память харнеса и строки сессии в базе Host; сам разговор точка не хранит — его отдаёт история флота. Файлов папки
 // в ней нет: код живёт в git (слово пользователя 22 дек.: «хранить нужно только сессию, без файлов»). Какие файлы — память, говорит движок.
 // Блок — часть файла до 1 МиБ под именем SHA-256 своего содержимого; разговор режется по переводу строки. Тело блока идёт в хранилище сжатым (gzip), имя — хэш несжатого.
-import { mkdirSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
@@ -36,8 +36,8 @@ async function readAt(f: FileHandle, at: number, size: number): Promise<Buffer> 
   return buf.subarray(0, n);
 }
 
-/** Начало файла длиной size — блоками; читается кусками: память сессии бывает в гигабайт, а цикл событий у Host один. Разговор — по последний
- *  перевод строки, хвост ещё дописывается; он только растёт, поэтому содержимое его блоков в памяти не держится: нужное читается с диска ещё раз. */
+/** Начало файла длиной size — блоками; читается кусками: память сессии бывает в гигабайт, а цикл событий у Host один. Содержимое в памяти Host не
+ *  держится: блок, которого в хранилище нет, читается с диска ещё раз. Разговор — по последний перевод строки: хвост ещё дописывается. */
 export async function toBlocks(file: string, path: string, size: number, blocks: Blocks): Promise<PointFile> {
   const lines = path.endsWith(".jsonl"), list: string[] = [], f = await open(file);
   let off = 0;
@@ -59,7 +59,7 @@ export async function toBlocks(file: string, path: string, size: number, blocks:
       if (!part.length) return { path, size: off, blocks: list };
       const hash = sha256(part), at = off, len = part.length;
       list.push(hash);
-      blocks.set(hash, lines ? () => again(file, hash, at, len) : () => part);
+      blocks.set(hash, () => again(file, hash, at, len));
       off += len;
     }
   } finally {
@@ -67,7 +67,7 @@ export async function toBlocks(file: string, path: string, size: number, blocks:
   }
 }
 
-/** Блок разговора с диска ещё раз — для загрузки. */
+/** Блок с диска ещё раз — для загрузки. */
 async function again(file: string, hash: string, at: number, len: number): Promise<Buffer> {
   const f = await open(file);
   try {
@@ -113,7 +113,7 @@ export function make(): Module {
     // своя строка раздела — об архиве, а не о сессии: с ней каждая точка отличалась бы от прошлой
     const { section: { [NAME]: _own, ...section }, ...rows } = s.rows();
     return {
-      files: files.map((f) => ({ path: f.path, file: join(root, f.path), size: f.bytes ?? statSync(join(root, f.path)).size })),
+      files: files.map((f) => ({ path: f.path, copy: f.copy, file: join(root, f.path), size: f.bytes ?? statSync(join(root, f.path)).size })),
       rows: Buffer.from(JSON.stringify({ ...rows, section })),
       head: {
         sid: s.info.sessionId, callsign: s.callsign, serial: s.serial, spec: s.spec, cwd: tildePath(s.info.cwd, homedir()),
@@ -125,9 +125,13 @@ export function make(): Module {
   }
 
   /** Снимок — в архив: назвать блоки, загрузить недостающие по ссылкам, записать точку. С прошлой точки ничего не изменилось — новая не пишется. */
-  async function put(s: SessionApi, shot: ReturnType<typeof shoot>, label?: string): Promise<{ point: string; same?: boolean }> {
+  async function put(s: SessionApi, shot: ReturnType<typeof shoot>, tmp: string, label?: string): Promise<{ point: string; same?: boolean }> {
     const blocks: Blocks = new Map(), files: PointFile[] = [];
-    for (const f of shot.files) files.push(await toBlocks(f.file, f.path, f.size, blocks));
+    for (const f of shot.files) {
+      const file = f.copy ? join(tmp, basename(f.path)) : f.file;
+      await f.copy?.(file);
+      files.push(await toBlocks(file, f.path, f.copy ? statSync(file).size : f.size, blocks));
+    }
     const rows = sha256(shot.rows);
     blocks.set(rows, () => shot.rows);
     files.push({ path: SESSION_FILE, size: shot.rows.length, blocks: [rows] });
@@ -160,10 +164,11 @@ export function make(): Module {
       // сколько перемена ждала снимка и сколько он шёл
       const times = () => ({ ...(since === undefined ? {} : { waited: t0 - since }), ms: host.clock.now() - t0 });
       let error: string | undefined;
+      const tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
       try {
         const shot = shoot(s);
         await before?.catch(() => {});
-        const r = await put(s, shot, label);
+        const r = await put(s, shot, tmp, label);
         host.log.info("point", { callsign: s.callsign, point: r.point, ...times(), ...(r.same ? { why: "то же, что прошлая" } : {}) });
         return r;
       } catch (e) {
@@ -171,6 +176,7 @@ export function make(): Module {
         host.log.warn("point", { callsign: s.callsign, word: e instanceof Refusal ? e.word : "module_failed", why: error, ...times() });
         throw e;
       } finally {
+        rmSync(tmp, { recursive: true, force: true });
         const was = markOf(s).get()?.error;
         setMark(s, ({ dirty: _dirty, error: _error, ...m } = {}) => ({ ...m, ...(error || due.has(s.callsign) ? { dirty: true as const } : {}), ...(error ? { error } : {}) }));
         if (host.session(s.callsign)) {

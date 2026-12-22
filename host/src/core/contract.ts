@@ -199,8 +199,9 @@ export type OpenOpts = {
 /** Просьба открыть сессию с прошлым разговора: откуда его взять и чем документ новой сессии отличается от документа источника. */
 export type OpenAsk = { source: OpenSource; spec: Partial<Spec>; mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> };
 
-/** Файл памяти разговора: путь от корня; bytes — к разговору относится только столько байт от начала, дальше в файле чужое. */
-export type MemoryFile = { path: string; bytes?: number };
+/** Файл памяти разговора: путь от корня; bytes — к разговору относится только столько байт от начала, дальше в файле чужое; copy — файл
+ *  пишется на месте, и читать его можно только копией: её снимает харнес в файл to. */
+export type MemoryFile = { path: string; bytes?: number; copy?: (to: string) => Promise<unknown> };
 /** Память разговора из снимка: что и куда положить. id — номер, под которым она встаёт: разговор на машине ушёл от снимка — номер новый. */
 export type Placed = { id: string; root: string; files: Map<string, Buffer> };
 
