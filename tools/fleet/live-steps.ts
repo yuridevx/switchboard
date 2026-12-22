@@ -71,9 +71,10 @@ await check(async (t: any) => {
 
   /* Числа Host в наблюдении */
   await stepOne("числа Host: служба наблюдения несёт последнее окно машины", async () => {
-    // первое окно машина шлёт службе наблюдения через период после своего старта: ждём само окно, а не время
-    const mine = await t.wait("окно машины в сводке наблюдения", async () => (await t.must("obs.health", {})).hosts?.find((x: { machine: string }) => x.machine === machine));
-    return `сессий ${(Object.values(mine.sessions) as number[]).reduce((a, b) => a + b, 0)}, очередь ${mine.queue}, окно от ${new Date(mine.at).toISOString().slice(11, 19)}`;
+    // первое окно машина шлёт службе наблюдения через период после своего старта: ждём само окно, а не время. Окно Host называет его сборку:
+    // первое число за машину шлёт и сама коробка — без сборки, и работу Host оно не доказывает
+    const mine = await t.wait("окно Host в сводке наблюдения", async () => (await t.must("obs.health", {})).hosts?.find((x: { machine: string; build?: number }) => x.machine === machine && x.build));
+    return `сессий ${(Object.values(mine.sessions) as number[]).reduce((a, b) => a + b, 0)}, очередь ${mine.queue}, сборка ${mine.build}, окно от ${new Date(mine.at).toISOString().slice(11, 19)}`;
   });
 
   /* Кусочки: правка пришла с другой машины — работающая сессия перечитывает скилы */
