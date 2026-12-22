@@ -1,0 +1,99 @@
+// На чём держится работа: корень цепочки ожиданий, сколько тикетов за ним и с какого часа он стоит. Счёт один — у чтения досок и у прохода,
+// который говорит о стоящих; хранить его негде и незачем: всё выводится из открытых тикетов в момент вопроса.
+import { CALL_MS, HUMAN, kindOf, type MachineRow, machineOf, roleSessions, type SessionRow, within, works, type WorkshopDef } from "@sb/protocol";
+import { bySerial, ours, ownOf, type Place, ROW, type Row, type Stored, waiting, type Waits } from "./base.ts";
+
+const HOUR = 3_600_000, DAY = 24 * HOUR;
+
+/** Открытый тикет глазами счёта. answered — когда последний раз сменился ответ проверки, которую он ждёт. */
+export type Open = Pick<Stored, "n" | "board" | "state" | "holder" | "moved"> & Waits & { answered?: number };
+/** На ком стоящий: держатель, за ним роль-хозяин доски; человек — всегда последний и здесь не назван. why — почему говорить некому. */
+export type Step = { to: "holder" | "owner"; why?: string };
+/** root — номер корня у тикета, который ждёт другого; behind — кто ждёт этого, прямо и по цепочке, каждый один раз; stands — у корня, который
+ *  стоит: с какого часа он не двигался; steps — кому о нём говорить, по порядку. */
+export type Stand = { root?: number; behind: number[]; stands?: number; steps?: Step[] };
+export type World = { project: string; def: Pick<WorkshopDef, "roles" | "boards">; sessions: SessionRow[]; machines: Pick<MachineRow, "name" | "online">[]; now: number };
+
+/** Корень — тикет, который не ждёт другого тикета; у ждущего их может быть несколько, называется тот, что стоит дольше. Корень стоит, когда у него
+ *  нет срока, он не двигался дольше предела, а держатель сейчас не работает. Предел — час: тикет взят и ничего не ждёт, либо за ним ждут, либо
+ *  проект час молчит; иначе сутки. */
+export function standing(open: Open[], { project, def, sessions, machines, now }: World): Map<number, Stand> {
+  const of = new Map(open.map((t) => [t.n, t]));
+  /** каких открытых тикетов ждёт каждый и кто ждёт его самого */
+  const ahead = new Map(open.map((t) => [t.n, t.waits.flatMap((w) => ownOf(project, w) ?? []).filter((n) => of.has(n) && n !== t.n)]));
+  const waiters = new Map<number, number[]>();
+  for (const [n, on] of ahead) for (const x of on) waiters.set(x, [...(waiters.get(x) ?? []), n]);
+
+  const behind = (n: number): number[] => {
+    const seen = new Set<number>([n]);
+    for (const x of seen) for (const w of waiters.get(x) ?? []) seen.add(w);
+    seen.delete(n);
+    return [...seen];
+  };
+  const moved = (n: number): number => Math.max(of.get(n)!.moved, of.get(n)!.answered ?? 0);
+  const oldest = (ns: number[]): number => ns.reduce((a, b) => (moved(b) < moved(a) || (moved(b) === moved(a) && b < a) ? b : a));
+  /** Корни тикета. Две ссылки, лёгшие разом, могут замкнуть кольцо: корень тогда — тот из него, кто не двигался дольше, — один на всё кольцо. */
+  function roots(n: number, path: number[] = [], seen = new Set<number>()): number[] {
+    const at = path.indexOf(n);
+    if (at >= 0) return [oldest(path.slice(at))];
+    if (seen.has(n)) return [];
+    seen.add(n);
+    const on = ahead.get(n)!;
+    return on.length ? on.flatMap((x) => roots(x, [...path, n], seen)) : [n];
+  }
+
+  // строки сессий ушедшей машины остаются в картине с прежним состоянием: работать на ней некому
+  const online = new Set(machines.filter((m) => m.online).map((m) => m.name));
+  /** Почему сессии проекта говорить без толку; ничего — она на месте. */
+  const away = (s: SessionRow): string | undefined =>
+    !ours(project, s) ? "сессия другого проекта" : !online.has(machineOf(s.callsign)!) ? `машина ${machineOf(s.callsign)} не на связи` : s.state === "failed" ? "сессия упала" : s.state === "stopped" || s.state === "stopping" ? "сессия остановлена" : undefined;
+  const here = (s: SessionRow | undefined): s is SessionRow => !!s && !away(s);
+  const silent = !sessions.some((s) => here(s) && (works(s) || now - (s.last ?? 0) < HOUR));
+  /** Держатель в деле: идёт его ход или фоновая работа. Ждёт ответа на вопрос или сброса аккаунта — тоже, пока ожидание в пределе. */
+  const busy = (t: Open, limit: number): boolean => {
+    const s = bySerial(sessions, t.holder);
+    if (!here(s)) return false;
+    return s.ask ? now - s.ask.at <= limit : s.wait ? Math.abs(s.wait - now) <= limit : works(s);
+  };
+  const stands = (n: number, after: number): number | undefined => {
+    const t = of.get(n)!, limit = (t.state === "taken" && !t.waits.length) || after || silent ? HOUR : DAY;
+    return t.term || now - moved(n) <= limit || busy(t, limit) ? undefined : moved(n);
+  };
+
+  const holder = (t: Open): Step[] => {
+    if (!t.holder) return [];
+    const s = bySerial(sessions, t.holder), why = !s ? (kindOf(t.holder) === "person" ? "держит человек" : "сессии нет") : (away(s) ?? (s.ask ? "ждёт ответа на свой вопрос" : s.wait ? "ждёт сброса лимита аккаунта" : undefined));
+    return [{ to: "holder", ...(why ? { why } : {}) }];
+  };
+  /** Работников роли ещё нет — её откроет побудка; есть — нужен живой, с которым не работает человек. */
+  const owner = (t: Open): Step[] => {
+    const role = def.boards[t.board]?.owner, r = role && role !== HUMAN ? def.roles[role] : undefined;
+    if (!r) return [];
+    const crew = roleSessions(role!, r).flatMap((c) => sessions.find((s) => s.callsign === c) ?? []), whys = crew.map((s) => away(s) ?? (s.spec.human ? "с сессией работает человек" : undefined));
+    const why = crew.length ? (whys.includes(undefined) ? undefined : whys[0]) : online.has(machineOf(r.at)!) ? undefined : `машина ${machineOf(r.at)} не на связи`;
+    return [{ to: "owner", ...(why ? { why } : {}) }];
+  };
+
+  const rooted = new Map(open.map((t) => [t.n, roots(t.n)]));
+  const after = new Map(open.map((t) => [t.n, behind(t.n)]));
+  const since = new Map([...new Set([...rooted.values()].flat())].map((n) => [n, stands(n, after.get(n)!.length)]));
+  return new Map(open.map((t) => {
+    const mine = rooted.get(t.n)!, still = mine.filter((n) => since.get(n) !== undefined), root = oldest(still.length ? still : mine);
+    const at = root === t.n ? since.get(t.n) : undefined;
+    return [t.n, { ...(root === t.n ? {} : { root }), behind: after.get(t.n)!, ...(at === undefined ? {} : { stands: at, steps: [...holder(t), ...owner(t)] }) }];
+  }));
+}
+
+/** Открытые тикеты проекта — срочные первыми, затем старшие, — чего каждый ждёт и на чём стоит. */
+export async function standings({ d, project, w, fleet }: Place, def: WorkshopDef, sessions: SessionRow[]): Promise<{ open: (Row & { links: string })[]; waits: Map<number, Waits>; stand: Map<number, Stand> }> {
+  const [[open, early], machines] = await Promise.all([
+    d.batch([
+      [`SELECT ${ROW}, links FROM tickets WHERE state <> 'closed' ORDER BY urgent DESC, since, n`],
+      ["SELECT n, max(at) AS at FROM answers WHERE word = 'early' GROUP BY n"],
+    ]) as unknown as Promise<[(Row & { links: string })[], { n: number; at: number }[]]>,
+    within(w.platform.machines(fleet), CALL_MS, "платформа не назвала машины"),
+  ]);
+  const waits = await waiting(d, project, def, open), answered = new Map(early.map((a) => [a.n, a.at]));
+  const stand = standing(open.map((t) => ({ ...t, ...waits.get(t.n)!, answered: answered.get(t.n) })), { project, def, sessions, machines, now: Date.now() });
+  return { open, waits, stand };
+}
