@@ -16,7 +16,7 @@ import { asks, fleetTool, machineOf, personOf } from "@sb/protocol";
 import { Attachments, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
-import { Lamp, STATE_WORD, unableProps, useNow } from "../common.tsx";
+import { Lamp, unableProps, useNow, wordOf } from "../common.tsx";
 import { AgentEffort } from "../lib/Effort.tsx";
 import { talkHref, ticketPath } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
@@ -236,7 +236,7 @@ function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const body = (
     <>
       {s ? <Lamp state={lampOf(s)} offline={offline} /> : <span className="st" />}
-      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${asks(s, me) ? "ждёт вас" : STATE_WORD[s.state]}${s.doing ? ` · ${s.doing}` : ""}` : " · сессии уже нет"}</span></span>
+      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${asks(s, me) ? "ждёт вас" : wordOf(s)}` : " · сессии уже нет"}</span></span>
       {s && <span className="opened-go"><ModelIcon model={s.spec.model} /> Открыть <IconChevronRight size={14} /></span>}
     </>
   );

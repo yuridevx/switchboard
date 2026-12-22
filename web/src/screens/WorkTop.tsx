@@ -5,7 +5,7 @@ import { memo, useMemo } from "react";
 import { Link } from "react-router";
 import { api } from "../api.ts";
 import { ago, resetWord } from "../lib/time.ts";
-import { phaseWord } from "../lib/work.ts";
+import { askWord, phaseWord } from "../lib/work.ts";
 import { type Cell, cellOf, type Hands, handsOf } from "../lib/worklist.ts";
 import { spoken, ticketPath } from "../session/index.ts";
 import { phaseOf } from "../store/fleet.ts";
@@ -29,7 +29,7 @@ const waitWord = ({ waits, term }: WsRow) => {
 };
 /** Дело сессии одной фразой: чего ждёт, почему упала, чем занята, чем кончила — пока человек этого не прочёл, — на каком тикете стоит. */
 export function deedOf(s: SessionRow, me: string, hands?: Hands): string | undefined {
-  if (s.ask) return s.ask.kind === "plan" ? "ждёт решения по плану" : s.ask.text;
+  if (s.ask) return askWord(s.ask);
   if (s.state === "failed" && !s.wait) return s.error ?? "сбой";
   if (phaseOf(s)) return phaseWord(s);
   const done = s.result && s.unread?.includes(me) ? spoken(s.result).trim() : "";

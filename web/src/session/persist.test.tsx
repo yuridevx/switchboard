@@ -103,6 +103,16 @@ describe("строка над вводом", () => {
     open(CUT);
     await waitFor(() => expect(bar()!.textContent).toContain("прервана · ждёт сообщения"));
   });
+  // чьё: слепой архитектор 22 дек. — слово о сессии одно на все места
+  it("останавливается и сжимает контекст — строка говорит то же, что шапка, а не «прервана»", async () => {
+    open(CUT);
+    await waitFor(() => expect(bar()).toBeTruthy());
+    const head = document.querySelector<HTMLElement>(".conv-head")!;
+    for (const [o, word] of [[{ state: "stopping" }, "останавливается"], [{ state: "busy", compacting: true }, "сжимает контекст"]] as const) {
+      set(CUT, o);
+      expect([bar()!.querySelector(".trunc")!.textContent, head.textContent.includes(word)]).toEqual([word, true]);
+    }
+  });
   it("упёрлась в лимит — час сброса, а не отдых и не «прервана»: продолжит она с ним", async () => {
     open(RESTS);
     await waitFor(() => expect(bar()!.textContent).toContain("отдыхает до"));
@@ -134,6 +144,9 @@ describe("строка над вводом", () => {
     await waitFor(() => expect(bar()!.textContent).toContain("круг 12: три правила срока сводит к одному · 9 мин"));
     set(WORKS, { state: "waiting", ask: { id: "q", kind: "question", text: "Удалять ли старый разбор?", at: Date.now() } });
     expect(bar()!.textContent).toContain("ждёт ответа: Удалять ли старый разбор?");
+    // у плана текст — он сам целиком: строка говорит то же, что список
+    set(WORKS, { ask: { id: "p", kind: "plan", text: "## План\n\n1. Снести разбор", at: Date.now() } });
+    expect(bar()!.querySelector(".trunc")!.textContent).toBe("ждёт решения по плану");
   });
   it("условие отдыха названо рядом с часом", async () => {
     open(RESTS);
@@ -150,6 +163,10 @@ describe("строка над вводом", () => {
     expect(asked(sessionSheet)).toEqual([{ to: WORKS }]);
     set(WORKS, { last: row(WORKS).last! + 1 });
     await waitFor(() => expect(asked(sessionSheet)).toHaveLength(2));
+    // сменился отдых, а ход не кончался — файл тот же, машину не спрашивают
+    set(WORKS, { rest: { until: Date.now() + HOUR, text: "" } });
+    await act(async () => {});
+    expect(asked(sessionSheet)).toHaveLength(2);
     unmount();
     // раскрытое помнит устройство
     open(CUT);
