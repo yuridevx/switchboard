@@ -68,6 +68,8 @@ body { overflow: hidden; }
 .row:focus-visible, .rail a:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
 .row .t { font-weight: 500; }
 .row .sub { color: var(--muted); font-size: 12.5px; }
+/* вторая строка сессии — до правого края: время и знаки стоят строкой выше */
+.row > .sub { grid-column: 2 / -1; min-width: 0; }
 .row .when { color: var(--muted); font-size: 12px; white-space: nowrap; padding-top: 2px; }
 .lamp { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; flex: none; background: var(--st-stopped); display: inline-block; }
 .lamp.busy, .lamp.starting { background: var(--st-busy); box-shadow: 0 0 0 3px var(--st-busy-weak); }
@@ -207,6 +209,8 @@ kbd.k { font-family: var(--mantine-font-family-monospace); font-size: 11.5px; bo
 .rowwrap { position: relative; }
 .pinbtn { position: absolute; right: 10px; bottom: 8px; opacity: 0; }
 .rowwrap:hover .pinbtn, .pinbtn:focus-visible, .pinbtn.on { opacity: 1; }
+/* пока место закрепления видно, вторая строка до него не доходит */
+.rowwrap:is(:hover, :has(> .pinbtn:focus-visible), :has(> .pinbtn.on)):has(> .pinbtn) .row > .sub { padding-right: 22px; }
 
 /* своё сообщение в очереди */
 .me.queued { background: none; border: 1px dashed var(--muted); color: var(--muted); }
