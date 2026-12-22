@@ -104,6 +104,7 @@ describe("рассадка", () => {
     fleetOf(s, [rung(A, { hotUntil: T0 + HOUR / 2 })]);
     await changed(s, host, "keys");
     expect(await call(s, secrets[1]!)).toBe(A);
+    await until(() => frames(host, "proxy.seat").length === 2, "места обеих сессий");
     expect(frames(host, "proxy.seat").map((f: any) => f.wait)).toEqual([undefined, undefined]);
   });
 

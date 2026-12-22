@@ -1,6 +1,6 @@
 // Ресурсы на экранах флота: ресурс — ключ флота вида claude, chatgpt или gemini (подписка, которую флот делит между сессиями);
 // его числа — общие для флота, их отдаёт служба ключей. Каналы вида, окна канала и полосы вида — таблицы и функция договора.
-import { barsOf, CLAUDE, isAccount, KIND_CHANNELS, WINDOWS, type Account, type AccountKind, type Bar, type Channel, type ChannelUse, type KeyRow, type Tier } from "@sb/protocol";
+import { barsOf, CLAUDE, isAccount, KIND_CHANNELS, KIND_WORD, WINDOWS, type Account, type AccountKind, type Bar, type Channel, type ChannelUse, type KeyRow, type Tier } from "@sb/protocol";
 
 export type LimitRow = Account["limits"][number];
 /** Строка ресурса: одна на флот. */
@@ -34,8 +34,6 @@ export function barRows(c: Pick<Column, "kind" | "limits">): BarRow[] {
 /** Полоса — свой потолок канала (окно Fable), а не неделя. */
 export const isCap = (b: Bar): boolean => WINDOWS[b.channel].cap?.name === b.name;
 
-/** Вид ресурса словом — заголовок его секции. */
-export const KIND_WORD: Record<AccountKind, string> = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini" };
 /** Вход не принят, а причины служба не назвала. */
 const REFUSED: Record<AccountKind, string> = { claude: "Claude не принял токен", chatgpt: "ChatGPT не принял вход", gemini: "Google не принял вход" };
 

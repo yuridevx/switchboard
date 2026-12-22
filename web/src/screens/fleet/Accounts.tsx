@@ -11,12 +11,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { act, api } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
-import { columns, type Column } from "../../lib/accounts.ts";
-import { Resources, useIcon, type Patch } from "./Resources.tsx";
+import { columns } from "../../lib/accounts.ts";
+import { Resources, useIcon } from "./Resources.tsx";
 import { pdfText } from "../../lib/pdf.ts";
 import { PlanPage, spanOf, type Scale } from "./PlanPage.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
-import { useFleet } from "../../store/fleet.ts";
+import { openOn, useFleet } from "../../store/fleet.ts";
 
 /** «a = b» построчно ⇄ запись. Пустые строки и строки без «=» пропускаются. */
 export function parsePairs(text: string): Record<string, string> {
@@ -62,9 +62,8 @@ const moveKind = (l: LogRow) => l.msg.slice(l.msg.indexOf(".") + 1);
 function Moves() {
   const q = useCall(logQuery, { msg: "account.", limit: 40 }, { refetch: 60_000 });
   const lines = q.data?.lines ?? [];
-  if (!lines.length) return null;
   return (
-    <div className="moves" data-card="moves">
+    <div className="card" data-card="history">{lines.length > 0 && <div className="moves" data-card="moves">
       {lines.map((l, i) => (
         <div key={`${l.at}-${i}`} className="line move">
           <span className="move-at">{ago(l.at)}</span>
@@ -73,7 +72,7 @@ function Moves() {
           <span className="mono muted move-m">{l.machine}</span>
         </div>
       ))}
-    </div>
+    </div>}</div>
   );
 }
 
@@ -107,22 +106,13 @@ export function keyInput(f: KeyForm): { ok: true; input: Parameters<typeof api.c
 }
 
 /** Провайдеры: ключ флота открывает весь каталог моделей провайдера; модель выбирают в списке моделей сессии. */
-function Providers({ keys, machines, refresh }: { keys: KeyRow[]; machines: string[]; refresh: () => unknown }) {
-  const admin = useFleet((f) => !!f.you?.admin);
+function Providers() {
+  const admin = useFleet((f) => !!f.you?.admin), machines = openOn(useFleet((f) => f.machines)).sort();
+  const read = useCall(keysList, {}), keys = (read.data?.keys ?? []).filter((k) => isProvider(k.protocol));
   const [f, setF] = useState<KeyForm | null>(null);
-  const drop = async (k: KeyRow) => {
-    // проба: что сейчас идёт на ключе — до удаления
-    const probe = await act(keysRemove, { name: k.name, probe: true });
-    if (!probe) return;
-    const on = probe.sessions ?? [];
-    confirmDanger({
-      title: `Удалить провайдера ${k.name}?`, confirm: "Удалить",
-      body: on.length ? <><span>На нём идёт {nSessions(on.length)}. Они не смогут обращаться к модели:</span><span className="mono">{on.join(", ")}</span></> : "На этом провайдере сейчас нет сессий.",
-      onConfirm: async () => (await act(keysRemove, { name: k.name }, "Провайдер удалён")) && refresh(),
-    });
-  };
   const made = f ? keyInput(f) : null;
-  return (
+  return (<>
+    <FailedAny reads={[read]} />
     <div className="card" data-card="providers">
       <Group justify="space-between" wrap="wrap">
         <Text fw={600}>Провайдеры</Text>
@@ -141,7 +131,7 @@ function Providers({ keys, machines, refresh }: { keys: KeyRow[]; machines: stri
             <Menu.Dropdown>
               {machines.map((m) => <Menu.Item key={m} onClick={() => act(keyCheck, { to: "@" + m, name: k.name }).then((r) => r && notifications.show({ message: `${m}: ${r.word}`, color: r.ok ? "teal" : "red" }))}>Проверить на <span className="mono">{m}</span></Menu.Item>)}
               {admin && <Menu.Item onClick={() => setF(formOf(k))}>Изменить</Menu.Item>}
-              {admin && <Menu.Item color="red" onClick={() => void drop(k)}>Удалить…</Menu.Item>}
+              {admin && <Menu.Item color="red" onClick={() => void dropKey(k.name, { title: `Удалить провайдера ${k.name}?`, on: "Они не смогут обращаться к модели:", none: "На этом провайдере сейчас нет сессий.", done: "Провайдер удалён" })}>Удалить…</Menu.Item>}
             </Menu.Dropdown>
           </Menu>
         </div>
@@ -158,44 +148,38 @@ function Providers({ keys, machines, refresh }: { keys: KeyRow[]; machines: stri
             <Textarea label="Окружение сессии" placeholder="ИМЯ = значение" autosize minRows={2} className="mono" value={f.env} onChange={(e) => setF({ ...f, env: e.currentTarget.value })} />
             <PasswordInput label={f.isNew ? "Ключ" : "Новый ключ"} value={f.value} onChange={(e) => setF({ ...f, value: e.currentTarget.value })} />
             {made && !made.ok && <Text size="sm" c="red">{made.why}</Text>}
-            <Button disabled={!made?.ok} onClick={async () => { if (made?.ok && (await act(keysSet, made.input, "Провайдер сохранён"))) { await refresh(); setF(null); } }}>Сохранить</Button>
+            <Button disabled={!made?.ok} onClick={async () => { if (made?.ok && (await act(keysSet, made.input, "Провайдер сохранён"))) setF(null); }}>Сохранить</Button>
           </Stack>
         )}
       </Page>
     </div>
-  );
+  </>);
 }
 
-/** part — какой экран: ресурсы, план, провайдеры или история. */
-export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "history" }) {
-  const qc = useQueryClient();
-  const admin = useFleet((f) => !!f.you?.admin);
-  const machines = useFleet((f) => f.machines);
-  const online = Object.values(machines).filter((m) => m.online).map((m) => m.name).sort();
-  const keys = useCall(keysList, {});
-  // числа аккаунта — общие для флота: их отдаёт служба ключей
-  const list = useCall(accountList, {});
-  const people = useCall(peopleList, {});
-  // отрезок плана: масштаб и сдвиг от сегодня; окна на отрезок считает служба плана
-  const [view, setView] = useState<{ scale: Scale; shift: number }>({ scale: "week", shift: 0 });
-  // при листании строки остаются на месте: пока идёт запрос нового отрезка, календарь рисует прежний ответ
-  const strategy = useCall(strategyGet, part === "plan" ? spanOf(view.scale, view.shift) : null, { keep: true });
-  const failed = keys.error ?? list.error ?? strategy.error;
-  // ресурсы всех видов — одним списком: вид задаёт только каналы и полосы строки; порядок строк — от службы
-  const cols = columns(keys.data?.keys ?? [], list.data?.accounts ?? []);
+/** Удаление записи ключа: проба называет, что на ней идёт сейчас, и только потом — подтверждение. */
+async function dropKey(name: string, w: { title: string; on: string; none: string; done: string }, refresh?: () => unknown) {
+  const probe = await act(keysRemove, { name, probe: true });
+  if (!probe) return;
+  const on = probe.sessions ?? [];
+  confirmDanger({
+    title: w.title, confirm: "Удалить",
+    body: on.length ? <><span>На нём идёт {nSessions(on.length)}. {w.on}</span><span className="mono">{on.join(", ")}</span></> : w.none,
+    onConfirm: async () => (await act(keysRemove, { name }, w.done)) && refresh?.(),
+  });
+}
+
+/** Ресурсы флота: записи ключей и числа аккаунтов — у «Ресурсов» и «Плана» одни. Ресурсы всех видов — одним списком: вид задаёт только каналы
+ *  и полосы строки; порядок строк — от службы. Числа аккаунта общие для флота: их отдаёт служба ключей. */
+function useShelf() {
+  const qc = useQueryClient(), keys = useCall(keysList, {}), list = useCall(accountList, {});
   // записи служб перечитываются по кадру «изменилось»; числа окон и лента журнала события не несут — их экран перечитывает сам
   const refresh = () => qc.invalidateQueries({ queryKey: ["account.list"] });
-  /** Счёт: из PDF в браузере вынимается текст, служба плана распознаёт поля и называет срок оплаты; сам файл никуда не уходит. */
-  const bill = async (file: File) => {
-    const text = await pdfText(file).catch((e: unknown) => void notifications.show({ title: "PDF не прочитан", message: e instanceof Error ? e.message : String(e), color: "red", autoClose: 7000 }));
-    if (text === undefined) return;
-    const r = await act(strategyBill, { text });
-    if (r) (notifications.show({ message: `Счёт ${r.bill.invoice ?? ""}: ${resourceLabel(r.bill.account)} · ${r.bill.start} — ${r.bill.end}`, color: "teal" }), await refresh(), void qc.invalidateQueries({ queryKey: ["log.query"] }));
-  };
-  const [form, setForm] = useState<{ account?: string } | null>(null);
-  const [asking, setAsking] = useState(false);
-  /** Запись свойств аккаунта: экран и лента перечитываются. */
-  const save = async (c: Column, patch: Patch) => (await act(keysSet, { name: c.name, protocol: c.kind, ...patch })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }));
+  return { keys, list, cols: columns(keys.data?.keys ?? [], list.data?.accounts ?? []), refresh, reread: async () => (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] })) };
+}
+
+function ResourcesPage() {
+  const admin = useFleet((f) => !!f.you?.admin), { keys, list, cols, refresh, reread } = useShelf(), people = useCall(peopleList, {});
+  const [form, setForm] = useState<{ account?: string } | null>(null), [asking, setAsking] = useState(false);
   /** Состав пула; удаление пула снимает его у проектов — с подтверждением, если он не пуст или кому-то дан. */
   const pool = async ({ drop, ...p }: Pool & { drop?: true }) => {
     const write = async () => (await act(keysPool, drop ? { name: p.name, accounts: [], drop } : p)) && refresh();
@@ -212,35 +196,50 @@ export function Accounts({ part }: { part: "accounts" | "plan" | "providers" | "
       setAsking(false);
     }
   };
-  const drop = async (c: Column) => {
-    // проба: что сейчас идёт на аккаунте — до удаления
-    const probe = await act(keysRemove, { name: c.name, probe: true });
-    if (!probe) return;
-    const on = probe.sessions ?? [];
-    confirmDanger({
-      title: `Удалить ресурс ${c.name}?`, confirm: "Удалить",
-      body: on.length ? <><span>На нём идёт {nSessions(on.length)}. Они перейдут на другой ресурс со следующего вызова модели:</span><span className="mono">{on.join(", ")}</span></> : "На этом ресурсе сейчас нет сессий.",
-      onConfirm: async () => (await act(keysRemove, { name: c.name }, "Ресурс удалён")) && refresh(),
-    });
+  return (
+    <>
+      <FailedAny reads={[keys, list]} />
+      <Resources cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} pools={keys.data?.pools ?? []} admin={admin}
+        onSave={async (c, patch) => (await act(keysSet, { name: c.name, protocol: c.kind, ...patch })) && reread()}
+        actions={<>
+          <Tooltip label="Обновить лимиты"><ActionIcon variant="default" size="sm" aria-label="Обновить лимиты" loading={asking} onClick={() => void ask()}><IconRefresh size={15} /></ActionIcon></Tooltip>
+          {admin && <Tooltip label="Добавить аккаунт Claude"><ActionIcon variant="default" size="sm" aria-label="Добавить аккаунт" onClick={() => setForm({})}><IconPlus size={15} /></ActionIcon></Tooltip>}
+        </>}
+        onRoute={async (route) => (await act(keysRoute, route)) && refresh()} onPool={(p) => void pool(p)} onToken={(c) => setForm({ account: c.name })}
+        onRemove={(c) => void dropKey(c.name, { title: `Удалить ресурс ${c.name}?`, on: "Они перейдут на другой ресурс со следующего вызова модели:", none: "На этом ресурсе сейчас нет сессий.", done: "Ресурс удалён" }, refresh)} />
+      <Page name="account" opened={!!form} onClose={() => setForm(null)} title={form?.account ? `Токен ${resourceMail(form.account)}` : "Новый аккаунт Claude"}>{form && <TokenForm account={form.account} onDone={() => (setForm(null), void refresh())} />}</Page>
+    </>
+  );
+}
+
+function Plan() {
+  const admin = useFleet((f) => !!f.you?.admin), { keys, list, cols, reread } = useShelf();
+  // отрезок плана: масштаб и сдвиг от сегодня; окна на отрезок считает служба плана. При листании строки остаются на месте: пока идёт запрос
+  // нового отрезка, календарь рисует прежний ответ
+  const [view, setView] = useState<{ scale: Scale; shift: number }>({ scale: "week", shift: 0 }), strategy = useCall(strategyGet, spanOf(view.scale, view.shift), { keep: true });
+  /** Счёт: из PDF в браузере вынимается текст, служба плана распознаёт поля и называет срок оплаты; сам файл никуда не уходит. */
+  const bill = async (file: File) => {
+    const text = await pdfText(file).catch((e: unknown) => void notifications.show({ title: "PDF не прочитан", message: e instanceof Error ? e.message : String(e), color: "red", autoClose: 7000 }));
+    const r = text === undefined ? undefined : await act(strategyBill, { text });
+    if (r) (notifications.show({ message: `Счёт ${r.bill.invoice ?? ""}: ${resourceLabel(r.bill.account)} · ${r.bill.start} — ${r.bill.end}`, color: "teal" }), await reread());
   };
   return (
-    <Stack>
-      {failed ? <Failed error={failed} retry={() => void Promise.all([keys.refetch(), list.refetch(), strategy.refetch()])} /> : null}
-      {part === "history" && <div className="card" data-card="history"><Moves /></div>}
-      {part === "accounts" && <>
-        <Resources cols={cols} projects={people.data?.projects ?? []} routes={keys.data?.routes ?? []} pools={keys.data?.pools ?? []} admin={admin} onSave={(c, patch) => void save(c, patch)}
-          actions={<>
-            <Tooltip label="Обновить лимиты"><ActionIcon variant="default" size="sm" aria-label="Обновить лимиты" loading={asking} onClick={() => void ask()}><IconRefresh size={15} /></ActionIcon></Tooltip>
-            {admin && <Tooltip label="Добавить аккаунт Claude"><ActionIcon variant="default" size="sm" aria-label="Добавить аккаунт" onClick={() => setForm({})}><IconPlus size={15} /></ActionIcon></Tooltip>}
-          </>}
-          onRoute={async (route) => (await act(keysRoute, route)) && refresh()} onPool={(p) => void pool(p)}
-          onToken={(c) => setForm({ account: c.name })} onRemove={(c) => void drop(c)} />
-        <Page name="account" opened={!!form} onClose={() => setForm(null)} title={form?.account ? `Токен ${resourceMail(form.account)}` : "Новый аккаунт Claude"}>{form && <TokenForm account={form.account} onDone={() => (setForm(null), void refresh())} />}</Page>
-      </>}
-      {part === "plan" && <PlanPage cols={cols} plans={strategy.data?.accounts ?? []} admin={admin} scale={view.scale} shift={view.shift} onView={(scale, shift) => setView({ scale, shift })}
-        onBill={(file) => void bill(file)}
-        onPaid={async (c, since, tier) => (await act(strategySet, { account: c.name, since, tier })) && (await refresh(), qc.invalidateQueries({ queryKey: ["log.query"] }))} />}
-      {part === "providers" && <Providers keys={(keys.data?.keys ?? []).filter((k) => isProvider(k.protocol))} machines={online} refresh={refresh} />}
-    </Stack>
+    <>
+      <FailedAny reads={[keys, list, strategy]} />
+      <PlanPage cols={cols} plans={strategy.data?.accounts ?? []} admin={admin} scale={view.scale} shift={view.shift} onView={(scale, shift) => setView({ scale, shift })} onBill={(file) => void bill(file)}
+        onPaid={async (c, since, tier) => (await act(strategySet, { account: c.name, since, tier })) && reread()} />
+    </>
   );
+}
+
+const FailedAny = ({ reads }: { reads: Array<{ error: unknown; refetch(): unknown }> }) => {
+  const error = reads.find((r) => r.error)?.error;
+  return error ? <Failed error={error} retry={() => reads.forEach((r) => void r.refetch())} /> : null;
+};
+
+const PARTS = { accounts: ResourcesPage, plan: Plan, providers: Providers, history: Moves };
+/** part — какой экран: ресурсы, план, провайдеры или история. */
+export function Accounts({ part }: { part: keyof typeof PARTS }) {
+  const Part = PARTS[part];
+  return <Stack><Part /></Stack>;
 }

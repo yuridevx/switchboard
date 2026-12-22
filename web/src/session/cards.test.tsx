@@ -38,18 +38,18 @@ function feed(tools: Tool[], o: { tasks?: Task[]; waiting?: string; unable?: Rec
   return render(<MantineProvider><QueryClientProvider client={new QueryClient()}><FeedEnvProvider value={{ canAct: true, waiting: o.waiting, unable: o.unable }}><Rows rows={rows} view={view(tools, o.tasks)} /></FeedEnvProvider></QueryClientProvider></MantineProvider>);
 }
 const rows = (list: Row[]) => render(<MantineProvider><QueryClientProvider client={new QueryClient()}><Rows rows={list} view={view([])} /></QueryClientProvider></MantineProvider>);
-const line = () => screen.getAllByRole("button", { expanded: true })[0] ?? screen.getAllByRole("button")[0]!;
+const line = () => screen.getAllByRole("button", { expanded: true })[0] ?? screen.getAllByRole("button")[0];
 
 describe("действие, которого харнес не умеет", () => {
   // чьё: слово ведущей 16 дек. — кнопка действия с причиной отказа у движка не активна и называет причину; причина — из строки сессии
   it("идущая команда: «В фон» у сессии с причиной отказа не активна и называет причину; без причины — активна", () => {
     const run = () => feed([tool({ id: "b", name: "exec_command", kind: "command", input: { command: "npm run dev" } })], { unable: { tasks: "в фон команду уводит сама модель" } });
     const { unmount } = run();
-    const no = screen.getByRole("button", { name: "В фон" }) as HTMLButtonElement;
+    const no = screen.getByRole<HTMLButtonElement>("button", { name: "В фон" });
     expect([no.disabled, no.title]).toEqual([true, "в фон команду уводит сама модель"]);
     unmount();
     feed([tool({ id: "b", name: "exec_command", kind: "command", input: { command: "npm run dev" } })]);
-    const yes = screen.getByRole("button", { name: "В фон" }) as HTMLButtonElement;
+    const yes = screen.getByRole<HTMLButtonElement>("button", { name: "В фон" });
     expect([yes.disabled, yes.title]).toEqual([false, ""]);
   });
 });
@@ -71,7 +71,7 @@ describe("правки", () => {
   it("ячейка блокнота свёрнута; раскрытая показывает новый текст", () => {
     feed([tool({ name: "NotebookEdit", kind: "edit", input: { path: "n.ipynb", content: "print(42)" } })]);
     expect(screen.queryByText("print(42)")).toBeNull();
-    fireEvent.click(screen.getAllByRole("button")[0]!);
+    fireEvent.click(screen.getAllByRole("button")[0]);
     expect(screen.getByText("print(42)")).toBeTruthy();
   });
   it("ошибка правки видна текстом, а не одним словом; у списка дел — тоже", () => {
@@ -148,6 +148,15 @@ describe("значки и тон", () => {
   });
 });
 
+// чьё: находка разбора страницы 22 дек. — смена аккаунта, харнеса и близкий лимит рисовались общим ключом
+it("смена аккаунта и харнеса, близкий лимит: значок свой у каждой строки, которую строит свёртка", () => {
+  const out = (account: string) => ({ kind: "out", harness: "claude", model: "claude-opus-5-5", account, parts: [{ t: "text", text: "Готово" }] });
+  const v = fold(seated([out("claude/anya"), out("claude/yuri"), { kind: "mark", what: "open", harness: "codex", way: "history", was: "claude" }, { t: "note", what: "limit", text: "неделя 95 %" }] as never[], "site@laptop"));
+  render(<MantineProvider><QueryClientProvider client={new QueryClient()}><Rows rows={v.rows} view={v} /></QueryClientProvider></MantineProvider>);
+  const icons = [...document.querySelectorAll("[data-icon]")].map((e) => e.getAttribute("data-icon"));
+  expect(icons).toEqual(["arrow-left-right", "arrow-left-right", "gauge"]);
+});
+
 describe("входящие и размышление", () => {
   it("сообщение сессии — разметкой, со значком; ждёт в очереди — помечено; длинное сворачивается обратно", async () => {
     rows([{ k: "in", key: "1", via: "session", from: "pen@wsl", text: "**готово** " + "я".repeat(1000), at: "12:00", state: "queued" }]);
@@ -199,21 +208,21 @@ describe("«Идут сейчас»: время и вид", () => {
     const events = [agent("ag1", T0 - 5 * MIN), { t: "task" as const, id: "t1", call: "ag1", title: "Права службы оплаты", agent: true, at: T0 - 5 * MIN }];
     const first = runningOf(feedOf(events));
     expect(first).toHaveLength(1);
-    expect(startedOf(first[0]!)).toBe(T0 - 5 * MIN);
-    expect(runTime(first[0]!, T0)).toBe(runTime({ id: "x", task: { id: "x", desc: "", bg: false, started: T0 - 5 * MIN } }, T0));
-    expect(runTime(first[0]!, T0)).toMatch(/^5 мин/);
+    expect(startedOf(first[0])).toBe(T0 - 5 * MIN);
+    expect(runTime(first[0], T0)).toBe(runTime({ id: "x", task: { id: "x", desc: "", bg: false, started: T0 - 5 * MIN } }, T0));
+    expect(runTime(first[0], T0)).toMatch(/^5 мин/);
     // та же лента, свёрнутая позже (страницу открыли заново): начало то же
-    expect(startedOf(runningOf(feedOf(events))[0]!)).toBe(T0 - 5 * MIN);
+    expect(startedOf(runningOf(feedOf(events))[0])).toBe(T0 - 5 * MIN);
   });
   it("работа считает время от своего начала на машине; субагент без куска работы — от времени своего вызова; начала нет нигде — строка без времени, а не «0 с»", () => {
     const live = runningOf(feedOf([agent("ag2", T0 - 3 * MIN), { t: "task", id: "t2", call: "ag2", title: "x", agent: true, at: T0 - 2 * MIN }]));
-    expect(startedOf(live[0]!)).toBe(T0 - 2 * MIN);
+    expect(startedOf(live[0])).toBe(T0 - 2 * MIN);
     const bare = runningOf(feedOf([agent("ag3", T0 - 4 * MIN)]));
-    expect(startedOf(bare[0]!)).toBe(T0 - 4 * MIN);
+    expect(startedOf(bare[0])).toBe(T0 - 4 * MIN);
     // фоновая работа, начала которой харнес не назвал
     const blind = runningOf(feedOf([{ t: "task", id: "bg", title: "npm run dev", bg: true }]));
-    expect(startedOf(blind[0]!)).toBeUndefined();
-    expect(runTime(blind[0]!, T0)).toBe("");
+    expect(startedOf(blind[0])).toBeUndefined();
+    expect(runTime(blind[0], T0)).toBe("");
   });
   it("идущий инструмент в ленте считает время от своего вызова на машине; времени вызова нет — берёт то, что сказал SDK", () => {
     expect(toolSecs({ at: T0 - 5 * MIN }, T0)).toBe(300);
@@ -232,7 +241,7 @@ describe("«Идут сейчас»: время и вид", () => {
     expect(askedOf(q, { answers: { "Ветка?": "release-2" } })).toEqual([{ question: "Ветка?", options: ["main", "dev", "release-2"], chosen: ["release-2"] }]);
     const p = { id: "p", kind: "permission", text: "rm -rf dist", at: 0 } as never;
     expect(askedOf(p, { action: "allow_always" })[0]).toMatchObject({ chosen: ["Разрешать всегда"], options: ["Разрешить", "Разрешать всегда", "Отклонить"] });
-    expect(askedOf(p, { action: "deny", message: "не трогай" })[0]!.chosen).toEqual(["Отклонить: не трогай"]);
+    expect(askedOf(p, { action: "deny", message: "не трогай" })[0].chosen).toEqual(["Отклонить: не трогай"]);
   });
 });
 });

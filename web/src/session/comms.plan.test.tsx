@@ -1,20 +1,14 @@
 /// <reference types="node" />
 // Эталоны страницы дизайна «Связь сессий и знание о флоте»: входящее от флота рисуется из поля peer — отправитель и вид словом;
 // заполнение контекста берётся из строки сессии, запросов по таймеру у страницы сессии нет; в окне подъёма точки поле модели есть всегда.
-import { notice, pointsList, sessionCall, sessionOpen, type ArchSession } from "@sb/protocol";
-import { MantineProvider } from "@mantine/core";
-import { Notifications } from "@mantine/notifications";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act as flush, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { notice, pointsList, sessionCall, sessionOpen } from "@sb/protocol";
+import { act as flush, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { useUi } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { Raise } from "../screens/archive/Raise.tsx";
-import { Steps } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Conversation } from "./Conversation.tsx";
 
 vi.hoisted(() => {
@@ -23,26 +17,13 @@ vi.hoisted(() => {
 });
 
 let mock: Mock;
-// Mantine в режиме тестов (его штатный способ): без переходов; выпадающий список не прячется оттого, что в DOM без раскладки опорная кнопка «не видна»
-function page(ui: ReactNode, at = "/") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
-}
 /** Строка сессии в картине страницы: как её прислала бы машина. */
-const setRow = (callsign: string, patch: object) => flush(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign, row: { ...useFleet.getState().sessions[callsign]!, ...patch } }] } as never));
+const setRow = (callsign: string, patch: object) => flush(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign, row: { ...useFleet.getState().sessions[callsign], ...patch } }] }));
 const calls = (spy: { mock: { calls: unknown[][] } }, name: string, method?: string) => spy.mock.calls.filter(([def, input]) => (def as { name: string }).name === name && (!method || (input as { method?: string }).method === method));
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
-  localStorage.clear();
-  useUi.setState({ inspector: false });
-});
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+// карточки входящих стоят в образце разговора мока
+beforeEach(async () => void (mock = await fleetUp("sample")));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталоны страницы «Связь сессий»", () => {
   it("входящее от флота — карточка своего вида: слово вида, отправитель-ссылка на его разговор; у тикета — номер и правило входа; у вопроса видно, чем на него ответили", async () => {
@@ -50,27 +31,27 @@ describe("эталоны страницы «Связь сессий»", () => {
     page(<Conversation callsign="lead@laptop" />, "/work/lead@laptop");
     await screen.findByText(/старый клиент вызывается из/);
     const card = (name: string) => screen.getAllByRole("group", { name });
-    const result = card("Итог от wing@laptop")[0]!;
+    const result = card("Итог от wing@laptop")[0];
     expect(result.className).toBe("pcard pk-result");
     expect(within(result).getByText("Итог").tagName).toBe("B");
     expect(within(result).getByRole("link", { name: "wing@laptop" }).getAttribute("href")).toBe("#/work/wing@laptop");
     expect(within(result).getByText(/старый клиент вызывается из/)).toBeTruthy();
     // сообщение соседа — без слова вида: отправителя достаточно
-    const message = card("Сообщение от docs@laptop")[0]!;
+    const message = card("Сообщение от docs@laptop")[0];
     expect(message.className).toBe("pcard pk-message");
     expect(message.querySelector(".pcard-head b")).toBeNull();
-    expect(card("Весть от wing@laptop")[0]!.className).toBe("pcard pk-news");
+    expect(card("Весть от wing@laptop")[0].className).toBe("pcard pk-news");
     // побудка от службы «Мастерская»: отправитель — служба, не ссылка
-    const wake = card("Побудка от .workshop")[0]!;
+    const wake = card("Побудка от .workshop")[0];
     expect(wake.className).toBe("pcard pk-wake");
     expect(within(wake).queryByRole("link")).toBeNull();
-    // два вопроса ведомого: на первый эта сессия ответила инструментом answer, второй ещё ждёт; номер вопроса человеку не показываем
+    // два вопроса дочери: на первый эта сессия ответила инструментом answer, второй ещё ждёт; номер вопроса человеку не показываем
     const [answered, waiting] = card("Вопрос от wing@laptop");
-    expect(answered!.querySelector(".pcard-answer")!.textContent).toBe("отвечено: оставить");
-    expect(waiting!.querySelector(".pcard-answer")).toBeNull();
-    expect(waiting!.textContent).not.toContain("q7");
+    expect(answered.querySelector(".pcard-answer")!.textContent).toBe("отвечено: оставить");
+    expect(waiting.querySelector(".pcard-answer")).toBeNull();
+    expect(waiting.textContent).not.toContain("q7");
     // строки вопроса стоят как пришли: варианты — каждый со своей строки
-    expect(waiting!.querySelector(".pcard-plain")!.textContent).toBe("От какой ветки делать правку вызовов?\n· main — свежая, без обёртки\n· payments-wrap — с обёрткой");
+    expect(waiting.querySelector(".pcard-plain")!.textContent).toBe("От какой ветки делать правку вызовов?\n· main — свежая, без обёртки\n· payments-wrap — с обёрткой");
     // тега в ленте нет: текст входящего — без обёртки
     expect(document.querySelector(".feed, body")!.textContent).not.toContain("<fleet");
   });
@@ -93,7 +74,7 @@ describe("эталоны страницы «Связь сессий»", () => {
     // окно модели — из каталога провайдера: 42% от миллиона токенов Fable
     const ring = await within(row).findByRole("button", { name: "Контекст 42% · сжать" });
     // модель ответила — машина прислала новую строку: кольцо следует за ней
-    setRow("site@laptop", { cache: { ...useFleet.getState().sessions["site@laptop"]!.cache!, size: 870_000 } });
+    setRow("site@laptop", { cache: { ...useFleet.getState().sessions["site@laptop"].cache!, size: 870_000 } });
     await waitFor(() => expect(ring.getAttribute("aria-label")).toBe("Контекст 87% · сжать"));
     expect(ring.className).toContain("bad");
     // две минуты страница открыта: о занятости контекста у сессии она не спросила ни разу
@@ -106,7 +87,7 @@ describe("эталоны страницы «Связь сессий»", () => {
 
   it("окно подъёма: поле модели есть всегда; у точки без провайдера и модели оно пустое, с выбранной моделью подъём называет key и model в документе новой сессии", async () => {
     // чьё: факт — перенос 15 нояб., подъём такой точки отказывает key_required; устав — поля формы не прячутся
-    const sessions = (await waitFor(() => apiModule.api.call(pointsList, {}))).sessions as ArchSession[];
+    const sessions = (await waitFor(() => apiModule.api.call(pointsList, {}))).sessions;
     const fresh = sessions.find((s) => s.key && s.model)!, old = sessions.find((s) => !s.key)!;
     const spy = vi.spyOn(apiModule.api, "call");
     const first = page(<Raise kind="copy" s={fresh} onDone={() => {}} onClose={() => {}} />);
@@ -129,6 +110,6 @@ describe("эталоны страницы «Связь сессий»", () => {
     await waitFor(() => expect(raised).not.toBe(""));
     const sent = calls(spy, sessionOpen.name).map((c) => c[1] as { spec: { key?: string; model?: string } });
     expect(sent.at(-1)!.spec).toMatchObject({ key: "claude", model: expect.stringMatching(/^claude-opus-5-5/) });
-    expect(mock.state.sessions[raised]!.spec).toMatchObject({ key: "claude", model: expect.stringMatching(/^claude-opus-5-5/) });
+    expect(mock.state.sessions[raised].spec).toMatchObject({ key: "claude", model: expect.stringMatching(/^claude-opus-5-5/) });
   });
 });

@@ -108,7 +108,7 @@ describe("книга метрик", () => {
     // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — ложная тревога: тикет книги никто не брал и не трогал, число вернулось само
     expect(closed).toMatchObject({ state: "closed", outcome: "false" });
     expect(closed.fact).toBeUndefined();
-    expect(closed.lines.at(-1)).toMatchObject({ by: ".book", sys: true, text: "закрыл: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 6 при цели ≤ 7.7 в час" });
+    expect(closed.lines.at(-1)).toMatchObject({ by: ".book", sys: true, text: "закрыл: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час" });
     expect(await number(s)).toEqual(expect.not.objectContaining({ out: true, ticket: expect.anything() }));
 
     // ушло снова: ключ закрытого свободен — второй тикет
@@ -157,6 +157,26 @@ describe("книга метрик", () => {
     base.answer = () => rows([5, 10, 2]);
     await fire(s.env, s.fleet, outside(s), t0 + 2 * step);
     expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "done", fact: "число в цели: Смертей в час — 5 при цели ≤ 7.7 в час" });
+  });
+
+  // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — «Книга запоминает значение при постановке — „было“»
+  it("«было» тикета, который завёл человек: значение, когда ссылка на число легла, а не последнее перед закрытием; закрыт строкой «было → стало»", async () => {
+    const { s, base } = await shop();
+    let value = 9;
+    base.answer = () => rows([value, 10, 2]);
+    await apply(s);
+    const t0 = Date.now() + STEP + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    const human = async (title: string) => ((await s.ask("board.do", { do: "post", project: "site", board: "perf", title, links: ["number:deaths"] })).result as { id: string }).id;
+    const first = await human("Поднять выживаемость на арене");
+    value = 8;
+    await fire(s.env, s.fleet, outside(s), t0 + STEP);
+    const second = await human("Уворот у босса");
+    value = 5;
+    await fire(s.env, s.fleet, outside(s), t0 + 2 * STEP);
+    const got = await Promise.all([first, second].map((id) => ticket(s, id)));
+    expect(got.map((t) => t.fact)).toEqual(["число в цели: Смертей в час — 9 → 5 при цели ≤ 7.7 в час", "число в цели: Смертей в час — 8 → 5 при цели ≤ 7.7 в час"]);
+    expect(got[0]!.lines.at(-1)!.text).toBe("закрыл: сделано — число в цели: 9 → 5 при цели ≤ 7.7 в час");
   });
 
   // чьё: закреплённое «Книга метрик» — условие готовности «число в цели» проверяет книга; находка сверки ретро 11 дек.
@@ -463,7 +483,7 @@ describe("книга метрик: числа — условия побудки 
     wakes(s);
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
-    expect(wakes(s)).toEqual([{ to: "fight@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 6 при цели ≤ 7.7 в час"] }]);
+    expect(wakes(s)).toEqual([{ to: "fight@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
     const woke = s.seen.net.filter((n) => n.url.startsWith(CH) && String(n.init?.body ?? "").includes('"msg":"wake"')).map((n) => JSON.parse(String(n.init!.body)) as { kind: string; session: string; text: string });
     expect(woke).toEqual([expect.objectContaining({ kind: "book", session: "fight@laptop", text: expect.stringContaining("site-w1") })]);
   });
@@ -482,7 +502,7 @@ describe("книга метрик: числа — условия побудки 
     wakes(s);
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + STEP);
-    expect(wakes(s)).toEqual([{ to: "design@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 6 при цели ≤ 7.7 в час"] }]);
+    expect(wakes(s)).toEqual([{ to: "design@laptop", lines: ["— твой site-w1 «Смертей в час: 8.6 при цели ≤ 7.7 в час» закрыт: ложная тревога — число вернулось само, в тикете нет ни одной строки — число в цели: 8.6 → 6 при цели ≤ 7.7 в час"] }]);
   });
 
   it("готовая мера по событиям тикетов: запрос — текст меры мастерской, параметры — флот, проект и params числа; неизвестное имя и параметры у команды — определение не принято", async () => {
@@ -506,7 +526,7 @@ describe("книга метрик: числа — условия побудки 
       const r = await apply(s);
       return r.ok ? "ok" : `${r.error}: ${r.why}`;
     };
-    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: idle-sessions, urgent-free, take-time, stale-taken, fact-done, dup-caught, empty-wakes, fix-held, fix-kept, fix-failed, self-closed, given, free-age");
+    expect(await bad({ ...urgent, measure: "no-such" })).toBe("bad_workshop: numbers.urgent-free.measure: готовой меры no-such нет; есть: idle-sessions, urgent-free, take-time, stale-taken, waiting, fact-done, dup-caught, empty-wakes, fix-held, fix-kept, fix-failed, self-closed, given, free-age");
     expect(await bad({ ...urgent, query: "numbers/deaths.sql" })).toMatch(/у числа одна мера/);
     const { from: _f, measure: _m, ...rest } = urgent;
     expect(await bad({ ...rest, check: { at: "@laptop", run: "true", for: "30s" } })).toMatch(/numbers\.urgent-free\.params: параметры — у меры-запроса/);

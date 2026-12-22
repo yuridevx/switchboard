@@ -1,6 +1,6 @@
 // Машина: одно место, где видно всё, что о ней известно — связь, сборки Host и Keeper, её сессии, события флота о ней и строки её журнала.
 // Без связи — последнее известное и «пожар»: поднять её сессии на другой машине. Сюда ведут строка «Вам», карточка «Флота» и палитра.
-import { keeperState, ledgerRead, machineJournal, machineMetrics } from "@sb/protocol";
+import { buildsList, keeperState, ledgerRead, machineJournal } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Stack, Text } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
@@ -8,7 +8,8 @@ import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { partWord, personWord, SessionLine, useCall } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
-import { HostNumbers, HostSeries } from "../lib/metrics.tsx";
+import { HostNow, HostSeries } from "../lib/metrics.tsx";
+import { dueOf, filesOf, rollState } from "../lib/roll.ts";
 import { ago, day, hhmm, nSessions } from "../lib/time.ts";
 import { byUrgency, machineOfCall, useFleet } from "../store/fleet.ts";
 import { Fire } from "./archive/Fire.tsx";
@@ -19,18 +20,17 @@ export function Machine() {
   const { name = "" } = useParams();
   const go = useNavigate();
   const m = useFleet((f) => f.machines[name]);
-  const sessions = useFleet((f) => f.sessions);
+  const sessions = useFleet((f) => f.sessions), me = useFleet((f) => f.you?.person ?? "");
   const others = useFleet((f) => Object.values(f.machines).some((x) => x.online && x.name !== name));
   const [fire, setFire] = useState(false);
   const keeper = useCall(keeperState, m?.online ? { to: ".keeper@" + name } : null, { refetch: 15_000 });
+  const catalog = useCall(buildsList, m?.online ? {} : null).data, due = dueOf(catalog, name);
   const events = useCall(ledgerRead, { machine: name, limit: 20 });
   // машина для скриптов: Host на ней нет — его журнал, числа и сессии не спрашиваются и не показываются
   const scripts = m?.kind === "scripts";
   const journal = useCall(machineJournal, m?.online && !scripts ? { to: "@" + name, limit: 30 } : null);
-  // числа Host: последнее окно — у самой машины; машина на старой сборке запроса не знает — блока нет
-  const metrics = useCall(machineMetrics, m?.online && !scripts ? { to: "@" + name } : null, { refetch: 60_000 });
   if (!m) return <div className="hole">Такой машины нет: <span className="mono">&nbsp;{name}</span></div>;
-  const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === name).sort(byUrgency);
+  const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === name).sort(byUrgency(me));
   const k = keeper.data;
   const burning = fireCount(m, here);
   return (
@@ -56,18 +56,13 @@ export function Machine() {
               <dt>Keeper</dt><dd>{!m.online ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</dd>
               {m.online && !scripts && k?.host.pid !== undefined && <><dt>Процесс Host</dt><dd className="mono">pid {k.host.pid}</dd></>}
               {m.online && k?.pid !== undefined && <><dt>Процесс Keeper</dt><dd className="mono">pid {k.pid}</dd></>}
-              {m.online && k?.plan !== undefined && <><dt>План</dt><dd>сборка {k.plan}{!scripts && k.plan !== k.host.build ? " — ещё не исполнен" : ""}</dd></>}
+              {m.online && k && due !== null && <><dt>План</dt><dd>{rollState(m, due, k, filesOf(catalog, due)).word}</dd></>}
               <dt>Система</dt><dd>{k?.os ?? m.os ?? "—"}</dd>
               {m.sdk && <><dt>SDK</dt><dd className="mono">{m.sdk}</dd></>}
             </dl>
             <Button size="compact-xs" variant="subtle" w="fit-content" onClick={() => go("/fleet/releases")}>План в «Выпусках»</Button>
           </div>
-          {m.online && metrics.data && (
-            <div className="card">
-              <Text fw={600}>Числа Host</Text>
-              <HostNumbers m={metrics.data} />
-            </div>
-          )}
+          {m.online && !scripts && <HostNow machine={m.name} />}
           {!scripts && <div className="card" style={{ padding: "14px 0 6px" }}>
             <Text fw={600} px={14}>{m.online ? "Сессии" : "Что на ней стояло"}</Text>
             {here.map((s) => <SessionLine key={s.callsign} s={s} onPick={() => go(`/work/${s.callsign}`)} />)}

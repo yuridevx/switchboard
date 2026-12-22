@@ -269,6 +269,8 @@ export type StandOptions = {
   codex?: () => string | undefined;
   /** стартовать сразу; по умолчанию да */
   start?: boolean;
+  /** тест ждёт, что Host не встанет: причина — в error. Без этого слова стенд падает с ней сам */
+  refused?: true;
 };
 
 export type Stand = {
@@ -285,6 +287,7 @@ export type Stand = {
   exits: number[];
   /** строки «готов», которые Host сказал в свой stdout; linked и procs — было ли к этой минуте соединение с флотом и какие процессы сессий запущены */
   said: Array<{ line: Ready; linked: boolean; procs: string[] }>;
+  /** почему Host не встал: у стенда со словом refused */
   error?: StartError;
   /** раздел модуля в базе идущего Host: машины и сессий по позывным */
   stored(owner: string): { machine?: any; sessions: Record<string, any> };
@@ -468,6 +471,11 @@ export async function stand(o: StandOptions = {}): Promise<Stand> {
       await kernel.start();
     } catch (e) {
       if (!(e instanceof StartError)) throw e;
+      // тест, который старта ждал, крутился бы до своего предела и назвал бы не то, чего не хватило
+      if (!o.refused) {
+        await st.stop();
+        throw new Error(`стенд: Host не встал — ${e.message}`);
+      }
       st.error = e;
     }
   }

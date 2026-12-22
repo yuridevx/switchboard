@@ -66,11 +66,11 @@ describe("эталоны левого меню", () => {
     shell("/more");
     const bar = await waitFor(() => { const el = [...document.querySelectorAll<HTMLElement>(".tabbar > *")]; expect(el).toHaveLength(5); return el; });
     expect(bar.map((el) => el.textContent)).toEqual(["Работа", "Новая", "Документы", "Флот", "Ещё"]);
-    expect(bar[3]!.getAttribute("href")).toBe("/fleet");
+    expect(bar[3].getAttribute("href")).toBe("/fleet");
     const more = [...document.querySelectorAll(".morerow")].map((el) => el.textContent);
     expect(more).toContain("Мастерская");
     expect(more).not.toContain("Флот");
-    fireEvent.click(bar[3]!);
+    fireEvent.click(bar[3]);
     await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/fleet"));
     expect(document.querySelector(".tabbar a.active")?.textContent).toBe("Флот");
   });
@@ -81,7 +81,7 @@ describe("эталоны левого меню", () => {
     const links = await waitFor(() => { const el = [...document.querySelectorAll<HTMLAnchorElement>(".pagelinks a")]; expect(el).toHaveLength(3); return el; });
     expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([["Архив", "/archive"], ["Расход", "/spend"], ["Наблюдение", "/observe"]]);
     expect(lit()).toEqual(["Настройки"]);
-    fireEvent.click(links[1]!);
+    fireEvent.click(links[1]);
     await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/spend"));
     expect(lit()).toEqual(["Настройки"]);
   });

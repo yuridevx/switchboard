@@ -3,7 +3,7 @@
 // только правки человека; окно ряда времени кончается минутой запроса; рамка документа перемонтируется с новой версией.
 // Страница — настоящая: соединение openPage, кэш reads, экраны; флот — мок. Чьё: дизайн page-feed, тикет pmx6r0757-144.
 import { MantineProvider } from "@mantine/core";
-import { docBook, docPut, obsSeries, obsStats, pricesGet, pricesSet, rewriteGet, rewriteSet } from "@sb/protocol";
+import { obsSeries, obsStats, pricesGet, pricesSet, projectBook, projectSay, rewriteGet, rewriteSet } from "@sb/protocol";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -36,7 +36,7 @@ const elsewhere = async <T,>(asked: Promise<T>): Promise<T> => (await vi.advance
 /** Запросы страницы к флоту: с чем она звала запрос. */
 const spyCalls = () => {
   const spy = vi.spyOn(apiModule.api, "call");
-  return { of: (def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any) };
+  return { of: (def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1]) };
 };
 const button = (word: string) => screen.getByText(word).closest("button") as HTMLButtonElement;
 
@@ -49,7 +49,7 @@ beforeEach(async () => {
 afterEach(() => (cleanup(), pageDown(), vi.restoreAllMocks(), mock.stop()));
 
 describe("форма настроек не копирует ответ", () => {
-  const input = (model: string) => screen.getByLabelText(`Ввод: ${model}`) as HTMLInputElement;
+  const input = (model: string) => screen.getByLabelText<HTMLInputElement>(`Ввод: ${model}`);
   /** Цены флота сейчас — и те же с новой ценой ввода одной модели: так пишет вторая форма. */
   const otherSaves = async (model: string, price: number) => {
     const { prices } = await elsewhere(apiModule.api.call(pricesGet, {}));
@@ -93,7 +93,7 @@ describe("форма настроек не копирует ответ", () => {
     await waitFor(() => expect(calls.of(pricesSet).at(-1).prices["claude-sonnet"].input).toBe(5));
     await waitFor(() => expect(screen.queryByText("Настройка изменилась на флоте")).toBeNull());
     // записан черновик целиком: чужая цена им затёрта — это выбор человека
-    expect((await elsewhere(apiModule.api.call(pricesGet, {}))).prices.glm!.input).not.toBe(77);
+    expect((await elsewhere(apiModule.api.call(pricesGet, {}))).prices.glm.input).not.toBe(77);
     await otherSaves("glm", 88);
     await waitFor(() => expect(input("glm").value).toBe("88"));
     expect([input("claude-sonnet").value, screen.queryByText("Настройка изменилась на флоте")]).toEqual(["5", null]);
@@ -102,7 +102,7 @@ describe("форма настроек не копирует ответ", () => {
   it("правила прокси: без правок список идёт за флотом; с правками — выбор, и «Сохранить» до него нет", async () => {
     const calls = spyCalls();
     show(<ProxyRules />);
-    const cards = () => screen.getByLabelText("Правило «Номера карт» включено") as HTMLInputElement;
+    const cards = () => screen.getByLabelText<HTMLInputElement>("Правило «Номера карт» включено");
     await waitFor(() => expect(cards().checked).toBe(false));
     const { rules } = await elsewhere(apiModule.api.call(rewriteGet, {}));
     await elsewhere(apiModule.api.call(rewriteSet, { rules: rules.map((r) => (r.name === "Номера карт" ? { ...r, on: true } : r)) }));
@@ -139,13 +139,12 @@ describe("окно времени едет с запросом", () => {
 });
 
 describe("рамка открытого документа", () => {
-  it("у документа новая версия при том же адресе страницы — рамка перемонтирована", async () => {
-    show(<Routes><Route path="/docs/:project/page/:page" element={<Docs />} /><Route path="*" element={null} /></Routes>, "/docs/bot/page/flow-bug");
+  it("у записи новый коммит при том же адресе страницы — рамка перемонтирована", async () => {
+    show(<Routes><Route path="/docs/:project/page/:page" element={<Docs />} /><Route path="*" element={null} /></Routes>, "/docs/bot/page/about");
     const frame = () => document.querySelector<HTMLIFrameElement>("iframe.siteframe");
     const first = await waitFor(() => { expect(frame()).toBeTruthy(); return frame()!; });
-    const row = (await elsewhere(apiModule.api.call(docBook, { project: "bot" }))).docs.find((r) => r.id === "flow-bug")!;
-    // мок играет за службу документов: ему версию кладут строкой документа, а не файлом сессии
-    await elsewhere(apiModule.api.call(docPut, { project: "bot", doc: row.id, place: row.place, kind: row.kind, title: row.title, about: row.about, page: row.page, why: "новая версия" } as never));
+    const part = (await elsewhere(apiModule.api.call(projectBook, { project: "bot" }))).parts.find((p) => p.doc === "about" && p.state === "ask")!;
+    await elsewhere(apiModule.api.call(projectSay, { project: "bot", says: [{ record: "about", section: part.name, word: "yes" }] }));
     await waitFor(() => expect(frame()).not.toBe(first));
     expect(frame()!.src).toBe(first.src);
   });

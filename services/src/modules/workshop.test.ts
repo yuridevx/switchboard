@@ -388,6 +388,24 @@ describe("мастерская: доски и тикет", () => {
       expect(notes(s).map(([chat]) => chat)).toEqual([YURI]);
     });
 
+    // чьё: приёмка сведения записи по ключу — запись на доске уже есть, страница узнаёт о ней и при отказе того, что идёт следом
+    it("зов людей отказал — «изменилось» страницам всё равно ушло", async () => {
+      const s = await called();
+      // состав проекта вход сверяет до записи, зов людей — после: сколько спросов до записи, показывает пост на доску роли
+      const { projects } = s.platform;
+      let asked = 0;
+      s.platform.projects = async (f) => (asked++, projects(f));
+      expect(refused(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Падает сборка", key: "red" }))).toBe("ok");
+      let left = asked;
+      s.platform.projects = async (f) => {
+        if (left-- <= 0) throw new Error("объект флота не ответил");
+        return projects(f);
+      };
+      s.pages();
+      expect(refused(await act(s, "coder@laptop", { do: "post", board: "human", title: "Какой срок у выкладки?", key: "ask-1" }))).toBe("ok");
+      expect([notes(s), s.pages()]).toEqual([[], [{ type: "changed", from: ".workshop" }]]);
+    });
+
     it("определение без call: тикет на доске человека никого не зовёт", async () => {
       // устройства у людей есть: звать было бы куда
       const s = await called({});

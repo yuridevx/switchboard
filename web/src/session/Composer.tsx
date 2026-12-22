@@ -4,7 +4,7 @@
 import { notifications } from "@mantine/notifications";
 import { upload } from "../lib/files.ts";
 import { sayError } from "../api.ts";
-import { answer, sessionCall, sessionFiles, type CallReply, type SessionRow } from "@sb/protocol";
+import { inTurn, takesMessages, answer, sessionCall, sessionFiles, type CallReply, type SessionRow } from "@sb/protocol";
 import { ActionIcon, FileButton, Group, Paper, Textarea, Tooltip } from "@mantine/core";
 import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, IconVolume, IconX } from "@tabler/icons-react";
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -55,15 +55,15 @@ function Attached({ file, onDrop }: { file: File; onDrop(): void }) {
 /** Текст, вернувшийся в поле ввода (отменённое сообщение из очереди): к набранному добавляется с новой строки. */
 export const returned = (typed: string, text: string): string => (typed.trim() ? `${typed.replace(/\s+$/, "")}\n${text}` : text);
 
-export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; autoFocus?: boolean; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа */ values?: ReactNode; acts?: ReactNode; /** «/model слова»: открыть список моделей с этим поиском */ onModel?: (q: string) => void; /** что экран-хозяин ставит в само поле над текстом: о чём сообщение */ top?: ReactNode }>(function Composer({ s, talk, hint, autoFocus, values, acts, onModel, top }, handle) {
+export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; hint?: string; /** ряд под полем: значения документа сессии слева, действия над разговором значками справа */ values?: ReactNode; acts?: ReactNode; /** «/model слова»: открыть список моделей с этим поиском */ onModel?: (q: string) => void; /** что экран-хозяин ставит в само поле над текстом: о чём сообщение */ top?: ReactNode }>(function Composer({ s, talk, hint, values, acts, onModel, top }, handle) {
   const [text, setTextRaw] = useState(() => draft.get(s.callsign));
   const [files, setFiles] = useState<File[]>([]);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [at, setAt] = useState(0);
   const ref = useRef<HTMLTextAreaElement>(null);
-  /** идёт ход: сообщение можно отправить следующим или сейчас */
-  const turn = s.state === "busy" || s.state === "starting";
-  const dead = s.state === "stopped" || s.state === "failed" || s.state === "stopping";
+  /** модель работает: сообщение можно отправить следующим или сейчас; на вопрос отвечают в его карточке */
+  const turn = inTurn(s.state) && s.state !== "waiting";
+  const dead = !takesMessages(s.state);
   const slash = /^\/(\S*)$/.exec(text);
   const commands = useSessionCall(slash && !dead ? s.callsign : null, "commands");
   /** «@слово» в конце — файлы папки сессии; чтение идёт общим входом с кэшем: отказ виден в полосе наверху */
@@ -82,7 +82,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
       setText("");
       // сессия ждёт ответа на вопрос — сказанное и есть ответ
       if (s.ask?.kind === "question") return void act(answer, { to: s.callsign, ask: s.ask.id, answer: body });
-      void talk.send(body, undefined, s.state === "busy" || s.state === "starting" ? priority : undefined, mark);
+      void talk.send(body, undefined, turn ? priority : undefined, mark);
     },
   });
   const on = voice.state !== "off";
@@ -161,7 +161,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
           </Tooltip>
         )}
         <Textarea
-          ref={ref} id={"composer-" + s.callsign} autosize minRows={1} maxRows={10} style={{ flex: 1 }} autoFocus={autoFocus} disabled={dead}
+          ref={ref} id={"composer-" + s.callsign} autosize minRows={1} maxRows={10} style={{ flex: 1 }} disabled={dead}
           placeholder={dead ? "Сессия не работает" : voice.state === "speaking" ? "Говорит" : on ? "Слушаю" : "Сообщение сессии"} aria-label="Сообщение сессии"
           value={heard ? [text.trim(), heard].filter(Boolean).join(" ") : text} readOnly={!!heard} data-heard={heard ? "" : undefined} onChange={(e) => setText(e.currentTarget.value)}
           onPaste={(e) => {

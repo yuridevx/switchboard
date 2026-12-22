@@ -51,7 +51,7 @@ afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
 describe("эталоны страницы «Низ разговора»", () => {
   it("1 · идёт ход, текст, Enter — запрос «сообщение» без срочности; сообщение стоит в очереди", async () => {
     // чьё: слово пользователя — срочностей две, «следующим» — по умолчанию
-    expect(mock.state.sessions["site@laptop"]!.state).toBe("busy");
+    expect(mock.state.sessions["site@laptop"].state).toBe("busy");
     const spy = vi.spyOn(apiModule.api, "call");
     fireEvent.keyDown(await typed("site@laptop", "И подвал тоже"), { key: "Enter" });
     await waitFor(() => expect(sent(spy)).toHaveLength(1));
@@ -77,7 +77,7 @@ describe("эталоны страницы «Низ разговора»", () => 
     await typed("site@laptop", "И подвал тоже");
     fireEvent.click(screen.getByRole("button", { name: "Отправить следующим" }));
     await waitFor(() => expect(screen.getAllByText("в очереди").length).toBeGreaterThan(0));
-    const note = screen.getAllByText("в очереди")[0]!;
+    const note = screen.getAllByText("в очереди")[0];
     expect(within(note).getByRole("button", { name: "Отменить" })).toBeTruthy();
     expect(note.textContent).not.toMatch(/после хода/);
     // набор срочностей объявлен один раз — в договоре: их две
@@ -96,9 +96,22 @@ describe("эталоны страницы «Низ разговора»", () => 
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Инспектор" })).toBeNull());
   });
 
+  // чьё: факт — после подмены Host ход идёт у держателя, а сессия стоит «запускается» (host/src/core/sessions.ts); тикет pmx6r0757-w525
+  it("«Убрать» у запускающейся сессии ждёт конца хода: сессия на месте, пока он идёт", async () => {
+    const row = Object.assign(mock.state.sessions["docs@laptop"], { state: "starting" });
+    useFleet.setState((f) => ({ sessions: { ...f.sessions, "docs@laptop": { ...row } } }));
+    page(<Conversation callsign="docs@laptop" />, "/work/docs@laptop");
+    const spy = vi.spyOn(apiModule.api, "call");
+    fireEvent.click(await within(await screen.findByRole("group", { name: "Действия" })).findByRole("button", { name: "Ещё" }));
+    fireEvent.click(await screen.findByText("Убрать сессию"));
+    fireEvent.click(await screen.findByRole("button", { name: "Убрать после хода" }));
+    await waitFor(() => expect(spy.mock.calls.filter(([d]) => d.name === "session.remove").map(([, i]) => i)).toEqual([{ to: "docs@laptop", after_turn: true }]));
+    expect(mock.state.sessions["docs@laptop"]).toBeTruthy();
+  });
+
   it("6 · сессия свободна — кнопка отправки одна, молнии и «Прервать ход» нет", async () => {
     // чьё: код
-    expect(mock.state.sessions["docs@laptop"]!.state).toBe("idle");
+    expect(mock.state.sessions["docs@laptop"].state).toBe("idle");
     const spy = vi.spyOn(apiModule.api, "call");
     await typed("docs@laptop", "Допиши раздел");
     expect(screen.getByRole("button", { name: "Отправить" })).toBeTruthy();

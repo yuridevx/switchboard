@@ -37,12 +37,13 @@ const PROMPT = [
 ].join("\n");
 const SECOND = "Выполни в Bash одну команду `node wait.mjs two` (не в фоне) и ответь одной строкой: её вывод дословно.";
 
-/** Скрипт на машине до конца: вывод. Оболочка — node: один текст на Linux и Windows. */
+/** Скрипт на машине до конца: вывод. Оболочка — node: один текст на Linux и Windows. out — всё, что напечатано, в оба потока: в поток
+ *  ошибок скрипты пробы не пишут, а причина сбоя стоит в конце. */
 async function onMachine(call, machine, code) {
   let r = await call("shell.run", { to: "@" + machine, shell: "node", wait: 30, script: `import fs from "node:fs";import os from "node:os";import path from "node:path";${code}` });
   while (r.state === "running") r = await call("shell.wait", { to: "@" + machine, run: r.run, wait: 30 });
-  if (r.code !== 0) throw new Error(`проба: скрипт на ${machine} кончился кодом ${r.code}: ${String(r.stderr ?? "").slice(0, 200)}`);
-  return String(r.stdout ?? "");
+  if (r.code !== 0) throw new Error(`проба: скрипт на ${machine} кончился кодом ${r.code}: ${String(r.out ?? "").trim().slice(-300)}`);
+  return String(r.out ?? "");
 }
 const dirOf = (name) => `path.join(os.homedir(), "sb-deploy-probe", ${JSON.stringify(name)})`;
 const row = async (call, callsign) => (await call("fleet.list", { q: callsign })).sessions.find((s) => s.callsign === callsign);
@@ -66,11 +67,11 @@ const launches = async (call, machine, from, session) =>
   (await call("machine.journal", { to: "@" + machine, part: "host", since: from, limit: 1000, ...(session ? { session } : {}) })).lines.filter((l) => l.msg === "launch").reverse();
 
 /** Открыть пробные сессии перед подменой: на каждой машине с сессиями ход держит команду, в фоне идёт вторая работа.
- *  Итог — что сверять после подмены: сессии и время начала окна (часы машины — из её журнала не берём: окно с запасом по часам флота). */
-export async function probeStart(fleet, device, tag = Date.now().toString(36)) {
-  const call = fleetMust(fleet, device);
+ *  from — начало окна, за которое считаются снятые процессы (часы машины — из её журнала не берём: окно с запасом по часам флота).
+ *  Итог — что сверять после подмены: сессии и начало окна. */
+export async function probeStart(fleet, device, from = Date.now() - 60_000) {
+  const call = fleetMust(fleet, device), tag = Date.now().toString(36);
   const machines = (await call("fleet.list")).machines.filter((m) => m.online && m.kind !== "scripts").map((m) => m.name);
-  const from = Date.now() - 60_000;
   const probes = [];
   for (const machine of machines) {
     const name = `deploy-probe-${tag}`, callsign = `${name}@${machine}`;

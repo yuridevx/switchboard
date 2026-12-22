@@ -23,7 +23,7 @@ test("первая сессия проекта: проект назван адр
   window.dispatchEvent(new HashChangeEvent("hashchange"));
   render(<NewSession rooms={[]} />);
   await act(async () => {});
-  expect((screen.getByLabelText<HTMLSelectElement>("Проект")).selectedOptions[0].text).toBe("Пустой");
+  expect(screen.getByLabelText<HTMLSelectElement>("Проект").selectedOptions[0].text).toBe("Пустой");
   fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "first" } });
   const open = screen.getByText<HTMLButtonElement>("Открыть");
   expect(open.disabled).toBe(true);

@@ -7,16 +7,16 @@ import { got, reply, say, seated, use, type Ev } from "./mock/convo.ts";
 import { clampList, LIST_MIN, pickOpen, TALK_MIN } from "./screens/Work.tsx";
 import { runningOf } from "./session/Dock.tsx";
 
-const row = (callsign: string, o: Partial<SessionRow> = {}): SessionRow => ({ callsign, state: "idle", by: "~me@x.y", since: 1, last: 1, spec: { name: callsign.split("@")[0]!, cwd: "~" }, ...o }) as SessionRow;
+const row = (callsign: string, o: Partial<SessionRow> = {}): SessionRow => ({ callsign, state: "idle", by: "~me@x.y", since: 1, last: 1, spec: { name: callsign.split("@")[0], cwd: "~" }, ...o });
 
 describe("«Работа»: что открыть самой", () => {
-  const sessions = { "a@m": row("a@m", { last: 5 }), "b@m": row("b@m", { last: 9 }), "c@m": row("c@m", { last: 2, ask: { id: "q", kind: "question", text: "?", at: 3 } }) };
-  const shown = ["a@m", "b@m", "c@m"];
+  const sessions = { "a@m": row("a@m", { last: 5 }), "b@m": row("b@m", { last: 9 }), "c@m": row("c@m", { last: 2, ask: { id: "q", kind: "question", text: "?", at: 3, to: "pult~me@x.y" } }), "d@m": row("d@m", { last: 1, ask: { id: "q", kind: "question", text: "?", at: 3, to: "a@m" } }) };
+  const shown = ["a@m", "d@m", "b@m", "c@m"], me = "~me@x.y";
   it("последняя, с которой человек работал; её уже нет — первая, что ждёт ответа; никто не ждёт — самая свежая; сессий нет — ничего", () => {
-    expect(pickOpen(sessions, shown, "a@m")).toBe("a@m");
-    expect(pickOpen(sessions, shown, "gone@m")).toBe("c@m");
-    expect(pickOpen(sessions, ["a@m", "b@m"], "")).toBe("b@m");
-    expect(pickOpen({}, [], "a@m")).toBeUndefined();
+    expect(pickOpen(sessions, shown, me, "a@m")).toBe("a@m");
+    expect(pickOpen(sessions, shown, me, "gone@m")).toBe("c@m");
+    expect(pickOpen(sessions, ["a@m", "b@m"], me, "")).toBe("b@m");
+    expect(pickOpen({}, [], me, "a@m")).toBeUndefined();
   });
   it("ширина списка: не уже предела и не шире, чем оставляет разговору его предел", () => {
     expect(clampList(100, 1200)).toBe(LIST_MIN);

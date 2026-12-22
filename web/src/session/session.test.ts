@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { exportMd, focused } from "../chat/focus.ts";
 import { fold, isLocal, type Local, todoProgress } from "../chat/fold.ts";
 import { agentSteps, editStat } from "../chat/tools.ts";
-import { done, type Ev, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
+import { done, type Ev, got, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
 import { createMock } from "../mock/fleet.ts";
 import { freeName, nameOf, piecesFor, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
 import { actionAnswer, answeredAll, formAnswer, formFields, formReady, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
@@ -37,7 +37,7 @@ describe("лента: живой ответ", () => {
   });
   it("печать субагента идёт в карточку его вызова; конец хода гасит печать, текст остаётся", () => {
     const v = feed(say("Найди", T), reply([use("a1", "Task", "agent", { description: "поиск" })], T), delta("text", "Ищу", "a1"), delta("text", "Отвечу"), { kind: "end", stop: "interrupted", at: T });
-    expect(v.tools.a1!.steps).toMatchObject([{ k: "reply", parts: [{ k: "text", text: "Ищу", live: false }] }]);
+    expect(v.tools.a1.steps).toMatchObject([{ k: "reply", parts: [{ k: "text", text: "Ищу", live: false }] }]);
     expect(v.rows.map((r) => r.k)).toEqual(["me", "reply", "reply", "sys"]);
     expect(v.rows[2]).toMatchObject({ parts: [{ k: "text", text: "Отвечу", live: false }] });
   });
@@ -83,14 +83,14 @@ describe("лента: свои сообщения и отправители", ()
     const mine: Local = { local: "local-1", text: "И подвал", state: "sending" };
     const hello = say("Начни", T);
     const [first] = seated([hello], "site@laptop");
-    const bound = bindLocal([first!, mine], "local-1", "m7", "queued");
+    const bound = bindLocal([first, mine], "local-1", "m7", "queued");
     expect(bound[1]).toEqual({ local: "local-1", id: "m7", text: "И подвал", state: "queued" });
     // машина сказала о сообщении куском очереди — своя строка страницы ушла, строка одна
     const told = append(bound, [waits("m7", "queued", { from: MY_ADDR, text: "И подвал" })], 1);
     expect(told.list.filter(isLocal)).toEqual([]);
     expect(fold(told.list).rows.filter((r) => r.k === "me").map((r) => r.uuid)).toEqual([hello.id, "m7"]);
     // лента успела раньше ответа на запрос — показанное заранее убирается
-    const early = append([first!, mine], [waits("m7", "queued", { from: MY_ADDR, text: "И подвал" })], 1).list;
+    const early = append([first, mine], [waits("m7", "queued", { from: MY_ADDR, text: "И подвал" })], 1).list;
     expect(bindLocal(early, "local-1", "m7", "queued").filter(isLocal)).toEqual([]);
   });
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: место записи одно на флот, по нему лента не повторяется и видит дыру
@@ -99,10 +99,10 @@ describe("лента: свои сообщения и отправители", ()
     const two = append([], recs.slice(0, 2), 0);
     expect([two.last, two.hole, two.list.length]).toEqual([2, false, 2]);
     // пачка с уже показанной записью и новой: берётся только новая
-    const three = append(two.list, [recs[1]!, recs[2]!, { t: "hint", text: "дальше" }], two.last);
+    const three = append(two.list, [recs[1], recs[2], { t: "hint", text: "дальше" }], two.last);
     expect([three.last, three.hole, three.list.length]).toEqual([3, false, 4]);
     // запись 4 пришла раньше записи 3: дыра
-    const gap = append(two.list, [{ t: "hint", text: "до дыры" }, recs[3]!, { t: "hint", text: "после дыры" }], two.last);
+    const gap = append(two.list, [{ t: "hint", text: "до дыры" }, recs[3], { t: "hint", text: "после дыры" }], two.last);
     expect([gap.last, gap.hole]).toEqual([2, true]);
     expect(gap.list.slice(2)).toEqual([{ t: "hint", text: "до дыры" }]);
   });
@@ -135,6 +135,20 @@ describe("инструменты и фокус", () => {
     const v = feed(say("Спроси", T), reply([use("q1", "ask_user", "ask", { questions: [{ question: "Ветка?" }] }), use("b1", "run_command", "command", { command: "ls" })], T), done(T, 1000));
     const open = focused(v).filter((r) => r.k === "reply");
     expect(open).toMatchObject([{ parts: [{ k: "tool", id: "q1" }] }]);
+  });
+  // чьё: закреплённая секция «Открытая сессия — карточка, позывной — ссылка» (слово владельца 10 дек.)
+  it("фокус: карточка открытой сессии на виду; вызов, который сессии не открыл, — в свёрнутых шагах", () => {
+    const opens = (id: string, answer: object) => [reply([use(id, "mcp__fleet__session_open", "other", { to: "@server" })], T), got(id, JSON.stringify(answer), T)];
+    const f = focused(feed(say("Открой судью", T), ...opens("s1", { callsign: "judge@server" }), ...opens("s2", { check: { state: "same" } }), reply([text("Открыла.")], T), done(T, 1000)));
+    expect(f.map((r) => r.k)).toEqual(["me", "steps", "reply", "reply", "res"]);
+    expect(f[2]).toMatchObject({ parts: [{ k: "tool", id: "s1" }] });
+  });
+  // чьё: закреплённая секция «„Форк отсюда“ — у сообщения и у ответа» (слово владельца 11 дек.)
+  it("фокус: у итогового ответа то же место копии, что и во всей ленте", () => {
+    const v = feed(say("Почини", T), reply([text("Смотрю."), use("b1", "Bash", "command", { command: "ls" }), text("Готово.")], T), done(T, 1000), say("Ещё", T));
+    const whole = v.rows.find((r) => r.k === "reply")!, final = focused(v).find((r) => r.k === "reply")!;
+    expect(whole).toMatchObject({ end: { upto: expect.any(Number) } });
+    expect((final as typeof whole & { end?: object }).end).toEqual((whole as { end?: object }).end);
   });
   it("HTML узнаётся по языку блока и по началу документа; текст кода достаётся из дерева подсветки", () => {
     expect(showKind("html", "<p>x</p>")).toBe("html");
@@ -215,10 +229,11 @@ describe("ввод и документ", () => {
     // своя команда закрывает одноимённую команду Claude: в подсказках она одна
     expect(commandPicks([{ name: "model", about: "Claude" }, { name: "compact" }], "mo").map((p) => [p.label, p.about])).toEqual([["/model", "выбрать модель: слова поиска"]]);
   });
-  it("имя модели для человека: название из каталога; каталог не прочитан — имя из документа как есть", () => {
+  it("имя модели для человека: название из каталога; в каталоге её нет — подпись по правилу имён договора; незнакомое имя — как есть", () => {
     const offers = offersOf([{ key: "claude", models: [{ id: "claude-fable-5-2", name: "Fable 5.2", window: 1_000_000 }] }]);
     expect(offerWord(offers, "claude-fable-5-2")).toBe("Fable 5.2");
-    expect(offerWord([], "claude-unknown-9")).toBe("claude-unknown-9");
+    expect(offerWord([], "claude-fable-5-2")).toBe("Fable 5.2");
+    expect(offerWord([], "gpt-6.3-astra")).toBe("gpt-6.3-astra");
     expect(offerWord([], undefined)).toBe("модель не выбрана");
   });
 });
@@ -302,13 +317,13 @@ describe("мок отвечает в формах Host", () => {
     expect(places).toEqual(places.map((_, i) => i + 1));
     const tail = await api.call(sessionHistory, { to: "docs@laptop", limit: 5 });
     expect([tail.records.map((r) => r.seq), tail.cut]).toEqual([places.slice(-5), true]);
-    const prev = await api.call(sessionHistory, { to: "docs@laptop", limit: 5, before: tail.records[0]!.seq });
+    const prev = await api.call(sessionHistory, { to: "docs@laptop", limit: 5, before: tail.records[0].seq });
     expect(prev.records.map((r) => r.seq)).toEqual(places.slice(-10, -5));
     const next = await api.call(sessionHistory, { to: "docs@laptop", after: 3, limit: 4 });
     expect([next.records.map((r) => r.seq), next.cut]).toEqual([[4, 5, 6, 7], true]);
     expect((await api.call(sessionHistory, { to: "docs@laptop", after: places.at(-1)! })).records).toEqual([]);
     // машина base2 не на связи: разговор её сессии читается
-    expect(m.state.machines.base2!.online).toBe(false);
+    expect(m.state.machines.base2.online).toBe(false);
     expect((await api.call(sessionHistory, { to: "crawler@base2" })).records).toMatchObject([{ kind: "in", seq: 1 }]);
     // беды сессии стоят в ответе со своим местом: за какой записью
     const cipher = await api.call(sessionHistory, { to: "cipher@server" });
@@ -324,13 +339,8 @@ describe("мок отвечает в формах Host", () => {
     await api.call(sessionStop, { to: "docs@laptop" });
     await api.call(sessionStart, { to: "docs@laptop" });
     expect(m.state.sessions["docs@laptop"].later).toBeUndefined();
-    const opened = await api.call(sessionOpen, { to: "@laptop", spec: { name: "duo", cwd: "~/projects/duo", key: "claude", model: "claude-fable-5-2" }, pair: true, mkdir: true });
-    expect(opened).toEqual({ callsign: "duo@laptop", wing: "duo-wing@laptop" });
-    expect(m.state.sessions["duo-wing@laptop"]).toMatchObject({ lead: "duo@laptop", by: "duo@laptop" });
-    await api.call(sessionUpdate, { to: "duo@laptop", patch: { wing: null } });
-    expect(m.state.sessions["duo@laptop"].spec.wing).toBeUndefined();
-    // как Host: снятый ведомый убран с машины
-    expect(m.state.sessions["duo-wing@laptop"]).toBeUndefined();
+    const opened = await api.call(sessionOpen, { to: "@laptop", spec: { name: "duo", cwd: "~/projects/duo", key: "claude", model: "claude-fable-5-2" }, mkdir: true });
+    expect(opened).toEqual({ callsign: "duo@laptop" });
     await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "x", cwd: "~/projects/nope", key: "claude", model: "claude-fable-5-2" } })).rejects.toMatchObject({ word: "bad_input" });
     // провайдер и модель обязательны: значения «по умолчанию» нет
     await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "y", cwd: "~/projects/duo" } })).rejects.toMatchObject({ word: "key_required" });

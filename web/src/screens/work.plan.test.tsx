@@ -1,10 +1,10 @@
 /// <reference types="node" />
-// Сценарии плана тестов страницы — «Работа»: доска не открывает сессию сама, пара открывается последней стороной, перенос строки в проект.
+// Сценарии плана тестов страницы — «Работа»: доска не открывает сессию сама, перенос строки в проект.
 // Жест перетаскивания подменён: тест зовёт то, что «Работа» делает, когда строка упала (сам жест держат тесты lib/drag и живой сценарий).
 import { prefsSet, sessionUpdate } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act as flush, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act as flush, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,7 +23,6 @@ vi.hoisted(() => {
 import * as apiModule from "../api.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
 import type { Mock } from "../mock/fleet.ts";
-import { pairKey } from "../session/Conversation.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Work } from "./Work.tsx";
 
@@ -61,23 +60,6 @@ describe("«Работа»", () => {
     setLocal("work.view", "list" as never);
     work();
     await waitFor(() => expect(screen.getByTestId("at").textContent).toMatch(/^\/work\/.+@/));
-  });
-
-  it("2 · пара из списка открывается той стороной, которую человек смотрел последней", async () => {
-    // источник: чьё: код
-    setLocal("work.last", "docs@laptop" as never);
-    setLocal(pairKey("lead@laptop"), "wing" as never);
-    work("/work/docs@laptop");
-    const list = within(await screen.findByLabelText("Работа"));
-    await waitFor(() => expect(list.getByText("Замена клиента оплаты")).toBeTruthy());
-    fireEvent.click(document.querySelector('[aria-label="Работа"] [data-call="lead@laptop"]')!);
-    await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/work/wing@laptop"));
-    cleanup();
-    setLocal(pairKey("lead@laptop"), "lead" as never);
-    work("/work/docs@laptop");
-    await waitFor(() => expect(document.querySelector('[aria-label="Работа"] [data-call="lead@laptop"]')).toBeTruthy());
-    fireEvent.click(document.querySelector('[aria-label="Работа"] [data-call="lead@laptop"]')!);
-    await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/work/lead@laptop"));
   });
 
   it("4 · ширина списка меняется границей и помнится на устройстве: после нового открытия — та же", async () => {
@@ -133,7 +115,7 @@ describe("«Работа»", () => {
     // барьер: бросок внутри папки записал порядок — запись чужих бросков, будь она, ушла бы раньше
     flush(() => dragged.drop!({ id: "coders-3@server", before: "coders-2@server", group: "infra" }));
     await waitFor(() => expect(saves()).toHaveLength(1));
-    const saved = (saves()[0]![1] as { value: string[] }).value;
+    const saved = (saves()[0][1] as { value: string[] }).value;
     expect(saved.indexOf("coders-3@server")).toBe(saved.indexOf("coders-2@server") - 1);
   });
 

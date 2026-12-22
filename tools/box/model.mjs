@@ -133,6 +133,8 @@ function fromResponses(body) {
   const messages = (body.input ?? []).flatMap((it) =>
     // части сообщения — отдельными блоками: вложение, которое Codex несёт в одном сообщении со словами человека, — свой блок контекста
     it.type === "message" && (it.role === "user" || it.role === "assistant") ? [{ role: it.role, content: typeof it.content === "string" ? [{ type: "text", text: it.content }] : (it.content ?? []).map((p) => ({ type: "text", text: p.text ?? "" })) }]
+    // задание субагенту и слова агентов друг другу: Codex несёт их своим элементом, сам текст — в поле encrypted_content (проба 22 дек. 2026, 0.179.0-2)
+    : it.type === "agent_message" ? [{ role: "user", content: (it.content ?? []).map((p) => ({ type: "text", text: p.text ?? p.encrypted_content ?? "" })) }]
     : it.type === "function_call" ? [{ role: "assistant", content: [{ type: "tool_use", id: it.call_id, name: it.name, input: JSON.parse(it.arguments || "{}") }] }]
     : it.type === "function_call_output" ? [{ role: "user", content: [{ type: "tool_result", tool_use_id: it.call_id, content: said(it.output) }] }]
     // вызов exec режима кода Codex: шаг сценария — в его первой строке
@@ -148,6 +150,8 @@ function fromResponses(body) {
  *  один инструмент свободной формы exec — JavaScript, где вложенные инструменты лежат на объекте tools. Шаг сценария двойник несёт первой
  *  строкой-пометкой сценария и исполняет вызовом вложенного инструмента; вход заплатки — текст, остальных — поля. */
 const coded = (body) => (body.input ?? []).some((it) => it.type === "additional_tools");
+/** Пространство имён, в котором объявлен инструмент name (запуск субагента): его зовут прямо, а не через exec, и в режиме кода. */
+const spaceOf = (body, name) => [...(body.tools ?? []), ...(body.input ?? []).flatMap((it) => (it.type === "additional_tools" ? (it.tools ?? []) : []))].find((t) => t.type === "namespace" && t.tools?.some((x) => x.name === name))?.name;
 /** Инструмент name объявлен свободной формы (type custom). */
 const custom = (body, name) => (body.tools ?? []).some((t) => t.type === "custom" && t.name === name);
 const STEP_MARK = "// шаг ";
@@ -176,6 +180,7 @@ function replyResponses(res, body) {
     return { type: "text", text: "сжатие" };
   }
   const item = b.type === "text" ? { type: "message", role: "assistant", content: [{ type: "output_text", text: b.text }] }
+    : spaceOf(body, b.name) ? { type: "function_call", call_id: b.id, name: b.name, namespace: spaceOf(body, b.name), arguments: JSON.stringify(b.input) }
     : coded(body) ? { type: "custom_tool_call", call_id: b.id, name: "exec", input: script(b) }
     // инструмент свободной формы (apply_patch у моделей без режима кода) зовут его же формой: вход — текст, не поля
     : custom(body, b.name) ? { type: "custom_tool_call", call_id: b.id, name: b.name, input: String(b.input?.input ?? "") }
@@ -262,7 +267,9 @@ function fromGemini(body) {
 }
 /** Ответ потоком Antigravity: кусок с частью ответа и кусок конца. Служебный вызов agy (заголовок разговора) — не ход: сценарий не для него. */
 function replyGemini(res, body) {
-  const b = body.requestType === "agent" ? answer(fromGemini(body)).content[0] : { type: "text", text: "ок" };
+  // просьба agy о сводке сжатия — тем же служебным видом, что и заголовок: узнаётся по словам. Ответ — в обёртке, которую просит agy
+  const sum = body.requestType !== "agent" && JSON.stringify(body.request?.contents?.at(-1) ?? "").includes("continuation summary");
+  const b = body.requestType === "agent" ? answer(fromGemini(body)).content[0] : { type: "text", text: sum ? "<summary>\nСводка двойника: сделано всё, что просили.\n</summary>" : "ок" };
   // ответ «занято N» называет расходом N токенов: по нему agy решает, что окно полно, и сжимает разговор перед следующим обращением
   // (проба 22 дек. 2026, agy 1.6.1) — набивать разговор до порога не нужно. Просьба дошла пересказом в сводке — разговор только что сжат, окно пусто
   const asked = JSON.stringify(body.request?.contents?.at(-1) ?? "").includes("<CONTEXT_SUMMARY>") ? undefined : /^занято (\d+)$/.exec(b.text ?? "")?.[1];

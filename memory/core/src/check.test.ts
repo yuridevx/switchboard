@@ -4,7 +4,6 @@
 import { describe, expect, test } from "vitest";
 import { figure } from "./figure.ts";
 import { check, home, layout, type Entry, type Verdict, type Write } from "./index.ts";
-import { siteNotes } from "./site.ts";
 
 const PIC = `<svg viewBox="0 0 360 200"><g data-tip="Удар идёт первым кадром боя."><text>удар</text></g></svg>`;
 const pic = (w: number, h = 200) => `<svg viewBox="0 0 ${w} ${h}"><rect width="10" height="10"/></svg>`;
@@ -394,56 +393,6 @@ describe("замечания к странице сайта (чьё: код — 
   const PAGE = (body: string) => `<!doctype html><html><head><title>Страница</title><style>p { color: red }</style></head><body>${body}</body></html>`;
   const block = (id: string, inner: string) => `<section data-block id="${id}"><h2>Блок</h2>${inner}</section>`;
   const NODE = `<svg viewBox="0 0 360 200"><g data-tip="Удар идёт первым кадром боя."><text>удар</text></g></svg>`;
-  const LONG = "Уворот не прерывает удар, который уже начат: игрок видит замах до конца и получает урон в срок. ";
-  const of = (body: string) => siteNotes(PAGE(body), "index.html");
-
-  test("блок с рисунком и короткой подписью, узел с пояснением — замечаний нет", () => {
-    expect(of(block("a", `${NODE}<p>Короткая подпись.<br>Вторая строка</p>`))).toEqual([]);
-  });
-
-  test("«текст»: в блоке больше 300 знаков текста и больше, чем на рисунке, — замечание с блоком и числами; свёрнутое в счёт не идёт", () => {
-    const got = of(block("a", `${NODE}<p>${LONG.repeat(4)}</p>`));
-    expect(got.map((n) => [n.sign, n.section])).toEqual([["текст", "a"]]);
-    expect(got[0]!.text).toMatch(/блок «a»: вне рисунка 3\d\d знаков, мера 300 — лишних \d+/);
-    expect(of(block("a", `${NODE}<p>Коротко.</p><details><summary>Доказательства</summary><p>${LONG.repeat(4)}</p></details>`))).toEqual([]);
-  });
-
-  test("«текст» у блока с рисунком: назван абзац, который уходит в пояснение по клику узла; у блока без рисунка — пояснение на строке блока, а когда абзаца мало — остальное в <details>", () => {
-    const withPic = of(block("a", `${NODE}<p>${LONG.repeat(3)}</p><p>Коротко о другом.</p>`))[0]!.text;
-    expect(withPic).toContain("пояснение по клику узла рисунка (data-tip)");
-    expect(withPic).toMatch(/сократи текст на \d+ или убери в пояснение абзац «Уворот не прерывает удар, который уже на…»/);
-    const noPic = of(block("a", Array.from({ length: 8 }, (_, n) => `<p>${n}. ${LONG}</p>`).join("")))[0]!.text;
-    expect(noPic).toContain("атрибут data-tip на заголовке или строке блока");
-    expect(noPic).toContain("остальное — в пояснения других строк или в <details>");
-  });
-
-  test("«таблица» на виду — замечание; та же таблица в свёрнутых доказательствах — нет", () => {
-    const table = "<table><tr><td>а</td><td>б</td></tr></table>";
-    expect(of(block("a", NODE + table)).map((n) => n.sign)).toEqual(["таблица"]);
-    expect(of(block("a", `${NODE}<details>${table}</details>`))).toEqual([]);
-  });
-
-  test("«подпись»: подпись рисунка вне узла с пояснением названа словами; подпись в узле — нет", () => {
-    const got = of(block("a", `<svg viewBox="0 0 360 200"><g data-tip="Удар идёт первым кадром боя."><text>удар</text></g><text>Ничего</text></svg>`));
-    expect(got.map((n) => n.sign)).toEqual(["подпись"]);
-    expect(got[0]!.text).toContain("подпись «Ничего»");
-  });
-
-  test("«подпись»: десятки подписей рисунка вне узла — одно замечание с числом, тремя примерами и путём на весь ряд; тот же ряд в группе с пояснением — без замечания", () => {
-    const axis = Array.from({ length: 30 }, (_, n) => `<text>${n} ч</text>`).join("");
-    const got = of(block("a", `<svg viewBox="0 0 360 200">${axis}</svg>`));
-    expect(got).toHaveLength(1);
-    expect(got[0]!.text).toContain("вне узла с пояснением — 30: «0 ч», «1 ч», «2 ч» и ещё 27");
-    expect(got[0]!.text).toContain(`<g data-tip="…">`);
-    expect(of(block("a", `<svg viewBox="0 0 360 200"><g data-tip="Ось времени: часы прогона от старта.">${axis}</g></svg>`))).toEqual([]);
-  });
-
-  test("«служебное»: путь к файлу и имя инструмента на виду названы; в пояснении узла и в скрипте — нет", () => {
-    const got = of(block("a", `${NODE}<p>Правка в services/src/page.ts, зовёт doc_put.</p><script>const a = "host/src/core.ts"; if (1 < 2) doc_get();</script>`));
-    expect(got.map((n) => n.sign)).toEqual(["служебное"]);
-    expect(got[0]!.text).toContain("«services/src/page.ts», «doc_put»");
-    expect(of(block("a", `<svg viewBox="0 0 360 200"><g data-tip="Источник: services/src/page.ts, вызов doc_put > 3 раз."><text>удар</text></g></svg>`))).toEqual([]);
-  });
 
   test("проверка записи судит тронутые страницы сайта: замечание несёт путь страницы; чистая страница и не страница замечаний не дают, страницу вне папки сайтов проверка сайта не судит — ей замечание «раскладка» (site-notes «сайт выложен, в ответе — адрес и замечания»)", () => {
     const bad = PAGE(block("a", "<table><tr><td>а</td></tr></table>"));

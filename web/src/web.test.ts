@@ -5,7 +5,7 @@ import { nPoints, nTools } from "./lib/time.ts";
 import { toolLook } from "./chat/tools.ts";
 import { done, type Ev, peer, reply, researchTurn, say, seated, siteTurn, text } from "./mock/convo.ts";
 import { createMock } from "./mock/fleet.ts";
-import { applyFrame, emptyPicture, isMine, waitsYou, type Picture } from "./store/fleet.ts";
+import { applyFrame, emptyPicture, groupOf, isMine, waitsYou, type Picture } from "./store/fleet.ts";
 
 const T = 1_800_000_000_000;
 const quiet = () => createMock({ now: () => T, live: false, latency: 0 });
@@ -102,7 +102,7 @@ describe("картина флота", () => {
   it("снимок заменяет картину; изменение правит строку; null убирает сессию", async () => {
     const p = await snap();
     expect(Object.keys(p.machines)).toEqual(["laptop", "server", "anya-pc", "hub", "mac", "base2"]);
-    const next = applyFrame(p, { type: "roster.delta", sessions: [{ callsign: "site@laptop", row: { ...p.sessions["site@laptop"]!, state: "idle" } }, { callsign: "docs@laptop", row: null }] }).picture;
+    const next = applyFrame(p, { type: "roster.delta", sessions: [{ callsign: "site@laptop", row: { ...p.sessions["site@laptop"], state: "idle" } }, { callsign: "docs@laptop", row: null }] }).picture;
     expect(next.sessions["site@laptop"]).toMatchObject({ state: "idle", title: "Шапка сайта на узких экранах" });
     expect(next.sessions["docs@laptop"]).toBeUndefined();
   });
@@ -110,7 +110,12 @@ describe("картина флота", () => {
     const p = await snap();
     expect(waitsYou(p)).toBe(true);
     const calm = Object.fromEntries(Object.entries(p.sessions).map(([k, s]) => [k, { ...s, ask: null, unread: [] }]));
-    expect(waitsYou({ ...p, sessions: calm as never })).toBe(false);
+    expect(waitsYou({ ...p, sessions: calm })).toBe(false);
+    // вопрос дочери родителю: ждут не этого человека — лампа не горит, сессия стоит в «Работают»
+    const daughter = { ...p.sessions["docs@laptop"], state: "waiting", unread: [], ask: { id: "q", kind: "question", text: "?", at: 1, to: "lead@laptop" } } as never as (typeof p.sessions)[string];
+    const me = p.you!.person;
+    expect(waitsYou({ ...p, sessions: { ...calm, [daughter.callsign]: daughter } })).toBe(false);
+    expect([groupOf(daughter, me), groupOf({ ...daughter, ask: { ...daughter.ask!, to: me } }, me)]).toEqual(["run", "wait"]);
   });
   it("моя сессия: открыл я или сессия, которую открыл я", async () => {
     const p = await snap();

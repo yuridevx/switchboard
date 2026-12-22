@@ -3,7 +3,7 @@
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
@@ -69,9 +69,10 @@ describe("из ленты в документ и обратно", () => {
   let link: { close(): void } | null = null;
   const At = () => <output data-testid="at">{useLocation().pathname}</output>;
   const Talk = () => <Conversation callsign={useParams().callsign!} />;
+  const Walk = () => { const go = useNavigate(); return <><button onClick={() => void go(-1)}>Назад</button><button onClick={() => void go("/work/lead@laptop")}>к lead</button></>; };
   const app = (to: string) => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    return render(<MantineProvider env="test"><QueryClientProvider client={qc}><MemoryRouter initialEntries={[to]}><At /><Steps />
+    return render(<MantineProvider env="test"><QueryClientProvider client={qc}><MemoryRouter initialEntries={[to]}><At /><Walk /><Steps />
       <Routes>
         <Route path="/work/:callsign" element={<Talk />} />
         {["/docs/:project?", "/docs/:project/at/*", "/docs/:project/page/:page"].map((p) => <Route key={p} path={p} element={<Docs />} />)}
@@ -121,9 +122,32 @@ describe("из ленты в документ и обратно", () => {
     await inFeed('.feed a.addr[data-addr="page/flow-bug"]');
     expect(document.querySelector<HTMLElement>(".feed")!.scrollTop).toBe(0);
   });
+  // чьё: закреплённая секция «Открытая сессия — карточка, позывной — ссылка»: действует на экранах «Работа» и «Документы» (слово владельца 10 дек.)
+  it("из колонки «Документов» в другой разговор и назад: колонка встаёт на то же место; у «Работы» место своё", async () => {
+    setLocal("docs.chat.bot", "lead@laptop");
+    app("/docs/bot/page/flow-bug");
+    const a = await inFeed(".tchat .feed a.pcard-from");
+    let rowTop = 300;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { top: this.matches("[data-row]") ? rowTop : this.matches(".feed") ? 100 : 0 } as DOMRect;
+    });
+    fireEvent.click(a);
+    rowTop = 500;
+    await waitFor(() => expect(at()).toBe(`/work/${a.textContent}`));
+    // та же сессия на «Работе» на место колонки не встаёт
+    fireEvent.click(screen.getByText("к lead"));
+    await waitFor(() => expect(at()).toBe("/work/lead@laptop"));
+    await inFeed(".feed a.pcard-from");
+    expect(document.querySelector<HTMLElement>(".feed")!.scrollTop).toBe(0);
+    fireEvent.click(screen.getByText("Назад"));
+    fireEvent.click(screen.getByText("Назад"));
+    await waitFor(() => expect(at()).toBe("/docs/bot/page/flow-bug"));
+    await inFeed(".tchat .feed a.pcard-from");
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".tchat .feed")!.scrollTop).toBe(200));
+  });
   it("у сессии без проекта адрес остаётся текстом", async () => {
     // чьё: код — документы живут в проекте; без проекта открывать нечего
-    const s = useFleet.getState().sessions["show@server"]!;
+    const s = useFleet.getState().sessions["show@server"];
     useFleet.setState({ sessions: { ...useFleet.getState().sessions, "show@server": { ...s, spec: { ...s.spec, project: undefined } } } });
     app("/work/show@server");
     await waitFor(() => expect(document.querySelector(".feed")?.textContent).toContain("page/flow-bug"));

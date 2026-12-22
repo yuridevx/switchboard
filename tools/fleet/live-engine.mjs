@@ -134,14 +134,20 @@ await check(async (t) => {
     return now;
   });
 
+  /** Идущие работы сессии — как их видит страница: снимок живого при подписке на ленту. */
+  const works = async (s) => ((await t.must("session.watch", { to: s.callsign })).live ?? []).filter((l) => l.t === "task" && !l.end);
+
   /* ===== ввод посреди хода ===== */
   let q;
-  await partInput("Ф7 прерывание: ход посреди долгой команды кончается «прерван»; следующий ход принят и отвечен", async () => {
+  await partInput("Ф7 прерывание: ход посреди долгой команды кончается «прерван», команда снята с ним; следующий ход принят и отвечен", async () => {
     q = await t.session({ name: "eng-in" });
     const hold = await q.hold();
     await t.must("session.call", { to: q.callsign, method: "interrupt" });
     const { end } = await q.ended(hold.uuid);
     if (end.stop !== "interrupted") throw new Failed(`конец прерванного хода: ${short(end)}`);
+    // ворота закрыты: кончить команду может только прерывание
+    await t.wait("команды прерванного хода среди работ нет", async () => !(await works(q)).length);
+    await t.must("session.unwatch", { to: q.callsign });
     const next = await q.turn(script(say("дальше-" + tag)));
     if (next.end.stop !== "done" || !next.has()) throw new Failed(`следующий ход: ${short(next.end)}`);
     return `прерван → следующий ход кончен на месте ${next.end.seq}`;
@@ -228,6 +234,42 @@ await check(async (t) => {
     const marks = (await free.records()).filter((r) => r.kind === "mark" && r.what === "answer").length;
     if (marks || (await free.row())?.ask) throw new Failed(`вопросов человеку ${marks}`);
     return "вопросов 0";
+  });
+
+  await partAsk("режимы разрешений: каждый либо стоит в документе и у харнеса, либо отказан со словами причины", async () => {
+    const got = [];
+    for (const mode of ["plan", "edits", "auto", "ask"]) {
+      const r = await t.call("session.update", { to: a.callsign, patch: { mode } }), now = (await a.row()).spec.mode;
+      if (r.ok && now !== mode) throw new Failed(`режим ${mode} принят, а в документе ${now}`);
+      if (!r.ok && !(r.error === "not_supported" && r.why)) throw new Failed(`режим ${mode}: ${r.error} ${short(r.why ?? "")}`);
+      if (!r.ok && now === mode) throw new Failed(`режим ${mode} отказан, а в документе стоит`);
+      got.push(`${mode} — ${r.ok ? "стоит" : "отказ с причиной"}`);
+    }
+    return got.join(" · ");
+  });
+
+  // у Codex инструмент вопроса есть только в его режиме плана, которого app-server не отдаёт
+  if (H.question && t.lacks("mind")) await partAsk("вопрос модели человеку: встаёт вопросом с вариантами, ответ доходит до модели словами", async () => {
+    const sent = await a.send(script(H.question("Город?", ["riga-" + tag, "vilnius-" + tag]), say("выбрано: {итог 1}")));
+    const ask = await t.wait("вопрос в строке сессии", async () => (await a.row())?.ask);
+    if (ask.kind !== "question" || ask.options?.length !== 2) throw new Failed(`вопрос: ${short(ask, 200)}`);
+    await t.must("answer", { to: a.callsign, ask: ask.id, answer: { answers: { "Город?": "vilnius-" + tag } } });
+    const reply = await a.ended(sent);
+    if (!reply.has("vilnius-" + tag)) throw new Failed(`ответ до модели не дошёл · ${reply.quote}`);
+    return `вопрос «${ask.text}» · ответ у модели`;
+  });
+
+  // agy хода субагентов клиенту не шлёт (движок, «чего agy не несёт»): показать нечего
+  if (H.helper && t.lacks("mind")) await partAsk("субагент: его команда и слова — записями под вызовом, которым он запущен; итог вызова — его последнее слово", async () => {
+    const s = await t.session({ name: "eng-sub" }), word = "sub-" + tag;
+    const uuid = await s.send(script(H.helper("probe", script(H.command("echo " + word), say("final-" + tag))), say("главный кончил")));
+    await s.ended(uuid);
+    const call = await t.wait("вызов субагента", async () => (await s.records()).flatMap((r) => (r.kind === "out" && !r.under ? r.parts : [])).find((p) => p.t === "call" && p.kind === "agent"));
+    const all = await t.wait("итог субагента", async () => { const rs = await s.records(); return rs.some((r) => r.kind === "tool" && r.id === call.id && String(r.text).includes("final-" + tag)) && rs; });
+    const his = all.filter((r) => r.under === call.id);
+    if (!his.some((r) => r.kind === "tool" && String(r.text).includes(word))) throw new Failed(`итога команды субагента под вызовом нет: ${short(his.map((r) => r.kind))}`);
+    if (!his.some((r) => r.kind === "out" && r.usage)) throw new Failed("счёта вызовов субагента нет");
+    return `записей субагента ${his.length} · вызовов со счётом ${his.filter((r) => r.kind === "out" && r.usage).length}`;
   });
 
   /* ===== точки хода модулей ===== */
@@ -334,15 +376,15 @@ await check(async (t) => {
     if (no) return `отказ с причиной: ${short(no, 160)}`;
     if (!r.ok) throw new Failed(`сжатие: ${r.error} ${short(r.why ?? "")}`);
     const m = await t.wait("отметка сжатия в записях разговора", async () => (await act.records()).find((x) => x.kind === "mark" && x.what === "compact"));
-    // сводку Claude Code в потоке не отдаёт: движок берёт её из памяти разговора — у отметки должен быть текст
-    if ((process.env.SB2_HARNESS ?? "claude") === "claude" && !m.text) throw new Failed("у отметки сжатия нет текста сводки");
+    // сводку Claude Code и agy в потоке не отдают: движок берёт её из памяти разговора — у отметки должен быть текст. У Codex она зашифрована
+    if (process.env.SB2_HARNESS !== "codex" && !m.text) throw new Failed("у отметки сжатия нет текста сводки");
     const line = await memoryAgain("compact");
     return `отметка сжатия${m.text ? ` со сводкой, ${m.text.length} знаков` : ""} · память заново: записей ${line.records}`;
   });
 
   // у настоящей модели разговор до порога не довести; у Claude Code и Codex сжатие по порогу — то же событие, что по просьбе
   if (t.lacks("mind") && process.env.SB2_HARNESS === "agy") await partActs("agy сжал разговор сам: окно полно — отметка сжатия, и память проекта целиком стоит в следующем ходе", async () => {
-    const marks = async () => (await act.records()).filter((r) => r.kind === "mark" && r.what === "compact").length;
+    const compacts = async () => (await act.records()).filter((r) => r.kind === "mark" && r.what === "compact"), marks = async () => (await compacts()).length;
     const before = await marks();
     // окно названо полным ответом первого хода; сжимает agy на обращении второго — его ответ уже идёт по сводке
     await act.turn(script(say("занято 900000")));
@@ -353,7 +395,8 @@ await check(async (t) => {
     if (!reply.has(MEMORY.stand)) throw new Failed(`после сжатия по порогу строки индекса с записью проекта в контексте модели нет · ${reply.quote}`);
     const got = (await marks()) - before;
     if (got !== 1) throw new Failed(`отметок сжатия ${got}, ожидалась одна`);
-    return "отметка одна · память видна модели следующего хода";
+    if (!(await compacts()).at(-1).text) throw new Failed("у отметки сжатия по порогу нет текста сводки");
+    return "отметка одна, со сводкой · память видна модели следующего хода";
   });
 
   // модель с окном меньше разговора есть только у двойника коробки: на живом флоте такой разговор — сотни тысяч токенов.
@@ -425,6 +468,20 @@ await check(async (t) => {
     return `в памяти харнеса было ходов ${before}, ушло ${r.result.gone}, осталось ${after}; ход после отката кончен; файлы: ${shown.nofiles ? `отказ — ${short(shown.nofiles, 100)}` : "возвращаются"}`;
   });
 
+  /** Какие из слов-меток помнит разговор сессии — глазами её модели. Двойник модели называет строку своего контекста сам; настоящую модель
+   *  спрашивают словами, не называя ни одной метки: строка «{в контексте …}» — язык двойника, настоящая модель отвечала на неё «нет» при целой
+   *  памяти копии (проба на дев-флоте 16 дек. 2026). Вопрос — о метках по их началу: на просьбу перечислить прошлые сообщения дословно модель
+   *  трижды за двое суток отказала («служебные блоки воспроизводить не стану»). */
+  const recalls = async (x, ...words) => {
+    if (!t.lacks("mind")) {
+      const reply = await x.turn("В этом разговоре я просила тебя ответить текстом-меткой. Такие метки начинаются на «kept-» или на «cut-», дальше идёт код. Напиши одной строкой целиком каждую метку, которая есть в разговоре. Метку, которой в разговоре нет, не придумывай.");
+      return words.map((w) => reply.has(w));
+    }
+    const got = [];
+    for (const w of words) got.push((await x.turn(script(say(`{в контексте ${w}}`)))).has(w));
+    return got;
+  };
+
   await partActs("действие «копия до места»: новая сессия ведёт свой разговор с памятью исходного до названного места — что было после места, в ней нет; исходный разговор цел", async () => {
     // слова — со своими случайными кодами, не с меткой прогона: метка стоит в имени и папке копии, и слово «после места» модель могла бы
     // собрать из неё, не помня разговора
@@ -441,24 +498,41 @@ await check(async (t) => {
     if (!r.ok) throw new Failed(`копия: ${r.error} ${short(r.why ?? "")}`);
     const copy = t.own(r.result.callsign, act.cwd);
     await copy.idle();
-    // память копии — глазами её модели: слово до места в контексте есть, слова после места нет. Двойник модели называет строку своего
-    // контекста сам; настоящую модель спрашивают словами, не называя ни одного из двух слов: строка «{в контексте …}» — язык двойника,
-    // настоящая модель отвечала на неё «нет» при целой памяти копии (проба на дев-флоте 16 дек. 2026). Вопрос — о двух метках по их
-    // началу: на просьбу перечислить прошлые сообщения дословно модель трижды за двое суток отказала («служебные блоки воспроизводить не стану»)
-    let before, after;
-    if (t.lacks("mind")) {
-      before = await copy.turn(script(say(`{в контексте ${kept}}`)));
-      after = await copy.turn(script(say(`{в контексте ${cut}}`)));
-    } else before = after = await copy.turn("В этом разговоре я просила тебя ответить текстом-меткой. Такие метки начинаются на «kept-» или на «cut-», дальше идёт код. Напиши одной строкой целиком каждую метку, которая есть в разговоре. Метку, которой в разговоре нет, не придумывай.");
-    if (!before.has(kept) || after.has(cut)) throw new Failed(`в копии: слово до места ${before.has(kept) ? "есть" : "нет"}, слово после места ${after.has(cut) ? "есть" : "нет"} · ${before.quote}`);
+    const [before, after] = await recalls(copy, kept, cut);
+    if (!before || after) throw new Failed(`в копии: слово до места ${before ? "есть" : "нет"}, слово после места ${after ? "есть" : "нет"}`);
     const theirs = await remembered(act.callsign);
     if (theirs !== whole) throw new Failed(`исходный разговор изменился: было ${whole} сообщений, стало ${theirs}`);
     return `${r.result.callsign}: слово до места в копии есть, слова после места нет; исходный разговор цел (${whole})`;
   });
 
+  // разговор после отката — в новом файле, а точка снята до него: на Codex файл, которым точка встаёт рядом, пишет Host в форме этого выпуска
+  // программы (host/src/core/engine/codex-memory.ts). Сменился выпуск и форма — шаг красный здесь
+  if (!t.lacks("r2")) await partActs("возврат к точке на той же машине: разговор откатили и повели иначе — точка возвращает своё, сказанное после неё ушло, ход после возврата кончен", async () => {
+    const code = () => randomBytes(3).toString("hex");
+    const kept = "kept-" + code(), late = "kept-" + code(), cut = "cut-" + code();
+    const b = await t.session({ name: "eng-back" });
+    await b.turn(script(say(kept)));
+    await b.turn(script(say(late)));
+    await b.idle();
+    const saved = await t.must("points.save", { to: b.callsign, label: "сьют движка" });
+    const { serial } = await b.row();
+    t.defer(`точки сессии ${b.callsign}`, (go) => go("points.delete", { serial }));
+    const r = await t.call("session.rewind", { to: b.callsign, upto: (await incoming(b)).at(-1).id });
+    if (!r.ok && !unable(r)) throw new Failed(`откат: ${r.error} ${short(r.why ?? "")}`);
+    await b.idle();
+    await b.turn(script(say(cut)));
+    await b.idle();
+    await t.must("session.stop", { to: b.callsign });
+    await t.wait("сессия остановлена", async () => (await b.row())?.state === "stopped");
+    const back = await t.must("session.open", { to: "@" + machine, spec: {}, source: { session: b.callsign, point: saved.point, files: "keep" } });
+    if (back.callsign !== b.callsign || back.failed) throw new Failed(`возврат: ${short(back)}`);
+    await b.idle();
+    const [first, second, after] = await recalls(b, kept, late, cut);
+    if (!first || !second || after) throw new Failed(`помнит: до точки ${first ? "есть" : "нет"}, последнее в точке ${second ? "есть" : "нет"}, сказанное после точки ${after ? "есть" : "нет"}`);
+    return `точка ${saved.point}: сказанное до неё на месте, после неё — ушло`;
+  });
+
   await partActs("действие «остановить задачу»: фоновая команда хода видна идущей работой сессии и останавливается по её номеру — либо харнес отказал со словами причины", async () => {
-    /** Идущие работы сессии — как их видит страница: снимок живого при подписке на ленту. */
-    const works = async () => ((await t.must("session.watch", { to: act.callsign })).live ?? []).filter((l) => l.t === "task" && !l.end);
     if (!H.background) {
       const no = unable(await t.call("session.call", { to: act.callsign, method: "taskStop", args: ["нет"] }));
       if (!no) throw new Failed("харнес без фоновых команд на «остановить задачу» не отказал словами причины");
@@ -470,10 +544,10 @@ await check(async (t) => {
     const call = callsOf(records).find((c) => c.kind === "command" && String(c.input.command).includes(g.id));
     if (!call) throw new Failed(`вызова фоновой команды нет: ${short(callsOf(records).map((c) => `${c.tool} → ${c.kind}`))}`);
     await act.idle();
-    const work = await t.wait("фоновая команда — идущая работа сессии после конца хода", async () => (await works()).find((l) => l.call === call.id));
+    const work = await t.wait("фоновая команда — идущая работа сессии после конца хода", async () => (await works(act)).find((l) => l.call === call.id));
     const r = await t.call("session.call", { to: act.callsign, method: "taskStop", args: [work.id] });
     if (!r.ok) throw new Failed(`остановка работы ${work.id}: ${r.error} ${short(r.why ?? "")}`);
-    await t.wait("работы у сессии больше нет", async () => !(await works()).some((l) => l.id === work.id));
+    await t.wait("работы у сессии больше нет", async () => !(await works(act)).some((l) => l.id === work.id));
     await t.must("session.unwatch", { to: act.callsign });
     return `работа ${work.id}${work.bg ? " в фоне" : ""} остановлена`;
   });

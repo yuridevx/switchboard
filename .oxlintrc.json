@@ -2,16 +2,14 @@
   // Линтер кода: npm run lint; в CI — работа «tools». Правила включены поимённо, у каждого — что оно ловит; находка — ошибка, предупреждений нет.
   // Правило, которое ничего не ловит или спорит с верным кодом, снимается. Форматирование линтер не трогает.
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn", "vitest"],
+  "plugins": ["typescript", "unicorn", "import", "vitest"],
   "categories": { "correctness": "off" },
   "ignorePatterns": [
     "docs/**",
-    // тесты и снимки первой страницы: включить их — отдельное решение
-    "web/**/*.test.*", "web/shots/**",
+    // снимки экранов страницы
+    "web/shots/**",
     // мок флота страницы: данные прототипа
-    "*/src/mock/**",
-    // путь службы ключей через прокси аккаунта решается заново: файл не правится до решения
-    "services/src/via-proxy.ts"
+    "*/src/mock/**"
   ],
   "rules": {
     // приведение типа, которое ничего не меняет: за ним не видно, где тип и правда чужой
@@ -30,6 +28,8 @@
     "typescript/no-deprecated": "error",
     // аргумент типа, равный умолчанию
     "typescript/no-unnecessary-type-arguments": "error",
+    // кольцо импортов: стрелки между файлами — в одну сторону; импорт только типов кольцом не считается
+    "import/no-cycle": ["error", { "ignoreTypes": true }],
     // новый вид в union без своей ветки: default его молча проглотит
     "typescript/switch-exhaustiveness-check": "error"
   },
@@ -38,7 +38,7 @@
       "files": ["**/*.test.*"],
       "rules": {
         // тест, который ничего не утверждает; остальные имена — помощники, которые падают сами
-        "vitest/expect-expect": ["error", { "assertFunctionNames": ["expect", "until", "shipped", "replay"] }]
+        "vitest/expect-expect": ["error", { "assertFunctionNames": ["expect", "until", "shipped", "replay", "same"] }]
       }
     },
     {

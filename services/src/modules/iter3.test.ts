@@ -131,7 +131,7 @@ describe("наблюдение: числа Host", () => {
 });
 
 describe("наблюдение: оповещения о машине и сессии", () => {
-  const failed = (callsign: string, last = 5): SessionRow => ({ callsign, state: "failed", spec: { name: callsign.split("@")[0]!, cwd: "~" }, by: "~yuri@example.com", since: 1, last, error: "второй сбой до готовности" });
+  const failed = (callsign: string, more: Partial<SessionRow> = {}): SessionRow => ({ callsign, state: "failed", spec: { name: callsign.split("@")[0]!, cwd: "~" }, by: "boss@laptop", since: 1, last: 5, error: "второй сбой до готовности", ...more });
 
   it("машина без связи дольше порога — одно оповещение админу за этот уход; вернулась и ушла снова — новое", async () => {
     const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
@@ -204,14 +204,40 @@ describe("наблюдение: оповещения о машине и сесс
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(1);
     expect(pushes(s)).toBe(1);
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
-    // сессию запустили, и она упала снова — новый сбой
-    s.state.sessions = [failed("a@laptop", 9)];
+    // машина ушла и вернулась, сбой тот же — молчит; сессию запустили, и она упала снова, хода не кончив, — новый сбой
+    Object.assign(s.machines[0]!, { online: false, since: Date.now() });
+    expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
+    s.machines[0]!.online = true;
+    expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
+    s.state.sessions = [failed("a@laptop", { state: "starting" })];
+    expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
+    s.state.sessions = [failed("a@laptop")];
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(1);
+    expect(pushes(s)).toBe(2);
     await s.ask("alerts.set", { failed: false });
     s.state.sessions = [failed("b@server")];
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
     await s.ask("alerts.set", { off: true });
     expect(await watchFleet(s.env, s.fleet, watch)).toBe(0);
+  });
+
+  // чьё: тикет pmx6r0757-w455 — о сбое сессии владельца-админа звали двое: чат машины и наблюдение
+  it("о сбое сессии зовут каждого раз: админа и того, кто дал задачу; давший задачу — сам админ — одно уведомление, оно открывает сессию; выключатель о нём не говорит", async () => {
+    const s = stand(undefined, { env: { VAPID_PRIVATE: await vapid() } });
+    await subscribe(s, "kyura1");
+    await subscribe(s, "kanya1");
+    const { watchFleet } = await import("./obs/obs.ts");
+    const told: Record<string, unknown>[] = [];
+    const watch = { platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn(_m: string, d: Record<string, unknown>) { told.push(d); }, error() {}, with() { return this; } } as never };
+    // с сессией работает человек — задачу дал он, кто бы её ни открыл
+    s.state.sessions = [failed("a@laptop", { spec: { name: "a", cwd: "~", human: "~anya@example.com" } }), failed("b@laptop", { by: "pult~yuri@example.com" })];
+    expect(await watchFleet(s.env, s.fleet, watch)).toBe(3);
+    expect(told.map((t) => t.to)).toEqual(["~yuri@example.com,~anya@example.com", "~yuri@example.com"]);
+    expect(pushes(s)).toBe(3);
+    await s.ask("alerts.set", { failed: false });
+    s.state.sessions = [failed("c@laptop", { by: "~anya@example.com" }), failed("d@laptop")];
+    expect(await watchFleet(s.env, s.fleet, watch)).toBe(1);
+    expect(told.at(-1)).toMatchObject({ to: "~anya@example.com" });
   });
 
   it("первое число машины заводит сверку картины на часах флота; срок пришёл — оповещение уходит без единого запроса", async () => {

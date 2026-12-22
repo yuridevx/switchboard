@@ -76,7 +76,7 @@ export const profileFile = request("profile.file", {
 export const pointsSave = request("points.save", {
   owner: "host-points", target: "session",
   tool: "Сохранить точку сессии в архив сейчас. label — подпись точки; stop — после точки остановить сессию; interrupt — прервать идущий ход перед точкой. Ответ: point — номер точки.", example: {"to":"site@laptop","label":"перед рефакторингом"},
-  /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается; ведущий пары с ведомым — отказ has_wing */
+  /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается */
   input: z.object({ to: Callsign, label: z.string().optional(), stop: z.boolean().optional(), interrupt: z.boolean().optional(), move: z.boolean().optional() }),
   /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя. talk и seq — разговор флота сессии и место его последней записи:
    *  с них продолжает машина, на которую сессию переносят */
@@ -87,7 +87,7 @@ export const pointsSave = request("points.save", {
 
 export const shellRun = request("shell.run", {
   owner: "keeper", target: "keeper",
-  tool: "Выполнить скрипт на машине. Бери для команды на другой машине; на своей быстрее обычный Bash. script — текст, cwd — папка, shell — bash, powershell, pwsh или node, stdin — ввод скрипта, timeout — предел работы в секундах, wait — ждать конца до стольких секунд (иначе вернётся номер запуска, запуск идёт в фоне: о его конце придёт <fleet kind=\"news\">). Файлы, которые скрипт положит в папку из переменной SB_OUT, вернутся в ответе; картинки — изображениями. Ответ: run — номер запуска, state, code, out.", example: {"to":"@server","script":"df -h","wait":30},
+  tool: "Выполнить скрипт на машине. Бери для команды на другой машине; на своей быстрее обычный Bash. script — текст, cwd — папка, shell — bash, powershell, pwsh или node, stdin — ввод скрипта, timeout — предел работы в секундах, wait — ждать конца до стольких секунд (иначе вернётся номер запуска, запуск идёт в фоне: о его конце придёт <fleet kind=\"news\">). Файлы, которые скрипт положит в папку из переменной SB_OUT, вернутся в ответе; картинки — изображениями. Ответ: run — номер запуска, state, code, out — всё, что напечатано, по порядку; нужен чистый вывод — уведи ошибки сама: 2>файл.", example: {"to":"@server","script":"df -h","wait":30},
   input: z.object({ to: MachineAddr, ...ShellRunIn.shape }),
   output: Run,
 });
@@ -110,7 +110,7 @@ export const shellInfo = request("shell.info", {
 export const machineDirs = request("machine.dirs", {
   owner: "host-machine", target: "machine",
   input: z.object({ to: MachineAddr, path: z.string().optional() }),
-  output: z.object({ path: z.string(), dirs: z.array(z.string()), recent: z.array(z.string()).optional(), git: z.boolean().optional() }),
+  output: z.object({ path: z.string(), dirs: z.array(z.string()), recent: z.array(z.string()).optional() }),
 });
 export const JournalLine = z.object({ t: z.number(), part: z.string(), level: z.enum(["info", "warn", "error"]), msg: z.string() }).loose();
 export const machineJournal = request("machine.journal", {
@@ -141,10 +141,6 @@ export const HostMetrics = z.object({
   resumes: z.number(),
 });
 export type HostMetrics = z.infer<typeof HostMetrics>;
-export const machineMetrics = request("machine.metrics", {
-  owner: "host-machine", target: "machine", tool: "Числа Host машины за последнюю минуту: сессии по состояниям, очередь ввода, время ответа провайдера, сбои процессов.", example: {"to":"@laptop"}, reads: true,
-  input: toMachine, output: HostMetrics,
-});
 
 /* ===== Keeper ===== */
 
@@ -201,3 +197,34 @@ export function changedKind(what: unknown): Changed | null {
 /** «Изменилось»: служба сменила свои записи. Машинам кадр идёт с what — Host перечитывает названное;
  *  страницам — без what: чьи записи, говорит адрес from (serviceOf). at — час события, мс: его несёт вид limits. */
 export const changed = frame("changed", { owner: "platform", payload: z.object({ what: z.string().refine((w) => !!changedKind(w), "what — объявленный вид (CHANGED)").optional(), at: z.number().optional() }) });
+
+/* ===== Порт двери ===== */
+
+// Порт двери части машины: её адрес помнят живые процессы сессий, поэтому новая сборка садится на прежний порт. Первый порт берётся ниже
+// тех, что ОС раздаёт сама (Linux — с 32768, Windows и macOS — с 49152): порт из раздаваемых за время смены сборок занимало любое исходящее
+// соединение, и новая сборка не вставала (hz-win11, 27 нояб.).
+const PORT_LOW = 20_000, PORT_SPAN = 10_000;
+/** Сколько портов пробует первый старт: заняты все — дело не в порте. */
+const PORT_TRIES = 50;
+/** Порт не достался: занят другим; у Windows — ещё и отдан системе (зарезервированный диапазон). */
+const PORT_TAKEN = ["EADDRINUSE", "EACCES"];
+
+/** Сервер Node, http или net: столько от него здесь нужно. */
+type Listener = { once(event: string, on: (e: Error) => void): unknown; off(event: string, on: (e: Error) => void): unknown; listen(port: number, host: string, on: () => void): unknown };
+const listen = (server: Listener, port: number) =>
+  new Promise<number>((done, failed) => {
+    server.once("error", failed);
+    server.listen(port, "127.0.0.1", () => (server.off("error", failed), done(port)));
+  });
+
+/** Сервер слушает 127.0.0.1: was — прежний порт, другого не берёт: не достался — отказ; 0 — адреса ещё никто не знает: первый свободный. */
+export async function openPort(server: Listener, was: number): Promise<number> {
+  if (was) return listen(server, was);
+  for (let left = PORT_TRIES; ; ) {
+    try {
+      return await listen(server, PORT_LOW + Math.floor(Math.random() * PORT_SPAN));
+    } catch (e) {
+      if (!--left || !PORT_TAKEN.includes((e as { code?: string }).code ?? "")) throw e;
+    }
+  }
+}

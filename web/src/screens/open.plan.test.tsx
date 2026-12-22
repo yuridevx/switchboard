@@ -15,6 +15,7 @@ import type { Mock } from "../mock/fleet.ts";
 import { Conversation } from "../session/Conversation.tsx";
 import { Steps } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
+import { Fire } from "./archive/Fire.tsx";
 import { Raise, type RaiseKind } from "./archive/Raise.tsx";
 
 vi.hoisted(() => {
@@ -33,7 +34,7 @@ function page(ui: ReactNode, at = "/") {
 const archived = async (callsign: string): Promise<ArchSession> => {
   const { sessions } = await waitFor(() => apiModule.api.call(pointsList, {}));
   const sid = sessions.find((s) => s.callsign === callsign)!.sid;
-  return (await waitFor(() => apiModule.api.call(pointsList, { sid }))).sessions[0]!;
+  return (await waitFor(() => apiModule.api.call(pointsList, { sid }))).sessions[0];
 };
 /** Запросы, как они ушли моку: кадры одного имени без служебных полей. */
 const sent = (spy: { mock: { calls: unknown[][] } }, name: string) => spy.mock.calls.map(([f]) => f as Frame).filter((f) => f.type === name).map(({ type: _type, id: _id, trace: _trace, ...input }) => input);
@@ -93,14 +94,14 @@ describe("окно подъёма — один вход", () => {
     expect(await raise("copy", s, "Сделать копию", "p2")).toBe("site-copy@laptop");
     expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: { name: "site-copy" }, source: { talk: TALK, point: "p2", files: "point" } }]);
     expect(mock.state.sessions["site@laptop"]).toBeTruthy();
-    expect(mock.state.sessions["site-copy@laptop"]!.spec).toMatchObject({ cwd: s.cwd, key: s.key, model: s.model });
+    expect(mock.state.sessions["site-copy@laptop"].spec).toMatchObject({ cwd: s.cwd, key: s.key, model: s.model });
   });
 
   it("4 · откат к точке: идущая сессия остановлена, тот же вход идёт на её машину с точкой и без имени", async () => {
     const s = await archived("site@laptop");
     const spy = vi.spyOn(mock.transport, "call");
     expect(await raise("rollback", s, "Откатить", "p2")).toBe("site@laptop");
-    const order = spy.mock.calls.map(([f]) => (f as Frame).type).filter((t) => t === "session.stop" || t === "session.open");
+    const order = spy.mock.calls.map(([f]) => f.type).filter((t) => t === "session.stop" || t === "session.open");
     expect(order).toEqual(["session.stop", "session.open"]);
     expect(sent(spy, "session.open")).toEqual([{ to: "@laptop", spec: {}, source: { talk: TALK, point: "p2", files: "point" } }]);
     // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — откат не убирает записи: отметка «открыт до записи N» в том же разговоре
@@ -117,10 +118,31 @@ describe("окно подъёма — один вход", () => {
     fireEvent.click(screen.getByRole("button", { name: "Сделать копию" }));
     await waitFor(() => expect(got).toBe("site-copy@laptop"));
     const [frame] = sent(spy, "session.open");
-    expect(frame!.source).toEqual({ talk: TALK, point: "p2", files: "keep" });
-    expect(Object.keys(frame!).sort()).toEqual(["source", "spec", "to"]);
+    expect(frame.source).toEqual({ talk: TALK, point: "p2", files: "keep" });
+    expect(Object.keys(frame).sort()).toEqual(["source", "spec", "to"]);
     // запросов прежнего входа страница не шлёт
-    expect(spy.mock.calls.map(([f]) => (f as Frame).type).filter((t) => t === "points.raise" || t === "points.get" || t === "machine.conversations")).toEqual([]);
+    expect(spy.mock.calls.map(([f]) => f.type).filter((t) => t === "points.raise" || t === "points.get" || t === "machine.conversations")).toEqual([]);
+  });
+});
+
+// чьё: находка разбора страницы 22 дек. — машина для скриптов сессий не держит, а окна подъёма её предлагали
+describe("на какую машину поднимать", () => {
+  const offered = async (label: string) => {
+    fireEvent.click(screen.getAllByLabelText(label)[0]);
+    return (await screen.findAllByRole("option")).map((o) => o.textContent.split(" ")[0]);
+  };
+  it("«Поднять», «Перенести» и «Пожар» предлагают машины на связи, которые держат сессии; машины для скриптов среди них нет", async () => {
+    const { machines } = useFleet.getState(), scripts = Object.values(machines).filter((m) => m.online && m.kind === "scripts").map((m) => m.name);
+    expect(scripts).toEqual(["mac"]);
+    const s = await archived("site@laptop"), hold = Object.values(machines).filter((m) => m.online && !scripts.includes(m.name)).map((m) => m.name).sort();
+    page(<Raise kind="raise" s={s} onDone={() => {}} onClose={() => {}} />);
+    expect((await offered("Машина")).sort()).toEqual(hold);
+    cleanup();
+    page(<Raise kind="move" s={s} onDone={() => {}} onClose={() => {}} />);
+    expect((await offered("Машина")).sort()).toEqual(hold.filter((m) => m !== s.machine));
+    cleanup();
+    page(<Fire machine="base2" onClose={() => {}} />);
+    expect((await offered("Поднять на машине")).sort()).toEqual(hold);
   });
 });
 
@@ -138,12 +160,12 @@ describe("проверка папки", () => {
     fireEvent.change(screen.getByLabelText("Папка"), { target: { value: "~/projects/empty" } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить папку" }));
     expect(await screen.findByText("~/projects/empty: папки нет — будет клон репозитория на ветке sb/point.")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Поднять" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Поднять" }).disabled).toBe(false);
     // другой репозиторий — поднять нельзя
     fireEvent.change(screen.getByLabelText("Папка"), { target: { value: "~/projects/other" } });
     fireEvent.click(screen.getByRole("button", { name: "Проверить папку" }));
     expect(await screen.findByText("~/projects/other: другой репозиторий — сюда поднять нельзя, выберите другую папку.")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Поднять" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Поднять" }).disabled).toBe(true);
     expect(sent(spy, "session.open").at(-1)).toEqual({ to: "@laptop", spec: { cwd: "~/projects/other" }, source: { talk: "talk-billing@laptop", move: true, files: "point" }, dry: true });
     // три проверки — ни одной открытой сессии
     expect(sent(spy, "session.open").every((f) => f.dry === true)).toBe(true);
@@ -171,8 +193,8 @@ describe("разговор копии", () => {
     // истории флота (кусок сессии дизайна форка 11 дек.: «лента форка пуста»), над ним — край ленты
     await waitFor(() => expect(document.querySelector('[data-edge="start"]')).toBeTruthy());
     const rows = [...document.querySelector(".feed-in")!.children], at = rows.indexOf(mark);
-    expect(rows[0]!.getAttribute("data-edge")).toBe("start");
+    expect(rows[0].getAttribute("data-edge")).toBe("start");
     expect(at).toBeGreaterThan(1);
-    expect(rows[at + 1]!.textContent).toContain("Продолжай с подвала");
+    expect(rows[at + 1].textContent).toContain("Продолжай с подвала");
   });
 });

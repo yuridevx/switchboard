@@ -2,7 +2,7 @@
 // Эталоны дизайна «Страница узнаёт об изменении», шаг страницы: кэш чтений слушает кадр «изменилось» и повторный снимок картины.
 // Страница — настоящая: соединение openPage, кэш reads, экраны; флот — мок. Чьё: дизайн page-feed, тикет pmx6r0757-142.
 import { MantineProvider } from "@mantine/core";
-import { docBook, emptyPicture, keysList, keysRoute, peopleSet, prefsGet, prefsSet, projectSet, CallError, strategyGet } from "@sb/protocol";
+import { emptyPicture, keysList, keysRoute, peopleSet, prefsGet, prefsSet, projectBook, projectSet, CallError, strategyGet } from "@sb/protocol";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -47,9 +47,9 @@ beforeEach(async () => {
 });
 afterEach(() => (cleanup(), pageDown(), vi.restoreAllMocks(), mock.stop()));
 
-/** Открытые чтения служб: настройки, документы, план подписок, ключи. */
+/** Открытые чтения служб: настройки, память проекта, план подписок, ключи. */
 function Reads() {
-  const a = useCall(prefsGet, {}), b = useCall(docBook, { project: "bot" }), c = useCall(strategyGet, { from: 0, to: 1 }), d = useCall(keysList, {});
+  const a = useCall(prefsGet, {}), b = useCall(projectBook, { project: "bot" }), c = useCall(strategyGet, { from: 0, to: 1 }), d = useCall(keysList, {});
   return <output data-testid="got">{[a, b, c, d].every((q) => q.data) ? "все" : ""}</output>;
 }
 
@@ -60,7 +60,7 @@ describe("кэш чтений слушает кадр «изменилось»",
     const anya = mock.state.people.find((p) => p.name === "Аня")!;
     await elsewhere(apiModule.api.call(peopleSet, { person: anya.person, name: "Анна Сергеевна" }));
     // до опроса (он шёл раз в 20 с) часы не доходят: ожидание идёт не дольше секунды
-    await screen.findAllByText("Анна Сергеевна");
+    expect((await screen.findAllByText("Анна Сергеевна")).length).toBeGreaterThan(0);
   });
 
   it("кадр во время первой загрузки: запрос ушёл до записи — его ответ снят, чтение взято заново", async () => {
@@ -85,7 +85,7 @@ describe("кэш чтений слушает кадр «изменилось»",
     await elsewhere(apiModule.api.call(keysRoute, { project: "site", all: true }));
     await waitFor(() => expect(calls.count("strategy.get")).toBe(1));
     await settled();
-    expect([calls.count("keys.list"), calls.count("strategy.get"), calls.count("doc.book"), calls.count("prefs.get")]).toEqual([1, 1, 0, 0]);
+    expect([calls.count("keys.list"), calls.count("strategy.get"), calls.count("memory.project.book"), calls.count("prefs.get")]).toEqual([1, 1, 0, 0]);
   });
 
   // чьё: находка совета о выкладке (тикет pmx6r0757-828): словарь документов называет применённое определение
@@ -121,12 +121,12 @@ describe("кэш чтений слушает кадр «изменилось»",
     const calls = spyCalls();
     vi.advanceTimersByTime(60_000);
     // рабочая сессия проекта закончила ход: картина сказала «работает», потом «свободна»
-    const s = useFleet.getState().sessions["show@server"]!;
+    const s = useFleet.getState().sessions["show@server"];
     for (const state of ["busy", "idle"] as const) {
       useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: s.callsign, row: { ...s, state } }] });
       await vi.advanceTimersByTimeAsync(1000);
     }
-    expect(useFleet.getState().sessions["show@server"]!.state).toBe("idle");
+    expect(useFleet.getState().sessions["show@server"].state).toBe("idle");
     expect(calls.names()).toEqual([]);
   });
 
@@ -149,7 +149,7 @@ describe("кэш чтений слушает кадр «изменилось»",
     await waitFor(() => expect(useFleet.getState().sessions).not.toBe(was));
     await waitFor(() => expect(calls.names().length).toBe(4));
     await settled();
-    expect(calls.names().sort()).toEqual(["doc.book", "keys.list", "prefs.get", "strategy.get"]);
+    expect(calls.names().sort()).toEqual(["keys.list", "memory.project.book", "prefs.get", "strategy.get"]);
     expect(bytes).toHaveBeenCalledTimes(1);
   });
 

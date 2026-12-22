@@ -4,13 +4,13 @@
 // уходит после её подтверждения. Пределы буфера и очереди ввода подделка не ведёт: её процесс ввод читает всегда.
 import net from "node:net";
 import { HOLD, HOLD_WORDS, HoldKey, holdFrame, holdFrames, holdUnit, parseHoldUnit, type HoldExit, type HoldGreet, type ProcRecord } from "@sb/protocol";
-import type { ExitInfo, FakeHeld, HeldBy, HeldWire } from "./held.ts";
+import type { ExitInfo, FakeHeld, HeldBy } from "./held.ts";
 import { signal } from "./signal.ts";
 
 const F = HOLD.frames;
 const text = (s: string) => new TextEncoder().encode(s);
 
-export class Held2 implements HeldWire {
+export class Held2 {
   /** неподтверждённые куски: первый — номер acked + 1, последний — last */
   private units: Buffer[] = [];
   /** последняя единица вывода, которую хозяин подтвердил */

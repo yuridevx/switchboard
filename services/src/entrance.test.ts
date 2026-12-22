@@ -177,7 +177,7 @@ describe("вход: только владелец машины", () => {
     const s = stand();
     s.machines.find((m) => m.name === "server")!.kind = "scripts";
     expect((await s.ask("message", { to: "site@laptop", text: "привет" }, "kyura1")).ok).toBe(true);
-    expect((await s.ask("machine.metrics", { to: "@laptop" }, "kyura1")).ok).toBe(true);
+    expect((await s.ask("machine.journal", { to: "@laptop" }, "kyura1")).ok).toBe(true);
     expect(s.seen.gates).toEqual([]);
     await s.ask("message", { to: "site@server", text: "привет" }, "kyura1");
     await s.ask("part.restart", { to: ".keeper@laptop", part: "host" }, "kyura1");

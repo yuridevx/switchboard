@@ -1,8 +1,7 @@
 // Журнал флота: выкладки, входы, сбои частей.
-import { kindOf, ledgerAdd, ledgerRead, type LedgerEvent, machineOf, newId, Refusal, type Who } from "@sb/protocol";
-import { type Env, type Module, handle } from "../../env.ts";
+import { failWord, kindOf, ledgerAdd, ledgerRead, type LedgerEvent, MachinePart, machineOf, newId, Refusal, type Who } from "@sb/protocol";
+import { type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records } from "../../records.ts";
-import { failedPart, partFailed } from "../obs/contract.ts";
 
 const NAME = "ledger";
 const SCHEMA = [
@@ -14,11 +13,16 @@ const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 type Stored = { id: string; at: number; what: string; who: string; machine: string | null; callsign: string | null; text: string | null; data: string | null; trace: string | null };
 export type Event = { what: string; who: string; machine?: string; callsign?: string; text?: string; data?: unknown; trace?: string };
 
-/** Последние события с этим началом имени: сводке здоровья — сбои частей. */
-export async function last(env: Env, fleet: string, whats: string[], since: number, limit: number): Promise<LedgerEvent[]> {
-  const got = await db(env, fleet).all<Stored>("SELECT * FROM events WHERE at >= ? AND what IN (SELECT value FROM json_each(?)) ORDER BY at DESC LIMIT ?", since, JSON.stringify(whats), limit);
-  return got.map(event);
+/** Сбой части машины — событие «<имя части>.failed»: части называет договор машины; иное слово — не сбой части. */
+type Fall = { part: (typeof MachinePart.options)[number]; machine: string; text?: string };
+const FALLS = new Map(MachinePart.options.map((part) => [failWord(part), part]));
+/** Последние сбои частей, новые первыми: сводке здоровья. */
+export async function falls(env: Env, fleet: string, since: number, limit: number): Promise<LedgerEvent[]> {
+  return (await db(env, fleet).all<Stored>("SELECT * FROM events WHERE at >= ? AND what IN (SELECT value FROM json_each(?)) ORDER BY at DESC LIMIT ?", since, JSON.stringify([...FALLS.keys()]), limit)).map(event);
 }
+/** Кто зовёт людей о сбое части: сосед называет себя при загрузке. Журнал соседей не знает. */
+let fell: (env: Env, fleet: string, w: Outside, f: Fall) => Promise<void> = async () => {};
+export const onFall = (run: typeof fell): void => void (fell = run);
 
 /** Событие в журнал флота: зовут и соседние модули служб. */
 export async function record(env: Env, fleet: string, e: Event): Promise<void> {
@@ -43,12 +47,11 @@ export const ledger: Module = {
   handlers: [
     handle(ledgerAdd, async (i, ctx) => {
       // сбой части объявляет только машина и только о себе: её имя — из пропуска, названное во вводе не читается
-      const fail = failedPart(i.what);
-      if (fail && kindOf(ctx.who.addr) !== "machine") throw new Refusal("forbidden", `${i.what} — только машине`);
-      const e = fail ? { ...i, machine: machineOf(ctx.who.addr)! } : i;
-      await record(ctx.env, ctx.fleet, { ...e, who: ctx.who.addr, trace: ctx.trace });
-      // сбой части — ещё и в наблюдение: сводка здоровья и оповещение админам
-      if (fail) ctx.after(partFailed(ctx.env, ctx.fleet, ctx, { part: fail, what: e.what, who: ctx.who.addr, machine: e.machine, text: e.text }));
+      const part = FALLS.get(i.what);
+      if (part && kindOf(ctx.who.addr) !== "machine") throw new Refusal("forbidden", `${i.what} — только машине`);
+      const machine = part ? machineOf(ctx.who.addr)! : i.machine;
+      await record(ctx.env, ctx.fleet, { ...i, machine, who: ctx.who.addr, trace: ctx.trace });
+      if (part) ctx.after(fell(ctx.env, ctx.fleet, ctx, { part, machine: machine!, text: i.text }));
       return {};
     }),
     handle(ledgerRead, async (i, ctx) => {

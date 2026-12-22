@@ -16,9 +16,9 @@ type proc struct {
 	cmd *exec.Cmd
 }
 
-func startProc(argv []string, dir string, env []string, stdin, stdout, stderr *os.File) (*proc, error) {
+func startProc(argv []string, dir string, env []string, stdin, out *os.File) (*proc, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, env, stdin, stdout, stderr
+	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, env, stdin, out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -36,15 +36,8 @@ func (p *proc) wait() int {
 func (p *proc) kill() { syscall.Kill(-p.pid, syscall.SIGKILL) }
 
 // end — оболочка вышла: фоновые дети скрипта живут дальше, снятая группа уже получила сигнал. Возврат — вывод запуска больше никто не
-// держит: у каждой трубы вывода не осталось пишущих концов.
-func (p *proc) end(killed bool, pipes []*os.File) bool {
-	for _, f := range pipes {
-		if !hungUp(f) {
-			return false
-		}
-	}
-	return true
-}
+// держит: у трубы вывода не осталось пишущих концов.
+func (p *proc) end(_ bool, pipe *os.File) bool { return hungUp(pipe) }
 
 // poll — вопрос системе о трубе.
 var poll = unix.Poll

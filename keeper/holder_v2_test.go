@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -632,26 +633,27 @@ func TestKeeperCrashBetweenSaveAndAck(t *testing.T) {
 	}
 }
 
-// Переход: запись procs/host.json прежнего протокола при живом процессе. Keeper со старым держателем не говорит и второй Host рядом не
-// поднимает: снимает старый держатель средствами ОС, дожидается выхода прежнего Host и поднимает Host обычной цепочкой — Host один.
-//
-// Прежняя форма: запись держателя без номера протокола — последнее снятие на флоте 4 дек. 2026. Уйдёт вместе с кодом перехода.
-func TestOldHostRecordIsTakenDownBeforeNewHost(t *testing.T) {
-	s := newStand(t)
-	old, oldExited := holdApp(t, s.home, "host", "keeper")
-	// запись, какой её писал прежний держатель: без номера протокола, времени создания и метки загрузки
-	b, _ := json.Marshal(map[string]any{"id": "host", "owner": "keeper", "pid": old.Pid, "holder": old.Holder, "port": old.Port, "key": old.Key, "tag": "7"})
-	os.WriteFile(filepath.Join(s.home, "procs", "host.json"), b, 0o600)
-	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
-	k := s.start()
-	s.until("Host сборки 1 работает", running(k, 1))
-	waitChan(t, "старый держатель снят", oldExited)
-	gone(t, "прежний Host", old.Pid)
-	now, _ := heldOf(s.home, "host")
-	if now.Proto != 2 || now.Pid == old.Pid || !alive(now.Pid) || s.n("host_start") != 1 || s.n("host_takeover") != 1 {
-		t.Fatalf("после перехода: запись %+v, запусков Host %d, снятий %d", now, s.n("host_start"), s.n("host_takeover"))
-	}
-	if !s.line("adopt", "с ним не говорю") {
-		t.Fatalf("строки о записи прежнего протокола нет: %v", s.lines)
+// Окружение программы: сессии переменные машины (SB_*) не достаются, остальное — как у держателя; части машины — достаются: ими она живёт.
+// чьё: факт — дев-флот, 22 дек. 2026: программа флота, запущенная сессией для пробы, взяла папку живой машины и записала туда свой файл.
+func TestSessionEnvHasNoMachineVars(t *testing.T) {
+	for owner, want := range map[string]bool{"host": false, "keeper": true} {
+		home := t.TempDir()
+		t.Cleanup(func() { killHolders(home) })
+		file := filepath.Join(home, "env.txt")
+		_, exited, said := holdWith(t, home, []string{"--id", sessID, "--owner", owner}, "KEEPER_TEST_APP=env", "KEEPER_TEST_ENV="+file, "KEEPER_TEST_OWNER_WAIT=1ms", "SB_DATA="+home)
+		<-exited
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("%s: программа окружения не записала: %v; держатель: %s", owner, err, said())
+		}
+		names := strings.Split(string(b), "\n")
+		for _, name := range []string{"SB_HOME", "SB_FLEET", "SB_MACHINE", "SB_DATA"} {
+			if slices.Contains(names, name) != want {
+				t.Errorf("%s: переменная %s у программы — %v, должно быть %v", owner, name, !want, want)
+			}
+		}
+		if !slices.Contains(names, "KEEPER_TEST_ENV") {
+			t.Errorf("%s: своё окружение до программы не дошло", owner)
+		}
 	}
 }

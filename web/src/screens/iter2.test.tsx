@@ -32,7 +32,7 @@ const T = 1_800_000_000_000;
 const quiet = () => createMock({ now: () => T, live: false, latency: 0 });
 const ask = (m: Mock) => createApi(m.transport);
 const acc = (name: string, o: Partial<Account> = {}): Account => ({ name, ok: true, limits: [], ...o });
-const row = (callsign: string, backup?: boolean) => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~/p", ...(backup ? { backup } : {}) }, by: "~a@b.c", since: 0 }) as SessionRow;
+const row = (callsign: string, backup?: boolean) => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0], cwd: "~/p", ...(backup ? { backup } : {}) }, by: "~a@b.c", since: 0 }) as SessionRow;
 
 describe("выпуски: пачкой и по машинам", () => {
   const machines = [{ name: "laptop", build: 411, online: true }, { name: "server", build: 412, online: true }, { name: "base2", build: 410, online: false }];
@@ -160,7 +160,7 @@ describe("аккаунты", () => {
     // аккаунты — ключи флота: машина знает все, а не только те, на которых у неё шли сессии
     expect(r.accounts.map((a) => a.name).sort()).toEqual(keys.map((k) => k.name).sort());
     expect(r.accounts).toHaveLength(22);
-    expect(r.accounts[0]!.name).toBe(last);
+    expect(r.accounts[0].name).toBe(last);
     // остальные — по давлению: остаток недели на оставшиеся до срока часы, больший — выше
     const HOUR = 3_600_000, DAY = 24 * HOUR;
     const week = (a: Account) => a.limits.find((l) => l.name === "seven_day");
@@ -174,7 +174,7 @@ describe("аккаунты", () => {
     expect(r.accounts.some((a) => "behind" in a)).toBe(false);
     const yuri = r.accounts.find((a) => a.name === "yuri@example.com")!;
     expect(yuri.limits.map((l) => l.name)).toEqual(["seven_day", "seven_day_overage_included", "five_hour"]);
-    expect(yuri.limits[0]!.at).toBeLessThan(T);
+    expect(yuri.limits[0].at).toBeLessThan(T);
   });
 });
 
@@ -193,7 +193,7 @@ describe("архив", () => {
     const sid = (await api.call(pointsList, {})).sessions.find((x) => x.points > 3)!.sid;
     const pts = (await api.call(pointsList, { sid })).points as Array<{ point: string; base?: string }>;
     // точки — новые первыми, как их отдаёт архив
-    expect(pts[0]!.base).toBe(pts.at(-2)!.point);
+    expect(pts[0].base).toBe(pts.at(-2)!.point);
   });
 });
 
@@ -240,6 +240,6 @@ describe("экраны второй итерации в отрисовке", () 
     expect(screen.getAllByRole("button", { name: "Перезапустить Host" }).length).toBe(Object.values(useFleet.getState().machines).filter((m) => m.online && m.kind !== "scripts").length);
     fireEvent.click(screen.getByRole("radio", { name: "Сборки" }));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Закрепить машину" }).length).toBeGreaterThan(0));
-    expect(JSON.parse(localStorage.getItem("sb2.releases.view") ?? localStorage.getItem("releases.view") ?? "null") ?? "builds").toBe("builds");
+    expect(localStorage.getItem("sb2.ui.releases.view")).toBe('"builds"');
   });
 });

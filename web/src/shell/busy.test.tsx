@@ -71,7 +71,7 @@ it("чтение экрана идёт — занят, ответило — св
   const router = app("/a");
   await waitFor(() => expect(answer.a).toBeTruthy());
   expect(busy()).toBe("true");
-  await act(async () => answer.a!({ models: [] }));
+  await act(async () => answer.a({ models: [] }));
   await waitFor(() => expect(busy()).toBe("false"));
   const values = watch();
   await act(() => router.navigate("/b"));
@@ -79,7 +79,7 @@ it("чтение экрана идёт — занят, ответило — св
   // новый экран встал в страницу уже занятым: прежнее «свободен» к нему не относится
   expect(atCommit).toBe("true");
   expect(busy()).toBe("true");
-  await act(async () => answer.b!({ models: [] }));
+  await act(async () => answer.b({ models: [] }));
   await waitFor(() => expect(busy()).toBe("false"));
   // пока чтение нового экрана шло, знак ни разу не говорил «свободен»
   expect(values()).toEqual(["true", "false"]);
@@ -88,7 +88,7 @@ it("чтение экрана идёт — занят, ответило — св
 // чьё: задача «Тесты без случайности»
 it("экран без чтений — свободен сразу после перехода", async () => {
   const router = app("/a");
-  await act(async () => answer.a!({ models: [] }));
+  await act(async () => answer.a({ models: [] }));
   await act(() => router.navigate("/still"));
   await waitFor(() => expect(busy()).toBe("false"));
 });
@@ -104,7 +104,7 @@ it("ленивый экран: занят, пока грузится кусок 
   await waitFor(() => expect(answer.late).toBeTruthy());
   expect(atCommit).toBe("true");
   expect(busy()).toBe("true");
-  await act(async () => answer.late!({ models: [] }));
+  await act(async () => answer.late({ models: [] }));
   await waitFor(() => expect(busy()).toBe("false"));
   expect(values()).toEqual(["true", "false"]);
 });

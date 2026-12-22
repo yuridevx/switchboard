@@ -20,13 +20,13 @@ const machineRow = (m: MachineRec): MachineRow => ({
   ...(m.kind ? { kind: m.kind } : {}),
 });
 
-/** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, родитель, проект, чем занята, её фраза «сейчас», кто из людей с ней, ждущий вопрос. */
+/** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, родитель, проект, чем занята, её фраза «сейчас», кто из людей с ней, что ждёт нового процесса, ждущий вопрос. */
 function brief(s: SessionRow): SessionBrief {
   const { cwd, key, model, parent, project, human } = s.spec ?? ({} as SessionRow["spec"]);
   const title = s.title ?? s.spec?.title;
   return {
     callsign: s.callsign, state: s.state, ...(title ? { title } : {}), cwd, ...(key ? { key } : {}), ...(model ? { model } : {}), ...(parent ? { parent } : {}), ...(project ? { project } : {}),
-    ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(human ? { human } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
+    ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(human ? { human } : {}), ...(s.later ? { later: s.later } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
   };
 }
 
@@ -40,7 +40,6 @@ export class FleetObject extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec(`
-      CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS people(person TEXT PRIMARY KEY, name TEXT, admin INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS repos(project TEXT PRIMARY KEY, repo TEXT NOT NULL);
@@ -57,18 +56,6 @@ export class FleetObject extends DurableObject<Env> {
 
   private q<T>(sql: string, ...params: unknown[]): T[] {
     return this.ctx.storage.sql.exec(sql, ...(params as SqlStorageValue[])).toArray() as T[];
-  }
-
-  private nextRev(): number {
-    const was = this.q<{ v: string }>("SELECT v FROM meta WHERE k = 'rev'")[0];
-    const rev = (was ? Number(was.v) : 0) + 1;
-    this.q("INSERT INTO meta(k, v) VALUES('rev', ?1) ON CONFLICT(k) DO UPDATE SET v = ?1", String(rev));
-    return rev;
-  }
-
-  private rev(): number {
-    const was = this.q<{ v: string }>("SELECT v FROM meta WHERE k = 'rev'")[0];
-    return was ? Number(was.v) : 0;
   }
 
   /* ===== Кто пришёл и до чего достаёт ===== */
@@ -334,8 +321,7 @@ export class FleetObject extends DurableObject<Env> {
     this.q("DELETE FROM machines WHERE name = ?", name);
     this.q("DELETE FROM kinds WHERE name = ?", name);
     this.reachCache.clear();
-    const rev = this.nextRev();
-    for (const ws of viewers) send(ws, { type: "roster.delta", rev, gone: [name] });
+    for (const ws of viewers) send(ws, { type: "roster.delta", gone: [name] });
   }
 
   private peopleList(): { people: PersonRow[]; projects: Project[] } {
@@ -426,7 +412,6 @@ export class FleetObject extends DurableObject<Env> {
     if (kindOf(person) !== "person") return { error: "bad_input", why: "человек вида ~a@b.c" };
     if (this.q("SELECT 1 FROM people LIMIT 1").length) return { error: "exists", why: "флот уже заведён" };
     this.q("INSERT INTO people(person, admin, at) VALUES(?, 1, ?)", person, Date.now());
-    this.q("INSERT INTO meta(k, v) VALUES('fleet', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", fleet);
     const addr = "pult" + person;
     const { invite } = await this.issue(fleet, addr, person, person);
     return { invite, addr };
@@ -448,8 +433,7 @@ export class FleetObject extends DurableObject<Env> {
   }
 
   private emit(machine: string, delta: { machines?: MachineRow[]; sessions?: Array<{ callsign: string; row: SessionRow | null }> }): void {
-    const rev = this.nextRev();
-    for (const ws of this.viewers(machine)) send(ws, { type: "roster.delta", rev, ...delta });
+    for (const ws of this.viewers(machine)) send(ws, { type: "roster.delta", ...delta });
   }
 
   /** Кадр страницам флота как есть; ответ — скольким отдан. Подписок нет: слушатели — живые соединения страниц. */
@@ -561,7 +545,7 @@ export class FleetObject extends DurableObject<Env> {
     const reach = this.reach(who.person);
     const machines = this.machines().filter((m) => reach.has(m.name));
     const sessions = this.rowsOn((m) => reach.has(m));
-    send(ws, { type: "roster", rev: this.rev(), you: { addr: who.addr, person: who.person, admin: who.admin }, machines, sessions });
+    send(ws, { type: "roster", you: { addr: who.addr, person: who.person, admin: who.admin }, machines, sessions });
     this.changed(ws);
     log.info("страница вошла", { fleet, from: who.addr });
   }

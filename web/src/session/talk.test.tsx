@@ -219,7 +219,7 @@ describe("страница раньше", () => {
     expect(result.current.older).toBe("loading");
     act(() => result.current.loadMore());
     expect(earlier()).toEqual([121]);
-    await act(() => ask(Promise.resolve(held[0]!.go())));
+    await act(() => ask(Promise.resolve(held[0].go())));
     await waitFor(() => expect(places(result.current.events)).toEqual(range(41, 200)));
     expect(result.current).toMatchObject({ more: true, older: "idle" });
     expect(earlier()).toEqual([121]);
@@ -231,12 +231,12 @@ describe("страница раньше", () => {
     const { result } = renderHook(() => useTalk(C));
     await waitFor(() => expect(places(result.current.events)).toEqual(range(41, 120)));
     act(() => result.current.loadMore());
-    await act(async () => held[0]!.fail());
+    await act(async () => held[0].fail());
     await waitFor(() => expect(result.current.older).toEqual({ failed: "ClickHouse не ответил" }));
     expect(places(result.current.events)).toEqual(range(41, 120));
     expect(earlier()).toEqual([41]);
     act(() => result.current.loadMore());
-    await act(() => ask(Promise.resolve(held[1]!.go())));
+    await act(() => ask(Promise.resolve(held[1].go())));
     await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 120)));
     expect(result.current).toMatchObject({ more: false, older: "idle" });
   });
@@ -252,10 +252,10 @@ describe("страница раньше", () => {
     // дрожание прокрутки, пока страница идёт: второй запрос не уходит
     for (let i = 0; i < 5; i++) fireEvent.scroll(document.querySelector(".feed")!);
     expect(earlier()).toEqual([121]);
-    await act(async () => held[0]!.go());
+    await act(async () => held[0].go());
     await waitFor(() => expect(earlier()).toEqual([121, 41]));
     expect(held).toHaveLength(2);
-    await act(async () => held[1]!.go());
+    await act(async () => held[1].go());
     await waitFor(() => expect(document.querySelector('[data-edge="start"]')?.textContent).toBe("начало разговора"));
     for (let i = 0; i < 5; i++) fireEvent.scroll(document.querySelector(".feed")!);
     expect(earlier()).toEqual([121, 41]);
@@ -268,13 +268,13 @@ describe("страница раньше", () => {
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
     talkAt(C);
     await waitFor(() => expect(earlier()).toEqual([41]));
-    await act(async () => held[0]!.fail());
+    await act(async () => held[0].fail());
     await waitFor(() => expect(document.querySelector('[data-edge="failed"]')?.textContent).toBe("не загрузилось · повторить"));
     for (let i = 0; i < 5; i++) fireEvent.scroll(document.querySelector(".feed")!);
     expect(earlier()).toEqual([41]);
     fireEvent.click(screen.getByText("повторить"));
     expect(earlier()).toEqual([41, 41]);
-    await act(async () => held[1]!.go());
+    await act(async () => held[1].go());
     await waitFor(() => expect(document.querySelector('[data-edge="start"]')).toBeTruthy());
   });
 
@@ -314,11 +314,11 @@ describe("страница раньше", () => {
     expect(await screen.findByText(/История разговора отстала от машины/)).toBeTruthy();
     await waitFor(() => expect(earlier()).toEqual([41]));
     expect(document.querySelector('[data-edge="loading"]')).toBeTruthy();
-    await act(async () => held[0]!.fail());
+    await act(async () => held[0].fail());
     await waitFor(() => expect(document.querySelector('[data-edge="failed"]')?.textContent).toBe("не загрузилось · повторить"));
     fireEvent.click(screen.getByText("повторить"));
     expect(earlier()).toEqual([41, 41]);
-    await act(async () => held[1]!.go());
+    await act(async () => held[1].go());
     await waitFor(() => expect(document.querySelector("[data-edge]")).toBeNull());
     expect(screen.getByText(/История разговора отстала от машины/)).toBeTruthy();
   });

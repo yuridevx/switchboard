@@ -91,9 +91,15 @@ async function open(st: Stand, name: string, spec: Record<string, unknown> = CLA
     st.proc(cs).send({ type: "assistant", uuid: `a-${uuid}`, user_message_uuids: [uuid], message: { content: [] } });
     await st.proc(cs).settle();
   };
+  /** Ход кончился: итог, затем «свободна» — как их шлёт харнес. */
+  const end = async () => {
+    st.proc(cs).send({ type: "result", subtype: "success", result: "готово", session_id: "s" });
+    st.proc(cs).send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+    await until(() => s.state === "idle", "ход кончен");
+  };
   /** Сообщения флота, пришедшие процессу сессии: ответы модуля памяти автору. */
   const letters = () => st.proc(cs).inputs.map((i) => (typeof i.message.content === "string" ? i.message.content : (i.message.content as Array<{ text: string }>).map((c) => c.text).join("\n"))).filter((t) => t.includes(`<fleet from="@${st.kernel.machine}" kind="message">`));
-  return { s, cs, dir, told, edit, turn, letters };
+  return { s, cs, dir, told, edit, turn, end, letters };
 }
 type Seat = Awaited<ReturnType<typeof open>>;
 /** Запись сессии дошла до исхода: строка журнала модуля с этим состоянием. */
@@ -344,6 +350,27 @@ describe("судья записи: кто вправе писать и слов�
     expect(since(was).map((c) => c.words)).toEqual([`${a.cs}: stand`]);
   });
 
+  // чьё: закреплённая секция «Слово человека — в истории git»; факт — 6 коммитов с 12 дек. 2026 несли слово, сказанное до 234 часов раньше
+  it("слово действует на записи одного хода: запись в конце хода со словом его несёт, запись следующего хода — ни посреди, ни в конце — нет, и закреплённое в ней — отказ", async () => {
+    const st = await machine();
+    const a = await open(st, "a");
+    const was = tip(), PORT = (n: number) => PORTS.replace("порт 8799", `порт ${n}`);
+    /** Правка инструментом без общего рода: в ветку её несёт только конец хода. */
+    const late = async (path: string, text: string) => (writeFileSync(join(a.dir, path), text), await a.end());
+    await a.turn("Порт стенда теперь 9000.");
+    expect((await st.request("memory.word", { to: a.cs }, a.cs)).ok).toBe(true);
+    await late("site/memory/ports.md", PORT(9000));
+    await written(a, "sent");
+    expect(since(was)[0]!.words).toContain("> Порт стенда теперь 9000.");
+    await a.turn("сделай сама", "boss@laptop");
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await written(a, "sent", 2);
+    await late("site/memory/ports.md", PORT(9001));
+    await written(a, "refused");
+    expect(inBranch("site/memory/ports.md")).toContain("порт 9000");
+    expect(since(was).map((c) => c.words).filter((w) => w.includes("Слово человека"))).toHaveLength(1);
+  });
+
   it("слово человека: в ходе без его сообщения и по ссылке, которая не сошлась с историей, — отказ инструмента словами; сошлась — слова из истории", async () => {
     const st = await machine();
     const a = await open(st, "a");
@@ -384,6 +411,38 @@ describe("гонка правок и остановка", () => {
     await written(a, "conflict", 2);
     await st.settle(a.cs);
     expect(a.letters()).toHaveLength(1);
+  });
+
+  // чьё: находка pmx6r0757-w583 — 18 дек. сессия простояла так 2 часа 10 минут: 209 строк журнала, автору ни одной
+  it("неотправленная правка спорит с чужой: автору сразу — письмо с файлом, одно на спор, а не на каждый коммит; спор кончен — правки идут, новый спор назван снова", async () => {
+    const st = await machine();
+    const a = await open(st, "a");
+    // соседка стоит в очереди раздачи за автором: правка дошла до неё — до автора очередь уже дошла
+    const b = await open(st, "b");
+    const NEXT = (n: number) => PORTS.replace("порт 8799", `порт ${n}`), apart = () => a.letters().filter((l) => l.includes("не доходят")), FILE = "site/memory/ports.md";
+    /** Чужой коммит и сигнал о нём. */
+    const theirs = (files: Record<string, string>) => (commit(["seed", "чужая правка", files]), st.link.deliver({ type: "changed", what: `memory/${REPO}` }));
+    const refuse = async (text: string, n: number) => (a.edit(FILE, text), await written(a, "refused", n));
+    await a.turn("сделай сама", "boss@laptop");
+    await refuse(NEXT(9000), 1);
+    theirs({ [FILE]: NEXT(9100) });
+    await until(() => apart().length === 1, "письмо о споре");
+    expect(apart()[0]).toContain(`спорит с чужой — ${FILE}. Поправь файл в копии ${a.dir}`);
+    const got = a.told("changed").length;
+    for (const n of [2, 3]) {
+      theirs({ "site/memory/base.md": record("base", ["ui"], `База на машине db${n}.`) });
+      await until(() => b.told("changed", { at: tip() }).length === 1, `правка ${n} у соседки`);
+    }
+    await st.settle(a.cs);
+    expect([apart().length, a.told("changed").length]).toEqual([1, got]);
+    // автор вернул файлу текст ветки: правки снова доходят
+    sh(a.dir, ["checkout", "origin/main", "--", FILE]);
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await written(a, "sent");
+    await until(() => a.told("changed").length > got, "чужие правки дошли");
+    await refuse(NEXT(9200), 2);
+    theirs({ [FILE]: NEXT(9300) });
+    await until(() => apart().length === 2, "новый спор назван");
   });
 
   // что копия после остановки цела и пишет дальше, проверяет пакет git; здесь — остановка Host ждёт идущую отправку и называет снятое

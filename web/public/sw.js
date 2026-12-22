@@ -73,7 +73,7 @@ async function answer(n, label) {
     throw err.name === "TimeoutError" ? new Error("флот не ответил за " + ANSWER_MS / 1000 + " с") : err;
   });
   const r = await res.json();
-  if (!r.ok) throw new Error(r.error === "already_answered" ? "на вопрос уже ответили" : r.why || r.error || "отказ");
+  if (!r.ok) throw new Error(r.why || r.error || "отказ");
 }
 
 self.addEventListener("notificationclick", (e) => {
