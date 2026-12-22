@@ -504,10 +504,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
           if (mode !== undefined) await q.setPermissionMode(MODES[mode]);
           return true;
         },
-        async fit(servers) {
-          const { errors = {} } = ((await q.setMcpServers(servers)) ?? {}) as { errors?: Record<string, string> };
-          return errors;
-        },
       };
     },
 
