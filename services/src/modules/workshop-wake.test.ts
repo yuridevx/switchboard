@@ -874,6 +874,8 @@ describe("мастерская: будильники роли", () => {
       expect(r.ok ? "" : r.why).not.toMatch(/закреплённое|замену/i);
     }
     expect((await ticket(s, id)).lines.map((l) => [l.by, l.text])).toEqual([["~yuri@example.com", "делай дверь первой (сообщение m-yes в разговоре coder-2@laptop)"]]);
+    // пост по ключу — событие службы, слова человека у него не бывает
+    expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Дверь", key: "door", word: { session: "coder-2@laptop", id: "m-yes" } })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
   // чьё: находка совета о выкладке на прод 11 дек. — событие приходит раз: ссылка, положенная после него, держала тикет вечно
