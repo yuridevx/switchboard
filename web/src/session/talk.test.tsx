@@ -4,17 +4,16 @@
 import { type FeedEvent, isRecord, notice, sessionHistory, sessionRewind, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { usePending } from "../common.tsx";
 import type { Event } from "../chat/fold.ts";
 import { reply, say, seated, text } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
-import { useFleet } from "../store/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
 import { placed, useTalk } from "./talk.ts";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -29,14 +28,7 @@ let calls: Array<{ name: string; input: any; done?: true }>;
 let stub: (name: string, input: any, real: () => Promise<any>) => Promise<any>;
 
 beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  // картина флота: машины на связи
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
-  usePending.setState({ items: {} });
-  localStorage.clear();
+  mock = await fleetUp("sample");
   calls = [];
   stub = (_name, _input, real) => real();
   const call = apiModule.api.call.bind(apiModule.api);
@@ -46,7 +38,7 @@ beforeEach(async () => {
     return stub(def.name, input, () => call(def, input, o)).finally(() => (asked.done = true));
   }) as never);
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 /** Запрос моку вне страницы: ответ приходит по часам теста. */
 const ask = async <T,>(p: Promise<T>): Promise<T> => (await vi.runAllTimersAsync(), p);
