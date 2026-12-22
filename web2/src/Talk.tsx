@@ -136,7 +136,7 @@ function Feed({ callsign, s, rev, onDraft }: { callsign: string; s?: SessionRow;
   );
 }
 
-const KINDS: Record<string, string> = { task: "задача", result: "итог", question: "вопрос", news: "событие", ticket: "тикет", wake: "побудка" };
+const KINDS: Record<string, string> = { task: "задача", result: "итог", question: "вопрос", news: "событие", wake: "побудка" };
 function Entry({ x, me, s, onDraft, again }: { x: Item; me: string; s?: SessionRow; onDraft(text: string): void; again(): void }) {
   const f = useFleet(), [full, setFull] = useState(false);
   if (x.t === "mark") return <p className="mark" data-bad={x.bad || undefined}>{x.text}</p>;

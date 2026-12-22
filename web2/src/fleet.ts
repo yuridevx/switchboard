@@ -21,7 +21,7 @@ export function openFleet(): void {
   link = api.transport.open("page", {
     onFrame: (f) => {
       const r = applyFrame(state, f);
-      if (r.error) (console.error(r.error, r.why));
+      if (r.error) (console.error(r.error, r.why), set({ stale: true }));
       else set(r.picture);
     },
     onState: (s, why) => set({ link: s, why }),
@@ -58,7 +58,8 @@ export function useRooms(): Room[] {
   const p = useFleet();
   const projects = useRead(peopleList, {}).data?.projects;
   const seats = useMemo(() => Map.groupBy(Object.values(p.sessions), (s) => projectOf(p, s)), [p]);
-  const ids = [...seats.keys()].filter(Boolean).sort(), defs = useReads(workshopGet, ids.map((project) => ({ project })));
+  // определение лежит в папке проекта: нет папки — нет и мастерской, спрашивать не о чем
+  const ids = (projects ?? []).filter((x) => x.repo && seats.has(x.id)).map((x) => x.id).sort(), defs = useReads(workshopGet, ids.map((project) => ({ project })));
   const shops = ids.filter((_, i) => defs[i]?.data).join(" ");
   return useMemo(() => [...seats].map(([id, list]): Room => ({
     id, name: projects?.find((x) => x.id === id)?.name ?? (id || "Без проекта"), workshop: shops.split(" ").includes(id) && !!id,

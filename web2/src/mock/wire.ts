@@ -8,7 +8,7 @@ type Talk = { records: TalkRecord[]; watchers: Set<(f: Frame) => void> };
 
 export function mockWire(): Transport {
   const sessions = new Map<string, SessionRow>(), talks = new Map<string, Talk>(), pages = new Set<(f: Frame) => void>(), tickets = new Map<string, WsTicket>();
-  const projects: Project[] = HOUSES.map((h) => ({ id: h.id, name: h.name, members: [ME] }) as Project);
+  const projects: Project[] = HOUSES.map((h) => ({ id: h.id, name: h.name, members: [ME], ...(h.boards ? { repo: "acme/profiles/" + h.id } : {}) }) as Project);
   let rev = 1, wsNo = 40;
   const machines = [["hz-1", "linux", true], ["hz-2", "linux", true], ["win-1", "win32", true], ["laptop", "darwin", false]].map(([name, os, online]) => ({ name: name as string, os: os as string, online: online as boolean, owner: ME, since: T0 - 5 * HOUR, build: online ? 132 : 127, keeper: true }));
 
