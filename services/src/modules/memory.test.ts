@@ -45,7 +45,7 @@ describe("память проекта: события из сигнала о к�
   it("эталон 2 · слово человека — не «запись положена»: сигнал о коммите-слове с fixed и без записей даёт событие закрепления и проверяющего не будит", async () => {
     const s = await fleet();
     await pushed(s, { by: YURI, paths: [RECORD.path], fixed: [MARK("color", "Цвет")], word: { who: YURI, words: "да: запись plan, «Цвет»" } });
-    expect(await board(s)).toMatchObject([{ key: "memory/fixed", count: 1 }]);
+    expect(await board(s)).toMatchObject([{ key: "memory/fixed/plan", count: 1 }]);
     expect(wakes(s).map((w) => w.to)).toEqual(["lead"]);
   });
 
@@ -54,7 +54,7 @@ describe("память проекта: события из сигнала о к�
     const s = await fleet();
     expect(await pushed(s, { records: [RECORD], fixed: [MARK("color", "Цвет"), MARK("port", "Порт стенда", "check"), MARK("", "План", "check")], word: { who: YURI, words: "да" } })).toMatchObject({ ok: true });
     const open = await board(s);
-    expect(open).toMatchObject([{ key: "memory/fixed", count: 1 }]);
+    expect(open).toMatchObject([{ key: "memory/fixed/plan", count: 1 }]);
     const t = await ticket(s, open[0]!.id);
     expect(t.by).toBe(".memory");
     expect(t.title).toBe("Закреплено в памяти: «Цвет» и ещё 2");
@@ -67,8 +67,18 @@ describe("память проекта: события из сигнала о к�
     const s = await fleet();
     await pushed(s, { broken: [{ ...MARK("port", "Порт стенда", "check"), broken: ["стенд слушает 9000", "в коде 8799"] }] });
     const open = await board(s);
-    expect(open).toMatchObject([{ key: "memory/fixed", title: "Закреплённое нарушено: «Порт стенда»", count: 1 }]);
+    expect(open).toMatchObject([{ key: "memory/fixed/plan", title: "Закреплённое нарушено: «Порт стенда»", count: 1 }]);
     expect((await ticket(s, open[0]!.id)).machine).toBe("1. Порт стенда — нарушено: стенд слушает 9000; в коде 8799 (файл site/memory/plan.md, секция port)");
+  });
+
+  // чьё: слово пользователя 12 дек. — «ключ события от причины, а не один на наблюдателя»: закрепление одного дизайна легло строкой в тикет другого
+  it("эталон 4а · события двух записей — два тикета, и в одном коммите, и в разных; повтор о той же записи — строка в её тикете", async () => {
+    const s = await fleet();
+    const law = { path: "site/memory/code/law.md", name: "port", title: "Порт стенда" };
+    await pushed(s, { commit: "c1", fixed: [MARK("color", "Цвет"), law], word: { who: YURI, words: "да" } });
+    expect((await board(s)).map((t) => [t.key, t.title, t.count]).sort()).toEqual([["memory/fixed/law", "Закреплено в памяти: «Порт стенда»", 1], ["memory/fixed/plan", "Закреплено в памяти: «Цвет»", 1]]);
+    await pushed(s, { commit: "c2", broken: [{ ...law, broken: ["в коде 8799"] }] });
+    expect((await board(s)).map((t) => [t.key, t.count]).sort()).toEqual([["memory/fixed/law", 2], ["memory/fixed/plan", 1]]);
   });
 
   it("эталон 5 · сайт тронут — адрес в ответе: выдан один раз, комментарии идут автору последнего коммита; папка убрана — адрес снят", async () => {
@@ -92,7 +102,7 @@ describe("память проекта: события из сигнала о к�
     const signal = { commit: "same1", records: [RECORD], sites: [{ name: "report" }], fixed: [MARK("color", "Цвет")], broken: [{ ...MARK("port", "Порт"), broken: ["расходится"] }] };
     const first = result<{ sites: { url: string }[] }>(await pushed(s, signal));
     const was = await board(s), frames = s.seen.broadcasts.length;
-    expect(was).toMatchObject([{ key: "memory/fixed", count: 1 }]);
+    expect(was).toMatchObject([{ key: "memory/fixed/plan", count: 1 }]);
     expect(wakes(s).map((w) => w.to).sort()).toEqual(["check", "check", "lead"]);
     const again = result<{ sites: { url: string; fresh?: boolean }[] }>(await pushed(s, signal));
     expect(again).toEqual({ sites: [{ name: "report", url: first.sites[0]!.url }] });
