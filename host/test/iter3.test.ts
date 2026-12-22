@@ -36,13 +36,6 @@ async function store(): Promise<string> {
 async function withConversation() {
   const url = await store();
   st = await stand({ modules: [points()] });
-  const { s } = await st.open("site");
-  const dir = memoryDir(s.rec.cwd);
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, `${s.rec.sessionId}.jsonl`);
-  let n = 0;
-  const more = () => appendFileSync(file, JSON.stringify({ type: "user", uuid: `u${++n}`, message: { content: `шаг ${n}` } }) + "\n");
-  more();
   const state = { fail: false, puts: [] as any[], tries: 0 };
   st.services.handlers["points.put"] = (f: any) => {
     state.tries++;
@@ -50,6 +43,16 @@ async function withConversation() {
     state.puts.push(f);
     return f.commit ? { upload: {}, done: true } : { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${url}/b/${h}`])), done: false };
   };
+  const { s } = await st.open("site");
+  // снимок при открытии — не тот, о котором спрашивают проверки
+  await until(() => state.puts.some((p) => p.commit), "точка при открытии");
+  Object.assign(state, { puts: [], tries: 0 });
+  const dir = memoryDir(s.rec.cwd);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${s.rec.sessionId}.jsonl`);
+  let n = 0;
+  const more = () => appendFileSync(file, JSON.stringify({ type: "user", uuid: `u${++n}`, message: { content: `шаг ${n}` } }) + "\n");
+  more();
   return { s, more, state };
 }
 
@@ -100,7 +103,7 @@ describe("точки: повтор, остановленная сессия", ()
     more();
     await st!.turn("site@laptop");
     expect((await st!.request("session.remove", { to: "site@laptop" })).ok).toBe(true);
-    await until(() => st!.journal().filter((l) => l.msg === "point" && l.level === "info").length >= 1, "точка убранной");
+    await until(() => st!.journal().filter((l) => l.msg === "point" && l.level === "info").length === 2, "точка убранной");
     expect(state.puts.at(-1).files.map((f: { path: string }) => f.path.replace(/^.*(\..*)$/, "$1"))).toEqual([".jsonl", ".json"]);
   });
 });
@@ -143,26 +146,21 @@ describe("числа Host для наблюдения", () => {
     const { s, proc } = await st.open("site");
     await st.open("docs");
     for (const ms of [100, 200, 300, 400, 2000]) st.kernel.meter.time("provider", ms);
-    // замеров записи хранилища заведомо больше настоящих записей базы стенда за окно: p50 и p95 окна — их значение
-    for (let i = 0; i < 1000; i++) st.kernel.meter.time("store.write", 1e6);
     st.kernel.meter.count("provider.failed");
     proc.exit(1, "упал");
     await until(() => st!.holders.spawns.length === 3 && s.state === "idle", "resume");
     // такт — по часам машины: окно закрывается, когда его срок двигает тест
     st.clock.advance(40);
     const m = await until(() => sent.find((x) => x.crashes === 1), "окно со сбоем");
-    expect(m).toMatchObject({ build: 1, crashes: 1, resumes: 1, queue: 0 });
+    expect(m).toMatchObject({ crashes: 1, resumes: 1, queue: 0 });
     expect(Object.values(m.sessions).reduce((a, b) => a + b, 0)).toBe(2);
     const timed = await until(() => sent.find((x) => x.provider.n > 0), "окно с замерами");
     expect(timed.provider).toEqual({ n: 5, p50: 300, p95: 2000, failed: 1, retries: 0 });
-    expect(timed.store).toMatchObject({ p50: 1e6, p95: 1e6 });
-    expect(timed.store!.n).toBeGreaterThanOrEqual(1000);
     // следующее окно — без прежних сбоев и замеров
     const n = sent.length;
     st.clock.advance(80);
     const next = await until(() => sent[n + 1], "следующее окно");
     expect(next).toMatchObject({ crashes: 0, resumes: 0, provider: { n: 0, p50: 0, p95: 0, failed: 0 }, sessions: { idle: 2 } });
-    expect(next.store!.p95).toBeLessThan(1e6);
   });
 
   it("служба не ответила — строка журнала, Host работает дальше", async () => {

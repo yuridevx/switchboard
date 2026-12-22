@@ -23,6 +23,8 @@ export type View = { text: string; records: number; of: number; gist: boolean; u
 const headOf = (what: string) => `Это твой разговор до этого места: ${what}. Ты его продолжаешь; сделанное в нём сделано. Ответа он не ждёт.`;
 /** Заголовок вида у вернувшейся модели: своё она помнит, а здесь — только то, что было без неё. */
 export const VIEW_BACK = "Пока тебя не было, разговор вела другая модель. Вот что было с места, где ты остановилась; сделанное в нём сделано.";
+/** Заголовок вида у той же модели, чья память короче разговора: компьютер погиб после снимка. */
+export const VIEW_LAG = "Твоя память кончается раньше, чем этот разговор. Вот что в нём было дальше: слова людей, твои ответы, твои вызовы и их итоги; сделанное в нём сделано.";
 export const VIEW_HEAD = headOf("слова людей, твои ответы, твои вызовы и их итоги"), VIEW_BRIEF = headOf("суть, которую записала прежняя модель, и последний ход");
 /** Конец: без границы модель принимала новое сообщение, похожее на реплики вида, за его продолжение и не отвечала на него
  *  (живой флот 3 дек.: после перевода обратно ответили на новое 7 раз из 9). */
@@ -81,15 +83,16 @@ function briefOf(records: TalkRecord[], turns: Turn[]): { text: string; at: numb
 }
 
 /** Вид разговора: свежая сводка, последний ход и всё, что после сводки; сводки нет — весь разговор. Не вошло в room знаков — начало (первое
- *  входящее и ответ на него), строка о пропущенном и конец. has — есть ли файл по пути от папки сессии; back — вид тому, кто свою часть
- *  разговора помнит: ответы в нём не его. */
-export function transcript(records: TalkRecord[], room = ROOM, has: (path: string) => boolean = () => true, back = false): View {
+ *  входящее и ответ на него), строка о пропущенном и конец. has — есть ли файл по пути от папки сессии; back — харнес того, кто свою
+ *  часть разговора помнит: ответы другого харнеса в нём не его. */
+export function transcript(records: TalkRecord[], room = ROOM, has: (path: string) => boolean = () => true, back?: string): View {
   const turns = turnsOf(records), brief = briefOf(records, turns);
+  const alien = (r: TalkRecord) => back !== undefined && r.kind === "out" && r.harness !== back;
   const asked = new Set(turns.filter((t) => t.gist).flatMap((t) => records.slice(t.from, t.to)));
   const last = turns.findLast((t) => !t.gist && t.answered);
   const start = brief ? Math.min(brief.at, last?.from ?? brief.at) : 0;
   const items = records.flatMap((r, i) => {
-    const text = asked.has(r) ? "" : lineOf(r, has, back ? "другая модель" : "ты");
+    const text = asked.has(r) ? "" : lineOf(r, has, alien(r) ? "другая модель" : "ты");
     return text ? [{ r, text, i, in: i >= start }] : [];
   });
   const body = items.filter((x) => x.in), of = items.length;
@@ -98,7 +101,7 @@ export function transcript(records: TalkRecord[], room = ROOM, has: (path: strin
   const left = body.length < of ? (body[0]?.r ?? records.at(-1)!) : undefined;
   // сводка длиннее половины места уступает другую половину последнему ходу: без него новая модель не знает, на чём остановились
   const told = brief && brief.text.length > room / 2 ? `${brief.text.slice(0, room / 2)}… [сводка обрезана, всего ${brief.text.length} знаков]` : brief?.text;
-  const top = [back ? VIEW_BACK : brief ? VIEW_BRIEF : VIEW_HEAD, "", ...(brief ? [...(left ? [`[это суть; ${address(left)}]`] : []), told!, ""] : [])];
+  const top = [back !== undefined ? (records.some(alien) ? VIEW_BACK : VIEW_LAG) : brief ? VIEW_BRIEF : VIEW_HEAD, "", ...(brief ? [...(left ? [`[это суть; ${address(left)}]`] : []), told!, ""] : [])];
   const view = (lines: string[], count: number): View => ({ text: [...top, ...lines, "", VIEW_TAIL].join("\n"), records: count, ...past });
   const size = (lines: string[]) => lines.reduce((n, l) => n + l.length + 1, 0);
   const space = room - size(top) - size(["", VIEW_TAIL]);

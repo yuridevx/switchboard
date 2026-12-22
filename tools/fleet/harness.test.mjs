@@ -117,7 +117,7 @@ function fleet({ mode = "instant", refuse = {}, asks = false, journal = [], tmpd
 function stand(o = {}) {
   const f = fleet(o), clock = new FakeClock(), out = [], lines = [];
   const cases = [];
-  const t = kit({ title: "эталон", slug: "et", transport: f.transport, clock, tag: "abc123", machine: "m1", seat: { key: "box", model: "box-1" }, budgetMs: 5000, out: (l) => out.push(l), journal: (l) => lines.push(l), leave: (c) => cases.push(c), ...o.kit });
+  const t = kit({ title: "эталон", slug: "et", transport: f.transport, clock, tag: "abc123", machine: "m1", seat: { key: "box", model: "box-1" }, budgetMs: 5000, outer: o.outer, out: (l) => out.push(l), journal: (l) => lines.push(l), leave: (c) => cases.push(c), ...o.kit });
   /** Довести прогон до конца: часы идут по секунде, пока прогон не кончился; ms — сколько времени дать. */
   const finish = async (running, ms = 0) => {
     let done = false, code;
@@ -284,10 +284,10 @@ test("общее — только по объявлению: тихая пров
 test("проверка не запустилась: до первого шага нет нужного — красный с названием недостающего, код 1; отказ флота — словом", async () => {
   const s = stand();
   const code = await s.finish(s.t.run(async () => {
-    throw new Failed("на машине m1 нет сведённого кусочка с памятью");
+    throw new Failed("на машине m1 нет сведённой памяти проекта");
   }));
   assert.equal(code, 1);
-  assert.deepEqual(s.out, ["✗ проверка не запустилась · утверждение · на машине m1 нет сведённого кусочка с памятью"]);
+  assert.deepEqual(s.out, ["✗ проверка не запустилась · утверждение · на машине m1 нет сведённой памяти проекта"]);
   const refused = stand();
   await refused.finish(refused.t.run((t) => t.must("keys.models", { name: "нет" })));
   assert.deepEqual(refused.out, ["✗ проверка не запустилась · причина не установлена · keys.models: unknown_type keys.models"]);
@@ -618,6 +618,45 @@ test("слово причины «окружение» — провайдер п
     ["catalog_failed", "каталог chatgpt: в файле репо OpenAI нет списка моделей"],
     ["timeout", "каталог chatgpt: службы не ответили за 10 с"],
   ]) assert.equal(await cause(word, why), "причина не установлена", why);
+});
+
+// чьё: факт 22 дек. 2026 — прогон 51184134372: сервер истории ответил 502, а шаг вышел «причина не установлена»; правило подтвердила code-dev
+test("слово причины «окружение» — история флота не ответила; запрос, который её сервер отверг, и неподключённая база — нет", async () => {
+  const cause = async (why) => {
+    const s = stand({ mode: "never", journal: [] });
+    await s.finish(s.t.run(async (t) => {
+      await t.session({ name: "eng" });
+      await t.step("размышление", () => { throw new Refused("session.history", "analytics_unavailable", why); });
+    }), 5000);
+    return s.lines.at(-1).cause;
+  };
+  assert.equal(await cause("ClickHouse ответил 502: error code: 502"), "окружение (история: ClickHouse ответил 502)");
+  assert.equal(await cause("The operation was aborted due to timeout"), "окружение (история: ClickHouse не ответил)");
+  for (const why of ["ClickHouse ответил 400: Code: 62. DB::Exception: Syntax error", "ClickHouse ответил 500: Code: 47. DB::Exception: Unknown identifier", "аналитика не подключена"]) assert.equal(await cause(why), "причина не установлена", why);
+});
+
+// чьё: решение хозяйки проверок и code-dev 22 дек. 2026 — «провайдер» только по его отказу в журнале: сломанный переводчик обязан быть красным
+test("строка о чужом провайдере (outer): его отказ и пропажа модели — «окружение»; негодный запрос и упавшее утверждение — красные", async () => {
+  const cs = "eng-abc123@m1", call = (status, by) => ({ t: 0, part: "proxy", level: "warn", msg: "call", callsign: cs, status, ...by });
+  const cause = async (outer, journal, fn = (x) => x.turn("пиши")) => {
+    const s = stand({ mode: "never", journal, outer });
+    await s.finish(s.t.run(async (t) => {
+      const x = await t.session({ name: "eng" });
+      await t.step("смена", () => fn(x));
+    }), 5000);
+    return s.lines.at(-1).cause;
+  };
+  const key = { key: "orcarouter" }, gone = () => { throw new Refused("session.update", "no_model", "у провайдера orcarouter нет модели deepseek/x-free; похожие: deepseek/y"); };
+  assert.equal(await cause(true, [call(429, key), call(503, key)]), "окружение (провайдер: 429, 503)");
+  assert.equal(await cause(true, [], gone), "окружение (каталог: модель deepseek/x-free исчезла из каталога orcarouter)");
+  // запрос негоден — его собрал наш переводчик
+  assert.equal(await cause(true, [call(400, key)]), "провайдер (400)");
+  assert.equal(await cause(true, [call(429, key)], () => { throw new Failed("команда хода не вернула «22»"); }), "утверждение");
+  // лимит аккаунта Claude ведёт выбор аккаунта и здесь
+  assert.equal(await cause(true, [call(429, { account: "claude/a" })]), "причина не установлена");
+  // остальным строкам пропавшая модель и отказ ключа — красные
+  assert.equal(await cause(false, [], gone), "причина не установлена");
+  assert.equal(await cause(false, [call(429, key)]), "провайдер (429)");
 });
 
 // чьё: дизайн «Правило живых проверок», правило 2; факт 4 дек. — «база сайта одна»: после отказа not_owner настоящая модель задала вопрос

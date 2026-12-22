@@ -86,6 +86,18 @@ type scripts struct {
 	closed bool   // Keeper остановлен: новых запусков нет
 }
 
+// running — сколько скриптов идёт сейчас.
+func (sh *scripts) running() (n int64) {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	for _, s := range sh.runs {
+		if s.ended == 0 {
+			n++
+		}
+	}
+	return n
+}
+
 // shellCall — запрос скриптов: ответ либо слово отказа с причиной.
 func (k *Keeper) shellCall(typ, from string, b []byte) (result any, word, why string) {
 	if typ == "shell.info" {

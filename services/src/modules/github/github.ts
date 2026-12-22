@@ -1,9 +1,9 @@
-// GitHub: приложение флота и токен на один репозиторий на час — для кусочков профилей. Ключ приложения — только в записях модуля; токенов модуль не хранит:
+// GitHub: приложение флота и токен на один репозиторий на час — для определений и памяти проектов. Ключ приложения — только в записях модуля; токенов модуль не хранит:
 // токен чтения живёт в памяти экземпляра Worker до своего срока, в записи и хранилище не идёт.
 // Приложение подписано на события своих репозиториев: секрет подписи лежит здесь же, подпись сверяет и событие разбирает этот модуль —
 // второго владельца секретов и формата GitHub нет.
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
-import { CALL_MS, changedWhat, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
+import { CALL_MS, machineOf, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 
@@ -12,10 +12,18 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS app (one INTEGER PRIMARY KEY CHECK (one = 1), id INTEGER, slug TEXT, owner TEXT, pem TEXT, at INTEGER, by TEXT)",
   // секрет подписи событий приложения: его называет GitHub при создании приложения
   "CREATE TABLE IF NOT EXISTS hook (one INTEGER PRIMARY KEY CHECK (one = 1), secret TEXT NOT NULL)",
-  // репозитории профилей флота: список одной записью
+  // репозитории флота: список одной записью
   "CREATE TABLE IF NOT EXISTS repos (one INTEGER PRIMARY KEY CHECK (one = 1), list TEXT NOT NULL)",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
+
+/** Репозитории сверх списка флота, открытые одной машине: их называет хозяин заказа компьютеров и записывает себя при загрузке. */
+type Extra = (env: Env, fleet: string, machine: string) => Promise<string[]>;
+let extra: Extra | undefined;
+export function onRepos(run: Extra): void {
+  if (extra) throw new Error("GitHub: у репозиториев машины второй хозяин");
+  extra = run;
+}
 
 type App = { id: number; slug: string; owner: string; pem: string };
 /** Чем модуль ходит в сеть и в свои записи: запрос человека (Ctx) или срок часов — у обоих окружение, флот и сеть. */
@@ -179,7 +187,7 @@ export async function prOutcome(ctx: Net, repo: string, n: number): Promise<"mer
   return pr.merged ? "merged" : pr.state === "closed" ? "closed" : null;
 }
 
-/** Репозитории профилей флота — соседнему модулю служб. Не заданы — пустой список. */
+/** Репозитории флота — соседнему модулю служб. Не заданы — пустой список. */
 export async function fleetRepos(env: Env, fleet: string): Promise<string[]> {
   const r = await db(env, fleet).first<{ list: string }>("SELECT list FROM repos WHERE one = 1");
   return r ? (JSON.parse(r.list) as string[]) : [];
@@ -192,10 +200,10 @@ export const github: Module = {
       return { repos: await fleetRepos(ctx.env, ctx.fleet) };
     }),
 
-    /** Запись заменяет список целиком; машины и страницы узнают кадром «изменилось». */
+    /** Запись заменяет список целиком; страницы узнают кадром «изменилось». */
     handle(reposSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO repos (one, list) VALUES (1, ?)", JSON.stringify(i.repos));
-      await changed(ctx, NAME, changedWhat("repos"));
+      await changed(ctx, NAME);
       return {};
     }),
 
@@ -208,8 +216,7 @@ export const github: Module = {
         const { token } = await issue(ctx, id, auth, { permissions: { metadata: "read" } });
         repos.push(...(await pages(ctx, "/installation/repositories", `token ${token}`, (p: { repositories: { full_name: string }[] }) => p.repositories.map((r) => r.full_name))));
       }
-      const events = !!(await db(ctx.env, ctx.fleet).first("SELECT one FROM hook WHERE one = 1"));
-      return { installed: true, name: app.slug, url: installUrl(app.slug), repos: repos.sort(), events };
+      return { installed: true, name: app.slug, url: installUrl(app.slug), repos: repos.sort() };
     }),
 
     /** Без code — форма создания приложения для браузера; с code из возврата GitHub — приложение с ключом.
@@ -242,8 +249,9 @@ export const github: Module = {
       if (!REPO.test(i.repo)) throw new Refusal("bad_input", "repo — не вида владелец/имя");
       const app = await readApp(ctx);
       if (!app) throw new Refusal("no_app", "приложения ещё нет: github.setup не делали");
-      // токен — только репозиторию из списка флота: допуск приложения GitHub к репозиторию сам его флоту не открывает
-      if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo)) throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Флот → Профили)`);
+      // токен — только репозиторию из списка флота, а заказанному компьютеру — ещё из его заказа: допуск приложения GitHub к репозиторию сам его флоту не открывает
+      if (!(await fleetRepos(ctx.env, ctx.fleet)).includes(i.repo) && !(await extra?.(ctx.env, ctx.fleet, machineOf(ctx.who.addr)!))?.includes(i.repo))
+        throw new Refusal("forbidden", `репозитория ${i.repo} нет в списке репозиториев флота (Настройки → GitHub) и в заказе этого компьютера`);
       const auth = jwt(app);
       const found = await api(ctx, "GET", `/repos/${i.repo}/installation`, auth);
       if (found.status === 404) throw new Refusal("not_installed", `приложение не допущено к ${i.repo}: ${installUrl(app.slug)}`);

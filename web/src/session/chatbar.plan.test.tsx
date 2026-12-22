@@ -89,6 +89,24 @@ describe("эталоны страницы «Низ разговора»", () => 
     expect(mock.state.sessions["docs@laptop"]).toBeTruthy();
   });
 
+  // чьё: сверка функций 23 дек. 2026 — остановка и запуск на машине под тестами, а просьбу кнопки не держало ничего; тикет pmx6r0757-w752
+  it("«Остановить» и «Запустить» под лентой: нажатие — одна просьба своей сессии, кнопка меняется по её состоянию; запуск есть и в шапке", async () => {
+    page(<Conversation callsign="docs@laptop" />, "/work/docs@laptop");
+    const row = within(await screen.findByRole("group", { name: "Действия" })), spy = vi.spyOn(apiModule.api, "call");
+    const asked = () => spy.mock.calls.map(([d, i]) => [d.name, i]).filter(([name]) => /^session\.(stop|start|call|remove)$/.test(name as string));
+    expect(row.queryByRole("button", { name: "Запустить сессию" })).toBeNull();
+    fireEvent.click(row.getByRole("button", { name: "Остановить сессию" }));
+    const start = await row.findByRole("button", { name: "Запустить сессию" });
+    expect(asked()).toEqual([["session.stop", { to: "docs@laptop" }]]);
+    expect(row.queryByRole("button", { name: "Остановить сессию" })).toBeNull();
+    fireEvent.click(start);
+    fireEvent.click(await row.findByRole("button", { name: "Остановить сессию" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Запустить" }));
+    await row.findByRole("button", { name: "Остановить сессию" });
+    expect(asked().map(([name]) => name)).toEqual(["session.stop", "session.start", "session.stop", "session.start"]);
+    expect(asked().every(([, input]) => JSON.stringify(input) === '{"to":"docs@laptop"}')).toBe(true);
+  });
+
   it("6 · сессия свободна — кнопка отправки одна, молнии и «Прервать ход» нет", async () => {
     // чьё: код
     expect(mock.state.sessions["docs@laptop"].state).toBe("idle");
@@ -101,7 +119,7 @@ describe("эталоны страницы «Низ разговора»", () => 
     expect(sent(spy)[0]).toEqual({ to: "docs@laptop", text: "Допиши раздел" });
   });
 
-  it("ряд под полем ввода — значки: режим, модель, усилие, кусочки, контекст и час кэша; настройки «Поля под вводом» нет; на телефоне значения меняются здесь же", async () => {
+  it("ряд под полем ввода — значки: режим, модель, усилие, контекст и час кэша; настройки «Поля под вводом» нет; на телефоне значения меняются здесь же", async () => {
     // чьё: слово пользователя — «очень сжато, много текста перекрывает друг друга»; значение словом — в подсказке
     page(<Conversation callsign="site@laptop" />, "/work/site@laptop");
     const row = await screen.findByRole("group", { name: "Документ сессии" });
@@ -110,7 +128,6 @@ describe("эталоны страницы «Низ разговора»", () => 
     // кнопка «Усилие» встаёт, когда пришёл каталог модели: ступенек — сколько уровней у неё
     expect((await within(row).findByRole("button", { name: "Усилие" })).getAttribute("title")).toMatch(/^Усилие: /);
     expect(within(row).getByRole("button", { name: "Усилие" }).querySelectorAll("svg.effort rect")).toHaveLength(5);
-    expect(within(row).getByRole("button", { name: "Кусочки" }).getAttribute("title")).toMatch(/^Кусочки: /);
     await waitFor(() => expect(within(row).getByLabelText("Модель").textContent).toContain("Fable 5.2"));
     expect(await within(row).findByRole("button", { name: /^Контекст \d+% · сжать$/ })).toBeTruthy();
     expect(row.querySelector("[data-cache]")).not.toBeNull();

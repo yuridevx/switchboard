@@ -5,7 +5,8 @@
 //   SB2_ONLY="смена модели" node tools/box/box.mjs node tools/fleet/live.mjs box cli m1 m2
 // Новая функция добавляет свою проверку строкой в list.mjs — и та идёт на каждом слиянии в коробке.
 // Проверки идут одновременно, у каждой свои пробные сессии: сначала дорожка «одна» по одной, потом тихие разом рядом с очередью шумных.
-// Модель сессий проверок — SB2_KEY и SB2_MODEL; пары «ключ/модель» для смены модели — SB2_SWITCH через пробел.
+// Модель сессий проверок — SB2_KEY и SB2_MODEL; пары «ключ/модель» для смены модели — SB2_SWITCH через пробел;
+// «ключ/модель» чужого провайдера — SB2_FOREIGN.
 // Выход 0 — красных нет. Проверку, которой на тестовом флоте не дали годного аккаунта или каталога моделей, список зовёт «не проверена» (verdict, steps.mjs): прогон она
 // не красит, её название и причина — в итоге и предупреждением прогона CI; перед советом о проде такие строки запускаются снова.
 import { spawn } from "node:child_process";
@@ -17,7 +18,7 @@ import { httpTransport, newId } from "@sb/protocol";
 import { fleetEnv, pass } from "../dev.mjs";
 import { lacks, LIVE_PROJECT, LIVE_PROJECT_OTHER, local, MACHINES, newTag } from "./harness.mjs";
 import { FOLDER, PROJECT as DOCS } from "../box/docs.mjs";
-import { ALONE, BOX, FLEET, HEAVY, NOISY, PROD, QUIET, rows, select } from "./list.mjs";
+import { ALONE, BOX, FLEET, HEAVY, NOISY, PROD, QUIET, rows, select, skipped } from "./list.mjs";
 import { watchLoad } from "./load.mjs";
 import { trails } from "./trace.mjs";
 import { appendSteps, causes, missing, PASSED, readSteps, RED, sealed, stamp, UNPROVEN, verdict } from "./steps.mjs";
@@ -47,8 +48,11 @@ const [shard, shards] = (process.env.SB2_SHARD ?? "1/1").split("/").map(Number);
 const pairs = (process.env.SB2_SWITCH ?? "").split(" ").filter(Boolean);
 // install — служба ОС ставится на этом компьютере: только раннер CI (SB2_INSTALL=1)
 const lacking = (what) => (what === "install" ? process.env.SB2_INSTALL !== "1" : lacks(what));
-const LIST = select(rows({ fleet, device, machine, second, pairs, bigMb: process.env.SB2_BIG_MB }), { place, shard, shards, only, lacks: lacking, all: process.env.SB2_ALL === "1" });
-if (only && !LIST.length) throw new Error(`в списке нет проверки «${only}» — или у этого флота нет того, что ей нужно`);
+const ALL = rows({ fleet, device, machine, second, pairs, foreign: process.env.SB2_FOREIGN, bigMb: process.env.SB2_BIG_MB }), AT = { place, only, lacks: lacking, all: process.env.SB2_ALL === "1" };
+const LIST = select(ALL, { ...AT, shard, shards });
+// чего нет у самого компьютера, называет одна доля — первая; на Windows контейнеров места не бывает вовсе
+const absent = shard === 1 && process.platform === "linux" ? skipped(ALL, AT) : [];
+if (only && !LIST.length && !absent.length) throw new Error(`в списке нет проверки «${only}» — или у этого флота нет того, что ей нужно`);
 
 // журнал шагов: строка общей формы на каждый шаг — в файл SB2_STEPS; работа CI сохраняет его при прогоне, читает tools/test/history.mjs
 const STEPS = process.env.SB2_STEPS;
@@ -59,8 +63,9 @@ const table = [];
 let failed = 0, okAll = 0, badAll = 0;
 const fell = []; // метки красных проверок: по ним собираются следы
 const reds = []; // шаги красных проверок: счёт по словам причины — в итог
-const unproven = []; // непроверенные проверки: название и причина
+const unproven = [...absent]; // непроверенные проверки: название и причина
 const MARK = { [PASSED]: "✓", [UNPROVEN]: "○", [RED]: "✗" };
+for (const x of absent) table.push(`| ${MARK[UNPROVEN]} | ${x.title} | — | — | ${x.cause} |`);
 /** Проверка от запуска до своего блока в журнале: блок печатается целиком, когда она кончилась. */
 async function check([title, file, args, env, , laneOf]) {
   // название, дорожку, метку и файл для шагов проверке называет список: проверка на входе check (harness.mjs) отдаёт шаги строками журнала
@@ -110,8 +115,8 @@ async function check([title, file, args, env, , laneOf]) {
     await must("keys.route", { project, all: true });
   }
   // проект docs — та же общая запись: папка его памяти и применённое определение мастерской. Их читают проверки памяти
-  // проекта, точки хода и действия над разговором сьюта движка; ставит и применяет запуск списка, сами проверки — нет
-  if (LIST.some((c) => /^live-memory-/.test(c[1]) || ["acts", "points"].includes(c[3]?.SB2_PART))) {
+  // проекта, поручения, точки хода и действия над разговором сьюта движка; ставит и применяет запуск списка, сами проверки — нет
+  if (LIST.some((c) => /^live-(memory-|errand)/.test(c[1]) || ["acts", "points"].includes(c[3]?.SB2_PART))) {
     const repo = (await must("repos.get")).repos[0];
     if (repo) {
       await must("project.set", { project: DOCS, repo: `${repo}/${FOLDER}` });
@@ -127,7 +132,7 @@ const crowd = (name) => Promise.all(lane(name).map(check));
 await Promise.all([crowd(QUIET).then(() => crowd(HEAVY)), inTurn(lane(NOISY))]);
 
 const tight = load();
-const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length - failed - unproven.length} из ${LIST.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
+const total = `живых шагов ${okAll} из ${okAll + badAll} · проверок ${LIST.length + absent.length - failed - unproven.length} из ${LIST.length + absent.length} · ${((Date.now() - t00) / 60_000).toFixed(1)} мин`;
 // красные — по словам причины обвязки: сколько от провайдера, сколько упавших утверждений, сколько без установленной причины
 const why = reds.length ? `красных шагов ${reds.length}: ${causes(reds)}` : "";
 const missed = missing(unproven);

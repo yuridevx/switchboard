@@ -96,9 +96,9 @@ describe("вход служб", () => {
   it("обработчик бросил ошибку — module_failed; следующий запрос модуля обслужен", async () => {
     const s = stand();
     s.state.broadcastFails = true;
-    expect(await s.ask("repos.set", { repos: ["team/roles"] })).toMatchObject({ ok: false, error: "module_failed" });
+    expect(await s.ask("rewrite.set", { rules: [] })).toMatchObject({ ok: false, error: "module_failed" });
     s.state.broadcastFails = false;
-    expect(await s.ask("repos.get")).toMatchObject({ ok: true });
+    expect(await s.ask("rewrite.get")).toMatchObject({ ok: true });
   });
 
   it("строка наблюдения — только об отказе, со словом и отрезками; удачный запрос и сами запросы наблюдения не пишутся", async () => {
@@ -166,7 +166,7 @@ describe("вход: только владелец машины", () => {
     const no = { ok: false, error: "scripts_only", why: "машина server — для скриптов: сессий не держит" };
     expect(await s.ask("session.open", { to: "@server", spec: { name: "site", cwd: "~/p" } }, "kyura1")).toMatchObject(no);
     expect(await s.ask("message", { to: "site@server", text: "привет" }, "kyura1")).toMatchObject(no);
-    expect(await s.ask("profile.list", { to: "@server" }, "kyura1")).toMatchObject(no);
+    expect(await s.ask("machine.dirs", { to: "@server" }, "kyura1")).toMatchObject(no);
     expect(s.seen.delivered).toHaveLength(0);
     expect((await s.ask("session.open", { to: "@laptop", spec: { name: "site", cwd: "~/p" } }, "kyura1")).ok).toBe(true);
     expect(s.seen.delivered.at(-1)).toMatchObject({ type: "session.open", to: "@laptop" });

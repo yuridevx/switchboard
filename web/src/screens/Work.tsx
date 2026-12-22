@@ -9,6 +9,7 @@ import { useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { ago } from "../lib/time.ts";
 import { confirmDanger, Lamp as LampOf, personWord, ROW_PARTS, SessionLine, useCall, useMyPrefs, usePins, useWide, type RowParts } from "../common.tsx";
+import { KEY } from "../shell/nav.ts";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
@@ -17,25 +18,18 @@ import { useSplit } from "../lib/Split.tsx";
 import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
 import { cellOf, holding, isShut, type Layout, layoutOf, type Pose, posed, toggled, within } from "../lib/worklist.ts";
 import { Conversation } from "../session/index.ts";
-import { groupOf, isMine, lampOf, machineOfCall, useFleet } from "../store/fleet.ts";
+import { groupOf, isMine, lampOf, useFleet, useOut } from "../store/fleet.ts";
 import { deedOf, humanOf, Stuck, Sum, useBoards } from "./WorkTop.tsx";
 
 /** Группа списка — проект или машина — со своей раскладкой. */
 type Block = Layout & { id: string; name: string; rows: SessionRow[]; shut: boolean };
-const blank = (): Filter => ({ id: "f" + Date.now().toString(36), name: "", who: "all", states: [], projects: [], machines: [], pieces: [] });
+const blank = (): Filter => ({ id: "f" + Date.now().toString(36), name: "", who: "all", states: [], projects: [], machines: [] });
 
 /** Свои фильтры: создать, править, порядок, удалить. Лежат в настройках человека и видны на всех его устройствах. */
 function Filters({ filters, save, onClose }: { filters: Filter[]; save: (next: Filter[]) => void; onClose: () => void }) {
   const machines = useFleet((f) => f.machines);
-  const sessions = useFleet((f) => f.sessions);
   const projects = useCall(peopleList, {});
   const [edit, setEdit] = useState<Filter | null>(null);
-  // кусочки — те, что стоят у сессий флота: чаще встречающиеся раньше
-  const pieces = useMemo(() => {
-    const n = new Map<string, number>();
-    for (const s of Object.values(sessions)) for (const p of s.spec.pieces ?? []) n.set(p, (n.get(p) ?? 0) + 1);
-    return [...n].sort((a, b) => b[1] - a[1]).map(([p]) => p);
-  }, [sessions]);
   if (edit) {
     const set = (p: Partial<Filter>) => setEdit({ ...edit, ...p });
     return (
@@ -47,7 +41,6 @@ function Filters({ filters, save, onClose }: { filters: Filter[]; save: (next: F
         </Chip.Group>
         <MultiSelect label="Проекты" searchable data={(projects.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={edit.projects ?? []} onChange={(v) => set({ projects: v })} clearable />
         <MultiSelect label="Машины" searchable data={Object.keys(machines)} value={edit.machines ?? []} onChange={(v) => set({ machines: v })} clearable />
-        <MultiSelect label="Кусочки" searchable data={pieces} value={edit.pieces ?? []} onChange={(v) => set({ pieces: v })} clearable />
         <Group>
           <Button disabled={!edit.name.trim()} onClick={() => { save(filters.some((f) => f.id === edit.id) ? filters.map((f) => (f.id === edit.id ? edit : f)) : [...filters, edit]); setEdit(null); }}>Сохранить</Button>
           <Button variant="default" onClick={() => setEdit(null)}>Назад</Button>
@@ -87,7 +80,7 @@ const Guides = ({ n }: { n: number }) => <>{Array.from({ length: Math.min(n, 4) 
 /** Лампы свёрнутого — проекта, папки или родителя: что в нём работает и ждёт человека. */
 const Lamps = ({ of }: { of: SessionRow[] }) => (of.length ? <span className="lamps">{of.map((s) => <Lamp key={s.callsign} s={s} />)}</span> : null);
 function Lamp({ s }: { s: SessionRow }) {
-  return <LampOf state={lampOf(s)} offline={useFleet((f) => f.machines[machineOfCall(s.callsign)]?.online === false)} />;
+  return <LampOf state={lampOf(s)} offline={useOut(s.callsign)} />;
 }
 
 /** Действия списка: один объект на всё его время — нынешнее берут при нажатии. */
@@ -148,7 +141,6 @@ const Line = memo(function Line({ s, group, depth: d, on, parts, selected, dragg
       )}
       <SessionLine s={s} depth={d} call={call} deed={deed} when={when} lamps={<>{lit && <Lamps of={lit} />}<Stuck project={s.spec.project ?? ""} stuck={stuck} /></>} parts={parts} why={why} selected={selected} onPick={() => on.open(c)} sub={<>
         {owner && <> <span className="chip">{owner}</span></>}
-        {(s.spec.pieces?.length ?? 0) > 1 && <> <span className="chip mono">{s.spec.pieces!.join(" + ")}</span></>}
       </>} />
       {pin && (
         <Tooltip label={pin === "on" ? "Открепить" : "Закрепить"}>
@@ -290,7 +282,7 @@ export function Work() {
     const next = flat[Math.max(0, Math.min(flat.length - 1, at + d))];
     if (next) open(next);
   };
-  useHotkeys([["j", () => move(1)], ["k", () => move(-1)], ["/", () => setFinding(true)]]);
+  useHotkeys([["j", () => move(1), KEY], ["k", () => move(-1), KEY], ["/", () => setFinding(true), KEY]]);
   // открытая сессия видна в списке: прокрутка к её строке
   const still = useRef(false);
   useEffect(() => {

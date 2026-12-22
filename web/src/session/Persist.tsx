@@ -4,19 +4,19 @@ import { sessionRest, sessionSheet, termMs, type InputOf, type SessionRow } from
 import { IconInfinity } from "@tabler/icons-react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "../api.ts";
-import { Failed } from "../common.tsx";
+import { Failed, wordOf } from "../common.tsx";
 import type { Tool } from "../chat/fold.ts";
 import { answer } from "../chat/tools.ts";
 import { useLocal } from "../lib/local.ts";
 import { ago, duration, kilo, resetWord } from "../lib/time.ts";
-import { phaseWord } from "../lib/work.ts";
+import { askWord } from "../lib/work.ts";
 import { phaseOf } from "../store/fleet.ts";
 import { patchDoc } from "./doc.ts";
 import { Md } from "./Md.tsx";
 
-/** Сроки режима, часы: без срока он не включается. */
-export const TERMS = [["8", "8 часов"], ["24", "сутки"], ["72", "трое суток"], ["168", "неделя"]] as const;
-export const termEnd = (hours: string): number => Date.now() + Number(hours) * 3_600_000;
+/** Сроки режима: без срока он не включается. */
+export const TERMS = [["8h", "8 часов"], ["24h", "сутки"], ["3d", "трое суток"], ["7d", "неделя"]] as const;
+export const termEnd = (term: string): number => Date.now() + termMs(term);
 
 /** Знак ∞ в ряду значений документа: чем рисуется и что делает выбор срока. */
 export function persistChip(s: SessionRow) {
@@ -31,18 +31,20 @@ export function persistChip(s: SessionRow) {
 /** Что делает непрерывная сессия. Вопрос человеку — раньше всего: до ответа работа стоит. Фраза «сейчас» — с возрастом: её пишет сама сессия, и она
  *  могла устареть. Фон идёт — она работает, а час отдыха стоит рядом. */
 function saying(s: SessionRow) {
-  if (s.ask) return `ждёт ответа: ${s.ask.text}`;
-  const word = phaseWord(s);
-  if (phaseOf(s) !== "works") return word ?? "прервана · ждёт сообщения";
-  return `${s.now ? `${s.now.text} · ${ago(s.now.at)}` : word ?? "работает"}${s.rest ? ` · отдых до ${resetWord(s.rest.until)}` : ""}`;
+  if (s.ask) return askWord(s.ask, "ждёт ответа: ");
+  const phase = phaseOf(s);
+  // свободна и не отдыхает — её прервали: сама она не продолжит
+  if (!phase && s.state === "idle" && !s.compacting) return "прервана · ждёт сообщения";
+  if (phase !== "works" || s.compacting) return wordOf(s);
+  return `${s.now ? `${s.now.text} · ${ago(s.now.at)}` : wordOf(s)}${s.rest ? ` · отдых до ${resetWord(s.rest.until)}` : ""}`;
 }
 
 /** Строка над вводом: что сессия делает либо до какого часа отдыхает и сколько ушло. Нажатие раскрывает сводку — ту же, с которой работает сама сессия. */
 export function Persisting({ s }: { s: SessionRow }) {
   const [open, setOpen] = useLocal("persist.open", false);
   const on = !!s.spec.persist;
-  // своего кадра у сводки нет: сессия правит её в ходе — перечитывается, когда ход кончился или сменился отдых
-  const sheet = useQuery({ queryKey: [sessionSheet.name, { to: s.callsign }, s.last, s.rest?.until], queryFn: () => api.call(sessionSheet, { to: s.callsign }), enabled: on && open, retry: false, placeholderData: keepPreviousData });
+  // своего кадра у сводки нет: сессия правит её в ходе — перечитывается, когда ход кончился
+  const sheet = useQuery({ queryKey: [sessionSheet.name, { to: s.callsign }, s.last], queryFn: () => api.call(sessionSheet, { to: s.callsign }), enabled: on && open, retry: false, placeholderData: keepPreviousData });
   if (!on) return null;
   const doing = saying(s);
   return (

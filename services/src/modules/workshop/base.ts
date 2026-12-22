@@ -1,12 +1,13 @@
-// Основа «Мастерской»: записи проекта, его определение, картина флота и то, что читают и побудка (wake.ts), и доски (workshop.ts), —
+// Основа «Мастерской»: записи проекта, его определение, картина флота и то, что читают и побудка (wake.ts), и действия с тикетом (action.ts), —
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { CALL_MS, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
-import { changed, type Env, type Outside } from "../../env.ts";
-import { projects } from "../../project.ts";
+import { actingDef, CALL_MS, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
+import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
+import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
+import { ensure, set } from "../clock/contract.ts";
 import type { Errand } from "./errands.ts";
 
 export const NAME = "workshop";
@@ -109,12 +110,12 @@ export async function saved(env: Env, fleet: string, project: string): Promise<{
   const at = parsed.error.issues[0]!;
   throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project}`);
 }
-/** Встроенное определение — у проекта, который своего не применил: одна доска, хозяин — человек; ролей, чисел, проверок и доски событий нет.
- *  Доска зовётся, как доска человека в определениях: вопрос человеку кладут туда же, а своё определение с такой доской примет её тикеты. */
-const builtIn = (project: string): WorkshopDef => WorkshopDef.parse({ project, boards: { [HUMAN]: { title: "Задачи", about: "Работа проекта", owner: HUMAN } } });
-/** Действующее определение проекта — и соседу по службам: применённое либо встроенное (row нет). Что применено и откуда, говорит только saved:
- *  её спрашивают чтение определения и применение. */
-export const applied = async (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row?: Applied }> => (await saved(env, fleet, project)) ?? { def: builtIn(project) };
+/** Действующее определение проекта — и соседу по службам; row — применённое, его нет у проекта без своего. Что применено и откуда, говорит только
+ *  saved: её спрашивают чтение определения и применение. */
+export const applied = async (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row?: Applied }> => {
+  const own = await saved(env, fleet, project);
+  return { ...own, def: actingDef(project, own?.def) };
+};
 /** Определение для работы, которую никто не ждёт с ответом (срок часов, событие снаружи): прежняя форма — строка журнала lost, а не отказ. */
 export const quietly = (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) => applied(env, fleet, project).catch((e: unknown) => {
   if (!(e instanceof Refusal)) throw e;
@@ -155,25 +156,27 @@ export type Line = { text: string; sys: number; by?: string };
  *  (guard). term — новый срок, null — снять; сменились держатель, состояние или доска — прежний срок снят и так.
  *  errand — запись поручения, null — тикет стал обычным; ушёл из рук на доску или закрыт — записи нет и так. kind, text, data — её строка в истории флота; text не назван — слова её строк. */
 export type Edit = { kind: string; by: string; set?: Partial<Omit<Stored, "n" | "rev" | "moved">>; lines?: Line[]; term?: WsTerm | null; errand?: Errand | null; also?: (passed: Op) => Op[]; guard?: Op; text?: string; data?: Record<string, unknown> };
-/** Записи срока тикета n, если правка прошла: новый — заменяет прежний, null — снять. */
-const termed = (n: number, term: WsTerm | null, [passed, ...mark]: Op): Op => (term
-  ? [`INSERT INTO terms (n, at, text) SELECT ?, ?, ? WHERE ${passed} ON CONFLICT (n) DO UPDATE SET at = excluded.at, text = excluded.text`, n, term.at, term.or, ...mark]
-  : [`DELETE FROM terms WHERE n = ? AND ${passed}`, n, ...mark]);
-/** Запись поручения тикета n, если правка прошла. */
-const errandOp = (n: number, e: Errand | null, [passed, ...mark]: Op): Op => (e
-  ? [`INSERT INTO errands (n, asker, passes, told) SELECT ?, ?, ?, ? WHERE ${passed} ON CONFLICT (n) DO UPDATE SET asker = excluded.asker, passes = excluded.passes, told = excluded.told`, n, e.asker, e.passes, e.told ? 1 : 0, ...mark]
-  : [`DELETE FROM errands WHERE n = ? AND ${passed}`, n, ...mark]);
+/** Записи о тикете, которого называет условие which: строка хронологии; срок — новый заменяет прежний, null — снять; поручение — так же. Одни у
+ *  нового тикета и у правки прочитанного. */
+export const lineOp = (l: Line, by: string, now: number, [which, ...params]: Op): Op =>
+  [`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, ? FROM tickets WHERE ${which}`, now, l.by ?? by, l.text, l.sys, ...params];
+export const termOp = (term: WsTerm | null, [which, ...params]: Op): Op => (term
+  ? [`INSERT INTO terms (n, at, text) SELECT n, ?, ? FROM tickets WHERE ${which} ON CONFLICT (n) DO UPDATE SET at = excluded.at, text = excluded.text`, term.at, term.or, ...params]
+  : [`DELETE FROM terms WHERE n IN (SELECT n FROM tickets WHERE ${which})`, ...params]);
+export const errandOp = (e: Errand | null, [which, ...params]: Op): Op => (e
+  ? [`INSERT INTO errands (n, asker, passes, told) SELECT n, ?, ?, ? FROM tickets WHERE ${which} ON CONFLICT (n) DO UPDATE SET asker = excluded.asker, passes = excluded.passes, told = excluded.told`, e.asker, e.passes, e.told ? 1 : 0, ...params]
+  : [`DELETE FROM errands WHERE n IN (SELECT n FROM tickets WHERE ${which})`, ...params]);
 /** Записать правку прочитанного тикета — одна пачка, всё или ничего: проходит, только если тикет не менялся с чтения, — из двух
  *  одновременных проходит одна. Прошла — страницам «изменилось», в историю флота строка. Ответ — прошла ли. */
 export async function edit(p: Place, t: Pick<Stored, "n" | "board" | "state" | "holder" | "rev" | "urgent">, e: Edit): Promise<boolean> {
   const now = Date.now(), rev = newId("w"), set = { ...e.set, moved: now, rev }, lines = e.lines ?? [], guard = e.guard ?? [""];
-  const passed: Op = ["(SELECT rev FROM tickets WHERE n = ?) = ?", t.n, rev];
+  const passed: Op = ["(SELECT rev FROM tickets WHERE n = ?) = ?", t.n, rev], it: Op = ["n = ? AND rev = ?", t.n, rev];
   const [done] = await p.d.batch([
     [`UPDATE tickets SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE n = ? AND rev = ?${guard[0]} RETURNING n`, ...Object.values(set), t.n, t.rev, ...guard.slice(1)],
     ...(e.also?.(passed) ?? []),
-    ...(e.term !== undefined || ["holder", "state", "board"].some((k) => k in set) ? [termed(t.n, e.term ?? null, passed)] : []),
-    ...(e.errand !== undefined || (e.set?.state && e.set.state !== "taken") ? [errandOp(t.n, e.errand ?? null, passed)] : []),
-    ...lines.map((l): Op => [`INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, ? WHERE ${passed[0]}`, t.n, now, l.by ?? e.by, l.text, l.sys, ...passed.slice(1)]),
+    ...(e.term !== undefined || ["holder", "state", "board"].some((k) => k in set) ? [termOp(e.term ?? null, it)] : []),
+    ...(e.errand !== undefined || (e.set?.state && e.set.state !== "taken") ? [errandOp(e.errand ?? null, it)] : []),
+    ...lines.map((l) => lineOp(l, e.by, now, it)),
   ]);
   if (!done!.length) return false;
   const is = { ...t, ...e.set };
@@ -251,3 +254,22 @@ export async function waiting(d: Db, project: string, def: WorkshopDef, held: { 
     return [t.n, { waits, ...(term ? { term } : {}) }];
   }));
 }
+
+/** Проход мастерской проекта: сроки тикетов, чей час пришёл. Срок зовёт его ещё и в свой час — правилом на один раз. */
+export const STAND = "workshop.stand";
+const standTimer = (project: string, n?: number) => `${NAME}/${project}/stand${n === undefined ? "" : `/${n}`}`;
+const STAND_MS = 10 * 60_000;
+/** Мастерская проекта для соседа по службам: определение прочитано сейчас. */
+export const shopIn = async (env: Env, w: Outside, fleet: string, project: string, trace?: string): Promise<Shop> => shopOf(placeOf(env, w, fleet, project, trace), (await applied(env, fleet, project)).def);
+/** Доска есть в определении — её имя; нет — отказ со списком. */
+export const boardIn = ({ def }: Pick<Shop, "def">, name: string): string => {
+  if (!def.boards[name]) throw new Refusal("no_board", `доски ${name} нет; есть: ${Object.keys(def.boards).join(", ") || "досок нет"}`);
+  return name;
+};
+/** Записи проекта из запроса. */
+export const placeIn = (ctx: Ctx, project: string): Place => placeOf(ctx.env, outside(ctx), ctx.fleet, project, ctx.trace, (work) => ctx.after(work));
+export const shop = async (ctx: Ctx, named?: string): Promise<string> => (await projectFor(ctx, named)).id;
+/** Проход мастерской идёт раз в десять минут — с применения определения либо с первого нового тикета. */
+export const watched = (p: Place) => ensure(p.env, p.fleet, { id: standTimer(p.project), kind: STAND, every: STAND_MS, input: { project: p.project } });
+/** Срок тикета n зовёт проход в свой час; час сорвался — срок увидит ближайший. */
+export const onTime = (p: Place, n: number, at: number) => set(p.env, p.fleet, { id: standTimer(p.project, n), kind: STAND, at, input: { project: p.project } });

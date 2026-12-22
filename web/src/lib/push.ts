@@ -77,7 +77,7 @@ export async function subscriptionFor(pm: PushManager, key: string): Promise<Pus
 }
 
 /** Записать устройство у службы. */
-const record = (api: Api, sub: PushSubscription) => api.call(reachSubscribe, { kind: "webpush", ...subscriptionFields(sub), label: deviceLabel(navigator.userAgent) });
+const record = (api: Api, sub: PushSubscription) => api.call(reachSubscribe, { ...subscriptionFields(sub), label: deviceLabel(navigator.userAgent) });
 
 /** Подписки пушей этого устройства: записаны его пропуском. */
 export const myPushDevices = (devices: DeviceRow[], kid: string) => devices.filter((d) => d.kind === "webpush" && !!kid && d.kid === kid);

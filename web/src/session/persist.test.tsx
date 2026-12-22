@@ -80,7 +80,7 @@ describe("строка над вводом", () => {
     await waitFor(() => expect(bar()!.textContent).toContain(`до ${hour}`));
     expect(switching()).toBeNull();
     set(RESTS, { background: true, next: { key: "chatgpt", model: "gpt-6.3-astra" } });
-    await waitFor(() => expect(switching()!.textContent).toMatch(/astra.*после фоновых работ/i));
+    await waitFor(() => expect(switching()!.textContent).toMatch(/astra.*после фона/i));
     expect(bar()!.textContent).toContain(`идёт фоновая работа · отдых до ${hour}`);
     set(RESTS, { background: undefined, next: undefined });
     await waitFor(() => expect(switching()).toBeNull());
@@ -102,6 +102,16 @@ describe("строка над вводом", () => {
     unmount();
     open(CUT);
     await waitFor(() => expect(bar()!.textContent).toContain("прервана · ждёт сообщения"));
+  });
+  // чьё: слепой архитектор 22 дек. — слово о сессии одно на все места
+  it("останавливается и сжимает контекст — строка говорит то же, что шапка, а не «прервана»", async () => {
+    open(CUT);
+    await waitFor(() => expect(bar()).toBeTruthy());
+    const head = document.querySelector<HTMLElement>(".conv-head")!;
+    for (const [o, word] of [[{ state: "stopping" }, "останавливается"], [{ state: "busy", compacting: true }, "сжимает контекст"]] as const) {
+      set(CUT, o);
+      expect([bar()!.querySelector(".trunc")!.textContent, head.textContent.includes(word)]).toEqual([word, true]);
+    }
   });
   it("упёрлась в лимит — час сброса, а не отдых и не «прервана»: продолжит она с ним", async () => {
     open(RESTS);
@@ -134,6 +144,9 @@ describe("строка над вводом", () => {
     await waitFor(() => expect(bar()!.textContent).toContain("круг 12: три правила срока сводит к одному · 9 мин"));
     set(WORKS, { state: "waiting", ask: { id: "q", kind: "question", text: "Удалять ли старый разбор?", at: Date.now() } });
     expect(bar()!.textContent).toContain("ждёт ответа: Удалять ли старый разбор?");
+    // у плана текст — он сам целиком: строка говорит то же, что список
+    set(WORKS, { ask: { id: "p", kind: "plan", text: "## План\n\n1. Снести разбор", at: Date.now() } });
+    expect(bar()!.querySelector(".trunc")!.textContent).toBe("ждёт решения по плану");
   });
   it("условие отдыха названо рядом с часом", async () => {
     open(RESTS);
@@ -150,6 +163,10 @@ describe("строка над вводом", () => {
     expect(asked(sessionSheet)).toEqual([{ to: WORKS }]);
     set(WORKS, { last: row(WORKS).last! + 1 });
     await waitFor(() => expect(asked(sessionSheet)).toHaveLength(2));
+    // сменился отдых, а ход не кончался — файл тот же, машину не спрашивают
+    set(WORKS, { rest: { until: Date.now() + HOUR, text: "" } });
+    await act(async () => {});
+    expect(asked(sessionSheet)).toHaveLength(2);
     unmount();
     // раскрытое помнит устройство
     open(CUT);
@@ -167,8 +184,9 @@ it("лента: названный отдых — строкой «отдых 1 
 // чьё: слово хозяйки доски 22 дек. — отдыхающая не под складкой, но и не «работает»; отдых стоящего тикета не оправдывает («Не встаёт молча»)
 it("в списке «Работы» отдыхающая — свой вид после работающих, со словами отдыха; взятый тикет у неё стоит, как у всех", () => {
   const s = row(RESTS), me = "~me@x.y", ticket = { id: "t", board: "b", title: "t", state: "taken" as const, since: 1, moved: 1, holder: RESTS };
-  const hands = (waits?: string[]) => handsOf([{ name: "b", title: "", about: "", owner: "lead", closed: {}, tickets: [{ ...ticket, ...(waits ? { waits } : {}) }] }], { [RESTS]: s }).get(RESTS);
-  expect([cellOf(s, me), cellOf(s, me, hands(["x#1"])), cellOf(s, me, hands())]).toEqual(["rest", "rest", "stuck"]);
+  // стоит ли тикет, говорят службы
+  const hands = (o: object) => handsOf([{ name: "b", title: "", about: "", owner: "lead", closed: {}, tickets: [{ ...ticket, ...o }] }], { [RESTS]: s }).get(RESTS);
+  expect([cellOf(s, me), cellOf(s, me, hands({ waits: ["x#1"] })), cellOf(s, me, hands({ stands: 1 }))]).toEqual(["rest", "rest", "stuck"]);
   expect(CELLS.indexOf("rest")).toBe(CELLS.indexOf("run") + 1);
   expect(deedOf(s, me)).toBe(`отдыхает до ${till(s.rest!.until)} · держится ли правка`);
   // прерванная сама не продолжит — свободна

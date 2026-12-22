@@ -1,14 +1,14 @@
 // «Флот → Машины»: машины строками и приглашение новой машины с командой установки.
-import { buildsKeeper, invite, keeperState, type MachineKind, type MachineRow, type SessionRow } from "@sb/protocol";
+import { buildsKeeper, hireGet, type HireKeep, type HireOrder, invite, keeperState, type MachineKind, type MachineRow } from "@sb/protocol";
 import { Badge, Button, CopyButton, Group, SegmentedControl, Stack, Text } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useNavigate } from "react-router";
 import { act, fleetBase, sayError } from "../../api.ts";
 import { personWord, useCall } from "../../common.tsx";
 import { newPath } from "../../shell/NewSession.tsx";
-import { ago, nSessions } from "../../lib/time.ts";
-import { machineOfCall, useFleet } from "../../store/fleet.ts";
+import { ago, usd } from "../../lib/time.ts";
+import { isPlace, machineOfCall, notUp, useFleet } from "../../store/fleet.ts";
 import { NameInput, okName } from "../../lib/names.tsx";
 
 export const HOST_WORD: Record<string, string> = { running: "работает", stopped: "остановлен", failed: "сбой", updating: "обновляется" };
@@ -16,7 +16,7 @@ export const HOST_WORD: Record<string, string> = { running: "работает", 
 export type MachineOs = "windows" | "linux" | "darwin";
 const OS_FILE: Record<MachineOs, string> = { windows: "keeper-windows-amd64.exe", linux: "keeper-linux-amd64", darwin: "keeper-darwin-arm64" };
 /** Слово вида машины в строке списка и на её странице. */
-export const KIND_WORD: Record<MachineKind, string> = { scripts: "для скриптов" };
+export const KIND_WORD: Record<MachineKind, string> = { scripts: "для скриптов", hired: "заказанная" };
 
 /** Команда установки Keeper — служба ОС: приглашение уходит в stdin, не в аргументы; на Windows второй строкой stdin — пароль пользователя
  * службы, его спрашивает PowerShell; на macOS установка сама спросит пароль sudo. link — ссылка на файл Keeper сборки флота: тогда команда
@@ -29,17 +29,12 @@ export function installCommand(os: MachineOs, base: string, inviteText: string, 
     : `${get}chmod +x ${file} && echo '${inviteText}' | ./${file} install --base ${base}`;
 }
 
-/** «Пожар»: сколько сессий машины без связи поднимается на другой. */
-export function fireCount(m: Pick<MachineRow, "name" | "online">, sessions: SessionRow[]): number {
-  return m.online ? 0 : sessions.filter((s) => machineOfCall(s.callsign) === m.name).length;
-}
-
-
-function AddMachine({ onClose }: { onClose: () => void }) {
-  const [name, setName] = useState("");
+/** Приглашение машины с командой установки. again — машина уже во флоте, а компьютера больше нет: новый встаёт под её именем, того же вида: спрашивать о них нечего. */
+export function AddMachine({ again, onClose }: { again?: MachineRow; onClose: () => void }) {
+  const [name, setName] = useState(again?.name ?? "");
   const [made, setMade] = useState("");
-  const [kind, setKind] = useState<"host" | MachineKind>("host");
-  const [os, setOs] = useState<MachineOs>("windows");
+  const [kind, setKind] = useState<"host" | MachineKind>(again?.kind ?? "host");
+  const [os, setOs] = useState<MachineOs>(again?.os?.startsWith("linux") ? "linux" : again?.os?.startsWith("darwin") ? "darwin" : "windows");
   const base = fleetBase || "https://fleet.example.com";
   // ссылка на файл Keeper сборки флота: есть — команда скачивает его сама, нет — файл кладут руками
   const link = useCall(buildsKeeper, made ? { os } : null);
@@ -47,14 +42,14 @@ function AddMachine({ onClose }: { onClose: () => void }) {
   const where = os === "windows" ? " в PowerShell от администратора" : os === "darwin" ? " в Терминале" : "";
   return (
     <Stack gap="sm">
-      <NameInput label="Имя машины" placeholder="laptop" value={name} onName={setName} disabled={!!made} autoFocus />
+      {!again && <NameInput label="Имя машины" placeholder="laptop" value={name} onName={setName} disabled={!!made} autoFocus />}
       {/* вид несёт приглашение: после выдачи он не меняется. Host под macOS не собирается — macOS бывает только машиной для скриптов */}
-      <SegmentedControl value={kind} disabled={!!made} onChange={(v) => { setKind(v); if (v === "host" && os === "darwin") setOs("linux"); }}
-        data={[{ value: "host", label: "С сессиями" }, { value: "scripts", label: "Для скриптов" }]} aria-label="Вид машины" />
+      {!again && <SegmentedControl value={kind} disabled={!!made} onChange={(v) => { setKind(v); if (v === "host" && os === "darwin") setOs("linux"); }}
+        data={[{ value: "host", label: "С сессиями" }, { value: "scripts", label: "Для скриптов" }]} aria-label="Вид машины" />}
       <SegmentedControl value={os} onChange={(v) => setOs(v)}
         data={[{ value: "windows", label: "Windows" }, { value: "linux", label: "Linux" }, { value: "darwin", label: "macOS", disabled: kind !== "scripts" }]} aria-label="Система машины" />
       {!made ? (
-        <Button disabled={!okName(name)} onClick={async () => { const r = await act(invite, { addr: "@" + name, ...(kind === "scripts" ? { kind } : {}) }); if (r) setMade(r.invite); }}>Выдать приглашение</Button>
+        <Button disabled={!okName(name)} onClick={async () => { const r = await act(invite, { addr: "@" + name, ...(again ? { again: true } : kind === "scripts" ? { kind } : {}) }); if (r) setMade(r.invite); }}>Выдать приглашение</Button>
       ) : (
         <>
           {link.error && <Text size="sm" c="red" role="alert">{sayError(link.error)}</Text>}
@@ -70,19 +65,21 @@ function AddMachine({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Имя в строке — ссылкой на её страницу. */
+const NameLink = ({ onClick, children }: { onClick: () => void; children: ReactNode }) => <Text fw={600} className="trunc" component="button" type="button" style={{ border: 0, background: "none", padding: 0, cursor: "pointer", color: "inherit", textDecoration: "underline dotted", textUnderlineOffset: 3 }} onClick={onClick}>{children}</Text>;
+
 function MachineCard({ m }: { m: MachineRow }) {
   const go = useNavigate();
   const sessions = useFleet((f) => f.sessions);
   const keeper = useCall(keeperState, m.online ? { to: ".keeper@" + m.name } : null);
   const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === m.name);
   const k = keeper.data;
-  const fire = fireCount(m, here);
   const scripts = m.kind === "scripts";
   return (
     <div className={`card mline${m.online ? "" : " off"}`}>
       <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: "0 1 190px" }}>
         <span className={`lamp ${m.online ? "idle" : "off"}`} style={{ marginTop: 0 }} />
-        <Text fw={600} className="trunc" component="button" type="button" style={{ border: 0, background: "none", padding: 0, cursor: "pointer", color: "inherit", textDecoration: "underline dotted", textUnderlineOffset: 3 }} onClick={() => go(`/machine/${m.name}`)}>{m.name}</Text>
+        <NameLink onClick={() => go(`/machine/${m.name}`)}>{m.name}</NameLink>
       </Group>
       {!m.online && <Text size="sm" c="red" style={{ whiteSpace: "nowrap" }}>без связи {ago(m.since)}</Text>}
       <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{personWord(m.owner)}</Text>
@@ -90,7 +87,6 @@ function MachineCard({ m }: { m: MachineRow }) {
       {!scripts && <Text size="sm" style={{ overflowWrap: "anywhere" }}>Host {!m.online ? `сборка ${m.build ?? "—"}` : k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}` : `сборка ${m.build ?? "—"}`}</Text>}
       <Text size="sm" style={{ whiteSpace: "nowrap" }}>Keeper {!m.online ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</Text>
       {m.os && <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{m.os}</Text>}
-      {fire > 0 && <Badge color="red" variant="light" w="fit-content">пожар: {nSessions(fire)} ждут на точках архива</Badge>}
       <Group gap={4} className="grow">{here.map((s) => <Badge key={s.callsign} size="sm" variant="default" className="mono" component="button" type="button" style={{ cursor: "pointer" }} onClick={() => go(`/work/${s.callsign}`)}>{s.spec.name}</Badge>)}</Group>
       <Group gap={6} wrap="nowrap">
         {!scripts && <Button size="compact-xs" variant="default" disabled={!m.online} onClick={() => go(newPath({ machine: m.name }))}>Новая сессия</Button>}
@@ -100,13 +96,53 @@ function MachineCard({ m }: { m: MachineRow }) {
   );
 }
 
+const KEEP: Record<HireKeep, string> = { always: "держать всегда", sessions: "под задачу", work: "пока есть работа" };
+/** Заказ отдельного места: заказанное — всегда вида hired. */
+const placed = (o: HireOrder) => isPlace({ name: o.name, kind: "hired" });
+
+/** Заказанный компьютер: у кого, сколько держать, цена часа и трата за месяц. Без связи он спит или встаёт — это не беда. */
+function OrderRow({ o, price }: { o: HireOrder; price: number }) {
+  const go = useNavigate(), sessions = useFleet((f) => f.sessions), m = useFleet((f) => f.machines[o.name]);
+  const here = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === o.name), place = placed(o), gone = o.state === "up" && !m?.online, why = notUp(o);
+  const word = why ? undefined : o.state === "rising" ? "поднимается" : o.state === "asleep" ? "спит" : gone ? `без связи ${ago(m?.since ?? o.since)}` : undefined;
+  return (
+    <div className="card mline" data-order={o.name} data-state={o.state}>
+      <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: "0 1 190px" }}>
+        <span className={`lamp ${why || gone ? "failed" : o.state === "up" ? "idle" : o.state === "rising" ? "starting" : "rest"}`} style={{ marginTop: 0 }} />
+        <NameLink onClick={() => go(place && here[0] ? `/work/${here[0].callsign}` : `/machine/${o.name}`)}>{place && here[0] ? here[0].title ?? here[0].spec.name : o.name}</NameLink>
+      </Group>
+      {why && <Text size="sm" c="red" style={{ overflowWrap: "anywhere" }}>не встал: {why}</Text>}
+      {word && <Text size="sm" c={gone ? "red" : undefined} style={{ whiteSpace: "nowrap" }}>{word}</Text>}
+      <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{o.driver} · {o.size}{place ? "" : ` · ${KEEP[o.keep]}`}</Text>
+      <Text size="sm" style={{ whiteSpace: "nowrap" }}>{price ? <>{usd(price)} в час · <b>{usd(o.spent)}</b></> : "бесплатно"}</Text>
+      {!why && o.why && <Text size="sm" className="muted" style={{ overflowWrap: "anywhere" }}>{o.why}</Text>}
+      <Group gap={4} className="grow">{!place && here.map((s) => <Badge key={s.callsign} size="sm" variant="default" className="mono" component="button" type="button" style={{ cursor: "pointer" }} onClick={() => go(`/work/${s.callsign}`)}>{s.spec.name}</Badge>)}</Group>
+      {!place && <Button size="compact-xs" variant="default" onClick={() => go(newPath({ machine: o.name }))}>Новая сессия</Button>}
+    </div>
+  );
+}
+/** Заказанное: сначала машины с именем, под ними отдельные места; трата месяца — в заголовке. */
+function Orders() {
+  const { data } = useCall(hireGet, {});
+  // последнее место ушло само, а деньги месяца потрачены: счёт остаётся
+  if (!data || (!data.orders.length && !data.spent)) return null;
+  const price = (o: HireOrder) => data.drivers.find((d) => d.name === o.driver)?.sizes[o.size]?.price ?? 0;
+  return (
+    <>
+      <Group justify="space-between" mt="sm"><Text fw={600}>Заказанные</Text><Text size="sm">за месяц <b>{usd(data.spent)}</b>{data.limit !== undefined && ` из ${usd(data.limit)}`}</Text></Group>
+      {data.orders.length > 0 && <div className="rows">{[...data.orders].sort((a, b) => Number(placed(a)) - Number(placed(b)) || a.name.localeCompare(b.name)).map((o) => <OrderRow key={o.name} o={o} price={price(o)} />)}</div>}
+    </>
+  );
+}
+
 export function Machines() {
   const machines = useFleet((f) => f.machines);
   const [add, setAdd] = useState(false);
   return (
     <Stack>
       <Button w="fit-content" size="xs" onClick={() => setAdd(true)}>Добавить машину</Button>
-      <div className="rows">{Object.values(machines).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name)).map((m) => <MachineCard key={m.name} m={m} />)}</div>
+      <div className="rows">{Object.values(machines).filter((m) => m.kind !== "hired").sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name)).map((m) => <MachineCard key={m.name} m={m} />)}</div>
+      <Orders />
       <Page name="add" opened={add} onClose={() => setAdd(false)} title="Добавить машину"><AddMachine onClose={() => setAdd(false)} /></Page>
     </Stack>
   );

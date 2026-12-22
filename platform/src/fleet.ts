@@ -1,7 +1,7 @@
 // Объект флота: люди, проекты, пропуска, правило «достаёт» и картина флота. Один на флот; записи — в своём SQLite.
 import { DurableObject } from "cloudflare:workers";
 import {
-  contract, fail, formatPass, found, type Frame, hello, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
+  contract, fail, formatPass, found, type Frame, hello, type InputOf, type invite, kindOf, type MachineKind, machineOf, type MachineRow, ok, parseFrame, parsePass, type PassRow, personOf, type PersonRow,
   type Project, PROTO, Refusal, type Reply, type SessionBrief, type SessionRow, sha256hex, spaceItems, type SpaceRow, spacesOf, type Who,
 } from "@sb/protocol";
 import { type Card, cardOf, closeBack, type Drop, type Env, health, helloLimit, log, randomText, type RowsChange, s256, send, shut } from "./env.ts";
@@ -10,14 +10,14 @@ const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 
 type PassRec = { kid: string; addr: string; person: string; hash: string; wait: number; at: number; seen: number | null };
-type MachineRec = { name: string; owner: string; online: number; since: number; build: number | null; sdk: string | null; os: string | null; keeper: number | null; kind: MachineKind | null };
-/** Строки машин с их видом: вид лежит своей таблицей — строка есть только у машины с видом. */
-const MACHINES = "SELECT m.*, k.kind AS kind FROM machines m LEFT JOIN kinds k ON k.name = m.name";
+type MachineRec = { name: string; owner: string; online: number; since: number; build: number | null; sdk: string | null; os: string | null; keeper: number | null; kind: MachineKind | null; away: number };
+/** Строки машин с их видом: вид лежит своей таблицей — строка есть только у машины с видом. Своей же — отметка «свой адрес выхода» (away). */
+const MACHINES = "SELECT m.*, k.kind AS kind, a.name IS NOT NULL AS away FROM machines m LEFT JOIN kinds k ON k.name = m.name LEFT JOIN away a ON a.name = m.name";
 
 const machineRow = (m: MachineRec): MachineRow => ({
   name: m.name, owner: m.owner, online: !!m.online, since: m.since,
   ...(m.build != null ? { build: m.build } : {}), ...(m.sdk ? { sdk: m.sdk } : {}), ...(m.os ? { os: m.os } : {}), ...(m.keeper != null ? { keeper: !!m.keeper } : {}),
-  ...(m.kind ? { kind: m.kind } : {}),
+  ...(m.kind ? { kind: m.kind } : {}), ...(m.away ? { foreign: true as const } : {}),
 });
 
 /** Короткая строка сессии для fleet.list: позывной, состояние, заголовок, папка, провайдер и модель, родитель, проект, чем занята, её фраза «сейчас», кто из людей с ней, что ждёт нового процесса, ждущий вопрос. */
@@ -47,6 +47,7 @@ export class FleetObject extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS passes(kid TEXT PRIMARY KEY, addr TEXT NOT NULL, person TEXT NOT NULL, hash TEXT NOT NULL, wait INTEGER NOT NULL, at INTEGER NOT NULL, seen INTEGER);
       CREATE TABLE IF NOT EXISTS machines(name TEXT PRIMARY KEY, owner TEXT NOT NULL, online INTEGER NOT NULL, since INTEGER NOT NULL, build INTEGER, sdk TEXT, os TEXT, keeper INTEGER);
       CREATE TABLE IF NOT EXISTS kinds(name TEXT PRIMARY KEY, kind TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS away(name TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS gone(name TEXT PRIMARY KEY, owner TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions(callsign TEXT PRIMARY KEY, machine TEXT NOT NULL, row TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS sessions_machine ON sessions(machine);
@@ -118,7 +119,7 @@ export class FleetObject extends DurableObject<Env> {
     const machines = [...this.reach(rec.person)];
     // вид машин — тем же ответом: вход служб спрашивает право запроса (gate) только там, где оно может отказать
     const scripts = this.q<{ name: string }>("SELECT name FROM kinds WHERE kind = 'scripts'").map((r) => r.name).filter((n) => machines.includes(n));
-    return { kid: rec.kid, addr, person: rec.person, admin: this.isAdmin(rec.person), machines, ...(scripts.length ? { scripts } : {}) };
+    return { kid: rec.kid, addr, person: rec.person, admin: this.isAdmin(rec.person), machines, ...(scripts.length ? { scripts } : {}), ...(kindOf(rec.addr) === "machine" && this.machine(machineOf(rec.addr)!)?.away ? { foreign: true as const } : {}) };
   }
 
   /* ===== Запросы объекту флота ===== */
@@ -145,9 +146,9 @@ export class FleetObject extends DurableObject<Env> {
   private async handle(fleet: string, who: Who | null, type: string, i: any): Promise<{ result?: unknown; drop?: Drop }> {
     switch (type) {
       case "redeem":
-        return { result: await this.redeem(i.invite, i.verifier !== undefined || i.client !== undefined || i.back !== undefined ? { verifier: i.verifier ?? "", client: i.client ?? "", back: i.back ?? "" } : undefined) };
+        return await this.redeem(i.invite, i.verifier !== undefined || i.client !== undefined || i.back !== undefined ? { verifier: i.verifier ?? "", client: i.client ?? "", back: i.back ?? "" } : undefined);
       case "invite":
-        return { result: await this.invite(fleet, who!, i.addr, i.owner, i.fresh, i.kind) };
+        return { result: await this.invite(fleet, who!, i) };
       case "consent":
         return { result: await this.consent(fleet, who!, i) };
       case "passes": {
@@ -160,7 +161,7 @@ export class FleetObject extends DurableObject<Env> {
       case "revoke":
         return this.revoke(who!, i.kid);
       case "whoami":
-        return { result: { addr: who!.addr, person: who!.person, admin: who!.admin, machines: who!.machines, fleet } };
+        return { result: { addr: who!.addr, person: who!.person, admin: who!.admin, machines: who!.machines } };
       case "people.list":
         return { result: this.peopleList(who!) };
       case "people.set":
@@ -235,10 +236,11 @@ export class FleetObject extends DurableObject<Env> {
     return this.q<{ machine: string; row: string }>("SELECT machine, row FROM sessions").filter((s) => seen(s.machine)).map((s) => JSON.parse(s.row) as SessionRow);
   }
 
-  private async issue(fleet: string, addr: string, person: string, by: string, oauth?: { challenge: string; client: string; back: string }): Promise<{ kid: string; invite: string }> {
+  /** again — пропуск у адреса уже есть и действует, пока новый не принят: его закроет приём (redeem). */
+  private async issue(fleet: string, addr: string, person: string, by: string, { oauth, again }: { oauth?: { challenge: string; client: string; back: string }; again?: boolean } = {}): Promise<{ kid: string; invite: string }> {
     const now = Date.now();
     const taken = this.q<PassRec>("SELECT * FROM passes WHERE addr = ?", addr);
-    if (taken.some((r) => !r.wait)) throw new Refusal("name_taken", "у адреса " + addr + " уже есть пропуск");
+    if (!again && taken.some((r) => !r.wait)) throw new Refusal("name_taken", "у адреса " + addr + " уже есть пропуск");
     // непринятые приглашения на тот же адрес заменяются новым
     this.q("DELETE FROM invites WHERE kid IN (SELECT kid FROM passes WHERE addr = ? AND wait = 1)", addr);
     this.q("DELETE FROM passes WHERE addr = ? AND wait = 1", addr);
@@ -249,20 +251,20 @@ export class FleetObject extends DurableObject<Env> {
   }
 
   /** Согласие OAuth: приглашение нового устройства человека; принимается только с проверкой PKCE и адресов клиента. Описание клиента сверил вход платформы. */
-  private async consent(fleet: string, who: Who, i: { client: string; back: string; challenge: string; label?: string; doc?: { name?: string; uri?: string } }): Promise<{ code: string; kid: string; addr: string; client: { name?: string; uri?: string } }> {
+  private async consent(fleet: string, who: Who, i: { client: string; back: string; challenge: string; label?: string }): Promise<{ code: string }> {
     if (kindOf(who.addr) !== "device") throw new Refusal("forbidden", "согласие даёт человек со своего устройства");
     const addr = (i.label ?? "claude").toLowerCase() + "-" + randomText(4) + who.person;
-    const { kid, invite } = await this.issue(fleet, addr, who.person, who.addr, { challenge: i.challenge, client: i.client, back: i.back });
-    return { code: invite, kid, addr, client: i.doc ?? {} };
+    const { invite } = await this.issue(fleet, addr, who.person, who.addr, { oauth: { challenge: i.challenge, client: i.client, back: i.back } });
+    return { code: invite };
   }
 
-  private async invite(fleet: string, who: Who, addr: string, owner?: string, fresh?: boolean, machineKind?: MachineKind): Promise<{ kid: string; invite: string }> {
+  private async invite(fleet: string, who: Who, { addr, owner, fresh, kind: machineKind, again, foreign }: InputOf<typeof invite>): Promise<{ kid: string; invite: string }> {
     const kind = kindOf(addr);
     let person: string;
     if (kind === "device") {
-      if (owner || machineKind) throw new Refusal("bad_input", "владелец и вид бывают только у машины");
+      if (owner || machineKind || again) throw new Refusal("bad_input", "владелец, вид и новый компьютер под прежним именем бывают только у машины");
       person = personOf(addr)!;
-    } else if (kind === "machine") person = owner ?? who.person;
+    } else if (kind === "machine") person = owner ?? (again ? this.machine(machineOf(addr)!)?.owner : undefined) ?? who.person;
     else throw new Refusal("bad_input", "приглашают устройство вида pult~a@b.c или машину вида @laptop");
     const known = this.q("SELECT 1 FROM people WHERE person = ?", person).length > 0;
     if (fresh && known) throw new Refusal("exists", person + " уже во флоте");
@@ -272,17 +274,24 @@ export class FleetObject extends DurableObject<Env> {
     const past = kind === "machine" ? this.q<{ owner: string }>("SELECT owner FROM gone WHERE name = ?", machineOf(addr)!)[0] : undefined;
     if (past && past.owner !== person && !who.admin) throw new Refusal("name_taken", "имя " + addr + " носила машина другого человека: под ним переписка её сессий. Возьмите другое имя");
     if (!known) this.q("INSERT INTO people(person, admin, at) VALUES(?, 0, ?)", person, Date.now());
-    const out = await this.issue(fleet, addr, person, who.addr);
+    const had = again ? this.machine(machineOf(addr)!) : null;
+    if (had && had.owner !== who.person && !who.admin) throw new Refusal("not_owner", "новый компьютер под именем " + addr + " ставит её владелец или админ");
+    const out = await this.issue(fleet, addr, person, who.addr, { again });
     // вид называет приглашение: запись вида ждёт машину под её именем; новое приглашение на то же имя её заменяет
     if (kind === "machine") {
       const name = machineOf(addr)!;
-      this.q("DELETE FROM kinds WHERE name = ?", name);
+      // вид прежний, если его не назвали; строка машины стоит до приёма: без неё до нового имени никто не достаёт
+      if (!again || machineKind) this.q("DELETE FROM kinds WHERE name = ?", name);
       if (machineKind) this.q("INSERT INTO kinds(name, kind) VALUES(?, ?)", name, machineKind);
+      // адрес выхода — у компьютера, а не у имени: новый компьютер называет свой
+      this.q("DELETE FROM away WHERE name = ?", name);
+      if (foreign) this.q("INSERT INTO away(name) VALUES(?)", name);
+      if (again) this.seat(name, person);
     }
     return out;
   }
 
-  private async redeem(invite: string, oauth?: { verifier: string; client: string; back: string }): Promise<{ key: string; addr: string }> {
+  private async redeem(invite: string, oauth?: { verifier: string; client: string; back: string }): Promise<{ result: { key: string; addr: string }; drop?: Drop }> {
     const p = parsePass(invite);
     if (!p) throw new Refusal("bad_invite", "приглашение не того вида");
     const rec = this.q<PassRec>("SELECT * FROM passes WHERE kid = ?", p.kid)[0];
@@ -297,14 +306,20 @@ export class FleetObject extends DurableObject<Env> {
     } else if (oauth) throw new Refusal("bad_invite", "это приглашение — не код входа");
     const secret = randomText(40);
     this.q("UPDATE passes SET hash = ?, wait = 0, at = ?, seen = ? WHERE kid = ?", await sha256hex(secret), now, now, rec.kid);
-    if (kindOf(rec.addr) === "machine") {
-      const name = machineOf(rec.addr)!;
-      this.q("INSERT INTO machines(name, owner, online, since) VALUES(?, ?, 0, ?) ON CONFLICT(name) DO UPDATE SET owner = excluded.owner", name, rec.person, now);
-      this.q("DELETE FROM gone WHERE name = ?", name);
-      this.reachCache.clear();
-      this.emit(name, { machines: [machineRow(this.machine(name)!)] });
-    }
-    return { key: formatPass({ fleet: p.fleet, kid: rec.kid, secret }), addr: rec.addr };
+    const result = { key: formatPass({ fleet: p.fleet, kid: rec.kid, secret }), addr: rec.addr };
+    if (kindOf(rec.addr) !== "machine") return { result };
+    this.seat(machineOf(rec.addr)!, rec.person);
+    // под одним именем — один компьютер: пропуск прежнего закрыт, вернётся он — пущен не будет
+    const kids = this.q<{ kid: string }>("DELETE FROM passes WHERE addr = ? AND kid <> ? RETURNING kid", rec.addr, rec.kid).map((r) => r.kid);
+    return { result, ...(kids.length ? { drop: { kids } } : {}) };
+  }
+
+  /** Строка машины во флоте: новая встаёт «без связи», у прежней меняется только владелец — её сессии остаются. */
+  private seat(name: string, owner: string): void {
+    this.q("INSERT INTO machines(name, owner, online, since) VALUES(?, ?, 0, ?) ON CONFLICT(name) DO UPDATE SET owner = excluded.owner", name, owner, Date.now());
+    this.q("DELETE FROM gone WHERE name = ?", name);
+    this.reachCache.clear();
+    this.emit(name, { machines: [machineRow(this.machine(name)!)] });
   }
 
   private revoke(who: Who, kid: string): { drop: Drop } {
@@ -314,8 +329,8 @@ export class FleetObject extends DurableObject<Env> {
     this.q("DELETE FROM passes WHERE kid = ?", kid);
     this.q("DELETE FROM invites WHERE kid = ?", kid);
     if (kindOf(rec.addr) === "machine") {
-      if (rec.wait) this.q("DELETE FROM kinds WHERE name = ?", machineOf(rec.addr)!);
-      else this.removeMachine(machineOf(rec.addr)!);
+      // у имени остался другой пропуск — отозвано приглашение нового компьютера, машина на месте; пропусков нет — машины нет
+      if (!this.q("SELECT 1 FROM passes WHERE addr = ?", rec.addr).length) this.removeMachine(machineOf(rec.addr)!);
     }
     for (const [ws, c] of this.pages()) if (c.kid === kid) shut(ws, "revoked");
     return { drop: { kids: [kid] } };
@@ -327,6 +342,7 @@ export class FleetObject extends DurableObject<Env> {
     this.q("INSERT OR REPLACE INTO gone(name, owner) SELECT name, owner FROM machines WHERE name = ?", name);
     this.q("DELETE FROM machines WHERE name = ?", name);
     this.q("DELETE FROM kinds WHERE name = ?", name);
+    this.q("DELETE FROM away WHERE name = ?", name);
     this.reachCache.clear();
     for (const ws of viewers) send(ws, { type: "roster.delta", gone: [name] });
   }

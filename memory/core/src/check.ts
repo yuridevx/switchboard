@@ -7,7 +7,7 @@
 import { layout } from "./layout.ts";
 import type { Entry } from "./message.ts";
 import { type Note, recordNotes } from "./notes.ts";
-import { fixed, parse, type Section, sectionText, words } from "./record.ts";
+import { fixed, keyOf as key, parse, type Section, sectionText, words } from "./record.ts";
 import { siteNotes } from "./site.ts";
 
 export type { Note };
@@ -19,9 +19,6 @@ export const QUEUE_DAYS = 7;
 /** Предел очереди на слово человека: сколько секций он закрепил за неделю, но не меньше QUEUE_MIN. */
 export const queueMax = (agreed: number): number => Math.max(QUEUE_MIN, agreed);
 
-/** Принятое слово человека: кто сказал и что. Сверено до вызова: ядро ему верит. */
-export type Word = { who: string; words: string };
-
 export type Write = {
   /** папка памяти на ветке и итог автора после сведения */
   was: Entry[]; now: Entry[];
@@ -31,8 +28,8 @@ export type Write = {
   removed: string[];
   /** автор вправе писать память */
   writes: boolean;
-  /** слово человека, с которым пришла запись: изменения закреплённого в ней — его слово */
-  word?: Word;
+  /** запись пришла со словом человека: изменения закреплённого в ней — его слово. Сверено до вызова: ядро ему верит */
+  word?: boolean;
   /** словари проекта: виды записей, теги и места; не названы — не сверяются */
   types?: string[]; tags?: string[]; places?: string[];
   /** папка — общая папка флота, а автор — сессия проекта: её файлы получают сессии всех проектов */
@@ -67,7 +64,6 @@ export type Verdict =
     };
 
 const WHOLE = "";
-const key = (s: Section) => s.name || s.title;
 const say = (l: { path: string; s: Section }[]) => l.map((x) => `«${x.s.title}» (${x.path}${x.s.name ? `#${x.s.name}` : ""})`).join("; ");
 const refuse = (word: Refusal["word"], why: string): Verdict => ({ ok: false, refusal: { word, why } });
 

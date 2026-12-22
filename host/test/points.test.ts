@@ -12,7 +12,6 @@ afterEach(async () => {
 });
 
 const CS = "site@laptop";
-const added = (event: string, text: string) => ({ hookSpecificOutput: { hookEventName: event, additionalContext: text } });
 /** Хуки, с которыми движок запустил процесс: событие → отборы с пределом. */
 const hooksOf = (q: FakeQuery) => q.options.hooks as unknown as Record<string, Array<{ matcher?: string; timeout?: number }>>;
 const edit = { tool_name: "Edit", tool_input: { file_path: "/repo/notes.md", old_string: "было", new_string: "стало" } };
@@ -32,15 +31,6 @@ describe("точки ядра: от хука Claude SDK до модуля и о�
     // инструмент без общего рода — вход как у харнеса
     await proc.hook("PreToolUse", { tool_name: "mcp__fleet__board_do", tool_input: { do: "take", ticket: "site-w5" } });
     expect(a.seen.at(-1)).toEqual(["before", { tool: "mcp__fleet__board_do", kind: "other", input: { do: "take", ticket: "site-w5" } }]);
-  });
-
-  // чьё: слово пользователя 2 дек. и эталон 25
-  it("после инструмента: вызов — в общих полях; тексты — добавкой события", async () => {
-    const a = probe("probe", { after: ["документы изменились", "и ещё"] });
-    st = await stand({ modules: [a.module] });
-    const { proc } = await st.open("site");
-    expect(await proc.hook("PostToolUse", { tool_name: "Read", tool_input: { file_path: "/repo/notes.md", limit: 20 } })).toEqual([added("PostToolUse", "документы изменились\n\nи ещё")]);
-    expect(a.seen).toEqual([["after", { tool: "Read", kind: "read", input: { path: "/repo/notes.md", limit: 20 } }]]);
   });
 
   // чьё: слово пользователя 2 дек. и эталон 25
@@ -65,15 +55,14 @@ describe("точки ядра: от хука Claude SDK до модуля и о�
 
 describe("точки ядра: ядро сводит точки модулей", () => {
   // чьё: слово пользователя 2 дек. — «юнификация, чтобы переиспользовать код модулей без дубликации»; дизайн «Gemini во флоте», эталон 25
-  it("точки двух модулей: тексты — по порядку модулей; первый запрет выигрывает; первые слова возврата выигрывают — второго не спрашивают", async () => {
-    const a = probe("first", { before: "запрет А", after: ["после А"], end: "слова А" });
-    const b = probe("second", { before: "запрет Б", after: ["после Б"], end: "слова Б" });
+  it("точки двух модулей: первый запрет выигрывает; первые слова возврата выигрывают — второго не спрашивают", async () => {
+    const a = probe("first", { before: "запрет А", end: "слова А" });
+    const b = probe("second", { before: "запрет Б", end: "слова Б" });
     st = await stand({ modules: [a.module, b.module] });
     const { proc } = await st.open("site");
-    expect((await proc.point("PostToolUse", edit)).texts).toEqual(["после А\n\nпосле Б"]);
     expect((await proc.point("PreToolUse", edit)).deny).toBe("запрет А");
     expect((await proc.point("Stop", { stop_hook_active: false })).back).toBe("слова А");
-    expect(b.seen.map(([point]) => point)).toEqual(["after"]);
+    expect(b.seen).toEqual([]);
   });
 
   // чьё: то же — запрет и возврат дают те, кому есть что сказать: модуль без ответа их не гасит
@@ -88,15 +77,14 @@ describe("точки ядра: ядро сводит точки модулей",
   });
 
   // чьё: дизайн «Gemini во флоте», точка «перед инструментом» — «предел ответа называет подписчик точки, как у хука сейчас»; держит его Claude Code
-  it("пределы точек: у сводной точки — наибольший из названных модулями; не назван — предела у хука нет", async () => {
-    const a = probe("first", { before: undefined, after: [], end: undefined, limits: { before: 40, end: 30 } });
+  it("пределы точек: у сводной точки — наибольший из названных модулями", async () => {
+    const a = probe("first", { before: undefined, end: undefined, limits: { before: 40, end: 30 } });
     const b = probe("second", { before: undefined, limits: { before: 240 } });
     st = await stand({ modules: [a.module, b.module] });
     const { q } = await st.open("site");
     const h = hooksOf(q);
     expect(h.PreToolUse!.map((m) => m.timeout)).toEqual([240]);
     expect(h.Stop!.map((m) => m.timeout)).toEqual([30]);
-    expect(h.PostToolUse!.map((m) => m.timeout)).toEqual([undefined]);
     // отборов по именам инструментов у харнеса нет: о действии модуль судит сам, по роду
     expect(Object.values(h).flat().some((m) => m.matcher !== undefined)).toBe(false);
   });
@@ -106,19 +94,17 @@ describe("точки ядра: ядро сводит точки модулей",
     const broken: Module = {
       name: "broken",
       compose: () => ({ points: {
-        after: () => { throw new Error("сломан"); },
         before: async () => { throw new Error("сломан"); },
         end: () => { throw new Error("сломан"); },
       } }),
     };
-    const b = probe("second", { after: ["заметка Б"], before: "запрет Б", end: undefined });
+    const b = probe("second", { before: "запрет Б", end: undefined });
     st = await stand({ modules: [broken, b.module] });
     const { proc, s } = await st.open("site");
-    expect((await proc.point("PostToolUse", edit)).texts).toEqual(["заметка Б"]);
     expect((await proc.point("PreToolUse", edit)).deny).toBe("запрет Б");
     expect(await proc.hook("Stop", { stop_hook_active: false })).toEqual([{}]);
     expect(st.journal().filter((l) => l.module === "broken")).toMatchObject([
-      { level: "error", msg: "points.after", callsign: CS, word: "module_failed", why: "сломан" },
+      { level: "error", msg: "points.before", callsign: CS, word: "module_failed", why: "сломан" },
     ]);
     // ход идёт: сессия жива и ведёт следующий ход
     await st.turn(CS);

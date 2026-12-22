@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
-import { barsOf, Callsign, CHANNELS, channelOf, Device, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type MemoryDoc, type MemoryPart, type Note, Person, resourceLabel, resourceMail, resourceName, WINDOWS, paceOf } from "./index.ts";
+import { barsOf, Callsign, CHANNELS, channelOf, Device, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type MemoryDoc, type MemoryPart, type Note, Person, resourceLabel, resourceMail, resourceName, WINDOWS, standsNow } from "./index.ts";
 import { LogEntry } from "./contracts/memory.ts";
-import { applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysFresh, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
+import { applyFrame, CALL_REPLY, type SdkMethod, type SessionRow, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysFresh, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
   it("адреса по форме; голое имя — не адрес", () => {
@@ -80,15 +80,15 @@ describe("protocol", () => {
   it("кадр changed: хозяин — платформа; страницам без what, машинам — what объявленного вида", () => {
     expect(changed.owner).toBe("platform");
     expect(changed.payload.safeParse({}).success).toBe(true);
-    // всё, что шлют службы: память проекта, ключи, репозитории профилей, правила переписывания
-    const sent = { "memory/team/site": { kind: "memory", name: "team/site" }, keys: { kind: "keys" }, repos: { kind: "repos" }, rewrite: { kind: "rewrite" } };
-    expect([changedWhat("memory", "team/site"), changedWhat("keys"), changedWhat("repos"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
+    // всё, что шлют службы: память проекта, ключи, правила переписывания
+    const sent = { "memory/team/site": { kind: "memory", name: "team/site" }, keys: { kind: "keys" }, rewrite: { kind: "rewrite" } };
+    expect([changedWhat("memory", "team/site"), changedWhat("keys"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
     for (const [what, kind] of Object.entries(sent)) {
       expect(changedKind(what)).toEqual(kind);
       expect(changed.payload.safeParse({ what }).success).toBe(true);
     }
     // вне видов: чужое слово, голый ключ настройки, вид без своего имени и с чужим
-    for (const bad of ["names", "proxy.rules", "plan", "pref/labels", "memory/", "memory", "docs/site", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
+    for (const bad of ["names", "repos", "proxy.rules", "plan", "pref/labels", "memory/", "memory", "docs/site", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
     for (const bad of ["proxy.rules", "keys/x"]) expect(changed.payload.safeParse({ what: bad }).success).toBe(false);
     // хозяин каждого вида — хозяин запросов договора
     const owners = new Set(contract.all().filter((d) => d.kind === "request").map((d) => d.owner));
@@ -289,15 +289,15 @@ describe("инструменты: одна таблица для страниц�
     for (const method of TOOL_METHODS) expect(call.input.safeParse({ to: "a@b", method }).success).toBe(true);
   });
   // чьё: тикет «session.call: форма ответа по методу»
-  it("session.call: у каждого метода входа — форма ответа; методов 18, сведений о разговоре и заголовка среди них нет", () => {
+  it("session.call: у каждого метода входа — форма ответа; методов 17, сведений о разговоре и заголовка среди них нет", () => {
     const methods = Object.keys(CALL_REPLY) as SdkMethod[];
     const input = contract.request("session.call")!.input;
-    expect(methods).toHaveLength(18);
+    expect(methods).toHaveLength(17);
     for (const method of methods) expect(input.safeParse({ to: "a@b", method }).success, method).toBe(true);
     for (const method of TOOL_METHODS) expect(methods).toContain(method);
     for (const method of ["renameSession", "getSessionInfo"]) expect(input.safeParse({ to: "a@b", method }).success, method).toBe(false);
     // семь действий без данных — одна пустая форма; у действия с данными пустой ответ форму не проходит
-    expect(methods.filter((m) => CALL_REPLY[m].safeParse({}).success).sort()).toEqual(["compact", "interrupt", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "reload", "restart", "sideQuestion", "taskStop", "tasks"]);
+    expect(methods.filter((m) => CALL_REPLY[m].safeParse({}).success).sort()).toEqual(["compact", "interrupt", "mcpAuthenticate", "mcpReconnect", "mcpToggle", "restart", "sideQuestion", "taskStop", "tasks"]);
   });
   // слово пользователя 16 нояб.: ping раз в 10 с у всех компонентов — молчаливый обрыв (сеть не подтверждает, закрытия нет) виден за 20 с
   it("молчаливый обрыв: ping каждые 10 с, pong держит соединение; без единого сообщения до следующего ping — «нет связи» и новое соединение", () => {
@@ -615,9 +615,23 @@ describe("вопросы к состоянию сессии", () => {
 
 // чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» (слово владельца 12 дек.); деление «в работе» — решение code-trim 22 дек.
 describe("ход тикета", () => {
-  it("«в работе» движется, пока держатель работает, иначе стоит; ожидание важнее; свободный можно брать", () => {
-    const works = (c: string) => c === "on@box";
-    const t = (holder?: string, waits?: string[]) => ({ state: holder ? ("taken" as const) : ("free" as const), ...(holder ? { holder } : {}), ...(waits ? { waits } : {}) });
-    expect([t("on@box"), t("off@box"), t("on@box", ["x"]), t(), t(undefined, ["x"])].map((x) => paceOf(x, works))).toEqual(["moves", "stuck", "wait", "ready", "wait"]);
+  it("стоит с часа, который назвала служба, пока держатель не взялся за дело; ждёт ответа или лимита, строки его нет — верим службе", () => {
+    const at = (row?: Pick<SessionRow, "state" | "background" | "ask" | "wait">) => standsNow({ stands: 5 }, row);
+    expect([at(), at({ state: "idle" }), at({ state: "waiting", ask: { id: "q", kind: "question", text: "?", at: 1 } }), at({ state: "busy", wait: 9 }), at({ state: "idle", background: true, wait: 9 })]).toEqual([5, 5, 5, 5, 5]);
+    expect([at({ state: "busy" }), at({ state: "starting" }), at({ state: "idle", background: true }), standsNow({}, { state: "idle" })]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+});
+
+import { splitFolder } from "./index.ts";
+describe("адрес папки репозитория", () => {
+  it("репозиторий и папка в нём; вложенная папка — целиком", () => {
+    expect(splitFolder("team/profiles/ops")).toEqual({ repo: "team/profiles", folder: "ops" });
+    expect(splitFolder("team/profiles/ops/night")).toEqual({ repo: "team/profiles", folder: "ops/night" });
+  });
+  it("короткий адрес — не папка", () => {
+    for (const id of ["", "team", "team/profiles", "team/profiles/", "team//ops"]) expect(splitFolder(id)).toBeNull();
+  });
+  it("выход из папки — не адрес", () => {
+    for (const id of ["team/profiles/..", "team/profiles/../other", "team/profiles/ops/../..", "../profiles/ops", "team/profiles/."]) expect(splitFolder(id)).toBeNull();
   });
 });

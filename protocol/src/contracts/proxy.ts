@@ -5,7 +5,7 @@
 import { Callsign, Empty, frame, request, z } from "../define.ts";
 import { b64url, PROTO } from "../frame.ts";
 import { Serial } from "../wire.ts";
-import { CHATGPT, CLAUDE, GEMINI, Protocol } from "./services.ts";
+import { CHATGPT, CLAUDE, GEMINI, Protocol } from "./keys.ts";
 import type { Mode } from "./session.ts";
 
 /** Имя разового запуска — пробы аккаунта: один маршрут на один короткий запуск программы модели. */

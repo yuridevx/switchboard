@@ -6,6 +6,7 @@ import { connect } from "./api.ts";
 import type { Room } from "./fleet.ts";
 import { Sessions } from "./Lists.tsx";
 import { testWire } from "./test-wire.ts";
+import { plain } from "./ui.tsx";
 
 let wire: ReturnType<typeof testWire>;
 vi.mock("./mock/wire.ts", () => ({ mockWire: () => wire.transport }));
@@ -25,21 +26,21 @@ const show = async (id: string, sessions: Room["sessions"], tickets: WsRow[] = [
 };
 const rows = () => [...document.querySelectorAll(".list > .row b")].map((x) => x.textContent);
 
-test("стоит — тикет взят, ничего не ждёт, а держатель не работает; такая сессия идёт строкой раньше работающих", async () => {
-  await show("a", [seat("busy", "busy"), seat("idle", "idle"), seat("waits", "idle"), seat("free", "idle")], [ticket("стоящее", "idle"), ticket("идущее", "busy"), ticket("ждущее", "waits", { waits: ["acme/shop#1"] })]);
+test("стоит — тикет, который назвала стоящим служба, пока держатель не взялся; такая сессия идёт строкой раньше работающих, а просто держащая — под складкой", async () => {
+  await show("a", [seat("busy", "busy"), seat("idle", "idle"), seat("waits", "idle"), seat("free", "idle")], [ticket("стоящее", "idle", { stands: 5 }), ticket("идущее", "busy", { stands: 5 }), ticket("ждущее", "waits", { waits: ["acme/shop#1"] })]);
   expect(rows()).toEqual(["idle", "busy"]);
-  expect(screen.getByText("Держат тикет и ждут").closest("details")!.textContent).toContain("ждёт: запрос 1");
+  expect(screen.getByText("Держат тикет").closest("details")!.textContent).toContain("ждёт: запрос 1");
   expect([...document.querySelectorAll(".stuck")].map((x) => x.textContent)).toEqual(["стоит: стоящее"]);
 });
 
 test("тикет ждёт только срока — сессия среди ждущих: до какого часа и что будет сделано", async () => {
   await show("term", [seat("busy", "busy"), seat("waits", "idle")], [ticket("замер", "waits", { term: { at: new Date(2026, 11, 22, 14, 30).getTime(), or: "снять замер суток" } })]);
-  expect(screen.getByText("Держат тикет и ждут").closest("details")!.textContent).toMatch(/ждёт: до .*22.*14:30: снять замер суток/);
+  expect(screen.getByText("Держат тикет").closest("details")!.textContent).toMatch(/ждёт: до .*22.*14:30: снять замер суток/);
 });
 
 test("ход кончен, а прогон сессии ещё идёт — её тикет не стоит", async () => {
   const runs = seat("runs", "idle");
-  await show("bg", [seat("busy", "busy"), { ...runs, s: { ...runs.s, background: true } }, seat("idle", "idle")], [ticket("ждёт прогон", "runs"), ticket("стоящее", "idle")]);
+  await show("bg", [seat("busy", "busy"), { ...runs, s: { ...runs.s, background: true } }, seat("idle", "idle")], [ticket("ждёт прогон", "runs", { stands: 5 }), ticket("стоящее", "idle", { stands: 5 })]);
   expect([...document.querySelectorAll(".stuck")].map((x) => x.textContent)).toEqual(["стоит: стоящее"]);
 });
 
@@ -67,4 +68,21 @@ test("открытая законченная сессия стоит на св�
   await open("two");
   expect(rows()).toEqual(["two", "busy"]);
   await to("");
+});
+
+test("отдыхающая — своей строкой после работающих, с часом и делом, а не под «Свободны»", async () => {
+  const until = new Date(new Date().setHours(23, 59, 0, 0)).getTime(), one = seat("rest", "rest");
+  await show("rest", [{ ...one, s: { ...one.s, result: "прошлый итог", rest: { until, text: "сверю числа" } } }, seat("busy", "busy"), seat("free", "idle")]);
+  expect(rows()).toEqual(["busy", "rest"]);
+  expect(document.querySelector(".sum")!.textContent).toContain("отдыхают 1");
+  expect(screen.getByText("отдыхает до 23:59: сверю числа")).toBeTruthy();
+});
+
+// чьё: слово code-front 22 дек. — итоги «Сделано за сутки» одной строкой без разметки; первые два — живые итоги дев-флота
+test("итог без разметки: жирное, код, список, ссылка, заголовок и таблица знаков не оставляют; дефис и числа целы", () => {
+  expect(plain("ограничение журнала 7 днями помогло. **Что нужно от вас:** - **Сверить заказы** п")).toBe("ограничение журнала 7 днями помогло. Что нужно от вас: Сверить заказы п");
+  expect(plain("Дубликаты в `protocol` и `host` убраны. | Точные повторы | Было | Стало | |---|---|")).toBe("Дубликаты в protocol и host убраны.");
+  expect(plain("## Готово: 1. правка в [очереди](src/queue.ts). 2. тест *зелёный*, mcp__fleet__message цел")).toBe("Готово: правка в очереди. тест зелёный, mcp__fleet__message цел");
+  expect(plain("**Релиз** на стенде, возвраты — 12 из 12. Осталось письмо")).toBe("Релиз на стенде, возвраты — 12 из 12. Осталось письмо");
+  expect(plain("Было 40 - 3 = 37, а cat a | sort цел — «кто-то» тоже")).toBe("Было 40 - 3 = 37, а cat a | sort цел — «кто-то» тоже");
 });

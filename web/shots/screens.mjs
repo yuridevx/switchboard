@@ -93,7 +93,6 @@ export const SCREENS = [
   ["fleet-plan", "/fleet/plan"],
   ["fleet-plan-month", "/fleet/plan", async (p) => void (await p.getByRole("radio", { name: "5 недель" }).click())],
   ["fleet-plan-step", "/fleet/plan", async (p) => { await p.getByRole("radio", { name: "5 недель" }).click(); await p.locator('[data-mark="5x"]').first().click(); }],
-  ["fleet-profiles", "/fleet/profiles"],
   ["fleet-releases", "/fleet/releases", async (p) => void (await p.getByText("По машинам", { exact: true }).click())],
   ["workshop", "/workshop/arena"],
   ["workshop-book", "/workshop/arena", async (p) => { await p.getByRole("tab", { name: "Книга", exact: true }).click(); await p.locator(".wlist [data-number]").first().waitFor(); }],
@@ -101,7 +100,15 @@ export const SCREENS = [
   ["workshop-piles", "/workshop/arena/boards"],
   ["workshop-setup", "/workshop/arena/setup"],
   ["workshop-ticket", "/workshop/arena/t/arena-w52"],
+  // цепочка ожиданий: чем держится; вопрос человеку — «идём так» и час
+  ["workshop-chain", "/workshop/arena/t/arena-w64"],
+  ["workshop-question", "/workshop/arena/t/arena-w41"],
+  // поручение: кто кому, у кого оно сейчас
+  ["workshop-panel", "/workshop/arena/panel"],
+  ["workshop-errand", "/workshop/arena/t/arena-w65"],
   ["workshop-bare", "/workshop/sb"],
+  // поручение вернулось поручившей — карточкой в ленте
+  ["errand-back", "/work/lead@laptop", async (p) => { await p.getByRole("group", { name: /^Поручение вернулось/ }).scrollIntoViewIfNeeded(); }],
   ["observe", "/observe/refused"],
   ["observe-failed", "/observe/refused", async (p) => { await p.locator("tbody tr").first().click({ force: true }); }],
   ["observe-series", "/observe/series", async (p, quiet) => { await quiet(); }],
@@ -118,12 +125,10 @@ export const SCREENS = [
   // экраны второй волны: фильтры и проекты «Работы», аккаунты и ключи, профили, архив, настройки, согласие
   ["work-filters", "/work", async (p) => { await p.getByLabel("Фильтр списка").click(); await p.getByText("Свои фильтры…").click(); await p.getByText("Новый фильтр").click(); }],
   ["work-project-menu", "/work", async (p) => { await p.getByLabel("Вид списка").first().click(); await p.getByText("Список", { exact: true }).click(); await p.keyboard.press("Escape"); await p.getByLabel("Действия с проектом Сайт").click({ force: true }); }, "wide"],
-  ["fleet-profiles-settings", "/fleet/profiles", async (p) => { await p.getByText("Веб", { exact: true }).click(); await p.getByText("Эксплуатация", { exact: true }).click(); if (p.viewportSize().width === 390) await p.getByRole("button", { name: "Что в наборе" }).click(); await p.getByRole("tab", { name: "Настройки" }).click(); }],
-  ["fleet-profiles-files", "/fleet/profiles", async (p) => void (await p.getByRole("tab", { name: "Файлы" }).click()), "wide"],
-  ["fleet-profiles-repos", "/fleet/profiles", click("Репозитории")],
   ["fleet-machine-invite", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("tower"); await p.getByText("Выдать приглашение").click(); }, "wide"],
   ["fleet-machine-invite-scripts", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("mac-mini"); await p.getByText("Для скриптов", { exact: true }).click(); await p.getByText("macOS", { exact: true }).click(); await p.getByText("Выдать приглашение").click(); }, "wide"],
-  ["machine-fire", "/machine/base2", click("Поднять её сессии на другой машине")],
+  ["machine-again", "/machine/base2", click("Поставить заново")],
+  ["machine-again-invite", "/machine/base2", async (p) => { await p.getByText("Поставить заново").click(); await p.getByText("Выдать приглашение").click(); await p.getByText("Скопировать команду").waitFor(); }],
   ["archive-point", "/archive/talk-site@laptop", async (p) => void (await p.locator(".insp .timeline .pt").nth(2).click()), "wide"],
   ["archive-raise", "/archive/talk-billing@laptop", async (p) => { await p.getByRole("button", { name: "Поднять…" }).click(); }],
   ["archive-move", "/archive/talk-site@laptop", async (p) => { await p.getByLabel("Действия с разговором").click(); await p.getByText("Перенести на машину…").click(); }, "wide"],

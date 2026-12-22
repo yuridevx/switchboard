@@ -65,6 +65,8 @@ export const KeeperState = z.object({
   /** rev последнего плана, все части которого встали при этом запуске Keeper: Host этого плана сказал «готов». После перезапуска Keeper
    *  её нет, пока он не исполнит план снова */
   rev: z.int().optional(),
+  /** сколько скриптов shell.run идёт сейчас: знает их только Keeper, а компьютеру с ними не уснуть */
+  runs: z.int().optional(),
 });
 
 export type KeeperState = z.infer<typeof KeeperState>;

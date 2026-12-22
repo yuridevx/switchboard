@@ -12,18 +12,18 @@ import { agentModel, todoProgress, type MeState, type Part, type Row, type Task,
 import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { count, duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
-import { asks, fleetTool, machineOf, personOf } from "@sb/protocol";
+import { asks, fleetTool, personOf } from "@sb/protocol";
 import { Attachments, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
-import { Lamp, STATE_WORD, unableProps, useNow } from "../common.tsx";
+import { Lamp, unableProps, useNow, wordOf } from "../common.tsx";
 import { AgentEffort } from "../lib/Effort.tsx";
-import { talkHref } from "./addr.ts";
+import { talkHref, ticketPath } from "./addr.ts";
 import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { Md } from "./Md.tsx";
 import { restOf } from "./Persist.tsx";
 
-import { lampOf, useFleet } from "../store/fleet.ts";
+import { lampOf, useFleet, useOut } from "../store/fleet.ts";
 
 export { Md };
 
@@ -232,11 +232,11 @@ export function EnvAct({ method, id, className = "", children }: { method: "task
 function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const spec = call.input?.spec as { name?: string } | undefined;
   const s = useFleet((f) => f.sessions[callsign]), me = useFleet((f) => f.you?.person ?? "");
-  const offline = useFleet((f) => f.machines[machineOf(callsign) ?? ""]?.online === false);
+  const offline = useOut(callsign);
   const body = (
     <>
       {s ? <Lamp state={lampOf(s)} offline={offline} /> : <span className="st" />}
-      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${asks(s, me) ? "ждёт вас" : STATE_WORD[s.state]}${s.doing ? ` · ${s.doing}` : ""}` : " · сессии уже нет"}</span></span>
+      <span className="opened-main"><span className="t trunc">{s?.title ?? spec?.name ?? callsign}</span><span className="sub trunc"><span className="mono">{callsign}</span>{s ? ` · ${asks(s, me) ? "ждёт вас" : wordOf(s)}` : " · сессии уже нет"}</span></span>
       {s && <span className="opened-go"><ModelIcon model={s.spec.model} /> Открыть <IconChevronRight size={14} /></span>}
     </>
   );
@@ -386,20 +386,23 @@ const PEER: Record<string, { word?: string; icon: string }> = {
   news: { word: "Весть", icon: "bell" },
   wake: { word: "Побудка", icon: "bell" },
 };
+/** То же с поручением: тикет дали этой сессии или вернули ей. */
+const ERRAND: typeof PEER = { task: { word: "Поручение", icon: "clipboard-list" }, result: { word: "Поручение вернулось", icon: "circle-check" } };
 
 /** Входящее от флота — карточка своего вида: что это, от кого, когда; отправитель-сессия — ссылка на её разговор.
  *  У вопроса дочери — чем на него ответила эта сессия. Длинный текст свёрнут. */
 function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
   const env = useContext(Env);
-  const look = PEER[r.kind ?? "message"] ?? PEER.message;
+  const kind = r.kind ?? "message", errand = r.ticket ? ERRAND[kind] : undefined, look = errand ?? PEER[kind] ?? PEER.message;
   // вопрос отвечен, если в этом разговоре есть вызов инструмента answer с его номером
   const answered = r.kind === "question" && r.ref ? Object.values(view.tools).find((t) => fleetTool(t.name) === "answer" && t.input?.ask === r.ref) : undefined;
   return (
-    <div className={`pcard pk-${r.kind ?? "message"}`} data-row={r.key} role="group" aria-label={`${look.word ?? "Сообщение"} от ${r.from}`}>
+    <div className={`pcard pk-${kind}`} data-row={r.key} role="group" aria-label={`${look.word ?? "Сообщение"} от ${r.from}`}>
       <div className="pcard-head">
         <Icon name={look.icon} size={15} />
         {look.word && <b>{look.word}</b>}
         {r.via === "session" ? <a className="pcard-from mono" href={talkHref(r.from)}>{r.from}</a> : <span className="pcard-from mono">{r.from}</span>}
+        {errand && r.ticket && <a className="pcard-from mono" href={`#${ticketPath(r.ticket)}`} data-ticket={r.ticket}>{r.ticket}</a>}
         {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
         {r.via === "session" && fromHere(env, r, true)}
       </div>

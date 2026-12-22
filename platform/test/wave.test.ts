@@ -174,11 +174,10 @@ describe("вход внешнего клиента по OAuth", () => {
   it("согласие даёт код; код с проверочным словом становится пропуском устройства человека", async () => {
     const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
     const c = await consent(fleet, yuri, good, { label: "claude" });
-    expect(c).toMatchObject({ ok: true, result: { client: { name: "Claude", uri: "https://claude.example" } } });
-    const { code, addr } = c.result as { code: string; addr: string };
+    expect(c.ok).toBe(true);
+    const { code } = c.result as { code: string };
+    const t = await token(code), { addr } = t.result as { addr: string };
     expect(addr).toMatch(/^claude-[a-z0-9]{4}~yuri@example\.com$/);
-    const t = await token(code);
-    expect(t).toMatchObject({ ok: true, result: { addr } });
     const who = await api.who((t.result as { key: string }).key);
     expect(who).toMatchObject({ addr, person: YURI, admin: true, machines: ["laptop"] });
     // код одноразовый
@@ -212,8 +211,8 @@ describe("вход внешнего клиента по OAuth", () => {
   });
 
   it("локальный адрес возврата принимается с любым портом", async () => {
-    expect(await clientDoc(good, CLIENT, "http://127.0.0.1:53211/cb")).toEqual({ name: "Claude", uri: "https://claude.example" });
-    expect(await clientDoc(good, CLIENT, "http://127.0.0.1:53211/other")).toHaveProperty("why");
+    expect(await clientDoc(good, CLIENT, "http://127.0.0.1:53211/cb")).toBeNull();
+    expect(await clientDoc(good, CLIENT, "http://127.0.0.1:53211/other")).toContain("нет в redirect_uris");
   });
 
   it("описание клиента молчит или не дочитано к пределу: запрос снят, отказ словом", async () => {
@@ -222,7 +221,7 @@ describe("вход внешнего клиента по OAuth", () => {
       let signal: AbortSignal | undefined, got: unknown;
       void clientDoc(((_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), answer)) as never, CLIENT, BACK).then((r) => (got = r));
       await vi.advanceTimersByTimeAsync(READ_MS);
-      expect(got).toEqual({ why: expect.stringContaining("молчит") });
+      expect(got).toContain("молчит");
       expect(signal?.aborted).toBe(true);
     }
   });
@@ -306,13 +305,13 @@ describe("картина для модели: короткая строка", ()
     const hl = await host(t.fleet, "laptop", t.laptop);
     const ask1 = { id: "q7", kind: "question", text: "Какую ветку брать?", at: 5, options: [{ label: "main" }], input: { questions: [] }, seen: ["pult~yuri@example.com"] };
     const full = { ...row("site@laptop"), state: "waiting", title: "Шапка сайта", doing: "Команда npm test", now: { text: "правлю шапку, жду CI", at: 7 }, result: "Дописал раздел «Выкладка»: три шага", unread: ["~yuri@example.com"], account: "a@b.c", cache: { until: 9, size: 120_000 }, ask: ask1,
-      spec: { name: "site", cwd: "~/p", key: "claude", model: "claude-opus-5-5", effort: "high", mode: "all", parent: "lead@laptop", project: "q7k2", pieces: ["base"], title: "Шапка сайта" } };
+      spec: { name: "site", cwd: "~/p", key: "claude", model: "claude-opus-5-5", effort: "high", mode: "all", parent: "lead@laptop", project: "q7k2", tags: ["base"], title: "Шапка сайта" } };
     hl.send({ type: "machine.hello", build: 1, sessions: [full] });
     const py = await page(t.fleet, t.yuri);
     await py.next((f) => (f.type === "roster" || f.type === "roster.delta") && JSON.stringify(f).includes("site@laptop"));
     const list = async (f: Record<string, unknown>) => ((await ask(t.fleet, t.yuri, { type: "fleet.list", ...f })).result as { sessions: unknown[] }).sessions;
     expect(await list({})).toEqual([{ callsign: "site@laptop", state: "waiting", title: "Шапка сайта", cwd: "~/p", key: "claude", model: "claude-opus-5-5", parent: "lead@laptop", project: "q7k2", doing: "Команда npm test", now: { text: "правлю шапку, жду CI", at: 7 }, ask: { id: "q7", kind: "question", text: "Какую ветку брать?" } }]);
-    expect(await list({ full: true })).toMatchObject([{ callsign: "site@laptop", spec: { effort: "high", pieces: ["base"] }, result: "Дописал раздел «Выкладка»: три шага", unread: ["~yuri@example.com"] }]);
+    expect(await list({ full: true })).toMatchObject([{ callsign: "site@laptop", spec: { effort: "high", tags: ["base"] }, result: "Дописал раздел «Выкладка»: три шага", unread: ["~yuri@example.com"] }]);
     // отбор по проекту работает и с короткой строкой
     expect(await list({ project: "q7k2" })).toHaveLength(1);
     expect(await list({ project: "нет" })).toEqual([]);

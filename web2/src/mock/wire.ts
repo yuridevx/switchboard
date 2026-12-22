@@ -46,7 +46,7 @@ export function mockWire(): Transport {
     h.seats.forEach((x, i) => {
       const c = seat(h, x.name, x.title, i, {
         ...(x.busy ? { state: "busy" as const } : {}), ...(x.off ? { state: "stopped" as const } : {}), ...(x.fail ? { state: "failed" as const, error: x.fail } : {}),
-        ...(x.now ? { now: { text: x.now, at: T0 - (4 + i * 6) * MIN } } : {}), ...(x.result ? { result: x.result, last: T0 - (9 + i * 41) * MIN } : {}), ...(x.unread ? { unread: [ME] } : {}), ...(x.later ? { later: x.later } : {}),
+        ...(x.now ? { now: { text: x.now, at: T0 - (4 + i * 6) * MIN } } : {}), ...(x.result ? { result: x.result, last: T0 - (9 + i * 41) * MIN } : {}), ...(x.unread ? { unread: [ME] } : {}), ...(x.later ? { later: x.later } : {}), ...(x.next ? { next: x.next } : {}), ...(x.rest ? { rest: { until: T0 + x.rest[0] * HOUR, text: x.rest[1] } } : {}),
         ...(x.ask ? { state: "waiting" as const, ask: { id: newId("q"), at: T0 - 12 * MIN, to: MY, ...x.ask } as Ask } : {}),
       });
       if (x.model) sessions.get(c)!.spec = { ...sessions.get(c)!.spec, ...x.model };
@@ -61,6 +61,14 @@ export function mockWire(): Transport {
   }
   // ссылки на тикеты названы в содержании заголовком: номер им даёт мок
   for (const t of tickets.values()) if (t.waits) t.links = t.waits = t.waits.map((w) => (w.startsWith("=") ? [...tickets.values()].find((x) => x.title === w.slice(1) && x.id.split("-w")[0] === t.id.split("-w")[0])!.id : w));
+  // как у служб: корень — конец цепочки ожиданий тикетов, за ним — все, чья цепочка кончается на нём либо идёт через него; стоит корень, к которому
+  // не притрагиваются дольше предела: час, если он взят или за ним ждут, иначе сутки
+  const chain = (id: string): string[] => { const on = tickets.get(id)!.waits?.find((w) => tickets.has(w)); return on ? [on, ...chain(on)] : []; };
+  for (const t of tickets.values()) { const up = chain(t.id); if (up.length) t.root = up.at(-1); for (const id of up) { const x = tickets.get(id)!; x.behind = (x.behind ?? 0) + 1; } }
+  for (const t of tickets.values()) {
+    const at = sessions.get(t.holder ?? ""), limit = t.holder || t.behind ? HOUR : DAY;
+    if (!t.waits && !t.term && at?.state !== "busy" && T0 - t.moved > limit && t.board !== "human") t.stands = t.moved + limit;
+  }
 
   /* ===== Разговоры ===== */
   const history = (c: string) => {
@@ -116,10 +124,11 @@ export function mockWire(): Transport {
   const refuse = (error: string): never => { throw { error }; };
   const W = 7 * DAY, limit = (name: string, used: number, left: number) => ({ name, used, resets: T0 + left * HOUR, at: T0, ...(name === "seven_day_overage_included" || name === "five_hour" ? {} : { pace: Math.max(0, 1 - (left * HOUR) / W) }) });
   const keys: KeyRow[] = [
-    { name: "claude/anya@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 41, ok: true, limits: [limit("seven_day", 0.63, 28), limit("seven_day_overage_included", 1, 28), limit("five_hour", 0.72, 2)] },
-    { name: "claude/night@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 38, ok: true, limits: [limit("seven_day", 0.31, 96), limit("seven_day_overage_included", 0.38, 96)] },
+    { name: "claude/anya@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 41, ok: true, limits: [limit("seven_day", 0.63, 28), { ...limit("seven_day_overage_included", 1, 28), full: true }, limit("five_hour", 0.72, 2)] },
+    { name: "claude/night@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 38, ok: true, limits: [{ ...limit("seven_day", 0.31, 96), shut: "запас Fable" }, limit("seven_day_overage_included", 0.38, 96)] },
     { name: "claude/reserve@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 22, ok: true, limits: [limit("seven_day", 0.12, 51), limit("seven_day_overage_included", 0.05, 51)] },
     { name: "claude/old@example.com", protocol: "claude", at: T0, tail: "abcd", sessions: 0, ok: false, why: "вход умер: токен отозван", limits: [limit("seven_day", 0.94, 12)] },
+    { name: "chatgpt/spare@example.com", protocol: "chatgpt", at: T0, tail: "abcd", sessions: 0, ok: true, limits: [{ ...limit("codex-weekly", 1, 20), full: true, shut: "не оплачен" }] },
     { name: "chatgpt/you@example.com", protocol: "chatgpt", at: T0, tail: "abcd", sessions: 12, ok: true, limits: [limit("codex-weekly", 0.58, 50)] },
     { name: "gemini/you@example.com", protocol: "gemini", at: T0, tail: "abcd", sessions: 19, ok: true, limits: [limit("gemini-weekly", 0.41, 140), limit("3p-weekly", 0.08, 140)] },
   ];

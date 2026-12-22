@@ -7,7 +7,6 @@ import { drop } from "./clock/clock.ts";
 import { type Op, records } from "../records.ts";
 import { costOf } from "./analytics/analytics.ts";
 import { blockKey, expiries } from "./archive/archive.ts";
-import { gzip } from "../r2.ts";
 import { env, type Stand, stand, fire } from "../../test/stand.ts";
 import { serve } from "../index.ts";
 import { MIN } from "./obs/obs.ts";
@@ -818,7 +817,7 @@ async function save(s: Stand, p: Put, as = "klaptop") {
     files: [{ path: `projects/x/${p.sid}.jsonl`, blocks: hashes, size: text.length }],
   };
   const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
-  for (const [i, h] of hashes.entries()) if (first.upload[h]) await s.env.FILES.put(blockKey(s.fleet, machine, h), await gzip(parts[i]!));
+  for (const [i, h] of hashes.entries()) if (first.upload[h]) await s.env.FILES.put(blockKey(s.fleet, machine, h), parts[i]!);
   if (!first.done) expect(await s.ask("points.put", { ...put, commit: true }, as)).toMatchObject({ result: { done: true } });
   return { hashes, machine };
 }
@@ -986,7 +985,7 @@ async function vapid(): Promise<string> {
 async function subscribe(s: Stand, as: string, n = 1) {
   const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
   const p256dh = b64u(new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer));
-  await s.ask("reach.subscribe", { kind: "webpush", endpoint: "https://push.example/sub/" + as + n, p256dh, auth: b64u(crypto.getRandomValues(new Uint8Array(16))) }, as);
+  await s.ask("reach.subscribe", { endpoint: "https://push.example/sub/" + as + n, p256dh, auth: b64u(crypto.getRandomValues(new Uint8Array(16))) }, as);
 }
 const pushes = (s: Stand) => s.seen.net.filter((n) => n.url.startsWith("https://push.example/")).map((n) => n.url.split("/").pop());
 
@@ -1063,7 +1062,7 @@ describe("наблюдение: строка только об отказе", ()
       },
     } as unknown as Env["RECORDS"];
   };
-  const metrics = (at: number): HostMetrics => ({ at, build: 5, sessions: { idle: 2, busy: 1 }, queue: 1, provider: { n: 10, p50: 800, p95: 2400, failed: 1, retries: 2 }, crashes: 0, resumes: 0 });
+  const metrics = (at: number): HostMetrics => ({ at, sessions: { idle: 2, busy: 1 }, queue: 1, provider: { n: 10, p50: 800, p95: 2400, failed: 1, retries: 2 }, crashes: 0, resumes: 0 });
   const watch = (s: Stand) => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });
 
   // эталон 11 — факт: замер прода 24 нояб. — 1 дек., 24 тыс. прочитанных строк на каждый запрос служб
@@ -1163,10 +1162,10 @@ describe("наблюдение: сводка и поиск", () => {
     await s.ask("prefs.get", { scope: "nobody" });
     await s.ask("prefs.set", { scope: "nobody", name: "a", value: 1 });
     await s.ask("ledger.read", { limit: "много" });
-    await s.ask("obs.report", { part: "host", level: "warn", msg: "сведение кусочков не прошло" }, "klaptop");
+    await s.ask("obs.report", { part: "host", level: "warn", msg: "память не свелась" }, "klaptop");
     const recent = async (f: Record<string, unknown>) => ((await s.ask("obs.recent", f)).result as { rows: ObsRow[] }).rows;
     expect((await recent({ name: "prefs." })).map((r) => r.type).sort()).toEqual(["prefs.get", "prefs.set"]);
-    expect(await recent({ name: "report" })).toMatchObject([{ type: "report", from: "@laptop", word: "warn", why: "host: сведение кусочков не прошло" }]);
+    expect(await recent({ name: "report" })).toMatchObject([{ type: "report", from: "@laptop", word: "warn", why: "host: память не свелась" }]);
     // в сводке по именам ошибок с места нет: это не запросы
     const stats = (await s.ask("obs.stats", { since: 0, until: Date.now() + 1 })).result as { types: { type: string; failed: number }[]; buckets: { failed: number }[] };
     expect(stats.types.map((t) => [t.type, t.failed]).sort()).toEqual([["ledger.read", 1], ["prefs.get", 1], ["prefs.set", 1]]);

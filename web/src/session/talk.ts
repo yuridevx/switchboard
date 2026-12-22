@@ -27,6 +27,12 @@ export function placed(records: readonly TalkRecord[], troubles: readonly Troubl
 /** Номер сообщения, о котором говорит событие машины: кусок очереди или запись входящего. */
 const told = (e: FeedEvent): string | undefined => (isRecord(e) ? (e.kind === "in" ? e.id : undefined) : e.t === "queue" ? e.id : undefined);
 
+/** Лента без своих строк страницы, о которых эти события уже сказали. */
+const unsaid = (list: readonly Event[], add: readonly FeedEvent[]): Event[] => {
+  const said = new Set(add.map(told).filter(Boolean));
+  return list.filter((e) => !(isLocal(e) && e.id && said.has(e.id)));
+};
+
 /** Дописать события ленты по порядку. last — место последней записи у страницы: запись с местом не дальше него не повторяется;
  *  запись дальше следующего места — дыра: с неё события не берутся. Сообщение, о котором сказала машина, — уже не своя строка страницы. */
 export function append(list: readonly Event[], add: readonly FeedEvent[], last: number): { list: Event[]; last: number; hole: boolean } {
@@ -40,8 +46,16 @@ export function append(list: readonly Event[], add: readonly FeedEvent[], last: 
       break;
     }
   }
-  const said = new Set(fresh.map(told).filter(Boolean));
-  return { list: [...list.filter((e) => !(isLocal(e) && e.id && said.has(e.id))), ...fresh], last, hole };
+  return { list: [...unsaid(list, fresh), ...fresh], last, hole };
+}
+
+/** Отрезок истории встаёт в ленту за местом after, 0 — первым. Что из него лента уже показала — записи до его конца, беды, свои сообщения, — уступает ему. */
+export function insert(list: readonly Event[], seg: readonly FeedEvent[], after: number): Event[] {
+  const end = seg.findLast(isRecord)?.seq ?? after;
+  const bad = new Set(seg.map((e) => (isRecord(e) || e.t !== "trouble" ? "" : `${e.at} ${e.why}`)));
+  const rest = unsaid(list, seg).filter((e) => isLocal(e) || (isRecord(e) ? e.seq <= after || e.seq > end : e.t !== "trouble" || !bad.has(`${e.at} ${e.why}`)));
+  const next = after ? rest.findIndex((e) => !isLocal(e) && isRecord(e) && e.seq > after) : 0;
+  return next < 0 ? [...rest, ...seg] : [...rest.slice(0, next), ...seg, ...rest.slice(next)];
 }
 
 /** Своё сообщение получило номер у сессии. Машина о нём уже сказала — своя строка лишняя; иначе она берёт этот номер. */
@@ -56,7 +70,9 @@ export type { Priority };
 export type Aside = { id: string; q: string; a?: string; state: "wait" | "done" | "bad" };
 
 export type Talk = {
-  view: View; events: Event[]; loading: boolean; error: unknown;
+  view: View; events: Event[]; loading: boolean;
+  /** error — почему прошлое в ленте не всё; reread — прочитать недостающее ещё раз */
+  error: unknown; reread(): void;
   /** раньше первой записи ленты в истории есть ещё; older — что со страницей раньше: её читает один запрос за раз, отказ — словами и без повтора самим */
   more: boolean; older: Older; /** far — дочитка до известного места: страница побольше */ loadMore(far?: boolean): void;
   /** отправить: сообщение сразу в ленте; отказ — оно остаётся с пометкой «не ушло» */
@@ -101,6 +117,8 @@ export function useTalk(callsign: string): Talk {
   const change = useCallback((to: (list: Event[]) => Event[]) => setEvents((list.current = to(list.current))), []);
   /** что отправляли: для повтора */
   const sent = useRef(new Map<string, { text: string; files?: FileOut[]; priority?: Priority }>());
+  /** прочитать недостающее прошлое открытого разговора */
+  const missing = useRef(() => {});
   const online = useFleet((f) => f.machines[machineOfCall(callsign)]?.online !== false);
   /** подписка на ленту стоит: своё сообщение уходит после неё — иначе его записи прошли бы мимо страницы */
   const watching = useRef<Promise<unknown>>(Promise.resolve());
@@ -109,8 +127,13 @@ export function useTalk(callsign: string): Talk {
     let alive = true;
     /** место последней записи у страницы; нет — история не прочитана: место назовёт машина */
     let last: number | undefined;
-    /** идёт чтение истории или подписка: кадры ленты ждут её конца */
-    let busy = true;
+    /** место, после которого прошлое в ленте прочитано не всё: 0 — нет и первого отрезка; нет — места записей идут подряд до последней */
+    let owed: number | undefined;
+    /** недостающее прошлое уже читается */
+    let asking = false;
+    /** сколько чтений истории и подписок впереди: идут по одному, кадры ленты ждут их конца */
+    let busy = 0;
+    let line: Promise<void> = Promise.resolve();
     const waiting: Frame[] = [];
     change(() => []);
     setAsides([]);
@@ -134,27 +157,39 @@ export function useTalk(callsign: string): Talk {
       setMore(true);
       loadMore();
     };
-    /** История: первый отрезок — с конца разговора; дочитка — после последнего места, пока отрезок не кончится. Отказ — словами на месте ленты. */
-    const read = async (first: boolean): Promise<void> => {
+    /** История прочитана до места at: докуда лента идёт от него подряд. Слова отказа снимаются только здесь и ответом машины на подписку
+     *  с этого места: их нет — значит, места записей идут подряд до последней. */
+    const joined = (at: number): number => {
+      // подписка ещё не назвала место машины — подряд ли до него, скажет следующая
+      let top = last ?? (asking && online ? Infinity : 0);
+      for (const e of list.current) if (!isLocal(e) && isRecord(e)) (at = e.seq === at + 1 ? e.seq : at), (top = Math.max(top, e.seq));
+      owed = at < top ? at : undefined;
+      if (owed === undefined) setError(null);
+      return at;
+    };
+    /** История после места after: 0 — первый отрезок, с конца разговора; иначе — до конца разговора. Ответ — место, до которого лента идёт подряд.
+     *  Отказ — словами на месте ленты; откуда читать снова, помнит owed. */
+    const read = async (after: number): Promise<number | undefined> => {
       try {
         for (let rest = true; rest; ) {
-          const r = await api.call(sessionHistory, first ? { to: callsign, limit: HISTORY } : { to: callsign, after: last ?? 0, limit: CATCH_UP });
+          const first = !after;
+          const r = await api.call(sessionHistory, first ? { to: callsign, limit: HISTORY } : { to: callsign, after, limit: CATCH_UP });
           if (!alive) return;
-          const seg = placed(r.records, r.troubles);
-          // до первого отрезка в ленте могут стоять только свои строки страницы
-          change((l) => (first ? [...seg, ...l] : [...l, ...seg]));
-          if (first) {
+          const seg = placed(r.records, r.troubles), from = after;
+          change((l) => insert(l, seg, from));
+          // прошлое источника уже стоит — начало разговора пришло живыми записями раньше истории
+          if (first && !behindRef.current.length) {
             // начало своего разговора прочитано, и он — копия: выше встаёт разговор-источник, первая его страница — сразу
             jump.current = r.cut ? undefined : copiedFrom(r.records[0]);
             setMore(r.cut || !!jump.current);
             if (jump.current) loadMore();
           }
-          last = Math.max(last ?? 0, r.records.at(-1)?.seq ?? 0);
-          setError(null);
+          after = Math.max(after, r.records.at(-1)?.seq ?? 0);
           rest = !first && r.cut && r.records.length > 0;
         }
+        return joined(after);
       } catch (e) {
-        if (alive) setError(e);
+        if (alive) (owed = after), setError(e);
       }
     };
     /** Подписка с места последней записи: записи после него и снимок живого — очередь ввода и идущие работы.
@@ -165,28 +200,54 @@ export function useTalk(callsign: string): Talk {
       const from = last;
       const r = await act(sessionWatch, { to: callsign, ...(from !== undefined ? { after: from } : {}) });
       if (!r || !alive) return;
-      if (r.gap && again) return read(false).then(() => watch(false));
-      if (r.gap) setError(new Error(`История разговора отстала от машины: записи с ${(from ?? 0) + 1} по ${r.seq} не прочитаны`));
-      // снимок заменяет прежнее живое; беды остаются: у них есть место в истории
-      const a = append(list.current.filter((e) => isLocal(e) || isRecord(e) || e.t === "trouble"), [...(r.events ?? []), ...(r.live ?? [])], from ?? r.seq);
+      const here = owed === undefined || owed === from;
+      if (r.gap && again && here) {
+        const at = await read(from ?? 0);
+        if (!alive) return;
+        if (at !== undefined) return (last = at), watch(false);
+      }
+      if (r.gap && !again) {
+        owed = from ?? 0;
+        setError(new Error(`История разговора отстала от машины: записи с ${owed + 1} по ${r.seq} не прочитаны`));
+      }
+      if (!r.gap && here) (owed = undefined), setError(null);
+      // снимок заменяет прежнее живое, ответ машины — записи после from; беды остаются: у них есть место в истории
+      const kept = list.current.filter((e) => isLocal(e) || (isRecord(e) ? r.gap || from === undefined || e.seq <= from : e.t === "trouble"));
+      const a = append(kept, [...(r.events ?? []), ...(r.live ?? [])], from ?? r.seq);
       last = Math.max(a.last, r.seq);
       change(() => a.list);
       sourced();
     };
-    /** Кадр ленты: события дописываются по порядку. Дыра в местах — история дочитывает, подписка идёт заново. */
+    /** Недостающее прошлое — ещё раз, один запрос за раз. Живая лента его не ждёт: отрезок встаёт на своё место, когда придёт.
+     *  Дальше его конца лента идёт не подряд — записи с первой дыры отдаёт машина, а чего у неё нет — история. */
+    const reread = async (): Promise<void> => {
+      if (asking || owed === undefined) return;
+      asking = true;
+      // разговор начался уже живыми записями: раньше них ничего нет
+      const at = !owed && firstRecord(list.current)?.seq === 1 ? joined(0) : await read(owed);
+      if (at !== undefined && owed === undefined) last = at;
+      else if (at !== undefined && online) await sync(() => ((last = at), watch()));
+      asking = false;
+    };
+    missing.current = () => void reread();
+    /** Кадр ленты: события дописываются по порядку. Дыра в местах — подписка заново с последнего места: записи после него отдаст
+     *  машина, а чего у неё нет — история. Пришла запись, а прошлое прочитано не всё — страница просит его снова. */
     const take = (f: Frame): void => {
-      const a = append(list.current, f.events as FeedEvent[], last ?? 0);
+      const was = last ?? 0;
+      const a = append(list.current, f.events as FeedEvent[], was);
       last = a.last;
       change(() => a.list);
       sourced();
-      if (a.hole || (f.seq as number) > a.last) void sync(() => read(false).then(() => watch()));
+      if (a.hole || (f.seq as number) > a.last) void sync(() => watch());
+      else if (a.last > was) void reread();
     };
-    const sync = async (what: () => Promise<void>): Promise<void> => {
-      busy = true;
-      await what();
-      busy = false;
-      // кадры, пришедшие за это время: что уже есть в ленте, не повторится
-      while (alive && !busy && waiting.length) take(waiting.shift()!);
+    const sync = (what: () => Promise<void>): Promise<void> => {
+      busy++;
+      return (line = line.then(what).then(() => {
+        busy--;
+        // кадры, пришедшие за это время: что уже есть в ленте, не повторится
+        while (alive && !busy && waiting.length) take(waiting.shift()!);
+      }));
     };
     const onFrame = (f: Frame) => {
       if (!alive || f.type !== "session.events" || f.callsign !== callsign) return;
@@ -194,7 +255,10 @@ export function useTalk(callsign: string): Talk {
       else take(f);
     };
 
-    const history = read(true).then(() => alive && setLoading(false));
+    void sync(async () => {
+      last = await read(0);
+      if (alive) setLoading(false);
+    });
     // машина не на связи: разговор читается из истории, смотреть и писать некому
     if (!online) return () => void (alive = false);
     let subscribed = () => {};
@@ -203,8 +267,12 @@ export function useTalk(callsign: string): Talk {
       machine: machineOfCall(callsign),
       onFrame,
       // подписка — когда соединение зрителя уже стоит: закрытое перед ним объявляет зрителя ушедшим, и подписка, пришедшая раньше, снялась бы.
-      // Соединение вернулось после обрыва — подписка заново с последнего места.
-      onState: (s) => void (s === "open" && sync(() => history.then(() => watch())).then(subscribed)),
+      // Соединение вернулось после обрыва — подписка заново с последнего места, и недостающее прошлое — ещё раз.
+      onState: (s) => {
+        if (s !== "open") return;
+        const lacking = owed !== undefined;
+        void sync(() => watch()).then(() => (subscribed(), lacking ? reread() : undefined));
+      },
     });
     return () => {
       alive = false;
@@ -289,8 +357,9 @@ export function useTalk(callsign: string): Talk {
   }, [callsign]);
   const dropAside = useCallback((id: string) => setAsides((a) => a.filter((x) => x.id !== id)), []);
 
+  const reread = useCallback(() => missing.current(), []);
   const view = useMemo(() => behind(past, fold(events)), [past, events]);
-  return { view, events, loading, error, more, older, loadMore, send, cancel, resend, drop, asides, aside, dropAside };
+  return { view, events, loading, error, reread, more, older, loadMore, send, cancel, resend, drop, asides, aside, dropAside };
 }
 
 /** «Прочитано»: открытый разговор снимает пометку у человека на всех устройствах. */

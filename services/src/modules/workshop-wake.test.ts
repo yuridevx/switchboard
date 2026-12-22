@@ -3,21 +3,20 @@
 // Секция «Панель работы: кто что делает сейчас»: тикет ушедшего держателя снова свободен — по картине флота, а не по сроку; панель — вид
 // из картины флота и досок, своей копии не хранит.
 import { describe, expect, it, vi } from "vitest";
-import { fail, type Frame, ok, type SessionRow } from "@sb/protocol";
+import { fail, type Frame, ok, type SessionRow, type WsBoard } from "@sb/protocol";
 import { post as event, serviceEvent } from "./workshop/contract.ts";
 import { act, apply, as, busy, DEF, github, hook, HUMAN, MIN, nudges, NUMBERED, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
 import { fire, type Stand } from "../../test/stand.ts";
 import { alike, FILE, movedAt, outside, storedDef, storedKnock } from "../../test/workshop.ts";
 
 describe("мастерская: работники ролей", () => {
-  it("применение открывает работников роли по её документу: с кусочками — с ними, на новой памяти — без; роль убрана или работник лишний — сессия остановлена, её тикеты свободны", async () => {
+  it("применение открывает работников роли по её документу; роль убрана или работник лишний — сессия остановлена, её тикеты свободны", async () => {
     const { s, repo } = await shop(DEF, []);
     expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["coder@laptop", "coder-2@laptop", "move-owner@laptop"], closed: [], failed: [] } });
     const opened = sent(s, "session.open");
     expect(opened.map((f) => [f.to, f.from])).toEqual([["@laptop", ".workshop"], ["@laptop", ".workshop"], ["@laptop", ".workshop"]]);
-    expect(opened[1]!.spec).toEqual({ name: "coder-2", cwd: "~/work/site", project: "site", key: "claude", model: "claude-fable-5-2", pieces: ["team/roles/coder"], title: "Кодер" });
-    // роль на памяти проекта несёт ключ memory и не несёт кусочков
-    expect(opened[2]!.spec).toEqual({ name: "move-owner", cwd: "~/work/site", project: "site", key: "claude", model: "claude-fable-5-2", memory: true, title: "Хозяин движения" });
+    expect(opened[1]!.spec).toEqual({ name: "coder-2", cwd: "~/work/site", project: "site", key: "claude", model: "claude-fable-5-2", title: "Кодер" });
+    expect(opened[2]!.spec).toEqual({ name: "move-owner", cwd: "~/work/site", project: "site", key: "claude", model: "claude-fable-5-2", title: "Хозяин движения" });
 
     // работники уже есть — второе применение никого не открывает
     s.state.sessions = WORKERS;
@@ -605,8 +604,15 @@ describe("мастерская: будильники роли", () => {
     const got = await ticket(s, job);
     expect(got.pieces).toEqual({ done: 2, wait: 1, work: 1, ready: 1, round: [again] });
     expect(got.state).toBe("free");
+    // список доски несёт тот же счёт, что сам тикет; дорога дела держится на куске, который ждёт проверку
+    const row = async (id: string) => ((await s.ask("board.get", { project: "site" })).result as { boards: WsBoard[] }).boards.flatMap((b) => b.tickets).find((t) => t.id === id)!;
+    expect(await row(job)).toMatchObject({ pieces: got.pieces, road: { left: 1, on: waits } });
+    expect([got.road, (await row(job)).road!.pace]).toEqual([{ left: 1, on: waits }, undefined]);
+    // взят и сделан — у доски есть темп
+    expect(await s.ask("board.do", { do: "close", ticket: taken, outcome: "done" })).toMatchObject({ ok: true });
+    expect((await row(job)).road!.pace).toBeGreaterThanOrEqual(0);
     // тикет без ссылок на тикеты счёта не несёт
-    expect((await ticket(s, taken)).pieces).toBeUndefined();
+    expect((await row(again)).pieces).toBeUndefined();
   });
 
   // чьё: слово владельца 12 дек. — «Система спрашивает её по расписанию: „рано“ — молчит, „да“ — закрывает фактом. „Нет“ после „рано“ —
@@ -1202,6 +1208,19 @@ describe("мастерская: панель работы", () => {
     expect(sent(s, "role.wake")).toEqual([]);
     expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["coder@laptop", "coder-2@laptop", "move-owner@laptop"], closed: [], failed: [] } });
     expect(await s.ask("board.get", { project: "site" })).toMatchObject({ ok: true });
+  });
+
+  // чьё: тикет pmx6r0757-w477 — у ролей живых определений стоял ключ memory, у одного проекта и pieces: в день выкладки доски поднимает
+  // только повторное применение
+  it("сохранённое определение с ключами memory и pieces у ролей: доски отвечают словом и называют ключ; применение файла без них проходит, работники не открываются заново", async () => {
+    const { s } = await shop(DEF, WORKERS);
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Бот стоит у двери арены");
+    await storedDef(s, { ...DEF, roles: Object.fromEntries(Object.entries(DEF.roles).map(([name, r]) => [name, { ...r, memory: true, pieces: ["team/roles/coder"] }])) });
+    expect(await s.ask("board.get", { project: "site" })).toMatchObject({ ok: false, error: "old_workshop", why: expect.stringMatching(/roles\.coder: .*(memory|pieces).*workshop_apply/) });
+    expect(await apply(s)).toMatchObject({ ok: true, result: { opened: [], closed: [], failed: [] } });
+    // тикеты прежней формы не тронуты
+    expect((await s.ask("board.get", { project: "site", ticket: id })).result).toMatchObject({ ticket: { title: "Бот стоит у двери арены" } });
   });
 });
 

@@ -1,8 +1,8 @@
 // Флот: чем он платит и на чём стоит — ресурсы с их окнами и машины. Только показывает: настройку меняет сессия по слову человека.
-import { barsOf, inTurn, isAccount, type KeyRow, keysList, KIND_WORD, KINDS, resourceLabel, strategyGet } from "@sb/protocol";
+import { barsOf, inTurn, isAccount, type KeyRow, keysList, KIND_WORD, KINDS, machineOf, resourceLabel, strategyGet } from "@sb/protocol";
 import { useState } from "react";
 import { useRead } from "./api.ts";
-import { machineOf, useFleet } from "./fleet.ts";
+import { useFleet } from "./fleet.ts";
 import { Ago, day, LampDot, span, useNow } from "./ui.tsx";
 
 const WEEK = 7 * 86_400_000;
@@ -37,9 +37,9 @@ function Resource({ a, now, step }: { a: KeyRow; now: number; step?: { at: numbe
       <div className="bars">{(isAccount(a.protocol) ? barsOf(a.protocol) : []).map((b) => {
         const w = a.limits?.find((l) => l.name === b.name), five = a.limits?.find((l) => l.name === b.five), used = Math.min(1, w?.used ?? 0);
         return (
-          <div key={b.name} className="bar" data-full={used >= 1 || undefined} data-under={(w?.pace !== undefined && used < w.pace) || undefined} style={{ "--used": used, "--pace": w?.pace } as React.CSSProperties}>
+          <div key={b.name} className="bar" data-full={w?.full} data-under={(w?.pace !== undefined && used < w.pace) || undefined} style={{ "--used": used, "--pace": w?.pace } as React.CSSProperties}>
             <span>{b.word}</span><i role="meter" aria-label={b.word} aria-valuenow={Math.round(used * 100)} aria-valuemin={0} aria-valuemax={100} /><b>{Math.round(used * 100)} %</b>
-            <span className="meta">{w?.resets ? `сброс через ${span(w.resets - now)}` : ""}{five && five.used > 0.5 ? ` · 5 ч: ${Math.round(five.used * 100)} %` : ""}</span>
+            <span className="meta">{w?.shut ? `закрыт · ${w.shut}` : w?.resets ? `сброс через ${span(w.resets - now)}` : ""}{five && five.used > 0.5 ? ` · 5 ч: ${Math.round(five.used * 100)} %` : ""}</span>
           </div>
         );
       })}</div>

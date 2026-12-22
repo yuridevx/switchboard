@@ -60,7 +60,7 @@ describe("вход", () => {
     expect(consentOf("?client_id=x")).toHaveProperty("error");
     expect(consentOf("?client_id=x&redirect_uri=https://a.b/c&code_challenge=abc&code_challenge_method=plain")).toHaveProperty("error");
     const r = await ask(quiet()).call(consent, { client: a.client, back: a.back, challenge: a.challenge, label: "claude" });
-    expect(r).toMatchObject({ addr: "claude~yuri@example.com", client: { name: "claude.ai" } });
+    expect(r.code).toMatch(/^home:/);
     await expect(ask(quiet()).call(consent, { client: a.client, back: "http://evil.example/cb", challenge: a.challenge })).rejects.toMatchObject({ word: "bad_client" });
   });
   it("согласие: адрес возврата — только https или http этого компьютера; иначе запроса нет", () => {

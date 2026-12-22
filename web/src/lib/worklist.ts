@@ -1,41 +1,41 @@
 // «Работа»: что стоит в списке проекта и в каком порядке. Сверху — закреплённые, под ними то, что зовёт или идёт, вместе с головами своих веток;
-// ниже складки: «Держат тикет и ждут» и «Свободны» — папками по словам позывного. Чистые правила: экран только рисует готовое.
-import { HUMAN, paceOf, type SessionRow, type Space, spacesOf, works, type WsBoard, type WsRow } from "@sb/protocol";
+// ниже складки: «Держат тикет» и «Свободны» — папками по словам позывного. Чистые правила: экран только рисует готовое.
+import { forHuman, type SessionRow, type Space, spacesOf, standsNow, works, type WsBoard, type WsRow } from "@sb/protocol";
 import { groupOf, phaseOf, type Picture } from "../store/fleet.ts";
 import { heldBy, parentOf, treeOf, type TreeRow } from "./work.ts";
 
-/** Тикеты в руках у сессии: вставшие и те, что чего-то ждут. Доска человека в работу не входит. */
-export type Hands = { stuck: WsRow[]; waits: WsRow[] };
+/** Тикеты в руках у сессии: stuck — стоят, holds — остальные. Стоит ли тикет, решают службы. Доска человека в работу не входит. */
+export type Hands = { stuck: WsRow[]; holds: WsRow[] };
 export function handsOf(boards: WsBoard[], sessions: Record<string, SessionRow>): Map<string, Hands> {
   const out = new Map<string, Hands>();
-  for (const t of boards.filter((b) => b.owner !== HUMAN).flatMap((b) => b.tickets)) {
-    const pace = t.holder ? paceOf(t, (c) => !!sessions[c] && works(sessions[c])) : "ready";
-    if (pace !== "stuck" && pace !== "wait") continue;
-    const mine = out.get(t.holder!) ?? { stuck: [], waits: [] };
-    mine[pace === "wait" ? "waits" : "stuck"].push(t);
-    out.set(t.holder!, mine);
+  for (const t of boards.flatMap((b) => b.tickets.filter((t) => !forHuman(b, t)))) {
+    if (!t.holder) continue;
+    const mine = out.get(t.holder) ?? { stuck: [], holds: [] };
+    mine[standsNow(t, sessions[t.holder]) === undefined ? "holds" : "stuck"].push(t);
+    out.set(t.holder, mine);
   }
   return out;
 }
 
-/** Чем сессия стоит в списке, на карте и в счёте — в порядке внимания: ждёт вас, закончила непрочитанным, встала, работает, отдыхает до своего часа; ниже — держит ждущее и свободна. */
-export const CELLS = ["ask", "new", "stuck", "run", "rest", "waits", "free"] as const;
+/** Чем сессия стоит в списке, на карте и в счёте — в порядке внимания: ждёт вас, закончила непрочитанным, встала, работает, отдыхает до своего часа; ниже — держит тикет и свободна. */
+export const CELLS = ["ask", "new", "stuck", "run", "rest", "holds", "free"] as const;
 export type Cell = (typeof CELLS)[number];
 export function cellOf(s: SessionRow, me: string, hands?: Hands): Cell {
   if (groupOf(s, me) === "wait") return "ask";
-  if (works(s)) return "run";
+  // ждёт ответа или лимита дольше предела — в ходу, но служба зовёт её тикет стоящим
+  if (works(s) && !hands?.stuck.length) return "run";
   if (s.unread?.includes(me)) return "new";
-  // отдых тикета не оправдывает: взятый и ничего не ждущий стоит и у отдыхающей
-  return hands?.stuck.length ? "stuck" : phaseOf(s) === "rest" ? "rest" : hands?.waits.length ? "waits" : "free";
+  // отдых стоящего тикета не оправдывает: о нём службы уже сказали
+  return hands?.stuck.length ? "stuck" : phaseOf(s) === "rest" ? "rest" : hands?.holds.length ? "holds" : "free";
 }
-const folded = (c: Cell) => c === "waits" || c === "free";
+const folded = (c: Cell) => c === "holds" || c === "free";
 
 /* ===== Место строки ===== */
 
 /** Вид сессии в миг, когда её открыли: по нему она стоит, пока место держится. */
 export type Pose = { s: SessionRow; hands?: Hands };
-const ids = (h?: Hands) => [...(h?.stuck ?? []), ...(h?.waits ?? [])].map((t) => t.id).join();
-/** Случилось ли что-то с самой сессией: новый ход или его конец, вопрос, отдых, другой тикет. Прочтение — не в счёт. */
+const ids = (h?: Hands) => [h?.stuck, h?.holds].map((x) => x?.map((t) => t.id).join() ?? "").join("|");
+/** Случилось ли что-то с самой сессией: новый ход или его конец, вопрос, отдых, другой тикет, тикет встал. Прочтение — не в счёт. */
 const happened = (was: Pose, now: Pose) => was.s.state !== now.s.state || was.s.last !== now.s.last || was.s.ask?.id !== now.s.ask?.id || was.s.background !== now.s.background || was.s.rest?.until !== now.s.rest?.until || ids(was.hands) !== ids(now.hands);
 
 /** Строку двигает то, что случилось с сессией, а не то, что вы её открыли. Открытая сейчас стоит на месте в любом случае; после ухода с неё — пока с
@@ -76,7 +76,7 @@ function laid(rows: SessionRow[], o: O, here?: SessionRow): Layout {
   const tree = (list: SessionRow[]) => treeOf(o.picture, list, o.nested, o.closed);
   const secs: Sec[] = [], pinned = rows.filter((s) => o.pins.includes(s.callsign)), rest = rows.filter((s) => !pinned.includes(s));
   const start = o.spaced ? spacesOf(blocks(tree(rest)), (b) => b[0].s.callsign).head : "";
-  const live = rest.filter((s) => !folded(o.cell(s))), waiting = rest.filter((s) => o.cell(s) === "waits");
+  const live = rest.filter((s) => !folded(o.cell(s))), waiting = rest.filter((s) => o.cell(s) === "holds");
   const quiet = !live.length && !pinned.length && !waiting.length;
   /** Складка или папка: заголовок встаёт в список; ответ — раскрыта ли она. */
   const under = (level: number, id: string, word: string, held: SessionRow[], prefix?: string): boolean => {
@@ -92,7 +92,7 @@ function laid(rows: SessionRow[], o: O, here?: SessionRow): Layout {
   const branches = blocks(tree(rest.filter((s) => seen.has(s)))).map((b) => ({ b, at: Math.min(...b.flatMap((r) => [r.s, ...(r.folded ?? [])]).map((s) => CELLS.indexOf(o.cell(s)))) }));
   CELLS.forEach((_, at) => { const same = branches.filter((x) => x.at === at).flatMap((x) => x.b); if (same.length) secs.push({ level: -1, rows: same }); });
   const wait = waiting.filter((s) => !seen.has(s)), free = rest.filter((s) => !seen.has(s) && o.cell(s) === "free");
-  if (wait.length && under(0, "~waits", "Держат тикет и ждут", wait)) secs.push({ level: 0, rows: tree(wait) });
+  if (wait.length && under(0, "~waits", "Держат тикет", wait)) secs.push({ level: 0, rows: tree(wait) });
   if (!free.length || (!quiet && !under(0, "~free", "Свободны", free))) return { start, quiet, secs };
   const base = quiet ? -1 : 0, list = blocks(tree(free)), free0 = o.spaced ? spacesOf(list, (b) => b[0].s.callsign) : { head: "", spaces: [], rest: list };
   // слово, общее одним свободным, а не всему проекту, — их папка, а не начало, которое пропускают

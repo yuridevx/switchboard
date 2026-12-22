@@ -21,7 +21,7 @@ it("«снять» закреплённую секцию — она снова �
   expect(next).not.toContain("нарушена");
   expect(states(next)).toEqual([["port", "work"], ["color", "ask"], ["Прод", "work"]]);
   // судья записи по слову человека снятие пропускает и называет секцию снятой; без слова — отказ
-  const write = (word: boolean) => check({ was: [{ path: "memory/ports.md", text: REC }], now: [{ path: "memory/ports.md", text: next }], paths: ["memory/ports.md"], removed: [], writes: true, ...(word ? { word: { who: "~a@b.c", words: "снять" } } : {}) });
+  const write = (word: boolean) => check({ was: [{ path: "memory/ports.md", text: REC }], now: [{ path: "memory/ports.md", text: next }], paths: ["memory/ports.md"], removed: [], writes: true, ...(word ? { word: true } : {}) });
   expect(write(true)).toMatchObject({ ok: true, dropped: [{ name: "port", title: "Порт стенда" }], fixed: [] });
   expect(write(false)).toMatchObject({ ok: false, refusal: { word: "fixed_missing" } });
 });
@@ -48,4 +48,16 @@ it("слово о записи целиком: «да» ставит fixed: whol
   expect(say(whole, "drop", undefined, { whole: true })).toBe(REC);
   expect(say(REC, "drop", undefined, { whole: true })).toBeNull();
   expect(say("без шапки\n", "yes", undefined, { whole: true })).toBeNull();
+});
+
+// чьё: приёмка pmx6r0757-w480 (22 дек.) — слово считало строки файла своим счётом, а не тем, которым запись разобрана: «Да» закрепляло не ту секцию
+it.each([
+  ["закрывающая строка шапки с пробелом на конце", "--- ", "## 🟡 Черновик {#draft}"],
+  ["в шапке строка вида заголовка", "---", "## 🟡 Черновик {#draft}"],
+  ["шапка с пробелом на конце и без заголовков в ней", "--- ", "tags: [ui]"],
+])("%s: «да» закрепляет названную секцию, шапка прежняя", (_, close, line) => {
+  const top = `---\nname: ports\ndescription: порты стенда\ntype: fact\n${line}\n${close}\n`;
+  expect(say(`${top}\n## 🟡 Цвет {#color}\nсиний\n`, "yes", "color")).toBe(`${top}\n## 🔒 Цвет {#color}\nсиний\n`);
+  // слово о записи целиком правит ту же шапку
+  expect(say(say(top, "yes", undefined, { whole: true })!, "drop", undefined, { whole: true })).toBe(top);
 });

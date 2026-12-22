@@ -2,8 +2,7 @@
 import { Done, Empty, frame, Name, Person, request, z } from "../define.ts";
 import { SessionNow, SessionRow, SessionState } from "./session.ts";
 import { Hello, type HelloOk } from "../wire.ts";
-import { splitPiece } from "./machine.ts";
-import { Repo } from "./services.ts";
+import { Repo } from "./github.ts";
 
 export const PassRow = z.object({
   kid: z.string(),
@@ -23,17 +22,18 @@ export const PassRow = z.object({
 export type PassRow = z.infer<typeof PassRow>;
 
 /** Вид машины: scripts — машина для скриптов: на компьютере один Keeper, флот исполняет на ней скрипты, сессий она не держит.
+ *  hired — заказанный компьютер: ставит и убирает его служба заказа (hire.order), без связи он спит, а не потерян.
  *  Без вида — обычная машина. Вид хранит только запись машины у объекта флота: на компьютере его копии нет.
  *  Запрос сессии или машине (Host) на машину для скриптов — отказ словом scripts_only. */
-export const MachineKind = z.enum(["scripts"]);
+export const MachineKind = z.enum(["scripts", "hired"]);
 export type MachineKind = z.infer<typeof MachineKind>;
 
 /** Пригласить: своё устройство или машину — любой; чужого человека — админ. Приглашение живёт сутки.
  *  fresh — ждём нового человека: человек уже во флоте — отказ `exists`. kind — вид машины: приём приглашения заводит машину с ним. */
 export const invite = request("invite", {
   owner: "fleet", target: "fleet",
-  tool: "Выдать приглашение на сутки: addr — устройство вида pult~a@b.c или машина вида @laptop; owner — владелец машины (по умолчанию вы); kind: scripts — машина для скриптов: на ней один Keeper, сессий она не держит.", example: {"addr":"@laptop"},
-  input: z.object({ addr: z.string(), owner: Person.optional(), fresh: z.boolean().optional(), kind: MachineKind.optional() }),
+  tool: "Выдать приглашение на сутки: addr — устройство вида pult~a@b.c или машина вида @laptop; owner — владелец машины (по умолчанию вы); kind: scripts — машина для скриптов: на ней один Keeper, сессий она не держит. again: true — новый компьютер под именем машины, которая уже есть во флоте: её сессии поднимутся на нём сами, пропуск прежнего компьютера закроется, когда новый примет приглашение.", example: {"addr":"@laptop"},
+  input: z.object({ addr: z.string(), owner: Person.optional(), fresh: z.boolean().optional(), kind: MachineKind.optional(), again: z.boolean().optional(), foreign: z.literal(true).optional() }),
   output: z.object({ kid: z.string(), invite: z.string() }),
 });
 /** Принять приглашение: без пропуска; ответ — пропуск. У приглашения согласия OAuth — ещё verifier, client и back: без них оно не принимается. */
@@ -48,7 +48,7 @@ export const redeem = request("redeem", {
 export const consent = request("consent", {
   owner: "fleet", target: "fleet",
   input: z.object({ client: z.string(), back: z.string(), challenge: z.string().min(16), label: Name.optional() }),
-  output: z.object({ code: z.string(), kid: z.string(), addr: z.string(), client: z.object({ name: z.string().optional(), uri: z.string().optional() }) }),
+  output: z.object({ code: z.string() }),
 });
 /** kind — только машины или только устройства; kids — только эти номера (отозванных в ответе нет). */
 export const passes = request("passes", {
@@ -63,7 +63,7 @@ export const revoke = request("revoke", {
 export const whoami = request("whoami", {
   owner: "fleet", target: "fleet",
   input: Empty,
-  output: z.object({ addr: z.string(), person: Person, admin: z.boolean(), machines: z.array(z.string()), fleet: z.string() }),
+  output: z.object({ addr: z.string(), person: Person, admin: z.boolean(), machines: z.array(z.string()) }),
 });
 
 export const PersonRow = z.object({
@@ -76,8 +76,14 @@ export const PersonRow = z.object({
   devices: z.array(z.object({ kid: z.string(), addr: z.string(), wait: z.boolean(), online: z.boolean(), at: z.number(), seen: z.number().optional() })).optional(),
 });
 export type PersonRow = z.infer<typeof PersonRow>;
-/** Папка проекта в git: репозиторий «владелец/имя» или папка в нём «владелец/имя/папка». Форма — та же, что у репозитория флота и кусочка в нём. */
-export const ProjectRepo = z.string().refine((s) => Repo.safeParse(s.split("/").length > 2 ? splitPiece(s)?.repo : s).success, "папка проекта вида владелец/имя или владелец/имя/папка");
+/** Папка репозитория по её адресу: владелец/имя/папка → владелец/имя и папка. Короткий адрес и выход из папки — null. */
+export function splitFolder(id: string): { repo: string; folder: string } | null {
+  const parts = id.split("/");
+  if (parts.length < 3 || parts.some((p) => !p || p === "." || p === "..")) return null;
+  return { repo: parts.slice(0, 2).join("/"), folder: parts.slice(2).join("/") };
+}
+/** Папка проекта в git: репозиторий «владелец/имя» или папка в нём «владелец/имя/папка». */
+export const ProjectRepo = z.string().refine((s) => Repo.safeParse(s.split("/").length > 2 ? splitFolder(s)?.repo : s).success, "папка проекта вида владелец/имя или владелец/имя/папка");
 /** repo — папка проекта в git: в ней определение, память и скилы проекта. Хозяин адреса — запись проекта; не названа — поля нет. */
 export const Project = z.object({ id: Name, name: z.string(), members: z.array(Person), repo: ProjectRepo.optional() });
 export type Project = z.infer<typeof Project>;
@@ -121,10 +127,13 @@ export const MachineRow = z.object({
   keeper: z.boolean().optional(),
   /** вид машины; у обычной поля нет. У машины для скриптов online — связь её Keeper: Host на ней не бывает */
   kind: MachineKind.optional(),
+  /** у компьютера свой адрес выхода в сеть, а не адрес машины флота: аккаунты он получает только со своим прокси */
+  foreign: z.literal(true).optional(),
 });
 export type MachineRow = z.infer<typeof MachineRow>;
-/** Машина потеряна: до её сессий не достать — её нет в картине или она не на связи. Строки сессий ушедшей машины остаются с прежним состоянием. */
-export const lost = (m: Pick<MachineRow, "online"> | undefined): boolean => !m?.online;
+/** Машина потеряна: до её сессий не достать — её нет в картине или она не на связи. Строки сессий ушедшей машины остаются с прежним состоянием.
+ *  Заказанный компьютер без связи спит — его поднимет сообщение. */
+export const lost = (m: Pick<MachineRow, "online" | "kind"> | undefined): boolean => !m || (!m.online && m.kind !== "hired");
 
 /** Короткая строка сессии в ответе fleet.list: то, что нужно модели, чтобы найти сессию и написать ей. Полная строка — с full: true. */
 export const SessionBrief = z.object({
@@ -150,7 +159,7 @@ export type SpaceRow = z.infer<typeof SpaceRow>;
 /** Картина флота одним ответом — для модели и скриптов: машины и сессии, до которых достаёт спросивший, и люди на связи. */
 export const fleetList = request("fleet.list", {
   owner: "fleet", target: "fleet",
-  tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, parent, project, doing (чем занят ход — последний вызов инструмента), now (что сессия делает и чего ждёт — её фраза text и время записи at, мс; пишет она сама инструментом session_now), later (что ждёт нового процесса сессии: build — новая сборка, sdk — версия движка, ключи правок документа, restart — перезапуск попросили), ask (ждущий вопрос и его номер). full: true — полные строки с документом. Отборы сочетаются: machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed; q — слова запроса, каждое есть в названии или позывном. Неймспейс — первые слова имени сессии через дефис (poe2-judge-boss лежит в poe2-judge): его собирает слово, которое стоит у двух и больше сессий проекта; начало, общее всем именам проекта, пропускается. fold: true — картина неймспейсами: в spaces — неймспейсы верхнего уровня каждого проекта по отобранному: space (начало имени целиком), project, sessions (сколько сессий, со вложенными), busy, waiting; в sessions остаются только сессии без неймспейса. Неймспейс считается по имени: дочерняя сессия входит в неймспейс своего имени. Сессии неймспейса — q с его началом: {\"q\":\"poe2-judge\"}; новую сессию ставят в неймспейс, начиная её имя с него.", example: {"project":"q7k2","fold":true}, reads: true,
+  tool: "Картина флота: машины, сессии и люди на связи — только то, до чего ты достаёшь. Машина kind: hired — заказанная: без связи она спит, а не сломана, — сообщение её сессии или session_open её разбудит. Бери, чтобы найти сессию, узнать её состояние или свои key, model и проект (строка с твоим позывным). У сессии короткая строка: callsign, state, title, cwd, key, model, parent, project, doing (чем занят ход — последний вызов инструмента), now (что сессия делает и чего ждёт — её фраза text и время записи at, мс; пишет она сама инструментом session_now), later (что ждёт нового процесса сессии: build — новая сборка, sdk — версия движка, ключи правок документа, restart — перезапуск попросили), ask (ждущий вопрос и его номер). full: true — полные строки с документом. Отборы сочетаются: machine — только эта машина; project — номер проекта; state — idle, busy, waiting, stopped или failed; q — слова запроса, каждое есть в названии или позывном. Неймспейс — первые слова имени сессии через дефис (poe2-judge-boss лежит в poe2-judge): его собирает слово, которое стоит у двух и больше сессий проекта; начало, общее всем именам проекта, пропускается. fold: true — картина неймспейсами: в spaces — неймспейсы верхнего уровня каждого проекта по отобранному: space (начало имени целиком), project, sessions (сколько сессий, со вложенными), busy, waiting; в sessions остаются только сессии без неймспейса. Неймспейс считается по имени: дочерняя сессия входит в неймспейс своего имени. Сессии неймспейса — q с его началом: {\"q\":\"poe2-judge\"}; новую сессию ставят в неймспейс, начиная её имя с него.", example: {"project":"q7k2","fold":true}, reads: true,
   input: z.object({
     machine: Name.optional(), project: z.string().optional(), state: SessionState.optional(),
     /** слова запроса: каждое — в названии или позывном (правило found) */

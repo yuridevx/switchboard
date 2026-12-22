@@ -81,8 +81,8 @@ describe("план подписок: ресурс в ответе плана", (
     const R = D0 + 36 * HOUR;
     await ok(week(s, R, D0));
     now(D0 + 20 * HOUR);
-    expect(await plan(s)).toEqual({ account: A, kind: "claude", lanes: lanes(around(R)) });
-    expect(await plan(s, B)).toEqual({ account: B, kind: "claude", lanes: lanes([]) });
+    expect(await plan(s)).toEqual({ account: A, lanes: lanes(around(R)) });
+    expect(await plan(s, B)).toEqual({ account: B, lanes: lanes([]) });
     // неделя сменилась: идущее окно — следующее
     now(R + HOUR);
     expect(lane(await plan(s)).find((w) => w.from <= R + HOUR && w.to > R + HOUR)).toEqual({ from: R, to: R + WEEK });
@@ -312,7 +312,7 @@ describe("план подписок: платёж и кенсел", () => {
     await ok(s.ask("keys.set", { name: A, protocol: "claude", channels: { other: { mode: "first" } } }));
     expect(await key(s)).toMatchObject({ paid: PAID + DAY, tail: "new2", channels: { fable: { mode: "auto" }, other: { mode: "first" } } });
     await ok(week(s, R, PAY + HOUR, B));
-    expect(await plan(s, B)).toEqual({ account: B, kind: "claude", lanes: lanes(around(R)) });
+    expect(await plan(s, B)).toEqual({ account: B, lanes: lanes(around(R)) });
   });
 });
 
@@ -353,7 +353,7 @@ const BASE = stripe({ no: "ABCD1234-0023", email: "night@example.com", plan: "Cl
 /* ===== Счёт ===== */
 
 describe("план подписок: счёт из текста PDF", () => {
-  const night = { kind: "claude", account: "night@example.com", invoice: "ABCD1234-0023", tier: "10x", start: "2026-11-10", end: "2026-12-10", amount: 200, currency: "USD", issued: "2026-11-10" };
+  const night = { kind: "claude", account: "night@example.com", invoice: "ABCD1234-0023", tier: "10x", start: "2026-11-10", end: "2026-12-10", amount: 200, currency: "USD" };
   const samples: Array<[string, string, Record<string, unknown>]> = [
     ["а · Claude Ultra в долларах", BASE, night],
     ["б · план строкой Max plan - 20x", BASE.replace("Claude Ultra", "Max plan - 20x"), night],
@@ -361,15 +361,15 @@ describe("план подписок: счёт из текста PDF", () => {
     ["г · кроны с налогом", stripe({
       no: "EFGH5678-0002", email: "fox@example.com", plan: "Claude Ultra", since: Date.UTC(2026, 9, 3), until: Date.UTC(2026, 10, 3), price: "1,879.20kr", due: "1,991.95kr",
       tail: ["Total excluding tax 1,879.20kr", `Tax - Maryland ${Z}6% on 1,879.20kr) 112.75kr`, "Total 1,991.95kr", "Amount due 1,991.95kr"],
-    }), { kind: "claude", account: "fox@example.com", invoice: "EFGH5678-0002", tier: "10x", start: "2026-10-03", end: "2026-11-03", amount: 1991.95, currency: "SEK", issued: "2026-10-03" }],
+    }), { kind: "claude", account: "fox@example.com", invoice: "EFGH5678-0002", tier: "10x", start: "2026-10-03", end: "2026-11-03", amount: 1991.95, currency: "SEK" }],
     ["д · НДС сверху", stripe({
       no: "ABCD1234-0025", email: "night@example.com", plan: "Claude Ultra", since: NOV10, until: DEC10, due: "$214.00 USD",
       tail: ["Total excluding tax $200.00", `VAT - Thailand ${Z}7% on $200.00${Z} $14.00`, "Total $214.00", "Amount due $214.00 USD"],
     }), { ...night, invoice: "ABCD1234-0025", amount: 214 }],
     ["е · период через Новый год", stripe({ no: "ABCD1234-0026", email: "night@example.com", plan: "Claude Ultra", since: Date.UTC(2026, 11, 30), until: Date.UTC(2027, 0, 30) }),
-      { ...night, invoice: "ABCD1234-0026", start: "2026-12-30", end: "2027-01-30", issued: "2026-12-30" }],
+      { ...night, invoice: "ABCD1234-0026", start: "2026-12-30", end: "2027-01-30" }],
     ["ж · период в конце месяца", stripe({ no: "ABCD1234-0027", email: "night@example.com", plan: "Claude Ultra", since: Date.UTC(2026, 9, 31), until: Date.UTC(2026, 10, 30) }),
-      { ...night, invoice: "ABCD1234-0027", start: "2026-10-31", end: "2026-11-30", issued: "2026-10-31" }],
+      { ...night, invoice: "ABCD1234-0027", start: "2026-10-31", end: "2026-11-30" }],
     ["з · обычный дефис и неразрывный пробел", BASE.replace(/\u0000/g, "-").replace(/ /g, " "), night],
   ];
 
@@ -384,12 +384,12 @@ describe("план подписок: счёт из текста PDF", () => {
     let e: any;
     try { parse("Hello world"); } catch (x) { e = x; }
     expect(e).toMatchObject({ word: "bad_bill" });
-    for (const field of ["продавец", "Invoice number", "Date of issue", "почта аккаунта", "Amount due", "период", "план"]) expect(e.why).toContain(field);
+    for (const field of ["продавец", "Invoice number", "почта аккаунта", "Amount due", "период", "план"]) expect(e.why).toContain(field);
     const noPeriod = BASE.split("\n").filter((l) => !l.startsWith("Nov 10")).join("\n");
     try { parse(noPeriod); } catch (x) { e = x; }
     expect(e).toMatchObject({ word: "bad_bill" });
     expect(e.why).toContain("период");
-    for (const field of ["Invoice number", "Date of issue", "почта аккаунта", "Amount due", "план"]) expect(e.why).not.toContain(field);
+    for (const field of ["Invoice number", "почта аккаунта", "Amount due", "план"]) expect(e.why).not.toContain(field);
   });
 
   // эталон 3 — чьё: код — почта продавца аккаунтом не считается
@@ -413,7 +413,7 @@ describe("план подписок: счёт называет срок опла
   it("13 · счёт аккаунта Claude: ответ — все поля счёта и «оплачено до» — конец дня, которым кончается период; тот же срок в keys.list и в плане; последний счёт виден в strategy.get", async () => {
     const s = await billed();
     const r = await s.ask("strategy.bill", { text: text() });
-    const want: Bill = { account: A, invoice: "ABCD1234-0023", tier: "10x", start: "2026-11-10", end: "2026-12-10", amount: 200, currency: "USD", issued: "2026-11-10", by: "pult~yuri@example.com" };
+    const want: Bill = { account: A, invoice: "ABCD1234-0023", tier: "10x", start: "2026-11-10", end: "2026-12-10", amount: 200, currency: "USD", by: "pult~yuri@example.com" };
     expect(r).toMatchObject({ ok: true, result: { bill: want, paid: DEC10 + DAY } });
     expect((await key(s)).paid).toBe(DEC10 + DAY);
     expect(await plan(s)).toMatchObject({ paid: DEC10 + DAY, bill: want });
@@ -529,9 +529,9 @@ describe("план подписок: ресурсы трёх провайдер�
     const s = await three();
     for (const text of [CLAUDE_BILL, OPENAI, PLAY]) await ok(s.ask("strategy.bill", { text }));
     expect([(await plan(s, C)).bill, (await plan(s, G)).bill, (await plan(s, Y)).bill]).toEqual([
-      { account: C, invoice: "ABCD1234-0023", tier: "10x", start: "2026-11-10", end: "2026-12-10", amount: 200, currency: "USD", issued: "2026-11-10", by: BY },
-      { account: G, invoice: "AB12CD34-0025", tier: "ChatGPT Pro", start: "2026-11-17", end: "2026-12-17", amount: 200, currency: "USD", issued: "2026-11-17", by: BY },
-      { account: Y, invoice: "SOP.1111-2222-3333-44444", tier: "Google AI Ultra", start: "2026-11-25", end: "2026-12-25", amount: 8999.99, currency: "TRY", issued: "2026-11-25", by: BY },
+      { account: C, invoice: "ABCD1234-0023", tier: "10x", start: "2026-11-10", end: "2026-12-10", amount: 200, currency: "USD", by: BY },
+      { account: G, invoice: "AB12CD34-0025", tier: "ChatGPT Pro", start: "2026-11-17", end: "2026-12-17", amount: 200, currency: "USD", by: BY },
+      { account: Y, invoice: "SOP.1111-2222-3333-44444", tier: "Google AI Ultra", start: "2026-11-25", end: "2026-12-25", amount: 8999.99, currency: "TRY", by: BY },
     ]);
     expect([(await key(s, C)).tier, (await key(s, G)).tier, (await key(s, Y)).tier]).toEqual(["10x", undefined, undefined]);
     // ресурса этого вида с почтой счёта нет — отказ называет вид

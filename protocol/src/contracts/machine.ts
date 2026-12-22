@@ -1,68 +1,8 @@
-// Запросы машине: аккаунты, профили, точки, скрипты, сама машина, keeper.
+// Запросы машине: аккаунты, точки, скрипты, сама машина, keeper.
 import { Callsign, Done, frame, KeeperAddr, MachineAddr, request, z } from "../define.ts";
-import { KeeperState, MachinePart, Run, Serial, ShellInfo, ShellRunIn, ShellRunRef } from "../wire.ts";
+import { KeeperState, MachinePart, Run, ShellInfo, ShellRunIn, ShellRunRef } from "../wire.ts";
 
 const toMachine = z.object({ to: MachineAddr });
-
-/* ===== Профили (host-profiles) ===== */
-
-/** Имя кусочка — репозиторий и папка в нём: team/profiles/ops → team/profiles и ops. Выход из папки и короткое имя — не кусочек. */
-export function splitPiece(id: string): { repo: string; folder: string } | null {
-  const parts = id.split("/");
-  if (parts.length < 3 || parts.some((p) => !p || p === "." || p === "..")) return null;
-  return { repo: parts.slice(0, 2).join("/"), folder: parts.slice(2).join("/") };
-}
-
-export const Piece = z.object({
-  id: z.string(),
-  repo: z.string(),
-  title: z.string().optional(),
-  about: z.string().optional(),
-  /** что внутри: скилы, агенты, команды, хуки, серверы MCP, память, настройки */
-  has: z.record(z.string(), z.number()).optional(),
-  rev: z.string().optional(),
-  ok: z.boolean(),
-  why: z.string().optional(),
-});
-export type Piece = z.infer<typeof Piece>;
-
-/** Клон репозитория кусочков на машине: wait — ещё не сводился; conflict — слияние ждёт сессию; error — шаг op не прошёл. */
-export const RepoClone = z.object({
-  repo: z.string(), state: z.enum(["ok", "wait", "conflict", "error"]), op: z.string().optional(), files: z.array(z.string()).optional(),
-  error: z.string().optional(), dir: z.string().optional(), at: z.number().optional(),
-});
-export type RepoClone = z.infer<typeof RepoClone>;
-
-export const profileList = request("profile.list", {
-  owner: "host-profiles", target: "machine", tool: "Кусочки профиля на машине: репозитории с плагинами, настройками и памятью; repos — состояние клонов.", example: {"to":"@laptop"}, reads: true,
-  input: toMachine, output: z.object({ pieces: z.array(Piece), repos: z.array(RepoClone).optional() }),
-});
-/** «Свести сейчас»: все репозитории машины или только те, чьи кусочки у сессии session. */
-export const profileSync = request("profile.sync", {
-  owner: "host-profiles", target: "machine", tool: "Свести клоны кусочков на машине с GitHub сейчас: session — только репозитории кусочков этой сессии.", example: {"to":"@laptop"},
-  input: z.object({ to: MachineAddr, session: Callsign.optional() }), output: z.object({ repos: z.array(RepoClone) }),
-});
-const Won = z.object({ value: z.unknown(), from: z.string(), lost: z.array(z.object({ value: z.unknown(), from: z.string() })) });
-/** Просмотр набора. items — плоский список; остальное — подробности: prompt — агент и стиль, tree — дерево наборов,
- *  settings — значение-победитель и проигравшие, files — файлы кусочка, other — файлы, которые Claude не подключит («потеряно»), near — добавка к промпту о памяти. */
-export const profileView = request("profile.view", {
-  owner: "host-profiles", target: "machine", tool: "Что получится у сессии с этим набором кусочков: скилы, агенты, серверы, настройки.", example: {"to":"@laptop","pieces":["example/profiles/base"]}, reads: true,
-  input: z.object({ to: MachineAddr, pieces: z.array(z.string()) }),
-  output: z.object({
-    items: z.array(z.object({ kind: z.string(), name: z.string(), piece: z.string(), path: z.string().optional(), about: z.string().optional() })),
-    prompt: z.object({ agent: z.object({ name: z.string(), from: z.string(), path: z.string().optional() }).optional(), style: z.object({ name: z.string(), from: z.string(), found: z.boolean(), path: z.string().optional() }).optional(), append: z.string().optional() }).optional(),
-    tree: z.array(z.unknown()).optional(),
-    settings: z.record(z.string(), Won).optional(),
-    files: z.record(z.string(), z.array(z.object({ path: z.string(), size: z.number() }).loose())).optional(),
-    other: z.array(z.object({ from: z.string(), path: z.string() })).optional(),
-    /** мера индекса памяти каждого кусочка набора против пределов Claude: считает машина, страница показывает готовое */
-    memory: z.array(z.object({ piece: z.string(), path: z.string(), lines: z.number(), bytes: z.number(), maxLines: z.number(), maxBytes: z.number(), over: z.boolean() })).optional(),
-  }),
-});
-export const profileFile = request("profile.file", {
-  owner: "host-profiles", target: "machine",
-  input: z.object({ to: MachineAddr, piece: z.string(), path: z.string() }), output: z.object({ text: z.string() }),
-});
 
 /* ===== Точки на машине (host-points) ===== */
 
@@ -71,9 +11,8 @@ export const pointsSave = request("points.save", {
   tool: "Сохранить точку сессии в архив сейчас. label — подпись точки; stop — после точки остановить сессию; interrupt — прервать идущий ход перед точкой. Ответ: point — номер точки.", example: {"to":"site@laptop","label":"перед рефакторингом"},
   /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается */
   input: z.object({ to: Callsign, label: z.string().optional(), stop: z.boolean().optional(), interrupt: z.boolean().optional(), move: z.boolean().optional() }),
-  /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя. talk и seq — разговор флота сессии и место его последней записи:
-   *  с них продолжает машина, на которую сессию переносят. serial — постоянный номер сессии: у перенесённой он прежний */
-  output: z.object({ point: z.string(), same: z.boolean().optional(), talk: z.string().optional(), seq: z.number().optional(), serial: Serial.optional() }),
+  /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя */
+  output: z.object({ point: z.string(), same: z.boolean().optional() }),
 });
 /* ===== Скрипты (keeper) =====
    Исполняет Keeper машины — обычной и машины для скриптов. Вызывающий называет машину (@laptop): адрес её Keeper по цели запроса ставит вход. */
@@ -121,14 +60,11 @@ export const machineJournal = request("machine.journal", {
 /** Числа Host за минуту: сессии по состояниям, очередь ввода, время ответа провайдера (до первых заголовков), сбои и возобновления процессов. */
 export const HostMetrics = z.object({
   at: z.number(),
-  build: z.number().optional(),
   /** сколько сессий в каждом состоянии */
   sessions: z.record(z.string(), z.number()),
   /** сообщений, ждущих во вводе всех сессий */
   queue: z.number(),
   provider: z.object({ n: z.number(), p50: z.number(), p95: z.number(), failed: z.number(), retries: z.number() }),
-  /** записи хранилища Host за окно: число и время записи базы, мс; у строки Host прежней сборки поля нет */
-  store: z.object({ n: z.number(), p50: z.number(), p95: z.number() }).optional(),
   /** процесс claude вышел сам; из них возобновлено */
   crashes: z.number(),
   resumes: z.number(),
@@ -157,8 +93,6 @@ export const planChanged = frame<{}>("plan.changed", { owner: "builds" });
 export const CHANGED = {
   /** ключи флота и их порядок */
   keys: { owner: "keys", named: false },
-  /** репозитории профилей */
-  repos: { owner: "github", named: false },
   /** правила переписывания запросов к моделям */
   rewrite: { owner: "rewrite", named: false },
   /** человек нажал «обновить лимиты»: кадр несёт час нажатия at — посредник машины пробует аккаунты, чьи окна старше него */

@@ -144,13 +144,66 @@ describe("очередь сессии: остановка и запуск", () =
     const st = keep(await stand({ sessions: [{ callsign: CS }, { callsign: "ok@laptop" }], start: false }));
     const engine = (st.kernel as any).engines.claude;
     const start = engine.start.bind(engine);
-    engine.start = (o: { callsign: string }) => (o.callsign === CS ? { steps: (async function* () {})(), ready: async () => false, interrupt: async () => {}, close() {}, call: async () => ({}), act: async () => ({}), tune: async () => true } : start(o));
+    engine.start = (o: { callsign: string }) => {
+      if (o.callsign === CS) throw new Error("движок отказал запуску");
+      return start(o);
+    };
     await st.kernel.start();
     const s = st.kernel.sessions.get(CS)!;
     expect([s.state, st.kernel.sessions.get("ok@laptop")!.state]).toEqual(["failed", "idle"]);
     expect(s.rec.error).toContain("второй сбой до готовности");
     expect(s.rec.error).toContain("движок отказал запуску");
     expect(st.holders.spawns.map((x) => x.id)).toEqual(["ok@laptop"]);
+  });
+
+  /** Сессия, чей движок по слову теста ломает поток шагов первого процесса. */
+  async function torn(noKill: boolean) {
+    const st = keep(await stand({ start: false })), engine = (st.kernel as any).engines.claude, start = engine.start.bind(engine);
+    let tear = (_: Error) => {};
+    const broken = new Promise<never>((_, no) => (tear = no));
+    broken.catch(() => {});
+    engine.start = (o: object) => {
+      const wire = start(o), steps = wire.steps[Symbol.asyncIterator]();
+      engine.start = start;
+      return Object.assign(Object.create(wire), { steps: { [Symbol.asyncIterator]: () => ({ next: () => Promise.race([broken, steps.next()]) }) } });
+    };
+    await st.kernel.start();
+    const { s, proc } = await st.open("site");
+    proc.noKill = noKill;
+    tear(new Error("строка процесса не разобрана"));
+    await until(() => logged(st, "steps_failed").length === 1, "поток сломан");
+    return { st, s };
+  }
+  // чьё: закрытый список веток — «держатель не принят, поток шагов сломан»: процесс снимает Host, поднимается один новый
+  it("поток шагов сломался: процесс снят, новый поднят один, причина запуска — «снят Host»; сообщение, пришедшее при снятии, получает новый", async () => {
+    const { st, s } = await torn(false);
+    s.input("не потеряйся", { uuid: "u-torn" });
+    await until(() => st.holders.spawns.length === 2 && st.proc(CS).inputs.length === 1, "сообщение у нового процесса");
+    expect(logged(st, "launch").map((l) => l.why)).toEqual(["open", "dropped"]);
+    expect(st.holders.spawns).toHaveLength(2);
+  });
+  // устав: «у всех операций должен быть лимит»
+  it("поток шагов сломался, а процесс не вышел и после «убей»: через предел ступени failed с причиной, второго процесса нет", async () => {
+    const { st, s } = await torn(true);
+    await st.clock.due(30_000);
+    await until(() => s.state === "failed", "failed");
+    expect([s.rec.error, st.holders.spawns.length]).toEqual([expect.stringContaining("не вышел"), 1]);
+  });
+  // чьё: договор смены модели — предел у сути свой; процесс, писавший её, ушёл — предел уходит с ним
+  it("процесс вышел, пока писал суть: предел сути ход нового процесса не прерывает", async () => {
+    const st = keep(await stand());
+    const { s, proc } = await st.open("site");
+    const brief = s.brief("запиши суть");
+    await until(() => proc.inputs.length === 1, "просьба у процесса");
+    await busy(st);
+    expect(await brief).toBe(true);
+    proc.exit(1);
+    await until(() => st.holders.spawns.length === 2 && s.state === "idle", "новый процесс");
+    s.pause("move", false);
+    await busy(st);
+    st.clock.advance(120_000);
+    await st.settle(CS);
+    expect([st.proc(CS).interrupts, logged(st, "gist_late")]).toEqual([0, []]);
   });
 
   // hostcore-session-6
@@ -333,7 +386,7 @@ describe("очередь сессии: отпечаток запуска", () =>
   // условие ведущей потока: подмена Host без правок документов — перезапусков 0
   it("подмена Host без правок: набор запуска тот же — процесс остаётся, перезапусков 0", async () => {
     const holders = new FakeHolders();
-    const mod = (): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: "/opt/tool" }, plugins: [{ type: "local", path: "/opt/plugin" }] }) });
+    const mod = (): Module => ({ name: "env", compose: () => ({ env: { TOOL_HOME: "/opt/tool" } }) });
     const first = keep(await stand({ holders, modules: [mod()] }));
     const { s } = await first.open("site");
     const applied = s.rec.applied;
@@ -521,16 +574,16 @@ describe("очередь сессии: отпечаток запуска", () =>
 
   // чьё: дизайн «непрерываемый флот», секция «Смена настроек не перезапускает» (слово владельца 11 дек.)
   it("хозяин ключа отвечает, что правка ждёт нового процесса: у свободной и у занятой сессии новых процессов 0, строка сессии называет ключ; остановка и запуск ожидание стирают", async () => {
-    const mod: Module = { name: "own", spec: { memory: () => {} }, applied: (_s, keys) => keys.filter((key) => key === "memory") };
+    const mod: Module = { name: "own", spec: { tags: () => {} }, applied: (_s, keys) => keys.filter((key) => key === "tags") };
     const st = keep(await stand({ modules: [mod] }));
     const { s, proc } = await st.open("site");
-    expect(await st.request("session.update", { to: CS, patch: { memory: true } }, PULT)).toMatchObject({ ok: true, result: { now: [], later: ["memory"] } });
+    expect(await st.request("session.update", { to: CS, patch: { tags: ["ui"] } }, PULT)).toMatchObject({ ok: true, result: { now: [], later: ["tags"] } });
     await busy(st);
-    expect(await st.request("session.update", { to: CS, patch: { memory: false } }, PULT)).toMatchObject({ ok: true, result: { now: [], later: ["memory"] } });
+    expect(await st.request("session.update", { to: CS, patch: { tags: [] } }, PULT)).toMatchObject({ ok: true, result: { now: [], later: ["tags"] } });
     endTurn(st);
     await until(() => s.state === "idle", "ход кончился");
     await proc.settle();
-    expect([st.holders.spawns.length, proc.alive, s.rec.after, s.rec.waits, row(st).later]).toEqual([1, true, undefined, ["memory"], ["memory"]]);
+    expect([st.holders.spawns.length, proc.alive, s.rec.after, s.rec.waits, row(st).later]).toEqual([1, true, undefined, ["tags"], ["tags"]]);
     expect(logged(st, "launch")).toHaveLength(1);
     expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
     expect((await st.request("session.start", { to: CS }, PULT)).ok).toBe(true);
@@ -774,13 +827,13 @@ describe("очередь сессии: правки документа по од
 
   // hostcore-sessions-8
   it("хозяин ключа отказал правке с режимом и заголовком: режим процесса, заголовок строки и запись прежние", async () => {
-    const mod: Module = { name: "own", spec: { memory: () => {} }, applied: (_s, keys) => void (keys.includes("memory") && (() => { throw new Refusal("nope", "хозяин отказал"); })()) };
+    const mod: Module = { name: "own", spec: { tags: () => {} }, applied: (_s, keys) => void (keys.includes("tags") && (() => { throw new Refusal("nope", "хозяин отказал"); })()) };
     const st = keep(await stand({ modules: [mod] }));
     const opened = await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, title: "Прежнее" } }, PULT);
     expect(opened.result).toMatchObject({ callsign: CS });
     const s = st.kernel.sessions.get(CS)!;
     const before = structuredClone(s.rec.spec);
-    const r = await st.request("session.update", { to: CS, patch: { mode: "plan", title: "Новое", memory: true } }, PULT);
+    const r = await st.request("session.update", { to: CS, patch: { mode: "plan", title: "Новое", tags: ["ui"] } }, PULT);
     expect(r).toMatchObject({ ok: false, error: "nope" });
     expect(st.sdk.last(CS)!.calls.map((c) => c.name)).not.toContain("setPermissionMode");
     expect(s.rec.spec).toEqual(before);

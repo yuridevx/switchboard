@@ -17,7 +17,7 @@ const call = (method: string, args?: unknown) => st!.request("session.call", { t
 /** Десять методов с данными: аргументы и то, что в ответе видно из записи. */
 const WITH_DATA: Array<[SdkMethod, unknown, unknown]> = [
   ["contextUsage", undefined, { used: 10682, max: 1000000, parts: expect.arrayContaining([{ name: "Системная подсказка", tokens: 1104 }, { name: "Инструменты MCP вне окна", tokens: 15884 }, { name: "Свободно", tokens: 956318 }]) }],
-  ["mcpStatus", undefined, [{ name: "fleet", status: "connected", tools: expect.any(Number), scope: "dynamic" }]],
+  ["mcpStatus", undefined, [{ name: "fleet", status: "connected", tools: expect.any(Number) }]],
   ["permissionRules", undefined, []],
   ["hooks", undefined, []],
   ["agents", undefined, expect.arrayContaining([expect.objectContaining({ name: "Explore", about: expect.any(String) })])],
@@ -29,7 +29,7 @@ const WITH_DATA: Array<[SdkMethod, unknown, unknown]> = [
 ];
 
 /** Семь методов без данных. */
-const EMPTY: Array<[SdkMethod, unknown]> = [["tasks", ["t1"]], ["taskStop", ["t1"]], ["mcpToggle", ["github", false]], ["mcpReconnect", ["github"]], ["reload", undefined], ["interrupt", undefined], ["compact", undefined], ["restart", undefined]];
+const EMPTY: Array<[SdkMethod, unknown]> = [["tasks", ["t1"]], ["taskStop", ["t1"]], ["mcpToggle", ["github", false]], ["mcpReconnect", ["github"]], ["interrupt", undefined], ["compact", undefined], ["restart", undefined]];
 
 describe("session.call: форма ответа по методу", () => {
   it("у каждого из 17 методов договора своя форма: десять с данными и семь пустых", () => {
@@ -51,7 +51,6 @@ describe("session.call: форма ответа по методу", () => {
     st = await stand();
     const { q } = await st.open("site");
     (q as any).backgroundTasks = async () => true;
-    (q as any).reloadPlugins = async () => ({ mcpServers: [] });
     for (const [method, args] of EMPTY) expect((await call(method, args)).result, method).toEqual({});
   });
 
