@@ -34,7 +34,8 @@ await check(async (t) => {
     await cloud({ do: "age", name });
     let o;
     await t.wait(`${name} уснул`, async () => (o = await orderOf(name)).state === "asleep", () => JSON.stringify(o));
-    if ((await cloud({ do: "count" })).up.includes(name)) throw new Failed(`${name} спит, а компьютер у провайдера стоит`);
+    // «спит» записано раньше, чем провайдер снял компьютер
+    await t.wait(`${name} снят у провайдера`, async () => !(await cloud({ do: "count" })).up.includes(name));
     const stop = await t.call("session.stop", { to });
     if (stop.error !== "asleep") throw new Failed(`остановка спящей: ${JSON.stringify(stop)}`);
     for (const w of words.slice(1)) {
@@ -57,8 +58,10 @@ await check(async (t) => {
   await t.step(`${ROUNDS} раз: заказать, усыпить, разбудить, отпустить — сообщения дошли по одному, лишних компьютеров 0`, async () => {
     let left = ROUNDS;
     await Promise.all(Array.from({ length: LANES }, async () => { while (left-- > 0) await round(); }));
-    const { up, create, destroy } = await cloud({ do: "count" });
-    if (up.length || create !== destroy) throw new Failed(`у провайдера осталось: ${up.join(", ")}; создано ${create}, уничтожено ${destroy}`);
+    let got;
+    await t.wait("у провайдера ни одного компьютера", async () => !(got = await cloud({ do: "count" })).up.length, () => JSON.stringify(got));
+    const { create, destroy } = got;
+    if (create !== destroy || create !== 2 * ROUNDS) throw new Failed(`кругов ${ROUNDS}, а создано ${create}, уничтожено ${destroy}`);
     return `кругов ${ROUNDS}, компьютеров создано и уничтожено ${create}, сообщений ${messages} — потерянных и повторных 0; до первого ответа не дольше ${(slowest / 1000).toFixed(0)} с`;
   });
 
