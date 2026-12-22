@@ -6,7 +6,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { act, actSession, sayError } from "../api.ts";
-import type { View } from "../chat/fold.ts";
 import { CTX_FULL, AfterTurn, Failed, personWord, unableProps, useCall, useSessionCall } from "../common.tsx";
 import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
 import { Sortable } from "../lib/Sortable.tsx";
@@ -188,7 +187,7 @@ function Journal({ s }: { s: SessionRow }) {
   );
 }
 
-export function Inspector({ s, view, tab, onTab }: { s: SessionRow; view?: View; tab?: string; onTab?: (t: string) => void }) {
+export function Inspector({ s, tab, onTab }: { s: SessionRow; tab?: string; onTab?: (t: string) => void }) {
   const [own, setOwn] = useState("doc");
   const value = tab ?? own;
   return (

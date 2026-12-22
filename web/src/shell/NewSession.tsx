@@ -5,7 +5,7 @@ import { Badge, Button, Chip, Group, Select, SimpleGrid, Stack, Switch, Text, Te
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { act, sayError } from "../api.ts";
-import { MODES, useCall, useMyPrefs } from "../common.tsx";
+import { MODES, useCall, useMyPrefs, usePins } from "../common.tsx";
 import { effortWord } from "../lib/Effort.tsx";
 import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer, providerWord } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
@@ -72,7 +72,7 @@ export function NewForm() {
   const machineRows = useFleet((f) => f.machines);
   const sessions = useFleet((f) => f.sessions);
   const me = useFleet((f) => f.you?.person);
-  const prefs = useMyPrefs();
+  const prefs = useMyPrefs(), { pins } = usePins(PINS);
   const places = (prefs.values.places as Place[] | undefined) ?? [];
   const machines = useMemo(() => sortMachines(Object.values(machineRows).filter(holdsSessions), me), [machineRows, me]);
   const firstPlace = places.find((p) => machineRows[p.machine]?.online);
@@ -117,7 +117,7 @@ export function NewForm() {
   const from = (key: string, none: string) => (given[key] ? `${String(given[key].value)} — из кусочков` : none);
   const finalName = name || nameOf(cwd);
   // модель обязательна: провайдер и точное имя из каталога; значения «по умолчанию» нет
-  const model = chosen ?? modelFor(offers, sessions, machine, (prefs.values[PINS] as string[] | undefined) ?? []);
+  const model = chosen ?? modelFor(offers, sessions, machine, pins);
   // уровни выбранной модели — правилом договора: выбор уровня даёт effort документа либо другую модель линии Antigravity
   const { models, levels } = useEfforts(model?.key, model?.model);
   const line = !!model && models.some((m) => m.id === model.model && m.line);

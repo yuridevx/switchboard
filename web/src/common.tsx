@@ -126,6 +126,12 @@ export function useMyPrefs() {
   return { values: (q.data?.values ?? {}), save };
 }
 
+/** Закреплённое человеком — список номеров под своим именем настройки. same — под какими ещё номерами он мог закрепить то же самое. */
+export function usePins(name: string) {
+  const prefs = useMyPrefs(), pins = (prefs.values[name] as string[] | undefined) ?? [];
+  return { pins, toggle: (id: string, same = [id]) => prefs.save(name, same.some((p) => pins.includes(p)) ? pins.filter((p) => !same.includes(p)) : [...pins, id]) };
+}
+
 /** Отказы, чья причина уже стоит на экране блоком: полоса отказов чтения наверху их не повторяет. */
 export const useInPlace = create<{ errors: unknown[] }>(() => ({ errors: [] }));
 

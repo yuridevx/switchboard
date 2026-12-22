@@ -6,7 +6,7 @@ import { IconPin, IconPinFilled, IconSearch } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
-import { QUIET, useCall, useMyPrefs } from "../common.tsx";
+import { QUIET, useCall, usePins } from "../common.tsx";
 import { kilo } from "./time.ts";
 import { familyWord } from "./ModelIcon.tsx";
 import "./model-picker.css";
@@ -64,8 +64,7 @@ export function useModelWord(): (model?: string) => string {
 
 export function ModelPicker({ value, onPick, face, title, field, loud, ask }: { value?: { key?: string; model?: string; effort?: string }; /** effort — уровень после смены модели по правилу договора: null — снят */ onPick(o: Offer, effort: string | null): void; /** что стоит на кнопке */ face: ReactNode; title?: string; /** поле формы, а не значение ряда */ field?: boolean; /** отвечает не та модель, что выбрана */ loud?: boolean; /** «/model слова» из поля ввода: открыть список с этим поиском */ ask?: { n: number; q: string } }) {
   const offers = useOffers();
-  const prefs = useMyPrefs();
-  const pins = (prefs.values[PINS] as string[] | undefined) ?? [];
+  const { pins, toggle } = usePins(PINS);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const button = useRef<HTMLButtonElement>(null);
@@ -90,7 +89,7 @@ export function ModelPicker({ value, onPick, face, title, field, loud, ask }: { 
           {withProvider && <span className="mp-note">{providerWord(o.key)}</span>}
           {o.window !== undefined && <span className="mp-note">{kilo(o.window)}</span>}
         </button>
-        <button type="button" className="mp-pin" aria-pressed={on} aria-label={`${on ? "Открепить" : "Закрепить"} ${o.label}`} title={on ? "Открепить" : "Закрепить"} onClick={() => prefs.save(PINS, on ? pins.filter((p) => !mine.includes(p)) : [...pins, id])}>{on ? <IconPinFilled size={14} /> : <IconPin size={14} />}</button>
+        <button type="button" className="mp-pin" aria-pressed={on} aria-label={`${on ? "Открепить" : "Закрепить"} ${o.label}`} title={on ? "Открепить" : "Закрепить"} onClick={() => toggle(id, mine)}>{on ? <IconPinFilled size={14} /> : <IconPin size={14} />}</button>
       </div>
     );
   };

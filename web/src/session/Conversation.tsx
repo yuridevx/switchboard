@@ -9,7 +9,7 @@ import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { Link, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, STATE_WORD, unableProps, useCall, useMyPrefs, useUi, useWide } from "../common.tsx";
+import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, STATE_WORD, unableProps, useCall, usePins, useUi, useWide } from "../common.tsx";
 import { day, hhmm, kilo } from "../lib/time.ts";
 import { phaseWord } from "../lib/work.ts";
 import { lampOf, machineOfCall, useFleet } from "../store/fleet.ts";
@@ -110,6 +110,18 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
   );
 }
 
+/** Кольцо ряда значений: дуга на долю круга arc (нет — кольцо пустое), dash — штрихи вместо дуги, notch — засечка на этой доле круга. */
+function Ring({ arc, dash, notch }: { arc?: number; dash?: string; notch?: number }) {
+  const r = 7, c = 2 * Math.PI * r, a = (notch ?? 0) * 2 * Math.PI - Math.PI / 2;
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+      <circle cx="9" cy="9" r={r} className="track" />
+      {arc !== undefined && <circle cx="9" cy="9" r={r} className="arc" strokeDasharray={dash ?? `${c * arc} ${c}`} transform="rotate(-90 9 9)" />}
+      {notch !== undefined && <line className="notch" x1={9 + (r - 3) * Math.cos(a)} y1={9 + (r - 3) * Math.sin(a)} x2={9 + (r + 2) * Math.cos(a)} y2={9 + (r + 2) * Math.sin(a)} />}
+    </svg>
+  );
+}
+
 /** Занятость контекста кольцом, как в Claude: нажатие сжимает разговор; пока сжимает — кольцо пунктиром и слово «сжимаю».
  *  Сколько занято, машина называет в строке сессии с каждым ответом модели; окно модели — из каталога провайдера, который страница уже читает для выбора модели.
  *  У сессии страница ничего не спрашивает. */
@@ -120,15 +132,11 @@ function CtxRing({ s }: { s: SessionRow }) {
   const pct = window ? Math.min(100, Math.round((size / window) * 100)) : 0;
   // каталог ещё не ответил или окна в нём нет — занятое называется числом токенов
   const said = window ? `${pct}%` : kilo(size);
-  const r = 7, c = 2 * Math.PI * r;
   const word = s.compacting ? "Сжимаю контекст" : `Контекст ${said} · сжать`;
   return (
     <Tooltip label={word}>
       <button type="button" className={`ctxring${pct >= CTX_FULL ? " bad" : pct >= 65 ? " warn" : ""}`} aria-label={word} disabled={!!s.compacting} {...unableProps(s, "compact")} onClick={() => act(sessionCall, { to: s.callsign, method: "compact" })}>
-        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-          <circle cx="9" cy="9" r={r} className="track" />
-          <circle cx="9" cy="9" r={r} className="arc" strokeDasharray={s.compacting ? "2.5 3" : `${(c * pct) / 100} ${c}`} transform="rotate(-90 9 9)" />
-        </svg>
+        <Ring arc={pct / 100} dash={s.compacting ? "2.5 3" : undefined} />
         <span>{s.compacting ? "сжимаю" : said}</span>
       </button>
     </Tooltip>
@@ -152,21 +160,15 @@ function CacheClock({ s }: { s: SessionRow }) {
   const share = s.cache && !until && s.cache.size ? Math.round(((s.cache.read ?? 0) / s.cache.size) * 100) : undefined;
   const warm = timed || !!share;
   const compact = timed ? s.cache!.compact : undefined;
-  const r = 7, c = 2 * Math.PI * r;
   const word = timed ? `Кэш разговора тёплый до ${hhmm(until)}${compact ? ` · в ${hhmm(compact)} разговор сожмётся сам` : ""}`
     : share !== undefined ? `Последний запрос прочитал из кэша ${share} %`
     : "Кэш разговора холодный: следующий ход запишет его заново";
-  // засечка автосжатия: на том месте круга, где дуга окажется в час сжатия
-  const a = (compact ? (until! - compact) / CACHE_HOUR : 0) * 2 * Math.PI - Math.PI / 2;
   const arc = timed ? Math.min(1, left / CACHE_HOUR) : (share ?? 0) / 100;
   return (
     <Tooltip label={word}>
       <span className={`cacheclock${warm ? "" : " cold"}${compact && compact - now <= 6 * 60_000 ? " soon" : ""}`} role="img" aria-label={word} data-cache={timed ? "warm" : share !== undefined ? "read" : "cold"}>
-        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-          <circle cx="9" cy="9" r={r} className="track" />
-          {warm && <circle cx="9" cy="9" r={r} className="arc" strokeDasharray={`${c * arc} ${c}`} transform="rotate(-90 9 9)" />}
-          {compact && <line className="notch" x1={9 + (r - 3) * Math.cos(a)} y1={9 + (r - 3) * Math.sin(a)} x2={9 + (r + 2) * Math.cos(a)} y2={9 + (r + 2) * Math.sin(a)} />}
-        </svg>
+        {/* засечка автосжатия: на том месте круга, где дуга окажется в час сжатия */}
+        <Ring arc={warm ? arc : undefined} notch={compact && (until! - compact) / CACHE_HOUR} />
         {timed ? <span className="w">{Math.ceil(left / 60_000)}</span> : share !== undefined && <span className="w">{share}%</span>}
       </span>
     </Tooltip>
@@ -183,9 +185,7 @@ function save(name: string, text: string) {
 
 /** Все действия над разговором — в одном месте, значками в ряду под полем ввода: фокус, инспектор, «ещё» и кнопки сессии. */
 function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s: SessionRow; talk: Talk; offline: boolean; focus: boolean; onFocus(): void; /** новая сессия с копией всего разговора; нет — харнес сессии копий памяти не делает */ onFork?: () => void; /** инспектор этой сессии открыт */ insp: boolean; /** нет — разговор стоит колонкой чужого экрана: инспектора у него нет */ onInsp?: () => void }) {
-  const prefs = useMyPrefs();
-  const pins = (prefs.values.pins as string[] | undefined) ?? [];
-  const pinned = pins.includes(s.callsign);
+  const { pins, toggle: pin } = usePins("pins");
   const live = isUp(s.state) && !offline;
   const turn = inTurn(s.state);
   // на телефоне ряд — одна строка: фокус стоит в «ещё», кнопками остаются инспектор и кнопки сессии
@@ -198,7 +198,7 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s
         <Menu.Target><ActionIcon variant="subtle" color="gray" size="md" aria-label="Ещё"><IconDots size={16} /></ActionIcon></Menu.Target>
         <Menu.Dropdown>
           {!wide && <Menu.Item onClick={onFocus}>{focus ? "Вся лента" : "Фокус: только итоги ходов"}</Menu.Item>}
-          <Menu.Item onClick={() => prefs.save("pins", pinned ? pins.filter((p) => p !== s.callsign) : [...pins, s.callsign])}>{pinned ? "Открепить" : "Закрепить"}</Menu.Item>
+          <Menu.Item onClick={() => pin(s.callsign)}>{pins.includes(s.callsign) ? "Открепить" : "Закрепить"}</Menu.Item>
           {live && onFork && <Menu.Item onClick={onFork}>Форк сессии</Menu.Item>}
           <Menu.Item onClick={() => save(`${s.callsign}.md`, exportMd(s.callsign, talk.view))}>Выгрузить разговор в Markdown</Menu.Item>
           <Menu.Item color="red" disabled={offline} onClick={() => confirmDanger({
@@ -516,13 +516,12 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
 export type Slot = { above?: React.ReactNode; asks?: string[]; top?: React.ReactNode; title?: React.ReactNode; more?: React.ReactNode; wrap?: (text: string) => string };
 
 /** Один разговор: шапка и лента. */
-function Column({ s, onBack, insp, onInsp, onWhy, onView, slot }: { s: SessionRow; onBack?: () => void; insp: boolean; onInsp?: () => void; onWhy(): void; onView?(talk: Talk): void; slot?: Slot }) {
+function Column({ s, onBack, insp, onInsp, onWhy, slot }: { s: SessionRow; onBack?: () => void; insp: boolean; onInsp?: () => void; onWhy(): void; slot?: Slot }) {
   const own = useTalk(s.callsign);
   const wrap = slot?.wrap;
   const talk = useMemo<Talk>(() => (wrap ? { ...own, send: (text, files, priority) => own.send(wrap(text), files, priority) } : own), [own, wrap]);
   // колонка чужого экрана показывает итоги ходов: шаги сессии — на экране «Работа»
   const [focus, setFocus] = useState(() => leftAt.get(placeKey(s.callsign, !!slot))?.focus ?? !!slot);
-  useEffect(() => onView?.(talk), [talk.view]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="conv" data-conv={s.callsign}>
       <Header s={s} onBack={onBack} title={slot?.title} more={slot?.more} />
@@ -545,17 +544,16 @@ export function Conversation({ callsign, onBack }: { callsign: string; onBack?: 
   const wide = useWide();
   const [sheet, setSheet] = useState(false);
   const [tab, setTab] = useState("doc");
-  const [talk, setTalk] = useState<Talk | null>(null);
   useEffect(() => (setSheet(false), setTab("doc")), [callsign]);
   const inspOn = wide && ui.inspector;
   const split = useSplit({ key: "insp.w", initial: 336, min: 280, rest: 420, right: true, cssVar: "--insp", label: "Ширина инспектора" }, inspOn);
   if (!s) return <div className="hole">Такой сессии нет: <span className="mono">&nbsp;{callsign}</span></div>;
   const toggle = () => (wide ? ui.set({ inspector: !ui.inspector }) : setSheet(true));
   const why = () => (setTab("log"), wide ? ui.set({ inspector: true }) : setSheet(true));
-  const inspector = <Inspector s={s} view={talk?.view} tab={tab} onTab={setTab} />;
+  const inspector = <Inspector s={s} tab={tab} onTab={setTab} />;
   return (
     <div ref={split.box} className={`talk${inspOn ? " with-insp" : ""}${split.pulling ? " pulling" : ""}`} style={split.style}>
-      <Column key={s.callsign} s={s} onBack={onBack} insp={inspOn} onInsp={toggle} onWhy={why} onView={setTalk} />
+      <Column key={s.callsign} s={s} onBack={onBack} insp={inspOn} onInsp={toggle} onWhy={why} />
       {inspOn && <aside className="insp" aria-label="Инспектор">{inspector}</aside>}
       {split.edge}
       {!wide && <Page name="info" opened={sheet} onClose={() => setSheet(false)} title={s.callsign}>{inspector}</Page>}
