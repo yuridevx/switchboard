@@ -43,8 +43,8 @@ var Version = "0"
 // ExitWait — сколько держатель ждёт хозяина после выхода процесса.
 var ExitWait = wire.WireHoldExitMs * time.Millisecond
 
-// Probe — точки держателя для стенда: full — буфер вывода полон, труба не читается (seq — последний кусок); write — перед записью хозяину
-// (seq — первый кусок записи); take — перед тем как взять прочитанный кадр хозяина; acked — подтверждение хозяина взято (seq — его номер); leave — перед уборкой своей записи. В работе пусто.
+// Probe — точки держателя для стенда: full — буфер вывода полон, труба не читается (seq — последний кусок); take — перед тем как взять
+// прочитанный кадр хозяина. В работе пусто.
 var Probe = func(point string, seq int64) {}
 
 const (
@@ -291,7 +291,7 @@ func (h *holder) serve() error {
 		h.tree.End(true)
 		return err
 	}
-	defer h.forget()
+	defer removeRecord(h.dir, h.rec)
 	// в журнал — имя программы, а не строка запуска: в её аргументах бывает пропуск
 	h.line("note", "hold", "pid", pid, "program", filepath.Base(h.spec.cmd[0]))
 	os.Stdout.Write(append(b, '\n'))
@@ -342,12 +342,6 @@ func (h *holder) unlock() {
 		h.lock.Close()
 		h.lock = nil
 	}
-}
-
-// forget — убрать свою запись.
-func (h *holder) forget() {
-	Probe("leave", 0)
-	removeRecord(h.dir, h.rec)
 }
 
 // removeRecord — убрать запись держателя r: только если в файле всё ещё он — под тем же id мог встать новый. Чтение и удаление подряд.
@@ -735,9 +729,6 @@ func (h *holder) attach(nc net.Conn) {
 		}
 		Probe("take", 0)
 		word = h.take(c, one[0], b)
-		if seq, _, ok := Unit(b); ok && one[0] == wire.WireHoldFrameAck && word == "" {
-			Probe("acked", seq)
-		}
 	}
 	if word != "" {
 		h.leave(c) // до отказа: писатель соединения его больше не трогает и не закроет раньше слова
@@ -822,7 +813,6 @@ func (h *holder) send(c *owner, b []byte) {
 			h.mu.Unlock()
 			return
 		}
-		first := c.next
 		for ; c.next <= h.last && len(b) < batch; c.next++ {
 			b = AppendFrame(b, wire.WireHoldFrameOutput, c.next, h.units[c.next-h.acked-1])
 		}
@@ -832,7 +822,6 @@ func (h *holder) send(c *owner, b []byte) {
 			c.next++
 		}
 		h.mu.Unlock()
-		Probe("write", first)
 		c.SetWriteDeadline(time.Now().Add(writeWait))
 		if _, err := c.Write(b); err != nil {
 			h.drop(c)

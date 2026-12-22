@@ -35,8 +35,8 @@ type partState struct {
 	Start int64  `json:"start"`
 	Boot  string `json:"boot"`
 	Seen  int64  `json:"seen"`
-	// State — «запущена» (started) или «готова» (ready), словами договора; пусто — запись писал Keeper, который «готов» не читал.
-	State string `json:"state,omitempty"`
+	// State — «запущена» (started) или «готова» (ready), словами договора.
+	State string `json:"state"`
 	// Raised — процесс поднят после падения: следующее падение — failed и после смены Keeper.
 	Raised bool `json:"raised,omitempty"`
 }
@@ -312,14 +312,14 @@ func errUnconfirmed(name, why string) error {
 // вправе отдать другому. Запись о держателе по договору, которого этот Keeper не ведёт (связь оборвалась без кадра выхода, приветствие
 // не сошлось, курсор потерян), не снимается: процесс не вышел за предел остановки или ОС не ответила, вышел ли он, — отказ словом, второго
 // процесса части рядом нет. Процесса нет, а держатель жив — он выходит после подтверждения выхода: Keeper ждёт его до предела остановки. Запись мёртвого держателя и запись прежней загрузки
-// убирает уборка. Запись прежнего протокола — разовый переход (takeOld).
+// убирает уборка. Запись другого протокола — отказ: жив ли её процесс, по ней не узнать.
 func (k *Keeper) clear(name string) error {
 	r, ok := k.record(name)
 	if !ok {
 		return nil
 	}
 	if r.Proto != wire.WireHoldProto {
-		return k.takeOld(name, r)
+		return errUnconfirmed(name, fmt.Sprintf("запись о процессе — протокола %d, а не %d", r.Proto, wire.WireHoldProto))
 	}
 	if r.Boot == hold.Boot() { // у записи прежней загрузки номера процессов — чужие
 		if !k.left(name, r) {
@@ -341,39 +341,5 @@ func (k *Keeper) clear(name string) error {
 		}
 	}
 	k.sweep()
-	return nil
-}
-
-// takeOld — разовый переход: запись держателя Host прежнего протокола. С ним Keeper не говорит, замка у записи нет: жив ли держатель,
-// говорит сам процесс с номером из записи — номер мог занять чужой. Живой держатель снимается средствами ОС: по сигналу остановки он
-// закрывает ввод Host (в Windows сигнала нет — Host снимается вместе с держателем); Host не вышел за предел остановки — держатель снимается
-// жёстко, Host не вышел и тогда — отказ словом; Host вышел — держатель снят, запись убрана.
-func (k *Keeper) takeOld(name string, r wire.WireProcRecord) error {
-	if hostHolder(int(r.Holder)) {
-		alive, err := hold.Alive(int(r.Pid))
-		if err != nil {
-			return fmt.Errorf("прежний Host (pid %d): ОС не ответила, жив ли он: %w", r.Pid, err)
-		}
-		if alive {
-			k.warn("host_takeover", "pid", r.Pid, "holder", r.Holder, "proto", r.Proto, "why", "Host под держателем прежнего протокола — держатель снимается средствами ОС")
-			hold.Terminate(int(r.Holder))
-			if err := k.gone(int(r.Pid)); err != nil {
-				if k.ctx.Err() != nil {
-					return k.ctx.Err()
-				}
-				// предел остановки вышел: держатель снимается жёстко — его процесс ОС снимает вместе с ним; не вышел и тогда — failed
-				k.warn("host_takeover", "pid", r.Pid, "holder", r.Holder, "why", fmt.Sprintf("прежний Host после остановки его держателя %v — держатель снимается жёстко", err))
-				hold.Kill(int(r.Holder))
-				if err := k.gone(int(r.Pid)); err != nil {
-					return fmt.Errorf("прежний Host (pid %d) и после жёсткого снятия его держателя (pid %d) %w", r.Pid, r.Holder, err)
-				}
-			}
-		}
-		hold.Kill(int(r.Holder))
-		if err := k.gone(int(r.Holder)); err != nil {
-			return fmt.Errorf("прежний держатель Host (pid %d) %w", r.Holder, err)
-		}
-	}
-	os.Remove(k.recordFile(name))
 	return nil
 }

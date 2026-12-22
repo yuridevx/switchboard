@@ -410,7 +410,10 @@ func (k *Keeper) prune(p plan) {
 			held(e.Name(), "запись о процессе не прочитана: "+err.Error())
 			return
 		}
-		why := unnamed(b, &r)
+		why := ""
+		if json.Unmarshal(b, &r) != nil || r.Proto != wire.WireHoldProto {
+			why = "запись о процессе — не по договору держателя этой сборки"
+		}
 		if x := led[r.Id]; why == "" && r.Owner == "keeper" && (x.h == nil || x.build == 0) {
 			why = title(r.Id) + " жив, а его сборки Keeper не знает: держателя он не ведёт или запись части потеряна"
 		}
@@ -494,22 +497,6 @@ func (k *Keeper) prune(p plan) {
 	k.note("cleanup", "builds", builds, "programs", len(versions), "removed", removed, "held", kept)
 }
 
-// unnamed — почему по записи о процессе не узнать его программ; пусто — запись называет их все. Запись другого протокола, запись без
-// программ и запись, где у программы нет пути, — не по договору держателя этой сборки. Процесс сессии (хозяин — Host) живёт программой
-// модели: запись, которая называет одного держателя, писана по запуску Host, который программу сессии держателю ещё не называл.
-func unnamed(b []byte, r *wire.WireProcRecord) string {
-	if json.Unmarshal(b, r) != nil || r.Proto != wire.WireHoldProto {
-		return "запись о процессе — не по договору держателя этой сборки"
-	}
-	if len(r.Programs) == 0 || slices.ContainsFunc(r.Programs, func(g wire.WireProcRecordProgramsItem) bool { return g.Path == "" }) {
-		return "запись о живом процессе не называет программ"
-	}
-	if r.Owner == "host" && !slices.ContainsFunc(r.Programs, func(g wire.WireProcRecordProgramsItem) bool { return g.Name != wire.WireProgramNameHolder }) {
-		return "запись о живом процессе сессии не называет программу сессии"
-	}
-	return ""
-}
-
 // real — настоящий путь: полный, без символьных ссылок и коротких имён. Файла уже нет — путь как записан.
 func real(path string) string {
 	if abs, err := filepath.Abs(path); err == nil {
@@ -528,4 +515,3 @@ func inside(dir, path string) bool {
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
-func dirExists(p string) bool  { st, err := os.Stat(p); return err == nil && st.IsDir() }

@@ -145,16 +145,6 @@ const (
 	stFailed     = wire.WireMachinePartStateFailed
 )
 
-// moves — таблица переходов состояния части: из какого в какие. Пока ставится новая сборка, работающая часть остаётся в своём состоянии.
-var moves = map[string][]string{
-	stNone:       {stInstalling, stStarted, stFailed},
-	stInstalling: {stNone, stStarted, stFailed},
-	stStarted:    {stReady, stStopping, stNone, stFailed},
-	stReady:      {stStopping, stNone},
-	stStopping:   {stStarted, stFailed},
-	stFailed:     {stInstalling, stStopping, stReady, stNone},
-}
-
 // hostWord — слово прежнего поля host ответа keeper.state по состоянию части: его читают страницы и выкладка.
 var hostWord = map[string]string{stNone: "stopped", stInstalling: "updating", stStarted: "updating", stReady: "running", stStopping: "updating", stFailed: "failed"}
 
@@ -575,19 +565,11 @@ func (k *Keeper) drop(p plan) bool {
 func (k *Keeper) partDir(name string) string  { return filepath.Join(k.home, name) }
 func (k *Keeper) partData(name string) string { return filepath.Join(k.partDir(name), "data") }
 
-// move — переход состояния части по таблице; зовётся под мьютексом. Перехода в таблице нет — строка журнала: это дефект кода.
-func (k *Keeper) move(x *part, to string) {
-	if x.state == to {
-		return
+// move — часть в состоянии to; зовётся под мьютексом.
+func (x *part) move(to string) {
+	if x.state != to {
+		x.state, x.since = to, time.Now()
 	}
-	ok := false
-	for _, s := range moves[x.state] {
-		ok = ok || s == to
-	}
-	if !ok {
-		k.fault("state_bad", "name", x.name, "from", x.state, "to", to, "why", "перехода нет в таблице состояний части")
-	}
-	x.state, x.since = to, time.Now()
 }
 
 // Входы цепочки.
@@ -675,7 +657,7 @@ func (k *Keeper) chain(by, name string, t target) bool {
 		x := k.at(name)
 		x.fell = false
 		if x.h == nil {
-			k.move(x, stInstalling)
+			x.move(stInstalling)
 		}
 	})
 	word := ""
@@ -696,7 +678,7 @@ func (k *Keeper) chain(by, name string, t target) bool {
 	if err == errNoLink && by == byPlan { // сборки или программы нет на диске, ссылку взять неоткуда — это не сбой: её принесёт план флота
 		k.locked(func() {
 			if x := k.at(name); x.h == nil {
-				k.move(x, stNone)
+				x.move(stNone)
 			}
 		})
 		k.note("plan_waits", "name", name, "build", build, "why", "сборки или программы нет на диске, ссылку взять неоткуда — жду план флота")
@@ -737,7 +719,7 @@ func (k *Keeper) fail(name string, build int, why string) {
 		x := k.at(name)
 		x.why = why
 		if x.h == nil {
-			k.move(x, stFailed)
+			x.move(stFailed)
 		}
 	})
 	k.fault(name+"_failed", "build", build, "why", why)
@@ -765,7 +747,7 @@ func (k *Keeper) stop(name string) error {
 	build := 0
 	if x := k.parts[name]; x != nil && x.h != nil {
 		h, build = x.h, x.build
-		k.move(x, stStopping)
+		x.move(stStopping)
 	}
 	k.mu.Unlock()
 	if h == nil {
@@ -823,10 +805,10 @@ func (k *Keeper) start(name string, t target, dir string, progs map[string]strin
 		x := k.at(name)
 		x.h, x.build, x.print, x.needs, x.why, x.raised, x.ready = h, build, t.print, t.needs, "", raised, make(chan struct{})
 		x.fell = false // падения до этого запуска он и закрыл
-		k.move(x, stStarted)
+		x.move(stStarted)
 	})
+	k.note(name+"_start", "build", build, "pid", h.pid) // раньше вывода: «готов» части в журнале — после её запуска
 	k.watch(name, h, saved)
-	k.note(name+"_start", "build", build, "pid", h.pid)
 	return h, nil
 }
 
@@ -850,7 +832,7 @@ func (k *Keeper) awaitReady(name string, h *held) {
 	k.locked(func() {
 		if late = x.h == h && x.state == stStarted; late {
 			x.why = why
-			k.move(x, stFailed)
+			x.move(stFailed)
 		}
 	})
 	if late {
@@ -873,7 +855,7 @@ func (k *Keeper) said(name string, h *held) {
 		k.note(name+"_ready", "build", x.build, "pid", h.pid)
 	}
 	x.why = ""
-	k.move(x, stReady)
+	x.move(stReady)
 	k.settle()
 	close(x.ready)
 }
@@ -898,7 +880,7 @@ func (k *Keeper) exited(name string, h *held) {
 		k.note(name+"_exit", "build", x.build, "why", why)
 	default:
 		x.why, x.fell = why, true
-		k.move(x, stNone)
+		x.move(stNone)
 		k.fault(name+"_exit", "build", x.build, "why", fmt.Sprintf("%s %d вышел сам: %s", title(name), x.build, why))
 	}
 	k.poke()
@@ -949,8 +931,7 @@ func (k *Keeper) watch(name string, h *held, saved partState) {
 
 // adopt — держатели частей на старте: подключиться к каждому и продолжить с курсора из parts.json; держатели сессий (owner host) Keeper
 // не трогает. Сначала уборка: запись по договору, пережившая её, — запись живого держателя. Запись части говорит, с чего продолжать:
-// «готова» — восстановлено; «запущена» — ждать «готов» дальше: неподтверждённый вывод держатель отдаёт новому хозяину; состояния в записи
-// нет — её писал Keeper, который «готов» не читал: часть принята как «готова» один раз.
+// «готова» — восстановлено; «запущена» — ждать «готов» дальше: неподтверждённый вывод держатель отдаёт новому хозяину.
 // Запись, с которой подключиться нельзя, остаётся как есть со строкой журнала: её разбирает запуск части (clear).
 func (k *Keeper) adopt() {
 	k.sweep()
@@ -969,10 +950,6 @@ func (k *Keeper) adopt() {
 func (k *Keeper) adoptPart(r wire.WireProcRecord) *held {
 	name := r.Id
 	skip := func(why string) { k.fault("adopt", "name", name, "pid", r.Pid, "holder", r.Holder, "why", why) }
-	if r.Proto != wire.WireHoldProto {
-		skip(fmt.Sprintf("запись держателя — протокола %d, а не %d: с ним не говорю, %s будет запущен заново", r.Proto, wire.WireHoldProto, title(name)))
-		return nil
-	}
 	h, err := attach(r)
 	if err != nil {
 		skip("держатель не принял хозяина: " + err.Error())
@@ -981,21 +958,12 @@ func (k *Keeper) adoptPart(r wire.WireProcRecord) *held {
 	// курсор этого запуска держателя; его нет, а держатель уже подтверждал — parts.json потерял обработанное
 	saved := k.savedParts()[name]
 	if saved.Start != r.Start || saved.Boot != r.Boot {
-		saved = partState{Pid: r.Pid, Start: r.Start, Boot: r.Boot}
+		saved = partState{Pid: r.Pid, Start: r.Start, Boot: r.Boot, State: stStarted}
 	}
 	if h.greet.Acked > saved.Seen {
 		h.c.Close()
 		skip(fmt.Sprintf("держатель подтвердил вывод по кусок %d, а в parts.json курсор %d: обработанное потеряно — выход процесса не подтверждён", h.greet.Acked, saved.Seen))
 		return nil
-	}
-	if saved.State == "" {
-		saved.State = stReady
-		if err := k.savePart(name, saved); err != nil {
-			h.c.Close()
-			skip("parts.json не записан: " + err.Error())
-			return nil
-		}
-		k.note("adopt_ready", "name", name, "pid", h.pid, "build", saved.Build, "why", "в записи части нет состояния — её писал прежний Keeper: часть принята как «готова» один раз")
 	}
 	ready := make(chan struct{})
 	if saved.State == stReady {
