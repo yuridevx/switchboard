@@ -69,22 +69,24 @@ function AddMachine({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Прототип: временные машины — предел месяца и строка на машину. Спящая — не «без связи»: компьютера нет, сессия в облаке. */
-const eur = (v: number) => `€${v.toFixed(2).replace(".", ",")}`;
-function Temps({ list }: { list: MachineRow[] }) {
+/** Прототип: заказанное контроллером — сколько держать, цена, потрачено. Спит — не «без связи»: компьютера нет, сессии в облаке. */
+const usd = (v: number) => `$${v.toFixed(2).replace(".", ",")}`;
+const KEEP = { always: "всегда", sessions: "под задачу", work: "пока есть работа" };
+export function Hired({ m }: { m: MachineRow }) {
+  const h = m.hired!;
+  return <Text size="sm" style={{ whiteSpace: "nowrap" }}>{[h.by, h.what === "machine" && KEEP[h.keep], h.asleep ? "спит" : h.rising && "поднимается", h.price ? `${usd(h.price)} в час · ${usd(h.spent)}` : "бесплатно"].filter(Boolean).join(" · ")}</Text>;
+}
+function Places({ list }: { list: MachineRow[] }) {
   const go = useNavigate(), sessions = useFleet((f) => f.sessions);
   return (
     <>
-      <Group justify="space-between" align="baseline" mt="sm"><Text fw={600}>Временные машины</Text><Text size="sm"><b>€3,40</b> из €50 за месяц</Text></Group>
-      <div className="track" role="meter" aria-label="Потрачено за месяц" aria-valuenow={7} aria-valuemin={0} aria-valuemax={100} style={{ height: 6, borderRadius: 3, background: "var(--line)" }}><div style={{ width: "7%", height: "100%", borderRadius: 3, background: "var(--mantine-primary-color-filled)" }} /></div>
+      <Text fw={600} mt="sm">Отдельные места</Text>
       <div className="rows">{list.map((m) => {
-        const t = m.temp!, s = Object.values(sessions).find((x) => machineOfCall(x.callsign) === m.name), left = Math.max(1, Math.round((t.until - Date.now()) / 60_000));
+        const h = m.hired!, s = Object.values(sessions).find((x) => machineOfCall(x.callsign) === m.name);
         return (
           <div key={m.name} className="card mline">
-            <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: "1 1 240px" }}><span className={`lamp ${t.asleep ? "off" : t.rising ? "starting" : "busy"}`} style={{ marginTop: 0 }} /><Text fw={600} className="trunc">{s?.title ?? s?.spec.name ?? m.name}</Text></Group>
-            <Text size="sm" style={{ whiteSpace: "nowrap" }}>{t.asleep ? "спит, сессия в облаке" : t.rising ? "поднимается" : `работает · оплачена ещё ${left} мин`}</Text>
-            <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{eur(t.spent)}</Text>
-            <Text size="sm" className="mono muted">{m.name}</Text>
+            <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: "1 1 240px" }}><span className={`lamp ${h.asleep ? "off" : h.rising ? "starting" : "busy"}`} style={{ marginTop: 0 }} /><Text fw={600} className="trunc">{s?.title ?? s?.spec.name ?? m.name}</Text></Group>
+            <Hired m={m} />
             {s && <Button size="compact-xs" variant="subtle" onClick={() => go(`/work/${s.callsign}`)}>Открыть</Button>}
           </div>
         );
@@ -104,14 +106,15 @@ function MachineCard({ m }: { m: MachineRow }) {
   return (
     <div className={`card mline${m.online ? "" : " off"}`}>
       <Group gap={8} wrap="nowrap" style={{ minWidth: 0, flex: "0 1 190px" }}>
-        <span className={`lamp ${m.online ? "idle" : "off"}`} style={{ marginTop: 0 }} />
+        <span className={`lamp ${m.online && !m.hired?.asleep ? "idle" : "off"}`} style={{ marginTop: 0 }} />
         <Text fw={600} className="trunc" component="button" type="button" style={{ border: 0, background: "none", padding: 0, cursor: "pointer", color: "inherit", textDecoration: "underline dotted", textUnderlineOffset: 3 }} onClick={() => go(`/machine/${m.name}`)}>{m.name}</Text>
       </Group>
       {!m.online && <Text size="sm" c="red" style={{ whiteSpace: "nowrap" }}>без связи {ago(m.since)}</Text>}
       <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{personWord(m.owner)}</Text>
+      {m.hired && <Hired m={m} />}
       {m.kind && <Badge size="sm" variant="light" color="gray" style={{ flex: "none" }}>{KIND_WORD[m.kind]}</Badge>}
-      {!scripts && <Text size="sm" style={{ overflowWrap: "anywhere" }}>Host {!m.online ? `сборка ${m.build ?? "—"}` : k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}` : `сборка ${m.build ?? "—"}`}</Text>}
-      <Text size="sm" style={{ whiteSpace: "nowrap" }}>Keeper {!m.online ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</Text>
+      {!scripts && !m.hired?.asleep && <Text size="sm" style={{ overflowWrap: "anywhere" }}>Host {!m.online ? `сборка ${m.build ?? "—"}` : k ? `сборка ${k.host.build} · ${HOST_WORD[k.host.state] ?? k.host.state}${k.host.why ? `: ${k.host.why}` : ""}` : `сборка ${m.build ?? "—"}`}</Text>}
+      {!m.hired?.asleep && <Text size="sm" style={{ whiteSpace: "nowrap" }}>Keeper {!m.online ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</Text>}
       {m.os && <Text size="sm" className="muted" style={{ whiteSpace: "nowrap" }}>{m.os}</Text>}
       {fire > 0 && <Badge color="red" variant="light" w="fit-content">пожар: {nSessions(fire)} ждут на точках архива</Badge>}
       <Group gap={4} className="grow">{here.map((s) => <Badge key={s.callsign} size="sm" variant="default" className="mono" component="button" type="button" style={{ cursor: "pointer" }} onClick={() => go(`/work/${s.callsign}`)}>{s.spec.name}</Badge>)}</Group>
@@ -128,9 +131,9 @@ export function Machines() {
   const [add, setAdd] = useState(false);
   return (
     <Stack>
-      <Button w="fit-content" size="xs" onClick={() => setAdd(true)}>Добавить машину</Button>
-      <div className="rows">{Object.values(machines).filter((m) => !m.temp).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name)).map((m) => <MachineCard key={m.name} m={m} />)}</div>
-      <Temps list={Object.values(machines).filter((m) => m.temp)} />
+      <Group justify="space-between"><Button w="fit-content" size="xs" onClick={() => setAdd(true)}>Добавить машину</Button><Text size="sm">Заказано за месяц: <b>$6,91</b> из $50</Text></Group>
+      <div className="rows">{Object.values(machines).filter((m) => m.hired?.what !== "place").sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name)).map((m) => <MachineCard key={m.name} m={m} />)}</div>
+      <Places list={Object.values(machines).filter((m) => m.hired?.what === "place")} />
       <Page name="add" opened={add} onClose={() => setAdd(false)} title="Добавить машину"><AddMachine onClose={() => setAdd(false)} /></Page>
     </Stack>
   );

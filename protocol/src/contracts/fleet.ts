@@ -119,8 +119,8 @@ export const MachineRow = z.object({
   keeper: z.boolean().optional(),
   /** вид машины; у обычной поля нет. У машины для скриптов online — связь её Keeper: Host на ней не бывает */
   kind: MachineKind.optional(),
-  /** временная машина (прототип): price — цена часа, spent — потрачено всего, until — конец оплаченного часа, asleep — машины у провайдера нет, сессия в облаке */
-  temp: z.object({ price: z.number(), spent: z.number(), until: z.number(), asleep: z.boolean().optional(), rising: z.boolean().optional() }).optional(),
+  /** прототип: что заказал контроллер. what — машина или место без машины; by — у кого; keep — сколько держать: always, sessions (под задачу), work (пока есть работа); price — цена часа, spent — потрачено, asleep — компьютера нет, сессии в облаке */
+  hired: z.object({ what: z.enum(["machine", "place"]), by: z.string(), keep: z.enum(["always", "sessions", "work"]), price: z.number(), spent: z.number(), asleep: z.boolean().optional(), rising: z.boolean().optional() }).optional(),
 });
 export type MachineRow = z.infer<typeof MachineRow>;
 
