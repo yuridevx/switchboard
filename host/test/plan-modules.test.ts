@@ -436,8 +436,26 @@ describe("план v2: точки сами", () => {
     await until(() => files().length === 3, "точка правки");
   });
 
+  // чьё: приёмка очереди «короткие раньше», 22 дек. — файлы Antigravity исчезают под чтением: сессия без размера не должна выпасть из очереди
+  it("размер памяти в срок не посчитался — сессия снимается всё равно, и следующие перемены тоже", async () => {
+    st = await stand({ modules: [points()] });
+    accept();
+    const { s } = await st.open("site"), puts = () => st!.services.of("points.put").length;
+    await st.turn(CS);
+    await until(() => puts() === 1, "точка при открытии");
+    writeFileSync(fileOf(s), line(1));
+    const memory = (st.kernel as any).engineOf(s).memory, files = memory.files;
+    memory.files = (...x: unknown[]) => { memory.files = files; throw new Error(`ENOENT: ${x[0]}`); };
+    await st.clock.due(SAVE_MS);
+    await until(() => puts() === 2, "снимок после сбоя счёта");
+    writeFileSync(fileOf(s), line(1) + line(2));
+    await st.turn(CS);
+    await st.clock.due(SAVE_MS);
+    await until(() => puts() === 3, "снимок следующей перемены");
+  });
+
   // чьё: вопрос выкладки, 22 дек. — после обновления снимка ждут все сессии машины разом, и в ту же минуту сверяют, что они живы
-  it("срок пришёл у многих сессий разом — снимки идут по одному; просьба человека очереди не ждёт; Host уходит — начатый доводит, остальных не начинает", async () => {
+  it("срок пришёл у многих сессий разом — снимки идут по одному, короткие раньше; просьба человека очереди не ждёт; Host уходит — начатый доводит, остальных не начинает", async () => {
     st = await stand({ modules: [points()] });
     accept();
     const names = ["a", "b", "c", "d"];
@@ -446,13 +464,15 @@ describe("план v2: точки сами", () => {
       await st.turn(`${n}@laptop`);
     }
     await until(() => st!.services.of("points.put").length === names.length, "точки при открытии");
+    // память у «a» самая длинная, у «c» — самая короткая
+    for (const [n, lines] of [["a", 9], ["b", 5], ["c", 1], ["d", 7]] as const) writeFileSync(fileOf(st.kernel.sessions.get(`${n}@laptop`)!), line(1).repeat(lines));
     const free: Array<() => void> = [], begun: string[] = [];
     st.services.handlers["points.put"] = (f) => new Promise((r) => (begun.push(String(f.callsign)), free.push(() => r({ upload: {}, done: true }))));
     await st.clock.due(SAVE_MS);
     await until(() => begun.length === 1, "первый снимок");
     const asked = st.request("points.save", { to: "d@laptop" });
     await until(() => begun.length === 2, "снимок по просьбе");
-    expect(begun).toEqual(["a@laptop", "d@laptop"]);
+    expect(begun).toEqual(["c@laptop", "d@laptop"]);
     free[1]!();
     expect((await asked).ok).toBe(true);
     free[0]!();

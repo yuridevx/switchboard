@@ -36,13 +36,6 @@ async function store(): Promise<string> {
 async function withConversation() {
   const url = await store();
   st = await stand({ modules: [points()] });
-  const { s } = await st.open("site");
-  const dir = memoryDir(s.rec.cwd);
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, `${s.rec.sessionId}.jsonl`);
-  let n = 0;
-  const more = () => appendFileSync(file, JSON.stringify({ type: "user", uuid: `u${++n}`, message: { content: `шаг ${n}` } }) + "\n");
-  more();
   const state = { fail: false, puts: [] as any[], tries: 0 };
   st.services.handlers["points.put"] = (f: any) => {
     state.tries++;
@@ -50,6 +43,16 @@ async function withConversation() {
     state.puts.push(f);
     return f.commit ? { upload: {}, done: true } : { upload: Object.fromEntries((f.files as any[]).flatMap((x) => x.blocks).map((h: string) => [h, `${url}/b/${h}`])), done: false };
   };
+  const { s } = await st.open("site");
+  // снимок при открытии — не тот, о котором спрашивают проверки
+  await until(() => state.puts.some((p) => p.commit), "точка при открытии");
+  Object.assign(state, { puts: [], tries: 0 });
+  const dir = memoryDir(s.rec.cwd);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${s.rec.sessionId}.jsonl`);
+  let n = 0;
+  const more = () => appendFileSync(file, JSON.stringify({ type: "user", uuid: `u${++n}`, message: { content: `шаг ${n}` } }) + "\n");
+  more();
   return { s, more, state };
 }
 
@@ -100,7 +103,7 @@ describe("точки: повтор, остановленная сессия", ()
     more();
     await st!.turn("site@laptop");
     expect((await st!.request("session.remove", { to: "site@laptop" })).ok).toBe(true);
-    await until(() => st!.journal().filter((l) => l.msg === "point" && l.level === "info").length >= 1, "точка убранной");
+    await until(() => st!.journal().filter((l) => l.msg === "point" && l.level === "info").length === 2, "точка убранной");
     expect(state.puts.at(-1).files.map((f: { path: string }) => f.path.replace(/^.*(\..*)$/, "$1"))).toEqual([".jsonl", ".json"]);
   });
 });
