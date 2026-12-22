@@ -88,6 +88,16 @@ function groupOf(name) {
   fs.mkdirSync(main, { recursive: true });
   return main;
 }
+/** Машина ставится командой человека, без службы ОС: приглашение — вводом; пропуск, настройки и свой файл keeper — в её папке. */
+const install = (keeper, home, base, invite) => new Promise((done, fail) => {
+  fs.chmodSync(keeper, 0o755);
+  const child = spawn(keeper, ["install", "--base", base, "--bare"], { stdio: ["pipe", "ignore", "pipe"], windowsHide: true, env: { ...process.env, SB_HOME: home } });
+  let said = "";
+  child.stderr.on("data", (d) => (said += d));
+  child.on("error", fail);
+  child.on("close", (code) => (code === 0 ? done() : fail(new Error(`машина в ${home} не поставлена: ${said.trim()}`))));
+  child.stdin.end(invite + "\n");
+});
 /** Служба машины на переднем плане. После обновления себя она выходит с кодом 3: в системе её поднимает ОС, здесь — коробка. */
 function keep(name, bin, home, gitconfig) {
   const own = groupOf(name);
@@ -190,13 +200,9 @@ async function up() {
     fs.mkdirSync(home, { recursive: true });
     if (m !== SCRIPTS) programs.place(path.join(state, "programs"), home);
     // вид машины называет приглашение: служба и её настройки у машины для скриптов те же
-    fs.writeFileSync(path.join(home, "machine.key"), (await call("redeem", { invite: (await call("invite", { addr: "@" + m, ...(m === SCRIPTS ? { kind: "scripts" } : {}) }, admin)).invite })).key + "\n");
-    fs.writeFileSync(path.join(home, "keeper.json"), JSON.stringify({ base, machine: m }));
-    // у каждой машины свой файл службы: обновляя себя, она подменяет именно его
-    const bin = path.join(home, win ? "keeper.exe" : "keeper");
-    fs.copyFileSync(path.join(root, "dist/builds", String(build), win ? "keeper-windows-amd64.exe" : "keeper-linux-amd64"), bin);
-    if (!win) fs.chmodSync(bin, 0o755);
-    keep(m, bin, home, gitconfig);
+    const { invite } = await call("invite", { addr: "@" + m, ...(m === SCRIPTS ? { kind: "scripts" } : {}) }, admin);
+    await install(path.join(root, "dist/builds", String(build), win ? "keeper-windows-amd64.exe" : "keeper-linux-amd64"), home, base, invite);
+    keep(m, path.join(home, win ? "keeper.exe" : "keeper"), home, gitconfig);
   }
   // обычная машина на связи — её Host сборки; машина для скриптов — её служба
   await until("машины на связи", async () => (await call("fleet.list", {}, admin)).machines.filter((m) => m.online && (m.kind === "scripts" || m.build === build)).length === MACHINES.length + 1, MACHINES_MS);

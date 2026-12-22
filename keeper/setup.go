@@ -1,8 +1,9 @@
 package main
 
-// Установка машины: keeper install --base <https://адрес флота> [--name <флот>]. Приглашение машины — первой строкой stdin, у
+// Установка машины: keeper install --base <https://адрес флота> [--name <флот>] [--bare]. Приглашение машины — первой строкой stdin, у
 // службы Windows пароль пользователя — второй; секреты не в аргументах. Флот — из приглашения (флот:номер:секрет); redeem → machine.key;
-// keeper.json — адрес флота и имя машины из ответа; файл keeper — в папке флота; служба ОС этого флота.
+// keeper.json — адрес флота и имя машины из ответа; файл keeper — в папке флота; служба ОС этого флота. С --bare службы нет: keeper run
+// запускает тот, кто ставил (bare.go).
 // Порядок: всё, что можно проверить, — до приёма приглашения: отказ словом, приглашение цело, на диске и в ОС ничего нового. Служба не
 // встала после приёма — записанное этим запуском убирается.
 // Снятие машины: keeper uninstall --name <флот> — служба, процессы флота, уход из списка флота и папка флота вместе с данными Host.
@@ -32,6 +33,7 @@ const leaveWait = 30 * time.Second
 
 type installFlags struct {
 	base string
+	bare bool
 }
 
 func parseInstall(args []string) (installFlags, error) {
@@ -39,6 +41,7 @@ func parseInstall(args []string) (installFlags, error) {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&f.base, "base", "", "")
+	fs.BoolVar(&f.bare, "bare", false, "")
 	if err := fs.Parse(args); err != nil {
 		return f, err
 	}
@@ -87,6 +90,9 @@ func install(args []string, fleet string, in *bufio.Reader, newService func(flee
 		return fmt.Errorf("keeper.json не прочитан: %w", err)
 	}
 	svc := newService(fleet)
+	if f.bare {
+		svc = bareService{fleet}
+	}
 	if err := svc.Check(in); err != nil {
 		return err
 	}
