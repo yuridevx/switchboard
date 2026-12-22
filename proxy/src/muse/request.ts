@@ -1,20 +1,14 @@
-// Запрос Anthropic Messages → запрос Meta Responses (перенос из museclaude). Meta принимает только tool_choice auto и без store
-// помнит ход только из input: каждый ход повторяется целиком, рассуждения тоже — так делает сам Muse CLI.
-import { SEARCH_TOOL, resultsText, searchTool, type SearchConfig } from "./search.ts";
+// Запрос Anthropic Messages → запрос OpenAI Responses (перенос из museclaude). Без store провайдер помнит ход только из input: каждый ход
+// повторяется целиком, рассуждения тоже.
 
 type Json = Record<string, any>;
 
-/** Рассуждение Meta ездит через клиента в подписи блока thinking: следующий запрос возвращает его как есть. */
+/** Рассуждение провайдера ездит через клиента в подписи блока thinking: следующий запрос возвращает его как есть. Слово стоит в разговорах,
+ *  которые уже идут: другое — и провайдер не получил бы обратно их рассуждений. */
 const SIG_PREFIX = "meta1.";
-/** Поиск, который ведёт прокси, клиент видит как server_tool_use с этим началом id. */
-export const SRV_PREFIX = "srvtoolu_";
 
 export const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const DEFAULT_EFFORT = "high";
-
-/** Диалект перевода: author — кто даёт рассуждение, «провайдер/модель»: оно возвращается только ему; search — поиск в вебе ведёт прокси (умеет только Meta). */
-export type Dialect = { author: string; search: boolean };
-const PLAIN: Dialect = { author: "", search: true };
 
 export function encodeSignature(item: Json, author = ""): string {
   const payload: Json = { i: item.id };
@@ -61,7 +55,7 @@ function documentParts(block: Json): Json[] {
   return [{ type: "input_text", text: `${title}[document omitted: unsupported source type ${s.type}]` }];
 }
 
-/** Чего Meta не выражает — остаётся текстом, а не пропадает молча. */
+/** Чего Responses не выражает — остаётся текстом, а не пропадает молча. */
 const fallbackText = (block: Json): Json => ({ type: "input_text", text: `[${block.type}] ${JSON.stringify(block)}` });
 
 function userPart(block: Json): Json[] {
@@ -79,7 +73,7 @@ function userPart(block: Json): Json[] {
   }
 }
 
-/** Ответ инструмента: строкой, если весь текст (как шлёт Muse CLI), иначе списком input_text и input_image. */
+/** Ответ инструмента: строкой, если весь текст, иначе списком input_text и input_image. */
 function toolResultOutput(block: Json): string | Json[] {
   const parts: Json[] = [];
   if (block.is_error) parts.push({ type: "input_text", text: "[tool execution failed]" });
@@ -97,7 +91,21 @@ function toolResultOutput(block: Json): string | Json[] {
   return parts;
 }
 
-type State = { messageEffort: string | null; webSearch: SearchConfig | null; droppedTools: string[]; author: string };
+/** Текст сниппета, который прежний поиск посредника клал в блок результата; у поиска самого Anthropic он зашифрован — пусто. */
+function snippetOf(result: Json): string {
+  try {
+    return JSON.parse(Buffer.from(result.encrypted_content ?? "", "base64url").toString("utf8")).s ?? "";
+  } catch {
+    return "";
+  }
+}
+/** Текст для модели из блока web_search_tool_result, вернувшегося в истории. */
+const resultsText = (found: Json[]): string => found.filter((r) => r.type === "web_search_result").map((r, i) => {
+  const s = snippetOf(r);
+  return `[${i + 1}] ${r.title ?? r.url}\nURL: ${r.url}${r.page_age ? `\nDate: ${r.page_age}` : ""}${s ? `\n${s}` : ""}`;
+}).join("\n\n");
+
+type State = { messageEffort: string | null; droppedTools: string[]; author: string };
 
 function convertMessages(messages: Json[] | undefined, state: State): Json[] {
   const input: Json[] = [];
@@ -133,15 +141,12 @@ function convertMessages(messages: Json[] | undefined, state: State): Json[] {
         case "tool_use":
           input.push({ type: "function_call", call_id: b.id, name: b.name, arguments: JSON.stringify(b.input ?? {}) });
           break;
-        // прошлые поиски: с поиском через прокси — вызов функции и её ответ; без — заметкой, у Meta нет такого элемента
+        // прошлые поиски — заметкой: такого элемента у Responses нет
         case "server_tool_use":
-          if (b.name !== "web_search") break;
-          if (state.webSearch) input.push({ type: "function_call", call_id: b.id, name: SEARCH_TOOL, arguments: JSON.stringify(b.input ?? {}) });
-          else if (b.input?.query) input.push({ type: "message", role: "assistant", content: `(searched the web for: ${b.input.query})` });
+          if (b.name === "web_search" && b.input?.query) input.push({ type: "message", role: "assistant", content: `(searched the web for: ${b.input.query})` });
           break;
         case "web_search_tool_result":
-          if (state.webSearch) input.push({ type: "function_call_output", call_id: b.tool_use_id, output: resultsText(b) });
-          else if (Array.isArray(b.content) && b.content.length) input.push({ type: "message", role: "assistant", content: `(web search results:\n${resultsText(b)})` });
+          if (Array.isArray(b.content) && b.content.length) input.push({ type: "message", role: "assistant", content: `(web search results:\n${resultsText(b.content)})` });
           break;
         default:
           input.push({ type: "message", role: "assistant", content: JSON.stringify(b) });
@@ -151,7 +156,7 @@ function convertMessages(messages: Json[] | undefined, state: State): Json[] {
   return input;
 }
 
-/** Инструменты, которые загрузил ToolSearch: у Meta нет defer_loading, загруженные идут обычными, остальные не идут. */
+/** Инструменты, которые загрузил ToolSearch: у Responses нет defer_loading, загруженные идут обычными, остальные не идут. */
 function loadedToolNames(messages: Json[] | undefined): Set<string> {
   const names = new Set<string>();
   for (const m of messages ?? []) {
@@ -169,14 +174,8 @@ function convertTools(tools: Json[] | undefined, state: State, loaded: Set<strin
   for (const t of tools ?? []) {
     if (t.defer_loading && !loaded.has(t.name)) continue;
     const type: string = t.type ?? "custom";
-    if (type.startsWith("web_search")) {
-      // поиск ведёт прокси — и только там, где у провайдера он есть; иначе инструмента у модели нет
-      if (state.webSearch) out.push(searchTool);
-      else state.droppedTools.push(t.name ?? type);
-      continue;
-    }
     if (type !== "custom") {
-      // инструменты Anthropic без пары у Meta: bash_*, text_editor_*, code_execution_*, web_fetch_*, computer_*, memory_*
+      // инструменты Anthropic без пары у провайдера: web_search_*, bash_*, text_editor_*, code_execution_*, web_fetch_*, computer_*, memory_*
       state.droppedTools.push(t.name ?? type);
       continue;
     }
@@ -186,19 +185,13 @@ function convertTools(tools: Json[] | undefined, state: State, loaded: Set<strin
   return out;
 }
 
-/** Meta принимает только tool_choice auto: прочие режимы — словами в instructions. */
+/** Режимы tool_choice, кроме auto, — словами в instructions: их принимает не каждый провайдер. */
 function toolChoiceInstruction(tc: Json | undefined): string | null {
   if (!tc || tc.type === "auto") return null;
   if (tc.type === "any") return "You must respond by calling at least one of the available tools.";
   if (tc.type === "tool") return `You must respond by calling the tool \`${tc.name}\`.`;
   if (tc.type === "none") return "Do not call any tools in this response; answer with text only.";
   return null;
-}
-
-function webSearchConfig(tools: Json[] | undefined): SearchConfig | null {
-  const t = (tools ?? []).find((x) => (x.type ?? "").startsWith("web_search"));
-  if (!t) return null;
-  return { maxUses: t.max_uses ?? null, allowedDomains: t.allowed_domains ?? null, blockedDomains: t.blocked_domains ?? null };
 }
 
 export function effortFromBudget(budget: number): string {
@@ -226,7 +219,7 @@ function sessionIdOf(req: Json): string | null {
   }
 }
 
-/** Строгую схему Meta принимает, только когда у каждого объекта в ней лишние поля закрыты и required называет каждое поле; иначе отклоняет запрос (400). */
+/** Строгую схему провайдер принимает, только когда у каждого объекта в ней лишние поля закрыты и required называет каждое поле; иначе отклоняет запрос (400). */
 function strictFit(schema: unknown): boolean {
   if (Array.isArray(schema)) return schema.every(strictFit);
   if (!schema || typeof schema !== "object") return true;
@@ -238,7 +231,7 @@ function strictFit(schema: unknown): boolean {
   return Object.values(s).every(strictFit);
 }
 
-/** Форма ответа: строгой называется только схема, которую строгий режим Meta примет; схема с необязательным полем идёт нестрогой. */
+/** Форма ответа: строгой называется только схема, которую строгий режим провайдера примет; схема с необязательным полем идёт нестрогой. */
 function textFormat(req: Json): Json | null {
   const f = req.output_config?.format ?? req.output_format;
   if (!f || f.type !== "json_schema") return null;
@@ -253,19 +246,18 @@ function cacheKey(req: Json): string | null {
   return sid ? `ccp:${sid}` : `ccp:${String(uid).slice(0, 120)}`;
 }
 
-export type MetaCtx = {
+export type Turn = {
   showThinking: boolean;
   stopSequences: string[];
-  webSearch: SearchConfig | null;
   droppedTools: string[];
-  sessionId: string | null;
   /** кто даёт рассуждение: идёт в его подпись */
   author: string;
 };
 
-/** Модель — как её назвал claude: какими моделями идёт ключ, говорит env ключа флота, карты моделей нет. */
-export function toMetaRequest(req: Json, dialect: Dialect = PLAIN): { body: Json; ctx: MetaCtx } {
-  const state: State = { messageEffort: null, webSearch: dialect.search ? webSearchConfig(req.tools) : null, droppedTools: [], author: dialect.author };
+/** Модель — как её назвал claude: какими моделями идёт ключ, говорит env ключа флота, карты моделей нет. author — кто даёт рассуждение,
+ *  «провайдер/модель»: оно возвращается только ему. */
+export function toResponses(req: Json, author = ""): { body: Json; ctx: Turn } {
+  const state: State = { messageEffort: null, droppedTools: [], author };
   const input = convertMessages(req.messages, state);
   const tools = convertTools(req.tools, state, loadedToolNames(req.messages));
   // строка учёта Claude Code в system — дело клиента
@@ -278,7 +270,7 @@ export function toMetaRequest(req: Json, dialect: Dialect = PLAIN): { body: Json
     (thinking.type === "enabled" && thinking.budget_tokens ? effortFromBudget(thinking.budget_tokens) : null) ??
     DEFAULT_EFFORT;
   if (thinking.type === "disabled") effort = "minimal";
-  // thinking входит в max_tokens у Anthropic, как и в max_output_tokens у Meta
+  // thinking входит в max_tokens у Anthropic, как и в max_output_tokens у Responses
   const maxTokens = Math.max(16, Math.min(req.max_tokens ?? 32000, 128000));
   if (maxTokens < 2048 && EFFORTS.indexOf(effort) > EFFORTS.indexOf("low")) effort = "low";
   const showThinking = thinking.display ? thinking.display === "summarized" : thinking.type === "enabled";
@@ -304,19 +296,17 @@ export function toMetaRequest(req: Json, dialect: Dialect = PLAIN): { body: Json
     ctx: {
       showThinking,
       stopSequences: ((req.stop_sequences ?? []) as unknown[]).filter((s): s is string => typeof s === "string" && s.length > 0),
-      webSearch: state.webSearch,
       droppedTools: state.droppedTools,
-      sessionId: sessionIdOf(req),
-      author: dialect.author,
+      author,
     },
   };
 }
 
-/** Оценка токенов для count_tokens: счёта у Meta нет. */
-export function estimateTokens(metaBody: Json): number {
-  let chars = (metaBody.instructions ?? "").length + JSON.stringify(metaBody.tools ?? []).length;
+/** Оценка токенов для count_tokens: счёта у Responses нет. */
+export function estimateTokens(body: Json): number {
+  let chars = (body.instructions ?? "").length + JSON.stringify(body.tools ?? []).length;
   let images = 0;
-  for (const item of metaBody.input as Json[]) {
+  for (const item of body.input as Json[]) {
     chars += JSON.stringify(item, (_k, v) => {
       if (typeof v === "string" && v.startsWith("data:")) {
         images++;

@@ -3,6 +3,7 @@
 // (слово владельца 6 дек.) и «Решение по частям», пункты 1–4 и 6; источник свойства — над каждым эталоном.
 import { describe, expect, it } from "vitest";
 import { channelRungs, ladderRungs, type Channel, type KeyRow, type Ladder, type Pool, type ProjectRoute, type Reply } from "@sb/protocol";
+import { records } from "../records.ts";
 import { type Stand, stand } from "../../test/stand.ts";
 
 const b64u = (s: string) => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -203,5 +204,49 @@ describe("остаток кредитов — число ресурса", () => 
     good(await s.ask("keys.remove", { name: G }));
     good(await s.ask("keys.set", { name: G, protocol: "chatgpt", value: "rt-0" }));
     expect("credits" in (await credits(G))).toBe(false);
+  });
+});
+
+// чьё: слово code-trim 23 дек. — модели Meta ушли, а записи их ключей в хранилище остались: чужого вида у службы нет
+describe("запись ключа вида, которого в договоре больше нет", () => {
+  /** Флот, где лежит ключ muse вида meta с дополнениями и окном; он же назван в пуле, пул дан проекту. */
+  async function old(): Promise<Stand & { db: ReturnType<typeof records> }> {
+    const s = await fleet(), db = records(s.env, s.fleet, "keys", []);
+    good(await pool(s, "main", [A]));
+    good(await s.ask("keys.route", { project: "site", pools: ["main"] }));
+    await db.batch([
+      ["INSERT INTO keys (name, provider, value, base, at) VALUES ('muse', 'meta', 'sk-old', 'https://api.meta.example/v1', 1)"],
+      ["INSERT INTO keyopts (name, opts) VALUES ('muse', ?)", JSON.stringify({ env: { OLD: "1" }, cache: 9 })],
+      ["INSERT INTO windows (name, win, used, resets, at) VALUES ('muse', 'five', 0.5, 1, 1)"],
+      ["UPDATE pools SET accounts = ? WHERE name = 'main'", JSON.stringify([A, "muse"])],
+    ]);
+    return Object.assign(s, { db });
+  }
+
+  it("остальные ключи читаются, лестница отвечает и при таком ключе в пуле проекта; сессия и машина на нём получают отказ словом", async () => {
+    const s = await old();
+    expect((await list(s)).keys.map((k) => k.name).sort()).toEqual([A, B, C, G].sort());
+    expect(await picked(s, "other", "site")).toEqual([A]);
+    expect(await s.ask("keys.models", { name: "muse" })).toMatchObject({ ok: false, error: "no_key", why: expect.stringContaining("muse") });
+    expect(await s.ask("keys.value", { name: "muse" }, "klaptop")).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("muse") });
+    expect(s.seen.net.filter((n) => n.url.includes("meta.example"))).toEqual([]);
+  });
+
+  it("записать ключ этого вида нельзя; то же имя с другим видом — новый ключ, прежних дополнений у него нет", async () => {
+    const s = await old();
+    expect(await s.ask("keys.set", { name: "muse", protocol: "meta", value: "sk-new" })).toMatchObject({ ok: false, error: "bad_input" });
+    expect(await s.ask("keys.set", { name: "muse", protocol: "openai", base: "https://api.oai.example/v1" })).toMatchObject({ ok: false, error: "not_found" });
+    good(await s.ask("keys.set", { name: "muse", protocol: "openai", value: "sk-new", base: "https://api.oai.example/v1" }));
+    const row = (await list(s)).keys.find((k) => k.name === "muse")!;
+    expect([row.protocol, row.base, row.env, row.cache]).toEqual(["openai", "https://api.oai.example/v1", undefined, undefined]);
+    expect(good<{ value: string }>(await s.ask("keys.value", { name: "muse" }, "klaptop")).value).toBe("sk-new");
+  });
+
+  it("keys.remove по имени снимает и такую запись: с дополнениями, окнами и из пула", async () => {
+    const s = await old();
+    good(await s.ask("keys.remove", { name: "muse" }));
+    const left = await Promise.all(["keys", "keyopts", "windows"].map((t) => s.db.all(`SELECT name FROM ${t} WHERE name = 'muse'`)));
+    expect(left).toEqual([[], [], []]);
+    expect((await list(s)).pools).toEqual([{ name: "main", accounts: [A] }]);
   });
 });

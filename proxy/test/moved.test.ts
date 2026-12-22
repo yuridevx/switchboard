@@ -3,7 +3,6 @@
 // Antigravity. Источник свойства — над каждым эталоном («чьё: код» — нынешнее поведение, закреплённое прежним тестом Host).
 import { describe, expect, it } from "vitest";
 import { AGY, AGY_ENTRY, ANTIGRAVITY, proxyChanged, proxySecret, proxySessions, READ_MS, type LadderAccount, type ProxyRule } from "@sb/protocol";
-import { responsesHeaders } from "../src/muse/headers.ts";
 import { ROUND_MS } from "../src/probe.ts";
 import { FakeHost, T0, until, type Stand } from "../stand/index.ts";
 import { A, ALL, ask, asked, B, by, changed, fleetOf, frames, model, pair, reply, rung, S1, S2, sent, session, up } from "./kit.ts";
@@ -336,18 +335,5 @@ describe("квота Antigravity", () => {
     expect(lines(s, "probe")).toMatchObject([{ level: "warn", account: G, why: expect.stringMatching(/Gemini не ответил о квоте за \d+ с/) }]);
     await until(() => q.closed, "соединение запроса квоты оборвано");
     expect(asked(s, "keys.limits")).toHaveLength(0);
-  });
-});
-
-describe("заголовки Meta", () => {
-  // чьё: факт — Muse CLI ведёт разговор одной сессией: её номер стоит во всех заголовках сессии запроса
-  it("номер разговора — в заголовках сессии запроса к Meta; не номер — посредник даёт свой, один на все заголовки", () => {
-    const id = "0A1B2C3D-0000-4000-8000-00000000000A";
-    const h = responsesHeaders("sk-meta", "1.2.3", id);
-    expect([h.authorization, h["x-tbh-session-id"], h["x-meta-ai-gateway-session-id"], h["x-tbh-thread-id"], h["x-tbh-root-session-id"]]).toEqual(["Bearer sk-meta", ...Array(4).fill(id.toLowerCase())]);
-    expect(h.traceparent).toMatch(new RegExp(`^00-${id.toLowerCase().replace(/-/g, "")}-[0-9a-f]{16}-01$`));
-    const own = responsesHeaders("sk-meta", "1.2.3", "не номер");
-    expect(own["x-tbh-session-id"]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(new Set([own["x-tbh-session-id"], own["x-meta-ai-gateway-session-id"], own["x-tbh-thread-id"], own["x-tbh-root-session-id"]]).size).toBe(1);
   });
 });

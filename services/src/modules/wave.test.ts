@@ -183,10 +183,10 @@ describe("ключи флота: каталог моделей", () => {
     expect((await models(s, "orca")).result).toEqual({ models: [{ id: "glm-5.3", window: 200_000, protocol: "anthropic" }] });
     expect(s.seen.net.filter((n) => n.url.includes("/v1/models"))).toHaveLength(2);
     // адрес провайдера уже назван с версией API — вторая версия в путь не идёт
-    await s.ask("keys.set", { name: "muse", protocol: "meta", value: "sk-meta", base: "https://api.meta.example/v1" });
-    catalogNet(s, { "https://api.meta.example": () => Response.json({ data: [{ id: "muse-2" }] }) });
-    expect((await models(s, "muse")).result).toEqual({ models: [{ id: "muse-2", protocol: "meta" }] });
-    expect(s.seen.net.at(-1)!.url).toBe("https://api.meta.example/v1/models?limit=1000");
+    await s.ask("keys.set", { name: "oai", protocol: "openai", value: "sk-oai", base: "https://api.oai.example/v1" });
+    catalogNet(s, { "https://api.oai.example": () => Response.json({ data: [{ id: "gpt-x" }] }) });
+    expect((await models(s, "oai")).result).toEqual({ models: [{ id: "gpt-x", protocol: "openai" }] });
+    expect(s.seen.net.at(-1)!.url).toBe("https://api.oai.example/v1/models?limit=1000");
     // провайдер не ответил списком — отказ словом, прежний список не подставляется
     catalogNet(s, { "https://api.orca.example": () => new Response("<html>", { status: 502 }) });
     expect(await models(s, "orca")).toMatchObject({ ok: false, error: "catalog_failed", why: expect.stringContaining("502") });

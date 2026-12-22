@@ -152,9 +152,9 @@ export function createMock(o: MockOptions = {}) {
   add(row("audit@server", "waiting", "infra", { title: "Проверка прав доступа по службам", doing: "Ждёт трёх субагентов", last: T - 1 * MIN, context: 0.71,
     ask: ask({ kind: "permission", title: "Команда", text: "grep -rn \"role\" /etc/services.d", input: { command: "grep -rn \"role\" /etc/services.d", description: "Роли в настройках служб" }, rule: "Bash(grep -rn *)", blocked: "/etc/services.d", notes: "Папка вне проекта", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 1) }));
   // беды сессии — строками журнала Host в ленте: провайдер отклонил проверку цели, сервер инструментов не поднялся, квота кончилась
-  const cipher = row("cipher@server", "idle", "infra", { title: "Сверка отчёта с базой", last: T - 2 * MIN, model: "muse-spark-1.3", result: "Сверил: 260 адресов, расхождение одно — поправил." });
+  const cipher = row("cipher@server", "idle", "infra", { title: "Сверка отчёта с базой", last: T - 2 * MIN, model: "grok-4.5", result: "Сверил: 260 адресов, расхождение одно — поправил." });
   // сломанный провайдер — полоса отказа наверху; показу большого проекта она мешает
-  if (!o.stock) cipher.spec.key = "meta-down";
+  if (!o.stock) cipher.spec.key = "xai-down";
   add(cipher);
   add(row("hotfix@laptop", "failed", "site", { title: "Срочная правка формы входа", error: "процесс claude дважды вышел до готовности: код 1, «Invalid API key»", last: T - 50 * MIN, account: "work@example.com" }));
   add(row("deploy@server", "waiting", "infra", { title: "Пересборка и выкладка статики", mode: "ask", last: T - 3 * MIN,
@@ -268,10 +268,11 @@ export function createMock(o: MockOptions = {}) {
     started("bg-audit", "tail -f /var/log/auth.log", T - 7 * MIN, { bg: true }),
   ]);
   // беды сессии — строками журнала машины в ленте: провайдер отклонил проверку цели, сервер инструментов не поднялся, квота кончилась
-  const REJECTED = "вызов модели отклонён (400): Meta rejected the request: 'required' is required to be supplied and to be an array including every key in properties. Missing 'impossible'.";
+  const REJECTED = "вызов модели отклонён (400): xai rejected the request: 'required' is required to be supplied and to be an array including every key in properties. Missing 'impossible'.";
   emit("cipher@server", [
     trouble("error", "sdk.init", "серверы инструментов не поднялись: ida", T - 14 * MIN),
     say("Сверь отчёт с базой и поправь расхождения. Работай, пока не останется остатков.", T - 13 * MIN),
+    // модели Meta из флота ушли, а прошлые разговоры с ними читаются и называют модель
     reply([text("Сверил: 260 адресов, расхождение одно — поправил.")], T - 9 * MIN, undefined, "muse-spark-1.3"),
     trouble("warn", "call", REJECTED, T - 9 * MIN), trouble("warn", "call", REJECTED, T - 9 * MIN),
     trouble("warn", "sdk.notification", "Stop hook error occurred · ctrl+o to see", T - 9 * MIN),
@@ -371,7 +372,7 @@ export function createMock(o: MockOptions = {}) {
       W("gpt-5.5", 400_000), W("gpt-5.5-mini", 400_000), W("gpt-5.5-codex", 400_000), W("o5", 200_000), W("gemini-3.5-pro", 1_000_000), W("gemini-3.5-flash", 1_000_000),
       W("grok-5", 256_000), W("grok-5-fast", 256_000), W("llama-5-405b", 128_000), W("llama-5-70b", 128_000), W("mistral-large-4", 128_000), W("codestral-3", 256_000),
     ] },
-    "meta-muse": { models: [W("muse-spark-1.3", 256_000), W("muse-spark-mini", 128_000)] },
+    xai: { models: [W("grok-4.5", 256_000), W("grok-4.5-mini", 128_000)] },
     // каталог Antigravity — модели агента agy; уровень у agy — сама модель: строки одной линии — её уровни
     [GEMINI]: { models: ([
       ["gemini-4-neon-low", "Gemini 4 Neon", "low"], ["gemini-4-neon-medium", "Gemini 4 Neon", "medium"], ["gemini-4-neon-high", "Gemini 4 Neon", "high"], ["gemini-4-neon-xhigh", "Gemini 4 Neon", "xhigh"],
@@ -469,9 +470,9 @@ export function createMock(o: MockOptions = {}) {
     ...gAccounts.map((a, i): KeyRow => ({ name: a.name, protocol: GEMINI, at: T - (4 + i * 3) * DAY, tail: "…" + a.name.slice(0, 2) + "Gx", channels: { gemini: { mode: i === 0 ? "first" : "auto" }, "3p": { mode: "auto" } }, proxy: PROXY })),
     ...cAccounts.map((a, i): KeyRow => ({ name: a.name, protocol: CHATGPT, at: T - (9 + i * 5) * DAY, tail: "…" + (i ? "tm" : "yu") + "Ox", channels: { codex: { mode: "auto" } }, proxy: PROXY })),
     { name: "orca", protocol: "anthropic", base: "https://api.orca.example", at: T - 6 * DAY, tail: "…9f3c" },
-    { name: "meta-muse", protocol: "meta", at: T - 2 * DAY, tail: "…a07d" },
+    { name: "xai", protocol: "openai", base: "https://api.xai.example/v1", at: T - 2 * DAY, tail: "…a07d" },
     // провайдер, чей каталог моделей не отвечает: чтение без своего блока на экране — строкой в полосе наверху
-    ...(o.stock ? [] : [{ name: "meta-down", protocol: "meta" as const, at: T - DAY, tail: "…0b1e" }]),
+    ...(o.stock ? [] : [{ name: "xai-down", protocol: "openai" as const, at: T - DAY, tail: "…0b1e" }]),
   ];
   /** История флота (ClickHouse): что система сделала с аккаунтами сама. */
   const moves: LogRow[] = ([

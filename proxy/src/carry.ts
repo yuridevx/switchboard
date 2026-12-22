@@ -5,7 +5,7 @@
 // Каждый вызов кончается кадром proxy.called: аккаунт в нём — тот, которым вызов действительно ушёл.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { zstdDecompressSync } from "node:zlib";
-import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, keyTail, proxyCalled, READ_MS, Refusal, say, versioned, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
+import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, keyTail, proxyCalled, Refusal, say, versioned, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
 import type { Answered, Sent, Verdict } from "./answer.ts";
 import type { Channel } from "./channel.ts";
 import type { enter } from "./dialect.ts";
@@ -13,7 +13,6 @@ import type { Caller } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
 import { countTokens, messages, sendJson, Unreached } from "./muse/handle.ts";
-import { museVersion } from "./muse/headers.ts";
 import type { Rules } from "./rules.ts";
 import type { Flying, Seats } from "./seats.ts";
 import { bytesOf, HOP, refusalText, send } from "./upstream.ts";
@@ -22,8 +21,8 @@ type Json = Record<string, any>;
 export type Carry = (req: IncomingMessage, res: ServerResponse, who: Caller, door: ReturnType<typeof enter>, signal: AbortSignal) => Promise<void>;
 
 const ANTHROPIC = "https://api.anthropic.com";
-/** Протоколы, которые посредник переводит в OpenAI Responses: Meta и ChatGPT — тот же перевод со своим диалектом. */
-const TRANSLATED = new Set<Protocol>(["openai", "meta", "chatgpt"]);
+/** Протоколы, которые посредник переводит в OpenAI Responses: у ChatGPT — тот же перевод со своим диалектом. */
+const TRANSLATED = new Set<Protocol>(["openai", "chatgpt"]);
 /** Имена моделей Claude начинаются так: на пути Claude такие имена идут как есть — ими работают помощники сессии. */
 const CLAUDE_NAME = `${CLAUDE}-`;
 /** Статус итога у вызова, который снят до ответа: программа модели отключилась либо вызов оборван при переводе. */
@@ -56,18 +55,6 @@ export function headersOf(req: IncomingMessage, route: Pick<Route, "token" | "ke
 }
 
 export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rules; seen(c: Sent, r: Answered): Promise<Verdict>; probed(account: string): void; send: Channel["send"]; clock: Timer; now(): number; log: Logger }): Carry {
-  /** Версия Muse по серверу Meta: сервер — из адреса ключа. */
-  const versions = new Map<string, Promise<string>>();
-  /** Версия Muse: один запрос к каналу сервера из адреса ключа; не ответил — следующий вызов Meta спросит снова. */
-  function muse(base: string): Promise<string> {
-    const server = new URL(base).origin;
-    const asked = versions.get(server) ?? museVersion(server, AbortSignal.timeout(READ_MS)).catch((e) => {
-      versions.delete(server);
-      throw new Refusal("muse_version", say(e));
-    });
-    versions.set(server, asked);
-    return asked;
-  }
   /** Пауза по часам посредника с обрывом: вызов снят или посредник останавливается — ждать больше нечего. */
   const sleep = (ms: number, signal: AbortSignal) =>
     new Promise<void>((done, fail) => {
@@ -212,15 +199,14 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         const t1 = o.now();
         // подсчёт токенов стороннему провайдеру не уходит: адрес есть не у каждого, а оценку посредник даёт сам — одну для любого стороннего пути
         if (route.key && call && path.startsWith("/v1/messages/count_tokens")) {
-          countTokens(res, call, { key: "", base: "", version: "", dialect: "openai", author: "", label: route.name ?? "" });
+          countTokens(res, call, { key: "", base: "", dialect: "openai", author: "", label: route.name ?? "" });
           return called(200);
         }
         // перевод — чужому харнесу: харнес, говорящий с провайдером аккаунта на его языке, идёт проходом
         if (TRANSLATED.has(route.protocol) && !d.native) {
-          const meta = route.protocol === "meta", chatgpt = route.protocol === "chatgpt";
-          const label = meta ? "Meta" : (route.name ?? "провайдер");
+          const chatgpt = route.protocol === "chatgpt", label = route.name ?? "провайдер";
           if (!call) return refuse("not_supported", `${req.method} ${path}: у ${label} только /v1/messages`);
-          const creds = { key: route.key ?? "", base: chatgpt ? route.to.replace(/\/+$/, "") : versioned(route.to), version: meta ? await muse(route.to) : "", dialect: meta ? ("meta" as const) : chatgpt ? ("chatgpt" as const) : ("openai" as const), author: `${route.name ?? ""}/${route.model ?? ""}`, label, ...(route.window ? { window: route.window } : {}), ...(route.proxy ? { proxy: route.proxy } : {}) };
+          const creds = { key: route.key ?? "", base: chatgpt ? route.to.replace(/\/+$/, "") : versioned(route.to), dialect: chatgpt ? ("chatgpt" as const) : ("openai" as const), author: `${route.name ?? ""}/${route.model ?? ""}`, label, ...(route.window ? { window: route.window } : {}), ...(route.proxy ? { proxy: route.proxy } : {}) };
           /** последний ответ провайдера этому вызову: у аккаунта его заголовки несут окна лимитов */
           let last: { status: number; headers: Answered["headers"] } | undefined;
           let refused: string | undefined;

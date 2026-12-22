@@ -122,8 +122,8 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     "keys.models": (f) => {
       // каталог вида — по входу любого его аккаунта
       if (isAccount(f.name) && !keys.some((k) => k.protocol === f.name)) throw new Refusal("no_account", `аккаунтов ${KIND_WORD[f.name as AccountKind]} у флота нет`);
-      // каталог Meta не отвечает: отказ чтения без своего блока на экране виден строкой в полосе наверху
-      if (f.name === "meta-down") throw new Refusal("provider_error", "каталог моделей Meta не ответил: 502");
+      // каталог провайдера не отвечает: отказ чтения без своего блока на экране виден строкой в полосе наверху
+      if (f.name === "xai-down") throw new Refusal("provider_error", "каталог моделей xai не ответил: 502");
       return c.need(catalogs[f.name], `ключа ${f.name} нет`);
     },
     "keys.set": (f) => {

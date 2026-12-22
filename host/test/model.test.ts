@@ -3,7 +3,7 @@
 // Посредник на стенде поддельный (канал по договору): рассадку, лестницу, окна лимитов и разбор ответа провайдера закрепляют эталоны
 // посредника (proxy/test) и договора (protocol/src/controller.test.ts). Источник свойства — над каждым эталоном.
 import { afterEach, describe, expect, it } from "vitest";
-import { proxyCalled, proxyProbe, type Frame, type ProxySession } from "@sb/protocol";
+import { proxyCalled, proxyProbe, Refusal, type Frame, type ProxySession } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as model, MODEL_MODULE } from "../src/modules/model/model.ts";
@@ -93,6 +93,26 @@ describe("пара сессии и снимок посреднику", () => {
     await st!.turn(CS);
     expect(row().account).toBeUndefined();
     expect(shot()!.seat).toBeUndefined();
+  });
+
+  // чьё: слово code-trim 23 дек. — модели Meta ушли, а записи сессий на них остались. Снимок посредник сверяет целиком: одна негодная пара — и без
+  // него осталась бы каждая сессия машины
+  it("пара записана видом API, которого в договоре больше нет: в снимок не идёт, соседняя сессия — идёт; запуск такой сессии — отказ словом", async () => {
+    await fleet();
+    await st!.open("old", { key: "orca", model: "glm-5.3" });
+    await st!.open("site", claude());
+    st!.kernel.disk.section<any>(MODEL_MODULE, serial("old@laptop")).update((x) => ({ ...x, pair: { ...x.pair, protocol: "meta" } }));
+    await st!.kernel.snapshot();
+    expect([shot("old@laptop"), shot()?.pair.key]).toEqual([undefined, "claude"]);
+    // ключа у флота больше нет: остановленная сессия не встаёт и называет причину
+    expect((await st!.request("session.stop", { to: "old@laptop" })).ok).toBe(true);
+    st!.services.handlers["keys.list"] = () => ({ keys: [] });
+    st!.services.handlers["keys.models"] = (f: any) => { if (f.name === "orca") throw new Refusal("no_key", "ключа orca нет"); return { models: CATALOG }; };
+    const r = await st!.request("session.start", { to: "old@laptop" });
+    await until(() => r.ok === false || row("old@laptop").state === "failed", "запуск отказан");
+    expect(JSON.stringify([r, row("old@laptop").error])).toContain("ключа orca нет");
+    await st!.kernel.snapshot();
+    expect(st!.proxy.sessions!.map((x) => x.callsign)).toEqual([CS]);
   });
 
   // чьё: слово пользователя 15 нояб. — «не могу выбрать нужную»; значения «по умолчанию» нет
