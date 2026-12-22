@@ -12,7 +12,7 @@ const from = process.env.SB2_HARNESS ?? "claude", [to, seat] = process.argv.slic
 const A = HARNESS[from], next = { key: seat.slice(0, seat.indexOf("/")), model: seat.slice(seat.indexOf("/") + 1) };
 /** Кусок дела, который чинит ячейку. */
 const START = "один запуск (w621)";
-const DUE = { "откат к первому сообщению после смены": START, "копия": START, "возврат: открытое до ухода": START, "очистка сразу после смены": START };
+const DUE = { "откат к первому сообщению после смены": START, "копия": START, "возврат: открытое до ухода": START };
 
 /** Картинка с числом: цифры 3×5 точек, точка — 24 пикселя. */
 function digits(n) {
