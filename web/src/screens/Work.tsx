@@ -17,7 +17,7 @@ import { useSplit } from "../lib/Split.tsx";
 import { BUILTIN, type Filter, groupsByMachine, groupsOf, holderOf, litOf, NO_PROJECT, reorder, rowsOf, shortCall, STATE_GROUPS, treeOf, whyMine } from "../lib/work.ts";
 import { cellOf, holding, isShut, type Layout, layoutOf, type Pose, posed, toggled, within } from "../lib/worklist.ts";
 import { Conversation } from "../session/index.ts";
-import { groupOf, isMine, lampOf, machineOfCall, useFleet } from "../store/fleet.ts";
+import { groupOf, isMine, lampOf, useFleet, useOut } from "../store/fleet.ts";
 import { deedOf, humanOf, Stuck, Sum, useBoards } from "./WorkTop.tsx";
 
 /** Группа списка — проект или машина — со своей раскладкой. */
@@ -79,7 +79,7 @@ const Guides = ({ n }: { n: number }) => <>{Array.from({ length: Math.min(n, 4) 
 /** Лампы свёрнутого — проекта, папки или родителя: что в нём работает и ждёт человека. */
 const Lamps = ({ of }: { of: SessionRow[] }) => (of.length ? <span className="lamps">{of.map((s) => <Lamp key={s.callsign} s={s} />)}</span> : null);
 function Lamp({ s }: { s: SessionRow }) {
-  return <LampOf state={lampOf(s)} offline={useFleet((f) => f.machines[machineOfCall(s.callsign)]?.online === false)} />;
+  return <LampOf state={lampOf(s)} offline={useOut(s.callsign)} />;
 }
 
 /** Действия списка: один объект на всё его время — нынешнее берут при нажатии. */

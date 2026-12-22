@@ -45,6 +45,8 @@ export function leftWord(t: number, now = Date.now()) {
   return d ? `${d}д ${h}ч` : h ? `${h}ч ${m}м` : `${m}м`;
 }
 export const num = (n: number) => n.toLocaleString("ru-RU");
+/** Доллары: «$0,10», «$1 204,50». */
+export const usd = (n: number) => "$" + n.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const kilo = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(".", ",")} млн` : n >= 1000 ? `${Math.round(n / 1000)} тыс` : String(n));
 
 /** Число со словом в нужной форме — одна функция на всю страницу. */

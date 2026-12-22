@@ -45,7 +45,7 @@ export async function getText(url: string): Promise<string> {
 
 export function connect(): void {
   if (isMock) {
-    mock = given.createMock!({ live: q.get("still") === null, farm: q.get("farm") !== null, stock: q.get("stock") !== null, persist: q.get("persist") !== null, noMemory: q.get("nomemory") !== null });
+    mock = given.createMock!({ live: q.get("still") === null, farm: q.get("farm") !== null, stock: q.get("stock") !== null, persist: q.get("persist") !== null, hired: q.get("hired") !== null, noMemory: q.get("nomemory") !== null });
     (window as any).__mock = mock;
     api = createApi(mock.transport);
   } else api = createApi(httpTransport({ base: fleetBase.replace(/\/$/, ""), key: keyStore.get() }));
@@ -82,18 +82,20 @@ export { sayWord };
 export const sayError = (e: unknown): string => (e instanceof CallError ? `${sayWord(e.word)}${e.why ? `: ${e.why}` : ""}` : e instanceof Error ? e.message : String(e));
 
 /** Действие — запрос вне кэша чтений: отказ — красным тостом с запросом, адресатом и причиной; ответа тогда нет.
- *  Связи нет — об этом говорит полоса связи, одна на всё, а не каждый запрос. */
-export const act = <D extends RequestDef<any, any>>(def: D, input: InputOf<D>, done?: string): Promise<OutputOf<D> | undefined> =>
-  told(def.name, (input as { to?: unknown } | null)?.to, () => api.call(def, input), done);
+ *  Связи нет — об этом говорит полоса связи, одна на всё, а не каждый запрос. failed — сама ошибка: тем, кому важно, отказ это
+ *  или молчание; ответ true — о ней уже сказано, тоста нет. */
+export const act = <D extends RequestDef<any, any>>(def: D, input: InputOf<D>, done?: string, failed?: (e: unknown) => boolean | void): Promise<OutputOf<D> | undefined> =>
+  told(def.name, (input as { to?: unknown } | null)?.to, () => api.call(def, input), done, failed);
 /** Действие над живой сессией: тип ответа — по методу. */
 export const actSession = <M extends SdkMethod>(to: string, method: M, args?: unknown, done?: string): Promise<CallReply<M> | undefined> =>
   told(sessionCall.name, to, () => callSession(api, to, method, args), done);
-async function told<T>(name: string, to: unknown, run: () => Promise<T>, done?: string): Promise<T | undefined> {
+async function told<T>(name: string, to: unknown, run: () => Promise<T>, done?: string, failed?: (e: unknown) => boolean | void): Promise<T | undefined> {
   try {
     const r = await run();
     if (done) notifications.show({ message: done, color: "teal" });
     return r;
   } catch (e) {
+    if (failed?.(e)) return undefined;
     const offline = e instanceof CallError && e.word === "offline" && useFleet.getState().link !== "open";
     if (!offline) notifications.show({ title: `Не получилось: ${name}${typeof to === "string" ? ` · ${to}` : ""}`, message: sayError(e), color: "red", autoClose: 7000 });
     return undefined;

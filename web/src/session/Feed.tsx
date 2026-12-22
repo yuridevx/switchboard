@@ -12,7 +12,7 @@ import { agentModel, todoProgress, type MeState, type Part, type Row, type Task,
 import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { count, duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
-import { asks, fleetTool, machineOf, personOf } from "@sb/protocol";
+import { asks, fleetTool, personOf } from "@sb/protocol";
 import { Attachments, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
@@ -23,7 +23,7 @@ import { ModelIcon } from "../lib/ModelIcon.tsx";
 import { Md } from "./Md.tsx";
 import { restOf } from "./Persist.tsx";
 
-import { lampOf, useFleet } from "../store/fleet.ts";
+import { lampOf, useFleet, useOut } from "../store/fleet.ts";
 
 export { Md };
 
@@ -232,7 +232,7 @@ export function EnvAct({ method, id, className = "", children }: { method: "task
 function Opened({ call, callsign }: { call: Tool; callsign: string }) {
   const spec = call.input?.spec as { name?: string } | undefined;
   const s = useFleet((f) => f.sessions[callsign]), me = useFleet((f) => f.you?.person ?? "");
-  const offline = useFleet((f) => f.machines[machineOf(callsign) ?? ""]?.online === false);
+  const offline = useOut(callsign);
   const body = (
     <>
       {s ? <Lamp state={lampOf(s)} offline={offline} /> : <span className="st" />}
