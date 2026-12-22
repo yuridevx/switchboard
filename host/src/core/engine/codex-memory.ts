@@ -3,7 +3,8 @@
 // откат начинает новый кусок того же разговора, копия — свой первый кусок, и оба называют в первой строке основание (history_base) — чужой или
 // прежний свой кусок и сколько его байт от начала к ним относится. Дальше разговор пишется в голову — последний кусок. Без любого куска цепочки
 // Codex разговор не поднимает.
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { Refusal } from "@sb/protocol";
 import type { MemoryFile } from "../contract.ts";
@@ -18,6 +19,12 @@ const pieceOf = (path: string): Piece[] => {
 const headOf = (all: Piece[], talk: string): Piece | undefined => {
   const own = all.filter((p) => p.talk === talk);
   return own.filter((p) => p.id !== talk).sort((a, b) => (a.id < b.id ? -1 : 1)).at(-1) ?? own[0];
+};
+
+/** Номер нового разговора: как у Codex, растёт со временем (UUIDv7). */
+const nextId = (): string => {
+  const t = Date.now().toString(16).padStart(12, "0");
+  return `${t.slice(0, 8)}-${t.slice(8)}-7${randomUUID().slice(15)}`;
 };
 
 /** Первая строка файла: кусок бывает в сотни мегабайт, а основание названо в ней. */
@@ -65,17 +72,25 @@ export function codexMemory(dir: string) {
     },
     /** Чужие разговоры, на кусках которых стоит этот. */
     under: (talk: string): string[] => [...chain(talk).talks].filter((t) => t !== talk),
-    /** Что из файлов снимка лечь на диск: голова — всегда, она и есть место снимка. Остальные куски общие с другими разговорами машины: кусок,
-     *  в котором нужное начало уже есть, не трогается — исходный разговор мог уйти дальше. */
-    fresh(talk: string, files: Map<string, Buffer>): Map<string, Buffer> {
-      const head = headOf([...files.keys()].flatMap(pieceOf), talk)?.path;
-      return new Map([...files].filter(([path, data]) => {
+    /** Снимок памяти разговора на этой машине: что положить и под каким номером он встал. Кусок, в котором нужное начало уже есть, не трогается:
+     *  на нём стоят копии, и сам разговор мог уйти дальше. Голова снимка на диске осталась последней и короче не стала — номер прежний. Иначе
+     *  разговор ушёл от снимка, а вернуть его к прежнему куску Codex не умеет: снимок встаёт новым разговором — кусок из одной первой строки с
+     *  основанием на его месте, та же форма, что у копии Codex (опыт 22 дек. 2026: такой разговор Codex поднимает, копирует и убирает). */
+    place(talk: string, files: Map<string, Buffer>): { id: string; files: Map<string, Buffer> } {
+      const lay = new Map([...files].filter(([path, data]) => {
         const file = join(dir, path);
-        if (path === head || !existsSync(file)) return true;
+        if (!existsSync(file)) return true;
         const here = readFileSync(file), both = Math.min(here.length, data.length);
-        if (!here.subarray(0, both).equals(data.subarray(0, both))) throw new Refusal("bad_point", `${path}: на этой машине у исходного разговора другое продолжение — память из снимка легла бы поверх него`);
+        if (!here.subarray(0, both).equals(data.subarray(0, both))) throw new Refusal("bad_point", `${path}: на этой машине у разговора другое продолжение — память из снимка легла бы поверх него`);
         return here.length < data.length;
       }));
+      const given = [...files.keys()].flatMap(pieceOf), head = headOf(given, talk), last = headOf([...pieces(), ...given], talk);
+      if (!head || (last!.path === head.path && (lay.has(head.path) || statSync(join(dir, head.path)).size === files.get(head.path)!.length))) return { id: talk, files: lay };
+      const rows = files.get(head.path)!.toString("utf8").trimEnd().split("\n"), first = JSON.parse(rows[0]!) as { payload: object };
+      const at = (JSON.parse(rows.at(-1)!) as { ordinal: number }).ordinal + 1, id = nextId(), timestamp = new Date().toISOString();
+      const base = { thread_id: head.id, end_ordinal_exclusive: at, end_byte_offset: files.get(head.path)!.length };
+      const row = { ...first, timestamp, ordinal: at, payload: { ...first.payload, id, session_id: id, timestamp, forked_from_id: talk, forked_from_ordinal_exclusive: at, history_base: base } };
+      return { id, files: lay.set(`${head.path.slice(0, head.path.lastIndexOf("/"))}/rollout-${timestamp.slice(0, 19).replaceAll(":", "-")}-${id}.jsonl`, Buffer.from(`${JSON.stringify(row)}\n`)) };
     },
   };
 }

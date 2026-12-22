@@ -238,7 +238,9 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     const where = given.cwd ?? got.session.cwd;
     const dir = where ? clientPath(where, homedir()) : null;
     if (!dir) throw new Refusal("bad_dir", `папка ${where}: нужен путь от ~ или полный`);
-    const here = host.sessions().find((s) => s.info.sessionId === sid);
+    const here = host.sessions().find((s) => s.info.sessionId === sid)
+      // точка прежнего разговора этой сессии — до очистки или прошлого отката: он больше ничей, и сессия возвращается к нему
+      ?? host.sessions().find((s) => s.info.old.includes(sid) && s.harness === host.harness(got.session.spec?.key) && (!given.name || given.name === sessionName(s.callsign)));
     // сессия этого разговора харнеса стоит на этой машине: память точки легла бы поверх её памяти. Под своим именем это откат на месте;
     // под другим именем — копия, и она берётся своей памятью машины (source без point, с upto), а не из точки
     if (here && given.name && given.name !== sessionName(here.callsign)) throw new Refusal("bad_input", `${here.callsign} стоит на этой машине: копия из её точки легла бы поверх её памяти — копию до записи открывает source.upto без point`);
@@ -258,16 +260,14 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     const files = await download(got.files);
     if (mode === "point" && git && (check.folder === "empty" || check.folder === "same")) await bring(dir, git, check.folder, files.get(BUNDLE));
     mkdirSync(dir, { recursive: true });
-    if (!foreign) {
-      files.delete(BUNDLE);
-      const memory = host.memory.place(sid, realDir(dir), files, given.key ?? got.session.spec?.key);
-      writeFiles(memory.root, memory.files);
-    }
+    files.delete(BUNDLE);
+    const memory = foreign ? undefined : host.memory.place(sid, realDir(dir), files, given.key ?? got.session.spec?.key);
+    if (memory) writeFiles(memory.root, memory.files);
     // место точки в разговоре флота: у точки прежней системы его нет
     const place: { from?: string; upto?: number } = got.point.talk ? { from: got.point.talk, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) } : {};
     // откат: та же сессия запускается с памятью точки; отметка в её разговоре скрывает записи после точки
     if (here) {
-      await here.start();
+      await here.start(memory?.id);
       here.mark({ what: "open", way: "memory", by: ctx.from, ...(place.upto !== undefined ? { upto: place.upto } : {}), text: `Откат к точке${got.point.label ? ` «${got.point.label}»` : ""}` });
       ctx.log.info("raise", { callsign: here.callsign, sid, point: got.point.point, why: "откат на месте" });
       return { callsign: here.callsign };
@@ -284,7 +284,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       by: ctx.from, title, mkdir, number, ...(parent ? { parent } : {}),
       ...(foreign
         ? { ...(history ? { history } : {}), opened: { way: "history" as const, was: host.harness(got.session.spec?.key), ...place } }
-        : { memory: { id: sid, copy: !same }, ...(talk ? { talk, opened: { way: "memory" as const } } : { opened: { way: "memory" as const, ...place } }) }),
+        : { memory: { id: memory!.id, copy: !same }, ...(talk ? { talk, opened: { way: "memory" as const } } : { opened: { way: "memory" as const, ...place } }) }),
     });
     const s = await open(spec).catch((e: unknown) => {
       if (!(e instanceof Refusal) || e.word !== "no_project" || !spec.project) throw e;

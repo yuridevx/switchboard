@@ -161,6 +161,23 @@ describe("память разговора ушедшей сессии", () => {
     expect(files.filter(existsSync)).toEqual([]);
   });
 
+  it("эталон «возврат к точке codex» · нынешний разговор сессии стоит на прежнем: уходят оба, от нынешнего к первому, без отказа по дороге", async () => {
+    let bin = CODEX_BIN;
+    const st = keep(await stand({ modules: modules(), codex: () => bin }));
+    const day = join(st.home, "codex", "sessions", "2026", "12", "22"), was = "11111111-2222-4333-8444-555555555555";
+    const { s } = await st.open("site", { key: "chatgpt", model: "gpt-6-luna" }), { sessionId } = s.rec;
+    s.rec.old = [{ id: was, key: "chatgpt" }];
+    const row = (id: string, payload: object) => writeFileSync(put(join(day, `rollout-1-${id}.jsonl`)), JSON.stringify({ type: "session_meta", payload }) + "\n");
+    row(was, {});
+    row(sessionId, { history_base: { thread_id: was, end_byte_offset: 1 } });
+    bin = process.execPath;
+    // как Codex: разговор, на котором стоит другой, не убирается
+    writeFileSync(join(st.home, "codex", "delete.js"), `const fs = require("fs"), day = ${JSON.stringify(day)}, id = process.argv[3]; for (const f of fs.readdirSync(day)) if (!f.includes(id) && fs.readFileSync(day + "/" + f, "utf8").includes(id)) process.exit(1); for (const f of fs.readdirSync(day)) if (f.includes(id)) fs.rmSync(day + "/" + f)`);
+    expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
+    await wiped(st, was);
+    expect([readdirSync(day), logged(st, "memory_drop").map((l) => l.level)]).toEqual([[], ["info", "info"]]);
+  });
+
   it("эталон «прерванное удаление» · желаемое «убрать» записано, Host исчез — старт снимает процесс, убирает строки, а потом и файлы разговора", async () => {
     const st = keep(await stand({ modules: modules() }));
     const { s, proc } = await st.open("site");
@@ -231,7 +248,7 @@ describe("память разговора ушедшей сессии", () => {
   it("эталон «очистка» · харнес трижды начал разговор заново — прежние разговоры на месте, пока сессия жива, и уходят вместе с ней", async () => {
     const st = keep(await stand({ modules: modules() }));
     const { s, proc } = await st.open("site");
-    const kept = memory(st, s.rec.sessionId);
+    const first = s.rec.sessionId, kept = memory(st, first);
     for (const n of [1, 2, 3]) {
       const fresh = `1111111${n}-2222-4333-8444-555555555555`;
       proc.send({ type: "system", subtype: "init", session_id: fresh, model: "m" });
@@ -241,7 +258,8 @@ describe("память разговора ушедшей сессии", () => {
     expect(kept.length).toBe(16);
     expect(kept.filter(existsSync)).toEqual(kept);
     expect(await st.request("session.remove", { to: CS }, PULT)).toMatchObject({ ok: true });
-    await wiped(st, s.rec.sessionId);
+    // уходят от нынешнего к первому
+    await wiped(st, first);
     expect(kept.filter(existsSync)).toEqual([]);
   });
 

@@ -444,6 +444,55 @@ describe("движок Codex", () => {
       await raise("twin", "copy");
       expect([recalls("twin"), recalls("site")]).toEqual([["раз", "два"], ["раз", "дальше"]]);
     });
+
+    /** Вернуть сессию к точке на месте. */
+    const back = async (name: string) => {
+      const to = `${name}@laptop`;
+      expect((await st!.request("session.stop", { to }, PULT)).ok).toBe(true);
+      await until(() => at(name).state === "stopped", "остановлена");
+      expect(await st!.request("session.open", { to: "@laptop", spec: {}, source: { session: to, point: "p" } }, PULT)).toMatchObject({ ok: true, result: { callsign: to } });
+      await until(() => at(name).state === "idle", "возвращена");
+    };
+
+    // чьё: факт — опыт 22 дек. на Codex 0.179.0: после отката внутри разговора файлы точки поверх прежних ничего не меняли, Codex вёл новый кусок
+    it("возврат к точке на месте после отката внутри разговора: разговор точки, и второй раз тоже; копия, снятая между ними, помнит своё", async () => {
+      const wire = await archive();
+      await fleet(points());
+      wire();
+      await st!.open("site", CHATGPT);
+      for (const text of ["раз", "два", "три"]) await turn("site", text);
+      await save("site");
+      expect(await st!.request("session.rewind", { to: CS, upto: st!.talk().filter((r) => r.kind === "in")[2]!.id }, PULT)).toMatchObject({ ok: true });
+      await until(() => at("site").state === "idle", "откат кончен");
+      await turn("site", "пять");
+      await copy("copy", "site");
+      await turn("copy", "своё");
+      for (const more of ["шесть", "семь"]) {
+        await back("site");
+        expect(recalls("site")).toEqual(["раз", "два", "три"]);
+        await turn("site", more);
+        expect(recalls("site")).toEqual(["раз", "два", "три", more]);
+      }
+      expect(recalls("copy")).toEqual(["раз", "два", "пять", "своё"]);
+    });
+
+    // чьё: тот же опыт — голова разговора, укороченная до точки, молча подменяла копии её начало
+    it("возврат к точке на месте: копия, снятая позже точки, помнит исходный разговор до своего места", async () => {
+      const wire = await archive();
+      await fleet(points());
+      wire();
+      await st!.open("site", CHATGPT);
+      await turn("site", "раз");
+      await save("site");
+      await turn("site", "два");
+      await copy("copy", "site");
+      await turn("copy", "своё");
+      await back("site");
+      await turn("site", "иначе");
+      expect([recalls("site"), recalls("copy")]).toEqual([["раз", "иначе"], ["раз", "два", "своё"]]);
+      await turn("copy", "ещё");
+      expect(recalls("copy")).toEqual(["раз", "два", "своё", "ещё"]);
+    });
   });
 
   // чьё: закреплённое «Обновление флота процесс не трогает» — новый Host продолжает с живым процессом

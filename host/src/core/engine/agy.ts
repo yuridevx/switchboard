@@ -771,7 +771,7 @@ export function agyEngine(a: AgyOpts): Engine {
         const under = (dir: string) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split("\\").join("/")) : []);
         return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort().map((path) => ({ path })) };
       },
-      place: (_id, _cwd, files) => ({ root: join(a.dir, "antigravity-cli"), files }),
+      place: (id, _cwd, files) => ({ id, root: join(a.dir, "antigravity-cli"), files }),
       async drop(id) {
         const root = join(a.dir, "antigravity-cli"), list = (dir: string) => readdir(join(root, dir)).catch(() => [] as string[]);
         // субагент agy — отдельный разговор: родитель держит по файлу с его номером
