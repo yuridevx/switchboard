@@ -94,14 +94,15 @@ await check(async (t) => {
     return `${next.id}: час не настал${bg.length ? ", фоновая команда кончилась" : ""}`;
   });
 
-  // чьё: договор, раздел «Дочь» — задачу дала сессия: человека дочь не зовёт, вопрос возвращается словами
-  if (TOOLS.question) await child("вопрос дочери: встроенный — отказ, который называет, как спросить; вопрос вернулся поручением", async () => {
-    const next = await daughter(parent, "er-ask", script(TOOLS.question("Какой цвет", ["синий", "белый"]), back(`question-${tag}`), say("спросила")));
+  // чьё: договор, раздел «Дочь» — задачу дала сессия: человека дочь не зовёт, вопрос возвращается словами. Что инструмент ответил модели, дословно
+  // называет только двойник: итог вопроса Antigravity в запись разговора не кладёт. У настоящей модели сверяется, что вопрос вернулся
+  if (TOOLS.question) await child("вопрос дочери: на встроенный модель получила отказ, который называет, кого и как спросить; вопрос вернулся поручением", async () => {
+    const next = await daughter(parent, "er-ask", script(TOOLS.question("Какой цвет", ["синий", "белый"]), back(`question-${tag}`), say("{итог 1}")));
     await ticket(next.id, "вернулось с вопросом", (x) => x.holder === parent.callsign && said(x, `question-${tag}`));
-    const all = await next.kid.records(), no = all.find((r) => r.kind === "tool" && r.text.includes(parent.callsign));
-    if (!no) throw new Failed(`отказа встроенному вопросу, который называет поручившую, нет: ${JSON.stringify(all.filter((r) => r.kind === "tool" || r.kind === "out").map((r) => r.text ?? r.parts)).slice(0, 1200)}`);
+    const end = await t.wait("дочь кончила ход", async () => (await next.kid.records()).findLast((r) => r.kind === "end"));
+    if (t.lacks("mind") && !String(end.text).includes(`спроси ${parent.callsign} сам`)) throw new Failed(`модель слов отказа не получила: «${String(end.text).slice(0, 300)}»`);
     await close(parent, next.id);
-    return no.text.slice(0, 160);
+    return t.lacks("mind") ? String(end.text).slice(0, 160) : "вопрос вернулся";
   });
 
   await child("дочь отказалась — слова у поручившей; та отдала на доску — обычный свободный тикет", async () => {
