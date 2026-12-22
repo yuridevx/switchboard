@@ -6,7 +6,7 @@ import { questionsOf } from "./ask.ts";
 import { calls, finds, type Lamp, type Room, titleOf, useHumanTickets } from "./fleet.ts";
 import { go, href, useRoute } from "./route.ts";
 import { heldBy, type Ticket, useShop } from "./shop.ts";
-import { Ago, LampDot, modelWord, pauseOf } from "./ui.tsx";
+import { Ago, LampDot, modelWord, pauseOf, plain } from "./ui.tsx";
 
 type Seat = Room["sessions"][number];
 
@@ -19,7 +19,7 @@ export function Row({ seat: { s, lamp }, room, name, stuck, waits }: { seat: Sea
       <LampDot lamp={lamp} />
       <a className="cover" href={href({ at: "session", id: s.callsign, ...(r.at === "today" || (r.at === "session" && r.in === undefined) ? {} : { in: room.id }) })}><b>{titleOf(s)}</b></a>
       <Ago at={lamp === "ask" ? s.ask!.at : lamp === "busy" ? s.now?.at : s.last ?? s.since} />
-      {line && <p>{line}</p>}
+      {line && <p>{line === s.result ? plain(line) : line}</p>}
       <span className="meta">{name ? room.name : modelWord(s.spec.model)}</span>
       {stuck?.map((t) => <a key={t.id} className="stuck" href={href({ at: "ticket", id: t.id, in: room.id })}>стоит: {t.title}</a>)}
       {waits && <p className="waits">ждёт: {waits}</p>}
@@ -160,7 +160,7 @@ export function Digest({ rooms }: { rooms: Room[] }) {
       {by.map(({ room, seats }) => (
         <section key={room.id}>
           <h2><a href={href({ at: "room", id: room.id })}>{room.name}</a> <em>{seats.length}</em></h2>
-          {seats.map(({ s, lamp }) => <a key={s.callsign} className="entry" href={href({ at: "session", id: s.callsign })}><b>{lamp === "new" && <LampDot lamp="new" />}{titleOf(s)}</b><Ago at={s.last} /><p>{s.result}</p></a>)}
+          {seats.map(({ s, lamp }) => <a key={s.callsign} className="entry" href={href({ at: "session", id: s.callsign })}><b>{lamp === "new" && <LampDot lamp="new" />}{titleOf(s)}</b><Ago at={s.last} /><p>{plain(s.result!)}</p></a>)}
         </section>
       ))}
     </div>

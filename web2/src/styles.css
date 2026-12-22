@@ -129,7 +129,7 @@ h2 em, .folder em, .chips em { font: 400 13px/1 var(--tight); color: var(--soft)
 .entry { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 0; border-top: 1px solid var(--line); text-decoration: none; }
 .entry b { font-weight: 550; }
 .entry .lamp { margin-right: 8px; translate: 0 -1px; }
-.entry p { grid-column: 1 / -1; max-width: 66ch; }
+.entry p { grid-column: 1 / -1; max-width: 66ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .entry:hover b { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ===== Разговор ===== */
@@ -401,6 +401,7 @@ figure { display: grid; gap: 5px; justify-items: start; min-width: 0; }
   .lamps button { pointer-events: none; }
   input, select, textarea { font-size: 16px; }
   .picks button, .acts button { min-height: 40px; }
-  .toast { bottom: 70px; }
+  /* внизу — поле ввода и «Отправить» */
+  .toast { inset: max(58px, calc(env(safe-area-inset-top) + 50px)) auto auto 50%; }
 }
 @media (prefers-reduced-motion: no-preference) { .folder > summary::before, .work::before { transition: rotate .12s; } }
