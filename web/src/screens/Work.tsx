@@ -18,7 +18,7 @@ import { BUILTIN, type Filter, groupsByMachine, groupsOf, heldBy, holderOf, litO
 import { Conversation, pairKey, type Side } from "../session/index.ts";
 import { isMine, machineOfCall, useFleet } from "../store/fleet.ts";
 
-const askLine = (s: SessionRow) => (s.ask ? (s.ask.kind === "plan" ? "ждёт решения по плану" : s.ask.text) : s.wait ? `ждёт сброса лимита до ${new Date(s.wait).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}` : s.rest ? `отдыхает до ${hhmm(s.rest)}${s.now ? ` · ${s.now.text}` : ""}` : s.doing);
+const askLine = (s: SessionRow) => (s.ask ? (s.ask.kind === "plan" ? "ждёт решения по плану" : s.ask.text) : s.wait ? `ждёт сброса лимита до ${new Date(s.wait).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}` : s.rest ? `отдыхает до ${hhmm(s.rest.until)} · ${s.rest.text}` : s.doing);
 const blank = (): Filter => ({ id: "f" + Date.now().toString(36), name: "", who: "all", states: [], projects: [], machines: [], pieces: [] });
 
 /** Свои фильтры: создать, править, порядок, удалить. Лежат в настройках человека и видны на всех его устройствах. */

@@ -162,10 +162,10 @@ export function createMock(o: MockOptions = {}) {
   add(row("forms@anya-pc", "waiting", "site", { title: "Форма заявки", by: ANYA, last: T - 9 * MIN, account: "anya@example.com", pieces: ["base", "web"],
     ask: ask({ kind: "form", title: "Доступ к почтовому серверу", text: "Нужны данные почтового сервера для отправки заявок.", schema: { type: "object", required: ["host", "user"], properties: { host: { type: "string", title: "Сервер" }, port: { type: "number", title: "Порт", default: 587 }, user: { type: "string", title: "Пользователь" } } } }, 9) }));
   add(row("crawler@base2", "busy", "research", { title: "Сбор цен конкурентов", doing: "Обходит каталог цен", last: T - 3 * HOUR, pieces: ["base", "research"] }));
-  add(row("shop-deploy@server", "idle", "site", { title: "Выкладка магазина: довести до рабочего", last: T - 4 * MIN, context: 0.12, pieces: ["base", "ops"], persist: { since: T - 3 * HOUR - 20 * MIN, tokens: 4_120_000 }, rest: T + 11 * MIN, now: { text: "проверю ошибки: после правки прошло 20 минут", at: T - 4 * MIN } }));
-  sessions["shop-deploy@server"]!.spec.persist = true;
-  add(row("bench@server", "busy", "research", { title: "Ускорить разбор выгрузки", doing: "Выполняет node bench.mjs", last: T - 1 * MIN, context: 0.44, pieces: ["base"], persist: { since: T - 7 * HOUR, tokens: 11_800_000 }, now: { text: "третий подход: разбор кусками вместо целого файла", at: T - 9 * MIN } }));
-  sessions["bench@server"]!.spec.persist = true;
+  add(row("shop-deploy@server", "idle", "site", { title: "Выкладка магазина: довести до рабочего", last: T - 4 * MIN, context: 0.12, pieces: ["base", "ops"], persist: { since: T - 3 * HOUR - 20 * MIN, tokens: 4_120_000 }, rest: { until: T + 56 * MIN, text: "держится ли правка", when: "ошибок больше нуля" } }));
+  sessions["shop-deploy@server"]!.spec.persist = T + 20 * HOUR;
+  add(row("bench@server", "busy", "research", { title: "Убрать дубликаты в коде", doing: "Выполняет npx vitest run", last: T - 1 * MIN, context: 0.44, pieces: ["base"], persist: { since: T - 7 * HOUR, tokens: 11_800_000 }, now: { text: "круг 12: три правила срока сводит к одному", at: T - 9 * MIN } }));
+  sessions["bench@server"]!.spec.persist = T + 3 * 24 * HOUR;
   add(row("backup@base2", "idle", "infra", { title: "Проверка резервных копий", last: T - 9 * HOUR, pieces: ["base", "ops"] }));
   // пост «Кодеры» фабрики «Инфра»: одна очередь, три сессии
   add(row("coders@server", "busy", "infra", { title: "Кодер служб", doing: "Правит src/entrance.ts", last: T - 1 * MIN, pieces: ["base", "ops"] }));
@@ -276,7 +276,7 @@ export function createMock(o: MockOptions = {}) {
       reply([text("Все три на месте, ошибок нет. Посмотрю под нагрузкой.")], T - 38 * MIN), rested(6 * MIN, "ошибки под нагрузкой", T - 38 * MIN),
       reply([b], T - 32 * MIN), b1, reply([text("**Через пять минут пошли ошибки: 38 в минуту.** Не хватает соединений с базой: предел 5. Поднял до 30 и выложил снова.")], T - 30 * MIN), rested(5 * MIN, "новая версия встала?", T - 30 * MIN),
       reply([d], T - 5 * MIN), d1, reply([text("Магазин работает: 20 минут без ошибок, предел соединений 30.")], T - 4 * MIN), rested(15 * MIN, "проверю ошибки: после правки прошло 20 минут", T - 4 * MIN)]);
-    emit("bench@server", [say("Ускорь разбор ночной выгрузки, сколько сможешь.", T - 7 * HOUR), reply([text("Второй подход дал 41 с против 96 с. Третий: разбирать кусками, а не файлом целиком."), use("bn1", "Bash", "command", { command: "node bench.mjs", description: "Замер" })], T - 9 * MIN)]); }
+    emit("bench@server", [say("Удали все дубликаты из моего кода.", T - 7 * HOUR), reply([text("Ретро после десяти кругов: поиск похожих строк почти не даёт, вопрос «где ещё это решается?» дал 9 находок из 11. Дальше ищу от понятия.\n\nКруг 12: срок запроса считается в трёх местах, свожу к одному."), use("bn1", "Bash", "command", { command: "npx vitest run", description: "Тесты" })], T - 9 * MIN)]); }
   emit("hotfix@laptop", [say("Форма входа падает при пустом пароле. Почини срочно.", T - 55 * MIN)]);
   emit("deploy@server", [...shortTurn(T - 25 * MIN, "Какая сборка статики сейчас на сервере?", "На сервере сборка от вчера, 18:40, коммит `a41f9c2`."), say("Пересобери с нуля и выложи.", T - 4 * MIN),
     // вызов, о котором спрашивают разрешение: номер вопроса — номер вызова
@@ -767,6 +767,11 @@ export function createMock(o: MockOptions = {}) {
       }, 1200);
       return { callsign: c, ...(wing ? { wing } : {}) };
     },
+    "session.sheet": (f) => {
+      const { c } = sess(f);
+      return c.startsWith("bench") ? { at: T - 9 * MIN, text: "**Направление** · Удали все дубликаты из моего кода.\n\n**Мерка** · правил, решаемых в двух местах: 31 → 19 · тесты зелёные\n\n**Сейчас** · срок запроса: три копии → одна, жду −40 строк\n\n**Сделано**\n- 11 · разбор адреса: 2 → 1 · оставлено\n- 10 · слова отказов: 4 → 1 · оставлено\n- 9 · таймеры повтора: откачено, случаи разные\n\n**Приёмы**\n- работает: искать от понятия, 9 из 11\n- не работает: детектор похожих строк, 1 из 8\n\n**Дальше** · почему копии появляются · имена в договоре" }
+        : c.startsWith("shop") ? { at: T - 4 * MIN, text: "**Направление** · Выложи новую версию магазина и доведи до рабочего.\n\n**Мерка** · ошибок в минуту: 38 → 0 · три машины из трёх\n\n**Сделано**\n- 2 · предел соединений 5 → 30 · оставлено\n- 1 · выкладка · сломалась на 5-й минуте\n\n**Дальше** · простоит вдвое дольше, чем прежняя" } : { text: "" };
+    },
     "session.update": (f) => {
       const { c, s } = sess(f);
       const patch = { ...f.patch };
@@ -806,7 +811,8 @@ export function createMock(o: MockOptions = {}) {
         }
         setRow(c, { spec: { ...s.spec, ...patch } });
         // как Host: режим включён — счёт с этого часа; выключен — отдых снят, сессия стоит как обычная
-        if ("persist" in patch) setRow(c, patch.persist ? { persist: { since: now(), tokens: 0 } } : { persist: undefined, rest: undefined });
+        if (patch.persist === null) { delete patch.persist; const spec = { ...sessions[c]!.spec }; delete spec.persist; setRow(c, { spec, persist: undefined, rest: undefined }); }
+        else if ("persist" in patch) setRow(c, patch.persist ? { persist: { since: now(), tokens: 0 } } : { persist: undefined, rest: undefined });
       }
       if (gone.length) {
         const spec = { ...sessions[c]!.spec };

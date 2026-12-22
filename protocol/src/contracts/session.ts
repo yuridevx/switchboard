@@ -48,8 +48,8 @@ export const Spec = z.object({
   memory: z.boolean().optional(),
   /** сохранять точки в архив */
   backup: z.boolean().optional(),
-  /** непрерывный режим: сессия работает, пока человек его не выключит, — ход не кончается, а сменяется отдыхом */
-  persist: z.boolean().optional(),
+  /** непрерывный режим — его срок, мс: до него сессия работает круг за кругом, ход сменяется отдыхом; срок вышел — режим снят, сессия подводит итог */
+  persist: z.number().optional(),
   /** с сессией работает человек: кто. Ставит машина по его сообщению; снимает сама сессия по его слову «дальше сама» — patch { human: null }.
    *  Сообщения других сессий поле не трогают. Пока оно стоит, роль мастерской эту сессию не будит */
   human: Person.optional(),
@@ -59,7 +59,7 @@ export const SpecPatch = Spec.partial().omit({ name: true });
 export type SpecPatch = z.infer<typeof SpecPatch>;
 /** Правка документа запросом session.update: null — снять поле; одна форма на весь документ. */
 const drop = <T extends z.ZodType>(t: T) => t.nullable().optional();
-export const SpecEdit = SpecPatch.extend({ wing: drop(Callsign), parent: drop(Callsign), project: drop(z.string()), style: drop(z.string()), title: drop(z.string()), effort: drop(Effort), human: drop(Person) });
+export const SpecEdit = SpecPatch.extend({ wing: drop(Callsign), parent: drop(Callsign), project: drop(z.string()), style: drop(z.string()), title: drop(z.string()), effort: drop(Effort), human: drop(Person), persist: drop(z.number()) });
 export type SpecEdit = z.infer<typeof SpecEdit>;
 
 /** Вопрос сессии человеку: живёт в строке сессии, пока не отвечен. */
@@ -116,10 +116,10 @@ export const SessionRow = z.object({
   doing: z.string().optional(),
   /** что сессия делает и чего ждёт — её фраза и время записи, мс (запрос session.now). Живёт и у остановленной: устарела ли, говорят время и state рядом */
   now: SessionNow.optional(),
-  /** непрерывный режим включён: с какого времени и сколько токенов с тех пор ушло */
+  /** непрерывный режим включён: с какого времени и сколько токенов с тех пор ушло; срок — в документе */
   persist: z.object({ since: z.number(), tokens: z.number() }).optional(),
-  /** отдых непрерывной сессии: до какого времени, мс; что сделает, проснувшись, — фраза now */
-  rest: z.number().optional(),
+  /** отдых непрерывной сессии: срок, мс; что сделает, проснувшись; если названо условие, которое будит раньше, — его слова */
+  rest: z.object({ until: z.number(), text: z.string(), when: z.string().optional() }).optional(),
   /** итог последнего хода — начало последнего ответа, для строки «Закончили» */
   result: z.string().optional(),
   /** причина failed словами */
@@ -210,6 +210,12 @@ export const sessionNow = request("session.now", {
   tool: "Записать одной фразой, что ты делаешь сейчас и чего ждёшь. Бери, когда берёшь новое дело, меняешь его или встаёшь ждать: фразу и время записи видят соседи и люди в твоей строке fleet_list (поле now) — так двое не правят одно место. to — свой позывной: фразу пишет сама сессия; text — фраза до 150 знаков, например «правлю очередь ввода в host/src/core, жду CI #412». Новая фраза заменяет прежнюю. Ответ: at — время записи; note — замечание, если фраза длинна.", example: {"to":"site@laptop","text":"правлю очередь ввода в host/src/core, жду CI #412"},
   input: z.object({ to: Callsign, text: z.string().trim().min(1) }),
   output: z.object({ at: z.number(), note: z.string().optional() }),
+});
+
+/** Сводка непрерывной сессии: направление, мерка, сделанное, приёмы и следующие цели — файл, который ведёт сама сессия. Сводки ещё нет — пустой текст. */
+export const sessionSheet = request("session.sheet", {
+  owner: "host-persist", target: "session",
+  input: z.object({ to: Callsign }), output: z.object({ text: z.string(), at: z.number().optional() }),
 });
 
 export const sessionStop = request("session.stop", {

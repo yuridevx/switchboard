@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { CLAUDE, effortPick, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { CLAUDE, effortPick, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionSheet, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
@@ -17,7 +17,7 @@ import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Asides, Running } from "./Dock.tsx";
 import { patchDoc } from "./doc.ts";
-import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx";
+import { type FeedEnv, FeedEnvProvider, Md, Rows, Tail, TodoList } from "./Feed.tsx";
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 
 import { EffortBars, effortWord } from "../lib/Effort.tsx";
@@ -27,6 +27,10 @@ import { AddrOpen, docsPath, type FromFeed, leftAt, talkHref } from "./addr.ts";
 import { type Anchor, stuckAfter, hold, mark, wantsOlder } from "./anchor.ts";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
+/** Сроки непрерывного режима, часы: без срока он не включается. */
+export const PERSIST_TERMS = [["off", "выключить"], ["8", "8 часов"], ["24", "сутки"], ["72", "трое суток"], ["168", "неделя"]] as const;
+/** До какого срока: сегодня — час, иначе — день и час. */
+const tillWord = (t: number) => (new Date(t).toDateString() === new Date().toDateString() ? hhmm(t) : `${day(t)}, ${hhmm(t)}`);
 const isLive = (s: SessionRow) => s.state !== "stopped" && s.state !== "failed";
 
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
@@ -75,9 +79,9 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
       <ModelPicker value={s.spec} loud={!!s.answers} ask={ask} onPick={(o, effort) => pickModel(s, o, effort)}
         title={s.answers ? `Модель: выбрана ${offerWord(s.spec.model)}, отвечает ${offerWord(s.answers)}` : `Модель: ${offerWord(s.spec.model)}`}
         face={<><ModelFace s={s} /><AfterTurn on={d.later.includes("model") || d.later.includes("key")} brief /></>} />
-      <button type="button" className={`docval${on ? " persist" : ""}`} aria-label="Непрерывно" aria-pressed={on} title={on ? "Непрерывно: работает, пока не выключите" : "Непрерывно: выключено"} onClick={() => patchDoc(s, { persist: !on })}>
-        <IconInfinity size={16} />{on && <span className="w">непрерывно</span>}
-      </button>
+      <Chip label="Непрерывно" word={on ? `до ${tillWord(s.spec.persist!)}` : "выключено"} value={on ? undefined : "off"} options={PERSIST_TERMS}
+        onPick={(v) => patchDoc(s, { persist: v === "off" ? null : Date.now() + Number(v) * 3_600_000 })}
+        face={<span className={`mark-persist${on ? " on" : ""}`}><IconInfinity size={16} />{on && <span className="w">до {tillWord(s.spec.persist!)}</span>}</span>} />
       {levels.length > 0 && <Chip label="Усилие" word={at ? effortWord(at) : "как у модели"} value={at} options={levels.map((l) => [l.level, effortWord(l.level)] as const)}
         later={d.later.includes("effort") || d.later.includes("model")} onPick={(v) => { const doc = effortPick(models, s.spec.model!, v); if (doc) void patchDoc(s, "model" in doc && s.spec.effort ? { ...doc, effort: null } : doc); }}
         face={<EffortBars level={effort} of={levels.length} />}
@@ -308,16 +312,21 @@ function Header({ s, onBack, title, more }: { s: SessionRow; onBack?: () => void
   );
 }
 
-/** Непрерывная сессия одной строкой над вводом: с какого времени, сколько ушло, что делает сейчас или до какого часа отдыхает и зачем проснётся. */
+/** Непрерывная сессия над вводом: что делает сейчас либо до какого часа или условия отдыхает; справа — срок режима и сколько ушло.
+ *  Нажатие раскрывает её сводку: направление, мерку, сделанное, приёмы и следующие цели — ту же, с которой работает она сама. */
 function Persisting({ s }: { s: SessionRow }) {
+  const [open, setOpen] = useLocal("persist.open", false);
+  const sheet = useCall(sessionSheet, open && s.spec.persist ? { to: s.callsign } : null);
   if (!s.spec.persist || !s.persist) return null;
-  const resting = !!s.rest && s.state === "idle";
+  const rest = s.state === "idle" ? s.rest : undefined;
   return (
-    <div className="persisting" role="group" aria-label="Непрерывный режим" data-rest={resting || undefined}>
-      <IconInfinity size={15} />
-      <span className="p-now trunc">{resting ? <>отдыхает до <b>{hhmm(s.rest!)}</b>{s.now && <> · {s.now.text}</>}</> : s.now?.text ?? s.doing ?? "работает"}</span>
-      <span className="p-n">с {hhmm(s.persist.since)}</span>
-      <span className="p-n">{kilo(s.persist.tokens)}<span className="p-u"> токенов</span></span>
+    <div className="persisting" role="group" aria-label="Непрерывный режим" data-rest={!!rest || undefined}>
+      <button type="button" className="p-head" aria-expanded={open} aria-label={open ? "Свернуть сводку" : "Показать сводку"} onClick={() => setOpen(!open)}>
+        <IconInfinity size={15} />
+        <span className="p-now trunc">{rest ? <>отдыхает до <b>{hhmm(rest.until)}</b>{rest.when && <> или <b>{rest.when}</b></>} · {rest.text}</> : s.now?.text ?? s.doing ?? "работает"}</span>
+        <span className="p-n">{kilo(s.persist.tokens)}<span className="p-u"> токенов</span></span>
+      </button>
+      {open && <div className="p-sheet">{sheet.data ? <Md text={sheet.data.text || "Сводки ещё нет"} /> : <Text size="sm" c="dimmed">…</Text>}</div>}
     </div>
   );
 }
