@@ -1,15 +1,15 @@
 // «Наблюдение»: здоровье флота, последние отказы с путём по частям, журнал флота и журнал машины.
-import { analyticsState, ledgerRead, machineJournal, obsHealth, obsRecent, obsStats, type LedgerEvent, type ObsRow, type OutputOf } from "@sb/protocol";
+import { analyticsState, ledgerRead, obsHealth, obsRecent, obsStats, type LedgerEvent, type ObsRow } from "@sb/protocol";
 import { BarChart } from "@mantine/charts";
 import { Badge, Button, Group, Loader, SegmentedControl, Select, Stack, Table, Text, TextInput } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
 import { IconSearch } from "@tabler/icons-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { api, sayError, sayWord } from "../api.ts";
-import { journalWord } from "../lib/journal.ts";
+import { sayWord } from "../api.ts";
 import { Failed, partWord, useCall, useSpanCall, useWide } from "../common.tsx";
 import { hostLine, HostSeries, SERIES_PERIODS } from "../lib/metrics.tsx";
+import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
+import { usePages } from "../lib/pages.ts";
 import { ago, byDay, day, duration, hhmm } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { TabsPage } from "./Fleet.tsx";
@@ -81,11 +81,6 @@ function Refused() {
   );
 }
 
-/** Слить события журнала: новые сверху, без повторов по номеру. */
-export function mergeLedger(have: LedgerEvent[], more: LedgerEvent[]): LedgerEvent[] {
-  const seen = new Set(have.map((e) => e.id));
-  return [...have, ...more.filter((e) => !seen.has(e.id))].sort((a, b) => b.at - a.at);
-}
 /** Поиск по загруженным записям: текст, событие, кто, машина, сессия. */
 export const ledgerMatches = (e: LedgerEvent, q: string) => !q.trim() || [e.text, e.what, e.who, e.machine, e.callsign].some((x) => x?.toLowerCase().includes(q.trim().toLowerCase()));
 
@@ -94,32 +89,12 @@ function Ledger() {
   const go = useNavigate();
   const [machine, setMachine] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const [events, setEvents] = useState<LedgerEvent[]>([]);
-  const [more, setMore] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const [loading, setLoading] = useState(true);
-  const live = useRef<LedgerEvent[]>([]);
-  live.current = events;
-  const load = async (input: { before?: number; after?: number }, fresh = false) => {
-    try {
-      const r = await api.call(ledgerRead, { limit: 80, ...(machine ? { machine } : {}), ...input });
-      setEvents(mergeLedger(fresh ? [] : live.current, r.events));
-      if (!input.after) setMore(r.cut);
-      setError(null);
-    } catch (e) {
-      if (!input.after) setError(e);
-    }
-    setLoading(false);
-  };
-  useEffect(() => {
-    setLoading(true);
-    void load({}, true);
-    // новые события подтягиваются сами: только те, что новее самого свежего на экране
-    const t = setInterval(() => live.current[0] && void load({ after: live.current[0].at }), 15_000);
-    return () => clearInterval(t);
-  }, [machine]);
-  if (error) return <Failed error={error} retry={() => void load({}, true)} />;
-  const shown = events.filter((e) => ledgerMatches(e, q));
+  const only = machine ? { machine } : {};
+  const j = usePages(ledgerRead, { limit: 80, ...only }, (r) => (r.cut && r.events.length ? { before: r.events.at(-1)!.at } : undefined));
+  // новое встаёт само: события после самого свежего из прочитанных — от старых к новым, прочитанное не перечитывается
+  const top = j.pages[0]?.events[0]?.at, fresh = useCall(ledgerRead, top === undefined ? null : { after: top, limit: 500, ...only }, { refetch: 15_000 });
+  if (j.error) return <Failed error={j.error} retry={j.retry} />;
+  const shown = [...(fresh.data?.events ?? []).toReversed(), ...j.pages.flatMap((r) => r.events)].filter((e) => ledgerMatches(e, q));
   return (
     <Stack gap="sm">
       <Group gap="sm">
@@ -145,14 +120,12 @@ function Ledger() {
             </Table>
           </div>
         ))}
-        {!loading && !shown.length && <Text size="sm" className="muted" p="md">{q ? `Ничего не нашлось по «${q}»` : "Событий нет"}</Text>}
+        {!j.loading && !shown.length && <Text size="sm" className="muted" p="md">{q ? `Ничего не нашлось по «${q}»` : "Событий нет"}</Text>}
       </div>
-      {more && <Button size="xs" variant="default" w="fit-content" loading={loading} onClick={() => (setLoading(true), void load({ before: events.at(-1)?.at }))}>Раньше</Button>}
+      {j.more && <Button size="xs" variant="default" w="fit-content" loading={j.busy} onClick={j.earlier}>Раньше</Button>}
     </Stack>
   );
 }
-
-type JLine = OutputOf<typeof machineJournal>["lines"][number];
 
 const KINDS = [{ value: "stop", label: "остановки и сбои" }, { value: "refuse", label: "отказы запросам" }, { value: "note", label: "остальное" }];
 
@@ -166,25 +139,8 @@ function MachineLog() {
   const session = sp.get("s");
   const [level, setLevel] = useState<string | null>(null);
   const [kind, setKind] = useState<string | null>(null);
-  const [older, setOlder] = useState<JLine[]>([]);
-  const filter = { ...(level ? { level: level as "warn" | "error" } : {}), ...(kind ? { kind: kind as "stop" | "refuse" | "note" } : {}), ...(trace ? { of: trace } : {}), ...(session ? { session } : {}) };
-  const j = useCall(machineJournal, machine ? { to: "@" + machine, limit: 80, ...filter } : null);
-  const [more, setMore] = useState(false);
-  useEffect(() => (setOlder([]), setMore(j.data?.cut ?? false)), [j.data]);
+  const j = useJournal(machine ? { to: "@" + machine, limit: 80, ...(level ? { level: level as "warn" | "error" } : {}), ...(kind ? { kind: kind as "stop" | "refuse" | "note" } : {}), ...(trace ? { of: trace } : {}), ...(session ? { session } : {}) } : null);
   const set = (k: string, v: string | null) => setSp((p) => { const n = new URLSearchParams(p); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
-  const lines = [...(j.data?.lines ?? []), ...older];
-  const earlier = async () => {
-    const before = lines.at(-1)?.t;
-    if (!machine || !before) return;
-    try {
-      const r = await api.call(machineJournal, { to: "@" + machine, limit: 80, before, ...filter });
-      setOlder([...older, ...r.lines]);
-      setMore(r.cut);
-    } catch (e) {
-      setMore(false);
-      notifications.show({ title: `Не получилось: machine.journal · @${machine}`, message: sayError(e), color: "red", autoClose: 7000 });
-    }
-  };
   return (
     <Stack gap="sm">
       <Group gap="sm">
@@ -194,15 +150,13 @@ function MachineLog() {
         <Select size="xs" w={160} clearable placeholder="Уровень" aria-label="Уровень" data={[{ value: "warn", label: "предупреждения" }, { value: "error", label: "ошибки" }]} value={level} onChange={setLevel} />
         <TextInput size="xs" w={190} placeholder="Номер запроса" aria-label="Номер запроса" className="mono" value={trace} onChange={(e) => set("trace", e.currentTarget.value || null)} />
       </Group>
-      {j.error ? <Failed error={j.error} retry={j.refetch} /> : (
+      {j.error ? <Failed error={j.error} retry={j.retry} /> : (
         <div className="table-wrap" style={{ padding: "8px 12px" }}>
-          {lines.map((l, i) => (
-            <Text key={i} size="xs" className="mono" c={l.level === "error" ? "red" : l.level === "warn" ? "orange" : undefined} style={{ overflowWrap: "anywhere", padding: "2px 0" }}>{hhmm(l.t)} {partWord(l.part)} · {journalWord(l)}</Text>
-          ))}
-          {j.data && !lines.length && <Text size="sm" className="muted">Строк нет</Text>}
+          <JournalLines lines={j.lines} />
+          {!j.loading && !j.lines.length && <Text size="sm" className="muted">Строк нет</Text>}
         </div>
       )}
-      {more && <Button size="xs" variant="default" w="fit-content" onClick={() => void earlier()}>Раньше</Button>}
+      {j.more && <Button size="xs" variant="default" w="fit-content" loading={j.busy} onClick={j.earlier}>Раньше</Button>}
     </Stack>
   );
 }

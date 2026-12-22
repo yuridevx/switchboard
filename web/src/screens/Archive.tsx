@@ -5,14 +5,14 @@ import { ActionIcon, Badge, Button, Group, Loader, Menu, SegmentedControl, Selec
 import { Page } from "../shell/Page.tsx";
 import { useDebouncedValue } from "@mantine/hooks";
 import { IconArrowLeft, IconDots, IconSearch } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { create } from "zustand";
-import { act, api } from "../api.ts";
+import { act } from "../api.ts";
 import { fold } from "../chat/fold.ts";
 import { Failed, modelWord, useCall, useWide } from "../common.tsx";
 import { ago, byDay, bytesWord, day, hhmm, kilo, nPoints, nSessions } from "../lib/time.ts";
+import { usePages } from "../lib/pages.ts";
 import { useSplit } from "../lib/Split.tsx";
 import { type FeedEnv, FeedEnvProvider, placed, Rows } from "../session/index.ts";
 import { useFleet } from "../store/fleet.ts";
@@ -160,32 +160,13 @@ const PAGE = 80, REACH = 200;
 /** Разговор из истории флота событиями ленты: отрезок с конца, earlier дочитывает предыдущий. reach — место найденной записи:
  *  она может лежать раньше прочитанного отрезка — дочитываем назад до её места; отказ дочитки её останавливает. */
 function useHistory(talk: string, reach?: number) {
-  const [events, setEvents] = useState<FeedEvent[]>([]);
-  const [more, setMore] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const first = useCall(sessionHistory, { talk, limit: PAGE });
-  useEffect(() => {
-    if (!first.data) return;
-    setEvents(placed(first.data.records, first.data.troubles));
-    setMore(first.data.cut);
-    setLoading(false);
-  }, [first.data]);
+  const far = (seq = 0) => reach !== undefined && seq > reach;
+  const h = usePages(sessionHistory, { talk, limit: PAGE }, (r) => (r.cut && r.records.length ? { before: r.records[0].seq, limit: far(r.records[0].seq) ? REACH : PAGE } : undefined));
+  const events = useMemo<FeedEvent[]>(() => h.pages.toReversed().flatMap((r) => placed(r.records, r.troubles)), [h.pages]);
   const records = useMemo(() => events.filter(isRecord), [events]);
-  const refused = useRef(false);
-  const earlier = async (limit = PAGE) => {
-    const before = records[0]?.seq;
-    if (before === undefined) return;
-    setLoading(true);
-    const r = await act(sessionHistory, { talk, before, limit });
-    refused.current = !r;
-    setLoading(false);
-    if (r) { setEvents((l) => [...placed(r.records, r.troubles), ...l]); setMore(r.cut); }
-  };
-  const reached = reach === undefined || !more || (records[0]?.seq ?? 0) <= reach;
-  useEffect(() => {
-    if (!reached && !loading && !refused.current) void earlier(REACH);
-  }, [reached, loading, records.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { events, records, more, loading: loading && !first.error, error: first.error, retry: first.refetch, earlier, reached };
+  const reached = !h.more || !far(records[0]?.seq);
+  useEffect(() => { if (!reached && !h.busy && !h.refused) h.earlier(); }, [reached, h.busy, records.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ...h, events, records, reached };
 }
 
 function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: string; onBack: () => void }) {
@@ -193,7 +174,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
   const wide = useWide();
   const you = useFleet((f) => f.you);
   // точки разговора — у архива; у разговора сессии без архива ответ пуст
-  const points = useQuery({ queryKey: [pointsList.name, { talk }], queryFn: () => api.call(pointsList, { talk }) });
+  const points = useCall(pointsList, { talk });
   const s = points.data?.sessions[0];
   const history = useHistory(talk, found?.hit?.seq);
   const { events, records } = history;
@@ -284,7 +265,7 @@ function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: 
         <div className={`talk${s ? " with-insp" : ""}`} style={{ flex: 1 }}>
           <div className="feed" ref={feed}>
             <div className="feed-in">
-              {history.more && <Button size="compact-xs" variant="default" loading={history.loading} style={{ alignSelf: "center" }} onClick={() => void history.earlier()}>Раньше</Button>}
+              {history.more && <Button size="compact-xs" variant="default" loading={history.busy} style={{ alignSelf: "center" }} onClick={history.earlier}>Раньше</Button>}
               <FeedEnvProvider value={env}>
               {history.error ? <Failed error={history.error} retry={history.retry} /> : history.loading && !events.length ? <Loader size="sm" style={{ alignSelf: "center" }} /> : !events.length ? <div className="hole">Записей этого разговора в истории нет</div> : parts.map((part, i) => (
                 // всё, что после выбранной точки, приглушено: так выглядит разговор «на точке»

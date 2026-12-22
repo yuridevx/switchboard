@@ -38,7 +38,7 @@ import { checkWord, raiseInput, stepsOf } from "./archive/Raise.tsx";
 import { keyInput, parsePairs, pairsText } from "./fleet/Accounts.tsx";
 import { pieceMatches, summary, VIEW_TABS } from "./fleet/Profiles.tsx";
 import { type Keeper, rollState } from "../lib/roll.ts";
-import { ledgerMatches, mergeLedger } from "./Observe.tsx";
+import { ledgerMatches } from "./Observe.tsx";
 import { Alerts } from "./settings/Alerts.tsx";
 import { pricesOfRows, rowsOfPrices } from "./settings/Fleetwide.tsx";
 import { InviteLink, linkOf, qrSvg } from "./settings/Invite.tsx";
@@ -757,17 +757,12 @@ describe("наблюдение и журнал", () => {
     expect((await api.call(obsHealth, {})).reports[0]).toMatchObject({ part: "web", msg: expect.stringContaining("Работа") });
     expect((await api.call(obsRecent, { name: "report" })).rows[0]).toMatchObject({ type: "report", word: "error" });
   });
-  it("журнал флота: новые подтягиваются по after, повторы не дублируются; поиск по тексту, событию и машине", async () => {
-    const api = ask(quiet());
-    const first = (await api.call(ledgerRead, { limit: 5 })).events;
-    expect(first.length).toBe(5);
-    await api.transport.call({ type: "builds.deploy", id: "d", build: 411 });
-    const fresh = (await api.call(ledgerRead, { after: first[0]!.at - 1 })).events;
-    const merged = mergeLedger(first, fresh);
-    expect(merged.length).toBe(new Set(merged.map((e) => e.id)).size);
-    expect(merged[0]!.text).toMatch(/Сборка 411 назначена/);
-    expect(merged.filter((e) => ledgerMatches(e, "base2")).every((e) => e.machine === "base2" || /base2/.test(e.text ?? ""))).toBe(true);
-    expect(ledgerMatches(first[0]!, "такого-нет")).toBe(false);
+  it("журнал флота: поиск по тексту, событию и машине", async () => {
+    const { events } = await ask(quiet()).call(ledgerRead, {});
+    const found = events.filter((e) => ledgerMatches(e, "base2"));
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.every((e) => e.machine === "base2" || /base2/.test(e.text ?? ""))).toBe(true);
+    expect(ledgerMatches(events[0]!, "такого-нет")).toBe(false);
   });
   it("по дням: «Сегодня», «Вчера», дальше — датой; порядок внутри дня сохраняется", () => {
     const now = new Date(2026, 10, 10, 12).getTime(), h = 3_600_000;

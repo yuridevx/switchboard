@@ -473,7 +473,7 @@ export function createMock(o: MockOptions = {}) {
 ["pass.invited", "pult" + ME, undefined, "Приглашение для pult~oleg@example.com", 2 * HOUR],
     ["host.restarted", ".keeper@laptop", "laptop", "Host перезапущен после падения", 5 * HOUR],
     ["people.set", "pult" + ME, undefined, "Олег добавлен в проект «Инфра»", 9 * DAY], ["builds.deployed", "pult" + ME, undefined, "Сборка 411 назначена флоту", 29 * HOUR], ["pass.revoked", "pult" + ME, undefined, "Отозван пропуск tablet~yuri@example.com", 6 * DAY],
-  ].map(([what, who, machine, textOf, agoMs], i) => ({ id: "e" + i, at: T - (agoMs as number), what: what as string, who: who as string, ...(machine ? { machine: machine as string } : {}), text: textOf as string, trace: "t" + (0x51a7 + i * 733).toString(36) }));
+  ].map(([what, who, machine, textOf, agoMs], i) => ({ id: "e" + i, at: T - (agoMs as number), what: what as string, who: who as string, ...(machine ? { machine: machine as string } : {}), text: textOf as string, trace: "t" + (0x51a7 + i * 733).toString(36) })).sort((a, b) => b.at - a.at);
 
   const obs: ObsRow[] = [];
   const FAILS: Array<[string, string, string, string, Span[]]> = [
