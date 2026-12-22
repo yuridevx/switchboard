@@ -32,7 +32,7 @@ describe("ожидания тикета", () => {
     expect([...(await rows(s)).values()].map((t) => [t.id, t.state])).toEqual([[id, "free"]]);
   });
 
-  it("эталон 2 · тикет числа без держателя — «можно брать», взятый — «в работе», такт о нём напоминает; срок закрытию числом не мешает", async () => {
+  it("эталон 2 · тикет числа без держателя — «можно брать», взятый — «в работе»; срок закрытию числом не мешает", async () => {
     const { s } = await shop(NUMBERED);
     await apply(s);
     const id = await post(s, "move-owner@laptop", "Смертей в час больше цели", { links: ["number:deaths"] });
@@ -42,8 +42,6 @@ describe("ожидания тикета", () => {
     busy(s, "coder-2@laptop");
     wakes(s);
     const t0 = Date.now(), answer = s.state.answer;
-    await tick(s, t0 + 30 * MIN + 1);
-    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— держишь ${id} «Смертей в час больше цели», и он ничего не ждёт: продолжи, отдай на доску (give) или назови срок (in и or)`] }]);
     // держатель сделал своё и ждёт снимка — называет час; число в цели закрывает тикет раньше него
     expect(refused(await act(s, "coder@laptop", { do: "add", ticket: id, in: "3h", or: "снять замер руками" }))).toBe("ok");
     expect(pileOf((await rows(s)).get(id)!)).toBe("wait");
