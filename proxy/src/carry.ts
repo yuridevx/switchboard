@@ -189,6 +189,14 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       const plain = anth && fired ? Buffer.from(JSON.stringify(anth)) : raw;
       /** тело с именем модели маршрута: считается раз на имя и уходит на каждом проходе — повтор и следующий аккаунт */
       const renamed = new Map<string, { anth: Json; bytes: Buffer }>();
+      /** Аккаунт этому вызову отказал: тот же вызов уходит следующим. Пока следующего нет, итог называет аккаунт, который отказал. */
+      const next = async (): Promise<void> => {
+        tried.add(route!.account!);
+        waited = false;
+        o.seats.done(route!.fly!);
+        route = { ...route!, fly: undefined };
+        route = await routeOf(who, tried, door.texts, asked);
+      };
       /** Прокси аккаунта не довёл вызов до провайдера, программе модели ещё ничего не отдано: аккаунт для этого вызова отказал — тот же
        *  вызов уходит на следующий, как после отказа провайдера. Причина — строкой журнала уровня error: чинит агент. Не о прокси, вызов
        *  снят либо это проба названного аккаунта — ошибка идёт дальше как есть. Следующего аккаунта нет — отказ его словами и причиной прокси. */
@@ -197,13 +205,9 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
         if (!from.account || !from.proxy || who.run || signal.aborted || from.fly?.stop.signal.aborted) throw e;
         const why = `${from.account}: ${say(e)}`;
         o.log.error("account.proxy", { account: from.account, ...whose, why: `${why} — вызов уходит на следующий аккаунт` });
-        tried.add(from.account);
-        waited = false;
-        o.seats.done(from.fly!);
         // место вызова разговора на этом аккаунте снято: сессия сядет на тот, которым вызов уйдёт, и следующий ход пойдёт сразу на него
         if (s && door.texts) o.seats.left(s, from.account, "прокси аккаунта не отвечает");
-        route = { ...from, fly: undefined };
-        route = await routeOf(who, tried, door.texts, asked).catch((x: unknown) => {
+        await next().catch((x: unknown) => {
           throw x instanceof Refusal ? new Refusal(x.word, `${x.why} · ${why}`) : x;
         });
       };
@@ -285,12 +289,7 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
           await sleep(verdict.ms, signal);
           continue;
         }
-        tried.add(route.account!);
-        waited = false;
-        o.seats.done(route.fly!);
-        // следующий аккаунт: пока его нет, итог называет аккаунт, который отказал
-        route = { ...route, fly: undefined };
-        route = await routeOf(who, tried, door.texts, asked);
+        await next();
       }
     } catch (e) {
       if (e instanceof Refusal) return refuse(e.word, e.why);
