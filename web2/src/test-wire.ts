@@ -1,5 +1,5 @@
 // Провод теста: ответы флота и машины задаёт сам тест, кадры приходят, когда он их пошлёт. Времени здесь нет — ждать нечего, кроме ответа.
-import { type FeedEvent, type Frame, isRecord, type LinkState, type MachineRow, type Reply, type SessionRow, type TalkRecord, type Transport } from "@sb/protocol";
+import { type FeedEvent, type Frame, isRecord, type LinkState, type MachineRow, type SessionRow, type TalkRecord, type Transport } from "@sb/protocol";
 
 export const C = "site@box", ME = "~you@example.com", MY = "pult" + ME;
 type Answer = (f: Frame & Record<string, any>) => unknown;
