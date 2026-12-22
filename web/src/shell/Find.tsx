@@ -4,7 +4,7 @@ import { Table, Text, TextInput } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
 import { useMemo, useState } from "react";
 import { NavLink, useNavigate } from "react-router";
-import { personWord, STATE_WORD, useCall } from "../common.tsx";
+import { personWord, useCall, wordOf } from "../common.tsx";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { useScheme } from "../theme.ts";
 import { linkWord } from "./link.ts";
@@ -35,7 +35,7 @@ export function Find() {
         const project = names[s.spec.project ?? ""];
         return {
           id: "s:" + s.callsign, label: s.title ?? s.spec.name,
-          about: `${s.callsign} · ${picture.machines[machineOfCall(s.callsign)]?.online === false ? "нет связи, последнее известное" : STATE_WORD[s.state]} · ${s.spec.cwd}${project ? ` · ${project}` : ""}`,
+          about: `${s.callsign} · ${picture.machines[machineOfCall(s.callsign)]?.online === false ? "нет связи, последнее известное" : wordOf(s)} · ${s.spec.cwd}${project ? ` · ${project}` : ""}`,
           // находится по папке, проекту и по обращению, которое сессия разбирает (вид и ключ инцидента)
           words: [s.spec.cwd, project ?? "", s.spec.name],
           run: to(`/work/${s.callsign}`),

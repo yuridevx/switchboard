@@ -9,9 +9,8 @@ import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { Link, useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { exportMd, focused } from "../chat/focus.ts";
-import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, STATE_WORD, unableProps, useCall, usePins, useUi, useWide } from "../common.tsx";
+import { CTX_FULL, AfterTurn, confirmDanger, Failed, Lamp, MODES, unableProps, useCall, usePins, useUi, useWide, wordOf } from "../common.tsx";
 import { day, hhmm, kilo } from "../lib/time.ts";
-import { phaseWord } from "../lib/work.ts";
 import { lampOf, machineOfCall, useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
@@ -222,7 +221,7 @@ function ColumnActs({ s, offline }: { s: SessionRow; offline: boolean }) {
 }
 
 const nowWord = (x: SessionRow, offline: boolean): string => {
-  const now = x.compacting ? "сжимает контекст" : (phaseWord(x) ?? STATE_WORD[x.state]);
+  const now = wordOf(x);
   return offline ? `нет связи · было: ${now}` : now;
 };
 
