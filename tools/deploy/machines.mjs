@@ -1,13 +1,11 @@
 // Шаг «машины» выкладки: сборка под следующим номером уходит в каталог флота и назначается ему; машины на связи встают на неё, сессии остаются.
 // Хозяин шага один: его зовут выкладка (tools/deploy/fleet.mjs), подъём флота в коробке (tools/box/box.mjs) и живая проверка «выкладка сборки».
 //   node tools/deploy/machines.mjs <флот> [устройство]
-// Машина встала, когда её служба (Keeper) назвала исполненной ревизию этого назначения, отпечатки её частей — те, что в сборке, каждая
-// часть, которую служба ведёт процессом, сказала «готов», а Host вышел на связь со сборкой своей части. Части — те, что называет сборка. Часть, чей код не менялся, сборка называет прежним файлом: номер сборки у
-// Keeper и Host машины может быть разным.
+// Встала ли машина, решает правило договора (behind) — то же, что у страницы.
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { failWord, MACHINE_PART_WORD, httpTransport, newId, partOf } from "@sb/protocol";
+import { assignedParts, behind, buildParts, failWord, httpTransport, newId } from "@sb/protocol";
 import { fleetEnv, local, pass } from "../dev.mjs";
 import { nextBuild } from "./plan.mjs";
 
@@ -42,39 +40,9 @@ export function fleetMust(fleet, device) {
   };
 }
 
-/** Что машине осталось до сборки: пусто — встала. Чистая функция от ответа её Keeper, её строки в картине флота и того, что названо сборкой. */
-export function behind(state, row, want) {
-  if (!state) return "служба машины не отвечает";
-  const part = (name) => state.parts?.find((p) => p.name === name);
-  const keeper = part("keeper");
-  // Keeper прежнего вида частей не называет: машина на переходе — ставит Host и Keeper сборки по мосту прежних полей
-  if (!keeper) return `Keeper машины не читает части (сборка Keeper ${state.build})`;
-  // ревизия одна на флот и растёт с каждым назначением, чужим тоже (закрепили другую машину): исполнена эта или более поздняя
-  if (!(state.rev >= want.rev)) return `ревизия ${want.rev} не исполнена (названа ${state.rev ?? "никакая"})`;
-  if (keeper.print !== want.keeper.print) return "файл Keeper не тот, что в сборке";
-  // машина для скриптов: в её плане один Keeper — остальных частей сборки и Host на связи у неё не ждут
-  if (row?.kind === "scripts") return "";
-  // части, которые служба ведёт процессом: все части назначения, кроме неё самой
-  for (const name of partsOf(want).filter((n) => n !== "keeper")) {
-    const p = part(name);
-    if (p?.print !== want[name].print) return `${MACHINE_PART_WORD[name]} — не та, что в сборке`;
-    if (p.state !== "ready") return `${MACHINE_PART_WORD[name]} ${p.state}`;
-  }
-  const host = part("host");
-  if (!row?.online || row.build !== host.build) return `Host сборки ${host.build} не на связи`;
-  return "";
-}
-
-/** Части назначения по имени: всё, что оно называет, кроме ревизии. */
-const partsOf = (want) => Object.keys(want).filter((name) => name !== "rev");
-
-/** Части сборки каталога под систему машин этого флота: имя части → отпечаток кода и сборка, где собран файл. Какой файл — чья часть,
- *  говорит договор каталога; файл Keeper у каждой системы свой, отпечаток кода у них один. */
-export const buildParts = (files) => Object.fromEntries(files.filter((f) => partOf(f)).map((f) => [partOf(f), { print: f.print, build: f.build }]));
-
 /** Сбой части этого назначения среди событий журнала флота: событие сбоя называет сборку — номер назначенной или сборку, где собрана
  *  эта же часть. Сбой другой сборки — прежнего плана, который машина ещё доводила, — к этому назначению не относится. */
-export const fell = (events, build, want) => events.find((e) => partsOf(want).some((part) => e.what === failWord(part) && [build, want[part].build].includes(e.data?.build)));
+export const fell = (events, build, want) => events.find((e) => assignedParts(want).some((part) => e.what === failWord(part) && [build, want[part].build].includes(e.data?.build)));
 
 /** Машина не встала на сборку: предел вышел либо она назвала сбой. Отказ самого чтения флота — обычная ошибка: о машинах он ничего не говорит. */
 export class Unmet extends Error {}
@@ -82,7 +50,7 @@ export class Unmet extends Error {}
 /** Сбой части этого назначения у машины name, который она назвала после from — времени назначения в журнале флота: ожидание кончается
  *  сразу её словами, а не по пределу. */
 async function failed(call, name, build, want, from) {
-  const events = (await Promise.all(partsOf(want).map((part) => call("ledger.read", { machine: name, after: from, what: failWord(part) })))).flatMap((r) => r.events);
+  const events = (await Promise.all(assignedParts(want).map((part) => call("ledger.read", { machine: name, after: from, what: failWord(part) })))).flatMap((r) => r.events);
   const bad = fell(events, build, want);
   if (bad) throw new Unmet(`${name}: ${bad.text}`);
 }

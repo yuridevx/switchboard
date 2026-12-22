@@ -1,7 +1,8 @@
 // Эталоны шага «машины» выкладки — кого она ждёт: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { backWait, behind, buildParts, fell, pinnedAway, rollBad, rollLine, rollWait, standAgain, standWait } from "./machines.mjs";
+import { behind, buildParts } from "@sb/protocol";
+import { backWait, fell, pinnedAway, rollBad, rollLine, rollWait, standAgain, standWait } from "./machines.mjs";
 
 /** «Встала» этих тестов: Host на связи назвал сборку. */
 const onBuild = (build) => (name, row) => (row.build === build ? "" : "сборка не та");
