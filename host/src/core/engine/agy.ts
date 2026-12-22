@@ -175,8 +175,8 @@ export function hookPort(dir: string): number | undefined {
 }
 
 /** Счёт перечитывания разговора: at — сообщение флота, место которого ищется; gone — сколько ходов уйдёт; last — номер последнего
- *  ответа до места; kept — им кончится память; text — слова сообщения на месте. */
-type Reread = { at?: string; gone: number; user: boolean; found: boolean; last?: string; kept?: string; text?: string };
+ *  ответа до места; kept — им кончится память; text — слова сообщения на месте; silent — ход перед местом кончился без слов модели. */
+type Reread = { silent?: true; at?: string; gone: number; user: boolean; found: boolean; last?: string; kept?: string; text?: string };
 
 /** Память движка при курсоре: running — вызовы без итога (номер и подпись), bg — номера тех из них, что стали фоновыми работами сессии,
  *  tail — ответ модели кончен, ход держит фон; prompt — номер запроса, который ведёт идущий ход: ответы на прежние хода не кончают;
@@ -409,8 +409,11 @@ export function agyEngine(a: AgyOpts): Engine {
               // новое сообщение человека: его номер — в ссылке первым куском; место найдено — дальше всё уходит. Ссылка начинает сообщение
               // и сразу после прежнего: ход мог кончиться без слов модели
               if (!reread.user || id !== undefined) {
+                if (reread.at !== undefined && id === reread.at) {
+                  (reread.found = true), (reread.kept = reread.last);
+                  if (reread.user) reread.silent = true;
+                }
                 reread.user = true;
-                if (reread.at !== undefined && id === reread.at) (reread.found = true), (reread.kept = reread.last);
                 if (reread.at === undefined || reread.found) reread.gone++;
               } else if (reread.found && id === undefined && reread.text === undefined) reread.text = String(u.content?.text ?? "");
             } else if (u.sessionUpdate === "agent_message_chunk") {
@@ -605,6 +608,9 @@ export function agyEngine(a: AgyOpts): Engine {
               reread = undefined;
             }
             if (at !== undefined && !r.found) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
+            // память режется по номеру шага, а у хода без слов модели agy номера не называет ни в одном событии: место по прежнему ответу
+            // молча стёрло бы и этот ход (проба 22 дек. 2026, agy 1.6.1)
+            if (r.silent) throw new Unable("ход перед этим сообщением кончился без слов модели, а agy режет память только по её ответу: этот ход ушёл бы тоже — откатите к сообщению, которым он начат");
             return { gone: r.gone, ...(r.kept ? { kept: r.kept } : {}), ...(r.text ? { text: r.text } : {}) } satisfies Cut;
           }
           if (name === "interrupt") return void (busy && ((interrupted = true), conn.note("session/cancel", { sessionId: sid })));

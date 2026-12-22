@@ -490,7 +490,7 @@ export function codexEngine(a: CodexOpts): Engine {
         }
         busy = true;
         head = m.id;
-        emit({ taken: [m.id], state: "busy", moved: true });
+        emit({ taken: [m.id], state: "busy", moved: true, keep: keep() });
         conn.now("turn/start", { threadId: sid, input, clientUserMessageId: m.id, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }, {
           done: (r) => {
             turnId ??= r?.turn?.id ? String(r.turn.id) : undefined;
@@ -527,7 +527,7 @@ export function codexEngine(a: CodexOpts): Engine {
       function compact(m: Input): void {
         busy = true;
         head = m.id;
-        emit({ taken: [m.id], state: "busy" });
+        emit({ taken: [m.id], state: "busy", keep: keep() });
         conn.now("thread/compact/start", { threadId: sid }, { done: () => {}, fail: (e) => finish("error", e.message) }, m.id);
       }
 
