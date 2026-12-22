@@ -8,7 +8,7 @@ import { build, preview } from "vite";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const web = path.join(here, "..");
-const out = path.join(web, "..", "docs", "ux", "shots");
+const out = path.join(here, "out");
 fs.mkdirSync(out, { recursive: true });
 const port = Number(process.env.SHOTS_PORT ?? 4826);
 const dist = process.env.SHOTS_DIST ?? "dist";

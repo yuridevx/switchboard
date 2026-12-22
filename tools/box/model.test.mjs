@@ -53,6 +53,10 @@ test("язык Antigravity: сценарий хода — вызов инстр�
     assert.deepEqual(second.map((p) => p.text), ["итог: Command output:\nслово"]);
     const side = parts((await agy(port, "/v1internal:streamGenerateContent?alt=sse", { model: "gemini-4-neon-low", requestType: "checkpoint", request: { contents: [ask] } })).text);
     assert.deepEqual(side.map((p) => p.text), ["ок"]);
+    // «занято N» — расход ответа: им проверка доводит agy до сжатия; тот же сценарий внутри сводки окна не занимает
+    const count = async (text) => /"promptTokenCount":(\d+)/.exec((await agy(port, "/v1internal:streamGenerateContent?alt=sse", { model: "gemini-4-neon-high", requestType: "agent", request: { contents: [{ role: "user", parts: [{ text }] }] } })).text)[1];
+    assert.equal(await count(turn(say("занято 900000"))), "900000");
+    assert.ok(Number(await count(`<CONTEXT_SUMMARY>\n${turn(say("занято 900000"))}\n</CONTEXT_SUMMARY>`)) < 1000);
   } finally {
     server.close();
   }
