@@ -1,0 +1,417 @@
+/* Стили «Документов». */
+/* ===== Документы: структура, документ и его суть, рабочая сессия ===== */
+/* три панели; их границы тянутся (lib/Split): ширины структуры и сессии — доли экрана, странице — остальное */
+.tspace { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--ttree, 17%) minmax(0, 1fr) var(--tchat, 26%); position: relative; }
+.tspace.notree { grid-template-columns: minmax(0, 1fr) var(--tchat, 26%); }
+.tspace.pulling { cursor: col-resize; user-select: none; }
+.tspace.pulling iframe { pointer-events: none; }
+.tspace > .pane-edge:hover::after, .tspace > .pane-edge:focus-visible::after, .tspace.pulling > .pane-edge::after { background: var(--st-busy); }
+.ttoggle { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border: 0; border-radius: 6px; background: none; color: var(--muted); padding: 0; cursor: pointer; margin-left: -6px; }
+.ttoggle:hover, .ttoggle:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); outline: none; }
+.ttoggle.out { position: absolute; top: 6px; left: 10px; z-index: 3; margin: 0; }
+.tspace.notree .tphead { padding-left: 46px; }
+.tspace.notree .thub { padding-left: 46px; }
+.tspace > .pane { min-height: 0; }
+.tmain { background: var(--bg); }
+.tchat { border-left: 1px solid var(--line); background: var(--surface); }
+.tchat > .conv { flex: 1; }
+.tchat .feed { padding: 14px 14px 8px; }
+.tchat .dock { padding: 8px 10px 10px; }
+
+/* знаки: ждёт слова, нарушено, закреплено */
+.tmark { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
+.tmark.ask { background: var(--st-waiting); }
+.tmark.bad { background: var(--st-failed); }
+.tlock { display: inline-block; width: 9px; height: 11px; flex: none; background: var(--muted); -webkit-mask: var(--lock) center / contain no-repeat; mask: var(--lock) center / contain no-repeat; --lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Crect x='2' y='5.2' width='8' height='5.6' rx='1.3'/%3E%3Cpath d='M3.9 5.2V3.8a2.1 2.1 0 0 1 4.2 0v1.4' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E"); }
+.tglyph { flex: none; color: var(--muted); }
+
+/* слева: шапка структуры — сам поиск, одной строкой с шапкой документа; под ней структура, как файлы */
+.ttop { display: flex; align-items: center; gap: 6px; flex: none; height: 40px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--line); }
+.ttop:has(.tfind input:focus) { border-bottom-color: var(--mantine-color-text); }
+.tfind { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; align-self: stretch; color: var(--muted); }
+.tfind:focus-within { color: var(--mantine-color-text); }
+.tfind svg { flex: none; }
+.tfind input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font: inherit; font-size: 13px; color: var(--mantine-color-text); }
+.tfind button { display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 5px; background: none; color: var(--muted); padding: 0; cursor: pointer; }
+.tfind button:hover { background: var(--surface-2); color: var(--mantine-color-text); }
+.tpath { flex: 0 1 auto; max-width: 42%; font-size: 12px; color: var(--muted); }
+.tnofound { padding: 10px 14px; }
+.ttree { display: flex; flex-direction: column; padding: 6px 0 20px; }
+/* обзоры — страницы пульта без своего содержания: своим блоком под структурой, структура — только места и документы */
+.tviews { display: flex; flex: none; gap: 1px; }
+/* пока человек ищет, шапка — целиком поле поиска; в узкой панели слово «Найти» не помещается рядом со значками — остаётся лупа */
+.ttop { container-type: inline-size; }
+/* отказ реестра памяти — вверху структуры, строкой: документы ниже стоят как стояли */
+.tmemfail { flex: none; display: flex; border-bottom: 1px solid var(--line); }
+.tmemfail .hole { padding: 10px 12px; font-size: 13px; }
+.ttop:has(.tfind input:focus) .tviews, .ttop:has(.tfind input:not(:placeholder-shown)) .tviews { display: none; }
+.tfind { cursor: text; }
+@container (max-width: 290px) { .tfind input:not(:focus)::placeholder { color: transparent; } }
+.tviews .ttoggle { margin: 0; position: relative; }
+.tviews .ttoggle[aria-pressed="true"] { background: var(--surface-2); color: var(--mantine-color-text); }
+.tviews .tmark { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; }
+.tnode { display: flex; align-items: center; gap: 4px; min-height: 30px; padding-right: 10px; border: 0; border-left: 3px solid transparent; background: none; font: inherit; font-size: 13.5px; color: inherit; text-align: left; flex: none; min-width: 0; }
+.tnode.top { font-weight: 600; min-height: 34px; }
+/* корень — проект: имя, рядом смена проекта, знаки — у правого края, как у остальных строк */
+.tnode.top .tname { flex: 0 1 auto; }
+.tnode.top .tname .trunc { flex: 0 1 auto; }
+.tsigns { display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex: 1; min-width: 0; }
+.tswitch { display: grid; place-items: center; width: 20px; height: 22px; flex: none; border: 0; border-radius: 5px; background: none; color: var(--muted); padding: 0; cursor: pointer; }
+.tswitch:hover, .tswitch:focus-visible, .tswitch[aria-expanded="true"] { background: var(--line); color: var(--mantine-color-text); outline: none; }
+.tnode.tfile { gap: 7px; cursor: pointer; }
+.tnode.tfile .trunc { flex: 1; }
+.tnode:hover { background: var(--surface-2); }
+.tnode.sel { background: var(--surface-2); border-left-color: var(--mantine-color-text); font-weight: 600; }
+.tnode.tfile:focus-visible, .tname:focus-visible, .tchev:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
+.tchev { display: grid; place-items: center; width: 18px; height: 24px; flex: none; border: 0; background: none; padding: 0; color: var(--muted); border-radius: 4px; }
+button.tchev { cursor: pointer; }
+button.tchev:hover { color: var(--mantine-color-text); background: var(--line); }
+.tname { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; align-self: stretch; border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.tname .trunc { flex: 1; }
+.tbar { display: flex; gap: 1px; width: 30px; height: 5px; border-radius: 3px; overflow: hidden; flex: none; }
+.tbar i { display: block; min-width: 2px; background: var(--st-stopped); }
+.tbar i.ok { background: var(--st-idle); }
+.tbar i.bad { background: var(--st-failed); }
+.tbar i.ask { background: var(--st-waiting); }
+.tbar i.work { background: var(--st-busy); }
+.tbar i.none { opacity: .45; }
+
+/* центр: шапка — путь и имя */
+.thead { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.thead-row { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; min-width: 0; }
+.thead h2 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.15; overflow-wrap: anywhere; }
+.tdesc { margin: 5px 0 0; font-size: 14px; color: var(--muted); max-width: 720px; }
+.thead .grow { flex: 1; }
+.tcrumbs { display: flex; flex-wrap: wrap; }
+.tcrumbs button { border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); padding: 1px 0; cursor: pointer; }
+.tcrumbs button:hover { color: var(--mantine-color-text); }
+.tcrumbs button::after { content: "/"; margin: 0 7px; opacity: .55; }
+/* шапка страницы — одна плоская строка: путь, имя, состояние, теги, листание; сжимаются путь и теги */
+.tphead { display: flex; align-items: center; gap: 10px; flex: none; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--surface); min-width: 0; white-space: nowrap; font-size: 13px; container: tphead / inline-size; }
+/* В шапке место — имени документа и действиям. Теги стоят в .tclip и уходят целиком, когда им не хватает места: что не
+   поместилось в строку, переносится на вторую, а её не видно. Доля сжатия тегов разнесена с именем на шесть порядков: имя
+   документа режется последним. Меньший разнос нельзя: имени достаётся доля чужого сжатия, и уже сотые пикселя ставят на нём
+   многоточие. Запас в 2 px — чтобы та же доля не прятала теги. От пути в шапке — ближайшее место: весь путь виден в структуре. */
+.tclip { display: flex; flex-wrap: wrap; align-items: center; height: 24px; overflow: hidden; min-width: 0; padding-right: 2px; flex: 0 1000000 auto; }
+.tclip::before { content: ""; width: 0; height: 100%; flex: none; }
+.tclip > * { flex: none; }
+.tclip > .ttag { margin-right: 6px; }
+.tclip > .ttag:last-child { margin-right: 0; }
+@container tphead (max-width: 520px) { .tphead .tcrumbs, .tkindw { display: none; } }
+.tphead .tcrumbs { flex: none; min-width: 0; flex-wrap: nowrap; margin-right: -10px; }
+.tphead .tcrumbs button { font-size: 13px; white-space: nowrap; }
+.tphead h2 { margin: 0; font-size: 14.5px; font-weight: 600; flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; }
+.tphead .grow { flex: 1; min-width: 0; }
+.tphead .tsub { color: var(--muted); }
+.tstate { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.tstate::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--st-stopped); }
+.tstate.ok::before { background: var(--st-idle); }
+.tstate.bad::before { background: var(--st-failed); }
+.tstate.ask::before { background: var(--st-waiting); }
+.tstate.work::before { background: var(--st-busy); }
+.tpager { display: inline-flex; align-items: center; flex: none; font-variant-numeric: tabular-nums; }
+.tpager span { padding: 0 4px; }
+.tpager button { width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 17px; line-height: 1; color: inherit; cursor: pointer; }
+.tpager button:hover:not(:disabled) { background: var(--surface-2); }
+.tpager button:disabled { opacity: .3; cursor: default; }
+.siteframe { flex: 1; min-height: 0; width: 100%; border: 0; display: block; background: var(--bg); }
+
+/* место */
+.thub { padding: 20px 26px 44px; display: flex; flex-direction: column; gap: 20px; }
+.thub > * { flex: none; max-width: 1120px; }
+
+/* документы места карточками: страница — настоящая, миниатюрой; у документа-данных — первое, что в нём стоит */
+/* Документ в любом списке — строкой с превью своей страницы: превью, имя и «что это», справа — что о нём важно */
+.drows { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 4px 6px; }
+.drow { display: grid; grid-template-columns: 128px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 7px 8px; border-radius: 8px; cursor: pointer; min-width: 0; }
+.drow:hover, .drow:focus-visible { background-color: var(--surface-2); outline: none; }
+.drow .vthumb { width: 128px; height: 80px; border-radius: 7px; }
+.drow .vframe { transform: scale(.1422); }
+.drow .vtext { padding: 6px 8px; gap: 3px; font-size: 8.5px; line-height: 1.25; }
+.drow-b { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.drow-b > b { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.drow-b > b .etile, .drow-b > b .tlock { flex: none; }
+.drow .vmeta { justify-content: flex-end; max-width: 360px; }
+.drow .fwhen { margin-left: 6px; min-width: 62px; text-align: right; }
+.lgroup > .drow { margin: 0; }
+.vthumb { position: relative; width: 272px; height: 170px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface); display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+.vtext { place-self: stretch; display: flex; flex-direction: column; gap: 7px; padding: 13px 14px; text-align: left; overflow: hidden; font-size: 11.5px; line-height: 1.32; color: var(--mantine-color-text); -webkit-mask: linear-gradient(#000 78%, transparent); mask: linear-gradient(#000 78%, transparent); }
+.vtext p { margin: 0; font-weight: 600; }
+.vtext p.free { font-weight: 400; color: var(--muted); }
+.vtext .tlock, .vtext .tmark { margin-right: 6px; }
+.vtext .tlock { width: 8px; height: 10px; vertical-align: -1px; }
+.vtext .tmark { width: 7px; height: 7px; }
+.vframe { position: absolute; top: 0; left: 0; width: 900px; height: 563px; border: 0; transform: scale(.3023); transform-origin: 0 0; pointer-events: none; }
+.vcard.ask .vthumb { border-color: var(--st-waiting); box-shadow: 0 0 0 3px var(--st-waiting-weak); }
+.drow:hover .vthumb, .drow:focus-visible .vthumb { border-color: var(--mantine-color-text); }
+.vkind { font-size: 12.5px; color: var(--muted); }
+.vabout { font-size: 12.5px; line-height: 1.35; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.vmeta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-height: 20px; }
+.schip { display: inline-flex; align-items: center; font-size: 12px; line-height: 1; padding: 4px 8px; border-radius: 999px; background: var(--surface-2); white-space: nowrap; }
+.schip.ask { background: var(--st-waiting-weak); }
+.schip.bad { background: var(--st-failed-weak); }
+.schip.ok { background: var(--st-idle-weak); }
+.schip.work { background: var(--st-busy-weak); }
+
+/* шапка документа: вид, «да» на все предложения и два вида документа — страница для человека и версия для агента */
+.tkindw { flex: none; color: var(--muted); }
+.tphead .tlock { margin-left: -4px; }
+.tall { flex: none; border: 0; border-radius: 7px; background: var(--mantine-color-text); color: var(--surface); font: inherit; font-size: 12.5px; font-weight: 600; padding: 4px 10px; cursor: pointer; }
+.tall:hover { opacity: .88; }
+.ttag { flex: none; border: 1px solid var(--line); background: none; color: var(--muted); font: inherit; font-size: 12px; border-radius: 999px; padding: 2px 9px; cursor: pointer; }
+.ttag:hover, .ttag:focus-visible { color: var(--mantine-color-text); border-color: var(--mantine-color-text); outline: none; }
+.twhole { display: grid; place-items: center; flex: none; width: 28px; height: 26px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--muted); padding: 0; cursor: pointer; }
+.twhole:hover, .twhole:focus-visible { color: var(--mantine-color-text); border-color: var(--mantine-color-text); outline: none; }
+.twhole[aria-pressed="true"] { background: var(--mantine-color-text); border-color: var(--mantine-color-text); color: var(--surface); }
+.twhole[data-pend] { background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--st-waiting) 55%, transparent) 5px 7px); border-color: var(--st-waiting); color: var(--mantine-color-text); }
+/* связи и журнал документа — сведениями */
+.tinfo { padding: 18px 22px 44px; display: flex; flex-direction: column; gap: 16px; }
+.tinfo > * { flex: none; max-width: 1040px; }
+.tinfo .tdesc { margin: 0; font-size: 15px; color: var(--mantine-color-text); }
+.tlinks { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+.tlink-g { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 8px 6px 6px; min-width: 0; }
+.tlink-g > b { font-size: 12.5px; color: var(--muted); font-weight: 600; padding: 0 8px 4px; }
+.tlink { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; align-items: baseline; border: 0; border-radius: 7px; background: none; font: inherit; font-size: 14px; color: inherit; text-align: left; padding: 6px 8px; cursor: pointer; }
+.tlink:hover, .tlink:focus-visible { background: var(--surface-2); outline: none; }
+.tlink > .tlock { align-self: center; }
+.tlink:not(:has(.tlock)) .tlink-t { grid-column: 1 / -1; }
+.tlink-t { font-weight: 600; overflow-wrap: anywhere; line-height: 1.3; }
+.tlink .muted { grid-column: 1 / -1; font-size: 12.5px; overflow-wrap: anywhere; }
+.tlink:has(.tlock) .muted { grid-column: 2; }
+.jlog { display: flex; flex-direction: column; gap: 12px; }
+.jlog .lgroup { padding-bottom: 4px; }
+.jlog span.lwhere { cursor: default; }
+.jrow { display: grid; grid-template-columns: 44px 104px minmax(0, 1fr); gap: 2px 10px; align-items: baseline; padding: 6px 8px; border-radius: 7px; font-size: 14px; }
+.jrow:hover { background: var(--surface-2); }
+.jwhen { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.jwho { font-size: 12.5px; color: var(--muted); }
+.jbody { min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 7px; align-items: baseline; overflow-wrap: anywhere; line-height: 1.35; }
+.jwhat { color: var(--muted); }
+.jrow[data-what="yes"] .jwhat { color: var(--st-idle); font-weight: 600; }
+.jrow[data-what="drop"] .jwhat { color: var(--st-failed); font-weight: 600; }
+.jrow[data-what="offer"] .jwhat { color: var(--st-waiting); font-weight: 600; }
+.jbody b { font-weight: 600; }
+.jbody q { flex-basis: 100%; font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+.jlinks { grid-column: 3; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12.5px; color: var(--muted); }
+.jlinks:empty { display: none; }
+.trow { grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto; }
+/* сообщение разговора, на которое привела ссылка журнала */
+.tforms { display: inline-flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; margin-right: -6px; }
+.tforms button { display: grid; place-items: center; width: 26px; height: 22px; border: 0; border-radius: 5px; background: none; color: var(--muted); padding: 0; cursor: pointer; }
+.tforms button:hover, .tforms button:focus-visible { color: var(--mantine-color-text); outline: none; }
+.tforms button[aria-selected="true"] { background: var(--mantine-color-text); color: var(--surface); }
+.siteframe[hidden] { display: none; }
+/* обзор «Сессия»: сообщение памяти текстом, как его получит модель */
+.tsview .lwhere { display: flex; gap: 10px; align-items: center; align-self: stretch; cursor: default; }
+.tsview .lwhere .grow { flex: 1; }
+.tsview .lwhere b { color: var(--mantine-color-text); font-size: 13.5px; }
+.spre { margin: 0; padding: 8px 10px 10px; min-width: 0; }
+.spage + .spage { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
+.tsview > .ttags { flex-wrap: wrap; }
+/* версия документа для агента: текст как есть */
+.tagent { background: var(--surface); }
+.tagent { position: relative; }
+.tagent > .mdshow, .tagent > .mdcode { max-width: 860px; padding: 20px 24px 48px; }
+.tagent > .mdsrc { position: sticky; top: 8px; float: right; margin: 8px 12px 0 0; z-index: 1; }
+/* текст документов: отрисованный Markdown и исходник, как в редакторе, — с номерами строк */
+.mdshow { min-width: 0; font-size: 14px; }
+.mdshow .md h1 { font-size: 1.3em; }
+.mdshow .md h2 { font-size: 1.14em; }
+.mdshow .md a { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.mdshow .md a:hover { text-decoration-color: currentColor; }
+.mdcode { margin: 0; counter-reset: mdline; font-family: var(--mantine-font-family-monospace); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mdline { display: block; position: relative; padding-left: 3.4em; }
+.mdline::before { counter-increment: mdline; content: counter(mdline); position: absolute; left: 0; width: 2.6em; text-align: right; color: var(--muted); opacity: 0.7; user-select: none; }
+.mdsrc { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border: 0; border-radius: 6px; background: none; color: var(--muted); padding: 0; cursor: pointer; }
+.mdsrc:hover, .mdsrc:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); outline: none; }
+.mdsrc[aria-pressed="true"] { background: var(--surface-2); color: var(--mantine-color-text); }
+
+
+/* часть документа строкой пульта: закреплённая — с замком в цвет состояния, предложенная — жёлтая */
+.gist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
+.gist.here { padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.gline { --st: var(--st-stopped); display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 9px; align-items: start; padding: 7px 8px; border-radius: 8px; min-width: 0; }
+.gline.ok { --st: var(--st-idle); }
+.gline.bad { --st: var(--st-failed); }
+.gline.work { --st: var(--st-busy); }
+.gline.ask { --st: var(--st-waiting); background: var(--st-waiting-weak); }
+.gmark { display: inline-flex; align-items: center; min-height: 20px; }
+.gmark .tlock { width: 10px; height: 12px; background: var(--st); }
+.gbody { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.gtext { margin: 0; font-size: 14.5px; font-weight: 600; line-height: 1.36; overflow-wrap: anywhere; }
+.gmeta { display: flex; flex-wrap: wrap; gap: 1px 10px; align-items: baseline; font-size: 12.5px; color: var(--muted); }
+.gmeta b { font-weight: 600; color: var(--st); }
+.gline.ask .gmeta b, .gline.none .gmeta b { color: var(--mantine-color-text); }
+.gwhere { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--muted) 45%, transparent); text-underline-offset: 3px; }
+.gwhere:hover, .gwhere:focus-visible { color: var(--mantine-color-text); outline: none; }
+.gline.link { cursor: pointer; }
+.gline.link:hover, .gline.link:focus-visible { background-color: var(--surface-2); outline: none; }
+.gline.ask.link:hover, .gline.ask.link:focus-visible { background-color: var(--st-waiting-weak); box-shadow: inset 0 0 0 1px var(--st-waiting); }
+.gline[data-pend] { background-image: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--mantine-color-text) 5%, transparent) 9px 10px); }
+
+.tups { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 5px 8px 6px; }
+.tnone { font-size: 13px; color: var(--muted); }
+.tkind { margin: 0; font-size: 15px; font-weight: 600; }
+.tups button { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 999px; background: none; font: inherit; font-size: 12.5px; color: var(--muted); padding: 5px 11px; cursor: pointer; }
+.tups button:hover, .tups button:focus-visible { color: var(--mantine-color-text); border-color: var(--mantine-color-text); outline: none; }
+.tups .etile { width: 9px; height: 9px; }
+
+/* внутри места: виды, теги, группы с плиткой, сущности */
+.tpick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ttags { display: flex; gap: 4px; flex-wrap: wrap; }
+.ttags button { border: 1px solid var(--line); background: var(--surface); color: var(--muted); font: inherit; font-size: 12px; border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+.ttags button[aria-pressed="true"] { background: var(--mantine-color-text); color: var(--surface); border-color: var(--mantine-color-text); }
+.ctypes { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); align-self: flex-start; flex-wrap: wrap; }
+.ctypes button { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; font: inherit; font-size: 13px; color: var(--muted); padding: 3px 11px; border-radius: 999px; cursor: pointer; }
+.ctypes button[aria-selected="true"] { background: var(--mantine-color-text); color: var(--surface); }
+.tkids { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 14px 16px; }
+.egroup { display: grid; grid-template-columns: 190px 150px minmax(0, 1fr); gap: 12px; align-items: start; }
+/* плитка словами: сколько в ряду и сколько не в порядке */
+.ecount { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 2px; }
+.ecount b { font-weight: 500; color: var(--st-failed); }
+.tkid { display: flex; align-items: center; gap: 7px; min-width: 0; border: 0; background: none; font: inherit; font-size: 13.5px; color: inherit; text-align: left; padding: 1px 6px; margin: -1px -6px; border-radius: 6px; cursor: pointer; }
+.tkid:hover, .tkid:focus-visible { background: var(--surface-2); outline: none; }
+.tkid .trunc { flex: 0 1 auto; min-width: 0; font-weight: 600; }
+.etiles { display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; padding-top: 4px; }
+.etile { display: inline-block; width: 11px; height: 11px; border-radius: 3px; border: 0; padding: 0; flex: none; background: var(--st-stopped); cursor: pointer; }
+i.etile { cursor: default; }
+.etile.ok { background: var(--st-idle); }
+.etile.bad { background: var(--st-failed); }
+.etile.ask { background: var(--st-waiting); }
+.etile.work { background: var(--st-busy); }
+.etile.none { background: none; box-shadow: inset 0 0 0 1.5px var(--st-stopped); }
+button.etile:hover, button.etile:focus-visible { outline: 2px solid var(--mantine-color-text); outline-offset: 1px; }
+.tups .etiles, .ehere .etiles { padding-top: 0; }
+.elist { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.elist[data-work] { gap: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.ehere { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+
+
+/* страница-список: что ждёт слова */
+.tlistp { padding: 18px 22px 44px; display: flex; flex-direction: column; gap: 16px; }
+.tlistp > * { flex: none; max-width: 1040px; }
+.lgroup { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 4px 6px 6px; }
+.lwhere { align-self: flex-start; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); padding: 7px 8px 3px; cursor: pointer; }
+button.lwhere:hover { color: var(--mantine-color-text); }
+/* в списках пульта секция названа одной строкой: читают её и говорят слово на странице документа */
+.gist .gtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* страница-карта: место, что в нём и что в том */
+.tmap { padding: 16px 20px 40px; background: var(--surface); }
+.tmap svg { display: block; width: 100%; height: auto; min-width: 620px; }
+.tmap .tcrumbs { margin-bottom: 8px; }
+.mlink { fill: none; stroke: var(--line); stroke-width: 1.5; }
+.mnode { cursor: pointer; }
+.mnode rect { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
+.mnode.root rect { fill: var(--mantine-color-text); stroke: var(--mantine-color-text); }
+.mnode text { font-size: 13px; fill: var(--mantine-color-text); }
+.mnode.root text { fill: var(--surface); font-weight: 600; }
+.mnode:hover rect, .mnode:focus-visible rect { stroke: var(--mantine-color-text); stroke-width: 1.8; }
+.mnode:focus-visible { outline: none; }
+.mmark.bad { fill: var(--st-failed); }
+.mmark.ask { fill: var(--st-waiting); }
+.mmark.lock rect { fill: var(--muted); stroke: none; }
+.mmark.lock path { fill: none; stroke: var(--muted); stroke-width: 1.4; }
+.mnode.root .mmark.lock rect { fill: var(--surface); }
+.mnode.root .mmark.lock path { stroke: var(--surface); }
+
+/* страница-договор: запросы и их поля */
+
+/* рабочая сессия: изменения над полем ввода и о чём разговор */
+.tabout { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12.5px; color: var(--muted); padding: 1px 6px 2px; }
+.tabout svg { flex: none; }
+/* какая сессия работает: имя в шапке колонки — кнопка выбора */
+.tsess { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border: 0; border-radius: 6px; background: none; font: inherit; font-weight: 600; color: inherit; padding: 1px 4px 1px 6px; margin-left: -6px; cursor: pointer; }
+.tsess:hover, .tsess:focus-visible, .tsess[aria-expanded="true"] { background: var(--surface-2); outline: none; }
+.tsess svg { flex: none; color: var(--muted); }
+.tnochat { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: inherit; }
+.tnew { border: 1px solid var(--line); border-radius: 8px; padding: 6px 14px; font-weight: 600; color: inherit; text-decoration: none; }
+.tnew:hover, .tnew:focus-visible { background: var(--surface-2); outline: none; }
+.tsess-item { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.tsess-item .mono { font-size: 12px; }
+/* возврат из документа в работу: на телефоне — в шапке документа, с именем сессии */
+.tback { display: flex; align-items: center; gap: 4px; flex: none; min-width: 0; max-width: 40vw; height: 28px; padding: 0 9px 0 6px; margin-left: -6px; border-radius: 7px; background: var(--surface-2); color: var(--mantine-color-text); font-size: 13px; font-weight: 600; text-decoration: none; }
+.tfull { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 7px; color: var(--muted); }
+.tfull:hover, .tfull:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); outline: none; }
+
+/* Разбор: карточки по одной секции. Полоса плиток — весь разбор в его порядке; карточка — секция страницы шириной колонки
+   документа (760); ряд слов стоит внизу и не двигается от карточки к карточке. */
+.tdeck { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dkstrip { flex: none; padding: 10px 22px; gap: 4px; border-bottom: 1px solid var(--line); }
+.dkstrip .etile { width: 14px; height: 14px; border-radius: 4px; }
+.dkstrip .etile.cur { outline: 2px solid var(--mantine-color-text); outline-offset: 2px; }
+.dkbody { flex: 1; min-height: 0; padding: 18px 22px; }
+.dkcard { max-width: 784px; margin: 0 auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; display: flex; flex-direction: column; }
+.dkcard.whole { height: 100%; }
+.dkhead { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 4px 12px; border-bottom: 1px solid var(--line); font-size: 13px; min-width: 0; }
+.dkhead .gwhere { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dkhead .grow { flex: 1; }
+.dkhead .schip { flex: none; }
+.dkabout { padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 1.4; }
+.dkabout p { margin: 0; }
+.dkabout .dkwords { color: var(--mantine-color-dimmed); overflow-wrap: anywhere; }
+.dkbar .dkcount { position: absolute; left: -7px; top: -7px; display: grid; place-items: center; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 11px; background: var(--st-idle); color: var(--surface); font-size: 12px; }
+.dkbar > [data-say="own"] { width: 52px; height: 52px; }
+.dkframe { display: block; width: 100%; border: 0; background: var(--bg); }
+.dkcard { position: relative; }
+.dkcard.whole .dkpage { flex: 1; min-height: 0; display: flex; }
+.dkcard.whole .dkframe { flex: 1; min-height: 0; }
+.dknext { display: none; }
+/* печать слова: проступает, пока карточку ведут пальцем, — вправо «Да», влево «Не закреплять» */
+.dkstamp { position: absolute; top: 58px; padding: 4px 12px; border: 3px solid; border-radius: 10px; background: var(--surface); font-size: 22px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; pointer-events: none; opacity: 0; }
+.dkstamp.yes { left: 18px; rotate: -12deg; color: var(--st-idle); opacity: clamp(0, var(--pull, 0), 1); }
+.dkstamp.free { right: 18px; rotate: 12deg; color: var(--st-failed); opacity: clamp(0, calc(-1 * var(--pull, 0)), 1); }
+/* слова о карточке — ряд круглых кнопок под ней: назад, не закреплять, перерисовать, да, дальше; на большом экране у кнопки —
+   её клавиша под левой рукой */
+.dkbar { flex: none; display: flex; justify-content: center; align-items: center; gap: 18px; padding: 10px 22px 18px; }
+.dkbar > button { position: relative; display: grid; place-items: center; flex: none; width: 46px; height: 46px; padding: 0; border-radius: 50%; border: 1.5px solid var(--line); background: var(--surface); color: var(--muted); box-shadow: 0 2px 8px rgb(0 0 0 / .1); cursor: pointer; }
+.dkbar > button:hover:not(:disabled) { border-color: var(--mantine-color-text); color: var(--mantine-color-text); }
+.dkbar > button:disabled { opacity: .4; cursor: default; }
+.dkbar > [data-say="free"] { width: 64px; height: 64px; color: var(--st-failed); border-color: var(--st-failed); }
+.dkbar > [data-say="redraw"] { width: 52px; height: 52px; color: var(--st-busy); border-color: var(--st-busy); }
+.dkbar > [data-word] { width: 64px; height: 64px; color: var(--st-idle); border-color: var(--st-idle); }
+.dkbar > [data-say="free"]:hover:not(:disabled) { background: var(--st-failed-weak); color: var(--st-failed); border-color: var(--st-failed); }
+.dkbar > [data-say="redraw"]:hover:not(:disabled) { background: var(--st-busy-weak); color: var(--st-busy); border-color: var(--st-busy); }
+.dkbar > [data-word]:hover:not(:disabled) { background: var(--st-idle-weak); color: var(--st-idle); border-color: var(--st-idle); }
+.dkbar kbd { position: absolute; right: -7px; bottom: -7px; display: grid; place-items: center; min-width: 21px; height: 21px; font: 600 11.5px var(--mantine-font-family-monospace); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--surface); color: var(--mantine-color-text); }
+
+/* телефон: «Документы» — одна колонка. Структура встаёт на весь экран по кнопке, рабочей сессии на экране нет — кому идут
+   слова, видно в шапке разбора. Разбор — колода: полоса плиток одной строкой, карточка во весь экран, её ведут
+   пальцем вбок; слова — круглые кнопки под ней. */
+@media (max-width: 860px) {
+  .tspace, .tspace.notree { grid-template-columns: minmax(0, 1fr); }
+  .tspace > .pane-edge, .tspace > .tchat, .tspace.menu > .tmain { display: none; }
+  .tspace > .pane.list { border-right: 0; }
+  .ttoggle { width: 36px; height: 36px; }
+  .ttoggle.out { top: 2px; left: 6px; }
+  .tphead .tsess { max-width: 46vw; }
+  /* имя и состояние — первой строкой, действия — второй: в одну на телефоне они не помещаются. Теги места не просят */
+  .tphead { flex-wrap: wrap; height: auto; min-height: 40px; padding-block: 5px; row-gap: 6px; }
+  .tphead h2 { max-width: 100%; }
+  .tphead .tclip { flex-basis: 0; }
+  .dkstrip { flex-wrap: nowrap; overflow-x: auto; gap: 7px; padding: 10px 14px; scrollbar-width: none; }
+  .dkstrip::-webkit-scrollbar { display: none; }
+  .dkstrip .etile { width: 20px; height: 20px; border-radius: 6px; }
+  /* колода: карточка во весь экран разбора, за ней край следующей; секция длиннее карточки листается внутри неё */
+  .dkbody { position: relative; padding: 12px 12px 6px; overflow: hidden; touch-action: pan-y; }
+  .dknext { display: block; position: absolute; inset: 22px 24px 0; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+  .dkcard { height: 100%; max-width: none; border-radius: 18px; box-shadow: 0 6px 22px rgb(0 0 0 / .14); will-change: transform; }
+  .dkpage { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--bg); }
+  .dkbar { gap: 10px; padding: 10px 12px 12px; }
+}
+
+/* телефон: место проекта в одну колонку — имя места и число строкой, плитка под ними во всю ширину */
+@media (max-width: 860px) {
+  .thub, .tspace.notree .thub { padding: 14px 14px 36px; }
+  /* строка документа: имя — во всю ширину рядом с плиткой, знаки, вид и дата — строкой под ним */
+  .drow { grid-template-columns: 96px minmax(0, 1fr); gap: 4px 12px; }
+  .drow .vthumb { grid-row: 1 / span 2; width: 96px; height: 60px; }
+  .drow .vframe { transform: scale(.1067); }
+  .drow-b { align-self: end; }
+  .drow .vmeta { grid-column: 2; align-self: start; justify-content: flex-start; max-width: none; }
+  .drow .fwhen { margin-left: auto; min-width: 0; }
+  /* структура убрана: её кнопка стоит в углу поверх шапки места — первая строка шапки уступает ей место */
+  .tspace.notree .thead > :first-child { padding-left: 34px; }
+  .egroup { grid-template-columns: minmax(0, 1fr) auto; }
+  .egroup > .etiles { grid-column: 1 / -1; }
+}

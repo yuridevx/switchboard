@@ -1,0 +1,205 @@
+/* Стили «Флота»: ресурсы и план. */
+/* ===== ресурсы: карточки пулов и видов, строка — имя и полосы; полоса одна у любого вида ===== */
+.cp { display: flex; flex-direction: column; gap: 14px; }
+.cp > .card { gap: 0; }
+.cp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 0 0 8px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.cp-head > b { font-weight: 600; }
+.cp-head:last-child { border-bottom: 0; padding-bottom: 0; }
+.cp-acts { display: inline-flex; align-items: center; gap: 6px; }
+/* вид экрана, новый пул, кнопки экрана */
+.rs-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.rs-top > .cp-acts { margin-left: auto; }
+.rs-new { display: inline-flex; align-items: center; gap: 4px; }
+.rs-new input { width: 130px; height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12.5px; }
+/* заголовок пула: имя, число ресурсов, проекты пула и общий остаток по каждой полосе */
+.rs-count { margin-left: 8px; font-style: normal; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rs-used { margin-left: 12px; font-style: normal; font-weight: 400; font-size: 12px; color: var(--muted); }
+.rs-sum { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 0 auto 0 6px; font-size: 12px; color: var(--muted); }
+.rs-sum i { font-style: normal; }
+.rs-sum-one { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.rs-sum-one > b { font-weight: 700; font-size: 13px; color: var(--mantine-color-text); font-variant-numeric: tabular-nums; }
+.rs-sum-one > b i { margin-left: 1px; font-size: 10.5px; font-weight: 500; color: var(--muted); }
+.rs-blind { font-size: 11px; font-weight: 600; color: var(--st-waiting); }
+/* строка ресурса */
+.rs-res { display: grid; grid-template-columns: 26px 112px minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.rs-res:last-child { border-bottom: 0; }
+.rs-kindicon { justify-content: center; }
+.rs-name { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-weight: 600; }
+.rs-tier { display: inline-flex; align-items: center; flex: none; min-height: 15px; padding: 0 4px; border-radius: 4px; background: var(--surface-2); font-size: 10.5px; font-style: normal; font-weight: 600; color: var(--muted); }
+.rs-bad { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--st-failed); }
+.rs-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 82px; }
+.rs-bars { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+/* полоса: слово, индикатор окна, процент, до сброса, пять часов (у окна Fable — «беречь»), рычаг канала */
+.rs-bar { display: grid; grid-template-columns: 96px minmax(120px, 1fr) 46px 86px 214px auto; align-items: center; gap: 2px 12px; min-height: 26px; }
+.rs-word { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.rs-pct { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.rs-pct i { margin-left: 1px; font-size: 11px; font-style: normal; font-weight: 500; color: var(--muted); }
+.rs-bar.shut .rs-pct { color: var(--st-failed); }
+.rs-when { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rs-when.shut { color: var(--st-failed); font-weight: 600; }
+.rs-five { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rs-five i { font-style: normal; }
+.rs-five.full > i[data-five-left] { color: var(--st-failed); font-weight: 600; }
+/* горячий аккаунт: пять часов идут быстрее времени — новая сессия не сядет до названного часа */
+.rs-hot { display: inline-flex; align-items: center; gap: 2px; color: var(--st-waiting); font-weight: 600; }
+/* метка «беречь Fable» */
+.rs-keep { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.rs-keep:disabled { cursor: default; }
+.rs-keep[aria-checked="true"] { border-color: var(--st-busy); background: color-mix(in srgb, var(--st-busy) 14%, transparent); color: var(--st-busy); font-weight: 600; }
+.rs-keep:focus-visible { outline: 2px solid var(--st-busy); outline-offset: 1px; }
+/* индикатор окна: дорожка — окно на оси времени, заливка — потрачено, отметка — сейчас. Первый канал вида — цветом «занята», второй — «свободна»:
+   один цвет у заливки и у значка рычага */
+.mt { position: relative; display: block; height: 14px; min-width: 0; border-radius: 4px; background-color: var(--surface-2); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--muted) 35%, transparent); }
+/* неделя: семь дней на дорожке */
+.mt.days { background-image: linear-gradient(90deg, transparent calc(100% - 1px), color-mix(in srgb, var(--muted) 35%, transparent) 0); background-size: calc(100% / 7) 100%; }
+.mt-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px 0 0 4px; background: var(--st-idle); }
+.mt[data-ch="fable"] .mt-fill, .mt[data-ch="gemini"] .mt-fill { background: var(--st-busy); }
+.mt.off .mt-fill { opacity: .35; }
+/* красное — только выбранное окно */
+.mt.shut .mt-fill { border-radius: 4px; background: var(--st-failed); }
+/* недобор: потрачено меньше, чем должно быть к этому часу, — это сгорит, если не взять */
+.mt-lag { position: absolute; top: 1px; bottom: 1px; background: color-mix(in srgb, var(--st-waiting) 38%, transparent); }
+/* запас Fable у правого края недели */
+.mt-reserve { position: absolute; right: 0; top: 0; bottom: 0; box-sizing: border-box; border: 1.5px dashed var(--st-busy); border-radius: 0 4px 4px 0; background: color-mix(in srgb, var(--st-busy) 14%, transparent); }
+/* отметка «сейчас»: черта с треугольником сверху */
+.mt-now { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--mantine-color-text); }
+.mt-now::before { content: ""; position: absolute; left: -3px; top: -4px; border: 4px solid transparent; border-top-color: var(--mantine-color-text); border-bottom: 0; }
+.mt.small { display: inline-block; width: 56px; height: 8px; flex: none; }
+.mt.small .mt-now { top: -2px; bottom: -2px; } .mt.small .mt-now::before { display: none; }
+.mt.none { opacity: .5; }
+.chan[data-ch="fable"] .chan-icon, .chan[data-ch="gemini"] .chan-icon, .rs-kindicon[data-ch="gemini"] { color: var(--st-busy); }
+.chan[data-ch="other"] .chan-icon, .chan[data-ch="3p"] .chan-icon, .chan[data-ch="codex"] .chan-icon, .rs-kindicon { color: var(--st-idle); }
+/* рычаг канала: три режима в ряд, «все сюда», число сессий канала */
+.chan { display: grid; grid-template-columns: 16px auto 26px 14px; align-items: center; gap: 2px 4px; }
+.chan-icon { display: inline-flex; }
+.chan-n { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.chan .pull { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.chan .pull:not(:disabled):hover { background: var(--surface-2); color: var(--mantine-color-text); }
+.chan .pull:disabled { opacity: .3; cursor: default; }
+.chan .pull:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
+.uselever { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.uselever button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.uselever button + button { border-left: 1px solid var(--line); }
+.uselever button:disabled { cursor: default; }
+/* рычаг, который не повернуть (смотрит не админ): виден только стоящий режим */
+.uselever button:disabled:not([aria-checked="true"]) > svg { opacity: .3; }
+.uselever button:not([aria-checked="true"]):not(:disabled):hover { background: var(--surface-2); color: var(--mantine-color-text); }
+.uselever button:focus-visible { outline: 2px solid var(--st-busy); outline-offset: -2px; }
+.uselever button[aria-checked="true"] { background: var(--surface-2); color: var(--mantine-color-text); }
+.uselever .use-off[aria-checked="true"] { background: var(--mantine-color-text); color: var(--mantine-color-body); }
+.uselever .use-first[aria-checked="true"] { background: var(--st-waiting); color: #fff; }
+.uselever.order button { width: auto; padding: 0 10px; font-size: 12.5px; white-space: nowrap; }
+/* проекты: строка на проект; плашка «Все» и плашка на пул; тёмная — дано проекту; справа — сколько сессий проекта идёт сейчас */
+.cp-routes { display: flex; flex-direction: column; }
+.cp-route { display: grid; grid-template-columns: 130px minmax(0, 1fr) 28px; align-items: start; gap: 4px 12px; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+.cp-route:last-child { border-bottom: 0; }
+.cp-proj { padding-top: 3px; font-size: 13px; font-weight: 600; }
+.cp-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.cp-live { padding-top: 3px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; color: var(--muted); }
+.pchip { height: 22px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--surface-2); color: var(--muted); font-size: 12px; cursor: pointer; }
+.pchip[aria-checked="true"] { background: var(--mantine-color-text); color: var(--mantine-color-body); font-weight: 600; }
+.pchip:not(:disabled):hover { box-shadow: inset 0 0 0 1.5px var(--muted); }
+.pchip:focus-visible { outline: 2px solid var(--st-busy); outline-offset: 1px; }
+.pchip.all { box-shadow: inset 0 0 0 1px var(--line); }
+@media (max-width: 860px) {
+  .rs-res { grid-template-columns: 26px minmax(0, 1fr) auto; }
+  .rs-res .rs-bars, .rs-res .rs-bad { grid-column: 1 / -1; grid-row: 2; }
+  .rs-bar { grid-template-columns: 58px minmax(0, 1fr) 46px 64px; }
+  .rs-bar .rs-five, .rs-bar .chan { grid-column: 2 / -1; }
+  .rs-bar .rs-five[data-five="none"] { display: none; }
+  .rs-bar .chan { justify-self: start; width: max-content; }
+  .rs-word { white-space: normal; font-size: 11px; line-height: 1.15; }
+  .rs-sum { order: 3; width: 100%; margin: 0; }
+  .cp-route { grid-template-columns: minmax(0, 1fr) 28px; } .cp-route .cp-chips { grid-column: 1 / -1; grid-row: 2; }
+}
+/* ===== план: одна карточка — листание и масштаб, календарь, пояснение ===== */
+.planpage { gap: 0; }
+.cal-nav { display: inline-flex; align-items: center; gap: 8px; }
+.cal-nav > b { min-width: 132px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* календарь: столбец — день, строка — ресурс; в строке — его полосы одна под другой */
+.cal { display: flex; flex-direction: column; }
+/* колонка имени — по самому длинному сроку («продление 18 дек.») и подписям двух каналов: имени остаётся около тринадцати знаков */
+.cal-row { display: grid; grid-template-columns: 320px minmax(0, 1fr); align-items: stretch; gap: 0 10px; border-bottom: 1px solid var(--line); }
+/* шапка дней прилипает к верху прокрутки: при длинном списке ресурсов дни остаются на виду */
+.cal-row.head { position: sticky; top: 0; z-index: 6; background: var(--surface); }
+.cal-row:not(.head):hover .cal-who b, .cal-row.sel .cal-who b { color: var(--st-busy); }
+.cal-name { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 8px; min-width: 0; padding-left: 6px; font-size: 13px; }
+.cal-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* место уступает имя: оно сокращается многоточием, срок рядом не режется никогда */
+.cal-who b { flex: 0 1 auto; font-weight: 600; }
+.cal-who .rs-kindicon { flex: none; display: inline-flex; }
+/* подписи полос — против своих лент */
+.cal-words { display: flex; flex-direction: column; gap: 5px; padding: 4px 0; font-size: 11px; line-height: 16px; color: var(--muted); text-align: right; white-space: nowrap; }
+.cal-words i { font-style: normal; }
+.cal-lane { position: relative; display: block; }
+.cal-row.head .cal-lane { height: 52px; }
+.cal-day { position: absolute; top: 14px; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; border-left: 1px solid var(--line); font-size: 11px; font-style: normal; line-height: 1.25; color: var(--muted); }
+.cal-day b { font-size: 13px; font-weight: 600; color: var(--mantine-color-text); }
+.cal-day.rest, .cal-cell.rest { background-color: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+.cal-day.today b { color: var(--st-busy); }
+.cal-day.over { background: var(--surface-2); }
+.cal-cell { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
+/* неделя: полдень — тонкой чертой посреди дня */
+.cal.week .cal-cell { background-image: linear-gradient(90deg, transparent calc(50% - .5px), color-mix(in srgb, var(--line) 60%, transparent) calc(50% - .5px), color-mix(in srgb, var(--line) 60%, transparent) calc(50% + .5px), transparent calc(50% + .5px)); }
+.cal-nowword { position: absolute; top: 0; z-index: 4; padding: 0 5px; border-radius: 4px; background: var(--st-busy); color: #fff; font-size: 10.5px; font-style: normal; line-height: 14px; white-space: nowrap; transform: translateX(-50%); }
+/* начало суток: подпись не уходит за левый край */
+.cal-nowword.edge { transform: none; margin-left: -1px; }
+/* подпись наведения: что это, от — до, длина интервала; рядом с указателем, поверх всего; у правого края встаёт слева от него */
+.cal-tip { position: fixed; z-index: 400; margin: 0 0 0 12px; padding: 4px 8px; border-radius: 5px; background: var(--mantine-color-text); color: var(--mantine-color-body); font-size: 11.5px; font-style: normal; line-height: 17px; white-space: pre; font-variant-numeric: tabular-nums; pointer-events: none; transform: translateY(calc(-100% - 10px)); }
+.cal-tip.left { margin-left: -12px; transform: translate(-100%, calc(-100% - 10px)); }
+/* лента полосы: блок — окно между сбросами, в нём индикатор окна на всей длине окна; стык двух окон — сброс. Идущее окно — в тёмной рамке */
+.gl-win { position: absolute; height: 16px; box-sizing: border-box; overflow: hidden; z-index: 1; border: 1px solid color-mix(in srgb, var(--muted) 70%, transparent); border-radius: 4px; background: var(--surface); font-style: normal; cursor: pointer; }
+.gl-win.cut-l { border-left-color: transparent; border-radius: 0 4px 4px 0; -webkit-mask-image: linear-gradient(90deg, transparent, #000 10px); mask-image: linear-gradient(90deg, transparent, #000 10px); }
+.gl-win.cut-r { border-right-color: transparent; border-radius: 4px 0 0 4px; -webkit-mask-image: linear-gradient(270deg, transparent, #000 10px); mask-image: linear-gradient(270deg, transparent, #000 10px); }
+.gl-meter { position: absolute; top: 0; bottom: 0; }
+.gl-win .mt { height: 100%; border-radius: 0; box-shadow: none; background-color: transparent; }
+.gl-win .mt-fill, .gl-win .mt.shut .mt-fill, .gl-win .mt-reserve { border-radius: 0; }
+.gl-win:not(.live) .mt { background-color: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.gl-win em { position: absolute; left: 3px; top: 1px; z-index: 2; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--surface) 82%, transparent); color: var(--mantine-color-text); font-size: 10.5px; font-style: normal; line-height: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gl-win.wait em { color: var(--st-failed); font-weight: 600; }
+.gl-win.five { border-color: var(--tier-5x); } .gl-win.five .mt, .cal-legend .gl-win.five { background-color: color-mix(in srgb, var(--tier-5x) 26%, transparent); }
+.gl-win.live { z-index: 4; border-color: var(--mantine-color-text); }
+.gl-win:hover, .gl-win:focus-visible { z-index: 5; outline: 2px solid var(--st-busy); outline-offset: 0; }
+.gl-win.sel { z-index: 5; outline: 2.5px solid var(--mantine-color-text); outline-offset: 0; }
+.cal-now { position: absolute; top: 0; bottom: 0; z-index: 3; width: 2px; margin-left: -1px; background: var(--st-busy); pointer-events: none; }
+.cal-cross { position: absolute; top: 0; bottom: 0; z-index: 3; width: 1px; background: var(--mantine-color-text); opacity: .55; pointer-events: none; }
+/* оплата: до какого числа оплачено, кенсел, платёж, день продления */
+.cal-paid { flex: none; margin-left: auto; padding: 1px 6px; border-radius: 4px; font-size: 11.5px; font-style: normal; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; cursor: pointer; }
+.cal-paid:hover, .cal-paid.sel { background: var(--surface-2); color: var(--mantine-color-text); }
+.cal-paid.none, .cal-paid.out { color: var(--st-failed); font-weight: 600; }
+.cal-row.bad .cal-who b { color: var(--st-failed); }
+.gl-mark { position: absolute; top: 2px; bottom: 2px; z-index: 5; width: 0; border-left: 2px solid var(--st-failed); font-style: normal; cursor: pointer; }
+.gl-mark b { position: absolute; top: -2px; left: -1px; transform: translateX(-50%); min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; font-variant-numeric: tabular-nums; background: var(--st-failed); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.gl-mark.pay { border-left-color: var(--st-idle); } .gl-mark.pay b { background: var(--st-idle); }
+.gl-mark.bill { border-left-color: var(--muted); } .gl-mark.bill b { background: var(--muted); }
+.gl-mark.t5x { border-left-color: var(--tier-5x); } .gl-mark.t5x b { background: var(--tier-5x); }
+.gl-mark.t10x { border-left-color: var(--st-idle); } .gl-mark.t10x b { background: var(--st-idle); }
+.gl-mark.step b { color: var(--mantine-color-body); }
+.gl-mark.step.late b { outline: 2px solid var(--st-waiting); }
+.gl-mark.sel b, .gl-mark:hover b { outline: 2px solid var(--mantine-color-text); }
+/* пояснение под календарём: о нажатом блоке, иначе — легенда */
+.cal-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-height: 30px; padding: 4px 6px; font-size: 13px; }
+.cal-info > b { font-weight: 600; } .cal-info-when { color: var(--muted); font-variant-numeric: tabular-nums; }
+.cal-info .mantine-TextInput-root { width: 190px; }
+.cal-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-size: 12px; color: var(--muted); }
+.cal-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.cal-legend .gl-win { position: relative; display: inline-block; width: 30px; height: 12px; cursor: default; }
+.cal-legend .gl-mark { position: relative; top: 0; display: inline-block; width: 16px; height: 16px; border: 0; cursor: default; } .cal-legend .gl-mark { width: auto; } .cal-legend .gl-mark b { position: static; display: block; transform: none; }
+@media (max-width: 860px) {
+  /* телефон: имя и срок — строкой над лентами ресурса, во всю ширину; колонки имени слева нет */
+  .cal-row { grid-template-columns: minmax(0, 1fr); }
+  .cal-row.head > span:first-child { display: none; }
+  .cal-name { grid-template-columns: minmax(0, 1fr); padding: 5px 2px 0; }
+  .cal-who { gap: 6px; }
+  .cal-words { display: none; }
+  .cal-day { font-size: 10px; overflow: visible; } .cal-day b { font-size: 12px; }
+  .cal.month .cal-day { font-size: 0; } .cal.month .cal-day b { font-size: 0; } .cal.month .cal-day.wk b, .cal.month .cal-day.today b { font-size: 11px; }
+  .planpage .cp-head { row-gap: 8px; }
+}
+.line.move { gap: 10px; font-size: 13px; padding: 4px 0; }
+.move-at { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.move-kind { flex: none; display: inline-flex; color: var(--muted); }
+.move-kind.full, .move-kind.closed { color: var(--st-waiting); }
+.move-kind.use { color: var(--mantine-color-text); }
+.move-kind.token { color: var(--st-failed); }
+.move-m { flex: none; font-size: 11.5px; }
