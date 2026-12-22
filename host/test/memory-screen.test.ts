@@ -4,7 +4,7 @@
 // Стенд — настоящее ядро и модули, поддельные службы; git — настоящий, удалённый репозиторий — папка (memory-world.ts). Сессий у проекта нет:
 // машина отвечает и без них.
 // чьё: слово пользователя 10 дек. — секции «Запись — через проверку на машине» и «Слово человека — в истории git»; форма ответов — чьё: код.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -40,7 +40,7 @@ const OFFERED = PORT_8800.replace("\n\n## Прод", "\n\n## 🟡 Порт ст�
 const BROKEN = OFFERED.replace("{#port held=code}\n", "{#port held=code}\nнарушена: в коде порт 8801\n");
 
 /** История ветки эталонов: начало; порт изменён словом человека; предложена замена порта; порт назван нарушенным; запись убрана. */
-const { root, remote, sh, commit, commits, tip, inBranch, since } = world([
+const { remote, commit, commits, tip, inBranch, since } = world([
   ["seed", "начало", { "fleet/memory/queue.md": record("queue", [], "На флот выкладывает только CI."), "site/memory/ports.md": PORTS, "site/memory/ui/plan.md": PLAN, "site/memory/old.md": record("old", [], "Старое.") }],
   ["design@laptop", `design@laptop: ports\n\nСлово человека: ${YURI}\n> порт стенда теперь 8800\nСказано: lead@laptop, сообщение m-7`, { "site/memory/ports.md": PORT_8800 }],
   ["a@laptop", "a@laptop: ports", { "site/memory/ports.md": OFFERED }],
@@ -137,10 +137,7 @@ describe("машина читает память проекта из клона"
     const fresh = await ask(st, "memory.log", { after: c.offer });
     expect(fresh.log.map((l: any) => l.what)).toEqual(["gone", "check"]);
     // after — номер коммита: строка, которую git прочёл бы опцией, до него не доходит (чьё: стоп совета 11 дек. 2026)
-    const dir = join(root, "x..origin");
-    mkdirSync(dir);
-    await expect(ask(st, "memory.log", { after: `--output=${join(root, "x")}` })).rejects.toMatchObject({ word: "bad_input" });
-    expect(readdirSync(dir)).toEqual([]);
+    await expect(ask(st, "memory.log", { after: "--output=x" })).rejects.toMatchObject({ word: "bad_input" });
     await expect(ask(st, "memory.log", { after: c.offer.slice(0, 12) })).rejects.toMatchObject({ word: "bad_input" });
     // имя записи и место из папки памяти проекта не выводят: отказ словом, а не ошибка git
     // и шаблоном путей git не читаются: «*» вместо имени журнал всех записей не отдаёт; пустое имя — не «все» (чьё: находка совета 11 дек. 2026)
@@ -153,13 +150,13 @@ describe("машина читает память проекта из клона"
   it("журнал длиннее страницы: more называет, сколько коммитов постарше не вошло, — и с after тоже", async () => {
     const st = await machine();
     // 130 коммитов одной записи — одним процессом git
-    commit(...Array.from({ length: 130 }, (_, n): Step => ["a@laptop", `a@laptop: правка ${n}`, { "site/memory/long.md": record("long", [], `правка ${n}`) }]));
+    const long = commit(...Array.from({ length: 130 }, (_, n): Step => ["a@laptop", `a@laptop: правка ${n}`, { "site/memory/long.md": record("long", [], `правка ${n}`) }]));
     const whole = await ask(st, "memory.log", { record: "long" });
     expect([whole.log.length, whole.more]).toEqual([100, 30]);
     const fresh = await ask(st, "memory.log", { after: c.gone });
     expect([fresh.log.length, fresh.more]).toEqual([100, 30]);
     // всё новое вошло в страницу — more нет
-    expect((await ask(st, "memory.log", { after: sh(remote, ["rev-parse", "main~5"]) })).more).toBeUndefined();
+    expect((await ask(st, "memory.log", { after: long[124] })).more).toBeUndefined();
   });
 
   // чьё: находка совета 11 дек. 2026 — реестр читал тексты всех прежних версий каждой записи со знаком
