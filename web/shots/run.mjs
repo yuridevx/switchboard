@@ -7,7 +7,7 @@ import { build, preview } from "vite";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const web = path.join(here, "..");
-const out = path.join(web, "..", "docs", "ux", "shots");
+const out = path.join(here, "out");
 const only = process.argv[2] ?? "";
 fs.mkdirSync(out, { recursive: true });
 
