@@ -22,6 +22,7 @@ const SCHEMA = [
     since INTEGER NOT NULL, moved INTEGER NOT NULL, rev TEXT NOT NULL, key TEXT, count INTEGER NOT NULL DEFAULT 1)`,
   "CREATE INDEX IF NOT EXISTS tickets_board ON tickets (state, board)",
   "CREATE INDEX IF NOT EXISTS tickets_key ON tickets (key) WHERE key IS NOT NULL",
+  // sys — чья строка и о чём (LINE): 0 — слова роли или человека, иначе строка службы
   "CREATE TABLE IF NOT EXISTS lines (n INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, text TEXT NOT NULL, sys INTEGER NOT NULL)",
   // ключ машинного поста → его последний тикет: слияние переводит ключ на тикет, с которым слили. Ключа здесь нет — его держит колонка
   // tickets.key последнего тикета с ним: так живут ключи, заведённые до этой таблицы
@@ -49,9 +50,9 @@ export const db = (env: Env, fleet: string, project: string) => records(env, fle
 /** Мастерская проекта на паузе: никого не будят, такты, проходы чисел и проверок не идут. */
 export const paused = async (d: Db): Promise<boolean> => !!(await d.first("SELECT one FROM paused"));
 
-/** Записи проекта и мир вокруг на одно действие. */
-export type Place = { env: Env; w: Outside; fleet: string; project: string; d: Db; trace: string };
-export const placeOf = (env: Env, w: Outside, fleet: string, project: string, trace = newId("t")): Place => ({ env, w, fleet, project, d: db(env, fleet, project), trace });
+/** Записи проекта и мир вокруг на одно действие. after — что идёт следом за записью: у запроса — после ответа, у срока и события — сразу. */
+export type Place = { env: Env; w: Outside; fleet: string; project: string; d: Db; trace: string; after: (work: Promise<unknown>) => unknown };
+export const placeOf = (env: Env, w: Outside, fleet: string, project: string, trace = newId("t"), after: Place["after"] = (work) => work): Place => ({ env, w, fleet, project, d: db(env, fleet, project), trace, after });
 /** Применённая мастерская проекта на одно действие: картина флота и каталоги моделей провайдеров спрашиваются раз. */
 export type Shop = Place & { def: WorkshopDef; sessions: () => Promise<SessionRow[]>; models: Map<string, Promise<Model[]>> };
 export function shopOf(p: Place, def: WorkshopDef, have?: SessionRow[]): Shop {
@@ -140,7 +141,7 @@ export const cut = (text: string, max = SAID) => (text.length > max ? `${text.sl
  *  находит постоянный номер. Из двух одновременных сверок проходит одна: правка идёт по метке тикета. */
 export async function crew(p: Place): Promise<SessionRow[]> {
   const sessions = await sessionsOf(p.w, p.fleet);
-  const gone = (await p.d.all<Omit<Gone, "text">>("SELECT n, board, holder, rev, urgent FROM tickets WHERE state = 'taken'")).flatMap((t): Gone[] => {
+  const gone = (await p.d.all<Omit<Gone, "text">>("SELECT n, board, state, holder, rev, urgent FROM tickets WHERE state = 'taken'")).flatMap((t): Gone[] => {
     if (!Serial.safeParse(t.holder).success) return [];
     const row = sessions.find((s) => s.serial === t.holder);
     return row && row.state !== "failed" ? [] : [{ ...t, text: row ? `держатель ушёл: сессия ${row.callsign} упала` : "держатель ушёл: сессия убрана" }];
@@ -149,23 +150,39 @@ export async function crew(p: Place): Promise<SessionRow[]> {
   return sessions;
 }
 
-/** Держатель ушёл: его тикеты снова свободны, в каждом строка службы text. Из двух одновременных освобождений проходит одно — правка идёт
- *  по метке тикета, строка ложится только с ней. */
-export type Gone = Pick<Stored, "n" | "board" | "holder" | "rev" | "urgent"> & { text: string };
-/** Срочность тикета в строке истории флота: событие срочного тикета несёт urgent — так «срочные свободные» читаются из истории. */
-export const hot = (t: { urgent?: number | boolean | null }) => (t.urgent ? { urgent: true } : {});
+/** Держатель ушёл: его тикеты снова свободны, в каждом строка службы text. */
+export type Gone = Pick<Stored, "n" | "board" | "state" | "holder" | "rev" | "urgent"> & { text: string };
 export async function release(p: Place, gone: Gone[]): Promise<void> {
-  if (!gone.length) return;
-  const now = Date.now(), next = gone.map(() => newId("w"));
-  const done = await p.d.batch(gone.flatMap((t, i): Op[] => [
-    ["UPDATE tickets SET state = 'free', holder = NULL, moved = ?, rev = ? WHERE n = ? AND rev = ? RETURNING n", now, next[i]!, t.n, t.rev],
-    ["INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, 1 WHERE (SELECT rev FROM tickets WHERE n = ?) = ?", t.n, now, WORKSHOP, t.text, t.n, next[i]!],
-  ]));
-  const freed = gone.filter((_, i) => done[i * 2]!.length);
-  for (const t of freed) await history(p, { msg: "ticket", kind: "gone", who: WORKSHOP, text: t.text, data: { ticket: idOf(p.project, t.n), board: t.board, state: "free", by: WORKSHOP, was: t.holder, ...hot(t) } });
-  if (freed.length) await said(p);
+  for (const t of gone) await edit(p, t, { kind: "gone", by: WORKSHOP, set: { state: "free", holder: null }, lines: [{ text: t.text, sys: LINE.service }], data: { was: t.holder } });
 }
 
+/** Вид строки хронологии: слова роли или человека; строка службы; взятие — голое и с пояснением; повтор события по ключу. */
+export const LINE = { words: 0, service: 1, took: 2, tookWhy: 3, again: 4 } as const;
+export type Line = { text: string; sys: number; by?: string };
+/** Правка тикета: что меняется, строки хронологии, записи той же пачкой (also — с условием «правка прошла») и условие на другой тикет
+ *  (guard). kind, text, data — её строка в истории флота; text не назван — слова её строк. */
+export type Edit = { kind: string; by: string; set?: Partial<Omit<Stored, "n" | "rev" | "moved">>; lines?: Line[]; also?: (passed: Op) => Op[]; guard?: Op; text?: string; data?: Record<string, unknown> };
+/** Записать правку прочитанного тикета — одна пачка, всё или ничего: проходит, только если тикет не менялся с чтения, — из двух
+ *  одновременных проходит одна. Прошла — страницам «изменилось», в историю флота строка. Ответ — прошла ли. */
+export async function edit(p: Place, t: Pick<Stored, "n" | "board" | "state" | "holder" | "rev" | "urgent">, e: Edit): Promise<boolean> {
+  const now = Date.now(), rev = newId("w"), set = { ...e.set, moved: now, rev }, lines = e.lines ?? [], guard = e.guard ?? [""];
+  const passed: Op = ["(SELECT rev FROM tickets WHERE n = ?) = ?", t.n, rev];
+  const [done] = await p.d.batch([
+    [`UPDATE tickets SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")} WHERE n = ? AND rev = ?${guard[0]} RETURNING n`, ...Object.values(set), t.n, t.rev, ...guard.slice(1)],
+    ...(e.also?.(passed) ?? []),
+    ...lines.map((l): Op => [`INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, ? WHERE ${passed[0]}`, t.n, now, l.by ?? e.by, l.text, l.sys, ...passed.slice(1)]),
+  ]);
+  if (!done!.length) return false;
+  const is = { ...t, ...e.set };
+  await p.after(said(p).then(() => history(p, {
+    msg: "ticket", kind: e.kind, who: e.by, text: e.text ?? lines.map((l) => l.text).join("\n"),
+    data: { ticket: idOf(p.project, t.n), board: is.board, state: is.state, by: e.by, ...(is.holder ? { holder: is.holder } : {}), ...(is.outcome ? { outcome: is.outcome } : {}), ...(is.fact ? { fact: is.fact } : {}), ...hot(is), ...e.data },
+  })));
+  return true;
+}
+
+/** Срочность тикета в строке истории флота: событие срочного тикета несёт urgent — так «срочные свободные» читаются из истории. */
+export const hot = (t: { urgent?: number | boolean | null }) => (t.urgent ? { urgent: true } : {});
 /** Стопка тикета в событии истории: waits — сколько у открытого тикета открытых ожиданий после события, тем же правилом, что доска
  *  и панель (waiting). По нему меры отличают «ждёт» от «можно брать»; ничего не ждёт или закрыт — поля нет. */
 async function pile({ env, fleet, project, d }: Place, data: Record<string, unknown>): Promise<{ waits?: number }> {
@@ -181,10 +198,8 @@ export const history = (p: Place, l: { msg: string; kind: string; who: string; t
     .then((more) => historyLine(p.env, p.w.fetch, p.fleet, { file: NAME, msg: l.msg, kind: l.kind, machine: machineOf(l.who) ?? "", session: kindOf(l.who) === "session" ? l.who : "", text: l.text.slice(0, 500), data: { project: p.project, ...l.data, ...more } }))
     .catch((e: unknown) => p.w.log.warn("строка истории мастерской не записалась", { module: NAME, fleet: p.fleet, ...errFields(e) }));
 
-/** Строка системы о взятии тикета: по ней сводка отличает строки нынешней свободы тикета от прежних. */
-export const TOOK = "взял";
-/** Строка службы «взял» в хронологии — условием запроса: взятие с пояснением пишет «взял — …». */
-export const tookLine = (col: string) => `(${col} = '${TOOK}' OR ${col} LIKE '${TOOK} — %')`;
+/** Строка о взятии тикета — условием запроса: по ней сводка отличает строки нынешней свободы тикета от прежних. */
+export const tookLine = (sys: string) => `${sys} IN (${LINE.took}, ${LINE.tookWhy})`;
 
 /** Чего ждёт каждый из взятых тикетов: его открытые ссылки — запрос на слияние без исхода, ссылка-ожидание (wait:метка), событие с которой
  *  ещё не пришло, открытый тикет и число книги: тикет числа закрывает книга, когда число в цели, — пока он открыт, он ждёт её снимка. Одно правило и такту
