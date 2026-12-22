@@ -4,8 +4,8 @@
 // (закреплённое «Внешнее — после проверки»). Версию кладёт машина так же, как в жизни: файл — в хранилище флота, запись — doc.store.
 import { describe, expect, it } from "vitest";
 import type { LogEntry, Part, Reply, SessionRow } from "@sb/protocol";
-import { appliedFleet } from "../../test/factory.ts";
 import type { Stand } from "../../test/stand.ts";
+import { appliedShop } from "../../test/workshop.ts";
 import { store } from "./files/contract.ts";
 
 const CH = { CH_URL: "https://ch.test:8443/", CH_USER: "sb", CH_PASSWORD: "pw" };
@@ -20,9 +20,9 @@ const ROWS = [
 ];
 
 const session = (callsign: string, project: string): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0]!, cwd: "~", project }, by: YURI, since: 1 });
-/** Флот с уставом проекта «site» и историей: подделка ClickHouse отвечает на запрос «сообщение по номеру» отбором по его параметрам. */
+/** Флот с определением проекта «site» и историей: подделка ClickHouse отвечает на запрос «сообщение по номеру» отбором по его параметрам. */
 async function fleet(): Promise<Stand> {
-  const { s } = await appliedFleet({ project: "site", posts: {}, on: [], kinds: [{ name: "design", title: "Дизайны", one: "дизайн" }], places: [{ path: "fight", title: "Бой" }], tags: [] }, CH);
+  const { s } = await appliedShop({ kinds: [{ name: "design", title: "Дизайны", one: "дизайн" }], places: [{ path: "fight", title: "Бой" }], tags: [] }, { env: CH });
   s.state.sessions = [session(CS, "site"), session(LEAD, "site"), session(FAR, "game")];
   const rest = s.state.net!;
   s.state.net = (url, init) => {

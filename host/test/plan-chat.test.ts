@@ -126,6 +126,23 @@ describe("план v2: вопросы и разрешения", () => {
     expect(await d).toMatchObject({ behavior: "deny" });
   });
 
+  // чьё: факт 22 дек. (тикет pmx6r0757-w515) — кнопка «main» первого вопроса уходила ответом и на второй
+  it("два вопроса разом: зов — без кнопок; слово и список — отказ bad_input и человеку, и сессии-родителю, вопрос открыт; {answers} на каждый — принят", async () => {
+    st = await stand({ modules: [chat()] });
+    const input = { questions: [{ question: "Какую ветку?", options: [{ label: "main" }, { label: "release" }] }, { question: "Удалить базу?", options: [{ label: "да" }, { label: "нет" }] }] };
+    const { asked } = await ask("site", "AskUserQuestion", input, "q-2");
+    const call = await until(() => st!.services.of("reach.send")[0], "зов человека");
+    expect(call).toMatchObject({ ask: "q-2", text: "Какую ветку?" });
+    expect(call.options ?? []).toEqual([]);
+    const say = (answer: unknown, from = PULT) => st!.request("answer", { to: CS, ask: "q-2", answer }, from);
+    for (const [answer, from] of [["main", PULT], [["main"], PULT], ["main", "lead@laptop"]] as const)
+      expect(await say(answer, from)).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("вопросов 2: нужен ответ на каждый") });
+    expect(row(CS).ask).toMatchObject({ id: "q-2" });
+    const answers = { "Какую ветку?": "main", "Удалить базу?": "нет" };
+    expect((await say({ answers })).ok).toBe(true);
+    expect(await asked).toEqual({ behavior: "allow", updatedInput: { ...input, answers } });
+  });
+
   // чьё: код — одобрить план и дальше не спрашивать о правках
   it("план ExitPlanMode: в строке вопрос вида plan с текстом плана; «разрешать всегда» — режим acceptEdits", async () => {
     st = await stand({ modules: [chat()] });

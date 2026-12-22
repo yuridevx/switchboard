@@ -1,7 +1,6 @@
 // Эталоны службы сайтов (дизайн «Сайты флота», слово пользователя 27 нояб.): номер эталона — номер в дизайне.
 import { describe, expect, it, vi } from "vitest";
-import { type SessionRow, type Ticket } from "@sb/protocol";
-import { appliedFleet } from "../../test/factory.ts";
+import { type Frame, ok, type SessionRow } from "@sb/protocol";
 import { type Stand, stand } from "../../test/stand.ts";
 import { placePage } from "./sites/contract.ts";
 import { KIT_LINE } from "./sites/sites.ts";
@@ -20,7 +19,7 @@ const FILES = [{ path: "index.html", hash: A, size: 14 }, { path: "site.css", ha
 async function fleet(): Promise<Stand> {
   const s = stand();
   s.state.sessions = [session(CS, "site"), session("loner@laptop")];
-  s.state.projects = [{ id: "site", name: "Сайт", members: ["~yuri@example.com", "~anya@example.com"], system: "factory" }];
+  s.state.projects = [{ id: "site", name: "Сайт", members: ["~yuri@example.com", "~anya@example.com"], system: "workshop" }];
   await stored(s, A, "<h1>Отчёт</h1>");
   await stored(s, B, "h1 { color: teal }");
   await stored(s, C, "console.log(1)");
@@ -31,6 +30,13 @@ const put = async (s: Stand, fields: Record<string, unknown> = {}) => (await s.a
 /** Запрос страницы к своему сайту. */
 const page = (s: Stand, url: string, path: string, body?: unknown) => s.http(new URL(path, url).href, body === undefined ? undefined : { method: "POST", body: JSON.stringify(body) });
 const sql = async (s: Stand, url: string, q: string, ...params: unknown[]) => (await (await page(s, url, "/_sb/db", { sql: q, params })).json()) as { rows?: Record<string, unknown>[]; error?: string; why?: string };
+
+/** Сообщения службы сайтов сессиям; сессия принимает каждое и называет его номер: m-1, m-2, … */
+const mail = (s: Stand) => {
+  const got: (Frame & { to: string; text: string })[] = [];
+  s.state.answer = (f) => (f.type === "message" ? (got.push(f as never), ok(f.id!, { uuid: `m-${got.length}` })) : f.id ? ok(f.id, {}) : null);
+  return got;
+};
 
 describe("сайты: адрес", () => {
   it("эталон 1 · новое имя: адрес с секретом; файлы уходят байт в байт, в HTML — одна строка панели", async () => {
@@ -264,31 +270,31 @@ describe("сайты: база и панель", () => {
     await none.text();
   });
 
-  it("эталон 8 · отправить: 3 черновика — один тикет с 3 пунктами исполнителю из выкладки, строки помечены его номером; черновиков нет — тикета нет", async () => {
-    const s = await fleet();
+  it("эталон 8 · отправить: 3 черновика — одно сообщение с 3 пунктами сессии, которая выложила сайт, строки помечены его номером; черновиков нет — сообщения нет", async () => {
+    const s = await fleet(), got = mail(s);
     const { url } = (await put(s, { commit: "a1b2c3d" })).result!;
     const add = (block: string, label: string, text: string, quote: string | null = null) => sql(s, url, "INSERT INTO sb_comments (page, block, el, label, quote, text, at) VALUES ('index.html', ?, '0/1', ?, ?, ?, 1)", block, label, quote, text);
     await add("queue", "Срочный тикет", "А если срочных два — кто первый?", "срочный встаёт впереди старших");
     await add("etalons", "8 · Отправить", "Нет эталона на пустую очередь.");
     await add("", "Шаг 3", "Шаг 3 раньше шага 2.");
     const sent = (await (await page(s, url, "/_sb/submit", {})).json()) as { ticket: string; comments: number };
-    expect(sent).toEqual({ ticket: "site-1", comments: 3 });
-    const t = ((await s.ask("ticket.list", { ticket: "site-1" })).result as { tickets: Ticket[] }).tickets[0]!;
+    expect(sent).toEqual({ ticket: "m-1", comments: 3 });
     // исполнитель не назван — сессия, которая выложила сайт; автор — служба сайтов
-    expect(t).toMatchObject({ id: "site-1", title: "Комментарии к сайту inbox · 3", to: CS, by: ".sites" });
-    expect(t.text).toBe(
-      `${url} · коммит a1b2c3d\n\n` +
+    expect(got).toMatchObject([{ to: CS, from: ".sites" }]);
+    expect(got[0]!.text).toBe(
+      "Комментарии к сайту inbox · 3\n" +
+        `${url} · коммит a1b2c3d\n\n` +
         "1. Блок «queue» · элемент «Срочный тикет»\n   > срочный встаёт впереди старших\n   А если срочных два — кто первый?\n\n" +
         "2. Блок «etalons» · элемент «8 · Отправить»\n   Нет эталона на пустую очередь.\n\n" +
         "3. Блок «страница» · элемент «Шаг 3»\n   Шаг 3 раньше шага 2.",
     );
-    expect(await sql(s, url, "SELECT DISTINCT ticket FROM sb_comments")).toEqual({ rows: [{ ticket: "site-1" }] });
+    expect(await sql(s, url, "SELECT DISTINCT ticket FROM sb_comments")).toEqual({ rows: [{ ticket: "m-1" }] });
     // второй раз отправлять нечего
     expect(await (await page(s, url, "/_sb/submit", {})).json()).toEqual({ ticket: null, comments: 0 });
-    expect(((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets).toHaveLength(1);
+    expect(got).toHaveLength(1);
   });
 
-  it("отправить: сайт сессии без проекта и сайт с выключенными комментариями тикета не заводят — черновики остаются", async () => {
+  it("отправить: сайт сессии без проекта и сайт с выключенными комментариями никому не пишут — черновики остаются", async () => {
     const s = await fleet();
     const lone = (await put(s, { name: "lone", callsign: "loner@laptop" })).result!.url;
     await sql(s, lone, "INSERT INTO sb_comments (page, block, el, label, text, at) VALUES ('index.html', 'a', '', 'x', 'y', 1)");
@@ -302,8 +308,8 @@ describe("сайты: база и панель", () => {
   });
 
   // эталон 11 — чьё: слово пользователя 29 нояб. («в одной сессии редактирования может быть много комментов на разных страницах»)
-  it("эталон 11 · у сайта много страниц: комментарий и метка помнят свою страницу; тикет называет страницу каждого пункта", async () => {
-    const s = await fleet();
+  it("эталон 11 · у сайта много страниц: комментарий и метка помнят свою страницу; сообщение называет страницу каждого пункта", async () => {
+    const s = await fleet(), got = mail(s);
     const { url } = (await put(s)).result!;
     const add = (at: string, block: string, text: string) => sql(s, url, "INSERT INTO sb_comments (page, block, el, label, quote, text, at) VALUES (?, ?, '0/1', 'Шаг', NULL, ?, 1)", at, block, text);
     await add("index.html", "order", "На главной шаг лишний.");
@@ -316,14 +322,14 @@ describe("сайты: база и панель", () => {
     // та же страница и тот же блок второй раз — отказ базы: метка одна
     expect((await sql(s, url, "INSERT INTO sb_marks (page, block, seen) VALUES ('index.html', 'order', '[]')")).error).toBe("bad_sql");
     await page(s, url, "/_sb/submit", {});
-    const t = ((await s.ask("ticket.list", { ticket: "site-1" })).result as { tickets: Ticket[] }).tickets[0]!;
-    expect(t.text).toContain("1. Страница index.html · Блок «order» · элемент «Шаг»\n   На главной шаг лишний.");
-    expect(t.text).toContain("2. Страница pages/flow.html · Блок «order» · элемент «Шаг»\n   На схеме шага нет.");
+    expect(got).toHaveLength(1);
+    expect(got[0]!.text).toContain("1. Страница index.html · Блок «order» · элемент «Шаг»\n   На главной шаг лишний.");
+    expect(got[0]!.text).toContain("2. Страница pages/flow.html · Блок «order» · элемент «Шаг»\n   На схеме шага нет.");
   });
 
   // чьё: слово пользователя 30 нояб. (дизайн «Документ — один файл»: страница документа — его версия, правит её тот, кто её положил)
-  it("комментарий к странице документа уходит тикетом автору её версии: две страницы двух авторов — два тикета; новая версия — новому автору", async () => {
-    const s = await fleet();
+  it("комментарий к странице документа уходит автору её версии: две страницы двух авторов — два сообщения; новая версия — новому автору", async () => {
+    const s = await fleet(), got = mail(s);
     s.state.sessions.push(session(CODER, "site"));
     await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: A, size: 14, by: CS });
     await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "dodge.html", hash: B, size: 18, by: CODER });
@@ -332,17 +338,12 @@ describe("сайты: база и панель", () => {
     await add("plan.html", "В плане шаг лишний.");
     await add("dodge.html", "У уворота нет отката.");
     expect(await (await page(s, url, "/_sb/submit", {})).json()).toMatchObject({ comments: 2 });
-    // список проекта несёт тикеты без текста: текст — у тикета по номеру
-    const one = async (id: string) => ((await s.ask("ticket.list", { ticket: id })).result as { tickets: Ticket[] }).tickets[0]!;
-    const tickets = async () => Promise.all(((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets.map((t) => one(t.id)));
-    const sent = await tickets();
-    expect(sent.map((t) => [t.to, t.text?.includes("В плане шаг лишний."), t.text?.includes("У уворота нет отката.")]).sort()).toEqual([[CODER, false, true], [CS, true, false]].sort());
+    expect(got.map((m) => [m.to, m.text.includes("В плане шаг лишний."), m.text.includes("У уворота нет отката.")]).sort()).toEqual([[CODER, false, true], [CS, true, false]].sort());
     // новую версию плана положил другой автор — комментарий к ней идёт ему
     await placePage(s.env, s.fleet, { name: "docs-site", project: "site", path: "plan.html", hash: C, size: 14, by: CODER });
     await add("plan.html", "Теперь шаг на месте.");
     await page(s, url, "/_sb/submit", {});
-    const last = (await tickets()).find((t) => t.text?.includes("Теперь шаг на месте."))!;
-    expect(last.to).toBe(CODER);
+    expect(got.slice(2)).toMatchObject([{ to: CODER, text: expect.stringContaining("Теперь шаг на месте.") }]);
   });
 
   // чьё: факт — CI 4 дек., коробка: два doc.put одного проекта разом, второй падал на «UNIQUE constraint failed: sites.name»
@@ -378,27 +379,6 @@ describe("сайты: база и панель", () => {
   });
 
   // чьё: код — сайт по имени нужен пульту: адрес страниц документов и сессия, которая их ведёт
-  // чьё: слово пользователя 3 дек. («инструменты документации могут запускать задания сверочной сессии»)
-  it("выкладка — событие работы: правило с when: site даёт сайт посту-проверяющему от имени автора; повторная выкладка при открытой проверке — заметкой в неё; проекту без правила — без тикета", async () => {
-    const { s } = await appliedFleet({ project: "site", posts: { check: { at: "@laptop", cwd: "~/work/check", key: "claude", model: "claude-opus-5-5", for: "20m" } }, on: [{ name: "site", when: "site", to: "check", title: "Сверка сайта", text: "У каждого узла есть пояснение?" }] });
-    s.state.sessions = [session(CS, "site")];
-    for (const [hash, body] of [[A, "<h1>Отчёт</h1>"], [B, "h1 { color: teal }"], [C, "console.log(1)"]] as const) await stored(s, hash, body);
-    const tickets = async () => ((await s.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets;
-    const { url } = (await put(s, { commit: "a1b2c3d" })).result!;
-    await put(s, { commit: "b2c3d4e" });
-    const got = await tickets();
-    expect(got).toHaveLength(1);
-    expect(got[0]).toMatchObject({ on: "site", to: "check", by: CS, key: "inbox" });
-    const full = ((await s.ask("ticket.list", { ticket: got[0]!.id })).result as { tickets: Ticket[] }).tickets[0]!;
-    expect(full.text).toContain("У каждого узла есть пояснение?");
-    expect(full.text).toContain(`Сайт inbox: ${url} (коммит a1b2c3d)`);
-    expect(full.notes!.some((n) => n.text.includes("коммит b2c3d4e"))).toBe(true);
-
-    const bare = await fleet();
-    await put(bare);
-    expect(((await bare.ask("ticket.list", { project: "site" })).result as { tickets: Ticket[] }).tickets).toEqual([]);
-  });
-
   it("site.get: адрес, кто выложил, коммит и кому идут комментарии; сайта нет — no_site", async () => {
     const s = await fleet();
     const { url } = (await put(s, { commit: "a1b2c3d", feedback: "review" })).result!;
@@ -434,13 +414,14 @@ describe("сайты: кадр страницам", () => {
     expect(s.pages()).toEqual([{ type: "changed", from: ".sites" }]);
   });
 
-  it("«отправить»: комментарии ушли тикетом — кадр от .sites (строки получили номер тикета) и кадр от .factory (новый тикет); черновиков нет — ни одного", async () => {
+  it("«отправить»: комментарии ушли автору — кадр от .sites: строки получили номер сообщения; черновиков нет — ни одного", async () => {
     const s = await fleet();
+    mail(s);
     const { url } = (await put(s)).result!;
     await sql(s, url, "INSERT INTO sb_comments (page, block, el, label, text, at) VALUES ('index.html', 'a', '0/1', 'Шаг', 'Почему так?', 1)");
     s.pages();
-    expect(await (await page(s, url, "/_sb/submit", {})).json()).toEqual({ ticket: "site-1", comments: 1 });
-    expect(s.pages().map((f) => f.from).sort()).toEqual([".factory", ".sites"]);
+    expect(await (await page(s, url, "/_sb/submit", {})).json()).toEqual({ ticket: "m-1", comments: 1 });
+    expect(s.pages().map((f) => f.from)).toEqual([".sites"]);
     expect(await (await page(s, url, "/_sb/submit", {})).json()).toEqual({ ticket: null, comments: 0 });
     expect(s.pages()).toEqual([]);
   });
