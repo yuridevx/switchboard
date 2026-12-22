@@ -22,22 +22,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { PACKAGES, packageOf, usesOf } from "./packages.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const ts = createRequire(path.join(root, "package.json"))("typescript");
 
-/** Папки пакетов; memory/<имя> — пакеты проекта памяти. */
-export const PACKAGES = ["protocol", "platform", "services", "host", "proxy", "web", "web2", "memory/core", "memory/git"];
-/** Пакет по имени импорта: `@sb/web` → web, `@memory/core/x` → memory/core; не наш — null. */
-const packageOf = (name) => {
-  const [, scope, pkg] = /^@(sb|memory)\/([^/]+)/.exec(name) ?? [];
-  return scope ? (scope === "sb" ? pkg : "memory/" + pkg) : null;
-};
-/** Пакеты, которые пакет объявил в зависимостях своего package.json: папки, прямые; манифеста нет — ни одного. */
-export function usesOf(pkg, base = root) {
-  const manifest = path.join(base, pkg, "package.json");
-  return fs.existsSync(manifest) ? Object.keys(JSON.parse(fs.readFileSync(manifest, "utf8")).dependencies ?? {}).map(packageOf).filter(Boolean) : [];
-}
 /** Имя импорта пакета по его папке. */
 const nameOf = (pkg) => (pkg.startsWith("memory/") ? "@" : "@sb/") + pkg;
 /** Пакет файла по пути от корня. */
