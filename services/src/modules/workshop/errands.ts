@@ -13,7 +13,8 @@ export type Hand = { id: string; holder: string | null; errand?: Errand };
 /** Кто действует: номер сессии (у человека его нет), человек ли это и хозяйка ли доски тикета. */
 export type Actor = { serial: string | null; human: boolean; owner: boolean };
 /** Где тикет после передачи: у сессии holder поручением либо на доске обычным тикетом. */
-export type Passed = { kind: "pass" | "back"; holder: string; errand: Errand } | { kind: "board" };
+export type Handing = { kind: "pass" | "back"; holder: string; errand: Errand };
+export type Passed = Handing | { kind: "board" };
 
 /** Сколько передач — повод сказать хозяйке доски: предела у передач нет, но на каждой десятой решает она. */
 const MANY = 10;
@@ -29,14 +30,14 @@ export function unfit(row: SessionRow | undefined, project: string, back = false
 }
 
 /** Поручить: первая передача. Поручает только сессия — человек пишет сессии сам. */
-export function give(me: Actor, to: string): Passed {
+export function give(me: Actor, to: string): Handing {
   if (me.human || !me.serial) throw new Refusal("bad_input", "поручает сессия сессии: человек пишет сессии сам — message");
   if (to === me.serial) throw new Refusal("bad_input", "себе не поручают: возьми тикет — board_do {do: \"take\"}");
   return { kind: "pass", holder: to, errand: { asker: me.serial, passes: 1, told: false } };
 }
-const handed = (e: Errand, to: string): Passed => ({ kind: to === e.asker ? "back" : "pass", holder: to, errand: { ...e, passes: e.passes + 1, told: false } });
+const handed = (e: Errand, to: string): Handing => ({ kind: to === e.asker ? "back" : "pass", holder: to, errand: { ...e, passes: e.passes + 1, told: false } });
 /** Передать дальше — держатель, поручившая и человек, и только поручение: обычный тикет берут сами. Самой поручившей — это возврат. */
-export function pass(t: Hand, me: Actor, to: string): Passed {
+export function pass(t: Hand, me: Actor, to: string): Handing {
   if (!t.errand) throw new Refusal("bad_input", `тикет ${t.id} — не поручение: его берут сами. Отдай на доску — give без to — либо поручи новым: do "post" с to`);
   if (!me.human && me.serial !== t.holder && me.serial !== t.errand.asker) throw new Refusal("not_yours", `поручение ${t.id} передаёт тот, у кого оно, поручившая и человек`);
   if (to === t.holder) throw new Refusal("bad_input", `поручение ${t.id} уже у неё`);
