@@ -401,21 +401,21 @@ describe("инструменты: одна таблица для страниц�
     const you = { addr: "pult~a@b.c", person: "~a@b.c", admin: true };
     const machine = { name: "laptop", owner: "~a@b.c", online: true, since: 1 };
     const session = { callsign: "site@laptop", state: "idle" as const, spec: { name: "site", cwd: "~/site" }, by: "~a@b.c", since: 1 };
-    const snap = { type: "roster", rev: 3, you, machines: [machine], sessions: [session] };
+    const snap = { type: "roster", you, machines: [machine], sessions: [session] };
     const full = applyFrame(emptyPicture, snap);
     it("годный roster и roster.delta дают картину из строк кадра", () => {
-      expect(full).toEqual({ picture: { rev: 3, you, machines: { laptop: machine }, sessions: { "site@laptop": session } } });
-      const next = applyFrame(full.picture, { type: "roster.delta", rev: 4, machines: [{ ...machine, name: "server" }], gone: ["laptop"], sessions: [{ callsign: "site@laptop", row: null }, { callsign: "docs@server", row: { ...session, callsign: "docs@server" } }] });
-      expect(next).toEqual({ picture: { rev: 4, you, machines: { server: { ...machine, name: "server" } }, sessions: { "docs@server": { ...session, callsign: "docs@server" } } } });
+      expect(full).toEqual({ picture: { you, machines: { laptop: machine }, sessions: { "site@laptop": session } } });
+      const next = applyFrame(full.picture, { type: "roster.delta", machines: [{ ...machine, name: "server" }], gone: ["laptop"], sessions: [{ callsign: "site@laptop", row: null }, { callsign: "docs@server", row: { ...session, callsign: "docs@server" } }] });
+      expect(next).toEqual({ picture: { you, machines: { server: { ...machine, name: "server" } }, sessions: { "docs@server": { ...session, callsign: "docs@server" } } } });
       // пустой список — годный кадр: картина без строк
-      expect(applyFrame(full.picture, { ...snap, rev: 5, machines: [], sessions: [] }).picture).toEqual({ rev: 5, you, machines: {}, sessions: {} });
+      expect(applyFrame(full.picture, { ...snap, machines: [], sessions: [] }).picture).toEqual({ you, machines: {}, sessions: {} });
       // чужой кадр картину не трогает и отказом не считается
       expect(applyFrame(full.picture, { type: "message" })).toEqual({ picture: full.picture });
     });
     it("негодный кадр картину не меняет: отказ bad_frame, исключения нет", () => {
       const { machines: _m, ...noMachines } = snap;
       const { sessions: _s, ...noSessions } = snap;
-      const bad = [noMachines, noSessions, { ...snap, rev: "3" }, { type: "roster.delta" }, { type: "roster.delta", rev: 4, sessions: [{ callsign: "site@laptop", row: { state: "idle" } }] }];
+      const bad = [noMachines, noSessions, { ...snap, you: "~a@b.c" }, { type: "roster.delta", gone: "laptop" }, { type: "roster.delta", sessions: [{ callsign: "site@laptop", row: { state: "idle" } }] }];
       for (const f of bad) {
         const r = applyFrame(full.picture, f);
         expect(r.picture).toBe(full.picture);

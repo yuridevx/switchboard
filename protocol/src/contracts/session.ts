@@ -130,8 +130,6 @@ export const SessionRow = z.object({
   archiveError: z.string().optional(),
   /** когда Host повторит неудавшуюся точку сам, мс; раньше — при конце хода */
   archiveRetryAt: z.number().optional(),
-  /** до какого времени Host повторяет неудавшуюся точку сам, мс; после — повторов нет, причина остаётся */
-  archiveUntil: z.number().optional(),
   /** идёт сжатие контекста */
   compacting: z.boolean().optional(),
   /** годных аккаунтов Claude нет: когда ближайший сброс лимита, мс — в этот час сессия продолжит сама */
@@ -366,7 +364,6 @@ export const sessionWatch = request("session.watch", {
 });
 export const sessionUnwatch = request("session.unwatch", { owner: "host-chat", target: "session", input: toSession, output: Done });
 
-/** «Прочитано»: человек дочитал сессию — пометка снимается у него на всех устройствах. */
 /** Откат разговора в той же сессии. upto — uuid сообщения человека или задачи от сессии: оно и всё после него уходит; без upto — разговор начинается заново.
  *  files — вернуть и файлы к тому же моменту; dry — только посчитать. text — текст ушедшего сообщения: страница кладёт его в поле ввода. */
 export const sessionRewind = request("session.rewind", {
@@ -376,6 +373,7 @@ export const sessionRewind = request("session.rewind", {
   /** nofiles — у показа: почему файлы к этому сообщению не вернуть (снимка нет); откат с файлами тогда отказывает словом */
   output: z.object({ gone: z.number(), text: z.string().optional(), files: z.array(z.string()).optional(), plus: z.number().optional(), minus: z.number().optional(), nofiles: z.string().optional() }),
 });
+/** «Прочитано»: человек дочитал сессию — пометка снимается у него на всех устройствах. */
 export const sessionRead = request("session.read", { owner: "host-chat", target: "session", input: toSession, output: Done });
 
 export const answer = request("answer", {

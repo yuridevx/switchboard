@@ -45,7 +45,7 @@ export function mockWire(): Transport {
     h.seats.forEach((x, i) => {
       const c = seat(h, x.name, x.title, i, {
         ...(x.busy ? { state: "busy" as const } : {}), ...(x.off ? { state: "stopped" as const } : {}), ...(x.fail ? { state: "failed" as const, error: x.fail } : {}),
-        ...(x.now ? { now: { text: x.now, at: T0 - (4 + i * 6) * MIN } } : {}), ...(x.result ? { result: x.result, last: T0 - (9 + i * 41) * MIN } : {}), ...(x.unread ? { unread: [ME] } : {}),
+        ...(x.now ? { now: { text: x.now, at: T0 - (4 + i * 6) * MIN } } : {}), ...(x.result ? { result: x.result, last: T0 - (9 + i * 41) * MIN } : {}), ...(x.unread ? { unread: [ME] } : {}), ...(x.later ? { later: x.later } : {}),
         ...(x.ask ? { state: "waiting" as const, ask: { id: newId("q"), at: T0 - 12 * MIN, ...x.ask } as Ask } : {}),
       });
       if (x.model) sessions.get(c)!.spec = { ...sessions.get(c)!.spec, ...x.model };
@@ -162,7 +162,9 @@ export function mockWire(): Transport {
     "session.update": (f) => (patch(f.to, { spec: Object.fromEntries(Object.entries({ ...sessions.get(f.to)!.spec, ...f.patch }).filter(([, v]) => v !== null)) as SessionRow["spec"] }), { now: Object.keys(f.patch), later: [] }),
     "session.rewind": (f) => {
       const t = talk(f.to), i = t.records.findIndex((r) => r.kind === "in" && r.id === f.upto), was = t.records[i] as InRecord;
-      const gone = t.records.length - i;
+      const gone = t.records.slice(i).filter((r) => r.kind === "end").length, codex = sessions.get(f.to)!.spec.key === "chatgpt";
+      if (f.files && codex) throw { error: "not_supported", why: "снимков файлов Codex не ведёт: его откат разговора файлы не меняет" };
+      if (f.dry) return { gone, text: was.text, ...(f.files ? { files: ["src/order/quick.tsx", "src/order/card.tsx"], plus: 41, minus: 6 } : {}) };
       say(f.to, { kind: "mark", what: "open", harness: "claude", way: "own", upto: was.seq - 1 });
       return { gone, text: was.text };
     },

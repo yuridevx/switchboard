@@ -162,7 +162,6 @@ export const fleetList = request("fleet.list", {
 export const roster = frame("roster", {
   owner: "fleet",
   payload: z.object({
-    rev: z.number(),
     you: z.object({ addr: z.string(), person: Person, admin: z.boolean() }),
     machines: z.array(MachineRow),
     sessions: z.array(SessionRow),
@@ -172,7 +171,6 @@ export const roster = frame("roster", {
 export const rosterDelta = frame("roster.delta", {
   owner: "fleet",
   payload: z.object({
-    rev: z.number(),
     machines: z.array(MachineRow).optional(),
     gone: z.array(z.string()).optional(),
     sessions: z.array(z.object({ callsign: z.string(), row: SessionRow.nullable() })).optional(),

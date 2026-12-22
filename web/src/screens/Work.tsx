@@ -166,15 +166,15 @@ export function Work() {
   // открытая сессия запоминается; на широком экране «Работа» без сессии в адресе сразу открывает её — пустого разговора нет
   useEffect(() => {
     if (callsign && picture.sessions[callsign] && callsign !== last) setLast(callsign);
-  }, [callsign, picture.rev]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [callsign, picture.sessions]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!picture.rev || !wide || callsign || view !== "list") return;
+    if (!picture.you || !wide || callsign || view !== "list") return;
     // человек уже ушёл с «Работы» (нажал «Новая сессия» до первой картины): экран ещё не снят, а адрес окна уже другой — его переход не перебивается
     const real = window.location.hash.slice(1).split("?")[0];
     if (real && real !== pathname) return;
     const pick = pickOpen(picture.sessions, flat, last);
     if (pick) go(`/work/${pick}`, { replace: true });
-  }, [picture.rev, wide, callsign, view]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [picture.sessions, wide, callsign, view]); // eslint-disable-line react-hooks/exhaustive-deps
   const move = (d: number) => {
     const at = held ? flat.indexOf(held) : -1;
     const next = flat[Math.max(0, Math.min(flat.length - 1, at + d))];

@@ -1,7 +1,7 @@
 // Свёртка разговора: события ленты по порядку → строки ленты, карточки инструментов, задачи и состояние хода.
 // Вход — записи разговора и живые куски договора (одна форма у любого харнеса) и свои строки страницы; чистая функция: история и живое идут одним шагом,
 // шаг на вид события — своя функция. Формы харнеса свёртка не знает: её знает переводчик движка.
-import { type Action, type FeedEvent, type FileNote, isRecord, kindOf, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
+import { type Action, type FeedEvent, type FileNote, isHuman, isRecord, type Live, machineOf, modelName, type TalkRecord, visible, type Voice } from "@sb/protocol";
 import { duration, hhmm, kilo, plural } from "../lib/time.ts";
 import { askedOf, askOutcome } from "./answers.ts";
 import { TASK_END } from "./words.ts";
@@ -92,7 +92,6 @@ const taskIcon = (agent?: boolean) => (agent ? "bot" : "terminal");
 const strip = (model: string) => model.replace(/\[.*$/, "");
 /** Служба и машина пишут адресом с точки или собаки; остальное — сессия. */
 const viaOf = (from: string): "service" | "session" => (/^[.@]/.test(from) ? "service" : "session");
-const isHuman = (from?: string) => { const k = kindOf(from); return k === "person" || k === "device"; };
 
 /** Сообщение ленты: от человека — пузырь, от сессии или службы — входящее. */
 function message(w: Work, m: { id?: string; from?: string; text: string; at?: number; tag?: Rec<"in">["tag"]; files?: FileNote[]; voice?: Voice }, state?: "queued" | "cancelled") {
