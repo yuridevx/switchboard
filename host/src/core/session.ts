@@ -403,7 +403,13 @@ export class Session {
         return this.raise(ev.kind ?? "resume", ev.parts);
       }
       if (ev.t === "stop") rec.stopped = true;
-      else rec.remove = ev.by;
+      else {
+        rec.remove = ev.by;
+        // сессию убирают: ждавшие перевод или перезапуск исполнять не на ком
+        rec.after = undefined;
+        this.disarm("after");
+        this.disarm("calm");
+      }
       this.save();
       if (run) return run.closing ? this.setState("stopping") : this.lower(run, "stopping");
       // запуск ещё собирал части: отменён
@@ -849,10 +855,15 @@ export class Session {
 
   // ───────────────────────── «после хода» ─────────────────────────
 
+  /** Процесс можно снять, ничего не оборвав: ход кончен, фоновых работ нет и модель ответила на их итог — или процесса уже нет. */
+  get free(): boolean {
+    return (this.state === "idle" && !this.tasks.length && !this.timers.has("told")) || this.state === "stopped" || this.state === "failed";
+  }
+
   /** Сессия не занята — отложенная операция срабатывает: на конце хода, при подключении к уже свободному процессу, на остановке и сбое. */
   private due(): void {
     const a = this.rec.after;
-    if (a && ((this.state === "idle" && !this.tasks.length && !this.timers.has("told")) || this.state === "stopped" || this.state === "failed")) this.fire(a);
+    if (a && this.free) this.fire(a);
   }
 
   private fire(a: After): void {
