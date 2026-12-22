@@ -5,11 +5,14 @@ import { notifications } from "@mantine/notifications";
 import { upload } from "../lib/files.ts";
 import { sayError } from "../api.ts";
 import { inTurn, takesMessages, answer, memorySkills, sessionCall, sessionFiles, type CallReply, type SessionRow } from "@sb/protocol";
+import { getHotkeyHandler } from "@mantine/hooks";
 import { ActionIcon, FileButton, Group, Paper, Textarea, Tooltip } from "@mantine/core";
 import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, IconVolume, IconX } from "@tabler/icons-react";
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { act } from "../api.ts";
 import { useCall, useSessionCall } from "../common.tsx";
+import { KEY } from "../shell/nav.ts";
 import { speech } from "../speech/index.ts";
 import { draft, type FileOut, type Priority, type Talk } from "./talk.ts";
 import { useVoice } from "./voice.ts";
@@ -90,6 +93,9 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
     },
   });
   const on = voice.state !== "off";
+  // в полях ввода сокращения оболочки молчат: уход на другой экран стёр бы набранное. Здесь текст остаётся черновиком, и в поиск уйти можно, —
+  // но не с вложением и не посреди разговора голосом: их черновик не хранит
+  const go = useNavigate(), toFind = getHotkeyHandler([["mod+K", () => go("/find"), KEY]]);
 
   useImperativeHandle(handle, () => ({
     setText: (t) => (setText(t), ref.current?.focus()),
@@ -173,6 +179,7 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
             if (pasted.length) (e.preventDefault(), setFiles((x) => [...x, ...pasted]));
           }}
           onKeyDown={(e) => {
+            if (!files.length && !on) toFind(e);
             if (picks.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) (e.preventDefault(), setAt((i) => (i + (e.key === "ArrowDown" ? 1 : picks.length - 1)) % picks.length));
             else if (picks.length && (e.key === "Enter" || e.key === "Tab")) (e.preventDefault(), choose(picks[at]));
             else if (e.key === "Tab" && !text && hint) (e.preventDefault(), setText(hint));

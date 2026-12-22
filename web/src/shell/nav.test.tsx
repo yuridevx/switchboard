@@ -5,7 +5,7 @@
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
@@ -15,8 +15,11 @@ vi.hoisted(() => {
 });
 
 import { Settings } from "../screens/Settings.tsx";
-import { More } from "./Find.tsx";
+import { Conversation } from "../session/Conversation.tsx";
+import { Find, Keys, More } from "./Find.tsx";
+import { NewSession } from "./NewSession.tsx";
 import { Shell } from "./Shell.tsx";
+const Talk = () => <Conversation callsign={useParams().callsign!} />;
 const At = () => <output data-testid="at">{useLocation().pathname}</output>;
 function shell(to: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -26,6 +29,10 @@ function shell(to: string) {
         <Route path="/" element={<Shell />}>
           <Route path="settings/:tab?" element={<Settings />} />
           <Route path="more" element={<More />} />
+          <Route path="find" element={<Find />} />
+          <Route path="keys" element={<Keys />} />
+          <Route path="new" element={<NewSession />} />
+          <Route path="work/:callsign" element={<Talk />} />
           <Route path="*" element={<div data-testid="screen" />} />
         </Route>
       </Routes>
@@ -82,5 +89,67 @@ describe("эталоны левого меню", () => {
       expect([to, lit()]).toEqual([to, [word]]);
       cleanup();
     }
+  });
+});
+
+// чьё: список «Клавиши» самой страницы; факт 23 дек. 2026, настоящий Chrome — на русской раскладке и из поля сообщения Ctrl+K молчал, «?» — всегда
+describe("клавиши оболочки", () => {
+  const at = () => screen.getByTestId("at").textContent;
+  const ctrlK = (el: Element, key = "k") => fireEvent.keyDown(el, { key, code: "KeyK", ctrlKey: true });
+
+  it("Ctrl+K открывает поиск, слово находит сессию, ввод открывает её разговор", async () => {
+    shell("/settings");
+    await waitFor(() => expect(rail()).toHaveLength(5));
+    ctrlK(document.body);
+    const field = await screen.findByRole("textbox", { name: "Найти" });
+    expect(at()).toBe("/find");
+    fireEvent.change(field, { target: { value: "docs@laptop" } });
+    expect(screen.getAllByRole("option").map((el) => el.querySelector(".sub")!.textContent.split(" ")[0])).toEqual(["docs@laptop"]);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(at()).toBe("/work/docs@laptop");
+  });
+
+  it("поиск открывается на русской раскладке и из поля сообщения: набранное — в черновике; с вложением — нет", async () => {
+    shell("/work/docs@laptop");
+    const field = await screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии");
+    fireEvent.change(field, { target: { value: "не отправлено" } });
+    ctrlK(field, "л");
+    expect(at()).toBe("/find");
+    cleanup();
+    shell("/work/docs@laptop");
+    const back = await screen.findByLabelText<HTMLTextAreaElement>("Сообщение сессии");
+    expect(back.value).toBe("не отправлено");
+    fireEvent.paste(back, { clipboardData: { files: [new File(["x"], "план.txt")] } });
+    await screen.findByText("план.txt");
+    ctrlK(back);
+    expect(at()).toBe("/work/docs@laptop");
+  });
+
+  // чьё: приёмка code-front 23 дек. 2026 — поиск — отдельный экран: набранное в поле без черновика пропало бы
+  it("из остальных полей Ctrl+K молчит: начатый «свой ответ» и форма новой сессии на месте", async () => {
+    shell("/work/site-tests@laptop");
+    const own = await screen.findByLabelText<HTMLInputElement>("Свой ответ");
+    fireEvent.change(own, { target: { value: "ветка release/2.5" } });
+    ctrlK(own);
+    expect(at()).toBe("/work/site-tests@laptop");
+    expect(own.isConnected && own.value).toBe("ветка release/2.5");
+    cleanup();
+    shell("/new");
+    const task = await screen.findByLabelText<HTMLTextAreaElement>("Первое сообщение");
+    fireEvent.change(task, { target: { value: "Собери сайт" } });
+    ctrlK(task);
+    expect(at()).toBe("/new");
+    expect(task.isConnected && task.value).toBe("Собери сайт");
+  });
+
+  it("новая сессия — клавишей N на любой раскладке, но не из поля сообщения; «?» открывает список клавиш", async () => {
+    shell("/work/site@laptop");
+    const press = (el: Element, key: string, code: string, shiftKey = false) => fireEvent.keyDown(el, { key, code, shiftKey });
+    press(await screen.findByLabelText("Сообщение сессии"), "т", "KeyN");
+    expect(at()).toBe("/work/site@laptop");
+    press(document.body, "?", "Slash", true);
+    expect(at()).toBe("/keys");
+    press(document.body, "т", "KeyN");
+    expect(at()).toBe("/new");
   });
 });
