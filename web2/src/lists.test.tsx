@@ -45,3 +45,21 @@ test("свободные свёрнуты, пока есть занятые, и 
   await show("c", [seat("free", "idle"), seat("off", "off")]);
   expect(screen.getByText("Свободны").closest("details")!.open).toBe(true);
 });
+
+test("открытая законченная сессия стоит на своём месте и прочитанной; открыли другую — ушла к свободным", async () => {
+  const to = (hash: string) => act(async () => { location.hash = hash; dispatchEvent(new HashChangeEvent("hashchange")); });
+  const open = (id: string) => to(`#/session/${id}@box`);
+  const room = (one: Room["sessions"][number]["lamp"]) => ({ id: "d", name: "Склад", workshop: true, sessions: [seat("busy", "busy"), seat("two", "new"), seat("one", one)] });
+  const { rerender } = render(<Sessions room={room("new")} />);
+  await open("one");
+  const before = rows();
+  expect(before).toEqual(["two", "one", "busy"]);
+  rerender(<Sessions room={room("idle")} />);
+  expect(rows()).toEqual(before);
+  // назад к списку — место прежнее
+  await to("#/room/d");
+  expect(rows()).toEqual(before);
+  await open("two");
+  expect(rows()).toEqual(["two", "busy"]);
+  await to("");
+});

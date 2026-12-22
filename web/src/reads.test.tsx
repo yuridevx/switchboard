@@ -4,10 +4,11 @@
 import { MantineProvider } from "@mantine/core";
 import { emptyPicture, keysList, keysRoute, peopleSet, prefsGet, prefsSet, projectBook, projectSet, CallError, strategyGet } from "@sb/protocol";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fleetDown, fleetUp } from "./test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -23,7 +24,6 @@ import { People } from "./screens/settings/People.tsx";
 import { Workshop } from "./screens/Workshop.tsx";
 import { closePage, openPage } from "./shell/link.ts";
 import { useFleet } from "./store/fleet.ts";
-import { pageDown, pageUp } from "./test-page.ts";
 
 let mock: Mock;
 const show = (ui: ReactNode, to = "/") => render(<MantineProvider env="test"><QueryClientProvider client={reads}><MemoryRouter initialEntries={[to]}>{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
@@ -39,13 +39,8 @@ const spyCalls = () => {
   return { names: () => spy.mock.calls.map((c) => (c[0] as { name: string }).name), count: (name: string) => spy.mock.calls.filter((c) => (c[0] as { name: string }).name === name).length, clear: () => spy.mockClear() };
 };
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await pageUp();
-  localStorage.clear();
-});
-afterEach(() => (cleanup(), pageDown(), vi.restoreAllMocks(), mock.stop()));
+beforeEach(async () => void (mock = await fleetUp()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 /** Открытые чтения служб: настройки, память проекта, план подписок, ключи. */
 function Reads() {
@@ -88,14 +83,14 @@ describe("кэш чтений слушает кадр «изменилось»",
     expect([calls.count("keys.list"), calls.count("strategy.get"), calls.count("memory.project.book"), calls.count("prefs.get")]).toEqual([1, 1, 0, 0]);
   });
 
-  // чьё: находка совета о выкладке (тикет pmx6r0757-828): словарь документов называет применённое определение
-  // мастерской, папку и участников проекта — запись объекта флота; адрес сайта из git — по записи проекта
-  it("чтения документов и адрес сайта: запись проекта изменилась (project_set) — перечитаны все; мастерская применила определение (workshop_apply) — документы, сайт — нет", async () => {
-    const NAMES = ["doc.list", "doc.book", "doc.get", "doc.session", "site.get"];
+  // чьё: находка совета о выкладке (тикет pmx6r0757-828): словарь проекта называет применённое определение мастерской;
+  // папка памяти и адрес сайта из git — запись проекта
+  it("чтения памяти, словарь и адрес сайта: запись проекта изменилась (project_set) — перечитаны все; мастерская применила определение (workshop_apply) — словарь, остальное — нет", async () => {
+    const NAMES = ["memory.project.book", "memory.project.text", "work.dictionary", "site.get"];
     const asked: string[] = [];
     const Open = () => (NAMES.forEach((name) => useQuery({ queryKey: [name, "bot"], queryFn: async () => (asked.push(name), name), staleTime: Infinity, retry: false })), null);
     show(<Open />);
-    await waitFor(() => expect(asked.length).toBe(5));
+    await waitFor(() => expect(asked.length).toBe(4));
     await settled();
     asked.length = 0;
     await elsewhere(apiModule.api.call(projectSet, { project: "bot", name: "Бот", repo: "team/roles/bot" }));
@@ -104,9 +99,9 @@ describe("кэш чтений слушает кадр «изменилось»",
     asked.length = 0;
     // кадр хозяина записей — мастерской: его шлёт применение определения
     staleBy({ type: "changed", from: ".workshop" }, false);
-    await waitFor(() => expect([...asked].sort()).toEqual(["doc.book", "doc.get", "doc.list", "doc.session"]));
+    await waitFor(() => expect(asked).toEqual(["work.dictionary"]));
     await settled();
-    expect(asked).toHaveLength(4);
+    expect(asked).toHaveLength(1);
   });
 
   it.each([

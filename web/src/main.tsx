@@ -8,13 +8,14 @@ import "./screens/screens.css";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { createHashRouter, Navigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { api, isMock } from "./api.ts";
 import { Boundary } from "./common.tsx";
 import { given } from "./given.ts";
+import { lazyScreen } from "./lib/chunk.tsx";
 import { onOpenFromPush } from "./lib/push.ts";
 import { eventText, reporter, rootErrors, toFleet } from "./lib/report.ts";
 import { reads } from "./reads.ts";
@@ -30,15 +31,15 @@ import { giveSpeech } from "./speech/index.ts";
 import { theme } from "./theme.ts";
 
 // Редкие разделы — отдельными кусками сборки: графики и таблицы не грузятся, пока их не открыли.
-const Archive = lazy(() => import("./screens/Archive.tsx").then((m) => ({ default: m.Archive })));
-const Docs = lazy(() => import("./screens/Docs.tsx").then((m) => ({ default: m.Docs })));
-const Workshop = lazy(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.Workshop })));
-const WorkshopTicket = lazy(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.WorkshopTicket })));
-const Fleet = lazy(() => import("./screens/Fleet.tsx").then((m) => ({ default: m.Fleet })));
-const Machine = lazy(() => import("./screens/Machine.tsx").then((m) => ({ default: m.Machine })));
-const Observe = lazy(() => import("./screens/Observe.tsx").then((m) => ({ default: m.Observe })));
-const Settings = lazy(() => import("./screens/Settings.tsx").then((m) => ({ default: m.Settings })));
-const Spend = lazy(() => import("./screens/Spend.tsx").then((m) => ({ default: m.Spend })));
+const Archive = lazyScreen(() => import("./screens/Archive.tsx").then((m) => ({ default: m.Archive })));
+const Docs = lazyScreen(() => import("./screens/Docs.tsx").then((m) => ({ default: m.Docs })));
+const Workshop = lazyScreen(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.Workshop })));
+const WorkshopTicket = lazyScreen(() => import("./screens/Workshop.tsx").then((m) => ({ default: m.WorkshopTicket })));
+const Fleet = lazyScreen(() => import("./screens/Fleet.tsx").then((m) => ({ default: m.Fleet })));
+const Machine = lazyScreen(() => import("./screens/Machine.tsx").then((m) => ({ default: m.Machine })));
+const Observe = lazyScreen(() => import("./screens/Observe.tsx").then((m) => ({ default: m.Observe })));
+const Settings = lazyScreen(() => import("./screens/Settings.tsx").then((m) => ({ default: m.Settings })));
+const Spend = lazyScreen(() => import("./screens/Spend.tsx").then((m) => ({ default: m.Spend })));
 // пока кусок сборки грузится, экран занят: знак aria-busy у области экрана
 const late = (el: React.ReactNode) => <Suspense fallback={<Loading />}>{el}</Suspense>;
 

@@ -6,9 +6,9 @@
 // рисует предложение на странице открытого документа или правил места. Сообщения сессии шлёт
 // только пульт: комментарии человека к секциям. Комментарии лежат в базе сайта; страницу
 // к ним мок знает сам — у базы настоящего сайта её в ключе ещё нет. Страницы сайта говорят с моком сообщениями окна.
-import { DOCS_SITE, HELD_WORD, PART_WORD, Refusal, fixed, type Entity, type KindDef, type LogEntry, type MemoryDoc, type MemoryPart, type Part, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
+import { DOCS_SITE, HELD_WORD, PART_WORD, Refusal, fixed, type KindDef, type LogEntry, type MemoryDoc, type MemoryPart, type PlaceDef, type Ref, type Say, type TagDef } from "@sb/protocol";
 import { done, type Ev, got, reply, say as said, text, uid, use } from "./convo.ts";
-import { BOT_DRAWN, BOT_KINDS, BOT_PICS, BOT_PLACES, BOT_REDRAW, BOT_TAG_DEFS, SB_FREE, SB_KINDS, SB_PLACES, SB_REFS, SB_TAG_DEFS, VIEW, YOU, botFree, botRefs, botRows, botParts, freeOf, rulesId, rulesRow, sbRows, sbParts, type Seed } from "./registry.ts";
+import { BOT_DRAWN, BOT_KINDS, BOT_PICS, BOT_PLACES, BOT_REDRAW, BOT_TAG_DEFS, SB_FREE, SB_KINDS, SB_PLACES, SB_TAG_DEFS, VIEW, YOU, botFree, botRefs, botRows, botParts, freeOf, rulesId, rulesRow, sbRows, sbParts, type Entity, type Seed } from "./registry.ts";
 import type { MockCtx } from "./screens.ts";
 import { ARENA_WORDS, WORKSHOP_PROJECT } from "./workshop.ts";
 
@@ -17,7 +17,7 @@ type Step = () => Ev[];
 /** Комментарий человека к элементу страницы — строка базы сайта; ticket — кому отправлен. */
 type Note = { id: number; page: string; block: string; el: string; label: string; quote: string | null; text: string; at: number; ticket: string | null; reply: string | null };
 /** Что агент кладёт записью. */
-type Put = { doc: string; place: string; kind: string; title: string; about: string; page: string; free?: string; why: string; tags?: string[]; state?: Entity["state"]; quality?: number; note?: string; made?: Entity["made"]; offers?: Array<{ id: string; text: string; held?: Part["held"]; whole?: boolean }> };
+type Put = { doc: string; place: string; kind: string; title: string; about: string; page: string; free?: string; why: string; tags?: string[]; state?: Entity["state"]; made?: Entity["made"]; offers?: Array<{ id: string; text: string; held?: MemoryPart["held"]; whole?: boolean }> };
 /** Откуда: слова человека и разговор, в котором они сказаны. */
 type Talk = { words?: string; session?: string };
 /** Проект и сайт его записей: rows — записи; places — места из словаря; parts — закреплённые и предложенные секции; said — рабочий
@@ -37,10 +37,10 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
   // сайт документов зовётся как их проект
   const fresh = () => ({ log: [], thens: {}, notes: [], pics: new Set<string>() });
   const sites: Record<string, Site> = {
-    bot: { ...fresh(), rows: bot, places: BOT_PLACES, tags: BOT_TAG_DEFS, parts: botParts(c.T, bot), said: botFree(bot), refs: botRefs(bot), kinds: BOT_KINDS, by: "show@server", redraw: { ...BOT_REDRAW }, commit: "083fb20", pics: new Set(BOT_DRAWN) },
+    bot: { ...fresh(), rows: bot, places: BOT_PLACES, tags: BOT_TAG_DEFS, parts: botParts(c.T, bot), said: botFree(bot), refs: botRefs(), kinds: BOT_KINDS, by: "show@server", redraw: { ...BOT_REDRAW }, commit: "083fb20", pics: new Set(BOT_DRAWN) },
     // проект под мастерской: словарь — из её определения, документы — правила мест
     [WORKSHOP_PROJECT]: { ...fresh(), rows: [rulesRow(WORKSHOP_PROJECT, "", "", c.T - 9 * 24 * HOUR), ...ARENA_WORDS.places.map((g, i) => rulesRow(WORKSHOP_PROJECT, g.path, g.title, c.T - (8 - i) * 24 * HOUR))], places: ARENA_WORDS.places, tags: ARENA_WORDS.tags, parts: [], said: {}, refs: [], kinds: ARENA_WORDS.kinds, by: "move-owner@server", redraw: {}, commit: "4c1e9ab" },
-    sb: { ...fresh(), rows: sb, places: SB_PLACES, tags: SB_TAG_DEFS, parts: sbParts(c.T, sb), said: { ...SB_FREE }, refs: [...SB_REFS], kinds: SB_KINDS, by: "show@laptop", redraw: {}, commit: "32a02bc" },
+    sb: { ...fresh(), rows: sb, places: SB_PLACES, tags: SB_TAG_DEFS, parts: sbParts(c.T, sb), said: { ...SB_FREE }, refs: [], kinds: SB_KINDS, by: "show@laptop", redraw: {}, commit: "32a02bc" },
   };
   const site = (name: unknown) => {
     // адрес документов проекта зовётся по правилу договора: docs-<проект>
@@ -49,7 +49,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     return s;
   };
   // страница записи спрашивает у мока и рисунок секции: форма части реестра здесь ни при чём
-  const plain = ({ then: _then, by: _by, at: _at, ...p }: Seed): Part => ({ ...p, title: p.title ?? p.text });
+  const plain = ({ then: _then, by: _by, at: _at, ...p }: Seed): MemoryPart => ({ ...p, title: p.title ?? p.text, name: p.whole ? "" : p.id });
   const many = (s: Site, kind: string) => !!s.kinds.find((k) => k.name === kind)?.many;
   const titleOf = (s: Site, place: string, name: string) => (place ? s.places.find((p) => p.path === place)?.title ?? place : c.projects.find((p) => p.id === name)?.name ?? name);
   const docTitle = (s: Site, id: string) => s.rows.find((r) => r.id === id)?.title ?? id;
@@ -65,7 +65,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
   // каждая правка встаёт строкой журнала: здесь служба и говорит страницам «изменилось»
   const logged = (s: Site, e: Omit<LogEntry, "id">) => (c.changed("memory"), void s.log.push({ id: `log-${++logSeq}`, ...e }));
   for (const s of Object.values(sites)) {
-    for (const r of s.rows) if (r.made && !many(s, r.kind)) logged(s, { at: r.at ?? c.T, doc: r.id, who: r.made.by, what: "drew", text: "документ", rev: 1 });
+    for (const r of s.rows) if (r.made && !many(s, r.kind)) logged(s, { at: r.at ?? c.T, doc: r.id, who: r.made.by, what: "drew", text: "документ" });
     for (const p of s.parts) logged(s, { at: p.src?.at ?? c.T, doc: p.doc, part: p.id, who: p.src?.who ?? YOU, what: p.state === "ask" ? "offer" : "yes", text: p.text, ...(p.src?.words ? { words: p.src.words } : {}), ...(p.src?.session ? { session: p.src.session } : {}) });
   }
 
@@ -74,7 +74,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     `---\nname: ${row.title}\ndescription: ${row.about ?? ""}\ntype: ${row.kind}\ntags: [${(row.tags ?? []).join(", ")}]\n---`,
     `# ${row.title}`,
     ...free(s, row),
-    ...s.refs.filter((r) => r.from === row.id && r.to).map((r) => `Связано: [${r.to}](${r.to})`),
+    ...s.refs.filter((r) => r.from === row.id).map((r) => `Связано: [${r.to}](${r.to})`),
     ...s.parts.filter((x) => x.doc === row.id && !x.whole).map((p) => `## ${fixed(p) ? "🔒" : "🟡"} ${p.title ?? p.text} {#${p.id}${p.held ? ` held=${p.held}` : ""}}${p.title ? `\n${p.text}` : ""}`),
   ].join("\n\n");
 
@@ -83,17 +83,17 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     let row = s.rows.find((r) => r.id === f.doc);
     if (row && row.page !== f.page && s.parts.some((p) => p.doc === f.doc && p.whole && fixed(p))) throw new Refusal("whole", `документ ${f.doc} закреплён целиком: менять можно только свободную часть и предложения`);
     const rev = row ? (row.rev ?? 1) + 1 : 1;
-    const next: Entity = { id: f.doc, place: f.place, kind: f.kind, title: f.title, about: f.about, page: f.page, state: f.state ?? row?.state ?? "ok", rev, at: c.now(), ...(f.tags ? { tags: f.tags } : row?.tags ? { tags: row.tags } : {}), ...(f.quality !== undefined ? { quality: f.quality } : {}), ...(f.note !== undefined ? { note: f.note } : {}), ...(f.made ?? row?.made ? { made: f.made ?? row!.made } : {}) };
+    const next: Entity = { id: f.doc, place: f.place, kind: f.kind, title: f.title, about: f.about, page: f.page, state: f.state ?? row?.state ?? "ok", rev, at: c.now(), ...(f.tags ? { tags: f.tags } : row?.tags ? { tags: row.tags } : {}), ...(f.made ?? row?.made ? { made: f.made ?? row!.made } : {}) };
     if (row) Object.assign(row, next); else s.rows.push((row = next));
     if (f.free !== undefined) s.said[f.doc] = f.free ? f.free.split(/\n{2,}/) : [];
-    logged(s, { at: c.now(), doc: f.doc, who: by, what: "drew", text: f.why, rev, ...talk });
+    logged(s, { at: c.now(), doc: f.doc, who: by, what: "drew", text: f.why, ...talk });
     if (f.offers) {
       const ids = new Set(f.offers.map((o) => o.id));
       s.parts = s.parts.filter((p) => !(p.doc === f.doc && p.state === "ask" && !ids.has(p.id)));
       for (const o of f.offers) {
         if (s.parts.some((p) => p.id === o.id)) continue;
         s.parts.push({ id: o.id, doc: f.doc, place: f.place, text: o.text, state: "ask", ...(o.held ? { held: o.held } : {}), ...(o.whole ? { whole: true } : {}), src: { who: by, at: c.now(), ...talk }, ...(s.thens[o.id] ? { then: s.thens[o.id] } : {}) });
-        logged(s, { at: c.now(), doc: f.doc, part: o.id, who: by, what: "offer", text: o.text, rev, ...talk });
+        logged(s, { at: c.now(), doc: f.doc, part: o.id, who: by, what: "offer", text: o.text, ...talk });
       }
     }
     return { rev };
@@ -245,7 +245,6 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
       // предложение не снимают: его возвращают автору комментарием к секции
       if (st.state === "ask") throw new Refusal("no_part", `часть ${st.id} не закреплена: снять можно закреплённое`);
       s.parts = s.parts.filter((x) => x !== st);
-      s.refs = s.refs.filter((r) => r.part !== st.id);
       note(st, "drop");
     };
     for (const { part: id, doc, word } of says) {
@@ -275,8 +274,8 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     if (/^DELETE FROM sb_comments/.test(sql)) return c.changed("sites"), (s.notes = s.notes.filter((n) => !(n.id === a[0] && !n.ticket))), [];
     return s.notes.filter((n) => n.page === page).map(({ page: _page, ...n }) => n);
   };
-  /** Ответ странице на /_sb/parts — всё, что нужно пузырю части: слова состояния, имя документа, где ещё показана. */
-  const bubble = (s: Site, p: Part) => ({ ...p, docTitle: docTitle(s, p.doc) });
+  /** Ответ странице о её частях — всё, что нужно пузырю части: слова состояния, имя документа, где ещё показана. */
+  const bubble = (s: Site, p: MemoryPart) => ({ ...p, docTitle: docTitle(s, p.doc) });
   // страница сайта спрашивает части, что на ней нарисованы (ids), части своего документа (own), свои комментарии и метки (db):
   // служб сайтов в прототипе нет
   if (typeof window !== "undefined")
@@ -296,7 +295,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
     shelf: (name) => {
       const s = sites[name];
       return s ? {
-        docs: s.rows.map((r) => shown(s, r)), parts: s.parts.map((p) => ({ ...plain(p), name: p.whole ? "" : p.id })), refs: s.refs.filter((r) => r.to), log: s.log.map(({ rev: _rev, ...e }) => e),
+        docs: s.rows.map((r) => shown(s, r)), parts: s.parts.map(plain), refs: s.refs, log: s.log,
         md: (id) => { const row = s.rows.find((r) => r.id === id); return row && mdOf(s, row); },
         say: (says) => void sayAll(name, says),
       } : null;

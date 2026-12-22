@@ -15,7 +15,7 @@ import { relay, standing } from "../../machine.ts";
 import { member, projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { drop, ensure, on } from "../clock/contract.ts";
-import { dropGitSite, gitSite } from "../sites/contract.ts";
+import { dropDocsSite, dropGitSite, gitSite } from "../sites/contract.ts";
 import { raise, serviceEvent, worked } from "../workshop/contract.ts";
 
 const NAME = "memory";
@@ -26,7 +26,7 @@ const DAY = 86_400_000;
 const KEEP = 7 * DAY;
 /** Вид правила часов: срок очереди на слово человека, по одному на проект. */
 const QUEUE = "memory.queue";
-/** Ключи событий памяти: тикет на доске событий. */
+/** Ключи событий памяти: тикет на доске событий. У закреплённого и нарушенного дальше стоит имя записи. */
 const FIXED = "memory/fixed", QUEUE_SUBJECT = "memory/queue";
 const SCHEMA = ["CREATE TABLE IF NOT EXISTS pushed (repo TEXT NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (repo, sha))"];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
@@ -88,9 +88,10 @@ on(QUEUE, async (env, fleet, input, w) => {
 
 export const memory: Module = {
   name: NAME,
-  // проект убран: своя запись о нём одна — срок очереди на слово; текст проекта живёт в git и здесь не хранится
+  // проект убран: свои записи о нём — срок очереди на слово и сайт его записей; текст проекта живёт в git и здесь не хранится
   async gone(env, _w, fleet, project) {
     await drop(env, fleet, { id: `${QUEUE}/${project}` });
+    await dropDocsSite(env, fleet, project);
   },
   handlers: [
     handle(memoryPushed, async (i, ctx) => {
@@ -126,25 +127,27 @@ export const memory: Module = {
         await worked(env, w, fleet, { project, when: "doc", author: i.by, kind: r.kind, asks: i.asked.some((m) => m.path === r.path), text: `Запись памяти ${r.name}: файл ${r.path} репозитория ${i.repo}, коммит ${short(i.commit)}.`, trace });
       for (const s of sites) if (s.url) await worked(env, w, fleet, { project, when: "site", author: i.by, text: `Сайт ${s.name}: ${s.url} (коммит ${short(i.commit)})`, trace });
       // закреплённое, к которому жизнь ещё надо свести или которому нужна проверка, и названное нарушенным — событие проекту: тикет
-      // на доске событий. Запись, закреплённая целиком, — такой же предмет,
-      // имени секции у неё нет. Принять некому — события нет
-      const fix = [...i.fixed.map((m) => ({ m, tail: m.held ? "" : " — написать проверку" })), ...i.broken.map((m) => ({ m, tail: ` — ${PART_WORD.bad}${m.broken.length ? `: ${m.broken.join("; ")}` : ""}` }))];
-      if (fix.length) {
-        // людям — имена закреплённого словами; файлы и секции — в части для машин
-        const names = (ms: { name: string; title: string }[]) => ms.map((m) => (m.name ? `«${m.title}»` : `запись «${m.title}» целиком`)).join(", ");
-        const head = i.fixed[0] ?? i.broken[0]!, more = fix.length - 1;
-        const people = {
-          title: `${i.fixed.length ? "Закреплено в памяти" : "Закреплённое нарушено"}: «${head.title}»${more ? ` и ещё ${more}` : ""}`,
-          gist: [...(i.fixed.length ? [`Словом человека в памяти проекта закреплено: ${names(i.fixed)}.`] : []), ...(i.broken.length ? [`Проверка назвала нарушенным: ${names(i.broken)}.`] : [])].join("\n"),
-          ready: "жизнь сведена к каждой закреплённой секции: у секции без проверки проверка написана, нарушенная снова держится",
-        };
-        try {
-          const { id } = await serviceEvent(env, w, fleet, { project, key: FIXED, by: FROM, trace, people, text: fix.map(({ m, tail }, n) => `${n + 1}. ${m.title}${tail} (файл ${m.path}${m.name ? `, секция ${m.name}` : ", запись целиком"})`).join("\n") });
-          ctx.log.info("память: закреплённое ушло проекту событием", { project, ticket: id, fixed: i.fixed.length, broken: i.broken.length });
-        } catch (e) {
-          if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;
-          ctx.log.info("закреплено без тикета: принять событие у проекта некому", { project, fixed: i.fixed.length, broken: i.broken.length });
+      // на доске событий, свой у каждой записи (чьё: слово пользователя 12 дек. — ключ события от причины). Запись, закреплённая
+      // целиком, — такой же предмет, имени секции у неё нет. Принять некому — события нет
+      const touched = [...i.fixed.map((m) => ({ ...m, broken: undefined })), ...i.broken], recordOf = (m: { path: string }) => m.path.slice(m.path.lastIndexOf("/") + 1, -".md".length);
+      try {
+        for (const record of new Set(touched.map(recordOf))) {
+          const marks = touched.filter((m) => recordOf(m) === record);
+          const fixed = marks.filter((m) => !m.broken), broken = marks.filter((m) => m.broken);
+          // людям — имена закреплённого словами; файлы и секции — в части для машин
+          const names = (ms: { name: string; title: string }[]) => ms.map((m) => (m.name ? `«${m.title}»` : `запись «${m.title}» целиком`)).join(", ");
+          const people = {
+            title: `${fixed.length ? "Закреплено в памяти" : "Закреплённое нарушено"}: «${marks[0]!.title}»${marks.length > 1 ? ` и ещё ${marks.length - 1}` : ""}`,
+            gist: [...(fixed.length ? [`Словом человека в памяти проекта закреплено: ${names(fixed)}.`] : []), ...(broken.length ? [`Проверка назвала нарушенным: ${names(broken)}.`] : [])].join("\n"),
+            ready: "жизнь сведена к каждой закреплённой секции: у секции без проверки проверка написана, нарушенная снова держится",
+          };
+          const text = marks.map((m, n) => `${n + 1}. ${m.title}${m.broken ? ` — ${PART_WORD.bad}${m.broken.length ? `: ${m.broken.join("; ")}` : ""}` : m.held ? "" : " — написать проверку"} (файл ${m.path}${m.name ? `, секция ${m.name}` : ", запись целиком"})`).join("\n");
+          const { id } = await serviceEvent(env, w, fleet, { project, key: `${FIXED}/${record}`, by: FROM, trace, people, text });
+          ctx.log.info("память: закреплённое ушло проекту событием", { project, record, ticket: id, fixed: fixed.length, broken: broken.length });
         }
+      } catch (e) {
+        if (!(e instanceof Refusal) || e.word !== "no_rule") throw e;
+        ctx.log.info("закреплено без тикета: принять событие у проекта некому", { project, fixed: i.fixed.length, broken: i.broken.length });
       }
       // у проекта появились ждущие секции — раз в сутки очередь на слово сверяется с пределом
       if (i.asked.length) await ensure(env, fleet, { id: `${QUEUE}/${project}`, kind: QUEUE, every: DAY, input: { project } });

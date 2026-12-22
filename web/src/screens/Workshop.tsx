@@ -6,7 +6,7 @@
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
 // (срочные впереди, потом старшие) отдают службы; экран лишь раскладывает их по стопкам и ставит доску человека первой.
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
-import { bookGet, boardGet, CallError, goalUnit, HUMAN, linkOf, panelGet, peopleList, pileOf, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+import { bookGet, boardGet, CallError, goalUnit, HUMAN, kindOf, linkOf, panelGet, peopleList, pileOf, sessionName, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Switch, Text, Tooltip } from "@mantine/core";
 import { Fragment, useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -26,9 +26,9 @@ const OUTCOMES = Object.keys(OUTCOME) as WsOutcome[];
 const bare = (e: unknown) => (e instanceof CallError && e.word === "no_workshop" ? e : null);
 const path = (project: string, tab: Tab = "") => `/workshop/${project}${tab ? `/${tab}` : ""}`;
 const ticketPath = (project: string, id: string) => `/workshop/${project}/t/${id}`;
-const callName = (call: string) => (call.includes("@") ? call.slice(0, call.indexOf("@")) : call);
+const callName = (call: string) => (call.includes("@") ? sessionName(call) : call);
 /** Держатель: сессия — ссылкой на её разговор, человек — словом. */
-const Holder = ({ who }: { who: string }) => (/^[^~@]+@/.test(who) ? <Link className="linkish mono" to={`/work/${who}`} data-holder>{callName(who)}</Link> : <span className="mono" data-holder>{who}</span>);
+const Holder = ({ who }: { who: string }) => (kindOf(who) === "session" ? <Link className="linkish mono" to={`/work/${who}`} data-holder>{callName(who)}</Link> : <span className="mono" data-holder>{who}</span>);
 
 /** Стопка открытого тикета — одно правило доске и панели: есть открытое ожидание — «ждёт», взят он или нет; иначе взят — «в работе»;
  *  иначе — «можно брать»: правило — pileOf договора. Ожидания считают службы при чтении; своей картины ожиданий у страницы нет. */

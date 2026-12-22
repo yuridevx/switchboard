@@ -34,8 +34,8 @@ describe("сервер MCP", () => {
     // короткое описание — как было; длинное — начало прежнего
     const of = (list: typeof full, name: string) => list.find((t) => t.name === name)!.description;
     expect(of(lean, "session_stop")).toBe(of(full, "session_stop"));
-    expect(of(lean, "doc_put").length).toBeLessThan(of(full, "doc_put").length);
-    expect(of(full, "doc_put").startsWith(of(lean, "doc_put").slice(0, -1))).toBe(true);
+    expect(of(lean, "session_open").length).toBeLessThan(of(full, "session_open").length);
+    expect(of(full, "session_open").startsWith(of(lean, "session_open").slice(0, -1))).toBe(true);
     // предел, в который всё входит, ничего не режет
     const wide = (await rpc(s, "tools/list", {}, "kanya1", { "x-sb-tools-budget": "500000" })).body.result.tools;
     expect(wide).toEqual(full);
