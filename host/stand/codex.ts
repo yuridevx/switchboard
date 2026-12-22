@@ -55,6 +55,8 @@ export class FakeCodex extends FakeHeld {
   /** на thread/start второго треда — ошибка; на thread/compact/start — ошибка */
   noThread = false;
   noCompact = false;
+  /** список ходов отказывает этими словами */
+  failTurns = "";
   /** серверы инструментов и хуки, как их отдаёт Codex */
   servers: Array<Record<string, unknown>> = [];
   hooks: Array<Record<string, unknown>> = [];
@@ -166,6 +168,8 @@ export class FakeCodex extends FakeHeld {
       this.reply(m.id, { thread: { id: this.sid, forkedFromId: p.threadId, turns: p.excludeTurns ? [] : this.mem(this.sid) } });
     } else if (m.method === "thread/settings/update") this.reply(m.id, {});
     else if (m.method === "thread/turns/list") {
+      if (this.failTurns) return this.fail(m.id, -32600, this.failTurns);
+      if (!this.known(String(p.threadId))) return this.fail(m.id, -32600, `thread ${p.threadId} is not materialized yet; thread/turns/list is unavailable before first user message`);
       // вид summary, он же по умолчанию: у хода — первое сообщение человека и последнее слово модели (проба 22 дек. 2026, codex 0.179.0)
       const brief = (t: Turn) => [t.items.find((i) => i.type === "userMessage"), t.items.findLast((i) => i.type === "agentMessage")].filter((i) => !!i);
       const all = this.mem(String(p.threadId)).map((t) => ({ ...t, items: p.itemsView === "notLoaded" ? [] : brief(t) }));

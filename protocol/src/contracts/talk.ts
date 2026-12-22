@@ -35,10 +35,13 @@ export const OutPart = z.discriminatedUnion("t", [
 ]);
 export type OutPart = z.infer<typeof OutPart>;
 
-/** Токены одного вызова модели: вход, выход, прочитано из кэша, записано в кэш; ttl — срок кэша в секундах, если его назвал провайдер.
- *  think — токены размышления, часть out, а не добавка к нему: 0 — провайдер назвал ноль; поля нет — не назвал либо итог вызова не пришёл. */
-export const Usage = z.object({ in: z.number(), out: z.number(), think: z.number().optional(), cached: z.number().optional(), written: z.number().optional(), ttl: z.number().optional() });
+/** Токены ответа — по ним считается расход: вход, выход, прочитано из кэша, записано в кэш; ttl — срок кэша в секундах, если его назвал провайдер.
+ *  think — токены размышления, часть out, а не добавка к нему: 0 — провайдер назвал ноль; поля нет — не назвал либо итог вызова не пришёл.
+ *  size — занятость окна после ответа: её называет движок, чей счёт — сумма вызовов хода, а не один вызов. */
+export const Usage = z.object({ in: z.number(), out: z.number(), think: z.number().optional(), cached: z.number().optional(), written: z.number().optional(), ttl: z.number().optional(), size: z.number().optional() });
 export type Usage = z.infer<typeof Usage>;
+/** Размер разговора после ответа: занятость, если движок её назвал; счёт одного вызова сам её и несёт — всё, что модель прочла. */
+export const contextOf = (u: Usage): number => u.size ?? u.in + (u.cached ?? 0) + (u.written ?? 0);
 
 /** Общее у записи: talk — разговор; seq — место в разговоре, с 1, без дыр: его ставит ядро Host; at — время машины, мс; session — позывной;
  *  under — номер вызова субагента, под которым запись идёт. src — источник записи: кусок вывода держателя (start — старт держателя, seq — номер

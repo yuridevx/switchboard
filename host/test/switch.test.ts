@@ -358,13 +358,15 @@ describe("смена и посредник", () => {
 describe("окно, имена и сверка", () => {
   // эталон 10 — чьё: факт опыта 17 нояб. — окно процесса по имени 200 К, с «[1m]» 1 М, предел 500 000 дал 500 000; слово пользователя — «правильный размер контекста и сжатия»
   it("10 · окно каталога 200 К — имя как есть; от миллиона — имя с «[1m]»; иное — имя и предел при запуске", () => {
-    const of = (window?: number) => [procModel("m", window), capOf({ window })];
+    const of = (window?: number) => [procModel("m", window), capOf({ key: "orca", window })];
     expect(of(200_000)).toEqual(["m", undefined]);
     expect(of(1_000_000)).toEqual(["m[1m]", undefined]);
     expect(of(1_048_576)).toEqual(["m[1m]", undefined]);
     expect(of(500_000)).toEqual(["m[1m]", 500_000]);
     expect(of(131_072)).toEqual(["m", 131_072]);
     expect(of(undefined)).toEqual(["m", undefined]);
+    // предел — настройка Claude Code: у Codex и Antigravity она ничего не значит
+    expect(["chatgpt", "gemini"].map((key) => capOf({ key, window: 500_000 }))).toEqual([undefined, undefined]);
   });
 
   // эталон 16 — чьё: факт 17 нояб. — 121 из 379 имён каталога OpenRouter кончаются на «[1m]» и не выбирались; правка слепого архитектора — имя в документе как в каталоге

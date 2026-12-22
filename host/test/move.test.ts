@@ -278,6 +278,24 @@ describe("перевод разговора между харнесами", () =
     expect(marksOf(T)).toEqual([]);
   });
 
+  // чьё: факт — прод 7–19 дек.: семь переводов с Antigravity отказаны зря, например «7791 К»; дев-флот 22 дек. — занято 34 399, сумма хода 573 007.
+  // Закреплено: «расход и цена считаются по-прежнему»
+  it("счёт хода у agy — сумма его вызовов: расход в записи прежний, а размер разговора — занятость окна, и перевод идёт", async () => {
+    await fleet();
+    const { s } = await st!.open("site", GEMINI);
+    expect((await st!.request("message", { to: CS, text: "Работай" }, PULT)).ok).toBe(true);
+    const agy = st!.agy(CS);
+    await until(() => agy.prompts.length === 1, "сообщение у agy");
+    agy.say("сделал");
+    agy.filled(20_000, 1_048_576);
+    agy.filled(34_399, 1_048_576);
+    agy.end("end_turn", { inputTokens: 7_700_000, outputTokens: 900, cachedReadTokens: 91_000 });
+    await until(() => s.state === "idle" && st!.talk().some((r) => r.kind === "end"), "ход кончился");
+    expect(st!.talk().findLast((r) => r.kind === "out")).toMatchObject({ usage: { in: 7_700_000, out: 900, cached: 91_000, size: 34_399 } });
+    expect(await st!.request("session.update", { to: CS, patch: CLAUDE }, PULT)).toMatchObject({ ok: true });
+    expect(s.harness).toBe("claude");
+  });
+
   // чьё: факт — находка 2 дек.: проверка окна при переводе портила запись аккаунта о паре
   it("после отказа too_long смена модели в пределах Claude с тем же окружением идёт на лету, а не перезапуском", async () => {
     await fleet({ window: 1000 });

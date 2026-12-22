@@ -495,6 +495,17 @@ describe("движок Codex", () => {
     });
   });
 
+  // чьё: факт дев-флота 22 дек. — gpt-6.2-sol → gpt-5.6-luna, и через 100 с строка сессии говорила «ждёт нового процесса: model, key»
+  it("смена модели на другую с другим окном: Codex берёт её следующим ходом, нового процесса сессия не ждёт", async () => {
+    await fleet();
+    const LUNA = "gpt-6-luna";
+    st!.services.handlers["keys.models"] = () => ({ models: [{ id: GPT, window: 258_400 }, { id: LUNA, window: 372_000 }] });
+    await st!.open("site", CHATGPT);
+    expect(await st!.request("session.update", { to: CS, patch: { model: LUNA } }, PULT)).toMatchObject({ ok: true, result: { now: ["model"], later: [] } });
+    await say("раз", 1);
+    expect([st!.codex(CS).turns.at(-1)!.model, row().later]).toEqual([LUNA, undefined]);
+  });
+
   // чьё: закреплённое «Обновление флота процесс не трогает» — новый Host продолжает с живым процессом
   it("подмена Host посреди хода с командой: запись вызова одна, итог один, конец хода — новому Host; прерывание после подмены называет номер подхваченного хода", async () => {
     await fleet();
@@ -890,6 +901,19 @@ describe("движок Codex: действия над разговором", () 
       await until(() => st!.talk().filter((r) => r.kind === "end").length === ends + 1 && row().state === "idle", `ход «${text}» кончился`);
     }
   };
+
+  // чьё: находка дизайна смены модели (тикет pmx6r0757-w616); факт — проба 22 дек. 2026, codex 0.179.0: список ходов у треда без ходов — отказ
+  it("разговор Codex без единого хода: очистка — «готово» и новый тред, побочный вопрос — отказ «хода ещё не было»; другой отказ списка ходов остаётся отказом", async () => {
+    await fleet();
+    const { s } = await st!.open("site", CHATGPT);
+    const cx = st!.codex(CS), was = cx.sid;
+    expect(await st!.request("session.call", { to: CS, method: "sideQuestion", args: ["что?"] }, PULT)).toMatchObject({ ok: false, why: expect.stringContaining("хода ещё не было") });
+    expect(await st!.request("session.rewind", { to: CS }, PULT)).toMatchObject({ ok: true, result: { gone: 0 } });
+    await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "clear") && s.rec.sessionId !== was, "разговор начат заново");
+    cx.failTurns = "thread not loaded: x";
+    const r = await st!.request("session.rewind", { to: CS }, PULT);
+    expect([r.ok, JSON.stringify(r)]).toEqual([false, expect.stringContaining("thread not loaded: x")]);
+  });
 
   // чьё: дизайн «Паритет харнесов», кусок 7 — очистка у Codex: thread/start в том же процессе; устав — у операции срок
   it("очистка у Codex: новый тред в том же процессе с теми же настройками, отметка очистки, следующий ход — в новом треде; Codex отказал — причина в журнале, разговор прежний", async () => {
