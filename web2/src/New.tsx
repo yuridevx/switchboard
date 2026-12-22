@@ -1,7 +1,7 @@
 // Новая сессия: сначала задача, остальное уже выбрано — то, на чём шёл проект в прошлый раз.
-import { sessionOpen } from "@sb/protocol";
+import { peopleList, sessionOpen } from "@sb/protocol";
 import { useState } from "react";
-import { act } from "./api.ts";
+import { act, useRead } from "./api.ts";
 import { machineOf, type Room, useFleet } from "./fleet.ts";
 import { go, href, useRoute } from "./route.ts";
 import { EffortSelect, ModelSelect } from "./Talk.tsx";
@@ -17,7 +17,10 @@ export function NewSession({ rooms }: { rooms: Room[] }) {
   const wordOf = (id: string) => like(id)?.spec.name.split("-")[0] ?? "";
   const [spec, setSpec] = useState(() => first(r.id || rooms[0]?.id || "")), [name, setName] = useState(() => r.name ?? wordOf(r.id || rooms[0]?.id || "")), [task, setTask] = useState(""), [busy, setBusy] = useState(false);
   const put = (p: Partial<typeof spec>) => setSpec({ ...spec, ...p });
-  const ok = /^[a-z0-9][a-z0-9_-]*[a-z0-9]$/.test(name) && !!spec.model && !!spec.machine;
+  // проект, в котором сессий ещё нет, на табло не стоит — здесь он нужен: первую сессию открывают отсюда
+  const fresh = (useRead(peopleList, {}).data?.projects ?? []).filter((x) => !rooms.some((room) => room.id === x.id));
+  const chosen = [...rooms, ...fresh].some((x) => x.id === spec.project);
+  const ok = chosen && /^[a-z0-9][a-z0-9_-]*[a-z0-9]$/.test(name) && !!spec.model && !!spec.machine;
   const open = async () => {
     if (!ok || busy) return;
     setBusy(true);
@@ -32,7 +35,7 @@ export function NewSession({ rooms }: { rooms: Room[] }) {
       <header className="head"><a className="back" href={href(r.in ? { at: "room", id: r.in } : { at: "today" })} aria-label="Назад">‹</a><h1>Новая сессия</h1></header>
       <Field value={task} onChange={setTask} onSend={open} label="Что сделать" autoFocus />
       <label>Имя<input value={name} onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9_-]+/g, "-"))} autoCapitalize="none" spellCheck={false} /></label>
-      <label>Проект<select value={spec.project} onChange={(e) => (setSpec(first(e.target.value)), setName(wordOf(e.target.value)))}>{rooms.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+      <label>Проект<select value={spec.project} onChange={(e) => (setSpec(first(e.target.value)), setName(wordOf(e.target.value)))}>{!chosen && <option value={spec.project} />}{[...rooms, ...fresh].map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
       <label>Машина<select value={spec.machine} onChange={(e) => put({ machine: e.target.value })}>{machines.map((m) => <option key={m.name}>{m.name}</option>)}</select></label>
       <label>Папка<input value={spec.cwd} onChange={(e) => put({ cwd: e.target.value })} autoCapitalize="none" spellCheck={false} /></label>
       <label>Модель<span className="fields"><ModelSelect value={spec} onChange={(key, model) => put({ key, model, effort: undefined })} /><EffortSelect value={spec} onChange={put} /></span></label>
