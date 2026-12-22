@@ -1178,6 +1178,29 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(st!.talk().map((r) => r.kind)).toEqual(["in", "out", "out", "end", "in", "tool", "out", "end"]);
   });
 
+  // чьё: живая проба code-dev 22 дек. (agy 1.6.1, 2 из 2) — прерванному фону agy шлёт итог дважды, второй раз после конца хода
+  it("ход с фоном прерван, agy прислал итог вызова дважды: запись вызова и его итог в разговоре по одному, счёт фона снят", async () => {
+    const { s, hook, agy } = await pointed({});
+    await say("работай", 1);
+    agy.call("bg", "run_command", "execute", { CommandLine: "sleep 600" });
+    agy.say("пущен");
+    await agy.settle();
+    await hook({ hookEventName: "Stop", continuationActive: false });
+    await until(() => (s.rec.tasks ?? []).includes("bg"), "фоновая работа у сессии");
+    agy.noCancel = true;
+    expect(await st!.request("session.call", { to: CS, method: "interrupt" }, PULT)).toMatchObject({ ok: true });
+    agy.result("bg", "");
+    agy.end("cancelled");
+    agy.result("bg", "Command was terminated by signal or canceled", true);
+    await agy.settle();
+    await say("дальше", 2);
+    agy.say("здесь");
+    agy.end();
+    await until(() => s.state === "idle" && st!.talk().filter((r) => r.kind === "end").length === 2, "следующий ход кончился");
+    expect(st!.talk().map((r) => r.kind)).toEqual(["in", "out", "tool", "out", "end", "in", "out", "end"]);
+    expect(s.rec.tasks).toBeUndefined();
+  });
+
   // чьё: находка совета prod61 (Opus) — очистка закрывала разговор, который прислал бы итог фона, а счёт оставался; у Codex счёт снимается
   it("очистка разговора при идущем фоне: работа снята со счёта сессии; поздний итог закрытого разговора в новый не попадает", async () => {
     const { s, hook, agy } = await pointed({});
