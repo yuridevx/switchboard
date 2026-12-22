@@ -187,8 +187,8 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       let waited = false;
       /** тело вызова, как его прочли правила */
       const plain = anth && fired ? Buffer.from(JSON.stringify(anth)) : raw;
-      /** тело с именем модели маршрута: считается раз на имя и уходит на каждом проходе — повтор и следующий аккаунт */
-      const renamed = new Map<string, { anth: Json; bytes: Buffer }>();
+      /** тело с именем модели маршрута: имя у вызова одно — модель пары; считается раз и уходит на каждом проходе — повтор и следующий аккаунт */
+      let renamed: { anth: Json; bytes: Buffer } | undefined;
       /** Аккаунт этому вызову отказал: тот же вызов уходит следующим. Пока следующего нет, итог называет аккаунт, который отказал. */
       const next = async (): Promise<void> => {
         tried.add(route!.account!);
@@ -213,11 +213,11 @@ export function carry(o: { seats: Seats; keys: Keys; ladder: Ladders; rules: Rul
       };
       for (;;) {
         const want = anth && route.model && route.model !== asked ? route.model : undefined;
-        if (want && !renamed.has(want)) {
+        if (want && !renamed) {
           const copy = { ...anth!, model: want };
-          renamed.set(want, { anth: copy, bytes: Buffer.from(JSON.stringify(copy)) });
+          renamed = { anth: copy, bytes: Buffer.from(JSON.stringify(copy)) };
         }
-        const out = want ? renamed.get(want)! : null;
+        const out = want ? renamed! : null;
         model = want ?? asked;
         const call = out ? out.anth : anth;
         const line = (status: number, ms: number, why?: string) => ({ path, status, ms, hops: tried.size, ...(model ? { model } : {}), ...(fired ? { rules: fired } : {}), ...(status >= 400 ? { why: `вызов модели отклонён (${status})${why ? `: ${why}` : ""}` } : {}) });
