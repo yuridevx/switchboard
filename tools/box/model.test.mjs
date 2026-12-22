@@ -124,3 +124,18 @@ test("язык Responses без режима кода: инструмент св
     server.close();
   }
 });
+
+// чьё: факт — проба матрицы смены 22 дек. 2026: у Codex история и новое сообщение приходят одним сообщением, и двойник исполнял сценарий
+// прошлого хода; строки истории, где был хоть один сценарий, контекстом не считались
+test("вложенная история со сценариями прошлых ходов: исполняется сценарий нового сообщения, а сказанное в истории видно строкой контекста", async () => {
+  const server = await serve(0);
+  const { port } = server.address();
+  try {
+    const history = `История этого разговора.\n\n[~a@b.c] Кодовое слово — fact-1. Запомни.\n[~a@b.c] ${turn(say("помню: {в контексте Кодовое слово}"))}\n[ты] помню`;
+    const ask = async (text) => (await responses(port, { model: "gpt-6.3-astra", tools: [{ type: "function", name: "shell" }], input: [{ type: "message", role: "user", content: [{ type: "input_text", text: history }, { type: "input_text", text }] }] })).content[0].text;
+    assert.equal(await ask(turn(say("помню: {в контексте Кодовое слово}"))), "помню: [~a@b.c] Кодовое слово — fact-1. Запомни.");
+    assert.equal(await ask(turn(say("помню: {в контексте чего нет}"))), "помню: нет");
+  } finally {
+    server.close();
+  }
+});
