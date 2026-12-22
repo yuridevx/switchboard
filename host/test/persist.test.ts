@@ -420,6 +420,24 @@ describe("непрерывный режим", () => {
     expect(claude.inputs().at(-1)).toContain("Срок непрерывного режима вышел");
   });
 
+  // чьё: договор, эталон 8 — человека зовёт конец хода, который услышал о сроке. Antigravity ввода посреди хода не берёт
+  it("8 · срок вышел посреди хода Antigravity: прежний ход кончился — человека не зовут; слова о сроке взял следующий, он и зовёт — один раз", async () => {
+    const agy = HARNESS.Antigravity!;
+    await going(agy, 2 * HOUR);
+    st!.clock.advance(2 * HOUR);
+    await agy.settle();
+    expect(agy.inputs()).toHaveLength(1);
+    st!.agy(CS).say("дело сделано");
+    st!.agy(CS).end();
+    await taken(agy, 2);
+    expect(agy.inputs()[1]).toContain("Срок непрерывного режима вышел");
+    expect([calls(), row().unread]).toEqual([0, []]);
+    await agy.answer("итог");
+    expect([calls(), row().unread]).toEqual([1, ["~yuri@example.com"]]);
+    expect(row()).not.toHaveProperty("spec.persist");
+    await quiet(agy, 24 * HOUR);
+  });
+
   // чьё: дизайн «Непрерываемый флот» — подмена Host процесс не трогает
   it("9 · подмена Host посреди отдыха: ввод в тот же час; час прошёл, пока Host не было, — сразу", async () => {
     await going();
