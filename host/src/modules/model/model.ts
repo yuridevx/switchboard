@@ -17,9 +17,11 @@ type Place = { account: string; at: number };
 /** Запись сессии — всё о паре «провайдер · модель» в одном месте. seat — место у посредника: Host помнит его только чтобы вернуть в снимке;
  *  wait — годных аккаунтов нет: час ближайшего сброса, мс (0 — час неизвестен); broken — её вызов оборван либо отказан без годного аккаунта:
  *  ход, возможно, прерван — удачный вызов пометку снимает, простой с пометкой получает «Продолжай».
- *  pair — что известно о паре документа: пишется при смене и при запуске; ran — подпись окружения, с которым поднят процесс;
+ *  pair — что известно о паре документа: пишется при смене и при запуске; pairs — прежние пары по имени «ключ/модель»: документ вернулся к
+ *  прежней паре (смена не состоялась) — её находят здесь, без каталога; ran — подпись окружения, с которым поднят процесс;
  *  cache — кэш разговора у модели, которая ответила; answers — ответила не та модель. */
-type Seat = { seat?: Place; wait?: number; broken?: true; pair?: Pair; ran?: string; cache?: Cache; answers?: string };
+type Seat = { seat?: Place; wait?: number; broken?: true; pair?: Pair; pairs?: Record<string, Pair>; ran?: string; cache?: Cache; answers?: string };
+const idOf = (p: { key?: string; model?: string }) => `${p.key}/${p.model}`;
 
 export type ModelApi = {
   /** Модели всех провайдеров флота: для «/model слова» из сообщения. Имя модели — имя для документа сессии. */
@@ -66,6 +68,16 @@ export function make(): Module {
   const seatOf = (s: SessionApi) => s.store<Seat>();
   const onAccount = (s: SessionApi) => isAccount(s.spec.key);
   const bySerial = (serial: string | undefined) => (serial ? host.sessions().find((x) => x.serial === serial) : undefined);
+  /** Пара документа сессии из её записи: сначала нынешняя, потом прежние. */
+  const known = (s: SessionApi): Pair | undefined => {
+    const st = seatOf(s).get(), id = idOf(s.spec);
+    return st?.pair && idOf(st.pair) === id ? st.pair : st?.pairs?.[id];
+  };
+  /** Новая пара в записи: прежняя остаётся рядом под своим именем. */
+  const paired = (x: Seat | undefined, pair: Pair): Pick<Seat, "pair" | "pairs"> => {
+    const { [idOf(pair)]: _same, ...rest } = { ...x?.pairs, ...(x?.pair ? { [idOf(x.pair)]: x.pair } : {}) };
+    return { pair, ...(Object.keys(rest).length ? { pairs: rest } : {}) };
+  };
   const cacheOfSession = (s: SessionApi): Cache | undefined => caches.get(s.callsign) ?? seatOf(s).get()?.cache;
 
   /** Каталог моделей провайдера: спрашивается у службы каждый раз, своей копии нет. */
@@ -104,13 +116,16 @@ export function make(): Module {
     const { key, model } = s.spec;
     if (!key) throw new Refusal("key_required", `у ${s.callsign} не назван провайдер — session.update { key, model }`);
     if (!model) throw new Refusal("model_required", `у ${s.callsign} не названа модель — session.update { key, model }`);
-    const known = seatOf(s).get()?.pair;
-    if (known && known.key === key && known.model === model) return known;
+    const had = known(s);
+    if (had) {
+      if (had !== seatOf(s).get()?.pair) seatOf(s).update((x) => ({ ...x, ...paired(x, had) }));
+      return had;
+    }
     // пара только что сверена с каталогом при открытии: второй раз каталог не читается
     const id = `${key}/${model}`;
     const pair = fresh.get(id) ?? (await learn(key, model));
     fresh.delete(id);
-    seatOf(s).update((x) => ({ ...x, pair }));
+    seatOf(s).update((x) => ({ ...x, ...paired(x, pair) }));
     return pair;
   }
 
@@ -154,8 +169,8 @@ export function make(): Module {
    *  Счёт токенов несёт последняя запись вызова — итоговый, каким его назвал провайдер в конце. */
   function said(s: SessionApi, r: Extract<TalkRecord, { kind: "out" }>): void {
     const model = r.model;
-    const pair = seatOf(s).get()?.pair;
-    if (!model || !pair || pair.key !== s.spec.key || pair.model !== s.spec.model) return;
+    const pair = known(s);
+    if (!model || !pair) return;
     used(s, model, pair, r.usage);
     if (pair.protocol !== CLAUDE || swapped.has(s.callsign)) return;
     const other = model === pair.model ? undefined : model;
@@ -309,7 +324,6 @@ export function make(): Module {
       const learned = await learn(spec.key, spec.model, spec.effort);
       if (!pair) return;
       fresh.set(`${spec.key}/${spec.model}`, learned);
-      return { window: learned.window };
     },
     /** Документ записан — пара доходит до посредника снимком и до живого процесса командой: посредник с этой секунды шлёт вызовы новой паре,
      *  и проба процесса идёт уже новому провайдеру. Посредник не ответил, процесс отказал или молчит — запись о паре возвращена, отказ словом:
@@ -334,7 +348,7 @@ export function make(): Module {
         swapped.delete(s.callsign);
       };
       // кэш новой модели холодный до её первого ответа; место на аккаунте остаётся, пока провайдер тот же
-      seatOf(s).set({ ...(pair.key === was?.pair?.key && was.seat ? { seat: was.seat } : {}), pair, ran: was?.ran });
+      seatOf(s).set({ ...(pair.key === was?.pair?.key && was.seat ? { seat: was.seat } : {}), ...paired(was, pair), ran: was?.ran });
       caches.delete(s.callsign);
       disarm(s.callsign);
       // смена не закончена, пока посредник не применил снимок с новой парой; у сессии без процесса строки в снимке нет
@@ -374,8 +388,8 @@ export function make(): Module {
       };
     },
     proxied(s) {
-      const st = seatOf(s).get(), pair = st?.pair;
-      if (!pair || pair.key !== s.spec.key || pair.model !== s.spec.model) return undefined;
+      const st = seatOf(s).get(), pair = known(s);
+      if (!st || !pair) return undefined;
       // ожидание сброса — вместе с местом: посредник после своего перезапуска о нём не знает
       return { pair: wirePair(pair), ...(st.seat && isAccount(pair.key) ? { seat: st.seat } : {}), ...(st.wait !== undefined && isAccount(pair.key) ? { wait: st.wait } : {}) };
     },
@@ -423,8 +437,8 @@ export function make(): Module {
       state(s, state: SessionState, was: SessionState) {
         // процесс поднят: с каким окружением — в запись сессии.
         if (was === "starting" && state !== "stopped" && state !== "failed" && state !== "stopping") {
-          const pair = seatOf(s).get()?.pair;
-          if (pair && pair.key === s.spec.key && pair.model === s.spec.model) seatOf(s).update((x) => ({ ...x, ran: launchSig(pair) }));
+          const pair = known(s);
+          if (pair) seatOf(s).update((x) => ({ ...x, ran: launchSig(pair) }));
         }
         if (state === "idle") {
           swapped.delete(s.callsign);

@@ -1,9 +1,11 @@
 import { gunzipSync, gzipSync } from "node:zlib";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as machine } from "../src/modules/machine/machine.ts";
+import { sha256 } from "../src/modules/files/contract.ts";
 import { make as points, toBlocks } from "../src/modules/points/points.ts";
 import { checkModules } from "../src/core/kernel.ts";
 import { modules } from "../src/modules/index.ts";
@@ -80,14 +82,23 @@ describe("machine", () => {
 });
 
 describe("points", () => {
-  it("разговор режется на блоки по переводу строки; недописанный хвост в точку не идёт", () => {
-    const blocks = new Map<string, Buffer>();
+  it("разговор режется на блоки по переводу строки; недописанный хвост в точку не идёт; блок для загрузки читается с диска тем же", async () => {
+    const blocks = new Map<string, () => Buffer | Promise<Buffer>>();
     const line = (n: number) => JSON.stringify({ n, pad: "x".repeat(700_000) }) + "\n";
     const buf = Buffer.from(line(1) + line(2) + line(3) + '{"недопис');
-    const f = toBlocks("s.jsonl", buf, blocks);
+    const file = join(mkdtempSync(join(tmpdir(), "sb2-blocks-")), "s.jsonl");
+    writeFileSync(file, buf);
+    const f = await toBlocks(file, "s.jsonl", buf.length, blocks);
     expect(f.size).toBe(Buffer.byteLength(line(1) + line(2) + line(3)));
     expect(f.blocks).toHaveLength(3);
-    for (const b of blocks.values()) expect(b.toString("utf8").endsWith("\n")).toBe(true);
+    for (const [hash, get] of blocks) expect([sha256(await get()), (await get()).toString("utf8").endsWith("\n")]).toEqual([hash, true]);
+    // короткие строки складываются в блок до 1 МиБ, строка длиннее блока идёт целиком; файл рос, пока снимался, — берётся начало названной длины
+    const short = "к\n".repeat(400_000), long = "д".repeat(1_500_000) + "\n";
+    writeFileSync(file, short + long + short);
+    const size = Buffer.byteLength(short + long), g = await toBlocks(file, "s.jsonl", size, blocks);
+    expect(g.size).toBe(size);
+    expect(Buffer.concat(await Promise.all(g.blocks.map((h) => blocks.get(h)!()))).toString("utf8")).toBe(short + long);
+    expect(g.blocks.length).toBe(3);
   });
 
   // чьё: код — отказ открытия положенную память не трогает; с убранной копией её память уходит проходом уборки (gone.test.ts, «копия»)
@@ -113,7 +124,7 @@ describe("points", () => {
   it("точка: блоки названы, недостающие загружены по ссылкам, вторым шагом точка записана; подъём кладёт файлы и открывает сессию", async () => {
     const store = await server();
     st = await stand({ modules: [points()] });
-    const { s } = await st.open("site", { backup: true });
+    const { s } = await st.open("site");
     const dir = memoryDir(s.rec.cwd);
     mkdirSync(dir, { recursive: true });
     const text = JSON.stringify({ type: "user", uuid: "u1", message: { content: "привет" } }) + "\n";
@@ -126,9 +137,9 @@ describe("points", () => {
     const r = await st.request("points.save", { to: "site@laptop", label: "перед выкладкой" });
     expect(r).toMatchObject({ ok: true, result: { point: expect.stringMatching(/^p/) } });
     expect(puts).toHaveLength(2);
-    expect(puts[0]).toMatchObject({ sid: s.rec.sessionId, callsign: "site@laptop", label: "перед выкладкой", files: [{ path: `${s.rec.sessionId}.jsonl`, size: Buffer.byteLength(text) }] });
+    expect(puts[0]).toMatchObject({ sid: s.rec.sessionId, callsign: "site@laptop", label: "перед выкладкой", files: [{ path: `${s.rec.sessionId}.jsonl`, size: Buffer.byteLength(text) }, { path: "session.json" }] });
     expect(puts[1].commit).toBe(true);
-    expect(store.seen).toHaveLength(1);
+    expect(store.seen).toHaveLength(2);
     expect(store.seen[0]).toMatchObject({ method: "PUT", url: `/b/${puts[0].files[0].blocks[0]}` });
     // блок уходит в хранилище сжатым и распаковывается в то же содержимое
     expect(store.seen[0]!.body.subarray(0, 2)).toEqual(Buffer.from([0x1f, 0x8b]));
@@ -155,7 +166,6 @@ describe("points", () => {
     expect(st.journal().find((l) => l.msg === "raise_project")).toMatchObject({ level: "warn", word: "no_project" });
     expect(readFileSync(join(memoryDir(st.dir), "sid-old.jsonl"), "utf8")).toBe(text);
     expect(st.sdk.last("docs-copy@laptop")!.options).toMatchObject({ resume: "sid-old", forkSession: true });
-    expect(st.kernel.sessions.get("docs-copy@laptop")!.rec.spec.backup).toBe(true);
   });
 
   it("блок пришёл не тот — bad_point, файлы на диске не тронуты", async () => {

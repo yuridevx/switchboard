@@ -1,5 +1,5 @@
 // Документ сессии: что выбрать в каждом значении ряда под полем ввода.
-import { CLAUDE, type SessionRow } from "@sb/protocol";
+import { CLAUDE, modeCarry, type SessionRow } from "@sb/protocol";
 import { patchDoc } from "./doc.ts";
 import { providerWord, useModelWord, type Offer } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
@@ -7,8 +7,12 @@ import { useTags } from "../lib/tags.ts";
 export const useDoc = (s: SessionRow) => ({ tags: useTags(s.spec.project), later: s.later ?? [] });
 
 /** Провайдер и модель меняются вместе, одним запросом: сессия не остаётся с моделью одного провайдера на ключе другого. */
-/** effort — уровень после смены модели по правилу договора (effortCarry): сменился — идёт тем же запросом, null снимает уровень. */
-export const pickModel = (s: SessionRow, o: Offer, effort: string | null) => patchDoc(s, { key: o.key, model: o.model, ...(effort !== (s.spec.effort ?? null) ? { effort } : {}) });
+/** Режим, которого у новой программы нет, меняется на «спрашивать» тем же запросом (modeCarry договора).
+ *  effort — уровень после смены модели по правилу договора (effortCarry): сменился — идёт тем же запросом, null снимает уровень. */
+export const pickModel = (s: SessionRow, o: Offer, effort: string | null) => {
+  const was = s.spec.mode ?? "all", mode = modeCarry(o.key, was);
+  return patchDoc(s, { key: o.key, model: o.model, ...(effort !== (s.spec.effort ?? null) ? { effort } : {}), ...(mode !== was ? { mode } : {}) });
+};
 
 /** Что стоит на кнопке модели: выбранная модель, провайдер — если не Claude, и модель, которая ответила вместо выбранной (её называет машина в строке сессии). */
 export function ModelFace({ s }: { s: Pick<SessionRow, "answers"> & { spec: { key?: string; model?: string } } }) {

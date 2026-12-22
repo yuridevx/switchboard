@@ -3,10 +3,12 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TalkRecord } from "@sb/protocol";
 import { memoryForever, memoryPlace } from "../src/core/engine/memory.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
+import { make as points } from "../src/modules/points/points.ts";
 import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
 import { CODEX_BIN, crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
@@ -280,5 +282,43 @@ describe("память разговора ушедшей сессии", () => {
     expect(was.filter(existsSync)).toEqual([]);
     expect(readdirSync(memoryDir(old))).toEqual(["c2.jsonl"]);
     expect(existsSync(other)).toBe(true);
+  });
+
+  // чьё: приёмка, 22 дек. — история принимает разговор за секунды, а память уходила с диска под последней точкой: точка терялась с ENOENT
+  it("сессию убрали, а её последняя точка ещё идёт в архив: память ждёт её конца, точка записана, потом память уходит", async () => {
+    const st = keep(await stand({ modules: [chat(), machine(), points()] }));
+    const srv = createServer((q, r) => void q.resume().on("end", () => r.end()));
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    try {
+      const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}`, saved: string[][] = [];
+      let hold: Promise<void> | undefined, free = () => {}, asked = 0;
+      st.services.handlers["points.put"] = async (f: any) => {
+        if (f.commit) return saved.push(f.files.map((x: { path: string }) => x.path)), { upload: {}, done: true };
+        if (f.callsign === CS) asked++, await hold;
+        return { upload: Object.fromEntries(f.files.flatMap((x: any) => x.blocks).map((h: string) => [h, `${url}/${h}`])), done: false };
+      };
+      const { s } = await st.open("site");
+      const { s: near } = await st.open("near");
+      await until(() => saved.length === 2, "первые точки");
+      const id = s.rec.sessionId, [file] = memory(st, id);
+      await st.request("message", { to: CS, text: "сделай" }, PULT);
+      await st.settle(CS);
+      await st.turn(CS);
+      hold = new Promise<void>((r) => (free = r));
+      expect((await st.request("session.remove", { to: CS }, PULT)).ok).toBe(true);
+      await until(() => asked === 2, "точка убранной пошла");
+      // проход уборки был: память соседней, убранной следом, ушла
+      expect((await st.request("session.remove", { to: near.callsign }, PULT)).ok).toBe(true);
+      await until(() => saved.length === 3, "точка соседней");
+      await wiped(st, near.rec.sessionId);
+      expect(existsSync(file!)).toBe(true);
+      free();
+      await until(() => saved.length === 4, "точка записана");
+      expect(saved[3]).toEqual([`${id}.jsonl`, `${id}/subagents/agent-1.jsonl`, "session.json"]);
+      await wiped(st, id);
+      expect(existsSync(file!)).toBe(false);
+    } finally {
+      srv.close();
+    }
   });
 });

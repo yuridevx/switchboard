@@ -65,6 +65,21 @@ const drawn = () => waitFor(() => expect(document.querySelector(".rs-res.bad")).
 const all = async () => { fireEvent.click(screen.getByRole("radio", { name: "Все ресурсы" })); await waitFor(() => expect(card().dataset.view).toBe("all")); };
 const WEEK = WINDOWS.other.week, FABLE = WINDOWS.fable.cap!.name;
 
+// экрану хватает нескольких ресурсов каждого вида, в пулах и вне их: у мока их больше тридцати, и рисуется каждый в пулах и ещё раз списком.
+// Заведённый тестом виден
+const FEW = [E("work"), E("night"), E("core"), E("anya"), E("yuri"), E("bot"), E("team"), E("dev"), E("lab"), GPT, GPT2, G, E("lab.g"), BAD_G];
+beforeEach(async () => {
+  const real = apiModule.api.call.bind(apiModule.api);
+  const { keys } = await waitFor(() => real(keysList, {}));
+  const extra = new Set(keys.filter((k) => isAccount(k.protocol) && !FEW.includes(k.name)).map((k) => k.name));
+  apiModule.api.call = (async (def: any, input: any) => {
+    const r: any = await real(def, input), few = (list: { name: string }[]) => list.filter((x) => !extra.has(x.name));
+    if (def === accountList) return { ...r, accounts: few(r.accounts) };
+    if (def !== keysList) return r;
+    return { ...r, keys: few(r.keys), pools: r.pools.map((p: { accounts: string[] }) => ({ ...p, accounts: p.accounts.filter((n) => !extra.has(n)) })) };
+  }) as typeof apiModule.api.call;
+});
+
 describe("экран «Ресурсы»: виды и пулы", () => {
   it("1 · вкладка зовётся «Ресурсы»; первым открыт вид «По пулам»: карточка проектов, карточка на пул, внизу «Вне пулов»; ручного порядка и меню с троеточием нет", async () => {
     page(<Fleet />, "/fleet/accounts", "/fleet/:tab");
@@ -237,18 +252,6 @@ describe("общий остаток пула", () => {
 });
 
 describe("строка ресурса", () => {
-  // строке хватает нескольких ресурсов: у мока их больше тридцати, и экран рисует каждый в пулах и ещё раз списком. Заведённый тестом виден
-  const FEW = [E("work"), E("night"), E("core"), E("anya"), E("yuri"), E("bot"), E("team"), GPT, GPT2, G, BAD_G];
-  beforeEach(async () => {
-    const real = apiModule.api.call.bind(apiModule.api);
-    const { keys } = await waitFor(() => real(keysList, {}));
-    const extra = new Set(keys.filter((k) => isAccount(k.protocol) && !FEW.includes(k.name)).map((k) => k.name));
-    apiModule.api.call = (async (def: any, input: any) => {
-      const r: any = await real(def, input), few = (list: { name: string }[]) => list.filter((x) => !extra.has(x.name));
-      return def === keysList ? { ...r, keys: few(r.keys) } : def === accountList ? { ...r, accounts: few(r.accounts) } : r;
-    }) as typeof apiModule.api.call;
-  });
-
   it("9 · полосы строки — функция полос договора: у Claude окно Fable и неделя, у ChatGPT неделя, у Gemini неделя на канал; у полосы — рычаг её канала; у 5x значок тарифа", async () => {
     page();
     await drawn();

@@ -121,7 +121,7 @@ export const SCREENS = [
   ["fleet-machine-invite-scripts", "/fleet/machines", async (p) => { await p.getByText("Добавить машину").click(); await p.getByLabel("Имя машины").fill("mac-mini"); await p.getByText("Для скриптов", { exact: true }).click(); await p.getByText("macOS", { exact: true }).click(); await p.getByText("Выдать приглашение").click(); }, "wide"],
   ["machine-fire", "/machine/base2", click("Поднять её сессии на другой машине")],
   ["archive-point", "/archive/talk-site@laptop", async (p) => void (await p.locator(".insp .timeline .pt").nth(2).click()), "wide"],
-  ["archive-raise", "/archive/talk-billing@laptop", async (p) => { await p.getByRole("button", { name: "Поднять…" }).click(); await p.getByText("Проверить папку").click(); }],
+  ["archive-raise", "/archive/talk-billing@laptop", async (p) => { await p.getByRole("button", { name: "Поднять…" }).click(); }],
   ["archive-move", "/archive/talk-site@laptop", async (p) => { await p.getByLabel("Действия с разговором").click(); await p.getByText("Перенести на машину…").click(); }, "wide"],
   ["archive-calls", "/archive/talk-site@laptop", async (p) => { await p.getByLabel("Действия с разговором").click(); await p.getByText("Вызовы модели").click(); }],
   ["archive-delete", "/archive/talk-billing@laptop", async (p) => { await p.getByLabel("Действия с разговором").click(); await p.getByText("Удалить из архива…").click(); }, "wide"],

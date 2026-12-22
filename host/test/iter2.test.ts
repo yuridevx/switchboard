@@ -37,7 +37,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { gzipSync } from "node:zlib";
 import { join } from "node:path";
-import { make as points, RETRY_MS } from "../src/modules/points/points.ts";
+import { make as points } from "../src/modules/points/points.ts";
 
 const servers: Server[] = [];
 afterEach(async () => {
@@ -57,10 +57,10 @@ async function store(body?: () => Buffer) {
 }
 
 describe("точки: ветки, повтор, сверка", () => {
-  it("точка называет ту, от которой продолжена; сбой — причина и час повтора в строке, удача снимает оба", async () => {
+  it("точка называет ту, от которой продолжена; сбой — причина в строке, удача её снимает", async () => {
     const url = await store();
     st = await stand({ modules: [points()] });
-    const { s } = await st.open("site", { backup: true });
+    const { s } = await st.open("site");
     const dir = memoryDir(s.rec.cwd);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${s.rec.sessionId}.jsonl`);
@@ -82,16 +82,13 @@ describe("точки: ветки, повтор, сверка", () => {
     st.services.handlers["points.put"] = () => {
       throw { word: "store_failed", message: "архив не отвечает" };
     };
-    const t0 = st.clock.now();
     expect(await st.request("points.save", { to: "site@laptop" })).toMatchObject({ ok: false, error: "store_failed" });
     const row = st.link.rows("site@laptop").at(-1)!.row as any;
     expect(row.archiveError).toContain("архив не отвечает");
-    expect(row.archiveRetryAt).toBeGreaterThanOrEqual(t0 + RETRY_MS);
     st.services.handlers["points.put"] = good;
     expect((await st.request("points.save", { to: "site@laptop" })).ok).toBe(true);
     const after = st.link.rows("site@laptop").at(-1)!.row as any;
     expect(after.archiveError).toBeUndefined();
-    expect(after.archiveRetryAt).toBeUndefined();
   });
 
   it("открытие из архива называет архиву сессию и того, кто его начал; первая точка копии продолжает точку, с которой поднята", async () => {

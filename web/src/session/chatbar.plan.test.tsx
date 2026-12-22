@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Эталоны страницы дизайна «Низ разговора»: пока идёт ход, срочностей две и обе — кнопками; ждущее сообщение помечено «в очереди»;
-// значения сессии — ряд значков; панель сессии открывается кнопкой. Эталон ширин ряда (366, 417 и 736 px) держит сценарий docs/designs/v2-chatbar/shots.mjs в браузере.
+// значения сессии — ряд значков; панель сессии открывается кнопкой.
 import { message, Priority } from "@sb/protocol";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

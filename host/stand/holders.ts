@@ -190,6 +190,8 @@ export class FakeHolders implements HolderApi {
   /** рычаг: процесс программы вместо поддельного */
   program?: (k: HeldBy, id: string, pid: number, o: { command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined>; serial: string; program: { name: string; version: string } }) => FakeHeld;
   /** следующий процесс agy молчит на session/new: ответ — по его releaseNew() */
+  /** каждый новый процесс agy отказывает открыть разговор этими словами */
+  agyFailNew = "";
   agyHoldNew = false;
   /** столько следующих spawn — процессы, которые не ответят на initialize */
   failInitNext = 0;
@@ -283,6 +285,7 @@ export class FakeHolders implements HolderApi {
       const a = await new FakeAgy(this, id, ++this.pids, { ...s, serial: s.id }).listen();
       a.holdNew = this.agyHoldNew;
       this.agyHoldNew = false;
+      a.failNew = this.agyFailNew;
       this.agys.set(id, a);
       signal();
       return a.file as HoldFile;

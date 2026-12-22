@@ -159,16 +159,15 @@ const WAIT_MS = 24 * 3_600_000;
 async function stalled({ d, project, def }: Shop, serial: string): Promise<Aside> {
   const held = await d.all<{ n: number; title: string; links: string; moved: number }>(
     "SELECT n, title, links, moved FROM tickets t WHERE state = 'taken' AND holder = ? AND NOT EXISTS (SELECT 1 FROM reminded r WHERE r.n = t.n AND r.moved = t.moved)", serial);
-  const waits = await waiting(d, project, def, held), now = Date.now();
-  // ожидание без предела держало бы тикет молча: тикет, который ждёт и не менялся дольше предела, такт называет держателю
-  // тикет, чья проверка по расписанию отвечает «рано», ждёт её, сколько бы ни шло: её спрашивает система, срок ожидания к нему не применяется
-  const asked = (t: { n: number }) => waits.get(t.n)!.some((l) => l.startsWith(checkLink("")));
-  const idle = held.filter((t) => !waits.get(t.n)!.length), long = held.filter((t) => waits.get(t.n)!.length && !asked(t) && now - t.moved > WAIT_MS);
+  const open = await waiting(d, project, def, held), now = Date.now(), asked = (l: string) => l.startsWith(checkLink(""));
+  // срок придёт сам; ожидание без предела держало бы тикет молча: тикет, который ждёт и не менялся дольше предела, такт называет держателю.
+  // Проверку, чей ответ «рано», спрашивает система, сколько бы ни шло: срок ожидания к ней не применяется
+  const due = held.filter((t) => { const { waits, term } = open.get(t.n)!; return !term && (!waits.length || (!waits.some(asked) && now - t.moved > WAIT_MS)); });
+  const tell = (t: (typeof held)[number]) => { const { waits } = open.get(t.n)!; return waits.length
+    ? `— держишь ${idOf(project, t.n)} «${t.title}», он ждёт ${waits.join(", ")} дольше ${WAIT_MS / 3_600_000} ч: проверь, придёт ли это; не придёт — сними ссылку (unlink) или отдай на доску (give)`
+    : `— держишь ${idOf(project, t.n)} «${t.title}», и он ничего не ждёт: продолжи, отдай на доску (give) или назови срок (in и or)`; };
   // одно напоминание до нового события в тикете: отметка ложится вместе с побудкой
-  const tell = (t: (typeof held)[number]) => waits.get(t.n)!.length
-    ? `— держишь ${idOf(project, t.n)} «${t.title}», он ждёт ${waits.get(t.n)!.join(", ")} дольше ${WAIT_MS / 3_600_000} ч: проверь, придёт ли это; не придёт — сними ссылку (unlink) или отдай на доску (give)`
-    : `— держишь ${idOf(project, t.n)} «${t.title}», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`;
-  return { marks: [...idle, ...long].map((t): Op => ["INSERT INTO reminded (n, moved) VALUES (?1, ?2) ON CONFLICT (n) DO UPDATE SET moved = ?2", t.n, t.moved]), lines: [...idle, ...long].map(tell) };
+  return { marks: due.map((t): Op => ["INSERT INTO reminded (n, moved) VALUES (?1, ?2) ON CONFLICT (n) DO UPDATE SET moved = ?2", t.n, t.moved]), lines: due.map(tell) };
 }
 
 /* ===== Побудка ===== */
@@ -247,9 +246,8 @@ export async function resumed(sh: Shop): Promise<void> {
   }
 }
 
-/** Стук: кто, кому и о чём. to — позывной сессии, которой он назван: стук себе; без role — себе от сессии вне ролей.
- *  mark — ссылка-ожидание срока в тикете того, кто стучит себе: в срок стук — её событие, а не побудка мимо тикета */
-export type Knock = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string; mark?: string };
+/** Стук: кто, кому и о чём. to — позывной сессии, которой он назван: стук себе; без role — себе от сессии вне ролей. */
+export type Knock = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string };
 /** Стук дошёл: названному, держателю названного тикета из этой роли либо роли. Роли или сессии больше нет — отказ словом. Машина отказала —
  *  тоже отказ, и стук не ждёт: просивший знает, что его не услышали. */
 export async function knocked(sh: Shop, k: Knock): Promise<string> {

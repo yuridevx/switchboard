@@ -26,7 +26,7 @@ function brief(s: SessionRow): SessionBrief {
   const title = s.title ?? s.spec?.title;
   return {
     callsign: s.callsign, state: s.state, ...(title ? { title } : {}), cwd, ...(key ? { key } : {}), ...(model ? { model } : {}), ...(parent ? { parent } : {}), ...(project ? { project } : {}),
-    ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(human ? { human } : {}), ...(s.later ? { later: s.later } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
+    ...(s.doing ? { doing: s.doing } : {}), ...(s.now ? { now: s.now } : {}), ...(human ? { human } : {}), ...(s.later ? { later: s.later } : {}), ...(s.next ? { next: s.next } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
   };
 }
 

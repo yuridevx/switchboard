@@ -521,16 +521,16 @@ describe("очередь сессии: отпечаток запуска", () =>
 
   // чьё: дизайн «непрерываемый флот», секция «Смена настроек не перезапускает» (слово владельца 11 дек.)
   it("хозяин ключа отвечает, что правка ждёт нового процесса: у свободной и у занятой сессии новых процессов 0, строка сессии называет ключ; остановка и запуск ожидание стирают", async () => {
-    const mod: Module = { name: "own", spec: { backup: () => {} }, applied: (_s, keys) => keys.filter((key) => key === "backup") };
+    const mod: Module = { name: "own", spec: { tags: () => {} }, applied: (_s, keys) => keys.filter((key) => key === "tags") };
     const st = keep(await stand({ modules: [mod] }));
     const { s, proc } = await st.open("site");
-    expect(await st.request("session.update", { to: CS, patch: { backup: true } }, PULT)).toMatchObject({ ok: true, result: { now: [], later: ["backup"] } });
+    expect(await st.request("session.update", { to: CS, patch: { tags: ["ui"] } }, PULT)).toMatchObject({ ok: true, result: { now: [], later: ["tags"] } });
     await busy(st);
-    expect(await st.request("session.update", { to: CS, patch: { backup: false } }, PULT)).toMatchObject({ ok: true, result: { now: [], later: ["backup"] } });
+    expect(await st.request("session.update", { to: CS, patch: { tags: [] } }, PULT)).toMatchObject({ ok: true, result: { now: [], later: ["tags"] } });
     endTurn(st);
     await until(() => s.state === "idle", "ход кончился");
     await proc.settle();
-    expect([st.holders.spawns.length, proc.alive, s.rec.after, s.rec.waits, row(st).later]).toEqual([1, true, undefined, ["backup"], ["backup"]]);
+    expect([st.holders.spawns.length, proc.alive, s.rec.after, s.rec.waits, row(st).later]).toEqual([1, true, undefined, ["tags"], ["tags"]]);
     expect(logged(st, "launch")).toHaveLength(1);
     expect((await st.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
     expect((await st.request("session.start", { to: CS }, PULT)).ok).toBe(true);
@@ -774,13 +774,13 @@ describe("очередь сессии: правки документа по од
 
   // hostcore-sessions-8
   it("хозяин ключа отказал правке с режимом и заголовком: режим процесса, заголовок строки и запись прежние", async () => {
-    const mod: Module = { name: "own", spec: { backup: () => {} }, applied: (_s, keys) => void (keys.includes("backup") && (() => { throw new Refusal("nope", "хозяин отказал"); })()) };
+    const mod: Module = { name: "own", spec: { tags: () => {} }, applied: (_s, keys) => void (keys.includes("tags") && (() => { throw new Refusal("nope", "хозяин отказал"); })()) };
     const st = keep(await stand({ modules: [mod] }));
     const opened = await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, title: "Прежнее" } }, PULT);
     expect(opened.result).toMatchObject({ callsign: CS });
     const s = st.kernel.sessions.get(CS)!;
     const before = structuredClone(s.rec.spec);
-    const r = await st.request("session.update", { to: CS, patch: { mode: "plan", title: "Новое", backup: true } }, PULT);
+    const r = await st.request("session.update", { to: CS, patch: { mode: "plan", title: "Новое", tags: ["ui"] } }, PULT);
     expect(r).toMatchObject({ ok: false, error: "nope" });
     expect(st.sdk.last(CS)!.calls.map((c) => c.name)).not.toContain("setPermissionMode");
     expect(s.rec.spec).toEqual(before);

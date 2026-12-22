@@ -2,7 +2,7 @@
 // и её условия» (слово владельца 10 дек.): будят такт, адрес с секретом, событие запроса на слияние и стук; тикет сам никого не будит.
 // Секция «Панель работы: кто что делает сейчас»: тикет ушедшего держателя снова свободен — по картине флота, а не по сроку; панель — вид
 // из картины флота и досок, своей копии не хранит.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fail, type Frame, ok, type SessionRow } from "@sb/protocol";
 import { post as event, serviceEvent } from "./workshop/contract.ts";
 import { act, apply, as, busy, DEF, github, hook, HUMAN, MIN, NUMBERED, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
@@ -580,103 +580,6 @@ describe("мастерская: будильники роли", () => {
     expect(refused(await s.ask("role.knock", { project: "site", text: "проверь" }))).toBe("bad_input");
   });
 
-  // чьё: находка 20 дек. (прод): аналитик положил тикету ожидание «дата 19 дек.» — такого события никто не шлёт, ожидание сняли руками
-  it("стук себе в срок о своём тикете: тикет ждёт срока на доске, в срок — строка в тикет и побудка держателю; снятая ссылка стук отменяет", async () => {
-    const { s } = await shop();
-    await apply(s);
-    const id = await post(s, "move-owner@laptop", "Замер суток после выкладки");
-    await act(s, "coder@laptop", { do: "take", ticket: id });
-    busy(s, "coder-2@laptop");
-    wakes(s);
-    const t0 = Date.now();
-    const r = await as(s, "coder@laptop", "role.knock", { in: "20m", ticket: id, text: "снять замер суток" });
-    const at = (r.result as { at: number }).at;
-    const get = async (t = id) => (await s.ask("board.get", { project: "site", ticket: t })).result as { ticket: { links: string[]; waits?: string[]; lines: { text: string }[] } };
-    const mark = (await get()).ticket.links.at(-1)!;
-    expect(mark.startsWith(`wait:срок-${new Date(at).toISOString().slice(0, 16)}Z-`)).toBe(true);
-    expect((await get()).ticket.waits).toEqual([mark]);
-    await fire(s.env, s.fleet, outside(s), t0 + 19 * MIN);
-    expect(wakes(s)).toEqual([]);
-    await fire(s.env, s.fleet, outside(s), at + 1);
-    expect(wakes(s).map((x) => x.to)).toEqual(["coder@laptop"]);
-    const after = (await get()).ticket;
-    expect(after.waits).toBeUndefined();
-    expect(after.lines.map((l) => l.text)).toContain("срок пришёл: снять замер суток");
-    // ссылку срока сняли до срока — стук не будит
-    const r2 = await as(s, "coder@laptop", "role.knock", { in: "40m", ticket: id, text: "второй замер" });
-    const mark2 = (await get()).ticket.links.at(-1)!;
-    await act(s, "coder@laptop", { do: "add", ticket: id, unlink: [mark2] });
-    wakes(s);
-    await fire(s.env, s.fleet, outside(s), (r2.result as { at: number }).at + 1);
-    expect(wakes(s).flatMap((x) => x.lines).join("\n")).not.toMatch(/второй замер/);
-    expect((await get()).ticket.lines.map((l) => l.text).join("\n")).not.toMatch(/срок пришёл: второй замер/);
-  });
-
-  // чьё: находка совета prod57 (20 дек.) — метка срока была общей у тикетов с одним сроком: событие одного ложилось в чужой тикет
-  it("два тикета с одним сроком у разных держателей: в срок каждый получает только свою строку", async () => {
-    const { s } = await shop();
-    await apply(s);
-    const a = await post(s, "move-owner@laptop", "Замер у первого кодера");
-    const b = await post(s, "move-owner@laptop", "Замер у второго кодера");
-    await act(s, "coder@laptop", { do: "take", ticket: a });
-    await act(s, "coder-2@laptop", { do: "take", ticket: b });
-    const ra = await as(s, "coder@laptop", "role.knock", { in: "20m", ticket: a, text: "срок первого" });
-    await as(s, "coder-2@laptop", "role.knock", { in: "20m", ticket: b, text: "срок второго" });
-    wakes(s);
-    await fire(s.env, s.fleet, outside(s), (ra.result as { at: number }).at + 60_000);
-    const lines = async (t: string) => ((await s.ask("board.get", { project: "site", ticket: t })).result as { ticket: { lines: { text: string }[] } }).ticket.lines.map((l) => l.text).filter((x) => x.startsWith("срок пришёл"));
-    expect(await lines(a)).toEqual(["срок пришёл: срок первого"]);
-    expect(await lines(b)).toEqual(["срок пришёл: срок второго"]);
-  });
-
-  // чьё: находка 11 дек. (прод): держатель тикета числа сделал работу и ждал снимка книги — такт будил его «тикет ничего не ждёт»
-  it("тикет со ссылкой на число книги ждёт её: свободному держателю такт о нём не напоминает, панель называет число; тикету без ожиданий — напоминание прежнее", async () => {
-    const { s } = await shop(NUMBERED);
-    await apply(s);
-    const number = await post(s, "move-owner@laptop", "Смертей в час больше цели", { links: ["number:deaths"] });
-    await act(s, "coder@laptop", { do: "take", ticket: number });
-    busy(s, "coder-2@laptop");
-    wakes(s);
-    const t0 = Date.now();
-    await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
-    expect(wakes(s)).toEqual([]);
-    const held = ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets;
-    expect(held.map((t) => [t.id, t.waits])).toEqual([[number, ["number:deaths"]]]);
-    const plain = await post(s, "coder@laptop", "Бот стоит у двери арены");
-    await act(s, "coder@laptop", { do: "take", ticket: plain });
-    await fire(s.env, s.fleet, outside(s), t0 + 2 * 30 * MIN + 1);
-    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— держишь ${plain} «Бот стоит у двери арены», и он ничего не ждёт: продолжи, отдай на доску (give) или допиши в links, чего ждёшь`] }]);
-  });
-
-  // чьё: решение сессии дизайна мастерской 11 дек. 2026 — проект сводит код своим скриптом: исход приходит событием через минуты
-  it("ссылка-ожидание wait: такт о тикете не напоминает, панель её называет, «сделано» не принято; событие с ней пришло — строка, побудка держателя, ожидание снято", async () => {
-    const { s } = await shop();
-    await apply(s);
-    const id = await post(s, "coder@laptop", "Свести ветку в ствол");
-    await act(s, "coder@laptop", { do: "take", ticket: id, links: ["wait:land-1"] });
-    busy(s, "coder-2@laptop");
-    wakes(s);
-    const t0 = Date.now();
-    await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
-    expect(wakes(s)).toEqual([]);
-    const waits = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);
-    expect(await waits()).toEqual([[id, ["wait:land-1"]]]);
-    expect(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("тикет ждёт wait:land-1:") });
-
-    // скрипт проекта шлёт событие на адрес роли со ссылкой: строка в тикете и побудка держателя; чужая метка тикет не трогает
-    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
-    await hook(s, url, { text: "сведено: land-2", links: ["wait:land-2"] });
-    wakes(s);
-    expect(await waits()).toEqual([[id, ["wait:land-1"]]]);
-    expect((await (await hook(s, url, { text: "сведено в ствол: 3 коммита", links: ["wait:land-1"] })).json<{ id: string }>()).id).toBe(id);
-    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Свести ветку в ствол»: .workshop — сведено в ствол: 3 коммита`] }]);
-    expect(await waits()).toEqual([[id, []]]);
-    // событие — не факт «сделано»: ожидание снято, основания нет; такт напоминает о тикете как обычно
-    expect(await act(s, "coder@laptop", { do: "close", ticket: id, outcome: "done" })).toMatchObject({ ok: false, error: "no_fact", why: expect.stringContaining("факта у тикета нет") });
-    await fire(s.env, s.fleet, outside(s), t0 + 2 * 30 * MIN + 1);
-    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`держишь ${id} «Свести ветку в ствол», и он ничего не ждёт`)] }]);
-  });
-
   // чьё: слово владельца 12 дек. («да делай и в прод», дизайн «сдача и закрытие сессии», секция «Дизайн — дело с пунктами») — эталон 5
   it("эталон 5 · дело с пятью кусками: чтение дела отвечает счётом — 2 сделано, 1 ждёт, 1 в работе, 1 можно брать с отметкой круга; «да» меры дело при открытых кусках не закрывает", async () => {
     const check = (name: string) => ({ title: name, at: "@laptop", run: `node tools/${name}.mjs {id}`, for: "60s", every: "10m" });
@@ -844,15 +747,15 @@ describe("мастерская: будильники роли", () => {
     const { s } = await shop();
     await apply(s);
     const plain = await post(s, "coder@laptop", "Найти причину");
-    const free = await post(s, "coder@laptop", "Свести ветку в ствол", { links: [plain, "team/site#41", "wait:fights"] });
+    const free = await post(s, "coder@laptop", "Свести ветку в ствол", { links: [plain, "team/site#41", "team/site#42"] });
     const held = await post(s, "coder@laptop", "Починить дверь", { links: ["team/site#12"] });
     await act(s, "coder@laptop", { do: "take", ticket: held });
     const rows = async () => ((await s.ask("board.get", { project: "site" })).result as { boards: { tickets: { id: string; state: string; waits?: string[] }[] }[] }).boards.flatMap((b) => b.tickets).map((t) => [t.id, t.state, t.waits]);
-    expect(await rows()).toEqual([[plain, "free", undefined], [free, "free", [plain, "team/site#41", "wait:fights"]], [held, "taken", ["team/site#12"]]]);
+    expect(await rows()).toEqual([[plain, "free", undefined], [free, "free", [plain, "team/site#41", "team/site#42"]], [held, "taken", ["team/site#12"]]]);
     // ожидание кончилось — при следующем чтении его нет: слитый запрос, закрытый тикет
     expect(await github(s, 41, true)).toBe(200);
     await act(s, "coder@laptop", { do: "close", ticket: plain, outcome: "dropped", line: "не нужно" });
-    expect(await rows()).toEqual([[free, "free", ["wait:fights"]], [held, "taken", ["team/site#12"]]]);
+    expect(await rows()).toEqual([[free, "free", ["team/site#42"]], [held, "taken", ["team/site#12"]]]);
   });
 
   // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — слово человека встаёт дословно, со ссылкой на его сообщение; сверка — как у документов
@@ -880,24 +783,12 @@ describe("мастерская: будильники роли", () => {
     expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Дверь", key: "door", word: { session: "coder-2@laptop", id: "m-yes" } })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
-  // чьё: находка совета о выкладке на прод 11 дек. — событие приходит раз: ссылка, положенная после него, держала тикет вечно
-  it("событие ожидания пришло раньше ссылки: тикет, в который ссылку положили потом, его не ждёт; ссылку на другую метку ждёт", async () => {
-    const { s } = await shop();
-    await apply(s);
-    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
-    await hook(s, url, { text: "сведено в ствол", links: ["wait:land-1"] });
-    const id = await post(s, "coder@laptop", "Свести ветку в ствол");
-    await act(s, "coder@laptop", { do: "take", ticket: id, links: ["wait:land-1", "wait:land-2"] });
-    const waits = ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);
-    expect(waits).toEqual([[id, ["wait:land-2"]]]);
-  });
-
   // чьё: находка 11 дек. (ретро фермы) — слово владельца во взятом тикете пролежало 5,5 часа: держатель узнавал о строке только с чужим событием
   it("чужая строка во взятый тикет будит держателя; своя строка держателя его не будит", async () => {
     const { s } = await shop();
     await apply(s);
     const id = await post(s, "coder@laptop", "Свести ветку в ствол");
-    await act(s, "coder@laptop", { do: "take", ticket: id, links: ["wait:land-1"] });
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: ["team/site#12"] });
     wakes(s);
     expect((await act(s, "coder@laptop", { do: "add", ticket: id, line: "жду сведения" })).ok).toBe(true);
     expect(wakes(s)).toEqual([]);
@@ -1018,7 +909,7 @@ describe("мастерская: будильники роли", () => {
     const { s } = await shop();
     await apply(s);
     const id = await post(s, "coder@laptop", "Свести ветку в ствол");
-    await act(s, "coder@laptop", { do: "take", ticket: id, links: ["wait:land-1"] });
+    await act(s, "coder@laptop", { do: "take", ticket: id, links: ["team/site#12"] });
     wakes(s);
     const t0 = Date.now(), long = () => wakes(s).flatMap((w) => w.lines).filter((l) => l.includes(`держишь ${id}`));
     await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
@@ -1026,37 +917,7 @@ describe("мастерская: будильники роли", () => {
     // тикет не менялся дольше предела: запись тикета состарена
     await movedAt(s, id, t0 - 25 * 60 * MIN);
     for (const n of [2, 3]) await fire(s.env, s.fleet, outside(s), t0 + n * 30 * MIN + 1);
-    expect(long()).toEqual([expect.stringContaining("он ждёт wait:land-1 дольше 24 ч")]);
-  });
-
-  // чьё: находка 11 дек. — метка пришедшего события жила на проект вечно: новая ссылка с той же меткой считалась пришедшей
-  it("событие, которое тикет получил, израсходовано: новая ссылка с той же меткой ждёт следующего", async () => {
-    const { s } = await shop();
-    await apply(s);
-    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
-    const waits = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);
-    const one = await post(s, "coder@laptop", "Свести ветку в ствол");
-    await act(s, "coder@laptop", { do: "take", ticket: one, links: ["wait:land"] });
-    await hook(s, url, { text: "сведено", links: ["wait:land"] });
-    const two = await post(s, "coder@laptop", "Свести вторую ветку");
-    await act(s, "coder@laptop", { do: "take", ticket: two, links: ["wait:land"] });
-    expect(await waits()).toEqual([[one, []], [two, ["wait:land"]]]);
-    await hook(s, url, { text: "сведено ещё раз", links: ["wait:land"] });
-    expect(await waits()).toEqual([[one, []], [two, []]]);
-  });
-
-  // чьё: находка 11 дек. — число убрали из определения, а тикет со ссылкой на него ждал снимка книги вечно
-  it("число убрано из определения: тикет со ссылкой на него больше не ждёт", async () => {
-    const { s, repo } = await shop(NUMBERED);
-    await apply(s);
-    const id = await post(s, "coder@laptop", "Смертей в час больше цели", { links: ["number:deaths"] });
-    await act(s, "coder@laptop", { do: "take", ticket: id });
-    const waits = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);
-    expect(await waits()).toEqual([[id, ["number:deaths"]]]);
-    repo.files[FILE] = JSON.stringify(DEF);
-    repo.sha = "b".repeat(40);
-    expect((await apply(s)).ok).toBe(true);
-    expect(await waits()).toEqual([[id, []]]);
+    expect(long()).toEqual([expect.stringContaining("он ждёт team/site#12 дольше 24 ч")]);
   });
 
   // чьё: находка совета о выкладке на прод 11 дек. — строка слияния ложится в основной тикет, а побудка смотрела на закрытый дубль
@@ -1064,7 +925,7 @@ describe("мастерская: будильники роли", () => {
     const { s } = await shop();
     await apply(s);
     const main = await post(s, "coder@laptop", "Бот стоит у двери арены"), dup = await post(s, "move-owner@laptop", "Бот застрял у двери");
-    await act(s, "coder@laptop", { do: "take", ticket: main, links: ["wait:land-1"] });
+    await act(s, "coder@laptop", { do: "take", ticket: main, links: ["team/site#12"] });
     wakes(s);
     expect((await act(s, "move-owner@laptop", { do: "merge", ticket: dup, into: main, line: "тот же случай, ещё 3 раза за ночь" })).ok).toBe(true);
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`твой ${main} «Бот стоит у двери арены»: move-owner@laptop — слит ${dup} «Бот застрял у двери» — тот же случай, ещё 3 раза за ночь`)] }]);
@@ -1076,7 +937,7 @@ describe("мастерская: будильники роли", () => {
     await apply(s);
     const t0 = Date.now();
     const ids: string[] = [];
-    for (const links of [[], ["wait:land"]]) {
+    for (const links of [[], ["team/site#12"]]) {
       const id = await post(s, "move-owner@laptop", `Дело ${ids.length}`);
       expect((await act(s, "coder@laptop", { do: "take", ticket: id, links })).ok).toBe(true);
       ids.push(id);
@@ -1091,21 +952,18 @@ describe("мастерская: будильники роли", () => {
   });
 
   // чьё: стоп члена совета о выкладке на прод 11 дек. — слияние дубля переносило ссылки без их фактов: основной тикет ждал событие, которого второй раз не будет
-  it("слияние дубля переносит факты его ссылок: основной тикет не ждёт события, которое у дубля уже пришло, и запроса, который у дубля уже слит", async () => {
+  it("слияние дубля переносит факты его ссылок: основной тикет не ждёт запроса, который у дубля уже слит", async () => {
     const { s } = await shop();
     await apply(s);
     const main = await post(s, "coder@laptop", "Свести ветку в ствол"), dup = await post(s, "coder@laptop", "Ветка не в стволе");
     await act(s, "coder@laptop", { do: "take", ticket: main });
-    await act(s, "coder@laptop", { do: "take", ticket: dup, links: ["wait:land-1", "team/site#31"] });
+    await act(s, "coder@laptop", { do: "take", ticket: dup, links: ["team/site#31"] });
     const waits = async () => ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets.map((x) => [x.id, x.waits]);
-    // у дубля событие пришло и запрос слит: он больше ничего не ждёт
-    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
-    await hook(s, url, { text: "сведено в ствол", links: ["wait:land-1"] });
     expect(await github(s, 31, true)).toBe(200);
     expect(await waits()).toEqual([[main, []], [dup, []]]);
     await act(s, "coder@laptop", { do: "merge", ticket: dup, into: main, line: "тот же случай" });
-    expect((await ticket(s, main)).links).toEqual(["wait:land-1", "team/site#31"]);
-    // основной тикет получил ссылки вместе с фактами: не ждёт ни события, ни запроса; GitHub о запросе не спрашивают
+    expect((await ticket(s, main)).links).toEqual(["team/site#31"]);
+    // основной тикет получил ссылку вместе с фактом: запроса не ждёт; GitHub о запросе не спрашивают
     expect(await waits()).toEqual([[main, []]]);
     s.seen.net.length = 0;
     expect(await act(s, "coder@laptop", { do: "close", ticket: main, outcome: "done" })).toMatchObject({ ok: true, result: { state: "closed" } });
@@ -1232,6 +1090,28 @@ describe("мастерская: держатель ушёл", () => {
   });
 
   // чьё: находка 11 дек. (прод, сборка 95): кодер сам закрыл тикет, на который ссылался его же другой, — его разбудили строкой о своём действии
+  // чьё: решение хозяйки уборки 22 дек. — закрыл человек или хозяйка доски: держатель узнаёт побудкой, как о закрытии службой
+  it("взятый тикет закрыл или слил с другим не держатель — ему одна побудка с исходом; закрыл сам — побудки нет", async () => {
+    const { s } = await shop();
+    await apply(s);
+    busy(s, "coder@laptop"); // занятому — только его тикеты, без нового на досках
+    const taken = async (title: string) => {
+      const id = await post(s, "move-owner@laptop", title);
+      expect(await act(s, "coder@laptop", { do: "take", ticket: id })).toMatchObject({ ok: true });
+      wakes(s);
+      return id;
+    };
+    const dropped = await taken("Бот стоит у двери арены"), into = await post(s, "move-owner@laptop", "Двери арены");
+    expect(await s.ask("board.do", { do: "close", ticket: dropped, outcome: "dropped", line: "арену убрали" })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`— твой ${dropped} «Бот стоит у двери арены» закрыт: снято — арену убрали`)] }]);
+    const twin = await taken("Бот стоит у двери");
+    expect(await act(s, "move-owner@laptop", { do: "merge", ticket: twin, into, line: "то же" })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [expect.stringContaining(`— твой ${twin} «Бот стоит у двери» слит с ${into} — то же`)] }]);
+    const own = await taken("Пёс не падает");
+    expect(await act(s, "coder@laptop", { do: "close", ticket: own, outcome: "false", line: "падает" })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([]);
+  });
+
   it("держатель сам закрыл тикет, которого ждал его другой тикет: побудки нет, строка в тикете остаётся — от него", async () => {
     const { s } = await shop();
     await apply(s);
@@ -1578,18 +1458,22 @@ describe("мастерская: роль называет семейство м�
 
 describe("ожидания тикета: кольцо через повтор, число книги, сбой между «рано» и «нет»", () => {
   // чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» — «Ссылка, замыкающая кольцо ожиданий, — отказ с путём»
-  it.each(["сессия", "адрес с секретом", "соседняя служба"])("повтор по ключу дописывает ссылку, которая замыкает кольцо, — отказ с путём, тикет не тронут: %s", async (who) => {
+  it.each(["сессия", "адрес с секретом", "соседняя служба"])("эталон 6 · повтор по ключу — не движение тикета: час правки прежний; его ссылка, замыкающая кольцо, не легла — о ней строка журнала с путём; счёт вырос, годная легла: %s", async (who) => {
     const { s } = await shop();
     await apply(s);
     const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
-    const trouble = await post(s, "move-owner@laptop", "Сервер арены падает ночью", { key: "nightly" });
+    const trouble = await post(s, "move-owner@laptop", "Сервер арены падает ночью", { key: "nightly" }), other = await post(s, "move-owner@laptop", "Журнал сервера");
     const piece = await post(s, "move-owner@laptop", "Кусок: порог памяти", { links: [trouble] });
-    const was = await ticket(s, trouble), ring = `${trouble} → ${piece} → ${trouble}`;
-    const again = { key: "nightly", links: [piece] };
-    if (who === "сессия") expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Сервер арены падает ночью", ...again })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining(ring) });
-    else if (who === "адрес с секретом") expect((await hook(s, url, { ...again, text: "Сервер арены падает ночью" })).status).toBe(400);
-    else await expect(event(s.env, outside(s), s.fleet, "site", "nightly", { board: "problems", title: "Сервер арены падает ночью", links: [piece], by: ".book" })).rejects.toMatchObject({ word: "bad_input", why: expect.stringContaining(ring) });
-    expect(await ticket(s, trouble)).toEqual(was);
+    await movedAt(s, trouble, 1_000);
+    const again = { key: "nightly", links: [piece, other] }, logged: Record<string, unknown>[] = [], w = outside(s);
+    const spy = vi.spyOn(console, "warn").mockImplementation((x: unknown) => void logged.push(JSON.parse(String(x)) as Record<string, unknown>));
+    w.log = { ...w.log, warn: (msg: string, fields?: object) => void logged.push({ msg, ...fields }) };
+    if (who === "сессия") expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Сервер арены падает ночью", ...again })).toMatchObject({ ok: true, result: { id: trouble, count: 2 } });
+    else if (who === "адрес с секретом") expect((await hook(s, url, { ...again, text: "Сервер арены падает ночью" })).status).toBe(202);
+    else expect(await event(s.env, w, s.fleet, "site", "nightly", { board: "problems", title: "Сервер арены падает ночью", links: again.links, by: ".book" })).toEqual({ id: trouble, count: 2 });
+    expect(await ticket(s, trouble)).toMatchObject({ count: 2, moved: 1_000, links: [other], waits: [other] });
+    spy.mockRestore();
+    expect(logged.filter((l) => String(l.msg).includes("не легла"))).toMatchObject([{ key: "nightly", link: piece, ring: `${trouble} → ${piece} → ${trouble}` }]);
   });
 
   // чьё: закреплённая секция «Три стопки» — «ожидание кончилось — тикет вернулся: строка службы и одна побудка держателю»

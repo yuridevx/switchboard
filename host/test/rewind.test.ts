@@ -115,6 +115,29 @@ describe("откат разговора", () => {
     expect(events(st).find((e) => e.kind === "mark" && e.what === "open").text).toBe("Откат к «Теперь подвал» · файлы возвращены: 3");
   });
 
+  // чьё: договор смены, эталон 11 — прерванный откатом ход ещё не тишина
+  it("ход идёт, перезапуск ждёт, пришёл откат с файлами: файлы вернулись прежним процессом, потом перезапуск", async () => {
+    st = await stand({ modules: [chat()] });
+    const { s, q, proc } = await st.open("site");
+    withTalk(st, SIX);
+    let alive: boolean | undefined;
+    (q as any).rewindFiles = async (_at: string, o: { dryRun: boolean }) => {
+      if (!o.dryRun) (await new Promise((r) => setImmediate(r)), (alive = proc.alive && !q.closed));
+      return { canRewind: true, filesChanged: ["/w/a.ts"], insertions: 1, deletions: 1 };
+    };
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => s.state === "busy", "ход идёт");
+    expect((await st.request("session.call", { to: CS, method: "restart" }, PULT)).ok).toBe(true);
+    const asked = st.request("session.rewind", { to: CS, upto: "h2", files: true }, PULT);
+    await until(() => q.calls.some((c) => c.name === "interrupt"), "прерывание");
+    proc.send({ type: "result", subtype: "error_during_execution", is_error: true, session_id: "s" });
+    proc.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+    expect(await asked).toMatchObject({ ok: true, result: { files: ["/w/a.ts"] } });
+    expect(alive).toBe(true);
+    await until(() => !s.rec.after && s.state === "idle", "перезапуск");
+    expect((st.sdk.last(CS)!.options as any).resumeSessionAt).toBe("a1");
+  });
+
   it("снимка файлов нет — отказ no_checkpoint, разговор и процесс прежние", async () => {
     st = await stand({ modules: [chat()] });
     const { q } = await st.open("site");

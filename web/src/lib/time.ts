@@ -7,6 +7,11 @@ export function hhmm(t: number | Date = new Date()) {
 }
 export const day = (t: number) => new Date(t).toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
 
+/** Годных аккаунтов нет: в этот час лимит сбросится, и сессия продолжит сама. */
+export const limitWait = (t: number) => `ждёт сброса лимита до ${resetWord(t)}`;
+/** Отдых непрерывной сессии: до какого часа или условия и что она проверит, проснувшись. */
+export const restWord = (r: { until: number; when?: string; text: string }) => `отдыхает до ${resetWord(r.until)}${r.when ? ` или ${r.when}` : ""} · ${r.text}`;
+
 /** Сколько прошло: коротко, для строки списка. */
 export function ago(t: number, now = Date.now()) {
   const min = Math.round((now - t) / 60_000);
@@ -30,7 +35,7 @@ export function plural(n: number, one: string, few: string, many: string) {
 const LIMIT_NAMES: Record<string, string> = { five_hour: "5 ч", seven_day: "неделя", seven_day_overage_included: "неделя Fable" };
 /** Имя окна лимита — одна таблица на страницу; недельное окно модели — «неделя opus»; незнакомое — как назвал Claude. */
 export const limitName = (name: string) => LIMIT_NAMES[name] ?? (name.startsWith("seven_day_") ? "неделя " + name.slice(10).replaceAll("_", " ") : name.replaceAll("_", " "));
-/** Когда сброс: сегодня — час, в ближайшую неделю — день недели и час, дальше — дата. */
+/** Когда наступит — сброс лимита, конец отдыха или срока: сегодня — час, в ближайшую неделю — день недели и час, дальше — дата. */
 export function resetWord(t: number, now = Date.now()) {
   const d = new Date(t);
   if (d.toDateString() === new Date(now).toDateString()) return hhmm(d);

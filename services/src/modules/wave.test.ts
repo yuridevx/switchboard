@@ -495,7 +495,7 @@ describe("каталог моделей: провайдер молчит", () =>
   });
 });
 
-/** Эталоны дизайна «ChatGPT в сессиях флота» (docs/designs/v2-codex): аккаунт ChatGPT — ключ, чей вход служба меняет у OpenAI сама. */
+/** Эталоны дизайна «ChatGPT в сессиях флота»: аккаунт ChatGPT — ключ, чей вход служба меняет у OpenAI сама. */
 describe("ключи флота: аккаунт ChatGPT", () => {
   const AUTH = "https://auth.openai.com/oauth/token";
   const REPO = "https://raw.githubusercontent.com/openai/codex/main/codex-rs/models-manager/models.json";

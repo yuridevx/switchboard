@@ -319,6 +319,36 @@ describe("непрерывный режим", () => {
     expect(claude.inputs()[2]).toContain("число «Ошибок в час» вернулось в цель: 0 при цели ≤ 0");
   });
 
+  // чьё: слово владельца 22 дек. — «сделать промпты конфигурируемы в настройке»
+  it("12 · текст режима: свой у проекта — в контексте первого хода он, подстановки раскрыты; сменили — новый со следующим сжатием; служба молчит — текст флота", async () => {
+    let persist: string | undefined = "Наш круг. Срок: {till}. Сводка: {sheet}.";
+    await fleet();
+    st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+    st!.services.handlers["work.dictionary"] = () => {
+      if (persist === undefined) throw new Refusal("offline", "службы нет");
+      return { kinds: [], places: [], tags: [], asks: [], writers: [], persist };
+    };
+    expect((await st!.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st!.dir, ...claude.spec, project: "site", persist: now() + 8 * HOUR }, prompt: "удаляй дубликаты" }, PULT)).ok).toBe(true);
+    await taken(claude, 1);
+    // текст стоит уже в первом ходе, перед словами человека
+    expect(claude.inputs()[0]).toMatch(/Наш круг\. Срок: 30 октября[^{}]*, осталось 8 ч\. Сводка: [^{}]*\.md\..*удаляй дубликаты/);
+    expect(claude.inputs()[0]).not.toContain("# Непрерывный режим");
+    await claude.answer("готово");
+    persist = "Новый круг.";
+    await claude.anew();
+    // текст спрашивают у служб: вложение встаёт в очередь или уходит процессу после отметки
+    await until(() => [...claude.inputs(), ...st!.kernel.disk.inputs(s().rec.serial).map((x) => JSON.stringify(x))].some((x) => x.includes("Новый круг.")), "новый текст пришёл");
+    await claude.settle();
+    await say(claude, "дальше");
+    expect(claude.inputs().slice(1).filter((x) => x.includes("Новый круг."))).toHaveLength(1);
+    await claude.answer("готово");
+    persist = undefined;
+    expect((await st!.request("session.update", { to: CS, patch: { persist: now() + 9 * HOUR } }, PULT)).ok).toBe(true);
+    await say(claude, "ещё");
+    expect(claude.inputs().at(-1)).toContain("# Непрерывный режим");
+    expect(journal("text")).toMatchObject([{ level: "warn" }]);
+  });
+
   // чьё: слово владельца — «остановили — стоит до вашего слова»
   it("7 · ход прервали: отдыха нет, ввода нет до самого срока; сообщение — и отдых снова ставится концом хода", async () => {
     await going(claude, 48 * HOUR);
@@ -449,5 +479,39 @@ describe("непрерывный режим", () => {
     await quiet(claude, 9 * HOUR);
     await say(claude, "спасибо");
     expect(claude.inputs().at(-1)).toContain("Непрерывный режим снят");
+  });
+});
+
+// чьё: стык дизайнов, проход 2 — ход о сути отдыха не меняет; приёмка 22 дек. — прерванный снимал его, и сессия стояла до срока режима
+describe("смена харнеса у отдыхающей сессии", () => {
+  it.each(["дописан", "прерван"])("ход о сути %s: час пробуждения прежний, новая модель получает текст режима и в этот час просыпается", async (how) => {
+    await going();
+    await claude.answer("раз");
+    await say(claude, "ещё");
+    await rest("3h", "мерка");
+    await claude.answer("отдыхаю");
+    const was = row().rest, proc = st!.proc(CS);
+    expect(was).toMatchObject({ text: "мерка" });
+    const asked = st!.request("session.update", { to: CS, patch: { key: "gemini", model: NEON } }, PULT);
+    await until(() => String(proc.inputs.at(-1)?.message.content).startsWith('<fleet kind="gist">'), "просьба о сути");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await asked;
+    if (how === "прерван") {
+      st!.clock.advance(120_000);
+      await until(() => st!.sdk.last(CS)!.calls.some((c) => c.name === "interrupt"), "прерывание");
+      proc.play("interrupt", (m) => m.type === "result");
+      proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+    } else {
+      proc.send({ type: "assistant", uuid: "g1", message: { id: "mg1", role: "assistant", content: [{ type: "text", text: "СУТЬ" }] } });
+      proc.send({ type: "result", subtype: "success", result: "СУТЬ", session_id: "s" });
+      proc.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+    }
+    await until(() => !!st!.agy(CS) && s().state === "idle", "смена");
+    expect(st!.talk().findLast((r) => r.kind === "end")).toMatchObject({ stop: how === "прерван" ? "interrupted" : "done" });
+    expect(row().rest).toEqual(was);
+    st!.clock.advance(was!.until - st!.clock.now());
+    await until(() => st!.agy(CS).prompts.length === 1, "пробуждение новой модели");
+    const got = JSON.stringify(st!.agy(CS).prompts[0]!.prompt);
+    expect([got.includes("Проверить: мерка"), got.includes('kind=\\"persist\\"')]).toEqual([true, true]);
   });
 });

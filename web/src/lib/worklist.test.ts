@@ -42,6 +42,11 @@ describe("строку двигает то, что случилось с сес�
     for (const now of [row("s", { state: "busy" }), row("s", { last: 9 }), row("s", { state: "waiting", ask }), row("s", { background: true })]) expect(holds(pose(fresh), pose(now), "other@m")).toBe(false);
     expect(holds(pose(row("s"), { stuck: [ticket("a", "s")], waits: [] }), pose(row("s")), "other@m")).toBe(false);
   });
+  it("отдых кончился или снят — тоже случилось: отдыхающая места не держит", () => {
+    const rests = row("s", { rest: { until: 9, text: "x" } });
+    expect(holds(pose(rests), pose(rests), "other@m")).toBe(true);
+    expect(holds(pose(rests), pose(row("s")), "other@m")).toBe(false);
+  });
   it("открытая из складки после ухода возвращается в складку", () => {
     expect(holds(pose(row("s")), pose(row("s")), "s@m")).toBe(true);
     expect(holds(pose(row("s")), pose(row("s")), "other@m")).toBe(false);
