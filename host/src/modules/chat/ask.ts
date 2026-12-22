@@ -1,18 +1,16 @@
 // Вопросы человеку: AskUserQuestion, разрешение инструмента, план и формы серверов MCP. Вопрос живёт в строке сессии; первый ответ выигрывает.
-import { fleetList, kindOf, notice, personOf, reachSend, READ_MS, Refusal, type Ask, within } from "@sb/protocol";
+import { ACTION_WORD, ASK_ACTIONS, fleetList, kindOf, notice, personOf, reachSend, READ_MS, Refusal, type Ask, within } from "@sb/protocol";
 import type { DecideOpts, HostApi, PermissionResult, SessionApi } from "../../core/contract.ts";
 
 const PLAN_ALWAYS = [{ type: "setMode", mode: "acceptEdits", destination: "session" }];
 
-/** Подписи кнопок разрешения там, где человек отвечает не со страницы: уведомление, чат. */
-const ACTION_WORDS: Record<string, string> = { "Разрешить": "allow", "Разрешать всегда": "allow_always", "Отклонить": "deny" };
-const ACTIONS = ["allow", "allow_always", "deny"];
 /** Ответы на форму и вход на сервер — действия протокола MCP. */
 const FORM_ACTIONS = ["accept", "decline", "cancel"];
 
-/** Названное действие ответа: строкой или полем action. Не из списка — отказ: молчание и мусор ничего не разрешают. */
-function actionOf<T extends object>(id: string, answer: unknown, names: string[], words: Record<string, string> = {}): T & { action: string } {
-  const a = (typeof answer === "string" ? { action: words[answer] ?? answer } : answer && typeof answer === "object" ? answer : {}) as T & { action: string };
+/** Названное действие ответа: строкой — именем или подписью кнопки (words) — или полем action. Не из списка — отказ: молчание и мусор
+ *  ничего не разрешают. */
+function actionOf<T extends object>(id: string, answer: unknown, names: readonly string[], words: Record<string, string> = {}): T & { action: string } {
+  const a = (typeof answer === "string" ? { action: names.find((n) => words[n] === answer) ?? answer } : answer && typeof answer === "object" ? answer : {}) as T & { action: string };
   if (!names.includes(a.action)) throw new Refusal("bad_input", `${id}: ответ не распознан — назовите действие: ${names.join(", ")}`);
   return a;
 }
@@ -33,10 +31,21 @@ const reasonOf = (r: unknown): string | undefined => (typeof r === "string" && r
 
 const isHuman = (a: string) => kindOf(a) === "device" || kindOf(a) === "person";
 
+/** Ответы на вопросы: на единственный годится слово или список выбранного; на несколько — только {answers} с ответом на каждый: одно слово
+ *  не ложится ответом на вопрос, которого человек не видел. */
+function answersOf(id: string, qs: Q[], given: unknown): Record<string, string> {
+  const only = typeof given === "string" ? given : Array.isArray(given) ? given.join(", ") : undefined;
+  if (only !== undefined && qs.length > 1) throw new Refusal("bad_input", `вопросов ${qs.length}: нужен ответ на каждый — откройте сессию и ответьте там (${id}: {answers: {"текст вопроса": "ответ"}})`);
+  const answers = only !== undefined ? { [qs[0]?.question ?? ""]: only } : ((given as { answers?: Record<string, string> } | null | undefined)?.answers ?? {});
+  const left = qs.find((q) => !answers[q.question ?? ""]?.trim());
+  if (left) throw new Refusal("bad_input", `нет ответа на вопрос «${left.question ?? ""}»`);
+  return answers;
+}
+
 /** Вопрос дочери во вводе сессии-родителя: текст и варианты; номер вопроса и отправитель — в теге. */
 const asText = (qs: Q[]): string =>
-  qs.flatMap((q) => [`${q.question ?? ""}${q.multiSelect ? " (можно несколько — через запятую)" : ""}`, ...(q.options ?? []).map((o) => `· ${o.label}${o.description ? ` — ${o.description}` : ""}`)]).join("\n");
-const KIND_WORDS: Record<string, string> = { question: "вопрос", plan: "план", permission: "разрешение", form: "форма сервера", url: "вход на сервер" };
+  [...(qs.length > 1 ? [`Вопросов ${qs.length}, ответь на каждый: answer — {answers: {"текст вопроса": "ответ"}}`] : []), ...qs.flatMap((q) => [`${q.question ?? ""}${q.multiSelect ? " (можно несколько — через запятую)" : ""}`, ...(q.options ?? []).map((o) => `· ${o.label}${o.description ? ` — ${o.description}` : ""}`)])].join("\n");
+const KIND_WORDS: Record<Ask["kind"], string> = { question: "вопрос", plan: "план", permission: "разрешение", form: "форма сервера", url: "вход на сервер" };
 
 /** answered — итог вопроса: отметка в разговоре сессии, её пишет ядро */
 type Feed = { viewers(cs: string): string[]; answered(s: SessionApi, m: { id: string; by?: string; asked: { q: Ask; answer: unknown; via?: "push" } }): void; /** весть родителю сессии */ news(s: SessionApi, text: string): void };
@@ -63,7 +72,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
       await host().call(notice, { to: who, kind: "question", text: asText(qs ?? []), ask: ask.id }, { from: s.callsign });
       return;
     }
-    if (parent) feed.news(s, `Ждёт ответа человека: ${KIND_WORDS[ask.kind] ?? ask.kind} — ${(ask.title ?? ask.text).slice(0, 120)}.`);
+    if (parent) feed.news(s, `Ждёт ответа человека: ${KIND_WORDS[ask.kind]} — ${(ask.title ?? ask.text).slice(0, 120)}.`);
     const human = who && isHuman(who) ? personOf(who)! : await owner();
     if (!human) return void host().log.warn("ask_call", { callsign: s.callsign, why: "вопрос не дошёл никому: владелец машины не найден" });
     if (!(who && isHuman(who))) {
@@ -71,7 +80,10 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
       ask.to = human;
       s.sync();
     }
-    await host().call(reachSend, { to: human, title: `${s.callsign} ${ask.kind === "question" ? "спрашивает" : "просит разрешения"}`, text: ask.text, callsign: s.callsign, kind: "ask", ask: ask.id, options: ask.kind === "question" ? (ask.options ?? []).map((o) => o.label) : Object.keys(ACTION_WORDS) });
+    // кнопки — только там, где одно нажатие и есть весь ответ: у нескольких вопросов, формы и входа на сервер их нет, отвечают в сессии
+    const options = (qs?.length ?? 1) > 1 ? [] : (ask.options ?? []).map((o) => o.label);
+    const title = ask.kind === "question" ? "спрашивает" : ask.kind === "form" || ask.kind === "url" ? `ждёт: ${KIND_WORDS[ask.kind]}` : "просит разрешения";
+    await host().call(reachSend, { to: human, title: `${s.callsign} ${title}`, text: ask.text, callsign: s.callsign, kind: "ask", ask: ask.id, ...(options.length ? { options } : {}) });
   }
 
   /** Задать вопрос и ждать первого ответа; сигнал отмены хода снимает его.
@@ -122,20 +134,15 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
       options: (first.options ?? []).map((o) => ({ label: o.label ?? "", ...(o.description ? { about: o.description } : {}) })),
       ...(first.multiSelect ? { multi: true } : {}), tool: "AskUserQuestion", input, at: host().clock.now(),
     };
-    return put<PermissionResult>(s, ask, opts.signal, (answer) => {
-      const given = answer as { answers?: Record<string, string> } | string | string[];
-      const text = Array.isArray(given) ? given.join(", ") : typeof given === "string" ? given : "";
-      const answers = typeof given === "object" && !Array.isArray(given) && given?.answers ? given.answers : Object.fromEntries(qs.map((q) => [q.question, text]));
-      return { behavior: "allow", updatedInput: { ...input, answers } };
-    }, { behavior: "deny", cancelled: true }, qs);
+    return put<PermissionResult>(s, ask, opts.signal, (answer) => ({ behavior: "allow", updatedInput: { ...input, answers: answersOf(ask.id, qs, answer) } }), { behavior: "deny", cancelled: true }, qs);
   }
 
   function permission(s: SessionApi, input: Record<string, unknown>, opts: DecideOpts): Promise<PermissionResult> {
-    const plan = opts.tool === "ExitPlanMode";
+    const plan = opts.tool === "ExitPlanMode", words = ACTION_WORD[plan ? "plan" : "permission"];
     const ask: Ask = {
       id: opts.toolUseID, kind: plan ? "plan" : "permission", title: opts.title ?? opts.tool,
       text: plan ? String(input.plan ?? "") : (opts.description ?? opts.title ?? opts.tool),
-      options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }], tool: opts.tool, input, at: host().clock.now(),
+      options: ASK_ACTIONS.map((a) => ({ label: words[a] })), tool: opts.tool, input, at: host().clock.now(),
       // что запишет «Разрешать всегда», какой путь задет и почему спросили — как это назвал сам Claude
       ...(!plan && ruleOf(opts.suggestions) ? { rule: ruleOf(opts.suggestions) } : {}),
       ...(opts.blockedPath ? { blocked: opts.blockedPath } : {}),
@@ -143,7 +150,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     };
     return put<PermissionResult>(s, ask, opts.signal, (answer) => {
       // кнопка в уведомлении или в чате отвечает подписью — она значит то же действие
-      const a = actionOf<{ message?: string }>(ask.id, answer, ACTIONS, ACTION_WORDS);
+      const a = actionOf<{ message?: string }>(ask.id, answer, ASK_ACTIONS, words);
       // отказ человека: причина — его словами; что сказать харнесу, знает движок
       if (a.action === "deny") return { behavior: "deny", by: "human", ...(typeof a.message === "string" && a.message ? { why: a.message } : {}) };
       const always = a.action === "allow_always" ? (plan ? PLAN_ALWAYS : opts.suggestions) : undefined;
@@ -185,7 +192,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     /** Запрос answer: первый ответ выигрывает. */
     answer(cs: string, id: string, answer: unknown, from: string, via?: "push"): void {
       const p = open.get(cs)?.get(id);
-      if (!p) throw done(cs).has(id) ? new Refusal("already_answered", `${id}: на вопрос уже ответили`) : new Refusal("unknown_question", `${id}: ждущего вопроса с таким номером нет`);
+      if (!p) throw done(cs).has(id) ? new Refusal("already_answered", "на вопрос уже ответили") : new Refusal("unknown_question", "вопрос уже снят: ждущего вопроса с таким номером нет");
       if (p.ask.kind !== "question" && !isHuman(from)) throw new Refusal("not_client", `${id}: это решает человек, а не ${from}`);
       p.settle(answer, from, via);
     },

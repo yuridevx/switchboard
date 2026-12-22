@@ -126,6 +126,58 @@ describe("план v2: вопросы и разрешения", () => {
     expect(await d).toMatchObject({ behavior: "deny" });
   });
 
+  // чьё: факт 22 дек. (тикет pmx6r0757-w515) — кнопка «main» первого вопроса уходила ответом и на второй
+  it("два вопроса разом: зов — без кнопок; слово и список — отказ bad_input, вопрос открыт; ответ не на все — отказ с названием вопроса; {answers} на каждый — принят", async () => {
+    st = await stand({ modules: [chat()] });
+    const input = { questions: [{ question: "Какую ветку?", options: [{ label: "main" }, { label: "release" }] }, { question: "Удалить базу?", options: [{ label: "да" }, { label: "нет" }] }] };
+    const { asked } = await ask("site", "AskUserQuestion", input, "q-2");
+    const call = await until(() => st!.services.of("reach.send")[0], "зов человека");
+    expect(call).toMatchObject({ ask: "q-2", text: "Какую ветку?" });
+    expect(call).not.toHaveProperty("options");
+    const say = (answer: unknown) => st!.request("answer", { to: CS, ask: "q-2", answer }, PULT);
+    for (const answer of ["main", ["main"]]) expect(await say(answer)).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining("вопросов 2: нужен ответ на каждый") });
+    expect(await say({ answers: { "Какую ветку?": "main" } })).toMatchObject({ ok: false, error: "bad_input", why: "нет ответа на вопрос «Удалить базу?»" });
+    expect(row(CS).ask).toMatchObject({ id: "q-2" });
+    const answers = { "Какую ветку?": "main", "Удалить базу?": "нет" };
+    expect((await say({ answers })).ok).toBe(true);
+    expect(await asked).toEqual({ behavior: "allow", updatedInput: { ...input, answers } });
+  });
+
+  // чьё: тот же тикет — ответ дочери даёт и сессия-родитель: форму ответа на несколько вопросов ей называет сам вопрос
+  it("два вопроса дочери: родителю во ввод — оба вопроса и форма ответа на каждый; одно слово — отказ", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("lead");
+    const { proc } = await st.open("kid", {}, "lead@laptop");
+    void proc.ask("AskUserQuestion", { questions: [{ question: "Ветка?", options: [{ label: "main" }] }, { question: "Тег?" }] }, "q-3");
+    const got = String((await until(() => st!.proc("lead@laptop").inputs.at(-1), "вопрос родителю")).message.content);
+    expect(got).toBe('<fleet from="kid@laptop" kind="question" ask="q-3">\nВопросов 2, ответь на каждый: answer — {answers: {"текст вопроса": "ответ"}}\nВетка?\n· main\nТег?\n</fleet>');
+    expect(await st.request("answer", { to: "kid@laptop", ask: "q-3", answer: "main" }, "lead@laptop")).toMatchObject({ ok: false, error: "bad_input" });
+    expect((await st.request("answer", { to: "kid@laptop", ask: "q-3", answer: { answers: { "Ветка?": "main", "Тег?": "v2" } } }, "lead@laptop")).ok).toBe(true);
+  });
+
+  // чьё: тот же тикет — кнопка обязана быть ответом: подписи зова принимаются все до одной, у формы и входа на сервер кнопок нет
+  it("кнопки зова: у разрешения и у плана — их слова, каждая подпись — действие; у формы и входа на сервер кнопок нет", async () => {
+    st = await stand({ modules: [chat()] });
+    const called = async (cs: string) => until(() => st!.services.of("reach.send").find((f) => f.callsign === cs), `зов ${cs}`);
+    const buttons = { permission: ["Разрешить", "Разрешать всегда", "Отклонить"], plan: ["Одобрить", "Одобрить и разрешать правки", "Доработать"] };
+    let n = 0;
+    for (const [kind, labels] of Object.entries(buttons)) for (const [i, label] of labels.entries()) {
+      const name = `s${++n}`, tool = kind === "plan" ? "ExitPlanMode" : "Bash";
+      const { asked } = await ask(name, tool, kind === "plan" ? { plan: "1. Меню" } : { command: "npm test" }, `p-${n}`, {}, kind === "plan" ? "plan" : "ask");
+      expect((await called(`${name}@laptop`)).options).toEqual(labels);
+      expect((await st.request("answer", { to: `${name}@laptop`, ask: `p-${n}`, answer: label, via: "push" }, PULT)).ok).toBe(true);
+      expect(await asked).toMatchObject({ behavior: i === 2 ? "deny" : "allow" });
+    }
+    const { proc: form } = await st.open("form"), { proc: url } = await st.open("url");
+    void form.elicit({ serverName: "почта", message: "Нужны данные", requestedSchema: { type: "object", properties: {} } });
+    void url.elicit({ mode: "url", serverName: "почта", message: "Войдите", url: "https://mail.test/login" });
+    for (const [cs, title] of [["form@laptop", "form@laptop ждёт: форма сервера"], ["url@laptop", "url@laptop ждёт: вход на сервер"]] as const) {
+      const f = await called(cs);
+      expect(f).toMatchObject({ title, kind: "ask" });
+      expect(f).not.toHaveProperty("options");
+    }
+  });
+
   // чьё: код — одобрить план и дальше не спрашивать о правках
   it("план ExitPlanMode: в строке вопрос вида plan с текстом плана; «разрешать всегда» — режим acceptEdits", async () => {
     st = await stand({ modules: [chat()] });

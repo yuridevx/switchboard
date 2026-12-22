@@ -238,8 +238,10 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
       }
       const r = await platform.deliver(fleet, { type: "answer", id: newId("r"), trace: newId("t"), to: callsign, from, ask, answer: label });
       if (!r?.ok) {
-        await ack(r?.error === "already_answered" ? "На вопрос уже ответили" : "Машина не на связи");
-        if (r?.error !== "already_answered") return done;
+        // причину называет тот, кто отказал; Telegram показывает до 200 знаков
+        await ack((r?.why ?? r?.error ?? "машина не ответила").replace(/^./, (c) => c.toUpperCase()).slice(0, 200));
+        // вопроса больше нет — кнопки снимаются; иначе ответ ещё ждут
+        if (r?.error !== "already_answered" && r?.error !== "unknown_question") return done;
       } else await ack();
       await bot(wire, token, "editMessageReplyMarkup", { chat_id: m.chat.id, message_id: m.message_id, reply_markup: { inline_keyboard: [] } });
     } catch (e) {
