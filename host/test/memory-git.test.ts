@@ -510,6 +510,19 @@ describe("новый процесс прежнего разговора: пам�
     expect(heads(await said("и ещё"))).toEqual([undefined]);
   });
 
+  // чьё: сведение w646 (code-trim, 22 дек.) — смена модели правит в метке право, а не состав: иначе целое без скилов числилось бы полным
+  it.each([["то же", "claude-opus-5-5"], ["другое", "claude-haiku-4-5"]])("прежнее целое без раздела скилов, модель сменили, право писать — %s: новый процесс получает память целиком", async (_word, model) => {
+    await begun();
+    st!.services.handlers["keys.models"] = () => ({ models: [FABLE, model].map((id) => ({ id, window: 1_000_000 })) });
+    st!.kernel.disk.section("host-memory", session().rec.serial).update((g: any) => ({ ...g, full: JSON.stringify(JSON.parse(g.full).slice(0, 3)) }));
+    expect((await st!.request("session.update", { to: CS, patch: { model } }, PULT)).ok).toBe(true);
+    await st!.settle(CS);
+    await restart();
+    const content = await said("ещё");
+    expect(heads(content)).toContain(FULL);
+    expect(content.find((c) => c.text.includes(FULL))!.text).toContain("## Скилы\n- report — ");
+  });
+
   it("откат к сообщению — целиком: он мог унести и память, и её правки; следующий запуск — снова разницей", async () => {
     await begun();
     const talk = [["h1", "user", "привет"], ["a1", "assistant", "да"], ["h2", "user", "дальше"], ["a2", "assistant", "сделал"]].map(([uuid, role, text]) => ({ type: role, uuid, message: { role, content: [{ type: "text", text }] } }));

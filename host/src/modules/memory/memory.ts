@@ -264,13 +264,14 @@ export function make(o: { /** адрес репозитория для git; те
   /** Разговор харнеса, которому память дана; право писать, с которым она дана. */
   const talkOf = (t: { full: string }): string => (JSON.parse(t.full) as [string])[0];
   const canOf = (t: { full: string }): boolean => (JSON.parse(t.full) as [string, string[], boolean])[2];
+  /** Метка того же целого с другим правом: из чего оно собрано, остаётся как было. */
+  const withCan = (t: { full: string }, can: boolean): string => JSON.stringify((JSON.parse(t.full) as unknown[]).with(2, can));
 
   /** Модель сменили на ходу: право писать память у новой другое — сессия узнаёт об этом строкой. */
   async function rights(s: SessionApi): Promise<void> {
     const can = await writes(s, true), g = s.store<Given>().get();
     if (!g?.full || canOf({ full: g.full }) === can) return;
-    // целое то же, другое — только право
-    s.store<Given>().set({ ...g, full: JSON.stringify((JSON.parse(g.full) as unknown[]).with(2, can)) });
+    s.store<Given>().set({ ...g, full: withCan({ full: g.full }, can) });
     put(s, memoryChanged({ was: [], now: [], writes: can }));
   }
 
