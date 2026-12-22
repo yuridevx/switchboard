@@ -16,7 +16,7 @@ import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
 import { AGY, CHATGPT, CODEX, harnessOf, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
-import { agyEngine, hookPort, type AgyOpts } from "./engine/agy.ts";
+import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
 import { claudeEngine } from "./engine/claude.ts";
@@ -210,7 +210,7 @@ export class Kernel {
     this.holders = new Holders(o.holders, this.clock);
     this.log = o.log ?? hostLogger(o.journal ?? join(o.home, "journal"), o.machine, o.fleet, () => this.clock.now(), (l) => this.show(l));
     // дверь событий хуков — одна на Host: её берут движки, чьи харнесы дают точки хода хук-командами
-    this.hooks = hookDoor({ file: join(o.home, "hook-door.port"), before: () => hookPort(join(o.home, AGY)), warn: (why) => this.log.warn("agy_hooks", { why }) });
+    this.hooks = hookDoor({ file: join(o.home, "hook-door.port"), warn: (why) => this.log.warn("agy_hooks", { why }) });
     const agy: AgyOpts = { bin: o.agy ?? (() => undefined), dir: join(o.home, AGY), door: this.hooks, clock: this.clock };
     this.engines = { claude: claudeEngine(o.sdk, o.sdkVersion), agy: agyEngine(agy), codex: codexEngine({ bin: o.codex ?? (() => undefined), dir: join(o.home, CODEX), door: this.hooks, clock: this.clock }) };
     try {
@@ -509,7 +509,8 @@ export class Kernel {
     this.ownEnv();
     this.refuseStart(this.gate());
     // записи о процессах: к держателю этой загрузки и этого протокола подключаются; запись прежней загрузки — процесс мёртв; запись другого
-    // протокола (прежняя сборка) — процесс может быть жив, но подключаться нельзя: сессия стоит со словом причины, рядом ничего не запускается
+    // протокола (Host вернули на прежнюю сборку) — процесс может быть жив, но подключаться нельзя: сессия стоит со словом причины, рядом ничего
+    // не запускается
     const seen = this.holders.records();
     const files = seen.flatMap((r) => r.file ?? []);
     const foreign = new Map(seen.flatMap((r) => (r.off?.word === "foreign" ? [[r.id, r.off.why] as const] : [])));
@@ -579,11 +580,9 @@ export class Kernel {
         if (!(await this.killOrphan(f))) for (const rec of leaving.filter((r) => r.serial === f.id)) leaving.splice(leaving.indexOf(rec), 1);
       }),
       ...live.map(async (s) => {
-        // запись по договору главнее чужой: от прежнего держателя мог остаться неубранный файл. Запись прежней сборки лежит под
-        // позывным, нынешней — под постоянным номером сессии
         const held = files.find((f) => f.id === s.rec.serial);
-        const why = held ? undefined : (foreign.get(s.rec.serial) ?? foreign.get(s.callsign));
-        if (why) return s.fail(`${why}: процесс прежнего держателя не тронут, новый рядом не запущен — машину переводит агент`);
+        const why = held ? undefined : foreign.get(s.rec.serial);
+        if (why) return s.fail(`${why}: процесс её держателя не тронут, новый рядом не запущен — машину переводит агент`);
         // процесс прежнего харнеса: перевод разговора записан, а прежний Host ушёл раньше, чем снял процесс, — к такому не подключаются:
         // он снимается, новый харнес начинает свой разговор
         // процесс Claude Code у сессии на аккаунте ChatGPT — не перевод: прежняя сборка вела такие сессии на Claude Code, нынешняя — на Codex.
@@ -972,7 +971,8 @@ export class Kernel {
    *  (слово пользователя 22 дек.: «удалять с диска»): переписка остаётся в истории флота. */
   private erase(rec: CoreRecord, why?: string): void {
     const gone = (x: { id: string; key?: string }): Gone => ({ ...x, callsign: rec.callsign, talk: rec.talk, seq: rec.seq });
-    const own = [...(rec.old ?? []), { id: rec.sessionId, key: rec.spec.key }].map(gone);
+    // от нынешнего к первому: Codex держит разговор, пока на нём стоит более поздний
+    const own = [...(rec.old ?? []), { id: rec.sessionId, key: rec.spec.key }].reverse().map(gone);
     this.disk.tx(() => {
       this.disk.dropSession(rec.serial);
       this.gone.update((was = []) => {
@@ -994,11 +994,18 @@ export class Kernel {
     if (!this.owing || this.cleaning) return;
     this.owing = false;
     this.cleaning = true;
-    for (const g of this.gone.get() ?? []) {
+    const list = [...(this.gone.get() ?? [])];
+    for (const g of list) {
       if (this.shutting) break;
+      // ушёл раньше своей очереди — вместе с разговором, который на нём стоял
+      if (!this.gone.get()?.some((x) => x.id === g.id)) continue;
       try {
-        if (!(await this.wipe(g))) continue;
-        this.gone.update((was = []) => was.filter((x) => x.id !== g.id));
+        const under = await this.wipe(g);
+        if (!under) continue;
+        // разговоры, на памяти которых стоял этот, — следом: своей сессии у них может не быть, а прежде их держал он
+        const freed = under.map((id) => this.gone.get()?.find((x) => x.id === id) ?? { id, key: g.key, callsign: g.callsign });
+        this.gone.update((was = []) => [...was.filter((x) => x.id !== g.id && !under.includes(x.id)), ...freed]);
+        list.push(...freed);
         this.log.info("memory_drop", { callsign: g.callsign, why: `память разговора ${g.id} убрана с диска` });
       } catch (e) {
         this.log.warn("memory_drop", { callsign: g.callsign, word: "memory_kept", why: `память разговора ${g.id} осталась на диске: ${errFields(e).why}` });
@@ -1007,22 +1014,22 @@ export class Kernel {
     this.cleaning = false;
   }
 
-  /** Убрать память одного разговора; false — её называет живая сессия: ведёт этот разговор или она его копия. */
-  private async wipe(g: Gone): Promise<boolean> {
+  /** Убрать память одного разговора; ответ — разговоры, на памяти которых он стоял. undefined — её называет живая сессия: ведёт этот разговор
+   *  или она его копия. */
+  private async wipe(g: Gone): Promise<string[] | undefined> {
     if (g.talk && g.seq) {
       const { records } = await within(this.call(sessionHistory, { talk: g.talk, limit: 1 }), READ_MS, `история флота не ответила за ${READ_MS / 1000} с`, this.clock);
       const at = records.at(-1)?.seq ?? 0;
       if (at < g.seq) throw new Error(`в истории флота нет конца разговора: последняя запись ${at}, а у сессии была ${g.seq}`);
     }
-    if (this.opening.has(g.id) || this.disk.records().some((r) => r.sessionId === g.id || r.base === g.id || r.old?.some((o) => o.id === g.id))) return false;
+    if (this.opening.has(g.id) || this.disk.records().some((r) => r.sessionId === g.id || r.base === g.id || r.old?.some((o) => o.id === g.id))) return undefined;
     // пока память уходит, разговор занят: открыть его нельзя
     this.opening.add(g.id);
     try {
-      await this.engine({ key: g.key }).memory.drop(g.id);
+      return await this.engine({ key: g.key }).memory.drop(g.id);
     } finally {
       this.opening.delete(g.id);
     }
-    return true;
   }
 
   /** Сессия убрана: записи и разделов нет, из картины снята. */
@@ -1064,7 +1071,7 @@ export class Kernel {
         cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
         module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
         // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-        memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, key) => this.engine({ key }).memory.place(id, cwd), clean: () => quiet(this.clean()) },
+        memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, files, key) => this.engine({ key }).memory.place(id, cwd, files), clean: () => quiet(this.clean()) },
         clock: this.clock,
         meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
       };

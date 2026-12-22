@@ -52,6 +52,12 @@ export const CASES = [
     ev(90 * MIN, "take", "t1", "taken"), ev(90 * MIN, "take", "t2", "taken", { waits: 1 }), ev(10 * MIN, "take", "t3", "taken"), ev(90 * MIN, "take", "t4", "taken"), ev(5 * MIN, "add", "t4", "taken"),
   ], 1],
   ["stale-taken", { ...B, minutes: "60" }, [], 0],
+  // ждут двое, взятый и свободный: третий дождался, четвёртый закрыт, пятый на другой доске, шестой не ждал
+  ["waiting", B, [
+    ev(9 * MIN, "take", "t1", "taken", { waits: 2 }), ev(9 * MIN, "post", "t2", "free", { waits: 1 }), ev(9 * MIN, "take", "t3", "taken", { waits: 1 }), ev(8 * MIN, "fact", "t3", "taken"),
+    ev(9 * MIN, "post", "t4", "free", { waits: 1 }), closed(8 * MIN, "t4", "dropped"), ev(9 * MIN, "post", "t5", "free", { waits: 1, board: "other" }), ev(9 * MIN, "post", "t6", "free"),
+  ], 2],
+  ["waiting", B, [], 0],
   // четыре пути машины из шести «сделано»
   ["fact-done", DAY, DONE, 66.7],
   ["fact-done", DAY, [closed(MIN, "t1", "dropped")], null],

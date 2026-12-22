@@ -2,18 +2,13 @@
 // Эталоны страницы дизайна «Усилие у каждого харнеса»: уровни — из каталога модели сессии; у Antigravity уровень — модель линии;
 // смена модели переносит уровень правилом договора; кнопка ряда и форма новой сессии дают одно и то же.
 import { prefsSet, sessionOpen, sessionUpdate } from "@sb/protocol";
-import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { useUi } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
-import { Steps } from "../shell/Page.tsx";
 import { NewForm } from "../shell/NewSession.tsx";
 import { useFleet } from "../store/fleet.ts";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { Inspector } from "./Inspector.tsx";
 
@@ -23,10 +18,6 @@ vi.hoisted(() => {
 });
 
 let mock: Mock;
-function page(ui: ReactNode, at = "/") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider env="test"><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
-}
 const patches = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter((c) => c[0] === sessionUpdate).map((c) => (c[1] as { patch: Record<string, unknown> }).patch);
 /** Ряд значений сессии; ждём, пока каталог модели встал — у кнопки «Усилие» ступенек столько, сколько уровней. */
 async function row(callsign: string) {
@@ -51,14 +42,8 @@ async function pickModel(r: HTMLElement, offer: string) {
   fireEvent.click(await waitFor(() => { const el = list.querySelector(`[data-offer="${offer}"] .mp-pick`); expect(el).toBeTruthy(); return el as HTMLElement; }));
 }
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await frame();
-  localStorage.clear();
-  useUi.setState({ inspector: false });
-});
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+beforeEach(async () => void (mock = await fleetUp()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталоны страницы «Усилие у каждого харнеса»", () => {
   it("настройки самого Claude Code — размышления, быстрый режим, стиль — стоят только у его сессий: форма и «Обзор»", async () => {
@@ -132,6 +117,8 @@ describe("эталоны страницы «Усилие у каждого ха�
       await waitFor(() => expect(within(r).getByRole("button", { name: "Усилие" }).getAttribute("title")).not.toBe("Усилие: как у модели"));
       await pickModel(r, offer);
       await waitFor(() => expect(patches(spy)).toHaveLength(1));
+      // мок записал правку: следующая сессия начинается не раньше
+      await waitFor(() => spy.mock.results[spy.mock.calls.findIndex((c) => (c[0] as unknown) === sessionUpdate)]!.value);
       return patches(spy)[0];
     };
     // Opus 4.6 — low, medium, high, max: xhigh снят тем же запросом
