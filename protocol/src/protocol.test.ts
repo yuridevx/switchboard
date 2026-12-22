@@ -3,7 +3,7 @@ import { httpTransport, PING_MS, socketLink } from "./client.ts";
 import { CALL_MS, CLOSE_WORDS, STOP_WORDS } from "./frame.ts";
 import { barsOf, Callsign, CHANNELS, channelOf, Device, isResourceName, KeeperAddr, type KeyRow, KINDS, LIMIT_WORD, MachineAddr, type MemoryDoc, type MemoryPart, type Note, Person, resourceLabel, resourceMail, resourceName, WINDOWS, paceOf } from "./index.ts";
 import { LogEntry } from "./contracts/memory.ts";
-import { accountList, applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
+import { applyFrame, CALL_REPLY, type SdkMethod, changed, CHANGED, changedKind, changedWhat, CLAUDE, contract, createApi, emptyPicture, fail, findModels, keysFresh, keysList, keysSet, keysValue, kindOf, machineOf, ok, parseFrame, parsePass, personOf, request, serviceOf, fleetList, Kind, notice, sessionOpen, Spec, TOOL_METHODS, TOOL_TEXT_MAX, toolText, z, type Transport } from "./index.ts";
 
 describe("protocol", () => {
   it("адреса по форме; голое имя — не адрес", () => {
@@ -245,14 +245,14 @@ describe("инструменты: одна таблица для страниц�
     for (const gone of ["account.login", "account.code", "account.remove", "slot.set", "slot.swap"]) expect(contract.request(gone)).toBeUndefined();
     const call = contract.request("session.call")!;
     for (const method of ["models", "usage"]) expect(call.input.safeParse({ to: "a@b", method }).success).toBe(false);
-    // аккаунт флота — запрос службы ключей, без выбора машины: имя, вид, окна из ответов провайдера, у недели — срок и темп траты; очередей и настроек аккаунта в ответе нет —
-    // режимы каналов называет список ключей; срока и темпа на уровне аккаунта нет; машинного «полон» (full) нет
-    const account = { name: "a@b.c", kind: "claude", ok: true, limits: [{ name: "seven_day", used: 0.4, resets: 1, due: 2, pace: 0.5 }] };
-    expect(accountList.output.parse({ accounts: [{ ...account, due: 2, pace: 0.5, full: true, channels: { fable: { mode: "off" } } }], slots: [] })).toEqual({ accounts: [account] });
-    expect(accountList).toMatchObject({ owner: "keys", target: "service" });
-    expect(accountList.input.parse({ to: "@laptop", fresh: true })).toEqual({ fresh: true });
-    // у окна лимита запаса недели больше нет
-    expect(accountList.output.parse({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4, hold: 0.1 }] }] })).toEqual({ accounts: [{ ...account, limits: [{ name: "seven_day", used: 0.4 }] }] });
+    // аккаунт флота — строка списка ключей: рядом с режимами каналов — годен ли он и его окна из ответов провайдера, у недели — срок и темп траты;
+    // срока и темпа на уровне аккаунта нет; машинного «полон» (full) нет; у окна лимита запаса недели (hold) больше нет
+    const account = { name: "a@b.c", protocol: "claude", at: 1, tail: "1111", ok: true, limits: [{ name: "seven_day", used: 0.4, resets: 1, due: 2, pace: 0.5 }] };
+    expect(keysList.output.parse({ keys: [{ ...account, due: 2, pace: 0.5, full: true, limits: [{ ...account.limits[0], hold: 0.1 }] }] })).toEqual({ keys: [account] });
+    // «лимиты сброшены» — свой запрос: чтение списка ничего не пишет
+    expect(keysList).toMatchObject({ owner: "keys", target: "service", reads: true });
+    expect(keysFresh).toMatchObject({ owner: "keys", target: "service" });
+    expect((keysFresh as { reads?: boolean }).reads).toBeUndefined();
     const key = { name: "a@b.c", protocol: "claude", at: 1, tail: "1111", channels: { fable: { mode: "first", pull: 5 }, other: { mode: "auto" } } };
     // признака «в плане», ручного порядка и прежнего маршрута проекта в договоре нет
     expect(keysList.output.parse({ keys: [{ ...key, use: "first", strategy: true }], order: ["a@b.c"], routes: [{ project: "site", accounts: ["a@b.c"], strategy: true, pools: ["main"] }] }))
@@ -262,9 +262,9 @@ describe("инструменты: одна таблица для страниц�
     expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { fable: { mode: "last" } } }).success).toBe(false);
     // час «все сюда» ставит служба: страница его не называет
     expect(keysSet.input.safeParse({ name: "a@b.c", protocol: "claude", channels: { other: { pull: 5 } } }).success).toBe(false);
-    // ответ с токеном несёт токен, а не настройки аккаунта
-    expect(keysValue.output.parse({ value: "v", protocol: "claude", channels: { fable: { mode: "off" } } })).toEqual({ value: "v", protocol: "claude" });
-    expect(contract.tools().map((d) => d.name)).toEqual(expect.arrayContaining(["keys.models", "log.query", "account.list"]));
+    // ответ с токеном несёт токен, а не вид и настройки аккаунта
+    expect(keysValue.output.parse({ value: "v", protocol: "claude", channels: { fable: { mode: "off" } } })).toEqual({ value: "v" });
+    expect(contract.tools().map((d) => d.name)).toEqual(expect.arrayContaining(["keys.models", "log.query", "keys.list", "keys.fresh"]));
     expect(contract.request("log.write")!.machineOnly).toBe(true);
   });
   // эталон «/model opus 4.8» и «/model opus — подходят несколько»: одно правило «слова → модели» для страницы и машины

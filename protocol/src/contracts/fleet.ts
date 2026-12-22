@@ -68,6 +68,8 @@ export const whoami = request("whoami", {
 
 export const PersonRow = z.object({
   person: Person, name: z.string().optional(), admin: z.boolean(), projects: z.array(z.string()), at: z.number(),
+  /** до каких машин флота он достаёт — из тех, до которых достаёт спросивший */
+  machines: z.array(z.string()),
   /** открыта ли у человека страница */
   online: z.boolean().optional(),
   /** устройства и машины человека: на связи, ждёт входа (приглашение не принято) */
