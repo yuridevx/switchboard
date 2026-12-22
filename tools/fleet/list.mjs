@@ -173,6 +173,10 @@ export const rows = ({ fleet, device, machine, second, pairs = [], bigMb = "10" 
   ["смена: agy → codex", "live-matrix.mjs", [fleet, device, machine, "codex", seatOf(CODEX)], AGY, "коробка руками", HEAVY, ["agy", "codex"]],
   // младшей модели Codex хуже всех давалось прошлое текстом (проба 22 дек. 2026): что она его прочла, видно только на ней самой
   ["смена: claude → codex, младшая модель", "live-matrix.mjs", [fleet, device, machine, "codex", "chatgpt/gpt-6-luna"], {}, "руками", HEAVY, ["codex", "mind"]],
+  // убивает и ставит заново свою машину — папку на этом компьютере: только коробка. Сессия поднимается из снимка в R2 и истории в ClickHouse
+  ["новый компьютер под прежним именем", "live-again.mjs", [fleet, device], {}, "коробка", QUIET, ["r2", "clickhouse"]],
+  ["новый компьютер под прежним именем: agy", "live-again.mjs", [fleet, device], AGY, "коробка", QUIET, ["agy", "r2", "clickhouse"]],
+  ["новый компьютер под прежним именем: codex", "live-again.mjs", [fleet, device], CODEX, "коробка", QUIET, ["codex", "r2", "clickhouse"]],
 ];
 
 /** Выбор строк для места. place — коробка, флот или прод; all — на флоте весь список (ещё и «руками»); lacks(что) — у места этого нет;
