@@ -53,10 +53,10 @@ async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Pr
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [{ name: "a@example.com", protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } }, { name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" }] });
   h["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: HAIKU, window: 200_000 }] });
-  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], system: "factory", repo: `${REPO}/site` }, { id: "free", name: "Без определения", members: [], system: "factory", repo: `${REPO}/site` }, { id: "shop", name: "Мастерская", members: [], system: "workshop", repo: `${REPO}/site` }] });
+  h["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [], repo: `${REPO}/site` }, { id: "free", name: "Без определения", members: [], repo: `${REPO}/site` }, { id: "shop", name: "Мастерская", members: [], repo: `${REPO}/site` }] });
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
-  h["work.dictionary"] = (f: any) => (f.project === "shop" ? { ...SHOP, system: "workshop", ...(shopWriters ? { writers: shopWriters } : {}) } : { ...EMPTY, system: "factory" });
+  h["work.dictionary"] = (f: any) => (f.project === "shop" ? { ...SHOP, ...(shopWriters ? { writers: shopWriters } : {}) } : { ...EMPTY });
   h["memory.pushed"] = (f: any) => {
     for (const s of stands) s.link.deliver({ type: "changed", what: `memory/${f.repo}` });
     // служба даёт адрес тронутому сайту: первый коммит в папку — адрес новый
@@ -91,9 +91,15 @@ async function open(st: Stand, name: string, spec: Record<string, unknown> = CLA
     st.proc(cs).send({ type: "assistant", uuid: `a-${uuid}`, user_message_uuids: [uuid], message: { content: [] } });
     await st.proc(cs).settle();
   };
+  /** Ход кончился: итог, затем «свободна» — как их шлёт харнес. */
+  const end = async () => {
+    st.proc(cs).send({ type: "result", subtype: "success", result: "готово", session_id: "s" });
+    st.proc(cs).send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+    await until(() => s.state === "idle", "ход кончен");
+  };
   /** Сообщения флота, пришедшие процессу сессии: ответы модуля памяти автору. */
   const letters = () => st.proc(cs).inputs.map((i) => (typeof i.message.content === "string" ? i.message.content : (i.message.content as Array<{ text: string }>).map((c) => c.text).join("\n"))).filter((t) => t.includes(`<fleet from="@${st.kernel.machine}" kind="message">`));
-  return { s, cs, dir, told, edit, turn, letters };
+  return { s, cs, dir, told, edit, turn, end, letters };
 }
 type Seat = Awaited<ReturnType<typeof open>>;
 /** Запись сессии дошла до исхода: строка журнала модуля с этим состоянием. */
@@ -139,7 +145,7 @@ describe("запись сессии уходит в ветку и приходи
     expect(laptop.proc(a.cs).inputs.filter((i) => JSON.stringify(i.message.content).includes("Память проекта изменилась"))).toHaveLength(0);
   });
 
-  it("проект с папкой в записи проекта и пустым словарём: запись сильной сессии принята без словарей проекта и лежит в ветке, фабрику не спрашивали", async () => {
+  it("проект с папкой в записи проекта и пустым словарём: запись сильной сессии принята без словарей проекта и лежит в ветке", async () => {
     const st = await machine();
     const a = await open(st, "a", { ...CLAUDE, project: "free" });
     await a.turn("запиши стенд");
@@ -148,7 +154,6 @@ describe("запись сессии уходит в ветку и приходи
     expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
     expect(a.letters()).toHaveLength(0);
     expect(st.services.of("work.dictionary").length).toBeGreaterThan(0);
-    expect(st.services.of("factory.get")).toHaveLength(0);
   });
 
   it("проект под мастерской со словарём: запись с видом вне словаря — отказ словами ядра, в ветке её нет", async () => {
@@ -343,6 +348,27 @@ describe("судья записи: кто вправе писать и слов�
     expect(inBranch("site/memory/stand.md")).toContain("Стенд на машине s1.");
     expect(inBranch("site/memory/ports.md")).toContain("порт 8799");
     expect(since(was).map((c) => c.words)).toEqual([`${a.cs}: stand`]);
+  });
+
+  // чьё: закреплённая секция «Слово человека — в истории git»; факт — 6 коммитов с 12 дек. 2026 несли слово, сказанное до 234 часов раньше
+  it("слово действует на записи одного хода: запись в конце хода со словом его несёт, запись следующего хода — ни посреди, ни в конце — нет, и закреплённое в ней — отказ", async () => {
+    const st = await machine();
+    const a = await open(st, "a");
+    const was = tip(), PORT = (n: number) => PORTS.replace("порт 8799", `порт ${n}`);
+    /** Правка инструментом без общего рода: в ветку её несёт только конец хода. */
+    const late = async (path: string, text: string) => (writeFileSync(join(a.dir, path), text), await a.end());
+    await a.turn("Порт стенда теперь 9000.");
+    expect((await st.request("memory.word", { to: a.cs }, a.cs)).ok).toBe(true);
+    await late("site/memory/ports.md", PORT(9000));
+    await written(a, "sent");
+    expect(since(was)[0]!.words).toContain("> Порт стенда теперь 9000.");
+    await a.turn("сделай сама", "boss@laptop");
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await written(a, "sent", 2);
+    await late("site/memory/ports.md", PORT(9001));
+    await written(a, "refused");
+    expect(inBranch("site/memory/ports.md")).toContain("порт 9000");
+    expect(since(was).map((c) => c.words).filter((w) => w.includes("Слово человека"))).toHaveLength(1);
   });
 
   it("слово человека: в ходе без его сообщения и по ссылке, которая не сошлась с историей, — отказ инструмента словами; сошлась — слова из истории", async () => {

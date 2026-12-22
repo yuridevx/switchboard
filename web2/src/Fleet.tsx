@@ -27,7 +27,8 @@ export function FleetPage() {
   );
 }
 
-/** Ресурс: полоса на каждое окно. Длина полосы — неделя окна; заливка — потрачено, отметка — сколько должно быть потрачено к этому часу. */
+/** Ресурс: полоса на каждое окно. Длина полосы — неделя окна; заливка — потрачено, отметка — сколько должно быть потрачено к этому часу:
+ *  её называет служба, и только у недели; у окна без темпа отметки и недобора нет. */
 function Resource({ a, now, step, sessions }: { a: Account; now: number; step?: { at: number; tier: string }; sessions?: number }) {
   return (
     <article className="resource" data-shut={!a.ok || undefined}>
@@ -35,9 +36,8 @@ function Resource({ a, now, step, sessions }: { a: Account; now: number; step?: 
       <span className="meta">{[sessions && `сессий ${sessions}`, step && `${step.tier === "10x" ? "повысить до" : "купить"} ${step.tier} ${day(step.at)}`, a.why].filter(Boolean).join(" · ")}</span>
       <div className="bars">{(isAccount(a.kind) ? barsOf(a.kind) : []).map((b) => {
         const w = a.limits.find((l) => l.name === b.name), five = a.limits.find((l) => l.name === b.five), used = Math.min(1, w?.used ?? 0);
-        const pace = w?.pace ?? (w?.resets ? 1 - Math.max(0, w.resets - now) / WEEK : undefined);
         return (
-          <div key={b.name} className="bar" data-full={used >= 1 || undefined} data-under={(pace !== undefined && used < pace - 0.1) || undefined} style={{ "--used": used, "--pace": pace ?? 0 } as React.CSSProperties}>
+          <div key={b.name} className="bar" data-full={used >= 1 || undefined} data-under={(w?.pace !== undefined && used < w.pace) || undefined} style={{ "--used": used, "--pace": w?.pace } as React.CSSProperties}>
             <span>{b.word}</span><i role="meter" aria-label={b.word} aria-valuenow={Math.round(used * 100)} aria-valuemin={0} aria-valuemax={100} /><b>{Math.round(used * 100)} %</b>
             <span className="meta">{w?.resets ? `сброс через ${span(w.resets - now)}` : ""}{five && five.used > 0.5 ? ` · 5 ч: ${Math.round(five.used * 100)} %` : ""}</span>
           </div>

@@ -123,6 +123,8 @@ export const sha256File = async (file) => {
 };
 /** tar этой системы: на Windows — её собственный, а не тот, что первым в PATH. */
 export const TAR = process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe") : "tar";
+/** Архив tar.gz — в папку dir: целиком либо названные файлы. */
+export const unpack = (file, dir, names = []) => new Promise((done, fail) => execFile(TAR, ["-xzf", file, "-C", dir, ...names], { timeout: UNPACK_MS }, (e) => (e ? fail(new Error(`распаковка: ${e.message}`)) : done())));
 
 /** Архив одного вида: tar.gz с файлами [файл, имя] — программа и то, что она ищет рядом с собой; права 0755, время 0. */
 async function pack(entries, out) {
@@ -168,7 +170,7 @@ async function release(pin, tmp) {
   await pipeline(Readable.fromWeb(res.body), async function* (chunks) { for await (const c of chunks) { hash.update(c); yield c; } }, fs.createWriteStream(got));
   if (hash.digest("hex") !== pin.hash.hex) throw new Error(`${pin.name} ${pin.version} ${pin.platform}: отпечаток скачанного не совпал с закреплённым`);
   if (!pin.member) return got;
-  await new Promise((done, fail) => execFile(TAR, ["-xzf", got, "-C", tmp, pin.member, ...(pin.beside ?? [])], { timeout: UNPACK_MS }, (e) => (e ? fail(new Error(`${pin.name} ${pin.version} ${pin.platform}: распаковка: ${e.message}`)) : done())));
+  await unpack(got, tmp, [pin.member, ...(pin.beside ?? [])]).catch((e) => { throw new Error(`${pin.name} ${pin.version} ${pin.platform}: ${e.message}`); });
   return path.join(tmp, pin.member);
 }
 

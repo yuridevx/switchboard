@@ -10,14 +10,14 @@
 // Шаги считаются из двух чисел ресурса — тарифа и «оплачено до»: их пишет любая запись покупки — счёт, границы руками, час платежа.
 // Запись подписки — из счёта (текст PDF распознаётся целиком, слово пользователя 3 дек. 2026) или границы, записанные руками; у ресурса она одна —
 // действующая — и лежит в записи ресурса у службы ключей: переезжает с ресурсом при переименовании; там же история записей — платежи
-// прошлых недель на плане. Своих записей у плана нет.
+// прошлых недель на плане — и платежи, записанные часом: суммы у них нет, счёт того же дня и тарифа их заменяет. Своих записей у плана нет.
 // Окна и шаги считаются на каждый запрос из часов сброса, которые называет провайдер, и нигде не хранятся.
 // В час шага админам флота уходит уведомление: что купить и у какого аккаунта (слово пользователя 8 дек. 2026) — одно правило часов на ближайший шаг.
 import { barsOf, CLAUDE, errFields, Refusal, resourceLabel, resourceMail, Tier, type Bill, type PlanAccount, type PlanLane, type PlanStep, type PlanWindow, strategyGet, strategySet, strategyBill } from "@sb/protocol";
 import { type Ctx, type Env, type Module, handle } from "../../env.ts";
 import { line } from "../analytics/contract.ts";
 import { drop, on, set } from "../clock/contract.ts";
-import { resources, setPaid, setSub, setTier, subsOn, type Resource, type Sub } from "../keys/contract.ts";
+import { addPay, paysOn, resources, setPaid, setSub, setTier, subsOn, type Resource, type Sub } from "../keys/contract.ts";
 import { sendTo } from "../reach/contract.ts";
 import { parse } from "./bill.ts";
 
@@ -102,14 +102,15 @@ function stepsOf(a: Resource, cut: Cycle | undefined): PlanStep[] | undefined {
 }
 
 /** План ресурса на отрезке. */
-function planOf(a: Resource, from: number, to: number, now: number, subs: Sub[] = []): PlanAccount {
+function planOf(a: Resource, from: number, to: number, now: number, subs: Sub[] = [], hours: PlanStep[] = []): PlanAccount {
   // у Claude срок — в записи ресурса; у остальных видов — день продления из записи подписки
   const paid = a.kind === CLAUDE ? a.paid : a.sub ? billPaid(a.sub) : undefined;
   const cut = cycleOf(a, now);
   const steps = stepsOf(a, cut);
   const lanes = barsOf(a.kind).map((x): PlanLane => ({ name: x.name, windows: weeks(a.resets[x.name], from, to, cut) }));
   const { at: _at, ...bill } = a.sub ?? ({} as Sub);
-  return { account: a.name, kind: a.kind, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(a.sub ? { bill: { account: a.name, ...bill } } : {}), ...(subs.length ? { bills: subs.map(({ at: _at, ...b }) => ({ account: a.name, ...b })) } : {}) };
+  const pays = hours.filter((h) => !subs.some((b) => b.start === day(h.at) && b.tier === h.tier));
+  return { account: a.name, kind: a.kind, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(a.sub ? { bill: { account: a.name, ...bill } } : {}), ...(subs.length ? { bills: subs.map(({ at: _at, ...b }) => ({ account: a.name, ...b })) } : {}), ...(pays.length ? { pays } : {}) };
 }
 
 /** Запись подписки ресурса — из счёта или руками. Старшинство одно: действует запись с более поздним началом периода, при равном — записанная
@@ -136,6 +137,8 @@ async function record(ctx: Ctx, a: Resource, rec: Omit<Sub, "at" | "by">): Promi
   return { bill: { account: a.name, ...bill }, ...(now ? { paid: now } : {}) };
 }
 
+/** День часа (UTC), ГГГГ-ММ-ДД. */
+const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
 const stamp = (t: number): string => `${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
 /** Напоминание о шаге — одно разовое правило часов на ближайший будущий час шага всех аккаунтов Claude; у шага «10x», чей час прошёл без записи
@@ -172,9 +175,9 @@ export const strategy: Module = {
     handle(strategyGet, async (i, ctx) => {
       if (i.to <= i.from) throw new Refusal("bad_input", "отрезок плана: to позже from");
       const now = Date.now();
-      // платежи отрезка — записи подписки, чей период начался в его дни
-      const day = (t: number) => new Date(t).toISOString().slice(0, 10), paid = await subsOn(ctx.env, ctx.fleet, day(i.from), day(i.to - 1));
-      return { accounts: (await resources(ctx.env, ctx.fleet)).map((a) => planOf(a, i.from, i.to, now, paid.get(a.name))) };
+      // платежи отрезка — записи подписки, чей период начался в его дни, и платежи, записанные часом
+      const [bills, pays] = await Promise.all([subsOn(ctx.env, ctx.fleet, day(i.from), day(i.to - 1)), paysOn(ctx.env, ctx.fleet, i.from, i.to)]);
+      return { accounts: (await resources(ctx.env, ctx.fleet)).map((a) => planOf(a, i.from, i.to, now, bills.get(a.name), pays.get(a.name))) };
     }),
 
     /** Две формы, одним вызовом одна. Границы подписки — запись руками, ресурсу любого вида. Час платежа since с тарифом — только аккаунту Claude:
@@ -194,6 +197,7 @@ export const strategy: Module = {
       const bought = Tier.safeParse(tier);
       if (!bought.success) throw new Refusal("bad_input", `час платежа аккаунта Claude называет, что куплено, — tier: 5x или 10x${tier === undefined ? "" : `, назван ${tier}`}`);
       const paid = addMonth(i.since!);
+      await addPay(ctx.env, ctx.fleet, i.account, { at: i.since!, tier: bought.data });
       await setTier(ctx.env, ctx.fleet, ctx, i.account, bought.data);
       await setPaid(ctx.env, ctx.fleet, ctx, i.account, paid);
       await line(ctx.env, ctx.fetch, ctx.fleet, { file: NAME, msg: "account.use", account: i.account, kind: "plan", text: `${resourceLabel(i.account)}: ${bought.data} · оплачено до ${stamp(paid)} · ${ctx.who.addr}`, data: { by: ctx.who.addr, paid, tier: bought.data } })
