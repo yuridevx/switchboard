@@ -7,3 +7,4 @@ export { page, type Page, type PagePart } from "./page.ts";
 export { SERVICE, TEXT_MAX } from "./notes.ts";
 export { siteNotes } from "./site.ts";
 export { say } from "./word.ts";
+export { LINE_MAX } from "./notes.ts";

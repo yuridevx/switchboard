@@ -3,8 +3,7 @@
 // «просмотрено» у блоков (клавиша A) и отправка всех комментариев одним тикетом. Комментарии и метки — строки той же базы.
 // Документы проекта: страница — сам документ для человека. Элемент с data-part="имя" стоит за частью документа: закреплённой
 // (её меняет только слово человека) или предложенной — правкой агента, которая ждёт слова. Если такие элементы на странице
-// есть, панель берёт данные о них из самой страницы (script#sb-parts — так их несёт страница записи из git), а если страница их не несёт —
-// спрашивает по адресу сайта /_sb/parts — отвечает служба документов; и там и там всё, что нужно пузырю:
+// есть, панель берёт данные о них из самой страницы (script#sb-parts: его несёт страница записи из git) — всё, что нужно пузырю:
 // имя и текст части, её состояние, что видит проверка, имя документа части и документ самой страницы. Панель ставит на элемент выноску
 // с номером: у ждущей слова — основным цветом текста, у закреплённой — зелёным, у нарушенной — красным; полосы и заливки
 // у секции нет — на её фоне стоит рисунок. Нажатие на элемент или
@@ -330,10 +329,9 @@ svg [data-to]:hover > rect, svg [data-to]:hover > circle { stroke: var(--sb-fg) 
     try {
       if (SB.marks) seen = new Map((await db("SELECT block, seen FROM sb_marks WHERE page = ?", PAGE)).map((r) => [r.block, JSON.parse(r.seen)]));
       if (SB.comments) notes = await db("SELECT id, block, el, label, quote, text, ticket, reply FROM sb_comments WHERE page = ? ORDER BY id", PAGE);
-      // части спрашиваются, когда на странице есть их якоря: своего флага у сайта для этого нет
-      const ids = [...new Set([...document.querySelectorAll("[data-part]")].filter((e) => !inKit(e)).map((e) => e.dataset.part))];
+      // данные секций страница записи несёт в себе
       const inPage = document.getElementById("sb-parts");
-      const got = !ids.length ? { rows: [] } : inPage ? JSON.parse(inPage.textContent) : await post("/_sb/parts", { ids, page: PAGE });
+      const got = inPage ? JSON.parse(inPage.textContent) : { rows: [] };
       parts = new Map(got.rows.map((r) => [r.id, r]));
       own = got.own ?? null;
       loaded = true;

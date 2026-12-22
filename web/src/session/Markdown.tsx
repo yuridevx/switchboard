@@ -1,18 +1,17 @@
 // Markdown ответа модели: отдельный кусок сборки, грузится при первом тексте.
 // Таблицы и сноски; сырой HTML — через очистку; блок кода — с копированием; HTML — с просмотром в песочнице, SVG — картинкой; ссылки открываются в новой вкладке.
 import { CopyButton } from "@mantine/core";
-import { isValidElement, lazy, Suspense, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
+import { isValidElement, Suspense, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { AddrOpen, CALLSIGN, talkHref } from "./addr.ts";
 import { useFleet } from "../store/fleet.ts";
 import { Page } from "../shell/Page.tsx";
+import { Mermaid } from "./Md.tsx";
 import { fenceHtml, HtmlFrame, textKind, SvgView, textOf } from "./html.tsx";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
-
-const Mermaid = lazy(() => import("./Mermaid.tsx"));
 
 const SCHEMA = {
   ...defaultSchema,

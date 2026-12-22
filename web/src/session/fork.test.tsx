@@ -23,7 +23,8 @@ vi.hoisted(() => {
 
 let mock: Mock;
 let link: { close(): void };
-const SRC = "docs@laptop";
+// разговор короткий: два сообщения и два ответа — образец «docs» с рамками сайтов рисуется дороже самих проверок
+const SRC = "arch@laptop";
 const At = () => <output data-testid="at">{useLocation().pathname}</output>;
 const Talk = () => <Conversation callsign={useParams().c!} />;
 const Back = () => { const go = useNavigate(); return <button onClick={() => void go(-1)}>Назад</button>; };
@@ -73,7 +74,7 @@ describe("форк сессии из ленты", () => {
     expect(Object.keys(sent[0].spec).sort()).toEqual(["parent", "title"]);
     expect(sent[0].spec.parent).toBeNull();
     const made = decodeURIComponent(at().slice("/work/".length));
-    expect(made).toMatch(/^docs-\d+@laptop$/);
+    expect(made).toMatch(/^arch-\d+@laptop$/);
     await waitFor(() => expect(box().value).toBe((last as Extract<TalkRecord, { kind: "in" }>).text));
     // новая сессия начинается отметкой: из какого разговора и до какого места; сообщение не отправлено
     const copy = await history(made);

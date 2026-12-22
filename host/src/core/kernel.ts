@@ -37,7 +37,7 @@ const OWN_ENV = /^(CLAUDE|ANTHROPIC)_/i;
 const KEPT_ENV = new Set(["CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR"]);
 /** Сколько знаков первого сообщения идёт в заголовок. */
 const TITLE_MAX = 80;
-const POINTS: PointName[] = ["fresh", "turn", "before", "after", "end"];
+const POINTS: PointName[] = ["before", "after", "end"];
 /** Посредник машины в адресах кадров и строках журнала: часть машины. */
 const PROXY = ".proxy";
 /** Кадры посредника в Host: приёмник сверяет каждый схемой договора. */
@@ -384,7 +384,7 @@ export class Kernel {
     return { launch, options: { ...other, ...(plugins.length ? { plugins } : {}), ...(Object.keys(settings).length ? { settings } : {}) }, conflicts, print: launchPrint(printed) };
   }
 
-  /** Точки хода сессии — одна пятёрка из точек вкладов всех модулей: точки, на которую никто не подписан, в ней нет. Подписчиков точки ядро зовёт
+  /** Точки хода сессии — одна тройка из точек вкладов всех модулей: точки, на которую никто не подписан, в ней нет. Подписчиков точки ядро зовёт
    *  по порядку списка модулей: тексты складываются; у before выигрывает первый запрет, у end — первые слова возврата — дальше не зовём.
    *  Ошибка модуля — как любая его ошибка в сессии: строка журнала, точка идёт без его вклада, модуль в сессии выключен. Предел точки — наибольший из названных. */
   private points(s: Session, subs: Array<{ m: Module; p: ModulePoints }>): ModulePoints {
@@ -400,15 +400,12 @@ export class Kernel {
       }
       return got;
     };
-    const texts = async (name: PointName, call: (p: ModulePoints) => ReturnType<NonNullable<ModulePoints["fresh"]>>) => (await ask(name, call)).flat();
     const word = async (name: PointName, call: (p: ModulePoints) => ReturnType<NonNullable<ModulePoints["before"]>>) => (await ask(name, call, (r) => !!r)).find((r) => r);
     const has = (name: PointName) => subs.some(({ p }) => p[name]);
     const limits = Object.fromEntries(POINTS.map((n) => [n, Math.max(0, ...subs.map(({ p }) => p.limits?.[n] ?? 0))]).filter(([, max]) => max));
     return {
-      ...(has("fresh") ? { fresh: () => texts("fresh", (p) => p.fresh!()) } : {}),
-      ...(has("turn") ? { turn: () => texts("turn", (p) => p.turn!()) } : {}),
       ...(has("before") ? { before: (call) => word("before", (p) => p.before!(call)) } : {}),
-      ...(has("after") ? { after: (call) => texts("after", (p) => p.after!(call)) } : {}),
+      ...(has("after") ? { after: async (call) => (await ask("after", (p) => p.after!(call))).flat() } : {}),
       ...(has("end") ? { end: () => word("end", (p) => p.end!()) } : {}),
       limits,
     };
