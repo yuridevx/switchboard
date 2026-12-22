@@ -1,18 +1,20 @@
 // «Пожар»: машина без связи — её сессии поднимаются на другой машине из последних точек архива.
-import { pointsList, sessionOpen, type ArchSession, type InputOf } from "@sb/protocol";
+import { pointsList, sessionOpen, type ArchSession, type InputOf, type SessionRow } from "@sb/protocol";
 import { Button, Checkbox, Group, Select, Stack, Text } from "@mantine/core";
 import { useState } from "react";
 import { api, sayError } from "../../api.ts";
-import { Failed, useCall } from "../../common.tsx";
+import { Failed, machineOfCall, useCall } from "../../common.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
 import { sourceOf } from "./Raise.tsx";
 
 export type FireRow = { s: ArchSession; state: "wait" | "run" | "done" | "failed"; word?: string };
 
-/** Что поднимать: сессии архива машины, которые стояли на ней, когда она ушла (есть в последней картине). */
-export function fireList(archive: ArchSession[], stood: string[]): ArchSession[] {
-  return archive.filter((a) => stood.includes(a.callsign)).sort((a, b) => b.last - a.last);
+/** Что поднимать: сессии, которые стояли на машине, когда она ушла (есть в последней картине), — новейшая запись архива каждой. Сессию в архиве
+ *  узнают по постоянному номеру: записей у неё бывает несколько, а позывной мог раньше носить кто-то другой. */
+export function fireList(archive: ArchSession[], stood: Pick<SessionRow, "serial">[]): ArchSession[] {
+  const newest = [...archive].sort((a, b) => b.last - a.last);
+  return stood.flatMap(({ serial }) => (serial && newest.find((a) => a.serial === serial)) || []).sort((a, b) => b.last - a.last);
 }
 
 /** Ввод session.open для сессии ушедшей машины: перенос на машину target с последней точки архива — прежняя машина не на связи и свежей не снимет. */
@@ -41,14 +43,15 @@ export function Fire({ machine, onClose }: { machine: string; onClose: () => voi
   const sessions = useFleet((f) => f.sessions);
   const online = Object.values(machines).filter((m) => m.online).map((m) => m.name);
   const [target, setTarget] = useState<string | null>(online[0] ?? null);
-  const arch = useCall(pointsList, { machine });
-  const stood = Object.keys(sessions).filter((c) => c.endsWith("@" + machine));
+  // записей у машины бывает больше, чем в ответе по умолчанию: спрашивается предел архива
+  const arch = useCall(pointsList, { machine, limit: 200 });
+  const stood = Object.values(sessions).filter((s) => machineOfCall(s.callsign) === machine);
   const list = fireList(arch.data?.sessions ?? [], stood);
   const [off, setOff] = useState<string[]>([]);
   const [rows, setRows] = useState<FireRow[] | null>(null);
   if (arch.error) return <Failed error={arch.error} retry={arch.refetch} />;
   const picked = list.filter((s) => !off.includes(s.sid));
-  const lost = stood.filter((c) => !list.some((s) => s.callsign === c));
+  const lost = stood.filter((s) => !list.some((a) => a.serial === s.serial)).map((s) => s.callsign);
   if (rows) return (
     <Stack gap="sm">
       <div className="steps" role="status" aria-label="Ход подъёма">
