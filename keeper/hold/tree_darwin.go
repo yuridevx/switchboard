@@ -30,7 +30,7 @@ func (t *Tree) Start(p Program) (int, func() (int, string), error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	proc, err := os.StartProcess(path, p.Argv, &os.ProcAttr{Dir: p.Dir, Files: []*os.File{p.Stdin, p.Stdout, p.Stderr}, Sys: &syscall.SysProcAttr{Setpgid: true}})
+	proc, err := os.StartProcess(path, p.Argv, &os.ProcAttr{Dir: p.Dir, Env: p.Env, Files: []*os.File{p.Stdin, p.Stdout, p.Stderr}, Sys: &syscall.SysProcAttr{Setpgid: true}})
 	if err != nil {
 		return 0, nil, err
 	}

@@ -92,9 +92,9 @@ export function make(o: { git?: Git } = {}): Module {
       const state = await syncRepo(git!, repo, clone, host.machine, () => token(repo), (why) => host.log.info("sync", { why }));
       const { pulled, ...rest } = state;
       r.state = { ...rest, dir: clone, ...(state.state === "ok" ? { at: Date.now() } : r.state.at ? { at: r.state.at } : {}) };
-      // сведение принесло чужие правки кусочков — работающие сессии этого репозитория перечитывают скилы, агентов и серверы плагинов
+      // сведение принесло чужие правки кусочков — работающие сессии этого репозитория перечитывают скилы, агентов и серверы плагинов. Умеет это один Claude Code
       if (pulled) for (const s of host.sessions()) {
-        if (s.state === "stopped" || s.state === "failed" || !(s.spec.pieces ?? []).some((id) => splitPiece(id)?.repo === repo)) continue;
+        if (s.harness !== "claude" || s.state === "stopped" || s.state === "failed" || !(s.spec.pieces ?? []).some((id) => splitPiece(id)?.repo === repo)) continue;
         void host.call(sessionCall, { to: s.callsign, method: "reload" }).catch((e: unknown) => host.log.warn("reload", { callsign: s.callsign, why: `кусочки ${repo} обновились, сессия не перечитала: ${(e as Error).message}` }));
       }
       if (state.state !== "ok") {

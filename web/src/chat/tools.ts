@@ -1,5 +1,5 @@
 // Карточка инструмента в ленте: вид даёт род действия вызова — таблица одна на Host и страницу, в протоколе; здесь — только то, что нужно карточке.
-import { toolLook, type ToolBody } from "@sb/protocol";
+import { fleetTool, toolLook, type ToolBody } from "@sb/protocol";
 import type { Task, Tool } from "./fold.ts";
 
 export { toolLook };
@@ -9,6 +9,15 @@ export const isShell = (tool: Tool) => tool.kind === "command";
 export const isAgent = (tool: Tool) => tool.kind === "agent";
 /** Вызов отклонил человек: так сказала запись результата. */
 export const isDenied = (tool: Tool) => !!tool.result?.denied;
+
+/** Ответ инструмента полями; отказ, вызов без ответа и текст — пусто. */
+export type Answered = { result?: { text: string; error?: boolean } };
+export function answer<T>(call: Answered): T | null {
+  if (!call.result || call.result.error) return null;
+  try { return JSON.parse(call.result.text) as T; } catch { return null; }
+}
+/** Позывной сессии, которую открыл вызов: поле callsign его ответа. Отказ, вызов без ответа и проверка папки (dry — в ответе check без позывного) сессии не открыли. */
+export const openedBy = (tool: Tool): string | undefined => (fleetTool(tool.name) === "session_open" ? answer<{ callsign?: string }>(tool)?.callsign : undefined);
 
 const resultState = (tool: Tool) => (isDenied(tool) ? "denied" : tool.result?.error ? "error" : "ok");
 

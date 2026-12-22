@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 // процессом — поднять или снять. Конец действия — событие в ту же очередь; принимается оно только от своего запуска.
 // Харнеса сессия не знает: процесс ведёт движок (engine/engine.ts), сюда приходят его шаги — записи, куски ленты и что они значат для сессии.
 import { existsSync } from "node:fs";
-import { attached, CALL_REPLY, fleetTool, holdSent, Refusal, TEXT_MAX, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
+import { CALL_REPLY, fleetTool, holdSent, Refusal, TEXT_MAX, unsecret, type EngineRecord, type Live, type SessionRow, type SessionState, type TalkRecord } from "@sb/protocol";
 import { waitOr } from "./clock.ts";
 import type { InputOpts, Module, SessionApi, Store } from "./contract.ts";
 import { formed, Unable, whenOf, type CallMethod, type Engine, type Input, type Launch, type Launching, type Order, type Step, type Tuning, type Wire } from "./engine/engine.ts";
@@ -194,14 +194,6 @@ export class Session {
     this.keep = k.disk.section<Kept>(KEEP, rec.serial);
     this.waiting = new Map(k.disk.inputs(rec.serial));
     this.said = new Set(this.waiting.keys());
-    // перезапуск без просившего в записи поставила прежняя сборка сама — сверкой набора запуска или правкой настроек. Просьбой он не
-    // был: процесс остаётся, ключи правки ждут нового процесса. Это чтение памяти прежней сборки о живом процессе, а не просьба
-    if (rec.after?.op === "restart" && !rec.after.by) {
-      const keys = [...new Set([...(rec.waits ?? []), ...(rec.after.keys ?? [])])];
-      rec.waits = keys.length ? keys : undefined;
-      rec.after = undefined;
-      k.log.info("restart_dropped", { callsign: rec.callsign, why: "перезапуск без просившего поставила прежняя сборка: процесс остаётся, правки ждут нового процесса", ...(keys.length ? { keys } : {}) });
-    }
     // операция «после хода» пережила подмену Host: её предел считается от времени постановки
     if (rec.after) this.arm("after", rec.after.at + AFTER_MS - k.clock.now(), { t: "late", n: 0, what: "after" });
   }
@@ -257,13 +249,16 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, since, last, turn } = self.rec;
-          return { sessionId, cwd, by, since, last, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto ? { cut: true as const } : {}), answered: self.answered, ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
+          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, since, last, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
         compact: async () => void (await self.act("compact", [])),
         stop: () => quiet(self.stop()),
-        start: () => quiet(self.start(m.name)),
+        start: (memory) => {
+          if (memory && memory !== self.rec.sessionId) self.edit(() => self.turnTo(memory));
+          return quiet(self.start(m.name));
+        },
         store: <T>() => self.k.disk.section<T>(m.name, self.rec.serial),
         sync: () => self.sync(),
         retitle: (title) => {
@@ -292,14 +287,12 @@ export class Session {
   row(): SessionRow {
     const { serial, callsign, spec, by, since, last, error } = this.rec;
     const title = this.title;
-    // ведущий пары — тот, у кого эта сессия записана ведомым
-    const lead = [...this.k.sessions.values()].find((x) => x.rec.spec.wing === callsign)?.callsign;
     // что ждёт нового процесса: ключи правок и подмены Host; просьба о перезапуске, пока она ждёт тишины
     const later = [...(this.rec.after?.keys ?? []), ...(this.rec.waits ?? []), ...(this.rec.after?.op === "restart" || this.rec.after?.restart ? [WAITS.restart] : [])];
     // чего харнес не умеет — из записи движка; перезапуск до движка не доходит: его ведёт ядро
     const unable = Object.entries(this.engine.able.acts).filter(([method, can]) => can !== true && method in CALL_REPLY && method !== "restart");
     return {
-      serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(lead ? { lead } : {}), ...(error && this.state === "failed" ? { error } : {}),
+      serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(error && this.state === "failed" ? { error } : {}),
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
       ...(later.length ? { later } : {}),
       ...(unable.length ? { unable: Object.fromEntries(unable) as Record<string, string> } : {}),
@@ -408,7 +401,13 @@ export class Session {
         return this.raise(ev.kind ?? "resume", ev.parts);
       }
       if (ev.t === "stop") rec.stopped = true;
-      else rec.remove = ev.by;
+      else {
+        rec.remove = ev.by;
+        // сессию убирают: ждавшие перевод или перезапуск исполнять не на ком
+        rec.after = undefined;
+        this.disarm("after");
+        this.disarm("calm");
+      }
       this.save();
       if (run) return run.closing ? this.setState("stopping") : this.lower(run, "stopping");
       // запуск ещё собирал части: отменён
@@ -692,7 +691,7 @@ export class Session {
     // память не дожила — первый ход не состоялся, файлы убраны. Новый процесс начинает свой разговор с историей вложением — тот же
     // перевод, что при смене ключа. История не ответила — запуск отказывает словом, а не встаёт пустым
     if (!this.rec.talk || !this.rec.seq) return "spawn";
-    const past = await this.k.past(this.rec.talk);
+    const past = await this.k.past(this.rec.talk, { cwd: this.rec.cwd });
     // запуск вытеснен, пока читалась история: перевод делает тот, кто вытеснил
     if (this.building !== n) return kind;
     if (!past.text) return "spawn";
@@ -854,10 +853,15 @@ export class Session {
 
   // ───────────────────────── «после хода» ─────────────────────────
 
+  /** Процесс можно снять, ничего не оборвав: ход кончен, фоновых работ нет и модель ответила на их итог — или процесса уже нет. */
+  get free(): boolean {
+    return (this.state === "idle" && !this.tasks.length && !this.timers.has("told")) || this.state === "stopped" || this.state === "failed";
+  }
+
   /** Сессия не занята — отложенная операция срабатывает: на конце хода, при подключении к уже свободному процессу, на остановке и сбое. */
   private due(): void {
     const a = this.rec.after;
-    if (a && ((this.state === "idle" && !this.tasks.length && !this.timers.has("told")) || this.state === "stopped" || this.state === "failed")) this.fire(a);
+    if (a && this.free) this.fire(a);
   }
 
   private fire(a: After): void {
@@ -866,7 +870,7 @@ export class Session {
     this.disarm("calm");
     this.save();
     this.sync();
-    // убрать и перевести — дело запросов ядра: пара, проверка окна, хозяева ключей
+    // убрать и перевести — дело запросов ядра: проверка окна, хозяева ключей
     if (a.op !== "restart") return this.k.after(this, a);
     // процесса нет: новый запуск возьмёт новый набор сам
     if (!this.live) return;
@@ -1013,7 +1017,7 @@ export class Session {
    *  с первым сообщением. Прежняя история, которую ход не взял, снимается: новая её включает. */
   remember(history: string, uuid?: string): void {
     this.drop([...this.waiting].flatMap(([id, w]) => (w.opts?.attach === HISTORY ? [id] : [])));
-    this.input(attached(history), { attach: HISTORY, ...(uuid ? { uuid } : {}) });
+    this.input(history, { attach: HISTORY, ...(uuid ? { uuid } : {}) });
   }
 
   /** Строка ввода с сообщением уходит держателю: отметка «отдаётся» — запуск держателя и номер строки — в базу до отправки.
@@ -1142,10 +1146,10 @@ export class Session {
   /** Сессия ведёт другой разговор харнеса. Прежний остаётся на диске до её удаления. Источник копии и место обрезки к новому не относятся:
    *  запуск до первого хода начнёт его пустым, а не копией снова. */
   turnTo(id: string): void {
-    this.rec.old = [...(this.rec.old ?? []), { id: this.rec.sessionId, key: this.rec.spec.key }];
+    this.rec.old = [...(this.rec.old ?? []).filter((o) => o.id !== id), { id: this.rec.sessionId, key: this.rec.spec.key }];
     this.rec.sessionId = id;
     this.rec.fork = undefined;
-    this.rec.upto = undefined;
+    this.rec.upto = this.rec.replaced = undefined;
   }
 
   private apply(run: Run, step: Step): void {
@@ -1156,8 +1160,8 @@ export class Session {
       this.save();
     }
     // после отката разговор пошёл дальше: новая ветка — последняя, обрезать при запуске больше нечего
-    if (this.rec.upto && step.moved) {
-      this.rec.upto = undefined;
+    if ((this.rec.upto || this.rec.replaced) && step.moved) {
+      this.rec.upto = this.rec.replaced = undefined;
       this.save();
     }
     // ответ модели в основном разговоре: только такой ход двигает «закончила … назад», непрочитанное и зов человека
@@ -1301,6 +1305,11 @@ export class Session {
     const turn = this.turns;
     void run.wire.interrupt().catch(() => {});
     return this.when(() => this.turns > turn || this.run !== run || !isBusy(this.state), STEP_MS);
+  }
+
+  /** Память харнеса подменена при стоящем процессе: возврат к точке. */
+  replaced(): void {
+    this.edit(() => (this.rec.replaced = true));
   }
 
   /** Откат разговора до записи at включительно: процесс снимается и поднимается на том же разговоре — его обрезает харнес при запуске.

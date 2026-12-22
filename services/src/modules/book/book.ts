@@ -16,10 +16,10 @@ import { ask } from "../../machine.ts";
 import { projectFor } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
-import { list as timers, drop, on, set } from "../clock/contract.ts";
+import { drop, on, sync } from "../clock/contract.ts";
 import { file } from "../github/contract.ts";
 import { password } from "../keys/contract.ts";
-import { byLink, definition, lined, MEASURES, numberSaid, onApply, paused, post, settle } from "../workshop/contract.ts";
+import { applied, byLink, lined, MEASURES, numberSaid, onApply, post, running, settle } from "../workshop/contract.ts";
 
 const NAME = "book";
 /** Вид правила часов: срок меры числа. */
@@ -38,6 +38,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS numbers (name TEXT PRIMARY KEY, query TEXT, value REAL, at INTEGER, out INTEGER, asked INTEGER, why TEXT)",
   // цель числа при последнем снимке: сменили её в определении — строка в открытые тикеты числа
   "CREATE TABLE IF NOT EXISTS goals (name TEXT PRIMARY KEY, goal TEXT NOT NULL)",
+  // «было» открытого тикета со ссылкой на число: значение, когда ссылка легла; числа тогда ещё не мерили — NULL
+  "CREATE TABLE IF NOT EXISTS befores (name TEXT NOT NULL, ticket TEXT NOT NULL, value REAL, PRIMARY KEY (name, ticket))",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 type Stored = { name: string; query: string | null; value: number | null; at: number | null; out: number | null; asked: number | null; why: string | null };
@@ -106,22 +108,15 @@ const shown = (v: number) => String(Number(v.toPrecision(6)));
 on(PASS, async (env, fleet, input, w) => {
   const { project, number: name } = input as { project: string; number: string };
   // мастерская на паузе: меры не идут; число спросят со следующего срока после снятия
-  if (await paused(env, fleet, project)) return;
-  let a: Awaited<ReturnType<typeof definition>>;
-  try {
-    a = await definition(env, fleet, project);
-  } catch (e) {
-    // определение прежней формы: отказ мастерской словом — проход тихий, срок не падает
-    if (!(e instanceof Refusal)) throw e;
-    return w.log.warn("проход числа не прошёл", { module: NAME, fleet, project, number: name, ...errFields(e) });
-  }
-  const x = a?.def.numbers[name];
-  if (!a || !x) return w.log.warn("числа нет в определении мастерской", { module: NAME, fleet, project, number: name });
+  const a = await running(env, w, fleet, project, "проход числа не прошёл", { number: name });
+  if (!a) return;
+  const x = a.def.numbers[name];
+  if (!x) return w.log.warn("числа нет в определении мастерской", { module: NAME, fleet, project, number: name });
   const d = db(env, fleet, project);
   const was = await d.first<Stored>("SELECT * FROM numbers WHERE name = ?", name);
   const got = x.check ? await run(w, fleet, x) : await query(env, w, fleet, a.def, x, was?.query ?? null);
   const history = (kind: string, text: string, data: Record<string, unknown> = {}) =>
-    historyLine(env, w.fetch, fleet, { file: NAME, msg: "number", kind, text: text.slice(0, 500), ...("failed" in got ? { level: "warn" as const } : {}), data: { project, number: name, goal: x.goal, commit: a.commit, ...data } })
+    historyLine(env, w.fetch, fleet, { file: NAME, msg: "number", kind, text: text.slice(0, 500), ...("failed" in got ? { level: "warn" as const } : {}), data: { project, number: name, goal: x.goal, commit: a.row.sha, ...data } })
       .catch((e: unknown) => w.log.warn("строка истории книги не записалась", { module: NAME, fleet, ...errFields(e) }));
   if (!("value" in got)) {
     await d.run("INSERT INTO numbers (name, asked, why) VALUES (?1, ?2, ?3) ON CONFLICT (name) DO UPDATE SET asked = ?2, why = ?3", name, w.now, got.why);
@@ -141,12 +136,18 @@ on(PASS, async (env, fleet, input, w) => {
     // цель сменили в определении: строка в открытые тикеты числа. Этот проход их не закрывает — закрывает число, а не правка цели
     const goal = (await d.first<{ goal: string }>("SELECT goal FROM goals WHERE name = ?", name))?.goal, moved = goal !== undefined && goal !== x.goal;
     if (moved) await lined(env, w, fleet, project, BOOK, { link, line: `цель сменена: ${goal} → ${x.goal}` });
+    // «было» тикета — снимок, при котором легла ссылка: между проходами он один, и первый проход после неё его ещё видит; у тикета, который
+    // книга завела сейчас, — нынешнее значение
+    const tied = (await byLink(env, w, fleet, project, link)).filter((t) => t.links.includes(link)).map((t) => t.id);
+    if (tied.length) await d.batch(tied.map((id): Op => ["INSERT INTO befores (name, ticket, value) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", name, id, id === ticket ? got.value : was?.value ?? null]));
+    const before = new Map((await d.all<{ ticket: string; value: number }>("SELECT ticket, value FROM befores WHERE name = ? AND value IS NOT NULL", name)).map((b) => [b.ticket, `${shown(b.value)} → `]));
     // тикет с несколькими числами закрыт, когда в цели все: число вне цели и число без снимка его держат
     const held = (await d.all<{ name: string }>("SELECT name FROM numbers WHERE name <> ? AND (out = 1 OR value IS NULL)", name)).map((n) => numberLink(n.name));
-    const closed = out || moved ? [] : await settle(env, w, fleet, project, BOOK, { link, line: `число в цели: ${words}`, fact: `число в цели: ${x.title} — ${words}`, source: NAME, held });
+    const closed = out || moved ? [] : await settle(env, w, fleet, project, BOOK, { link, line: (id) => `число в цели: ${before.get(id) ?? ""}${words}`, fact: (id) => `число в цели: ${x.title} — ${before.get(id) ?? ""}${words}`, source: NAME, held });
     await d.batch([
       ["INSERT INTO numbers (name, value, at, out) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (name) DO UPDATE SET value = ?2, at = ?3, out = ?4, asked = NULL, why = NULL", name, got.value, w.now, out ? 1 : 0],
       ["INSERT INTO goals (name, goal) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET goal = ?2", name, x.goal],
+      ["DELETE FROM befores WHERE name = ? AND ticket NOT IN (SELECT value FROM json_each(?))", name, JSON.stringify(tied.filter((id) => !closed.includes(id)))],
     ]);
     await history("snapshot", words, { value: got.value, out, ...(ticket ? { ticket } : {}), ...(closed.length ? { closed } : {}), ...(woken.length ? { woken } : {}) });
   }
@@ -173,17 +174,11 @@ onApply(async (ctx, project, def, from) => {
   await db(ctx.env, ctx.fleet, project).batch([
     ["DELETE FROM numbers WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
     ["DELETE FROM goals WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
+    ["DELETE FROM befores WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
     ...names.map((n): Op => ["INSERT INTO numbers (name, query) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET query = ?2", n, texts.get(n) ?? null]),
   ]);
   // сроки чисел: новое и число с другим расписанием ставится, снятое убирается; число с прежним расписанием идёт как шло
-  const base = timerBase(project);
-  const have = new Map((await timers(ctx.env, ctx.fleet, base)).map((t) => [t.id.slice(base.length), t]));
-  for (const n of names) {
-    const every = termMs(def.numbers[n]!.every);
-    if (have.get(n)?.every !== every) await set(ctx.env, ctx.fleet, { id: base + n, kind: PASS, input: { project, number: n }, every });
-    have.delete(n);
-  }
-  for (const gone of have.keys()) await drop(ctx.env, ctx.fleet, { id: base + gone });
+  await sync(ctx.env, ctx.fleet, PASS, timerBase(project), new Map(names.map((n) => [n, { every: termMs(def.numbers[n]!.every), input: { project, number: n } }])));
 });
 
 export const book: Module = {
@@ -196,8 +191,7 @@ export const book: Module = {
   handlers: [
     handle(bookGet, async (i, ctx) => {
       const project = (await projectFor(ctx, i.project)).id;
-      const a = await definition(ctx.env, ctx.fleet, project);
-      if (!a) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
+      const a = await applied(ctx.env, ctx.fleet, project);
       const [rows, open] = await Promise.all([db(ctx.env, ctx.fleet, project).all<Stored>("SELECT * FROM numbers"), byLink(ctx.env, ctx, ctx.fleet, project, numberLink(""))]);
       const numbers = Object.entries(a.def.numbers).map(([name, x]): BookNumber => {
         const s = rows.find((r) => r.name === name), t = open.find((o) => o.links.includes(numberLink(name)));

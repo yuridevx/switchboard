@@ -181,6 +181,9 @@ describe("файлы: человек загружает файл", () => {
     await until(() => proc.inputs.length === 3, "ввод");
     expect(proc.inputs[0]!.message.content).toBe(`Загружены файлы в папку сессии:\n- uploads/spec.pdf · ${a.size} байт · sha256 ${a.hash}`);
     expect(proc.inputs[2]!.message.content).toContain(`- uploads/spec-2.pdf · ${b.size} байт · sha256 ${b.hash}\n- uploads/spec.pdf · ${a.size} байт`);
+    // место файла стоит и в записи разговора: из имени оно не выводится
+    await st.turn(CS);
+    expect(st.talk().filter((r) => r.kind === "in").map((r) => (r as { files?: Array<{ path?: string }> }).files?.map((f) => f.path)).at(-1)).toEqual(["uploads/spec-2.pdf", "uploads/spec.pdf"]);
     // имя с путём и знаками, которых не терпит диск, — только имя файла, внутри uploads/
     const c = uploaded(store, "../../etc/pass:wd", "x");
     await st.request("message", { to: CS, text: "", files: [c] }, PULT);

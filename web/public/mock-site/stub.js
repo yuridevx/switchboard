@@ -1,7 +1,8 @@
-// Заглушка служб для страниц-образцов прототипа: за сайт (/_sb/db, /_sb/submit) и за службу документов (/_sb/parts) отвечает мок
+// Заглушка служб для страниц-образцов прототипа: за сайт (/_sb/db, /_sb/submit) отвечает мок
 // флота в пульте — страница в рамке спрашивает его сообщениями окна. Комментарии человека лежат у него
 // в «базе сайта»: они переживают переход между страницами, а пульт видит комментарии все и отправляет сессии разом. У базы
 // настоящего сайта страницы в ключе комментариев ещё нет — здесь её к каждому запросу подставляет эта заглушка.
+// Данные частей страница несёт в себе (script#sb-parts), как настоящая страница записи: заглушка кладёт их из ответа мока.
 // Без пульта (страница открыта сама) комментарии — в памяти, частей нет.
 // Страница задаёт window.sbPage = { site, page, place, title } до этого скрипта; page — имя документа.
 // Часть документа, которой страница не дала своего элемента, встаёт карточкой в конце страницы (блок #parts): у настоящей страницы
@@ -55,7 +56,10 @@
     parent.postMessage({ sbAsk: n, site: P.site, page: P.page, place: P.place, ...body }, "*");
   });
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  /** Части документа, которым страница не дала своего элемента, — карточками в конце. */
+  // образец записи (record.html) данные частей уже принёс
+  const data = document.getElementById("sb-parts") ? null : document.createElement("script");
+  if (data) { data.type = "application/json"; data.id = "sb-parts"; data.textContent = JSON.stringify({ rows: [] }); document.body.append(data); }
+  /** Части документа, которым страница не дала своего элемента, — карточками в конце; данные всех частей страницы — в ней самой. */
   const drawOwn = async () => {
     const { rows = [] } = await ask({ own: true });
     const drawn = new Set([...document.querySelectorAll("[data-part]")].filter((e) => !box.contains(e)).map((e) => e.dataset.part));
@@ -64,6 +68,10 @@
     // секция, которую агент перерисовал, несёт рисунок: слева — как нельзя, справа — как надо
     const pic = (p) => (p ? `<div class="ppic"><div class="pno"><b>✕</b><span>${esc(p[0])}</span></div><div class="pyes"><b>✓</b><span>${esc(p[1])}</span></div></div>` : "");
     box.innerHTML = rest.map((r) => `<div class="pcard" data-part="${esc(r.id)}"><h3>${esc(r.text)}</h3>${pic(r.pic)}</div>`).join("");
+    if (data) {
+      const { rows: all = [], own } = await ask({ ids: [...new Set([...document.querySelectorAll("[data-part]")].map((e) => e.dataset.part))] });
+      data.textContent = JSON.stringify({ rows: all, own });
+    }
     window.sb?.fresh?.();
   };
   if (framed) {
@@ -80,8 +88,6 @@
       const rows = (await ask({ db: { sql, params: params ?? [] } })).rows ?? [];
       return json({ rows });
     }
-    // части на странице — у службы документов: слова, состояние, документ, где показана, что отклонено
-    if (path === "/_sb/parts") { const { sbReply: _n, ...answer } = await ask({ ids: JSON.parse(init.body).ids }); return json(answer); }
     if (path === "/_sb/submit") {
       const drafts = comments.filter((c) => !c.ticket);
       const id = "t-" + (131 + ticket++);

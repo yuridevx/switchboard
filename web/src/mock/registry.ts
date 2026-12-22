@@ -12,12 +12,14 @@ import { under, type EntityState, type Held, type KindDef, type MemoryDoc, type 
 export const VIEW = "view";
 export const RULES = "rules";
 
+/** Запись в моке: строка реестра памяти; made — откуда она взялась и кем положена: из этого складывается первая строка журнала. */
+export type Entity = Omit<MemoryDoc, "rev" | "hash"> & { rev?: number; made?: { from: string; by: string; commit?: string }; note?: string | null };
 /** Часть документа в моке. by и at — кто и когда предложил или когда закреплено: из них складывается «откуда» (src).
  *  then — что будет после «да»: state — исход проверки, если она уже есть (мок играет и за неё), note — чего части ещё
  *  не хватает, row — что станет с документом;
  *  no — что станет с документом, когда человек отклонит последнее предложение в нём. */
 /** Часть документа в моке: заголовок секции — её слова (в моке секция — одна строка), пока его не назвали отдельно. */
-export type Seed = Omit<Part, "title"> & { title?: string; by?: string; at?: number; then?: { state?: "ok" | "bad"; note?: string; row?: Partial<Entity> } };
+export type Seed = Omit<MemoryPart, "title" | "name"> & { title?: string; by?: string; at?: number; then?: { state?: "ok" | "bad"; note?: string; row?: Partial<Entity> } };
 /** Правила места — документ, куда встаёт закреплённое о месте, у которого нет другого документа; pic — картинка его страницы. */
 export const rulesId = (place: string) => (place ? `rules-${place.replaceAll("/", "-")}` : "rules");
 export const rulesRow = (site: string, place: string, title: string, at: number, pic?: string): Entity => {
@@ -190,7 +192,7 @@ export function botRows(T: number): Entity[] {
   LEGS.forEach((t, i) => {
     const q = Math.round((0.35 + r() * 0.65) * 100) / 100;
     const state: EntityState = i === 9 ? "none" : q < 0.5 ? "bad" : "ok";
-    out.push({ id: `leg-${i + 1}`, place: i % 3 === 2 ? "campaign/act1" : "move/path", kind: "leg", title: t, state, quality: state === "none" ? null : q, at: T - Math.floor(r() * 3) * DAY, page: "../bot-move/index.html", note: state === "none" ? "эталон не записан" : `бот ${Math.round(71 / q)} с · эталон 71 с`, made: { from: "журнал заходов · запись сильного игрока", by: "tools/legs.mjs", commit: "083fb20" } });
+    out.push({ id: `leg-${i + 1}`, place: i % 3 === 2 ? "campaign/act1" : "move/path", kind: "leg", title: t, state, at: T - Math.floor(r() * 3) * DAY, page: "../bot-move/index.html", note: state === "none" ? "эталон не записан" : `бот ${Math.round(71 / q)} с · эталон 71 с`, made: { from: "журнал заходов · запись сильного игрока", by: "tools/legs.mjs", commit: "083fb20" } });
   });
   // новые записи боя: ждут слова человека — образец это или нет
   for (const e of [...out.filter((x) => x.kind === "etalon" && x.place === "fight/threat").slice(0, 3), ...out.filter((x) => x.kind === "etalon" && x.place === "fight/dodge/beam").slice(0, 2)]) Object.assign(e, { state: "none", note: "новая запись", at: T - 5 * 3_600_000, page: e.page!.replace(/state=[a-z]+/, "state=ok").replace(/&note=[^&]*/, "") });
@@ -237,14 +239,12 @@ const BOT_WORDS: Record<string, [said: string, session: string]> = {
   "triage-frame": ["причину показывай кадром, догадки мне не нужны", "cto@server"], "triage-class": ["класс у случая один", "cto@server"],
   "sign-expert": ["свою запись образцом никто не подписывает", "expert@server"], "dodge-red": ["с красным уклонением срез не сдавать", "cto@server"],
 };
-/** Связи «Бота»: что показывают страницы документов — части других документов и ссылки на документы и места. */
-export function botRefs(rows: Entity[]): Ref[] {
+/** Связи «Бота»: что показывают страницы документов — ссылки на документы и места. */
+export function botRefs(): Ref[] {
   return [
-    { from: "flow-bug", part: "verdict" }, { from: "flow-bug", part: "not-author" }, { from: "flow-bug", part: "bug-place" },
     { from: "deps-fight", to: "page/flow-bug" }, ...["campaign", "bosses", "move", "base"].map((p) => ({ from: "deps-fight", to: `at/${p}` })),
-    { from: "note-pool", part: "pool-1s" }, { from: "note-pool", to: "page/deps-fight" }, { from: "note-pool", to: "at/fight/dodge" },
+    { from: "note-pool", to: "page/deps-fight" }, { from: "note-pool", to: "at/fight/dodge" },
     { from: "words-bug", to: "page/flow-bug" },
-    ...rows.filter((e) => e.kind === "etalon" && e.place.includes("dodge")).map((e) => ({ from: e.id, part: e.place.endsWith("/pool") ? "pool-1s" : "out-before-end" })),
   ];
 }
 /** Закреплённое и предложенное в документах «Бота»: каждая часть живёт в одном документе — уставе, правилах, дизайне, срезе, эталоне. */
@@ -260,13 +260,13 @@ export function botParts(T: number, rows: Entity[]): Seed[] {
     s("verdict", "charter", "process", "ok", "Работа кончается вердиктом знатока, а не кодера", { note: "тикет закрывает только знаток" }),
     s("not-author", "charter", "process", "ok", "Срез проверяет не та сессия, что его писала", { note: "автору в проверке отказ" }),
     s("word-design", "charter", "process", "ok", "Схема решения меняется только с вашего слова", { note: "дизайн без «да» к кодерам не идёт" }),
-    s("inbox-6h", "flow-bug", "process", "work", "Тикет лежит в инбоксе не дольше шести часов", { note: "сейчас до 9 ч: груминг раз в сутки", ticket: "bot-122" }),
+    s("inbox-6h", "flow-bug", "process", "work", "Тикет лежит в инбоксе не дольше шести часов", { note: "сейчас до 9 ч: груминг раз в сутки" }),
     s("down-only", "rules", "code", "ok", "Системы зависят только вниз: игра → решения → основа", { note: "нарушений нет" }),
     s("fight-no-campaign", "deps-fight", "code", "ok", "Бой не зависит от кампании", { note: "нарушений нет" }),
-    s("move-no-fight", "deps-fight", "code", "bad", "Движение не зависит от боя", { note: "move/map → fight/threat: импорт с 26 ноя.", ticket: "bot-103" }),
+    s("move-no-fight", "deps-fight", "code", "bad", "Движение не зависит от боя", { note: "move/map → fight/threat: импорт с 26 ноя." }),
     s("boss-api", "deps-fight", "code", "ask", "Боссы ходят в бой только через его API", { by: "show@server", at: T - 26 * HOUR, then: { state: "ok", note: "нарушений нет" } }),
     s("fight-90", design("Бой"), "number", pct < 90 ? "bad" : "ok", "Эталоны боя держат не меньше 90 %", { note: `держит ${pct} %: ${ok} из ${et.length}` }),
-    s("one-target", design("Бой: выбор цели"), null, "none", "Цель выбирает один модуль", { note: "проверку пишут кодеры", ticket: "bot-120" }),
+    s("one-target", design("Бой: выбор цели"), null, "none", "Цель выбирает один модуль", { note: "проверку пишут кодеры" }),
     s("pool-1s", design("Бой: уклонение"), "etalon", "bad", "Бот не стоит в луже дольше секунды", { note: "эталонов 6, красных 4" }),
     s("out-before-end", design("Бой: уклонение"), "etalon", "ok", "Из зоны удара бот выходит до его конца", { note: "эталонов 16, все держат" }),
     s("flask-55", design("Бой: фляги"), "etalon", "ask", "Флягу здоровья бот пьёт ниже 55 % жизни", { by: "design@server", at: T - 5 * HOUR, then: { note: "эталонов фляг 8: порог пересчитывают", row: { state: "work", note: "срезов 0 из 5" } } }),
@@ -286,7 +286,7 @@ export function botParts(T: number, rows: Entity[]): Seed[] {
     s("triage-class", "triage", null, "none", "У случая один класс из словаря разбора"),
     s("triage-repeat", "triage", "process", "ask", "Повтор закрытого случая — новый тикет знатоку, а не кодеру", { by: "cto@server", at: T - 5 * HOUR, then: { note: "устав этого ещё не требует: правит СТО" } }),
     s("sign-expert", "sign-etalon", "process", "ok", "Запись подписывает знаток, а не её автор", { note: "автору в подписи отказ" }),
-    s("dodge-red", "dodge-check", "etalon", "work", "Срез боя не сдаётся с красным эталоном уклонения", { note: "красных 4: сводят", ticket: "bot-131" }),
+    s("dodge-red", "dodge-check", "etalon", "work", "Срез боя не сдаётся с красным эталоном уклонения", { note: "красных 4: сводят" }),
     ...etalonAsks(rows, T, "expert@server"),
   ], BOT_WORDS);
 }
@@ -365,7 +365,7 @@ const SB_DESIGNS: Array<[string, string, EntityState]> = [
   ["Мастерская", "services/workshop", "ok"], ["Доски и тикеты", "services/workshop", "ok"], ["Побудки ролей", "services/workshop", "ok"], ["Панель работы", "services/workshop", "ok"], ["Сайты флота", "services/sites", "ok"],
   ["Экран «Мастерская»", "web/screens", "ok"], ["Низ разговора", "web/screens", "ok"], ["Вложенные сессии сворачиваются", "web/screens", "ok"], ["Ошибки на виду", "web", "ok"], ["Документы и закреплённое", "web", "ask"],
   ["Аккаунты и модели", "host/accounts", "ok"], ["Два запаса недели", "host/accounts", "ok"], ["Свободная смена модели", "host/proxy", "ok"], ["Рычаг аккаунта", "host/accounts", "ok"], ["Файлы сессии", "host/files", "ok"], ["Память флота", "host", "ok"],
-  ["Сжатие при простое", "host/chat", "ask"], ["Откат и ведомый", "host/chat", "ask"], ["Совет одной сессией", "host", "ask"], ["Голос в сессиях", "services", "ask"],
+  ["Сжатие при простое", "host/chat", "ask"], ["Откат разговора", "host/chat", "ask"], ["Совет одной сессией", "host", "ask"], ["Голос в сессиях", "services", "ask"],
   ["Связь сессий и знание о флоте", "protocol", "ok"], ["ChatGPT в сессиях флота", "host/proxy", "ok"],
   ["Быстрый путь в прод", "tools/deploy", "ok"], ["Флот в коробке", "tools/box", "ok"], ["Проверка всех систем", "tools/box", "ok"], ["Тесты без случайности", "tools/live", "ok"], ["Идентификация", "platform/fleet", "none"],
 ];
@@ -403,11 +403,6 @@ const SB_WORDS: Record<string, [said: string, session: string]> = {
   "ci-only": ["на флот выкладывает только CI, очередь одна", "arch@laptop"], "prod-word": ["прод — только по моему слову", "arch@laptop"],
   "single-point": ["наш контроллер должен стать точкой", "arch@laptop"], limits: ["у всех операций должен быть лимит и штатная остановка", "arch@laptop"],
 };
-/** Связи Switchboard: что показывают страницы его документов. */
-export const SB_REFS: Ref[] = [
-  ...["contract", "web-via-services", "stateless", "no-modules", "single-point"].map((part) => ({ from: "flow-request", part })),
-  { from: "api", part: "say-human" },
-];
 /** Закреплённое и предложенное в документах Switchboard: устав репозитория, правила частей, дизайны, что ждут «делай». */
 export function sbParts(T: number, rows: Entity[]): Seed[] {
   const design = (title: string) => rows.find((e) => e.kind === "design" && e.title === title)!.id;
@@ -433,7 +428,7 @@ export function sbParts(T: number, rows: Entity[]): Seed[] {
     s("docs-two", design("Документы и закреплённое"), null, "ask", "У документа два вида: страница и суть текстом", go("ждёт реализации")),
     s("idle-compact", design("Сжатие при простое"), "etalon", "ask", "Простаивающую сессию Host сжимает сам на 54-й минуте", go("эталона ещё нет")),
     s("idle-quiet", design("Сжатие при простое"), "etalon", "ask", "Ход без ответа не зовёт человека", go("эталона ещё нет")),
-    s("rewind-same", design("Откат и ведомый"), "etalon", "ask", "Откат разговора идёт в том же окне", go("эталона ещё нет")),
+    s("rewind-same", design("Откат разговора"), "etalon", "ask", "Откат разговора идёт в том же окне", go("эталона ещё нет")),
     s("council-one", design("Совет одной сессией"), null, "ask", "Совет трёх моделей — одна сессия с несколькими ведомыми", go("ждёт реализации")),
     s("voice-worker", design("Голос в сессиях"), "etalon", "ask", "Голос распознаёт служба, сессия получает текст", go("эталона ещё нет")),
   ], SB_WORDS);

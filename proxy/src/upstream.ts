@@ -5,7 +5,7 @@ import https from "node:https";
 import tls from "node:tls";
 import zlib from "node:zlib";
 import { pipeline, type Readable, type Transform } from "node:stream";
-import { proxyWord } from "@sb/protocol";
+import { proxyWord, within, type Timer } from "@sb/protocol";
 import { tunnel } from "./socks.ts";
 
 /** Тишина провайдера дольше этого — запрос оборван: столько же ждёт ответа сам claude (API_TIMEOUT_MS по умолчанию). */
@@ -76,6 +76,16 @@ export async function bytesOf(r: Upstream): Promise<Buffer> {
 }
 
 export const textOf = async (r: Upstream): Promise<string> => (await bytesOf(r)).toString("utf8");
+
+/** Запрос с пределом ms на всё вместе с телом: к пределу запрос снят, отказ — словами why. */
+export async function once(url: string, o: Omit<Parameters<typeof send>[1], "signal" | "decode">, ms: number, why: string, clock: Timer): Promise<{ status: number; body: string }> {
+  const ac = new AbortController();
+  const ask = async () => {
+    const up = await send(url, { ...o, signal: ac.signal, decode: true });
+    return { status: up.status, body: await textOf(up) };
+  };
+  return within(ask(), ms, why, clock).finally(() => ac.abort());
+}
 
 /** Сколько знаков отказа провайдера идёт в строку журнала. */
 const REFUSAL_MAX = 600;

@@ -649,26 +649,6 @@ describe("счёт фоновых работ и подмена Host", () => {
   });
 });
 
-// чьё: стоп совета о выкладке на прод 11 дек.; дизайн «непрерываемый флот» — «сборка читает память прежней — только о живом процессе»
-describe("перезапуск без просившего из записи прежней сборки", () => {
-  it("новый Host его не исполняет: процесс тот же, ключи правки ждут нового процесса, в журнале строка с причиной", async () => {
-    const holders = new FakeHolders();
-    const first = keep(await stand({ holders }));
-    const { s } = await first.open("site");
-    await busy(first);
-    // так писала прежняя сборка: перезапуск по правке папки, без просившего
-    s.edit(() => (s.rec.after = { op: "restart", at: first.clock.now(), keys: ["cwd"] }));
-    await first.kernel.shutdown("подмена");
-    endTurn(first);
-    const st = keep(await stand({ holders, home: first.home }));
-    const again = st.kernel.sessions.get(CS)!;
-    await until(() => again.state === "idle" && again.launched === "attach", "подключение");
-    await st.proc(CS).settle();
-    expect([holders.spawns.length, again.rec.after, again.rec.waits, row(st).later]).toEqual([1, undefined, ["cwd"], ["cwd"]]);
-    expect(logged(st, "restart_dropped")).toMatchObject([{ callsign: CS, keys: ["cwd"] }]);
-  });
-});
-
 describe("очередь сессии: что ядро называет модулям", () => {
   // hostb-chat-7
   it("способ подъёма назван до события «стартует»: перезапуск после подключения модуль видит как resume, а не attach", async () => {
@@ -793,19 +773,18 @@ describe("очередь сессии: правки документа по од
   });
 
   // hostcore-sessions-8
-  it("хозяин ключа отказал правке с режимом, заголовком и снятием ведомого: режим процесса, заголовок строки и запись прежние, ведомый жив", async () => {
+  it("хозяин ключа отказал правке с режимом и заголовком: режим процесса, заголовок строки и запись прежние", async () => {
     const mod: Module = { name: "own", spec: { backup: () => {} }, applied: (_s, keys) => void (keys.includes("backup") && (() => { throw new Refusal("nope", "хозяин отказал"); })()) };
     const st = keep(await stand({ modules: [mod] }));
-    const opened = await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, title: "Прежнее" }, pair: true }, PULT);
-    expect(opened.result).toMatchObject({ callsign: CS, wing: "site-wing@laptop" });
+    const opened = await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir, title: "Прежнее" } }, PULT);
+    expect(opened.result).toMatchObject({ callsign: CS });
     const s = st.kernel.sessions.get(CS)!;
     const before = structuredClone(s.rec.spec);
-    const r = await st.request("session.update", { to: CS, patch: { mode: "plan", title: "Новое", wing: null, backup: true } }, PULT);
+    const r = await st.request("session.update", { to: CS, patch: { mode: "plan", title: "Новое", backup: true } }, PULT);
     expect(r).toMatchObject({ ok: false, error: "nope" });
     expect(st.sdk.last(CS)!.calls.map((c) => c.name)).not.toContain("setPermissionMode");
     expect(s.rec.spec).toEqual(before);
     expect(st.kernel.disk.records().find((x) => x.callsign === CS)!.spec).toEqual(before);
     expect(st.link.rows(CS).map((f) => (f.row as { title?: string }).title)).not.toContain("Новое");
-    expect([st.kernel.sessions.has("site-wing@laptop"), st.proc("site-wing@laptop").alive]).toEqual([true, true]);
   });
 });

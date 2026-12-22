@@ -1,12 +1,12 @@
 // Работа сессии: побудка работника роли и уход сессии, у которой за плечами ничего не осталось.
 // Побудка — от службы «Мастерская»: сессии с таким именем нет — открыть по документу роли; ввод — тегом вида wake, новым ходом. Побудка,
 // которая ещё ждёт в очереди ввода, получает строки новой: сколько бы событий ни пришло за ход, сводка после него одна.
-// Сессия вне ролей мастерской себя не убирает, пока за ней числятся взятые дела досок, живые дочерние сессии или сайты, чьи комментарии
-// идут ей: отказ называет остаток поимённо (слово владельца 12 дек.: «за сессией не остаётся ничего»). Снять сессию со стороны можно
+// Сессия вне ролей мастерской себя не убирает, пока за ней числятся взятые дела досок, живые дочерние сессии (на любой машине) или сайты,
+// чьи комментарии идут ей: отказ называет остаток поимённо (слово владельца 12 дек.: «за сессией не остаётся ничего»). Снять сессию со стороны можно
 // всегда. Сам модуль за неё ничего не сдаёт. Сессия с человеком (отметка human) себя не убирает вовсе, пока он её не отпустил.
 // «Убрать после хода» сверяется дважды: на вызове и на конце хода; службы не назвали остаток — отказ, сессия остаётся.
 import { randomUUID } from "node:crypto";
-import { fleetTool, panelGet, Refusal, sessionUpdate, siteList, type Spec, within, WORKSHOP } from "@sb/protocol";
+import { fleetList, fleetTool, machineOf, panelGet, type PanelRow, Refusal, type SessionBrief, sessionUpdate, siteList, type Spec, within, WORKSHOP } from "@sb/protocol";
 import type { Ctx, HostApi, Module, ModulePoints, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import { envelope } from "../chat/contract.ts";
@@ -21,27 +21,35 @@ const LEFT_MS = (POINT_S - 5) * 1000;
 export function make(): Module {
   let host: HostApi;
 
-  /** Что числится за сессией вне ролей, которая убирает себя: взятые дела досок (говорит мастерская), живые дочерние сессии этой машины
-   *  (ядро; ведомый пары уходит вместе с ведущим и в счёт не идёт) и сайты, чьи комментарии идут на её позывной (говорит служба сайтов).
-   *  Работник роли, сессия без проекта и проекта без мастерской — пусто. */
-  async function left(s: SessionApi): Promise<string[]> {
+  /** Строка сессии на панели мастерской её проекта: роль и взятые дела досок. Проекта нет или определение мастерской не применено — досок нет. */
+  async function onPanel(s: SessionApi): Promise<PanelRow | undefined> {
     const project = s.spec.project;
-    if (!project) return [];
-    let rows;
+    if (!project) return undefined;
     try {
-      rows = (await host.call(panelGet, { project })).workers;
+      return (await host.call(panelGet, { project })).workers.find((r) => r.callsign === s.callsign);
     } catch (e) {
-      // определение мастерской не применено — досок у проекта нет
-      if ((e as Refusal).word === "no_workshop") return [];
+      if ((e as Refusal).word === "no_workshop") return undefined;
       throw e;
     }
-    const mine = rows.find((r) => r.callsign === s.callsign);
+  }
+
+  /** Позывные живых дочерних сессий: свои называет ядро, остальные — картина флота. Своих из картины не берём: дочь, убранная этим же ходом,
+   *  может ещё стоять в ней. Сессии машины без связи тоже в счёте: она вернётся вместе с ними. */
+  async function kidsOf(s: SessionApi): Promise<string[]> {
+    const here = host.sessions().filter((x) => x.spec.parent === s.callsign).map((x) => x.callsign);
+    const away = (await host.call(fleetList, {})).sessions.filter((x) => (x as SessionBrief).parent === s.callsign && machineOf(x.callsign) !== host.machine).map((x) => x.callsign);
+    return [...here, ...away];
+  }
+
+  /** Что числится за сессией вне ролей, которая убирает себя: взятые дела досок (говорит мастерская), живые дочерние сессии на любой машине
+   *  флота и сайты, чьи комментарии идут на её позывной (говорит служба сайтов). Работник роли — пусто. */
+  async function left(s: SessionApi): Promise<string[]> {
+    const mine = await onPanel(s);
     if (mine?.role) return [];
-    const { sites } = await host.call(siteList, { to: s.callsign });
-    const kids = host.sessions().filter((x) => x.spec.parent === s.callsign && x.callsign !== s.spec.wing);
+    const [kids, { sites }] = await Promise.all([kidsOf(s), host.call(siteList, { to: s.callsign })]);
     return [
       ...(mine?.tickets ?? []).map((t) => `дело «${t.title}» (${t.id}) — отдай со строкой, что сделано и что мешает: board_do give`),
-      ...kids.map((x) => `сессия ${x.callsign} — убери (session_remove) или отпусти жить без родителя (session_update, parent: null)`),
+      ...kids.map((x) => `сессия ${x} — убери (session_remove) или отпусти жить без родителя (session_update, parent: null)`),
       ...sites.map((x) => `сайт ${x.name} — переведи комментарии на роль проекта: site_publish с feedback`),
     ];
   }

@@ -2,15 +2,13 @@
   // Линтер кода: npm run lint; в CI — работа «tools». Правила включены поимённо, у каждого — что оно ловит; находка — ошибка, предупреждений нет.
   // Правило, которое ничего не ловит или спорит с верным кодом, снимается. Форматирование линтер не трогает.
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn"],
+  "plugins": ["typescript", "unicorn", "import"],
   "categories": { "correctness": "off" },
   "ignorePatterns": [
     "docs/**",
     // тесты, стенды, моки и обвязка живых проверок
     "**/*.test.*", "*/test/**", "memory/*/test/**", "*/stand/**", "protocol/testing/**", "*/src/mock/**", "web/shots/**",
-    "tools/test/**", "tools/fleet/**", "tools/box/**", "tools/deploy/**",
-    // путь службы ключей через прокси аккаунта решается заново: файл не правится до решения
-    "services/src/via-proxy.ts"
+    "tools/test/**", "tools/fleet/**", "tools/box/**", "tools/deploy/**"
   ],
   "rules": {
     // приведение типа, которое ничего не меняет: за ним не видно, где тип и правда чужой
@@ -29,6 +27,8 @@
     "typescript/no-deprecated": "error",
     // аргумент типа, равный умолчанию
     "typescript/no-unnecessary-type-arguments": "error",
+    // кольцо импортов: стрелки между файлами — в одну сторону; импорт только типов кольцом не считается
+    "import/no-cycle": ["error", { "ignoreTypes": true }],
     // новый вид в union без своей ветки: default его молча проглотит
     "typescript/switch-exhaustiveness-check": "error"
   }

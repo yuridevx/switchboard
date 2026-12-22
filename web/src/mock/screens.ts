@@ -130,7 +130,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
       machines: Object.values(machines).filter((m) => !f.machine || m.name === f.machine),
       sessions: Object.values(sessions).filter((s) => (!f.machine || machineOf(s.callsign) === f.machine) && (!f.project || s.spec.project === f.project) && (!f.state || s.state === f.state)).map((s) => (f.full ? s : {
         callsign: s.callsign, state: s.state, ...(s.title ?? s.spec.title ? { title: s.title ?? s.spec.title } : {}), cwd: s.spec.cwd, ...(s.spec.key ? { key: s.spec.key } : {}), ...(s.spec.model ? { model: s.spec.model } : {}),
-        ...(s.spec.parent ? { parent: s.spec.parent } : {}), ...(s.spec.project ? { project: s.spec.project } : {}), ...(s.doing ? { doing: s.doing } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
+        ...(s.spec.parent ? { parent: s.spec.parent } : {}), ...(s.spec.project ? { project: s.spec.project } : {}), ...(s.doing ? { doing: s.doing } : {}), ...(s.later ? { later: s.later } : {}), ...(s.ask ? { ask: { id: s.ask.id, kind: s.ask.kind, text: s.ask.text } } : {}),
       })),
       people: people.filter((p) => devicesOf(p.person).some((d) => d.online && !d.addr.startsWith("@"))).map((p) => ({ person: p.person, ...(p.name ? { name: p.name } : {}), devices: devicesOf(p.person).filter((d) => d.online && !d.addr.startsWith("@")).map((d) => d.addr) })),
     }),
@@ -278,7 +278,6 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     /* точки и архив */
     "points.save": (f) => {
       const { c: cs } = c.sess(f);
-      if (f.move && Object.values(sessions).some((s) => s.spec.wing && s.callsign === cs)) throw new Refusal("has_wing", `${cs} ведёт ведомого: сначала снимите пару`);
       // точку кладёт сессия со своим номером: запись архива — её
       const a = archive.find((x) => x.serial === sessions[cs]?.serial);
       // место точки в разговоре флота — его последняя запись на момент точки

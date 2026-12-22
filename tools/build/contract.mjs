@@ -1,6 +1,6 @@
-// Go-код договора машины из одного описания: node tools/build/contract.mjs [--check]
+// Go-код договора машины из одного описания: node tools/build/contract.mjs
 // Читает protocol/src/wire.ts (список GO: константы, буквы кадров, слова, списки, имена файлов, перечисления, структуры) и эталоны protocol/golden/wire.json;
-// пишет keeper/wire/wire_gen.go и keeper/wire/wire_gen_test.go. --check — ничего не пишет: порождённое в репо отличается от описания — выход 1.
+// пишет keeper/wire/wire_gen.go и keeper/wire/wire_gen_test.go. Отстало ли порождённое от описания, проверяет его тест.
 // Порождается не шире констант, слов и структур; незнакомая форма схемы — ошибка с именем поля, а не догадка.
 // Целое — int64, число без z.int() — float64. Необязательное поле в Go — omitempty: ноль, пустая строка и «поля нет» неразличимы; необязательное
 // число со значимым нулём договор называет в списке zeros — в Go оно указатель; у необязательного списка — omitzero: пустой список остаётся списком.
@@ -179,18 +179,6 @@ ${letters}
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { GO } = await import(pathToFileURL(path.join(root, "protocol/src/wire.ts")).href);
-  const files = { "keeper/wire/wire_gen.go": generate(GO), "keeper/wire/wire_gen_test.go": generateTest(GO) };
-  const stale = [];
-  for (const [file, text] of Object.entries(files)) {
-    const at = path.join(root, file);
-    const was = fs.existsSync(at) ? fs.readFileSync(at, "utf8").replace(/\r\n/g, "\n") : null;
-    if (was === text) continue;
-    stale.push(file);
-    if (!process.argv.includes("--check")) fs.writeFileSync(at, text);
-  }
-  if (process.argv.includes("--check") && stale.length) {
-    console.error(`порождённое отстало от protocol/src/wire.ts: ${stale.join(", ")} — запусти node tools/build/contract.mjs`);
-    process.exit(1);
-  }
-  console.log(stale.length ? `записано: ${stale.join(", ")}` : "порождённое свежо");
+  fs.writeFileSync(path.join(root, "keeper/wire/wire_gen.go"), generate(GO));
+  fs.writeFileSync(path.join(root, "keeper/wire/wire_gen_test.go"), generateTest(GO));
 }

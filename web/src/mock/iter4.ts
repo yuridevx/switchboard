@@ -1,6 +1,6 @@
 // Мок флота — наблюдение первого класса и сводка архива в формах службы: числа Host (последнее окно и ряды),
 // машины в сводке здоровья, сводка архива, время замера аккаунта. Ложатся поверх iter2.ts.
-import { type Frame, type HostMetrics, Refusal } from "@sb/protocol";
+import { type HostMetrics } from "@sb/protocol";
 import type { MockCtx } from "./screens.ts";
 
 type H = Record<string, (f: any) => unknown>;
@@ -31,14 +31,8 @@ export function hostWindow(c: Pick<MockCtx, "machines" | "sessions">, machine: s
 
 export function iter4Handlers(c: MockCtx, base: H): H {
   const { machines, now } = c;
-  const mach = (f: Frame) => String(f.to).replace(/^@/, "");
-  const online = (m: string) => {
-    if (!machines[m]) throw new Refusal("not_found", `машины ${m} нет`);
-    if (!machines[m].online) throw new Refusal("offline", `машина ${m} не на связи`);
-  };
   const minute = () => Math.floor(now() / MIN) * MIN;
   return {
-    "machine.metrics": (f) => (online(mach(f)), hostWindow(c, mach(f), minute(), true)),
     // ряд по минутам за период, старые первыми; машина без связи рядов после ухода не шлёт
     "obs.series": (f) => {
       const m = c.need(machines[f.machine], "такой машины нет");

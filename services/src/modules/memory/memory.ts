@@ -10,8 +10,8 @@ import {
   CALL_MS, changedWhat, DOCS_SITE, kindOf, type LogEntry, machineOf, MEMORY, memoryBook, memoryGrep, memoryLog, type MemoryPart, memoryPushed, memorySay, memoryText, newId,
   PART_WORD, projectBook, projectGrep, projectLog, projectSay, projectText, Refusal, type RequestDef, SiteName, within,
 } from "@sb/protocol";
-import { type Bound, changed, type Ctx, type Env, handle, type Module, type Outside } from "../../env.ts";
-import { relay } from "../../machine.ts";
+import { type Bound, changed, type Env, handle, type Module, type Outside, outside } from "../../env.ts";
+import { relay, standing } from "../../machine.ts";
 import { member, projects } from "../../project.ts";
 import { records } from "../../records.ts";
 import { drop, ensure, on } from "../clock/contract.ts";
@@ -32,17 +32,12 @@ const QUEUE = "memory.queue";
 const FIXED = "memory/fixed", QUEUE_SUBJECT = "memory/queue";
 const SCHEMA = ["CREATE TABLE IF NOT EXISTS pushed (repo TEXT NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (repo, sha))"];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
-const outside = (ctx: Ctx): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
 
-/** Машина, которая ответит о памяти проекта: на связи и с Host (машина для скриптов клона не держит). Первой — та, где живут сессии
- *  проекта: клон у неё тёплый; иначе любая на связи — ветку она получит. Читается картина флота в момент вопроса. Ни одной — отказ offline. */
+/** Машина, которая ответит о памяти проекта. Первой — та, где живут сессии проекта: клон у неё тёплый; иначе любая — ветку она получит. */
 export async function machineFor(w: Pick<Outside, "platform">, fleet: string, project: string): Promise<string> {
-  const [machines, sessions] = await Promise.all([within(w.platform.machines(fleet), CALL_MS, "платформа не назвала машины"), within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии")]);
-  const up = machines.filter((m) => m.online && m.kind !== "scripts").map((m) => m.name);
+  const sessions = await within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии");
   const warm = new Set(sessions.filter((s) => s.spec.project === project).map((s) => machineOf(s.callsign)));
-  const name = up.find((m) => warm.has(m)) ?? up[0];
-  if (!name) throw new Refusal("offline", "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
-  return `@${name}`;
+  return standing(w, fleet, (m) => warm.has(m), "нет машины на связи: память проекта читает и пишет машина флота из своего клона");
 }
 
 /** Запрос экрана: спросивший — участник проекта; запрос идёт машине, её ответ или отказ — спросившему как есть. */

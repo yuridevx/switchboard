@@ -76,7 +76,7 @@ export const profileFile = request("profile.file", {
 export const pointsSave = request("points.save", {
   owner: "host-points", target: "session",
   tool: "Сохранить точку сессии в архив сейчас. label — подпись точки; stop — после точки остановить сессию; interrupt — прервать идущий ход перед точкой. Ответ: point — номер точки.", example: {"to":"site@laptop","label":"перед рефакторингом"},
-  /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается; ведущий пары с ведомым — отказ has_wing */
+  /** move — точка для переноса на другую машину: ход прерывается, сессия останавливается */
   input: z.object({ to: Callsign, label: z.string().optional(), stop: z.boolean().optional(), interrupt: z.boolean().optional(), move: z.boolean().optional() }),
   /** same — с прошлой точки ничего не изменилось: новая не записана, point — прежняя. talk и seq — разговор флота сессии и место его последней записи:
    *  с них продолжает машина, на которую сессию переносят */
@@ -110,7 +110,7 @@ export const shellInfo = request("shell.info", {
 export const machineDirs = request("machine.dirs", {
   owner: "host-machine", target: "machine",
   input: z.object({ to: MachineAddr, path: z.string().optional() }),
-  output: z.object({ path: z.string(), dirs: z.array(z.string()), recent: z.array(z.string()).optional(), git: z.boolean().optional() }),
+  output: z.object({ path: z.string(), dirs: z.array(z.string()), recent: z.array(z.string()).optional() }),
 });
 export const JournalLine = z.object({ t: z.number(), part: z.string(), level: z.enum(["info", "warn", "error"]), msg: z.string() }).loose();
 export const machineJournal = request("machine.journal", {
@@ -141,10 +141,6 @@ export const HostMetrics = z.object({
   resumes: z.number(),
 });
 export type HostMetrics = z.infer<typeof HostMetrics>;
-export const machineMetrics = request("machine.metrics", {
-  owner: "host-machine", target: "machine", tool: "Числа Host машины за последнюю минуту: сессии по состояниям, очередь ввода, время ответа провайдера, сбои процессов.", example: {"to":"@laptop"}, reads: true,
-  input: toMachine, output: HostMetrics,
-});
 
 /* ===== Keeper ===== */
 

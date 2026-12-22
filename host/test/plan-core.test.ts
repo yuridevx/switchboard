@@ -85,7 +85,9 @@ describe("план v2: запуск Host", () => {
 
   it("start модуля бросил — Host не стартует: check_failed с именем модуля, соединения с флотом нет", async () => {
     const bad: Module = { name: "bad", start() { throw new Error("порт занят"); } };
-    st = await stand({ modules: [bad] });
+    // стенд, который сбоя не ждёт, падает сам и называет причину
+    await expect(stand({ modules: [bad] })).rejects.toThrow("Host не встал — bad: порт занят");
+    st = await stand({ modules: [bad], refused: true });
     expect(st.error).toBeDefined();
     expect(st.journal().filter((l) => l.word === "check_failed").some((l) => String(l.why).includes("bad") && String(l.why).includes("порт занят"))).toBe(true);
     expect(st.link.state).toBe("closed");
@@ -348,16 +350,15 @@ describe("план v2: процесс сессии", () => {
 
 describe("план v2: стоп и старт сессии", () => {
   // договор: «Остановить процесс сессии; разговор сохраняется», «Запустить остановленную сессию: разговор возобновляется»
-  it("stop: процесс вышел, в записи stopped; start поднимает тот же разговор; ведомый пары запущен тоже", async () => {
+  it("stop: процесс вышел, в записи stopped; start поднимает тот же разговор", async () => {
     st = await stand();
-    await st.request("session.open", { to: "@laptop", spec: { name: "lead", cwd: st.dir }, pair: true }, PULT);
-    const lead = st.kernel.sessions.get("lead@laptop")!, wing = st.kernel.sessions.get("lead-wing@laptop")!;
+    const { s: lead } = await st.open("lead");
     const sid = lead.rec.sessionId;
     expect(await st.request("session.stop", { to: "lead@laptop" }, PULT)).toMatchObject({ ok: true });
-    expect([lead.state, wing.state, lead.rec.stopped]).toEqual(["stopped", "stopped", true]);
+    expect([lead.state, lead.rec.stopped]).toEqual(["stopped", true]);
     expect(st.holders.procs.get("lead@laptop")?.alive ?? false).toBe(false);
     expect(await st.request("session.start", { to: "lead@laptop" }, PULT)).toMatchObject({ ok: true });
-    await until(() => lead.state === "idle" && wing.state === "idle", "пара запущена");
+    await until(() => lead.state === "idle", "сессия запущена");
     expect((st.sdk.last("lead@laptop")!.options as any).resume).toBe(sid);
     expect(lead.rec.stopped).toBe(false);
   });

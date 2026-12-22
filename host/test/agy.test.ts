@@ -980,7 +980,7 @@ describe("движок agy: точки хода хуками agy", () => {
   // чьё: находка совета к дизайну «Host и Keeper на диске» — Node приходит планом и лежит по версии, прежняя версия уходит с диска;
   // хуки живых сессий agy должны называть Node нынешнего Host. Дверь событий держит сам движок agy (дизайн «посредник — часть машины»,
   // блок «секрет»): у живых процессов agy, переживших подмену Host, в хуках прежний адрес — новый Host слушает его же
-  it("старт Host с прежним файлом хуков: дверь событий — на порту из файла, в команде каждого хука process.execPath, скрипт и дверь прежние; скрипт на месте", async () => {
+  it("старт Host с прежним файлом хуков: в команде каждого хука process.execPath, скрипт и дверь прежние; скрипт на месте", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
     // свободный порт: прежний Host слушал его и вышел
     const was = createServer();
@@ -990,8 +990,8 @@ describe("движок agy: точки хода хуками agy", () => {
     const old = { type: "command", command: `"/gone/node v1/bin/node" "${script}" ${door}`, timeout: 60 };
     mkdirSync(join(dir, "config"), { recursive: true });
     writeFileSync(join(dir, "config", "hooks.json"), JSON.stringify({ fleet: { PreInvocation: [old], Stop: [old], PreToolUse: [{ matcher: "*", hooks: [old] }], PostToolUse: [{ matcher: "*", hooks: [old] }] } }));
+    writeFileSync(join(home, "hook-door.port"), String(port));
     st = await stand({ home, modules: [] });
-    expect(st.error).toBeUndefined();
     const hooks = JSON.parse(readFileSync(join(dir, "config", "hooks.json"), "utf8")).fleet as Record<string, Array<{ command?: string; hooks?: Array<{ command: string }> }>>;
     const commands = Object.values(hooks).flat().flatMap((h) => (h.hooks ? h.hooks.map((x) => x.command) : [h.command!]));
     expect(commands).toHaveLength(4);
@@ -1001,44 +1001,22 @@ describe("движок agy: точки хода хуками agy", () => {
     expect((await fetch(door, { method: "POST", body: "{}" })).status).toBe(403);
   });
 
-  // чьё: дизайн «Паритет харнесов», решение 3 — дверь событий хуков одна на Host и порт хранит сама: в файле хуков agy его держала
-  // прежняя сборка, а хуки Codex файлом не пишутся вовсе
+  // чьё: дизайн «Паритет харнесов», решение 3 — дверь событий хуков одна на Host и порт хранит сама: хуки Codex его
+  // файлом не держат
   it("порт двери событий хранит сама дверь: Host стартует на порту из её файла, и когда файла хуков agy нет", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
     const was = createServer();
     const port = await openPort(was, 0);
     writeFileSync(join(home, "hook-door.port"), String(port));
     // порт у другого процесса — Host не стартует и называет порт; сам на другой не уходит: у живых процессов в хуках стоит этот
-    st = await stand({ home, modules: [] });
+    st = await stand({ home, modules: [], refused: true });
     expect(st.error?.message).toContain(`на порту ${port} не открылась`);
     await st.stop();
     expect(readFileSync(join(home, "hook-door.port"), "utf8")).toBe(String(port));
     await new Promise((r) => was.close(r));
     st = await stand({ home, modules: [] });
-    expect(st.error).toBeUndefined();
     expect([hookDoor(home), readFileSync(join(home, "hook-door.port"), "utf8")]).toEqual([`http://127.0.0.1:${port}/agy/hook`, String(port)]);
     expect((await fetch(`http://127.0.0.1:${port}/agy/hook`, { method: "POST", body: "{}" })).status).toBe(403);
-  });
-
-  // чьё: код — у прежней сборки Host порт двери событий стоял только в файле хуков agy: новая сборка без своего файла порта берёт его оттуда;
-  // файла нет или двери в нём нет — порт любой свободный (engine/door.ts, open)
-  it.each([
-    ["нет", undefined],
-    ["не разбирается", "{ не json"],
-    ["без адреса двери", JSON.stringify({ fleet: { Stop: [{ type: "command", command: "node" }] } })],
-  ])("старт Host, файла хуков %s: Host стартовал, дверь событий на свободном порту, файл хуков и скрипт хука записаны с её адресом", async (_name, body) => {
-    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-    const file = join(home, "agy", "config", "hooks.json");
-    if (body !== undefined) {
-      mkdirSync(join(home, "agy", "config"), { recursive: true });
-      writeFileSync(file, body);
-    }
-    st = await stand({ home, modules: [] });
-    expect(st.error).toBeUndefined();
-    const door = hookDoor(home);
-    expect(door).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/agy\/hook$/);
-    expect(existsSync(join(home, "agy", "fleet-hook.mjs"))).toBe(true);
-    expect((await fetch(door, { method: "POST", body: "{}" })).status).toBe(403);
   });
 
   // чьё: устав — «Каждая часть останавливается штатно»: дверь событий закрыта вместе с Host
