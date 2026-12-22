@@ -2,7 +2,7 @@
 // Страница в браузере и своя сессия на ключе флота: откат в том же окне (разговор и файлы), очистка, кольцо контекста, вопрос и ответ карточками ленты,
 // «Идут сейчас» со временем от начала работы после перезагрузки, перетаскивание границы списка, разговоры папки в «Новой сессии».
 // Части (SB2_PART): turn — ходы сессии со страницы (очередь, молния, файл, откат); live — живое в ленте (вопрос, фоновая команда, кольцо контекста,
-// ряд значков); screen — экран (очистка, границы, разрешение, пара, списки). Снимки шагов — dist/live/talk.
+// ряд значков); screen — экран (очистка, границы, разрешение, списки). Снимки шагов — dist/live/talk.
 import path from "node:path";
 import { check, Failed } from "./harness.mjs";
 import { say as answer, tool, turn } from "./turn.mjs";
@@ -260,38 +260,6 @@ await check(async (t) => {
     await edge.dblclick();
     await near("двойное нажатие вернуло ширину списка", width, w0, 2);
     return `${w0} → ${w1}`;
-  });
-
-  await stepScreen("пара: шапка с двумя участниками, выбор стороны, «обе» и инспектор у стороны ведомого", async () => {
-    // ведомого заводит сама сессия — он тоже свой: уборка — обвязки
-    const wing = t.own((await t.must("session.update", { to: cs, patch: {}, pair: true })).wing, s.cwd);
-    await wing.idle();
-    await page.goto(`${t.base}/#/work/${cs}`);
-    const bar = page.getByRole("group", { name: "Пара" });
-    await t.wait("два участника в шапке пары", () => bar.locator(".pm-who").nth(1).isVisible());
-    if ((await bar.locator(".pm-who").count()) !== 2) throw new Failed("в шапке пары не два участника");
-    const who = bar.locator(`.pm-who[aria-label$="${wing.callsign}"]`);
-    // выбрать ведомого: показана его сторона, адрес — его
-    await who.click();
-    await t.wait("адрес страницы — ведомого", () => page.evaluate((w) => location.hash.includes(w), wing.callsign));
-    await t.wait("сторона ведомого выбрана в шапке", () => bar.locator(`.pm-who[aria-pressed="true"][aria-label$="${wing.callsign}"]`).isVisible());
-    await t.wait("вторая сторона в шапке не выбрана", () => bar.locator('.pm-who[aria-pressed="false"]').isVisible());
-    // повторное нажатие на показанную сторону — обе рядом
-    await who.click();
-    await t.wait("второй разговор при «обе»", () => page.locator(".talk.pair .conv").nth(1).isVisible());
-    if ((await page.locator(".talk.pair .conv").count()) !== 2) throw new Failed("при «обе» не два разговора");
-    // инспектор стороны ведомого: его разговор и инспектор, ведущая остаётся участником шапки
-    await page.locator(".talk.pair .conv").nth(1).locator(".composer-opts").getByRole("button", { name: "Инспектор" }).click();
-    await t.wait("инспектор стороны ведомого", () => page.locator('aside.insp[aria-label="Инспектор"]').isVisible());
-    await t.wait("разговор с инспектором", () => page.locator(".talk.with-insp").isVisible());
-    if ((await page.locator(".talk .conv").count()) !== 1) throw new Failed("с инспектором показаны оба разговора");
-    if ((await bar.locator(".pm-who").count()) !== 2) throw new Failed("вторая сторона пропала из шапки");
-    await shot("pair-inspector");
-    // закрытие инспектора возвращает обе стороны
-    await page.locator(".composer-opts").getByRole("button", { name: "Инспектор" }).first().click();
-    await t.wait("обе стороны после закрытия инспектора", () => page.locator(".talk.pair").isVisible());
-    // следующие шаги идут без пары
-    await t.must("session.update", { to: cs, patch: { wing: null } });
   });
 
   await stepScreen("«Работа» открывает последнюю сессию; раздела «Вам» нет", async () => {

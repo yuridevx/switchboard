@@ -10,7 +10,7 @@ import { effortWord } from "../lib/Effort.tsx";
 import { ModelPicker, offerId, PINS, useEfforts, useOffers, type Offer, providerWord } from "../lib/ModelPicker.tsx";
 import { useTags } from "../lib/tags.ts";
 import { RoutePage } from "./Page.tsx";
-import { useFleet } from "../store/fleet.ts";
+import { holdsSessions, useFleet } from "../store/fleet.ts";
 
 export const nameOf = (cwd: string) => (cwd.split(/[\\/]/).filter(Boolean).pop() ?? "session").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "session";
 
@@ -80,8 +80,7 @@ export function NewForm() {
   const me = useFleet((f) => f.you?.person);
   const prefs = useMyPrefs();
   const places = (prefs.values.places as Place[] | undefined) ?? [];
-  // машина для скриптов сессий не держит: в выборе её нет
-  const machines = useMemo(() => sortMachines(Object.values(machineRows).filter((m) => m.kind !== "scripts"), me), [machineRows, me]);
+  const machines = useMemo(() => sortMachines(Object.values(machineRows).filter(holdsSessions), me), [machineRows, me]);
   const firstPlace = places.find((p) => machineRows[p.machine]?.online);
   const [machine, setMachine] = useState(preset?.machine ?? firstPlace?.machine ?? machines.find((m) => m.online)?.name ?? "");
   const [cwd, setCwdRaw] = useState(preset?.cwd ?? (!preset?.machine && firstPlace ? firstPlace.cwd : ""));
@@ -96,7 +95,6 @@ export function NewForm() {
   const [thinking, setThinking] = useState(true);
   const [style, setStyle] = useState("");
   const [backup, setBackup] = useState(true);
-  const [pair, setPair] = useState(false);
   const [number, setNumber] = useState(false);
   const [project, setProject] = useState<string | null>(preset?.project ?? null);
   const [busy, setBusy] = useState(false);
@@ -141,7 +139,7 @@ export function NewForm() {
     const r = await act(sessionOpen, {
       to: "@" + machine,
       spec: { name: finalName, cwd, key: model.key, model: model.model, ...(kept ? { effort: kept } : {}), mode: mode as never, pieces: picked, ...(tagged.length ? { tags: tagged } : {}), backup, ...(own ? { ...(fast ? { fast: true } : {}), thinking, ...(style.trim() ? { style: style.trim() } : {}) } : {}), ...(project ? { project } : {}) },
-      ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), ...(pair ? { pair: true } : {}), ...(number ? { number: true } : {}),
+      ...(prompt.trim() ? { prompt: prompt.trim() } : {}), ...(missing ? { mkdir: true } : {}), ...(number ? { number: true } : {}),
     });
     setBusy(false);
     if (r?.callsign) {
@@ -209,7 +207,6 @@ export function NewForm() {
       <Group gap="lg">
         {own && <Switch label="Размышлять перед ответом" checked={thinking} onChange={(e) => setThinking(e.currentTarget.checked)} />}
         {own && <Switch label="Быстрый режим" checked={fast} onChange={(e) => setFast(e.currentTarget.checked)} />}
-        <Switch label="С ведомым" checked={pair} onChange={(e) => setPair(e.currentTarget.checked)} />
         <Switch label="Сохранять точки в архив" checked={backup} onChange={(e) => setBackup(e.currentTarget.checked)} />
         <Switch label="Номер к имени" checked={number} onChange={(e) => setNumber(e.currentTarget.checked)} />
       </Group>

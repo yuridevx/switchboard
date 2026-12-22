@@ -43,8 +43,8 @@ export function Lamp({ state, offline }: { state: SessionState; offline?: boolea
   return <span className={`lamp ${offline ? "off" : state}`} role="img" aria-label={offline ? "нет связи" : STATE_WORD[state]} />;
 }
 
-/** Кто кого ведёт: пометка в строке сессии. */
-export const treeWord = (s: SessionRow): string => (s.spec.wing ? ` · ведёт ${s.spec.wing.slice(0, s.spec.wing.indexOf("@"))}` : s.lead ? ` · ведомый ${s.lead.slice(0, s.lead.indexOf("@"))}` : s.spec.parent ? ` · от ${s.spec.parent.slice(0, s.spec.parent.indexOf("@"))}` : "");
+/** Кто дал сессии задачу: пометка в её строке. */
+export const treeWord = (s: SessionRow): string => (s.spec.parent ? ` · от ${s.spec.parent.slice(0, s.spec.parent.indexOf("@"))}` : "");
 /** Чья сессия, если не моя: имя человека, который её открыл. */
 export const ownerWord = (s: SessionRow, me: string): string => {
   const owner = s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : "";
@@ -54,22 +54,19 @@ export const ownerWord = (s: SessionRow, me: string): string => {
 /** Знак строки: «?» — сессия ждёт ответа этого человека; точка — у человека есть непрочитанное. */
 export const rowMark = (s: SessionRow, me: string): "ask" | "new" | null => (asks(s, me) ? "ask" : s.unread?.includes(me) ? "new" : null);
 
-/** Строка сессии в списке: лампа, заголовок, позывной и чем занята, время. Пара — одной строкой: «ведущий ▸ ведомый»; дочерняя — с отступом под родителем. */
+/** Строка сессии в списке: лампа, заголовок, позывной и чем занята, время. Дочерняя — с отступом под родителем. */
 export type RowParts = { call: boolean; doing: boolean; when: boolean };
 export const ROW_PARTS: RowParts = { call: true, doing: true, when: true };
-export function SessionLine({ s, selected, onPick, sub, depth = 0, wing, lamps, why, call, parts = ROW_PARTS }: { /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** ведомый пары: стоит в строке ведущего */ wing?: SessionRow; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
+export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, call, parts = ROW_PARTS }: { /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
   const me = useFleet((f) => f.you?.person ?? "");
   const offline = useFleet((f) => f.machines[machineOfCall(s.callsign)]?.online === false);
-  const mark = rowMark(s, me) ?? (wing ? rowMark(wing, me) : null);
+  const mark = rowMark(s, me);
   return (
     <div className={`row${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 4) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && onPick()}>
       <Lamp state={s.state} offline={offline} />
       <div style={{ minWidth: 0 }}>
-        <div className="t trunc">
-          {s.title ?? s.spec.name}
-          {wing && <span className="pairmate"><span className="arrow"> ▸ </span><Lamp state={wing.state} offline={offline} /> {wing.title ?? wing.spec.name}</span>}
-        </div>
-        {(parts.call || parts.doing || offline) && <div className="sub trunc">{parts.call && <span className="mono">{call ?? s.callsign}</span>}{parts.call && (wing ? "" : treeWord(s))}{parts.call && ownerWord(s, me)}{offline ? " · нет связи" : !parts.doing ? "" : sub ?? (s.doing ? ` · ${s.doing}` : s.state === "failed" ? ` · ${s.error ?? "сбой"}` : "")}{s.archiveError && !offline ? " · точка не сохранилась" : ""}</div>}
+        <div className="t trunc">{s.title ?? s.spec.name}</div>
+        {(parts.call || parts.doing || offline) && <div className="sub trunc">{parts.call && <span className="mono">{call ?? s.callsign}</span>}{parts.call && treeWord(s)}{parts.call && ownerWord(s, me)}{offline ? " · нет связи" : !parts.doing ? "" : sub ?? (s.doing ? ` · ${s.doing}` : s.state === "failed" ? ` · ${s.error ?? "сбой"}` : "")}{s.archiveError && !offline ? " · точка не сохранилась" : ""}</div>}
       </div>
       <span className="when">{lamps}<ModelIcon model={s.spec.model} />{mark === "ask" ? <span className="qmark" role="img" aria-label="ждёт ответа">?</span> : mark === "new" ? <span className="newdot" role="img" aria-label="есть новое" /> : null}{parts.when ? <span className="ago">{ago(s.last ?? s.since)}</span> : null}</span>
     </div>
