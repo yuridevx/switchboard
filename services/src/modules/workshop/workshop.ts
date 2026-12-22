@@ -37,7 +37,7 @@ import { type Db, type Op, records } from "../../records.ts";
 import { cited, line as historyLine } from "../analytics/contract.ts";
 import { drop, on, set, sync } from "../clock/contract.ts";
 import { file, fleetRepos, merged, type PrEvent } from "../github/contract.ts";
-import { SERVICE } from "../page/contract.ts";
+import { SERVICE } from "@memory/core";
 import { sendTo } from "../reach/contract.ts";
 import { MEASURES } from "./measures.ts";
 

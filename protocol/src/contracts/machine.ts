@@ -141,10 +141,6 @@ export const HostMetrics = z.object({
   resumes: z.number(),
 });
 export type HostMetrics = z.infer<typeof HostMetrics>;
-export const machineMetrics = request("machine.metrics", {
-  owner: "host-machine", target: "machine", tool: "Числа Host машины за последнюю минуту: сессии по состояниям, очередь ввода, время ответа провайдера, сбои процессов.", example: {"to":"@laptop"}, reads: true,
-  input: toMachine, output: HostMetrics,
-});
 
 /* ===== Keeper ===== */
 

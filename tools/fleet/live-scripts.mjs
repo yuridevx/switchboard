@@ -39,7 +39,7 @@ await check(async (t) => {
 
   await t.step("открыть на ней сессию и спросить её Host — отказ словом scripts_only", async () => {
     const open = await t.call("session.open", { to: "@" + machine, spec: { name: "no" + t.tag, cwd: "~" } });
-    const host = await t.call("machine.metrics", { to: "@" + machine });
+    const host = await t.call("machine.journal", { to: "@" + machine });
     for (const r of [open, host]) if (r.ok || r.error !== "scripts_only") throw new Failed(`ответ: ${JSON.stringify(r).slice(0, 200)}`);
     return open.why;
   });

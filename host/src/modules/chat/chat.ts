@@ -169,12 +169,12 @@ export function make(): Module {
     if (to.length) host.emit({ type: "session.events", to, callsign: cs, seq: host.session(cs)?.info.seq ?? 0, events: b.events });
   }
 
-  /** Позвать человека, давшего задачу: звать ли на самом деле, решает служба. */
-  function reach(s: SessionApi, kind: "done" | "failed", text: string): void {
+  /** Сессия закончила — позвать человека, давшего задачу: звать ли на самом деле, решает служба. О сбое сессии зовёт она же, по картине флота. */
+  function done(s: SessionApi, text: string): void {
     const who = asker(s);
     if (!who || !isHuman(who)) return;
     void host
-      .call(reachSend, { to: personOf(who)!, title: kind === "done" ? `${s.callsign} закончила` : `${s.callsign}: сбой`, text, callsign: s.callsign, kind })
+      .call(reachSend, { to: personOf(who)!, title: `${s.callsign} закончила`, text, callsign: s.callsign, kind: "done" })
       .catch((e: unknown) => host.log.warn("reach", { callsign: s.callsign, why: (e as Error).message }));
   }
 
@@ -189,7 +189,7 @@ export function make(): Module {
     if (!s.info.answered) return;
     report(s, whole);
     merge(s, { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])], ...(result ? { result } : {}) });
-    reach(s, "done", result);
+    done(s, result);
     // заголовок разговора, как его назвал харнес, — в запись сессии: заголовком владеет ядро. Сессию, названную в её документе, харнес не переименовывает;
     // имя снято из документа — заголовок снова отсюда
     if (s.spec.title) return;
@@ -433,8 +433,7 @@ export function make(): Module {
         }
         if (state === "idle" && (was === "busy" || was === "waiting")) turnEnd(s);
         if (state === "failed") {
-          reach(s, "failed", "сессия остановилась со сбоем");
-          // о сбое дочери говорит то же место, что зовёт человека
+          // о сбое дочери её родителю говорит Host; людей зовёт служба
           news(s, `Остановилась со сбоем: ${s.info.error ?? "причина в журнале машины"}. Запустить заново — session_start.`);
         }
       },
