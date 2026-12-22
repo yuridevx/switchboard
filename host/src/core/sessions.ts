@@ -1,7 +1,7 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель — здесь.
 import { changedKind, fleetList, GIST, GIST_ASK, kindOf, ledgerAdd, machineOf, message, modeOn, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
-import type { Ctx, Module, SessionApi } from "./contract.ts";
+import { type Ctx, type Module, type SessionApi, unseen } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
 import { FLAGS } from "./flags.ts";
 import type { Kernel } from "./kernel.ts";
@@ -137,7 +137,7 @@ export function coreModule(k: Kernel): CoreModule {
       const since = rec.turn?.since, begun = ask.upto === undefined && since !== undefined && rec.talk ? k.talk.at(rec.talk, since) : undefined;
       const cut = ask.upto ?? (begun?.kind === "in" && begun.id ? since! - 1 : undefined);
       // вид, который источник ещё не взял, в его памяти не стоит
-      const same = k.engine(doc).harness === src.harness && !(rec.view && rec.view.msg === undefined);
+      const same = k.engine(doc).harness === src.harness && !unseen(rec);
       const kept = same && cut !== undefined ? await keptUpto(src, cut) : undefined;
       const own = same && (cut === undefined || kept !== undefined);
       const copy = await k.open(doc, {

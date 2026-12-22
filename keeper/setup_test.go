@@ -41,6 +41,8 @@ func (s *fakeService) Register(bin string) error {
 	return s.regErr
 }
 
+func (s *fakeService) Clean() error { s.calls = append(s.calls, "clean"); return nil }
+
 func (s *fakeService) Remove() error {
 	s.calls = append(s.calls, "remove")
 	if s.onRemove != nil {

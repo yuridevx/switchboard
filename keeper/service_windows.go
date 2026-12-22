@@ -179,6 +179,9 @@ func (w *winService) Register(bin string) error {
 	return err
 }
 
+// Clean — задания программ система убирает вместе с ними.
+func (w *winService) Clean() error { return nil }
+
 func (w *winService) Remove() error {
 	name := serviceName(w.fleet)
 	m, err := mgr.Connect()
