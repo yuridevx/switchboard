@@ -116,9 +116,10 @@ await check(async (t) => {
     if (other.length) throw new Failed(`процессы сменились: ${other.map((id) => `${id} ${before[id]} → ${after[id]}`).join(", ")}`);
     const reply = await s.ended(await s.send(turn(say("тут"))));
     if (reply.end.stop !== "done") throw new Failed(`ход после смены службы кончился не ответом — ${reply.end.stop}`);
-    const peaks = Object.entries(after).map(([id, pid]) => [id, Number(fs.readFileSync(path.join("/sys/fs/cgroup", /^0::(.*)$/m.exec(fs.readFileSync(`/proc/${pid}/cgroup`, "utf8"))[1], "memory.peak"), "utf8"))]);
     const bare = fs.readdirSync(path.join(home, "journal")).flatMap((n) => fs.readFileSync(path.join(home, "journal", n), "utf8").split("\n")).filter((l) => l.includes('"group_bare"'));
-    if (bare.length || peaks.some(([, b]) => !b)) throw new Failed(`счёта нет: ${bare[0] ?? JSON.stringify(peaks)}`);
+    if (bare.length) throw new Failed(`счёта нет: ${bare[0]}`);
+    const peaks = Object.entries(after).map(([id, pid]) => [id, Number(fs.readFileSync(path.join("/sys/fs/cgroup", /^0::(.*)$/m.exec(fs.readFileSync(`/proc/${pid}/cgroup`, "utf8"))[1], "memory.peak"), "utf8"))]);
+    if (peaks.some(([, b]) => !b)) throw new Failed(`счёта нет: ${JSON.stringify(peaks)}`);
     return `служба ${was} → ${main()}, процессов ${Object.keys(after).length} — те же; пик памяти, МБ: ${peaks.map(([id, b]) => `${id} ${Math.round(b / 2 ** 20)}`).join(", ")}`;
   });
 

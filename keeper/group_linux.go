@@ -65,8 +65,9 @@ func placesOf(own string) (string, error) {
 		unit := placesUnit(strings.TrimSuffix(fleet, ".service"))
 		places := filepath.Join(filepath.Dir(own), unit)
 		if fileStat(places) == nil {
-			// юнит без процесса systemd убирает вместе с группой — его держит sleep
-			if _, err := command("systemd-run", "--user", "--quiet", "--collect", "--slice-inherit", "--unit="+unit,
+			// юнит без процесса systemd убирает вместе с группой — его держит sleep. Вид exec: systemd-run ждёт, пока sleep запущен, — он уже
+			// в main; у вида simple он ещё в корне мест, и счёт получает «busy» (systemd 259: 109 раз из 200, у exec — ни разу)
+			if _, err := command("systemd-run", "--user", "--quiet", "--collect", "--slice-inherit", "--unit="+unit, "--service-type=exec",
 				"-p", "Delegate=yes", "-p", "DelegateSubgroup="+mainGroup, "-p", "KillMode=process", "sleep", "infinity"); err != nil {
 				return "", err
 			}
