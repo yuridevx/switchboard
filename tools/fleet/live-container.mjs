@@ -1,0 +1,63 @@
+// Живая проверка «отдельное место в контейнере»: node tools/fleet/live-container.mjs [флот] [устройство] [машина с Podman]
+// Круг: место заказано и сессия открыта на нём сразу → ответила → Keeper места убит, цикл поднял его, а процесс сессии тот же и отвечает → место
+// отпущено. После всех: контейнеров этого провайдера на машине 0. Кругов — SB2_ROUNDS; время до первого ответа — медианой.
+// Много кругов — мимо общего списка, у него предел проверки четыре минуты.
+import { check, Failed, local, LIVE_PROJECT } from "./harness.mjs";
+import { say, turn } from "./turn.mjs";
+
+const ROUNDS = Number(process.env.SB2_ROUNDS ?? 1), ROUND_MS = 4 * 60_000;
+
+await check(async (t) => {
+  const driver = "seat" + t.tag, held = new Set(), times = [];
+  /** Команда Podman на машине провайдера; ответ — её вывод. */
+  const podman = async (script) => {
+    const r = await t.must("shell.run", { to: "@" + t.machine, shell: "bash", script, wait: 60 });
+    if (r.code !== 0) throw new Failed(`Podman на ${t.machine}: ${r.out}`);
+    return (r.out ?? "").trim();
+  };
+  t.defer("провайдер", async (go) => {
+    for (const name of held) await go("hire.release", { name });
+    return go("hire.set", { driver: { name: driver, def: null } });
+  });
+  // флот коробки живёт на петле этого компьютера: из своей сети контейнер до него не достаёт
+  const def = { kind: "container", machine: t.machine, ...(local() ? { loopback: true } : {}), sizes: { small: { price: 0, cpu: 2, ram: 4 } } };
+  /** Скрипт в самом контейнере — его же Keeper. */
+  const inside = (name, script) => t.call("shell.run", { to: "@" + name, shell: "bash", script, wait: 30 });
+  /** Номера процессов Claude Code в контейнере. */
+  const model = async (name) => (await inside(name, "pgrep -f '[c]laude' | sort -n | tr '\\n' ' '")).result?.out?.trim();
+  const keeper = async (name) => (await t.call("keeper.state", { to: ".keeper@" + name })).result?.pid;
+
+  async function round(n) {
+    const w = (k) => `seat-${t.tag}-${n}-${k}`, at = Date.now();
+    const { name } = await t.must("hire.order", { driver });
+    held.add(name);
+    const { callsign } = await t.must("session.open", { to: "@" + name, spec: { name: "inbox", cwd: "~/in", key: process.env.SB2_KEY, model: process.env.SB2_MODEL, project: LIVE_PROJECT }, prompt: turn(say(w(1))) });
+    const s = t.handle(callsign, "~/in");
+    let seen = "";
+    await t.wait(`${name} на связи`, async () => { const { orders } = await t.must("hire.get", {}), o = orders.find((x) => x.name === name); seen = JSON.stringify(o); if (!o || (o.state === "asleep" && o.why)) throw new Failed(`${name} не встал: ${o?.why ?? "заказа нет"}`); return o.state === "up" && !o.waits; }, () => seen);
+    const first = await s.ended();
+    if (!first.has(w(1))) throw new Failed(first.quote);
+    times.push(Date.now() - at);
+    const was = await model(name);
+    if (!was) throw new Failed("процесса Claude Code в контейнере нет");
+    const pid = await keeper(name);
+    // ответа на этот скрипт нет: служба, которая его исполняет, убита им самим
+    await inside(name, `kill -9 ${pid}`);
+    await t.wait("Keeper места поднят снова", async () => { const now = await keeper(name); return now && now !== pid; });
+    const next = await s.turn(turn(say(w(2))));
+    if (!next.has(w(2))) throw new Failed(next.quote);
+    const now = await model(name);
+    if (now !== was) throw new Failed(`процесс сессии сменился: был ${was}, стал ${now}`);
+    await t.must("hire.release", { name });
+    held.delete(name);
+  }
+
+  await t.step("машина с Podman стала провайдером мест", async () => void (await t.must("hire.set", { driver: { name: driver, def } })));
+  await t.step(`${ROUNDS} раз: место заказано, сессия ответила, Keeper подменён — процесс сессии тот же, место отпущено`, async () => {
+    for (let n = 1; n <= ROUNDS; n++) await round(n);
+    const left = await podman(`podman ps -aq --filter label=sb2.fleet=${t.fleet} --filter name=sb2-${t.fleet}-p-`);
+    if (left) throw new Failed(`контейнеры остались: ${left.split("\n").length}`);
+    times.sort((a, b) => a - b);
+    return `до первого ответа: медиана ${(times[Math.floor(times.length / 2)] / 1000).toFixed(1)} с, дольше всего ${(times.at(-1) / 1000).toFixed(1)} с; контейнеров осталось 0`;
+  });
+}, { budgetMs: Math.max(ROUND_MS - 15_000, ROUNDS * ROUND_MS) });

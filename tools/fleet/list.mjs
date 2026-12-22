@@ -178,6 +178,8 @@ export const rows = ({ fleet, device, machine, second, pairs = [], foreign = "",
   ["новый компьютер под прежним именем: codex", "live-again.mjs", [fleet, device], CODEX, "коробка", HEAVY, ["codex", "r2", "clickhouse"]],
   // провайдер — двойник коробки: час компьютера он отматывает сам. Сессия спящего поднимается из снимка в R2 и истории флота
   ["заказанный компьютер", "live-hire.mjs", [fleet, device], {}, "коробка", HEAVY, ["cloud", "r2", "clickhouse"]],
+  // контейнер — на машине прогона: до него не достаёт ни раннер Windows, ни компьютер без Podman. Первый прогон собирает образ места
+  ["отдельное место: контейнер", "live-container.mjs", [fleet, device, machine], {}, "коробка", HEAVY, ["podman", "r2", "clickhouse"]],
   // Claude Code на модели чужого протокола и обратно посреди хода: переводчик посредника на настоящем провайдере. Модель бесплатная — в
   // запросах только выдуманный текст; отказ провайдера и пропажа модели — «окружение» (SB2_OUTER): прогон они не красят
   ...(foreign ? [["смена модели: чужой провайдер", "live-switch.mjs", [fleet, device, machine, "claude/claude-haiku-5-5", foreign], { SB2_OUTER: "1" }, "руками", HEAVY, ["claude"]]] : []),
@@ -194,4 +196,12 @@ export function select(list, { place, shard = 1, shards = 1, only = "", lacks = 
     return (w.includes(place) || (place === FLEET && all && w.includes(HAND))) && !needs.some(lacks);
   };
   return list.filter(goes).filter((r, i) => (only ? r[0] === only : i % shards === shard - 1)).map((r) => r.with(5, laneAt(r[5], place)));
+}
+
+/** Чего у флота в коробке может не оказаться из-за самого компьютера, и почему: такая строка не пропадает молча, а стоит в итоге непроверенной. */
+export const PROBED = { podman: "у Podman нет счёта памяти от systemd, либо нет его самого или pasta" };
+/** Строки, которые прошли бы на этом месте, будь у компьютера всё из PROBED: название и причина. */
+export function skipped(list, { lacks, ...at }) {
+  const gone = (needs = []) => needs.find((n) => n in PROBED && lacks(n));
+  return select(list, { ...at, shard: 1, shards: 1, lacks: (what) => !(what in PROBED) && lacks(what) }).filter((r) => gone(r[6])).map((r) => ({ title: r[0], cause: `окружение (${gone(r[6])}: ${PROBED[gone(r[6])]})` }));
 }

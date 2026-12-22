@@ -1,11 +1,12 @@
 // Драйвер — три действия у провайдера компьютеров: создать, перечислить, уничтожить. Имя — единственный ключ: повтор create второго компьютера не даёт,
 // destroy несуществующего — не ошибка. На много сессий компьютер или на одну, драйвер не знает. Ключ провайдера берётся у службы ключей в момент вопроса.
-import { type HireDriver, READ_MS, Refusal, z } from "@sb/protocol";
+import { type HireAddress, type HireDriver, READ_MS, Refusal, z } from "@sb/protocol";
 import type { Env, Outside } from "../../env.ts";
 import { cloudKey } from "../keys/contract.ts";
+import { container } from "./container.ts";
 
-/** Чем драйвер ходит: записи ключей и сеть. */
-export type Net = Pick<Outside, "fetch"> & { env: Env; fleet: string };
+/** Чем драйвер ходит: записи ключей, сеть и дорога к машинам флота. */
+export type Net = Pick<Outside, "fetch" | "platform"> & { env: Env; fleet: string };
 /** Первый запуск компьютера: script — команда оболочки от обычного пользователя, input — приглашение, ей на ввод. Приглашение не аргумент: список
  *  процессов его не покажет. */
 export type Start = { script: string; input: string };
@@ -16,7 +17,7 @@ export type Computer = z.infer<typeof List>["machines"][number];
 const DO_MS = 60_000;
 
 /** address — три просьбы POST на адрес владельца: что за ним стоит, решает он. */
-async function post(c: Net, def: HireDriver, body: { do: "create" | "list" | "destroy" } & Record<string, unknown>, ms: number): Promise<unknown> {
+async function post(c: Net, def: HireAddress, body: { do: "create" | "list" | "destroy" } & Record<string, unknown>, ms: number): Promise<unknown> {
   const key = await cloudKey(c.env, c.fleet, def.key);
   let r: Response, text: string;
   try {
@@ -29,10 +30,23 @@ async function post(c: Net, def: HireDriver, body: { do: "create" | "list" | "de
   return text ? JSON.parse(text) : {};
 }
 
-export const create = (c: Net, def: HireDriver, i: { name: string; size: string; start: Start }): Promise<unknown> => post(c, def, { do: "create", ...i }, DO_MS);
-export const destroy = (c: Net, def: HireDriver, name: string): Promise<unknown> => post(c, def, { do: "destroy", name }, DO_MS);
-export async function list(c: Net, def: HireDriver): Promise<Computer[]> {
-  const got = List.safeParse(await post(c, def, { do: "list" }, READ_MS));
-  if (!got.success) throw new Refusal("provider", "провайдер компьютеров ответил не списком {machines: [{name, alive, born}]}");
-  return got.data.machines;
-}
+/** Драйвер с настройкой def: сколько их ни будь, контроллер знает три действия. */
+export type Driver<Def extends HireDriver> = {
+  create(c: Net, def: Def, i: { name: string; size: string; start: Start }): Promise<void>;
+  list(c: Net, def: Def): Promise<Computer[]>;
+  destroy(c: Net, def: Def, name: string): Promise<void>;
+};
+const address: Driver<HireAddress> = {
+  create: async (c, def, i) => void (await post(c, def, { do: "create", ...i }, DO_MS)),
+  destroy: async (c, def, name) => void (await post(c, def, { do: "destroy", name }, DO_MS)),
+  async list(c, def) {
+    const got = List.safeParse(await post(c, def, { do: "list" }, READ_MS));
+    if (!got.success) throw new Refusal("provider", "провайдер компьютеров ответил не списком {machines: [{name, alive, born}]}");
+    return got.data.machines;
+  },
+};
+const driverOf = (def: HireDriver) => (def.kind === "container" ? container : address) as Driver<HireDriver>;
+
+export const create: Driver<HireDriver>["create"] = (c, def, i) => driverOf(def).create(c, def, i);
+export const list: Driver<HireDriver>["list"] = (c, def) => driverOf(def).list(c, def);
+export const destroy: Driver<HireDriver>["destroy"] = (c, def, name) => driverOf(def).destroy(c, def, name);
