@@ -23,7 +23,7 @@ import { EffortBars, effortWord } from "../lib/Effort.tsx";
 import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, leftAt, placeKey, talkHref } from "./addr.ts";
-import { type Anchor, stuckAfter, hold, keyed, mark, wantsOlder } from "./anchor.ts";
+import { type Anchor, atEnd, stuckAfter, hold, keyed, mark, wantsOlder } from "./anchor.ts";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
@@ -405,7 +405,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
     return () => seen.disconnect();
   }, []);
   // куда встаёт открытая лента, по порядку: на первый неотвеченный вопрос сессии (он карточками в конце ленты); иначе на место,
-  // откуда человек ушёл к документу; иначе остаётся в конце. Встав на место, сама вниз больше не едет
+  // откуда человек ушёл к документу; иначе остаётся в конце. Место не у низа — сама вниз больше не едет
   useEffect(() => {
     const el = box.current;
     if (!el || talk.loading) return;
@@ -415,9 +415,9 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
     const back = left && el.querySelector<HTMLElement>(`[data-row="${CSS.escape(left.row)}"]`);
     const at = card ? { on: card, off: 12 } : back ? { on: back, off: left.off } : null;
     if (!at) return;
-    stick.current = false;
     el.scrollTop = Math.max(0, el.scrollTop + at.on.getBoundingClientRect().top - el.getBoundingClientRect().top - at.off);
-    setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+    // всё уместилось без прокрутки — её события не будет: у низа ли лента, решается здесь
+    setStuck((stick.current = atEnd(el)));
   }, [s.ask?.id, talk.loading]); // eslint-disable-line react-hooks/exhaustive-deps
   const todos = talk.view.todos?.some((t) => t.status !== "completed") ? talk.view.todos : undefined;
   const live = isUp(s.state) && !offline;
