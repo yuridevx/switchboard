@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель — здесь.
-import { changedKind, fleetList, GIST, GIST_ASK, kindOf, ledgerAdd, machineOf, message, modeOn, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
+import { boardDo, changedKind, fleetList, GIST, GIST_ASK, kindOf, ledgerAdd, machineOf, message, modeOn, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import { type Ctx, type Module, type SessionApi, unseen } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -321,7 +321,8 @@ export function coreModule(k: Kernel): CoreModule {
       // parent: null — без родителя: ключа в документе нет; проект и кусочки всё равно ставятся по документу открывшей
       const { parent: named, ...rest } = spec;
       const child: Partial<Spec> = { ...rest, ...(named ? { parent: named } : bySession && named !== null ? { parent: ctx.from } : {}) };
-      const parent = bySession ? { parent: () => docOf(ctx.from) } : {};
+      let doc: Promise<Spec | undefined> | undefined;
+      const opener = () => (doc ??= docOf(ctx.from)), parent = bySession ? { parent: opener } : {};
       // прошлое разговора — одна операция: откуда его взять, говорит source; без него сессия начинает с чистого листа
       // сессия создана, а что-то после этого не вышло (запуск, доставка задачи): ответ несёт позывной и причину —
       // сессия есть и поднимается сама, повтор открытия дал бы name_taken
@@ -339,9 +340,18 @@ export function coreModule(k: Kernel): CoreModule {
       }
       const s = session(opened.callsign);
       ledger("session.opened", s.callsign, `${s.callsign} открыта · ${s.rec.spec.cwd}`);
-      // первая задача идёт тем же путём, что любое сообщение: от сессии — тегом, от человека — без тега; она видна в ленте
-      if (prompt) await k.call(message, { to: s.callsign, text: prompt }, { from: ctx.from, trace: ctx.trace }).catch((e: unknown) => fell("задача не доставлена", e));
-      return { callsign: s.callsign, ...(failed ? { failed } : {}) };
+      // задача дочери — поручение: тикет сразу у неё, она вернёт его с ответом. От человека, без родителя, вне проекта и в чужой проект задача
+      // идёт тем же путём, что любое сообщение
+      const give = async (text: string): Promise<string | undefined> => {
+        const { project, parent: over } = s.rec.spec;
+        if (bySession && over && project && (await opener())?.project === project) {
+          return (await k.call(boardDo, { do: "post", project, to: s.callsign, asker: ctx.from, title: s.title ?? s.callsign, ready: "ответ на задачу", machine: text }, { trace: ctx.trace })).id;
+        }
+        await k.call(message, { to: s.callsign, text }, { from: ctx.from, trace: ctx.trace });
+        return undefined;
+      };
+      const ticket = prompt ? await give(prompt).catch((e: unknown) => fell("задача не доставлена", e)) : undefined;
+      return { callsign: s.callsign, ...(ticket ? { ticket } : {}), ...(failed ? { failed } : {}) };
     },
 
     "session.update"(input: { to: string; patch: SpecEdit }, ctx) {
