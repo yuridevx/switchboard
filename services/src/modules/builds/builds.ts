@@ -30,7 +30,6 @@ const contentKey = (fleet: string, sha256: string) => `builds/${fleet}/sha256/${
 /** Имя файла Keeper по ОС и процессору. */
 // процессор не назван — тот, под который Keeper этой системы собирается: macOS — только Apple Silicon
 export const keeperFile = (os: string, arch = os === "darwin" ? "arm64" : "amd64") => `keeper-${os}-${arch}${os === "windows" ? ".exe" : ""}`;
-const HOST_FILE = "host.tgz";
 const filesOf = (b: Stored) => JSON.parse(b.files) as BuildFile[];
 /** Ссылка на скачивание файла по отпечатку содержимого. */
 const getLink = (ctx: Ctx, sha256: string) => link(ctx.env, "GET", contentKey(ctx.fleet, sha256));
@@ -119,19 +118,15 @@ export const builds: Module = {
       const b = await d.first<Stored>("SELECT * FROM builds WHERE build = ?", build);
       if (!b) throw new Refusal("not_found", `сборки ${build} нет в каталоге`);
       const files = filesOf(b);
-      const file = (name: string) => {
-        const f = files.find((x) => x.name === name);
-        if (!f) throw new Refusal("not_found", `в сборке ${b.build} нет файла ${name}`);
-        return f;
-      };
-      const keeper = file(keeperFile(i.os, i.arch));
-      // план без Host снял бы его с машины: сборка, в которой его архива нет, — отказ
-      if (!scripts) file(HOST_FILE);
+      const name = keeperFile(i.os, i.arch), keeper = files.find((f) => f.name === name);
+      if (!keeper) throw new Refusal("not_found", `в сборке ${b.build} нет файла ${name}`);
       const arch = i.arch ?? "amd64";
       const known = await d.all<BuildProgram>("SELECT name, version, os, arch, sha256, size FROM programs WHERE os = ? AND arch = ?", i.os, arch);
       // части плана — всё, что собрал сборщик: Keeper этой системы и каждый архив части; списка имён частей здесь нет
       // машина для скриптов: в плане один Keeper — Host, прокси и их программы на неё не идут
       const led = scripts ? [] : files.filter((f) => f.name.endsWith(".tgz") && partOf(f));
+      // часть вне плана Keeper останавливает: сборка, где Host частью не назван (нет архива или его программ), сняла бы Host с машины
+      if (!scripts && !led.some((f) => partOf(f) === "host")) throw new Refusal("not_found", `в сборке ${b.build} Host не назван частью: плана по ней нет`);
       const needs = [...new Map(led.flatMap((f) => f.needs ?? []).map((n) => [n.name + " " + n.version, n])).values()];
       const programs = needs.map((n) => {
         const p = known.find((x) => x.name === n.name && x.version === n.version);

@@ -232,11 +232,15 @@ describe("выпуски: части и программы", () => {
     expect(await s.ask("builds.plan", { os: "linux" }, "klaptop")).toMatchObject({ ok: false, error: "bad_input" });
   });
 
-  it("в сборке нет архива Host — отказ словом, а не план, который снял бы Host с машины", async () => {
+  it("Host в сборке частью не назван — нет архива или архив не называет программ: отказ словом, а не план, который снял бы Host с машины", async () => {
     const s = stand();
-    await put(s, { build: 500, files: parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }).slice(1) });
-    await s.ask("builds.deploy", { build: 500 });
-    expect(await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("host.tgz") });
+    const [{ needs: _, ...bare }, ...keepers] = parts({ print: "h1", build: 500, c: "1" }, { print: "k1", build: 500, c: "2" }) as [{ needs?: unknown }, ...unknown[]];
+    await put(s, { build: 500, files: keepers });
+    await put(s, { build: 501, files: [bare, ...keepers] });
+    for (const build of [500, 501]) {
+      await s.ask("builds.deploy", { build });
+      expect(await s.ask("builds.plan", { os: "linux", parts: true }, "klaptop")).toMatchObject({ ok: false, error: "not_found", why: expect.stringContaining("Host") });
+    }
   });
 
   it("ссылка по отпечатку: файл лежит в хранилище флота — ссылка GET; не лежит — not_found; спрашивает только машина", async () => {
