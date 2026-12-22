@@ -14,6 +14,8 @@ const SAID = 200;
 const SCHEMA = [
   // применённое определение: откуда и с какого коммита
   "CREATE TABLE IF NOT EXISTS def (one INTEGER PRIMARY KEY CHECK (one = 1), repo TEXT NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, json TEXT NOT NULL)",
+  // текст непрерывного режима из файла, который назвало применённое определение; не назвало — строки нет
+  "CREATE TABLE IF NOT EXISTS persist (one INTEGER PRIMARY KEY CHECK (one = 1), text TEXT NOT NULL)",
   // holder — постоянный номер сессии или адрес человека; rev — метка последней правки, у каждой правки своя: правка проходит, только если
   // метка не сменилась с чтения, а её строки хронологии ложатся, только если метка тикета — её. key — ключ машинного поста: открытый тикет
   // с ключом один; count — сколько раз пришло его событие

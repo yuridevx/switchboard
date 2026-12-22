@@ -17,9 +17,8 @@ import { projectFor } from "../../project.ts";
 import { type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
 import { drop, on, sync } from "../clock/contract.ts";
-import { file } from "../github/contract.ts";
 import { password } from "../keys/contract.ts";
-import { applied, byLink, lined, MEASURES, numberSaid, onApply, post, running, settle } from "../workshop/contract.ts";
+import { applied, byLink, lined, MEASURES, named, numberSaid, onApply, post, running, settle } from "../workshop/contract.ts";
 
 const NAME = "book";
 /** Вид правила часов: срок меры числа. */
@@ -167,14 +166,7 @@ onApply(async (ctx, project, def, from) => {
       throw e instanceof Refusal ? new Refusal("bad_workshop", `connections.${name}.key: ${e.why}`) : e;
     });
   const names = Object.keys(def.numbers);
-  const texts = new Map(await Promise.all(Object.entries(def.numbers).filter(([, x]) => x.query).map(async ([name, x]): Promise<[string, string]> => {
-    const path = [from.folder, x.query!].filter(Boolean).join("/");
-    try {
-      return [name, (await file(ctx, from.repo, path)).text];
-    } catch (e) {
-      throw e instanceof Refusal && e.word === "no_file" ? new Refusal("bad_workshop", `numbers.${name}.query: в ${from.repo} нет файла ${path}`) : e;
-    }
-  })));
+  const texts = new Map(await Promise.all(Object.entries(def.numbers).filter(([, x]) => x.query).map(async ([name, x]): Promise<[string, string]> => [name, await named(ctx, from, `numbers.${name}.query`, x.query!)])));
   await db(ctx.env, ctx.fleet, project).batch([
     ["DELETE FROM numbers WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
     ["DELETE FROM goals WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],

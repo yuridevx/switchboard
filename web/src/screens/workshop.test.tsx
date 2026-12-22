@@ -343,6 +343,7 @@ describe("«Мастерская»", () => {
     open("/workshop/arena/setup");
     const role = await waitFor(() => { const el = document.querySelector('.wsetup [data-role="move-owner"]'); expect(el).toBeTruthy(); return el!; });
     expect(document.querySelector("[data-project]")!.textContent).toBe("Аренамастерскаяexample/arena-roles · 4c1e9ab · применено 10 дек. 09:00");
+    expect(document.querySelector("[data-persist]")!.textContent).toBe("Непрерывный режимсвой текстpersist.md");
     expect(role.querySelector("[data-wake]")!.textContent).toBe("раз в 30 мин · события PR · вебхук · числа: Время впустую, Срочные без хозяина на доске проблем");
     expect([...role.querySelectorAll("[data-board-of]")].map((x) => x.textContent)).toEqual(["Проблемы", "Перформанс"]);
     expect([...role.querySelectorAll("[data-tag]")].map((x) => x.textContent)).toEqual(["#бот", "#движение"]);

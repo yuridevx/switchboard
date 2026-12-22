@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { bookGet, type BookNumber, checkOutcome, checkRun, COMMAND_MS, errFields, fill, Refusal, REST_MAX, type RestWhen, sessionUpdate, shellRun, termMs, type TalkRecord, type Usage } from "@sb/protocol";
+import { bookGet, type BookNumber, checkOutcome, checkRun, COMMAND_MS, errFields, fill, Refusal, REST_MAX, READ_MS, type RestWhen, sessionUpdate, shellRun, termMs, type TalkRecord, type Usage, within, workDictionary } from "@sb/protocol";
 import { anew, type Ctx, type HostApi, type Module, type SessionApi } from "../../core/contract.ts";
 import { envelope } from "../chat/contract.ts";
 import { MODE } from "./mode.ts";
@@ -41,6 +41,8 @@ export function make(): Module {
   const alarms = new Map<string, { bell?: unknown; probe?: unknown }>();
   /** файлы сводок по позывным: у убранной сессии номера уже не спросить */
   const sheets = new Map<string, string>();
+  /** тексты режима, прочитанные к запуску процесса */
+  const texts = new Map<string, string>();
   /** режим кончил срок, а не правка: слов «режим снят» не нужно */
   const ending = new Set<string>();
 
@@ -68,9 +70,23 @@ export function make(): Module {
     s.input(`<fleet kind="persist">\n${text}\n</fleet>`, { attach: ATTACH, uuid });
     return uuid;
   }
-  function give(s: SessionApi): void {
-    const sheet = read(s), till = s.spec.persist!;
-    const text = fill(MODE, { till: `${hour(till)}, осталось ${span(till - host.clock.now())}`, sheet: sheetOf(s) });
+  /** Текст режима: свой у проекта — из словаря его определения, иначе из сборки. Службы не ответили — тоже из сборки: режим без текста не идёт. */
+  async function modeOf(s: SessionApi): Promise<string> {
+    if (!s.spec.project) return MODE;
+    try {
+      return (await within(host.call(workDictionary, { project: s.spec.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock)).persist ?? MODE;
+    } catch (e) {
+      host.log.warn("persist", { callsign: s.callsign, kind: "text", why: `текст режима проекта не получен — сессии идёт текст флота: ${errFields(e).why}` });
+      return MODE;
+    }
+  }
+  /** mode — текст, который запуск уже прочёл: с ним вложение встаёт раньше первого сообщения. */
+  async function give(s: SessionApi, mode?: string): Promise<void> {
+    const raw = mode ?? (await modeOf(s)), till = s.spec.persist;
+    // пока шёл ответ служб, режим сняли
+    if (till === undefined || !part(s)) return;
+    const sheet = read(s);
+    const text = fill(raw, { till: `${hour(till)}, осталось ${span(till - host.clock.now())}`, sheet: sheetOf(s) });
     drop(s);
     merge(s, { told: tell(s, sheet ? `${text}\n## Сводка сейчас\n\n${sheet}` : text), gave: [s.info.sessionId] });
   }
@@ -196,7 +212,12 @@ export function make(): Module {
         if (s && (v as number) <= host.clock.now()) throw new Refusal("bad_spec", "persist — час, до которого идёт режим, мс: названный уже прошёл");
       },
     },
-    applied(s, keys) {
+    // новый процесс — новый разговор или прежний: понадобится ли текст, решает его готовность; живому процессу после подмены Host он не нужен
+    async compose(s) {
+      if (s.spec.persist !== undefined && s.info.launch !== "attach") texts.set(s.callsign, await modeOf(s));
+      return {};
+    },
+    async applied(s, keys) {
       if (!keys.includes("persist")) return;
       if (s.spec.persist === undefined) {
         drop(s);
@@ -204,7 +225,7 @@ export function make(): Module {
         s.store<Part>().set(undefined);
       } else {
         if (!part(s)) s.store<Part>().set(fresh(s));
-        give(s);
+        await give(s);
       }
       arm(s);
     },
@@ -241,13 +262,14 @@ export function make(): Module {
         if (s.spec.persist === undefined) return;
         if (was === "starting" && live(s)) {
           if (!part(s)) s.store<Part>().set(fresh(s));
-          if (anew(s, part(s)!.gave)) give(s);
+          if (anew(s, part(s)!.gave)) void give(s, texts.get(s.callsign));
+          texts.delete(s.callsign);
         }
         arm(s);
       },
       record(s, r) {
         if (s.spec.persist === undefined || !part(s)) return;
-        if (r.kind === "mark" && (r.what === "compact" || r.what === "clear")) give(s);
+        if (r.kind === "mark" && (r.what === "compact" || r.what === "clear")) void give(s);
         if (r.kind === "end" && !r.under) ended(s, r);
       },
       // число книги перешло цель; кадры за время обрыва не догоняются — после него книга читается заново
@@ -257,6 +279,7 @@ export function make(): Module {
       linked: () => numbers(),
       removed(cs) {
         disarm(cs);
+        texts.delete(cs);
         const sheet = sheets.get(cs);
         sheets.delete(cs);
         if (sheet) rmSync(sheet, { force: true });

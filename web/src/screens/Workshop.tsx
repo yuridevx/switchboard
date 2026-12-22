@@ -230,6 +230,7 @@ function Setup({ a, name, connections, now }: { a: Applied; name: string; connec
       <section aria-label="Проект">
         <h2>Проект</h2>
         <div className="wrow wkv" data-project><span>{name}</span><b>мастерская</b><span className="fnote"><span className="mono">{a.repo} · {a.commit.slice(0, 7)}</span> · применено {day(a.at)} {hhmm(a.at)}</span></div>
+        <div className="wrow wkv" data-persist><span>Непрерывный режим</span><b>{def.persist ? "свой текст" : "текст флота"}</b>{def.persist && <span className="fnote mono">{def.persist}</span>}</div>
       </section>
       <section aria-label="Роли">
         <h2>Роли</h2>

@@ -435,6 +435,15 @@ const CHECK_LINES = 5;
 /** Слово соседа перед применением определения: файл проверен, запись ещё не сделана. from — репозиторий, папка определения в нём
  *  (в корне — пустая) и коммит. Сосед заводит своё по новому определению; его отказ — определение не принято, действует прежнее. */
 export type Applying = (ctx: Ctx, project: string, def: WorkshopDef, from: { repo: string; folder: string; commit: string }) => Promise<void>;
+/** Текст файла, который называет определение, — от его папки; at — место в определении: файла нет — определение не принято. */
+export async function named(ctx: Ctx, from: { repo: string; folder: string }, at: string, name: string): Promise<string> {
+  const path = [from.folder, name].filter(Boolean).join("/");
+  try {
+    return (await file(ctx, from.repo, path)).text;
+  } catch (e) {
+    throw e instanceof Refusal && e.word === "no_file" ? new Refusal("bad_workshop", `${at}: в ${from.repo} нет файла ${path}`) : e;
+  }
+}
 const APPLYING: Applying[] = [];
 export const onApply = (run: Applying): void => void APPLYING.push(run);
 
@@ -666,8 +675,8 @@ export async function raise(env: Env, w: Outside, fleet: string, i: { project: s
 
 /** Словарь документов проекта из применённого определения; не применено — словарь пуст. Копии нет: читается в момент вопроса. */
 export async function dictionary(env: Env, fleet: string, project: string): Promise<Dictionary> {
-  const def = await defOf(env, fleet, project);
-  return { kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags ?? [], asks: def?.asks ?? [], writers: def?.writers ?? MEMORY_WRITERS };
+  const def = await defOf(env, fleet, project), own = await db(env, fleet, project).first<{ text: string }>("SELECT text FROM persist");
+  return { kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags ?? [], asks: def?.asks ?? [], writers: def?.writers ?? MEMORY_WRITERS, ...(own ? { persist: own.text } : {}) };
 }
 
 export const workshop: Module = {
@@ -698,7 +707,9 @@ export const workshop: Module = {
       const exacts = new Map(await Promise.all(Object.entries(def.roles).map(async ([name, r]) => [name, await exact(sh, r)] as const)));
       const bad = [...exacts].flatMap(([name, x]) => ("bad" in x ? [`roles.${name}.model: ${x.why}`] : []));
       if (bad.length) throw new Refusal("bad_workshop", bad.join("; "));
-      for (const run of APPLYING) await run(ctx, project, def, { repo: from.repo, folder: piece?.folder ?? "", commit: got.commit });
+      const home = { repo: from.repo, folder: piece?.folder ?? "", commit: got.commit };
+      const persist = def.persist === undefined ? undefined : await named(ctx, home, "persist", def.persist);
+      for (const run of APPLYING) await run(ctx, project, def, home);
       // прежнее определение прежней формы считается отсутствующим: останавливать по нему некого
       const was = await saved(ctx.env, ctx.fleet, project).catch((e: unknown) => {
         if (!(e instanceof Refusal) || e.word !== "old_workshop") throw e;
@@ -710,7 +721,7 @@ export const workshop: Module = {
         "INSERT INTO def (one, repo, sha, at, by, json) VALUES (1, ?1, ?2, ?3, ?4, ?5) ON CONFLICT (one) DO UPDATE SET repo = ?1, sha = ?2, at = ?3, by = ?4, json = ?5",
         place, got.commit, now, ctx.who.addr, JSON.stringify(def),
       );
-      await d.batch([boxesFor(Object.keys(def.roles))]);
+      await d.batch([boxesFor(Object.keys(def.roles)), persist === undefined ? ["DELETE FROM persist"] : ["INSERT INTO persist (one, text) VALUES (1, ?1) ON CONFLICT (one) DO UPDATE SET text = ?1", persist]]);
       // правила часов по определению: такт на роль с расписанием, проход на проверку с расписанием
       const terms = <T extends { every?: string }>(of: [string, T | undefined][], input: (name: string) => object) => new Map(of.flatMap(([name, x]) => (x?.every ? [[name, { every: termMs(x.every), input: { project, ...input(name) } }] as const] : [])));
       await sync(ctx.env, ctx.fleet, TICK, tickTimers(project), terms(Object.entries(def.roles).map(([role, r]) => [role, r.wake]), (role) => ({ role })), now);

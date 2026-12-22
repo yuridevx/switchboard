@@ -113,6 +113,7 @@ export function workshopHandlers(c: MockCtx): H {
       perf: { title: "Перформанс", about: "Числа книги, ушедшие от цели", owner: "crowd-owner" },
       human: { title: "Ждёт вас", about: "Вопросы и решения человеку", owner: HUMAN },
     },
+    persist: "persist.md",
     numbers: {
       "crowd-attack": { title: "Атака в толпе, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-attack.sql", goal: "≥ 60 %", every: "30m" },
       "crowd-deaths": { title: "Смертей в час, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-deaths.sql", goal: "≤ 7,7", every: "30m", board: "perf" },
