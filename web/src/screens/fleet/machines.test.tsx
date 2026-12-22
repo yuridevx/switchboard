@@ -16,7 +16,7 @@ vi.hoisted(() => {
 });
 
 describe("установка и журнал словами", () => {
-  const row = (callsign: string, backup?: boolean) => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0], cwd: "~/p", ...(backup ? { backup } : {}) }, by: "~a@b.c", since: 0 }) as SessionRow;
+  const row = (callsign: string) => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0], cwd: "~/p" }, by: "~a@b.c", since: 0 }) as SessionRow;
   it("команда установки: со ссылкой на Keeper сама его скачивает; приглашение идёт в stdin, не аргументом; на Windows — служба, пароль второй строкой stdin", () => {
     const link = { url: "https://f.example/builds/412/keeper-linux-amd64?sig=1", file: "keeper-linux-amd64" };
     const linux = installCommand("linux", "https://fleet.example", "home:k1:secret", link);
@@ -34,9 +34,9 @@ describe("установка и журнал словами", () => {
     expect(installCommand("linux", "https://fleet.example", "i")).toBe("chmod +x keeper-linux-amd64 && echo 'i' | ./keeper-linux-amd64 install --base https://fleet.example");
     expect(installCommand("windows", "https://fleet.example", "i")).toBe('$p = Read-Host "Пароль $env:USERNAME" -AsSecureString\n"i`n$([Net.NetworkCredential]::new(\'\', $p).Password)" | .\\keeper-windows-amd64.exe install --base https://fleet.example');
   });
-  it("«пожар»: у машины без связи считаются сессии, сохранявшие точки; у машины на связи — ноль", () => {
-    const sessions = [row("a@base2", true), row("b@base2"), row("c@laptop", true)];
-    expect(fireCount({ name: "base2", online: false }, sessions)).toBe(1);
+  it("«пожар»: у машины без связи считаются все её сессии; у машины на связи — ноль", () => {
+    const sessions = [row("a@base2"), row("b@base2"), row("c@laptop")];
+    expect(fireCount({ name: "base2", online: false }, sessions)).toBe(2);
     expect(fireCount({ name: "laptop", online: true }, sessions)).toBe(0);
   });
   it("строка журнала машины словами: запрос — имя, от кого, время, отказ с причиной; остальное — событие и сессия", () => {

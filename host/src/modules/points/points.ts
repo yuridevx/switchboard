@@ -363,9 +363,12 @@ export function make(): Module {
       live(s, l) {
         if (l.t === "queue") changed(s);
       },
+      // последняя точка читает память с диска
       removed(cs) {
         calm(cs);
+        const last = queue.get(cs)?.catch(() => {});
         queue.delete(cs);
+        return last;
       },
     },
     requests: {

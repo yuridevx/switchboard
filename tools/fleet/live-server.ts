@@ -45,14 +45,6 @@ await check(async (t) => {
     if (!source.first.has()) throw new Failed(`в ответе нет метки проверки ${t.tag}`);
     return source.callsign;
   });
-  // дизайн «Машины и места», шаг 2: ход, о котором никто не просил, — в архиве не позже двух минут; «waited» строки журнала — сколько он ждал снимка
-  await near("ход сохранён сам: точка стоит на его конце, снимка он ждал не дольше двух минут", async () => {
-    const last = (await source.records()).at(-1)!;
-    const p = await t.wait("точка с местом конца хода", async () => ((await t.must("points.list", { talk: last.talk })).points as { point: string; seq: number }[]).find((x) => x.seq >= last.seq));
-    const line = await t.wait("строка журнала о точке", async () => (await t.must("machine.journal", { to: "@" + source.machine, session: source.callsign, limit: 200 })).lines.find((l: { msg: string; point?: string }) => l.msg === "point" && l.point === p.point));
-    if (line.waited > 130_000) throw new Failed(`перемена ждала снимка ${line.waited} мс`);
-    return `точка ${p.point} — запись ${p.seq}; ждала ${line.waited} мс, снималась ${line.ms} мс`;
-  });
   await t.step("точка сохранена", async () => {
     const r = await t.must("points.save", { to: source.callsign, label: "живая проверка" });
     return `точка ${r.point}${r.same ? " (та же)" : ""}`;

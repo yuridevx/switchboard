@@ -153,8 +153,8 @@ export interface Module {
     /** живой кусок ленты: то, что видно, только пока идёт */
     live?(s: SessionApi, l: Live): void;
     state?(s: SessionApi, state: SessionState, was: SessionState): void | Promise<void>;
-    /** сессии больше нет */
-    removed?(callsign: string): void;
+    /** сессии больше нет. Обещание — её память на диске ещё нужна: ядро не убирает её, пока оно не исполнено, но не дольше своего предела */
+    removed?(callsign: string): void | Promise<unknown>;
     /** кадр «изменилось» от служб: вид из договора (CHANGED) и имя, если оно у вида есть, — ключ настройки, проект */
     changed?(c: Changed): void;
     /** связь с флотом принята: объект машины ответил на приветствие — на старте и после каждого обрыва. Кадры «изменилось» за время обрыва
