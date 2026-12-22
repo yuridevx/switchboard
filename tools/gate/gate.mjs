@@ -27,7 +27,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const ts = createRequire(path.join(root, "package.json"))("typescript");
 
 /** Папки пакетов; memory/<имя> — пакеты проекта памяти. */
-const PACKAGES = ["protocol", "platform", "services", "host", "proxy", "web", "memory/core", "memory/git"];
+const PACKAGES = ["protocol", "platform", "services", "host", "proxy", "web", "web2", "memory/core", "memory/git"];
 /** Пакет по имени импорта: `@sb/web` → web, `@memory/core/x` → memory/core; не наш — null. */
 const packageOf = (name) => {
   const [, scope, pkg] = /^@(sb|memory)\/([^/]+)/.exec(name) ?? [];
@@ -45,7 +45,7 @@ const ENTRY_DIRS = ["web/src/session"];
  *  в правило не входят: таймер — их дело. */
 const LIVE = [/^tools\/fleet\/live-[^/]+\.(mjs|ts)$/, /^tools\/fleet\/smoke\.ts$/, /^tools\/telegram\/live\.mjs$/];
 const TEST = /\.test\.tsx?$/;
-const PART = [/^(protocol|platform|services|host|proxy|web|memory)\/.*\.test\.tsx?$/, /^(host|proxy|platform)\/test\/.*\.tsx?$/];
+const PART = [/^(protocol|platform|services|host|proxy|web|web2|memory)\/.*\.test\.tsx?$/, /^(host|proxy|platform)\/test\/.*\.tsx?$/];
 const STAND = [/^host\/stand\//, /^proxy\/stand\//, /^platform\/test\/kit\.ts$/, /^services\/test\/stand\.ts$/, /^web\/src\/mock\//, /^web\/src\/test-clock\.ts$/];
 const among = (list, rel) => list.some((re) => re.test(rel));
 
