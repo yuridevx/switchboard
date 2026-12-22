@@ -885,8 +885,8 @@ export const PlanAccount = z.object({ account: z.string(), kind: z.enum(KINDS), 
 export type PlanAccount = z.infer<typeof PlanAccount>;
 /** Запись подписки ресурса — из счёта или записанная руками (границы подписки); файл и текст счёта нигде не хранятся. invoice — номер счёта или
  *  заказа: у ручной записи его нет. tier — тариф строкой, как его называет продавец (у Claude — 5x или 10x). start и end — дни периода, ГГГГ-ММ-ДД;
- *  issued — день, когда счёт выписан; by — кто записал. У ресурса запись одна — действующая: с самым поздним началом периода, при равном — записанная позже. */
-export const Bill = z.object({ account: z.string(), invoice: z.string().optional(), tier: z.string(), start: z.string(), end: z.string(), amount: z.number(), currency: z.string(), issued: z.string().optional(), by: z.string() });
+ *  by — кто записал. У ресурса запись одна — действующая: с самым поздним началом периода, при равном — записанная позже. */
+export const Bill = z.object({ account: z.string(), invoice: z.string().optional(), tier: z.string(), start: z.string(), end: z.string(), amount: z.number(), currency: z.string(), by: z.string() });
 export type Bill = z.infer<typeof Bill>;
 /** День ГГГГ-ММ-ДД. */
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
