@@ -613,17 +613,7 @@ func (k *Keeper) chain(by, name string, t target) bool {
 	if by != byPlan {
 		word = "перезапуск: "
 	}
-	var dir string
-	var err error
-	if t.sha != nil {
-		dir, err = k.install(name, build, *t.sha)
-	} else {
-		dir, err = k.installed(name, build)
-	}
-	var progs map[string]string
-	if err == nil {
-		progs, err = k.programs(name, t)
-	}
+	dir, progs, err := k.install(name, t)
 	if err == errNoLink && by == byPlan { // сборки или программы нет на диске, ссылку взять неоткуда — это не сбой: её принесёт план флота
 		k.locked(func() {
 			if x := k.at(name); x.h == nil {
@@ -885,7 +875,14 @@ func (k *Keeper) watch(name string, h *held, saved partState) {
 func (k *Keeper) adopt() {
 	k.sweep()
 	waits := map[string]*held{}
-	for _, r := range k.records() {
+	rs, err := readProcs(k.home)
+	if err != nil {
+		k.fault("adopt", "why", err.Error())
+	}
+	for _, r := range rs.live {
+		if r.Owner != "keeper" {
+			continue
+		}
 		if h := k.adoptPart(r); h != nil {
 			waits[r.Id] = h
 		}

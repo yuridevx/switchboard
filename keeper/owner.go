@@ -235,39 +235,6 @@ func (h *held) why() string {
 	return s
 }
 
-// recordFile — файл записи о держателе части; имя — из договора.
-func (k *Keeper) recordFile(name string) string {
-	return filepath.Join(k.home, "procs", wire.WireProcFileRecord(wire.WireProcRecord{Id: name}))
-}
-
-// record — запись о держателе части; false — её нет или она не о держателе Keeper.
-func (k *Keeper) record(name string) (wire.WireProcRecord, bool) {
-	var r wire.WireProcRecord
-	b, err := os.ReadFile(k.recordFile(name))
-	return r, err == nil && json.Unmarshal(b, &r) == nil && r.Owner == "keeper" && r.Id == name
-}
-
-// records — записи о держателях частей Keeper в procs, по имени части.
-func (k *Keeper) records() []wire.WireProcRecord {
-	var rs []wire.WireProcRecord
-	fs, _ := filepath.Glob(filepath.Join(k.home, "procs", "*.json"))
-	for _, f := range fs {
-		var r wire.WireProcRecord
-		if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &r) == nil && r.Owner == "keeper" && f == k.recordFile(r.Id) {
-			rs = append(rs, r)
-		}
-	}
-	return rs
-}
-
-// sweep — уборка procs перед тем, как записи читают: записи по договору, чьи держатели мертвы (убиты без уборки, прежняя загрузка).
-// Жив ли держатель, говорит замок записи.
-func (k *Keeper) sweep() {
-	for _, r := range hold.Sweep(filepath.Join(k.home, "procs")) {
-		k.note("proc_swept", "id", r.Id, "holder", r.Holder, "pid", r.Pid, "why", "держателя записи нет: замок записи свободен или запись прежней загрузки — запись убрана")
-	}
-}
-
 // osGone — вопрос ОС «вышел ли процесс»: шов эталонов, где ОС на него не отвечает.
 var osGone = hold.WaitGone
 
