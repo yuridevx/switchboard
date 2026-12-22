@@ -131,7 +131,7 @@ describe("разговор на моке", () => {
     await waitFor(() => expect(mock.state.sessions["site@laptop"].later).toEqual(["restart"]));
     expect(mock.state.sessions["site@laptop"].state).toBe("busy");
     // строка сессии дошла до страницы кадром картины: знак — из неё
-    useFleet.getState().apply({ type: "roster.delta", rev: Date.now(), sessions: [{ callsign: "site@laptop", row: mock.state.sessions["site@laptop"] }] } as never);
+    useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: "site@laptop", row: mock.state.sessions["site@laptop"] }] } as never);
     await waitFor(() => expect(screen.getByRole("button", { name: "Перезапустить сессию" }).querySelector(".after-turn")).toBeTruthy());
   });
 

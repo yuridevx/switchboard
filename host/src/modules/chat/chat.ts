@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { findModels, kindOf, latestModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, type FeedEvent, type FileIn, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { findModels, isHuman, latestModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, type FeedEvent, type FileIn, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -35,7 +35,6 @@ const OPENS = new Set<Kind>(["task", "result", "news"]);
 type Running = Extract<Live, { t: "task" }>;
 
 const down = (s: SessionApi) => s.state === "stopped" || s.state === "failed" || s.state === "stopping";
-const isHuman = (a: string) => kindOf(a) === "device" || kindOf(a) === "person";
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** Поля тега сверх вида: номер вопроса; ключ обращения; номер тикета, имя шага и правило входа. */
@@ -236,7 +235,7 @@ export function make(): Module {
   function taken(s: SessionApi, r: Extract<TalkRecord, { kind: "in" }>): void {
     const cs = s.callsign;
     const id = r.id ?? "";
-    const who = isHuman(r.from ?? "") ? (personOf(r.from!) ?? r.from!) : undefined;
+    const who = personOf(r.from ?? "") ?? undefined;
     if (who && s.spec.human !== who) void host.call(sessionUpdate, { to: cs, patch: { human: who } }).catch((e: unknown) => host.log.warn("chat", { callsign: cs, why: `отметка «с человеком» не поставлена — ${(e as Error).message}` }));
     const v = voiced.get(cs);
     if (v?.id === id) v.taken = true;
@@ -251,7 +250,7 @@ export function make(): Module {
     const s = host.session(cs);
     const turn = s?.info.turn;
     if (!turn) return null;
-    const r = s.tail(turn.since - 1)?.findLast((x) => x.kind === "in" && !x.under && isHuman(x.from ?? ""));
+    const r = s.tail(turn.since - 1)?.findLast((x) => x.kind === "in" && !x.under && isHuman(x.from));
     return r?.kind === "in" ? { who: r.from!, words: r.text, ...(r.id ? { id: r.id } : {}) } : null;
   }
 

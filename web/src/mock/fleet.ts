@@ -58,7 +58,6 @@ export function createMock(o: MockOptions = {}) {
   const now = o.now ?? (() => Date.now());
   const T = now();
   const latency = o.latency ?? 90;
-  let rev = 1;
 
   /* ===== Люди, проекты, машины ===== */
   const people: PersonRow[] = [
@@ -506,10 +505,9 @@ export function createMock(o: MockOptions = {}) {
 
   /* ===== Соединения ===== */
   const pages = new Set<(f: Frame) => void>();
-  const snapshot = (): Frame => ({ type: "roster", rev, you: { addr: MY_ADDR, person: ME, admin: true }, machines: Object.values(machines), sessions: Object.values(sessions) });
+  const snapshot = (): Frame => ({ type: "roster", you: { addr: MY_ADDR, person: ME, admin: true }, machines: Object.values(machines), sessions: Object.values(sessions) });
   const delta = (d: object) => {
-    rev++;
-    for (const p of pages) p({ type: "roster.delta", rev, ...d });
+    for (const p of pages) p({ type: "roster.delta", ...d });
   };
   /** Хозяин записей говорит страницам «изменилось» — раз на запись: несколько правок одного шага мока уходят одним кадром. */
   const told = new Set<string>();

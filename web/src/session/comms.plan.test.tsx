@@ -29,7 +29,7 @@ function page(ui: ReactNode, at = "/") {
   return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
 }
 /** Строка сессии в картине страницы: как её прислала бы машина. */
-const setRow = (callsign: string, patch: object) => flush(() => useFleet.getState().apply({ type: "roster.delta", rev: 1e6 + Math.random(), sessions: [{ callsign, row: { ...useFleet.getState().sessions[callsign]!, ...patch } }] } as never));
+const setRow = (callsign: string, patch: object) => flush(() => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign, row: { ...useFleet.getState().sessions[callsign]!, ...patch } }] } as never));
 const calls = (spy: { mock: { calls: unknown[][] } }, name: string, method?: string) => spy.mock.calls.filter(([def, input]) => (def as { name: string }).name === name && (!method || (input as { method?: string }).method === method));
 
 beforeEach(async () => {
