@@ -105,9 +105,24 @@ const TOOLS_BYTES = 60_000;
 /** Сколько agy ждёт серверы инструментов при открытии разговора, мс (факт опыта 4 дек. 2026, agy 1.5.23): не дождался — открывает разговор без их
  *  инструментов, они доходят фоном; сигнала об этом в ACP нет. Вызов инструмента сервера до того agy отклоняет словами «unknown tool». */
 const SERVERS_MS = 5_000;
-/** Сколько байт ввода одного хода agy отдаёт модели (факт разговора пробы на проде 12 дек. 2026, agy 1.5.22): блоки prompt он склеивает в один
- *  текст и оставляет первые 192 000 байт, конец молча заменяет строкой «<truncated N bytes>» — сигнала об этом в ACP нет. */
-const INPUT_BYTES = 192_000;
+/** Сколько байт одного шага разговора agy отдаёт модели; конец молча заменяет строкой «<truncated N bytes>», сигнала об этом в ACP нет.
+ *  Предел — на шаг, а не на ход (проба 22 дек. 2026, agy 1.6.1): блоки prompt он склеивает в один шаг и оставляет первые 192 000 байт, каждое
+ *  сообщение человека, добавленное хуком, — свой шаг с тем же пределом, а сообщение системы — около 49 000. Берём с запасом на обёртку шага. */
+const STEP_BYTES = 190_000, SYSTEM_BYTES = 48_000;
+/** Текст кусками не длиннее предела шага: рвётся по концу строки, а строка длиннее предела — по знаку. */
+function pieces(text: string, max: number): string[] {
+  const out: string[] = [];
+  let rest = Buffer.from(text);
+  while (rest.length > max) {
+    let at = rest.lastIndexOf(10, max - 1) + 1;
+    if (!at) for (at = max; (rest[at]! & 0xc0) === 0x80; ) at--;
+    out.push(rest.toString("utf8", 0, at));
+    rest = rest.subarray(at);
+  }
+  return [...out, rest.toString()];
+}
+/** Последний шаг длинных вложений: они идут за словами сообщения, и без него модель отвечала бы им, а не сообщению. */
+const ASKED = "Вложения кончились. Ответь на сообщение, которое стоит перед ними.";
 /** Серверы инструментов в форме ACP: по HTTP — адрес и заголовки списком; по stdio — команда. */
 function serversOf(servers: Record<string, unknown>): unknown[] {
   return Object.entries(servers).flatMap(([name, v]): unknown[] => {
@@ -310,6 +325,8 @@ export function agyEngine(a: AgyOpts): Engine {
           return false;
         }
       };
+      /** куски вложений, которые не влезли в prompt: их берёт хук начала хода; ход прерван раньше него — следующего хода */
+      let attached: string[] = [];
       /** точка fresh в этом процессе уже названа */
       let begun = false;
       /** идущие вопросы о разрешении: ход кончился или процесс вышел — ждать ответа некому */
@@ -370,7 +387,8 @@ export function agyEngine(a: AgyOpts): Engine {
         if (u.status === "completed" || u.status === "failed") records.push({ kind: "tool", id: u.toolCallId, text: pics.length && BINARY.test(outputOf(u)) ? "" : outputOf(u), ...(pics.length ? { pics } : {}), ...(u.status === "failed" ? { error: true } : {}), ...(no ? { denied: true, ...(no.why ? { why: no.why } : {}) } : {}) });
         return records;
       }
-      const usageOf = (usage: any): Usage | undefined => (usage ? { in: usage.inputTokens ?? 0, out: usage.outputTokens ?? 0, ...(usage.cachedReadTokens ? { cached: usage.cachedReadTokens } : {}), ...(usage.cachedWriteTokens ? { written: usage.cachedWriteTokens } : {}) } : undefined);
+      // размышление уже внутри outputTokens (проба 22 дек. 2026, agy 1.6.1: ответ 5 и размышление 7 — выход 12)
+      const usageOf = (usage: any): Usage | undefined => (usage ? { in: usage.inputTokens ?? 0, out: usage.outputTokens ?? 0, ...(typeof usage.thoughtTokens === "number" ? { think: usage.thoughtTokens } : {}), ...(usage.cachedReadTokens ? { cached: usage.cachedReadTokens } : {}), ...(usage.cachedWriteTokens ? { written: usage.cachedWriteTokens } : {}) } : undefined);
       /** Поздний ответ на prompt, чей ход уже кончен: его счёт токенов — записью ответа. */
       function late(r: any): void {
         const u = usageOf(r?.usage);
@@ -395,7 +413,8 @@ export function agyEngine(a: AgyOpts): Engine {
         const refused = stop === "end_turn" ? REFUSED.exec(last.trimEnd())?.[1] : undefined;
         const end = interrupted ? "interrupted" : refused ? "error" : (STOPS[stop] ?? "error");
         const records: EngineRecord[] = [...out(u), { kind: "end", stop: end, ...(last ? { text: last } : {}), ...(end === "error" ? { why: why ?? refused ?? `agy остановил ход: ${stop}` } : {}) }];
-        emit({ records, ended: true, ...(said ? { answered: true } : {}), state: "idle" });
+        const late = attached.length ? [{ level: "warn" as const, msg: "agy.input_cut", why: "хук начала хода не взял вложений: этот ход прошёл без них, они ждут следующего" }] : [];
+        emit({ records, ended: true, ...(said ? { answered: true } : {}), state: "idle", ...(late.length ? { lines: late } : {}) });
         last = "";
         said = false;
         interrupted = false;
@@ -502,19 +521,21 @@ export function agyEngine(a: AgyOpts): Engine {
         if (!said.length) return emit({ taken: [m.id] });
         // вложения — ресурсами в том же prompt, перед словами сообщения (историю agy читает так как прошлое — опыт 2 дек.)
         const carried = (m.carry ?? []).map((a) => ({ type: "resource", resource: { uri: `fleet://${a.name}`, mimeType: "text/plain", text: a.text } }));
-        // ввод длиннее того, что agy отдаёт модели: конец он обрежет. Слова сообщения встают первыми — обрезан будет конец вложений, а не задача
-        const bytes = [...(m.carry ?? []).map((a) => a.text), ...said.map((b) => (b as { text?: string }).text ?? "")].reduce((n, t) => n + Buffer.byteLength(t), 0);
-        const cut = carried.length > 0 && bytes > INPUT_BYTES;
+        // ввод длиннее шага: в prompt идут слова сообщения, а вложения — своими шагами за ними, их добавит хук начала хода
+        const words = said.reduce<number>((n, b) => n + Buffer.byteLength((b as { text?: string }).text ?? ""), 0);
+        const long = words + (m.carry ?? []).reduce((n, a) => n + Buffer.byteLength(a.text), 0) > STEP_BYTES;
+        const lines = words > STEP_BYTES ? [{ level: "warn" as const, msg: "agy.input_cut", why: `слова сообщения — ${words} байт, больше ${STEP_BYTES}, которые agy отдаёт модели: их конец модель не увидит` }] : [];
+        if (long) attached.push(...(m.carry ?? []).flatMap((a) => pieces(a.text, STEP_BYTES)));
         // номер сообщения — ссылкой на ресурс первым блоком: своих номеров сообщениям человека agy не даёт, а ссылку хранит в разговоре и
         // возвращает при перечитывании — по ней находится место отката и копии (проба 16 дек. 2026, agy 1.5.31; номер в полях запроса
         // он молча выбрасывает). Модель видит её одной строкой перед словами сообщения
-        const blocks = [{ type: "resource_link", uri: MESSAGE + m.id, name: "message" }, ...(cut ? [...said, ...carried] : [...carried, ...said])];
+        const blocks = [{ type: "resource_link", uri: MESSAGE + m.id, name: "message" }, ...(long ? said : [...carried, ...said])];
         // хвост хода: ответ модели уже кончен — ход закрывается здесь, новый prompt agy примет сразу
         // слова прежнего хода уже записаны: куски с ними названы обработанными, иначе новый Host приклеил бы их к ответу этого хода
         if (busy && tail) finish("end_turn", undefined), emit(remember({ tail })), settle();
         busy = true;
         const keep = prompt({ sessionId: sid, prompt: blocks }, m.id, (r) => finish(String(r?.stopReason ?? "error"), r?.usage));
-        emit({ ...keep, taken: [m.id], state: "busy", moved: true, ...(cut ? { lines: [{ level: "warn" as const, msg: "agy.input_cut", why: `ввод хода ${bytes} байт — больше ${INPUT_BYTES}, которые agy отдаёт модели: слова сообщения ушли первыми, конец вложений (${(m.carry ?? []).map((a) => a.name).join(", ")}) модель не увидит` }] } : {}) });
+        emit({ ...keep, taken: [m.id], state: "busy", moved: true, ...(lines.length ? { lines } : {}) });
       }
 
       /** Разговор начинается заново в том же процессе: прежний закрыт, новый открыт с теми же серверами и моделью (проба 16 дек. 2026,
@@ -542,7 +563,7 @@ export function agyEngine(a: AgyOpts): Engine {
         last = "";
         // прежний разговор закрыт: итог его фоновых работ больше никто не пришлёт
         const gone = [...bg].map((id) => ({ t: "task", id, end: "gone" }) as Live);
-        bg.clear(), running.clear();
+        bg.clear(), running.clear(), (attached = []);
         emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, ...remember({ running: [], bg: [], closed: [...closed] }) });
         if (model) await conn.call("session/set_model", { sessionId: sid, modelId: model }, limit).catch((e: Error) => emit({ lines: [failed(`в новом разговоре agy не поставил модель ${model}: ${e.message} — идёт его модель по умолчанию`)] }));
       }
@@ -675,7 +696,8 @@ export function agyEngine(a: AgyOpts): Engine {
             const tool = String(c.name ?? ""), kind = TOOL_KINDS[tool] ?? "other";
             return { tool, kind, input: inputOf(kind, c.args ?? {}) };
           };
-          const added = (texts: string[]) => (texts.length ? { injectSteps: texts.map((text) => ({ systemMessage: { systemMessage: text } })) } : {});
+          const system = (texts: string[]) => texts.flatMap((t) => pieces(t, SYSTEM_BYTES)).map((text) => ({ systemMessage: { systemMessage: text } }));
+          const added = (texts: string[]) => (texts.length ? { injectSteps: system(texts) } : {});
           if (name === "PreInvocation") {
             // точки — на начале хода: у его первого обращения к модели номер обращения 0 (опыт 2 дек., agy 1.5.21), у обращений после
             // инструментов — больше. Первое начало хода у этого запуска — fresh (как у Claude Code: и после подмены Host тоже), затем turn
@@ -688,8 +710,7 @@ export function agyEngine(a: AgyOpts): Engine {
               const taken: string[] = [], injectSteps: { userMessage: string }[] = [];
               for (const m of o.stepInput()) {
                 if (typeof m.content !== "string") break;
-                for (const a of m.carry ?? []) injectSteps.push({ userMessage: a.text });
-                injectSteps.push({ userMessage: m.content });
+                for (const t of [...(m.carry ?? []).map((a) => a.text), m.content]) injectSteps.push(...pieces(t, STEP_BYTES).map((userMessage) => ({ userMessage })));
                 taken.push(m.id);
               }
               if (!taken.length) return {};
@@ -699,7 +720,12 @@ export function agyEngine(a: AgyOpts): Engine {
             }
             const first = !begun;
             begun = true;
-            return added([...(first ? ((await p.fresh?.()) ?? []) : []), ...((await p.turn?.()) ?? [])]);
+            const texts = [...(first ? ((await p.fresh?.()) ?? []) : []), ...((await p.turn?.()) ?? [])];
+            if (!attached.length) return added(texts);
+            const taken = attached.length;
+            // запрос оборван до отправки ответа — вложения остаются ждать
+            sent(() => void attached.splice(0, taken));
+            return { injectSteps: [...system(texts), ...[...attached, ASKED].map((userMessage) => ({ userMessage }))] };
           }
           if (name === "PreToolUse") {
             const c = call();
