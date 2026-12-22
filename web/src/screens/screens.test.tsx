@@ -37,7 +37,7 @@ import { DeleteTyped } from "../lib/DeleteTyped.tsx";
 import { checkWord, raiseInput, stepsOf } from "./archive/Raise.tsx";
 import { keyInput, parsePairs, pairsText } from "./fleet/Accounts.tsx";
 import { pieceMatches, summary, VIEW_TABS } from "./fleet/Profiles.tsx";
-import { rollState } from "./fleet/Releases.tsx";
+import { type Keeper, rollState } from "../lib/roll.ts";
 import { ledgerMatches, mergeLedger } from "./Observe.tsx";
 import { Alerts } from "./settings/Alerts.tsx";
 import { pricesOfRows, rowsOfPrices } from "./settings/Fleetwide.tsx";
@@ -505,13 +505,30 @@ describe("профили", () => {
 });
 
 describe("выпуски и машины", () => {
-  const keeper = (state: "running" | "updating" | "failed", build: number, why?: string) => ({ build: 412, os: "linux", host: { build, state, ...(why ? { why } : {}) } });
+  /** Ответ службы машины: части host и proxy — сборки build, свой файл — от 409-й. more — что у частей иначе. */
+  type Part = NonNullable<Keeper["parts"]>[number];
+  const keeper = (build: number, more: Partial<Record<Part["name"], Partial<Part>>> = {}) => ({
+    build: 409, os: "linux", host: { build, state: "running" as const },
+    parts: ([["keeper", 409], ["host", build], ["proxy", build]] as const).map(([name, b]): Part => ({ name, state: "ready", build: b, print: name[0]! + b, since: 0, ...more[name] })),
+  });
+  /** Файлы сборки: части host и proxy собраны в ней, Keeper — в 409-й. */
+  const built = (host: number, proxy = host) => ([["host.tgz", host], ["proxy.tgz", proxy], ["keeper-linux-amd64", 409]] as const).map(([name, b]) => ({ name, sha256: "a".repeat(64), size: 1, print: name[0]! + b, build: b, ...(name.endsWith(".tgz") ? { needs: [] } : {}) }));
   it("ход раскатки: без связи, ждёт план, обновляется, на сборке, сбой с причиной", () => {
     expect(rollState({ online: false, build: 410 }, 412)).toMatchObject({ lamp: "off", done: false });
-    expect(rollState({ online: true, build: 411 }, 412)).toEqual({ lamp: "busy", word: "сборка 411, ждёт план 412", done: false });
-    expect(rollState({ online: true, build: 411 }, 412, keeper("updating", 411))).toMatchObject({ lamp: "busy", word: "обновляется: Keeper ставит 412" });
-    expect(rollState({ online: true, build: 412 }, 412, keeper("running", 412))).toEqual({ lamp: "idle", word: "на сборке 412", done: true });
-    expect(rollState({ online: true, build: 411 }, 412, keeper("failed", 411, "Host дважды не запустился"))).toMatchObject({ lamp: "failed", done: false, word: expect.stringContaining("Host дважды не запустился") });
+    const at = (build: number) => ({ online: true, build });
+    expect(rollState(at(411), 412, keeper(411), built(412))).toEqual({ lamp: "busy", word: "сборка 411, ждёт план 412", done: false });
+    expect(rollState(at(411), 412, keeper(411, { host: { state: "installing" } }), built(412))).toMatchObject({ lamp: "busy", word: "обновляется: Keeper ставит 412" });
+    expect(rollState(at(412), 412, keeper(412), built(412))).toEqual({ lamp: "idle", word: "на сборке 412", done: true });
+    expect(rollState(at(411), 412, keeper(411, { host: { state: "failed", why: "дважды не запустился" } }), built(412))).toEqual({ lamp: "failed", word: "сбой: Host — дважды не запустился · стоит сборка 411", done: false });
+    // служба ещё не спрошена, служба не ответила
+    expect([rollState(at(412), 412, undefined, built(412)).word, rollState(at(412), 412, null, built(412)).word]).toEqual(["…", "служба машины не отвечает"]);
+  });
+  // чьё: тикет w524 — выпуск без правок Host страница навсегда показывала неисполненным, а сбой посредника не показывала
+  it("ход раскатки: сборка без правок Host называет прежний его файл — машина на сборке; посредник прежний — ждёт, упал — сбой", () => {
+    const m = { online: true, build: 411 };
+    expect(rollState(m, 412, keeper(411, { proxy: { build: 412, print: "p412" } }), built(411, 412))).toEqual({ lamp: "idle", word: "на сборке 412", done: true });
+    expect(rollState(m, 412, keeper(411), built(411, 412))).toEqual({ lamp: "busy", word: "сборка 411, ждёт план 412", done: false });
+    expect(rollState(m, 412, keeper(411, { proxy: { build: 412, print: "p412", state: "failed", why: "порт занят" } }), built(411, 412))).toEqual({ lamp: "failed", word: "сбой: посредник — порт занят · стоит сборка 412", done: false });
   });
   it("ход раскатки, машина для скриптов: Host нет — сверяется отпечаток её Keeper с файлом Keeper сборки", () => {
     // ответ Keeper машины без Host: host.build 0 и «stopped», у строки картины сборки нет
