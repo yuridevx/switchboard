@@ -2,7 +2,7 @@
 import { ActionIcon, Button, Tooltip } from "@mantine/core";
 import { useHotkeys } from "@mantine/hooks";
 import { IconDots, IconLayoutList, IconLock, IconPlus, IconSearch } from "@tabler/icons-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { Boundary, personWord, useUi } from "../common.tsx";
 import { hhmm } from "../lib/time.ts";
@@ -68,10 +68,10 @@ const StaleBar = () => (
 export function Shell() {
   const go = useNavigate();
   const loc = useLocation();
-  const picture = useFleet();
+  // на кадр об одной сессии оболочке отвечать нечем: она берёт из картины только своё
+  const link = useFleet((f) => f.link), stale = useFleet((f) => f.stale), you = useFleet((f) => f.you), waiting = useFleet(waitsYou);
   const ui = useUi();
   const scheme = useScheme();
-  const waiting = useMemo(() => waitsYou(picture), [picture.sessions, picture.machines, picture.you]);
   useGoKeys();
   useHotkeys([
     ["n", () => go(newPath())], ["т", () => go(newPath())],
@@ -82,7 +82,7 @@ export function Shell() {
   // экран машины — часть «Флота»: раздел в панели остаётся подсвеченным
   const path = "/" + (loc.pathname.split("/")[1] ?? "");
   const section = path === "/machine" ? "/fleet" : REST.some(([to]) => to === path) ? "/settings" : path;
-  const lamp = LAMP[picture.link];
+  const lamp = LAMP[link];
 
   return (
     <div className={`app${inTalk ? " in-talk" : ""}`}>
@@ -101,15 +101,15 @@ export function Shell() {
         <div style={{ flex: 1 }} />
         <Tooltip label="Найти (Ctrl K)" position="right"><ActionIcon variant="subtle" size="lg" aria-label="Найти" onClick={() => go("/find")}><IconSearch size={18} /></ActionIcon></Tooltip>
         <Tooltip label={scheme.word} position="right"><ActionIcon variant="subtle" size="lg" aria-label="Сменить тему" onClick={scheme.flip}><scheme.Icon size={18} /></ActionIcon></Tooltip>
-        <Tooltip label={`${personWord(picture.you?.person ?? "")} · ${linkWord(picture.link)}`} position="right">
-          <div style={{ padding: 8 }} role="img" aria-label={linkWord(picture.link)}><span className={`lamp ${lamp}`} style={{ marginTop: 0 }} /></div>
+        <Tooltip label={`${personWord(you?.person ?? "")} · ${linkWord(link)}`} position="right">
+          <div style={{ padding: 8 }} role="img" aria-label={linkWord(link)}><span className={`lamp ${lamp}`} style={{ marginTop: 0 }} /></div>
         </Tooltip>
       </nav>
       <main className="main">
-        {picture.stale && <StaleBar />}
+        {stale && <StaleBar />}
         {/* остановленное соединение само не вернётся: о нём уже сказала строка о новой версии */}
-        {picture.link !== "open" && picture.link !== "stopped" && picture.you && <OfflineBar />}
-        {picture.link === "open" && <PushBar />}
+        {link !== "open" && link !== "stopped" && you && <OfflineBar />}
+        {link === "open" && <PushBar />}
         <FailedBar />
         {/* страница шага встаёт сюда и занимает место экрана; сам экран при этом скрыт, но жив */}
         <div id={HOST} className="pagehost" />
@@ -123,7 +123,7 @@ export function Shell() {
         <NavLink to="/docs"><IconLock size={21} stroke={1.6} />Документы</NavLink>
         {(() => { const [to, word, I] = NAV.find(([t]) => t === "/fleet")!; return <NavLink to={to}><I size={21} stroke={1.6} />{word}</NavLink>; })()}
         {/* лампа связи на телефоне — у «Ещё»: зелёная, жёлтая при подключении, красная без связи */}
-        <NavLink to="/more"><IconDots size={21} />Ещё<span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(picture.link)} /></NavLink>
+        <NavLink to="/more"><IconDots size={21} />Ещё<span className={`linklamp lamp ${lamp}`} role="img" aria-label={linkWord(link)} /></NavLink>
       </nav>
     </div>
   );

@@ -2,8 +2,9 @@
 // Состояние репозитория живёт в памяти Host: следующее сведение узнает его заново. Список репозиториев флота ведёт служба GitHub; машина его не хранит.
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { CALL_MS, errFields, githubToken, READ_MS, Refusal, reposGet, sessionCall, splitPiece, type Piece as PieceOut, type RepoClone, within, workDictionary, writesMemory } from "@sb/protocol";
+import { CALL_MS, errFields, githubToken, READ_MS, Refusal, reposGet, sessionCall, splitPiece, type Piece as PieceOut, type RepoClone, within, writesMemory } from "@sb/protocol";
 import type { HostApi, Module, ModulePoints, QueryPart, SessionApi } from "../../core/contract.ts";
+import { dictionaryOf } from "../work/contract.ts";
 import { assemble, BadPieces, indexMeasure, namesIn, nearMemory, readPiece, valuesOf, type Assembly } from "./pieces.ts";
 import { auth, gitWithin, syncRepo, unsent, type Git, type RepoState } from "./sync.ts";
 import { FILE_MAX, insideFile, viewOf } from "./view.ts";
@@ -187,7 +188,7 @@ export function make(o: { git?: Git } = {}): Module {
         if (!hit) return;
         let writers: string[] | undefined;
         try {
-          if (s.spec.project) writers = (await within(host.call(workDictionary, { project: s.spec.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock)).writers;
+          if (s.spec.project) writers = (await dictionaryOf(host, s.spec.project)).writers;
         } catch (e) {
           // словарь не ответил: запись закрыта, и причина названа как есть — не «модель не из пишущих»
           host.log.warn("memory", { callsign: s.callsign, model: s.spec.model, ...errFields(e), why: `список пишущих память не получен — запись закрыта: ${(e as Error).message}` });

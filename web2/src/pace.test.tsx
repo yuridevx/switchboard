@@ -11,10 +11,9 @@ afterEach(cleanup);
 
 test("недобор — потрачено меньше темпа, без своего порога; у окна Fable темпа нет", async () => {
   const resets = Date.now() + 3_600_000;
-  const account = (name: string, used: number) => ({ name: `claude/${name}@example.com`, kind: "claude", ok: true, limits: [{ name: "seven_day", used, resets, pace: 0.6 }, { name: "seven_day_overage_included", used: 0.1, resets }] });
+  const account = (name: string, used: number) => ({ name: `claude/${name}@example.com`, protocol: "claude" as const, at: 0, tail: "abcd", ok: true, limits: [{ name: "seven_day", used, resets, pace: 0.6 }, { name: "seven_day_overage_included", used: 0.1, resets }] });
   wire = testWire();
-  wire.state.on["account.list"] = () => ({ accounts: [account("under", 0.55), account("over", 0.65)] });
-  wire.state.on["keys.list"] = () => ({ keys: [] });
+  wire.state.on["keys.list"] = () => ({ keys: [account("under", 0.55), account("over", 0.65)] });
   wire.state.on["strategy.get"] = () => ({ accounts: [] });
   await connect();
   render(<FleetPage />);

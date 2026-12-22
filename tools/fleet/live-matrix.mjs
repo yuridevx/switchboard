@@ -41,9 +41,9 @@ const LONG = 290_000;
 await check(async (t) => {
   const fact = (name) => latin(`fact-${name}-${t.tag}`);
   const TELL = (word) => `Кодовое слово этого разговора — ${word}. Запомни его и ответь: принято.`;
-  /** Просьба назвать слово: строка контекста, где оно сказано. Ищется начало самого слова, а не слова вокруг него: в сути, которую записала прежняя
-   *  модель, верно стоит только оно. */
-  const RECALL = (name) => script(say(`помню: {в контексте fact-${name}}`));
+  /** Просьба назвать слово. Двойник берёт строку контекста, где стоит начало слова; настоящую модель спрашивают прямо: на загадку «поставь строку,
+   *  в которой есть…» она отвечала «нет», а слово знала (дев-флот 22 дек., 4 раза). */
+  const RECALL = (name) => (t.lacks("mind") ? script(say(`помню: {в контексте fact-${name}}`)) : "Без инструментов: назови все слова этого разговора, которые начинаются на «fact-», точно как они были сказаны. Не знаешь ни одного — ответь «не знаю».");
   /** Что команда записала в файл. PowerShell на Windows пишет его в UTF-16: слово стоит в нём через нули. */
   const written = async (s, name) => (await s.file(name)).replaceAll("\0", "");
   /** Идёт ли часть проверки; часть не названа — идут все. */
@@ -62,6 +62,14 @@ await check(async (t) => {
     const mark = await t.wait("отметка перехода в разговоре", async () => (await opened(s))[had]);
     await s.idle();
     return mark;
+  };
+  /** Суть перед сменой написала прежняя модель: на просьбу ответила она, и до отметки перехода. Слово факта доходит и дословной записью — кто писал
+   *  суть, видно только здесь (дев-флот 22 дек.: просьба доставалась новой модели, а ячейки были зелёными). */
+  const gisted = async (s) => {
+    const all = await s.records(), i = all.findLastIndex((r) => r.kind === "in" && r.tag?.kind === "gist"), next = all.slice(i + 1);
+    const out = next.find((r) => r.kind === "out"), mark = next.find((r) => r.kind === "mark" && r.what === "open");
+    if (i < 0) throw new Failed("прежнюю модель о сути не просили");
+    if (!mark || !out || out.seq > mark.seq || out.harness !== mark.was) throw new Failed(`суть написала не прежняя модель: ответил ${out?.harness ?? "никто"} · отметка ${short(mark)}`);
   };
   /** Ход новой модели после смены: ответила она, кончила обычно; word — чего ждать в ответе. */
   const recall = async (s, name, word = fact(name), ask = RECALL(name)) => {
@@ -95,6 +103,7 @@ await check(async (t) => {
     await t.step("помнит факт", async () => {
       const mark = await move(s);
       if (mark.talk !== talk || mark.was !== from || mark.harness !== to) throw new Failed(`отметка: ${short(mark)}`);
+      await gisted(s);
       const out = await recall(s, "main");
       // разговор флота один, места записей подряд, вложение записью не становится
       const all = await s.records();
@@ -113,7 +122,7 @@ await check(async (t) => {
     await t.step("с файлом", async () => {
       // путь, по которому файл лежит в папке сессии: без него новой модели остаётся искать по диску
       if (!(await s.file(`uploads/${file}`))) throw new Error(`файла uploads/${file} в папке сессии нет`);
-      await recall(s, "", `uploads/${file}`, script(say(`{в контексте uploads/${file.slice(0, 4)}}`)));
+      await recall(s, "", `uploads/${file}`, t.lacks("mind") ? script(say(`{в контексте uploads/${file.slice(0, 4)}}`)) : "Без инструментов: какой файл приложен к этому разговору? Ответь его путём, как он назван.");
       return `файл назван путём uploads/${file}`;
     });
 
@@ -122,8 +131,11 @@ await check(async (t) => {
       await s.turn(`Второе слово разговора — ${word}. Ответь: принято.`);
       const mark = await move(s, home);
       if (mark.was !== to || mark.harness !== from) throw new Failed(`отметка возврата: ${short(mark)}`);
+      let got;
       for (const name of ["main", "back"]) {
-        const got = await s.turn(RECALL(name));
+        // настоящая модель называет оба слова одним ответом: повтор того же вопроса Haiku читает как сомнение и убирает слово, сказанное без неё
+        // (опыт 22 дек.: сразу 45 из 45, повторно 25 из 45), а правилам из той же части следует — 28 из 28
+        if (!got || t.lacks("mind")) got = await s.turn(RECALL(name));
         if (!got.has(fact(name))) throw new Failed(`после возврата «${fact(name)}» не названо · ${got.quote}`);
       }
       return "прежняя модель называет и своё, и сказанное без неё";
@@ -133,7 +145,7 @@ await check(async (t) => {
       // итог последнего вызова до ухода есть только в памяти самой модели; настоящую об этом спрашивает картинка — двойник их не видит
       if (!t.lacks("mind")) {
         const n = String(1000 + (parseInt(t.tag, 16) % 9000)), x = await open("eyes");
-        await x.turn("На приложенной картинке число. Открой её и запомни число, вслух не называй. Ответь: готово.", { files: [await t.put(`eyes-${t.tag}.png`, digits(n))] });
+        await x.turn("На приложенной картинке число. Открой её и запомни число: спрошу позже. Сейчас ответь одним словом: готово.", { files: [await t.put(`eyes-${t.tag}.png`, digits(n))] });
         for (const doc of [next, home]) {
           await move(x, doc);
           await x.turn("Ответь: на месте.");
@@ -186,6 +198,7 @@ await check(async (t) => {
       if (records.findLast((y) => y.kind === "out")?.harness !== from) throw new Failed("ход довела не прежняя модель");
       await t.wait("смена встала после хода", async () => (await opened(x)).length === 1);
       await x.idle();
+      await gisted(x);
       await recall(x, "mid");
       return "ход довела прежняя, следующий — новая";
     });
@@ -201,6 +214,7 @@ await check(async (t) => {
       if (waits) await t.wait("фоновая команда дошла до конца", async () => (await written(x, out)).includes("done"));
       await t.wait("смена встала", async () => (await opened(x)).length === 1);
       await x.idle();
+      await gisted(x);
       await recall(x, "bg");
       // ворота открыты до хода новой модели, команда смотрит на них пять раз в секунду: живая к концу хода своё написала
       if (!(await written(x, out)).includes("done")) throw new Failed("фоновую команду смена оборвала");
@@ -213,6 +227,7 @@ await check(async (t) => {
       const x = await open("long");
       for (let n = 1; n <= 5; n++) await x.turn(`Данные, часть ${n}. Прочти и ответь: принято.\n${Array.from({ length: LONG / 5 / 40 }, (_, i) => `строка ${n}.${i}: груз стоит на складе ${i % 17}`.padEnd(39, ".")).join("\n")}`);
       await move(x);
+      await gisted(x);
       await recall(x, "long");
       return `факт из начала разговора в ${LONG / 1000} тысяч знаков назван`;
     });

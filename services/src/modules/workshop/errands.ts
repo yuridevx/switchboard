@@ -3,6 +3,7 @@
 // у доски (workshop.ts). Договор — docs/designs/errand/contract.md, раздел «Правила мастерской»; тупиков у этих правил нет: их перебирает
 // workshop-errands.test.ts, все состояния нескольких сессий.
 import { Refusal, type SessionRow } from "@sb/protocol";
+import { loop } from "./standing.ts";
 
 /** Запись поручения: asker — постоянный номер поручившей; passes — сколько было передач, возврат — тоже передача; told — держателю уже
  *  сказано, что ход кончается без решения. Записи нет — тикет обычный. */
@@ -62,26 +63,6 @@ export function closes(t: Hand, me: Actor): void {
 export function left(t: Hand & { errand: Errand }, serial: string, asker: boolean): Passed | { kind: "plain" } | undefined {
   if (t.holder === serial) return returned(t, asker && t.errand.asker !== serial);
   return t.errand.asker === serial ? { kind: "plain" } : undefined;
-}
-
-/** Путь по ссылкам открытых тикетов от self обратно к себе через одну из links: такая ссылка замкнула бы кольцо ожиданий. Кольца нет — null. */
-export function loop(open: ReadonlyMap<string, readonly string[]>, self: string, links: readonly string[]): string[] | null {
-  const seen = new Set<string>();
-  const walk = (at: string, path: string[]): string[] | null => {
-    if (at === self) return path;
-    if (seen.has(at)) return null;
-    seen.add(at);
-    for (const next of open.get(at) ?? []) {
-      const found = walk(next, [...path, next]);
-      if (found) return found;
-    }
-    return null;
-  };
-  for (const first of links) {
-    const path = walk(first, [self, first]);
-    if (path) return path;
-  }
-  return null;
 }
 
 /** Поручение в руках сессии, чей ход кончается. decided — чего-то ждёт: срок, запрос, тикет, проверка. */

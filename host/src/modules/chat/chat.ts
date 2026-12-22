@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { findModels, isHuman, latestModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { isHuman, namedModels, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -25,7 +25,7 @@ const MODEL_COMMAND = /^\/model(?:\s+([\s\S]*))?$/;
 /** Сколько подходящих моделей называет отказ. */
 const MODELS_SHOWN = 12;
 
-/** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа.; asker — кто дал задачу. */
+/** Раздел сессии: люди разговора, у кого непрочитанное, начало последнего ответа; asker — кто дал задачу. */
 type Part = { people?: string[]; unread?: string[]; result?: string; /** текст конца идущего хода: ждёт перехода «свободна»; подмену Host переживает */ ended?: string; asker?: string; /** что сессия делает и чего ждёт — её фраза и время записи */ now?: SessionNow };
 /** Идущая работа: живые куски о ней, сложенные в один. */
 type Running = Extract<Live, { t: "task" }>;
@@ -167,7 +167,7 @@ export function make(): Module {
     if (!api) throw new Refusal("no_accounts", "модуля аккаунтов нет в этом Host");
     if (!words) throw new Refusal("bad_input", "/model: назовите модель — часть имени, семейство или провайдера");
     // слова подошли нескольким версиям одного семейства — встаёт последняя: «/model opus» — последний Opus
-    const found = latestModels(findModels(words, await api.offers()));
+    const found = namedModels(words, await api.offers());
     const names = found.slice(0, MODELS_SHOWN).map((o) => `${o.key}/${o.model}`).join(", ");
     if (!found.length) throw new Refusal("no_model", `/model ${words}: такой модели у провайдеров флота нет`);
     if (found.length > 1) throw new Refusal("many_models", `/model ${words}: подходят ${found.length} — ${names}${found.length > MODELS_SHOWN ? " и другие" : ""}; уточните слова`);
@@ -315,7 +315,7 @@ export function make(): Module {
       /** Фраза «сейчас»: что сессия делает и чего ждёт. Пишет сама сессия; лежит в её разделе хранилища и уходит вместе с ней. */
       "session.now"({ to, text }: { to: string; text: string }, ctx: Ctx) {
         const s = session(to);
-        if (ctx.from !== to) throw new Refusal("not_owner", `${to}: фразу «сейчас» пишет сама сессия — to: свой позывной`);
+        if (ctx.from !== to) throw new Refusal("not_self", `${to}: фразу «сейчас» пишет сама сессия — to: свой позывной`);
         const at = host.clock.now();
         merge(s, { now: { text, at } });
         s.sync();

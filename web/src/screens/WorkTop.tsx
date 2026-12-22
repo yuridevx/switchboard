@@ -1,7 +1,7 @@
 // «Работа»: верх проекта — счёт, карта сессий, вопросы человеку с доски мастерской — и слова строки о деле: чем занята, на чём стоит.
 import { boardGet, CallError, HUMAN, linkOf, type OutputOf, type Project, type SessionRow, type WsBoard, type WsRow } from "@sb/protocol";
 import { useQueries } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { Link } from "react-router";
 import { api } from "../api.ts";
 import { ago, resetWord } from "../lib/time.ts";
@@ -41,14 +41,16 @@ export function deedOf(s: SessionRow, me: string, hands?: Hands): string | undef
 }
 
 /** Знак вставшей работы: один тикет — открывает его, несколько — доски проекта. */
-export function Stuck({ project, hands }: { project: string; hands?: Hands }) {
-  const all = hands?.stuck ?? [];
+export function Stuck({ project, stuck: all = [] }: { project: string; stuck?: WsRow[] }) {
   if (!all.length) return null;
   return <Link className="stuck" to={all.length > 1 ? `/workshop/${project}/boards` : ticketPath(project, all[0].id)} title={all.map((t) => t.title).join("\n")} onClick={(e) => e.stopPropagation()}>стоп{all.length > 1 ? ` ${all.length}` : ""}</Link>;
 }
 
 const COUNT: Array<[Cell, string]> = [["ask", "ждут вас"], ["stuck", "встали"], ["run", "работают"], ["rest", "отдыхают"], ["free", "свободны"]];
 const CELL: Record<Cell, string> = { ask: "ждёт вас", stuck: "работа встала", run: "работает", rest: "отдыхает", new: "закончила", waits: "держит тикет и ждёт", free: "свободна" };
+/** Клетка карты. on — один на всю карту. */
+const Dot = memo(({ c, name, cell, here, on }: { c: string; name: string; cell: Cell; here: boolean; on: (c: string) => void }) =>
+  <button type="button" tabIndex={-1} data-cell={cell} data-of={c} aria-current={here || undefined} aria-label={`${name} — ${CELL[cell]}`} title={`${name}\n${CELL[cell]}`} onClick={() => on(c)} />);
 /** Счёт и карта — по всем сессиям проекта, а не по фильтру. Клетка — сессия, порядок по позывному: у каждой своё место, занятость его не меняет. */
 export function Sum({ project, rows, hands, me, open, tickets, onPick }: { project: string; rows: SessionRow[]; hands: Map<string, Hands>; me: string; open?: string; tickets: WsRow[]; onPick: (c: string) => void }) {
   const cells = [...rows].sort((a, b) => a.callsign.localeCompare(b.callsign)).map((s) => ({ s, cell: cellOf(s, me, hands.get(s.callsign)) }));
@@ -56,7 +58,7 @@ export function Sum({ project, rows, hands, me, open, tickets, onPick }: { proje
   return (
     <div className="psum" data-project={project}>
       <div className="pcount">{COUNT.map(([c, word]) => n(c) > 0 && <span key={c}><i data-cell={c} />{word} <b>{n(c)}</b></span>)}</div>
-      <div className="pmap">{cells.map(({ s, cell }) => <button key={s.callsign} type="button" tabIndex={-1} data-cell={cell} data-of={s.callsign} aria-current={s.callsign === open || undefined} aria-label={`${s.title ?? s.spec.name} — ${CELL[cell]}`} title={`${s.title ?? s.spec.name}\n${CELL[cell]}`} onClick={() => onPick(s.callsign)} />)}</div>
+      <div className="pmap">{cells.map(({ s, cell }) => <Dot key={s.callsign} c={s.callsign} name={s.title ?? s.spec.name} cell={cell} here={s.callsign === open} on={onPick} />)}</div>
       {tickets.map((t) => <Link key={t.id} className="pask" to={ticketPath(project, t.id)}><span className="lamp waiting" /><span className="grow">{t.title}</span><span className="muted">{ago(t.since)}</span></Link>)}
     </div>
   );

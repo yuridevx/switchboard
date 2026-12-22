@@ -59,7 +59,7 @@ describe("пулы ресурсов и отбор кандидатов сесс�
     expect(await picked(s, "other")).toEqual([]);
     expect(await picked(s, "other", "site")).toEqual([]);
     expect(channelRungs(await ladder(s), "other").map((r) => r.account)).toEqual([A, B, C].sort());
-    expect(good<{ accounts: Array<{ name: string }> }>(await s.ask("account.list", {}, "kanya1")).accounts.map((a) => a.name).sort()).toEqual([A, B, C, G].sort());
+    expect(good<{ keys: Array<{ name: string }> }>(await s.ask("keys.list", {}, "kanya1")).keys.map((a) => a.name).sort()).toEqual([A, B, C, G].sort());
   });
 
   // пункт 4 решения: кандидаты сессии — ресурсы её вида из объединения пулов её проекта
@@ -104,7 +104,7 @@ describe("пулы ресурсов и отбор кандидатов сесс�
     const s = await fleet();
     bad(await s.ask("keys.set", { name: "cat@example.com", protocol: "claude", value: "sk-ant-oat01-cat-aaaa" }), "claude/почта");
     bad(await s.ask("keys.set", { name: "chatgpt/cat@example.com", protocol: "claude", value: "sk-ant-oat01-cat-aaaa" }), "claude/почта");
-    expect((await list(s)).keys.filter((k) => k.name.endsWith("/owl@example.com")).map((k) => [k.name, k.protocol, Object.keys(k.channels ?? {})])).toEqual([[G, "chatgpt", ["codex"]], [A, "claude", ["fable", "other"]]]);
+    expect((await list(s)).keys.filter((k) => k.name.endsWith("/owl@example.com")).map((k) => [k.name, k.protocol, Object.keys(k.channels ?? {})]).sort()).toEqual([[G, "chatgpt", ["codex"]], [A, "claude", ["fable", "other"]]]);
   });
 
   // решение сессии дизайна 6 дек.: перенос записи на имя «вид/почта» — одной правкой keys.set { rename }
@@ -193,9 +193,9 @@ describe("пулы ресурсов и отбор кандидатов сесс�
 
 // чьё: слово тикета «остаток кредитов нести числом ресурса»; факт прода 6 дек. — ChatGPT отвечает при неделе 100 % за кредиты
 describe("остаток кредитов — число ресурса", () => {
-  it("кредиты из сообщения машины видны числом у аккаунта в account.list — последнее названное; у аккаунта, о котором их не называли, поля нет; с аккаунтом число уходит", async () => {
+  it("кредиты из сообщения машины видны числом у аккаунта в keys.list — последнее названное; у аккаунта, о котором их не называли, поля нет; с аккаунтом число уходит", async () => {
     const s = await fleet();
-    const credits = async (name: string) => good<{ accounts: Array<{ name: string; credits?: number }> }>(await s.ask("account.list", {}, "kanya1")).accounts.find((a) => a.name === name)!;
+    const credits = async (name: string) => good<{ keys: Array<{ name: string; credits?: number }> }>(await s.ask("keys.list", {}, "kanya1")).keys.find((a) => a.name === name)!;
     good(await s.ask("keys.limits", { name: G, limits: [{ name: "codex-5h", used: 0.12, at: Date.now() }], ok: true, credits: 49909 }, "klaptop"));
     good(await s.ask("keys.limits", { name: G, limits: [], ok: true, credits: 49886 }, "klaptop"));
     expect(await credits(G)).toMatchObject({ credits: 49886 });

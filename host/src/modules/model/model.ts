@@ -7,7 +7,7 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { channelOf, CLAUDE, clock, effortCarry, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, say, sessionHistory, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { isReady, channelOf, CLAUDE, clock, effortCarry, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, say, sessionHistory, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
 
@@ -336,7 +336,7 @@ export function make(): Module {
       const was = seatOf(s).get();
       // та же пара, что уже в документе: ни команды, ни перезапуска
       if (was?.pair && was.pair.key === pair.key && was.pair.model === pair.model) return void seatOf(s).update((x) => ({ ...x, pair }));
-      const live = s.state === "idle" || s.state === "busy" || s.state === "waiting";
+      const live = isReady(s.state);
       // разговор живой сессии больше окна новой модели: она его не прочтёт. Отказ словом — ядро сначала сжимает разговор прежней моделью
       const size = cacheOfSession(s)?.size ?? 0;
       if (live && pair.window && size > pair.window && !squeezed.has(s.callsign)) throw new Refusal("too_long", `${s.callsign}: разговор — ${Math.round(size / 1000)} К токенов, окно модели ${pair.model} — ${Math.round(pair.window / 1000)} К`);

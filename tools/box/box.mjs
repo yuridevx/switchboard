@@ -173,7 +173,7 @@ async function up() {
   // папка настроек — той же формы, что ~/.switchboard-dev: её читают проверки и инструменты флота, первым — шаг «машины»
   const dev = path.join(state, "dev");
   fs.mkdirSync(dev, { recursive: true });
-  fs.writeFileSync(path.join(dev, "v2-fleet.env"), `SB2_BASE=${base}\nSB2_PLATFORM=${platform}\nSB2_BOOT=box\n`);
+  fs.writeFileSync(path.join(dev, "v2-fleet.env"), `SB2_BASE=${base}\nSB2_PLATFORM=${platform}\n`);
   fs.writeFileSync(path.join(dev, `v2-${FLEET}-${DEVICE}.pass`), admin + "\n");
   // Telegram: двойник играет бота и человека (tools/box/telegram.mjs); бот флота ставит вебхук на адрес коробки
   telegramApi = await telegram.serve(pTelegram, (line) => fs.appendFileSync(path.join(state, "telegram.log"), line + "\n"));

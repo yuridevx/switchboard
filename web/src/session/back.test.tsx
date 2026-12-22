@@ -16,8 +16,8 @@ vi.hoisted(() => {
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
-const SRC = "docs@laptop", OTHER = "site@laptop", TURNS = 60;
-/** Разговор из шестидесяти ходов по три записи: слово, ответ, конец. Ответ ссылается на соседнюю сессию. */
+const SRC = "docs@laptop", OTHER = "site@laptop", TURNS = 12;
+/** Разговор из двенадцати ходов по три записи: слово, ответ, конец. Ответ ссылается на соседнюю сессию. */
 const TALK: TalkRecord[] = Array.from({ length: TURNS }, (_, i) => [
   { kind: "in", id: `m${i}`, from: "pult~me@x.y", text: `вопрос ${i}` },
   { kind: "out", harness: "claude", model: "claude-opus-5-5", parts: [{ t: "text", text: `ответ ${i}: смотри ${OTHER}` }] },
@@ -28,12 +28,13 @@ let asked: number[], hold: ((go: () => void) => void) | null;
 beforeEach(async () => {
   await fleetUp();
   [asked, hold] = [[], null];
+  // страница истории — впятеро короче просьбы: место старше первой страницы есть и у короткого разговора, а рисовать впятеро меньше
   const real = apiModule.api.call.bind(apiModule.api);
   vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o: any) => {
     if (def === sessionWatch && input.to === SRC) return { seq: TALK.length };
     if (def !== sessionHistory || input.to !== SRC) return real(def, input, o);
     if (input.before !== undefined) { asked.push(input.before); if (hold) await new Promise<void>((go) => hold!(go)); }
-    const all = TALK.filter((r) => input.before === undefined || r.seq < input.before), records = all.slice(-input.limit);
+    const all = TALK.filter((r) => input.before === undefined || r.seq < input.before), records = all.slice(-input.limit / 5);
     return { talk: "t", records, cut: records.length < all.length };
   }) as never);
   // раскладки у теста нет: окно ленты 300 с верхом на 100, строка ленты — 200
@@ -72,10 +73,10 @@ it("ушли из «Фокуса» с итогового ответа — «На
   open();
   await waitFor(() => expect(reply(TURNS - 1)).toBeTruthy());
   fireEvent.click(focusButton());
-  await leaveAt(50);
+  await leaveAt(9);
   await goBack();
   expect(focusButton().getAttribute("aria-pressed")).toBe("true");
-  await waitFor(() => expect(off(reply(50)!)).toBe(40));
+  await waitFor(() => expect(off(reply(9)!)).toBe(40));
 });
 
 it("место старше первой страницы истории — лента дочитывает до него и встаёт на то же место", async () => {
@@ -88,7 +89,7 @@ it("место старше первой страницы истории — л�
   await waitFor(() => expect(reply(5)).toBeTruthy());
   await waitFor(() => expect(off(reply(5)!)).toBe(40));
   // одним запросом: страница дочитывания — на весь предел истории
-  expect(asked).toEqual([101]);
+  expect(asked).toEqual([21]);
 });
 
 it("человек прокрутил ленту сам, пока она дочитывала, — место ему не навязывается", async () => {
@@ -100,13 +101,13 @@ it("человек прокрутил ленту сам, пока она доч�
   hold = (g) => (go = g);
   asked = [];
   await goBack();
-  await waitFor(() => expect(asked).toEqual([101]));
+  await waitFor(() => expect(asked).toEqual([21]));
   scrollTo(feed().scrollHeight - 1000);
   const at = reply(TURNS - 3)!, was = off(at);
   hold = null;
   await act(async () => go());
-  await waitFor(() => expect(reply(20)).toBeTruthy());
-  expect(asked).toEqual([101]);
+  await waitFor(() => expect(reply(6)).toBeTruthy());
+  expect(asked).toEqual([21]);
   expect(off(reply(TURNS - 3)!)).toBe(was);
 });
 
@@ -119,12 +120,12 @@ it("ушли посреди дочитывания — оно кончается
   hold = (g) => (go = g);
   asked = [];
   await goBack();
-  await waitFor(() => expect(asked).toEqual([101]));
+  await waitFor(() => expect(asked).toEqual([21]));
   fireEvent.click(screen.getByText("Вперёд"));
   await waitFor(() => expect(document.querySelector(`[data-conv="${SRC}"]`)).toBeNull());
   hold = null;
   await act(async () => go());
   await goBack();
   expect(feed().scrollTop).toBeGreaterThanOrEqual(feed().scrollHeight - 300);
-  expect(asked).toEqual([101]);
+  expect(asked).toEqual([21]);
 });
