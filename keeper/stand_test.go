@@ -112,6 +112,7 @@ func TestMain(m *testing.M) {
 //	mute  — ввод не читает вовсе и сам не выходит: снимает его только «убей»;
 //	tail  — после закрытия ввода пишет хвост без перевода строки и выходит;
 //	quit  — выходит сам сразу после строки о старте, ввода не ждёт;
+//	env   — пишет имена своих переменных в файл KEEPER_TEST_ENV, по одному в строке, и выходит сам;
 //	cat   — без строки о старте: ввод уходит в вывод байт в байт, ввод закрыт — выход 0.
 func fakeApp() {
 	said := os.Getenv("KEEPER_TEST_SAID")
@@ -121,6 +122,15 @@ func fakeApp() {
 	}
 	if mode["cat"] {
 		io.Copy(os.Stdout, os.Stdin)
+		return
+	}
+	if mode["env"] {
+		names := ""
+		for _, kv := range os.Environ() {
+			name, _, _ := strings.Cut(kv, "=")
+			names += name + "\n"
+		}
+		os.WriteFile(os.Getenv("KEEPER_TEST_ENV"), []byte(names), 0o600)
 		return
 	}
 	fmt.Printf("app start pid %d\n", os.Getpid())
