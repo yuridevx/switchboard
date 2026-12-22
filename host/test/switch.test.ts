@@ -30,15 +30,10 @@ const CATALOGS: Record<string, Array<Record<string, unknown>>> = {
   enved: [{ id: "m1", window: 200_000 }],
 };
 
-/** События машины правилам входа: запросы ticket.new службам. */
-const raised: Array<{ on: string; key: string }> = [];
-
 /** Флот на стенде: каталоги аккаунта Claude и трёх ключей провайдеров; посредник — поддельный. */
 async function fleet(o: { home?: string; holders?: Stand["holders"]; work?: true } = {}) {
-  raised.length = 0;
   const home = o.home ?? mkdtempSync(join(tmpdir(), "sb2-host-"));
   st = await stand({ home, ...(o.holders ? { holders: o.holders } : {}), modules: [model(), ...(o.work ? [work()] : [])], start: false });
-  st.services.handlers["ticket.new"] = (f: any) => (raised.push(f), { id: "site-1" });
   const KEYS: Record<string, Record<string, unknown>> = { orca: { protocol: "anthropic" }, oai: { protocol: "openai" }, enved: { protocol: "anthropic", env: { PROVIDER_REGION: "eu" } } };
   st.services.handlers["keys.list"] = () => ({ keys: [{ name: A, protocol: "claude", at: 1, tail: "tail" }, ...Object.entries(KEYS).map(([name, k]) => ({ name, at: 1, tail: "tail", base: "https://provider.test", ...k }))] });
   st.services.handlers["keys.models"] = (f: any) => ({ models: CATALOGS[f.name] ?? [] });
@@ -389,7 +384,7 @@ describe("окно, имена и сверка", () => {
     await st!.open("site", { key: "orca", model: "glm-5.3" });
     await st!.turn(CS, [said("zhipu/glm-5.3-20261101")]);
     expect(row().answers).toBeUndefined();
-    expect([journal("model_drift"), raised]).toEqual([[], []]);
+    expect(journal("model_drift")).toEqual([]);
   });
 });
 

@@ -3,8 +3,7 @@
 // сессия проекта кладёт документ и называет это сообщение: позывной первой сессии и номер сообщения. Служба документов находит запись
 // в истории и закрепляет предложение словом человека — кто и что сказал, взято из записи; в источнике — разговор первой сессии.
 // Номер, которого в разговоре нет, — отказ no_word, предложение ждёт слова. Определение проекта — в репозитории кусочков коробки.
-import { FOLDER, KIND, PLACE, PROJECT } from "../box/docs.mjs";
-import { REPO } from "../box/github.mjs";
+import { KIND, PLACE, PROJECT } from "../box/docs.mjs";
 import { answerOf, check, Failed } from "./harness.mjs";
 import { say, tool, turn as script } from "./turn.mjs";
 
@@ -21,8 +20,7 @@ await check(async (t) => {
     return r.ok || r.error === "no_doc" ? undefined : r;
   });
 
-  await t.step("устав проекта применён; человек говорит слово первой сессии — его сообщение стоит в истории флота записью с номером", async () => {
-    await t.must("factory.apply", { project: PROJECT, repo: `${REPO}/${FOLDER}` });
+  await t.step("человек говорит слово первой сессии — его сообщение стоит в истории флота записью с номером", async () => {
     lead = await t.session({ name: "relay-lead", project: PROJECT });
     await lead.turn(script(say(yes)));
     let seen = 0;

@@ -7,9 +7,9 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { channelOf, CLAUDE, effortCarry, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, MACHINE_RULES, proxyRun, READ_MS, Refusal, sessionHistory, ticketNew, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { channelOf, CLAUDE, effortCarry, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, proxyRun, READ_MS, Refusal, sessionHistory, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
-import { big, cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
+import { cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
 
 export const MODEL_MODULE = "host-model";
 /** Место сессии на аккаунте, как его назвал посредник: at — час, когда аккаунт места сменился. */
@@ -24,9 +24,6 @@ type Seat = { seat?: Place; wait?: number; broken?: true; pair?: Pair; ran?: str
 export type ModelApi = {
   /** Модели всех провайдеров флота: для «/model слова» из сообщения. Имя модели — имя для документа сессии. */
   offers(): Promise<Offer[]>;
-  /** Граница работ сессии: большой разговор сжимается — «/compact» встаёт во ввод за идущим ходом, следующий ввод придёт после него.
-   *  Порог тот же, что у сжатия при простое. Ответ — ушла ли команда. */
-  squeeze(s: SessionApi): Promise<boolean>;
   /** Правка смены модели на key/model для документа spec: уровень усилия — по правилу договора (effortCarry): тот же, если он у новой модели есть,
    *  иначе снят (effort: null). Уровня у сессии нет — только key и model. Машина, меняя модель сама («/model», модель роли), зовёт это, а не шлёт голую пару. */
   move(spec: { effort?: string }, key: string, model: string): Promise<{ key: string; model: string; effort?: string | null }>;
@@ -97,13 +94,6 @@ export function make(): Module {
     return { protocol: k.protocol, ...(k.env ? { env: k.env } : {}), ...(k.settings ? { settings: k.settings } : {}), ...(k.cache ? { cache: k.cache } : {}) };
   }
 
-  /** Событие машины — правилу входа проекта, по имени: тикет заведут службы. Проекта у сессии нет или правила у проекта нет — строка журнала:
-   *  само событие уже записано в журнал словом. */
-  function event(rule: string, key: string, text: string, project: string | undefined): void {
-    if (!project) return void host.log.warn("rule_event", { word: "no_project", why: `событие «${rule}» (${key}) правилу не отправлено: у сессии нет проекта` });
-    void host.call(ticketNew, { project, on: rule, key, text }).catch((e: unknown) => host.log.warn("rule_event", { word: (e as Refusal).word ?? "offline", why: `событие «${rule}» (${key}) проект ${project} не принял: ${say(e)}` }));
-  }
-
   /** Пара по каталогу и настройкам ключа провайдера: одно чтение каталога. Модели в каталоге нет — отказ словом с похожими именами.
    *  effort назван — он сверяется с уровнями модели по правилу договора: чужой уровень — отказ bad_effort со списком; свой уровень машина не подбирает. */
   async function learn(key: string, model: string, effort?: string): Promise<Pair> {
@@ -163,7 +153,7 @@ export function make(): Module {
     const timer = host.clock.setTimeout(() => {
       compacts.delete(s.callsign);
       if (s.state !== "idle" || stopping) return;
-      void compact(s, "next", "idle_compact", `сжатие при простое: разговор ${Math.round(c.size / 1000)} К, кэш тёплый`, c.size).then(() => s.sync());
+      void compact(s, c.size).then(() => s.sync());
     }, at - t);
     (timer as { unref?: () => void }).unref?.();
     compacts.set(s.callsign, { timer, at });
@@ -188,10 +178,8 @@ export function make(): Module {
     seatOf(s).update((x) => ({ ...x, answers: other }));
     s.sync();
     if (!other) return;
-    // система ловит, агент чинит: строка журнала и событие правилу проекта; сама сессия модель не меняет
-    const why = `${s.callsign}: в документе модель ${pair.model}, ответила ${other}`;
-    host.log.error("model_drift", { callsign: s.callsign, word: "model_drift", why });
-    event(MACHINE_RULES.model, s.callsign, why, s.spec.project);
+    // система ловит, агент чинит: строка журнала; сама сессия модель не меняет
+    host.log.error("model_drift", { callsign: s.callsign, word: "model_drift", why: `${s.callsign}: в документе модель ${pair.model}, ответила ${other}` });
   }
 
   /** Разговор открыт с прошлым: привязка едет с ним. Ответы разговора talk (до места upto) из истории флота называют аккаунт последнего вызова и его кэш —
@@ -222,10 +210,11 @@ export function make(): Module {
   }
 
   /** Сжатие — действием сессии: как дать его харнесу, знает движок. Харнес сжатия не умеет — причина в журнал, во ввод ничего не идёт. */
-  function compact(s: SessionApi, when: "next" | "later", msg: string, why: string, size: number): Promise<boolean> {
-    return s.act("compact", when).then(
-      () => (host.log.info(msg, { callsign: s.callsign, size, why }), true),
-      (e: unknown) => (host.log.info(msg, { callsign: s.callsign, size, word: (e as Refusal).word, why: `${why} — не сжат: ${(e as Error).message}` }), false),
+  function compact(s: SessionApi, size: number): Promise<void> {
+    const why = `сжатие при простое: разговор ${Math.round(size / 1000)} К, кэш тёплый`;
+    return s.compact().then(
+      () => host.log.info("idle_compact", { callsign: s.callsign, size, why }),
+      (e: unknown) => host.log.info("idle_compact", { callsign: s.callsign, size, word: (e as Refusal).word, why: `${why} — не сжат: ${(e as Error).message}` }),
     );
   }
 
@@ -310,11 +299,6 @@ export function make(): Module {
     async move(spec, key, model) {
       if (spec.effort === undefined) return { key, model };
       return { key, model, effort: effortCarry(await catalog(key), model, spec.effort).effort };
-    },
-    async squeeze(s) {
-      const c = cacheOfSession(s);
-      if (!c || !big(c) || stopping) return false;
-      return compact(s, "later", "edge_compact", `сжатие на границе работ: разговор ${Math.round(c.size / 1000)} К`, c.size);
     },
     async offers() {
       const { keys } = await limit(host.call(keysList, {}), READ_MS, `список ключей флота: службы не ответили за ${READ_MS / 1000} с`);

@@ -1,5 +1,5 @@
 // Вопросы человеку: AskUserQuestion, разрешение инструмента, план и формы серверов MCP. Вопрос живёт в строке сессии; первый ответ выигрывает.
-import { fleetList, kindOf, notice, personOf, reachSend, READ_MS, Refusal, type Ask, within } from "@sb/protocol";
+import { fleetList, isHuman, kindOf, notice, personOf, reachSend, READ_MS, Refusal, type Ask, within } from "@sb/protocol";
 import type { DecideOpts, HostApi, PermissionResult, SessionApi } from "../../core/contract.ts";
 
 const PLAN_ALWAYS = [{ type: "setMode", mode: "acceptEdits", destination: "session" }];
@@ -31,7 +31,6 @@ export function ruleOf(suggestions: unknown[] | undefined): string | undefined {
 /** Почему Claude спросил: строка как есть или поле reason. */
 const reasonOf = (r: unknown): string | undefined => (typeof r === "string" && r ? r : typeof (r as { reason?: unknown })?.reason === "string" ? ((r as { reason: string }).reason || undefined) : undefined);
 
-const isHuman = (a: string) => kindOf(a) === "device" || kindOf(a) === "person";
 
 /** Вопрос дочери во вводе сессии-родителя: текст и варианты; номер вопроса и отправитель — в теге. */
 const asText = (qs: Q[]): string =>
@@ -71,7 +70,8 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
       ask.to = human;
       s.sync();
     }
-    await host().call(reachSend, { to: human, title: `${s.callsign} ${ask.kind === "question" ? "спрашивает" : "просит разрешения"}`, text: ask.text, callsign: s.callsign, kind: "ask", ask: ask.id, options: ask.kind === "question" ? (ask.options ?? []).map((o) => o.label) : Object.keys(ACTION_WORDS) });
+    // кнопка — ответ на один вопрос: у нескольких разом кнопок нет, отвечают в сессии
+    await host().call(reachSend, { to: human, title: `${s.callsign} ${ask.kind === "question" ? "спрашивает" : "просит разрешения"}`, text: ask.text, callsign: s.callsign, kind: "ask", ask: ask.id, options: ask.kind !== "question" ? Object.keys(ACTION_WORDS) : (qs?.length ?? 0) > 1 ? [] : (ask.options ?? []).map((o) => o.label) });
   }
 
   /** Задать вопрос и ждать первого ответа; сигнал отмены хода снимает его.
@@ -124,6 +124,8 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     };
     return put<PermissionResult>(s, ask, opts.signal, (answer) => {
       const given = answer as { answers?: Record<string, string> } | string | string[];
+      // слово и список — ответ на один вопрос: на второй, которого отвечавший не видел, они не ложатся
+      if (qs.length > 1 && !(given as { answers?: unknown } | null)?.answers) throw new Refusal("bad_input", `вопросов ${qs.length}: нужен ответ на каждый — {answers: {"текст вопроса": "ответ"}}`);
       const text = Array.isArray(given) ? given.join(", ") : typeof given === "string" ? given : "";
       const answers = typeof given === "object" && !Array.isArray(given) && given?.answers ? given.answers : Object.fromEntries(qs.map((q) => [q.question, text]));
       return { behavior: "allow", updatedInput: { ...input, answers } };

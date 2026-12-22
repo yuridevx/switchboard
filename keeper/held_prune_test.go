@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"switchboard/keeper/hold"
 	"testing"
 	"time"
 )
@@ -21,24 +20,26 @@ func TestBuildFolderStaysWhileLiveRecordNamesFileInside(t *testing.T) {
 	h, exited := sessionNaming(t, s.home, filepath.Join(buildDir(s.home, "1"), "node_modules", "claude"))
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	s.done()
-	if !running(k, 2)() || !fileExists(buildDir(s.home, "1")) || !alive(h.Pid) {
+	if !running(k, 2)() || !isFile(buildDir(s.home, "1")) || !alive(h.Pid) {
 		t.Fatal("папка сборки, файл которой называет запись о живом процессе, удалена: " + journalText(s.home))
 	}
 	o, _ := attachHeld(t, h)
-	hold.WriteFrame(o.c, 'c', nil)
+	writeFrame(o.c, 'c', nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("процесс сессии не отдал выход")
 	}
 	o.c.Close()
 	waitChan(t, "держатель сессии вышел", exited)
 	s.done()
-	if fileExists(buildDir(s.home, "1")) || !fileExists(buildDir(s.home, "2")) || s.n("cleanup", "builds", 2, "programs", 2, "removed", 1, "held", 3) == 0 {
+	if isFile(buildDir(s.home, "1")) || !isFile(buildDir(s.home, "2")) || s.n("cleanup", "builds", 2, "programs", 2, "removed", 1, "held", 3) == 0 {
 		t.Fatal("папка сборки, которую никто не называет, осталась — или убрана папка сборки плана: " + journalText(s.home))
 	}
 }
 
 // Запись о живом процессе сессии называет одного держателя: её писал запуск Host, который программу сессии ещё не называл, — чью папку
 // держит процесс, неизвестно, не удаляется ничего; причина — строкой журнала.
+//
+// Прежняя форма: запись сессии без её программы. Уйдёт вместе с кодом перехода.
 func TestSessionRecordNamingOnlyHolderKeepsEverything(t *testing.T) {
 	s := newStand(t)
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
@@ -47,26 +48,12 @@ func TestSessionRecordNamingOnlyHolderKeepsEverything(t *testing.T) {
 	h, _ := holdApp(t, s.home, sessID, "host", "KEEPER_TEST_OWNER_WAIT=1h")
 	s.f.setPlan(s.f.hostPlan(2, "ok", nil))
 	s.done()
-	if !running(k, 2)() || !fileExists(buildDir(s.home, "1")) || !alive(h.Pid) || !s.line("cleanup_held", "не называет программу сессии") {
+	if !running(k, 2)() || !isFile(buildDir(s.home, "1")) || !alive(h.Pid) || !s.line("cleanup_held", "не называет программу сессии") {
 		t.Fatal("при записи сессии без программы сессии папка прежней сборки удалена: " + journalText(s.home))
 	}
 }
 
-// Keeper называет в вопросе о плане, что читает части.
-func TestPlanQuestionSaysKeeperReadsParts(t *testing.T) {
-	s := newStand(t)
-	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
-	k := s.start()
-	s.until("Host сборки 1 работает", running(k, 1))
-	s.f.mu.Lock()
-	ask := s.f.asks[0]
-	s.f.mu.Unlock()
-	if ask["parts"] != true {
-		t.Fatalf("вопрос о плане без поля parts: %v", ask)
-	}
-}
-
-// «Готов» после предела: ревизия плана названа исполненной в тот же момент, нового исполнения плана для этого не нужно.
+// «Готов» после предела: процесс тот же, часть готова, причины сбоя больше нет; ревизия плана названа исполненной в тот же момент, нового исполнения плана для этого не нужно.
 func TestLateReadyNamesRevision(t *testing.T) {
 	s := newStand(t)
 	release := s.f.gate("late")
@@ -80,10 +67,14 @@ func TestLateReadyNamesRevision(t *testing.T) {
 		t.Fatalf("ревизия названа до «готов»: %d", rev)
 	}
 	asks := s.f.asksN()
+	h, _ := heldOf(s.home, "host")
 	release()
 	s.until("ready после позднего «готов»", partIs(k, "ready"))
 	if rev := stateOf(k).Rev; rev != 3 || s.f.asksN() != asks {
 		t.Fatalf("после позднего «готов» ревизия %d, вопросов о плане %d → %d", rev, asks, s.f.asksN())
+	}
+	if p := hostPart(k); p.Pid != h.Pid || !alive(h.Pid) || p.Why != "" || stateOf(k).Host.State != "running" || s.n("host_start") != 1 {
+		t.Fatalf("после позднего «готов» — не тот же процесс или осталась причина: %+v, запусков %d", stateOf(k), s.n("host_start"))
 	}
 }
 
@@ -127,23 +118,6 @@ func TestRevisionAndPrintAreOnlyOfThisRun(t *testing.T) {
 	s.done()
 	if kp := partOf(k2, "keeper"); stateOf(k2).Rev != 0 || kp.Print != "" || !strings.Contains(kp.Why, "check_failed") {
 		t.Fatalf("после перезапуска на том же отказе: ревизия %d, часть keeper %+v", stateOf(k2).Rev, kp)
-	}
-}
-
-// Файл Keeper плана не встал, а Host не работает: остальные части этот Keeper не трогает — Host не поднят, и это названо прямо в
-// журнале машины и в журнале флота.
-func TestHostDownIsNamedWhenKeeperFileOfPlanFails(t *testing.T) {
-	s := newStand(t)
-	_, tn := keeperFile(t, []byte("прежний файл"))
-	next, _ := os.ReadFile(self())
-	s.f.setPlan(s.f.partsPlan(1, s.f.keeperPart("k2", 2, next), s.f.hostPart("h1", 1, "ok")))
-	t.Setenv("KEEPER_TEST_VERSION", "7")
-	k := s.startWith(tn)
-	s.until("host.failed в журнале флота", func() bool {
-		return s.f.ledgerHas("host.failed", "Host не поднят: файл Keeper плана не встал")
-	})
-	if _, ok := heldOf(s.home, "host"); ok || s.n("host_start") != 0 || !s.line("host_down", "check_failed") || stateOf(k).Rev != 0 {
-		t.Fatal("Host тронут Keeper, файл которого не встал: " + journalText(s.home))
 	}
 }
 

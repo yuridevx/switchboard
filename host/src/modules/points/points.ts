@@ -302,8 +302,8 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     spec: { backup() {} },
     source,
     row(s) {
-      const { error, retryAt, failedAt } = markOf(s).get() ?? {};
-      return error ? { archiveError: error, ...(retryAt ? { archiveRetryAt: retryAt } : {}), ...(failedAt ? { archiveUntil: failedAt + waitMs } : {}) } : {};
+      const { error, retryAt } = markOf(s).get() ?? {};
+      return error ? { archiveError: error, ...(retryAt ? { archiveRetryAt: retryAt } : {}) } : {};
     },
     applied(s, keys) {
       if (keys.includes("backup")) auto(s);

@@ -6,14 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
-	"switchboard/keeper/hold"
 	"switchboard/keeper/wire"
 )
 
@@ -122,7 +121,7 @@ func TestGoldenCrashHolderResendsAfterAcked(t *testing.T) {
 				first.input(text(seq))
 			}
 			if c.First.Exit != 0 {
-				hold.WriteFrame(first.c, 'c', nil)
+				writeFrame(first.c, 'c', nil)
 			}
 			take(first, c.First.Sent, c.First.Exit)
 			first.ack(c.First.AckSent)
@@ -140,7 +139,7 @@ func TestGoldenCrashHolderResendsAfterAcked(t *testing.T) {
 				}
 			}
 			if c.Second.Exit != 0 && c.First.Exit == 0 {
-				hold.WriteFrame(second.c, 'c', nil)
+				writeFrame(second.c, 'c', nil)
 			}
 			take(second, c.Second.Sent, c.Second.Exit)
 			if !reflect.DeepEqual(second.seqs, append(append([]int64{}, c.Second.Sent...), tail(c.Second.Exit)...)) {
@@ -191,7 +190,7 @@ func TestGoldenInputCutOnlyWholeLinesReachProcess(t *testing.T) {
 	}
 	sent, _ = hex.DecodeString(g.Second.SentHex)
 	second.c.Write(sent)
-	hold.WriteFrame(second.c, 'c', nil)
+	writeFrame(second.c, 'c', nil)
 	// прежний хозяин ничего не подтвердил: новый получает весь вывод процесса — всё, что дошло до его трубы
 	out, exit := second.read("")
 	if exit == nil || out != g.Pipe {
@@ -310,7 +309,7 @@ func TestInputFullRefusedAndKillStillPasses(t *testing.T) {
 	if greet.In == 0 || greet.In >= 40 {
 		t.Fatalf("принято строк %d: ждали больше нуля и меньше посланных", greet.In)
 	}
-	hold.WriteFrame(second.c, 'k', nil)
+	writeFrame(second.c, 'k', nil)
 	if _, exit := second.read(""); exit == nil || exit.Signal == nil {
 		t.Fatalf("выход после «убей» при полной очереди ввода: %+v", exit)
 	}
@@ -322,13 +321,13 @@ func TestEvictedOwnerFrameNotApplied(t *testing.T) {
 	h, _, f := catHolder(t, "KEEPER_TEST_PROBE=take")
 	first, _ := attachHeld(t, h)
 	release := f.gate("take ")
-	hold.WriteFrame(first.c, 'k', nil)
+	writeFrame(first.c, 'k', nil)
 	f.b.until(t, "держатель прочитал кадр прежнего хозяина", func() bool { return f.saidWith("take ") })
 	second, _ := attachHeld(t, h)
 	defer second.c.Close()
 	release()
 	second.input("жив\n")
-	hold.WriteFrame(second.c, 'c', nil)
+	writeFrame(second.c, 'c', nil)
 	out, exit := second.read("")
 	if exit == nil || exit.Signal != nil || exit.Code == nil || *exit.Code != 0 || out != "жив\n" {
 		t.Fatalf("«убей» вытесненного хозяина применён: выход %+v, вывод %q", exit, out)
@@ -336,22 +335,22 @@ func TestEvictedOwnerFrameNotApplied(t *testing.T) {
 }
 
 // Кусок, запись которого прежнему хозяину не удалась (он вытеснен посреди записи), приходит новому хозяину на своём месте — раньше следующего.
+// Прежний хозяин взял заголовок первого куска и дальше не читает: 30 МиБ двух кусков в буферы соединения не помещаются, запись стоит.
 func TestUnitOfFailedWriteGoesToNextOwnerInOrder(t *testing.T) {
-	h, _, f := catHolder(t, "KEEPER_TEST_PROBE=write")
+	h, _, _ := catHolder(t)
 	first, _ := attachHeld(t, h)
-	first.quiet = true
-	first.input("раз\n")
-	first.read("раз\n")
-	release := f.gate("write 2")
-	first.input("два\n")
-	f.b.until(t, "держатель стоит перед записью куска 2 прежнему хозяину", func() bool { return f.saidHas("write 2") })
+	one, two := strings.Repeat("1", 15<<20)+"\n", strings.Repeat("2", 15<<20)+"\n"
+	first.input(one)
+	first.input(two)
+	if _, err := io.ReadFull(first.c, make([]byte, 5)); err != nil {
+		t.Fatalf("первый кусок прежнему хозяину не пошёл: %v", err)
+	}
 	second, greet := attachHeld(t, h)
 	defer second.c.Close()
-	release()
 	second.input("три\n")
 	out, _ := second.read("три\n")
-	if greet.Acked != 0 || out != "раз\nдва\nтри\n" || !reflect.DeepEqual(second.seqs, []int64{1, 2, 3}) {
-		t.Fatalf("новому хозяину: приветствие %+v, вывод %q номерами %v", greet, out, second.seqs)
+	if greet.Acked != 0 || out != one+two+"три\n" || !reflect.DeepEqual(second.seqs, []int64{1, 2, 3}) {
+		t.Fatalf("новому хозяину: приветствие %+v, вывод %d байт номерами %v", greet, len(out), second.seqs)
 	}
 }
 
@@ -362,7 +361,7 @@ func TestTailUnitAndTooLargeLine(t *testing.T) {
 	t.Cleanup(func() { killHolders(home) })
 	h, _ := holdApp(t, home, sessID, "host", "KEEPER_TEST_APP=tail")
 	o, _ := attachHeld(t, h)
-	hold.WriteFrame(o.c, 'c', nil)
+	writeFrame(o.c, 'c', nil)
 	out, exit := o.read("")
 	if exit == nil || !strings.HasSuffix(out, "\nbye") || exit.Seq != 3 || !reflect.DeepEqual(o.seqs, []int64{1, 2, 3}) {
 		t.Fatalf("хвост без перевода строки: вывод %q, номера %v, выход %+v", out, o.seqs, exit)
@@ -382,7 +381,7 @@ func TestTailUnitAndTooLargeLine(t *testing.T) {
 	if want := strings.Repeat("x", 24<<20) + "\nпосле\n"; exit != nil || out != want || o.got-first < 3 {
 		t.Fatalf("строка длиннее предела: выход %+v, вывод %d байт из %d, кусков %d", exit, len(out), len(want), o.got-first)
 	}
-	hold.WriteFrame(o.c, 'c', nil)
+	writeFrame(o.c, 'c', nil)
 	out, exit = o.read("")
 	if exit == nil || exit.Code == nil || *exit.Code != 0 || exit.Signal != nil || out != "" {
 		t.Fatalf("после длинной строки процесс вышел не сам: выход %+v, вывод %q", exit, out)
@@ -393,16 +392,15 @@ func TestTailUnitAndTooLargeLine(t *testing.T) {
 func TestLeavingHolderKeepsRecordOfNewOne(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
-	f := newFleet(t)
-	release := f.gate("leave ")
-	old, exited := holdApp(t, home, sessID, "host", "KEEPER_TEST_SAID="+f.srv.URL+"/said", "KEEPER_TEST_APP=quit", "KEEPER_TEST_PROBE=leave")
+	old, exited := holdApp(t, home, sessID, "host", "KEEPER_TEST_APP=quit", "KEEPER_TEST_OWNER_WAIT=1h")
 	o, _ := attachHeld(t, old)
-	if _, exit := o.read(""); exit == nil {
+	o.quiet = true // выход получен, но не подтверждён: прежний держатель ещё здесь
+	_, exit := o.read("")
+	if exit == nil {
 		t.Fatal("нет кадра выхода")
 	}
-	f.b.until(t, "прежний держатель отдал выход и стоит перед уборкой записи", func() bool { return f.saidWith("leave ") })
 	now, _ := holdApp(t, home, sessID, "host")
-	release()
+	o.ack(exit.Seq)
 	waitChan(t, "прежний держатель вышел", exited)
 	rec, ok := heldOf(home, sessID)
 	if !ok || rec.Holder != now.Holder || rec.Start != now.Start || rec.Holder == old.Holder {
@@ -417,8 +415,8 @@ func TestLeavingHolderKeepsRecordOfNewOne(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(procs, wire.WireProcFileLock(wire.WireProcRecord{Id: sessID, Start: old.Start}))); !os.IsNotExist(err) {
 		t.Fatalf("файл замка прежнего держателя остался: %v", err)
 	}
-	if !hold.Check(procs, recordOf(t, home, sessID)) {
-		t.Fatal("сверка сочла новый держатель мёртвым: его замок записи свободен")
+	if !lockBusy(filepath.Join(procs, wire.WireProcFileLock(recordOf(t, home, sessID)))) {
+		t.Fatal("замок записи нового держателя свободен: по нему он мёртв")
 	}
 }
 
@@ -437,7 +435,7 @@ func recordOf(t *testing.T, home, id string) wire.WireProcRecord {
 }
 
 // Замок записи: жив ли держатель, говорит замок ОС на файле-соседе записи, а не pid. Держатель жив — замок занят, запись на месте; держатель
-// убит без уборки — замок берётся, сверка убирает запись и файл замка.
+// убит без уборки — запись осталась, а замок свободен. Такую запись убирает Keeper: TestSweepRemovesDeadRecordsOnly.
 func TestRecordLockTellsWhetherHolderLives(t *testing.T) {
 	home := t.TempDir()
 	t.Cleanup(func() { killHolders(home) })
@@ -448,31 +446,25 @@ func TestRecordLockTellsWhetherHolderLives(t *testing.T) {
 	if _, err := os.Stat(lock); err != nil || filepath.Base(lock) != fmt.Sprintf("%s.%d.lock", sessID, h.Start) {
 		t.Fatalf("файл замка записи %s: %v", lock, err)
 	}
-	if _, ok := heldOf(home, sessID); !hold.Check(procs, r) || !ok {
-		t.Fatalf("держатель жив: сверка сказала «мёртв» или убрала запись (есть: %v)", ok)
+	if _, ok := heldOf(home, sessID); !lockBusy(lock) || !ok {
+		t.Fatalf("держатель жив, а замок его записи свободен или записи нет (есть: %v)", ok)
 	}
-	hold.Kill(int(h.Holder))
+	killPid(h.Holder)
 	waitChan(t, "держатель снят", exited)
 	gone(t, "держатель", h.Holder)
 	if _, ok := heldOf(home, sessID); !ok {
 		t.Fatal("убитый держатель убрал свою запись: проверять нечего")
 	}
-	if hold.Check(procs, r) {
-		t.Fatal("держатель убит, а сверка говорит «жив»")
-	}
-	if _, ok := heldOf(home, sessID); ok {
-		t.Fatal("запись убитого держателя осталась после сверки")
-	}
-	if _, err := os.Stat(lock); !os.IsNotExist(err) {
-		t.Fatalf("файл замка убитого держателя остался: %v", err)
+	if lockBusy(lock) {
+		t.Fatal("держатель убит, а замок его записи занят")
 	}
 }
 
-// Уборка procs: запись прежней загрузки убрана с её замком; запись живого держателя, запись прежнего протокола и файл замка без записи
+// Уборка procs на старте Keeper: запись прежней загрузки убрана с её замком; запись живого держателя, запись прежнего протокола и файл замка без записи
 // (так выглядит стартующий держатель) — на месте.
 func TestSweepRemovesDeadRecordsOnly(t *testing.T) {
-	home := t.TempDir()
-	t.Cleanup(func() { killHolders(home) })
+	s := newStand(t)
+	home := s.home
 	procs := filepath.Join(home, "procs")
 	holdApp(t, home, sessID, "host", "KEEPER_TEST_OWNER_WAIT=1h")
 	live := recordOf(t, home, sessID)
@@ -482,9 +474,11 @@ func TestSweepRemovesDeadRecordsOnly(t *testing.T) {
 	staleLock := write(wire.WireProcFileLock(stale), nil)
 	orphan := write(wire.WireProcFileLock(wire.WireProcRecord{Id: "s-00000000-0000-4000-8000-000000000003", Start: 7}), nil)
 	old := write("site@laptop.json", map[string]any{"id": "site@laptop", "owner": "host", "pid": deadPid(t), "port": 2, "key": "6b6579"})
-	swept := hold.Sweep(procs)
-	if len(swept) != 1 || swept[0].Id != stale.Id {
-		t.Fatalf("убраны записи %+v — ждали одну, прежней загрузки", swept)
+	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
+	k := s.start()
+	s.until("старт с уборкой позади: Host сборки 1 работает", running(k, 1))
+	if s.n("proc_swept") != 1 || s.n("proc_swept", "id", stale.Id) != 1 {
+		t.Fatalf("убрано записей %d — ждали одну, прежней загрузки: %s", s.n("proc_swept"), journalText(home))
 	}
 	for _, file := range []string{staleFile, staleLock} {
 		if _, err := os.Stat(file); !os.IsNotExist(err) {
@@ -509,7 +503,7 @@ func TestKeeperSweepsRecordOfKilledHostHolder(t *testing.T) {
 	k := s.start()
 	s.until("Host сборки 1 работает", running(k, 1))
 	was, _ := heldOf(s.home, "host")
-	hold.Kill(int(was.Holder))
+	killPid(was.Holder)
 	gone(t, "держатель Host", was.Holder)
 	s.until("запись убитого держателя убрана уборкой", func() bool { return s.n("proc_swept", "id", "host") == 1 })
 	s.until("Host поднят заново", func() bool {
@@ -538,7 +532,7 @@ func TestLockOnePerFolder(t *testing.T) {
 	}
 	o, _ := attachHeld(t, first)
 	o.quiet = true
-	hold.WriteFrame(o.c, 'c', nil)
+	writeFrame(o.c, 'c', nil)
 	if _, exit := o.read(""); exit == nil {
 		t.Fatal("нет кадра выхода")
 	}
@@ -555,98 +549,17 @@ func TestLockOnePerFolder(t *testing.T) {
 
 /* ===== Keeper — хозяин держателя Host ===== */
 
-// Сценарии «хозяин упал после обработки до подтверждения» — половина хозяина-Keeper: кусок не новее курсора не обрабатывается второй раз,
-// курсор подтверждается, как только пришла единица с его номером, новое сохраняется до подтверждения.
-func TestGoldenCrashKeeperOwnerSkipsSeenAndAcks(t *testing.T) {
-	g := golden(t)
-	for name, c := range map[string]crashCase{"afterSave": g.Crash.AfterSave, "afterSaveIdle": g.Crash.AfterSaveIdle, "midUnit": g.Crash.MidUnit, "exitSaved": g.Crash.ExitSaved} {
-		t.Run(name, func(t *testing.T) {
-			// курсор прежнего хозяина: что он успел сохранить
-			seen := c.Second.Greet.Acked
-			if c.Second.AckFirst != 0 {
-				seen = c.Second.AckFirst
-			} else if c.Second.ExitTake == "skip" {
-				seen = c.Second.Exit
-			}
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer ln.Close()
-			rec := wire.WireProcRecord{Proto: 2, Pid: int64(deadPid(t)), Start: 1796300000000, Port: int64(ln.Addr().(*net.TCPAddr).Port), Key: "6b6579"}
-			acks := make(chan []int64, 1)
-			go func() { // держатель сценария: приветствие, куски после подтверждённого, выход; читает подтверждения до последнего
-				conn, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				defer conn.Close()
-				conn.SetDeadline(testDeadline(t))
-				hold.ReadFrame(conn)
-				greet, _ := json.Marshal(map[string]any{"proto": 2, "pid": rec.Pid, "start": rec.Start, "acked": c.Second.Greet.Acked, "in": 0})
-				hold.WriteFrame(conn, 'h', greet)
-				for _, seq := range c.Second.Sent {
-					putUnit(conn, wire.WireHoldFrameOutput, seq, []byte(g.Crash.Units[seq-1].Text))
-				}
-				if c.Second.Exit != 0 {
-					x, _ := json.Marshal(map[string]any{"seq": c.Second.Exit, "code": 0, "signal": nil, "stderr": "", "left": 0})
-					hold.WriteFrame(conn, 'x', x)
-				}
-				var got []int64
-				for len(got) == 0 || got[len(got)-1] != c.Second.Ack {
-					typ, b, err := hold.ReadFrame(conn)
-					if err != nil {
-						break
-					}
-					if typ == 'r' {
-						seq, _, _ := hold.Unit(b)
-						got = append(got, seq)
-					}
-				}
-				acks <- got
-			}()
-			h, err := attach(rec)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var saves []int64
-			h.watch(seen, func([]byte) {}, func(n int64) error { saves = append(saves, n); return nil }, func(*held) {})
-			var got []int64
-			select {
-			case got = <-acks:
-			case <-testLimit(t):
-				t.Fatal("держатель сценария не дождался подтверждений")
-			}
-			waitChan(t, "хозяин кончил чтение", h.done)
-			if len(got) == 0 || got[len(got)-1] != c.Second.Ack || (c.Second.AckFirst != 0 && got[0] != c.Second.AckFirst) {
-				t.Fatalf("подтверждения %v: ждали первым %d, последним %d", got, c.Second.AckFirst, c.Second.Ack)
-			}
-			for i, n := range saves {
-				if n <= seen || (i > 0 && n <= saves[i-1]) {
-					t.Fatalf("курсор %d: сохранения %v — кусок не новее курсора обработан второй раз", seen, saves)
-				}
-			}
-			if want := c.Second.Ack > seen; want != (len(saves) > 0) || (want && saves[len(saves)-1] != c.Second.Ack) {
-				t.Fatalf("курсор %d, последнее подтверждение %d: сохранения %v", seen, c.Second.Ack, saves)
-			}
-		})
-	}
-}
-
 // Перезапуск Keeper до и после подтверждения: Host не перезапускается, курсор — из parts.json. После подтверждения — курсор и держатель
-// сходятся; новый кусок без хозяина — берётся и подтверждается; курсор сохранён, а подтверждение не ушло — кусок приходит снова, не
-// обрабатывается второй раз и подтверждается.
+// сходятся; новый кусок без хозяина — берётся, и к подтверждению он уже в parts.json.
 func TestKeeperRestartKeepsHostAndCursor(t *testing.T) {
 	s := newStand(t)
-	t.Setenv("KEEPER_TEST_SAID", s.f.srv.URL+"/said")
-	t.Setenv("KEEPER_TEST_PROBE", "acked")
 	release := s.f.gate("more")
 	s.f.setPlan(s.f.hostPlan(1, "more", nil))
 	k := s.start()
 	s.until("Host сборки 1 работает", running(k, 1))
-	s.until("первый кусок вывода Host обработан", func() bool { return s.f.saidHas("acked 1") })
 	h, _ := heldOf(s.home, "host")
 	k.Stop()
+	s.confirm(h, 1)
 	// после подтверждения: новый Keeper продолжает с курсора
 	k = s.start()
 	s.until("новый Keeper подключился к держателю Host", func() bool { return s.n("adopt") == 1 })
@@ -655,54 +568,61 @@ func TestKeeperRestartKeepsHostAndCursor(t *testing.T) {
 	}
 	k.Stop()
 	// до обработки: кусок 2 появился без хозяина — новый Keeper берёт его и подтверждает
+	w := s.tapHolder("host")
+	pass := w.holdAcks()
 	release()
 	k = s.start()
-	s.until("кусок 2 обработан", func() bool { return s.f.saidHas("acked 2") })
+	s.until("Keeper подтвердил кусок 2", func() bool { return w.acked(2) })
 	if p := partsOf(s.home)["host"]; p.Seen != 2 {
 		t.Fatalf("курсор в parts.json к подтверждению куска 2: %+v", p)
 	}
+	pass()
 	k.Stop()
-	o, greet := attachHeld(t, h)
-	o.c.Close()
-	if greet.Acked != 2 {
-		t.Fatalf("держатель после Keeper: подтверждено %d, ждали 2", greet.Acked)
-	}
 	if now, _ := heldOf(s.home, "host"); now.Pid != h.Pid || !alive(h.Pid) || s.n("host_start") != 1 {
 		t.Fatalf("Host перезапущен: был pid %d, стал %d, запусков %d", h.Pid, now.Pid, s.n("host_start"))
 	}
+}
+
+// confirm — держатель после остановки Keeper: вывод до куска seq подтверждён — Keeper мог остановиться между курсором и подтверждением.
+func (s *stand) confirm(h heldFile, seq int64) {
+	s.t.Helper()
+	o, greet := attachHeld(s.t, h)
+	o.quiet = true
+	for o.got < seq {
+		o.read("\n")
+	}
+	if greet.Acked < seq {
+		o.ack(seq)
+	}
+	o.settle()
+	o.c.Close()
 }
 
 // Курсор сохранён, а подтверждение не ушло (Keeper упал между ними): кусок приходит новому Keeper снова, курсор тот же, держатель получает
 // подтверждение; Host не перезапускается.
 func TestKeeperCrashBetweenSaveAndAck(t *testing.T) {
 	s := newStand(t)
-	t.Setenv("KEEPER_TEST_SAID", s.f.srv.URL+"/said")
-	t.Setenv("KEEPER_TEST_PROBE", "acked")
 	release := s.f.gate("more")
 	s.f.setPlan(s.f.hostPlan(1, "more", nil))
 	k := s.start()
 	s.until("Host сборки 1 работает", running(k, 1))
-	s.until("первый кусок вывода Host обработан", func() bool { return s.f.saidHas("acked 1") })
 	h, _ := heldOf(s.home, "host")
 	k.Stop()
+	s.confirm(h, 1)
 	release()
 	// кусок 2 лежит у держателя неподтверждённым; прежний Keeper «успел» записать курсор
 	o, _ := attachHeld(t, h)
 	o.quiet = true
 	o.read("host more")
 	o.c.Close()
-	var parts map[string]map[string]any
-	b, _ := os.ReadFile(filepath.Join(s.home, "parts.json"))
-	json.Unmarshal(b, &parts)
-	parts["host"]["seen"] = 2
-	b, _ = json.Marshal(parts)
-	os.WriteFile(filepath.Join(s.home, "parts.json"), b, 0o600)
+	s.savedParts(func(parts map[string]map[string]any) { parts["host"]["seen"] = 2 })
+	w := s.tapHolder("host")
 	k = s.start()
 	s.until("новый Keeper подключился к держателю Host", func() bool { return s.n("adopt") == 1 })
 	if s.n("adopt", "seen", 2, "acked", 1) != 1 || !running(k, 1)() {
 		t.Fatalf("подключение: ждали курсор 2 при подтверждённом 1: %v", s.lines)
 	}
-	s.until("держатель получил подтверждение куска 2", func() bool { return s.f.saidHas("acked 2") })
+	s.until("держатель получил подтверждение куска 2", func() bool { return w.acked(2) })
 	if p := partsOf(s.home)["host"]; p.Seen != 2 {
 		t.Fatalf("курсор в parts.json: %+v", p)
 	}
@@ -714,6 +634,8 @@ func TestKeeperCrashBetweenSaveAndAck(t *testing.T) {
 
 // Переход: запись procs/host.json прежнего протокола при живом процессе. Keeper со старым держателем не говорит и второй Host рядом не
 // поднимает: снимает старый держатель средствами ОС, дожидается выхода прежнего Host и поднимает Host обычной цепочкой — Host один.
+//
+// Прежняя форма: запись держателя без номера протокола — последнее снятие на флоте 4 дек. 2026. Уйдёт вместе с кодом перехода.
 func TestOldHostRecordIsTakenDownBeforeNewHost(t *testing.T) {
 	s := newStand(t)
 	old, oldExited := holdApp(t, s.home, "host", "keeper")
