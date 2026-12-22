@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
 import { serve } from "./model.mjs";
-import { tool, say, turn } from "../fleet/turn.mjs";
+import { PUZZLE, tool, say, turn } from "../fleet/turn.mjs";
 
 // чьё: факт — шаг «ожидание тикета» коробки на Linux красный 30 нояб. 2026 (PR 128): тело запроса пришло двумя кусками, «пиши» стало «пи��и», сценарий не узнан
 test("тело запроса, разорванное посреди буквы, читается целым: модель исполняет сценарий хода", async () => {
@@ -137,6 +137,33 @@ test("язык Responses: субагента модель зовёт в его �
     assert.deepEqual([main.type, main.namespace, main.name, JSON.parse(main.arguments)], ["function_call", "collaboration", "spawn_agent", { task_name: "probe", message: job }]);
     const sub = await responses(port, { model: "gpt-6.3-astra", input: [tools, { type: "agent_message", author: "/root", recipient: "/root/probe", content: [{ type: "input_text", text: "Message Type: NEW_TASK\nPayload:\n" }, { type: "encrypted_content", encrypted_content: job }] }] });
     assert.deepEqual([sub.type, sub.content[0].text], ["message", "слово субагента"]);
+  } finally {
+    server.close();
+  }
+});
+
+// чьё: дизайн «Размышление в истории» — число называют все три провайдера, текст Claude и OpenAI отдают только по просьбе
+test("размышление на задаче проверки: число токенов — всегда, текст у Claude и OpenAI — по просьбе, у Antigravity — сам; на прочих ходах размышления нет", async () => {
+  const server = await serve(0);
+  const { port } = server.address();
+  const post = async (path, body) => (await fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": "box" }, body: JSON.stringify(body) })).text();
+  try {
+    const claude = async (thinking, content = PUZZLE) => JSON.parse(await post("/v1/messages", { model: "box-1", messages: [{ role: "user", content }], thinking }));
+    const shown = await claude({ type: "adaptive", display: "summarized" }), hidden = await claude({ type: "adaptive" });
+    assert.equal(shown.content[0].type, "thinking");
+    assert.ok(shown.content[0].thinking && !hidden.content[0].thinking);
+    for (const r of [shown, hidden]) assert.ok(r.usage.output_tokens_details.thinking_tokens > 0 && r.usage.output_tokens_details.thinking_tokens < r.usage.output_tokens);
+    assert.deepEqual((await claude({ type: "adaptive", display: "summarized" }, "привет")).content.map((b) => b.type), ["text"]);
+
+    const openai = async (reasoning) => (await post("/v1/responses", { model: "gpt-6.3-astra", input: [{ type: "message", role: "user", content: [{ type: "input_text", text: PUZZLE }] }], reasoning })).split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)));
+    const summary = (events) => events.find((e) => e.type === "response.output_item.done" && e.item.type === "reasoning").item.summary.length;
+    const asked = await openai({ summary: "auto" }), silent = await openai({});
+    assert.deepEqual([summary(asked), summary(silent)], [1, 0]);
+    for (const events of [asked, silent]) assert.ok(events.at(-1).response.usage.output_tokens_details.reasoning_tokens > 0);
+
+    const text = (await agy(port, "/v1internal:streamGenerateContent?alt=sse", { model: "gemini-4-neon-high", requestType: "agent", request: { contents: [{ role: "user", parts: [{ text: PUZZLE }] }] } })).text;
+    assert.ok(parts(text)[0].thought && parts(text)[0].text);
+    assert.match(text, /"thoughtsTokenCount":[1-9]/);
   } finally {
     server.close();
   }
