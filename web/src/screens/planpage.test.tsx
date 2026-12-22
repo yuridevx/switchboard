@@ -12,12 +12,11 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
-import { pageDown, pageUp } from "../test-page.ts";
 import { pdfText } from "../lib/pdf.ts";
-import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
 import { Accounts } from "./fleet/Accounts.tsx";
 import { spanOf } from "./fleet/PlanPage.tsx";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -26,8 +25,6 @@ vi.hoisted(() => {
 
 // pdf.js в DOM теста не гоняется: текст, вынутый из файла, задаёт тест
 vi.mock("../lib/pdf.ts", () => ({ pdfText: vi.fn() }));
-
-let mock: Mock;
 function page(part: "plan" | "accounts" = "plan") {
   reads.clear(); // каждая отрисовка страницы теста читает заново
   return render(<MantineProvider env="test"><Notifications /><QueryClientProvider client={reads}><MemoryRouter><Accounts part={part} /></MemoryRouter></QueryClientProvider></MantineProvider>);
@@ -41,13 +38,8 @@ function remap(names: Record<string, (real: any, input: any) => unknown>) {
 /** Запрос флоту из теста: часы теста стоят — ответ мока дожидается внутри waitFor. */
 const ask: typeof apiModule.api.call = ((def: never, input: never) => waitFor(() => apiModule.api.call(def, input)));
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await pageUp();
-  localStorage.clear();
-});
-afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
+beforeEach(() => fleetUp());
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 const HOUR = 60 * 60_000, DAY = 24 * HOUR;
 const when = (ms: number) => new Date(ms).toLocaleString("ru", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });

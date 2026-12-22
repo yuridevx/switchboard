@@ -1,0 +1,129 @@
+/// <reference types="node" />
+// «Назад» в разговор: тот же вид и то же место ленты, даже когда оно старше первой прочитанной страницы истории.
+// чьё: закреплённая секция «Открытая сессия — карточка, позывной — ссылка» (слово владельца 10 дек.); случаи — проход дев-флота 22 дек.
+import { sessionHistory, sessionWatch, type TalkRecord } from "@sb/protocol";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Route, Routes, useNavigate, useParams } from "react-router";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as apiModule from "../api.ts";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
+import { Conversation } from "./Conversation.tsx";
+// куски страницы, которые лента грузит при первом показе, загружены заранее
+import "./Markdown.tsx";
+
+vi.hoisted(() => {
+  (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
+  if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
+});
+
+const SRC = "docs@laptop", OTHER = "site@laptop", TURNS = 100;
+/** Разговор из ста ходов по три записи: слово, вызов с ответом, итог. Ответ на шаге i ссылается на соседнюю сессию. */
+const TALK: TalkRecord[] = Array.from({ length: TURNS }, (_, i) => [
+  { kind: "in", id: `m${i}`, from: "pult~me@x.y", text: `вопрос ${i}` },
+  { kind: "out", harness: "claude", model: "claude-opus-5-5", parts: [{ t: "call", id: `c${i}`, tool: "Bash", kind: "command", input: { command: "ls" } }, { t: "text", text: `ответ ${i}: смотри ${OTHER}` }] },
+  { kind: "end", stop: "done", ms: 1000 },
+]).flat().map((r, i) => ({ ...r, talk: "t", session: SRC, seq: i + 1, at: 1000 + i })) as unknown as TalkRecord[];
+
+let asked: number[], hold: ((go: () => void) => void) | null;
+beforeEach(async () => {
+  await fleetUp();
+  [asked, hold] = [[], null];
+  const real = apiModule.api.call.bind(apiModule.api);
+  vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o: any) => {
+    if (def === sessionWatch && input.to === SRC) return { seq: TALK.length };
+    if (def !== sessionHistory || input.to !== SRC) return real(def, input, o);
+    if (input.before !== undefined) { asked.push(input.before); if (hold) await new Promise<void>((go) => hold!(go)); }
+    const all = TALK.filter((r) => input.before === undefined || r.seq < input.before), records = all.slice(-input.limit);
+    return { talk: "t", records, cut: records.length < all.length };
+  }) as never);
+  // раскладки у теста нет: окно ленты 300 с верхом на 100, строка ленты — 200
+  const tall = (box: Element) => box.querySelector(".feed-in")!.children.length * 200;
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? 300 : 0; });
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? tall(this) : 0; });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const row = this.closest(".feed-in > *"), box = this.closest<HTMLElement>(".feed");
+    const top = row && box ? 100 + [...row.parentElement!.children].indexOf(row) * 200 - box.scrollTop : box ? 100 : 0;
+    return { top, bottom: top + 200 } as DOMRect;
+  });
+});
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
+
+const Talk = () => <Conversation callsign={useParams().c!} />;
+const Back = () => { const go = useNavigate(); return <><button onClick={() => void go(-1)}>Вернуться</button><button onClick={() => void go(1)}>Вперёд</button></>; };
+const open = () => page(<><Back /><Routes><Route path="/work/:c" element={<Talk />} /></Routes></>, `/work/${SRC}`);
+const feed = () => document.querySelector<HTMLElement>(`[data-conv="${SRC}"] .feed`)!;
+const reply = (i: number) => within(feed()).queryByText((_, el) => el?.tagName === "P" && el.textContent.startsWith(`ответ ${i}:`))?.closest<HTMLElement>("[data-row]");
+const off = (el: HTMLElement) => el.getBoundingClientRect().top - 100;
+const scrollTo = (top: number) => { feed().scrollTop = top; fireEvent.scroll(feed()); };
+const focusButton = () => screen.getByRole("button", { name: "Фокус" });
+/** Поставить ответ i на 40 ниже верха окна и уйти по ссылке в нём. */
+async function leaveAt(i: number) {
+  await waitFor(() => expect(reply(i)).toBeTruthy());
+  scrollTo(feed().scrollTop + off(reply(i)!) - 40);
+  fireEvent.click(reply(i)!.querySelector(`a[href="#/work/${OTHER}"]`)!);
+  await waitFor(() => expect(document.querySelector(`[data-conv="${OTHER}"]`)).toBeTruthy());
+}
+const goBack = async () => { fireEvent.click(screen.getByText("Вернуться")); await waitFor(() => expect(reply(TURNS - 1)).toBeTruthy()); };
+/** Прокрутить к началу, пока лента не дочитает до ответа i. */
+const readTo = (i: number) => waitFor(() => { if (!reply(i)) { scrollTo(0); throw new Error("ещё не дочитано"); } });
+
+it("ушли из «Фокуса» с итогового ответа — «Назад» открывает «Фокус» на том же ответе", async () => {
+  open();
+  await waitFor(() => expect(reply(TURNS - 1)).toBeTruthy());
+  fireEvent.click(focusButton());
+  await leaveAt(90);
+  await goBack();
+  expect(focusButton().getAttribute("aria-pressed")).toBe("true");
+  await waitFor(() => expect(off(reply(90)!)).toBe(40));
+});
+
+it("место старше первой страницы истории — лента дочитывает до него и встаёт на то же место", async () => {
+  open();
+  await waitFor(() => expect(reply(TURNS - 1)).toBeTruthy());
+  await readTo(20);
+  await leaveAt(20);
+  asked = [];
+  await goBack();
+  await waitFor(() => expect(reply(20)).toBeTruthy());
+  await waitFor(() => expect(off(reply(20)!)).toBe(40));
+  // дочитано до места, а не до начала разговора
+  expect(asked).toEqual([221]);
+});
+
+it("человек прокрутил ленту сам, пока она дочитывала, — место ему не навязывается", async () => {
+  open();
+  await waitFor(() => expect(reply(TURNS - 1)).toBeTruthy());
+  await readTo(20);
+  await leaveAt(20);
+  let go!: () => void;
+  hold = (g) => (go = g);
+  asked = [];
+  await goBack();
+  await waitFor(() => expect(asked).toEqual([221]));
+  scrollTo(feed().scrollHeight - 1000);
+  const at = reply(TURNS - 3)!, was = off(at);
+  hold = null;
+  await act(async () => go());
+  await waitFor(() => expect(reply(60)).toBeTruthy());
+  expect(asked).toEqual([221]);
+  expect(off(reply(TURNS - 3)!)).toBe(was);
+});
+
+it("ушли посреди дочитывания — оно кончается, и в другой раз лента открывается в конце", async () => {
+  open();
+  await waitFor(() => expect(reply(TURNS - 1)).toBeTruthy());
+  await readTo(20);
+  await leaveAt(20);
+  let go!: () => void;
+  hold = (g) => (go = g);
+  asked = [];
+  await goBack();
+  await waitFor(() => expect(asked).toEqual([221]));
+  fireEvent.click(screen.getByText("Вперёд"));
+  await waitFor(() => expect(document.querySelector(`[data-conv="${SRC}"]`)).toBeNull());
+  hold = null;
+  await act(async () => go());
+  await goBack();
+  expect(feed().scrollTop).toBeGreaterThanOrEqual(feed().scrollHeight - 300);
+  expect(asked).toEqual([221]);
+});

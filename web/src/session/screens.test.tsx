@@ -1,12 +1,7 @@
 // Разговор с сессией на моке флота: вопрос, ввод, лента и шапка — как их видит человек.
 import type { Ask, SessionRow } from "@sb/protocol";
-import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { MemoryRouter } from "react-router";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as apiModule from "../api.ts";
 import { usePending } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { useFleet } from "../store/fleet.ts";
@@ -15,6 +10,7 @@ import { Composer } from "./Composer.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { draft, type Talk } from "./talk.ts";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 // страница без адреса флота говорит с моком; ?still — мок без своего таймера
 vi.hoisted(() => {
@@ -26,22 +22,8 @@ vi.hoisted(() => {
 const T = Date.now();
 let mock: Mock;
 
-function page(ui: ReactNode) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
-}
-
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
-  usePending.setState({ items: {} });
-  localStorage.clear();
-});
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+beforeEach(async () => void (mock = await fleetUp("sample")));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 const ask = (a: Partial<Ask>): Ask => ({ id: "q1", kind: "question", text: "Какую ветку?", at: T, ...a });
 const pending = () => Object.values(usePending.getState().items);

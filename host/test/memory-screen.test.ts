@@ -11,7 +11,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MEMORY } from "@sb/protocol";
 import { texts as textsAt } from "@memory/git";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { make as docs } from "../src/modules/docs/docs.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
@@ -51,7 +50,7 @@ const [start, word, offer, broken, gone] = commits as [string, string, string, s
 
 /** Машина флота без сессий: стенд Host на удалённом репозитории. */
 async function machine(): Promise<Stand> {
-  const st = await stand({ machine: "laptop", home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), docs(), memory({ url: () => remote })], start: false });
+  const st = await stand({ machine: "laptop", home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), memory({ url: () => remote })], start: false });
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [] });
   h["keys.models"] = () => ({ models: [] });

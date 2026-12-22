@@ -107,6 +107,18 @@ test("хуки харнеса вне движка: модуль Host с ключ
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+// чьё: дизайн «Машины и места» (d-machines-places): сообщения служб машине идут одной дорогой
+test("кадр машине мимо общей дороги: deliver в службах вне machine.ts — правило красное; сама дорога, тест и платформа — нет", () => {
+  const base = tree({
+    "services/src/machine.ts": "export const send = (p, fleet, frame) => p.deliver(fleet, frame);\n",
+    "services/src/machine.test.ts": "export const quiet = (p) => p.deliver(1, 2);\n",
+    "services/src/modules/reach/reach.ts": ["// deliver зовёт только дорога", "export const press = (platform, frame) => platform.deliver(\"home\", frame);", ""].join("\n"),
+    "platform/src/fleet.ts": "export const pass = (hub, frame) => hub.deliver(frame);\n",
+  });
+  assert.deepEqual(check(base), ["services/src/modules/reach/reach.ts:2: кадр машине мимо общей дороги (deliver) — зови services/src/machine.ts"]);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 // чьё: дизайн «Правило живых проверок» (совет 3 дек. 2026), блок «Чем держится»: гейт не пускает сравнение текста ответа мимо помощника обвязки.
 // Поля text у итога хода обвязка не даёт — к тексту ведёт один её сборщик textOf
 test("сборщик текста ответа textOf в проверке — правило красное; метка, запись результата, текст за двойником и сама обвязка — зелёные", () => {

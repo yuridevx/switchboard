@@ -20,7 +20,7 @@ const PARTS = [{ id: "queue-rule", text: "Срочный встаёт впере
 
 type Row = Record<string, unknown>;
 
-/** Как открыта страница: адрес после имени сайта (например, "?part=имя"), рамка пульта — её имя окна, части документа — ответ /_sb/parts. */
+/** Как открыта страница: адрес после имени сайта (например, "?part=имя"), рамка пульта — её имя окна, данные частей в самой странице (script#sb-parts). */
 type Open = { at?: string; frame?: "sb-doc" | "sb-card"; parts?: Row[] };
 
 /** Страница сайта с панелью: поддельная база держит строки комментариев и меток так, как их пишет скрипт.
@@ -28,7 +28,8 @@ type Open = { at?: string; frame?: "sb-doc" | "sb-card"; parts?: Row[] };
 async function site(about: Record<string, unknown>, html = PAGE, was: { comments?: Row[]; marks?: Row[] } = {}, open: Open = {}) {
   const win = new Window({ url: "https://inbox-secret-t.sites.test/" + (open.at ?? "") });
   const doc = win.document;
-  doc.body.innerHTML = html;
+  // данные частей страница несёт в себе, как страница записи памяти
+  doc.body.innerHTML = open.parts ? `${html}<script type="application/json" id="sb-parts">${JSON.stringify({ own: "doc-1", rows: open.parts }).replace(/</g, "\\u003c")}</script>` : html;
   const msgs: Row[] = [];
   const pult = { postMessage: (m: Row) => void msgs.push(m) };
   if (open.frame) win.name = open.frame;
@@ -38,7 +39,6 @@ async function site(about: Record<string, unknown>, html = PAGE, was: { comments
     base.calls.push(path === "/_sb/db" ? q.sql! : path);
     const p = q.params ?? [];
     let rows: Row[] = [];
-    if (path === "/_sb/parts") return { json: async () => ({ rows: open.parts ?? [], own: "doc-1" }) };
     if (path === "/_sb/submit") {
       const drafts = base.comments.filter((c) => !c.ticket);
       for (const c of drafts) c.ticket = "site-1";
@@ -219,22 +219,15 @@ describe("панель сайта: карточка разбора", () => {
   });
 
   // чьё: дизайн «Память проекта — папка в git»: страницу записи служба рисует из файла, и данные частей страница несёт в себе
-  it("эталон 8г · страница записи из git: части — из самой страницы (script#sb-parts); выноски и пузырь «Да» есть, запроса /_sb/parts нет", async () => {
+  it("эталон 8г · страница записи из git: части — из самой страницы (script#sb-parts); выноски и пузырь «Да» есть", async () => {
     const rows = [{ id: "queue-rule", title: "Очередь поста", text: "Срочный встаёт впереди", state: "ok", doc: "d-queue", docTitle: "Очередь" }, { id: "order-rule", title: "Порядок", text: "Шаг 3", state: "ask", doc: "d-queue", docTitle: "Очередь" }];
-    const html = DOC + `<script type="application/json" id="sb-parts">${JSON.stringify({ own: "d-queue", rows }).replace(/</g, "\\u003c")}</script>`;
-    // поддельная служба частей не знает: ответила бы пусто — и выносок бы не было
-    const s = await site({ comments: true, marks: false }, html, {}, { frame: "sb-doc", parts: [] });
-    expect(s.base.calls).not.toContain("/_sb/parts");
+    const s = await site({ comments: true, marks: false }, DOC, {}, { frame: "sb-doc", parts: rows });
     expect(s.all(".sb-st")).toHaveLength(2);
     expect(s.told("ready")).toHaveLength(1);
     // секция, что ждёт слова: пузырь с её текстом и словом «Да»
     s.click(s.$("#step3"));
     expect(s.$(".sb-pop")?.dataset.part).toBe("order-rule");
     expect(s.$(".sb-pop .sb-yes")?.textContent).toBe("Да");
-    // та же страница без данных в себе спрашивает службу — прежние страницы документов
-    const old = await site({ comments: true, marks: false }, DOC, {}, { frame: "sb-doc", parts: PARTS });
-    expect(old.base.calls).toContain("/_sb/parts");
-    expect(old.all(".sb-st")).toHaveLength(2);
   });
 
   // чьё: дизайн «Карточка на слово человека», слово пользователя 3 дек.

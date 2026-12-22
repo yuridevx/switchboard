@@ -4,24 +4,23 @@
 import { type FeedEvent, isRecord, notice, sessionHistory, sessionRewind, type TalkRecord } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { usePending } from "../common.tsx";
 import type { Event } from "../chat/fold.ts";
 import { reply, say, seated, text } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
-import { useFleet } from "../store/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
 import { placed, useTalk } from "./talk.ts";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
-const C = "docs@laptop";
+const C = "arch@laptop";
 let mock: Mock;
 /** запросы страницы флоту: имя и ввод — по порядку */
 let calls: Array<{ name: string; input: any; done?: true }>;
@@ -29,14 +28,7 @@ let calls: Array<{ name: string; input: any; done?: true }>;
 let stub: (name: string, input: any, real: () => Promise<any>) => Promise<any>;
 
 beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  // картина флота: машины на связи
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
-  usePending.setState({ items: {} });
-  localStorage.clear();
+  mock = await fleetUp("sample");
   calls = [];
   stub = (_name, _input, real) => real();
   const call = apiModule.api.call.bind(apiModule.api);
@@ -46,7 +38,7 @@ beforeEach(async () => {
     return stub(def.name, input, () => call(def, input, o)).finally(() => (asked.done = true));
   }) as never);
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 /** Запрос моку вне страницы: ответ приходит по часам теста. */
 const ask = async <T,>(p: Promise<T>): Promise<T> => (await vi.runAllTimersAsync(), p);
@@ -186,7 +178,7 @@ describe("лента страницы по местам записей", () => {
     await act(() => ask(apiModule.api.call(sessionRewind, { to: C, upto: (last as { uuid: string }).uuid })));
     const rows = result.current.view.rows;
     expect(rows.some((r) => r.key === last.key)).toBe(false);
-    expect(rows.at(-1)).toMatchObject({ k: "sys", text: expect.stringMatching(/^Откат к «Допиши раздел про выкладку/) });
+    expect(rows.at(-1)).toMatchObject({ k: "sys", text: expect.stringContaining(`Откат к «${(last as { text: string }).text.slice(0, 20)}`) });
     // всё, что было до выбранного сообщения, на месте — теми же строками
     expect(rows.slice(0, -1)).toEqual(before.slice(0, before.indexOf(last)));
     expect(asked("session.history")).toEqual([]);
@@ -201,79 +193,83 @@ describe("страница раньше", () => {
   const earlier = () => asked("session.history").filter((i) => i.before !== undefined).map((i) => i.before);
   /** запросы страницы раньше, которые ждут ответа: тест отпускает их сам */
   let held: Array<{ go(): void; fail(): void }>;
+  /** Страница истории в тесте — восемь записей вместо восьмидесяти: листать есть что, а рисовать мало. */
+  const PAGE = 8;
   const hold = () => {
     held = [];
-    stub = (name, input, real) => (name === "session.history" && input.before !== undefined
-      ? new Promise((ok, no) => held.push({ go: () => ok(real()), fail: () => no(new Error("ClickHouse не ответил")) }))
-      : real());
+    stub = (name, input, real) => {
+      if (name !== "session.history") return real();
+      const page = async () => { const r = await real(); return r.records.length > PAGE ? { ...r, records: r.records.slice(-PAGE), cut: true } : r; };
+      return input.before === undefined ? page() : new Promise((ok, no) => held.push({ go: () => ok(page()), fail: () => no(new Error("ClickHouse не ответил")) }));
+    };
   };
 
   // чьё: слово владельца 8 дек. — тикет «автоподгрузка истории»: «один запрос за раз, без повторов при дрожании прокрутки»
   it("один запрос за раз: пока страница раньше идёт, новые просьбы не уходят; пришла — встала перед лентой без повторов и дыр", async () => {
-    await grow(200);
+    await grow(20);
     hold();
     const { result } = renderHook(() => useTalk(C));
-    await waitFor(() => expect(places(result.current.events)).toEqual(range(121, 200)));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(13, 20)));
     expect(result.current).toMatchObject({ more: true, older: "idle" });
     act(() => { for (let i = 0; i < 5; i++) result.current.loadMore(); });
     expect(result.current.older).toBe("loading");
     act(() => result.current.loadMore());
-    expect(earlier()).toEqual([121]);
+    expect(earlier()).toEqual([13]);
     await act(() => ask(Promise.resolve(held[0].go())));
-    await waitFor(() => expect(places(result.current.events)).toEqual(range(41, 200)));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(5, 20)));
     expect(result.current).toMatchObject({ more: true, older: "idle" });
-    expect(earlier()).toEqual([121]);
+    expect(earlier()).toEqual([13]);
   });
 
   it("страница раньше не загрузилась: отказ словами, сам запрос не повторяется; повтор — по просьбе", async () => {
-    await grow(120);
+    await grow(12);
     hold();
     const { result } = renderHook(() => useTalk(C));
-    await waitFor(() => expect(places(result.current.events)).toEqual(range(41, 120)));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(5, 12)));
     act(() => result.current.loadMore());
     await act(async () => held[0].fail());
     await waitFor(() => expect(result.current.older).toEqual({ failed: "ClickHouse не ответил" }));
-    expect(places(result.current.events)).toEqual(range(41, 120));
-    expect(earlier()).toEqual([41]);
+    expect(places(result.current.events)).toEqual(range(5, 12));
+    expect(earlier()).toEqual([5]);
     act(() => result.current.loadMore());
     await act(() => ask(Promise.resolve(held[1].go())));
-    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 120)));
+    await waitFor(() => expect(places(result.current.events)).toEqual(range(1, 12)));
     expect(result.current).toMatchObject({ more: false, older: "idle" });
   });
 
   // лента у верха (в тесте окно выше содержимого): страницы идут сами, по одной, до начала разговора
   it("лента у верха читает страницы раньше сама, по одной, с индикатором; у начала разговора — метка, запросов больше нет", async () => {
-    await grow(200);
+    await grow(20);
     hold();
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
     talkAt(C);
-    await waitFor(() => expect(earlier()).toEqual([121]));
+    await waitFor(() => expect(earlier()).toEqual([13]));
     expect(document.querySelector('[data-edge="loading"]')?.textContent).toContain("загружаю раньше");
     // дрожание прокрутки, пока страница идёт: второй запрос не уходит
     for (let i = 0; i < 5; i++) fireEvent.scroll(document.querySelector(".feed")!);
-    expect(earlier()).toEqual([121]);
+    expect(earlier()).toEqual([13]);
     await act(async () => held[0].go());
-    await waitFor(() => expect(earlier()).toEqual([121, 41]));
+    await waitFor(() => expect(earlier()).toEqual([13, 5]));
     expect(held).toHaveLength(2);
     await act(async () => held[1].go());
     await waitFor(() => expect(document.querySelector('[data-edge="start"]')?.textContent).toBe("начало разговора"));
     for (let i = 0; i < 5; i++) fireEvent.scroll(document.querySelector(".feed")!);
-    expect(earlier()).toEqual([121, 41]);
+    expect(earlier()).toEqual([13, 5]);
     expect(screen.queryByText("Раньше")).toBeNull();
   });
 
   it("страница раньше не загрузилась: «не загрузилось · повторить» на краю ленты, прокрутка запрос не повторяет, кнопка — повторяет", async () => {
-    await grow(120);
+    await grow(12);
     hold();
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
     talkAt(C);
-    await waitFor(() => expect(earlier()).toEqual([41]));
+    await waitFor(() => expect(earlier()).toEqual([5]));
     await act(async () => held[0].fail());
     await waitFor(() => expect(document.querySelector('[data-edge="failed"]')?.textContent).toBe("не загрузилось · повторить"));
     for (let i = 0; i < 5; i++) fireEvent.scroll(document.querySelector(".feed")!);
-    expect(earlier()).toEqual([41]);
+    expect(earlier()).toEqual([5]);
     fireEvent.click(screen.getByText("повторить"));
-    expect(earlier()).toEqual([41, 41]);
+    expect(earlier()).toEqual([5, 5]);
     await act(async () => held[1].go());
     await waitFor(() => expect(document.querySelector('[data-edge="start"]')).toBeTruthy());
   });
@@ -302,22 +298,50 @@ describe("страница раньше", () => {
     vi.unstubAllGlobals();
   });
 
+  // чьё: находка снимков 22 дек. — вопрос уместился без прокрутки, потом под лентой выросла панель идущих работ, и кнопки ушли за край
+  it("лента открылась на вопросе, а окно стало ниже — конец вопроса с кнопками остаётся виден", async () => {
+    const watched: Array<{ on: Element[]; changed(): void }> = [];
+    vi.stubGlobal("ResizeObserver", class {
+      on: Element[] = [];
+      changed: () => void;
+      constructor(changed: () => void) { this.changed = changed; watched.push(this); }
+      observe(el: Element) { this.on.push(el); }
+      disconnect() {}
+    });
+    let height = 600;
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? height : 0; });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches(".feed") ? 500 : 0; });
+    // как у браузера: место не сменилось — события прокрутки нет
+    let top = 0;
+    vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(() => top);
+    vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation((v) => void (top = Math.max(0, Math.min(v, 500 - height))));
+    talkAt("audit@server");
+    // разговор пришёл — лента встала на вопрос
+    await screen.findByText(/Раздаю проверку трём субагентам/);
+    expect(document.querySelector("[data-ask][data-open]")).toBeTruthy();
+    const feed = document.querySelector<HTMLElement>(".feed")!;
+    height = 300;
+    act(() => watched.find((w) => w.on.includes(feed))!.changed());
+    expect(top).toBe(200);
+    vi.unstubAllGlobals();
+  });
+
   // чьё: находка совета 8 дек. — недочитанный разрыв прятал край ленты: отказ страницы раньше оставался без «повторить»
   it("разрыв после подписки не дочитан, страница раньше отказала: край ленты стоит над словами отказа и повторяет запрос", async () => {
-    await grow(120);
+    await grow(12);
     hold();
-    // машина ушла на 125, а записей 121…125 у неё и у истории нет: разрыв не дочитывается
+    // машина ушла на 17, а записей 13…17 у неё и у истории нет: разрыв не дочитывается
     const paged = stub;
-    stub = (name, input, real) => (name === "session.watch" && input.after === 120 ? Promise.resolve({ seq: 125, gap: true }) : paged(name, input, real));
+    stub = (name, input, real) => (name === "session.watch" && input.after === 12 ? Promise.resolve({ seq: 17, gap: true }) : paged(name, input, real));
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
     talkAt(C);
     expect(await screen.findByText(/История разговора отстала от машины/)).toBeTruthy();
-    await waitFor(() => expect(earlier()).toEqual([41]));
+    await waitFor(() => expect(earlier()).toEqual([5]));
     expect(document.querySelector('[data-edge="loading"]')).toBeTruthy();
     await act(async () => held[0].fail());
     await waitFor(() => expect(document.querySelector('[data-edge="failed"]')?.textContent).toBe("не загрузилось · повторить"));
     fireEvent.click(screen.getByText("повторить"));
-    expect(earlier()).toEqual([41, 41]);
+    expect(earlier()).toEqual([5, 5]);
     await act(async () => held[1].go());
     await waitFor(() => expect(document.querySelector("[data-edge]")).toBeNull());
     expect(screen.getByText(/История разговора отстала от машины/)).toBeTruthy();

@@ -26,7 +26,7 @@ export const Mode = z.enum(["all", "ask", "plan", "edits", "auto"]);
 export type Mode = z.infer<typeof Mode>;
 
 /** Документ сессии: у каждого ключа один хозяин. Ядро: name, cwd, model, effort, mode, fast, style, thinking, title, parent, project.
- *  accounts: key · profiles: pieces · docs: tags · memory: memory · points: backup · persist: persist. */
+ *  accounts: key · profiles: pieces · memory: memory, tags · points: backup · persist: persist. */
 export const Spec = z.object({
   name: Name,
   cwd: z.string().min(1),
@@ -50,9 +50,9 @@ export const Spec = z.object({
   project: z.string().optional(),
   /** кусочки профиля */
   pieces: z.array(z.string()).optional(),
-  /** теги проекта: по ним сессия получает от документов закреплённое, заметки и индекс */
+  /** теги проекта: по ним сессия получает из его памяти закреплённое и строки индекса */
   tags: z.array(z.string()).optional(),
-  /** сессия работает на памяти проекта — папке в git — вместо кусочков профиля и документов: память приходит ей сообщением, по тем же тегам */
+  /** сессия работает на памяти проекта — папке в git — вместо кусочков профиля: память приходит ей сообщением, по тем же тегам */
   memory: z.boolean().optional(),
   /** сохранять точки в архив */
   backup: z.boolean().optional(),
