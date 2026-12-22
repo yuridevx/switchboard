@@ -12,5 +12,8 @@ export function modelName(model: unknown): string {
 /** Часть машины словом. */
 export const MACHINE_PART_WORD: Record<z.infer<typeof MachinePart>, string> = { host: "Host", keeper: "Keeper", proxy: "Посредник" };
 
+/** Час дня в поясе машины: «14:05». */
+export const clock = (ms: number): string => new Date(ms).toTimeString().slice(0, 5);
+
 /** Час словом там, где пояса читателя нет: в журнале, уведомлении, тикете. Страница получает число и пишет час сама — в поясе человека. */
 export const utcWord = (ms: number): string => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;

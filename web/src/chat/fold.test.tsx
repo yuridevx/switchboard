@@ -1,6 +1,6 @@
 // Свёртка ленты из записей разговора: одна лента у любого харнеса (эталон 24), конец хода и отметки разговора записями,
 // смена модели и аккаунта по соседним ответам, слова харнеса о ходе работы, фоновые работы. Источник свойства — над каждым тестом.
-import type { Live, TalkRecord } from "@sb/protocol";
+import { isRecord, type Live, type TalkRecord, transcript } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -223,6 +223,20 @@ describe("смена модели на другой харнес", () => {
     expect(v.rows.slice(3)).toMatchObject([{ k: "reply", key: "5:0", parts: [{ text: "Шапка готова." }] }, { k: "me", key: "6:0", text: "И подвал" }, { k: "reply", parts: [{ text: "Берусь." }] }, { k: "res" }]);
     const cleared = feed(...talk, ask, reply([text("Полов")], T), { kind: "mark", what: "clear", at: T }, say("Заново", T), reply([text("Слушаю")], T), done(T, 900));
     expect(kinds(cleared.rows)).toEqual(["sys", "me", "reply", "res"]);
+  });
+
+  // чьё: договор — признак сути один у ленты и у вида для новой модели; случай — слово code-front 22 дек.
+  it("стык с видом для новой модели: в ход сути вошло чужое сообщение — в ленте обычный ответ, а вид берёт прежнюю сводку либо разговор с начала", () => {
+    const mixed = [ask, say("И подвал", T), reply([text("Берусь за подвал.")], T), done(T, 900)];
+    const both = (...events: Ev[]) => { const all = seated(events, "site@laptop").filter(isRecord); return { rows: fold(all).rows, view: transcript(all) }; };
+    const pure = both(...talk, ask, reply([text("СУТЬ")], T), done(T, 900));
+    expect([pure.rows.at(-1), pure.view.gist]).toMatchObject([{ k: "sum", text: "СУТЬ" }, true]);
+    expect(pure.view.text).toContain("СУТЬ");
+    for (const [name, before, has] of [["с начала", talk, "Почини шапку"], ["со сжатия", [...talk, { kind: "mark", what: "compact", text: "СВОДКА", at: T } as Ev], "СВОДКА"], ["с прежней сути", [...talk, ask, reply([text("РАНЬШЕ")], T), done(T, 900)], "РАНЬШЕ"]] as const) {
+      const { rows, view } = both(...before, ...mixed);
+      expect([name, kinds(rows.slice(-3))]).toEqual([name, ["me", "reply", "res"]]);
+      expect([name, view.gist, view.text.includes(has), view.text.includes("Берусь за подвал.")]).toEqual([name, name === "с прежней сути", true, true]);
+    }
   });
 
   it("в фокусе строка сути стоит после итога хода, а не над ним", () => {

@@ -9,7 +9,7 @@
 // работника; событие тикета с держателем — держателя: и сессию проекта вне ролей — по документу её строки картины флота, без нового на
 // досках; «разбуди меня» в срок есть у любой сессии проекта. Тикет сам никого не будит. Такт идёт без модели и тих без повода: повод —
 // новое на досках, ждущее событие либо свободный работник держит тикет, который ничего не ждёт.
-import { CALL_MS, checkLink, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, sessionName, type SessionRow, WORKSHOP } from "@sb/protocol";
+import { CALL_MS, checkLink, latestModels, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, openSpec, Refusal, type RoleDef, roleOf, roleSessions, say, sessionName, type SessionRow, WORKSHOP } from "@sb/protocol";
 import type { Env, Outside } from "../../env.ts";
 import { ask } from "../../machine.ts";
 import type { Op } from "../../records.ts";
@@ -36,7 +36,7 @@ export async function exact(sh: Shop, r: Pick<RoleDef, "key" | "model">): Promis
     list = await (sh.models.get(r.key) ?? sh.models.set(r.key, CATALOG(sh.env, sh.w, sh.fleet, r.key)).get(r.key)!);
   } catch (e) {
     // любой сбой каталога — отказ словом или обрыв ответа провайдера: побудка, которая уже взяла строки работника, из-за него не теряется
-    return { why: `каталог ${r.key} не ответил — ${(e as Refusal).why ?? (e as Error).message}` };
+    return { why: `каталог ${r.key} не ответил — ${say(e)}` };
   }
   // имя модели без чисел версии называют целиком: оно выигрывает у слов
   const named = list.filter((m) => m.id === r.model);

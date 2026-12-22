@@ -19,11 +19,11 @@ const ENTRIES: Record<string, string> = { [AGY_ENTRY]: AGY, [CODEX_ENTRY]: CODEX
 export type Caller = { id: SecretId; session?: ProxySession; run?: Run };
 export type Door = { listen(port: number): Promise<number>; stop(ms: number): Promise<void> };
 
-/** Статус отказа двери: временный отказ программа модели повторяет сама, остальные — нет. Статуса 401 у двери нет: по нему программа
- *  модели начинает свой вход на сервере инструментов. */
 /** Проверка связи программы claude: при каждом старте процесса она шлёт её на адрес модели без секрета и без номера сессии. */
 const HELLO = "/api/hello";
 
+/** Статус отказа двери: временный отказ программа модели повторяет сама, остальные — нет. Статуса 401 у двери нет: по нему программа
+ *  модели начинает свой вход на сервере инструментов. */
 const STATUS: Record<string, number> = { not_ready: 503, stopping: 503, idle: 504, upstream: 502, bad_key: 502 };
 
 /** Что предъявлено у двери: программа модели шлёт слово своего ключа в Authorization или в x-api-key. */

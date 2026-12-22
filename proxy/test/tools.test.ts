@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AGY_ENTRY, proxyChanged, proxySecret } from "@sb/protocol";
-import { IDLE_MS } from "../src/tools.ts";
+import { IDLE_MS } from "../src/upstream.ts";
 import { PASS, T0, until } from "../stand/index.ts";
 import { A, answer, frames, live, mcp, model, rung, seen } from "./kit.ts";
 

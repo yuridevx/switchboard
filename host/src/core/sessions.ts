@@ -1,6 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель — здесь.
-import { changedKind, fleetList, GIST, GIST_ASK, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenCheck, type OpenSource, within } from "@sb/protocol";
-import { randomUUID } from "node:crypto";
+import { changedKind, fleetList, GIST, GIST_ASK, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, say, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenCheck, type OpenSource, visible, within } from "@sb/protocol";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
 import type { Cut, Restored } from "./engine/engine.ts";
@@ -63,9 +62,9 @@ export function coreModule(k: Kernel): CoreModule {
     return (sessions.find((x) => x.callsign === parent) as SessionRow | undefined)?.spec;
   }
 
-  /** Документ, который берёт копия: без имени, родителя и заголовка — они остаются у источника — и без отметки «с человеком»:
-   *  новой сессии человек ещё не писал. */
-  const copied = ({ name: _name, parent: _parent, title: _title, human: _human, ...same }: Spec) => same;
+  /** Документ, который берёт копия: без имени, родителя и заголовка — они остаются у источника, — без отметки «с человеком»: новой
+   *  сессии человек ещё не писал, — и без непрерывного режима: его срок дан источнику. */
+  const copied = ({ name: _name, parent: _parent, title: _title, human: _human, persist: _persist, ...same }: Spec) => same;
 
   /** Запросы, которые правят одну сессию (документ, откат), идут по одному: следующий начинается, когда прежний ответил. */
   const lines = new Map<string, Promise<unknown>>();
@@ -89,62 +88,65 @@ export function coreModule(k: Kernel): CoreModule {
       return self.requests!["session.update"]!({ to: s.callsign, patch: op.patch, ...(op.prior ? { prior: op.prior } : {}) }, ctx);
     })
       // перезапуск, который просили вместе с переводом: перевод на другой харнес уже дал новый процесс, смена на лету — нет
-      .finally(() => {
-        // ход о сути придержал ввод: сменилась модель или нет, ждавшие сообщения идут той, что осталась
-        if (op.prior === "gist") s.pause(false);
-      })
       .finally(() => void (op.restart && s.harness === was && k.sessions.get(s.callsign) === s && s.later({ op: "restart", ...op.restart })))
       .catch((e: unknown) => {
-        const why = `${op.patch?.key ? `перевод на ${op.patch.key}` : `смена модели на ${op.patch?.model}`} не состоялась после хода — ${(e as Refusal).why ?? (e as Error).message}`;
-        k.log.error("harness_move", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why: `${s.callsign}: ${why}` });
+        const why = `${op.patch?.key ? `перевод на ${op.patch.key}` : `смена модели на ${op.patch?.model}`} не состоялась после хода — ${say(e)}`;
+        // процесс не встал — причину уже сказала сама сессия, когда вернулась на прежнее
+        if ((e as Refusal).word !== "open_failed") k.log.error("harness_move", { callsign: s.callsign, word: (e as Refusal).word ?? "module_failed", why: `${s.callsign}: ${why}` });
         // просившей сессии ответ уже ушёл — «позже»: отказа она иначе не узнает
         if (kindOf(ctx.from) === "session") quiet(k.call(notice, { to: ctx.from, kind: "news", text: `${s.callsign}: ${why}` }, { from: s.callsign }).catch((no: unknown) => k.log.warn("news", { callsign: s.callsign, to: ctx.from, why: (no as Error).message })));
       }));
   };
 
-  /** Номер сообщения харнеса, которым кончается память копии «до записи upto»: запись после неё — входящее, память берётся до него.
-   *  Его номер у флота и у харнеса один; память кончается сообщением харнеса перед ним. */
-  async function keptUpto(src: Session, upto: number): Promise<string> {
+  /** Место в памяти харнеса, которым кончается копия «до записи upto»: запись после неё — входящее, память берётся до него. Его номер у флота
+   *  и у харнеса один. undefined — своей памяти до этого места нет: сообщение брал другой харнес или перед ним в памяти пусто. */
+  async function keptUpto(src: Session, upto: number): Promise<string | undefined> {
     const next = src.rec.talk ? k.talk.at(src.rec.talk, upto + 1) : undefined;
     if (next?.kind !== "in" || !next.id) throw new Refusal("bad_input", `${src.callsign}: копия до записи ${upto} — следующая за ней запись должна быть входящим: разговор режется по началу хода`);
-    const { kept } = await within(sdk(src.facade(self), "rewindPoint", next.id) as Promise<Cut>, REWIND_MS, () => new Refusal("sdk_error", `${src.callsign}: харнес не отдал разговор за ${REWIND_MS / 1000} с`), k.clock);
-    if (!kept) throw new Refusal("not_found", `${src.callsign}: в памяти харнеса перед сообщением записи ${upto + 1} пусто`);
-    return kept;
+    // с этим сообщением модель взяла вид: то, что в нём пересказано, до него в её памяти не стоит
+    if (src.rec.view?.msg === next.id) return undefined;
+    return (await cutAt(src, next.id)).kept;
   }
 
-  /** Открыть разговор с прошлым. Источник — сессия этой машины, точка не названа: копия своей памятью харнеса. Иначе прошлое берёт поставщик —
-   *  модуль, который держит память харнеса снимками: он кладёт её на место и открывает сессию. Запасного способа нет: памяти нет — отказ словом. */
+  /** Место сообщения в памяти харнеса. Харнес его не знает, а в разговоре флота с него начат ход — его брал другой харнес: в памяти нынешнего
+   *  места нет, что уйдёт — по записям разговора. */
+  async function cutAt(s: Session, id: string | undefined): Promise<Cut> {
+    try {
+      return await within(sdk(s.facade(self), "rewindPoint", id) as Promise<Cut>, REWIND_MS, () => new Refusal("sdk_error", `${s.callsign}: rewindPoint — харнес не ответил за ${REWIND_MS / 1000} с`), k.clock);
+    } catch (e) {
+      const talk = s.rec.talk, at = id && talk && (e as Refusal).word === "not_found" ? s.place(id) : undefined;
+      if (!talk || !at) throw e;
+      const before = k.talk.at(talk, at - 1), after = visible(k.talk.after(talk, at - 1) ?? []).filter((r) => r.kind === "in"), first = after[0];
+      // сообщение, пришедшее посреди хода, местом не бывает
+      if (!first || (before && before.kind !== "end" && before.kind !== "mark")) throw e;
+      return { gone: after.length, text: first.text };
+    }
+  }
+
+  /** Открыть разговор с прошлым. Источник — сессия этой машины, точка не названа: копия. Её память — копия памяти харнеса источника, когда харнес
+   *  тот же и до места копии она полна; иначе копия начинает свой разговор харнеса, и прошлое даёт ей запуск видом. Прошлое из точки берёт
+   *  поставщик — модуль, который держит память харнеса снимками: он кладёт её на место и открывает сессию. Памяти нет — отказ словом. */
   async function openFrom(ask: OpenSource, spec: Partial<Spec>, o: { dry?: boolean; mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> }, ctx: Ctx): Promise<{ callsign: string } | { check: OpenCheck }> {
     if (!ask.session && !ask.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
     const src = ask.session ? k.sessions.get(ask.session) : [...k.sessions.values()].find((x) => x.rec.talk === ask.talk);
-    // место в разговоре источника, до которого взята копия: без названного — его последняя запись. Лента копии читает прошлое из разговора
-    // источника до этого места. У разговора без счёта записей места нет: лента читает его весь
-    const last = (): number | undefined => src?.rec.seq;
-    // другой харнес памяти прежнего не читает: сессия начинает свой разговор, прошлое идёт вложением в первый ход
-    if (src && !ask.point && !ask.move && k.engine({ ...src.rec.spec, ...spec }).harness !== src.harness) {
-      if (o.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
-      // прошлое вложением читается из истории флота: место берётся до чтения, история режется по нему же
-      const taken = ask.upto ?? last();
-      const { text } = await k.past(src.rec.talk, { cwd: spec.cwd === undefined ? src.rec.cwd : k.folder(spec.cwd), ...(taken !== undefined ? { upto: taken } : {}) });
-      const other = await k.open({ ...copied(src.rec.spec), ...spec, name: spec.name ?? src.rec.spec.name }, {
-        by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}), ...(text ? { history: text } : {}),
-        opened: { way: "history", was: src.harness, ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(taken !== undefined ? { upto: taken } : {}) },
-      });
-      return { callsign: other.callsign };
-    }
     if (src && !ask.point) {
       if (ask.move) throw new Refusal("bad_input", `${src.callsign} уже на этой машине: перенос — на другую машину`);
       if (o.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
+      const { rec } = src, doc = { ...copied(rec.spec), ...spec, name: spec.name ?? rec.spec.name };
       // источник посреди хода: разговор режется по границе хода — копия берётся до входящего, которым ход начат. Память харнеса тогда
       // кончается названным сообщением, и отметка называет то же место: что источник допишет, пока копия открывается, в неё не попадает
-      const since = src.rec.turn?.since, begun = ask.upto === undefined && since !== undefined && src.rec.talk ? k.talk.at(src.rec.talk, since) : undefined;
+      const since = rec.turn?.since, begun = ask.upto === undefined && since !== undefined && rec.talk ? k.talk.at(rec.talk, since) : undefined;
       const cut = ask.upto ?? (begun?.kind === "in" && begun.id ? since! - 1 : undefined);
-      const upto = cut === undefined ? undefined : await keptUpto(src, cut);
-      const copy = await k.open({ ...copied(src.rec.spec), ...spec, name: spec.name ?? src.rec.spec.name }, {
+      // вид, который источник ещё не взял, в его памяти не стоит
+      const same = k.engine(doc).harness === src.harness && !(rec.view && rec.view.msg === undefined);
+      const kept = same && cut !== undefined ? await keptUpto(src, cut) : undefined;
+      const own = same && (cut === undefined || kept !== undefined);
+      const copy = await k.open(doc, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}),
-        memory: { id: src.rec.sessionId, copy: true, ...(upto ? { upto } : {}) },
-        // источник свободен — память берётся вся: её копирует запуск процесса, и место читается перед самым запуском
-        opened: { way: "own", ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(cut !== undefined ? { upto: cut } : { at: last }) },
+        ...(own ? { memory: { id: rec.sessionId, copy: true, ...(kept ? { upto: kept } : {}) } } : {}),
+        // место копии в разговоре источника; не названо — его последняя запись: её читают перед самым запуском, который и копирует память.
+        // У разговора без счёта записей места нет: лента читает его весь
+        opened: { way: own ? "own" : "history", ...(k.engine(doc).harness === src.harness ? {} : { was: src.harness }), ...(rec.talk ? { from: rec.talk } : {}), ...(cut !== undefined ? { upto: cut } : { at: () => rec.seq }) },
       });
       return { callsign: copy.callsign };
     }
@@ -162,68 +164,64 @@ export function coreModule(k: Kernel): CoreModule {
     const dropped = Object.keys(given).filter((key) => (given as Record<string, unknown>)[key] === null);
     const patch = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== null)) as SpecPatch;
     const keys = [...Object.keys(patch).filter((key) => (patch as Record<string, unknown>)[key] !== undefined), ...dropped];
-    const { window } = await k.checkSpec(patch, s, dropped);
+    await k.checkSpec(patch, s, dropped);
     const cwd = patch.cwd === undefined ? s.rec.cwd : k.folder(patch.cwd);
-    // провайдер другого харнеса — перевод разговора: прежний харнес снимается, новый начинает свой разговор с историей вложением.
-    // Перевод ждёт конца хода и фоновых работ, как перезапуск: до него документ прежний — вызовы идут прежнему провайдеру. Ожидание — отложенная операция
+    // провайдер другого харнеса — смена: прежний харнес снимается, разговор продолжает новый.
+    // Она ждёт конца хода и фоновых работ, как перезапуск: до неё документ прежний — вызовы идут прежнему провайдеру. Ожидание — отложенная операция
     // в записи сессии: она переживает подмену Host и сработает, когда сессия освободится
     // харнес — тот, что ведёт сессию сейчас: у живого процесса прежней сборки он не тот, что называет ключ документа
-    const moving = patch.key !== undefined && patch.key !== s.rec.spec.key && k.engine({ ...s.rec.spec, ...patch }).harness !== s.harness;
-    const wait = (asked = prior) => (s.later({ op: "move", by: ctx.from, patch: given, keys, ...(ctx.trace ? { trace: ctx.trace } : {}), ...(asked ? { prior: asked } : {}) }), { now: [], later: keys });
+    const moving = s.moves(patch);
+    const wait = (asked = prior) => (s.later({ op: "move", by: ctx.from, patch: given, ...(ctx.trace ? { trace: ctx.trace } : {}), ...(asked ? { prior: asked } : {}) }), { now: [], later: keys });
     if (moving && !s.free) return wait();
-    const before = { spec: s.rec.spec, cwd: s.rec.cwd, sessionId: s.rec.sessionId, fork: s.rec.fork, upto: s.rec.upto, old: s.rec.old };
+    // другой выбор вместо ждавшей смены: прежняя модель — она и снимает её
+    if (!moving && (patch.key !== undefined || patch.model !== undefined)) s.unmove();
+    const before = s.memo();
     // снятые ключи уходят из документа; без родителя итоги ходов и вести ему больше не идут: их шлют по этому ключу.
     const next = Object.fromEntries(Object.entries({ ...before.spec, ...patch }).filter(([key]) => !dropped.includes(key))) as Spec;
-    // историю запрос берёт вне очереди сессии; разговор больше окна новой модели — отказ до всякой записи: окно назвала проверка документа
-    const moved = moving ? { was: s.harness, ...(await k.past(s.rec.talk, { cwd })) } : undefined;
-    /** номер вложения с историей: перевод не состоялся — оно снимается */
-    const history = randomUUID();
-    if (moved && window && moved.context > window) throw new Refusal("too_long", `${to}: разговор — ${Math.round(moved.context / 1000)} К токенов, окно модели ${next.model} — ${Math.round(window / 1000)} К: сожмите разговор или выберите модель с окном больше`);
     // последним своим ходом прежняя модель пишет суть того, что новая дословно не получит; смена — после него. Просят её один раз: ход прерван,
     // кончился сбоем или лимитом — смена идёт без сути. Процесса нет — просить некого
-    if (moved?.untold && !prior && s.state === "idle" && (await s.brief(`<fleet kind="${GIST}">\n${GIST_ASK}\n</fleet>`))) {
-      ctx.log.info("update_gist", { callsign: to, keys, why: `${to}: прежняя модель пишет суть разговора, смена — после неё` });
-      return wait("gist");
+    if (moving && !prior && s.state === "idle" && s.untold(next)) {
+      if (await s.brief(`<fleet kind="${GIST}">\n${GIST_ASK}\n</fleet>`)) {
+        ctx.log.info("update_gist", { callsign: to, keys, why: `${to}: прежняя модель пишет суть разговора, смена — после неё` });
+        return wait("gist");
+      }
+      // просьба хода не начала, а пока её ждали, мог начаться другой
+      if (!s.free) return wait("gist");
     }
+    // пришедшее с этого места берёт новая модель; отпускает ввод конец правки либо, когда просят суть, — конец смены
+    if (moving) s.pause("move", true);
     const alive = live(view);
     // процесс поднимается: что он успел взять из документа, неизвестно — правка вступит в силу после хода, если набор запуска не совпадёт
     const rising = s.state === "starting";
-    const put = () => {
-      s.rec.spec = next;
-      s.rec.cwd = cwd;
-    };
-    // перевод: новый документ, новый номер разговора харнеса и история ложатся в строку сессии одной записью — и только потом прежний
-    // процесс снимается. Прежний харнес на новом документе не поднимется, новый на старом разговоре — тоже
-    const launched = moved
-      ? quiet(s.renew(ctx.from, () => {
-          s.turnTo(randomUUID());
-          put();
-          if (moved.text) s.remember(moved.text, history);
-        }, "spawn"))
-      : undefined;
+    // смена харнеса: новый документ, номер разговора харнеса и место его памяти ложатся в строку сессии одной записью — и только потом
+    // прежний процесс снимается. Прежний харнес на новом документе не поднимется, новый на старом разговоре — тоже
+    const launched = moving ? quiet(s.renew(ctx.from, () => s.handOver(next, cwd, ctx.from))) : undefined;
     // имя, данное человеком, живёт только в документе сессии (spec.title) и в разговор харнеса не пишется: снятое имя (title: null)
     // уходит из документа, и заголовок снова даёт харнес — прежнему имени вернуться неоткуда. Строка в картину уйдёт после согласия хозяев
-    if (!moved) s.edit(put, false);
+    if (!moving) s.edit(() => Object.assign(s.rec, { spec: next, cwd }), false);
     // что вступит в силу только с новым процессом
     const later = new Set<string>();
     try {
-      for (const m of k.mods) {
-        if (!m.applied || m === self) continue;
-        // хозяин ключа отвечает, какие ключи ждут нового процесса
-        for (const key of (await m.applied(s.facade(m), keys)) ?? []) later.add(key);
-      }
+      // хозяин ключа отвечает, какие ключи ждут нового процесса. Хозяин пары «провайдер · модель» — последним, после согласия остальных и снимка
+      // посредника: он даёт команду живому процессу, и после неё отказать некому
+      const applied = async (m: Module) => {
+        for (const key of (await m.applied!(s.facade(m), keys)) ?? []) later.add(key);
+      };
+      const owners = k.mods.filter((m) => m.applied && m !== self);
+      for (const m of owners) if (!m.proxied) await applied(m);
       // проект — в строке сессии у посредника (подключение проекта к аккаунтам): правка не закончена, пока он не применил снимок
       if (keys.includes("project") && s.state !== "stopped" && s.state !== "failed") await k.snapshot();
+      for (const m of owners) if (m.proxied) await applied(m);
     } catch (e) {
-      // хозяин ключа отказал применить правку: документ возвращает ядро — одной записью, одним правилом для любого хозяина; своё хозяин
-      // вернул сам. Перевод не состоялся — прежние документ, номер разговора и история; прежний харнес поднимается снова на своём разговоре
-      // посредник мог принять снимок с отказанной правкой: за откатом уходит снимок с прежним документом
-      const back = () => (Object.assign(s.rec, before), void quiet(k.snapshot()), void (moved && quiet(s.unsay(history))));
-      if (moved) await s.renew(ctx.from, back).catch(() => {});
+      // хозяин ключа отказал применить правку: запись возвращает ядро — разом, одним правилом для любого хозяина; своё хозяин вернул сам.
+      // Смена харнеса не состоялась — прежний поднимается на своей памяти. Посредник мог принять снимок с отказанной правкой: за откатом уходит
+      // снимок с прежним документом
+      const back = () => (Object.assign(s.rec, before), void quiet(k.snapshot()));
+      if (moving) await s.renew(ctx.from, back, true).catch(() => {});
       else s.edit(back);
       // разговор живой сессии не входит в окно новой модели (отказ хозяина пары): сначала сжатие прежней моделью, правка — после него.
       // Документ до тех пор прежний. Идёт ход — правка ждёт его конца и приходит сюда снова, к свободной сессии; сжатие просят один раз
-      if (!moved && alive && !prior && e instanceof Refusal && e.word === "too_long") {
+      if (!moving && alive && !prior && e instanceof Refusal && e.word === "too_long") {
         if (midTurn(s)) return wait();
         await s.act("compact", ["now"]).catch((no: unknown) => { throw new Refusal("too_long", `${e.why}; сжать разговор не вышло — ${(no as Refusal).why ?? (no as Error).message}`); });
         if (!(await s.began())) throw new Refusal("too_long", `${e.why}; сжатие разговора не началось`);
@@ -236,7 +234,7 @@ export function coreModule(k: Kernel): CoreModule {
     // снятый уровень усилия (effort: null) живой процесс тоже получает: движок возвращает уровень модели по умолчанию, а не держит прежний
     const unset = dropped.includes("effort") && before.spec.effort !== undefined;
     const tuned = [...(Object.keys(FLAGS) as Array<keyof typeof FLAGS>), "mode" as const].filter((key) => patch[key] !== undefined || (key === "effort" && unset));
-    if (tuned.length && (alive || rising) && !moved) {
+    if (tuned.length && (alive || rising) && !moving) {
       const applied = rising ? false : await s.tune(Object.fromEntries(tuned.map((key) => [key, patch[key] ?? null]))).catch((e: unknown) => {
         // харнес отказал настройке: её ключи в документе — прежние, остальная правка принята
         s.edit(() => (s.rec.spec = { ...s.rec.spec, ...Object.fromEntries(tuned.map((key) => [key, before.spec[key]])) }));
@@ -245,18 +243,15 @@ export function coreModule(k: Kernel): CoreModule {
       });
       if (!applied) for (const key of tuned) later.add(key);
     }
-    if (!moved && (alive || rising)) {
+    if (!moving && (alive || rising)) {
       if (patch.cwd !== undefined) later.add("cwd");
       // снятый стиль живой процесс держит до конца: стиль по умолчанию встанет с новым процессом
       if (dropped.includes("style") && before.spec.style) later.add("style");
       // перезапуска правка не ставит: ключи ждут нового процесса в записи сессии — подмену Host запись переживает
       if (later.size) s.await([...later]);
     } else later.clear();
-    if (moved) {
-      // разговор флота тот же: в нём отметка «открыт историей»
-      s.record({ kind: "mark", what: "open", way: "history", harness: s.harness, was: moved.was, by: ctx.from, ...(moved.gist || !moved.of ? {} : { carried: { records: moved.records, of: moved.of } }) });
-      await launched;
-    }
+    // новый харнес не встал — сессия уже продолжает на прежнем: просивший получает причину
+    await launched?.catch((e: Error) => { throw new Refusal("open_failed", e.message); });
     s.sync();
     // dropped — снятые ключи: по строке журнала история флота знает, стоит ли ключ (отметку «с человеком» читает мера мастерской)
     ctx.log.info("update", { callsign: to, keys, ...(dropped.length ? { dropped } : {}) });
@@ -273,11 +268,13 @@ export function coreModule(k: Kernel): CoreModule {
       const step = <T>(name: string, asked: Promise<unknown>) =>
         within(harness(to, name, asked) as Promise<T>, REWIND_MS, () => new Refusal("sdk_error", `${to}: ${name} — харнес не ответил за ${REWIND_MS / 1000} с`), k.clock);
       // место отката и возврат файлов готовит движок: форму памяти харнеса знает он
-      const cut = await step<Cut>("rewindPoint", api.sdk("rewindPoint", upto)).catch((e: unknown) => {
+      const cut = await cutAt(s, upto).catch((e: unknown) => {
         throw e instanceof Refusal ? new Refusal(e.word, `session.rewind ${to}: ${e.why}`) : e;
       });
       const text = humanText(cut.text);
       const { gone, kept } = cut;
+      // с этим сообщением модель взяла вид, а места его в разговоре машина уже не знает: что было до него, не вернуть, и очистка вместо отката стёрла бы всё
+      if (upto && !kept && s.rec.view && s.place(upto) === undefined) throw new Refusal("no_history", `session.rewind ${to}: записи этого сообщения на машине уже нет — вернуть разговор до него нельзя`);
       // харнес, который файлов не возвращает вовсе, отвечает тем же, что и сообщение без снимка: причина — о файлах, разговор откатывается
       const back = (dryRun: boolean) => step<Restored>("restoreFiles", s.act("restoreFiles", [upto, dryRun]).catch((e: unknown) => {
         if (e instanceof Refusal && e.word === "not_supported") return { no: e.why };
@@ -291,27 +288,28 @@ export function coreModule(k: Kernel): CoreModule {
       const out = { gone, ...(text ? { text } : {}), ...(probe && "no" in probe ? { nofiles: probe.no } : {}), ...(changed ? { files: changed.files.map((f) => tildePath(f)), plus: changed.plus, minus: changed.minus } : {}) };
       if (dry) return out;
       const cutTalk = async () => {
-        if (!kept) {
-          // очистка и откат к первому сообщению: разговор начинается заново действием движка — событие сброса придёт от харнеса
+        // перед первым сообщением разговора ничего нет: откат к нему — та же очистка
+        if (!upto || (!kept && (s.place(upto) ?? 1) === 1)) {
+          // разговор начинается заново действием движка — событие сброса придёт от харнеса
           await step("clear", s.act("clear", []));
           rewound(s, ctx.from, "Разговор очищен: начат заново.");
           return out;
         }
         try {
-          await s.rewind(kept, ctx.from);
+          await s.rewind(kept, upto, ctx.from);
         } catch (e) {
           throw new Refusal("open_failed", `session.rewind ${to}: ${(e as Error).message}`);
         }
         const words = `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${changed ? ` · файлы возвращены: ${changed.files.length}` : ""}`;
         // след отката — отметка в разговоре: записи после неё история и лента больше не показывают
-        s.rewound(upto!, ctx.from, words);
+        s.rewound(upto, ctx.from, words);
         rewound(s, ctx.from, `Разговор откачен${text ? ` к сообщению «${text.slice(0, 60)}»` : " к полученной задаче"}: ушло ходов — ${gone}${changed ? ", файлы возвращены" : ""}.`);
         k.log.info("rewind", { callsign: to, gone, files: !!changed });
         return out;
       };
       // прерывание хода и возврат файлов идут живым процессом вне очереди сессии: на это время новый ввод процессу не отдаётся —
       // пришедшее сообщение начало бы ход поверх возврата. Сам откат — одно событие очереди с готовыми данными
-      s.pause(true);
+      s.pause("rewind", true);
       try {
         if (!(await s.halt())) throw new Refusal("busy", `session.rewind ${to}: ход не прервался за ${REWIND_MS / 1000} с — откат не начат`);
         if (changed) {
@@ -320,7 +318,7 @@ export function coreModule(k: Kernel): CoreModule {
         }
         return await cutTalk();
       } finally {
-        s.pause(false);
+        s.pause("rewind", false);
       }
 
   }
@@ -339,7 +337,7 @@ export function coreModule(k: Kernel): CoreModule {
       // сессия создана, а что-то после этого не вышло (запуск, доставка задачи): ответ несёт позывной и причину —
       // сессия есть и поднимается сама, повтор открытия дал бы name_taken
       let failed: string | undefined;
-      const fell = (what: string, e: unknown) => void (failed ??= `${what}: ${(e as Refusal).why ?? (e as Error).message}`);
+      const fell = (what: string, e: unknown) => void (failed ??= `${what}: ${say(e)}`);
       let opened: { callsign: string } | { check: OpenCheck };
       try {
         opened = source
@@ -359,7 +357,10 @@ export function coreModule(k: Kernel): CoreModule {
     },
 
     "session.update"(input: { to: string; patch: SpecEdit }, ctx) {
-      return inLine(input.to, () => update(input, ctx));
+      const s = session(input.to);
+      return inLine(input.to, () => update(input, ctx).finally(() => {
+        if (s.rec.after?.prior !== "gist") s.pause("move", false);
+      }));
     },
 
     async "session.stop"({ to }: { to: string }) {

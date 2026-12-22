@@ -117,7 +117,7 @@ function usual(w: Work) {
 
 function incoming(w: Work, r: Rec<"in">) {
   // входящее субагента — его задача: она видна в карточке вызова
-  if (r.under) return;
+  if (r.under) return void (writing(w) && w.gist!.turn.push(r));
   w.v.hint = "";
   if (r.tag?.kind === GIST) return void (w.gist = { turn: [r] });
   usual(w);
@@ -207,6 +207,7 @@ function ended(w: Work, r: Rec<"end">) {
     // сути нет, если ход прерван, кончился ошибкой или ничего не сказал: сколько перенесено, скажет отметка смены
     const text = gistOf([...w.gist!.turn, r]);
     if (text) w.gist!.row = push(w, { k: "sum", icon: "arrow-left-right", stats: "суть разговора", text }) as Extract<Row, { k: "sum" }>;
+    else if (r.stop === "done") usual(w);
     else w.gist = undefined;
   } else if (r.stop === "done") {
     const steps = w.steps ? `${w.steps} ${plural(w.steps, "шаг", "шага", "шагов")}` : "";

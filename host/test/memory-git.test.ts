@@ -456,6 +456,47 @@ describe("новый процесс прежнего разговора: пам�
     expect(heads(await said("и ещё"))).toEqual([undefined]);
   });
 
+  // чьё: договор смены, «Память проекта» — вернувшийся на свою память получает разницу от того, что давали ему, а не ушедшему
+  it("сменили харнес и вернулись: новому — целиком, вернувшемуся — только правки, пришедшие без него", async () => {
+    await begun();
+    const to = async (patch: Record<string, string>) => {
+      expect((await st!.request("session.update", { to: CS, patch }, PULT)).ok).toBe(true);
+      await until(() => session().state === "idle", "смена");
+    };
+    await to(GEMINI);
+    await until(() => told("start").length === 2, "память целиком у agy");
+    push({ "site/memory/new.md": record("new", ["ui"], "новое") });
+    changed();
+    await until(() => told("changed").length === 1, "правка у agy");
+    await tell("дальше");
+    const agy = st!.agy(CS);
+    await until(() => agy.prompts.length === 1, "ход agy");
+    expect(JSON.stringify(agy.prompts[0]!.prompt)).toContain(FULL);
+    agy.say("да");
+    agy.end();
+    await until(() => session().state === "idle", "ход agy кончен");
+    await to(CLAUDE);
+    await until(() => told("changed").length === 2, "разница вернувшемуся");
+    const content = await said("ещё");
+    expect(heads(content).filter((h) => h === FULL || h === NEWS)).toEqual([NEWS]);
+    expect(JSON.stringify(content)).toContain("site/memory/new.md");
+  });
+
+  // чьё: договор смены, «Память проекта» — «пишешь/читаешь» меняется со сменой модели
+  it("модель сменили на ходу, право писать память у новой другое: сессия узнаёт строкой, целиком память не приходит", async () => {
+    await fleet();
+    const small = "claude-haiku-4-5";
+    st!.services.handlers["keys.models"] = () => ({ models: [{ id: FABLE, window: 1_000_000 }, { id: small, window: 1_000_000 }] });
+    await open(CLAUDE);
+    await said("привет");
+    await st!.turn(CS);
+    expect((await st!.request("session.update", { to: CS, patch: { model: small } }, PULT)).ok).toBe(true);
+    const news = async () => (await said("ещё")).filter((c) => c.text.startsWith("<fleet kind=\"memory\">")).map((c) => c.text);
+    await st!.settle(CS);
+    const [line, ...rest] = await news();
+    expect([rest, line!.split("\n")[1], line!.includes("Записывать в неё на твоей модели нельзя"), line!.length < 1000]).toEqual([[], NEWS, true, true]);
+  });
+
   it("процесс вышел раньше первого хода: память целиком — один раз", async () => {
     await fleet();
     await open(CLAUDE);

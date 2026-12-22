@@ -256,11 +256,10 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     const check = await folderOf(dir, git, near);
     if (dryRun) return { check: { ...check, dir: tildePath(dir, homedir()) } };
     if (check.folder === "other") throw new Refusal("bad_dir", `${dir}: другой репозиторий`);
-    // другой харнес памяти точки не читает: прошлое до места точки идёт вложением в первый ход, папка встаёт как у точки.
-    // Читается до правок папки: история не ответила — отказ, ничего не тронуто. Откат на месте ведёт тот же харнес — та же сессия
+    // другой харнес памяти точки не читает: прошлое до её места даст запуск — из разговора, который называет отметка «открыт»; папка встаёт
+    // как у точки. Откат на месте ведёт тот же харнес — та же сессия
     const foreign = !here && other(got, given);
     if (foreign && !got.point.talk) throw new Refusal("no_history", "у точки нет места в разговоре флота: другим харнесом она не открывается");
-    const history = foreign ? await host.past(got.point.talk!, { cwd: dir, ...(got.point.seq !== undefined ? { upto: got.point.seq } : {}) }) : undefined;
     // сохранение этой сессии ещё идёт — дождаться: блоки точки могут быть в пути
     if (here) await queue.get(here.callsign)?.catch(() => {});
     const files = await download(got.files);
@@ -280,17 +279,17 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     }
     // перенос — тот же разговор харнеса продолжает здесь; копия — новый разговор харнеса от памяти точки
     // документ — тот, с каким сессия сохранялась: кусочки, модель, режим, аккаунт; родитель остаётся на прежнем месте.
-    // Отметка «с человеком» идёт только с переносом — это та же сессия; копии человек ещё не писал
-    const { parent: _parent, human, ...kept } = got.session.spec ?? ({} as Partial<Spec>);
+    // Отметка «с человеком» и непрерывный режим идут только с переносом — это та же сессия; копии человек ещё не писал и срока ей не давал
+    const { parent: _parent, human, persist, ...kept } = got.session.spec ?? ({} as Partial<Spec>);
     // провайдер и модель, названные при подъёме, сильнее документа точки: у точки прежней системы их нет, а модель точки провайдер мог уже снять
-    const spec: Spec = { ...kept, ...(same && human ? { human } : {}), ...(got.session.project ? { project: got.session.project } : {}), ...given, name: given.name ?? sessionName(got.session.callsign) ?? basename(dir), cwd: tildePath(dir, homedir()), backup: true };
+    const spec: Spec = { ...kept, ...(same && human ? { human } : {}), ...(same && persist !== undefined ? { persist } : {}), ...(got.session.project ? { project: got.session.project } : {}), ...given, name: given.name ?? sessionName(got.session.callsign) ?? basename(dir), cwd: tildePath(dir, homedir()), backup: true };
     // точка — снимок прошлого: её проекта во флоте может уже не быть (проект убран, у точки прежней системы записано имя вместо номера).
     // Такая сессия поднимается без проекта, и это названо в журнале; остальные отказы открытия идут как есть.
     // перенос, который прежняя машина отпустила, продолжает её разговор флота с его места; иначе у сессии свой разговор — «из разговора T до записи N»
     const open = (doc: Spec) => host.open(doc, {
       by: ctx.from, title, mkdir, number, ...(parent ? { parent } : {}),
       ...(foreign
-        ? { ...(history ? { history } : {}), opened: { way: "history" as const, was: host.harness(got.session.spec?.key), ...place } }
+        ? { opened: { way: "history" as const, was: host.harness(got.session.spec?.key), ...place } }
         : { memory: { id: memory!.id, copy: !same }, ...(talk ? { talk, opened: { way: "memory" as const } } : { opened: { way: "memory" as const, ...place } }) }),
     });
     const s = await open(spec).catch((e: unknown) => {

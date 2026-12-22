@@ -7,11 +7,10 @@
 // Выбывший аккаунт (вход не принят) пробуется тоже: «обновить лимиты» — любой; обход — раз в RETRY_MS тот, чью организацию провайдер не пускал:
 // его вход цел, и после оплаты он отвечает тем же токеном. Ответил — служба снимает выбытие (answer.ts). Вернула его запись ключа — проба сразу.
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY, LIMIT_WORD, proxyProbe, reachable, READ_MS, RUN_MS, type AccountKind, type Ladder, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
+import { ANTIGRAVITY, clock, LIMIT_WORD, proxyProbe, reachable, READ_MS, RUN_MS, say, type AccountKind, type Ladder, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
 import { ORG_BARRED } from "./answer.ts";
 import type { Channel } from "./channel.ts";
 import type { Known } from "./door.ts";
-import { say } from "./fleet.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
 import type { Secrets } from "./secret.ts";
@@ -22,7 +21,6 @@ import { once } from "./upstream.ts";
 export const ROUND_MS = 600_000;
 /** Как часто обход пробует аккаунт, чью организацию провайдер не пускает. Час отказа — один на флот: пробует одна машина. */
 export const RETRY_MS = 3_600_000;
-const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 
 /** shift — сдвиг первого обхода, свой у машины: посредники флота стартуют разом, а пробовать аккаунт должна одна. */
 export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; keys: Keys; send: Channel["send"]; clock: Timer; now(): number; log: Logger; shift: number }) {

@@ -4,13 +4,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AGY_HOOK, FETCH_MS, PROXY_DOOR, proxyWord, ProxyDoor, Refusal, within, type InputOf, type Logger, type OutputOf, type Timer, type proxyChanged, type proxyFetch, type proxySecret, type proxySessions } from "@sb/protocol";
+import { AGY_HOOK, FETCH_MS, PROXY_DOOR, proxyWord, ProxyDoor, Refusal, say, within, type InputOf, type Logger, type OutputOf, type Timer, type proxyChanged, type proxyFetch, type proxySecret, type proxySessions } from "@sb/protocol";
 import { answers } from "./answer.ts";
 import { carry } from "./carry.ts";
 import { channel, type Channel } from "./channel.ts";
 import { door, type Known } from "./door.ts";
 import { writeOwned } from "./files.ts";
-import { fleet, say } from "./fleet.ts";
+import { fleet } from "./fleet.ts";
 import { keys } from "./keys.ts";
 import { ladder } from "./ladder.ts";
 import { probes } from "./probe.ts";

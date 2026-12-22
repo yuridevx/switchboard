@@ -139,6 +139,9 @@ export function connect(hold: Hold, who: string, o: Pick<StartOpts, "answered" |
       }
     },
     /** Отказ открытия — строкой журнала: иначе от него виден только выход процесса. */
-    ready: (opened: Promise<boolean>): Promise<boolean> => opened.catch((e) => (emit({ lines: [{ level: "warn", msg: `${who}.open_failed`, why: (e as Error)?.message ?? String(e) }] }), false)),
+    ready: (opened: Promise<boolean>): Promise<boolean> => opened.catch((e) => {
+      emit({ lines: [{ level: "warn", msg: `${who}.open_failed`, why: (e as Error)?.message ?? String(e) }] });
+      throw e;
+    }),
   };
 }
