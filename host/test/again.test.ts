@@ -1,0 +1,256 @@
+// Компьютер погиб, под тем же именем поставлен новый: Host на пустой базе забирает сессии своего имени и ведёт их дальше.
+// Договор «Машины и места», раздел 2; эталоны 3, 4, 5 и 7. Архив, история и картина флота — одни на оба компьютера, как в облаке.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { SessionRow, TalkRecord } from "@sb/protocol";
+import type { Module } from "../src/core/contract.ts";
+import { make as chat } from "../src/modules/chat/chat.ts";
+import { make as machine, SHIP_MS } from "../src/modules/machine/machine.ts";
+import { make as persist } from "../src/modules/persist/persist.ts";
+import { make as points, SAVE_MS } from "../src/modules/points/points.ts";
+import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
+
+const CS = "site@laptop", PULT = "pult~yuri@example.com", NOTICE = "Ты перенесена на новую машину";
+let stands: Stand[] = [], servers: Server[] = [];
+afterEach(async () => {
+  for (const st of stands.splice(0)) await st.stop();
+  for (const s of servers.splice(0)) await new Promise((r) => (s.closeAllConnections(), s.close(r)));
+});
+
+type Put = { sid: string; callsign: string; serial: string; point: string; cwd: string; talk?: string; seq?: number; spec: object; files: Array<{ path: string; size: number; blocks: string[] }> };
+/** Облако флота: архив точек с хранилищем блоков, история разговоров, картина. */
+async function cloud() {
+  const blocks = new Map<string, Buffer>(), saved: Put[] = [], told: TalkRecord[] = [];
+  const srv = createServer((q, r) => {
+    const parts: Buffer[] = [];
+    q.on("data", (d: Buffer) => parts.push(d)).on("end", () => (q.method === "PUT" ? (blocks.set(q.url!, Buffer.concat(parts)), r.end()) : r.end(blocks.get(q.url!))));
+  });
+  servers.push(srv);
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const url = (h: string) => `http://127.0.0.1:${(srv.address() as { port: number }).port}/${h}`;
+  const rows = new Map<string, SessionRow>();
+  const card = (p: Put) => ({ sid: p.sid, machine: "laptop", callsign: p.callsign, serial: p.serial, points: 1, last: 1, cwd: p.cwd, spec: p.spec, ...(p.talk ? { talk: p.talk } : {}) });
+  const wire = (st: Stand) => Object.assign(st.services.handlers, {
+    "points.put": (f: any) => (f.commit ? (saved.push(f), { upload: {}, done: true }) : { upload: Object.fromEntries((f as Put).files.flatMap((x) => x.blocks).map((h) => [h, url(h)])), done: false }),
+    "points.list": (f: any) => ({ sessions: saved.filter((p) => p.serial === f.serial).reverse().map(card), points: [], cut: false }),
+    "points.get": (f: any) => {
+      const p = saved.findLast((x) => x.sid === f.sid || x.callsign === f.session)!;
+      return { session: card(p), point: { point: p.point, at: 1, ...(p.talk ? { talk: p.talk, seq: p.seq } : {}) }, files: p.files.map((x) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash) => ({ hash, url: url(hash) })) })) };
+    },
+    "log.write": (f: any) => (told.push(...(f.lines as string[]).map((l) => JSON.parse(l) as TalkRecord).filter((r) => r.talk)), {}),
+    "session.history": (f: any) => ({ talk: f.talk, records: told.filter((r) => r.talk === f.talk && r.seq < (f.before ?? Infinity)).slice(-(f.limit ?? 50)), cut: false }),
+    "fleet.list": () => ({ machines: [], people: [], sessions: [...rows.values()] }),
+  });
+  /** Компьютер под именем laptop; своя папка данных — новый. */
+  const computer = async (o: { modules?: Module[]; start?: boolean; home?: string } = {}): Promise<Stand> => {
+    const st = await stand({ modules: o.modules ?? [chat(), machine(), points()], start: false, ...(o.home ? { home: o.home } : {}) });
+    stands.push(st);
+    wire(st);
+    if (o.start !== false) await st.kernel.start();
+    return st;
+  };
+  /** Компьютер погиб: облако помнит последнюю картину, больше от него ничего не приходит. */
+  const dead = async (st: Stand): Promise<void> => {
+    for (const cs of st.kernel.sessions.keys()) {
+      const row = st.link.rows(cs).at(-1)?.row as SessionRow | undefined;
+      if (row) rows.set(cs, row);
+    }
+    st.services.handlers = {};
+    stands = stands.filter((x) => x !== st);
+    await st.stop();
+  };
+  return { saved, told, rows, computer, dead };
+}
+type Cloud = Awaited<ReturnType<typeof cloud>>;
+
+/** Память Claude на диске: строка о каждом сказанном. */
+const remember = (st: Stand, cs: string, text: string) => {
+  const { cwd, sessionId } = st.kernel.sessions.get(cs)!.rec, dir = memoryDir(cwd);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${sessionId}.jsonl`), `${JSON.stringify({ type: "user", uuid: "u1", message: { role: "user", content: text } })}\n`, { flag: "a" });
+};
+const send = async (st: Stand, text: string, to = CS): Promise<string> => ((await st.request("message", { to, text }, PULT)).result as { uuid: string }).uuid;
+const heard = (st: Stand, cs = CS) => JSON.stringify(st.proc(cs)?.inputs ?? []);
+const answer = (uuid: string, text: string) => ({ type: "assistant", uuid, message: { role: "assistant", content: [{ type: "text", text }] } });
+const shipped = async (c: Cloud, st: Stand, what: string) => {
+  st.clock.advance(SHIP_MS);
+  await until(() => c.told.some((r) => JSON.stringify(r).includes(what)), `в истории «${what}»`);
+};
+const snapshot = async (c: Cloud, st: Stand) => {
+  const n = c.saved.length;
+  await st.clock.due(SAVE_MS);
+  await until(() => c.saved.length > n, "снимок");
+};
+
+describe("новый компьютер под прежним именем", () => {
+  // чьё: эталоны 3, 4, 5 и 7 «Машин и мест»: строки картины целы, номера записей не повторяются, взятое не приходит второй раз, уведомление одно
+  it("сессия продолжает свой разговор: тот же номер, позывной и память; сказанное после снимка — видом, не взятое сообщение — в ходе, взятое — нет", async () => {
+    const c = await cloud(), was = await c.computer();
+    const { s, proc } = await was.open("site");
+    await send(was, "запомни слово ГРАНАТ");
+    await was.settle(CS);
+    await was.turn(CS, [answer("a1", "запомнил")]);
+    remember(was, CS, "запомни слово ГРАНАТ");
+    // идёт ход, в очереди два сообщения — таким его застал снимок; первое ход взял уже после снимка, второе не взял никто
+    proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
+    await until(() => s.state === "busy", "ход идёт");
+    const first = await send(was, "первое из очереди");
+    await send(was, "второе из очереди");
+    await snapshot(c, was);
+    proc.send(answer("a2", "сделано после снимка"));
+    proc.play("tool", (m) => m.type === "result", { result: "готово", user_message_uuids: [first] });
+    proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "idle");
+    await until(() => s.state === "idle", "ход кончен");
+    await shipped(c, was, "первое из очереди");
+    const { serial, sessionId, talk } = s.rec, last = Math.max(...c.told.map((r) => r.seq));
+    await c.dead(was);
+
+    const now = await c.computer();
+    await until(() => now.kernel.sessions.get(CS)?.state === "idle", "сессия готова");
+    // первая же весть флоту — картина с этой сессией: пустая стёрла бы её строки
+    const hello = now.link.sent.find((f) => f.type === "machine.hello") as unknown as { sessions: SessionRow[] };
+    expect(hello.sessions.map((r) => [r.callsign, r.serial])).toEqual([[CS, serial]]);
+    const again = now.kernel.sessions.get(CS)!;
+    expect(again.rec).toMatchObject({ serial, sessionId, talk });
+    expect(now.sdk.last(CS)!.options).toMatchObject({ resume: sessionId });
+    await until(() => heard(now).includes("второе из очереди"), "очередь дошла");
+    expect(heard(now).split("второе из очереди")).toHaveLength(2);
+    expect(heard(now).split(NOTICE)).toHaveLength(2);
+    // взятое до смерти приходит только пересказом — внутри вида, вместе с ответом после снимка; своим сообщением — нет
+    expect(heard(now)).toContain("сделано после снимка");
+    expect(now.proc(CS).inputs.map((i) => i.uuid)).not.toContain(first);
+    await now.turn(CS, [answer("a3", "слово было гранат")]);
+    await shipped(c, now, "слово было гранат");
+    const seqs = c.told.filter((r) => r.talk === talk).map((r) => r.seq);
+    expect(new Set(seqs).size).toBe(seqs.length);
+    expect(Math.min(...c.told.slice(c.told.findIndex((r) => r.kind === "mark" && r.what === "open")).map((r) => r.seq))).toBe(last + 1);
+  });
+
+  // чьё: договор «Машины и места», раздел 2 — «был открыт ход — уведомление начинает следующий ход само»
+  it("компьютер погиб посреди хода, в очереди пусто: уведомление приходит сообщением и начинает ход; свободной сессии — вложением к первому сообщению", async () => {
+    const c = await cloud(), was = await c.computer();
+    const { proc, s } = await was.open("site");
+    await was.open("calm");
+    for (const cs of [CS, "calm@laptop"]) {
+      await send(was, "начни", cs);
+      await was.settle(cs);
+      remember(was, cs, "начни");
+    }
+    await was.turn("calm@laptop");
+    proc.play("tool", (m) => m.subtype === "session_state_changed" && m.state === "running");
+    s.edit(() => (s.rec.turn = { from: PULT, since: 1 }));
+    for (const [id, w] of [...was.kernel.disk.inputs(s.rec.serial)]) if (w) was.kernel.disk.dropInput(s.rec.serial, id);
+    await snapshot(c, was);
+    await until(() => c.saved.filter((p) => p.files.length > 1).length === 2, "оба снимка с памятью");
+    await shipped(c, was, "начни");
+    await c.dead(was);
+    const now = await c.computer();
+    await until(() => heard(now).includes(NOTICE), "уведомление");
+    await until(() => now.kernel.sessions.get("calm@laptop")?.state === "idle", "вторая готова");
+    await now.settle("calm@laptop");
+    expect(heard(now, "calm@laptop")).not.toContain(NOTICE);
+    await send(now, "что дальше?", "calm@laptop");
+    await until(() => heard(now, "calm@laptop").includes("что дальше?"), "сообщение");
+    expect(heard(now, "calm@laptop").split(NOTICE)).toHaveLength(2);
+  });
+
+  // чьё: договор «Машины и места», раздел 2 — «история не ответила — отказ старта словом, картина не тронута»; «прервался — следующий старт начинает заново»
+  it("история молчит — Host не стартует и на связь не выходит; следующий старт забирает сессии; забрал — больше не спрашивает", async () => {
+    const c = await cloud(), was = await c.computer();
+    await was.open("site");
+    await send(was, "начни");
+    await was.settle(CS);
+    await was.turn(CS);
+    remember(was, CS, "начни");
+    await snapshot(c, was);
+    await shipped(c, was, "начни");
+    await c.dead(was);
+    const bad = await c.computer({ start: false });
+    bad.services.handlers["session.history"] = () => { throw { word: "analytics_unavailable", message: "история молчит" }; };
+    await expect(bad.kernel.start()).rejects.toMatchObject({ reasons: [expect.stringContaining("история молчит")] });
+    expect(bad.link.sent).toEqual([]);
+    const { home } = bad;
+    await c.dead(bad);
+    const now = await c.computer({ home });
+    await until(() => now.kernel.sessions.get(CS)?.state === "idle", "сессия готова");
+    await now.request("session.remove", { to: CS }, PULT);
+    await c.dead(now);
+    const last = await c.computer({ home });
+    expect(last.kernel.sessions.size).toBe(0);
+    expect(last.services.of("fleet.list")).toEqual([]);
+  });
+
+  // чьё: договор «Машины и места», раздел 2 — у сессии погибшей машины «остановлена» остаётся; точки нет — в журнал с причиной
+  it("остановленная встаёт остановленной; у которой точки нет — в журнале ошибкой, остальных не держит", async () => {
+    const c = await cloud(), was = await c.computer();
+    await was.open("site");
+    await send(was, "начни");
+    await was.settle(CS);
+    await was.turn(CS);
+    remember(was, CS, "начни");
+    expect((await was.request("session.stop", { to: CS }, PULT)).ok).toBe(true);
+    await until(() => c.saved.some((p) => p.files.length > 1), "снимок остановленной");
+    await shipped(c, was, "начни");
+    await c.dead(was);
+    c.rows.set("lost@laptop", { ...c.rows.get(CS)!, callsign: "lost@laptop", serial: "s-00000000-0000-4000-8000-000000000009" });
+    const now = await c.computer();
+    expect([...now.kernel.sessions.values()].map((s) => [s.callsign, s.state])).toEqual([[CS, "stopped"]]);
+    expect(now.journal().find((l) => l.msg === "claim" && l.level === "error")).toMatchObject({ callsign: "lost@laptop", word: "no_memory" });
+    expect(now.holders.spawns).toHaveLength(0);
+  });
+
+  // чьё: проходы стыка 1 и 2 — без разделов модулей сессия в непрерывном режиме не проснётся; сводка — память сессии о деле
+  it("непрерывный режим: отдых прежний, сводка приехала, первым ходом — текст режима со здешним путём", async () => {
+    const c = await cloud(), all = () => [chat(), machine(), points(), persist()], was = await c.computer({ modules: all() });
+    const { s } = await was.open("site");
+    expect((await was.request("session.update", { to: CS, patch: { persist: was.clock.now() + 9 * 3_600_000 } }, PULT)).ok).toBe(true);
+    await send(was, "убери дубли");
+    await was.settle(CS);
+    remember(was, CS, "убери дубли");
+    writeFileSync(join(was.home, "persist", `${s.rec.serial}.md`), "- **Направление** — убери дубли\n");
+    expect((await was.request("session.rest", { to: CS, in: "3h", text: "проверить сборку" }, CS)).ok).toBe(true);
+    await was.turn(CS);
+    const rest = was.kernel.disk.section<{ rest: unknown }>("host-persist", s.rec.serial).get()!.rest;
+    await snapshot(c, was);
+    await shipped(c, was, "убери дубли");
+    await c.dead(was);
+    const now = await c.computer({ modules: all() });
+    await until(() => now.kernel.sessions.get(CS)?.state === "idle", "сессия готова");
+    expect(now.kernel.disk.section<{ rest: unknown }>("host-persist", s.rec.serial).get()!.rest).toEqual(rest);
+    const sheet = join(now.home, "persist", `${s.rec.serial}.md`);
+    expect(readFileSync(sheet, "utf8")).toContain("убери дубли");
+    await send(now, "как дела?");
+    await until(() => heard(now).includes("как дела?"), "сообщение");
+    expect(heard(now)).toContain(JSON.stringify(sheet).slice(1, -1));
+  });
+
+  // чьё: проход стыка 2 — сменили харнес, ничего не написали, машина умерла: ждущий вид едет с сессией; проход 3 — копия такой точки своей памяти не берёт
+  it("вид, которого модель не взяла, остаётся ждущим: первым ходом — разговор с начала; копия из этой точки начинает новый разговор харнеса видом", async () => {
+    const c = await cloud(), was = await c.computer();
+    const { s } = await was.open("site");
+    await send(was, "запомни слово ЯШМА");
+    await was.settle(CS);
+    await was.turn(CS, [answer("a1", "запомнил ЯШМУ")]);
+    remember(was, CS, "память нового харнеса");
+    s.edit(() => (s.rec.view = { after: 0 }));
+    await snapshot(c, was);
+    await shipped(c, was, "запомнил ЯШМУ");
+    await c.dead(was);
+    const now = await c.computer();
+    await until(() => now.kernel.sessions.get(CS)?.state === "idle", "сессия готова");
+    await send(now, "какое слово?");
+    await until(() => heard(now).includes("какое слово?"), "сообщение");
+    expect(heard(now)).toContain("запомни слово ЯШМА");
+    // точку этой сессии поднимают копией на другой машине
+    const other = await stand({ machine: "server", modules: [chat(), points()], start: false });
+    stands.push(other);
+    Object.assign(other.services.handlers, now.services.handlers, { "fleet.list": () => ({ machines: [], people: [], sessions: [] }) });
+    await other.kernel.start();
+    expect(await other.request("session.open", { to: "@server", spec: { name: "copy" }, source: { session: CS } }, PULT)).toMatchObject({ ok: true });
+    expect(other.sdk.last("copy@server")!.options).not.toHaveProperty("resume");
+    expect(other.kernel.sessions.get("copy@server")!.rec.sessionId).not.toBe(s.rec.sessionId);
+  });
+});
+

@@ -319,7 +319,7 @@ describe("открытие из точки архива", () => {
     const files = await pointOf(store, {
       spec: { name: "docs", cwd: "~/docs", parent: "lead@server", ...HIS }, text, files: { [`host/persist/${MOVED}.md`]: sheet },
       section: { "host-persist": { rest, gave: ["sid-x"], spent: 5, seen: 7 }, "host-chat": { unread: ["~yuri@example.com"] } },
-      input: [["m-1", { at: 1, content: "и подвал", opts: { priority: "next" }, rec: { kind: "in", id: "m-1", from: PULT, text: "и подвал" } }], ["a-1", { at: 1, content: "память", opts: { attach: "memory" } }]],
+      input: [["m-1", { at: 1, content: "и подвал", opts: { priority: "next" }, rec: { kind: "in", id: "m-1", from: PULT, text: "и подвал" } }], ["a-1", { at: 1, content: "прежнее вложение", opts: { attach: "memory" } }]],
     });
     const asked: string[] = [];
     st.link.answers["points.save"] = (f) => (asked.push(`save ${String(f.to)} move=${String(f.move)}`), ok(f.id!, { point: "p9" }));
@@ -367,10 +367,10 @@ describe("открытие из точки архива", () => {
     expect(readFileSync(join(st.home, "persist", `${MOVED}.md`), "utf8")).toBe(sheet);
     // первым ходом — текст режима со здешним путём сводки и одно уведомление о переезде, затем само сообщение
     await st.settle("docs@laptop");
-    const first = JSON.stringify(st.sdk.last("docs@laptop")!.said);
+    const first = JSON.stringify(st.proc("docs@laptop").inputs);
     expect(first).toContain(join(st.home, "persist", `${MOVED}.md`));
     expect(first.split("Ты перенесена на новую машину").length).toBe(2);
-    expect(first).not.toContain("память");
+    expect(first).not.toContain("прежнее вложение");
     await st.turn("docs@laptop", [bot("a9", "продолжаю")]);
     expect(recordsOf(st, "t-old").map((x) => [x.seq, x.kind])).toEqual([[8, "mark"], [9, "in"], [10, "out"], [11, "end"]]);
   });
