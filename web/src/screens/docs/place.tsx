@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocal } from "../../lib/local.ts";
 import { ago } from "../../lib/time.ts";
 import { listOf } from "./pages.tsx";
-import { byPart, byState, DocRow, Line, ORDER, type Overview, parentOf, pathUp, stateWord, Tile, useDocs, useRank } from "./shared.tsx";
+import { byPart, byState, Crumbs, DocRow, Line, Marks, ORDER, type Overview, parentOf, pathUp, stateWord, Tile, useDocs, useRank } from "./shared.tsx";
 
 const Tiles = ({ list, kind, open }: { list: MemoryDoc[]; kind: KindDef | undefined; open: (e: MemoryDoc) => void }) => (
   <span className="etiles">{list.map((r) => <button key={r.id} type="button" className={`etile ${r.state}`} title={`${r.title}: ${stateWord(kind, r.state)}`} aria-label={r.title} onClick={() => open(r)} />)}</span>
@@ -57,10 +57,9 @@ function EntityList({ rows, kind }: { rows: MemoryDoc[]; kind: KindDef }) {
 
 /** Шапка места: путь мест над именем — по нему идут вверх. */
 function Head({ up, title, about }: { up: string[]; title: string; /** что это за место — строкой из реестра */ about?: string | null }) {
-  const t = useDocs();
   return (
     <header className="thead">
-      {up.length > 0 && <nav className="tcrumbs" aria-label="Выше">{up.map((p) => <button key={p || "~"} type="button" onClick={() => t.toPlace(p)}>{t.titleOf(p)}</button>)}</nav>}
+      {up.length > 0 && <Crumbs up={up} />}
       <div className="thead-row"><h2>{title}</h2></div>
       {about && <p className="tdesc">{about}</p>}
     </header>
@@ -167,9 +166,7 @@ export function Place({ at }: { at: string }) {
               <div key={place} className="egroup" data-group={place}>
                 <button type="button" className="tkid" onClick={() => t.toPlace(place)}>
                   <span className="trunc">{g.title}</span>
-                  {held.some((s) => s.state === "bad") && <i className="tmark bad" />}
-                  {held.some((s) => s.state === "ask") && <i className="tmark ask" />}
-                  {held.some(fixed) && <span className="tlock" />}
+                  <Marks bad={held.some((s) => s.state === "bad")} ask={held.some((s) => s.state === "ask")} lock={held.some(fixed)} />
                 </button>
                 <Count list={mine} kind={k} />
                 <Tiles list={mine} kind={k} open={(e) => t.toPage(e.id, mine.map((r) => r.id))} />

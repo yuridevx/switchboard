@@ -1,22 +1,21 @@
 // Документ или обзор в середине экрана «Документы»: шапка, страница, версия для агента, связи и журнал.
 import { fixed, type MemoryDoc } from "@sb/protocol";
 import { IconHistory, IconLock, IconLockOpen, IconMarkdown, IconPhoto } from "@tabler/icons-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { Failed } from "../../common.tsx";
 import { useLog, useText } from "./book.ts";
 import { Deck } from "./deck.tsx";
 import { MdText, SourceToggle } from "./md.tsx";
 import { LogPage, LogRows, MapPage, SessionPage } from "./pages.tsx";
-import { follow, type FromPage, onPage, type Overview, sayAll, sayOf, stateWord, useDocs } from "./shared.tsx";
+import { Crumbs, follow, type FromPage, onPage, type Overview, sayAll, sayOf, stateWord, useDocs } from "./shared.tsx";
 
 /** Шапка страницы — одна плоская строка: путь, имя и то, что ставит страница. Не помещается — сжимаются путь и источник. */
 export function PageHead({ up, title, lead, children }: { up: string[]; title: string; /** стоит первым: возврат в работу */ lead?: React.ReactNode; children?: React.ReactNode }) {
-  const t = useDocs();
   return (
     <header className="tphead">
       {lead}
-      <nav className="tcrumbs" aria-label="Выше">{up.map((p) => <button key={p || "~"} type="button" onClick={() => t.toPlace(p)}>{t.titleOf(p)}</button>)}</nav>
+      <Crumbs up={up} />
       <h2>{title}</h2>
       {children}
     </header>
@@ -149,4 +148,23 @@ export function DocView({ row, bind, back }: { row: MemoryDoc; bind: (tell: ((m:
       {view === "info" && <InfoView row={row} />}
     </>
   );
+}
+
+/** Вход открытой страницы: ей говорят, что комментарии ушли и что закреплено. Клавиши страницы работают и из пульта: C включает комментарий
+ *  на открытой странице, Esc выключает — своей панели у страницы в рамке нет. */
+export function usePage() {
+  const page = useRef<((m: object) => void) | null>(null);
+  const bind = useCallback((tell: ((m: object) => void) | null) => void (page.current = tell), []);
+  const tell = useCallback((m: object) => page.current?.(m), []);
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const el = e.target as Element | null;
+      if (e.ctrlKey || e.metaKey || e.altKey || el?.closest("input, textarea, select, [contenteditable]")) return;
+      if (e.code === "KeyC") tell({ sb: "c" });
+      else if (e.key === "Escape") tell({ sb: "c", on: false });
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, []);
+  return { bind, tell };
 }

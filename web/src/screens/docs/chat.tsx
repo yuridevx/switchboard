@@ -1,9 +1,13 @@
-// Рабочая сессия экрана «Документы»: кому идут слова человека.
+// Рабочая сессия экрана «Документы»: кому идут слова человека, что ей уходит само и что открывается вслед за ней.
 import { Menu } from "@mantine/core";
-import { isUp, type SessionRow } from "@sb/protocol";
+import { isUp, type MemoryDoc, type MemoryPart, message, type SessionRow, siteDb } from "@sb/protocol";
 import { IconChevronDown } from "@tabler/icons-react";
-import { Lamp } from "../../common.tsx";
+import { useEffect, useMemo, useRef } from "react";
+import { act } from "../../api.ts";
+import { Lamp, useCall } from "../../common.tsx";
 import { lampOf, useFleet } from "../../store/fleet.ts";
+import type { useLog } from "./book.ts";
+import type { Note } from "./shared.tsx";
 
 /** Какая сессия работает: сессии этого проекта, за ними остальные. Ей идут сообщения, комментарии и весть о закреплённом. */
 export function SessionPick({ value, project, onPick }: { value: string; project: string; onPick: (callsign: string) => void }) {
@@ -27,4 +31,48 @@ export function SessionPick({ value, project, onPick }: { value: string; project
       </Menu.Dropdown>
     </Menu>
   );
+}
+
+/** Комментарии человека к элементам страниц, которые он ещё не отправил сессии: строки базы сайта. */
+const NOTES_SQL = "SELECT id, page, label, text FROM sb_comments WHERE ticket IS NULL ORDER BY id";
+
+/** Комментарий человека к странице сразу уходит рабочей сессии — сообщением о своём документе; отправленное помечается в базе
+ *  сайта её именем. Сессии нет — комментарий ждёт, пока её выберут. site — сайт документов проекта; tell — вход открытой страницы. */
+export function useNotes(site: string | null, chat: string | undefined, rows: MemoryDoc[], pathOf: (place: string) => string, tell: (m: object) => void): void {
+  const drafts = useCall(siteDb, site ? { name: site, sql: NOTES_SQL } : null);
+  // комментарий помнит свою страницу сайта — путь файла; экран сводит её к документу, чья это страница
+  const notes = useMemo(() => ((drafts.data?.rows ?? []) as unknown as Note[]).map((n) => ({ ...n, page: rows.find((r) => r.page === n.page)?.id ?? n.page })), [drafts.data, rows]);
+  const sending = useRef(false);
+  useEffect(() => {
+    if (!site || !chat || !notes.length || sending.current) return;
+    sending.current = true;
+    void (async () => {
+      const ids = notes.map((n) => n.id);
+      let sent = true;
+      for (const id of new Set(notes.map((n) => n.page))) {
+        const r = rows.find((x) => x.id === id);
+        sent = !!(await act(message, { to: chat, text: `[${r ? `${pathOf(r.place)} / ${r.title} · page/${r.id}` : id}]\n${notes.filter((n) => n.page === id).map((n) => `«${n.label}»: ${n.text}`).join("\n")}` }));
+        if (!sent) break;
+      }
+      if (sent) await act(siteDb, { name: site, sql: `UPDATE sb_comments SET ticket = ? WHERE ticket IS NULL AND id IN (${ids.map(() => "?").join(",")})`, params: [chat, ...ids] });
+      sending.current = false;
+      tell({ sb: "fresh" });
+    })();
+  }, [chat, notes]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** Документ, который рабочая сессия только что нарисовала, открывается сам: сессия его показывает. Узнаётся по журналу:
+ *  новая строка «нарисовал» от этой сессии о записи с одним коммитом. */
+export function useDrawn(project: string | undefined, { log, loaded }: Pick<ReturnType<typeof useLog>, "log" | "loaded">, rows: MemoryDoc[], said: MemoryPart[], chat: string | undefined, open: (id: string) => void): void {
+  const known = useRef<{ project: string; ids: Set<string> } | null>(null);
+  useEffect(() => {
+    if (!loaded || !project) return;
+    const was = known.current, ids = new Set(log.map((e) => e.id));
+    const drawn = was?.project === project ? log.find((e) => !was.ids.has(e.id) && e.what === "drew" && e.who === chat && (rows.find((r) => r.id === e.doc)?.rev ?? 1) === 1) : undefined;
+    // строка журнала пришла раньше самого документа — подождём его: строка остаётся неучтённой
+    if (drawn && !rows.some((r) => r.id === drawn.doc)) ids.delete(drawn.id);
+    known.current = { project, ids };
+    // документ с предложением не открывается: предложение и так встало в закреплённое его места и ждёт слова там
+    if (drawn && ids.has(drawn.id) && !said.some((s) => s.doc === drawn.doc && s.state === "ask")) open(drawn.doc);
+  }, [log, rows, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 }
