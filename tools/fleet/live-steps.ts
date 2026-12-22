@@ -1,6 +1,6 @@
 // Живые сценарии флота поверх своих тестовых сессий: node tools/fleet/live-steps.ts <флот> <устройство> <машина> [вторая машина]
 // Скрипт на машине, правило прокси, точка в архив и поиск по переписке, числа Host в наблюдении, кусочки с другой машины.
-// Вопрос человеку и остановку с запуском проверяет сьют движка (live-engine.mjs), показ отката и пару — live-rewind.ts. Сессии открываются на ключе флота (SB2_KEY) и убираются обвязкой.
+// Вопрос человеку и остановку с запуском проверяет сьют движка (live-engine.mjs), показ отката — live-rewind.ts. Сессии открываются на ключе флота (SB2_KEY) и убираются обвязкой.
 // Части (SB2_PART): one — шаги на своей машине; far — шаги, которым нужна вторая машина (идут в одной очереди с перезапуском её Host);
 // rule — только правило прокси: так оно идёт на любом харнесе.
 import { check, Failed, lacks } from "./harness.mjs";
@@ -70,11 +70,11 @@ await check(async (t: any) => {
   });
 
   /* Числа Host в наблюдении */
-  await stepOne("числа Host: машина отвечает на запрос, служба наблюдения несёт её последнее окно", async () => {
-    const now = await t.must("machine.metrics", { to: "@" + machine });
-    // первое окно машина шлёт службе наблюдения через период после своего старта: ждём само окно, а не время
-    const mine = await t.wait("окно машины в сводке наблюдения", async () => (await t.must("obs.health", {})).hosts?.find((x: { machine: string }) => x.machine === machine));
-    return `сессий ${(Object.values(now.sessions) as number[]).reduce((a, b) => a + b, 0)}, очередь ${now.queue}; в сводке — окно от ${new Date(mine.at).toISOString().slice(11, 19)}`;
+  await stepOne("числа Host: служба наблюдения несёт последнее окно машины", async () => {
+    // первое окно машина шлёт службе наблюдения через период после своего старта: ждём само окно, а не время. Окно Host называет его сборку:
+    // первое число за машину шлёт и сама коробка — без сборки, и работу Host оно не доказывает
+    const mine = await t.wait("окно Host в сводке наблюдения", async () => (await t.must("obs.health", {})).hosts?.find((x: { machine: string; build?: number }) => x.machine === machine && x.build));
+    return `сессий ${(Object.values(mine.sessions) as number[]).reduce((a, b) => a + b, 0)}, очередь ${mine.queue}, сборка ${mine.build}, окно от ${new Date(mine.at).toISOString().slice(11, 19)}`;
   });
 
   /* Кусочки: правка пришла с другой машины — работающая сессия перечитывает скилы */

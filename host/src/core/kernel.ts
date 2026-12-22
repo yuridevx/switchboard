@@ -1,7 +1,7 @@
 // Ядро Host: реестр модулей, старт и остановка, связь, вход запросов и кадров, сборка опций запуска, Host глазами модуля.
 import { Spec as SessionDoc, within } from "@sb/protocol";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,7 +15,7 @@ import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, CHATGPT, CODEX, harnessOf, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CHATGPT, CODEX, contextOf, harnessOf, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
@@ -802,8 +802,8 @@ export class Kernel {
 
   /** Прошлое разговора для другого харнеса: его записи текстом и размер контекста последнего ответа, токены. Записи — у машины (файл разговора —
    *  очередь истории: в нём и то, чего история ещё не приняла); начала разговора на машине уже нет — оно читается из истории флота.
-   *  upto — до какого места включительно. История не ответила — отказ словом: харнес при этом ещё не тронут. */
-async past(talk: string | undefined, upto?: number): Promise<{ text: string; context: number; /** харнес последнего ответа модели */ harness?: string }> {
+   *  upto — до какого места включительно; cwd — папка сессии, которая его продолжит: по ней видно, на месте ли файлы сообщений. История не ответила — отказ словом: харнес при этом ещё не тронут. */
+  async past(talk: string | undefined, o: { upto?: number; cwd?: string } = {}): Promise<{ text: string; context: number; /** харнес последнего ответа модели */ harness?: string }> {
     if (!talk) return { text: "", context: 0 };
     let records = this.talk.after(talk, 0);
     if (!records) {
@@ -823,11 +823,11 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
       if (!tail.length && !head.length) throw new Refusal("no_history", `записей разговора ${talk} нет ни на машине, ни в истории флота`);
       records = [...head, ...tail];
     }
-    const shown = visible(upto === undefined ? records : records.filter((r) => r.seq <= upto));
+    const shown = visible(o.upto === undefined ? records : records.filter((r) => r.seq <= o.upto!));
     const last = shown.findLast((r) => r.kind === "out" && !r.under && r.usage);
     const u = last?.kind === "out" ? last.usage : undefined;
     const said = shown.findLast((r) => r.kind === "out" && !!r.harness);
-    return { text: transcript(shown), context: u ? u.in + (u.cached ?? 0) + (u.written ?? 0) : 0, ...(said?.kind === "out" && said.harness ? { harness: said.harness } : {}) };
+    return { text: transcript(shown, undefined, o.cwd === undefined ? undefined : (path) => existsSync(join(o.cwd!, path))).text, context: u ? contextOf(u) : 0, ...(said?.kind === "out" && said.harness ? { harness: said.harness } : {}) };
   }
 
   async open(given: Spec, o: OpenOpts): Promise<Session> {
@@ -840,7 +840,7 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
       if (this.shutting) throw new Refusal("shutting_down");
     }
     const taken = (name: string) => this.sessions.has(`${name}@${this.machine}`) || this.opening.has(`${name}@${this.machine}`);
-    // документ входит в ядро по договору, откуда бы он ни пришёл — из запроса, от ведущей пары, из точки архива или правила обращений:
+    // документ входит в ядро по договору, откуда бы он ни пришёл — из запроса, из точки архива или правила обращений:
     // ключа, которого в договоре нет, в документе новой сессии не будет
     const doc = SessionDoc.safeParse(given);
     if (!doc.success) throw new Refusal("bad_spec", doc.error.issues.map((i) => `${i.path.join(".")} — ${i.message}`).join("; "));
@@ -933,7 +933,8 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
    *  (слово пользователя 22 дек.: «удалять с диска»): переписка остаётся в истории флота. */
   private erase(rec: CoreRecord, why?: string): void {
     const gone = (x: { id: string; key?: string }): Gone => ({ ...x, callsign: rec.callsign, talk: rec.talk, seq: rec.seq });
-    const own = [...(rec.old ?? []), { id: rec.sessionId, key: rec.spec.key }].map(gone);
+    // от нынешнего к первому: Codex держит разговор, пока на нём стоит более поздний
+    const own = [...(rec.old ?? []), { id: rec.sessionId, key: rec.spec.key }].reverse().map(gone);
     this.disk.tx(() => {
       this.disk.dropSession(rec.serial);
       this.gone.update((was = []) => {
@@ -955,11 +956,18 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
     if (!this.owing || this.cleaning) return;
     this.owing = false;
     this.cleaning = true;
-    for (const g of this.gone.get() ?? []) {
+    const list = [...(this.gone.get() ?? [])];
+    for (const g of list) {
       if (this.shutting) break;
+      // ушёл раньше своей очереди — вместе с разговором, который на нём стоял
+      if (!this.gone.get()?.some((x) => x.id === g.id)) continue;
       try {
-        if (!(await this.wipe(g))) continue;
-        this.gone.update((was = []) => was.filter((x) => x.id !== g.id));
+        const under = await this.wipe(g);
+        if (!under) continue;
+        // разговоры, на памяти которых стоял этот, — следом: своей сессии у них может не быть, а прежде их держал он
+        const freed = under.map((id) => this.gone.get()?.find((x) => x.id === id) ?? { id, key: g.key, callsign: g.callsign });
+        this.gone.update((was = []) => [...was.filter((x) => x.id !== g.id && !under.includes(x.id)), ...freed]);
+        list.push(...freed);
         this.log.info("memory_drop", { callsign: g.callsign, why: `память разговора ${g.id} убрана с диска` });
       } catch (e) {
         this.log.warn("memory_drop", { callsign: g.callsign, word: "memory_kept", why: `память разговора ${g.id} осталась на диске: ${errFields(e).why}` });
@@ -968,22 +976,22 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
     this.cleaning = false;
   }
 
-  /** Убрать память одного разговора; false — её называет живая сессия: ведёт этот разговор или она его копия. */
-  private async wipe(g: Gone): Promise<boolean> {
+  /** Убрать память одного разговора; ответ — разговоры, на памяти которых он стоял. undefined — её называет живая сессия: ведёт этот разговор
+   *  или она его копия. */
+  private async wipe(g: Gone): Promise<string[] | undefined> {
     if (g.talk && g.seq) {
       const { records } = await within(this.call(sessionHistory, { talk: g.talk, limit: 1 }), READ_MS, `история флота не ответила за ${READ_MS / 1000} с`, this.clock);
       const at = records.at(-1)?.seq ?? 0;
       if (at < g.seq) throw new Error(`в истории флота нет конца разговора: последняя запись ${at}, а у сессии была ${g.seq}`);
     }
-    if (this.opening.has(g.id) || this.disk.records().some((r) => r.sessionId === g.id || r.base === g.id || r.old?.some((o) => o.id === g.id))) return false;
+    if (this.opening.has(g.id) || this.disk.records().some((r) => r.sessionId === g.id || r.base === g.id || r.old?.some((o) => o.id === g.id))) return undefined;
     // пока память уходит, разговор занят: открыть его нельзя
     this.opening.add(g.id);
     try {
-      await this.engine({ key: g.key }).memory.drop(g.id);
+      return await this.engine({ key: g.key }).memory.drop(g.id);
     } finally {
       this.opening.delete(g.id);
     }
-    return true;
   }
 
   /** Сессия убрана: записи и разделов нет, из картины снята. */
@@ -1016,14 +1024,14 @@ async past(talk: string | undefined, upto?: number): Promise<{ text: string; con
       sessions: () => [...this.sessions.values()].map((s) => s.facade(m)),
       open: async (spec, o) => (await this.open(spec, o)).facade(m),
       harness: (key) => this.engine({ key }).harness,
-      past: async (talk, upto) => (await this.past(talk, upto)).text,
+      past: async (talk, o) => (await this.past(talk, o)).text,
       call: (def, input, o) => this.call(def, input, o) as never,
       emit: (f) => void this.send(f),
       store: <T>() => this.disk.section<T>(m.name),
       cli: (args, o = {}) => this.sdk.cli(args, this.env(o.env), o.input),
       module: <T>(name: string) => this.mods.find((x) => x.name === name)?.api as T | undefined,
       // раскладку памяти знает движок харнеса: у живой сессии — её движок, у разговора из снимка — движок провайдера его документа
-      memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, key) => this.engine({ key }).memory.place(id, cwd), clean: () => quiet(this.clean()) },
+      memory: { of: (s) => this.engineOf(s).memory.files(s.info.sessionId, s.info.cwd), place: (id, cwd, files, key) => ([...this.sessions.values()].find((s) => s.rec.sessionId === id)?.replaced(), this.engine({ key }).memory.place(id, cwd, files)), clean: () => quiet(this.clean()) },
       clock: this.clock,
       meter: { count: (name, n) => this.meter.count(name, n), time: (name, ms) => this.meter.time(name, ms) },
     };

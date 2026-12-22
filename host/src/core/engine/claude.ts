@@ -512,7 +512,7 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
     },
 
     has: (id) => hasConversation(sdk.functions, id),
-    memory: { files: memoryFiles, place: memoryPlace, drop: memoryDrop },
+    memory: { files: memoryFiles, place: (id, cwd, files) => ({ id, root: memoryPlace(id, cwd), files }), drop: (id) => memoryDrop(id).then(() => []) },
 
     ask(name, id, cwd, args, upto) {
       if (name === "rewindPoint") return (this.ask("getSessionMessages", id, cwd, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));

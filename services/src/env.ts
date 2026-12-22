@@ -69,6 +69,7 @@ export interface Outside {
   fetch: typeof fetch;
   log: Logger;
 }
+export const outside = (ctx: Outside): Outside => ({ platform: ctx.platform, fetch: ctx.fetch, log: ctx.log });
 
 /** Обработчик, привязанный к запросу договора: имя — из определения запроса. */
 export interface Bound {

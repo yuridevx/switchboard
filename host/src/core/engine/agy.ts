@@ -14,7 +14,7 @@ import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type Usage } from "@sb/protocol";
-import { formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { filledOf, formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { HookDoor, OnHook } from "./door.ts";
 import { readPic } from "./pics.ts";
 import { Reply } from "./reply.ts";
@@ -236,6 +236,7 @@ export function agyEngine(a: AgyOpts): Engine {
         kept = { ...kept, ...now };
         return JSON.stringify(kept) === was ? {} : { keep: kept };
       };
+
       /** свой разговор agy; у нового его называет session/new */
       let sid = o.start === "spawn" ? "" : o.start === "fork" ? o.fork! : o.id;
       let model = o.model;
@@ -345,8 +346,9 @@ export function agyEngine(a: AgyOpts): Engine {
         }
         return records;
       }
+      // счёт agy — сумма вызовов хода; занятость разговора она называет отдельно, после каждого вызова (запись настоящей программы, 1.6.1).
       // размышление уже внутри outputTokens (проба 22 дек. 2026, agy 1.6.1: ответ 5 и размышление 7 — выход 12)
-      const usageOf = (usage: any): Usage | undefined => (usage ? { in: usage.inputTokens ?? 0, out: usage.outputTokens ?? 0, ...(typeof usage.thoughtTokens === "number" ? { think: usage.thoughtTokens } : {}), ...(usage.cachedReadTokens ? { cached: usage.cachedReadTokens } : {}), ...(usage.cachedWriteTokens ? { written: usage.cachedWriteTokens } : {}) } : undefined);
+      const usageOf = (usage: any): Usage | undefined => (usage ? { in: usage.inputTokens ?? 0, out: usage.outputTokens ?? 0, ...(typeof usage.thoughtTokens === "number" ? { think: usage.thoughtTokens } : {}), ...(usage.cachedReadTokens ? { cached: usage.cachedReadTokens } : {}), ...(usage.cachedWriteTokens ? { written: usage.cachedWriteTokens } : {}), ...(filled ? { size: filled.used } : {}) } : undefined);
       /** Поздний ответ на prompt, чей ход уже кончен: его счёт токенов — записью ответа. */
       function late(r: any): void {
         const u = usageOf(r?.usage);
@@ -363,8 +365,6 @@ export function agyEngine(a: AgyOpts): Engine {
         return remember({ prompt: my });
       }
       /** Конец хода: остаток ответа со счётом токенов хода и запись конца. */
-      /** Конец хода: остаток ответа и запись конца. before — записи, которые тот же кусок вывода несёт перед концом (отметка сжатия): у куска
-       *  один шаг с записями — второй шаг того же куска ядро принимает за его повтор. */
       function finish(stop: string, usage: any, why?: string): void {
         conn.dropAsks();
         reply.usage = usageOf(usage);
@@ -604,10 +604,7 @@ export function agyEngine(a: AgyOpts): Engine {
         // действия живого разговора; чего agy не умеет (ABLE), сюда не приходит
         async act(method) {
           if (method === "commands") return formed(method, commands);
-          if (method === "contextUsage") {
-            if (!filled) throw new Unable("занятость контекста agy называет с первым ходом разговора: хода ещё не было");
-            return formed(method, { used: filled.used, max: filled.size, parts: [{ name: "Разговор", tokens: filled.used }] });
-          }
+          if (method === "contextUsage") return filledOf("agy", filled);
           await this.interrupt();
           return formed("interrupt", {});
         },
@@ -695,15 +692,16 @@ export function agyEngine(a: AgyOpts): Engine {
         const root = join(a.dir, "antigravity-cli");
         if (!existsSync(join(conversations, `${id}.db`))) return { root, files: [] };
         const under = (dir: string) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split("\\").join("/")) : []);
-        return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort() };
+        return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort().map((path) => ({ path })) };
       },
-      place: () => join(a.dir, "antigravity-cli"),
+      place: (id, _cwd, files) => ({ id, root: join(a.dir, "antigravity-cli"), files }),
       async drop(id) {
         const root = join(a.dir, "antigravity-cli"), list = (dir: string) => readdir(join(root, dir)).catch(() => [] as string[]);
         // субагент agy — отдельный разговор: родитель держит по файлу с его номером
         for (const name of await list(`brain/${id}/.system_generated/subagents`)) if (/^[0-9a-f-]{36}\.json$/.test(name)) await this.drop(name.slice(0, 36));
         for (const dir of ["conversations", "annotations"]) for (const name of await list(dir)) if (name.startsWith(`${id}.`)) await rm(join(root, dir, name), { force: true });
         await rm(join(root, "brain", id), { recursive: true, force: true });
+        return [];
       },
     },
     ask: () => undefined,
