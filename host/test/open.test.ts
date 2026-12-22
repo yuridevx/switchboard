@@ -12,6 +12,7 @@ import { sha256 } from "../src/modules/files/contract.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as points } from "../src/modules/points/points.ts";
+import { make as work } from "../src/modules/work/work.ts";
 import { make as persist } from "../src/modules/persist/persist.ts";
 import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
@@ -294,20 +295,23 @@ describe("открытие из точки архива", () => {
     expect(asked).toEqual(["start docs@server"]);
   });
 
-  it("перенос не удался после открытия: процесс здесь не встал — сессия отсюда убрана, прежняя машина запускает свою; номер в картине один", async () => {
+  it("перенос не удался после открытия: процесс здесь не встал — сессия отсюда убрана, прежняя машина запускает свою; номер в картине один, об уходе мастерской не сказано", async () => {
     const text = JSON.stringify(user("u1", "привет")) + "\n", hash = sha256(Buffer.from(text)), store = await blobs(gzipSync(Buffer.from(text)));
-    st = await stand({ modules: [chat(), points()] });
+    st = await stand({ modules: [chat(), points(), work()] });
+    st.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+    st.services.handlers["board.turn"] = () => ({});
     const asked: string[] = [];
     st.link.answers["points.save"] = (f) => ok(f.id!, { point: "p9", talk: "t-old", seq: 7, serial: MOVED });
     st.link.answers["session.start"] = (f) => (asked.push(`start ${String(f.to)}, здесь сессий ${st!.kernel.sessions.size}`), ok(f.id!, {}));
     st.services.handlers["points.get"] = () => ({
-      session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },
+      session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir, project: "site" } },
       point: { point: "p9", at: 1, talk: "t-old", seq: 7 },
       files: [{ path: "sid-x.jsonl", size: text.length, blocks: [{ hash, url: `${store.url}/b/${hash}` }] }],
     });
     (st.sdk as any).query = () => { throw new Error("программа не поднялась"); };
     expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("программа не поднялась") });
     expect(asked).toEqual(["start docs@server, здесь сессий 0"]);
+    expect(st.services.of("board.turn")).toEqual([]);
   });
 
   // слово пользователя 2 дек. — «Claude → Claude, Gemini → Gemini — нейтив формат»; дизайн «Gemini во флоте: один разговор, любые харнесы», эталон 8

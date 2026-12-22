@@ -190,6 +190,8 @@ export class Session {
   private account: string | undefined;
   /** разговор открыт с прошлым: откуда — до первого запуска процесса */
   past: { talk: string; upto?: number } | undefined;
+  /** сессию переносят: здесь её отпустили либо она открыта и ещё не поднялась. Её сбой и остановка — не уход: она продолжит на одной из двух машин */
+  moving = false;
   /** посредник применяет снимок без этой сессии: её процесса больше нет. Остановка и удаление не закончены, пока он не ответил */
   private gone: Promise<void> = Promise.resolve();
   /** кусок вывода держателя, шаг которого сейчас разбирается: его записи несут источник — старт держателя, номер куска и свой номер в нём */
@@ -263,12 +265,12 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, turn } = self.rec;
-          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, ...(self.rec.service ? { service: true as const } : {}), ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
+          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, ...(self.rec.upto || self.rec.replaced ? { cut: true as const } : {}), answered: self.answered, ...(self.rec.service ? { service: true as const } : {}), ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.departed ? { stopped: self.departed } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
         compact: async () => void (await self.act("compact", [])),
-        stop: () => quiet(self.stop()),
+        stop: (moving) => quiet(self.stop(moving)),
         start: (memory) => {
           // память из точки полна до её места: вида к ней не нужно
           if (memory && memory !== self.rec.sessionId) self.edit(() => (self.turnTo(memory), (self.rec.view = undefined)));
@@ -393,6 +395,13 @@ export class Session {
   /** Чего хотят от сессии: работает, остановлена или убрать. Лежит в записи: новый Host начинает с него. */
   private get want(): "run" | "stop" | "remove" {
     return this.rec.remove !== undefined ? "remove" : this.rec.stopped ? "stop" : "run";
+  }
+
+  /** Чем сессия ушла из работы. */
+  private get departed(): string | undefined {
+    if (this.moving) return undefined;
+    if (this.state === "failed") return `сессия упала: ${this.rec.error ?? "причина не названа"}`;
+    return this.state !== "stopped" || this.want === "run" ? undefined : this.want === "remove" ? "сессия убрана" : "сессия остановлена";
   }
 
   private readonly on: Record<Handler, (ev: any) => void> = {
@@ -976,6 +985,8 @@ export class Session {
     if (isBusy(state)) this.disarm("told");
     // «свободна» названа: ступень ожидания её после итога хода больше не нужна
     if (state === "idle") this.disarm("calm");
+    // перенесённая сессия встала: дальше она как все
+    if (state === "idle" || isBusy(state)) this.moving = false;
     this.save();
     this.k.each(this, "on.state", (mod, view) => mod.on?.state?.(view, state, was));
     this.sync();
@@ -1326,13 +1337,15 @@ export class Session {
   /** Запуск: желаемое — «работает». Отказ — процесс вышел до готовности; сессия при этом ведёт свой сбой сама. Сессия уже работает
    *  или поднимается — запрос ничего не ждёт. */
   async start(by?: string): Promise<void> {
+    this.moving = false;
     const was = this.launches, failed = this.state === "failed";
     this.post({ t: "start", cause: { why: "asked", ...(by ? { by } : {}) } });
     await this.risen(was, failed);
   }
 
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */
-  async stop(): Promise<void> {
+  async stop(moving = false): Promise<void> {
+    this.moving = moving;
     this.post({ t: "stop" });
     if (!(await this.when(() => !this.rec.stopped || (!this.run && !this.building), MOVE_MS))) throw new Error(`${this.callsign}: процесс не снят за ${MOVE_MS / 1000} с`);
     this.sound();

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { GIST_ASK, VIEW_BACK, VIEW_BRIEF, VIEW_HEAD, VIEW_TAIL, Refusal, type TalkRecord } from "@sb/protocol";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
+import { make as work } from "../src/modules/work/work.ts";
 import type { Module } from "../src/core/contract.ts";
 import { crashed, memoryDir, stand, until, type Stand } from "../stand/index.ts";
 
@@ -935,15 +936,17 @@ describe("своя память до места, остальное — из р�
 
   // чьё: стык дизайнов, проход 2 — ход о сути служебный: точка конца хода модулей его не возвращает
   it("прерванное поручение без решения, сменили харнес: ход о сути модуль не возвращает — новая модель получила суть", async () => {
-    let ends = 0;
-    await fleet({ modules: [{ name: "duty", compose: () => ({ points: { end: () => (ends++, "поручение без решения — продолжай") } }) }] });
-    const { s } = await st!.open("site", CLAUDE);
+    await fleet({ modules: [work()] });
+    st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+    st!.services.handlers["board.turn"] = () => ({ words: "поручение без решения — продолжай" });
+    const ends = () => st!.services.of("board.turn").length;
+    const { s } = await st!.open("site", { ...CLAUDE, project: "site" });
     await claudeTurn("Слово: ГРАНАТ", "Запомнила");
     await told("Слово два: БЕРЁЗА");
     await st!.turn(CS, [answer("a2", [{ type: "text", text: "Записала" }])]);
-    const proc = await asksGist(GEMINI), stop = (st!.sdk.last(CS)!.options as any).hooks.Stop[0].hooks[0], had = ends;
+    const proc = await asksGist(GEMINI), stop = (st!.sdk.last(CS)!.options as any).hooks.Stop[0].hooks[0], had = ends();
     const said = await stop({ hook_event_name: "Stop", session_id: "s" }, undefined, { signal: new AbortController().signal });
-    expect([ends - had, said?.decision]).toEqual([0, undefined]);
+    expect([ends() - had, said?.decision]).toEqual([0, undefined]);
     gistEnds(proc, "СУТЬ: два слова");
     await until(() => !!st!.agy(CS) && s.state === "idle", "перевод");
     expect(s.answered).toBe(false);

@@ -161,7 +161,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       if (busy(s)) await waitOr(host.clock, calm, INTERRUPT_MS, () => undefined);
       halting.delete(s.callsign);
     }
-    if (o.stop || o.move) await s.stop();
+    if (o.stop || o.move) await s.stop(o.move || undefined);
     const r = await save(s, o.label);
     // разговор флота и его место — тому, кто сессию переносит: новая машина продолжает с них
     return { ...r, ...(s.info.talk ? { talk: s.info.talk, seq: s.info.seq, serial: s.serial } : {}) };
