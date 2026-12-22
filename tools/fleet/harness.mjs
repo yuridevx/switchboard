@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { applyFrame, emptyPicture, httpTransport, isRecord, machineOf, newId, visible } from "@sb/protocol";
 import { fleetEnv, local, pass } from "../dev.mjs";
 import { mcp as mcpCall } from "./mcp.mjs";
-import { appendSteps, ENVIRONMENT, UNKNOWN } from "./steps.mjs";
+import { appendSteps, ENVIRONMENT, sealed, UNKNOWN } from "./steps.mjs";
 import { mark, said, say, tool, turn as script } from "./turn.mjs";
 
 /** Машины дев-флота (флот test) — умолчания живых проверок: первая и вторая. CI называет их переменной SB2_MACHINES. */
@@ -216,7 +216,7 @@ export function kit(o) {
   const clock = o.clock ?? realClock;
   const out = o.out ?? ((l) => console.log(l));
   const journal = o.journal ?? (() => {});
-  const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), JSON.stringify(c, null, 1)));
+  const leave = o.leave ?? ((c) => fs.writeFileSync(path.join(shots(), `case-${c.tag}.json`), sealed(JSON.stringify(c, null, 1))));
   const tag = mark(o.tag ?? newTag()); // негодная метка — отказ до первого шага
   const lane = o.lane ?? QUIET;
   const budgetMs = o.budgetMs ?? BUDGET_MS;

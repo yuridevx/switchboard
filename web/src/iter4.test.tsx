@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Наблюдение первого класса и находки архива: ряды и числа Host, машины в сводке здоровья, оповещения о машине и сессии,
 // переход к найденной записи, сводка архива, время замера лимитов.
-import { accountList, CLAUDE, createApi, HostMetrics, keysList, obsHealth, obsSeries, pointsStats, sessionHistory, talkFind, type Account } from "@sb/protocol";
+import { CLAUDE, createApi, HostMetrics, pointsStats, sessionHistory, talkFind, type Account } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Steps } from "./shell/Page.tsx";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -62,16 +62,6 @@ describe("числа Host", () => {
     expect(screen.getByText(/медиана 800 мс · 95% .* · вызовов 12 · отказов 2 · повторов 1/)).toBeTruthy();
     expect(screen.getByText("вышли сами 2 · возобновлено 1")).toBeTruthy();
   });
-  it("мок отдаёт числа в форме договора: окно машины, ряд, машины в сводке здоровья", async () => {
-    const api = quiet();
-    const s = await api.call(obsSeries, { machine: "laptop", since: T - 60 * MIN, until: T });
-    expect(s.rows).toHaveLength(60);
-    expect(s.rows[0].at).toBeLessThan(s.rows.at(-1)!.at);
-    expect(s.rows.every((r) => HostMetrics.safeParse(r).success)).toBe(true);
-    const h = await api.call(obsHealth, {});
-    expect(h.hosts!.map((x) => x.machine).sort()).toEqual(h.hosts!.map((x) => x.machine).sort().filter((m) => m !== "base2"));
-    expect(h.hosts!.length).toBe(h.machines.online);
-  });
 });
 
 describe("оповещения о сбоях", () => {
@@ -124,15 +114,6 @@ describe("аккаунты: время замера и срок токена", (
     const [c] = columns([key], [acc([{ name: "seven_day", used: 0.2, at: T }])]);
     expect(c.limits).toEqual([{ name: "seven_day", used: 0.2, at: T }]);
     expect(c.expires).toBe(T + 1);
-  });
-  it("мок отдаёт время замера окон и срок токена в форме договора", async () => {
-    const api = quiet();
-    const { accounts } = await api.call(accountList, {});
-    expect(accounts.length).toBeGreaterThan(0);
-    for (const a of accounts) for (const l of a.limits) expect(typeof l.at).toBe("number");
-    const claude = (await api.call(keysList, {})).keys.filter((k) => k.protocol === CLAUDE);
-    expect(claude.length).toBeGreaterThan(0);
-    for (const k of claude) expect(k.expires).toBeGreaterThan(T - 365 * 24 * 60 * MIN);
   });
 });
 

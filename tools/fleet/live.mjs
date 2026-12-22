@@ -82,7 +82,7 @@ async function check([title, file, args, env, , laneOf]) {
   const sec = (r.ms / 1000).toFixed(0);
   const why = r.status === 0 ? "" : r.status === null ? " · предел проверки вышел" : end === UNPROVEN ? " · " + UNPROVEN : " · код " + r.status;
   const block = [`\n== ${title}: ${ok} из ${ok + bad} · ${sec} с${why}`];
-  // журнал прогона открыт всем: строки идут как есть на любом флоте, секрет пропуска срезан
+  // журнал прогона открыт всем: строки идут на любом флоте, без секретов пропусков и почт
   for (const l of lines) block.push(sealed(l).slice(0, 260));
   if (r.status !== 0 && (!lines.length || !lines.some((l) => l.startsWith("✗")))) block.push(sealed(out.split("\n").slice(-8).join("\n")));
   // процесс снят жёстко — своё проверка убрать не успела: агент находит остатки по метке
