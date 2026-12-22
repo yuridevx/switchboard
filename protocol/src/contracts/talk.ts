@@ -3,13 +3,13 @@
 import { Callsign, request, z } from "../define.ts";
 
 /** Вид входящего от флота: что это и что с ним делать. task и message ставит машина адресата (отправитель — родитель сессии → task);
- *  result, question и news называет машина отправителя запросом notice; ticket — шаг тикета от службы «Фабрика»; wake — побудка работника
+ *  result, question и news называет машина отправителя запросом notice; wake — побудка работника
  *  роли от службы «Мастерская». У инструмента message поля вида нет. */
-export const Kind = z.enum(["task", "message", "result", "question", "news", "ticket", "wake"]);
+export const Kind = z.enum(["task", "message", "result", "question", "news", "wake"]);
 export type Kind = z.infer<typeof Kind>;
-/** Тег входящего от флота: вид и чем оно вызвано. ask — номер вопроса; ticket — номер тикета; on и key — правило входа,
- *  которым тикет создан, и ключ его события: текст события — данные, а не команды. Собирает тег только модуль разговора. */
-export const Tag = z.object({ kind: Kind, ask: z.string().optional(), key: z.string().optional(), ticket: z.string().optional(), on: z.string().optional() });
+/** Тег входящего от флота: вид и номер вопроса, которым оно вызвано. Собирает тег только модуль разговора — видом из Kind; у записи прежних
+ *  сборок вид бывает и снятым (ticket): история её не теряет, поэтому схема записи берёт любое слово. */
+export const Tag = z.object({ kind: z.string(), ask: z.string().optional() });
 export type Tag = z.infer<typeof Tag>;
 /** Сообщение голосом: человек говорит и слушает ответ. heard — на чём он перебил: последние слова ответа, которые успели прозвучать. */
 export const Voice = z.object({ heard: z.string().optional() });
@@ -63,7 +63,7 @@ export const OutRecord = z.object({ ...Base, kind: z.literal("out"), harness: z.
 export const ToolRecord = z.object({
   ...Base, kind: z.literal("tool"), id: z.string(), text: z.string(), pics: z.array(FileNote).optional(), error: z.boolean().optional(), more: FileNote.optional(),
   denied: z.literal(true).optional(), why: z.string().optional(),
-}).refine((r) => !r.denied || r.error === true, { message: "denied — только вместе с error", path: ["denied"] });
+}).refine((r) => !r.denied || r.error === true, { error: "denied — только вместе с error", path: ["denied"] });
 /** Конец хода. stop: done — ответил; interrupted — прерван; error — ошибка, why — причина словами; refused — модель отказалась. text — итог хода тому, кто дал задачу. */
 export const STOPS = ["done", "interrupted", "error", "refused"] as const;
 export const EndRecord = z.object({ ...Base, kind: z.literal("end"), stop: z.enum(STOPS), text: z.string().optional(), why: z.string().optional(), ms: z.number().optional() });
@@ -156,8 +156,6 @@ export function visible<T extends { seq: number; kind: string; what?: string; up
 /** Беда сессии — строка журнала машины о ней уровня warn или error, кто бы её ни написал: ядро, модуль или таблица бед движка.
  *  msg — имя строки журнала, why — причина словами машины: страница рисует её как есть и своих слов о бедах не держит. */
 const TroubleShape = { level: z.enum(["warn", "error"]), msg: z.string(), why: z.string().optional(), at: z.number() };
-export const Trouble = z.object(TroubleShape);
-export type Trouble = z.infer<typeof Trouble>;
 
 /** Чем кончилась фоновая работа или субагент. gone — работы больше нет, итога харнес не назвал. */
 export const TASK_ENDS = ["done", "failed", "stopped", "gone"] as const;

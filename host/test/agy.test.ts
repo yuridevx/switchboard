@@ -678,43 +678,24 @@ describe("движок agy", () => {
     expect(src.prompts[1]!.sessionId).toBe(src.sid);
   });
 
-  // чьё: тикет «сжатие и очистка из модулей — действием движка»: команды Claude знает только его движок
-  // чьё: дизайн «Паритет харнесов», кусок 2 и проба 16 дек. 2026 (agy 1.5.31): очистка — session/close и session/new в том же процессе;
-  // сжатие по просьбе agy в ACP не исполняет — отказ со словами причины
-  it("граница тикетов у сессии agy: очистка «заново» — новый разговор в том же процессе, отметка очистки и точка fresh снова; сжатие без объявленной команды agy не исполняется; командой Claude во ввод ничего не ушло", async () => {
-    await fleet(work());
-    await st!.open("site", GEMINI);
+  // чьё: дизайн «Паритет харнесов», кусок 2 и проба 16 дек. 2026 (agy 1.5.31): очистка — session/close и session/new в том же процессе
+  it("очистка у agy — новый разговор в том же процессе с той же моделью и отметкой очистки; следующее сообщение уходит в него; командой Claude во ввод ничего не ушло", async () => {
+    await fleet();
+    const { s } = await st!.open("site", GEMINI);
     const agy = st!.agy(CS);
     await say("работай", 1);
     agy.say("готово");
     agy.end("end_turn", { inputTokens: 212_000, outputTokens: 2 });
     await until(() => st!.talk().some((r) => r.kind === "end") && row().state === "idle", "ход кончился");
-    const give = (ticket: string, extra: Record<string, unknown> = {}) => st!.request("work.give", { to: "@laptop", name: "site", ticket, text: `Тикет ${ticket}`, ...extra }, ".factory");
-    /** тикет дан, agy взял его n-м ходом и кончил ход большим разговором */
-    const worked = async (ticket: string, n: number, extra: Record<string, unknown> = {}) => {
-      expect((await give(ticket, extra)).ok).toBe(true);
-      await until(() => agy.prompts.length === n, `${ticket} у agy`);
-      agy.end("end_turn", { inputTokens: 212_000, outputTokens: 2 });
-      await until(() => st!.talk().filter((r) => r.kind === "end").length === n && row().state === "idle", `ход ${ticket} кончился`);
-    };
-    // первый тикет — сессия с человеком: границу не трогают; человек сказал «дальше сама», сессия сняла отметку — дальше ходы ведут тикеты
-    await worked("site-0", 2);
-    expect((await st!.request("session.update", { to: CS, patch: { human: null } }, CS)).ok).toBe(true);
     const was = agy.sid;
-    await worked("site-1", 3, { clear: true });
-    // очистка: прежний разговор закрыт, открыт новый — с той же моделью; тикет ушёл уже в него; процесс тот же
+    await s.act("clear", []);
+    await say("заново", 2);
     expect(agy.of("session/close")).toEqual([{ sessionId: was }]);
-    expect([agy.of("session/new").length, agy.sid === was, (agy.prompts[2] as { sessionId: string }).sessionId === agy.sid, agy.of("session/set_model").at(-1)]).toEqual([2, false, true, { sessionId: agy.sid, modelId: NEON }]);
+    expect([agy.of("session/new").length, agy.sid === was, agy.prompts[1]!.sessionId === agy.sid, agy.of("session/set_model").at(-1)]).toEqual([2, false, true, { sessionId: agy.sid, modelId: NEON }]);
     expect(st!.holders.spawns).toHaveLength(1);
     expect(st!.talk().filter((r) => r.kind === "mark" && r.what === "clear")).toHaveLength(1);
-    expect(st!.kernel.sessions.get(CS)!.rec.sessionId).toBe(agy.sid);
-    await worked("site-2", 4);
-    const texts = agy.prompts.map((p) => JSON.stringify(p.prompt));
-    expect(texts.filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
-    expect([2, 3, 4].map((n) => texts[n - 1]!.includes(`site-${n - 2}`))).toEqual([true, true, true]);
-    expect(st!.journal().filter((l) => l.msg === "work" && l.kind === "edge_skipped")).toEqual([]);
-    // сжатие большого разговора на границе работ: команду agy в этом разговоре не объявил — приказ не исполнен, причина в журнале
-    expect(st!.journal().filter((l) => l.msg === "agy.compact").length).toBeGreaterThan(0);
+    expect(s.rec.sessionId).toBe(agy.sid);
+    expect(agy.prompts.map((p) => JSON.stringify(p.prompt)).filter((x) => x.includes("/clear"))).toEqual([]);
   });
 
   // чьё: совет prod51 (17 дек.), находка Neon — запрос разрешения закрывал запись ответа без признака «ответила»
@@ -1379,18 +1360,18 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(seen).toHaveLength(1);
   });
 
-  // чьё: слово пользователя 2 дек. и эталон 25; факт опыта 2 дек. — Stop у agy: continuationActive — ход уже возвращали, «continue» с причиной возвращает ход
-  it("конец хода: Stop — модулю «не возвращали» и последние слова хода; слова модуля — continue с ними; continuationActive — «возвращали»; слов нет — пустой ответ", async () => {
-    let words: string | undefined = "тикет не сдан";
+  // чьё: слово пользователя 2 дек. и эталон 25; факт опыта 2 дек. — Stop у agy: «continue» с причиной возвращает ход
+  it("конец хода: Stop — слова модуля уходят continue с ними; слов нет — пустой ответ", async () => {
+    let words: string | undefined = "сессия не убрана";
     const { seen, hook, agy } = await pointed({ end: () => words });
     await say("работай", 1);
     agy.say("смотрю срезы");
     await agy.settle();
-    expect(await hook({ hookEventName: "Stop", continuationActive: false })).toEqual({ decision: "continue", reason: "тикет не сдан" });
-    expect(seen).toEqual([["end", { again: false, last: "смотрю срезы", pending: false }]]);
+    expect(await hook({ hookEventName: "Stop", continuationActive: false })).toEqual({ decision: "continue", reason: "сессия не убрана" });
+    expect(seen).toEqual([["end"]]);
     words = undefined;
     expect(await hook({ hookEventName: "Stop", continuationActive: true })).toEqual({});
-    expect(seen.at(-1)).toEqual(["end", { again: true, last: "смотрю срезы", pending: false }]);
+    expect(seen).toHaveLength(2);
   });
 
   // чьё: код — дверь прокси: сессии с этим разговором нет — пустой ответ, хук ничего не меняет

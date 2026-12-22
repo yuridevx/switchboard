@@ -124,7 +124,7 @@ export function records(env: Env, fleet: string, module: string, schema: string[
       guard(async () => {
         const r = await stub.run(schema, ops);
         if (env.spent) ((env.spent.read += r.read), (env.spent.written += r.written));
-        return { rows: r.rows as Row[][], read: r.read, written: r.written };
+        return { rows: r.rows, read: r.read, written: r.written };
       }),
     (at) => guard(async () => void (await stub.wake(name, at))),
     () => guard(async () => void (await stub.wipe())),

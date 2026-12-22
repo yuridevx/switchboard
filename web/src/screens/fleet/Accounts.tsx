@@ -83,7 +83,7 @@ const hostOf = (base: string) => { try { return new URL(base).host; } catch { re
 /** Виды API провайдера — из договора ключей; аккаунт Claude заводится своей формой. */
 const KEY_PROTOCOLS = PROTOCOLS.filter(isProvider);
 type KeyForm = { name: string; protocol: string; value: string; base: string; settings: string; env: string; /** срок кэша разговора у провайдера, минуты */ cache: string; isNew: boolean };
-const formOf = (k?: KeyRow): KeyForm => ({ name: k?.name ?? "", protocol: k?.protocol ?? KEY_PROTOCOLS[0]!, value: "", base: k?.base ?? "", cache: k?.cache ? String(k.cache) : "", settings: k?.settings ? JSON.stringify(k.settings, null, 2) : "", env: pairsText(k?.env), isNew: !k });
+const formOf = (k?: KeyRow): KeyForm => ({ name: k?.name ?? "", protocol: k?.protocol ?? KEY_PROTOCOLS[0], value: "", base: k?.base ?? "", cache: k?.cache ? String(k.cache) : "", settings: k?.settings ? JSON.stringify(k.settings, null, 2) : "", env: pairsText(k?.env), isNew: !k });
 
 /** Поля формы провайдера → ввод keys.set. Значение не задано — правятся только свойства записанного ключа. */
 export function keyInput(f: KeyForm): { ok: true; input: Parameters<typeof api.call<typeof keysSet>>[1] } | { ok: false; why: string } {

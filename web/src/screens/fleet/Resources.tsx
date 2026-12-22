@@ -15,7 +15,7 @@ import { WindowMeter } from "./WindowMeter.tsx";
 
 const MODE_ICON: Record<ChannelMode, React.ReactNode> = { off: <IconPower size={13} />, auto: <IconScale size={13} />, first: <IconChevronsUp size={13} /> };
 const CHANNEL_ICON: Record<Channel, React.ReactNode> = { fable: <IconSparkles size={14} />, other: <IconCalendarWeek size={14} />, gemini: <IconDiamond size={14} />, "3p": <IconBoxMultiple size={14} />, codex: <IconBrandOpenai size={14} /> };
-const modeWord = (m: ChannelMode) => MODE_WORD[m][0]!.toUpperCase() + MODE_WORD[m].slice(1);
+const modeWord = (m: ChannelMode) => MODE_WORD[m][0].toUpperCase() + MODE_WORD[m].slice(1);
 /** Значок строки истории о ресурсе: режим канала, «все сюда» или запись подписки. */
 export const useIcon = (kind: string): React.ReactNode => (kind === "pull" ? <IconArrowMerge size={14} /> : kind === "plan" ? <IconCalendarWeek size={14} /> : MODE_ICON[kind as ChannelMode]);
 /** Значок вида ресурса у его имени — на «Ресурсах» и на «Плане»: почта бывает общей у двух видов, различает их он. */

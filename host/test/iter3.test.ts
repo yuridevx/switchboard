@@ -57,15 +57,13 @@ describe("точки: предел повторов, остановленная 
   /** Повтор точки по часам ядра: таймер повтора взведён — его срок настаёт. */
   const retry = () => st!.clock.due(40);
 
-  it("сбой точки повторяется сам до предела от первого сбоя; срок виден в строке; после предела повторов нет, причина остаётся", async () => {
+  it("сбой точки повторяется сам до предела от первого сбоя; срок повтора виден в строке; после предела повторов нет, причина остаётся", async () => {
     const { state } = await withConversation({ retryMs: 40, waitMs: 150 });
     state.fail = true;
     const t0 = st!.clock.now();
     expect(await st!.request("points.save", { to: "site@laptop" })).toMatchObject({ ok: false, error: "store_failed" });
     const first = lastRow("site@laptop");
     expect(first.archiveError).toContain("архив не отвечает");
-    expect(first.archiveUntil).toBeGreaterThanOrEqual(t0 + 150);
-    expect(first.archiveUntil).toBeLessThan(t0 + 150 + 1000);
     expect(first.archiveRetryAt).toBeGreaterThanOrEqual(t0 + 40);
     // повтор за повтором: каждый кончается новым таймером повтора или, после предела, строкой без срока повтора
     while (lastRow("site@laptop").archiveRetryAt) {
@@ -79,9 +77,7 @@ describe("точки: предел повторов, остановленная 
     expect(st!.clock.pending()).not.toContain(40);
     st!.clock.advance(120);
     expect(state.tries).toBe(tries);
-    const after = lastRow("site@laptop");
-    expect(after.archiveError).toContain("архив не отвечает");
-    expect(after.archiveUntil).toBe(first.archiveUntil);
+    expect(lastRow("site@laptop").archiveError).toContain("архив не отвечает");
   });
 
   it("остановленная сессия с несохранённой точкой повторяет сохранение; удача снимает причину и срок", async () => {
@@ -99,7 +95,6 @@ describe("точки: предел повторов, остановленная 
     expect(lastRow("site@laptop").serial).toMatch(/^s-/);
     expect(state.puts.at(-1).serial).toBe(lastRow("site@laptop").serial);
     await until(() => !lastRow("site@laptop").archiveError, "причина снята");
-    expect(lastRow("site@laptop").archiveUntil).toBeUndefined();
     expect(lastRow("site@laptop").archiveRetryAt).toBeUndefined();
   });
 
