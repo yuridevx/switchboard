@@ -166,6 +166,18 @@ describe("о стоящем говорят по очереди", () => {
     expect(texts(s)[1]).toMatch(/Стоит без движения: 2[\s\S]*«Первый»[\s\S]*«Второй»/);
   });
 
+  // чьё: договор, «Перебор состояний» — проект без ролей на досках: хозяин — человек, сразу ему
+  it("ролей нет, хозяин доски — человек: свободный — сразу ему; взятый — держателю, потом ему", async () => {
+    const s = await ready({ project: "site", boards: { tasks: { title: "Задачи", about: "Дела проекта", owner: "human" } } }), t0 = Date.now();
+    const held = ((await act(s, "coder@laptop", { do: "post", board: "tasks", title: "Собрать отчёт", in: "1d", or: "собираю сам" })).result as { id: string }).id;
+    expect(refused(await act(s, "coder@laptop", { do: "take", ticket: held }))).toBe("ok");
+    expect(await s.ask("board.do", { project: "site", do: "post", board: "tasks", title: "Позвонить подрядчику" })).toMatchObject({ ok: true });
+    await at(s, t0 + 62 * MIN);
+    expect([nudges(s).map((w) => w.to), texts(s)[0]]).toEqual([["coder@laptop"], expect.stringContaining("«Позвонить подрядчику»")]);
+    await at(s, t0 + 26 * HOUR);
+    expect(texts(s).at(-1)).toContain("«Собрать отчёт»");
+  });
+
   it("эталон 15 · пауза мастерской — проход молчит; снята — о накопленном говорит первый проход", async () => {
     const s = await ready(), t0 = Date.now(), id = await take(s, "coder@laptop", "Дверь арены");
     await s.ask("workshop.pause", { project: "site", on: true });
