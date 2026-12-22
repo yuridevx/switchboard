@@ -1,12 +1,12 @@
 // Вид «фокус» и выгрузка: та же свёртка в другом виде. Ход сжат до сообщения, сводки шагов, того, что требует внимания, итогового текста и строки итога.
 import { plural } from "../lib/time.ts";
 import type { Part, Row, Tool, View } from "./fold.ts";
-import { toolLook } from "./tools.ts";
+import { openedBy, toolLook } from "./tools.ts";
 
 export type Steps = { k: "steps"; key: string; title: string; rows: Row[] };
 export type Item = Row | Steps;
-/** Эти действия на виду и в фокусе: вопрос и план ждут человека. */
-const inTheOpen = (tool?: Tool) => tool?.kind === "ask" || tool?.kind === "plan";
+/** Эти действия на виду и в фокусе: вопрос и план ждут человека, карточка открытой сессии ведёт в её разговор. */
+const inTheOpen = (tool?: Tool) => !!tool && (tool.kind === "ask" || tool.kind === "plan" || !!openedBy(tool));
 
 function title(hidden: Row[], tools: Record<string, Tool>) {
   const counts = new Map<string, number>();
@@ -39,7 +39,7 @@ function foldTurn(turn: Row[], tools: Record<string, Tool>, out: Item[]) {
     let parts: Part[] = r.parts;
     const tail = parts.at(-1);
     if (i === lastReply && tail?.k === "text") {
-      final = { k: "reply", key: `${r.key}-final`, parts: [tail] };
+      final = { k: "reply", key: `${r.key}-final`, parts: [tail], end: r.end };
       parts = parts.slice(0, -1);
     }
     const open = parts.filter((p) => p.k === "tool" && inTheOpen(tools[p.id]));

@@ -78,6 +78,12 @@ export function HostNumbers({ m }: { m: HostMetrics }) {
   );
 }
 
+/** Карточка последнего окна машины. Свежего окна нет — нет и карточки: числа без хозяина показали бы прошлое. */
+export function HostNow({ machine }: { machine: string }) {
+  const last = useSpanCall(obsSeries, 5 * MIN, { machine, limit: 1 }, { refetch: 60_000 }).data?.rows.at(-1);
+  return last ? <div className="card"><Text fw={600}>Числа Host</Text><HostNumbers m={last} /></div> : null;
+}
+
 const COLORS = { p50: "#5f7a71", p95: "#c77700", busy: "#2f6fde", waiting: "#c77700", idle: "#2e8b62", other: "#8a9692", crashes: "#c5352b", resumes: "#5f7a71", failed: "#8a6fd1" };
 
 /** Ряды машины за период: время ответа провайдера, сессии по состояниям, сбои процессов и отказы провайдера. */

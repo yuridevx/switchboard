@@ -413,6 +413,38 @@ describe("гонка правок и остановка", () => {
     expect(a.letters()).toHaveLength(1);
   });
 
+  // чьё: находка pmx6r0757-w583 — 18 дек. сессия простояла так 2 часа 10 минут: 209 строк журнала, автору ни одной
+  it("неотправленная правка спорит с чужой: автору сразу — письмо с файлом, одно на спор, а не на каждый коммит; спор кончен — правки идут, новый спор назван снова", async () => {
+    const st = await machine();
+    const a = await open(st, "a");
+    // соседка стоит в очереди раздачи за автором: правка дошла до неё — до автора очередь уже дошла
+    const b = await open(st, "b");
+    const NEXT = (n: number) => PORTS.replace("порт 8799", `порт ${n}`), apart = () => a.letters().filter((l) => l.includes("не доходят")), FILE = "site/memory/ports.md";
+    /** Чужой коммит и сигнал о нём. */
+    const theirs = (files: Record<string, string>) => (commit(["seed", "чужая правка", files]), st.link.deliver({ type: "changed", what: `memory/${REPO}` }));
+    const refuse = async (text: string, n: number) => (a.edit(FILE, text), await written(a, "refused", n));
+    await a.turn("сделай сама", "boss@laptop");
+    await refuse(NEXT(9000), 1);
+    theirs({ [FILE]: NEXT(9100) });
+    await until(() => apart().length === 1, "письмо о споре");
+    expect(apart()[0]).toContain(`спорит с чужой — ${FILE}. Поправь файл в копии ${a.dir}`);
+    const got = a.told("changed").length;
+    for (const n of [2, 3]) {
+      theirs({ "site/memory/base.md": record("base", ["ui"], `База на машине db${n}.`) });
+      await until(() => b.told("changed", { at: tip() }).length === 1, `правка ${n} у соседки`);
+    }
+    await st.settle(a.cs);
+    expect([apart().length, a.told("changed").length]).toEqual([1, got]);
+    // автор вернул файлу текст ветки: правки снова доходят
+    sh(a.dir, ["checkout", "origin/main", "--", FILE]);
+    a.edit("site/memory/stand.md", record("stand", ["ui"], "Стенд на машине s1."));
+    await written(a, "sent");
+    await until(() => a.told("changed").length > got, "чужие правки дошли");
+    await refuse(NEXT(9200), 2);
+    theirs({ [FILE]: NEXT(9300) });
+    await until(() => apart().length === 2, "новый спор назван");
+  });
+
   // что копия после остановки цела и пишет дальше, проверяет пакет git; здесь — остановка Host ждёт идущую отправку и называет снятое
   it("остановка Host посреди отправки: идущая отправка доходит до конца, ждавшая очереди запись отказана словом", async () => {
     const old = await machine();

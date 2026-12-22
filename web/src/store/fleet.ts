@@ -1,19 +1,20 @@
 // Картина флота на странице: один стор из кадров roster и roster.delta. Разбор кадра — общий, из @sb/protocol.
-import { asks, inTurn, applyFrame, emptyPicture, type Frame, type LinkState, type Picture, type SessionRow, type You } from "@sb/protocol";
+import { asks, inTurn, applyFrame, emptyPicture, type Frame, type LinkState, type MachineRow, type Picture, type SessionRow, type You } from "@sb/protocol";
 import { create } from "zustand";
 
 export { applyFrame, emptyPicture };
 export type { Picture, You };
 
-type Store = Picture & { link: LinkState; apply(f: Frame): void; setLink(s: LinkState): void };
+type Store = Picture & { link: LinkState; /** у флота версия новее, чем у этой страницы: её кадры, протокол или куски сборки уже другие */ stale: boolean; apply(f: Frame): void; setLink(s: LinkState): void };
 
 export const useFleet = create<Store>((set, get) => ({
   ...emptyPicture,
   link: "connecting",
+  stale: false,
   apply: (f) => {
     const r = applyFrame(get(), f);
-    // негодный кадр картины: картина прежняя, отказ — в консоль страницы
-    if (r.error) console.error(r.error, r.why);
+    // негодный кадр картины: картина прежняя, отказ — в консоль страницы, человеку — строка «Вышла новая версия»
+    if (r.error) (console.error(r.error, r.why), set({ stale: true }));
     else set(r.picture);
   },
   setLink: (link) => set({ link }),
@@ -22,6 +23,10 @@ export const useFleet = create<Store>((set, get) => ({
 /* ===== Выборки ===== */
 
 export const machineOfCall = (c: string) => c.slice(c.indexOf("@") + 1);
+/** Машина держит сессии; машина для скриптов — нет: на ней один Keeper. */
+export const holdsSessions = (m: Pick<MachineRow, "kind">): boolean => m.kind !== "scripts";
+/** Где сейчас можно открыть или поднять сессию. */
+export const openOn = (machines: Record<string, MachineRow>): string[] => Object.values(machines).filter((m) => m.online && holdsSessions(m)).map((m) => m.name);
 export const nameOfCall = (c: string) => c.slice(0, c.indexOf("@"));
 
 /** Ждёт ли что-то этого человека: вопрос ему от сессии на машине со связью или законченное, которого он не читал. Лампа на пункте «Работа». */
