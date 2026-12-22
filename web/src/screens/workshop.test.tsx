@@ -13,7 +13,7 @@ vi.hoisted(() => {
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
-import { CallError, workshopGet } from "@sb/protocol";
+import { CallError, WorkshopDef, workshopGet } from "@sb/protocol";
 import * as apiModule from "../api.ts";
 import { ago } from "../lib/time.ts";
 import { reads } from "../reads.ts";
@@ -246,10 +246,11 @@ describe("«Мастерская»", () => {
     }) as never);
   };
   // чьё: находки code-front-coder-2, приняты хозяйкой страницы 22 дек.
-  it("тикет проекта без своего определения: полосы отказа нет, доска — «Задачи», вопрос человеку — «Идём так»", async () => {
+  it.each([["без своего определения", false], ["с определением, где нет ни одной доски", true]])("тикет проекта %s: полосы отказа нет, доска — «Задачи», вопрос человеку — «Идём так»", async (_what, own) => {
     const call = apiModule.api.call.bind(apiModule.api), at = Date.now();
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (def.name === "board.get" && input.ticket
-      ? Promise.resolve({ ticket: { id: "sb-w1", board: "human", title: "Продлить домен?", state: "free", since: at, moved: at, by: "coder@server", gist: "", ready: "", lines: [], machine: "", links: [], term: { at: at + 60_000, or: "продлеваю на год" } } }) : call(def, input, o))) as never);
+      ? Promise.resolve({ ticket: { id: "sb-w1", board: "human", title: "Продлить домен?", state: "free", since: at, moved: at, by: "coder@server", gist: "", ready: "", lines: [], machine: "", links: [], term: { at: at + 60_000, or: "продлеваю на год" } } }) : def.name === "workshop.get" && own
+        ? Promise.resolve({ project: "sb", repo: "acme/roles/sb", commit: "0".repeat(40), at, paused: false, def: WorkshopDef.parse({ project: "sb" }) }) : call(def, input, o))) as never);
     open("/workshop/sb/t/sb-w1");
     await waitFor(() => expect(document.querySelector(".wstate .chip")?.textContent).toBe("Задачи"));
     await waitFor(() => expect(reads.isFetching()).toBe(0));

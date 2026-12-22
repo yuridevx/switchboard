@@ -6,7 +6,7 @@
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
 // (срочные впереди, потом старшие) отдают службы; экран лишь раскладывает их по стопкам и ставит доску человека первой.
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
-import { bookGet, boardGet, builtIn, CallError, forHuman, goalUnit, HUMAN, kindOf, linkOf, panelGet, peopleList, pileOf, sessionName, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+import { actingDef, bookGet, boardGet, CallError, forHuman, goalUnit, HUMAN, kindOf, linkOf, panelGet, peopleList, pileOf, sessionName, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Switch, Text, Tooltip } from "@mantine/core";
 import { Fragment, useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -137,11 +137,11 @@ const waitKind = (t: WsRow) => {
   return !kind ? "срок" : kind === "check" ? "меру" : kind === "pr" ? "запрос" : "тикет";
 };
 
-/** Определение, по которому живёт проект: применённое либо встроенное — своего нет, и это ответ, а не сбой чтения. */
+/** Определение, по которому живёт проект. Своего нет — это ответ, а не сбой чтения. */
 function useDef(project: string) {
   const read = useCall(workshopGet, { project }), none = bare(read.error);
   useShown(none);
-  return { read, def: read.data?.def ?? (none ? builtIn(project) : undefined) };
+  return { read, def: read.data || none ? actingDef(project, read.data?.def) : undefined };
 }
 
 /** «Обзор»: страница из трёх чтений — доски, панель работы, книга; своих данных у неё нет. Сверху — что ждёт человека, главное число
