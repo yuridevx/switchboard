@@ -209,8 +209,8 @@ describe("план v2: вопросы и разрешения", () => {
 });
 
 describe("план v2: вести", () => {
-  // устав: закрытый список — «второй сбой до готовности — failed»; о сбое узнаёт тот, кто дал задачу
-  it("сессия упала со сбоем — один reach.send «failed» тому, кто дал задачу", async () => {
+  // чьё: тикет pmx6r0757-w455 — людей о сбое сессии зовёт служба по картине флота, второго уведомления от машины нет
+  it("сессия упала со сбоем — людей Host не зовёт: сбой и причина — в её строке картины", async () => {
     st = await stand({ modules: [chat()] });
     const { s, proc } = await st.open("site");
     await st.request("message", { to: CS, text: "работай" }, PULT);
@@ -219,10 +219,9 @@ describe("план v2: вести", () => {
     await until(() => st!.holders.procs.get(CS)?.failInit, "неготовый процесс");
     st.holders.procs.get(CS)!.exit(1, "не поднялся");
     await until(() => s.state === "failed", "failed");
-    await until(() => st!.services.of("reach.send").length === 1, "reach.send");
-    // зов человека решается при смене состояния и уходит службам в том же шаге: второй был бы уже здесь
-    expect(st.services.of("reach.send")).toHaveLength(1);
-    expect(st.services.of("reach.send")[0]).toMatchObject({ to: "~yuri@example.com", kind: "failed", callsign: CS });
+    // служба берёт причину и того, кого звать, из строки картины
+    expect(st.link.rows(CS).at(-1)!.row).toMatchObject({ state: "failed", error: expect.any(String), by: expect.stringContaining("~yuri@example.com") });
+    expect(st.services.of("reach.send")).toEqual([]);
   });
 
   // устав: «процесс claude умер — один resume»; слово пользователя 15 нояб.: вести ведущей — только то, что требует решения

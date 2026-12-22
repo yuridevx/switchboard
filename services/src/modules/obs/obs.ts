@@ -1,6 +1,6 @@
 // Наблюдение: строка на каждый отказ запросу флота со словом, причиной и временем по частям; ошибки страницы и Host; сводка здоровья;
 // оповещение админам о сбоях частей и о множестве отказов. Об удачном запросе строки нет. Хранится 7 дней: старое убирает минутный срок часов.
-import { type AlertPrefs, alertsGet, alertsSet, errFields, failWord, type HostMetrics, machineOf, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type Who } from "@sb/protocol";
+import { type AlertPrefs, alertsGet, alertsSet, errFields, failWord, type HostMetrics, machineOf, obsHealth, obsMetrics, obsRecent, obsReport, type ObsRow, obsSeries, obsStats, personOf, Refusal, type SessionRow, type Who } from "@sb/protocol";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 import { ensure, on } from "../clock/contract.ts";
@@ -56,19 +56,22 @@ async function alertPrefs(env: Env, fleet: string): Promise<AlertPrefs> {
 /** Строка таблицы оповещений «об этой причине сказано». */
 const said = (kind: string) => `said/${kind}`;
 
-/** Позвать админов (или названных в настройке) о сбое. Та же причина в пределах получаса — молчит.
+/** О чём оповещение: kind — причина. callsign — сбой сессии: уведомление открывает её; giver — кто дал ей задачу: его зовут при любой настройке. */
+type Cause = { kind: string; title: string; text: string; callsign?: string; giver?: string | null };
+/** Позвать о сбое: админов (или названных в настройке) и того, кто дал задачу, — каждого раз. Та же причина в пределах получаса — молчит.
  *  once — причина названа своим началом (этот уход машины, этот сбой сессии): о ней зовут один раз, сколько бы она ни длилась.
  *  Сказано — когда оповещение дошло хотя бы до одного устройства: до того попытки идут с общим промежутком.
  *  Сверка лишь отмечает, что причина ещё здесь, — запись о сказанном не уходит с чисткой старого. */
-async function alert(env: Env, fleet: string, w: Outside, kind: string, title: string, text: string, prefs?: AlertPrefs, once = false): Promise<number> {
-  const p = prefs ?? (await alertPrefs(env, fleet));
-  if (p.off) return 0;
+async function alert(env: Env, fleet: string, w: Outside, { kind, title, text, callsign, giver }: Cause, p: AlertPrefs, once = false): Promise<number> {
+  const quiet = p.off || (callsign && p.failed === false);
+  const to = [...new Set([...(quiet ? [] : p.to?.length ? p.to : await w.platform.admins(fleet)), ...(giver ? [giver] : [])])];
+  if (!to.length) return 0;
   const now = Date.now();
   if (once && (await db(env, fleet).all("UPDATE alerts SET at = ?2 WHERE kind = ?1 RETURNING kind", said(kind), now)).length) return 0;
   const fresh = await db(env, fleet).all("INSERT INTO alerts (kind, at) VALUES (?1, ?2) ON CONFLICT (kind) DO UPDATE SET at = excluded.at WHERE alerts.at < ?3 RETURNING kind", kind, now, now - GAP_MS);
   if (!fresh.length) return 0;
-  const to = p.to?.length ? p.to : await w.platform.admins(fleet);
-  const sent = await Promise.all(to.map((person) => sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to: person, title, text, kind: "alert", subject: kind, force: true })));
+  const about = callsign ? { callsign, kind: "failed" } : { kind: "alert", subject: kind };
+  const sent = await Promise.all(to.map((person) => sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to: person, title, text, ...about, force: true })));
   const devices = sent.reduce((n, s) => n + s.devices.length, 0);
   w.log.warn("оповещение о сбое", { module: NAME, fleet, kind, to: to.join(","), sent: devices, why: text });
   if (once && devices) await db(env, fleet).run("INSERT INTO alerts (kind, at) VALUES (?1, ?2) ON CONFLICT (kind) DO UPDATE SET at = excluded.at", said(kind), now);
@@ -76,10 +79,9 @@ async function alert(env: Env, fleet: string, w: Outside, kind: string, title: s
 }
 
 /** Сверка картины флота: машина без связи дольше порога и сессия со сбоем — оповещение. Причина — этот уход машины и этот сбой сессии:
- *  пока они те же, второго оповещения нет. */
+ *  пока они те же, второго оповещения нет. Сессия снова работает — её сбой кончился, и следующий — новый. */
 export async function watchFleet(env: Env, fleet: string, w: Outside): Promise<number> {
   const p = await alertPrefs(env, fleet);
-  if (p.off) return 0;
   const now = Date.now();
   const [machines, sessions] = await Promise.all([w.platform.machines(fleet), w.platform.sessions(fleet)]);
   let told = 0;
@@ -87,18 +89,21 @@ export async function watchFleet(env: Env, fleet: string, w: Outside): Promise<n
   if (limit > 0)
     for (const m of machines)
       if (!m.online && now - m.since >= limit)
-        told += await alert(env, fleet, w, `machine.offline/${m.name}/${m.since}`, `Машина ${m.name} без связи`, `нет связи ${Math.round((now - m.since) / 60_000)} мин`, p, true);
+        told += await alert(env, fleet, w, { kind: `machine.offline/${m.name}/${m.since}`, title: `Машина ${m.name} без связи`, text: `нет связи ${Math.round((now - m.since) / 60_000)} мин` }, p, true);
+  // сессия машины без связи — последнее известное: о ней уже сказано уходом машины
   const gone = new Set(machines.filter((m) => !m.online).map((m) => m.name));
-  if (p.failed !== false)
-    for (const s of sessions)
-      // сессия машины без связи — последнее известное: о ней уже сказано уходом машины
-      if (s.state === "failed" && !gone.has(machineOf(s.callsign) ?? ""))
-        told += await alert(env, fleet, w, `session.failed/${s.callsign}/${s.last ?? s.since}`, `Сессия ${s.callsign}: сбой`, s.error ?? "причина не названа", p, true);
+  const seen = sessions.filter((s) => !gone.has(machineOf(s.callsign) ?? ""));
+  const cause = (s: SessionRow) => `session.failed/${s.serial ?? s.callsign}`;
+  const well = seen.filter((s) => s.state !== "failed").map(cause);
+  await db(env, fleet).run("DELETE FROM alerts WHERE kind IN (SELECT value FROM json_each(?))", JSON.stringify([...well, ...well.map(said)]));
+  for (const s of seen)
+    if (s.state === "failed")
+      told += await alert(env, fleet, w, { kind: cause(s), title: `${s.callsign}: сбой`, text: s.error ?? "причина не названа", callsign: s.callsign, giver: s.spec.human ?? personOf(s.by) }, p, true);
   return told;
 }
 
 // сбой части машины записал журнал флота: позвать админов
-onFall(async (env, fleet, w, { part, machine, text }) => void (await alert(env, fleet, w, `${failWord(part)}/${machine}`, `${PART_TITLE[part]} машины ${machine}: сбой`, text ?? failWord(part))));
+onFall(async (env, fleet, w, { part, machine, text }) => void (await alert(env, fleet, w, { kind: `${failWord(part)}/${machine}`, title: `${PART_TITLE[part]} машины ${machine}: сбой`, text: text ?? failWord(part) }, await alertPrefs(env, fleet))));
 
 // сверка картины и чистка старого идут по сроку часов: ни запросов людей, ни чисел машин им не нужно
 on(WATCH, async (env, fleet, _input, w) => {
@@ -119,7 +124,7 @@ export async function note(env: Env, fleet: string, r: ObsRow, w?: Outside): Pro
   const { n } = got[1]![0] as { n: number };
   const p = await alertPrefs(env, fleet);
   if (n >= (p.min ?? MIN))
-    await alert(env, fleet, w, "rate", "Флот: много отказов", `${n} отказов за 5 минут; последний — ${r.type}: ${r.word ?? ""}${r.why ? ` (${r.why})` : ""}`, p).catch((e) =>
+    await alert(env, fleet, w, { kind: "rate", title: "Флот: много отказов", text: `${n} отказов за 5 минут; последний — ${r.type}: ${r.word ?? ""}${r.why ? ` (${r.why})` : ""}` }, p).catch((e) =>
       w.log.error("оповещение не ушло", { module: NAME, fleet, ...errFields(e) }),
     );
 }
