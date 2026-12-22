@@ -1,6 +1,6 @@
 // Мок флота: провод договора в памяти страницы. Форма — как у живого флота (полторы сотни сессий, занятых десяток), содержание вымышлено.
 import { type Account, type Ask, type Frame, type InRecord, type Model, newId, type OutPart, type Project, type Reply, type SessionRow, type TalkRecord, type Transport, type WsBoard, type WsTicket } from "@sb/protocol";
-import { type Beat, HOUSES, type House, MODELS, TALKS } from "./data.ts";
+import { type Beat, HOUSES, type House, MODELS, STORE, TALKS } from "./data.ts";
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, T0 = Date.now();
 const ME = "~you@example.com", MY = "pult" + ME;
@@ -11,6 +11,17 @@ export function mockWire(): Transport {
   const projects: Project[] = HOUSES.map((h) => ({ id: h.id, name: h.name, members: [ME], system: h.boards ? "workshop" : "factory" }));
   let rev = 1, wsNo = 40;
   const machines = [["hz-1", "linux", true], ["hz-2", "linux", true], ["win-1", "win32", true], ["laptop", "darwin", false]].map(([name, os, online]) => ({ name: name as string, os: os as string, online: online as boolean, owner: ME, since: T0 - 5 * HOUR, build: online ? 132 : 127, keeper: true }));
+
+  /** Хранилище: содержимое под хэшем. Страница ходит к нему по ссылке тем же fetch, что и к настоящему. */
+  const store = new Map(Object.values(STORE).map((text, i) => [String(i).padStart(64, "0"), new Blob([text])]));
+  const fileOf = (name: string) => { const i = Object.keys(STORE).indexOf(name); return { name, hash: String(i).padStart(64, "0"), size: new Blob([STORE[name]!]).size }; };
+  const net = globalThis.fetch.bind(globalThis);
+  globalThis.fetch = async (url, o) => {
+    const hash = /^mock-store:(.+)/.exec(String(url))?.[1];
+    if (!hash) return net(url, o);
+    if (o?.method === "PUT") store.set(hash, o.body as Blob);
+    return new Response(store.get(hash));
+  };
 
   const show = (s: SessionRow) => (sessions.set(s.callsign, s), rev++, pages.forEach((f) => f({ type: "roster.delta", rev, sessions: [{ callsign: s.callsign, row: s }] } as unknown as Frame)));
   const patch = (c: string, p: Partial<SessionRow>) => show({ ...sessions.get(c)!, ...p });
@@ -56,7 +67,7 @@ export function mockWire(): Transport {
     let at = back ? (s.last ?? T0) - back * MIN : T0 - 7 * MIN;
     for (const x of script) {
       at += 2 * MIN;
-      if (x.me) write(c, { kind: "in", id: newId("m"), from: MY, text: x.me, at });
+      if (x.me) write(c, { kind: "in", id: newId("m"), from: MY, text: x.me, ...(x.files ? { files: x.files.map(fileOf) } : {}), at });
       if (x.from) write(c, { kind: "in", id: newId("m"), from: x.from[0], text: x.from[1], tag: { kind: x.from[2] }, at });
       const from = at;
       for (const [kind, what, result, error] of x.calls ?? []) {
@@ -64,6 +75,13 @@ export function mockWire(): Transport {
         write(c, { kind: "out", harness: "claude", model: s.spec.model, parts: [{ t: "call", id, tool: kind === "other" ? "mcp__fleet__session_open" : kind, kind, input }], at: (at += 20_000) });
         write(c, { kind: "tool", id, text: result ?? "ok", ...(error ? { error: true } : {}), at: (at += 9000) });
       }
+      const used = (tool: string, kind: string, input: object, result: object) => {
+        const id = newId("c");
+        write(c, { kind: "out", harness: "claude", model: s.spec.model, parts: [{ t: "call", id, tool, kind, input } as OutPart], at: (at += 9000) });
+        write(c, { kind: "tool", id, ...result, at: (at += 3000) } as Bare);
+      };
+      if (x.looked) used("Read", "read", { path: `uploads/${x.looked}` }, { text: "", pics: [fileOf(x.looked)] });
+      for (const { title, file, site } of x.sent ?? []) file ? used("mcp__fleet__file_send", "other", { title, path: file }, { text: JSON.stringify(fileOf(file)) }) : used("mcp__fleet__site_publish", "other", { title, dir: "out" }, { text: JSON.stringify({ url: site, files: 3, size: 48_200, notes: [] }) });
       if (x.said) write(c, { kind: "mark", what: "answer", id: newId("q"), by: MY, asked: { q: { text: x.said[0] }, answer: { answers: { q: x.said[1] } } }, at });
       if (x.text) write(c, { kind: "out", harness: "claude", model: s.spec.model, parts: [{ t: "text", text: x.text }], at: (at += 15_000) });
       if (x.text && !x.live) write(c, { kind: "end", stop: "done", ms: at - from, at });
@@ -116,7 +134,7 @@ export function mockWire(): Transport {
       if (s.state === "stopped") refuse("stopped");
       const take = () => (say(f.to, { kind: "in", id: uuid, from: MY, text: f.text, files: f.files }), void turn(f.to, f.text));
       if (s.state === "idle") return take(), { uuid };
-      tell(f.to, [{ t: "queue", id: uuid, status: "queued", from: MY, text: f.text, at: Date.now() }]);
+      tell(f.to, [{ t: "queue", id: uuid, status: "queued", from: MY, text: f.text, files: f.files, at: Date.now() }]);
       const later = setInterval(() => sessions.get(f.to)?.state === "idle" && (clearInterval(later), take()), 400);
       if (f.priority === "now") (say(f.to, { kind: "end", stop: "interrupted" }), patch(f.to, { state: "idle" }));
       return { uuid, queued: true };
@@ -153,6 +171,8 @@ export function mockWire(): Transport {
       if (f.prompt) (say(callsign, { kind: "in", id: newId("m"), from: MY, text: f.prompt }), void turn(callsign, f.prompt));
       return { callsign };
     },
+    "files.put": (f) => ({ upload: Object.fromEntries(f.files.filter((x: In) => !store.has(x.hash)).map((x: In) => [x.hash, "mock-store:" + x.hash])) }),
+    "files.get": (f) => (f.name ? { url: URL.createObjectURL(store.get(f.hash)!) } : { url: store.has(f.hash) ? "mock-store:" + f.hash : refuse("no_file") }),
     "board.get": (f) => (f.ticket ? { ticket: tickets.get(f.ticket) ?? refuse("no_ticket") } : { boards: boards(f.project) }),
     "board.do": (f) => {
       const t = tickets.get(f.ticket) ?? refuse("no_ticket"), line = (text: string, sys = false) => t.lines.push({ at: Date.now(), by: ME, text, ...(sys ? { sys } : {}) });

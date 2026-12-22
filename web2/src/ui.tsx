@@ -1,6 +1,6 @@
 // Малые части экранов: лампа, имя модели, время, тост, текст ответа.
 import { modelFamily, modelVersion } from "@sb/protocol";
-import { Children, isValidElement, memo, type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
+import { Children, isValidElement, lazy, memo, type ReactNode, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { type Lamp, titleOf, useFleet } from "./fleet.ts";
@@ -39,7 +39,31 @@ export const Toast = () => {
   return <div className="toast" role="status" data-bad={t?.bad || undefined} hidden={!t}>{t?.text}</div>;
 };
 
+/* ===== Целиком ===== */
+
+/** Лист поверх страницы: Esc, «Назад» телефона и нажатие мимо закрывают его средствами самого браузера и диалога. */
+export function Sheet({ name, acts, onClose, children }: { name: string; acts?: ReactNode; onClose(): void; children: ReactNode }) {
+  return (
+    <dialog className="sheet" aria-label={name} ref={(el) => void (el && !el.open && el.showModal())} onClose={onClose} onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
+      <header className="head"><h1>{name}</h1>{acts}<form method="dialog"><button aria-label="Закрыть">×</button></form></header>
+      <div className="whole">{children}</div>
+    </dialog>
+  );
+}
+/** Картинка в ленте: нажатие показывает её целиком. */
+export function Zoom({ name, acts, children }: { name: string; acts?: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <><button className="zoom" aria-label={`${name}: целиком`} onClick={() => setOpen(true)}>{children}</button>{open && <Sheet name={name} acts={acts} onClose={() => setOpen(false)}>{children}</Sheet>}</>;
+}
+
 /* ===== Текст ===== */
+
+const Mermaid = lazy(() => import("./Mermaid.tsx"));
+/** Схема mermaid рисунком; не разобралась — своим текстом. */
+export const Scheme = ({ code }: { code: string }) => {
+  const plain = <pre>{code}</pre>;
+  return <Suspense fallback={plain}><Mermaid code={code} plain={plain} show={(pic) => <Zoom name="Схема">{pic}</Zoom>} /></Suspense>;
+};
 
 /** Позывной живой сессии в тексте — ссылка на её разговор; сессии нет — остаётся текстом. */
 function Call({ callsign }: { callsign: string }) {
@@ -51,7 +75,9 @@ const linked = (kids: ReactNode): ReactNode => Children.map(kids, (k) => (typeof
 
 function Pre({ children }: { children?: ReactNode }) {
   const [done, setDone] = useState(false);
-  const code = isValidElement<{ children?: ReactNode }>(children) ? String(children.props.children ?? "") : "";
+  const { children: inner, className } = isValidElement<{ children?: ReactNode; className?: string }>(children) ? children.props : {};
+  const code = String(inner ?? "");
+  if (className === "language-mermaid") return <Scheme code={code} />;
   return <div className="code"><pre>{children}</pre><button className="quiet" onClick={() => void navigator.clipboard.writeText(code).then(() => (setDone(true), setTimeout(setDone, 1500, false)))}>{done ? "Скопировано" : "Копировать"}</button></div>;
 }
 export const Prose = memo(({ text }: { text: string }) => (

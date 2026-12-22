@@ -81,8 +81,20 @@ export const MODELS: Record<string, unknown[]> = {
 };
 
 type Call = [kind: "read" | "edit" | "search" | "command" | "agent" | "other", what: string, result?: string, error?: true];
-export type Beat = { me?: string; from?: [string, string, Kind]; calls?: Call[]; said?: [string, string]; text?: string; live?: true };
+const mockup = (card: string, w: number, h: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="sans-serif"><rect width="100%" height="100%" fill="#f3efe6"/><rect x="40" y="40" width="${w - 80}" height="${h - 80}" rx="18" fill="#fff"/><text x="72" y="98" font-size="26" font-weight="600" fill="#2b2620">Быстрый заказ</text><rect x="72" y="130" width="${w - 144}" height="86" rx="10" fill="#efe7d8"/><text x="96" y="182" font-size="21" fill="#2b2620">${card}</text><rect x="72" y="${h - 134}" width="${w - 144}" height="60" rx="30" fill="#c4512d"/><text x="${w / 2}" y="${h - 96}" font-size="21" fill="#fff" text-anchor="middle">Заказать за 1 240 ₽</text></svg>`;
+/** Содержимое хранилища мока: имя файла — его текст. */
+export const STORE: Record<string, string> = {
+  "снимок.svg": mockup("Карта не привязана", 640, 400), "one-card.svg": mockup("Карта •• 4417", 860, 520),
+  "замер.csv": "вариант;нажатий;секунд\nсейчас;6;41\nбыстрый заказ;2;9\n",
+  "разбор.html": "<!doctype html><meta charset=utf-8><style>body{font:16px sans-serif;margin:32px}td{padding:6px 18px 6px 0}</style><h1>Где бросают заказ</h1><table><tr><td>Адрес<td>18 %<tr><td>Карта<td>11 %<tr><td>Подтверждение<td>4 %</table>",
+};
+export type Beat = { me?: string; from?: [string, string, Kind]; calls?: Call[]; said?: [string, string]; text?: string; live?: true; /** файлы слова человека; картинка, которую сессия посмотрела; отправленное человеку */ files?: string[]; looked?: string; sent?: Array<{ title: string; file?: string; site?: string }> };
 export const TALKS: Record<string, Beat[]> = {
+  "shop-design": [
+    { me: "Вот так сейчас выглядит, когда карты нет. Сделай заказ в два нажатия", files: ["снимок.svg"] },
+    { looked: "снимок.svg", calls: [["read", "src/order/quick.tsx"]], sent: [{ title: "Одна карта", file: "one-card.svg" }, { title: "Где бросают заказ", file: "разбор.html" }, { title: "Замер до и после", file: "замер.csv" }, { title: "Прототип: быстрый заказ", site: "https://quick-order.example.com/" }],
+      text: "Прототип готов: заказ в два нажатия вместо шести.\n\n```mermaid\nflowchart LR\n  A[Корзина] --> B{Карта есть?}\n  B -- да --> C[Заказать]\n  B -- нет --> D[Добавить карту] --> C\n```\n\nКогда карты нет, кнопка ведёт к ней и возвращает обратно с тем же заказом." },
+  ],
   "shop-lead": [
     { me: "Что с релизом?" },
     { calls: [["read", "docs/release.md"], ["read", "docs/migrations.md"], ["command", "Состояние стенда"]], text: "На стенде версия 4.2 без оплаты: ждёт приёмки возвратов. Сессия приёмки уже считает." },
