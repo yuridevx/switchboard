@@ -12,7 +12,7 @@ import { memoryChanged } from "@memory/core";
 import { addCopy, agreed, changed, clone, fetch, type Copy, GitError, history, judged, message, said, texts, type Writing, readCopy, receive, removeCopy, write } from "./index.ts";
 import { runner } from "./run.ts";
 
-// настроек git машины, на которой идёт тест, эталон не читает: общие — пустой файл в папке теста
+// настроек git машины, на которой идёт тест, эталон не читает: общие — файл в папке теста
 let ENV: Record<string, string>;
 const SEED = { GIT_AUTHOR_NAME: "seed", GIT_AUTHOR_EMAIL: "seed@test", GIT_COMMITTER_NAME: "seed", GIT_COMMITTER_EMAIL: "seed@test" };
 const NOTE = "memory/code/ports.md";
@@ -25,7 +25,8 @@ let base: string, root: string, made: string, remote: string, a: Copy, b: Copy;
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: { ...process.env, ...ENV, ...SEED }, encoding: "utf8", stdio: "pipe" }).trim();
 const put = (c: Copy, path: string, text: string) => { mkdirSync(join(c.dir, path, ".."), { recursive: true }); writeFileSync(join(c.dir, path), text); };
 const get = (c: Copy, path: string) => readFileSync(join(c.dir, path), "utf8");
-const remoteTip = () => sh(remote, "rev-parse", "main");
+/** Вершина ветки — файлом ссылки, без процесса git. */
+const remoteTip = () => readFileSync(join(remote, "refs/heads/main"), "utf8").trim();
 const remoteFile = (path: string) => sh(remote, "show", `main:${path}`);
 
 async function machine(name: string, roots = [""]): Promise<Copy> {
@@ -41,7 +42,9 @@ beforeAll(async () => {
   made = join(base, "made");
   mkdirSync(root);
   remote = join(root, "remote.git");
-  writeFileSync(join(root, "gitconfig"), "");
+  // без того, чего миру не нужно: фоновой уборки репозитория после каждой команды и образцов хуков в каждом клоне (папка hooks есть)
+  mkdirSync(join(base, "template/hooks"), { recursive: true });
+  writeFileSync(join(root, "gitconfig"), `[maintenance]\n\tauto = false\n[receive]\n\tautogc = false\n[init]\n\ttemplateDir = ${JSON.stringify(join(base, "template"))}\n`);
   ENV = { GIT_CONFIG_GLOBAL: join(root, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1" };
   sh(root, "init", "-q", "--bare", "-b", "main", remote);
   const seed = join(root, "seed");

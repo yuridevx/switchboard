@@ -1,13 +1,15 @@
 // Леса тестов платформы: завести флот, выдать пропуска, подключить страницу, Host, Keeper и зрителя. Время пределов объектов — поддельное и
 // идёт внутри объекта (tick); соединения тестов закрывает hangUp после каждого теста.
-import { env, runInDurableObject, SELF } from "cloudflare:test";
+import { createExecutionContext, env, runInDurableObject, SELF } from "cloudflare:test";
 import { vi } from "vitest";
 import { type Frame, PROTO, type Reply, type SessionRow } from "@sb/protocol";
 import type { Env } from "../src/env.ts";
-import { platformApi } from "../src/index.ts";
+import { Platform } from "../src/index.ts";
 
 export const E = env as unknown as Env;
-export const api = platformApi(E);
+/** Вход привязки служб: net — сеть (подменяется). */
+export const platform = (env: Env = E, net?: typeof fetch): Platform => Object.assign(new Platform(createExecutionContext(), env), net ? { net } : {});
+export const api = platform();
 
 let n = 0;
 export const newFleet = (): string => "f" + ++n + "x" + Math.random().toString(36).slice(2, 8);

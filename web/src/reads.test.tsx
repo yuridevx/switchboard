@@ -123,7 +123,7 @@ describe("кэш чтений слушает кадр «изменилось»",
     // рабочая сессия проекта закончила ход: картина сказала «работает», потом «свободна»
     const s = useFleet.getState().sessions["show@server"]!;
     for (const state of ["busy", "idle"] as const) {
-      useFleet.getState().apply({ type: "roster.delta", rev: useFleet.getState().rev + 1, sessions: [{ callsign: s.callsign, row: { ...s, state } }] });
+      useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign: s.callsign, row: { ...s, state } }] });
       await vi.advanceTimersByTimeAsync(1000);
     }
     expect(useFleet.getState().sessions["show@server"]!.state).toBe("idle");
@@ -144,10 +144,9 @@ describe("кэш чтений слушает кадр «изменилось»",
     await vi.advanceTimersByTimeAsync(1000);
     expect(calls.names()).toEqual([]);
     // связь рвалась и вернулась: соединение открыто заново, снимок пришёл второй раз
-    const rev = useFleet.getState().rev;
-    useFleet.setState({ rev: -1 });
+    const was = useFleet.getState().sessions;
     openPage();
-    await waitFor(() => expect(useFleet.getState().rev).toBe(rev));
+    await waitFor(() => expect(useFleet.getState().sessions).not.toBe(was));
     await waitFor(() => expect(calls.names().length).toBe(4));
     await settled();
     expect(calls.names().sort()).toEqual(["doc.book", "keys.list", "prefs.get", "strategy.get"]);

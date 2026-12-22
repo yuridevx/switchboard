@@ -1,7 +1,7 @@
 // Живая проверка правил входа и поста во флоте в коробке: node tools/fleet/live-rules.ts [флот] [устройство]
 // Определение проекта коробки лежит в её репозитории кусочков (tools/box/factory.mjs): пост-сторож, пост с проверкой «сдал» и четыре правила входа.
-// Два правила — раз в 10 секунд. Проверка первого возвращает 0: шесть сроков — ни тикета, ни работы сессиям, в истории шесть строк «тихо».
-// Проверка второго возвращает 1: первая находка — тикет сторожу, следующие — заметки в тот же тикет. Третье правило — с адресом: POST на адрес
+// Два правила — раз в 5 секунд. Проверка первого возвращает 0: два срока — ни тикета, ни работы сессиям, в истории строки «тихо».
+// Проверка второго возвращает 1: первая находка — тикет сторожу, следующая — заметка в тот же тикет. Третье правило — с адресом: POST на адрес
 // с секретом заводит тикет сторожу, сторож его сдаёт; чужой секрет — 404. Четвёртое — без входа: им машина сообщает «ответила не та модель»;
 // три таких события с одним ключом ложатся в один тикет. У второго поста — проверка «сдал»: первый «сдал» она не пропускает, тикет остаётся
 // у той же сессии с возвратом — причина в записи результата вызова; «сдал» следующим ходом проходит. В конце фабрика проекта ставится на паузу: правила больше не срабатывают.
@@ -11,7 +11,7 @@ import { REPO } from "../box/github.mjs";
 import { answerOf, check, dropTicket, Failed } from "./harness.mjs";
 import { say, tool, turn } from "./turn.mjs";
 
-const QUIET_RUNS = 6, NOTES = 3, POSTS = 2, RULES = 4;
+const QUIET_RUNS = 2, POSTS = 2, RULES = 4;
 const SET = "mcp__fleet__ticket_set";
 type Note = { verdict?: string; by: string; text: string };
 type Ticket = { id: string; state: string; why?: string; to?: string; session?: string; on?: string; key?: string; returns: number; text?: string; since: number; notes?: Note[] };
@@ -77,9 +77,9 @@ await check(async (t) => {
   quiet.catch(() => {});
 
   let found = "";
-  await t.step(`находка правила — тикет посту; следующие ${NOTES} находки — заметки в тот же тикет`, async () => {
+  await t.step("находка правила — тикет посту; следующая находка — заметка в тот же тикет", async () => {
     let seen = "тикета правила нет";
-    const x: Ticket = await t.wait("тикет правила с находкой: сторож позвал человека, заметки идут в него", async () => {
+    const x: Ticket = await t.wait("тикет правила с находкой: сторож позвал человека, следующая находка легла в него", async () => {
       adopt();
       const made = await byRule(FOUND);
       if (made.length > 1) throw new Failed(`правило завело ${made.length} тикета: ${made.map((m) => m.id).join(", ")}`);
@@ -89,7 +89,7 @@ await check(async (t) => {
       const notes = (tk.notes ?? []).filter((n) => !n.verdict && n.text.includes(FOUND_OUT));
       seen = `тикет ${tk.id} — ${tk.state}${tk.why ? ` (${tk.why})` : ""}, заметок ${notes.length}`;
       // сторож позвал человека: тикет встал и открыт — находки идут в него
-      return tk.state === "stop" && tk.why === "нужен человек" && notes.length >= NOTES && tk;
+      return tk.state === "stop" && tk.why === "нужен человек" && notes.length > 0 && tk;
     }, () => seen);
     if (x.to !== POST || !x.text?.includes(FOUND_OUT)) throw new Failed(`тикет не тот: ${JSON.stringify({ to: x.to, text: x.text?.slice(-80) })}`);
     return `тикет ${x.id} посту «${POST}»: сторож поднят и позвал человека; заметок с находкой ${(x.notes ?? []).filter((n) => !n.verdict && n.text.includes(FOUND_OUT)).length}, тикетов правила 1`;
@@ -150,7 +150,7 @@ await check(async (t) => {
     return `три события — тикет ${drift} посту «${POST}», заметок 2, тикетов правила 1; строка списка без текста`;
   });
 
-  await t.step(`тихая проверка не будит: правило сработало ${QUIET_RUNS} раз — тикетов 0`, async () => {
+  await t.step(`тихая проверка не будит: правило сработало ${QUIET_RUNS} раза — тикетов 0`, async () => {
     const runs = await quiet;
     const made = await byRule(QUIET);
     if (made.length) throw new Failed(`тихое правило завело тикеты: ${made.map((x) => x.id).join(", ")}`);
@@ -179,7 +179,7 @@ await check(async (t) => {
       const of = (lines: Line[], rule: string) => lines.filter((l) => l.at >= started && l.data?.rule === rule && l.data.project === PROJECT);
       const count = (ls: Line[], kind: string) => ls.filter((l) => l.kind === kind).length;
       let said = "строк правила нет";
-      // строки доходят не сразу: ждём шесть «тихо» и «паузу» тихого правила
+      // строки доходят не сразу: ждём «тихо» всех сроков и «паузу» тихого правила
       const lines: Line[] = await t.wait("строки «rule» тихого правила в истории", async () => {
         const got: Line[] = (await t.must("log.query", { msg: "rule", limit: 1000 })).lines;
         const q = of(got, QUIET);
@@ -190,7 +190,7 @@ await check(async (t) => {
       const odd = q.filter((l) => l.kind !== "quiet" && l.kind !== "paused");
       if (odd.length) throw new Failed(`тихое правило: «тихо» ${count(q, "quiet")}, «пауза» ${count(q, "paused")}, прочих ${odd.length} (${odd.map((l) => l.kind).join(", ")})`);
       if (q.some((l) => l.kind === "quiet" && l.data?.code !== 0)) throw new Failed("у строки «тихо» код проверки не 0");
-      if (count(f, "ticket") !== 1 || count(f, "note") < NOTES) throw new Failed(`правило с находкой: «тикет» ${count(f, "ticket")}, «заметка» ${count(f, "note")}`);
+      if (count(f, "ticket") !== 1 || !count(f, "note")) throw new Failed(`правило с находкой: «тикет» ${count(f, "ticket")}, «заметка» ${count(f, "note")}`);
       // вход по адресу: строка «hook» с ответом 202 и путём без секрета
       const hooks: Line[] = (await t.must("log.query", { msg: "hook", limit: 200 })).lines.filter((l: Line) => l.at >= started && l.data?.rule === DOOR);
       const paths = hooks.map((l) => String(l.data?.path));

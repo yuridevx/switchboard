@@ -54,7 +54,7 @@ function Tile({ t, project, human }: { t: WsRow; project: string; human: boolean
 function Board({ b, def, project }: { b: WsBoard; def?: WorkshopDef; project: string }) {
   // порядок внутри стопки отдают службы: срочные, потом старшие; у ждущих выше то, что ждёт дольше
   const piles = PILES.map(([pile, word]) => ({ pile, word, tickets: b.tickets.filter((t) => pileOf(t) === pile) }));
-  piles[2]!.tickets.sort((x, y) => x.moved - y.moved);
+  piles[2].tickets.sort((x, y) => x.moved - y.moved);
   const human = b.owner === HUMAN;
   const ended = OUTCOMES.filter((o) => b.closed[o]);
   return (
@@ -103,7 +103,7 @@ function Panel({ workers, def, project }: { workers: PanelRow[]; def?: WorkshopD
 /** Чего ждёт тикет — словами человека: мера — её имя из определения и ответ, число — его название. */
 const waitHuman = (w: string, def?: WorkshopDef) => {
   const check = /^check:(\S+)(?: — (.*))?$/.exec(w);
-  if (check) return `меру «${def?.checks[check[1]!]?.title ?? check[1]}»${check[2] ? ` — ${check[2]}` : ""}`;
+  if (check) return `меру «${def?.checks[check[1]]?.title ?? check[1]}»${check[2] ? ` — ${check[2]}` : ""}`;
   if (w.startsWith("number:")) return `число «${def?.numbers[w.slice(7)]?.title ?? w.slice(7)}»`;
   if (w.startsWith("wait:")) return `событие ${w.slice(5)}`;
   return w;
@@ -124,7 +124,7 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
   const asking = work.filter((t) => t.waits?.some((w) => w.startsWith("check:"))).length;
   const piles = PILES.map(([pile, word]) => ({ pile, word, n: work.filter((t) => pileOf(t) === pile).length }));
   const kinds = new Map<string, number>();
-  for (const t of work) if (t.waits?.length) kinds.set(waitKind(t.waits[0]!), (kinds.get(waitKind(t.waits[0]!)) ?? 0) + 1);
+  for (const t of work) if (t.waits?.length) kinds.set(waitKind(t.waits[0]), (kinds.get(waitKind(t.waits[0])) ?? 0) + 1);
   const ended = OUTCOMES.map((o) => [o, boards.reduce((s, b) => s + (b.closed[o] ?? 0), 0)] as const).filter(([, n]) => n);
   const wall = (n: BookNumber, bare = false) => {
     const t = byId.get(n.ticket!), said = t?.holder ? saying.get(t.holder) : undefined, pile = t ? pileOf(t) : undefined;
@@ -132,7 +132,7 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
       <Link key={n.name} className="wwall" to={ticketPath(project, n.ticket!)} data-wall={n.name}>
         {!bare && <span className="wwall-h"><b>{n.title}</b><span className="why">✕ {valueWord(n)}</span><span className="fnote">цель {n.goal}</span>{t?.round ? <span className="fnote" data-round>круг {t.round}</span> : null}</span>}
         {bare && t?.round ? <span className="fnote" data-round>круг {t.round}</span> : null}
-        {t && <span className="fnote" data-pile={pile}>{pile === "wait" ? `ждёт ${waitHuman(t.waits![0]!, def)}${t.waits!.length > 1 ? ` и ещё ${t.waits!.length - 1}` : ""} · ${ago(t.moved)}` : pile === "work" ? `в работе · ${ago(t.moved)}` : `можно брать · никто не взял ${ago(t.moved)}`}</span>}
+        {t && <span className="fnote" data-pile={pile}>{pile === "wait" ? `ждёт ${waitHuman(t.waits![0], def)}${t.waits!.length > 1 ? ` и ещё ${t.waits!.length - 1}` : ""} · ${ago(t.moved)}` : pile === "work" ? `в работе · ${ago(t.moved)}` : `можно брать · никто не взял ${ago(t.moved)}`}</span>}
         {t?.holder && <span className="fnote" data-says><span className="mono">{callName(t.holder)}</span>{said ? `: ${said.text} · ${ago(said.at)}` : ""}</span>}
       </Link>
     );

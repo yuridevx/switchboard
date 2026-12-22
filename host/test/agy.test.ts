@@ -141,6 +141,21 @@ describe("движок agy", () => {
     expect(got[4]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
   });
 
+  // чьё: слово владельца 16 дек. — «Число делай»; закреплено: размышление — часть выхода, ноль — «не размышляла». Факт — проба 22 дек.,
+  // agy 1.6.1: ответ 5 токенов и размышление 7 — outputTokens 12, thoughtTokens 7
+  it("число размышления — в счёте последнего ответа хода, выход прежний; назван ноль — ноль", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    for (const [n, thoughtTokens] of [[1, 25], [2, 0]] as const) {
+      await say(`ход ${n}`, n);
+      agy.say("готово");
+      agy.end("end_turn", { inputTokens: 100, outputTokens: 40, thoughtTokens });
+      await until(() => st!.talk().filter((r) => r.kind === "end").length === n, "ход кончился");
+    }
+    expect(st!.talk().flatMap((r) => (r.kind === "out" ? [r.usage] : []))).toEqual([{ in: 100, out: 40, think: 25 }, { in: 100, out: 40, think: 0 }]);
+  });
+
   // чьё: слово владельца 17 дек. «баг в гемини возможно и в кодексе»; факт пробы 17 дек. — agy 1.5.31 на чтение jpg отдаёт в ACP только
   // текст «Showing binary file of type image/jpeg», содержимого картинки в итоге вызова нет
   it("чтение картинки: итог вызова несёт саму картинку с диска, а не слово agy о двоичном файле; чтение текста — текстом", async () => {
@@ -1132,6 +1147,14 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(seen).toEqual([["fresh"], ["turn"], ["turn"]]);
     expect(await hook({ hookEventName: "PreInvocation", invocationNum: 1 })).toEqual({});
     expect(seen).toHaveLength(3);
+  });
+
+  // чьё: проба 22 дек. (agy 1.6.1) — от сообщения системы длиннее 49 тыс. байт модель видит только начало
+  it("текст точки длиннее сообщения системы agy — несколькими сообщениями, целиком", async () => {
+    const text = "строка оглавления\n".repeat(4_000);
+    const { hook } = await pointed({ turn: [text] });
+    const steps = ((await hook({ hookEventName: "PreInvocation", invocationNum: 0 })) as ReturnType<typeof system>).injectSteps.map((x) => x.systemMessage.systemMessage);
+    expect([steps.join("") === text, steps.every((x) => Buffer.byteLength(x) < 49_000)]).toEqual([true, true]);
   });
 
   // чьё: слово пользователя 2 дек. и эталон 25; факт опыта 2 дек. — у события инструмента agy вызов полем toolCall {name, args}, имена и поля — его

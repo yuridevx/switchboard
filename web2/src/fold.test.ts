@@ -91,6 +91,20 @@ test("сообщение из очереди становится записью
   expect(lines(fold([said(1, "почини"), queued, live({ t: "queue", id: "m9", status: "cancelled" })], true))).toEqual(["слово: почини"]);
 });
 
+test("взятое из очереди и откаченное сообщение в очередь не возвращается", () => {
+  const queued = live({ t: "queue", id: "m4", status: "queued", from: MY, text: "второе" });
+  const undo = rec(6, { kind: "mark", what: "open", harness: "claude", way: "own", upto: 3 });
+  expect(lines(fold([said(1, "первое"), out(2, text("раз")), end(3), queued, said(4, "второе"), end(5), undo], false))).toEqual(["слово: первое", "ход: раз"]);
+});
+
+test("решение по разрешению — словами, с причиной; ответ на вопрос — как дан", () => {
+  const got = (answer: unknown) => lines(fold([rec(1, { kind: "mark", what: "answer", id: "q", asked: { q: { text: "?" }, answer } })], false));
+  expect(got({ action: "allow" })).toEqual(["ответ на вопрос: Разрешено"]);
+  expect(got({ action: "deny", message: "не сюда" })).toEqual(["ответ на вопрос: Отклонено; не сюда"]);
+  expect(got({ answers: { "Что делать?": "allow" } })).toEqual(["ответ на вопрос: allow"]);
+  expect(got("cancelled")).toEqual([]);
+});
+
 test("печать видна, пока ответа нет, и заменяется его записью", () => {
   const typed = [said(1, "привет"), live({ t: "delta", part: "text", text: "здрав" }), live({ t: "delta", part: "think", text: "думаю" }), live({ t: "delta", part: "text", text: "чужое", under: "a" }), live({ t: "delta", part: "text", text: "ствуй" })];
   expect(lines(fold(typed, true))).toEqual(["слово: привет", "ход: здравствуй"]);
@@ -118,4 +132,8 @@ test("сессия, открытая ходом, названа у него; о�
   const open = (id: string) => call(id, "other", { to: "@box" }, "mcp__fleet__session_open");
   const [t] = turns(fold([out(1, open("a"), open("b")), tool(2, "a", '{"callsign": "kid@box"}'), tool(3, "b", '{"callsign": "no@box"}', { error: true }), end(4)], false));
   expect(t!.opened).toEqual(["kid@box"]);
+});
+
+test("конец без хода и без слов — после очистки — пустого хода не даёт", () => {
+  expect(lines(fold([rec(1, { kind: "mark", what: "clear" }), end(2)], false))).toEqual(["отметка: разговор начат заново"]);
 });

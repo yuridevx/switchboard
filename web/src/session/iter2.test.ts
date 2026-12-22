@@ -24,7 +24,7 @@ const row = (callsign: string, r: Partial<SessionRow> & { parent?: string; wing?
 };
 const machine = (name: string, online = true): MachineRow => ({ name, online, owner: ME, since: 1 });
 const picture = (rows: SessionRow[], machines: MachineRow[] = [machine("laptop"), machine("server")]): Picture => ({
-  rev: 1, you: { addr: "pult" + ME, person: ME, admin: true },
+  you: { addr: "pult" + ME, person: ME, admin: true },
   machines: Object.fromEntries(machines.map((m) => [m.name, m])), sessions: Object.fromEntries(rows.map((s) => [s.callsign, s])),
 });
 

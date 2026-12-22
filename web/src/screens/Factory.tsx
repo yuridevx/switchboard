@@ -156,13 +156,13 @@ function Floor({ f, tickets, open }: View) {
   const posts = Object.entries(def.posts).map(([name, p]) => {
     // у поста одна очередь и одна или несколько сессий: первая зовётся именем поста
     const calls = postSessions(name, p);
-    return { name, call: calls[0]!, calls, title: `${p.title ?? name} · ${calls.join(" ")}`, theirs: ofDoer(name, tickets), step: calls.map((c) => postStep(name, c, live)).find(Boolean) };
+    return { name, call: calls[0], calls, title: `${p.title ?? name} · ${calls.join(" ")}`, theirs: ofDoer(name, tickets), step: calls.map((c) => postStep(name, c, live)).find(Boolean) };
   });
   const idle = posts.filter((x) => !x.step && !x.theirs.length).flatMap((x) => x.calls.map((call) => ({ name: callName(call), call, title: x.title })));
   // сессия, которой тикет отдан по позывному, — тот же исполнитель с дорожкой, пока тикет открыт; порядок тикетов у поста и сессии — одно правило
   const direct = live.filter((t) => t.to && !def.posts[t.to]);
   const lanes = [
-    ...posts.filter((x) => x.step || x.theirs.length).map((x) => ({ ...x, label: `Пост ${def.posts[x.name]!.title ?? x.name}`, post: x.name as string | undefined })),
+    ...posts.filter((x) => x.step || x.theirs.length).map((x) => ({ ...x, label: `Пост ${def.posts[x.name].title ?? x.name}`, post: x.name as string | undefined })),
     ...[...new Set(direct.map((t) => t.to!))].map((call) => ({ name: call, call, calls: [call], title: call, theirs: ofDoer(call, tickets), step: undefined as Ticket | undefined, label: `Сессия ${call}`, post: undefined as string | undefined })),
   ];
   const talk = (call: string) => () => go(`/work/${call}`);

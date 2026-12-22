@@ -63,7 +63,7 @@ export function splitPath(cwd: string): { parent: string; leaf: string } {
 export function tabInto(parent: string, leaf: string, dirs: string[]): string | null {
   const fit = dirs.filter((d) => d.toLowerCase().startsWith(leaf.toLowerCase()));
   if (!fit.length || (fit.length === 1 && fit[0] === leaf)) return null;
-  let common = fit[0]!;
+  let common = fit[0];
   for (const d of fit) while (!d.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0, -1);
   if (common.length <= leaf.length && fit.length > 1) return null;
   const sep = /\\/.test(parent) && !parent.includes("/") ? "\\" : "/";
@@ -121,7 +121,7 @@ export function NewForm() {
   // что выбранный набор ставит сам — видно в полях ниже до открытия сессии
   const view = useCall(profileView, machine && picked.length ? { to: "@" + machine, pieces: picked } : null);
   const given = picked.length ? (view.data?.settings ?? {}) : {};
-  const from = (key: string, none: string) => (given[key] ? `${String(given[key]!.value)} — из кусочков` : none);
+  const from = (key: string, none: string) => (given[key] ? `${String(given[key].value)} — из кусочков` : none);
   const finalName = name || freeName(nameOf(cwd), machine, sessions);
   // модель обязательна: провайдер и точное имя из каталога; значения «по умолчанию» нет
   const model = chosen ?? modelFor(offers, sessions, machine, (prefs.values[PINS] as string[] | undefined) ?? []);
@@ -160,10 +160,10 @@ export function NewForm() {
           {places.slice(0, 4).map((p) => <Chip key={p.machine + p.cwd} size="xs" variant="outline" checked={p.machine === machine && p.cwd === cwd} disabled={!machineRows[p.machine]?.online} onChange={() => (setMachine(p.machine), setCwd(p.cwd))}><span className="mono">{p.machine} · {p.cwd}</span></Chip>)}
         </Group>
       )}
-      <Chip.Group value={machine} onChange={(v) => (setMachine(v as string), setCwd(""))}>
+      <Chip.Group value={machine} onChange={(v) => (setMachine(v), setCwd(""))}>
         <Group gap={6}>{machines.map((m) => <Chip key={m.name} value={m.name} size="sm" disabled={!m.online} variant="outline"><span className="mono">{m.name}</span>{m.online ? "" : " · нет связи"}</Chip>)}</Group>
       </Chip.Group>
-      <Chip.Group value={cwd} onChange={(v) => setCwd(v as string)}>
+      <Chip.Group value={cwd} onChange={(v) => setCwd(v)}>
         <Group gap={6}>{recent.map((d) => <Chip key={d} value={d} size="xs" variant="outline"><span className="mono">{d}</span></Chip>)}</Group>
       </Chip.Group>
       <Group gap="sm" align="end" wrap="nowrap">
@@ -224,7 +224,7 @@ export function NewForm() {
 
 /** Адрес страницы «Новая сессия» с машиной или проектом, откуда пришли. */
 export const newPath = (preset?: { machine?: string; project?: string; name?: string } | null): string => {
-  const q = new URLSearchParams(Object.entries(preset ?? {}).filter(([, v]) => v) as [string, string][]).toString();
+  const q = new URLSearchParams(Object.entries(preset ?? {}).filter(([, v]) => v)).toString();
   return "/new" + (q ? "?" + q : "");
 };
 

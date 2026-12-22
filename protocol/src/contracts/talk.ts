@@ -63,7 +63,7 @@ export const OutRecord = z.object({ ...Base, kind: z.literal("out"), harness: z.
 export const ToolRecord = z.object({
   ...Base, kind: z.literal("tool"), id: z.string(), text: z.string(), pics: z.array(FileNote).optional(), error: z.boolean().optional(), more: FileNote.optional(),
   denied: z.literal(true).optional(), why: z.string().optional(),
-}).refine((r) => !r.denied || r.error === true, { message: "denied — только вместе с error", path: ["denied"] });
+}).refine((r) => !r.denied || r.error === true, { error: "denied — только вместе с error", path: ["denied"] });
 /** Конец хода. stop: done — ответил; interrupted — прерван; error — ошибка, why — причина словами; refused — модель отказалась. text — итог хода тому, кто дал задачу. */
 export const STOPS = ["done", "interrupted", "error", "refused"] as const;
 export const EndRecord = z.object({ ...Base, kind: z.literal("end"), stop: z.enum(STOPS), text: z.string().optional(), why: z.string().optional(), ms: z.number().optional() });
@@ -156,8 +156,6 @@ export function visible<T extends { seq: number; kind: string; what?: string; up
 /** Беда сессии — строка журнала машины о ней уровня warn или error, кто бы её ни написал: ядро, модуль или таблица бед движка.
  *  msg — имя строки журнала, why — причина словами машины: страница рисует её как есть и своих слов о бедах не держит. */
 const TroubleShape = { level: z.enum(["warn", "error"]), msg: z.string(), why: z.string().optional(), at: z.number() };
-export const Trouble = z.object(TroubleShape);
-export type Trouble = z.infer<typeof Trouble>;
 
 /** Чем кончилась фоновая работа или субагент. gone — работы больше нет, итога харнес не назвал. */
 export const TASK_ENDS = ["done", "failed", "stopped", "gone"] as const;
