@@ -3,16 +3,14 @@
 import { ActionIcon } from "@mantine/core";
 import { CallError, type FileNote } from "@sb/protocol";
 import { IconArrowsMaximize, IconDownload, IconFile } from "@tabler/icons-react";
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { type Answered, answer } from "../chat/tools.ts";
 import { download, type FileRef, useBytes } from "../lib/files.ts";
 import { bytesWord } from "../lib/time.ts";
 import { sayWord } from "../lib/words.ts";
 import { Page } from "../shell/Page.tsx";
 import { extOf, HtmlFrame, IMAGE_TYPES, showKind } from "./html.tsx";
-import { Md } from "./Md.tsx";
-
-const Mermaid = lazy(() => import("./Mermaid.tsx"));
+import { Md, Mermaid } from "./Md.tsx";
 
 /** Вид показа файла — по его имени: правило одно на всю ленту. */
 const kindOf = (name: string) => showKind(extOf(name));

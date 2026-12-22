@@ -8,19 +8,22 @@ const code = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
 function tab() {
   const kept = new Map<string, string>();
   const sessionStorage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
-  let reloads = 0;
+  let reloads = 0, drawn = false;
   return {
     get reloads() { return reloads; },
     load(entry: string) {
       const on = new Map<string, (e: unknown) => void>();
       const location = { origin: "https://fleet.example", reload: () => void reloads++ };
-      const document = { querySelector: () => ({ src: location.origin + entry }) };
+      const document = { querySelector: () => ({ src: location.origin + entry }), getElementById: () => ({ childElementCount: drawn ? 1 : 0 }) };
+      drawn = false;
       new Function("sessionStorage", "location", "document", "addEventListener", code)(sessionStorage, location, document, (type: string, fn: (e: unknown) => void) => void on.set(type, fn));
       return {
         /** Файл по адресу не загрузился: событие error у его элемента. */
         failed: (url: string) => on.get("error")!({ target: { src: url.startsWith("/") ? location.origin + url : url } }),
-        /** Кусок сборки не загрузился при переходе на экран. */
-        chunkFailed: () => on.get("vite:preloadError")!({}),
+        /** Страница нарисована. */
+        draw: () => void (drawn = true),
+        /** Кусок сборки не загрузился при переходе на экран: страница просит сама (lib/chunk.tsx). */
+        chunkFailed: () => on.get("sb:reload")!({}),
       };
     },
   };
@@ -47,6 +50,15 @@ describe("страница: сбой загрузки своего скрипт�
     // сборки чередуются (две версии вперемежку): по кругу страница себя не перечитывает
     t.load("/assets/index-a.js").chunkFailed();
     expect(t.reloads).toBe(2);
+  });
+
+  it("нарисованная страница: файл куска не загрузился — сама разметка её не перечитывает, по просьбе страницы — перечитывает", () => {
+    const t = tab(), page = t.load("/assets/index-a.js");
+    page.draw();
+    page.failed("/assets/Mermaid-old.js");
+    expect(t.reloads).toBe(0);
+    page.chunkFailed();
+    expect(t.reloads).toBe(1);
   });
 
   it("чужой файл (шрифт с другого адреса) не загрузился — страница остаётся", () => {
