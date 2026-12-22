@@ -4,7 +4,7 @@ import { chromium } from "playwright-core";
 
 const [dir = "/tmp/web2-shots", base = "http://localhost:4840/"] = process.argv.slice(2);
 mkdirSync(dir, { recursive: true });
-const SCREENS = { today: "", room: "#/room/shop", talk: "#/session/shop-lead%40hz-1", busy: "#/session/shop-code%40hz-1", ask: "#/session/shop-pay%40hz-1", files: "#/session/shop-design%40hz-1", ticket: "#/ticket/shop-w40", fleet: "#/fleet", new: "#/new/shop", rooms: "#/rooms" };
+const SCREENS = { today: "", room: "#/room/shop", talk: "#/session/shop-lead%40hz-1", busy: "#/session/shop-code%40hz-1", ask: "#/session/shop-pay%40hz-1", files: "#/session/shop-design%40hz-1", ticket: "#/ticket/shop-w40", fleet: "#/fleet", new: "#/new/shop", rooms: "#/rooms", big: "#/room/stock" };
 const only = process.env.ONLY?.split(",");
 const browser = await chromium.launch({ channel: "chrome" });
 const bad = [];

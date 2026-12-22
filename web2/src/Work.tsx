@@ -1,5 +1,5 @@
 // Работа проекта: три стопки его досок и числа вне цели; тикет целиком. Проект без досок показывает сделанное за сутки.
-import { boardDo, boardGet, bookGet, type BookNumber, goalUnit, pileOf, type WsBoard, type WsOutcome, type WsPile, type WsRow } from "@sb/protocol";
+import { boardDo, boardGet, bookGet, type BookNumber, goalUnit, HUMAN, pileOf, type WsBoard, type WsOutcome, type WsPile, type WsRow } from "@sb/protocol";
 import { useState } from "react";
 import { act, again, useRead } from "./api.ts";
 import { lampOf, type Room, titleOf, useFleet } from "./fleet.ts";
@@ -13,7 +13,8 @@ export function Work({ room }: { room: Room }) {
   const got = useRead(boardGet, room.workshop ? { project: room.id } : null), book = useRead(bookGet, room.workshop ? { project: room.id } : null).data;
   const [only, setOnly] = useState<string>();
   if (!room.workshop) return <Digest rooms={[room]} />;
-  const boards = got.data?.boards ?? [], tickets = boards.filter((b) => !only || b.name === only).flatMap((b) => b.tickets.map((t) => ({ b, t })));
+  // доска человека стоит в списке слева карточками: брать её тикеты работникам нечего
+  const boards = got.data?.boards?.filter((b) => b.owner !== HUMAN) ?? [], tickets = boards.filter((b) => !only || b.name === only).flatMap((b) => b.tickets.map((t) => ({ b, t })));
   const out = book?.numbers.filter((n) => n.out || n.main) ?? [];
   return (
     <div className="work">
