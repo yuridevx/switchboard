@@ -4,7 +4,6 @@ package main
 // <папка флота>/programs/<имя>/<версия>/<имя>; план сменил версию — папку прежней держит запись о живом процессе, которая называет её
 // путь; процесс вышел — следующее исполнение плана папку убирает. Живая запись без programs — не удаляется ничего.
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -69,29 +68,6 @@ func TestProgramOfLiveProcessStaysUntilItExits(t *testing.T) {
 	}
 	if !isFile(programFile(s.home, "2")) {
 		t.Fatal("папка версии, названной планом, удалена")
-	}
-}
-
-// Живая запись без programs (её писал прежний держатель): чью папку держит её процесс, неизвестно — не удаляется ничего.
-//
-// Прежняя форма: запись держателя без программ. Уйдёт вместе с кодом перехода.
-func TestLiveRecordWithoutProgramsKeepsAllProgramFolders(t *testing.T) {
-	s, _ := programStand(t)
-	h, _ := holdApp(t, s.home, sessID, "host", "KEEPER_TEST_OWNER_WAIT=1h")
-	file := filepath.Join(s.home, "procs", wire.WireProcFileRecord(wire.WireProcRecord{Id: h.Id}))
-	var rec map[string]any
-	b, _ := os.ReadFile(file)
-	json.Unmarshal(b, &rec)
-	delete(rec, "programs")
-	b, _ = json.Marshal(rec)
-	os.WriteFile(file, b, 0o600)
-	s.f.setPlan(programPlan(s.f, "2"))
-	s.executed()
-	if !isFile(programFile(s.home, "2")) {
-		t.Fatal("программа новой версии не встала")
-	}
-	if !isFile(programFile(s.home, "1")) || !alive(h.Pid) {
-		t.Fatal("при живой записи без programs папка программы удалена")
 	}
 }
 

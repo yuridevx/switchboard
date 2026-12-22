@@ -139,7 +139,7 @@ describe("«Мастерская»", () => {
     // последний открытый проект помнит устройство: соседние проверки его уже назвали
     setLocal("workshop.project", "");
     open("/workshop");
-    expect((await screen.findByRole("combobox", { name: "Проект" }) as HTMLInputElement).value).toBe("Switchboard");
+    expect((await screen.findByRole("combobox", { name: "Проект" }) as HTMLInputElement).value).toBe("Бот");
     expect(await screen.findByText("Определение мастерской ещё не применено")).toBeTruthy();
     cleanup();
     setLocal("workshop.project", "arena");

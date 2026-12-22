@@ -192,3 +192,13 @@ describe("эталоны страницы «Аккаунты и модели»",
     expect(clock().querySelector(".arc")).toBeNull();
   });
 });
+
+describe("слова аккаунта", () => {
+  // чьё: слово владельца в закреплённых секциях «Ресурсы и план» — аккаунт зовётся Gemini; тикет pmx6r0757-w526
+  it("аккаунт зовётся одним словом: на кнопке модели и в карточке ожидания — вид, на котором идёт сессия", async () => {
+    setRow("docs@laptop", { wait: Date.now() + 60_000, spec: { ...mock.state.sessions["docs@laptop"]!.spec, key: "gemini" } });
+    page(<Conversation callsign="docs@laptop" />, "/work/docs@laptop");
+    expect((await screen.findByText(/Годных аккаунтов/)).textContent).toMatch(/^Годных аккаунтов Gemini нет\./);
+    expect(within(await screen.findByRole("group", { name: "Документ сессии" })).getByRole("button", { name: /^Модель/ }).textContent).toContain("· Gemini");
+  });
+});

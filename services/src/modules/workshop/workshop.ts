@@ -21,7 +21,7 @@
 // Панель работы — вид: работники ролей из картины флота и тикеты с досок, сложенные в момент чтения; своей таблицы у неё нет.
 import { SERVICE } from "@memory/core";
 import {
-  boardDo, boardGet, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, LINE_MAX, linkOf, MEMORY_WRITERS, newId, type Note, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, roleKnock, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitPiece, termMs, waitLink, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, LINE_MAX, linkOf, MEMORY_WRITERS, newId, type Note, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, roleKnock, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitPiece, termMs, utcWord, waitLink, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, workshopPause, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, handle, type Module, outside, type Outside } from "../../env.ts";
@@ -175,7 +175,6 @@ const fresh = (f: Fresh, now: number) => [f.board, f.title, f.gist ?? "", f.read
 
 /** Тикет ключа — последний: по записи keys, а ключа без записи — по колонке тикета. Параметры — ключ дважды. */
 const KEY_OWNER = "n = COALESCE((SELECT n FROM keys WHERE key = ?), (SELECT max(n) FROM tickets WHERE key = ?))";
-const day = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 /** Пост по ключу: открытый тикет ключа получает счёт и строку «повтор N», нового тикета нет; открытого нет — тикет заводится, ключ
  *  переходит к нему. Ключ помнит закрытое: новый тикет первой строкой называет прежний тикет ключа и его исход. Одна пачка.
  *  Ссылка повтора, замыкающая кольцо ожиданий, — тот же отказ, что у ссылки, дописанной руками: событие в тикет не ложится.
@@ -196,7 +195,7 @@ async function keyed(d: Db, project: string, key: string, f: Fresh, now: number)
     ["INSERT INTO keys (key, n) SELECT ?, n FROM tickets WHERE rev = ? ON CONFLICT (key) DO UPDATE SET n = excluded.n", key, rev],
     [`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, 'повтор ' || count || ' — ' || ?, 1 FROM tickets WHERE ${open} AND count > 1 AND rev <> ?`, now, f.by, f.line ?? f.title, key, key, rev],
     // прежний тикет ключа закрыт, а событие вернулось: кто возьмёт новый, видит, чем кончился прежний
-    ...(prev?.state === "closed" ? [["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, f.by, `прежний тикет ключа ${idOf(project, prev.n)}: ${OUTCOME[prev.outcome!]}, ${day(prev.moved)}; событий ключа в нём: ${prev.count}`, rev] as Op] : []),
+    ...(prev?.state === "closed" ? [["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 1 FROM tickets WHERE rev = ?", now, f.by, `прежний тикет ключа ${idOf(project, prev.n)}: ${OUTCOME[prev.outcome!]}, ${utcWord(prev.moved)}; событий ключа в нём: ${prev.count}`, rev] as Op] : []),
     ...(f.line ? [["INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, ?, 0 FROM tickets WHERE rev = ?", now, f.by, f.line, rev] as Op] : []),
   ]);
   return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length, key };

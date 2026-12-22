@@ -7,13 +7,13 @@
 // этот движок на 127.0.0.1, — здесь оно становится точкой: PreInvocation — fresh и turn, PreToolUse — before, PostToolUse — after,
 // Stop — end. Хуки общие на папку данных, то есть на все сессии agy этого Host; сессия разговора находится по номеру разговора в событии.
 // Секрет двери событий подписывает посредник (своего корня секретов у Host нет), сверяет его сама дверь.
-// Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; смену серверов
-// инструментов у живого процесса. Запрос об этом получает отказ словом.
+// Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; смену серверов инструментов у живого процесса; форму сервера
+// инструментов (отвечает ей «отменено» сам, клиента не спросив) и ход субагентов — ни того, ни другого в ACP нет (пробы 22 дек. 2026, agy 1.6.1). Запрос об этом получает отказ словом.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
+import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type Mode, type OutPart, type Usage } from "@sb/protocol";
 import { formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { HookDoor } from "./door.ts";
 import { readPic } from "./pics.ts";
@@ -92,8 +92,29 @@ const loginOf = (secret: string) => ({ token: { access_token: secret, token_type
 
 /** Сколько движок ждёт ответа agy на запрос об очистке и перечитывании разговора: молчащий agy иначе держал бы ввод сессии без предела. */
 const RPC_MS = 60_000;
+/** Почему agy не сожмёт разговор сейчас. */
+const NO_COMPACT = "agy не объявил команду сжатия в этом разговоре: её включает флаг опыта его бэкенда, и объявляет он её с первым ходом";
 /** Команда agy «сожми разговор». */
 const COMPACT = "/compact";
+/** Режимы разрешений agy по режимам договора; «разрешено всё» — флаг запуска. */
+const MODE_IDS: Partial<Record<Mode, string>> = { ask: "default", edits: "accept-edits", plan: "plan" };
+/** Вопросы модели agy — форма ACP: на вопрос поле q‹n› с вариантами (несколько — списком) и q‹n›_other для своих слов (проба 22 дек. 2026,
+ *  agy 1.6.1). Для ядра это тот же вопрос человеку, что AskUserQuestion у Claude Code. Не вопрос модели — undefined. */
+type Field = { type?: string; title?: string; oneOf?: Choice[]; items?: { anyOf?: Choice[] } };
+type Choice = { const: string; title: string };
+function questionOf(schema: { properties?: Record<string, Field> } | undefined) {
+  const asked = Object.entries(schema?.properties ?? {}).filter(([k]) => /^q\d+$/.test(k)).map(([key, f]) => ({ key, multi: f.type === "array", question: f.title ?? "", choices: f.oneOf ?? f.items?.anyOf ?? [] }));
+  if (!asked.length) return undefined;
+  return {
+    questions: asked.map((q) => ({ question: q.question, header: "", options: q.choices.map((c) => ({ label: c.title })), multiSelect: q.multi })),
+    /** ответы словами — обратно в поля формы: слова варианта — его номер, остальное — свой ответ */
+    content: (answers: Record<string, string>) => Object.fromEntries(asked.flatMap((q) => {
+      const said = answers[q.question] ?? "", parts = q.multi ? said.split(", ") : [said];
+      const picked = parts.flatMap((x) => q.choices.find((c) => c.title === x)?.const ?? []), own = parts.filter((x) => x && !q.choices.some((c) => c.title === x)).join(", ");
+      return [...(picked.length ? [[q.key, q.multi ? picked : picked[0]!]] : []), ...(own ? [[`${q.key}_other`, own]] : [])];
+    })),
+  };
+}
 /** Шаг сжатия в файле разговора agy: он встаёт там, где agy заменил прежний разговор сводкой, — и по порогу, и по команде. */
 const CHECKPOINT = "CHECKPOINT";
 /** Адрес ссылки-номера сообщения человека в разговоре agy: за ним — номер сообщения у флота. */
@@ -162,9 +183,8 @@ const ABLE: Able = {
   acts: {
     interrupt: true, clear: true, commands: true, contextUsage: true,
     // сжатие по просьбе — командой agy «/compact» единственным блоком хода; её включает флаг опыта его бэкенда (находка 16 дек. 2026, agy 1.5.31):
-    // команда не объявлена — приказ не исполняется, причина в журнале
+    // команда не объявлена — просивший получает отказ (barred)
     compact: true,
-    restart: "перезапуск ведёт ядро Host",
     reload: "скилы и серверы agy читает при открытии разговора: перечитать их у живого разговора нечем",
     restoreFiles: "снимков файлов agy не ведёт: вернуть файлы к сообщению нечем",
     mcpToggle: SERVERS, mcpReconnect: SERVERS, mcpStatus: SERVERS, mcpAuthenticate: SERVERS,
@@ -176,6 +196,7 @@ const ABLE: Able = {
     // «/btw» у agy — не команда: текст уходит модели обычным сообщением хода (проба 16 дек. 2026)
     sideQuestion: "побочного вопроса у agy нет: «/btw» он шлёт модели обычным сообщением",
   },
+  modes: { all: true, ask: true, plan: true, edits: true, auto: "режима «авто» у agy нет: ему нужна песочница терминала, которой флот не даёт — выберите «спрашивать», «правки» или «план»" },
   tunes: {
     mode: true,
     // уровень размышления у agy — выбор модели: её варианты стоят в каталоге отдельными моделями (проба 16 дек. 2026: thought_level=low
@@ -226,7 +247,7 @@ export function agyEngine(a: AgyOpts): Engine {
       const key = o.secrets[AGY_HOOK]!;
       a.door.key(key);
       put(join(a.dir, HOOK_KEY), key, 0o600);
-      const args = ["acp", "--disable-telemetry", "--gemini-dir", a.dir, ...(o.free ? ["--dangerously-skip-permissions"] : []), "--cloud_code_endpoint", `${o.proxy}/${AGY_ENTRY}/${o.serial}`];
+      const args = ["acp", "--disable-telemetry", "--gemini-dir", a.dir, ...(o.mode === "all" ? ["--dangerously-skip-permissions"] : []), "--cloud_code_endpoint", `${o.proxy}/${AGY_ENTRY}/${o.serial}`];
       // без D-Bus вход agy на Linux — файл в папке данных, а не связка ключей человека
       const { DBUS_SESSION_BUS_ADDRESS: _dbus, ...env } = { ...o.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" } as Record<string, string | undefined>;
       const hold = o.hold({ command: bin, args, cwd: o.cwd, env });
@@ -498,10 +519,19 @@ export function agyEngine(a: AgyOpts): Engine {
         },
         async ask(method, params, seq) {
           open.add(seq);
+          const stop = new AbortController();
+          // вопрос модели человеку. Другой формы agy не шлёт: на форму сервера инструментов он отвечает сам
+          const form = method === "elicitation/create" ? questionOf(params?.requestedSchema) : undefined;
+          if (form) {
+            asking.add(stop);
+            emit({ state: "waiting", ...(said ? { answered: true } : {}) });
+            const answer = await o.decide("AskUserQuestion", { questions: form.questions }, { toolUseID: params.toolCallId, signal: stop.signal }).finally(() => asking.delete(stop));
+            if (busy) emit({ state: "busy" });
+            return answer.behavior === "allow" ? { action: "accept", content: form.content((answer.updatedInput?.answers ?? {}) as Record<string, string>) } : { action: "cancel" };
+          }
           // вопрос о разрешении: решает ядро — тот же вопрос человеку, что у любого харнеса
           if (method !== "session/request_permission") throw new Error(`${method}: Host этого не умеет`);
           const call = params?.toolCall ?? {}, options = (params?.options ?? []) as Array<{ optionId: string; kind: string }>;
-          const stop = new AbortController();
           asking.add(stop);
           // вопрос называет вызов: его запись уже в разговоре — по номеру страница находит карточку
           emit({ records: tool({ ...call, status: "in_progress" }), state: "waiting", ...(said ? { answered: true } : {}) });
@@ -579,13 +609,14 @@ export function agyEngine(a: AgyOpts): Engine {
         bg.clear(), running.clear(), (attached = []);
         emit({ taken: [m.id], conversation: sid, cleared: true, live: gone, ...remember({ running: [], bg: [], closed: [...closed] }) });
         if (model) await conn.call("session/set_model", { sessionId: sid, modelId: model }, limit).catch((e: Error) => emit({ lines: [failed(`в новом разговоре agy не поставил модель ${model}: ${e.message} — идёт его модель по умолчанию`)] }));
+        await moded().catch((e: Error) => emit({ lines: [failed(`в новом разговоре agy не поставил режим ${mode}: ${e.message} — о каждом действии он спрашивает`)] }));
       }
 
       /** Сжать разговор: команда agy «/compact» единственным блоком хода — с любым другим блоком перед ней он после сжатия зовёт модель.
        *  Отметку сжатия ставит то же событие хука, что и при сжатии по порогу (compacted).
        *  Команду включает флаг опыта бэкенда agy: не объявлена — текст ушёл бы модели обычным сообщением, поэтому приказ не исполняется. */
       function compact(m: Input): void {
-        if (!commands.some((c) => c.name === "compact")) return emit({ taken: [m.id], lines: [{ level: "warn", msg: "agy.compact", why: "agy не объявил команду сжатия в этом разговоре: её включает флаг опыта его бэкенда, и объявляет он её с первым ходом — разговор не сжат" }] });
+        if (!commands.some((c) => c.name === "compact")) return emit({ taken: [m.id], lines: [{ level: "warn", msg: "agy.compact", why: `${NO_COMPACT} — разговор не сжат` }] });
         busy = true;
         const keep = prompt({ sessionId: sid, prompt: [{ type: "text", text: COMPACT }] }, m.id, (r) => finish(String(r?.stopReason ?? "error"), r?.usage));
         emit({ ...keep, taken: [m.id], state: "busy" });
@@ -595,8 +626,14 @@ export function agyEngine(a: AgyOpts): Engine {
       // инструменты серверов — объявлениями в запросе модели, как у закреплённого прежде выпуска: с 1.5.26 agy по умолчанию грузит их лениво
       // (вызовом call_mcp_tool) — другие имена вызовов в записях, точках хода и вопросах о разрешении
       const meta = { _meta: { antigravity: { eagerMcpServers: (mcpServers as { name: string }[]).map((x) => x.name), ...(o.append ? { systemPrompt: { append: o.append } } : {}) } } };
+      /** Режим разрешений — запросом разговору, и новому после очистки тоже; «разрешено всё» процесс получил флагом запуска. */
+      let mode = o.mode;
+      const moded = async (to = mode): Promise<void> => {
+        if (MODE_IDS[to]) await conn.call("session/set_mode", { sessionId: sid, modeId: MODE_IDS[to] }, limit);
+        mode = to;
+      };
       const opened = (async (): Promise<boolean> => {
-        const init = await conn.call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
+        const init = await conn.call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } } });
         const line: Line = { level: "info", msg: "agy.init", why: `agy ${init?.agentInfo?.version ?? "?"} · ${model ?? "модель по умолчанию"} · ${o.cwd}` };
         // процесс пережил подмену Host: разговор и идущий ход — его, память он не перечитывает (перечитывание посреди хода ход снимает)
         const t0 = o.now();
@@ -615,6 +652,7 @@ export function agyEngine(a: AgyOpts): Engine {
         const took = o.now() - t0;
         if (mcpServers.length && took >= SERVERS_MS) emit({ lines: [{ level: "warn", msg: "agy.tools_late", why: `agy открывал разговор ${took} мс — дольше ${SERVERS_MS / 1000} с ожидания серверов инструментов: их инструменты дойдут до него после открытия, вызов до того он отклонит как unknown tool` }] });
         if (model && o.start !== "attach") await conn.call("session/set_model", { sessionId: sid, modelId: model });
+        if (o.start !== "attach") await moded();
         emit({ lines: [line], ...(sid !== o.id ? { conversation: sid } : {}) });
         return true;
       })();
@@ -767,8 +805,14 @@ export function agyEngine(a: AgyOpts): Engine {
           }
           return {};
         },
-        // режим у agy — флаг запуска: вступит в силу с новым процессом
-        tune: async () => false,
+        // «разрешено всё» — флаг запуска: в него и из него — только новым процессом; остальные режимы agy меняет на ходу. С каким флагом
+        // запущен процесс, подхваченный у прежнего Host, движок не знает — и он ждёт нового
+        async tune(t) {
+          if (o.start === "attach" || o.mode === "all" || !MODE_IDS[t.mode as Mode]) return false;
+          await moded(t.mode as Mode);
+          return true;
+        },
+        barred: (order) => (order === "compact" && !commands.some((c) => c.name === "compact") ? NO_COMPACT : undefined),
         // серверы инструментов живого разговора agy не меняет: новые встанут с новым процессом
         fit: async () => ({ agy: "серверы инструментов живого процесса agy не меняются — нужен перезапуск сессии" }),
       };

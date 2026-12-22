@@ -87,11 +87,10 @@ func TestKeeperAppliesItselfFirst(t *testing.T) {
 	var saved struct {
 		Rev   int
 		Parts []struct{ Name, Print string }
-		Host  struct{ URL string }
 	}
 	b, _ := os.ReadFile(filepath.Join(s.home, "plan.json"))
-	if json.Unmarshal(b, &saved) != nil || saved.Rev != 1 || len(saved.Parts) != 2 || saved.Host.URL != "" {
-		t.Fatalf("plan.json — план целиком и без ссылок: %s", b)
+	if json.Unmarshal(b, &saved) != nil || saved.Rev != 1 || len(saved.Parts) != 2 {
+		t.Fatalf("plan.json — план целиком: %s", b)
 	}
 
 	release := s.f.holdPlan()

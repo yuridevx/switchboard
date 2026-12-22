@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { modelName } from "./words.ts";
+import { KIND_WORD, KINDS } from "./contracts/services.ts";
+import { MachinePart } from "./wire.ts";
+import { MACHINE_PART_WORD, modelName, utcWord } from "./words.ts";
 
 describe("подпись модели", () => {
   it.each([
@@ -13,4 +15,11 @@ describe("подпись модели", () => {
     ["my-claude-opus-5-5", "my-claude-opus-5-5"],
     [undefined, ""],
   ])("%s → %s", (model, name) => expect(modelName(model)).toBe(name));
+});
+
+// чьё: слово владельца в закреплённых секциях «Ресурсы и план» — аккаунт зовётся Gemini, Antigravity — харнес; тикет pmx6r0757-w526
+it("у каждого вида аккаунта и каждой части машины — своё слово; час — с поясом", () => {
+  expect(KINDS.map((k) => KIND_WORD[k])).toEqual(["Claude", "ChatGPT", "Gemini"]);
+  expect(MachinePart.options.map((p) => MACHINE_PART_WORD[p])).toEqual(["Keeper", "Host", "Посредник"]);
+  expect(utcWord(Date.UTC(2026, 11, 22, 9, 5))).toBe("2026-12-22 09:05 UTC");
 });

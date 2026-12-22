@@ -6,7 +6,8 @@ import { IconGripVertical, IconTrash } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { act } from "../../api.ts";
-import { confirmDanger, Failed, modelWord, useCall } from "../../common.tsx";
+import { confirmDanger, Failed, useCall } from "../../common.tsx";
+import { useModelWord } from "../../lib/ModelPicker.tsx";
 import { useRowDrag } from "../../lib/drag.ts";
 import { Moved, useDraft } from "../../lib/draft.tsx";
 import { day, hhmm } from "../../lib/time.ts";
@@ -96,7 +97,7 @@ function Editor({ r, set }: { r: Rule; set: (p: Partial<Rule>) => void }) {
 }
 
 export function ProxyRules() {
-  const admin = useFleet((f) => !!f.you?.admin);
+  const admin = useFleet((f) => !!f.you?.admin), modelWord = useModelWord();
   const stored = useCall(rewriteGet, {});
   // список — ответ флота из кэша чтений; в черновике — только правки человека
   const draft = useDraft<Rule[]>(stored.data?.rules);

@@ -21,8 +21,6 @@ export type ClaudeSdk = {
 };
 
 const STATES: Record<string, SessionState> = { idle: "idle", running: "busy", requires_action: "waiting" };
-/** Функции SDK о разговоре: id сессии и папку подставляет движок. */
-const SESSION_FNS = new Set(["getSessionInfo", "getSessionMessages", "renameSession", "tagSession", "forkSession", "deleteSession", "listSubagents", "getSubagentMessages"]);
 
 /** Сообщение памяти Claude: что из него нужно месту отката. */
 type Said = { uuid?: string; type?: string; parent_tool_use_id?: string | null; isCompactSummary?: boolean; message?: { content?: unknown } };
@@ -51,15 +49,14 @@ function rewindPoint(all: Said[], at: string | undefined): Cut {
 const WIDE = "[1m]", NAME_WINDOW = 200_000;
 export const procModel = (model: string, window?: number): string => ((window ?? 0) > NAME_WINDOW && !model.endsWith(WIDE) ? model + WIDE : model);
 
-/** Перезапуск — просьба ядру Host: движок её не исполняет. */
-const RESTART = "перезапуск ведёт ядро Host";
-/** Claude Code умеет все действия над разговором и все настройки, кроме перезапуска. */
+/** Claude Code умеет все действия над разговором и все настройки. */
 const ABLE: Able = {
   acts: {
-    interrupt: true, compact: true, clear: true, reload: true, restart: RESTART, restoreFiles: true, mcpToggle: true, mcpReconnect: true, tasks: true, taskStop: true,
+    interrupt: true, compact: true, clear: true, reload: true, restoreFiles: true, mcpToggle: true, mcpReconnect: true, tasks: true, taskStop: true,
     contextUsage: true, mcpStatus: true, permissionRules: true, hooks: true, agents: true, commands: true, status: true, taskOutput: true, sideQuestion: true, mcpAuthenticate: true,
   },
   tunes: { mode: true, effort: true, fast: true, style: true, thinking: true },
+  modes: { all: true, ask: true, plan: true, edits: true, auto: true },
 };
 
 /** Действие договора session.call → метод query() и ответ SDK в форме договора. reload — последовательность: её ведёт сам вход act.
@@ -233,7 +230,6 @@ function launchOptions(o: StartOpts): Record<string, unknown> {
  *  decide — решение о вызове: его ведёт движок поверх решения ядра. */
 function queryOptions(o: StartOpts, bin: string | undefined, decide: (tool: string, input: Record<string, unknown>, opts: Record<string, unknown>) => Promise<unknown>, compacted: (summary: string) => void): Record<string, unknown> {
   return {
-    permissionMode: "bypassPermissions",
     ...o.options,
     // пересказ размышления Claude отдаёт только по просьбе. Настройкой, а не опцией thinking: та перебила бы режим размышления сессии
     settings: { ...(o.options?.settings as Record<string, unknown> | undefined), showThinkingSummaries: true },
@@ -292,20 +288,18 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
         denied.delete(id);
         return no;
       }, foreign ? undefined : kept?.t);
-      /** память движка между кусками, как её в последний раз отдали хранить */
-      let deniedStored = JSON.stringify([...denied]);
       /** сводка последнего сжатия от хука «после сжатия»: её берёт отметка сжатия; хранится с памятью движка — подмена Host между хуком
        *  и отметкой её не теряет */
       let summary = foreign ? "" : (kept?.summary ?? "");
-      let summaryStored = summary;
-      let translated: Translated | null = foreign ? null : (kept?.t ?? null);
+      /** память движка между кусками, как её в последний раз отдали хранить: строкой — по ней видно, изменилась ли */
+      let stored = foreign || !kept ? "" : JSON.stringify(kept);
+      /** Память движка, если она изменилась: undefined — прежняя, null — хранить больше нечего. */
       const keep = (): Kept | null | undefined => {
-        const now = t.keep(), no = JSON.stringify([...denied]);
-        if (now === undefined && no === deniedStored && summary === summaryStored) return undefined;
-        if (now !== undefined) translated = now;
-        deniedStored = no;
-        summaryStored = summary;
-        return translated || denied.size || summary ? { v: 1, t: translated ?? EMPTY, denied: [...denied], ...(summary ? { summary } : {}) } : null;
+        const translated = t.keep();
+        const text = translated || denied.size || summary ? JSON.stringify({ v: 1, t: translated ?? EMPTY, denied: [...denied], ...(summary ? { summary } : {}) } satisfies Kept) : "";
+        if (text === stored) return undefined;
+        stored = text;
+        return text ? (JSON.parse(text) as Kept) : null;
       };
       /** свой разговор процесса: харнес может начать его заново */
       let current = o.id;
@@ -483,7 +477,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
           q.close();
         },
         call(name, args) {
-          if (name === "renameSession") return q.renameSession(args[0], current);
           // второй аргумент смены модели — сигнал её хозяина: он движку agy, в SDK не идёт; третий — окно модели
           if (name === "setModel") return q.setModel(procModel(String(args[0]), args[2] as number | undefined));
           return q[name](...args);
@@ -493,8 +486,6 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
             if (typeof q[name] !== "function") throw new Unable(`Claude не умеет ${name}`);
             return q[name](...a);
           };
-          // перезапуск — просьба ядру Host, до движка она не доходит (ABLE)
-          if (method === "restart") throw new Unable(RESTART);
           if (method === "reload") {
             // скилы и агенты с диска, затем внешние серверы плагинов: перечитывание запущенные серверы не трогает
             const { mcpServers = [] } = ((await run("reloadPlugins")) ?? {}) as { mcpServers?: Array<{ name: string; status: string }> };
@@ -526,11 +517,9 @@ export function claudeEngine(sdk: ClaudeSdk, version: string): Engine {
 
     ask(name, id, cwd, args, upto) {
       if (name === "rewindPoint") return (this.ask("getSessionMessages", id, cwd, [{ includeSystemMessages: true }], upto) as Promise<Said[] | undefined>).then((all) => rewindPoint(all ?? [], args[0] as string | undefined));
-      if (!SESSION_FNS.has(name)) return undefined;
-      const last = args.at(-1);
-      const named = typeof last === "object" && last !== null;
-      const options = { dir: cwd, ...(named ? last : {}) };
-      if (name !== "getSessionMessages") return sdk.functions[name]!(id, ...(named ? args.slice(0, -1) : args), options);
+      const options = { dir: cwd, ...(args[0] as Record<string, unknown> | undefined) };
+      if (name === "getSessionInfo") return sdk.functions.getSessionInfo!(id, options);
+      if (name !== "getSessionMessages") return undefined;
       // после отката и до первого нового сообщения файл разговора ещё хранит ушедшее: SDK обрезает его при запуске, здесь — тем же номером
       return wholeConversation(sdk.functions, id, options).then((all) => {
         const at = upto && Array.isArray(all) ? all.findIndex((m: { uuid?: string }) => m.uuid === upto) : -1;
