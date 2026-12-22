@@ -8,7 +8,7 @@
 - **расчёт** — умножение цен со страницы, на самой странице этого числа нет.
 - **вывод** — следует из документации, но прямо в ней не сказано.
 - Цены без НДС: AWS, Fly, Cloudflare, GKE и песочницы — в долларах, Hetzner — в евро. Месяц в расчётах — 730 ч, у Fly — 720 ч (так считает он сам).
-- Нужная форма: 2–4 vCPU, 8 ГБ, диск 20–40 ГБ, часы–сутки, наружу HTTPS и WebSocket, запись в cgroup v2 (подгруппа, `cgroup.kill`, `cgroup.freeze`).
+- Нужная форма: 2–4 vCPU, 8 ГБ, диск 20–40 ГБ, часы–сутки, наружу HTTPS и WebSocket, запись в cgroup v2 (подгруппа, `cgroup.kill`, `cgroup.freeze`) и открытый вызов `clone3`: им программа рождается сразу в своей группе.
 
 ## Сводка
 
@@ -250,6 +250,7 @@
 |---|---|
 | cgroup по умолчанию | У непривилегированного контейнера на v2 `/sys/fs/cgroup` — только для чтения ([containerd 10924][ctd-10924]) |
 | Как открыть | containerd: `cgroup_writable` для runtime handler ([PR 11131][ctd-11131]), по данным поиска — с 2.1. Kubernetes: `securityContext.cgroupOptions.mountMode: ReadWrite`, **alpha в 1.38** ([KEP-5474][kep]). Docker 28+: `--security-opt writable-cgroups=true` ([moby 48828][moby]) |
+| **`clone3`** | Одной записи в группы мало: стандартные профили seccomp containerd ([исходник][ctd-seccomp]) и Docker отвечают на него ENOSYS. Проверено на Docker 29.1.3: с `--security-opt seccomp=unconfined` наш держатель работает, без него — нет. У Kubernetes то же даёт `seccompProfile: Unconfined`; разрешают ли его GKE Autopilot и прочие — НП |
 | **Свой срок с рождения** | **Да.** `activeDeadlineSeconds` у Job: все его поды завершаются, статус `DeadlineExceeded`; такое же поле есть у пода. `ttlSecondsAfterFinished` убирает законченный Job. Приостановка Job сбрасывает отсчёт ([Job][k8s-job]) |
 | Метки и список | `labels`; `?labelSelector=…` ([labels][k8s-labels]) |
 | API | `POST`, `GET`, `DELETE` на `/apis/batch/v1/namespaces/{ns}/jobs` или `/api/v1/namespaces/{ns}/pods` |
@@ -488,6 +489,7 @@
 [br-890]: https://github.com/bottlerocket-os/bottlerocket-core-kit/pull/890
 [ctd-10924]: https://github.com/containerd/containerd/issues/10924
 [ctd-11131]: https://github.com/containerd/containerd/pull/11131
+[ctd-seccomp]: https://raw.githubusercontent.com/containerd/containerd/main/contrib/seccomp/seccomp_default.go
 [kep]: https://www.kubernetes.dev/resources/keps/5474/
 [moby]: https://github.com/moby/moby/pull/48828
 [k8s-job]: https://kubernetes.io/docs/concepts/workloads/controllers/job/
