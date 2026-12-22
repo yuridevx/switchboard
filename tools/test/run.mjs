@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "./exec.mjs";
 import { goTest } from "./gotest.mjs";
+import { unfinished } from "./unfinished.mjs";
 
 const root = fs.realpathSync.native(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."));
 const LIMIT_MS = 4 * 60_000; // предел одной команды
@@ -29,23 +30,32 @@ let failed = 0;
  *  live — разбор вывода по ходу (goTest): строки идут в журнал сразу, сбой — его итог вместо хвоста. */
 async function check(part, what, cmd, args, cwd, { env, count, tail = -40, live, slow } = {}) {
   console.log(`… ${part} · ${what}`);
-  const r = await run(cmd, [...args, ...(slow ? slow.args : [])], cwd, { env, limitMs: LIMIT_MS, live: live && ((l) => process.stdout.write(live.line(l))) });
+  const r = await run(cmd, [...args, ...(slow ? slow.args : [])], cwd, { env: { ...env, ...slow?.env }, limitMs: LIMIT_MS, live: live && ((l) => process.stdout.write(live.line(l))) });
   const line = `${r.code === 0 ? "✓" : "✗"} ${part} · ${what}${count ? " " + (count.exec(r.out)?.[1] ?? "?") : ""} · ${(r.ms / 1000).toFixed(1)} с${slow ? slow.said() : ""}`;
   const why = live ? live.summary() + (r.out.endsWith("предел вышел") ? "\nпредел вышел" : "") : r.out.split("\n").slice(...(tail < 0 ? [tail] : [0, tail])).join("\n");
-  console.log(r.code === 0 ? line : line + "\n" + why);
+  const left = slow?.left();
+  console.log(r.code === 0 ? line : line + "\n" + why + (left ? "\n" + left : ""));
   report.push(line);
   if (r.code !== 0) failed++;
   return r.code === 0;
 }
 
-/** Самый долгий файл и тест прогона vitest — в строку итога: предел теста называют от этого числа, а зелёный прогон вывода не печатает.
+/** Отчёты прогона vitest для журнала: незаконченное снятого прогона (left) и самый долгий файл и тест — в строку итога (said): предел теста называют от этого числа, а зелёный прогон вывода не печатает.
  *  Времена пишет сам vitest вторым отчётом (json) в файл; файла нет (прогон не дошёл до тестов) — строка без них. */
 function slowest(part) {
-  const file = path.join(os.tmpdir(), `sb2-tests-${part}-${process.pid}.json`);
+  const file = path.join(os.tmpdir(), `sb2-tests-${part}-${process.pid}.json`), steps = file + "l";
   const sec = (ms) => `${(ms / 1000).toFixed(1)} с`;
   const top = (list, ms) => list.map((x) => [ms(x), x]).sort((a, b) => b[0] - a[0]).slice(0, 5);
   return {
-    args: ["--reporter=default", "--reporter=json", `--outputFile=${file}`],
+    args: ["--reporter=default", "--reporter=json", `--reporter=${path.join(root, "tools/test/unfinished.mjs")}`, `--outputFile=${file}`],
+    env: { SB2_TESTS_STEPS: steps },
+    /** начатые и не конченные файлы: прогон снят пределом — виден виновник */
+    left() {
+      if (!fs.existsSync(steps)) return "";
+      const text = fs.readFileSync(steps, "utf8");
+      fs.rmSync(steps);
+      return unfinished(text, Date.now());
+    },
     said() {
       if (!fs.existsSync(file)) return "";
       const all = JSON.parse(fs.readFileSync(file, "utf8")).testResults;

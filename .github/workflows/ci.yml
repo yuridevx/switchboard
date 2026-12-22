@@ -78,6 +78,10 @@ jobs:
         if: matrix.part != 'keeper' && runner.os == 'Windows'
       - run: node tools/test/run.mjs ${{ matrix.part }}
         if: matrix.part != 'keeper' || runner.os != 'Linux'
+        # Windows: временные папки тестов — на диске рабочей папки раннера: настоящий git памяти на системном диске медленнее
+        env:
+          TEMP: ${{ runner.os == 'Windows' && runner.temp || '' }}
+          TMP: ${{ runner.os == 'Windows' && runner.temp || '' }}
       # Keeper на Linux: держатель ведёт группы ОС программ под группой службы — тестам нужна своя группа, записываемая пользователю раннера.
       # Оболочка переносится в этом же шаге: каждый шаг раннер запускает из своей группы. Контроллеры в группе не включаются.
       - run: |
