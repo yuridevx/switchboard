@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionRow, WsBoard, WsTicket } from "@sb/protocol";
 import { apply, post, shop } from "../../test/coders.ts";
-import { type Open, standing, type World, type World } from "./workshop/standing.ts";
+import { type Open, standing, type World } from "./workshop/standing.ts";
 
 const HOUR = 3_600_000, NOW = 100 * HOUR, P = "site";
 const role = (at = "@box", size?: number) => ({ title: "Роль", duties: "дела", boards: [], at, cwd: "~", key: "claude", model: "opus", ...(size ? { size } : {}) });
