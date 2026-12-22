@@ -265,6 +265,7 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
    *  и разговором. Закреплённое зовёт правило устава fixed: кто сводит, решает устав; правила нет — тикета нет. */
   const sayAll = (name: string, says: Array<{ part?: string; doc?: string; word: Say }>) => {
     const s = sites[name]!, fix: Seed[] = [];
+    const touched = new Map(s.parts.map((p) => [p.id, p.doc]));
     const note = (p: Seed, what: "yes" | "drop") => logged(s, { at: c.now(), doc: p.doc, part: p.id, who: YOU, what, text: p.whole ? "Документ целиком" : p.text, ...(p.src?.words ? { words: p.src.words } : {}), ...(p.src?.session ? { session: p.src.session } : {}) });
     const accept = (st: Seed) => {
       const row = s.rows.find((r) => r.id === st.doc);
@@ -295,6 +296,8 @@ export function docsMock(c: MockCtx): { handlers: H; turn: (callsign: string, te
       } else if (word === "drop") drop(st);
       else if (st.state === "ask") accept(st);
     }
+    // слово человека — коммит: у записи новая версия
+    for (const r of s.rows) if (says.some((x) => x.doc === r.id || x.part !== undefined && touched.get(x.part) === r.id)) r.rev = (r.rev ?? 1) + 1;
     // мок играет и за проверку: та, что уже есть, отвечает сразу
     for (const x of fix) if (x.then?.state) check(s, x.id, x.then.state, x.then.note);
     return {};

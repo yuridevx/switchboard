@@ -68,7 +68,6 @@ export function createMock(o: MockOptions = {}) {
     { id: "infra", name: "Инфра", members: [ME, OLEG] },
     { id: "research", name: "Исследования", members: [ME] },
     { id: "bot", name: "Бот", members: [ME], repo: "acme/projects/bot" },
-    // проект переносят в git: у него есть папка памяти, и экран «Документы» показывает оба источника
     { id: "sb", name: "Switchboard", members: [ME], repo: "acme/projects/switchboard" },
     { id: WORKSHOP_PROJECT, name: "Арена", members: [ME], repo: "example/arena-roles" },
     ...(o.farm ? [{ id: "farm", name: "POE2", members: [ME] }] : []),

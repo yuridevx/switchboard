@@ -140,11 +140,11 @@ describe("окно времени едет с запросом", () => {
 
 describe("рамка открытого документа", () => {
   it("у записи новый коммит при том же адресе страницы — рамка перемонтирована", async () => {
-    show(<Routes><Route path="/docs/:project/page/:page" element={<Docs />} /><Route path="*" element={null} /></Routes>, "/docs/bot/page/flow-bug");
+    show(<Routes><Route path="/docs/:project/page/:page" element={<Docs />} /><Route path="*" element={null} /></Routes>, "/docs/bot/page/about");
     const frame = () => document.querySelector<HTMLIFrameElement>("iframe.siteframe");
     const first = await waitFor(() => { expect(frame()).toBeTruthy(); return frame()!; });
-    const part = (await elsewhere(apiModule.api.call(projectBook, { project: "bot" }))).parts.find((p) => p.doc === "flow-bug" && p.state === "ask")!;
-    await elsewhere(apiModule.api.call(projectSay, { project: "bot", says: [{ record: "flow-bug", section: part.name, word: "yes" }] }));
+    const part = (await elsewhere(apiModule.api.call(projectBook, { project: "bot" }))).parts.find((p) => p.doc === "about" && p.state === "ask")!;
+    await elsewhere(apiModule.api.call(projectSay, { project: "bot", says: [{ record: "about", section: part.name, word: "yes" }] }));
     await waitFor(() => expect(frame()).not.toBe(first));
     expect(frame()!.src).toBe(first.src);
   });

@@ -483,7 +483,7 @@ export function Docs() {
   const siteName = pick ? docsSite(pick) : "";
   // чтения документов и базы сайта перечитываются по кадру «изменилось» их служб: опросов и своих «перечитай» у экрана нет
   // память есть у проекта, чья запись называет папку в git
-  const mem = people.data?.projects.find((x) => x.id === pick)?.repo && words ? pick! : null;
+  const mem = pick && words && people.data?.projects.find((x) => x.id === pick)?.repo ? pick : null;
   const book = useBook(mem);
   const { rows, said, refs } = book, has = rows.length > 0;
   const site = useCall(siteGet, has ? { name: siteName } : null);
