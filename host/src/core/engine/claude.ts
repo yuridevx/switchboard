@@ -160,9 +160,6 @@ function translator(sent: (id: string) => boolean, now: () => number, denied: (i
   };
 }
 
-/** Сколько добавок в контекст несёт событие начала разговора и событие хода: у события Claude Code столько добавок, сколько у него
- *  обработчиков, и у каждой свой предел объёма (опыт 30 нояб. 2026: несколько добавок одного события доходят все). */
-const SLOTS = 7;
 /** Что Claude Code говорит хукам о вызове инструмента и о конце хода. */
 type ToolHook = { tool_name?: unknown; tool_input?: unknown };
 
@@ -172,52 +169,25 @@ const callOf = (h: ToolHook): ToolCall => {
   return { tool, ...claudeCall(tool, (h.tool_input ?? {}) as Record<string, unknown>) };
 };
 
-/** Точки хода — хуками Claude Code. SessionStart — fresh; UserPromptSubmit — fresh, если в этом процессе её ещё не было (на старте процесса
- *  Claude Code хук начала сессии не зовёт: опыт 30 нояб. 2026, SDK 0.3.332), затем turn; PreToolUse — before; PostToolUse и PostToolBatch —
- *  after с вызовом и без; Stop — end. Точки нет — нет и хука. Предел точки — timeout хука: его держит Claude Code. */
+/** Точки хода — хуками Claude Code: PreToolUse — before, PostToolUse — after, Stop — end. Точки нет — нет и хука. Предел точки —
+ *  timeout хука: его держит Claude Code. */
 function hooksOf(p: ModulePoints): Record<string, unknown[]> {
-  /** точки одного события идут подряд: предел события — сумма их пределов */
-  const limit = (...names: PointName[]) => {
-    const s = names.reduce((sum, n) => sum + (p.limits?.[n] ?? 0), 0);
-    return s ? { timeout: s } : {};
-  };
-  const added = (event: string, text: string | undefined) => (text ? { hookSpecificOutput: { hookEventName: event, additionalContext: text } } : {});
-  /** fresh в этом процессе уже названа */
-  let begun = false;
-  const fresh = async () => {
-    begun = true;
-    return (await p.fresh?.()) ?? [];
-  };
-  /** Тексты события — по одному на обработчик: точку спрашивают один раз на событие, каждый обработчик отдаёт свой текст;
-   *  текстов больше, чем обработчиков, — остаток идёт в последний. Событие зовёт обработчик один раз: обработчик, который тексты
-   *  уже отдал, пришёл с новым событием — точку спрашивают заново, сколько бы обработчиков прошлого события ни дошло. */
-  const spread = (event: string, names: PointName[], texts: () => Promise<string[]>) => {
-    let asked: Promise<string[]> | null = null;
-    const handed = new Set<number>();
-    return Array.from({ length: SLOTS }, (_, n) => ({
-      ...limit(...names),
-      hooks: [async () => {
-        if (!asked || handed.has(n)) (asked = texts()), handed.clear();
-        handed.add(n);
-        const all = await asked;
-        return added(event, n === SLOTS - 1 ? all.slice(n).join("\n\n") : all[n]);
-      }],
-    }));
-  };
+  const limit = (name: PointName) => (p.limits?.[name] ? { timeout: p.limits[name] } : {});
   const before = async (h: ToolHook) => {
     const why = await p.before!(callOf(h));
     return why ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } } : {};
   };
-  const after = (event: string, call: (h: ToolHook) => ToolCall | null) => [{ ...limit("after"), hooks: [async (h: ToolHook) => added(event, ((await p.after!(call(h))) ?? []).join("\n\n"))] }];
+  const after = async (h: ToolHook) => {
+    const text = ((await p.after!(callOf(h))) ?? []).join("\n\n");
+    return text ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: text } } : {};
+  };
   const end = async () => {
     const words = await p.end!();
     return words ? { decision: "block", reason: words } : {};
   };
   return {
-    ...(p.fresh ? { SessionStart: spread("SessionStart", ["fresh"], fresh) } : {}),
-    ...(p.fresh || p.turn ? { UserPromptSubmit: spread("UserPromptSubmit", ["fresh", "turn"], async () => [...(begun ? [] : await fresh()), ...((await p.turn?.()) ?? [])]) } : {}),
     ...(p.before ? { PreToolUse: [{ ...limit("before"), hooks: [before] }] } : {}),
-    ...(p.after ? { PostToolUse: after("PostToolUse", callOf), PostToolBatch: after("PostToolBatch", () => null) } : {}),
+    ...(p.after ? { PostToolUse: [{ ...limit("after"), hooks: [after] }] } : {}),
     ...(p.end ? { Stop: [{ ...limit("end"), hooks: [end] }] } : {}),
   };
 }

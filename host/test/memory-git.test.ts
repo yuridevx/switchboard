@@ -7,9 +7,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DOCS_BRIEF } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { make as docs } from "../src/modules/docs/docs.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
@@ -49,7 +47,7 @@ const push = (files: Record<string, string>) => commit(["seed", "правка", 
 /** Определение проекта, каким его отдают службы: оно есть только у проекта «site»; папку проекта называет запись проекта. */
 
 async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
-  st = await stand({ home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), docs(), memory({ url: () => remote })], start: false, ...o });
+  st = await stand({ home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), memory({ url: () => remote })], start: false, ...o });
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [
     { name: "a@example.com", protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } },
@@ -60,7 +58,6 @@ async function fleet(o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
   h["github.token"] = () => ({ token: "t", expires: Number.MAX_SAFE_INTEGER });
   h["repos.get"] = () => ({ repos: [] });
   h["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [] });
-  h["doc.session"] = () => ({ prompt: [{ doc: "charter", part: "p", title: "Не автор", place: "", at: 1, text: "Срез проверяет не автор" }], skills: [], index: [{ text: "- charter — Устав", doc: "charter", rev: 1, by: PULT }], unknown: [] });
   await st.kernel.start();
   return st;
 }
@@ -110,10 +107,8 @@ describe("сессия с ключом memory: память целиком — �
     expect(existsSync(join(copy(), "other"))).toBe(false);
 
     const o = optsOf(q);
-    // прежний путь выключен: ни описания системы документов, ни закреплённого документов в системном промпте; службу документов не спрашивали
-    expect(o.systemPrompt.append ?? "").not.toContain(DOCS_BRIEF);
-    expect(o.systemPrompt.append ?? "").not.toContain("Не автор");
-    expect(st!.services.of("doc.session")).toHaveLength(0);
+    // памяти в системном промпте нет: она пришла сообщением
+    expect(o.systemPrompt?.append ?? "").not.toContain("порт 8799");
     // хук «после сжатия» — свой у движка: точек модулей нет
     expect(Object.keys(o.hooks ?? {})).toEqual(["PostCompact"]);
     expect(o.settings).toMatchObject({ autoMemoryEnabled: false });
@@ -164,14 +159,10 @@ describe("сессия с ключом memory: память целиком — �
     expect(next.prompt[0]!.resource!.text).toContain("- site/memory/ports.md — ports: о чём ports");
   });
 
-  it("сессия без ключа: память не приходит, документы дают своё — системный промпт и точки хода", async () => {
+  it("сессия без ключа: память не приходит, копии нет", async () => {
     await fleet();
-    const { q } = await st!.open("site", { project: "site", ...CLAUDE }, PULT);
+    await st!.open("site", { project: "site", ...CLAUDE }, PULT);
     expect(await said("привет")).toEqual([{ type: "text", text: "привет" }]);
-    const o = optsOf(q);
-    expect(o.systemPrompt.append).toContain(DOCS_BRIEF);
-    expect(o.systemPrompt.append).toContain("Не автор");
-    expect(Object.keys(o.hooks ?? {}).filter((k) => k !== "PostCompact").length).toBeGreaterThan(0);
     expect(existsSync(join(st!.home, "memory"))).toBe(false);
   });
 });
