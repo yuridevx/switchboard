@@ -1134,6 +1134,14 @@ describe("движок agy: точки хода хуками agy", () => {
     expect(seen).toHaveLength(3);
   });
 
+  // чьё: проба 22 дек. (agy 1.6.1) — от сообщения системы длиннее 49 тыс. байт модель видит только начало
+  it("текст точки длиннее сообщения системы agy — несколькими сообщениями, целиком", async () => {
+    const text = "строка оглавления\n".repeat(4_000);
+    const { hook } = await pointed({ turn: [text] });
+    const steps = ((await hook({ hookEventName: "PreInvocation", invocationNum: 0 })) as ReturnType<typeof system>).injectSteps.map((x) => x.systemMessage.systemMessage);
+    expect([steps.join("") === text, steps.every((x) => Buffer.byteLength(x) < 49_000)]).toEqual([true, true]);
+  });
+
   // чьё: слово пользователя 2 дек. и эталон 25; факт опыта 2 дек. — у события инструмента agy вызов полем toolCall {name, args}, имена и поля — его
   it("точки инструмента: write_file — модулю род edit с путём; запрет — deny с причиной, без запрета — allow; после инструмента — тот же вызов, тексты шагами systemMessage; run_command — род command", async () => {
     let why: string | undefined = "память пишут только сильные модели";
