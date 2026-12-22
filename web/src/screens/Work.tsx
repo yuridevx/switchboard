@@ -8,7 +8,7 @@ import { memo, type PointerEvent, type RefObject, useEffect, useMemo, useRef, us
 import { useLocation, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { ago } from "../lib/time.ts";
-import { confirmDanger, Lamp as LampOf, personWord, ROW_PARTS, SessionLine, useCall, useMyPrefs, useWide, type RowParts } from "../common.tsx";
+import { confirmDanger, Lamp as LampOf, personWord, ROW_PARTS, SessionLine, useCall, useMyPrefs, usePins, useWide, type RowParts } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { useRowDrag } from "../lib/drag.ts";
 import { Sortable } from "../lib/Sortable.tsx";
@@ -240,7 +240,7 @@ export function Work() {
   const [editFilters, setEditFilters] = useState(false);
   const [rename, setRename] = useState<{ id: string; name: string } | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  const pins = (prefs.values.pins as string[] | undefined) ?? [];
+  const { pins, toggle: pin } = usePins("pins");
   const order = (prefs.values.order as string[] | undefined) ?? [];
   const custom = (prefs.values.filters as Filter[] | undefined) ?? [];
   const projectOrder = (prefs.values.projects as string[] | undefined) ?? [];
@@ -317,7 +317,6 @@ export function Work() {
       if (moved) void act(sessionUpdate, { to: id, patch: { project: group || null } }, `${id} → ${names[group] ?? (group || "без проекта")}`);
     },
   });
-  const pin = (c: string) => prefs.save("pins", pins.includes(c) ? pins.filter((p) => p !== c) : [...pins, c]);
   // свёрнутое — одним списком: проект, машина, складка, папка или сессия-родитель
   const toggle = (id: string, self?: boolean) => setClosed(toggled(closed, id, self));
   const [orderProjects, setOrderProjects] = useState(false);
