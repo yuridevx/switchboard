@@ -9,7 +9,7 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { sha256, storePut } from "../files/contract.ts";
-import { machineOf, pointsGet, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, sessionStart, type Spec } from "@sb/protocol";
+import { isBusy, isUp, machineOf, pointsGet, pointsPut, pointsSave, Refusal, sessionName, sessionRemove, sessionStart, type Spec } from "@sb/protocol";
 import { waitOr } from "../../core/clock.ts";
 import { type Ctx, type HostApi, type Module, type OpenAsk, type SessionApi, shared, unseen } from "../../core/contract.ts";
 import { clientPath, realDir, tildePath } from "../../core/paths.ts";
@@ -79,7 +79,6 @@ async function again(file: string, hash: string, at: number, len: number): Promi
   }
 }
 
-const busy = (s: SessionApi) => s.state === "busy" || s.state === "waiting";
 export function make(): Module {
   let host: HostApi;
   let down = false;
@@ -204,11 +203,11 @@ export function make(): Module {
     if (!own(s)) throw new Refusal("bad_input", `${s.callsign} идёт на харнесе ${s.harness}, а ключ её документа ведёт ${host.harness(s.spec.key)}: точка и перенос — после перезапуска сессии`);
     // прошлое, которого модель ещё не взяла, памятью харнеса не увезти: на другой машине оно пропало бы молча
     if (o.move && unseen(s.rows().session)) throw new Refusal("not_ready", `${s.callsign}: перенос потерял бы часть разговора — новая модель берёт прошлое с первым сообщением, а его ещё не было. Напишите сессии, дождитесь ответа и перенесите снова`);
-    if ((o.interrupt || o.move) && busy(s)) {
+    if ((o.interrupt || o.move) && isBusy(s.state)) {
       // конец хода — событием состояния, предел — по часам машины
       const calm = new Promise<void>((r) => halting.set(s.callsign, r));
       await s.sdk("interrupt").catch(() => {});
-      if (busy(s)) await waitOr(host.clock, calm, INTERRUPT_MS, () => undefined);
+      if (isBusy(s.state)) await waitOr(host.clock, calm, INTERRUPT_MS, () => undefined);
       halting.delete(s.callsign);
     }
     if (o.stop || o.move) await s.stop(o.move || undefined);
@@ -288,7 +287,7 @@ export function make(): Module {
     // сессия этого разговора харнеса стоит на этой машине: память точки легла бы поверх её памяти. Под своим именем это откат на месте;
     // под другим именем — копия, и она берётся своей памятью машины (source без point, с upto), а не из точки
     if (here && given.name && given.name !== sessionName(here.callsign)) throw new Refusal("bad_input", `${here.callsign} стоит на этой машине: копия из её точки легла бы поверх её памяти — копию до записи открывает source.upto без point`);
-    if (here && here.state !== "stopped" && here.state !== "failed") throw new Refusal("running", `${here.callsign} ещё идёт: остановите её перед откатом`);
+    if (here && isUp(here.state)) throw new Refusal("running", `${here.callsign} ещё идёт: остановите её перед откатом`);
     // другой харнес памяти точки не читает: прошлое до её места даст запуск — из разговора, который называет отметка «открыт».
     // Откат на месте ведёт тот же харнес — та же сессия
     const foreign = !here && other(got, given);
@@ -354,7 +353,7 @@ export function make(): Module {
     applied: (s) => changed(s),
     on: {
       state(s, state) {
-        if (!busy(s)) halting.get(s.callsign)?.();
+        if (!isBusy(s.state)) halting.get(s.callsign)?.();
         // первая точка — при открытии; у остановленной — мимо очереди: следом сессию могут убрать, и строк её в базе не будет
         if (state === "stopped") void auto(s);
         else if (!markOf(s).get()?.point && !queue.has(s.callsign)) changed(s, 0);

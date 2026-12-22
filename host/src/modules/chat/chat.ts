@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { isHuman, namedModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { isBusy, isHuman, isUp, namedModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, takesMessages, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -33,8 +33,6 @@ type Part = { people?: string[]; unread?: string[]; result?: string; /** тек�
 const OPENS = new Set<Kind>(["task", "result", "news"]);
 /** Идущая работа: живые куски о ней, сложенные в один. */
 type Running = Extract<Live, { t: "task" }>;
-
-const down = (s: SessionApi) => s.state === "stopped" || s.state === "failed" || s.state === "stopping";
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 /** Поля тега сверх вида: номер вопроса. */
@@ -92,7 +90,7 @@ export function make(): Module {
    *  body — текст со строкой уведомления о файлах: он идёт процессу; в запись — слова отправителя и файлы. */
   function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; ask?: string; ticket?: string; body?: string; files?: FileNote[] } = {}): { queued: boolean; uuid: string } {
     const to = s.callsign;
-    if (down(s)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
+    if (!takesMessages(s.state)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
     const uuid = randomUUID();
     const attrs = { ...(o.ask ? { ask: o.ask } : {}), ...(o.ticket ? { ticket: o.ticket } : {}) };
     if (kind === "task") merge(s, { asker: from });
@@ -279,8 +277,7 @@ export function make(): Module {
     spec: { human() {} },
     row(s) {
       const { unread = [], result, now } = part(s);
-      const busy = s.state === "busy" || s.state === "waiting";
-      const step = busy ? doing.get(s.callsign)?.text : undefined;
+      const step = isBusy(s.state) ? doing.get(s.callsign)?.text : undefined;
       return { ask: ask.first(s.callsign), unread, ...(result ? { result } : {}), ...(step ? { doing: step } : {}), ...(now ? { now } : {}), ...(compacting.has(s.callsign) ? { compacting: true } : {}) };
     },
     requests: {
@@ -289,7 +286,7 @@ export function make(): Module {
         if (command) return setModel(to, (command[1] ?? "").trim(), ctx);
         const s = session(to);
         const from = ctx.from;
-        if (down(s)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
+        if (!takesMessages(s.state)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
         // файлы сообщения встают в папку сессии до первой записи: хранилище не ответило — сообщение не принято, строка сессии не меняется.
         // Сессии они приходят строкой уведомления в тексте: путь, размер, хэш — читать ли файл, решает она
         const { text: body, files } = attached?.length ? await placed(s, text, attached, ctx) : { text, files: undefined };
@@ -421,21 +418,21 @@ export function make(): Module {
           merge(s, { owed: undefined });
           send(s, s.spec.parent, owed, !!part(s).open);
         }
-        if (state !== "busy" && state !== "waiting") {
+        if (!isBusy(state)) {
           doing.delete(s.callsign);
           compacting.delete(s.callsign);
         }
         // процесса нет — идущих работ у него тоже нет; принятое и не взятое ушло вместе с ним
-        if (state === "stopped" || state === "failed") {
+        if (!isUp(state)) {
           voiced.delete(s.callsign);
           if (part(s).opens?.length || part(s).open) merge(s, { opens: [], open: false });
         }
-        if (state === "stopped" || state === "failed" || (state === "starting" && s.info.launch !== "attach")) {
+        if (!isUp(state) || (state === "starting" && s.info.launch !== "attach")) {
           running.delete(s.callsign);
           // процесс ушёл, не назвав «свободна»: текст конца его хода ничьим итогом уже не станет
           if (part(s).ended !== undefined) merge(s, { ended: undefined });
         }
-        if (state === "idle" && (was === "busy" || was === "waiting")) turnEnd(s);
+        if (state === "idle" && isBusy(was)) turnEnd(s);
         if (state === "failed") {
           // о сбое дочери её родителю говорит Host; людей зовёт служба
           news(s, `Остановилась со сбоем: ${s.info.error ?? "причина в журнале машины"}. Запустить заново — session_start.`);
