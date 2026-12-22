@@ -4,7 +4,7 @@
 // Стенд — настоящее ядро и модули, поддельные SDK, agy и службы; git — настоящий, удалённый репозиторий — папка (memory-world.ts); «машины» —
 // два стенда на одном удалённом репозитории. Ожидания — по сигналам: строка журнала модуля, запрос службе, ввод у процесса.
 // чьё: слово пользователя 10 дек. — секции «Запись — через проверку на машине» и «Слово человека — в истории git».
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -441,6 +441,40 @@ describe("гонка правок и остановка", () => {
     await refuse(NEXT(9200), 2);
     theirs({ [FILE]: NEXT(9300) });
     await until(() => apart().length === 2, "новый спор назван");
+  });
+
+  // чьё: приёмка pmx6r0757-w477 (22 дек.) — доступ приложения к репозиторию сменили: прежний токен негоден, а его срок ещё идёт
+  it("git отказал при отправке и при получении: токен репозитория до срока не держим — следующая команда берёт новый", async () => {
+    const st = await machine(), a = await open(st, "a"), asked = () => st.services.of("github.token").length;
+    const failed = () => st.journal().filter((l) => l.msg === "memory" && l.level === "warn").length;
+    const put = (n: number) => a.edit("site/memory/stand.md", record("stand", ["ui"], `Стенд, правка ${n}.`));
+    put(1);
+    await written(a, "sent");
+    expect(asked()).toBe(1);
+    // отправку отклоняет сам репозиторий: для git это отказ, а не гонка за ветку
+    const hook = join(remote, "hooks", "pre-receive");
+    writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    try {
+      put(2);
+      await until(() => failed() === 1, "отправка отказана");
+    } finally {
+      rmSync(hook);
+    }
+    put(3);
+    await written(a, "sent", 2);
+    expect(asked()).toBeGreaterThan(1);
+    const had = asked();
+    // ветку получить неоткуда
+    renameSync(remote, `${remote}.away`);
+    try {
+      st.link.deliver({ type: "changed", what: `memory/${REPO}` });
+      await until(() => failed() === 2, "получение отказано");
+    } finally {
+      renameSync(`${remote}.away`, remote);
+    }
+    put(4);
+    await written(a, "sent", 3);
+    expect(asked()).toBeGreaterThan(had);
   });
 
   // что копия после остановки цела и пишет дальше, проверяет пакет git; здесь — остановка Host ждёт идущую отправку и называет снятое
