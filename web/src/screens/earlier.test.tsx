@@ -17,19 +17,19 @@ vi.hoisted(() => {
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
-const PORTION = 3;
+/** По сколько записей журнал отдаёт страницу: у мока он весь входит в одну страницу экрана. */
+let portion: number;
 let mock: Mock, asked: Array<{ before?: number }>, refuse: boolean, ask: typeof apiModule.api.call;
 beforeEach(async () => {
   mock = await fleetUp();
-  [asked, refuse] = [[], false];
+  [asked, refuse, portion] = [[], false, 3];
   const real = apiModule.api.call.bind(apiModule.api);
   ask = ((def: never, input: never) => waitFor(() => real(def, input))) as typeof ask;
-  // журнал отдаёт страницы по три записи: у мока он весь входит в одну страницу экрана
   vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o: any) => {
     if (def !== ledgerRead && def !== machineJournal) return real(def, input, o);
     asked.push(input);
     if (refuse) throw new Error("журнал не ответил");
-    return real(def, { ...input, limit: PORTION }, o);
+    return real(def, { ...input, limit: portion }, o);
   }) as never);
 });
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
@@ -46,11 +46,12 @@ const earlier = () => screen.queryByRole("button", { name: "Раньше" });
 describe.each(JOURNALS)("«Раньше»: $name", ({ open, shown, all }) => {
   it("дочитывает страницу перед прочитанным, пока не дойдёт до начала: без пропусков и повторов", async () => {
     const at = await all();
-    expect(at.length).toBeGreaterThan(PORTION * 2);
+    portion = Math.ceil(at.length / 3);
+    expect(portion).toBeGreaterThan(1);
     open();
-    for (let n = PORTION; n < at.length; n += PORTION) {
+    for (let n = portion; n < at.length; n += portion) {
       await waitFor(() => expect(shown()).toBe(n));
-      await waitFor(() => expect(asked.at(-1)!.before).toBe(n === PORTION ? undefined : at[n - PORTION - 1]));
+      await waitFor(() => expect(asked.at(-1)!.before).toBe(n === portion ? undefined : at[n - portion - 1]));
       fireEvent.click(earlier()!);
     }
     await waitFor(() => expect(shown()).toBe(at.length));
@@ -59,23 +60,23 @@ describe.each(JOURNALS)("«Раньше»: $name", ({ open, shown, all }) => {
 
   it("страница не пришла: прочитанное на месте, причина названа, второе нажатие её дочитывает", async () => {
     open();
-    await waitFor(() => expect(shown()).toBe(PORTION));
+    await waitFor(() => expect(shown()).toBe(portion));
     refuse = true;
     fireEvent.click(earlier()!);
     await waitFor(() => expect(failedReads(reads, []).join()).toContain("журнал не ответил"));
-    expect(shown()).toBe(PORTION);
+    expect(shown()).toBe(portion);
     refuse = false;
     fireEvent.click(earlier()!);
-    await waitFor(() => expect(shown()).toBe(PORTION * 2));
+    await waitFor(() => expect(shown()).toBe(portion * 2));
     expect(failedReads(reads, [])).toEqual([]);
   });
 });
 
 it("журнал флота: новое событие встаёт само, дочитанное назад остаётся", async () => {
   JOURNALS[0]!.open();
-  await waitFor(() => expect(screen.queryAllByRole("row")).toHaveLength(PORTION));
+  await waitFor(() => expect(screen.queryAllByRole("row")).toHaveLength(portion));
   fireEvent.click(earlier()!);
-  await waitFor(() => expect(screen.queryAllByRole("row")).toHaveLength(PORTION * 2));
+  await waitFor(() => expect(screen.queryAllByRole("row")).toHaveLength(portion * 2));
   const last = screen.getAllByRole("row").at(-1)!.textContent;
   await act(async () => void apiModule.api.transport.call({ type: "builds.deploy", id: "d", build: 411 }));
   await act(async () => void (await vi.advanceTimersByTimeAsync(16_000)));

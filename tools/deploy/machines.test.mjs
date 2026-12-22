@@ -95,9 +95,9 @@ test("части назначения — те, что называет сбор
   assert.deepEqual(buildParts(files.map(({ needs, ...f }) => (f.name === "proxy.tgz" ? f : { ...f, needs }))), { host: want.host, keeper: want.keeper });
   const proxy = (more = {}) => ({ name: "proxy", print: "p3", build: 37, state: "ready", ...more });
   assert.equal(behind(state({ parts: [...state().parts, proxy()] }), online, three), "");
-  assert.match(behind(state(), online, three), /часть proxy — не та/);
-  assert.match(behind(state({ parts: [...state().parts, proxy({ print: "p2" })] }), online, three), /часть proxy — не та/);
-  assert.match(behind(state({ parts: [...state().parts, proxy({ state: "failed" })] }), online, three), /часть proxy failed/);
+  assert.match(behind(state(), online, three), /Посредник — не та/);
+  assert.match(behind(state({ parts: [...state().parts, proxy({ print: "p2" })] }), online, three), /Посредник — не та/);
+  assert.match(behind(state({ parts: [...state().parts, proxy({ state: "failed" })] }), online, three), /Посредник failed/);
 });
 
 test("чего машине не хватает, называет предел; сбой, названный машиной, кончает ожидание сразу", async () => {

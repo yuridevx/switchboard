@@ -48,7 +48,7 @@ const KIND_WORDS: Record<Ask["kind"], string> = { question: "вопрос", plan
 /** answered — итог вопроса: отметка в разговоре сессии, её пишет ядро */
 type Feed = { viewers(cs: string): string[]; answered(s: SessionApi, m: { id: string; by?: string; asked: { q: Ask; answer: unknown; via?: "push" } }): void; /** весть родителю сессии */ news(s: SessionApi, text: string): void };
 
-export function questions(host: () => HostApi, asker: (s: SessionApi) => string | undefined, feed: Feed = { viewers: () => [], answered() {}, news() {} }) {
+export function questions(host: () => HostApi, asker: (s: SessionApi) => string | undefined, feed: Feed) {
   const open = new Map<string, Map<string, Pending>>();
   const closed = new Map<string, Set<string>>();
   const of = (cs: string) => open.get(cs) ?? open.set(cs, new Map()).get(cs)!;

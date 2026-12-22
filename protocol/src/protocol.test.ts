@@ -579,6 +579,19 @@ describe("ключи флота: у кого есть каталог модел�
   });
 });
 
+import { copiedFrom, type TalkRecord } from "./index.ts";
+describe("копия разговора", () => {
+  // чьё: код — отметка открытия копии несёт исходный разговор from и последнюю взятую запись upto; тикет pmx6r0757-w532
+  it("чей разговор и до какого места: только у отметки открытия с исходным разговором; без места — взят целиком", () => {
+    const open = (o: object) => ({ seq: 1, at: 1, kind: "mark", what: "open", harness: "claude", way: "memory", ...o }) as TalkRecord;
+    expect(copiedFrom(open({ from: "t-a", upto: 7 }))).toEqual({ talk: "t-a", before: 8 });
+    expect(copiedFrom(open({ from: "t-a", upto: 0 }))).toEqual({ talk: "t-a", before: 1 });
+    expect(copiedFrom(open({ from: "t-a" }))).toEqual({ talk: "t-a" });
+    // откат и смена харнеса открывают тот же разговор: исходного у них нет
+    for (const r of [open({ upto: 7 }), { seq: 1, at: 1, kind: "in", text: "привет" } as TalkRecord, undefined]) expect(copiedFrom(r)).toBeUndefined();
+  });
+});
+
 import { asks, inTurn, isReady, isUp, SessionState, takesMessages } from "./index.ts";
 describe("вопросы к состоянию сессии", () => {
   // чьё: код — ответы Host (host/src/core/sessions.ts: live, midTurn; host/src/modules/chat/chat.ts: down); тикет pmx6r0757-w525

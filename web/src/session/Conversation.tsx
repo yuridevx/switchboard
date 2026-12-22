@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { inTurn, isUp, CLAUDE, effortPick, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { inTurn, isUp, CLAUDE, effortPick, laterWord, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
@@ -20,10 +20,10 @@ import { type FeedEnv, FeedEnvProvider, Rows, Tail, TodoList } from "./Feed.tsx"
 import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 
 import { EffortBars, effortWord } from "../lib/Effort.tsx";
-import { ModelPicker, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
+import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
-import { AddrOpen, docsPath, type FromFeed, leftAt, talkHref } from "./addr.ts";
-import { type Anchor, stuckAfter, hold, mark, wantsOlder } from "./anchor.ts";
+import { AddrOpen, docsPath, type FromFeed, leftAt, placeKey, talkHref } from "./addr.ts";
+import { type Anchor, stuckAfter, hold, keyed, mark, wantsOlder } from "./anchor.ts";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
@@ -212,16 +212,17 @@ function DocActs({ s, talk, offline, focus, onFocus, insp, onInsp, onFork }: { s
 }
 
 /** Кнопки сессии — одни на большой разговор и на разговор-колонку: запустить или остановить, перезапустить, очистить разговор.
- *  Перезапуск — просьба: новый процесс встанет, когда сессия затихнет; пока она ждёт, у кнопки тот же знак, что у полей. Сразу — остановить и запустить. */
+ *  Перезапуск — просьба: новый процесс встанет, когда сессия затихнет. Знак у кнопки — тот же, что у полей: просьба ждёт либо новому процессу есть
+ *  что принести — новую сборку, версию движка, правки. Сразу — остановить и запустить. */
 function SessionActs({ s, offline }: { s: SessionRow; offline: boolean }) {
   const live = isUp(s.state);
-  const waits = !!s.later?.includes("restart");
+  const waits = !!s.later?.includes("restart"), brings = laterWord(s.later);
   return (
     <>
       {live
         ? <Tooltip label="Остановить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Остановить сессию" disabled={offline} onClick={() => act(sessionStop, { to: s.callsign })}><IconPower size={16} /></ActionIcon></Tooltip>
         : <Tooltip label="Запустить сессию"><ActionIcon variant="subtle" color="gray" size="md" aria-label="Запустить сессию" disabled={offline} onClick={() => act(sessionStart, { to: s.callsign })}><IconPlayerPlay size={16} /></ActionIcon></Tooltip>}
-      <Tooltip label={waits ? "Перезапуск ждёт: ход и фоновые работы" : "Перезапустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" disabled={offline || !live} onClick={() => act(sessionCall, { to: s.callsign, method: "restart" }, "Перезапуск попросили")}><IconRefresh size={16} /><AfterTurn on={waits} brief /></ActionIcon></Tooltip>
+      <Tooltip label={waits ? "Перезапуск ждёт: ход и фоновые работы" : brings ? `Перезапустить: встанет ${brings}` : "Перезапустить сессию"}><ActionIcon variant="subtle" color="gray" size="md" aria-label="Перезапустить сессию" disabled={offline || !live} onClick={() => act(sessionCall, { to: s.callsign, method: "restart" }, "Перезапуск попросили")}><IconRefresh size={16} /><AfterTurn on={waits || !!brings} brief /></ActionIcon></Tooltip>
       <Tooltip label="Очистить разговор"><ActionIcon variant="subtle" color="gray" size="md" className="far" aria-label="Очистить" disabled={offline || !live} onClick={() => confirmDanger({ title: `Очистить разговор ${s.callsign}?`, body: "Разговор начнётся заново: сессия забудет всё, что было сказано. Файлы останутся как есть.", confirm: "Очистить", onConfirm: async () => void (await act(sessionRewind, { to: s.callsign })) })}><IconEraser size={16} /></ActionIcon></Tooltip>
     </>
   );
@@ -282,7 +283,7 @@ function StateCards({ s, onWhy }: { s: SessionRow; onWhy(): void }) {
           <Group gap="xs"><Button size="compact-xs" variant="default" onClick={() => act(sessionStart, { to: s.callsign })}>Запустить</Button><Button size="compact-xs" variant="subtle" onClick={onWhy}>Почему</Button></Group>
         </div>
       )}
-      {s.wait && <div className="statecard"><Text fw={600} size="sm">Ждёт сброса лимита</Text><Text size="sm">Годных аккаунтов Claude нет. Сессия продолжит {day(s.wait)} в {hhmm(s.wait)}.</Text></div>}
+      {s.wait && <div className="statecard"><Text fw={600} size="sm">Ждёт сброса лимита</Text><Text size="sm">Годных аккаунтов {providerWord(s.spec.key ?? CLAUDE)} нет. Сессия продолжит {day(s.wait)} в {hhmm(s.wait)}.</Text></div>}
       {s.archiveError && <div className="statecard bad"><Text fw={600} size="sm">Последняя точка не сохранилась</Text><Text size="sm">{s.archiveError}</Text></div>}
     </>
   );
@@ -337,14 +338,18 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   // адрес документа в ленте открывает «Документы» проекта сессии: документ слева, эта сессия — справа; место ленты запоминается
   const go = useNavigate();
   const project = s.spec.project;
-  const leave = useCallback((link: Element) => {
-    const el = box.current, row = link.closest<HTMLElement>("[data-row]");
-    if (!slot && el && row) leftAt.set(s.callsign, { row: row.dataset.row!, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top });
-  }, [s.callsign, slot]);
+  const place = placeKey(s.callsign, !!slot), anchor = useRef<Anchor | null>(null);
+  const leave = useCallback((link?: Element) => {
+    // форк из меню нажат не в ленте: место — строка у верха окна; лента у конца открывается в конце и так
+    const el = box.current, row = link ? link.closest<HTMLElement>("[data-row]") : stick.current ? null : keyed(anchor.current);
+    if (el && row) leftAt.set(place, { row: row.dataset.row!, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top });
+  }, [place]);
+  const column = !!slot;
   const openAddr = useMemo(() => (project ? (addr: string, link: Element) => {
-    leave(link);
+    // колонка «Документов» при переходе к документу остаётся на экране: места она не теряет
+    if (!column) leave(link);
     go(docsPath(project, addr), { state: { chat: s.callsign } satisfies FromFeed });
-  } : null), [project, s.callsign, leave, go]);
+  } : null), [project, s.callsign, leave, go, column]);
   // ссылка на разговор другой сессии — карточка открытой сессии, позывной в ответе, отправитель входящего: место ленты запоминается так же
   const toTalk = (e: MouseEvent<HTMLElement>) => {
     const link = (e.target as Element).closest<HTMLAnchorElement>(`a[href^="${talkHref("")}"]`);
@@ -361,7 +366,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
     const made = r && "callsign" in r ? r.callsign : undefined;
     if (!made) return;
     if (o.text) draft.set(made, o.text);
-    if (o.from) leave(o.from);
+    leave(o.from);
     go(talkHref(made).slice(1));
   };
   const items = useMemo(() => (focus ? focused(talk.view) : talk.view.rows), [focus, talk.view]);
@@ -374,7 +379,6 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   // Лента держит место: у низа — едет за новым; иначе строка у верха окна остаётся, где была, что бы ни выросло над ней.
   // Потом — нужна ли страница раньше (wantsOlder). Зовётся после каждой отрисовки ленты, смены её высоты и прокрутки.
   const rows = useRef<HTMLDivElement>(null);
-  const anchor = useRef<Anchor | null>(null);
   const wants = talk.more && talk.older === "idle" && !talk.loading;
   /** куда лента встала сама, когда держалась у низа: по этому месту её прокрутка отличается от прокрутки человека */
   const put = useRef(-1);
@@ -405,8 +409,8 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   useEffect(() => {
     const el = box.current;
     if (!el || talk.loading) return;
-    const left = slot ? undefined : leftAt.get(s.callsign);
-    if (left) leftAt.delete(s.callsign);
+    const left = leftAt.get(place);
+    if (left) leftAt.delete(place);
     const card = el.querySelector<HTMLElement>("[data-ask][data-open]");
     const back = left && el.querySelector<HTMLElement>(`[data-row="${CSS.escape(left.row)}"]`);
     const at = card ? { on: card, off: 12 } : back ? { on: back, off: left.off } : null;

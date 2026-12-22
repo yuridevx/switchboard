@@ -10,7 +10,8 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import { create } from "zustand";
 import { act } from "../api.ts";
 import { fold } from "../chat/fold.ts";
-import { Failed, modelWord, useCall, useWide } from "../common.tsx";
+import { Failed, useCall, useWide } from "../common.tsx";
+import { useModelWord } from "../lib/ModelPicker.tsx";
 import { ago, byDay, bytesWord, day, hhmm, kilo, nPoints, nSessions } from "../lib/time.ts";
 import { usePages } from "../lib/pages.ts";
 import { useSplit } from "../lib/Split.tsx";
@@ -132,6 +133,7 @@ export const modelCalls = (records: readonly TalkRecord[], upto?: number): Array
   records.filter((r): r is OutRecord & { usage: Usage } => r.kind === "out" && !!r.usage && (upto === undefined || r.seq <= upto));
 
 function Calls({ records, upto }: { records: readonly TalkRecord[]; upto?: number }) {
+  const modelWord = useModelWord();
   const go = useNavigate();
   return (
     <StackTable verticalSpacing={4} horizontalSpacing="sm" wrap={{ maxHeight: "60vh", overflowY: "auto" }} head={["Когда", "Модель", ...["Ввод", "Вывод", "Из кэша", "В кэш"].map(right), ""]}>
@@ -168,7 +170,7 @@ function useHistory(talk: string, reach?: number) {
 function Detail({ talk, found, q, onBack }: { talk: string; found?: TalkHit; q: string; onBack: () => void }) {
   const go = useNavigate();
   const wide = useWide();
-  const you = useFleet((f) => f.you);
+  const you = useFleet((f) => f.you), modelWord = useModelWord();
   // точки разговора — у архива; у разговора сессии без архива ответ пуст
   const points = useCall(pointsList, { talk });
   const s = points.data?.sessions[0];

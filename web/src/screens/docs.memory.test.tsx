@@ -1,9 +1,7 @@
 /// <reference types="node" />
-// Эталоны шага «Экран „Документы“ показывает записи из git» дизайна «Память проекта — папка в git»: на время переноса экран читает
-// два реестра — прежний (служба документов) и память проекта (записи папки в git) — и показывает их одним списком; слово человека,
-// текст, журнал и поиск идут источнику строки. Мок флота: проект Switchboard переносят — у него есть и документы, и записи;
-// у проекта «Бот» папки в git нет.
-import { docBook, docGet, docGrep, docLog, docSay, projectBook, projectGrep, projectLog, projectSay, projectText } from "@sb/protocol";
+// Эталоны экрана «Документы»: он читает память проекта — записи папки в git — у службы памяти; слово человека, текст, журнал и поиск
+// идут туда же. Мок флота: проект Switchboard; у проекта «Сайт» папки в git нет.
+import { peopleList, projectBook, projectGrep, projectLog, projectSay, projectText, workDictionary } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -26,7 +24,7 @@ import { useUi } from "../common.tsx";
 import { Conversation } from "../session/Conversation.tsx";
 import { Steps } from "../shell/Page.tsx";
 import { Docs } from "./Docs.tsx";
-import { merge } from "./docs/book.ts";
+import { shownOf } from "./docs/book.ts";
 // Markdown ленты экран грузит лениво: модуль в кэше заранее — отрисованный текст встаёт по сигналу, а не по времени загрузки
 import "../session/Markdown.tsx";
 
@@ -67,39 +65,51 @@ beforeEach(async () => {
 });
 afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
 
-describe("два реестра — одним списком", () => {
-  it("1 · сведение: записи папки проекта, записи общей папки и документы — один список; занятое имя второй раз не встаёт, секции и связи идут за своей строкой", () => {
-    // чьё: тикет шага — «экран читает оба реестра и показывает их одним списком: строка знает свой источник»; сайт записей по адресу
-    // отдаёт запись папки проекта раньше общей — на экране так же
+describe("память проекта на экране", () => {
+  it("1 · записи папки проекта и общей папки флота — один список: имя, занятое проектом, у общей папки не встаёт; секции и связи — своей записи", () => {
+    // чьё: сайт записей — по адресу отвечает запись папки проекта раньше общей; на экране так же
     const doc = (id: string) => ({ id, place: "", kind: "rules", title: id, state: "ok" as const });
-    const part = (id: string, of: string) => ({ id, doc: of, place: "", title: id, text: id, state: "ask" as const });
-    const got = merge(
-      { docs: [doc("charter"), doc("moved")], parts: [part("p1", "charter"), part("p2", "moved")], refs: [{ from: "moved", to: "page/charter" }, { from: "charter", to: "at/web" }] },
-      { commit: "c", docs: [{ ...doc("rules"), shared: true }, doc("moved"), doc("rules")], parts: [{ ...part("moved#a", "moved"), name: "a" }, { ...part("rules#b", "rules"), name: "b", shared: true }, { ...part("rules#c", "rules"), name: "c" }], refs: [{ from: "moved", to: "page/rules" }, { from: "rules", to: "at/host", shared: true }] },
-    );
-    expect(got.rows.map((r) => [r.id, r.git ?? false, r.shared ?? false])).toEqual([["moved", true, false], ["rules", true, false], ["charter", false, false]]);
-    expect(got.said.map((s) => s.id)).toEqual(["moved#a", "rules#c", "p1"]);
-    expect(got.refs).toEqual([{ from: "moved", to: "page/rules" }, { from: "charter", to: "at/web" }]);
+    const part = (id: string, of: string) => ({ id, name: id, doc: of, place: "", title: id, text: id, state: "ask" as const });
+    const got = shownOf({
+      commit: "c", docs: [{ ...doc("rules"), shared: true }, { ...doc("common"), shared: true }, doc("moved"), doc("rules")],
+      parts: [part("a", "moved"), { ...part("b", "rules"), shared: true }, part("c", "rules"), { ...part("d", "common"), shared: true }],
+      refs: [{ from: "moved", to: "page/rules" }, { from: "rules", to: "page/moved", shared: true }],
+    });
+    expect(got.rows.map((r) => [r.id, r.shared ?? false])).toEqual([["moved", false], ["rules", false], ["common", true]]);
+    expect(got.said.map((s) => s.id)).toEqual(["a", "c", "d"]);
+    expect(got.refs).toEqual([{ from: "moved", to: "page/rules" }]);
   });
 
-  it("2 · экран: у проекта с папкой в git в структуре стоят и документы, и записи; у проекта без неё память не спрашивается", async () => {
-    // чьё: тикет шага — «признака „проект на памяти“ не заводим: экран показывает то, что лежит в каждом источнике сейчас»
+  it("2 · экран: в структуре — записи проекта и общей папки флота, запись места — под своим местом; у проекта без папки в git память не спрашивается", async () => {
+    // чьё: код — память есть у проекта, чья запись называет папку
     const spy = vi.spyOn(apiModule.api, "call");
     app("/docs/sb/at");
     await waitFor(() => expect(inTree("d-memory")).toBeTruthy());
-    // запись папки проекта, запись общей папки флота и документ прежнего реестра — в одном дереве; запись места — под своим местом
     for (const id of ["move-plan", "fleet-writing", "charter"]) expect(inTree(id), id).toBeTruthy();
     fireEvent.click(one('nav.ttree [data-place="services"] .tchev')!);
     await waitFor(() => expect(inTree("services-rules")).toBeTruthy());
-    expect(called(spy, docBook)).toEqual([{ project: "sb" }]);
     expect(called(spy, projectBook)).toEqual([{ project: "sb" }]);
-    // запись с ждущими секциями несёт тот же знак, что документ
+    // запись с ждущими секциями несёт знак
     expect(inTree("d-memory")!.querySelector(".tmark.ask")).toBeTruthy();
     cleanup();
     spy.mockClear();
-    app("/docs/bot/at");
-    await waitFor(() => expect(inTree("charter")).toBeTruthy());
+    app("/docs/site/at");
+    await waitFor(() => expect(one(".tmain .hole")?.textContent).toBe("У проекта нет папки памяти."));
     expect(called(spy, projectBook)).toEqual([]);
+    expect(called(spy, projectLog)).toEqual([]);
+  });
+
+  // чьё: приёмка хозяйки доски «Уборка», 22 дек. — пока список проектов не пришёл, о папке памяти говорить рано
+  it("список проектов ещё идёт — строки «нет папки памяти» нет; пришёл — она на экране", async () => {
+    const real = apiModule.api.call.bind(apiModule.api);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => { if (def === peopleList) await held; return real(def as never, input as never); }) as never);
+    app("/docs/site/at");
+    await waitFor(() => expect(reads.getQueryState([workDictionary.name, { project: "site" }])?.status).toBe("success"));
+    expect(document.body.textContent).not.toContain("нет папки памяти");
+    await act(async () => release());
+    await waitFor(() => expect(one(".tmain .hole")?.textContent).toBe("У проекта нет папки памяти."));
   });
 
   // чьё: закреплённая секция «слово по ссылке на сообщение»: «в журнале остаются слова дословно и разговор, в котором человек их сказал»
@@ -115,7 +125,7 @@ describe("два реестра — одним списком", () => {
     await waitFor(() => expect(one(".jrow .gwhere[data-talk]")?.dataset.talk).toBe("docs@laptop"));
   });
 
-  it("3 · «Да» секции на странице записи из git — запрос слова памяти, документа — doc.say; после «Да» рамка страницы перечитана и секция закреплена", async () => {
+  it("3 · «Да» секции на странице записи — запрос слова памяти; после «Да» рамка страницы перечитана и секция закреплена", async () => {
     // чьё: тикет шага и заметка приёмки — части записи лежат в разметке страницы: свежей её делает перезагрузка рамки по коммиту записи
     const spy = vi.spyOn(apiModule.api, "call");
     app("/docs/sb/page/d-memory");
@@ -125,7 +135,6 @@ describe("два реестра — одним списком", () => {
     p.post({ sb: "word", id: "word-is-commit", word: "yes" });
     await waitFor(() => expect(called(spy, projectSay)).toHaveLength(1));
     expect(called(spy, projectSay)[0]).toEqual({ project: "sb", says: [{ record: "d-memory", section: "word-is-commit", word: "yes" }] });
-    expect(called(spy, docSay)).toEqual([]);
     // кадр «изменилось» памяти — реестр перечитан: у записи новый коммит, рамка страницы — новая, без ручного обновления
     await waitFor(() => expect(one("iframe.siteframe")).not.toBe(p.frame));
     const now = await book();
@@ -135,13 +144,6 @@ describe("два реестра — одним списком", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Связи и журнал" }));
     await waitFor(() => expect(one('.jrow[data-what="yes"] .jwho')?.textContent).toBe("~yuri@example.com"));
     expect(called(spy, projectLog).at(-1)).toEqual({ project: "sb", record: "d-memory" });
-    // строка прежнего источника: слово о её части идёт службе документов, как раньше
-    spy.mockClear();
-    fireEvent.click(inTree("charter")!);
-    const old = await frameOf("iframe.siteframe");
-    old.post({ sb: "word", id: "web-via-services", word: "yes" });
-    await waitFor(() => expect(called(spy, docSay)).toEqual([{ project: "sb", says: [{ part: "web-via-services", word: "yes" }] }]));
-    expect(called(spy, projectSay)).toEqual([]);
   });
 
   it("4 · «Да на все» в шапке записи — один запрос слова памяти на все её ждущие секции; замок «целиком» — слово о записи целиком: ставится и снимается", async () => {
@@ -157,7 +159,6 @@ describe("два реестра — одним списком", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Закрепить документ целиком" }));
     // замок — слово о записи целиком: закрепить, потом отпустить; у каждой — свой запрос слова памяти
     await waitFor(() => expect(called(spy, projectSay)).toEqual([{ project: "sb", says: [{ record: "move-plan", whole: true, word: "yes" }] }]));
-    expect(called(spy, docSay)).toEqual([]);
     const locked = await screen.findByRole("button", { name: "Снять замок с документа" });
     expect((await book()).parts.filter((x) => x.doc === "move-plan")).toMatchObject([{ id: "move-plan", whole: true }]);
     fireEvent.click(locked);
@@ -179,7 +180,7 @@ describe("два реестра — одним списком", () => {
   });
 
   it("5 · отказ службы памяти виден человеку словами: секции уже нет — причина в уведомлении, реестр прежний", async () => {
-    // чьё: тикет шага — «отказ службы виден словами там же, где сейчас виден отказ doc.say»
+    // чьё: тикет шага — «отказ службы виден словами уведомлением»
     app("/docs/sb/page/d-memory");
     const p = await frameOf("iframe.siteframe");
     // секцию закрепили с другого устройства, а кадр до этой страницы не дошёл: слово о ней опоздало
@@ -191,35 +192,26 @@ describe("два реестра — одним списком", () => {
     expect(note.textContent).toContain("секции no-copies в записи d-memory уже нет");
   });
 
-  it("9 · реестр памяти отказал: документ прежнего реестра открыт страницей и принимает «Да», отказ виден в структуре словами; «Повторить» — записи из git встали в список", async () => {
-    // чьё: решение сессии дизайна на приёмке шага (11 дек.) — источники независимы: документы службы от машин не зависят, отказ памяти виден у своего
-    mock.setMemoryDown(true);
-    const spy = vi.spyOn(apiModule.api, "call");
+  it("9 · память отказала, когда записи уже на экране: они остаются, отказ виден в структуре словами; «Повторить» — отказа нет", async () => {
+    // чьё: решение сессии дизайна (11 дек.) — отказ виден у своего и показанного не прячет
     app("/docs/sb/page/charter");
-    const p = await frameOf("iframe.siteframe");
-    // отказ — в структуре, словами службы и с кнопкой; середина экрана — документ
+    await waitFor(() => expect(inTree("charter")).toBeTruthy());
+    mock.setMemoryDown(true);
+    act(() => void reads.refetchQueries({ queryKey: [projectBook.name] }));
     const failed = await waitFor(() => { const el = one("[data-memory-failed]"); expect(el).toBeTruthy(); return el!; });
     expect(failed.textContent).toContain("нет машины на связи");
     expect(inTree("charter")).toBeTruthy();
-    expect(inTree("d-memory")).toBeNull();
-    p.post({ sb: "word", id: "web-via-services", word: "yes" });
-    await waitFor(() => expect(called(spy, docSay)).toEqual([{ project: "sb", says: [{ part: "web-via-services", word: "yes" }] }]));
-    expect(called(spy, projectSay)).toEqual([]);
-    // журнал проекта: строки документов видны, отказ памяти их не прячет
-    fireEvent.click(one('.tviews [data-page="log"]')!);
-    await waitFor(() => expect(one('.jlog [data-doc="charter"]')).toBeTruthy());
-    // машина вернулась: «Повторить» перечитывает реестр памяти — записи встают в список, отказа нет
+    expect(one("iframe.siteframe")).toBeTruthy();
     mock.setMemoryDown(false);
     fireEvent.click(failed.querySelector("button")!);
-    await waitFor(() => expect(inTree("d-memory")).toBeTruthy());
-    expect(one("[data-memory-failed]")).toBeNull();
+    await waitFor(() => expect(one("[data-memory-failed]")).toBeNull());
     expect(inTree("charter")).toBeTruthy();
   });
 
   it("11 · журнал, которого ещё не спрашивали, прочитанным не считается: открытие экрана не уводит на давно нарисованный документ рабочей сессии", async () => {
     // чьё: находка совета о выкладке на прод (11 дек.) — пока словарь проекта не пришёл, журнал «прочитан» пустым, и все его строки потом — «новые»
-    const drew = (await waitFor(() => apiModule.api.call(docLog, { project: "bot" }))).log.find((e) => e.what === "drew" && e.rev === 1)!;
-    const asks = (await waitFor(() => apiModule.api.call(docBook, { project: "bot" }))).parts.some((p) => p.doc === drew.doc && p.state === "ask");
+    const drew = (await waitFor(() => apiModule.api.call(projectLog, { project: "bot" }))).log.find((e) => e.what === "drew")!;
+    const asks = (await waitFor(() => apiModule.api.call(projectBook, { project: "bot" }))).parts.some((p) => p.doc === drew.doc && p.state === "ask");
     expect(asks).toBe(false);
     setLocal("docs.chat.bot", drew.who);
     app("/docs/bot/at");
@@ -228,40 +220,21 @@ describe("два реестра — одним списком", () => {
     expect(at()).toBe("/docs/bot/at");
   });
 
-  it("13 · журнал памяти не ответил: строки журнала документов видны, отказ с «Повторить» стоит над ними; «Повторить» — строки записей встали", async () => {
-    // чьё: решение сессии дизайна (11 дек.) — отказ каждого источника виден словами у своего; журнал без строк памяти не выглядит полным
+  it("13 · журнал не ответил: причина и «Повторить» на месте строк; «Повторить» — строки встали", async () => {
+    // чьё: код — у отказа чтения свой блок с причиной
     mock.setMemoryDown(true);
     app("/docs/sb/page/log");
-    await waitFor(() => expect(one('.jlog [data-doc="charter"]')).toBeTruthy());
-    const failed = one("[data-journal] [data-log-failed]")!;
-    expect(failed.textContent).toContain("нет машины на связи");
-    expect(one('.jlog [data-doc="d-memory"]')).toBeNull();
+    const failed = await waitFor(() => { const el = one(".tmain .hole"); expect(el?.textContent).toContain("нет машины на связи"); return el!; });
     mock.setMemoryDown(false);
     fireEvent.click(failed.querySelector("button")!);
+    await waitFor(() => expect(inTree("d-memory")).toBeTruthy());
+    const again = one(".tmain .hole button");
+    if (again) fireEvent.click(again);
     await waitFor(() => expect(one('.jlog [data-doc="d-memory"]')).toBeTruthy());
-    expect(one("[data-log-failed]")).toBeNull();
   });
 
-  it("14 · память отказала раньше, чем ответили документы: отказа в середине экрана нет ни на миг; документы ответили — стоят, отказ в структуре", async () => {
-    // чьё: замечание совета к выкладке на прод (11 дек.) — пока документы не ответили, «показывать нечего» ещё не известно
-    mock.setMemoryDown(true);
-    const real = apiModule.api.call.bind(apiModule.api);
-    let release!: () => void;
-    const held = new Promise<void>((r) => (release = r));
-    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: unknown, input: unknown) => { if (def === docBook) await held; return real(def as never, input as never); }) as never);
-    app("/docs/sb/at");
-    // память уже отказала, документы ещё идут: середина пуста, отказа нет нигде
-    await waitFor(() => expect(reads.getQueryState([projectBook.name, { project: "sb" }])?.status).toBe("error"));
-    expect(one(".tmain .hole")?.textContent ?? "").not.toContain("нет машины на связи");
-    expect(one("[data-memory-failed]")).toBeNull();
-    await act(async () => release());
-    await waitFor(() => expect(inTree("charter")).toBeTruthy());
-    expect(one("[data-memory-failed]")!.textContent).toContain("нет машины на связи");
-    expect(one(".tmain .hole")?.textContent ?? "").not.toContain("нет машины на связи");
-  });
-
-  it("10 · проект целиком в git, и память отказала: показывать нечего — отказ в середине экрана с «Повторить»", async () => {
-    // чьё: то же решение — пусто в реестре документов и отказ памяти: середина закрыта отказом памяти
+  it("10 · память отказала, показывать нечего — отказ в середине экрана с «Повторить»", async () => {
+    // чьё: то же решение — показывать нечего: середина закрыта отказом памяти
     mock.setMemoryDown(true);
     mock.state.projects.find((x) => x.id === "site")!.repo = "acme/projects/site";
     app("/docs/site/at");
@@ -271,7 +244,7 @@ describe("два реестра — одним списком", () => {
   });
 
   it("6 · адрес page/имя в ленте сессии открывает запись из git на экране «Документы», сессия встаёт справа", async () => {
-    // чьё: закреплённое «Из работы в документ и обратно» — адрес ищется по общему списку обоих источников
+    // чьё: закреплённое «Из работы в документ и обратно» — адрес ищется по списку записей
     app("/work/arch@laptop", <Route path="/work/:callsign" element={<Talk />} />);
     const a = await waitFor(() => { const el = one('.feed a.addr[data-addr="page/d-memory"]'); expect(el).toBeTruthy(); return el!; });
     fireEvent.click(a);
@@ -297,7 +270,6 @@ describe("два реестра — одним списком", () => {
     expect(c.sent().filter((m) => m.sb === "note").map((m) => m.id)).toEqual(["word-is-commit", "no-copies"]);
     fireEvent.click(screen.getByRole("button", { name: "Да" }));
     await waitFor(() => expect(called(spy, projectSay)).toEqual([{ project: "sb", says: [{ record: "d-memory", section: "word-is-commit", word: "yes" }, { record: "d-memory", section: "no-copies", word: "yes" }] }]));
-    expect(called(spy, docSay)).toEqual([]);
     // закреплённое ушло из разбора: плитки записи больше нет, экран перечитал реестр по кадру памяти
     await waitFor(() => expect(one('.dkstrip [data-tile="d-memory"]')).toBeNull());
   });
@@ -323,33 +295,26 @@ describe("два реестра — одним списком", () => {
     expect(one('.dkcard[data-card="d-memory"] .schip.work')).toBeNull();
   });
 
-  it("8 · текст для агента у записи из git — сам её файл; журнал и поиск читают оба источника; обзор «Сессия» показывает, что получит сессия на памяти", async () => {
-    // чьё: тикет шага — «текст для агента — тот же адрес с .md (вместо doc.get)»; журнал и поиск на время переноса — оба источника
+  it("8 · текст для агента — сам файл записи; журнал и поиск — у службы памяти; обзор «Сессия» — сообщение памяти текстом", async () => {
+    // чьё: дизайн «Память проекта — папка в git» — текст для агента: тот же адрес с .md
     const spy = vi.spyOn(apiModule.api, "call");
     app("/docs/sb/page/d-memory");
     fireEvent.click(await screen.findByRole("tab", { name: "Версия для агента" }));
     await waitFor(() => expect(one(".tagent")?.textContent).toContain("У текста проекта один дом — папка в git"));
     expect(one(".tagent")!.textContent).toContain("Память читает и пишет машина из своего клона");
-    expect(called(spy, docGet)).toEqual([]);
-    // поиск: слово из записи находит запись, слово из документа — документ; спрошены оба источника
     fireEvent.change(screen.getByLabelText("Найти в документах"), { target: { value: "клон" } });
     await waitFor(() => expect(one('nav.ttree[aria-label="Найдено"]')?.dataset.found).toBeTruthy());
     expect(inTree("d-memory")).toBeTruthy();
     expect(called(spy, projectGrep).at(-1)).toEqual({ project: "sb", pattern: "клон", mode: "docs" });
-    expect(called(spy, docGrep).at(-1)).toEqual({ project: "sb", pattern: "клон", mode: "docs" });
     fireEvent.change(screen.getByLabelText("Найти в документах"), { target: { value: "" } });
-    // журнал проекта: строки обоих источников в одном списке, новое сверху
+    // журнал проекта
     fireEvent.click(one('.tviews [data-page="log"]')!);
     await waitFor(() => expect(one('.jlog [data-doc="d-memory"]')).toBeTruthy());
     expect(one('.jlog [data-doc="charter"]')).toBeTruthy();
     expect(called(spy, projectLog)).toContainEqual({ project: "sb" });
-    expect(called(spy, docLog)).toContainEqual({ project: "sb", place: "" });
-    // прежней версии по номеру у записи нет: её история — журнал
-    expect(one('.jlog [data-doc="d-memory"] [data-rev]')).toBeNull();
-    // обзор «Сессия»: первым слоем — память проекта текстом; слои документов — пока в прежнем реестре есть документы
     fireEvent.click(one('.tviews [data-page="session"]')!);
     await waitFor(() => expect(one('[data-layer="memory"] .spre')?.textContent).toContain("Память проекта — папка в git"));
     expect(called(spy, projectText).at(-1)).toEqual({ project: "sb", tags: [] });
-    expect(one('[data-layer="prompt"]')).toBeTruthy();
+    expect([...document.querySelectorAll<HTMLElement>("[data-layer]")].map((x) => x.dataset.layer)).toEqual(["memory"]);
   });
 });

@@ -12,11 +12,16 @@ type Turn = { id: string; status?: string; items?: Item[] };
 
 const TURNS = 20;
 
+/** Страница ходов. Тред без единого хода Codex читать отказывается — памяти на диске у него ещё нет (проба 22 дек. 2026, codex 0.179.0): ходов ноль.
+ *  Кода у этого отказа своего нет, поэтому он узнаётся по словам; другой отказ остаётся отказом. */
+const page = (call: Call, params: Record<string, unknown>): Promise<any> =>
+  call("thread/turns/list", params).catch((e: unknown) => { if (/is not materialized yet/.test((e as Error)?.message ?? "")) return { data: [] }; throw e; });
+
 /** Ходы треда по порядку. */
 export async function turnsOf(call: Call, threadId: string): Promise<Turn[]> {
   const all: Turn[] = [];
   for (let cursor: string | undefined; ; ) {
-    const r = await call("thread/turns/list", { threadId, limit: TURNS, sortDirection: "asc", deferImages: true, ...(cursor ? { cursor } : {}) });
+    const r = await page(call, { threadId, limit: TURNS, sortDirection: "asc", deferImages: true, ...(cursor ? { cursor } : {}) });
     all.push(...((r?.data ?? []) as Turn[]));
     if (!r?.nextCursor) return all;
     cursor = r.nextCursor;
@@ -25,7 +30,7 @@ export async function turnsOf(call: Call, threadId: string): Promise<Turn[]> {
 
 /** Последний конченный ход; идёт в треде не больше одного. */
 export async function lastDone(call: Call, threadId: string): Promise<Turn | undefined> {
-  const r = await call("thread/turns/list", { threadId, limit: 2, sortDirection: "desc", itemsView: "notLoaded" });
+  const r = await page(call, { threadId, limit: 2, sortDirection: "desc", itemsView: "notLoaded" });
   return ((r?.data ?? []) as Turn[]).find((t) => t.status !== "inProgress");
 }
 

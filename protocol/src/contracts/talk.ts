@@ -15,8 +15,9 @@ export type Tag = z.infer<typeof Tag>;
 /** Сообщение голосом: человек говорит и слушает ответ. heard — на чём он перебил: последние слова ответа, которые успели прозвучать. */
 export const Voice = z.object({ heard: z.string().optional() });
 export type Voice = z.infer<typeof Voice>;
-/** Файл при сообщении: имя, хэш содержимого в хранилище флота и размер. */
-export const FileNote = z.object({ name: z.string(), hash: z.string().optional(), size: z.number().optional() });
+/** Файл при сообщении: имя, хэш содержимого в хранилище флота и размер. path — место файла от папки сессии: его ставит машина, приняв файл, —
+ *  из имени оно не выводится, занятое имя получает номер. */
+export const FileNote = z.object({ name: z.string(), hash: z.string().optional(), size: z.number().optional(), path: z.string().optional() });
 export type FileNote = z.infer<typeof FileNote>;
 
 /** Род действия инструмента — общий для харнесов: по нему страница выбирает карточку, а модуль называет, что запретить.
@@ -34,10 +35,13 @@ export const OutPart = z.discriminatedUnion("t", [
 ]);
 export type OutPart = z.infer<typeof OutPart>;
 
-/** Токены одного вызова модели: вход, выход, прочитано из кэша, записано в кэш; ttl — срок кэша в секундах, если его назвал провайдер.
- *  think — токены размышления, часть out, а не добавка к нему: 0 — провайдер назвал ноль; поля нет — не назвал либо итог вызова не пришёл. */
-export const Usage = z.object({ in: z.number(), out: z.number(), think: z.number().optional(), cached: z.number().optional(), written: z.number().optional(), ttl: z.number().optional() });
+/** Токены ответа — по ним считается расход: вход, выход, прочитано из кэша, записано в кэш; ttl — срок кэша в секундах, если его назвал провайдер.
+ *  think — токены размышления, часть out, а не добавка к нему: 0 — провайдер назвал ноль; поля нет — не назвал либо итог вызова не пришёл.
+ *  size — занятость окна после ответа: её называет движок, чей счёт — сумма вызовов хода, а не один вызов. */
+export const Usage = z.object({ in: z.number(), out: z.number(), think: z.number().optional(), cached: z.number().optional(), written: z.number().optional(), ttl: z.number().optional(), size: z.number().optional() });
 export type Usage = z.infer<typeof Usage>;
+/** Размер разговора после ответа: занятость, если движок её назвал; счёт одного вызова сам её и несёт — всё, что модель прочла. */
+export const contextOf = (u: Usage): number => u.size ?? u.in + (u.cached ?? 0) + (u.written ?? 0);
 
 /** Общее у записи: talk — разговор; seq — место в разговоре, с 1, без дыр: его ставит ядро Host; at — время машины, мс; session — позывной;
  *  under — номер вызова субагента, под которым запись идёт. src — источник записи: кусок вывода держателя (start — старт держателя, seq — номер
@@ -101,6 +105,10 @@ export type ToolRecord = z.infer<typeof ToolRecord>;
 export type EndRecord = z.infer<typeof EndRecord>;
 export type MarkRecord = z.infer<typeof MarkRecord>;
 
+/** Чей разговор продолжает копия и до какого его места (before — первое невзятое; нет — взят целиком). first — первая запись разговора: копия
+ *  начинается отметкой открытия с исходным разговором. Прошлое копии читается у источника: в свой разговор оно не копируется, и места у него чужие. */
+export const copiedFrom = (first: TalkRecord | undefined): { talk: string; before?: number } | undefined =>
+  first?.kind === "mark" && first.what === "open" && first.from ? { talk: first.from, ...(first.upto === undefined ? {} : { before: first.upto + 1 }) } : undefined;
 /** Слово человека в записи разговора: его сообщение либо его ответ на вопрос сессии — у ответа слова несут и вопрос: «вопрос → ответ», по строке
  *  на вопрос. who — адрес, с которого сказано; id — номер сообщения или вопроса. Сказал не человек, вопрос снят ходом, решалось разрешение,
  *  план или форма — null: это не слова. Правило одно: по нему слово узнают и машина в идущем ходе, и служба по ссылке. */

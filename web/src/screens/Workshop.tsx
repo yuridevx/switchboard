@@ -6,7 +6,7 @@
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
 // (срочные впереди, потом старшие) отдают службы; экран лишь раскладывает их по стопкам и ставит доску человека первой.
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
-import { bookGet, boardGet, CallError, goalUnit, HUMAN, panelGet, peopleList, pileOf, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+import { bookGet, boardGet, CallError, goalUnit, HUMAN, linkOf, panelGet, peopleList, pileOf, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Switch, Text, Tooltip } from "@mantine/core";
 import { Fragment, useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -47,7 +47,7 @@ function Tile({ t, project, human }: { t: WsRow; project: string; human: boolean
       {t.holder && <span className="fnote mono" data-holder>{callName(t.holder)}</span>}
       {t.urgent && <span className="chip warn" data-urgent>срочно</span>}
       {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
-      {pile === "wait" ? <span className="fnote wwait" data-waits>{waitWord(t.waits!)} · {ago(t.moved)}</span> : <span className="fwhen">{ago(t.moved)}</span>}
+      {pile === "wait" ? <span className="fnote wwait" data-waits>{waitWord(t.waits!)} · {ago(t.since)}</span> : <span className="fwhen">{ago(t.since)}</span>}
     </Link>
   );
 }
@@ -55,7 +55,7 @@ function Tile({ t, project, human }: { t: WsRow; project: string; human: boolean
 function Board({ b, def, project }: { b: WsBoard; def?: WorkshopDef; project: string }) {
   // порядок внутри стопки отдают службы: срочные, потом старшие; у ждущих выше то, что ждёт дольше
   const piles = PILES.map(([pile, word]) => ({ pile, word, tickets: b.tickets.filter((t) => pileOf(t) === pile) }));
-  piles[2].tickets.sort((x, y) => x.moved - y.moved);
+  piles[2].tickets.sort((x, y) => x.since - y.since);
   const human = b.owner === HUMAN;
   const ended = OUTCOMES.filter((o) => b.closed[o]);
   return (
@@ -103,13 +103,15 @@ function Panel({ workers, def, project }: { workers: PanelRow[]; def?: WorkshopD
 
 /** Чего ждёт тикет — словами человека: мера — её имя из определения и ответ, число — его название. */
 const waitHuman = (w: string, def?: WorkshopDef) => {
-  const check = /^check:(\S+)(?: — (.*))?$/.exec(w);
-  if (check) return `меру «${def?.checks[check[1]]?.title ?? check[1]}»${check[2] ? ` — ${check[2]}` : ""}`;
-  if (w.startsWith("number:")) return `число «${def?.numbers[w.slice(7)]?.title ?? w.slice(7)}»`;
-  if (w.startsWith("wait:")) return `событие ${w.slice(5)}`;
-  return w;
+  const { kind, name } = linkOf(w);
+  if (kind === "check") {
+    const [, check = name, said] = /^(\S+)(?: — (.*))?$/.exec(name) ?? [];
+    return `меру «${def?.checks[check]?.title ?? check}»${said ? ` — ${said}` : ""}`;
+  }
+  return kind === "number" ? `число «${def?.numbers[name]?.title ?? name}»` : kind === "wait" ? `событие ${name}` : w;
 };
-const waitKind = (w: string) => (w.startsWith("check:") ? "меру" : w.startsWith("number:") ? "число" : w.startsWith("wait:") ? "событие" : /#\d+$|^https?:/.test(w) ? "запрос" : "тикет");
+const WAIT_KIND = { check: "меру", number: "число", wait: "событие", pr: "запрос", ticket: "тикет" };
+const waitKind = (w: string) => WAIT_KIND[linkOf(w).kind];
 
 /** «Обзор»: страница из трёх чтений — доски, панель работы, книга; своих данных у неё нет. Сверху — что ждёт человека, главное число
  *  проекта и стены: числа вне цели с их тикетами — в какой стопке, чего ждёт, кто ведёт и что он сейчас делает. Ниже — правки

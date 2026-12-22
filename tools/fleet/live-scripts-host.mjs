@@ -12,7 +12,7 @@ await check(async (t) => {
   /** Снять процесс Host: скрипт на машине, исполняет Keeper. */
   const fell = async (pid) => {
     const r = await t.shell(machine, { shell: "node", script: `process.kill(${pid}, "SIGKILL")` });
-    if (r.state !== "done") throw new Failed(`снять Host ${pid}: ${r.state} ${String(r.stderr ?? r.out ?? "").slice(0, 160)}`);
+    if (r.state !== "done") throw new Failed(`снять Host ${pid}: ${r.state} ${String(r.out ?? "").trim().slice(-160)}`);
   };
   let last;
   const seen = () => `Host: ${last?.state} ${last?.pid ?? ""} ${last?.why ?? ""}`;
@@ -36,7 +36,7 @@ await check(async (t) => {
 
   await t.step("Host остановлен — скрипт на машине выполняется, сведения о машине отдаёт её Keeper", async () => {
     const r = await t.shell(machine, { shell: "node", script: `console.log("sb2-${t.tag}")` });
-    if (r.state !== "done" || !String(r.out ?? r.stdout ?? "").includes("sb2-" + t.tag)) throw new Failed(`запуск: ${r.state}, вывод: ${String(r.out ?? r.stderr ?? "").slice(0, 120)}`);
+    if (r.state !== "done" || !String(r.out ?? "").includes("sb2-" + t.tag)) throw new Failed(`запуск: ${r.state}, вывод: ${String(r.out ?? "").slice(0, 120)}`);
     const info = await t.must("shell.info", { to: "@" + machine });
     if (!info.shells.length || !info.home) throw new Failed(`shell.info: ${JSON.stringify(info).slice(0, 200)}`);
     // Host за это время не поднялся: скрипт исполнил не он

@@ -3,7 +3,8 @@ import { analyticsQuery, CallError, peopleList } from "@sb/protocol";
 import { BarChart } from "@mantine/charts";
 import { Button, Group, SegmentedControl, Stack, Table, Text } from "@mantine/core";
 import { useState } from "react";
-import { Failed, modelWord, personWord, useCall, useWide } from "../common.tsx";
+import { Failed, personWord, useCall, useWide } from "../common.tsx";
+import { useModelWord } from "../lib/ModelPicker.tsx";
 import { day, kilo, num } from "../lib/time.ts";
 import { right, StackTable } from "../lib/StackTable.tsx";
 
@@ -14,7 +15,7 @@ const LAYERS = ["#5f7a71", "#2f6fde", "#c77700", "#2e8b62", "#8a6fd1", "#c5352b"
 const money = (v: number) => `$${num(Math.round(v))}`;
 
 export function Spend() {
-  const wide = useWide();
+  const wide = useWide(), modelWord = useModelWord();
   const [days, setDays] = useState("7");
   const [by, setBy] = useState<(typeof BY)[number][0]>("model");
   const to = iso(Date.now()), from = iso(Date.now() - (Number(days) - 1) * 86_400_000);
