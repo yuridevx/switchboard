@@ -86,9 +86,10 @@ export function Sessions({ room }: { room: Room }) {
   // зовёт → закончила → держит вставшее → работает
   const rank = (x: Seat) => RANK[x.lamp] ?? (stands(x) ? 3 : 4);
   const works = (x: Seat) => x.lamp === "busy" || x.lamp === "new" || calls(x.lamp) || stands(x);
-  // открытая стоит там, где её открыли, пока не открыли другую: прочтение снимает «закончила», и строка ушла бы из-под руки
-  const { id } = useRoute(), [kept, keep] = useState<{ id?: string; rank?: number; seat?: Seat }>({});
-  if (kept.id !== id) {
+  // открытая стоит там, где её открыли, пока не открыли другую: прочтение снимает «закончила», и строка ушла бы из-под руки.
+  // Возврат к списку (телефон) места не снимает
+  const { at, id } = useRoute(), [kept, keep] = useState<{ id?: string; rank?: number; seat?: Seat }>({});
+  if (at === "session" && kept.id !== id) {
     const seat = room.sessions.find((x) => x.s.callsign === id && works(x));
     keep({ id, ...(seat ? { seat, rank: rank(seat) } : {}) });
   }
