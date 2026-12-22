@@ -5,7 +5,7 @@ import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { keepPreviousData, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { Component, type ReactNode, useLayoutEffect } from "react";
+import { Component, type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { create } from "zustand";
 import { act, api, sayError } from "./api.ts";
 import { ago } from "./lib/time.ts";
@@ -98,8 +98,19 @@ export function useSpanCall<D extends RequestDef<any, any>>(def: D, span: number
 }
 
 /** Чтение действия над живой сессией с кэшем: тип ответа — по методу; to: null — не спрашивать. */
-export function useSessionCall<M extends SdkMethod>(to: string | null, method: M): UseQueryResult<CallReply<M>> {
-  return useQuery({ queryKey: [sessionCall.name, { to, method }], queryFn: () => callSession(api, to!, method), enabled: to !== null, retry: false });
+export function useSessionCall<M extends SdkMethod>(to: string | null, method: M, args?: unknown[], refetch?: number): UseQueryResult<CallReply<M>> {
+  return useQuery({ queryKey: [sessionCall.name, { to, method, args }], queryFn: () => callSession(api, to!, method, args), enabled: to !== null, retry: false, refetchInterval: refetch });
+}
+
+/** Нынешнее время, пока оно на экране нужно: раз в секунду. */
+export function useNow(on = true): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
+  return now;
 }
 
 /** Правка документа сессии ждёт нового процесса: сессия работает дальше на прежнем значении. */
