@@ -65,3 +65,14 @@ test("места: коробка по названию работы, живой 
   assert.deepEqual(sum.places["флот test"], { jobs: 1, red: 1, steps: 1, redSteps: 1 });
   assert.equal(render(sum), ["флот test · работ 1 · красных 1 · шагов 1 · красных шагов 1", "main · прогонов 0 · красных 0 · красных на дереве зелёного запроса 0", "плавает — один код, одно место, два исхода: 0"].join("\n"));
 });
+
+// чьё: факт — выкладка и ручной полный список идут на одном дереве: закрытое окно аккаунта в одном из них о проверке ничего не говорит
+test("непроверенный шаг (аккаунт не дал проверить) с зелёным на том же дереве не плавает; в счёте красных шагов места остаётся", () => {
+  const runs = (more) => [
+    { id: 9, workflow: "deploy", event: "push", tree: "t5", conclusion: "success", jobs: [{ name: "fleet", conclusion: "success" }], steps: [{ ...step("флот test", "смена модели", "ход", false), ...more }] },
+    { id: 10, workflow: "deploy", event: "workflow_dispatch", tree: "t5", conclusion: "success", jobs: [{ name: "fleet", conclusion: "success" }], steps: [step("флот test", "смена модели", "ход", true)] },
+  ];
+  assert.equal(summarize(runs({ unproven: true })).flaky.length, 0);
+  assert.equal(summarize(runs({ unproven: true })).places["флот test"].redSteps, 1);
+  assert.equal(summarize(runs({})).flaky.length, 1);
+});

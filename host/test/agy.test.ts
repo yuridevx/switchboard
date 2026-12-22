@@ -142,6 +142,21 @@ describe("движок agy", () => {
     expect(got[4]).toMatchObject({ kind: "end", stop: "done", text: "сделано" });
   });
 
+  // чьё: слово владельца 16 дек. — «Число делай»; закреплено: размышление — часть выхода, ноль — «не размышляла». Факт — проба 22 дек.,
+  // agy 1.6.1: ответ 5 токенов и размышление 7 — outputTokens 12, thoughtTokens 7
+  it("число размышления — в счёте последнего ответа хода, выход прежний; назван ноль — ноль", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    const agy = st!.agy(CS);
+    for (const [n, thoughtTokens] of [[1, 25], [2, 0]] as const) {
+      await say(`ход ${n}`, n);
+      agy.say("готово");
+      agy.end("end_turn", { inputTokens: 100, outputTokens: 40, thoughtTokens });
+      await until(() => st!.talk().filter((r) => r.kind === "end").length === n, "ход кончился");
+    }
+    expect(st!.talk().flatMap((r) => (r.kind === "out" ? [r.usage] : []))).toEqual([{ in: 100, out: 40, think: 25 }, { in: 100, out: 40, think: 0 }]);
+  });
+
   // чьё: слово владельца 17 дек. «баг в гемини возможно и в кодексе»; факт пробы 17 дек. — agy 1.5.31 на чтение jpg отдаёт в ACP только
   // текст «Showing binary file of type image/jpeg», содержимого картинки в итоге вызова нет
   it("чтение картинки: итог вызова несёт саму картинку с диска, а не слово agy о двоичном файле; чтение текста — текстом", async () => {
