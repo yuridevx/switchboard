@@ -33,7 +33,7 @@ vi.mock("../api.ts", async () => {
 });
 vi.mock("./link.ts", async () => {
   const { create } = await import("zustand");
-  return { useLink: create(() => ({ state: "open", seen: 0 })), openPage: () => void fleet.opened++, closePage: () => {}, linkWord: () => "" };
+  return { useLink: create(() => ({ seen: 0 })), openPage: () => void fleet.opened++, closePage: () => {}, linkWord: () => "" };
 });
 
 import { useFleet } from "../store/fleet.ts";
@@ -45,7 +45,8 @@ afterEach(() => {
   cleanup();
   Object.assign(fleet, { invite: "", key: "", accepted: [], opened: 0, accept: async () => {}, whoami: async () => ({}) });
   useFleet.setState({ you: null });
-  useLink.setState({ state: "open", why: undefined });
+  useLink.setState({ why: undefined });
+  useFleet.setState({ link: "connecting" });
 });
 
 describe("вход на флот", () => {
@@ -106,13 +107,13 @@ describe("вход на флот", () => {
     fleet.key = "home:k1a2b3:secretsecretsecret";
     show();
     await waitFor(() => expect(fleet.opened).toBe(1));
-    act(() => useLink.setState({ state: "stopped", why: "proto" }));
+    act(() => (useLink.setState({ why: "proto" }), useFleet.setState({ link: "stopped" })));
     expect(await screen.findByText("Вышла новая версия")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Обновить" })).toBeTruthy();
     act(() => useFleet.setState({ you: { addr: "pult~a@b.c", person: "~a@b.c", admin: true } }));
     expect(screen.getByText("экран «Работа»")).toBeTruthy();
     // отозванный пропуск экран закрывает и после картины
-    act(() => useLink.setState({ state: "stopped", why: "revoked" }));
+    act(() => (useLink.setState({ why: "revoked" }), useFleet.setState({ link: "stopped" })));
     expect(screen.queryByText("экран «Работа»")).toBeNull();
   });
 });
