@@ -4,7 +4,7 @@
 import { notifications } from "@mantine/notifications";
 import { upload } from "../lib/files.ts";
 import { sayError } from "../api.ts";
-import { inTurn, takesMessages, answer, sessionCall, sessionFiles, type CallReply, type SessionRow } from "@sb/protocol";
+import { inTurn, takesMessages, answer, memorySkills, sessionCall, sessionFiles, type CallReply, type SessionRow } from "@sb/protocol";
 import { ActionIcon, FileButton, Group, Paper, Textarea, Tooltip } from "@mantine/core";
 import { IconArrowUp, IconBolt, IconMicrophone, IconPaperclip, IconPlayerStop, IconVolume, IconX } from "@tabler/icons-react";
 import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -17,15 +17,17 @@ import { useVoice } from "./voice.ts";
 type Pick = { label: string; about?: string; insert: string };
 export type ComposerHandle = { setText(text: string): void; /** вернуть текст в поле, не затирая набранное */ giveBack(text: string): void; addFiles(files: File[]): void; focus(): void };
 
-/** Команды самой страницы рядом с командами Claude. */
+/** Команды самой страницы рядом с командами программы модели. */
 const OWN: Pick[] = [{ label: "/btw", about: "спросить сбоку, мимо разговора", insert: "/btw " }, { label: "/model", about: "выбрать модель: слова поиска", insert: "/model " }];
 
-/** Команды «/» сессии: имя со слешем, подсказка аргументов, отбор по началу. */
-export function commandPicks(raw: CallReply<"commands"> = [], typed: string): Pick[] {
+/** Меню «/»: скилы из памяти сессии, за ними команды программы модели и самой страницы — имя со слешем, подсказка аргументов, отбор по началу.
+ *  Скил есть и у программы (Claude берёт его из своей папки) — в меню он один, из памяти. */
+export function commandPicks(commands: CallReply<"commands"> = [], typed: string, skills: CallReply<"commands"> = []): Pick[] {
+  const raw = [...skills, ...commands.filter((c) => !skills.some((k) => k.name === c.name.replace(/^\//, "")))];
   const all = [...raw.map((c) => ({ label: "/" + c.name.replace(/^\//, ""), about: [c.hint, c.about].filter(Boolean).join(" · ") || undefined })).map((c) => ({ ...c, insert: c.label + " " })), ...OWN];
-  // своя команда страницы закрывает одноимённую команду Claude: «/model» ставит модель документом сессии
+  // своя команда страницы закрывает одноимённую команду программы: «/model» ставит модель документом сессии
   const own = new Set(OWN.map((c) => c.label));
-  return all.filter((c, i) => c.label.startsWith("/" + typed) && (i >= raw.length || !own.has(c.label))).slice(0, 12);
+  return all.filter((c, i) => c.label.startsWith("/" + typed) && (i >= raw.length || !own.has(c.label)));
 }
 
 /** Вопрос сбоку: «/btw текст» — текст вопроса; иначе null. */
@@ -65,7 +67,9 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   const turn = inTurn(s.state) && s.state !== "waiting";
   const dead = !takesMessages(s.state);
   const slash = /^\/(\S*)$/.exec(text);
-  const commands = useSessionCall(slash && !dead ? s.callsign : null, "commands");
+  // списка команд у программы может не быть вовсе (Codex): об этом говорит строка сессии, и страница его не спрашивает
+  const commands = useSessionCall(slash && !dead && !s.unable?.commands ? s.callsign : null, "commands");
+  const skills = useCall(memorySkills, slash && !dead ? { to: s.callsign } : null);
   /** «@слово» в конце — файлы папки сессии; чтение идёт общим входом с кэшем: отказ виден в полосе наверху */
   const file = slash ? null : /(?:^|\s)@(\S*)$/.exec(text);
   const found = useCall(sessionFiles, file && !dead ? { to: s.callsign, q: file[1] } : null);
@@ -94,15 +98,15 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
     focus: () => ref.current?.focus(),
   }));
 
-  // «/» в начале — команды сессии; «@слово» в конце — файлы её папки
+  // «/» в начале — скилы и команды сессии; «@слово» в конце — файлы её папки
   useEffect(() => {
-    if (slash) setPicks(commandPicks(commands.data, slash[1]));
+    if (slash) setPicks(commandPicks(commands.data, slash[1], skills.data?.skills));
     else if (file && !dead) {
       // пока список для новых букв не пришёл, стоит прежний: подсказки не мигают при наборе
       if (found.data) setPicks(found.data.files.slice(0, 8).map((p) => ({ label: p, insert: text.slice(0, text.length - file[1].length) + p + " " })));
     } else setPicks([]);
     setAt(0);
-  }, [text, s.callsign, commands.data, found.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [text, s.callsign, commands.data, skills.data, found.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = async (priority: Priority = "next") => {
     const body = text.trim();
@@ -133,9 +137,9 @@ export const Composer = forwardRef<ComposerHandle, { s: SessionRow; talk: Talk; 
   return (
     <div style={{ position: "relative" }}>
       {picks.length > 0 && (
-        <Paper withBorder shadow="sm" p={4} style={{ position: "absolute", bottom: "100%", left: 0, right: 0, marginBottom: 6, zIndex: 5, maxHeight: 280, overflowY: "auto" }} role="listbox">
+        <Paper withBorder shadow="sm" p={4} style={{ position: "absolute", bottom: "100%", left: 0, right: 0, marginBottom: 6, zIndex: 5, maxHeight: 280, overflowY: "auto" }} role="listbox" aria-label={slash ? "Меню «/»" : "Файлы"}>
           {picks.map((p, i) => (
-            <div key={p.label} role="option" aria-selected={i === at} className={`row${i === at ? " sel" : ""}`} style={{ gridTemplateColumns: "minmax(0,1fr)", padding: "5px 10px" }} onMouseDown={(e) => (e.preventDefault(), choose(p))}>
+            <div key={p.label} role="option" aria-selected={i === at} ref={i === at ? (el) => el?.scrollIntoView?.({ block: "nearest" }) : undefined} className={`row${i === at ? " sel" : ""}`} style={{ gridTemplateColumns: "minmax(0,1fr)", padding: "5px 10px" }} onMouseDown={(e) => (e.preventDefault(), choose(p))}>
               <span className="trunc"><span className="mono">{p.label}</span>{p.about && <span className="muted"> — {p.about}</span>}</span>
             </div>
           ))}

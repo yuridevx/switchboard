@@ -166,7 +166,7 @@ describe("вход: только владелец машины", () => {
     const no = { ok: false, error: "scripts_only", why: "машина server — для скриптов: сессий не держит" };
     expect(await s.ask("session.open", { to: "@server", spec: { name: "site", cwd: "~/p" } }, "kyura1")).toMatchObject(no);
     expect(await s.ask("message", { to: "site@server", text: "привет" }, "kyura1")).toMatchObject(no);
-    expect(await s.ask("profile.list", { to: "@server" }, "kyura1")).toMatchObject(no);
+    expect(await s.ask("machine.dirs", { to: "@server" }, "kyura1")).toMatchObject(no);
     expect(s.seen.delivered).toHaveLength(0);
     expect((await s.ask("session.open", { to: "@laptop", spec: { name: "site", cwd: "~/p" } }, "kyura1")).ok).toBe(true);
     expect(s.seen.delivered.at(-1)).toMatchObject({ type: "session.open", to: "@laptop" });

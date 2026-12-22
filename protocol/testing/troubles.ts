@@ -10,7 +10,6 @@ export const TROUBLE_SAMPLES: TroubleSample[] = [
   { name: "лимит аккаунта", level: "error", event: { type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "seven_day", resetsAt: 1795122000 } } },
   { name: "вход аккаунта", level: "error", event: { type: "auth_status", isAuthenticating: false, output: [], error: "OAuth token expired" } },
   { name: "сервер инструментов не поднялся", level: "error", event: { type: "system", subtype: "init", model: "claude-haiku-5-5", mcp_servers: [{ name: "ida", status: "failed" }] } },
-  { name: "плагин не загрузился", level: "error", event: { type: "system", subtype: "init", model: "claude-haiku-5-5", plugin_errors: [{ plugin: "notes", type: "manifest", message: "нет plugin.json" }] } },
   { name: "плагин не установился", level: "error", event: { type: "system", subtype: "plugin_install", status: "failed", name: "notes", error: "git clone: код 128" } },
   { name: "записи разговора потеряны", level: "error", event: { type: "system", subtype: "session_writes_lost", error_code: "ENOSPC", lost: ["transcript"] } },
   { name: "отклонено правилами", level: "warn", event: { type: "system", subtype: "permission_denied", tool_name: "Bash", tool_use_id: "toolu_1", message: "команда запрещена правилом проекта" } },

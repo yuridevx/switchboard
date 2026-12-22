@@ -44,14 +44,10 @@ const TROUBLES: Record<string, (m: Msg) => Line[]> = {
     return [{ level: "error", msg: "sdk.rate_limit", word: "rate_limit", why: `лимит аккаунта${i.rateLimitType ? ` (${LIMIT_WORD[i.rateLimitType] ?? i.rateLimitType})` : ""}: отказ${i.resetsAt ? ` до ${utc(i.resetsAt)}` : ""}` }];
   },
   auth_status: (m) => (m.error ? [{ level: "error", msg: "sdk.auth_status", why: `вход аккаунта не удался: ${first(m.error)}` }] : []),
-  /** init процесса: серверы инструментов и плагины, которые не поднялись. */
+  /** init процесса: серверы инструментов, которые не поднялись. */
   "system:init"(m) {
     const mcp = ((m.mcp_servers ?? []) as Msg[]).filter((x) => x.status === "failed").map((x) => x.name as string);
-    const plugins = (m.plugin_errors ?? []) as Msg[];
-    return [
-      ...(mcp.length ? [{ level: "error" as const, msg: "sdk.init", word: "mcp_failed", why: `серверы инструментов не поднялись: ${mcp.join(", ")}` }] : []),
-      ...(plugins.length ? [{ level: "error" as const, msg: "sdk.init", word: "plugin_failed", why: `плагины не загрузились: ${plugins.map((p) => `${p.plugin}: ${p.type} — ${first(p.message)}`).join(", ")}` }] : []),
-    ];
+    return mcp.length ? [{ level: "error", msg: "sdk.init", word: "mcp_failed", why: `серверы инструментов не поднялись: ${mcp.join(", ")}` }] : [];
   },
   "system:plugin_install": (m) => (m.status === "failed" ? [{ level: "error", msg: "sdk.plugin_install", why: `плагин не установился${m.name ? ` (${m.name})` : ""}${m.error ? `: ${first(m.error)}` : ""}` }] : []),
   "system:session_writes_lost": (m) => [{ level: "error", msg: "sdk.writes_lost", word: m.error_code, why: `записи потеряны — ${DISK[m.error_code] ?? m.error_code}: не сохранено ${((m.lost ?? []) as string[]).map((x) => LOST[x] ?? x).join(", ")}` }],
