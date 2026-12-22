@@ -71,7 +71,13 @@ const HARNESS: Record<string, Harness> = {
       st!.codex(CS).end();
       await over(n);
     },
-    anew: async () => (await s().act("compact", []), marked("compact")).then(() => {}),
+    async anew() {
+      const n = ends();
+      await s().act("compact", []);
+      await marked("compact");
+      // сжатие Codex ведёт своим ходом: «свободна» бывает и до его начала
+      await over(n);
+    },
   },
 };
 const claude = HARNESS["Claude Code"]!;
@@ -342,6 +348,12 @@ describe("непрерывный режим", () => {
     await say(claude, "дальше");
     expect(claude.inputs().slice(1).filter((x) => x.includes("Новый круг."))).toHaveLength(1);
     await claude.answer("готово");
+    // продолженному разговору текст уже дан: новый процесс служб о нём не спрашивает
+    const asked = () => st!.services.of("work.dictionary").length, n = asked();
+    await st!.request("session.stop", { to: CS }, PULT);
+    await st!.request("session.start", { to: CS }, PULT);
+    await until(() => s().state === "idle", "сессия снова готова");
+    expect(asked()).toBe(n);
     persist = undefined;
     expect((await st!.request("session.update", { to: CS, patch: { persist: now() + 9 * HOUR } }, PULT)).ok).toBe(true);
     await say(claude, "ещё");
@@ -470,7 +482,7 @@ describe("непрерывный режим", () => {
 
   it("отдых называет сама сессия и только в режиме; прошедший час срока — отказ; режим сняли — следующему ходу об этом сказано, будильника нет", async () => {
     await going();
-    expect(await st!.request("session.rest", { to: CS, in: "10m", text: "а" }, PULT)).toMatchObject({ ok: false, error: "not_owner" });
+    expect(await st!.request("session.rest", { to: CS, in: "10m", text: "а" }, PULT)).toMatchObject({ ok: false, error: "not_self" });
     expect(await rest("13h", "а")).toMatchObject({ ok: false, error: "bad_input" });
     expect(await st!.request("session.update", { to: CS, patch: { persist: now() - 1 } }, PULT)).toMatchObject({ ok: false, error: "bad_spec" });
     await claude.answer("сделано");

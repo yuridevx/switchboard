@@ -103,8 +103,14 @@ export interface SessionApi {
 }
 
 /** Контекст модели у нового процесса начат заново: разговор харнеса — не из тех, при которых модуль уже отдал своё (gave), либо обрезан откатом
- *  или возвратом к точке. Посреди процесса о том же говорят отметки разговора compact и clear. */
+ *  или возвратом к точке. */
 export const anew = (s: SessionApi, gave: string[]): boolean => !!s.info.cut || !gave.includes(s.info.sessionId);
+/** То же посреди процесса — отметкой разговора: сжатие или очистка. */
+export const wiped = (r: TalkRecord): r is Extract<TalkRecord, { kind: "mark" }> => r.kind === "mark" && (r.what === "compact" || r.what === "clear");
+
+/** Документ сессии без того, что дано ей самой: родителя, отметки «с человеком» и срока непрерывного режима. Берёт его копия; та же сессия на
+ *  другой машине оставляет себе всё. */
+export const shared = <T extends Partial<Spec>>({ parent: _parent, human: _human, persist: _persist, ...same }: T) => same;
 
 /** Прошлого, которое разговор флота ведёт без нынешней памяти харнеса, модель ещё не взяла: вид ждёт первого сообщения. row — запись сессии. */
 export const unseen = (row: { view?: { msg?: string } }): boolean => !!row.view && row.view.msg === undefined;
@@ -159,8 +165,8 @@ export interface Module {
     /** живой кусок ленты: то, что видно, только пока идёт */
     live?(s: SessionApi, l: Live): void;
     state?(s: SessionApi, state: SessionState, was: SessionState): void | Promise<void>;
-    /** сессии больше нет. Обещание — её память на диске ещё нужна: ядро не убирает её, пока оно не исполнено, но не дольше своего предела */
-    removed?(callsign: string): void | Promise<unknown>;
+    /** сессии больше нет; serial — её постоянный номер. Обещание — её память на диске ещё нужна: ядро не убирает её, пока оно не исполнено, но не дольше своего предела */
+    removed?(callsign: string, serial: string): void | Promise<unknown>;
     /** кадр «изменилось» от служб: вид из договора (CHANGED) и имя, если оно у вида есть, — ключ настройки, проект */
     changed?(c: Changed): void;
     /** связь с флотом принята: объект машины ответил на приветствие — на старте и после каждого обрыва. Кадры «изменилось» за время обрыва

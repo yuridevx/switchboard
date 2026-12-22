@@ -997,7 +997,7 @@ export class Kernel {
     this.sessions.delete(s.callsign);
     this.send({ type: "session.state", callsign: s.callsign, row: null });
     // уборку своего по сессии получает и выключенный в ней модуль: сессии уже нет, выключать его негде
-    const reads = this.mods.flatMap((m) => this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign)) ?? []);
+    const reads = this.mods.flatMap((m) => this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign, s.rec.serial)) ?? []);
     if (!reads.length) return;
     for (const g of own) this.wanted.add(g.id);
     void waitOr<unknown>(this.clock, Promise.allSettled(reads), WANTED_MS, () => undefined).then(() => {
