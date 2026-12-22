@@ -71,7 +71,13 @@ const HARNESS: Record<string, Harness> = {
       st!.codex(CS).end();
       await over(n);
     },
-    anew: async () => (await s().act("compact", []), marked("compact")).then(() => {}),
+    async anew() {
+      const n = ends();
+      await s().act("compact", []);
+      await marked("compact");
+      // сжатие Codex ведёт своим ходом: «свободна» бывает и до его начала
+      await over(n);
+    },
   },
 };
 const claude = HARNESS["Claude Code"]!;
