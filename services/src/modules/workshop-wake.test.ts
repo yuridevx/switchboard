@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { fail, type Frame, ok, type Reply, type SessionRow, type WsTicket } from "@sb/protocol";
 import { records } from "../records.ts";
 import { set as setTimer } from "./clock/contract.ts";
-import { serviceEvent } from "./workshop/contract.ts";
+import { post as event, serviceEvent } from "./workshop/contract.ts";
 import type { Stand } from "../../test/stand.ts";
 import { fire } from "../../test/stand.ts";
 import { FILE, outside, type Repo, repoFleet, WEBHOOK_SECRET } from "../../test/workshop.ts";
@@ -1596,5 +1596,69 @@ describe("мастерская: роль называет семейство м�
     repo.files[FILE] = repo.files[FILE]!.replaceAll('"sol"', '"opus-high"');
     expect(await apply(s)).toMatchObject({ ok: true, result: { failed: [] } });
     expect(models(s, "session.open").map((m) => m[1])).toEqual(["claude-opus-high-5-5", "claude-opus-high-5-5", "claude-opus-high-5-5"]);
+  });
+});
+
+describe("ожидания тикета: кольцо через повтор, число книги, сбой между «рано» и «нет»", () => {
+  // чьё: закреплённая секция «Три стопки: видно, чего ждёт каждый тикет» — «Ссылка, замыкающая кольцо ожиданий, — отказ с путём»
+  it.each(["сессия", "адрес с секретом", "соседняя служба"])("повтор по ключу дописывает ссылку, которая замыкает кольцо, — отказ с путём, тикет не тронут: %s", async (who) => {
+    const { s } = await shop();
+    await apply(s);
+    const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
+    const trouble = await post(s, "move-owner@laptop", "Сервер арены падает ночью", { key: "nightly" });
+    const piece = await post(s, "move-owner@laptop", "Кусок: порог памяти", { links: [trouble] });
+    const was = await ticket(s, trouble), ring = `${trouble} → ${piece} → ${trouble}`;
+    const again = { key: "nightly", links: [piece] };
+    if (who === "сессия") expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Сервер арены падает ночью", ...again })).toMatchObject({ ok: false, error: "bad_input", why: expect.stringContaining(ring) });
+    else if (who === "адрес с секретом") expect((await hook(s, url, { ...again, text: "Сервер арены падает ночью" })).status).toBe(400);
+    else await expect(event(s.env, outside(s), s.fleet, "site", "nightly", { board: "problems", title: "Сервер арены падает ночью", links: [piece], by: ".book" })).rejects.toMatchObject({ word: "bad_input", why: expect.stringContaining(ring) });
+    expect(await ticket(s, trouble)).toEqual(was);
+  });
+
+  // чьё: закреплённая секция «Три стопки» — «ожидание кончилось — тикет вернулся: строка службы и одна побудка держателю»
+  it("книга закрыла тикет числа: тикету, который его ждал, — строка с исходом, его держателю вне ролей — одна побудка", async () => {
+    const design = session("design@laptop", 5);
+    const { s } = await shop(NUMBERED, [...WORKERS, design]);
+    await apply(s);
+    let value = "9";
+    const answer = s.state.answer;
+    s.state.answer = (f) => (f.id && f.type === "shell.run" ? ok(f.id, { run: "r1", state: "done", code: 0, out: value, started: 1, ms: 1 }) : answer ? answer(f) : f.id ? ok(f.id, { got: f.type }) : null);
+    const t0 = Date.now() + 60 * MIN + 1000;
+    await fire(s.env, s.fleet, outside(s), t0);
+    const number = ((await s.ask("board.get", { project: "site", board: "problems" })).result as { boards: { tickets: { id: string }[] }[] }).boards[0]!.tickets[0]!.id;
+    const id = await post(s, "move-owner@laptop", "Дело: выживаемость на арене", { links: [number] });
+    expect((await act(s, "design@laptop", { do: "take", ticket: id })).ok).toBe(true);
+    wakes(s);
+    value = "5";
+    await fire(s.env, s.fleet, outside(s), t0 + 60 * MIN);
+    expect((await ticket(s, number)).state).toBe("closed");
+    expect((await ticket(s, id)).lines.filter((l) => l.sys && l.text.includes(number))).toHaveLength(1);
+    const woke = wakes(s).filter((x) => x.to === "design@laptop");
+    expect(woke).toHaveLength(1);
+    expect(woke[0]!.lines.join("\n")).toContain(number);
+  });
+
+  // чьё: закреплённая секция «Мера спрашивает сама» — «„нет“ после „рано“ — круг»; находка тикета pmx6r0757-w565
+  it("между «рано» и «нет» проверка не запустилась — «нет» всё равно круг и побудка держателю; незапущенная без «рано» — не круг", async () => {
+    const { s } = await shop({ ...DEF, checks: { held: { title: "беда держит", at: "@laptop", run: "node tools/held.mjs {id}", for: "60s", every: "10m" } } });
+    await apply(s);
+    const id = await post(s, "coder@laptop", "Смертей у босса много", { links: ["check:held"] });
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    const t0 = Date.now(), answer = s.state.answer;
+    let n = 0;
+    const pass = async (code: number | null, out = "") => {
+      s.state.answer = (f) => (f.type === "shell.run" ? (code === null ? fail(f.id!, "offline", "машина не на связи") : ok(f.id!, { state: "failed", code, out })) : answer ? answer(f) : null);
+      await fire(s.env, s.fleet, outside(s), t0 + ++n * 10 * MIN + 1);
+    };
+    await pass(null);
+    await pass(1, "0,97 → 0,95");
+    expect((await ticket(s, id)).round).toBeUndefined();
+    await pass(75, "12 минут из 30");
+    await pass(null);
+    await pass(null);
+    wakes(s);
+    await pass(1, "0,95 → 0,90");
+    expect((await ticket(s, id)).round).toBe(1);
+    expect(wakes(s).flatMap((w) => w.lines).join("\n")).toContain("круг 1 не держит: 0,95 → 0,90");
   });
 });
