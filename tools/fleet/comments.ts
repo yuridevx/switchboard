@@ -19,25 +19,21 @@ const until = Date.now() + Number(hours) * 3_600_000;
 type Note = { text: string; where: { hash: string; selector: string; element: string; w: number; h: number; theme: string; agent: string } };
 type Event = { at: number; who: string; data?: { comments?: Note[] } };
 
-while (Date.now() < until) {
+let events: Event[] = [];
+while (!events.length && Date.now() < until) {
   const reply = await wire.call({ type: "ledger.read", id: newId("r"), trace: newId("t"), what: "comments", after, limit: 50 });
   // сеть моргнула — этот такт пропущен, следующий через 5 с; любой другой отказ — выход с причиной
-  if (!reply.ok && reply.error === "offline") {
-    await new Promise((r) => setTimeout(r, 5000));
-    continue;
-  }
-  if (!reply.ok) throw new Error(`ledger.read: ${reply.error} ${reply.why ?? ""}`);
-  const events = (reply.result as { events: Event[] }).events;
-  if (events.length) {
-    for (const e of events) {
-      console.log(`\n=== пачка ${new Date(e.at).toISOString()} от ${e.who} ===`);
-      (e.data?.comments ?? []).forEach((n, i) => {
-        console.log(`\n${i + 1}. ${n.text}\n   экран: ${n.where.hash || "#"} · ${n.where.w}×${n.where.h} · ${n.where.theme}\n   элемент: ${n.where.element.slice(0, 160)}\n   селектор: ${n.where.selector}\n   браузер: ${n.where.agent}`);
-      });
-    }
-    fs.writeFileSync(mark, String(events.at(-1)!.at));
-    process.exit(0);
-  }
-  await new Promise((r) => setTimeout(r, 5000));
+  if (!reply.ok && reply.error !== "offline") throw new Error(`ledger.read: ${reply.error} ${reply.why ?? ""}`);
+  if (reply.ok) events = (reply.result as { events: Event[] }).events;
+  if (!events.length) await new Promise((r) => setTimeout(r, 5000));
 }
-console.log("комментариев не было");
+if (!events.length) console.log("комментариев не было");
+else {
+  const text = events.flatMap((e) => [
+    `\n=== пачка ${new Date(e.at).toISOString()} от ${e.who} ===`,
+    ...(e.data?.comments ?? []).map((n, i) => `\n${i + 1}. ${n.text}\n   экран: ${n.where.hash || "#"} · ${n.where.w}×${n.where.h} · ${n.where.theme}\n   элемент: ${n.where.element.slice(0, 160)}\n   селектор: ${n.where.selector}\n   браузер: ${n.where.agent}`),
+  ]).join("\n");
+  // прочитано — только то, что ушло читателю целиком: второй раз пачка не придёт
+  await new Promise<void>((done, lost) => process.stdout.write(text + "\n", (e) => (e ? lost(e) : done())));
+  fs.writeFileSync(mark, String(events.at(-1)!.at));
+}

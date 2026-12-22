@@ -23,7 +23,7 @@ import { getLocal, setLocal } from "../lib/local.ts";
 import { deviceLabel, keyBytes, myPushDevices, pushState, pushStateOf, renewPush, subscriptionFields, subscriptionFor } from "../lib/push.ts";
 import { byDay, dayWord, leftWord, limitName, resetWord } from "../lib/time.ts";
 import { SAY, sayWord } from "../lib/words.ts";
-import { BUILTIN, dropTarget, groupsOf, matches, projectOf, reorder, rowsOf, shift } from "../lib/work.ts";
+import { BUILTIN, dropTarget, groupsOf, matches, reorder, rowsOf, shift } from "../lib/work.ts";
 import { applyRules } from "../mock/screens.ts";
 import { createMock, type Mock } from "../mock/fleet.ts";
 import { backUrl, consentOf } from "../shell/Consent.tsx";
@@ -357,13 +357,13 @@ describe("вход", () => {
 
 describe("«Работа»", () => {
   const mine = BUILTIN[0]!, all = BUILTIN[1]!;
-  it("проект сессии — из её документа, иначе от того, кто дал ей задачу", async () => {
+  // чьё: факт — проект сессии для флота тот, что в её документе: по нему ей дают аккаунт (services/src/project.ts); тикет pmx6r0757-w525
+  it("сессия без проекта в документе стоит в «Без проекта», а не в проекте родителя или того, кто её открыл", async () => {
     const p = await snap();
-    expect(projectOf(p, p.sessions["site@laptop"]!)).toBe("site");
-    const child: SessionRow = { ...p.sessions["wing@laptop"]!, spec: { ...p.sessions["wing@laptop"]!.spec, project: undefined } };
-    expect(projectOf({ ...p, sessions: { ...p.sessions, "wing@laptop": child } }, child)).toBe("research");
-    const orphan: SessionRow = { ...child, callsign: "x@laptop", by: "~other@example.com", spec: { ...child.spec, parent: undefined } };
-    expect(projectOf(p, orphan)).toBe("");
+    const child: SessionRow = { ...p.sessions["wing@laptop"]!, spec: { ...p.sessions["wing@laptop"]!.spec, project: undefined, parent: "site@laptop" }, by: "site@laptop" };
+    expect(p.sessions["site@laptop"]!.spec.project).toBe("site");
+    expect(groupsOf([p.sessions["site@laptop"]!, child], [], { site: "Сайт" }).map((g) => [g.name, g.rows.map((s) => s.callsign)])).toEqual([["Сайт", ["site@laptop"]], ["Без проекта", ["wing@laptop"]]]);
+    expect(matches(p, child, { id: "f", name: "", who: "all", projects: ["site"] }, [])).toBe(false);
   });
   it("«Мои» — свои и закреплённые чужие; свой фильтр — по состоянию, проекту и машине", async () => {
     const p = await snap();
@@ -377,12 +377,12 @@ describe("«Работа»", () => {
   it("группы по проектам — в порядке человека, «Без проекта» последней; закреплённые выше", async () => {
     const p = await snap();
     const rows = rowsOf(p, all, ["migrate@server"], []);
-    // у проектов «Бот» и Switchboard — по рабочей сессии фабрики: с ней человек говорит на экране «Правда»
+    // у проектов «Бот» и Switchboard — по рабочей сессии: с ней человек говорит на экране «Правда»
     const names = { site: "Сайт", infra: "Инфра", research: "Исследования", bot: "Бот", sb: "Switchboard" };
-    expect(groupsOf(p, rows, ["research", "site"], names).map((g) => g.name)).toEqual(["Исследования", "Сайт", "Бот", "Инфра", "Switchboard"]);
-    expect(groupsOf(p, rows, [], names).find((g) => g.project === "infra")!.rows[0]!.callsign).toBe("migrate@server");
+    expect(groupsOf(rows, ["research", "site"], names).map((g) => g.name)).toEqual(["Исследования", "Сайт", "Бот", "Инфра", "Switchboard"]);
+    expect(groupsOf(rows, [], names).find((g) => g.project === "infra")!.rows[0]!.callsign).toBe("migrate@server");
     const loose = { ...p, sessions: { ...p.sessions, "z@laptop": { ...p.sessions["docs@laptop"]!, callsign: "z@laptop", spec: { ...p.sessions["docs@laptop"]!.spec, project: undefined } } } };
-    expect(groupsOf(loose, rowsOf(loose, all, [], []), [], names).at(-1)!.name).toBe("Без проекта");
+    expect(groupsOf(rowsOf(loose, all, [], []), [], names).at(-1)!.name).toBe("Без проекта");
   });
   it("перестановка: перед строкой, в конец, на шаг", () => {
     expect(reorder(["a", "b", "c"], "c", "a")).toEqual(["c", "a", "b"]);

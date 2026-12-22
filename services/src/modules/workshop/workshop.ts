@@ -1,5 +1,5 @@
 // Мастерская: доски и тикеты проекта. Работа лежит на досках, работники берут её сами: назначения, очереди, срока, сна и вердикта нет.
-// Определение — файл workshop.json в папке проекта репозитория ролей (рядом с factory.json), применяется явным вызовом; битое не
+// Определение — файл workshop.json в папке проекта репозитория ролей, применяется явным вызовом; битое не
 // применяется, действует прежнее. Записи — объект на проект: определение, тикеты и строки хронологии.
 // Тикет — запись из двух частей: людям — заголовок, суть, условие готовности и хронология (строка на событие); машинам — свободный
 // текст и ссылки. Состояния: свободен, взят, закрыт. Держатель один и записан постоянным номером сессии (у человека — его адресом):
@@ -7,8 +7,7 @@
 // Правка тикета — одна пачка записей, всё или ничего: она проходит, только если тикет не менялся с чтения, поэтому из двух
 // одновременных «взять» проходит одно. Строки «взял», «отдал», «перенёс», «слил», «закрыл» пишет служба.
 // «Сделано» принимается только с фактом: слитый запрос на слияние, слово человека, а у тикета со ссылкой на число книги метрик — число
-// в цели: его закрывает книга. Модуль работает только у проекта-мастерской: какая система ведёт проект, говорит запись проекта у объекта
-// флота; с фабрикой модуль не связан. Соседям по службам — contract.ts; о книге метрик модуль не знает: она зовёт его, он её — нет.
+// в цели: его закрывает книга. Мастерская у проекта одна — применённое определение; не применено — отказ no_workshop. Соседям по службам — contract.ts; о книге метрик модуль не знает: она зовёт его, он её — нет.
 // Дубль ловится на входе: ответ на пост называет похожие открытые тикеты; пост с ключом (служба, сторож) при открытом тикете этого ключа —
 // строка со счётчиком в нём, а не новый тикет. Часть для людей читает человек: длинному и служебному в ней — замечание, запись проходит.
 // Каждое действие с тикетом — строка истории флота: по ним считаются числа мастерской.
@@ -28,7 +27,7 @@
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import {
-  boardDo, boardGet, CALL_MS, canReach, CHECK_EARLY, type CheckDef, checkLink, checkRun, errFields, fill, HUMAN, kindOf, latestModels, LINE_MAX, machineOf, type Model, modelFamily, modelFits, modelVersion, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, pileOf, type Project, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, RULE_CHECK_MS, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, CHECK_EARLY, type CheckDef, checkLink, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, latestModels, LINE_MAX, machineOf, MEMORY_WRITERS, type Model, modelFamily, modelFits, modelVersion, newId, type Note, numberLink, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, type RoleDef, roleKnock, roleOf, roleSessions, roleWorkers, Serial, sessionName, type SessionRow, type Spec, splitPiece, termMs, waitLink, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, workshopPause, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsState, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
@@ -105,24 +104,16 @@ type Applied = { repo: string; sha: string; at: number; json: string };
 
 const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
 
-// Буква w отличает номер тикета мастерской от номера тикета фабрики (проект-число): оба живут в истории флота, документах и PR,
-// и после переноса проекта один номер не должен значить два тикета.
+// Буква w отличает номер тикета от прочих «слово-число»: номера стоят в истории флота, документах и PR.
 const idOf = (project: string, n: number) => `${project}-w${n}`;
 /** Номер тикета → проект и число: poe2-w41. */
 function parse(id: string): { project: string; n: number } {
-  const m = /^(.+)-(w?)([1-9]\d*)$/.exec(id);
+  const m = /^(.+)-w([1-9]\d*)$/.exec(id);
   if (!m) throw new Refusal("no_ticket", `тикета ${id} нет: номер тикета мастерской — проект-wчисло`);
-  if (!m[2]) throw new Refusal("no_ticket", `тикета мастерской ${id} нет: проект-число — тикет фабрики: ticket_list; номер тикета мастерской — проект-wчисло`);
-  return { project: m[1]!, n: Number(m[3]) };
+  return { project: m[1]!, n: Number(m[2]) };
 }
 
-/** Проект запроса, и ведёт его мастерская: у проекта-фабрики модуль не работает. */
-async function shopProject(ctx: Ctx, named?: string): Promise<Project> {
-  const p = await projectFor(ctx, named);
-  if (p.system !== "workshop") throw new Refusal("factory", `проект ${p.id} — фабрика: мастерская его не ведёт; переключить — project_set {project, system: "workshop"}`);
-  return p;
-}
-const shop = async (ctx: Ctx, named?: string): Promise<string> => (await shopProject(ctx, named)).id;
+const shop = async (ctx: Ctx, named?: string): Promise<string> => (await projectFor(ctx, named)).id;
 
 /** Сохранённое определение проекта — единственное место, где его читают; нет — null. Форма определения меняется вместе с кодом, а
  *  кодовых миграций нет: запись прежней формы — отказ словом, проект переводят повторным применением. */
@@ -190,7 +181,7 @@ export function check(text: string, project: string, open: Record<string, number
     if ([x.check, x.query, x.measure].filter((m) => m !== undefined).length !== 1) errors.push(`numbers.${name}: у числа одна мера — query (файл запроса), measure (готовая мера) или check (команда на машине)`);
     if (x.measure !== undefined && !MEASURES[x.measure]) errors.push(`numbers.${name}.measure: готовой меры ${x.measure} нет; есть: ${Object.keys(MEASURES).join(", ")}`);
     if (x.params && !asks) errors.push(`numbers.${name}.params: параметры — у меры-запроса (query или measure)`);
-    if (x.check && termMs(x.check.for) > RULE_CHECK_MS) errors.push(`numbers.${name}.check.for: предел команды меры — не больше ${RULE_CHECK_MS / 1000}s`);
+    if (x.check && termMs(x.check.for) > COMMAND_MS) errors.push(`numbers.${name}.check.for: предел команды меры — не больше ${COMMAND_MS / 1000}s`);
     if (x.check) reach(`numbers.${name}.check.at`, x.check.at);
     // запрос проекта идёт только по подключению проекта; готовую меру без подключения службы считают своим доступом к истории флота
     if (x.query !== undefined && x.from === undefined) errors.push(`numbers.${name}.from: запросу проекта (query) нужно подключение`);
@@ -199,7 +190,7 @@ export function check(text: string, project: string, open: Record<string, number
     if (x.board !== undefined && !def.boards[x.board]) errors.push(`numbers.${name}.board: доски ${x.board} нет в boards`);
   }
   for (const [name, x] of Object.entries(def.checks)) {
-    if (termMs(x.for) > RULE_CHECK_MS) errors.push(`checks.${name}.for: предел команды проверки — не больше ${RULE_CHECK_MS / 1000}s`);
+    if (termMs(x.for) > COMMAND_MS) errors.push(`checks.${name}.for: предел команды проверки — не больше ${COMMAND_MS / 1000}s`);
     reach(`checks.${name}.at`, x.at);
   }
   for (const to of def.call ?? []) if (!fleet.members.includes(to)) errors.push(`call: ${to} — не участник проекта ${project}; участники: ${fleet.members.join(", ") || "участников нет"}`);
@@ -649,7 +640,7 @@ async function piecesOf(env: Env, fleet: string, d: Db, project: string, links: 
  *  держателя, и проходу по расписанию. Ответ — итог запуска и непустые строки вывода; машина не ответила — why. */
 async function ran(w: Pick<Outside, "platform">, fleet: string, trace: string, project: string, c: CheckDef, n: number, holder: string): Promise<{ why: string } | { got: { state: string; code?: number }; out: string[] }> {
   const cmd = { ...c, run: fill(c.run, { id: idOf(project, n), holder }) };
-  const r = await ask(w, fleet, trace, WORKSHOP, { type: "shell.run", ...checkRun(cmd, cmd.at, cmd.cwd) });
+  const r = await ask(w, fleet, trace, WORKSHOP, { type: "shell.run", ...checkRun(cmd) });
   if (!r.ok) return { why: r.why };
   const got = r.result as { state: string; code?: number; out?: string };
   return { got, out: (got.out ?? "").trim().split("\n").map((l) => l.trim()).filter(Boolean) };
@@ -881,12 +872,6 @@ const defOf = async (env: Env, fleet: string, project: string): Promise<Workshop
 export type Applying = (ctx: Ctx, project: string, def: WorkshopDef, from: { repo: string; folder: string; commit: string }) => Promise<void>;
 const APPLYING: Applying[] = [];
 export const onApply = (run: Applying): void => void APPLYING.push(run);
-/** Ведёт ли проект мастерская сейчас: читается у объекта флота в момент вопроса. */
-export const leads = async (w: Pick<Outside, "platform">, fleet: string, project: string): Promise<boolean> =>
-  (await projects(w, fleet)).find((p) => p.id === project)?.system === "workshop";
-/** Мастерская проекта, если проект ведёт она и определение применено; иначе null. */
-const live = async (env: Env, w: Pick<Outside, "platform">, fleet: string, project: string): Promise<WorkshopDef | null> =>
-  (await leads(w, fleet, project)) ? defOf(env, fleet, project) : null;
 
 // такт роли: без модели. Каждому свободному работнику — тикеты, которые он держит и которые ничего не ждут. Новое на досках роли — по
 // работнику на новый свободный тикет, от менее занятого: очередного будят, пока новых тикетов в его списке больше, чем уже разбужено
@@ -896,7 +881,7 @@ on(TICK, async (env, fleet, input, w) => {
   const { project, role } = input as { project: string; role: string };
   let def: WorkshopDef | null;
   try {
-    def = await live(env, w, fleet, project);
+    def = await defOf(env, fleet, project);
   } catch (e) {
     if (!(e instanceof Refusal)) throw e;
     return w.log.warn("такт роли не прошёл", { module: NAME, fleet, project, role, ...errFields(e) });
@@ -928,7 +913,7 @@ async function tick(env: Env, w: Outside, fleet: string, project: string, def: W
 /** Пауза снята: накопленное сказано. Такт каждой роли раздаёт новое на досках и ждавшие события свободным работникам; потом каждой
  *  неостановленной сессии проекта — новые строки её тикетов и события, ждавшие её по имени. Числа и проверки идут со своего срока. */
 async function resumed(env: Env, w: Outside, fleet: string, project: string, trace: string): Promise<void> {
-  const def = await live(env, w, fleet, project);
+  const def = await defOf(env, fleet, project);
   if (!def) return;
   for (const [role, r] of Object.entries(def.roles)) await tick(env, w, fleet, project, def, role, trace, { heldOnly: !r.wake?.every });
   const sessions = await sessionsOf(w, fleet);
@@ -946,7 +931,7 @@ on(CHECK, async (env, fleet, input, w) => {
   const { project, check } = input as { project: string; check: string };
   let def: WorkshopDef | null;
   try {
-    def = await live(env, w, fleet, project);
+    def = await defOf(env, fleet, project);
   } catch (e) {
     if (!(e instanceof Refusal)) throw e;
     return w.log.warn("проход проверки не прошёл", { module: NAME, fleet, project, check, ...errFields(e) });
@@ -1009,7 +994,7 @@ on(CHECK, async (env, fleet, input, w) => {
 type Knock = { project: string; role?: string; by: string; text: string; ticket?: string; to?: string; mark?: string };
 /** Стук дошёл до роли: работник — названный, держатель названного тикета из этой роли либо свободный. Роли больше нет — отказ словом. */
 async function knocked(env: Env, w: Outside, fleet: string, k: Knock, trace: string): Promise<string> {
-  const def = await live(env, w, fleet, k.project);
+  const def = await defOf(env, fleet, k.project);
   const line = k.to === k.by ? `— ты просила разбудить: ${k.text}` : `— стук от ${k.by}${k.ticket ? ` о ${k.ticket}` : ""}: ${k.text}`;
   if (def && !k.role) {
     // «разбуди меня» сессии вне ролей: её будят по имени; сессии уже нет в проекте — отказ словом
@@ -1035,7 +1020,7 @@ on(KNOCK, async (env, fleet, input, w) => {
   const k = input as Knock;
   if (k.mark) {
     // ожидание срока: строка в тикет со ссылкой и побудка его держателя; ссылку сняли или тикет закрыт — событие ложится в никуда
-    const def = await live(env, w, fleet, k.project);
+    const def = await defOf(env, fleet, k.project);
     if (def) await linked(env, w, fleet, k.project, def, { links: [k.mark], text: `срок пришёл: ${k.text}`, source: "knock", trace: newId("t") });
     return;
   }
@@ -1084,24 +1069,24 @@ const PR_WORD = { merged: "слит", closed: "закрыт без слияни�
 export async function prEvent(env: Env, w: Outside, fleet: string, e: PrEvent, trace: string): Promise<void> {
   for (const p of await projects(w, fleet)) {
     // определение прежней формы у одного проекта событие остальным не срывает
-    const def = p.system === "workshop" ? await defOf(env, fleet, p.id).catch((x: unknown) => {
+    const def = await defOf(env, fleet, p.id).catch((x: unknown) => {
       if (!(x instanceof Refusal)) throw x;
       w.log.warn("событие запроса на слияние не дошло до мастерской", { module: NAME, fleet, project: p.id, ...errFields(x) });
       return null;
-    }) : null;
+    });
     if (!def) continue;
     const text = `запрос ${e.pr} ${PR_WORD[e.outcome]}${e.by ? ` (${e.by})` : ""}${e.text ? `: ${cut(e.text)}` : ""}`;
     await linked(env, w, fleet, p.id, def, { links: [e.pr], text, ...(e.outcome === "changes" ? {} : { word: e.outcome }), source: "pr", pr: true, trace });
   }
 }
 
-/** Роль с адресом name у проекта-мастерской; нет — отказ. */
+/** Роль с адресом name; нет — отказ. */
 function hookRole(def: WorkshopDef, project: string, name: string): string {
   const role = Object.entries(def.roles).find(([, r]) => r.wake?.hook === name)?.[0];
   if (!role) throw new Refusal("no_rule", `роли с адресом ${name} (wake.hook) у мастерской проекта ${project} нет`);
   return role;
 }
-/** Адрес с секретом у роли: пришедший — участник проекта-мастерской, и роль с таким адресом есть. Спрашивают «Входы» перед выдачей адреса. */
+/** Адрес с секретом у роли: пришедший — участник проекта, и роль с таким адресом есть. Спрашивают «Входы» перед выдачей адреса. */
 export async function hookable(ctx: Ctx, named: string | undefined, name: string): Promise<string> {
   const project = await shop(ctx, named);
   hookRole((await applied(ctx.env, ctx.fleet, project)).def, project, name);
@@ -1111,7 +1096,7 @@ export async function hookable(ctx: Ctx, named: string | undefined, name: string
  *  держателей: так приходит исход проверок запроса из CI. Иначе событие будит роль; с ключом оно ещё и тикет по ключу на первой доске роли:
  *  повтор — строка со счётчиком в нём. Ответ — номер тикета, если событие легло в тикет. */
 export async function hooked(env: Env, w: Outside, fleet: string, e: { project: string; name: string; key?: string; text: string; links?: string[]; by: string; trace: string }): Promise<{ id?: string }> {
-  const def = await live(env, w, fleet, e.project);
+  const def = await defOf(env, fleet, e.project);
   if (!def) throw new Refusal("no_rule", `у проекта ${e.project} мастерская не применена`);
   const role = hookRole(def, e.project, e.name);
   const first = cut(e.text.split("\n")[0]!.trim() || `событие ${e.name}`, WS_TITLE_MAX - 1);
@@ -1129,14 +1114,19 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
 
 /** Событие работы автора — положена версия документа, выложен сайт — будит каждую роль, чей будильник work ему подходит: одна побудка
  *  свободному работнику, источник — вид события. Тикета нет и на доски ничего не ложится: проверяющий пишет строку в тикет автора или
- *  сообщение ему. Роль автора своей работой не будят. Мастерская не применена — событий нет. */
+ *  сообщение ему. Роль автора своей работой не будят. Мастерская не применена — событий нет. Событие идёт после записи работы: сбой
+ *  (определение не прочлось, платформа не назвала сессии) запись не отменяет и ответом автору не становится — строка журнала; повторов нет. */
 export async function worked(env: Env, w: Outside, fleet: string, e: { project: string; when: "doc" | "site"; author: string; text: string; kind?: string; asks?: boolean; trace: string }): Promise<void> {
-  const def = await live(env, w, fleet, e.project);
-  if (!def) return;
-  const roles = Object.entries(def.roles).filter(([name, r]) => r.wake?.work?.some((f) => workFits(f, e)) && roleOf(def.roles, e.author) !== name);
-  if (!roles.length) return;
-  const sessions = await sessionsOf(w, fleet);
-  for (const [role] of roles) await rouse(env, w, fleet, e.project, def, role, { source: e.when, events: [`— ${e.text} Автор: ${e.author}.`], sessions, trace: e.trace });
+  try {
+    const def = await defOf(env, fleet, e.project);
+    if (!def) return;
+    const roles = Object.entries(def.roles).filter(([name, r]) => r.wake?.work?.some((f) => workFits(f, e)) && roleOf(def.roles, e.author) !== name);
+    if (!roles.length) return;
+    const sessions = await sessionsOf(w, fleet);
+    for (const [role] of roles) await rouse(env, w, fleet, e.project, def, role, { source: e.when, events: [`— ${e.text} Автор: ${e.author}.`], sessions, trace: e.trace });
+  } catch (x) {
+    w.log.warn("событие работы автора не дошло", { module: NAME, fleet, project: e.project, when: e.when, text: e.text, by: e.author, ...errFields(x) });
+  }
 }
 
 /** Часть тикета для людей, которую событию даёт сама служба: заголовок, суть и условие готовности — без путей и имён секций. */
@@ -1165,22 +1155,50 @@ async function landed(env: Env, w: Outside, fleet: string, project: string, def:
   return { id, again };
 }
 
-/** Событие службы у проекта-мастерской — соседу по службам: тикет по ключу на доске событий (events определения); to — роль, которой
+/** Событие службы — соседу по службам: тикет по ключу на доске событий (events определения); to — роль, которой
  *  событие названо: тогда доска — первая её доска. Хозяина-роль доски событий будит новое на ней; у доски человека побудки нет.
  *  Ответ — номер тикета; note — событие легло в открытый тикет ключа. Доски нет — определение не применено, прежней формы или events
- *  в нём не названа — отказ no_rule: сосед читает его как «события некому принять». */
+ *  в нём не названа — отказ no_rule: сосед читает его как «события некому принять»; у применённой мастерской о таком событии говорит и строка журнала. */
 export async function serviceEvent(env: Env, w: Outside, fleet: string, e: { project: string; to?: string; key: string; text: string; people?: People; by: string; trace: string }): Promise<{ id: string; note: boolean }> {
+  const lost = (why?: string) => {
+    w.log.warn("событие службы не легло на доску мастерской", { module: NAME, fleet, project: e.project, key: e.key, by: e.by, word: "no_rule", why });
+    return new Refusal("no_rule", why);
+  };
   const def = await defOf(env, fleet, e.project).catch((x: unknown) => {
-    if (!(x instanceof Refusal)) throw x;
-    throw new Refusal("no_rule", x.why);
+    throw x instanceof Refusal ? lost(x.why) : x;
   });
   if (!def) throw new Refusal("no_rule", `у проекта ${e.project} определение мастерской не применено: workshop_apply {project}`);
   const named = e.to !== undefined && def.roles[e.to]?.boards[0] ? e.to : undefined;
   const board = named ? def.roles[named]!.boards[0]! : def.events;
-  if (!board) throw new Refusal("no_rule", `доска событий служб в определении мастерской проекта ${e.project} не названа: events — имя доски в ${WORKSHOP_FILE}`);
+  if (!board) throw lost(`доска событий служб в определении мастерской проекта ${e.project} не названа: events — имя доски в ${WORKSHOP_FILE}`);
   const owner = def.boards[board]!.owner;
   const { id, again } = await landed(env, w, fleet, e.project, def, { board, ...(named ?? (owner !== HUMAN && def.roles[owner]) ? { role: named ?? owner } : {}), key: e.key, text: e.text, people: e.people, by: e.by, source: "event", trace: e.trace });
   return { id, note: again };
+}
+
+/** Просьба службы исполнителю to: сессии — одно сообщение от службы, заголовок первой строкой, ответ — номер сообщения; роли — тикет по
+ *  ключу subject на её первой доске. Сессия сообщение не приняла (её нет, остановлена) или исполнитель не назван — тикет по ключу subject
+ *  на доске событий; нет и её — отказ no_author. */
+export async function raise(env: Env, w: Outside, fleet: string, i: { project: string; to?: string; title: string; text: string; subject: string; by: string; trace: string }): Promise<{ id: string; note: boolean }> {
+  const text = `${i.title}\n${i.text}`;
+  let lost = "исполнитель не назван";
+  if (kindOf(i.to) === "session") {
+    const r = await ask(w, fleet, i.trace, i.by, { type: "message", to: i.to!, text });
+    if (r.ok) return { id: (r.result as { uuid?: string } | undefined)?.uuid ?? i.trace, note: false };
+    lost = `сессия ${i.to} сообщение не приняла (${r.why})`;
+  }
+  try {
+    return await serviceEvent(env, w, fleet, { project: i.project, to: i.to, key: i.subject, text, by: i.by, trace: i.trace });
+  } catch (x) {
+    if (!(x instanceof Refusal) || x.word !== "no_rule") throw x;
+    throw new Refusal("no_author", `«${i.title}»: ${lost}, и на доску событий не легло — ${x.why}`);
+  }
+}
+
+/** Словарь документов проекта из применённого определения; не применено — словарь пуст. Копии нет: читается в момент вопроса. */
+export async function dictionary(env: Env, fleet: string, project: string): Promise<Dictionary> {
+  const def = await defOf(env, fleet, project);
+  return { kinds: def?.kinds ?? [], places: def?.places ?? [], tags: def?.tags ?? [], asks: def?.asks ?? [], writers: def?.writers ?? MEMORY_WRITERS };
 }
 
 /** Правила часов тактов — по ролям определения: новое и изменённое ставится, снятое убирается; такт с прежним сроком идёт как шёл. */
@@ -1215,7 +1233,7 @@ export const workshop: Module = {
   handlers: [
     handle(workshopApply, async (i, ctx) => {
       // папка проекта в git — свойство проекта: её называет запись проекта у объекта флота, читается в момент применения
-      const { id: project, repo: place, members } = await shopProject(ctx, i.project);
+      const { id: project, repo: place, members } = await projectFor(ctx, i.project);
       if (!place) throw new Refusal("no_repo", `у проекта ${project} папка в git не названа: project_set {project, repo: "владелец/имя/папка"} — затем workshop_apply {project}`);
       // где лежит файл: репозиторий ролей — в корне; папка проекта в нём — в этой папке
       const piece = splitPiece(place);
@@ -1288,6 +1306,8 @@ export const workshop: Module = {
       const { def, row } = await applied(ctx.env, ctx.fleet, project);
       return { project, repo: row.repo, commit: row.sha, at: row.at, paused: await paused(ctx.env, ctx.fleet, project), def };
     }),
+
+    handle(workDictionary, async (i, ctx) => dictionary(ctx.env, ctx.fleet, await shop(ctx, i.project))),
 
     handle(workshopPause, async (i, ctx) => {
       const project = await shop(ctx, i.project);
@@ -1575,7 +1595,8 @@ export const workshop: Module = {
 
     handle(roleKnock, async (i, ctx) => {
       const project = await shop(ctx, i.project ?? (i.ticket !== undefined ? parse(i.ticket).project : undefined));
-      const { def } = await applied(ctx.env, ctx.fleet, project);
+      const def = await defOf(ctx.env, ctx.fleet, project);
+      if (!def) throw new Refusal("no_workshop", `у проекта ${project} мастерской нет: ни ролей, ни отложенного стука — таймера у его сессий тоже нет. Сессии пиши message; завести мастерскую — workshop_apply {project}`);
       const me = kindOf(ctx.who.addr) === "session" ? ctx.who.addr : ctx.who.person;
       // без названной роли стук идёт себе: работнику роли — через его роль; сессии проекта вне ролей — только отложенный: «разбуди меня»
       const role = i.role ?? roleOf(def.roles, me);

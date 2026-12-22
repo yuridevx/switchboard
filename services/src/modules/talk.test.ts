@@ -56,9 +56,10 @@ function clickhouse(s: Stand) {
       return Response.json({ data });
     }
     if (q.includes("JSONExtractString(data, 'id') = {id:String}")) {
-      // сообщение по номеру: входящая запись сессии с этим номером
+      // слово по номеру: входящая запись сессии или отметка ответа с этим номером
       const hers = mine.filter((r) => r.session === p.get("param_session"));
-      return Response.json({ data: hers.filter((r) => r.kind === "in" && (JSON.parse(String(r.data)) as { id?: string }).id === p.get("param_id")).slice(0, 1).map((r) => ({ data: r.data })) });
+      const said = (r: Row) => r.kind === "in" || (q.includes("'answer'") && r.kind === "mark" && (JSON.parse(String(r.data)) as { what?: string }).what === "answer");
+      return Response.json({ data: hers.filter((r) => said(r) && (JSON.parse(String(r.data)) as { id?: string }).id === p.get("param_id")).slice(0, 1).map((r) => ({ data: r.data })) });
     }
     if (q.startsWith("SELECT talk, machine, session")) {
       // чей разговор: по номеру — он сам, по сессии — её последний
@@ -124,6 +125,23 @@ describe("история разговоров: записи в ClickHouse", () =
     expect([talk.size, log.size]).toEqual([4, 1]);
     // пишет только машина
     expect(await write(s, records, 0, "kyura1")).toMatchObject({ ok: false, error: "forbidden" });
+  });
+
+  // чьё: приёмка удаления фабрики 22 дек. — прежних записей с видом ticket в истории десятки тысяч, и машина, бывшая не на связи, ещё пришлёт свои
+  it("прежнее входящее вида ticket с полями тега ticket, on, key: досланное машиной ложится в историю, session.history отдаёт его среди соседних", async () => {
+    const s = stand(undefined, { env: CH });
+    const { talk } = clickhouse(s);
+    s.state.sessions = [{ callsign: "site@laptop", serial: "s-1", state: "idle", spec: { name: "site", cwd: "~" }, by: "~yuri@example.com", since: 1 }];
+    const old = { ...base("t-1", 1), kind: "in", id: "m1", from: ".factory", text: "Тикет site-7: место кончается", tag: { kind: "ticket", ticket: "site-7", on: "disk", key: "c:" } };
+    expect((await write(s, [old, ...turn("t-1", 2, "раз")])).ok).toBe(true);
+    expect(talk.size).toBe(5);
+    // строка, которая уже лежит в истории, несёт тег целиком — чтение её не разбирает и не режет
+    talk.set([s.fleet, "t-1", 1].join("|"), { ...talk.get([s.fleet, "t-1", 1].join("|"))!, data: JSON.stringify(old) });
+    const got = await s.ask("session.history", { to: "site@laptop", limit: 10 }, "kyura1");
+    expect(got).toMatchObject({ ok: true });
+    const { records } = got.result as { records: TalkRecord[] };
+    expect(records.map((r) => r.seq)).toEqual([1, 2, 3, 4, 5]);
+    expect(records[0]).toEqual(old);
   });
 
   // эталон 5 дизайна: «чтение истории: отрезок с конца; машина не на связи — ответ тот же» — чьё: слово пользователя 2 дек. — «история в ClickHouse»
@@ -365,6 +383,19 @@ describe("session.history: разговор записями из истории
     expect(await ask("m9")).toBeNull();
     expect(await ask("m5")).toBeNull();
     expect(await ask("m1", "other@laptop")).toBeNull();
+  });
+
+  // чьё: живой случай 22 дек. — четыре секции дизайна закреплены фразой «задай все вопросы», а решением был ответ «После уборки» на вопрос сессии
+  it("ответ человека на вопрос по номеру вопроса — его слово: вопрос и ответ из отметки; ответ сессии, снятый вопрос и разрешение — нет", async () => {
+    const s = stand(undefined, { env: CH });
+    clickhouse(s);
+    const qs = [{ question: "Когда начинать?" }, { question: "Кто делает?" }];
+    const mark = (seq: number, id: string, m: { by?: string; kind?: string; answer: unknown }): TalkRecord => ({ ...base("t-1", seq), kind: "mark", what: "answer", id, ...(m.by ? { by: m.by } : {}), asked: { q: { id, kind: m.kind ?? "question", text: "Когда начинать?", input: { questions: qs } }, answer: m.answer } });
+    const mac = "mac~yuri@example.com", answers = { answers: { "Когда начинать?": "После уборки", "Кто делает?": "code" } };
+    expect((await write(s, [mark(1, "q1", { by: mac, answer: answers }), mark(2, "q2", { by: "lead@server", answer: answers }), mark(3, "q3", { answer: "cancelled" }), mark(4, "q4", { by: mac, kind: "permission", answer: { action: "allow" } })])).ok).toBe(true);
+    const ask = (id: string) => spoken(s.env, s.deps.fetch!, s.fleet, { session: "site@laptop", id });
+    expect(await ask("q1")).toEqual({ who: "~yuri@example.com", words: "Когда начинать? → После уборки\nКто делает? → code" });
+    expect([await ask("q2"), await ask("q3"), await ask("q4")]).toEqual([null, null, null]);
   });
 
   // чьё: дизайн «память проекта — папка в git», раздел «Запись сессии» — слово человека по ссылке сверяет служба; сверка одна

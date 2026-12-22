@@ -10,6 +10,7 @@
 // Чего agy не несёт: плагины и настройки Claude Code из вкладов модулей; смену серверов
 // инструментов у живого процесса. Запрос об этом получает отказ словом.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type OutPart, type Usage } from "@sb/protocol";
 import { formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
@@ -30,7 +31,7 @@ const BINARY = /^Showing binary file\b/;
 /** Род действия по имени инструмента agy — для события хука: вида инструмента ACP в нём нет. */
 // Таймер agy «schedule» — фоновая задача: ход ACP не кончается, пока она идёт, и ввод сессии ждёт весь срок (21 дек.: 35 мин).
 // Таймеров у сессий флота нет — у Claude Code их снимает CLAUDE_CODE_DISABLE_CRON; у agy выключателя нет, вызов получает отказ хуком
-const NO_TIMER = "schedule", NO_TIMER_WHY = "таймеров у сессий флота нет: кончи ход — тебя разбудит сообщение; срок на потом — тикет себе со сроком";
+const NO_TIMER = "schedule", NO_TIMER_WHY = "таймеров у сессий флота нет: кончи ход — тебя разбудит сообщение; срок на потом — стук себе: role_knock {in, text}";
 const TOOL_KINDS: Record<string, Action> = { run_command: "command", write_file: "edit", edit_file: "edit", read_file: "read", search_web: "search" };
 /** Вход вызова в общих полях рода — из полей инструментов agy. */
 function inputOf(kind: Action, a: Record<string, unknown>): Record<string, unknown> {
@@ -735,7 +736,7 @@ export function agyEngine(a: AgyOpts): Engine {
           }
           if (name === "PostToolUse") return added((await p.after?.(call())) ?? []);
           if (name === "Stop") {
-            const words = await p.end?.({ again: !!event.continuationActive, ...(last ? { last } : {}), pending: false });
+            const words = await p.end?.();
             if (words) return { decision: "continue", reason: words };
             // ответ кончен; держит ли agy ход ради фона, видно только по тому, что ответа на prompt нет — сообщение пойдёт новым ходом
             if (busy && !interrupted) {
@@ -771,6 +772,13 @@ export function agyEngine(a: AgyOpts): Engine {
         return { root, files: [...under("conversations").filter((p) => p.startsWith(`conversations/${id}.`)), ...under(`brain/${id}`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))].sort() };
       },
       place: () => join(a.dir, "antigravity-cli"),
+      async drop(id) {
+        const root = join(a.dir, "antigravity-cli"), list = (dir: string) => readdir(join(root, dir)).catch(() => [] as string[]);
+        // субагент agy — отдельный разговор: родитель держит по файлу с его номером
+        for (const name of await list(`brain/${id}/.system_generated/subagents`)) if (/^[0-9a-f-]{36}\.json$/.test(name)) await this.drop(name.slice(0, 36));
+        for (const dir of ["conversations", "annotations"]) for (const name of await list(dir)) if (name.startsWith(`${id}.`)) await rm(join(root, dir, name), { force: true });
+        await rm(join(root, "brain", id), { recursive: true, force: true });
+      },
     },
     ask: () => undefined,
   };

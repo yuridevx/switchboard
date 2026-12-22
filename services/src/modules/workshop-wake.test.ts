@@ -1,73 +1,13 @@
-// Эталоны «Мастерской»: работники ролей и будильники. чьё: дизайн «Мастерская вместо фабрики», секция «Роль будят будильники
+// Эталоны «Мастерской»: работники ролей и будильники. чьё: дизайн мастерской, секция «Роль будят будильники
 // и её условия» (слово владельца 10 дек.): будят такт, адрес с секретом, событие запроса на слияние и стук; тикет сам никого не будит.
 // Секция «Панель работы: кто что делает сейчас»: тикет ушедшего держателя снова свободен — по картине флота, а не по сроку; панель — вид
 // из картины флота и досок, своей копии не хранит.
 import { describe, expect, it } from "vitest";
-import { fail, type Frame, ok, type Reply, type SessionRow, type WsTicket } from "@sb/protocol";
-import { records } from "../records.ts";
-import { set as setTimer } from "./clock/contract.ts";
+import { fail, type Frame, ok, type SessionRow } from "@sb/protocol";
 import { serviceEvent } from "./workshop/contract.ts";
-import type { Stand } from "../../test/stand.ts";
-import { fire } from "../../test/stand.ts";
-import { FILE, outside, type Repo, repoFleet, WEBHOOK_SECRET } from "../../test/workshop.ts";
-
-const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2" };
-/** Мастерская «site»: два кодера с тактом, адресом и будильником запросов на слияние; хозяин доски — без будильников, на новой памяти. */
-const DEF = {
-  project: "site",
-  roles: {
-    coder: { ...ROLE, size: 2, pieces: ["team/roles/coder"], wake: { every: "30m", pr: true, hook: "ci" } },
-    "move-owner": { ...ROLE, title: "Хозяин движения", duties: "Доска проблем не стареет", pieces: ["team/roles/coder"], memory: true },
-  },
-  boards: { problems: { title: "Проблемы", about: "Что болит: симптом, где, сколько раз", owner: "move-owner" }, human: { title: "Ждёт вас", about: "Вопросы человеку", owner: "human" } },
-};
-const MIN = 60_000;
-/** Определение с числом книги: ссылка number: держит тикет, только пока число есть в определении. */
-const NUMBERED = { ...DEF, numbers: { deaths: { title: "Смертей в час", owner: "coder", check: { at: "@laptop", run: "true", for: "30s" }, goal: "≤ 7.7 в час", every: "1h", board: "problems" } } };
-/** Человек стенда, который закрывает тикеты без позывного: строка о закрытии — от него. */
-const HUMAN = "~yuri@example.com";
-const serial = (n: number) => `s-00000000-0000-4000-8000-00000000000${n}`;
-const session = (callsign: string, n: number, state: SessionRow["state"] = "idle"): SessionRow => ({ callsign, serial: serial(n), state, spec: { name: callsign.split("@")[0]!, cwd: "~", project: "site" }, by: "~yuri@example.com", since: 1 });
-const WORKERS = [session("coder@laptop", 1), session("coder-2@laptop", 2), session("move-owner@laptop", 3)];
-
-/** Флот с проектом-мастерской «site»; sessions — сессии, которые уже есть во флоте. */
-async function shop(def: unknown = DEF, sessions: SessionRow[] = WORKERS): Promise<{ s: Stand; repo: Repo }> {
-  const repo: Repo = { files: { [FILE]: JSON.stringify(def) }, sha: "c1" };
-  const s = await repoFleet(repo, { CH_URL: "https://ch.test:8443/" });
-  const net = s.state.net;
-  s.state.net = (url, init) => {
-    const path = new URL(url).pathname;
-    // запросы репозитория team/site у GitHub: не слиты, пока тест не скажет иначе
-    if (path === "/repos/team/site/installation") return Response.json({ id: 5 });
-    if (path === "/repos/team/site/pulls/404") return new Response("{}", { status: 404 });
-    if (/^\/repos\/team\/site\/pulls\/\d+$/.test(path)) return Response.json({ merged: false });
-    return net(url, init);
-  };
-  s.state.sessions = sessions;
-  return { s, repo };
-}
-const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
-const as = (s: Stand, callsign: string, type: string, fields: Record<string, unknown> = {}) => s.ask(type, fields, "klaptop", callsign);
-const act = (s: Stand, callsign: string, fields: Record<string, unknown>) => as(s, callsign, "board.do", fields);
-const post = async (s: Stand, by: string, title: string, more: Record<string, unknown> = {}) => ((await act(s, by, { do: "post", board: "problems", title, ...more })).result as { id: string }).id;
-const ticket = async (s: Stand, id: string) => ((await s.ask("board.get", { ticket: id })).result as { ticket: WsTicket }).ticket;
-const sent = (s: Stand, type: string) => s.seen.delivered.filter((f) => f.type === type) as (Frame & { to: string; name?: string; text?: string; spec?: Record<string, unknown> })[];
-/** Побудки, ушедшие машинам, — и сброс счёта: что ушло с прошлого вызова. */
-const wakes = (s: Stand) => {
-  const got = sent(s, "role.wake").map((f) => ({ to: `${f.name}@${f.to.split("@")[1]}`, lines: f.text!.split("\n") }));
-  s.seen.delivered.length = 0;
-  return got;
-};
-const busy = (s: Stand, callsign: string, state: SessionRow["state"] = "busy") => void (s.state.sessions = s.state.sessions.map((r) => (r.callsign === callsign ? { ...r, state } : r)));
-/** Событие приложения GitHub флоту: запрос team/site#number закрыт — слит или нет. */
-async function github(s: Stand, number: number, merged: boolean): Promise<number> {
-  const raw = JSON.stringify({ action: "closed", repository: { full_name: "team/site" }, sender: { login: "octocat" }, pull_request: { number, merged } });
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(WEBHOOK_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sign = "sha256=" + [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return (await s.http(`/github/${s.fleet}`, { method: "POST", headers: { "content-type": "application/json", "x-github-event": "pull_request", "x-hub-signature-256": sign }, body: raw })).status;
-}
-const hook = (s: Stand, url: string, body: object) => s.http(new URL(url).pathname, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-const refused = (r: Reply) => (r.ok ? "ok" : r.error);
+import { act, apply, as, busy, DEF, github, hook, HUMAN, MIN, NUMBERED, post, refused, ROLE, sent, session, shop, ticket, wakes, WORKERS } from "../../test/coders.ts";
+import { fire, type Stand } from "../../test/stand.ts";
+import { alike, FILE, movedAt, outside, storedDef, storedKnock } from "../../test/workshop.ts";
 
 describe("мастерская: работники ролей", () => {
   it("применение открывает работников роли по её документу: с кусочками — с ними, на новой памяти — без; роль убрана или работник лишний — сессия остановлена, её тикеты свободны", async () => {
@@ -335,7 +275,7 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([]);
   });
 
-  // чьё: слово владельца 15 дек. — «остановить воркшоп работу на паузу как и со старой фабрикой»
+  // чьё: слово владельца 15 дек. — «остановить воркшоп работу на паузу …»
   it("пауза мастерской: стук, событие на адрес, строка тикета держателя и такт никого не будят, тикеты и строки на месте; снятие говорит накопленное один раз", async () => {
     const { s } = await shop();
     await apply(s);
@@ -400,7 +340,7 @@ describe("мастерская: будильники роли", () => {
     await post(s, "move-owner@laptop", "Бот стоит у двери арены");
     await post(s, "move-owner@laptop", "Выстрелы в стену");
     const answer = s.state.answer;
-    s.state.answer = ((f: Frame) => (f.type !== "role.wake" ? answer(f) : records(s.env, s.fleet, "workshop", [], "site").run("INSERT INTO paused (one, at, by) VALUES (1, ?, ?) ON CONFLICT DO NOTHING", Date.now(), HUMAN).then(() => answer(f)))) as never;
+    s.state.answer = ((f: Frame) => (f.type !== "role.wake" ? answer(f) : s.ask("workshop.pause", { project: "site", on: true }).then(() => answer(f)))) as never;
     await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
     s.state.answer = answer;
     expect(wakes(s).map((x) => x.to)).toEqual(["coder@laptop"]);
@@ -484,7 +424,7 @@ describe("мастерская: будильники роли", () => {
     expect(await ticket(s, id)).toMatchObject({ outcome: "done", fact: "запрос team/site#12 слит" });
   });
 
-  // чьё: закреплённое дизайна «Мастерская вместо фабрики» — факт «сделано»: команда проверки вернула «да»; кусок сессии дизайна 11 дек.
+  // чьё: закреплённое дизайна мастерской — факт «сделано»: команда проверки вернула «да»; кусок сессии дизайна 11 дек.
   // (проект без запросов на слияние сводит код своим скриптом)
   it("тикет со ссылкой на проверку проекта: команда ответила «да» — «сделано» держателя принято, факт называет проверку; «нет» — no_fact с её выводом; проверки нет в определении — no_fact; открытый запрос в ссылках — команда не зовётся; человек закрывает как прежде", async () => {
     const { s } = await shop({ ...DEF, checks: { landed: { title: "код в стволе", at: "@laptop", run: "bash tools/landed.sh {id} {holder}", for: "60s", cwd: "~/bot" } } });
@@ -631,7 +571,7 @@ describe("мастерская: будильники роли", () => {
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: ["— ты просила разбудить: проверь выкладку"] }]);
     // чьё: слово владельца 11 дек. о новом имени стука — таймер, поставленный до переименования, лежит в часах
     // под прежним видом и прежним номером; он не теряется: срабатывает и будит
-    await setTimer(s.env, s.fleet, { id: "workshop/site/kick/k1", kind: "workshop.kick", at: t0 + 30 * MIN, input: { project: "site", role: "coder", by: "coder@laptop", text: "старый таймер", to: "coder@laptop" } });
+    await storedKnock(s, t0 + 30 * MIN, { role: "coder", by: "coder@laptop", text: "старый таймер", to: "coder@laptop" });
     await fire(s.env, s.fleet, outside(s), t0 + 31 * MIN);
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: ["— ты просила разбудить: старый таймер"] }]);
     // стук себе без роли даёт только работник роли
@@ -934,6 +874,8 @@ describe("мастерская: будильники роли", () => {
       expect(r.ok ? "" : r.why).not.toMatch(/закреплённое|замену/i);
     }
     expect((await ticket(s, id)).lines.map((l) => [l.by, l.text])).toEqual([["~yuri@example.com", "делай дверь первой (сообщение m-yes в разговоре coder-2@laptop)"]]);
+    // пост по ключу — событие службы, слова человека у него не бывает
+    expect(await act(s, "coder@laptop", { do: "post", board: "problems", title: "Дверь", key: "door", word: { session: "coder-2@laptop", id: "m-yes" } })).toMatchObject({ ok: false, error: "bad_input" });
   });
 
   // чьё: находка совета о выкладке на прод 11 дек. — событие приходит раз: ссылка, положенная после него, держала тикет вечно
@@ -1080,7 +1022,7 @@ describe("мастерская: будильники роли", () => {
     await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
     expect(long()).toEqual([]);
     // тикет не менялся дольше предела: запись тикета состарена
-    await records(s.env, s.fleet, "workshop", [], "site").run("UPDATE tickets SET moved = ? WHERE n = ?", t0 - 25 * 60 * MIN, Number(id.split("-w")[1]));
+    await movedAt(s, id, t0 - 25 * 60 * MIN);
     for (const n of [2, 3]) await fire(s.env, s.fleet, outside(s), t0 + n * 30 * MIN + 1);
     expect(long()).toEqual([expect.stringContaining("он ждёт wait:land-1 дольше 24 ч")]);
   });
@@ -1132,11 +1074,12 @@ describe("мастерская: будильники роли", () => {
     await apply(s);
     const t0 = Date.now();
     const ids: string[] = [];
-    for (let n = 0; n < 101; n++) {
-      const id = await post(s, "move-owner@laptop", `Дело ${n}`);
-      expect((await act(s, "coder@laptop", { do: "take", ticket: id, ...(n ? { links: ["wait:land"] } : {}) })).ok).toBe(true);
+    for (const links of [[], ["wait:land"]]) {
+      const id = await post(s, "move-owner@laptop", `Дело ${ids.length}`);
+      expect((await act(s, "coder@laptop", { do: "take", ticket: id, links })).ok).toBe(true);
       ids.push(id);
     }
+    ids.push(...(await alike(s, ids[1]!, Array.from({ length: 99 }, (_, i) => `Дело ${i + 2}`))));
     const held = ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets;
     expect(held.map((x) => x.id).sort()).toEqual([...ids].sort());
     expect(held.filter((x) => x.waits.length).length).toBe(100);
@@ -1184,17 +1127,6 @@ describe("мастерская: будильники роли", () => {
     expect(first[0]!.lines.filter((l) => l.includes(fresh))).toEqual([]);
     await fire(s.env, s.fleet, outside(s), Date.now() + 60 * MIN + 1);
     expect(wakes(s)).toEqual([{ to: "coder-2@laptop", lines: [`— новый на доске «Проблемы»: ${fresh} «Сборка падает на Windows» — от move-owner@laptop`] }]);
-  });
-
-  it("сессия проекта-мастерской узнаёт о досках из отказа фабрики: ticket_new, ticket_set и ticket_list называют board_do и board_get", async () => {
-    const { s } = await shop();
-    expect((await apply(s)).ok).toBe(true);
-    expect(await as(s, "coder@laptop", "ticket.new", { to: "coder", title: "Шапка" })).toMatchObject({ ok: false, error: "workshop", why: expect.stringContaining("board_do") });
-    const id = await post(s, "coder@laptop", "Бот стоит у двери арены");
-    for (const r of [await as(s, "coder@laptop", "ticket.set", { ticket: id, verdict: "done", note: "готово" }), await as(s, "coder@laptop", "ticket.list", { ticket: id })]) {
-      expect(r).toMatchObject({ ok: false, error: "no_ticket", why: expect.stringContaining("board_do") });
-      expect((r as { why: string }).why).toContain("board_get");
-    }
   });
 });
 
@@ -1399,21 +1331,20 @@ describe("мастерская: панель работы", () => {
     sent(s, "session.open");
     // запись формы до адресов работников: у ролей нет at, cwd, key
     const old = { ...DEF, roles: Object.fromEntries(Object.entries(DEF.roles).map(([name, { at: _at, cwd: _cwd, key: _key, ...r }]) => [name, r])) };
-    await records(s.env, s.fleet, "workshop", [], "site").run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify(old));
+    await storedDef(s, old);
     const word = { ok: false, error: "old_workshop", why: expect.stringMatching(/roles\.coder\.\w+: .*workshop_apply/) };
     expect(await s.ask("board.get", { project: "site" })).toMatchObject(word);
     expect(await s.ask("board.do", { do: "post", project: "site", board: "problems", title: "Бот стоит у двери арены" })).toMatchObject(word);
-    const lines: [string, string, string][] = [];
-    const say = (level: string) => (msg: string, x?: { why?: string }) => void lines.push([level, msg, x?.why ?? ""]);
-    const w = { ...outside(s), log: { info() {}, warn: say("warn"), error: say("error"), with() { return this; } } as never };
+    // такт не падает сбоем модуля и никого не будит
+    const w = { ...outside(s), log: { info() {}, warn() {}, error: (msg: string) => { throw new Error(msg); }, with() { return this; } } as never };
     expect(await fire(s.env, s.fleet, w, Date.now() + 30 * MIN + 1)).toBe(1);
-    expect(lines).toEqual([["warn", "такт роли не прошёл", expect.stringContaining("workshop_apply")]]);
+    expect(sent(s, "role.wake")).toEqual([]);
     expect(await apply(s)).toMatchObject({ ok: true, result: { opened: ["coder@laptop", "coder-2@laptop", "move-owner@laptop"], closed: [], failed: [] } });
     expect(await s.ask("board.get", { project: "site" })).toMatchObject({ ok: true });
   });
 });
 
-// чьё: дизайн «Мастерская вместо фабрики», рабочий текст: «то, что службы слали тикетом на позывной, идёт сообщением сессии», «сон и
+// чьё: дизайн мастерской, рабочий текст: «то, что службы слали тикетом на позывной, идёт сообщением сессии», «сон и
 // тикет себе → ссылка-ожидание и отложенный стук себе»; устав sbdev — своя сессия на каждый дизайн: она вне ролей и держит тикеты
 describe("мастерская: сессия проекта вне ролей", () => {
   /** Сессия дизайна проекта «site»: позывного нет ни у одной роли. */

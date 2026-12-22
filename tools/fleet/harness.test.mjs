@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import path from "node:path";
 import { FakeClock } from "../../host/stand/clock.ts";
-import { ALONE, answerOf, dropTicket, Failed, kit, Refused, textOf } from "./harness.mjs";
+import { ALONE, answerOf, Failed, kit, Refused, textOf } from "./harness.mjs";
 import { causes } from "./steps.mjs";
 import { parse, say, tool, turn as script } from "./turn.mjs";
 
@@ -148,30 +148,6 @@ test("ход короче опроса: ход прошёл раньше отв�
   assert.equal(textOf(second.records), "ответ 3"); // не итог прошлого хода: он в истории стоит раньше своего сообщения
   assert.equal(second.records.at(-1).kind, "end");
   assert.equal(s.clock.now(), new FakeClock().now()); // ни одного ожидания по времени
-});
-
-// чьё: факт 4 дек. 2026 — прогон 47402277854: шаг «слияние PR» искал ход тикета queue-8 по тексту входящего и взял ход тикета queue-7 с ключом «queue-83dea9»
-test("итог хода тикета: номер сверяется по тегу входящего — ход чужого тикета, в ключе которого этот номер начинается, не берётся", async () => {
-  const s = stand();
-  let got;
-  const code = await s.finish(s.t.run(async (t) => {
-    const x = await t.session({ name: "rw" });
-    const cs = "rw-abc123@m1", talk = s.history[cs];
-    const turnOfTicket = (ticket, key, answer) => talk.push(
-      { kind: "in", text: `Тикет ${ticket}, ключ ${key}`, tag: { kind: "ticket", ticket, key } },
-      { kind: "out", harness: "claude", parts: [{ t: "text", text: answer }] }, { kind: "end", stop: "done", text: answer });
-    turnOfTicket("queue-7", "queue-83dea9", "чужой");
-    await t.step("ход тикета queue-8", async () => {
-      const waiting = x.given("queue-8");
-      // сессия свободна, хода тикета ещё нет: ожидание стоит, пока запись его входящего не появится
-      for (let i = 0; i < 5; i++) await turnOf();
-      turnOfTicket("queue-8", "", "свой");
-      s.push(cs, { state: "idle" });
-      got = await waiting;
-    });
-  }), 2000);
-  assert.equal(code, 0, s.out.join(" | "));
-  assert.equal(textOf(got.records), "свой");
 });
 
 // чьё: слово пользователя 2 нояб. — у всех операций предел и штатная остановка (эталон «Бюджет вышел»)
@@ -389,6 +365,34 @@ test("«посреди хода» держится: ход стоит на ша�
   assert.equal(during, "busy");
   assert.equal(reply.records.at(-1).kind, "end");
   assert.equal((await s.t.picture).sessions?.["talk-abc123@m1"], undefined); // сессия убрана
+});
+
+// чьё: факт CI 22 дек. (прогон 51052792458) — двойник модели записал файл раньше, чем Claude Code снял его: откат вернул уже новый текст,
+// и проверка ждала прежний весь бюджет
+test("правка, которую потом откатывают, идёт после снимка файлов: показ отката ещё называет причину — ход стоит; снимка нет вовсе — красный с этой причиной", async () => {
+  const edited = (shown) => {
+    const s = stand(), order = [];
+    s.transport.call = ((call) => async (f) => {
+      if (f.type === "session.rewind") return order.push("показ"), { type: "reply", id: f.id, ok: true, result: shown(order.length) };
+      if (f.type === "shell.run" && /writeFileSync/.test(f.script)) order.push("ворота");
+      return call(f);
+    })(s.transport.call);
+    let id;
+    const run = s.t.run(async (t) => {
+      const x = await t.session({ name: "rw" });
+      await t.step("правка", async () => void (id = await x.edit(tool("Write", { file_path: "a" }), say("записан"))));
+    });
+    return { s, order, run, id: () => id };
+  };
+  const late = edited((n) => (n < 3 ? { gone: 1, nofiles: "снимка нет" } : { gone: 1, files: [] }));
+  assert.equal(await late.s.finish(late.run, 4000), 0);
+  assert.deepEqual(late.order, ["показ", "показ", "показ", "ворота"]);
+  assert.deepEqual(late.s.calls.find((f) => f.type === "message").to, "rw-abc123@m1");
+  assert.match(late.id(), /^u\d+$/);
+  const never = edited(() => ({ gone: 1, nofiles: "снимка нет" }));
+  assert.equal(await never.s.finish(never.run, 10_000), 1);
+  assert.match(never.s.out.join("\n"), /✗ правка .*снимок файлов.*снимка нет/);
+  assert.ok(!never.order.includes("ворота"));
 });
 
 // чьё: код — человеку проверки нельзя быть на связи (переписка с человеком): соединения картины нет, строка сессии читается запросом
@@ -635,6 +639,15 @@ test("ожидаемый отказ читается из записи резу�
 
 });
 
+// чьё: дизайн «Правило живых проверок», правило 4 — сбой уборки проверку не роняет, но виден строкой
+test("уборка получила отказ: строка «уборка не прошла» со словом, код выхода 0", async () => {
+  const s = stand();
+  assert.equal(await s.finish(s.t.run(async (t) => {
+    await t.step("сайт выложен", async () => void t.defer("сайт a", (go) => go("site.remove", { name: "a" })));
+  })), 0);
+  assert.deepEqual(s.out, ["✓ сайт выложен · 0 мс", "уборка не прошла: сайт a — unknown_type site.remove"]);
+});
+
 // чьё: дизайн «Правило живых проверок», правило 2; факт 3 дек. — «база сайта»: после отказа not_owner настоящая модель второй вызов не делает,
 // красный говорил «вызова site_db в разговоре нет»
 test("отказ вызова: ожидаемый — ходом с одним вызовом, ответ — слова отказа; неожиданный посреди сценария — «шаг k отказан: слово»", async () => {
@@ -659,29 +672,6 @@ test("отказ вызова: ожидаемый — ходом с одним �
     });
   }));
   assert.deepEqual(mid.out, ["✗ два вызова в одном ходе · утверждение · шаг 2 отказан: not_owner: сайт выложила другая сессия — вызова site_db после него нет"]);
-});
-
-// чьё: дизайн «Правило живых проверок», правило 4; факт 3 дек. — «комментарии сайта»: настоящая модель сдала тикет раньше, чем проверка его сняла
-test("уборка тикета терпит «уже закрыт»: в уборке bad_state — не сбой, другой отказ — строка «уборка не прошла»; в теле шага bad_state — красный", async () => {
-  const closed = (word) => (s) => (s.transport.call = ((call) => async (f) => (f.type === "ticket.set" ? (s.calls.push(f), { type: "reply", id: f.id, ok: false, error: word, why: "тикет" }) : call(f)))(s.transport.call), s);
-  const tidy = closed("bad_state")(stand());
-  assert.equal(await tidy.finish(tidy.t.run(async (t) => {
-    await t.step("тикет отдан сессии", async () => void t.defer("тикет tk-1", (go) => dropTicket(go, "tk-1")));
-  })), 0);
-  assert.deepEqual(tidy.out, ["✓ тикет отдан сессии · 0 мс"]);
-  assert.deepEqual(tidy.sent("ticket.set").map((c) => [c.ticket, c.drop]), [["tk-1", true]]);
-
-  const other = closed("not_yours")(stand());
-  await other.finish(other.t.run(async (t) => {
-    await t.step("тикет отдан сессии", async () => void t.defer("тикет tk-1", (go) => dropTicket(go, "tk-1")));
-  }));
-  assert.deepEqual(other.out, ["✓ тикет отдан сессии · 0 мс", "уборка не прошла: тикет tk-1 — not_yours тикет"]);
-
-  const body = closed("bad_state")(stand());
-  assert.equal(await body.finish(body.t.run(async (t) => {
-    await t.step("тикет снят в шаге", () => t.must("ticket.set", { ticket: "tk-1", drop: true }));
-  })), 1);
-  assert.deepEqual(body.out, ["✗ тикет снят в шаге · причина не установлена · ticket.set: bad_state тикет"]);
 });
 
 // чьё: дизайн «Страница узнаёт об изменении», шаг 6 — проверка ждёт кадр «изменилось» на своём втором соединении страницы, а не время
