@@ -53,7 +53,7 @@ export function workshopHandlers(c: MockCtx): H {
         { at: at(107), by: `move-owner${M}`, text: "дверь не входит в путь, пока арена запечатана" },
         { at: at(48), by: `move-owner${M}`, text: "запрос на слияние #612 открыт, проверки идут" },
       ],
-      links: ["запрос на слияние #612", "число «остановки у двери»"],
+      links: [`${WORKSHOP_PROJECT}-w62`],
       machine: "Журнал: route_seg_w, zone G1_8, 14 строк stuck>60s\nПуть: дверь арены помечена непроходимой до события arena_open — событие приходит раньше смены клетки.\nПравка: bot/Falcon.Move/Doors.cs, сцена door-sealed-01.",
     }),
     t(57, "problems", "Выстрелы в стену на Валах поместья", "taken", 70, 22, {
@@ -68,6 +68,26 @@ export function workshopHandlers(c: MockCtx): H {
     t(59, "problems", "Сундук открывается повторным заходом", "free", 206, 206, {
       by: `judge-town${M}`, gist: "21 % сундуков бот открывает со второго захода: первый раз уходит, не дождавшись лута.", ready: "повторных заходов — не больше 5 %",
       lines: [{ at: at(206), by: `judge-town${M}`, text: "нашёл: 21 % повторных заходов за сутки" }], links: [`${WORKSHOP_PROJECT}-w57`, "number:chest-return"],
+    }),
+    t(62, "problems", "Проверь правку двери: бот не стоит после смерти героя", "taken", 64, 9, {
+      by: `move-owner${M}`, asker: `move-owner${M}`, holder: `judge-path${M}`, passes: 3,
+      gist: "Правка двери готова второй раз: первая не держала Валы поместья.", ready: "на 10 смертях у двери ни одной остановки дольше минуты",
+      lines: [
+        { at: at(64), by: `move-owner${M}`, text: "поручил judge-path", sys: true },
+        { at: at(41), by: `judge-path${M}`, text: "вернул — не держит: 2 остановки из 10, обе на Валах поместья", sys: true },
+        { at: at(9), by: `move-owner${M}`, text: "передал judge-path — дверь на Валах закрыта так же, проверь снова", sys: true },
+      ],
+      machine: "запрос #612, сборка 4f2c; сцена door-sealed-02",
+    }),
+    t(63, "problems", "Снять запись боя с псом для разбора", "taken", 38, 6, {
+      by: `crowd-owner${M}`, asker: `crowd-owner${M}`, holder: `crowd-owner${M}`, passes: 2,
+      gist: "Нужна запись одного боя целиком: разбираю, почему бой дольше четырёх минут.", ready: "запись открывается, бой виден от входа до конца",
+      lines: [{ at: at(38), by: `crowd-owner${M}`, text: "поручил coder", sys: true }, { at: at(6), by: `coder${M}`, text: "вернул — запись снята, 4 мин 12 с, бой целиком", sys: true }],
+    }),
+    t(64, "perf", "Довести правку окон до зелёной проверки", "taken", 52, 14, {
+      by: `move-owner${M}`, asker: `move-owner${M}`, holder: `build${M}`, passes: 1, gist: "Код готов, осталась проверка сборки на трёх окнах.", ready: "три окна из трёх на новой сборке",
+      lines: [{ at: at(52), by: `move-owner${M}`, text: "поручил build", sys: true }, { at: at(14), by: `build${M}`, text: "ждёт до 16:40: сборка доходит до окна 3", sys: true }],
+      links: ["wait:16:40"],
     }),
     t(60, "perf", "Смертей в час: 8,6 при пороге 7,7", "taken", 92, 31, {
       by: "книга метрик", holder: `crowd-owner${M}`, count: 3,
@@ -143,7 +163,7 @@ export function workshopHandlers(c: MockCtx): H {
   };
   const WHY = "база не ответила за 30 с";
   /** как у служб: чего ждёт открытый тикет — его открытые ссылки, у взятого и у свободного */
-  const waits: Record<string, string[]> = { [`${WORKSHOP_PROJECT}-w52`]: ["example/arena#612"], [`${WORKSHOP_PROJECT}-w59`]: [`${WORKSHOP_PROJECT}-w57`, "number:chest-return"], [`${WORKSHOP_PROJECT}-w60`]: ["check:crowd-deaths — рано: 12 минут из 30"] };
+  const waits: Record<string, string[]> = { [`${WORKSHOP_PROJECT}-w64`]: ["срок 16:40"], [`${WORKSHOP_PROJECT}-w52`]: [`${WORKSHOP_PROJECT}-w62`], [`${WORKSHOP_PROJECT}-w59`]: [`${WORKSHOP_PROJECT}-w57`, "number:chest-return"], [`${WORKSHOP_PROJECT}-w60`]: ["check:crowd-deaths — рано: 12 минут из 30"] };
   /** как у служб: круг — сколько раз проверка тикета ответила «нет» после «рано» */
   const rounds: Record<string, number> = { [`${WORKSHOP_PROJECT}-w60`]: 2 };
   const row = ({ by: _b, gist: _g, ready: _r, lines: _l, fact: _f, machine: _m, links: _k, ...r }: WsTicket): WsRow => ({ ...r, ...(waits[r.id] ? { waits: waits[r.id] } : {}), ...(rounds[r.id] ? { round: rounds[r.id] } : {}) });

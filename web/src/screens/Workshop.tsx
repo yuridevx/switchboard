@@ -30,6 +30,9 @@ const callName = (call: string) => (call.includes("@") ? call.slice(0, call.inde
 /** Держатель: сессия — ссылкой на её разговор, человек — словом. */
 const Holder = ({ who }: { who: string }) => (/^[^~@]+@/.test(who) ? <Link className="linkish mono" to={`/work/${who}`} data-holder>{callName(who)}</Link> : <span className="mono" data-holder>{who}</span>);
 
+/** Чьи руки: у поручения — от кого к кому, у поручившего на приёмке — «принимает»; у обычного тикета — держатель. */
+const hands = (t: WsRow) => (!t.asker ? callName(t.holder!) : t.asker === t.holder ? `принимает ${callName(t.asker)}` : `${callName(t.asker)} → ${callName(t.holder!)}`);
+
 /** Стопка открытого тикета — одно правило доске и панели: есть открытое ожидание — «ждёт», взят он или нет; иначе взят — «в работе»;
  *  иначе — «можно брать»: правило — pileOf договора. Ожидания считают службы при чтении; своей картины ожиданий у страницы нет. */
 type Pile = WsPile;
@@ -44,7 +47,8 @@ function Tile({ t, project, human }: { t: WsRow; project: string; human: boolean
   return (
     <Link className={`ftile ${human ? "human" : pile}`} to={ticketPath(project, t.id)} title={t.id} data-ticket={t.id} data-state={t.state} data-pile={pile}>
       <span className="ftile-h"><span className={`lamp ${pile === "ready" ? "stopped" : pile === "work" ? "busy" : "waiting"}`} role="img" aria-label={PILES.find(([p]) => p === pile)![1]} /><span className="clamp2">{t.title}</span></span>
-      {t.holder && <span className="fnote mono" data-holder>{callName(t.holder)}</span>}
+      {t.holder && <span className="fnote mono" data-holder>{hands(t)}</span>}
+      {(t.passes ?? 0) > 2 && <span className="chip" data-passes>передач {t.passes}</span>}
       {t.urgent && <span className="chip warn" data-urgent>срочно</span>}
       {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
       {pile === "wait" ? <span className="fnote wwait" data-waits>{waitWord(t.waits!)} · {ago(t.moved)}</span> : <span className="fwhen">{ago(t.moved)}</span>}
@@ -90,6 +94,7 @@ function Panel({ workers, def, project }: { workers: PanelRow[]; def?: WorkshopD
             {w.tickets.map((t) => (
               <Fragment key={t.id}>
                 <Link className="chip mono" to={ticketPath(project, t.id)} title={t.title} data-ticket={t.id}>{t.id}</Link>
+                {t.asker && <span className="fnote" data-asker>{t.asker === t.holder ? "принимает" : `от ${callName(t.asker)}`}</span>}
                 {pileOf(t) === "wait" && <span className="fnote" data-waits>{waitWord(t.waits)}</span>}
               </Fragment>
             ))}
@@ -350,11 +355,14 @@ export function WorkshopTicket() {
         <div className="wstate">
           <span className={`lamp ${t.state === "taken" ? "busy" : t.outcome === "done" ? "idle" : "stopped"}`} role="img" aria-label={t.state === "free" ? "свободен" : t.state === "taken" ? "взят" : "закрыт"} />
           {t.state === "free" && <span>свободен · {ago(t.moved)}</span>}
-          {t.state === "taken" && <span>взял {t.holder && <Holder who={t.holder} />} · {ago(t.moved)}</span>}
+          {t.state === "taken" && !t.asker && <span>взял {t.holder && <Holder who={t.holder} />} · {ago(t.moved)}</span>}
+          {t.state === "taken" && t.asker && t.holder && <span data-asker>{t.asker === t.holder ? <>принимает <Holder who={t.asker} /></> : <>поручил <Holder who={t.asker} /> → <Holder who={t.holder} /></>} · {ago(t.moved)}</span>}
           {t.state === "closed" && <span data-outcome={t.outcome}>закрыт: <b>{t.outcome ? OUTCOME[t.outcome] : ""}</b>{t.fact ? ` — ${t.fact}` : ""}</span>}
           <span className="chip">{def?.boards[t.board]?.title ?? t.board}</span>
           {t.urgent && <span className="chip warn">срочно</span>}
           {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
+          {(t.passes ?? 0) > 2 && <span className="chip" data-passes>передач {t.passes}</span>}
+          {t.waits?.length ? <span className="fnote" data-waits>{waitWord(t.waits)}</span> : null}
         </div>
         {t.pieces && <p className="wpieces" data-pieces>куски: {[...OUTCOMES.map((o) => [t.pieces![o], OUTCOME[o]] as const), ...PILES.map(([pile, word]) => [t.pieces![pile], word] as const)].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ")}{t.pieces.round?.length ? ` · на круге: ${t.pieces.round.join(", ")}` : ""}</p>}
         {t.gist && <section><h3>Суть</h3><p>{t.gist}</p></section>}
