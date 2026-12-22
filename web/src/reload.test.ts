@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import html from "../index.html?raw";
 
-const code = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
+const code = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
 
 /** Вкладка: её память живёт между перечитываниями; load — страница загружена со скриптом сборки entry. */
 function tab() {

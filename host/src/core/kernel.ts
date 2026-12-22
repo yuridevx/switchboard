@@ -123,7 +123,7 @@ function owners(mods: Module[]) {
 export const checkModules = (modules: Module[]): string[] => owners([coreModule(undefined as never), ...modules]).why;
 
 /** Опции query(), которые держит ядро: процесс, разговор, решения; хуки — на ход модуль подписан точками, харнесу их даёт движок. */
-const CORE_OPTIONS = new Set(["mcpServersDelivery", "prompt", "cwd", "resume", "resumeSessionAt", "sessionId", "forkSession", "continue", "allowDangerouslySkipPermissions", "spawnClaudeCodeProcess", "canUseTool", "onElicitation", "systemPrompt", "abortController", "pathToClaudeCodeExecutable", "title", "hooks"]);
+const CORE_OPTIONS = new Set(["mcpServers", "mcpServersDelivery", "prompt", "cwd", "resume", "resumeSessionAt", "sessionId", "forkSession", "continue", "allowDangerouslySkipPermissions", "spawnClaudeCodeProcess", "canUseTool", "onElicitation", "systemPrompt", "abortController", "pathToClaudeCodeExecutable", "title", "hooks"]);
 export class Kernel {
   readonly sessions = new Map<string, Session>();
   readonly mods: Module[];
@@ -294,7 +294,7 @@ export class Kernel {
   async parts(s: Session): Promise<Parts> {
     const conflicts: string[] = [];
     const env: Record<string, string> = {};
-    const mcpServers: Record<string, unknown> = {};
+    let servers: Record<string, unknown> = {};
     const settings: Record<string, unknown> = {};
     const options: Record<string, unknown> = {};
     const append: string[] = [];
@@ -333,13 +333,13 @@ export class Kernel {
     live.forEach((m, i) => {
       const part = got[i];
       if (!part) return;
-      const { env: e, mcpServers: servers, settings: st, append: text, plugins: plugs, points, defaults, window, ...rest } = part;
+      const { env: e, settings: st, append: text, plugins: plugs, points, defaults, window, ...rest } = part;
       // отпечаток набора запуска: что модули дали процессу и чего на ходу ему не сменить. Вклада ядра в нём нет: режим и настройки документа
       // ядро применяет живому процессу само, а чего харнес на ходу не умеет — перезапуском после хода. Модели тоже нет: её меняет на ходу
       // хозяин пары. Нет окружения самого Host (оно своё у каждой сборки) и добавки к системному промпту: её изменения модуль доносит сам
       if (m !== this.core) {
         const { model: _model, ...options } = rest;
-        const own = Object.entries({ env: e, servers, settings: st, plugins: plugs, defaults, options }).filter(([, v]) => v !== undefined && Object.keys(v as object).length);
+        const own = Object.entries({ env: e, settings: st, plugins: plugs, defaults, options }).filter(([, v]) => v !== undefined && Object.keys(v as object).length);
         // модуль без такого вклада в отпечатке не стоит: новый модуль без вклада в запуск процессов не перезапускает
         if (own.length) printed[m.name] = Object.fromEntries(own);
       }
@@ -348,7 +348,6 @@ export class Kernel {
       const core = Object.keys(rest).find((k) => CORE_OPTIONS.has(k));
       if (core) return void conflicts.push(`${m.name}: опция ${core} — её держит ядро`);
       claim("env", env, e, m.name);
-      claim("сервер инструментов", mcpServers, servers, m.name);
       claim("settings", settings, st, m.name);
       claim("опция", options, rest, m.name);
       if (text) append.push(text);
@@ -369,7 +368,7 @@ export class Kernel {
         const ids = [s.rec.serial, ...(this.engineOf(s).secrets ?? [])];
         const got = await Promise.all(ids.map((who) => this.via!.call(proxySecret, { who })));
         ids.forEach((who, i) => (secrets[who] = got[i]!.secret));
-        claim("сервер инструментов", mcpServers, { fleet: { type: "http", url: `${door}/mcp`, headers: { Authorization: `Bearer ${secrets[s.rec.serial]}` } } }, "host-core");
+        servers = { fleet: { type: "http", url: `${door}/mcp`, headers: { Authorization: `Bearer ${secrets[s.rec.serial]}` } } };
       } catch (e) {
         conflicts.push(`секрет сессии: ${e instanceof Refusal ? `${e.word}${e.why ? ` — ${e.why}` : ""}` : errFields(e).why}`);
       }
@@ -377,7 +376,7 @@ export class Kernel {
     // общее для харнесов — отдельно; остальное — вклады в форме опций Claude Code: их понимает только его движок
     const { model, ...other } = options;
     const launch: Parts["launch"] = {
-      env: this.env(env), servers: mcpServers, ...(append.length ? { append: append.join("\n\n") } : {}), proxy: door, secrets,
+      env: this.env(env), servers, ...(append.length ? { append: append.join("\n\n") } : {}), proxy: door, secrets,
       ...(typeof model === "string" ? { model } : {}), ...(proxy.window ? { window: proxy.window } : {}), mode: s.rec.spec.mode ?? "all",
       decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
       points: this.points(s, subs),
@@ -848,11 +847,7 @@ export class Kernel {
     // снятое названо в журнале: потеря не молчаливая
     const dropped = Object.keys(given).filter((key) => !(key in spec));
     if (dropped.length) this.log.warn("doc_keys", { callsign: `${spec.name}@${this.machine}`, keys: dropped, why: `ключей ${dropped.join(", ")} нет в договоре документа сессии — в документ новой сессии они не вошли` });
-    if (o.number) {
-      let n = 1;
-      while (taken(`${given.name}-${n}`)) n++;
-      spec = { ...spec, name: `${given.name}-${n}` };
-    }
+    if (o.number) for (let n = 1; taken(spec.name); n++) spec = { ...spec, name: `${given.name}-${n}` };
     const callsign = `${spec.name}@${this.machine}`;
     if (taken(spec.name)) throw new Refusal("name_taken", `${callsign} уже есть`);
     // без посредника процессу сессии некуда слать вызовы и нечем себя назвать: отказ до записи сессии
@@ -864,15 +859,16 @@ export class Kernel {
     const cwd = this.folder(spec.cwd);
     const mem = o.memory;
     const copy = mem?.copy ? mem.id : undefined;
-    // один разговор харнеса — одна сессия: занятый продолжается только копией
+    // один разговор харнеса и один постоянный номер — одна сессия: занятый продолжается только копией. Номер бывает занят, когда сессия
+    // вернулась на машину, где прежняя её запись осталась неубранной
     const talk = mem && !copy ? mem.id : undefined;
-    const holder = talk ? [...this.sessions.values()].find((x) => x.rec.sessionId === talk) : undefined;
+    const holder = talk ? [...this.sessions.values()].find((x) => x.rec.sessionId === talk || x.rec.serial === o.talk?.serial) : undefined;
     if (holder) throw new Refusal("conversation_taken", `разговор ${talk} ведёт ${holder.callsign}`);
     // разговор занят на всё время открытия, как позывной: второе открытие той же памяти, пришедшее посреди проверок, получает отказ
     if (talk && this.opening.has(talk)) throw new Refusal("conversation_taken", `разговор ${talk} прямо сейчас открывает другая сессия`);
     // заголовок до первого слова SDK: сессии, не названной в документе, — начало первой задачи
     const title = !spec.title && o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined;
-    const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy, base: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
+    const rec = { serial: o.talk?.serial ?? newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy, base: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
       // перенос продолжает разговор флота с его места; у новой сессии и у копии разговор свой — он заводится первой записью
       ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}) };
     const s = new Session(this, rec);

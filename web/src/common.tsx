@@ -12,6 +12,9 @@ import { ago } from "./lib/time.ts";
 import { openStep } from "./shell/Page.tsx";
 import { machineOfCall, useFleet } from "./store/fleet.ts";
 
+/** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
+export const CTX_FULL = 85;
+
 export const STATE_WORD: Record<SessionState, string> = { starting: "запускается", idle: "свободна", busy: "работает", waiting: "ждёт ответа", stopping: "останавливается", stopped: "остановлена", failed: "сбой" };
 export const MODES = [["all", "разрешено всё"], ["ask", "спрашивать"], ["plan", "только план"], ["edits", "правки без вопросов"], ["auto", "решает Claude"]] as const;
 export const personWord = (p: string) => p.replace(/^~/, "");

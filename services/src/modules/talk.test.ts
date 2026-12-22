@@ -188,7 +188,7 @@ describe("история разговоров: записи в ClickHouse", () =
     expect(hit[0]!.hit.text.length).toBeLessThanOrEqual("барсук-41".length + 120);
     // чьё: слово владельца 16 дек. — поиск видит и размышления моделей: фраза, что есть только в размышлении ответа, находится; слова из
     // входа вызова инструмента — нет; найденное в видимом тексте — как прежде, без отметки
-    await write(s, [{ ...base("t-1", 6), kind: "out", harness: "agy", parts: [{ t: "think", text: "Initial impulse leans toward broad architectural reorganization" }, { t: "text", text: "готово" }, { t: "call", id: "c1", tool: "Bash", kind: "command", input: { command: "echo выдра-77" } }] } as TalkRecord]);
+    await write(s, [{ ...base("t-1", 6), kind: "out", harness: "agy", parts: [{ t: "think", text: "Initial impulse leans toward broad architectural reorganization" }, { t: "text", text: "готово" }, { t: "call", id: "c1", tool: "Bash", kind: "command", input: { command: "echo выдра-77" } }] }]);
     const thought = await find({ q: "leans toward broad" });
     expect(thought).toMatchObject([{ talk: "t-1", hit: { seq: 6, think: true } }]);
     expect(thought[0]!.hit.text).toContain("Initial impulse leans toward broad architectural");
@@ -214,7 +214,7 @@ describe("история разговоров: записи в ClickHouse", () =
 
 /** Ответ модели со счётом вызова. */
 const call = (talk: string, seq: number, o: Record<string, unknown> = {}): TalkRecord =>
-  ({ ...base(talk, seq), kind: "out", harness: "claude", model: "claude-fable-5-2", account: "a@example.com", project: "site", parts: [{ t: "text", text: "ответ" }], usage: { in: 100, out: 20, cached: 5, written: 7 }, ...o }) as TalkRecord;
+  ({ ...base(talk, seq), kind: "out", harness: "claude", model: "claude-fable-5-2", account: "a@example.com", project: "site", parts: [{ t: "text", text: "ответ" }], usage: { in: 100, out: 20, cached: 5, written: 7 }, ...o });
 const DATES = { since: "2026-12-01", until: "2026-12-03" };
 type Spend = { key: string; calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost?: number };
 const spend = async (s: Stand, by: string, as = "kyura1", more: Record<string, unknown> = {}) => ((await s.ask("analytics.query", { by, ...DATES, ...more }, as)).result as { rows: Spend[] }).rows;

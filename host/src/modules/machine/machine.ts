@@ -64,6 +64,9 @@ export const SHIP_MS = 5_000;
 export const SHIP_RETRY_MS = 60_000;
 /** Срок одной пачки: служба пишет её в ClickHouse внутри запроса. */
 const SHIP_CALL_MS = 60_000;
+/** Сколько суток после своего дня файл разговора лежит на машине, хотя ушёл в историю целиком: база истории поднимается из ночной копии, а записи
+ *  новее копии досылаются из этих файлов. */
+const TALK_KEEP_DAYS = 3;
 /** Пачка строк, байты файла: в кадр она идёт строками JSON (экранирование удлиняет), служба держит её в памяти Worker'а несколько раз. */
 const BATCH = MAX_FRAME / 8;
 
@@ -147,13 +150,13 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
   let unread = false;
   /** отправка идёт: такт не ждёт; again — за это время кончился ход: после прохода нужен ещё один */
   let shipping = false, again = false;
-  /** Файл разговора прошлого дня, ушедший в историю целиком, на машине больше не нужен: хвост зрителю отдаёт история. Файлы журнала остаются —
+  /** Файл разговора старше TALK_KEEP_DAYS, ушедший в историю целиком, на машине больше не нужен: хвост зрителю отдаёт история. Файлы журнала остаются —
    *  их читает журнал машины. Файл с пропущенной строкой остаётся тоже: эта запись есть только в нём. */
   const sweep = async ({ sent, skipped = [] }: Shipped) => {
-    const today = new Date(host.clock.now()).toISOString().slice(0, 10);
+    const oldest = new Date(host.clock.now() - TALK_KEEP_DAYS * 86_400_000).toISOString().slice(0, 10);
     for (const [file, pos] of Object.entries(sent)) {
       const day = TALK_FILE.exec(file)?.[1];
-      if (!day || day >= today || skipped.includes(file)) continue;
+      if (!day || day >= oldest || skipped.includes(file)) continue;
       const path = join(host.journalDir, file);
       if ((await stat(path).catch(() => null))?.size === pos) await unlink(path);
     }

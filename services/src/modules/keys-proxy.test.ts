@@ -4,7 +4,7 @@
 // путь службы через прокси был здесь зелёным, когда на настоящем флоте не работал ни разу (опыт 22 дек. 2026).
 // чьё: слово владельца — «статические прокси ИП для каждого аккаунта», «прокси сокс5», 22 дек. — через машину флота; дизайн «Токен и
 // каталоги — через прокси аккаунта»; слово владельца 16 дек. — «Аккаунт может быть без прокси»
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fail, ok, type Frame } from "@sb/protocol";
 import { stand, type Stand } from "../../test/stand.ts";
 
@@ -12,9 +12,12 @@ const HOST = "proxy.example.com:1080", PROXY = `socks5://box:s3cret-pass@${HOST}
 const GPT_BASE = `${PROVIDER}/backend-api/codex`;
 const b64 = (o: unknown) => btoa(JSON.stringify(o)).replaceAll("=", "");
 let issued = 0;
+/** Сколько живёт выданный токен ChatGPT, с. Сутки запаса больше этого срока: каждый вопрос меняет вход снова. */
+let life = 7200;
+beforeEach(() => void (life = 7200));
 /** Ответы серверов входа и каталогов провайдеров — по путям, которыми к ним ходит служба ключей. */
 const CANNED: Record<string, () => unknown> = {
-  "/oauth/token": () => ({ access_token: `h.${b64({ exp: Math.floor(Date.now() / 1000) + 7200 })}.t${++issued}`, refresh_token: `rt-${issued}` }),
+  "/oauth/token": () => ({ access_token: `h.${b64({ exp: Math.floor(Date.now() / 1000) + life })}.t${++issued}`, refresh_token: `rt-${issued}` }),
   "/token": () => ({ access_token: `g-${++issued}`, expires_in: 3599, token_type: "Bearer" }),
   "/v1internal:fetchAvailableModels": () => ({ models: { "gemini-3-pro": { displayName: "Gemini 3 Pro", maxTokens: 1048576, modelProvider: "MODEL_PROVIDER_GOOGLE" } }, agentModelSorts: [{ groups: [{ modelIds: ["gemini-3-pro"] }] }] }),
   "/v1/models": () => ({ data: [{ id: "claude-fable-5-2", display_name: "Claude Fable 5.2", max_input_tokens: 1000000 }] }),
@@ -87,24 +90,78 @@ describe("ключи флота: выход с токеном аккаунта �
   });
 
 
-  it("прокси не пустил: отказ словами машины, запись входа та же, отметки «вход умер» нет; напрямую запрос не повторён; прокси вернулся — следующий вопрос проходит", async () => {
+  // чьё: закреплённое «Прокси не пустил — вход цел»: запись входа цела, прежний токен работает до своего срока, следующий вопрос пробует снова
+  it("прокси не пустил, прежний токен служит: отдан он, спросить снова — через минуту; запись входа та же, отметки «вход умер» нет, напрямую — 0; прокси вернулся — вход новый", async () => {
     const s = fleet();
     expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: GPT_BASE, proxy: PROXY })).toMatchObject({ ok: true });
-    const before = await row(s, GPT);
+    const before = await row(s, GPT), held = `t${issued}`;
     s.state.answer = (f) => fail(f.id!, "upstream", `через прокси ${HOST}: прокси не принял имя и пароль`);
-    const no = await s.ask("keys.value", { name: GPT }, "klaptop");
-    expect(no).toMatchObject({ ok: false, error: "upstream" });
-    expect(String(no.why)).toMatch(/сервер входа OpenAI не ответил — через прокси proxy\.example\.com:1080: прокси не принял имя и пароль$/);
+    const t = Date.now(), got = (await s.ask("keys.value", { name: GPT }, "klaptop")).result as { value: string; until: number };
+    expect(got.value.endsWith(`.${held}`)).toBe(true);
+    expect([got.until >= t + 60_000, got.until <= Date.now() + 60_000]).toEqual([true, true]);
     expect(direct(s)).toEqual([]);
     const after = await row(s, GPT);
     expect([after.tail, after.ok]).toEqual([before.tail, true]);
     s.state.answer = served;
+    expect(((await s.ask("keys.value", { name: GPT }, "klaptop")).result as { value: string }).value.endsWith(`.${held}`)).toBe(false);
+  });
+
+  it("прокси не пустил, а прежний токен истёк: отказ словами машины; вход цел — прокси вернулся, и следующий вопрос проходит", async () => {
+    const s = fleet();
+    life = -1;
+    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: GPT_BASE, proxy: PROXY })).toMatchObject({ ok: true });
+    s.state.answer = (f) => fail(f.id!, "upstream", `через прокси ${HOST}: прокси не принял имя и пароль`);
+    const no = await s.ask("keys.value", { name: GPT }, "klaptop");
+    expect(no).toMatchObject({ ok: false, error: "upstream" });
+    expect(String(no.why)).toMatch(/сервер входа OpenAI не ответил — через прокси proxy\.example\.com:1080: прокси не принял имя и пароль$/);
+    expect((await row(s, GPT)).ok).toBe(true);
+    s.state.answer = served;
+    life = 7200;
     expect(await s.ask("keys.value", { name: GPT }, "klaptop")).toMatchObject({ ok: true });
   });
 
-  // чьё: дизайн, «Правка», п. 5 — спросивший получает отказ на 8 с, а обмен доживает: долгий токен ChatGPT одноразовый
-  it("машина отвечает позже, чем ждёт спросивший: ему отказ словами, а новый вход записан — следующий обмен идёт уже новым долгим токеном", async () => {
+  // чьё: закреплённое «Прокси не пустил — вход цел»: «Провайдер отказал в обмене своими словами — вход умер: аккаунт выбывает из выбора с причиной провайдера»
+  it("сервер входа отказал в обмене: отказ его словами, аккаунт выбыл с этой причиной, машинам — «ключи изменились» один раз; у Gemini так же и из каталога", async () => {
     const s = fleet();
+    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: GPT_BASE, proxy: PROXY })).toMatchObject({ ok: true });
+    expect(await s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: PROVIDER, proxy: PROXY })).toMatchObject({ ok: true });
+    s.state.answer = (f) => ok(f.id!, { status: 400, body: '{"error":"invalid_grant","error_description":"Token has been revoked"}' });
+    const told = () => s.seen.broadcasts.filter((b) => b.frame.what === "keys").length;
+    let was = told();
+    for (let i = 0; i < 2; i++) expect(await s.ask("keys.value", { name: GPT }, "klaptop")).toMatchObject({ ok: false, error: "bad_token", why: expect.stringContaining("Token has been revoked") });
+    expect(told() - was).toBe(1);
+    expect(await row(s, GPT)).toMatchObject({ ok: false, why: expect.stringContaining("Token has been revoked") });
+    // токен Google ещё служит час: каталог идёт им, обмена нет — аккаунт в выборе
+    vi.useFakeTimers({ now: Date.now() + 58 * 60_000, toFake: ["Date"] });
+    try {
+      was = told();
+      expect(await s.ask("keys.models", { name: "gemini" }, "kanya1")).toMatchObject({ ok: false });
+      expect(told() - was).toBe(1);
+      expect(await row(s, GEM)).toMatchObject({ ok: false, why: expect.stringContaining("Token has been revoked") });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // чьё: факт провайдера — долгий токен ChatGPT одноразовый: из двух обменов одного срока второй получает отказ
+  it("два обмена разом: первый записал новый вход, второму сервер отказал — оба получают новый токен, аккаунт в выборе", async () => {
+    const s = fleet();
+    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: GPT_BASE, proxy: PROXY })).toMatchObject({ ok: true });
+    let first!: () => void, n = 0;
+    const saved = new Promise<void>((r) => (first = r));
+    s.state.answer = (async (f: Frame) => (n++ ? (await saved, ok(f.id!, { status: 400, body: '{"error":"refresh_token_reused"}' })) : served(f))) as never;
+    const both = [s.ask("keys.value", { name: GPT }, "klaptop"), s.ask("keys.value", { name: GPT }, "klaptop")];
+    const one = await Promise.race(both);
+    first();
+    const got = (await Promise.all(both)).map((r) => (r.result as { value: string }).value);
+    expect(got).toEqual([(one.result as { value: string }).value, (one.result as { value: string }).value]);
+    expect((await row(s, GPT)).ok).toBe(true);
+  });
+
+  // чьё: дизайн, «Правка», п. 5 — спросивший получает отказ на 8 с, а обмен доживает: долгий токен ChatGPT одноразовый
+  it("машина отвечает позже, чем ждёт спросивший, а прежний токен истёк: ему отказ словами, а новый вход записан — следующий обмен идёт уже новым долгим токеном", async () => {
+    const s = fleet();
+    life = -1;
     expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: GPT_BASE, proxy: PROXY })).toMatchObject({ ok: true });
     let release!: () => void, reached!: () => void;
     const held = new Promise<void>((r) => (release = r)), arrived = new Promise<void>((r) => (reached = r));
@@ -119,6 +176,7 @@ describe("ключи флота: выход с токеном аккаунта �
     } finally {
       vi.useRealTimers();
     }
+    life = 7200;
     const spent = issued;
     s.state.answer = served;
     s.seen.delivered.length = 0;

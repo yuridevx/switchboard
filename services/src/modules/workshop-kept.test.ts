@@ -118,7 +118,7 @@ describe("мастерская: строка и закрытие в один м�
     s.state.net = (async (url: string, init?: RequestInit) => {
       if (once && url.endsWith("/pulls/12")) (once = false, await pass());
       return net(url, init);
-    }) as typeof net;
+    });
     expect(await act(s, "coder@laptop", { do: "add", ticket: id, line: "поднял порог уворота", links: ["team/site#12"] })).toMatchObject({ ok: false, error: "changed" });
     expect(await ticket(s, id)).toMatchObject({ state: "closed", outcome: "false", links: ["number:deaths"] });
     expect(await texts(s, id)).not.toContain("поднял порог уворота");
@@ -185,7 +185,7 @@ describe("мастерская: сосед ответил отказом", () =>
     const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
     wakes(s);
     const r = await hook(s, url, { key: "ask", text: "какой срок у выкладки?" });
-    expect(await ticket(s, ((await r.json()) as { id: string }).id)).toMatchObject({ board: "human", state: "free" });
+    expect(await ticket(s, (await r.json<{ id: string }>()).id)).toMatchObject({ board: "human", state: "free" });
   });
 });
 
@@ -220,7 +220,7 @@ describe("мастерская: событие роли", () => {
     await apply(s);
     const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
     const was = s.state.answer;
-    s.state.answer = ((f) => (f.id && f.type === "role.wake" ? fail(f.id, "offline", "машина не на связи") : was ? was(f) : null)) as Answer;
+    s.state.answer = ((f) => (f.id && f.type === "role.wake" ? fail(f.id, "offline", "машина не на связи") : was ? was(f) : null));
     expect((await hook(s, url, { text: "упала ночная сборка" })).status).toBe(202);
     s.state.answer = was;
     wakes(s);

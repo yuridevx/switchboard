@@ -1,7 +1,8 @@
 // Списки: «Сегодня» — ждёт вас и идёт; сессии проекта папками; найденное; сделанное за сутки.
-import { answer, type Space, spacesOf, type WsRow } from "@sb/protocol";
+import { ACTION_WORD, answer, type Space, spacesOf, type WsRow } from "@sb/protocol";
 import type { ReactNode } from "react";
 import { act } from "./api.ts";
+import { questionsOf } from "./ask.ts";
 import { calls, finds, type Lamp, type Room, titleOf, useHumanTickets } from "./fleet.ts";
 import { go, href, useRoute } from "./route.ts";
 import { heldBy, type Ticket, useShop } from "./shop.ts";
@@ -12,7 +13,7 @@ type Seat = Room["sessions"][number];
 /** Строка сессии: кто, что делает сейчас, на какой модели и когда это было; stuck — её тикеты, которые стоят; waits — чего ждёт тот, что она держит. */
 export function Row({ seat: { s, lamp }, room, name, stuck, waits }: { seat: Seat; room: Room; name?: boolean; stuck?: Ticket[]; waits?: string }) {
   const r = useRoute();
-  const line = lamp === "ask" ? s.ask!.text : lamp === "busy" ? s.now?.text ?? s.doing : lamp === "fail" ? s.error : lamp === "new" ? s.result : lamp === "off" ? undefined : s.now?.text ?? s.result;
+  const line = lamp === "ask" || lamp === "busy" ? s.ask?.text ?? s.now?.text ?? s.doing : lamp === "fail" ? s.error : lamp === "new" ? s.result : lamp === "off" ? undefined : s.now?.text ?? s.result;
   return (
     <article className="row" aria-current={r.id === s.callsign ? "page" : undefined}>
       <LampDot lamp={lamp} />
@@ -29,16 +30,16 @@ export function Row({ seat: { s, lamp }, room, name, stuck, waits }: { seat: Sea
 /** Ждёт вас: на вопрос отвечают прямо здесь. */
 function Card({ seat: { s, lamp }, room }: { seat: Seat; room: Room }) {
   const r = useRoute(), ask = s.ask;
-  const quick = ask && (ask.kind === "question" || ask.kind === "permission") && !ask.multi && ((ask.input as { questions?: unknown[] } | undefined)?.questions?.length ?? 1) === 1;
-  const say = (label: string) => act(answer, { to: s.callsign, ask: ask!.id, answer: ask!.kind === "permission" ? { action: label } : { answers: { [ask!.text]: label } } });
+  // одним нажатием — разрешение и единственный вопрос с одним выбором; остальное отвечают в разговоре
+  const qs = ask?.kind === "question" ? questionsOf(ask) : [], q = qs.length === 1 && !qs[0].multiSelect ? qs[0] : undefined;
+  const say = (a: unknown) => act(answer, { to: s.callsign, ask: ask!.id, answer: a });
   return (
     <article className="card" data-lamp={lamp} aria-current={r.id === s.callsign ? "page" : undefined}>
       <a className="cover" href={href({ at: "session", id: s.callsign })}><b>{titleOf(s)}</b></a>
       <Ago at={ask?.at ?? s.last} />
       <p>{ask?.text ?? s.error}</p>
-      {quick && <div className="picks">{ask.kind === "permission"
-        ? <><button onClick={() => say("allow")}>Разрешить</button><button onClick={() => say("deny")}>Отклонить</button></>
-        : ask.options?.map((o) => <button key={o.label} title={o.about} onClick={() => say(o.label)}>{o.label}</button>)}</div>}
+      {ask?.kind === "permission" && <div className="picks">{(["allow", "deny"] as const).map((x) => <button key={x} onClick={() => say({ action: x })}>{ACTION_WORD.permission[x]}</button>)}</div>}
+      {q && <div className="picks">{q.options?.map((o) => <button key={o.label} title={o.description} onClick={() => say({ answers: { [q.question]: o.label } })}>{o.label}</button>)}</div>}
       <span className="meta">{room.name}</span>
     </article>
   );

@@ -34,6 +34,9 @@ describe("секрет сессии", () => {
   it("после перезапуска посредника секрет того же номера тот же, порт двери — прежний", async () => {
     const { s, secret } = await live();
     const door = s.proxy.door;
+    // чьё: факт — порт двери, взятый из временных портов ОС, при подмене сборки занимала другая программа, и посредник не вставал
+    expect(Number(new URL(door).port)).toBeGreaterThanOrEqual(20_000);
+    expect(Number(new URL(door).port)).toBeLessThan(30_000);
     // порт двери занят — прежним посредником: второй на той же папке не стартует и называет причину
     await expect(start({ data: s.data, base: s.tools.base, pass: () => "", clock: s.clock, log: logger("proxy", () => {}) })).rejects.toThrow(/порт двери \d+ на 127\.0\.0\.1 не открыть: занят/);
     await s.restart();

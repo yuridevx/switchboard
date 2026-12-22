@@ -7,8 +7,8 @@ import { READ_MS } from "@sb/protocol";
 import type { Env } from "../src/env.ts";
 import { api, ask, boot, connect, E, hangUp, newFleet, pass, platform } from "./kit.ts";
 
-afterEach(() => {
-  hangUp();
+afterEach(async () => {
+  await hangUp();
   vi.useRealTimers();
 });
 

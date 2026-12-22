@@ -25,11 +25,9 @@ export class FakeQuery {
   private initOk!: (r: Record<string, unknown>) => void;
   private initFail!: (e: Error) => void;
   private initDone = false;
-  private mcp: Set<string>;
 
   constructor(p: Params) {
     this.options = p.options ?? {};
-    this.mcp = new Set(Object.keys(this.options.mcpServers ?? {}));
     this.init = new Promise((res, rej) => {
       this.initOk = res;
       this.initFail = rej;
@@ -144,16 +142,6 @@ export class FakeQuery {
     this.write({ $: "interrupt" });
   }
 
-  async setMcpServers(servers: Record<string, unknown>) {
-    this.calls.push({ name: "setMcpServers", args: [servers] });
-    signal();
-    const next = new Set(Object.keys(servers));
-    const added = [...next].filter((n) => !this.mcp.has(n));
-    const removed = [...this.mcp].filter((n) => !next.has(n));
-    this.mcp = next;
-    return { added, removed, errors: {} };
-  }
-
   /** close: ввод процесса закрыт — keeper закрывает ввод claude, процесс выходит сам. */
   close(): void {
     this.calls.push({ name: "close", args: [] });
@@ -204,7 +192,7 @@ export class FakeSdk {
     return q as never;
   };
 
-  functions = new Proxy({} as Record<string, (...a: unknown[]) => Promise<unknown>>, {
+  functions = new Proxy({}, {
     get: (_t, name: string) => async (...args: unknown[]) => {
       this.fnCalls.push({ name, args });
       signal();

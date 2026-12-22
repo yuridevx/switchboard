@@ -32,7 +32,7 @@ export async function ask(fleet: string, key: string, frame: Frame): Promise<Rep
 /** Завести флот; ответ — пропуск первого устройства админа. */
 export async function boot(fleet: string, person = YURI): Promise<string> {
   const res = await SELF.fetch("https://p.test/boot", { method: "POST", headers: { authorization: "Bearer boot-secret" }, body: JSON.stringify({ fleet, person }) });
-  const j = (await res.json()) as { ok: boolean; invite: string };
+  const j = await res.json<{ ok: boolean; invite: string }>();
   if (!j.ok) throw new Error("boot: " + JSON.stringify(j));
   return redeem(j.invite);
 }

@@ -140,8 +140,8 @@ describe("эталоны «Разбор карточками» — слово о
     docs("/docs/bot/page/wait");
     await waitFor(() => expect(tiles().length).toBeGreaterThan(3));
     const order = tiles();
-    fireEvent.click(tile(order[1]!)!);
-    await card(order[1]!);
+    fireEvent.click(tile(order[1])!);
+    await card(order[1]);
     key("KeyG", "п");
     await waitFor(() => expect(shown()).toBe(order[2]));
     expect(one(".dkstrip .cur")!.dataset.tile).toBe(order[2]);
@@ -165,7 +165,7 @@ describe("эталоны «Разбор карточками» — слово о
     key("KeyD", "в");
     await waitFor(() => expect(c.sent()).toHaveLength(n));
     expect(c.sent()).toEqual(ids.map((id) => ({ sb: "note", id, text: expect.stringMatching(/^перерисуй/) })));
-    expect(c.win.postMessage.mock.calls[0]![1]).toBe("*");
+    expect(c.win.postMessage.mock.calls[0][1]).toBe("*");
     key("KeyS", "ы");
     await waitFor(() => expect(c.sent()).toHaveLength(2 * n));
     expect(c.sent().slice(n)).toEqual(ids.map((id) => ({ sb: "note", id, text: expect.stringMatching(/^не закрепляй/) })));
@@ -211,7 +211,7 @@ describe("эталоны «Разбор карточками» — слово о
       mock.tick();
       expect((await apiModule.api.call(projectBook, { project: "bot" })).docs.find((d) => d.id === "charter")!.rev).toBeGreaterThan(rev);
     });
-    await waitFor(() => { mock.tick(); expect(mock.state.sessions["show@server"]!.state).toBe("idle"); });
+    await waitFor(() => { mock.tick(); expect(mock.state.sessions["show@server"].state).toBe("idle"); });
     // секция в новой версии снова ждёт слова: плитка — «ждёт», запомненная версия — прежняя
     await waitFor(() => expect(tile("charter")!.classList.contains("ask")).toBe(true));
     expect(tile("charter")!.classList.contains("work")).toBe(false);

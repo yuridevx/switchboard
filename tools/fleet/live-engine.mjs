@@ -239,8 +239,10 @@ await check(async (t) => {
   await partAsk("режимы разрешений: каждый либо стоит в документе и у харнеса, либо отказан со словами причины", async () => {
     const got = [];
     for (const mode of ["plan", "edits", "auto", "ask"]) {
-      const r = await t.call("session.update", { to: a.callsign, patch: { mode } }), now = (await a.row()).spec.mode;
-      if (r.ok && now !== mode) throw new Failed(`режим ${mode} принят, а в документе ${now}`);
+      const r = await t.call("session.update", { to: a.callsign, patch: { mode } });
+      let now = (await a.row()).spec.mode;
+      // ответ на правку приходит раньше, чем её строка доходит до картины флота
+      if (r.ok) await t.wait(`режим ${mode} в документе сессии`, async () => (now = (await a.row()).spec.mode) === mode, () => `режим ${mode} принят, а в документе ${now}`);
       if (!r.ok && !(r.error === "not_supported" && r.why)) throw new Failed(`режим ${mode}: ${r.error} ${short(r.why ?? "")}`);
       if (!r.ok && now === mode) throw new Failed(`режим ${mode} отказан, а в документе стоит`);
       got.push(`${mode} — ${r.ok ? "стоит" : "отказ с причиной"}`);

@@ -45,13 +45,15 @@ export function testWire() {
       state.machine.push(...events.filter(isRecord));
       to("watch", { type: "session.events", callsign: C, seq: state.machine.at(-1)?.seq ?? 0, events });
     },
+    /** соединение картины сменило состояние */
+    link: (s: LinkState) => seats.forEach((x) => x.role === "page" && x.onState?.(s)),
     /** кадр картины как есть */
     raw: (f: unknown) => to("page", f),
-    /** картина флота: одна машина и одна сессия */
-    picture(session: Partial<SessionRow> = {}, machine: Partial<MachineRow> = {}) {
+    /** картина флота: одна машина и одна сессия; sessions — свои сессии вместо неё */
+    picture(session: Partial<SessionRow> = {}, machine: Partial<MachineRow> = {}, sessions?: object[]) {
       to("page", {
         type: "roster", rev: 1, you: { addr: MY, person: ME, admin: true }, machines: [{ name: "box", owner: ME, online: true, since: 1, ...machine }],
-        sessions: [{ callsign: C, state: "idle", by: MY, since: 1, spec: { name: "site", cwd: "~", title: "Сайт" }, ...session }],
+        sessions: sessions ?? [{ callsign: C, state: "idle", by: MY, since: 1, spec: { name: "site", cwd: "~", title: "Сайт" }, ...session }],
       });
     },
   };

@@ -7,7 +7,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import type { Held2 } from "../stand/held2.ts";
 import { crashed, FakeHolders, stand, until, type FakeProc, type Stand } from "../stand/index.ts";
 
 const golden = JSON.parse(readFileSync(new URL("../../protocol/golden/wire.json", import.meta.url), "utf8"));
@@ -32,7 +31,7 @@ describe("эталон перехода: обрыв Host до подтвержд
       const st = keep(await stand({ holders, modules: [chat()] }));
       expect(await st.request("session.open", { to: "@laptop", spec: { name: "site", cwd: st.dir } }), "сессия открыта на держателе по договору").toMatchObject({ ok: true });
       const proc: FakeProc = st.proc(CS);
-      const w = proc.wire as Held2;
+      const w = proc.wire;
       // сообщения, которые возьмут ходы сценария, — у процесса до первой единицы
       const need = units.reduce((n, u) => n + Math.max(0, u.records - 1), 0);
       for (let i = 0; i < need; i++) await st.request("message", { to: CS, text: `сообщение ${i + 1}` });

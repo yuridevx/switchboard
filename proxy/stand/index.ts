@@ -97,7 +97,7 @@ function serve(fleet: FakeFleet, s: Seen): boolean {
   };
   const a: Asked = { type, input, pass: String(s.req.headers.authorization ?? "").replace(/^Bearer /, ""), reply: (result = answer()) => send(result === undefined ? fail(id, "not_found", `${String(input.name)}: нет`) : ok(id, result)), refuse: (word, why) => send(fail(id, word, why)) };
   fleet.asked.push(a);
-  if (fleet.refuse[type]) a.refuse(fleet.refuse[type]!, "служба отказала");
+  if (fleet.refuse[type]) a.refuse(fleet.refuse[type], "служба отказала");
   else if (!fleet.hold.has(type)) a.reply();
   return true;
 }

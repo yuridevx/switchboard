@@ -61,11 +61,11 @@ describe("«Мастерская»", () => {
   // чьё: слово владельца 15 дек. — пауза мастерской
   it("переключатель «Пауза» в шапке ставит и снимает паузу мастерской: шапка её показывает после перечитывания", async () => {
     open("/workshop/arena");
-    const sw = (await screen.findByRole("switch", { name: "Пауза" })) as HTMLInputElement;
+    const sw = await screen.findByRole<HTMLInputElement>("switch", { name: "Пауза" });
     expect(sw.checked).toBe(false);
     expect(document.querySelector(".fhead.paused")).toBeNull();
     fireEvent.click(sw);
-    await waitFor(() => expect((screen.getByRole("switch", { name: "Пауза" }) as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect(screen.getByRole<HTMLInputElement>("switch", { name: "Пауза" }).checked).toBe(true));
     expect(document.querySelector(".fhead.paused")).toBeTruthy();
     expect((await apiModule.api.call(workshopGet, { project: "arena" })).paused).toBe(true);
     fireEvent.click(screen.getByRole("switch", { name: "Пауза" }));
@@ -139,12 +139,12 @@ describe("«Мастерская»", () => {
     // последний открытый проект помнит устройство: соседние проверки его уже назвали
     setLocal("workshop.project", "");
     open("/workshop");
-    expect((await screen.findByRole("combobox", { name: "Проект" }) as HTMLInputElement).value).toBe("Бот");
+    expect((await screen.findByRole<HTMLInputElement>("combobox", { name: "Проект" })).value).toBe("Бот");
     expect(await screen.findByText("Определение мастерской ещё не применено")).toBeTruthy();
     cleanup();
     setLocal("workshop.project", "arena");
     open("/workshop");
-    expect((await screen.findByRole("combobox", { name: "Проект" }) as HTMLInputElement).value).toBe("Арена");
+    expect((await screen.findByRole<HTMLInputElement>("combobox", { name: "Проект" })).value).toBe("Арена");
   });
 
   // чьё: приёмка дизайна 10 дек. — проект-мастерская без применённого определения — обычное состояние, а не сбой загрузки
@@ -215,7 +215,7 @@ describe("«Мастерская»", () => {
   it("на плашке — возраст тикета, а не время последней правки", async () => {
     open("/workshop/arena/boards");
     await waitFor(() => expect(ids("problems").length).toBe(4));
-    const when = (id: string) => document.querySelector(`[data-ticket="${id}"] :is(.fwhen, [data-waits])`)!.textContent!.split(" · ").at(-1);
+    const when = (id: string) => document.querySelector(`[data-ticket="${id}"] :is(.fwhen, [data-waits])`)!.textContent.split(" · ").at(-1);
     // w57 заведён 70 минут назад и взят 22 минуты назад; w52 заведён больше суток назад, последняя строка — 48 минут
     expect([when("arena-w57"), when("arena-w52")]).toEqual([ago(Date.now() - 70 * 60_000), ago(Date.now() - (24 * 60 + 124) * 60_000)]);
     expect(when("arena-w57")).not.toBe(ago(Date.now() - 22 * 60_000));
@@ -305,7 +305,7 @@ describe("«Мастерская»", () => {
     expect((await number("windows-play")).querySelector(".wwho .fnote")!.textContent).toBe("Сборка · команда");
     // главное число проекта — первой строкой, хоть оно и в цели; дальше вне цели — сверху, в цели — снизу
     const rows = [...document.querySelectorAll(".wlist [data-number]")];
-    expect([rows[0]!.getAttribute("data-number"), rows[0]!.hasAttribute("data-main"), rows.filter((x) => x.hasAttribute("data-main")).length]).toEqual(["idle-share", true, 1]);
+    expect([rows[0].getAttribute("data-number"), rows[0].hasAttribute("data-main"), rows.filter((x) => x.hasAttribute("data-main")).length]).toEqual(["idle-share", true, 1]);
     expect(rows.map((x) => x.querySelector("[data-out]")?.getAttribute("data-out") ?? "late")).toEqual(["false", "true", "true", "true", "true", "true", "late", "false", "false", "false", "false", "false"]);
   });
 
