@@ -16,10 +16,10 @@ const board = (tickets: WsRow[], owner = "lead"): WsBoard => ({ name: "work", ti
 const byCall = (rows: SessionRow[]) => Object.fromEntries(rows.map((s) => [s.callsign, s]));
 
 describe("чем сессия стоит в списке", () => {
-  it("стоит тот тикет, который назвала стоящим служба, пока держатель не взялся; остальные взятые — просто в руках; доска человека не в счёт", () => {
+  it("стоит тот тикет, который назвала стоящим служба, пока держатель не взялся; остальные взятые — просто в руках; взятый на доске человека — тоже, а вопрос человеку не в счёт", () => {
     const old = { stands: 5 }, rows = [row("idle"), row("busy", { state: "busy" }), row("asks", { state: "waiting", ask }), row("limit", { state: "busy", wait: 9 }), row("runs", { background: true }), row("calm")];
-    const hands = handsOf([board([ticket("a", "idle", old), ticket("b", "busy", old), ticket("c", "asks", old), ticket("d", "limit", old), ticket("e", "runs", old), ticket("f", "calm"), ticket("g", undefined, old), ticket("h", "gone", old), ticket("i", "calm", { waits: ["x#1"] })]), board([ticket("j", "idle", old)], HUMAN)], byCall(rows));
-    expect([...hands].map(([c, h]) => [c.slice(0, -2), h.stuck.map((t) => t.id).join(), h.holds.map((t) => t.id).join()])).toEqual([["idle", "a", ""], ["busy", "", "b"], ["asks", "c", ""], ["limit", "d", ""], ["runs", "", "e"], ["calm", "", "f,i"], ["gone", "h", ""]]);
+    const hands = handsOf([board([ticket("a", "idle", old), ticket("b", "busy", old), ticket("c", "asks", old), ticket("d", "limit", old), ticket("e", "runs", old), ticket("f", "calm"), ticket("g", undefined, old), ticket("h", "gone", old), ticket("i", "calm", { waits: ["x#1"] })]), board([ticket("j", "idle", old), ticket("k", undefined, old)], HUMAN)], byCall(rows));
+    expect([...hands].map(([c, h]) => [c.slice(0, -2), h.stuck.map((t) => t.id).join(), h.holds.map((t) => t.id).join()])).toEqual([["idle", "a,j", ""], ["busy", "", "b"], ["asks", "c", ""], ["limit", "d", ""], ["runs", "", "e"], ["calm", "", "f,i"], ["gone", "h", ""]]);
   });
   it("порядок внимания: вопрос и сбой, ход, непрочитанное, вставшее, держит тикет, свободна; ждёт лимита дольше предела — стоит, хотя ход открыт", () => {
     const stuck: Hands = { stuck: [ticket("a", "s")], holds: [] }, holds: Hands = { stuck: [], holds: [ticket("a", "s")] };

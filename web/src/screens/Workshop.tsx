@@ -6,7 +6,7 @@
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
 // (срочные впереди, потом старшие) отдают службы; экран лишь раскладывает их по стопкам и ставит доску человека первой.
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
-import { bookGet, boardGet, CallError, forHuman, goalUnit, HUMAN, kindOf, linkOf, panelGet, peopleList, pileOf, sessionName, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+import { bookGet, boardGet, builtIn, CallError, forHuman, goalUnit, HUMAN, kindOf, linkOf, panelGet, peopleList, pileOf, sessionName, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Switch, Text, Tooltip } from "@mantine/core";
 import { Fragment, useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -17,7 +17,7 @@ import { ago, byDay, day, duration, hhmm, resetWord } from "../lib/time.ts";
 import { ticketPath } from "../session/index.ts";
 import { RoutePage } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
-import { Marks, standing, Stands } from "./WorkshopStands.tsx";
+import { foremost, Marks, standing, Stands } from "./WorkshopStands.tsx";
 
 const TIP = { hover: true, focus: true, touch: true } as const;
 type Tab = "" | "boards" | "panel" | "book" | "setup";
@@ -136,17 +136,25 @@ const waitKind = (t: WsRow) => {
   return !kind ? "срок" : kind === "check" ? "меру" : kind === "pr" ? "запрос" : "тикет";
 };
 
+/** Определение, по которому живёт проект: применённое либо встроенное — своего нет, и это ответ, а не сбой чтения. */
+function useDef(project: string) {
+  const read = useCall(workshopGet, { project }), none = bare(read.error);
+  useShown(none);
+  return { read, def: read.data?.def ?? (none ? builtIn(project) : undefined) };
+}
+
 /** «Обзор»: страница из трёх чтений — доски, панель работы, книга; своих данных у неё нет. Сверху — что ждёт человека, главное число
  *  проекта и стены: числа вне цели с их тикетами — в какой стопке, чего ждёт, кто ведёт и что он сейчас делает. Ниже — правки
  *  (сколько держат, сколько ждут меру), стопки по всем доскам ролей и чем кончились закрытые. */
 function Overview({ boards, workers, numbers, now, def, project }: { boards: WsBoard[]; workers: PanelRow[]; numbers: BookNumber[]; now: number; def?: WorkshopDef; project: string }) {
-  const mine = boards.flatMap((b) => b.tickets.filter((t) => forHuman(b, t))), work = boards.flatMap((b) => b.tickets.filter((t) => !forHuman(b, t)));
+  const mine = foremost(boards.flatMap((b) => b.tickets.filter((t) => forHuman(b, t)))), work = boards.flatMap((b) => b.tickets.filter((t) => !forHuman(b, t)));
   const byId = new Map(work.map((t) => [t.id, t])), titles = titlesOf(boards);
   const saying = new Map(workers.filter((w) => w.callsign && w.now).map((w) => [w.callsign!, w.now!]));
   const main = numbers.find((n) => n.main);
-  // тикет числа, который стоит, — строкой блока «Стоит»: второй раз его не называют
   const stands = standing(work, useFleet((f) => f.sessions)), shown = new Set(stands.map((x) => x.t.id));
-  const walls = numbers.filter((n) => n.out && n.ticket && !shown.has(n.ticket) && !late(n, now) && n !== main);
+  const off = numbers.filter((n) => n.out && n.ticket && !late(n, now) && n !== main), walls = off.filter((n) => !shown.has(n.ticket!));
+  // тикет числа держит других или стоит — он строкой «Стоит», и значение с целью там же
+  const out = (t: WsRow) => off.filter((n) => n.ticket === t.id).map((n) => <span key={n.name} className="wwall-h" data-out={n.name}><span className="fnote">{n.title}</span><span className="why">✕ {valueWord(n)}</span><span className="fnote">цель {n.goal}</span></span>);
   const measured = (measure: string) => numbers.find((n) => def?.numbers[n.name]?.measure === measure && n.value !== undefined);
   const held = measured("fix-held"), kept = measured("fix-kept"), failed = measured("fix-failed");
   const asking = work.filter((t) => t.waits?.some((w) => w.startsWith("check:"))).length;
@@ -175,9 +183,10 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
         <section className="wboard" aria-label="Ждёт вас" data-over="human">
           <header className="wboard-h"><h2>Ждёт вас</h2><span className="fnote">{mine.length} · старшему {ago(Math.min(...mine.map((t) => t.since)))}</span></header>
           <div className="wtiles">{mine.slice(0, 3).map((t) => <Tile key={t.id} t={t} project={project} human titles={titles} />)}</div>
+          {mine.length > 3 && <Link className="linkish fnote" to={path(project, "boards")} data-more>ещё {mine.length - 3}</Link>}
         </section>
       )}
-      <Stands rows={stands} to={ticketPath} says={says} />
+      <Stands rows={stands} to={ticketPath} says={(t) => <>{out(t)}{says(t)}</>} />
       {main && (
         <section className="wboard" aria-label="Главное число" data-over="main">
           <header className="wboard-h"><h2>{main.title}</h2><span className="fnote">{def?.roles[main.owner]?.title ?? main.owner}</span><span className="grow" /><span className="fnote">{main.at !== undefined ? ago(main.at, now) : ""}</span></header>
@@ -324,13 +333,12 @@ function Shop({ project, tab: named, projects }: { project: string; tab?: string
   const onPanel = useCall(panelGet, tab === "" || tab === "panel" ? { project } : null, { refetch: 15_000 });
   // снимок числа и ответ базы меняет проход книги: она говорит «изменилось», и открытое чтение берётся заново
   const onBook = useCall(bookGet, tab === "" || tab === "book" || tab === "setup" ? { project } : null);
-  const defRead = useCall(workshopGet, { project });
+  const { read: defRead, def } = useDef(project);
   const got = tab === "" || tab === "boards" ? onBoards : tab === "panel" ? onPanel : tab === "book" ? onBook : defRead;
-  const def = defRead.data?.def, name = projects.find((p) => p.id === project)?.name ?? project;
+  const name = projects.find((p) => p.id === project)?.name ?? project;
   const boards = onBoards.data?.boards, workers = onPanel.data?.workers;
   // своего определения нет — «Устройству» показать нечего: причина стоит строкой, полоса её не повторяет
   const noDef = bare(got.error);
-  useShown(bare(defRead.error));
   // «Устройство» стоит на определении: книга молчит — строк баз нет, остальное на месте
   useShown(tab === "setup" ? onBook.error : null);
   const body = () => {
@@ -368,7 +376,7 @@ function Shop({ project, tab: named, projects }: { project: string; tab?: string
 export function WorkshopTicket() {
   const { project = "", id = "" } = useParams();
   const got = useCall(boardGet, { project, ticket: id });
-  const def = useCall(workshopGet, { project }).data?.def;
+  const { def } = useDef(project);
   const t = got.data?.ticket;
   const home = path(project);
   if (got.error) return <RoutePage title={id} home={home}><Failed error={got.error} retry={() => void got.refetch()} /></RoutePage>;

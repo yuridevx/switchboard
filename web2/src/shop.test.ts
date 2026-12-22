@@ -13,8 +13,8 @@ test("узкое место — корень, за которым двое и б
     .toEqual([["gear", ["gold", "tail", "route"]], ["reserve", ["journal", "points"]]]);
 });
 
-test("за сессией числится стоящее и остальное в её руках, но не доска человека", () => {
+test("за сессией числится стоящее и остальное в её руках, и взятое на доске человека", () => {
   const boards = [board([row("off", [], { stands: 5 }), row("w", ["x"], { holder: "off@box" })]), board([row("q", [], { board: "human", holder: "off@box", stands: 5 })], { name: "human", owner: "human" })];
   const held = heldBy({ boards, tickets: ticketsOf(boards), pace: (t) => (t.stands ? "stuck" : "work") } as Shop);
-  expect([...held].map(([c, x]) => [c, x.stuck.map((t) => t.id), x.holds.map((t) => t.id)])).toEqual([["off@box", ["off"], ["w"]]]);
+  expect([...held].map(([c, x]) => [c, x.stuck.map((t) => t.id), x.holds.map((t) => t.id)])).toEqual([["off@box", ["off", "q"], ["w"]]]);
 });

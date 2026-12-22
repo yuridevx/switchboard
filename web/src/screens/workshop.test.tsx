@@ -237,6 +237,51 @@ describe("«Мастерская»", () => {
       page.unmount();
     }
   });
+  /** Доски «Арены» с правкой строк: edit — новое у тикета, more — ещё тикеты доски. */
+  const boarded = (edit: (t: any) => object, more: Record<string, object[]> = {}) => {
+    const call = apiModule.api.call.bind(apiModule.api);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
+      const r: any = await call(def, input, o);
+      return def.name === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: [...b.tickets, ...(more[b.name] ?? [])].map((t: any) => ({ ...t, ...edit(t) })) })) } : r;
+    }) as never);
+  };
+  // чьё: находки code-front-coder-2, приняты хозяйкой страницы 22 дек.
+  it("тикет проекта без своего определения: полосы отказа нет, доска — «Задачи», вопрос человеку — «Идём так»", async () => {
+    const call = apiModule.api.call.bind(apiModule.api), at = Date.now();
+    vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (def.name === "board.get" && input.ticket
+      ? Promise.resolve({ ticket: { id: "sb-w1", board: "human", title: "Продлить домен?", state: "free", since: at, moved: at, by: "coder@server", gist: "", ready: "", lines: [], machine: "", links: [], term: { at: at + 60_000, or: "продлеваю на год" } } }) : call(def, input, o))) as never);
+    open("/workshop/sb/t/sb-w1");
+    await waitFor(() => expect(document.querySelector(".wstate .chip")?.textContent).toBe("Задачи"));
+    await waitFor(() => expect(reads.isFetching()).toBe(0));
+    expect(document.querySelector("[data-term]")!.textContent).toMatch(/^продлеваю на год · возразить до/);
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
+  });
+  it("число вне цели видно, и когда его тикет держит других: значение и цель — в строке «Стоит», второй раз тикета нет", async () => {
+    boarded((t) => (t.id === "arena-w61" ? { behind: 1 } : {}));
+    open("/workshop/arena");
+    const row = await waitFor(() => { const el = document.querySelector('[data-stands="arena-w61"]'); expect(el).toBeTruthy(); return el!; });
+    expect([...row.querySelectorAll("[data-out]")].map((x) => x.textContent)).toEqual(["Окна играют✕ 68 %цель ≥ 95 %", "Вех на героя из 14✕ 6,2цель ≥ 14"]);
+    expect([...document.querySelectorAll("[data-wall]")].map((x) => x.getAttribute("data-wall"))).toEqual(["crowd-deaths"]);
+  });
+  it("«Ждёт вас»: первым — вопрос, за которым ждут больше, потом старшие; остаток — ссылкой на доски", async () => {
+    const q = (n: number, more: object = {}) => ({ id: `arena-w${n}`, board: "human", title: `Вопрос ${n}`, state: "free", since: Date.now() - n * 1000, moved: 1, ...more });
+    boarded(() => ({}), { human: [q(901), q(902), q(903), q(904, { behind: 7, stands: Date.now() - 86_400_000 })] });
+    open("/workshop/arena");
+    const block = await waitFor(() => { const el = document.querySelector('[data-over="human"]'); expect(el).toBeTruthy(); return el!; });
+    expect([...block.querySelectorAll("[data-ticket]")].map((x) => x.getAttribute("data-ticket"))).toEqual(["arena-w904", "arena-w41", "arena-w903"]);
+    expect(block.querySelector("[data-behind]")!.textContent).toBe("за ним 7");
+    expect([block.querySelector("[data-more]")!.textContent, block.querySelector("[data-more]")!.getAttribute("href")]).toEqual(["ещё 2", "/workshop/arena/boards"]);
+  });
+  it("тикет доски человека, который взяла сессия, человека не ждёт: на «Обзоре» его нет, на доске он «в работе»", async () => {
+    boarded((t) => (t.id === "arena-w41" ? { state: "taken", holder: "coder@server", term: undefined } : {}));
+    open("/workshop/arena");
+    await waitFor(() => expect(document.querySelector('[data-over="stands"]')).toBeTruthy());
+    expect(document.querySelector('[data-over="human"]')).toBeNull();
+    cleanup();
+    open("/workshop/arena/boards");
+    const tile = await waitFor(() => { const el = document.querySelector('[data-ticket="arena-w41"]'); expect(el).toBeTruthy(); return el!; });
+    expect([tile.getAttribute("data-pile"), tile.classList.contains("human")]).toEqual(["work", false]);
+  });
   it("чтение досок отказало — блок с причиной и «Повторить»", async () => {
     const call = apiModule.api.call.bind(apiModule.api);
     vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any, o?: any) => (def.name === "board.get" ? Promise.reject(new CallError("records_failed", "записи не ответили")) : call(def, input, o))) as never);

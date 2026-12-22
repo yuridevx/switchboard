@@ -8,19 +8,21 @@ import { day, hhmm } from "../lib/time.ts";
 import { useFleet } from "../store/fleet.ts";
 
 type Sessions = Record<string, SessionRow>;
-/** С какого часа тикет стоит; не стоит — undefined. */
-export const standsSince = (t: WsRow, sessions: Sessions): number | undefined => standsNow(t, sessions[t.holder ?? ""]);
 
+/** За кем ждут больше, тот выше. */
+const heavier = (a: WsRow, b: WsRow) => (b.behind ?? 0) - (a.behind ?? 0);
+/** Вопросы человеку: сперва те, за кем ждут больше, потом старшие. */
+export const foremost = (tickets: WsRow[]): WsRow[] => [...tickets].sort((a, b) => heavier(a, b) || a.since - b.since);
 /** Что стоит в блоке: стоящие и корни, за которыми ждут. Выше — за кем ждут больше, при равенстве — кто стоит дольше. */
 export function standing(tickets: WsRow[], sessions: Sessions): Array<{ t: WsRow; since?: number }> {
-  return tickets.map((t) => ({ t, since: standsSince(t, sessions) }))
+  return tickets.map((t) => ({ t, since: standsNow(t, sessions[t.holder ?? ""]) }))
     .filter(({ t, since }) => since !== undefined || (!!t.behind && !t.root))
-    .sort((a, b) => (b.t.behind ?? 0) - (a.t.behind ?? 0) || (a.since ?? Infinity) - (b.since ?? Infinity));
+    .sort((a, b) => heavier(a.t, b.t) || (a.since ?? Infinity) - (b.since ?? Infinity));
 }
 
 /** Знаки тикета, на котором держится работа, — одни на «Обзоре», плашке доски и странице тикета: с какого часа стоит (красным) и сколько за ним. */
 export function Marks({ t }: { t: WsRow }) {
-  const since = standsSince(t, useFleet((f) => f.sessions));
+  const since = standsNow(t, useFleet((f) => f.sessions[t.holder ?? ""]));
   return (
     <>
       {since !== undefined && <span className="why" data-since>стоит с {today(since) ? "" : `${day(since)} `}{hhmm(since)}</span>}
