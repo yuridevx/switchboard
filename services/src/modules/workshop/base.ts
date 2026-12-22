@@ -110,12 +110,16 @@ export async function saved(env: Env, fleet: string, project: string): Promise<{
   const at = parsed.error.issues[0]!;
   throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project}`);
 }
-/** Встроенное определение — у проекта, который своего не применил: одна доска, хозяин — человек; ролей, чисел, проверок и доски событий нет.
- *  Доска зовётся, как доска человека в определениях: вопрос человеку кладут туда же, а своё определение с такой доской примет её тикеты. */
-const builtIn = (project: string): WorkshopDef => WorkshopDef.parse({ project, boards: { [HUMAN]: { title: "Задачи", about: "Работа проекта", owner: HUMAN } } });
-/** Действующее определение проекта — и соседу по службам: применённое либо встроенное (row нет). Что применено и откуда, говорит только saved:
- *  её спрашивают чтение определения и применение. */
-export const applied = async (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row?: Applied }> => (await saved(env, fleet, project)) ?? { def: builtIn(project) };
+/** Встроенная доска — у проекта, который своих досок не назвал: определения нет вовсе либо в нём нет ни одной. Хозяин — человек. Без доски
+ *  поручение лечь не может, и дочь осталась бы без задачи. Зовётся она, как доска человека в определениях: вопрос человеку кладут туда же, а
+ *  своё определение с такой доской примет её тикеты. */
+const BUILT_IN: WorkshopDef["boards"] = { [HUMAN]: { title: "Задачи", about: "Работа проекта", owner: HUMAN } };
+/** Действующее определение проекта — и соседу по службам: применённое (row) либо пустое, со встроенной доской. Что применено и откуда, говорит
+ *  только saved: её спрашивают чтение определения и применение. */
+export const applied = async (env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row?: Applied }> => {
+  const own = (await saved(env, fleet, project)) ?? { def: WorkshopDef.parse({ project }) };
+  return Object.keys(own.def.boards).length ? own : { ...own, def: { ...own.def, boards: BUILT_IN } };
+};
 /** Определение для работы, которую никто не ждёт с ответом (срок часов, событие снаружи): прежняя форма — строка журнала lost, а не отказ. */
 export const quietly = (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) => applied(env, fleet, project).catch((e: unknown) => {
   if (!(e instanceof Refusal)) throw e;
