@@ -2,6 +2,7 @@
 // памяти теста; время — часы теста: такт получает свой час. Номера эталонов — из договора «Машины и места», раздел «Эталоны».
 import { describe, expect, it } from "vitest";
 import { type Frame, type hireGet, type MachineRow, ok, type OutputOf, fail, type Reply, type SessionRow } from "@sb/protocol";
+import { act, apply, serial, shop, ticket } from "../../test/coders.ts";
 import { fire, stand } from "../../test/stand.ts";
 import { watchFleet } from "./obs/obs.ts";
 
@@ -10,8 +11,8 @@ const DEF = { kind: "address", url: URL, key: "cloud", step: "hour", sizes: { sm
 type Asked = { do: string; name?: string; size?: string; start?: { script: string; input: string } };
 
 /** Флот с провайдером cloud и пределом 100 $ в месяц. Компьютеры стоят у провайдера; join — компьютер вышел на связь, row — строка его сессии. */
-async function world(def: object = {}, limit: number | null = 100) {
-  const s = stand(), computers = new Map<string, { alive: boolean; born: number }>(), asked: Asked[] = [], got: Frame[] = [];
+async function world(def: object = {}, limit: number | null = 100, s = stand()) {
+  const net = s.state.net, computers = new Map<string, { alive: boolean; born: number }>(), asked: Asked[] = [], got: Frame[] = [];
   let now = Date.now(), kid = 0;
   const w = {
     s, computers, asked, got, silent: false, stuck: false, refuse: "",
@@ -34,7 +35,7 @@ async function world(def: object = {}, limit: number | null = 100) {
     get: async () => (await s.ask("hire.get")).result as OutputOf<typeof hireGet>,
   };
   s.state.net = (url, init) => {
-    if (url !== URL) return new Response(null, { status: 201 });
+    if (url !== URL) return net(url, init);
     if (w.silent) return new Response("занят", { status: 503 });
     expect(new Headers(init!.headers).get("authorization")).toBe("Bearer cloud-secret");
     const a = JSON.parse(String(init!.body)) as Asked;
@@ -132,6 +133,13 @@ describe("заказ компьютера", () => {
     expect(await w.s.ask("hire.release", { name: "box" })).toMatchObject({ ok: true });
     expect([w.computers.size, w.machine("box")]).toEqual([0, undefined]);
     expect((await w.get()).orders).toEqual([]);
+  });
+
+  // чьё: просьба code-front — страница отпускает место, на котором открыть сессию не вышло
+  it("место, которое ещё встаёт и сессии не видело, отпускается сразу", async () => {
+    const w = await world(), { name } = (await w.order({})).result as { name: string };
+    expect(await w.s.ask("hire.release", { name })).toMatchObject({ ok: true });
+    expect([w.did(), w.machine(name), (await w.get()).orders]).toEqual([[`create ${name}`, `destroy ${name}`], undefined, []]);
   });
 
   // чьё: эталон 9, деньги — слово владельца
@@ -343,6 +351,27 @@ describe("сверка с провайдером", () => {
 });
 
 describe("соседи", () => {
+  // чьё: стык дизайнов, проход 3 — «поручение спящему доставлено один раз»
+  it("поручение сессии на спящем компьютере: тикет сразу её, ввод приходит один раз, когда компьютер встал", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const w = await world({}, 100, s);
+    await up(w);
+    w.row("site@box", { serial: serial(7), spec: { name: "site", cwd: "~", project: "site" } });
+    await w.tick(56 * MIN);
+    expect((await w.get()).orders).toMatchObject([{ state: "asleep" }]);
+    const r = await act(s, "move-owner@laptop", { do: "post", board: "problems", title: "Проверь дверь", ready: "ни одной остановки", to: "site@box" });
+    expect(r).toMatchObject({ ok: true });
+    const { id } = r.result as { id: string }, tasks = () => w.got.filter((f) => f.type === "notice" && f.kind === "task");
+    expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: "site@box" });
+    expect(tasks()).toEqual([]);
+    await w.tick();
+    w.join("box");
+    for (let n = 0; n < 3; n++) await w.tick();
+    expect(tasks()).toMatchObject([{ to: "site@box", ticket: id, from: "move-owner@laptop" }]);
+    expect(await ticket(s, id)).toMatchObject({ state: "taken", holder: "site@box" });
+  });
+
   // чьё: эталон 15
   it("15 · заказанный спит — оповещения «машина без связи» нет; о своей машине — есть", async () => {
     const w = await world(), watch = () => watchFleet(w.s.env, w.s.fleet, { platform: w.s.platform, fetch: w.s.deps.fetch!, log: quiet });
