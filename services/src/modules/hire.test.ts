@@ -253,7 +253,8 @@ describe("заказ компьютера", () => {
     let calls = 0;
     const told = () => calls, online = w.s.platform.online;
     w.s.platform.online = (...a) => (calls++, online(...a));
-    for (let n = 0; n < 4 * 60; n++) await w.tick(MIN);
+    // четыре часа: такт перед каждым новым часом и ещё два следом — лишнего слова они не дают
+    for (const min of [56, 1, 2, 57, 1, 2, 57, 1, 2, 57, 1, 2]) await w.tick(min * MIN);
     expect(w.did()).toEqual(["create box"]);
     expect(told()).toBeGreaterThanOrEqual(3);
     expect(told()).toBeLessThanOrEqual(5);

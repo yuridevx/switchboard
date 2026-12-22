@@ -467,7 +467,7 @@ export function make(): Module {
     async save() {
       await Promise.allSettled(queue.values());
       for (const s of host.sessions()) {
-        if (!busy(s) && !due.has(s.callsign) && markOf(s).get()?.point) continue;
+        if (!isBusy(s.state) && !due.has(s.callsign) && markOf(s).get()?.point) continue;
         // под ключом документа память прежнего харнеса не поднять: новый процесс ей нужен здесь
         if (!own(s)) throw new Refusal("not_saved", `${s.callsign} идёт на прежнем харнесе — ей нужен перезапуск`);
         await save(s);
