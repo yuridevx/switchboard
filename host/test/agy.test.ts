@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANTIGRAVITY } from "@sb/protocol";
+import { ANTIGRAVITY, openPort } from "@sb/protocol";
 import type { Module } from "../src/core/contract.ts";
 import { hookScript } from "../src/core/engine/agy.ts";
 import type { Hold } from "../src/core/holders.ts";
@@ -528,6 +528,9 @@ describe("движок agy", () => {
     const was = agy.sid, second = ins[1]!.id!;
     // второе сообщение и всё после него: два сообщения человека и два ответа; его слова — в ответе
     expect(await st!.request("session.rewind", { to: CS, upto: second, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "два" } });
+    // страница спрашивает показ всегда с файлами: их харнес не возвращает — причина в ответе, а не отказ; откат с файлами отказывает, разговор цел
+    expect(await st!.request("session.rewind", { to: CS, upto: second, files: true, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "два", nofiles: "снимков файлов agy не ведёт: вернуть файлы к сообщению нечем" } });
+    expect(await st!.request("session.rewind", { to: CS, upto: second, files: true }, PULT)).toMatchObject({ ok: false, error: "no_checkpoint", why: expect.stringContaining("снимков файлов agy не ведёт: вернуть файлы к сообщению нечем") });
     expect([agy.of("session/fork"), st!.holders.spawns.length]).toEqual([[], 1]);
     expect(await st!.request("session.rewind", { to: CS, upto: second }, PULT)).toMatchObject({ ok: true, result: { gone: 2 } });
     await until(() => st!.holders.spawns.length === 2 && row().state === "idle", "новый процесс после отката");
@@ -965,8 +968,7 @@ describe("движок agy: точки хода хуками agy", () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
     // свободный порт: прежний Host слушал его и вышел
     const was = createServer();
-    await new Promise<void>((r) => was.listen(0, "127.0.0.1", r));
-    const port = (was.address() as { port: number }).port;
+    const port = await openPort(was, 0);
     await new Promise((r) => was.close(r));
     const dir = join(home, "agy"), script = join(dir, "fleet-hook.mjs"), door = `http://127.0.0.1:${port}/agy/hook`;
     const old = { type: "command", command: `"/gone/node v1/bin/node" "${script}" ${door}`, timeout: 60 };
@@ -988,10 +990,14 @@ describe("движок agy: точки хода хуками agy", () => {
   it("порт двери событий хранит сама дверь: Host стартует на порту из её файла, и когда файла хуков agy нет", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
     const was = createServer();
-    await new Promise<void>((r) => was.listen(0, "127.0.0.1", r));
-    const port = (was.address() as { port: number }).port;
-    await new Promise((r) => was.close(r));
+    const port = await openPort(was, 0);
     writeFileSync(join(home, "hook-door.port"), String(port));
+    // порт у другого процесса — Host не стартует и называет порт; сам на другой не уходит: у живых процессов в хуках стоит этот
+    st = await stand({ home, modules: [] });
+    expect(st.error?.message).toContain(`на порту ${port} не открылась`);
+    await st.stop();
+    expect(readFileSync(join(home, "hook-door.port"), "utf8")).toBe(String(port));
+    await new Promise((r) => was.close(r));
     st = await stand({ home, modules: [] });
     expect(st.error).toBeUndefined();
     expect([hookDoor(home), readFileSync(join(home, "hook-door.port"), "utf8")]).toEqual([`http://127.0.0.1:${port}/agy/hook`, String(port)]);
