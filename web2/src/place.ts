@@ -32,7 +32,7 @@ export function usePlace(loading: boolean) {
       room.current = roomOf(el);
       const at = place.current, row = at && rowOf(at.key);
       if (at && !row) return;
-      const by = row ? topOf(row) - at!.dy : el.scrollHeight;
+      const by = row ? topOf(row) - at.dy : el.scrollHeight;
       if (Math.abs(by) >= 1) el.scrollTop += by;
       put.current = el.scrollTop;
     });
