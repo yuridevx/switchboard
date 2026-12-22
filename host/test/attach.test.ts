@@ -2,7 +2,7 @@
 // перед его словами; посреди хода — на границе шага, если харнес берёт там ввод. Один механизм на оба движка: у Claude Code вложение —
 // блок текста, у agy — ресурс в том же prompt. На стенде — настоящее ядро, чат и «модель сессии», поддельные SDK и agy.
 // чьё: слово пользователя (дизайн «память проекта — папка в git», доставка) — «память приходит сообщением на новом шаге, не хуками, на Claude и Antigravity»
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -125,22 +125,47 @@ describe("вложение — строка очереди ввода, кото�
     expect(inWords()).toEqual(["первое", "второе", "третье"]);
   });
 
-  // чьё: факт — разговор пробы на проде 12 дек. 2026: agy отдал модели первые 192 000 байт ввода, задача после памяти не дошла
-  it("agy: вложение длиннее ввода, который agy отдаёт модели, — слова сообщения уходят первыми, вложение за ними; в журнале строка agy.input_cut с числом байт", async () => {
+  /** Событие хука agy — в дверь Host, как его шлёт скрипт хука; ответ — шаги, которые agy добавит в разговор. */
+  const hook = async (invocationNum: number): Promise<string[]> => {
+    const door = String(JSON.parse(readFileSync(join(st!.home, "agy", "config", "hooks.json"), "utf8")).fleet.Stop[0].command).split(" ").at(-1)!;
+    const r = await fetch(door, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(st!.home, "agy", "fleet-hook.key"), "utf8")}` }, body: JSON.stringify({ conversationId: st!.agy(CS).sid, hookEventName: "PreInvocation", invocationNum }) });
+    expect(r.status).toBe(200);
+    return ((await r.json()) as { injectSteps?: { userMessage: string }[] }).injectSteps?.map((x) => x.userMessage) ?? [];
+  };
+  const STEP = 192_000;
+  const cuts = () => st!.journal().filter((l) => l.msg === "agy.input_cut").length;
+
+  // чьё: срочная находка 22 дек. — память проекта 233–257 КБ, а Neon в каждом совете о проде с 17 дек. видел первые 192 КБ. Факт — проба того же
+  // дня (agy 1.6.1): 192 000 байт — предел одного шага разговора; сообщение, добавленное хуком, — свой шаг
+  it("agy: вложение длиннее шага — в prompt слова сообщения, вложение целиком шагами хука не длиннее предела, последним — на что отвечать; второй раз не идёт", async () => {
     await fleet();
     const { s } = await st!.open("site", GEMINI);
     await until(() => !!st!.agy(CS) && s.state === "idle", "agy готов");
-    const big = memo("я".repeat(100_000));
+    const text = `${"строка памяти\n".repeat(16_000)}${"я".repeat(120_000)}`;
+    attach(text);
+    await toldAgy("задача", 1);
+    expect(st!.agy(CS).prompts[0]!.prompt).toEqual([{ type: "text", text: "задача" }]);
+    const steps = await hook(0);
+    expect(steps.slice(0, -1).join("") === memo(text)).toBe(true);
+    expect(steps.every((x) => Buffer.byteLength(x) < STEP)).toBe(true);
+    expect(steps.at(-1)).toBe("Вложения кончились. Ответь на сообщение, которое стоит перед ними.");
+    expect([await hook(1), cuts()]).toEqual([[], 0]);
+    // посреди хода — так память приходит после сжатия
+    attach(text);
+    const mid = await hook(2);
+    expect([mid.join("") === memo(text), mid.every((x) => Buffer.byteLength(x) < STEP)]).toEqual([true, true]);
+  });
+
+  it("agy: ход с длинным вложением прерван раньше хука — вложение ждёт следующего хода; в журнале строка agy.input_cut", async () => {
+    await fleet();
+    const { s } = await st!.open("site", GEMINI);
+    await until(() => !!st!.agy(CS) && s.state === "idle", "agy готов");
     attach("я".repeat(100_000));
     await toldAgy("задача", 1);
-    const sent = st!.agy(CS).prompts[0]!.prompt as Array<{ type: string; text?: string; resource?: { uri: string; text: string } }>;
-    expect(sent.map((b) => b.type)).toEqual(["text", "resource"]);
-    expect(sent[0]!.text).toBe("задача");
-    expect(sent[1]!.resource!.uri).toBe("fleet://memory");
-    expect(sent[1]!.resource!.text === big).toBe(true);
-    const line = st!.journal().find((l) => l.msg === "agy.input_cut")!;
-    expect(line).toMatchObject({ level: "warn", callsign: CS });
-    expect(String(line.why)).toContain(`${Buffer.byteLength(big) + Buffer.byteLength("задача")} байт`);
+    st!.agy(CS).end("cancelled");
+    await until(() => s.state === "idle" && cuts() === 1, "ход прерван");
+    await toldAgy("снова", 2);
+    expect((await hook(0)).slice(0, -1).join("") === memo("я".repeat(100_000))).toBe(true);
   });
 
   it("Claude Code: вложение, положенное посреди хода, уходит процессу сразу — на границе шага, без начала хода; со следующим сообщением второй раз не идёт", async () => {
