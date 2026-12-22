@@ -449,24 +449,26 @@ describe("файл разговора и история флота", () => {
     await shipped(s, "talk-2026-10-30.jsonl");
   });
 
-  // дизайн «Gemini во флоте»: «уборка файлов разговора прошлых дней, ушедших в историю целиком» — чьё: код — хвост зрителю отдаёт история
-  it("файл разговора прошлого дня, ушедший в историю целиком, убран с машины; файл текущего дня остаётся", async () => {
+  // дизайн «Где хранить историю флота»: записи новее ночной копии базы досылаются с машин — файл лежит ещё трое суток после своего дня
+  it("файл разговора, ушедший в историю целиком, лежит на машине трое суток после своего дня и убран на четвёртые", async () => {
     const s = await stand({ modules: [chat(), machine({ metricsMs: 7 * 24 * 3_600_000 })] });
     st = s;
     await s.open("site");
-    const files = () => readdirSync(join(s.home, "journal")).filter((f) => TALK_FILE.test(f)).sort();
-    await say(s, "раз");
-    await s.turn(CS);
-    await shipped(s, "talk-2026-10-30.jsonl");
-    // отправка кончилась — такт поставлен снова: день файла сменится уже после неё
-    await until(() => s.clock.pending().includes(SHIP_MS), "отправка журнала кончилась");
-    // часы стенда — 30 окт. 14:00 UTC: через 12 часов идёт следующий день
-    s.clock.advance(12 * 3_600_000);
-    await say(s, "два");
-    await s.turn(CS);
-    await shipped(s, "talk-2026-10-31.jsonl");
-    await until(() => s.clock.pending().includes(SHIP_MS), "отправка журнала кончилась");
-    expect(files()).toEqual(["talk-2026-10-31.jsonl"]);
+    const files = () => readdirSync(join(s.home, "journal")).flatMap((f) => TALK_FILE.exec(f)?.[1] ?? []).sort();
+    // часы стенда — 30 окт. 14:00 UTC
+    const days = ["2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02", "2026-11-03"];
+    const left: string[][] = [];
+    for (const day of days) {
+      if (day !== days[0]) s.clock.advance(24 * 3_600_000);
+      await say(s, day);
+      await s.turn(CS);
+      await shipped(s, `talk-${day}.jsonl`);
+      // отправка кончилась уборкой — такт поставлен снова
+      await until(() => s.clock.pending().includes(SHIP_MS), "отправка журнала кончилась");
+      left.push(files());
+    }
+    expect(left[3]).toEqual(days.slice(0, 4));
+    expect(left[4]).toEqual(days.slice(1));
   });
 
   // дизайн «Gemini во флоте»: «вложение записи — картинка или результат больше пачки — ядро кладёт блоком под его хэшем рядом с файлом разговора;
