@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ok, TALK_FILE } from "@sb/protocol";
 import { DOING_GAP_MS, make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
+import { make as model } from "../src/modules/model/model.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { memoryDir, signal, stand, until, type Stand } from "../stand/index.ts";
@@ -479,4 +480,35 @@ describe("machine, proxy, profiles", () => {
     expect([reloads("site@laptop"), reloads("far@laptop")]).toEqual([1, 0]);
   });
 
+  // чьё: факт — 6 344 отказа за неделю (22 дек. 2026): просьба уходила и сессиям, чей харнес перечитывания не умеет
+  it("чужие правки кусочков при живых сессиях трёх харнесов — перечитать просят одну сессию Claude Code, отказов нет", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    mkdirSync(join(home, "profiles", "team__kit", "base"), { recursive: true });
+    mkdirSync(join(home, "profiles", "team__kit", ".git"));
+    writeFileSync(join(home, "profiles", "team__kit", "base", "CLAUDE.md"), "основа");
+    // поддельный git: чужой коммит ложится в ветку, голова клона меняется на следующем сведении
+    let head = "a", branch = "a";
+    const git = async (args: string[]) => {
+      if (args.includes("pull")) head = branch;
+      return { code: 0, out: args.includes("rev-parse") ? head : "" };
+    };
+    st = await stand({ home, modules: [model(), profiles({ git })] });
+    const KEYS = { "claude/a@example.com": ["claude", "claude-opus-4-8"], "chatgpt/c@example.com": ["chatgpt", "gpt-5.5"], "gemini/g@example.com": ["gemini", "gemini-4-neon-high"] };
+    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
+    st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
+    st.services.handlers["keys.list"] = () => ({ keys: Object.entries(KEYS).map(([name, [protocol]]) => ({ name, protocol, at: 1, tail: "tail" })) });
+    st.services.handlers["keys.models"] = (f: any) => ({ models: Object.values(KEYS).filter(([key]) => key === f.name).map(([, id]) => ({ id, window: 200_000 })) });
+    for (const [key, id] of Object.values(KEYS)) {
+      expect(await st.request("session.open", { to: "@laptop", spec: { name: key!, cwd: st.dir, key, model: id, pieces: ["team/kit/base"] } })).toMatchObject({ ok: true });
+      await until(() => st!.kernel.sessions.get(`${key}@laptop`)?.state === "idle", `${key} поднята`);
+    }
+    expect([...st.kernel.sessions.values()].map((s) => s.harness).sort()).toEqual(["agy", "claude", "codex"]);
+    let reloads = 0;
+    (st.sdk.last("claude@laptop") as any).reloadPlugins = async () => (reloads++, {});
+    await st.request("profile.sync", { to: "@laptop" });
+    branch = "b";
+    await st.request("profile.sync", { to: "@laptop" });
+    await until(() => reloads === 1, "Claude Code перечитал");
+    expect(st.journal().filter((l) => l.msg === "reload")).toEqual([]);
+  });
 });

@@ -4,14 +4,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { dev, readEnv } from "../dev.mjs";
 
-import { dev, fleetEnv, readEnv } from "../dev.mjs";
-export { dev, fleetEnv };
 const tg = createRequire(path.join(dev, "tg", "package.json"));
 export const { TelegramClient, Api } = tg("telegram");
 const { StringSession } = tg("telegram/sessions");
-
-const app = readEnv(path.join(dev, "telegram.env"));
+const env = readEnv(path.join(dev, "telegram.env"));
+/** Ключи приложения Telegram. */
+export const app = { apiId: Number(env.TELEGRAM_API_ID), apiHash: env.TELEGRAM_API_HASH };
 
 const NOTES = path.join(dev, "v2-telegram.env");
 /** Настройки проверки: токен бота, имя бота, группа. */
@@ -21,11 +21,18 @@ export function note(key, value) {
   fs.writeFileSync(NOTES, "# Проверки Telegram на тестовом флоте v2 (вне репо)\n" + Object.entries(all).map(([k, v]) => `${k}=${v}`).join("\n") + "\n", { mode: 0o600 });
 }
 
-/** Клиент тестового аккаунта 1 или 2. */
-export async function account(n) {
-  const c = new TelegramClient(new StringSession(fs.readFileSync(path.join(dev, `v2-tg-${n}.session`), "utf8").trim()), Number(app.TELEGRAM_API_ID), app.TELEGRAM_API_HASH, { connectionRetries: 3 });
+/** Файл входа тестового аккаунта 1 или 2. */
+export const sessionFile = (n) => path.join(dev, `v2-tg-${n}.session`);
+/** Соединённый клиент: session — сохранённый вход; пусто — входа ещё нет. */
+export async function connected(session = "") {
+  const c = new TelegramClient(new StringSession(session), app.apiId, app.apiHash, { connectionRetries: 3 });
   c.setLogLevel("none");
   await c.connect();
+  return c;
+}
+/** Клиент тестового аккаунта 1 или 2. */
+export async function account(n) {
+  const c = await connected(fs.readFileSync(sessionFile(n), "utf8").trim());
   if (!(await c.checkAuthorization())) throw new Error(`аккаунт ${n}: сессия не принята — нужен вход заново (tools/telegram/login-qr.mjs)`);
   return c;
 }

@@ -68,12 +68,15 @@ export function coreModule(k: Kernel): CoreModule {
     return (sessions.find((x) => x.callsign === parent) as SessionRow | undefined)?.spec;
   }
 
+  /** Документ, который берут копия и ведомый: без имени, пары, родителя и заголовка — они остаются у источника — и без отметки «с человеком»:
+   *  новой сессии человек ещё не писал. */
+  const copied = ({ name: _name, wing: _wing, parent: _parent, title: _title, human: _human, ...same }: Spec) => same;
+
   /** Открыть ведомого: та же папка и набор, что у ведущего; задачи ему даёт ведущий. */
   async function openWing(lead: Session, ctx: Ctx): Promise<string> {
     if (lead.rec.spec.wing) throw new Refusal("has_wing", `у ${lead.callsign} уже есть ведомый ${lead.rec.spec.wing}`);
     if ([...k.sessions.values()].some((x) => x.rec.spec.wing === lead.callsign)) throw new Refusal("pair_inside", `${lead.callsign} сам ведомый: пара в паре не открывается`);
-    const { name: _name, wing: _wing, parent: _parent, title: _title, ...same } = lead.rec.spec;
-    const wing = await k.open({ ...same, name: wingName(lead.callsign), parent: lead.callsign }, { by: ctx.from });
+    const wing = await k.open({ ...copied(lead.rec.spec), name: wingName(lead.callsign), parent: lead.callsign }, { by: ctx.from });
     lead.edit(() => (lead.rec.spec = { ...lead.rec.spec, wing: wing.callsign }));
     wing.sync();
     ledger("session.opened", wing.callsign, `${wing.callsign} открыта ведомым ${lead.callsign}`);
@@ -91,14 +94,6 @@ export function coreModule(k: Kernel): CoreModule {
       const { wing: _wing, ...rest } = lead.rec.spec;
       lead.rec.spec = rest;
     });
-  }
-
-  /** Контекст разговора входит в окно модели нового харнеса: окно называет хозяин пары в запуске сессии. Новый документ идёт сборке запуска
-   *  аргументом: запись и строка сессии, пока идёт проверка, несут прежний. */
-  async function fits(s: Session, spec: Spec, context: number): Promise<void> {
-    const { launch, conflicts } = await k.parts(s, spec);
-    if (conflicts.length) throw new Refusal("open_failed", conflicts.join("; "));
-    if (launch.window && context > launch.window) throw new Refusal("too_long", `${s.callsign}: разговор — ${Math.round(context / 1000)} К токенов, окно модели ${spec.model} — ${Math.round(launch.window / 1000)} К: сожмите разговор или выберите модель с окном больше`);
   }
 
   /** Запросы, которые правят одну сессию (документ, откат), идут по одному: следующий начинается, когда прежний ответил. */
@@ -151,8 +146,7 @@ export function coreModule(k: Kernel): CoreModule {
       // прошлое вложением читается из истории флота: место берётся до чтения, история режется по нему же
       const taken = ask.upto ?? last();
       const { text } = await k.past(src.rec.talk, taken);
-      const { name, wing: _wing, parent: _parent, title: _title, ...same } = src.rec.spec;
-      const other = await k.open({ ...same, ...spec, name: spec.name ?? name }, {
+      const other = await k.open({ ...copied(src.rec.spec), ...spec, name: spec.name ?? src.rec.spec.name }, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}), ...(text ? { history: text } : {}),
         opened: { way: "history", was: src.harness, ...(src.rec.talk ? { from: src.rec.talk } : {}), ...(taken !== undefined ? { upto: taken } : {}) },
       });
@@ -166,9 +160,7 @@ export function coreModule(k: Kernel): CoreModule {
       const since = src.rec.turn?.since, begun = ask.upto === undefined && since !== undefined && src.rec.talk ? k.talk.at(src.rec.talk, since) : undefined;
       const cut = ask.upto ?? (begun?.kind === "in" && begun.id ? since! - 1 : undefined);
       const upto = cut === undefined ? undefined : await keptUpto(src, cut);
-      // документ копии — документ источника с названными отличиями; пара и родитель остаются у источника
-      const { name, wing: _wing, parent: _parent, title: _title, ...same } = src.rec.spec;
-      const copy = await k.open({ ...same, ...spec, name: spec.name ?? name }, {
+      const copy = await k.open({ ...copied(src.rec.spec), ...spec, name: spec.name ?? src.rec.spec.name }, {
         by: ctx.from, title: o.title, mkdir: o.mkdir, number: o.number ?? !spec.name, ...(o.parent ? { parent: o.parent } : {}),
         memory: { id: src.rec.sessionId, copy: true, ...(upto ? { upto } : {}) },
         // источник свободен — память берётся вся: её копирует запуск процесса, и место читается перед самым запуском
@@ -194,26 +186,26 @@ export function coreModule(k: Kernel): CoreModule {
     if (dropParent && [...k.sessions.values()].some((x) => x.rec.spec.wing === to)) throw new Refusal("pair_inside", `${to} — ведомый: пару снимает ведущий, patch { wing: null }`);
     const patch = Object.fromEntries(Object.entries(given).filter(([, v]) => v !== null)) as SpecPatch;
     const keys = [...Object.keys(patch).filter((key) => (patch as Record<string, unknown>)[key] !== undefined), ...dropped];
-    await k.checkSpec(patch, s, dropped);
+    const { window } = await k.checkSpec(patch, s, dropped);
     const cwd = patch.cwd === undefined ? s.rec.cwd : k.folder(patch.cwd);
     // провайдер другого харнеса — перевод разговора: прежний харнес снимается, новый начинает свой разговор с историей вложением.
-    // Перевод ждёт конца хода: до него документ прежний — вызовы идущего хода идут прежнему провайдеру. Ожидание — отложенная операция
+    // Перевод ждёт конца хода и фоновых работ, как перезапуск: до него документ прежний — вызовы идут прежнему провайдеру. Ожидание — отложенная операция
     // в записи сессии: она переживает подмену Host и сработает, когда сессия освободится
     // харнес — тот, что ведёт сессию сейчас: у живого процесса прежней сборки он не тот, что называет ключ документа
     const moving = patch.key !== undefined && patch.key !== s.rec.spec.key && k.engine({ ...s.rec.spec, ...patch }).harness !== s.harness;
-    if (moving && midTurn(s)) {
+    if (moving && !s.free) {
       s.later({ op: "move", by: ctx.from, patch: given, ...(pair ? { pair } : {}), keys, ...(ctx.trace ? { trace: ctx.trace } : {}) });
       return { now: [], later: keys };
     }
-    const before = { spec: s.rec.spec, cwd: s.rec.cwd, sessionId: s.rec.sessionId, fork: s.rec.fork, upto: s.rec.upto };
+    const before = { spec: s.rec.spec, cwd: s.rec.cwd, sessionId: s.rec.sessionId, fork: s.rec.fork, upto: s.rec.upto, old: s.rec.old };
     // снятые ключи уходят из документа; без родителя итоги ходов и вести ему больше не идут: их шлют по этому ключу. Ведомый уходит ниже,
     // вместе со своей сессией — после согласия хозяев ключей
     const next = Object.fromEntries(Object.entries({ ...before.spec, ...patch }).filter(([key]) => key === "wing" || !dropped.includes(key))) as Spec;
-    // историю и окно новой модели запрос берёт вне очереди сессии: документ идёт проверке аргументом
+    // историю запрос берёт вне очереди сессии; разговор больше окна новой модели — отказ до всякой записи: окно назвала проверка документа
     const moved = moving ? { was: s.harness, ...(await k.past(s.rec.talk)) } : undefined;
     /** номер вложения с историей: перевод не состоялся — оно снимается */
     const history = randomUUID();
-    if (moved) await fits(s, next, moved.context);
+    if (moved && window && moved.context > window) throw new Refusal("too_long", `${to}: разговор — ${Math.round(moved.context / 1000)} К токенов, окно модели ${next.model} — ${Math.round(window / 1000)} К: сожмите разговор или выберите модель с окном больше`);
     const alive = live(view);
     // процесс поднимается: что он успел взять из документа, неизвестно — правка вступит в силу после хода, если набор запуска не совпадёт
     const rising = s.state === "starting";
@@ -225,10 +217,8 @@ export function coreModule(k: Kernel): CoreModule {
     // процесс снимается. Прежний харнес на новом документе не поднимется, новый на старом разговоре — тоже
     const launched = moved
       ? quiet(s.renew(ctx.from, () => {
+          s.turnTo(randomUUID());
           put();
-          s.rec.sessionId = randomUUID();
-          s.rec.fork = undefined;
-          s.rec.upto = undefined;
           if (moved.text) s.remember(moved.text, history);
         }, "spawn"))
       : undefined;
@@ -318,7 +308,11 @@ export function coreModule(k: Kernel): CoreModule {
       });
       const text = humanText(cut.text);
       const { gone, kept } = cut;
-      const back = (dryRun: boolean) => step<Restored>("restoreFiles", s.act("restoreFiles", [upto, dryRun]));
+      // харнес, который файлов не возвращает вовсе, отвечает тем же, что и сообщение без снимка: причина — о файлах, разговор откатывается
+      const back = (dryRun: boolean) => step<Restored>("restoreFiles", s.act("restoreFiles", [upto, dryRun]).catch((e: unknown) => {
+        if (e instanceof Refusal && e.word === "not_supported") return { no: e.why };
+        throw e;
+      }));
       const noFiles = (r: Restored) => ("no" in r ? new Refusal("no_checkpoint", `session.rewind ${to}: файлы к этому сообщению не вернуть — ${r.no}`) : undefined);
       // показ не отказывает из-за файлов: разговор откатить можно и без них — причина уходит в ответ
       const probe = upto && files ? await back(true) : undefined;

@@ -29,7 +29,7 @@ type Stage = "turn" | "close" | "kill";
  *  seen — состояние от харнеса, пришедшее до готовности; closing — процесс снимаем мы, ступень; print — отпечаток набора этого запуска;
  *  dead — запуск списан без выхода процесса: держатель, взятый после этого, сразу снимается;
  *  handed — номера сообщений, которые движок этого запуска взял из очереди ввода: второй раз ему они не отдаются. */
-type Run = { n: number; kind: Launch; wire: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; opened: Promise<void>; open(): void; ready: boolean; closing?: Stage; seen?: SessionState; /** процесс подхвачен с идущим ходом */ joined?: boolean; print: string; dead?: boolean; /** поток шагов сломался: процесс снят Host */ broken?: boolean };
+type Run = { n: number; kind: Launch; wire: Wire; held?: Hold; handed: Set<string>; read?: Promise<void>; opened: Promise<void>; open(): void; ready: boolean; closing?: Stage; seen?: SessionState; /** процесс подхвачен с идущим ходом */ joined?: boolean; print: string; dead?: boolean; /** процесс снят Host без просьбы: не ответил на начало, движок отказал, поток шагов сломался */ dropped?: boolean };
 /** Запуск сессии, собранный из вкладов модулей: общее для харнесов и вклады в форме опций Claude Code. print — отпечаток набора:
  *  вклады модулей, которые процессу на ходу не сменить (окружение, серверы инструментов, плагины, настройки, прокси). */
 export type Parts = { launch: Launching; options: Record<string, unknown>; conflicts: string[]; print: string };
@@ -194,14 +194,6 @@ export class Session {
     this.keep = k.disk.section<Kept>(KEEP, rec.serial);
     this.waiting = new Map(k.disk.inputs(rec.serial));
     this.said = new Set(this.waiting.keys());
-    // перезапуск без просившего в записи поставила прежняя сборка сама — сверкой набора запуска или правкой настроек. Просьбой он не
-    // был: процесс остаётся, ключи правки ждут нового процесса. Это чтение памяти прежней сборки о живом процессе, а не просьба
-    if (rec.after?.op === "restart" && !rec.after.by) {
-      const keys = [...new Set([...(rec.waits ?? []), ...(rec.after.keys ?? [])])];
-      rec.waits = keys.length ? keys : undefined;
-      rec.after = undefined;
-      k.log.info("restart_dropped", { callsign: rec.callsign, why: "перезапуск без просившего поставила прежняя сборка: процесс остаётся, правки ждут нового процесса", ...(keys.length ? { keys } : {}) });
-    }
     // операция «после хода» пережила подмену Host: её предел считается от времени постановки
     if (rec.after) this.arm("after", rec.after.at + AFTER_MS - k.clock.now(), { t: "late", n: 0, what: "after" });
   }
@@ -257,13 +249,16 @@ export class Session {
         },
         get info() {
           const { sessionId, cwd, by, since, last, turn } = self.rec;
-          return { sessionId, cwd, by, since, last, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, answered: self.answered, ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
+          return { sessionId, old: (self.rec.old ?? []).map((o) => o.id), cwd, by, since, last, ...(self.past ? { past: self.past } : {}), ...(self.rec.talk ? { talk: self.rec.talk } : {}), seq: self.rec.seq ?? 0, queue: [...self.waiting].filter(([id, w]) => self.ours(id, w) && !w.opts?.attach).length, tasks: self.tasks.length, launch: self.launched, answered: self.answered, ...(turn ? { turn } : {}), ...(self.rec.error ? { error: self.rec.error } : {}), ...(self.rec.after?.op === "remove" && self.rec.after.by === self.callsign ? { leaving: true as const } : {}) };
         },
         input: (c, o) => self.input(c, o),
         sdk: (name, ...args) => self.call(name, args),
         compact: async () => void (await self.act("compact", [])),
         stop: () => quiet(self.stop()),
-        start: () => quiet(self.start(m.name)),
+        start: (memory) => {
+          if (memory && memory !== self.rec.sessionId) self.edit(() => self.turnTo(memory));
+          return quiet(self.start(m.name));
+        },
         store: <T>() => self.k.disk.section<T>(m.name, self.rec.serial),
         sync: () => self.sync(),
         retitle: (title) => {
@@ -408,7 +403,13 @@ export class Session {
         return this.raise(ev.kind ?? "resume", ev.parts);
       }
       if (ev.t === "stop") rec.stopped = true;
-      else rec.remove = ev.by;
+      else {
+        rec.remove = ev.by;
+        // сессию убирают: ждавшие перевод или перезапуск исполнять не на ком
+        rec.after = undefined;
+        this.disarm("after");
+        this.disarm("calm");
+      }
       this.save();
       if (run) return run.closing ? this.setState("stopping") : this.lower(run, "stopping");
       // запуск ещё собирал части: отменён
@@ -445,7 +446,7 @@ export class Session {
       const was = this.rec.after;
       const op = ev.op;
       // процесс уже снимается или запуск собирается: новый процесс возьмёт новую запись сам — второй перезапуск не нужен
-      if (op.op === "restart" && !was && (this.run ? this.run.closing : this.building)) {
+      if (op.op === "restart" && !was && (this.run ? this.run.closing || this.run.dropped : this.building)) {
         // причина запуска прежняя: процесса ещё не было, он поднимается по той же просьбе
         if (!this.run) this.raise("resume");
         return;
@@ -528,7 +529,7 @@ export class Session {
           // поток сломался раньше процесса: чистый перезапуск через выход; причина — в журнал, иначе виден только выход
           if (!run.closing) {
             k.log.warn("steps_failed", { callsign: this.callsign, why: (e as Error)?.message ?? String(e), stack: (e as Error)?.stack });
-            run.broken = true;
+            run.dropped = true;
             run.held?.destroy();
           }
         }
@@ -555,8 +556,8 @@ export class Session {
 
     ready: () => {
       const run = this.run!;
-      // остановка успела раньше готовности: процесс уже снимается
-      if (run.closing || run.ready) return;
+      // остановка или предел готовности успели раньше: процесс уже снимается
+      if (run.closing || run.ready || run.dropped) return;
       const { rec, k } = this;
       this.disarm("ready");
       this.disarm("stage");
@@ -622,7 +623,7 @@ export class Session {
       const run = this.run!;
       this.left(run);
       if (this.k.shutting) return;
-      if (!run.closing) return this.crashed(ev.x, run.ready, !!run.broken);
+      if (!run.closing) return this.crashed(ev.x, run.ready, run.dropped);
       // Способ запуска задан при переходе в starting: перевод начинает новый разговор, откат продолжает прежний.
       if (this.want === "run") return this.raise(this.launched!);
       // держатель назвал процессы, оставшиеся в группе ОС. После «убей» группа снята целиком действием системы: остались — сессия не
@@ -696,8 +697,7 @@ export class Session {
     // запуск вытеснен, пока читалась история: перевод делает тот, кто вытеснил
     if (this.building !== n) return kind;
     if (!past.text) return "spawn";
-    this.rec.sessionId = randomUUID();
-    this.rec.upto = undefined;
+    this.turnTo(randomUUID());
     this.remember(past.text);
     // разговор флота тот же: в нём отметка «открыт историей»
     this.record({ kind: "mark", what: "open", way: "history", harness: this.harness, ...(past.harness && past.harness !== this.harness ? { was: past.harness } : {}), by: this.cause.by ?? this.callsign });
@@ -775,6 +775,7 @@ export class Session {
 
   /** «Убей» держателю; его выход — событие. Держателя ещё нет — запуск списан: выхода ждать не от кого. */
   private kill(run: Run): void {
+    if (!run.closing) run.dropped = true;
     if (run.held) {
       run.held.destroy();
       return this.arm("stage", STEP_MS, { t: "late", n: run.n, what: "kill" });
@@ -808,7 +809,7 @@ export class Session {
   }
 
   /** Процесс вышел не по нашему снятию — или не поднялся. */
-  private crashed(x: Exit, ready: boolean, broken = false): void {
+  private crashed(x: Exit, ready: boolean, dropped = false): void {
     const { k, callsign } = this;
     if (!ready) this.rising?.fail(new Error(`${callsign}: процесс вышел до initialize — ${words(x)}`));
     // запуск на обрезанном откатом разговоре не состоялся: записи — прежняя обрезка, сессия остаётся со своим разговором
@@ -836,8 +837,8 @@ export class Session {
       return this.fail(why);
     }
     k.meter.count("session.resume");
-    // держатель отказал новому Host (слово отказа) или поток шагов сломался — процесс снял Host; иначе он вышел сам
-    this.cause = { why: x.word || broken ? "dropped" : "died" };
+    // держатель отказал новому Host (слово отказа) или процесс снял Host; иначе он вышел сам
+    this.cause = { why: x.word || dropped ? "dropped" : "died" };
     this.raise("resume");
   }
 
@@ -854,10 +855,15 @@ export class Session {
 
   // ───────────────────────── «после хода» ─────────────────────────
 
+  /** Процесс можно снять, ничего не оборвав: ход кончен, фоновых работ нет и модель ответила на их итог — или процесса уже нет. */
+  get free(): boolean {
+    return (this.state === "idle" && !this.tasks.length && !this.timers.has("told")) || this.state === "stopped" || this.state === "failed";
+  }
+
   /** Сессия не занята — отложенная операция срабатывает: на конце хода, при подключении к уже свободному процессу, на остановке и сбое. */
   private due(): void {
     const a = this.rec.after;
-    if (a && ((this.state === "idle" && !this.tasks.length && !this.timers.has("told")) || this.state === "stopped" || this.state === "failed")) this.fire(a);
+    if (a && this.free) this.fire(a);
   }
 
   private fire(a: After): void {
@@ -1139,15 +1145,20 @@ export class Session {
     run.held?.ack(x.seq);
   }
 
+  /** Сессия ведёт другой разговор харнеса. Прежний остаётся на диске до её удаления. Источник копии и место обрезки к новому не относятся:
+   *  запуск до первого хода начнёт его пустым, а не копией снова. */
+  turnTo(id: string): void {
+    this.rec.old = [...(this.rec.old ?? []).filter((o) => o.id !== id), { id: this.rec.sessionId, key: this.rec.spec.key }];
+    this.rec.sessionId = id;
+    this.rec.fork = undefined;
+    this.rec.upto = undefined;
+  }
+
   private apply(run: Run, step: Step): void {
     if (step.conversation && step.conversation !== this.rec.sessionId) {
-      this.rec.sessionId = step.conversation;
-      this.rec.upto = undefined;
-      // харнес ведёт другой свой разговор: источник копии к нему не относится — запуск до первого хода начнёт его пустым, а не копией снова
-      this.rec.fork = undefined;
+      this.turnTo(step.conversation);
       // очистка: харнес начал свой разговор заново — разговор флота тот же, в нём отметка
       if (step.cleared && run.ready) this.record({ kind: "mark", what: "clear" });
-      // прежний разговор харнеса остаётся на диске: записи разговоров не удаляются
       this.save();
     }
     // после отката разговор пошёл дальше: новая ветка — последняя, обрезать при запуске больше нечего
@@ -1167,7 +1178,6 @@ export class Session {
       this.disarm("told");
       this.disarm("calm");
     }
-    if (step.ended) this.post({ t: "ended", n: run.n });
     // ход взял сообщения: входящее встаёт записью перед ответом на него
     for (const id of step.taken ?? []) {
       const w = this.waiting.get(id);
@@ -1188,6 +1198,8 @@ export class Session {
     for (const { level, msg, ...fields } of step.lines) this.k.log[level](msg, { callsign: this.callsign, ...fields });
     for (const r of step.records) this.record(r);
     for (const l of step.live) this.tell(l);
+    // после записей: запись конца хода принадлежит ему, и модули видят её, пока ход ещё назван
+    if (step.ended) this.post({ t: "ended", n: run.n });
     if (step.state) this.post({ t: "state", n: run.n, state: step.state });
   }
 
@@ -1202,17 +1214,16 @@ export class Session {
   /** Запуск: желаемое — «работает». Отказ — процесс вышел до готовности; сессия при этом ведёт свой сбой сама. Сессия уже работает
    *  или поднимается — запрос ничего не ждёт. */
   async start(by?: string): Promise<void> {
-    const was = this.launches;
+    const was = this.launches, failed = this.state === "failed";
     this.post({ t: "start", cause: { why: "asked", ...(by ? { by } : {}) } });
-    // процесс снимался по остановке: запуск начнётся после его выхода
-    await this.when(() => !this.run?.closing, MOVE_MS);
-    if (this.launches > was) await this.rising!.done;
+    await this.risen(was, failed);
   }
 
   /** Остановка: желаемое — «остановлена»; идущий запуск отменяется, ход прерывается, процесс снимается ступенями. */
   async stop(): Promise<void> {
     this.post({ t: "stop" });
     if (!(await this.when(() => !this.rec.stopped || (!this.run && !this.building), MOVE_MS))) throw new Error(`${this.callsign}: процесс не снят за ${MOVE_MS / 1000} с`);
+    this.sound();
     await this.gone;
   }
 
@@ -1265,10 +1276,21 @@ export class Session {
   /** Снять процесс и поднять на записи после правки patch; запись ложится одной строкой, и только потом процесс снимается. Отказ — новый
    *  процесс вышел до готовности. Остановленной сессии правится только запись. */
   async renew(by: string, patch?: () => void, kind: Renewal = "resume"): Promise<void> {
-    const was = this.launches;
+    const was = this.launches, failed = this.state === "failed";
     await this.ask({ t: "renew", cause: { why: "asked", by }, kind, ...(patch ? { patch } : {}) });
-    await this.when(() => !this.run?.closing, MOVE_MS);
+    await this.risen(was, failed);
+  }
+
+  /** Процесс снимается, по просьбе или самим Host, — ждём готовности нового; не вышел и после «убей» — отказ с причиной: нового не будет. */
+  private async risen(was: number, failed: boolean): Promise<void> {
+    await this.when(() => !this.run?.closing && !this.run?.dropped, MOVE_MS);
     if (this.launches > was) await this.rising!.done;
+    else if (!failed) this.sound();
+  }
+
+  /** Снятие кончилось сбоем: просивший получает его причину, а не «готово». */
+  private sound(): void {
+    if (this.state === "failed") throw new Error(`${this.callsign}: ${this.rec.error}`);
   }
 
   /** Ввод процессу придержан или отпущен: откат прерывает ход и возвращает файлы живым процессом. */

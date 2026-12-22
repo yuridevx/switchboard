@@ -1,6 +1,6 @@
 // «Флот → Выпуски»: два вида — «По машинам» (что где стоит, выбор галочками и закрепление пачкой, перезапуск Host) и «Сборки»
 // (назначить или откатить флот, закрепить машину); ход раскатки по машинам.
-import { buildsDeploy, buildsList, keeperState, partOf, partRestart, type BuildFile, type MachineRow, type OutputOf } from "@sb/protocol";
+import { buildsDeploy, buildsList, keeperState, partRestart, type BuildFile, type MachineRow } from "@sb/protocol";
 import { Badge, Button, Checkbox, Group, Menu, SegmentedControl, Stack, Table, Text, TextInput } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
@@ -9,28 +9,9 @@ import { useNavigate } from "react-router";
 import { act, api } from "../../api.ts";
 import { confirmDanger, Failed, useCall } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
+import { dueOf, filesOf, type Keeper, rollState, type RollState } from "../../lib/roll.ts";
 import { day, hhmm, nMachines } from "../../lib/time.ts";
 import { useFleet } from "../../store/fleet.ts";
-
-type Keeper = OutputOf<typeof keeperState>;
-export type RollState = { lamp: "idle" | "busy" | "failed" | "off"; word: string; done: boolean };
-
-/** Состояние машины в раскатке: по её строке картины и ответу Keeper. files — файлы частей сборки target из каталога.
- *  У машины для скриптов Host нет, в её плане один Keeper: она на сборке, когда отпечаток кода её Keeper — тот, что у файла Keeper этой сборки
- *  (номер сборки Keeper не сверяется: сборка с прежним кодом Keeper называет прежний файл и его номер). */
-export function rollState(m: Pick<MachineRow, "online" | "build" | "kind">, target: number, keeper?: Keeper, files?: BuildFile[]): RollState {
-  if (!m.online) return { lamp: "off", word: "без связи — обновится, когда вернётся", done: false };
-  if (m.kind === "scripts") {
-    const me = keeper?.parts?.find((p) => p.name === "keeper");
-    if (me?.why) return { lamp: "failed", word: `сбой: ${me.why} · стоит Keeper сборки ${me.build}`, done: false };
-    if (me?.print && files?.some((f) => partOf(f) === "keeper" && f.print === me.print)) return { lamp: "idle", word: `на сборке ${target}`, done: true };
-    return { lamp: "busy", word: `Keeper сборки ${keeper?.build ?? "—"}, ждёт план ${target}`, done: false };
-  }
-  if (keeper?.host.state === "failed") return { lamp: "failed", word: `сбой: ${keeper.host.why ?? "Host не запустился"} · Keeper на связи, стоит сборка ${keeper.host.build}`, done: false };
-  if ((keeper?.host.build ?? m.build) === target && keeper?.host.state !== "updating") return { lamp: "idle", word: `на сборке ${target}`, done: true };
-  if (keeper?.host.state === "updating") return { lamp: "busy", word: `обновляется: Keeper ставит ${target}`, done: false };
-  return { lamp: "busy", word: `сборка ${m.build ?? "—"}, ждёт план ${target}`, done: false };
-}
 
 /** Что изменит закрепление пачкой: по каждой выбранной машине — было и станет. build null — снять закрепление, машина вернётся к сборке флота. */
 export function bulkPlan(selected: string[], machines: Array<Pick<MachineRow, "name" | "build" | "online">>, pins: Record<string, number>, stable: number | null, build: number | null) {
@@ -44,7 +25,7 @@ export function bulkPlan(selected: string[], machines: Array<Pick<MachineRow, "n
 /** Опрос Keeper машин на связи: пока кто-то обновляется — раз в три секунды, иначе раз в пятнадцать. */
 function useKeepers(machines: MachineRow[], fast: boolean) {
   const states = useQueries({ queries: machines.map((m) => ({ queryKey: ["keeper.state", { to: ".keeper@" + m.name }], queryFn: () => api.call(keeperState, { to: ".keeper@" + m.name }), enabled: m.online, refetchInterval: fast ? 3000 : 15_000, retry: false })) });
-  return Object.fromEntries(machines.map((m, i) => [m.name, states[i]?.data])) as Record<string, Keeper | undefined>;
+  return Object.fromEntries(machines.map((m, i) => [m.name, states[i]?.data ?? (states[i]?.error ? null : undefined)])) as Record<string, Keeper | null | undefined>;
 }
 
 function Rollout({ build, files, machines, onHide }: { build: number; files?: BuildFile[]; machines: MachineRow[]; onHide: () => void }) {
@@ -79,12 +60,17 @@ export function Releases() {
   /** идущая раскатка: какая сборка назначена и кому */
   const [roll, setRoll] = useState<{ build: number; machines?: string[] } | null>(null);
   const all = Object.values(machines).sort((x, y) => x.name.localeCompare(y.name));
-  const keepers = useKeepers(view === "machines" ? all : [], false);
+  const keepers = useKeepers(all, false);
   if (b.error) return <Failed error={b.error} retry={b.refetch} />;
   const stable = b.data?.stable ?? null;
   const pins = b.data?.pins ?? {};
   const builds = b.data?.builds ?? [];
-  const filesOf = (build: number) => builds.find((x) => x.build === build)?.parts;
+  /** Сборка, на которой машина стоит: назначенная, если она на неё встала, иначе — последняя, чьи части на ней; без связи — сборка её Host. */
+  const standsOn = (m: MachineRow) => {
+    const due = dueOf(b.data, m.name), k = keepers[m.name];
+    if (!m.online || !k) return m.build;
+    return [...(due === null ? [] : [due]), ...builds.map((x) => x.build)].find((n) => filesOf(b.data, n) && rollState(m, n, k, filesOf(b.data, n)).done);
+  };
   const send = async (build: number | null, names?: string[]) => {
     if (names) {
       for (const machine of names) if (!(await act(buildsDeploy, { build, machine }))) break;
@@ -142,7 +128,7 @@ export function Releases() {
         <Text size="xl" fw={700}>Сборка {stable ?? "—"}</Text>
         <SegmentedControl size="xs" value={view} onChange={(v) => setView(v)} data={[{ value: "machines", label: "По машинам" }, { value: "builds", label: "Сборки" }]} aria-label="Вид выпусков" />
       </Group>
-      {roll && <Rollout build={roll.build} files={filesOf(roll.build)} machines={rolling} onHide={() => setRoll(null)} />}
+      {roll && <Rollout build={roll.build} files={filesOf(b.data, roll.build)} machines={rolling} onHide={() => setRoll(null)} />}
       {view === "machines" ? (
         <>
           <Group gap="xs" wrap="wrap">
@@ -167,8 +153,8 @@ export function Releases() {
               <Table.Tbody>
                 {shown.map((m) => {
                   const k = keepers[m.name];
-                  const target = pins[m.name] ?? stable;
-                  const s = target === null ? { lamp: m.online ? "idle" : "off", word: m.online ? "сборка не назначена" : "без связи", done: true } as RollState : rollState(m, target, k, filesOf(target));
+                  const target = dueOf(b.data, m.name);
+                  const s = target === null ? { lamp: m.online ? "idle" : "off", word: m.online ? "сборка не назначена" : "без связи", done: true } as RollState : rollState(m, target, k, filesOf(b.data, target));
                   return (
                     <Table.Tr key={m.name}>
                       <Table.Td>{admin && <Checkbox aria-label={`Выбрать ${m.name}`} checked={picked.includes(m.name)} onChange={(e) => setPicked(e.currentTarget.checked ? [...picked, m.name] : picked.filter((x) => x !== m.name))} />}</Table.Td>
@@ -195,7 +181,7 @@ export function Releases() {
             <Table.Thead><Table.Tr><Table.Th>Сборка</Table.Th><Table.Th>Что в ней</Table.Th><Table.Th>Собрана</Table.Th><Table.Th>Где стоит</Table.Th><Table.Th /></Table.Tr></Table.Thead>
             <Table.Tbody>
               {builds.map((x) => {
-                const on = all.filter((m) => m.build === x.build);
+                const on = all.filter((m) => standsOn(m) === x.build);
                 return (
                   <Table.Tr key={x.build}>
                     <Table.Td data-l="Сборка"><Text fw={x.build === stable ? 700 : 400} span>{x.build}</Text> <Text size="xs" className="mono muted" span>{x.commit}</Text></Table.Td>
