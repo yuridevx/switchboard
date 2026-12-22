@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ok, TALK_FILE } from "@sb/protocol";
 import { DOING_GAP_MS, make as chat, WINDOW_MS } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
+import { make as model } from "../src/modules/model/model.ts";
 import { make as points } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { memoryDir, signal, stand, until, type Stand } from "../stand/index.ts";
@@ -158,46 +159,25 @@ describe("ядро: открытие и документ", () => {
   });
 });
 
-describe("пара", () => {
-  it("pair открывает ведомого <имя>-wing с тем же документом; в строке ведомого — ведущий; вести об открытии ведущей нет; вторая пара и пара в паре — отказ; wing: null снимает ведомого", async () => {
-    st = await stand({ modules: [chat()] });
-    const r = await st.request("session.open", { to: "@laptop", spec: { name: "lead", cwd: st.dir, model: "m1" }, pair: true });
-    expect(r.result).toEqual({ callsign: "lead@laptop", wing: "lead-wing@laptop" });
-    const lead = st.kernel.sessions.get("lead@laptop")!;
-    const wing = st.kernel.sessions.get("lead-wing@laptop")!;
-    expect(lead.rec.spec.wing).toBe("lead-wing@laptop");
-    expect(wing.rec.spec).toMatchObject({ parent: "lead@laptop", model: "m1", cwd: st.dir });
-    expect(st.link.rows("lead-wing@laptop").at(-1)!.row).toMatchObject({ lead: "lead@laptop" });
-    // ведущая открыла ведомого сама и получила его позывной ответом инструмента — весть лишняя
-    await st.settle("lead@laptop");
-    expect(st.proc("lead@laptop").inputs).toEqual([]);
-    expect(await st.request("session.update", { to: "lead@laptop", patch: {}, pair: true })).toMatchObject({ ok: false, error: "has_wing" });
-    expect(await st.request("session.update", { to: "lead-wing@laptop", patch: {}, pair: true })).toMatchObject({ ok: false, error: "pair_inside" });
-    expect((await st.request("session.update", { to: "lead@laptop", patch: { wing: null } })).ok).toBe(true);
-    expect(st.kernel.sessions.has("lead-wing@laptop")).toBe(false);
-    expect(lead.rec.spec.wing).toBeUndefined();
-  });
-
-  // чьё: факт прода 15 нояб. — у сессий прежней системы в документе остался ключ slot, и пара отказывала словом bad_spec
-  it("в документе ведущей остался ключ, которого нет в договоре, — ведомый открыт, в его документе такого ключа нет", async () => {
-    st = await stand({ modules: [chat()], sessions: [{ callsign: "lead@laptop", spec: { name: "lead", cwd: "", model: "m1", slot: "main", remote: true } as never }] });
-    const lead = st.kernel.sessions.get("lead@laptop")!;
-    lead.rec.spec = { ...lead.rec.spec, cwd: st.dir };
-    expect(await st.request("session.update", { to: "lead@laptop", patch: {}, pair: true })).toMatchObject({ ok: true, result: { wing: "lead-wing@laptop" } });
-    expect(st.kernel.sessions.get("lead-wing@laptop")!.rec.spec).toEqual({ name: "lead-wing", cwd: st.dir, model: "m1", parent: "lead@laptop" });
-  });
-
-  it("ведомый остановился со сбоем — ведущий узнаёт", async () => {
-    st = await stand({ modules: [chat()] });
-    await st.request("session.open", { to: "@laptop", spec: { name: "lead", cwd: st.dir }, pair: true });
-    const wing = st.kernel.sessions.get("lead-wing@laptop")!;
-    st.holders.failInitNext = 1;
-    st.proc("lead-wing@laptop").exit(1, "упал");
-    await until(() => st!.holders.procs.get("lead-wing@laptop")?.failInit, "неготовый процесс");
-    st.holders.procs.get("lead-wing@laptop")!.exit(1, "не поднялся");
-    await until(() => wing.state === "failed", "failed");
-    const got = await until(() => st!.proc("lead@laptop").inputs.find((i) => String(i.message.content).includes("со сбоем")), "весть об обрыве");
-    expect(String(got.message.content)).toMatch(/^<fleet from="lead-wing@laptop" kind="news">\nОстановилась со сбоем: /);
+describe("прежняя пара", () => {
+  // чьё: слово владельца 22 дек. — «сесси пары удали»; записи с ключом wing остались на машинах от прежней сборки
+  it("записи бывшей пары открываются обычными сессиями: ведомый — дочь со своим разговором, остановка и удаление ведущей его не трогают; копия ведущей открывается без ключа wing", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), cwd = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-cwd-")));
+    st = await stand({ home, modules: [chat()], sessions: [
+      { callsign: "lead@laptop", spec: { name: "lead", cwd, wing: "lead-wing@laptop" } as never, cwd, talk: "t-lead", seq: 4 },
+      { callsign: "lead-wing@laptop", spec: { name: "lead-wing", cwd, parent: "lead@laptop" }, cwd, talk: "t-wing", seq: 7 },
+    ] });
+    const lead = st.kernel.sessions.get("lead@laptop")!, wing = st.kernel.sessions.get("lead-wing@laptop")!;
+    await until(() => lead.state === "idle" && wing.state === "idle", "обе подняты");
+    expect([wing.rec.talk, wing.rec.spec.parent]).toEqual(["t-wing", "lead@laptop"]);
+    // ключ прежней сборки в записи цел: его читает она же после отката
+    expect(lead.rec.spec).toMatchObject({ wing: "lead-wing@laptop" });
+    expect(await st.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: "lead@laptop" } }, PULT)).toMatchObject({ ok: true });
+    expect(st.kernel.sessions.get("copy@laptop")!.rec.spec).not.toHaveProperty("wing");
+    expect(await st.request("session.stop", { to: "lead@laptop" }, PULT)).toMatchObject({ ok: true });
+    expect([lead.state, wing.state]).toEqual(["stopped", "idle"]);
+    expect(await st.request("session.remove", { to: "lead@laptop" }, PULT)).toMatchObject({ ok: true });
+    expect([st.kernel.sessions.has("lead@laptop"), wing.state, wing.rec.talk]).toEqual([false, "idle", "t-wing"]);
   });
 });
 
@@ -349,7 +329,7 @@ describe("chat: строка и лента", () => {
 });
 
 describe("points", () => {
-  it("с прошлой точки ничего не изменилось — новая не пишется; сбой точки виден в строке и уходит с удачной; ведущий пары не отпускается; проба папки подъёма ничего не открывает", async () => {
+  it("с прошлой точки ничего не изменилось — новая не пишется; сбой точки виден в строке и уходит с удачной; проба папки подъёма ничего не открывает", async () => {
     const store = await server();
     st = await stand({ modules: [points()] });
     const { s } = await st.open("site", { backup: true });
@@ -377,9 +357,6 @@ describe("points", () => {
     st.services.handlers["points.put"] = good;
     expect((await st.request("points.save", { to: CS })).result).toMatchObject({ point: expect.stringMatching(/^p/) });
     expect((st.link.rows(CS).at(-1)!.row as any).archiveError).toBeUndefined();
-
-    s.rec.spec = { ...s.rec.spec, wing: "x@laptop" };
-    expect(await st.request("points.save", { to: CS, move: true })).toMatchObject({ ok: false, error: "has_wing" });
 
     // проверка без запуска: ответ — что будет с папкой; сессия не запущена, память харнеса не положена
     // чьё: код — проверка папки без запуска у открытия из точки (points.ts, dry)
@@ -479,4 +456,35 @@ describe("machine, proxy, profiles", () => {
     expect([reloads("site@laptop"), reloads("far@laptop")]).toEqual([1, 0]);
   });
 
+  // чьё: факт — 6 344 отказа за неделю (22 дек. 2026): просьба уходила и сессиям, чей харнес перечитывания не умеет
+  it("чужие правки кусочков при живых сессиях трёх харнесов — перечитать просят одну сессию Claude Code, отказов нет", async () => {
+    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
+    mkdirSync(join(home, "profiles", "team__kit", "base"), { recursive: true });
+    mkdirSync(join(home, "profiles", "team__kit", ".git"));
+    writeFileSync(join(home, "profiles", "team__kit", "base", "CLAUDE.md"), "основа");
+    // поддельный git: чужой коммит ложится в ветку, голова клона меняется на следующем сведении
+    let head = "a", branch = "a";
+    const git = async (args: string[]) => {
+      if (args.includes("pull")) head = branch;
+      return { code: 0, out: args.includes("rev-parse") ? head : "" };
+    };
+    st = await stand({ home, modules: [model(), profiles({ git })] });
+    const KEYS = { "claude/a@example.com": ["claude", "claude-opus-4-8"], "chatgpt/c@example.com": ["chatgpt", "gpt-5.5"], "gemini/g@example.com": ["gemini", "gemini-4-neon-high"] };
+    st.services.handlers["repos.get"] = () => ({ repos: ["team/kit"] });
+    st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
+    st.services.handlers["keys.list"] = () => ({ keys: Object.entries(KEYS).map(([name, [protocol]]) => ({ name, protocol, at: 1, tail: "tail" })) });
+    st.services.handlers["keys.models"] = (f: any) => ({ models: Object.values(KEYS).filter(([key]) => key === f.name).map(([, id]) => ({ id, window: 200_000 })) });
+    for (const [key, id] of Object.values(KEYS)) {
+      expect(await st.request("session.open", { to: "@laptop", spec: { name: key!, cwd: st.dir, key, model: id, pieces: ["team/kit/base"] } })).toMatchObject({ ok: true });
+      await until(() => st!.kernel.sessions.get(`${key}@laptop`)?.state === "idle", `${key} поднята`);
+    }
+    expect([...st.kernel.sessions.values()].map((s) => s.harness).sort()).toEqual(["agy", "claude", "codex"]);
+    let reloads = 0;
+    (st.sdk.last("claude@laptop") as any).reloadPlugins = async () => (reloads++, {});
+    await st.request("profile.sync", { to: "@laptop" });
+    branch = "b";
+    await st.request("profile.sync", { to: "@laptop" });
+    await until(() => reloads === 1, "Claude Code перечитал");
+    expect(st.journal().filter((l) => l.msg === "reload")).toEqual([]);
+  });
 });

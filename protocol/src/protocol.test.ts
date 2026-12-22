@@ -251,7 +251,7 @@ describe("инструменты: одна таблица для страниц�
     expect(found("glm-5.3")).toEqual(["orca/glm-5.3"]);
     expect(found("qwen")).toEqual([]);
   });
-  it("ведущая управляет ведомым инструментами: откат и действия session.call из закрытого списка; отката файлов отдельным методом и запроса сжатия нет", () => {
+  it("сессия управляет другой инструментами: откат и действия session.call из закрытого списка; отката файлов отдельным методом и запроса сжатия нет", () => {
     const tools = contract.tools().map((d) => d.name);
     expect(tools).toEqual(expect.arrayContaining(["session.rewind", "session.call", "session.open"]));
     expect(contract.request("session.compact")).toBeUndefined();

@@ -338,13 +338,8 @@ describe("мок отвечает в формах Host", () => {
     await api.call(sessionStop, { to: "docs@laptop" });
     await api.call(sessionStart, { to: "docs@laptop" });
     expect(m.state.sessions["docs@laptop"].later).toBeUndefined();
-    const opened = await api.call(sessionOpen, { to: "@laptop", spec: { name: "duo", cwd: "~/projects/duo", key: "claude", model: "claude-fable-5-2" }, pair: true, mkdir: true });
-    expect(opened).toEqual({ callsign: "duo@laptop", wing: "duo-wing@laptop" });
-    expect(m.state.sessions["duo-wing@laptop"]).toMatchObject({ lead: "duo@laptop", by: "duo@laptop" });
-    await api.call(sessionUpdate, { to: "duo@laptop", patch: { wing: null } });
-    expect(m.state.sessions["duo@laptop"].spec.wing).toBeUndefined();
-    // как Host: снятый ведомый убран с машины
-    expect(m.state.sessions["duo-wing@laptop"]).toBeUndefined();
+    const opened = await api.call(sessionOpen, { to: "@laptop", spec: { name: "duo", cwd: "~/projects/duo", key: "claude", model: "claude-fable-5-2" }, mkdir: true });
+    expect(opened).toEqual({ callsign: "duo@laptop" });
     await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "x", cwd: "~/projects/nope", key: "claude", model: "claude-fable-5-2" } })).rejects.toMatchObject({ word: "bad_input" });
     // провайдер и модель обязательны: значения «по умолчанию» нет
     await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "y", cwd: "~/projects/duo" } })).rejects.toMatchObject({ word: "key_required" });

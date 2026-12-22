@@ -148,6 +148,15 @@ describe("значки и тон", () => {
   });
 });
 
+// чьё: находка разбора страницы 22 дек. — смена аккаунта, харнеса и близкий лимит рисовались общим ключом
+it("смена аккаунта и харнеса, близкий лимит: значок свой у каждой строки, которую строит свёртка", () => {
+  const out = (account: string) => ({ kind: "out", harness: "claude", model: "claude-opus-5-5", account, parts: [{ t: "text", text: "Готово" }] });
+  const v = fold(seated([out("claude/anya"), out("claude/yuri"), { kind: "mark", what: "open", harness: "codex", way: "history", was: "claude" }, { t: "note", what: "limit", text: "неделя 95 %" }] as never[], "site@laptop"));
+  render(<MantineProvider><QueryClientProvider client={new QueryClient()}><Rows rows={v.rows} view={v} /></QueryClientProvider></MantineProvider>);
+  const icons = [...document.querySelectorAll("[data-icon]")].map((e) => e.getAttribute("data-icon"));
+  expect(icons).toEqual(["arrow-left-right", "arrow-left-right", "gauge"]);
+});
+
 describe("входящие и размышление", () => {
   it("сообщение сессии — разметкой, со значком; ждёт в очереди — помечено; длинное сворачивается обратно", async () => {
     rows([{ k: "in", key: "1", via: "session", from: "pen@wsl", text: "**готово** " + "я".repeat(1000), at: "12:00", state: "queued" }]);

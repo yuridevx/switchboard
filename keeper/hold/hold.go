@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -211,6 +212,15 @@ func Run(args []string) int {
 	return 0
 }
 
+// env — окружение программы: у части машины — как у держателя; у сессии — без переменных машины (SB_*). Ими живут Host и держатель, а команда
+// сессии, запустившая часть флота для пробы, взяла бы папку и данные живой машины (дев-флот, 22 дек. 2026).
+func (h *holder) env() []string {
+	if h.spec.owner != "host" {
+		return nil
+	}
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "SB_") })
+}
+
 // record — строка журнала держателя: чей процесс он держит — id части машины или serial сессии; kind stop — ошибка, иначе заметка.
 func (h *holder) record(kind, ev string, kv ...any) []byte {
 	level := "info"
@@ -272,7 +282,7 @@ func (h *holder) serve() error {
 	if h.tree, err = NewTree(group, strings.TrimSuffix(wire.WireProcFileLock(h.rec), ".lock"), h.spec.detach); err != nil {
 		return err
 	}
-	pid, wait, err := h.tree.Start(Program{Argv: h.spec.cmd, Dir: h.spec.cwd, Stdin: stdin, Stdout: outW, Stderr: errW})
+	pid, wait, err := h.tree.Start(Program{Argv: h.spec.cmd, Dir: h.spec.cwd, Env: h.env(), Stdin: stdin, Stdout: outW, Stderr: errW})
 	stdin.Close()
 	outW.Close()
 	errW.Close()

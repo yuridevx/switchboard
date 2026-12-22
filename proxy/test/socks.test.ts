@@ -1,8 +1,7 @@
-// Рукопожатие с прокси аккаунта — одно правило договора: им пользуются посредник машины и служба ключей, каждый на своём соединении.
-// чьё: дизайн «Токен и каталоги — через прокси аккаунта», блок «Служба сама соединяется с прокси» — «Рукопожатие с прокси — одно
-// правило на службу и машину»; RFC 1928, RFC 1929
+// Рукопожатие с прокси аккаунта. чьё: RFC 1928, RFC 1929; дизайн «Токен и каталоги — через прокси аккаунта» — в отказе нет ни имени, ни пароля
 import { describe, expect, it } from "vitest";
-import { proxyWord, socksConnect, socksName, type SocksWire } from "../index.ts";
+import { proxyWord } from "@sb/protocol";
+import { socksConnect, socksName, type SocksWire } from "../src/socks.ts";
 
 const PROXY = "socks5://anna:s3cret@proxy.example.com:1080";
 /** Поддельное соединение: что рукопожатие записало и ответы прокси подряд, байтами. */

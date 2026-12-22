@@ -77,7 +77,7 @@ describe("слова отказов", () => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         const p = path.join(dir, e.name);
         if (e.isDirectory()) walk(p);
-        else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name)) for (const m of fs.readFileSync(p, "utf8").matchAll(/(?:Refusal|refuse|refused)\("([a-z_]+)"|fail\([^,()]+, "([a-z_]+)"|shut\([a-z]+, "([a-z_]+)"/g)) found.add(m[1] ?? m[2] ?? m[3]!);
+        else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name)) for (const m of fs.readFileSync(p, "utf8").matchAll(/(?:Refusal|refuse|refused)\("([a-z_]+)"|fail\([^,()]+, "([a-z_]+)"|shut\([a-z]+, "([a-z_]+)"|return \{ word: "([a-z_]+)", why/g)) found.add(m[1] ?? m[2] ?? m[3] ?? m[4]!);
       }
     };
     for (const part of ["host/src", "services/src", "platform/src", "protocol/src"]) walk(path.join(root, part));
@@ -655,8 +655,11 @@ describe("архив", () => {
   it("«пожар»: поднимаются сессии, стоявшие на машине; сбой одной не останавливает остальные", async () => {
     const m = quiet(), api = ask(m);
     const arch = (await api.call(pointsList, { machine: "base2" })).sessions;
-    const list = fireList(arch, ["crawler@base2", "backup@base2"]);
-    expect(list.map((x) => x.callsign)).toEqual(["crawler@base2"]);
+    const { serial } = arch.find((x) => x.callsign === "crawler@base2")!;
+    // чьё: тикет pmx6r0757-w519 — вторая запись той же сессии второй раз её не поднимает; запись чужой с тем же позывным — не её
+    const mine = { ...arch.find((x) => x.serial === serial)!, sid: "прежняя", last: 1 }, other = { ...mine, sid: "чужая", serial: "s-00000000-0000-4000-8000-0000000000ff", last: Date.now() + 1 };
+    const list = fireList([other, mine, ...arch], [{ serial }, { serial: "s-00000000-0000-4000-8000-0000000000fe" }, {}]);
+    expect(list.map((x) => [x.callsign, x.sid === mine.sid || x.sid === other.sid])).toEqual([["crawler@base2", false]]);
     const two = [...list, { ...list[0]!, sid: "нет", callsign: "ghost@base2", talk: "talk-ghost@base2" }];
     const seen: string[][] = [];
     // сессия ушедшей машины — перенос с последней точки архива: реестр точек называет её разговор флота — им её и называют

@@ -16,13 +16,14 @@
 // хода, если модель увела её в фон сроком ожидания вызова. Ухода в фон Codex событием не называет: в фоне команда, которая идёт, когда ход
 // пошёл дальше. Конец — элементом команды с выводом целиком; вывод идущей — только кусками потока; остановка — thread/backgroundTerminals.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { join, relative } from "node:path";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { AGY_HOOK, CODEX, CODEX_ENTRY, CODEX_PROGRAM, CODEX_VERSION, codexStub, Refusal, type Action, type EngineRecord, type Live, type McpState, type OutPart, type Usage } from "@sb/protocol";
 import { hookScript, put } from "./agy.ts";
 import type { HookDoor } from "./door.ts";
 import { readPic } from "./pics.ts";
+import { codexMemory } from "./codex-memory.ts";
 import { cutOf, lastDone, turnsOf } from "./codex-turns.ts";
 import { formed, Unable, type Able, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { connect } from "./rpc.ts";
@@ -166,9 +167,7 @@ const MCP_STATES: Record<string, McpState> = { connected: "connected", failed: "
 type Kept = { v: 1; turn: string | null; runs?: string[]; last?: string; said?: true; head?: string };
 
 export function codexEngine(a: CodexOpts): Engine {
-  const sessions = join(a.dir, "sessions");
-  /** файлы памяти разговора: rollout-…-<номер треда>.jsonl в папке дня */
-  const rollouts = (id: string): string[] => (existsSync(sessions) ? readdirSync(sessions, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith(`${id}.jsonl`)).map((e) => relative(a.dir, join(e.parentPath, e.name)).split("\\").join("/")).sort() : []);
+  const talks = codexMemory(a.dir);
   /** живые процессы Codex этого Host: по номеру треда в событии хука находится точка хода */
   type Hook = (event: Record<string, unknown>) => Promise<unknown>;
   const wires = new Set<{ sid(): string; hook: Hook }>();
@@ -711,17 +710,19 @@ export function codexEngine(a: CodexOpts): Engine {
       return wire;
     },
 
-    has: async (id) => rollouts(id).length > 0,
-    // память разговора Codex — файл его хода (rollout) в папке данных: рабочая папка в раскладку не входит
+    has: async (id) => talks.has(id),
+    // память разговора — в папке данных Codex: рабочая папка в раскладку не входит
     memory: {
-      files: (id) => ({ root: a.dir, files: rollouts(id) }),
-      place: () => a.dir,
+      files: (id) => ({ root: a.dir, files: talks.files(id) }),
+      place: (id, _cwd, files) => ({ root: a.dir, ...talks.place(id, files) }),
       // своей командой Codex: с разговором уходят его субагенты и строки баз; пока на разговор ссылается копия, команда отказывает
       async drop(id) {
         const bin = a.bin();
-        if (!rollouts(id).length) return;
+        if (!talks.has(id)) return [];
         if (!bin) throw new Error("программы codex на машине нет");
+        const under = talks.under(id);
         await promisify(execFile)(bin, ["delete", "--force", id], { cwd: a.dir, env: { ...process.env, CODEX_HOME: a.dir }, timeout: RPC_MS, windowsHide: true });
+        return under;
       },
     },
     ask: () => undefined,

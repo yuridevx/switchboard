@@ -56,7 +56,7 @@ describe("машина для скриптов", () => {
     const k = await keeper(fleet, "mac", mac, [], "darwin");
     expect((await y.next((f) => f.type === "roster.delta")).machines).toMatchObject([{ name: "mac", kind: "scripts", online: true, keeper: true, os: "darwin" }]);
     // обращение к Host мимо входа служб: Host нет — offline; объект машины шлёт весть об уходе Host, строка остаётся «на связи»
-    expect(await api.deliver(fleet, { type: "machine.metrics", id: "m-1", to: "@mac" })).toMatchObject({ ok: false, error: "offline" });
+    expect(await api.deliver(fleet, { type: "machine.journal", id: "m-1", to: "@mac" })).toMatchObject({ ok: false, error: "offline" });
     expect(await k.sync()).toBe("pong");
     expect(await rowOf(fleet, yuri, "mac")).toMatchObject({ online: true, os: "darwin" });
     k.ws.close(1000, "bye");

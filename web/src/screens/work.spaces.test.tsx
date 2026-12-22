@@ -87,21 +87,22 @@ describe("«Работа»: неймспейсы-папки", () => {
     expect(rows().sort()).toEqual(["poe2-arch@server", "poe2-chat-tokens@server", "poe2-critic@server", "poe2-done-check@server", "poe2-fight-ctl@server"]);
   });
 
-  it("свёрнутая папка считает и светит тем же, что раскрытая: ведомый пары и дочерние, свёрнутые в родителя, в счёте", async () => {
+  it("свёрнутая папка считает и светит тем же, что раскрытая: дочерние, свёрнутые в родителя, в счёте", async () => {
     // источник: дизайн, секция «Неймспейсы — папки из слов позывного» — свёрнутая группа: слово, число сессий и лампы тех, кто работает или ждёт
-    // пара в папке duty: ведомый duty-2 работает и своей строкой не стоит
+    // duty-2 — дочь duty: свёрнута в неё и работает
     const ss = useFleet.getState().sessions, lead = ss["poe2-duty@server"]!, wing = ss["poe2-duty-2@server"]!;
-    useFleet.setState({ sessions: { ...ss, [lead.callsign]: { ...lead, spec: { ...lead.spec, wing: wing.callsign } }, [wing.callsign]: { ...wing, lead: lead.callsign, state: "busy" } } });
+    useFleet.setState({ sessions: { ...ss, [wing.callsign]: { ...wing, spec: { ...wing.spec, parent: lead.callsign }, state: "busy" } } });
     work();
     await waitFor(() => expect(folder("duty")).toBeTruthy());
-    expect(rows()).not.toContain("poe2-duty-2@server");
+    fireEvent.click(screen.getByLabelText("Свернуть дочерние: poe2-duty@server"));
+    await waitFor(() => expect(rows()).not.toContain("poe2-duty-2@server"));
     expect(folder("duty").querySelector(".n")!.textContent).toBe("3");
     // в папке cto у строки cto-chat двое дочерних: свёрнутые в неё, они остаются в счёте папки
     expect(folder("cto").querySelector(".n")!.textContent).toBe("4");
     fireEvent.click(screen.getByLabelText("Свернуть дочерние: poe2-cto-chat@server"));
     await waitFor(() => expect(rows()).not.toContain("poe2-chat-chewbacca@server"));
     expect(folder("cto").querySelector(".n")!.textContent).toBe("4");
-    // свёрнутая папка duty светит работающим ведомым
+    // свёрнутая папка duty светит работающей дочерью
     fireEvent.click(folder("duty").querySelector(".grp-name")!);
     await waitFor(() => expect(rows()).not.toContain("poe2-duty@server"));
     expect(folder("duty").querySelector(".n")!.textContent).toBe("3");

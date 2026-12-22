@@ -3,7 +3,7 @@
 // Флот здесь поддельный на уровне api.ts: страница идёт веткой «не мок».
 import { CallError } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -38,12 +38,14 @@ vi.mock("./link.ts", async () => {
 
 import { useFleet } from "../store/fleet.ts";
 import { Gate } from "./Gate.tsx";
+import { useLink } from "./link.ts";
 
 const show = () => render(<MantineProvider><MemoryRouter><Gate><p>экран «Работа»</p></Gate></MemoryRouter></MantineProvider>);
 afterEach(() => {
   cleanup();
   Object.assign(fleet, { invite: "", key: "", accepted: [], opened: 0, accept: async () => {}, whoami: async () => ({}) });
   useFleet.setState({ you: null });
+  useLink.setState({ state: "open", why: undefined });
 });
 
 describe("вход на флот", () => {
@@ -97,5 +99,20 @@ describe("вход на флот", () => {
     fleet.whoami = async () => ({});
     fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
     await waitFor(() => expect(fleet.opened).toBe(1));
+  });
+
+  it("5 · у флота версия новее: до первой картины — экран с кнопкой «Обновить», после неё открытый экран остаётся", async () => {
+    // источник: тикет «Основная страница молчит, когда вышла новая версия» (22 дек.)
+    fleet.key = "home:k1a2b3:secretsecretsecret";
+    show();
+    await waitFor(() => expect(fleet.opened).toBe(1));
+    act(() => useLink.setState({ state: "stopped", why: "proto" }));
+    expect(await screen.findByText("Вышла новая версия")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Обновить" })).toBeTruthy();
+    act(() => useFleet.setState({ you: { addr: "pult~a@b.c", person: "~a@b.c", admin: true } }));
+    expect(screen.getByText("экран «Работа»")).toBeTruthy();
+    // отозванный пропуск экран закрывает и после картины
+    act(() => useLink.setState({ state: "stopped", why: "revoked" }));
+    expect(screen.queryByText("экран «Работа»")).toBeNull();
   });
 });

@@ -8,11 +8,11 @@ import net from "node:net";
 import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { AGY } from "@sb/protocol";
+import { AGY, FETCH_MS, keysValue, proxyFetch } from "@sb/protocol";
 import { fakeServer, signal, T0, until, type Seen } from "../stand/index.ts";
 import { ROUND_MS } from "../src/probe.ts";
 import { send, textOf } from "../src/upstream.ts";
-import { A, ask, asked, B, by, frames, model, rung, S1, session } from "./kit.ts";
+import { A, ask, asked, B, by, frames, live, model, rung, S1, session } from "./kit.ts";
 
 const open: Array<{ close(): void }> = [];
 afterEach(() => {
@@ -201,5 +201,69 @@ describe("статический прокси аккаунта", () => {
     expect([p.asked, q.req.url, by(q)]).toEqual([[hop(s)], "/v1internal:retrieveUserQuotaSummary", G]);
     expect(asked(s, "keys.limits")[0]!.input).toMatchObject({ name: G, limits: [{ name: "gemini-weekly", used: 0.25 }] });
     expect(s.provider.seen).toHaveLength(0);
+  });
+});
+
+// чьё: слово владельца 22 дек. — вход аккаунта с прокси обновляет машина флота; дизайн «Токен и каталоги — через прокси аккаунта», секция
+// «Через прокси ходит машина по просьбе службы; обхода нет»
+describe("просьба службы ключей сходить к провайдеру через прокси аккаунта", () => {
+  const LONG = "refresh_token=long-secret";
+  const to = (s: { provider: { base: string } }, proxy: string, path = "/oauth/token") => ({ url: s.provider.base + path, method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: LONG, proxy });
+
+  it("запрос уходит через прокси как просили; ответ провайдера с любым статусом — итог просьбы; напрямую — 0; долгого токена и пароля прокси в журнале нет", async () => {
+    const { s, host } = await live();
+    const p = await proxy();
+    const got = host.call(proxyFetch, to(s, p.url));
+    const q = await via(p);
+    q.res.writeHead(400, { "content-type": "application/json" }).end('{"error":"invalid_grant"}');
+    expect(await got).toEqual({ status: 400, body: '{"error":"invalid_grant"}' });
+    expect([q.req.method, q.req.url, q.req.headers["content-type"], q.body, p.asked]).toEqual(["POST", "/oauth/token", "application/x-www-form-urlencoded", LONG, [hop(s)]]);
+    expect(s.provider.seen).toHaveLength(0);
+    expect(JSON.stringify(s.journal)).not.toMatch(/long-secret|user:pass/);
+  });
+
+  it("прокси не отвечает, провайдер молчит, адрес без защиты не на этом компьютере — отказ словами с адресом прокси без имени и пароля; напрямую — 0", async () => {
+    const { s, host } = await live();
+    const p = await proxy();
+    const no = (i: ReturnType<typeof to>) => host.call(proxyFetch, i).then(() => "ответ", (e: Error) => e.message);
+    const silent = no(to(s, p.url));
+    await via(p);
+    s.clock.advance(FETCH_MS);
+    expect(await silent).toBe(`upstream: через прокси ${p.host}: провайдер ${new URL(s.provider.base).host} не ответил за 8 с`);
+    expect(await no({ ...to(s, p.url), url: "http://provider.example.com/token" })).toBe(`bad_input: через прокси ${p.host}: адрес провайдера provider.example.com — без защиты: запрос не отправлен`);
+    p.close();
+    const dead = await no(to(s, p.url));
+    expect(dead).toMatch(new RegExp(`^upstream: через прокси ${p.host}: .*ECONNREFUSED`));
+    expect(dead).not.toMatch(/user:pass|long-secret/);
+    expect(s.provider.seen).toHaveLength(0);
+  });
+
+  // чьё: слепой архитектор 22 дек. — посредник ждёт у службы значение ключа, служба за ним просит того же посредника
+  it("круг не запирается: вызов модели ждёт значение ключа, служба тем временем просит этот же посредник сходить за ним — вызов доходит", async () => {
+    const { s, host, secret } = await model([rung(A)]);
+    const p = await proxy();
+    s.fleet.hold.add(keysValue.name);
+    const res = ask(s, secret);
+    const wanted = await until(() => asked(s, keysValue.name)[0], "посредник спросил значение ключа");
+    const got = host.call(proxyFetch, to(s, p.url));
+    (await via(p)).res.writeHead(200, { "content-type": "application/json" }).end('{"access_token":"new"}');
+    expect(await got).toEqual({ status: 200, body: '{"access_token":"new"}' });
+    wanted.reply();
+    const q = await until(() => s.provider.seen[0], "вызов модели у провайдера");
+    q.res.writeHead(200, { "content-type": "application/json" }).end('{"type":"message"}');
+    expect((await res).status).toBe(200);
+  });
+
+  // чьё: устав — штатная остановка доводит текущее; долгий токен ChatGPT одноразовый: ответ сервера входа терять нельзя
+  it("остановка посредника доводит начатую просьбу: ответ провайдера уходит Host до закрытия канала", async () => {
+    const { s, host } = await live();
+    const p = await proxy();
+    const got = host.call(proxyFetch, to(s, p.url));
+    const q = await via(p);
+    const stopped = s.proxy.stop("SIGTERM");
+    q.res.writeHead(200, { "content-type": "application/json" }).end('{"access_token":"new"}');
+    expect(await got).toEqual({ status: 200, body: '{"access_token":"new"}' });
+    await stopped;
+    await until(() => host.closed, "канал закрыт");
   });
 });

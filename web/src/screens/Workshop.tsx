@@ -6,7 +6,7 @@
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
 // (срочные впереди, потом старшие) отдают службы; экран лишь раскладывает их по стопкам и ставит доску человека первой.
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
-import { bookGet, boardGet, CallError, goalUnit, HUMAN, panelGet, peopleList, pileOf, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+import { bookGet, boardGet, CallError, goalUnit, HUMAN, linkOf, panelGet, peopleList, pileOf, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Switch, Text, Tooltip } from "@mantine/core";
 import { Fragment, useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -103,13 +103,15 @@ function Panel({ workers, def, project }: { workers: PanelRow[]; def?: WorkshopD
 
 /** Чего ждёт тикет — словами человека: мера — её имя из определения и ответ, число — его название. */
 const waitHuman = (w: string, def?: WorkshopDef) => {
-  const check = /^check:(\S+)(?: — (.*))?$/.exec(w);
-  if (check) return `меру «${def?.checks[check[1]]?.title ?? check[1]}»${check[2] ? ` — ${check[2]}` : ""}`;
-  if (w.startsWith("number:")) return `число «${def?.numbers[w.slice(7)]?.title ?? w.slice(7)}»`;
-  if (w.startsWith("wait:")) return `событие ${w.slice(5)}`;
-  return w;
+  const { kind, name } = linkOf(w);
+  if (kind === "check") {
+    const [, check = name, said] = /^(\S+)(?: — (.*))?$/.exec(name) ?? [];
+    return `меру «${def?.checks[check]?.title ?? check}»${said ? ` — ${said}` : ""}`;
+  }
+  return kind === "number" ? `число «${def?.numbers[name]?.title ?? name}»` : kind === "wait" ? `событие ${name}` : w;
 };
-const waitKind = (w: string) => (w.startsWith("check:") ? "меру" : w.startsWith("number:") ? "число" : w.startsWith("wait:") ? "событие" : /#\d+$|^https?:/.test(w) ? "запрос" : "тикет");
+const WAIT_KIND = { check: "меру", number: "число", wait: "событие", pr: "запрос", ticket: "тикет" };
+const waitKind = (w: string) => WAIT_KIND[linkOf(w).kind];
 
 /** «Обзор»: страница из трёх чтений — доски, панель работы, книга; своих данных у неё нет. Сверху — что ждёт человека, главное число
  *  проекта и стены: числа вне цели с их тикетами — в какой стопке, чего ждёт, кто ведёт и что он сейчас делает. Ниже — правки
