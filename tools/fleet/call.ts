@@ -7,4 +7,5 @@ const [fleet, device, type, json = "{}"] = process.argv.slice(2);
 if (!fleet || !device || !type) throw new Error("нужно: <флот> <устройство> <имя запроса> ['<поля JSON>']");
 const reply = await httpTransport({ base: fleetEnv.SB2_BASE!, key: pass(fleet, device) }).call({ ...JSON.parse(json), type, id: newId("r"), trace: newId("t") });
 console.log(JSON.stringify(reply, null, 2));
-process.exit(reply.ok ? 0 : 1);
+// выход — концом скрипта: process.exit обрывает длинный ответ, который ещё не ушёл в канал
+process.exitCode = reply.ok ? 0 : 1;
