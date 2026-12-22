@@ -15,7 +15,7 @@ import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, CHATGPT, CODEX, harnessOf, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CHATGPT, CODEX, contextOf, harnessOf, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
@@ -865,7 +865,7 @@ export class Kernel {
     const last = shown.findLast((r) => r.kind === "out" && !r.under && r.usage);
     const u = last?.kind === "out" ? last.usage : undefined;
     const said = shown.findLast((r) => r.kind === "out" && !!r.harness);
-    return { text: transcript(shown, undefined, o.cwd === undefined ? undefined : (path) => existsSync(join(o.cwd!, path))).text, context: u ? u.in + (u.cached ?? 0) + (u.written ?? 0) : 0, ...(said?.kind === "out" && said.harness ? { harness: said.harness } : {}) };
+    return { text: transcript(shown, undefined, o.cwd === undefined ? undefined : (path) => existsSync(join(o.cwd!, path))).text, context: u ? contextOf(u) : 0, ...(said?.kind === "out" && said.harness ? { harness: said.harness } : {}) };
   }
 
   async open(given: Spec, o: OpenOpts): Promise<Session> {

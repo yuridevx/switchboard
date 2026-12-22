@@ -1,6 +1,6 @@
 // Пара «провайдер · модель» глазами процесса: имя, которое получает Claude Code, окружение запуска и срок кэша ответа.
 // Имя модели процессу идёт как в каталоге, вместе с окном: знак широкого окна к имени ставит движок харнеса, которому он нужен.
-import { CLAUDE, harnessOf, type Protocol, type Usage } from "@sb/protocol";
+import { CLAUDE, contextOf, harnessOf, type Protocol, type Usage } from "@sb/protocol";
 
 /** Что машина знает о паре документа: из каталога провайдера и из его ключа. Пишется при смене и при запуске процесса. */
 export type Pair = {
@@ -48,8 +48,7 @@ export type Cache = { at: number; size: number; read: number; ttl?: number; mode
 
 /** Кэш после ответа модели: размер разговора, прочитанное из кэша и срок. Claude срок называет сам; у остальных он — поле ключа. */
 export function cacheOf(u: Usage, model: string, pair: Pair, was: Cache | undefined, at: number): Cache {
-  const read = u.cached ?? 0;
-  const size = u.in + read + (u.written ?? 0);
+  const read = u.cached ?? 0, size = contextOf(u);
   // срок кэша называет запись ответа, если его назвал провайдер; ответ без записи в кэш срока не называет: у той же модели он прежний
   const said = u.ttl ? u.ttl * 1000 : was?.model === model ? was.ttl : undefined;
   const ttl = pair.key === CLAUDE ? (said ?? SHORT_MS) : pair.cache ? pair.cache * 60_000 : undefined;
