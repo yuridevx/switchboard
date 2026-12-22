@@ -21,7 +21,7 @@
   :is(.reply, .me, .peer, .pcard):hover .byhover, .byhover:focus-visible { opacity: 1; }
   /* пустой строки в сообщении скрытые кнопки не держат: ряд из них одних стоит под ним */
   .me { position: relative; }
-  .me > .me-note:not(:has(> :not(.byhover))) { position: absolute; top: 100%; right: 4px; margin-top: 1px; white-space: nowrap; }
+  .me > .me-note:has(> .byhover):not(:has(> :not(.byhover))) { position: absolute; top: 100%; right: 4px; margin-top: 1px; white-space: nowrap; }
 }
 .toolrow { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .toolrow .tool { flex: 0 1 auto; overflow: hidden; }
