@@ -55,6 +55,9 @@ export const MEASURES: Record<string, string> = {
   // взятое на доске board без новой строки дольше minutes минут и без открытых ожиданий: сколько таких тикетов и какие. Взятый тикет,
   // который ждёт запроса, меры или срока, не стоит — он не в счёт
   "stale-taken": `SELECT count() AS value, groupArray(ticket) AS tickets FROM (${NOW}) WHERE last_state = 'taken' AND last_waits = 0 AND last_board = {board:String} AND moved < now() - INTERVAL {minutes:UInt32} MINUTE`,
+  // открытые тикеты доски board, которые чего-то ждут — запроса, меры, срока или другого тикета, взяты они или нет: стопка «ждёт»: сколько их
+  // и какие. Никто не ждёт — 0
+  waiting: `SELECT count() AS value, groupArray(ticket) AS tickets FROM (${NOW}) WHERE last_state <> 'closed' AND last_waits > 0 AND last_board = {board:String}`,
   // доля «сделано» за последние hours часов, принятых фактом машины (слитый запрос, закрытые тикеты из ссылок, число в цели, проверка
   // проекта), а не словом человека, в процентах; рядом — счёт по путям. Закрытий «сделано» нет — «рано»
   "fact-done": `SELECT if(count() = 0, NULL, round(100 * countIf(way NOT IN ('human', 'none')) / count(), 1)) AS value, count() AS done,
