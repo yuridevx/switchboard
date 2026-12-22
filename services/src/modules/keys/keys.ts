@@ -251,15 +251,22 @@ async function exchange(ctx: Out, name: string, refresh: string, base: string | 
 type Codex = { slug?: string; display_name?: string; context_window?: number; visibility?: string; supported_reasoning_levels?: Array<{ effort?: string }> };
 /** Каталог аккаунта ChatGPT: модели, которые Codex показывает в списке. */
 async function chatgptCatalog(ctx: Out, name: string, base: string | null | undefined): Promise<{ models: Model[] }> {
-  let res: Response;
+  let res: Response, text: string;
   const own = ownGpt(base);
   try {
     res = await ctx.fetch(own ? `${own}/codex-models.json` : CHATGPT_CATALOG, { signal: AbortSignal.timeout(CHATGPT_CATALOG_MS) });
+    // срок — на файл целиком: оборванный на середине — то же молчание, а не файл без списка
+    text = await res.text();
   } catch (e) {
     throw new Refusal("catalog_failed", `каталог ${name}: ${own ? "сервер" : "GitHub"} не ответил — ${e instanceof Error ? e.message : String(e)}`);
   }
   if (!res.ok) throw new Refusal("catalog_failed", `каталог ${name}: репо OpenAI ответило ${res.status}`);
-  const list = ((await res.json().catch(() => null)) as { models?: Codex[] } | null)?.models;
+  let list: Codex[] | undefined;
+  try {
+    list = (JSON.parse(text) as { models?: Codex[] } | null)?.models;
+  } catch {
+    // не JSON — отказ ниже
+  }
   if (!Array.isArray(list)) throw new Refusal("catalog_failed", `каталог ${name}: в файле репо OpenAI нет списка моделей`);
   return {
     models: list.filter((m) => typeof m.slug === "string" && m.slug && m.visibility === "list").map((m) => ({
