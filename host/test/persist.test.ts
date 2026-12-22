@@ -336,6 +336,9 @@ describe("непрерывный режим", () => {
     await claude.answer("готово");
     persist = "Новый круг.";
     await claude.anew();
+    // текст спрашивают у служб: вложение встаёт в очередь или уходит процессу после отметки
+    await until(() => [...claude.inputs(), ...st!.kernel.disk.inputs(s().rec.serial).map((x) => JSON.stringify(x))].some((x) => x.includes("Новый круг.")), "новый текст пришёл");
+    await claude.settle();
     await say(claude, "дальше");
     expect(claude.inputs().slice(1).filter((x) => x.includes("Новый круг."))).toHaveLength(1);
     await claude.answer("готово");
