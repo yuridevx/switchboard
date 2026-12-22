@@ -1,7 +1,7 @@
 #!/bin/bash
 # Счёт остановок по истории флота (только чтение, с 11 дек.): bash pull.sh <папка>; затем LAB_DIR=<папка> node ex.mjs && node recheck.mjs …
 #   recheck — доли причин · life — чем кончились ожидания · told — сколько раз сказали о свободном · rings — кольца ссылок
-#   sim3 — прогон нового правила по истории · eval (после sim3) — через сколько оно назвало бы каждую остановку
+#   sim3 (PROFILES=<папка репозитория ролей>) — прогон нового правила по истории · eval (после sim3) — через сколько оно назвало бы каждую остановку
 # Время — toUnixTimestamp64Milli (UTC); напечатанное сервером `at` — по Берлину, на час больше.
 cd "$1" || exit 1
 J(){ ssh hub 'clickhouse-client --database switchboard_prod --format JSONEachRow'; }
