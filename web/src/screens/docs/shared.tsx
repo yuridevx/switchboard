@@ -150,3 +150,12 @@ export function Line({ s, open, where }: { s: MemoryPart; open?: () => void; whe
     </div>
   );
 }
+
+/** Работа места — тикеты: показана рядом с видами сущностей. */
+export const pathUp = (place: string) => (place ? place.split("/").map((_, i, a) => a.slice(0, i + 1).join("/")) : []);
+
+/** Документы места по порядку видов — как их назвал словарь проекта. */
+export const useRank = () => {
+  const { kinds } = useDocs();
+  return (e: MemoryDoc) => { const i = kinds.findIndex((k) => k.name === e.kind); return i >= 0 ? i : 99; };
+};
