@@ -1,7 +1,8 @@
 // Разговор: слово → работа одной строкой → ответ. Работа раскрывается; ответ читается как текст, а не как лента событий.
-import { answer, type Ask, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, GEMINI, keysModels, KIND_WORD, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
+import { ACTION_WORD, answer, type Ask, ASK_ACTIONS, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, GEMINI, keysModels, KIND_WORD, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
 import { useEffect, useRef, useState } from "react";
 import { act, api, sayError, useRead, useReads } from "./api.ts";
+import { questionsOf, wordsOf } from "./ask.ts";
 import { Attached, FileView } from "./Files.tsx";
 import { isBusy, lampOf, machineOf, nameOf, onlineAt, titleOf, useFleet, useSession } from "./fleet.ts";
 import { usePlace } from "./place.ts";
@@ -210,10 +211,8 @@ function Turn({ x, s, past }: { x: Extract<Item, { t: "turn" }>; s?: SessionRow;
 
 /* ===== Вопрос ===== */
 
-type Q = { question: string; multiSelect?: boolean; options?: Array<{ label: string; description?: string }> };
 function AskBox({ to, ask }: { to: string; ask: Ask }) {
-  const raw = (ask.input as { questions?: Q[] } | undefined)?.questions;
-  const qs: Q[] = ask.kind === "question" && raw?.length ? raw : [{ question: ask.text, multiSelect: ask.multi, options: ask.options?.map((o) => ({ label: o.label, description: o.about })) }];
+  const qs = questionsOf(ask), words = wordsOf(ask.kind) ?? ACTION_WORD.permission;
   const [picked, setPicked] = useState<string[][]>(() => qs.map(() => [])), [own, setOwn] = useState<string[]>(() => qs.map(() => "")), [why, setWhy] = useState("");
   const say = (a: unknown) => act(answer, { to, ask: ask.id, answer: a });
   const all = (p = picked) => qs.map((_, i) => [...p[i], ...(own[i].trim() ? [own[i].trim()] : [])]);
@@ -224,7 +223,7 @@ function AskBox({ to, ask }: { to: string; ask: Ask }) {
       <Prose text={ask.text} />
       {ask.kind === "permission" && ask.input ? <pre>{str(ask.input)}</pre> : null}
       <Field value={why} onChange={setWhy} label={ask.kind === "plan" ? "Что доработать" : "Почему нет"} />
-      <div className="acts"><button className="solid" onClick={() => say({ action: "allow" })}>{ask.kind === "plan" ? "Одобрить" : "Разрешить"}</button>{ask.kind === "permission" && <button onClick={() => say({ action: "allow_always" })}>Разрешать всегда</button>}<button onClick={() => say({ action: "deny", ...(why.trim() ? { message: why.trim() } : {}) })}>{ask.kind === "plan" ? "Доработать" : "Отклонить"}</button></div>
+      <div className="acts">{ASK_ACTIONS.map((x) => <button key={x} className={x === "allow" ? "solid" : undefined} onClick={() => say({ action: x, ...(x === "deny" && why.trim() ? { message: why.trim() } : {}) })}>{words[x]}</button>)}</div>
     </div>
   );
   const single = qs.length === 1 && !qs[0].multiSelect;

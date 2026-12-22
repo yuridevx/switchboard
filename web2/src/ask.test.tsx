@@ -1,0 +1,78 @@
+// Ответ человека: машина ждёт его под собственным текстом каждого вопроса и на все вопросы сразу; подписи действий — из договора.
+import { ACTION_WORD, type Ask } from "@sb/protocol";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { connect } from "./api.ts";
+import { openFleet, useRooms } from "./fleet.ts";
+import { Today } from "./Lists.tsx";
+import { TalkPage } from "./Talk.tsx";
+import { C, testWire } from "./test-wire.ts";
+
+let wire: ReturnType<typeof testWire>;
+vi.mock("./mock/wire.ts", () => ({ mockWire: () => wire.transport }));
+beforeEach(async () => {
+  localStorage.clear();
+  wire = testWire();
+  wire.state.on["people.list"] = () => ({ people: [], projects: [] });
+  await connect();
+  openFleet();
+});
+afterEach(cleanup);
+
+const Cards = () => <Today rooms={useRooms()} />;
+const show = async (ask: Omit<Ask, "id" | "at">, where: "card" | "talk") => {
+  wire.picture({ state: "waiting", ask: { id: "q1", at: 1, ...ask } });
+  await act(async () => void render(where === "card" ? <Cards /> : <TalkPage callsign={C} />));
+};
+const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+const said = () => wire.asked("answer").map(({ to, ask, answer }) => ({ to, ask, answer }));
+const buttons = () => screen.getAllByRole("button").map((b) => b.textContent);
+
+// в строке сессии текст может быть короче самого вопроса
+const ONE = { kind: "question" as const, text: "Каким ключом?", options: [{ label: "Заказ" }, { label: "Запрос" }], input: { questions: [{ question: "Каким ключом отбивать повтор?", options: [{ label: "Заказ" }, { label: "Запрос" }] }] } };
+
+test("ответ одним нажатием — под собственным текстом вопроса: и с карточки, и из разговора", async () => {
+  for (const where of ["card", "talk"] as const) {
+    await show(ONE, where);
+    await press("Запрос");
+    cleanup();
+  }
+  const right = { to: C, ask: "q1", answer: { answers: { "Каким ключом отбивать повтор?": "Запрос" } } };
+  expect(said()).toEqual([right, right]);
+});
+
+test("вопросов несколько или выбор не один — на карточке кнопок нет; в разговоре ответ уходит только полным", async () => {
+  const two = { ...ONE, input: { questions: [...ONE.input.questions, { question: "Когда?", options: [{ label: "Сейчас" }] }] } };
+  await show(two, "card");
+  expect(screen.queryByRole("button", { name: "Запрос" })).toBeNull();
+  cleanup();
+  await show({ ...ONE, input: { questions: [{ ...ONE.input.questions[0], multiSelect: true }] } }, "card");
+  expect(screen.queryByRole("button", { name: "Запрос" })).toBeNull();
+  cleanup();
+
+  await show(two, "talk");
+  await press("Запрос");
+  await press("Ответить");
+  expect(said()).toEqual([]);
+  await press("Сейчас");
+  await press("Ответить");
+  expect(said().map((x) => x.answer)).toEqual([{ answers: { "Каким ключом отбивать повтор?": "Запрос", "Когда?": "Сейчас" } }]);
+});
+
+test("разрешение и план — подписями договора, каждая своим действием; причина уходит с отказом", async () => {
+  await show({ kind: "permission", text: "Удалить папку" }, "card");
+  await press(ACTION_WORD.permission.deny);
+  expect(said().at(-1)!.answer).toEqual({ action: "deny" });
+  cleanup();
+  for (const kind of ["permission", "plan"] as const) {
+    await show({ kind, text: "Удалить папку" }, "talk");
+    const words = ACTION_WORD[kind];
+    expect(buttons()).toEqual(expect.arrayContaining(Object.values(words)));
+    await press(words.allow_always);
+    expect(said().at(-1)!.answer).toEqual({ action: "allow_always" });
+    fireEvent.change(screen.getByLabelText(/Почему нет|Что доработать/), { target: { value: "не сюда" } });
+    await press(words.deny);
+    expect(said().at(-1)!.answer).toEqual({ action: "deny", message: "не сюда" });
+    cleanup();
+  }
+});
