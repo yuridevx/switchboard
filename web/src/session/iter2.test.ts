@@ -126,6 +126,7 @@ describe("лента", () => {
     expect(showKind("svg", "что угодно")).toBe("image");
     expect(showKind("xml", '<?xml version="1.0"?>\n<svg viewBox="0 0 1 1"></svg>')).toBe("image");
     expect(showKind("", "<div>не svg</div>")).toBeNull();
+    expect(showKind("ts", "<html>")).toBeNull();
     expect(showKind("", "<!doctype html><html></html>")).toBe("html");
     expect(showKind("", "<svg></svg>")).toBe("image");
     // чьё: слово владельца 17 дек. — блок с языком jpg предлагал «Просмотр» и рисовал битую картинку как SVG

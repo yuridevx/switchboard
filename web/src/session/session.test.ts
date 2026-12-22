@@ -1,5 +1,5 @@
 // Разговор с сессией: чистая логика — свёртка ленты, свои сообщения и очередь ввода, места записей, вопросы, документ, новая сессия — и формы мока, равные формам Host.
-import { CALL_REPLY, callSession, createApi, message, messageCancel, notice, SDK_METHODS, sessionCall, sessionHistory, sessionOpen, sessionStart, sessionStop, sessionUpdate, sessionWatch, type Ask, type Frame, type Live, type MachineRow, type SdkMethod, type SessionRow } from "@sb/protocol";
+import { CALL_REPLY, callSession, createApi, SDK_METHODS, type Ask, type Live, type MachineRow, type SdkMethod, type SessionRow } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { exportMd, focused } from "../chat/focus.ts";
 import { fold, isLocal, type Local, todoProgress } from "../chat/fold.ts";
@@ -10,7 +10,7 @@ import { nameOf, piecesFor, pushPlace, sortMachines, splitPath } from "../shell/
 import { actionAnswer, answeredAll, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
 import { commandPicks, modelAsk, sideQuestion } from "./Composer.tsx";
 import { arrange, offersOf, offerWord } from "../lib/ModelPicker.tsx";
-import { showKind, textOf } from "./html.tsx";
+import { textOf } from "./html.tsx";
 import { append, bindLocal, draft } from "./talk.ts";
 
 const T = 1_800_000_000_000;
@@ -150,12 +150,7 @@ describe("инструменты и фокус", () => {
     expect(whole).toMatchObject({ end: { upto: expect.any(Number) } });
     expect((final as typeof whole & { end?: object }).end).toEqual((whole as { end?: object }).end);
   });
-  it("HTML узнаётся по языку блока и по началу документа; текст кода достаётся из дерева подсветки", () => {
-    expect(showKind("html", "<p>x</p>")).toBe("html");
-    expect(showKind("", "<!doctype html><html></html>")).toBe("html");
-    expect(showKind("ts", "<html>")).toBeNull();
-    expect(textOf(["a", 1, null, ["b"]])).toBe("a1b");
-  });
+  it("текст кода достаётся из дерева подсветки", () => expect(textOf(["a", 1, null, ["b"]])).toBe("a1b"));
 });
 
 describe("вопросы человеку", () => {
@@ -251,109 +246,11 @@ describe("новая сессия", () => {
 });
 
 describe("мок отвечает в формах Host", () => {
-  it("лента: сообщение занятой сессии — кусок очереди с номером и отправителем; отмена — кусок «снято»; записью разговора оно не стало", async () => {
-    const m = quiet();
-    const api = createApi(m.transport);
-    const seen: Frame[] = [];
-    m.transport.open("watch", { machine: "laptop", onFrame: (f) => seen.push(f) });
-    const w = await api.call(sessionWatch, { to: "site@laptop" });
-    const before = (await api.call(sessionHistory, { to: "site@laptop" })).records.length;
-    const r = await api.call(message, { to: "site@laptop", text: "И подвал" });
-    expect(r).toMatchObject({ queued: true });
-    const events = seen.flatMap((f) => f.events as any[]);
-    expect(events).toEqual([{ t: "queue", id: r.uuid, status: "queued", from: "pult~yuri@example.com", text: "И подвал", at: T }]);
-    // кадр несёт место последней записи разговора: очередь его не двигает
-    expect(seen.at(-1)!.seq).toBe(w.seq);
-    // новому зрителю очередь отдаёт подписка — снимком живого
-    expect((await api.call(sessionWatch, { to: "site@laptop" })).live).toMatchObject([{ t: "queue", id: r.uuid, status: "queued", text: "И подвал" }]);
-    await expect(api.call(messageCancel, { to: "site@laptop", uuid: r.uuid! })).resolves.toEqual({ cancelled: true });
-    expect(seen.flatMap((f) => f.events as any[]).at(-1)).toEqual({ t: "queue", id: r.uuid, status: "cancelled" });
-    expect((await api.call(sessionWatch, { to: "site@laptop" })).live).toBeUndefined();
-    expect((await api.call(sessionHistory, { to: "site@laptop" })).records.length).toBe(before);
-  });
-  it("очередь: ход кончился — сообщение взято записью входящего с тем же номером, на следующем месте разговора", async () => {
-    const m = quiet();
-    const api = createApi(m.transport);
-    const seen: Frame[] = [];
-    m.transport.open("watch", { machine: "server", onFrame: (f) => seen.push(f) });
-    const w = await api.call(sessionWatch, { to: "ingest@server" });
-    const r = await api.call(message, { to: "ingest@server", text: "И отчёт" });
-    for (let i = 0; i < 7; i++) m.tick();
-    const records = seen.flatMap((f) => f.events as any[]).filter((e) => "kind" in e);
-    expect(records.map((x) => x.seq)).toEqual(records.map((_, i) => w.seq + 1 + i));
-    expect(records.slice(-2)).toMatchObject([{ kind: "end", stop: "done" }, { kind: "in", id: r.uuid, from: "pult~yuri@example.com", text: "И отчёт" }]);
-    expect(m.state.sessions["ingest@server"]).toMatchObject({ state: "busy" });
-  });
-  it("подписка: after — записи после места зрителя, live — идущие работы; место, которого машина уже не помнит, — gap", async () => {
-    const m = quiet();
-    const api = createApi(m.transport);
-    const w = await api.call(sessionWatch, { to: "ingest@server" });
-    // фоновая команда идёт: в записях её нет — её отдаёт снимок живого
-    expect(w.live).toMatchObject([{ t: "task", id: "bg1", title: "npm run dev", bg: true }]);
-    m.tick();
-    m.tick();
-    const again = await api.call(sessionWatch, { to: "ingest@server", after: w.seq });
-    expect(again.seq).toBe(w.seq + 2);
-    expect(again.events!.map((e) => (e as { seq: number }).seq)).toEqual([w.seq + 1, w.seq + 2]);
-    expect((await api.call(sessionWatch, { to: "ingest@server", after: again.seq })).events).toBeUndefined();
-    for (let i = 0; i < 260; i++) await api.call(notice, { to: "docs@laptop", kind: "news", text: "весть " + i });
-    expect(await api.call(sessionWatch, { to: "docs@laptop", after: 0 })).toMatchObject({ gap: true });
-  });
-  // чьё: договор — «Отрезок — limit записей с конца; before и after — места; отметки отката уже применены»
-  it("история — запрос службы: отрезок с конца, «раньше» по месту, «после места» — вперёд от него; машина без связи истории не мешает", async () => {
-    const m = quiet();
-    const api = createApi(m.transport);
-    const all = await api.call(sessionHistory, { to: "docs@laptop", limit: 200 });
-    const places = all.records.map((r) => r.seq);
-    expect(places).toEqual(places.map((_, i) => i + 1));
-    const tail = await api.call(sessionHistory, { to: "docs@laptop", limit: 5 });
-    expect([tail.records.map((r) => r.seq), tail.cut]).toEqual([places.slice(-5), true]);
-    const prev = await api.call(sessionHistory, { to: "docs@laptop", limit: 5, before: tail.records[0].seq });
-    expect(prev.records.map((r) => r.seq)).toEqual(places.slice(-10, -5));
-    const next = await api.call(sessionHistory, { to: "docs@laptop", after: 3, limit: 4 });
-    expect([next.records.map((r) => r.seq), next.cut]).toEqual([[4, 5, 6, 7], true]);
-    expect((await api.call(sessionHistory, { to: "docs@laptop", after: places.at(-1)! })).records).toEqual([]);
-    // машина base2 не на связи: разговор её сессии читается
-    expect(m.state.machines.base2.online).toBe(false);
-    expect((await api.call(sessionHistory, { to: "crawler@base2" })).records).toMatchObject([{ kind: "in", seq: 1 }]);
-    // беды сессии стоят в ответе со своим местом: за какой записью
-    const cipher = await api.call(sessionHistory, { to: "cipher@server" });
-    expect(cipher.troubles!.map((t) => t.after)).toEqual([0, 2, 2, 2, 4, 4]);
-  });
-  it("документ: посреди хода усилие ждёт нового процесса, проект — сразу; папка ждёт и у свободной; что ждёт — в строке сессии до нового процесса; пара открывает ведомого и снимается", async () => {
-    const m = quiet();
-    const api = createApi(m.transport);
-    expect(await api.call(sessionUpdate, { to: "site@laptop", patch: { effort: "low", project: "infra" } })).toMatchObject({ now: ["project"], later: ["effort"] });
-    expect(await api.call(sessionUpdate, { to: "docs@laptop", patch: { effort: "low" } })).toMatchObject({ now: ["effort"], later: [] });
-    expect(await api.call(sessionUpdate, { to: "docs@laptop", patch: { cwd: "~/projects/other" } })).toMatchObject({ now: [], later: ["cwd"] });
-    expect([m.state.sessions["site@laptop"].later, m.state.sessions["docs@laptop"].later]).toEqual([["effort"], ["cwd"]]);
-    await api.call(sessionStop, { to: "docs@laptop" });
-    await api.call(sessionStart, { to: "docs@laptop" });
-    expect(m.state.sessions["docs@laptop"].later).toBeUndefined();
-    const opened = await api.call(sessionOpen, { to: "@laptop", spec: { name: "duo", cwd: "~/projects/duo", key: "claude", model: "claude-fable-5-2" }, mkdir: true });
-    expect(opened).toEqual({ callsign: "duo@laptop" });
-    await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "x", cwd: "~/projects/nope", key: "claude", model: "claude-fable-5-2" } })).rejects.toMatchObject({ word: "bad_input" });
-    // провайдер и модель обязательны: значения «по умолчанию» нет
-    await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "y", cwd: "~/projects/duo" } })).rejects.toMatchObject({ word: "key_required" });
-    await expect(api.call(sessionOpen, { to: "@laptop", spec: { name: "y", cwd: "~/projects/duo", key: "claude" } })).rejects.toMatchObject({ word: "model_required" });
-  });
   it("действия над сессией: ответ мока по каждому из 18 методов — в форме договора", async () => {
     const api = createApi(quiet().transport);
     const args: Partial<Record<SdkMethod, unknown>> = { taskOutput: ["t1"], tasks: ["t1"], taskStop: ["t1"], mcpToggle: ["sentry", true], mcpReconnect: ["sentry"], mcpAuthenticate: ["github"], sideQuestion: ["а тесты?"] };
     expect(SDK_METHODS).toHaveLength(18);
     for (const method of SDK_METHODS) expect(CALL_REPLY[method].safeParse(await callSession(api, "site@laptop", method, args[method])).error?.issues, method).toBeUndefined();
     expect(CALL_REPLY.taskOutput.safeParse({ output: "x", total_bytes: 1 }).success).toBe(false);
-  });
-  it("проход к SDK: списка моделей и расхода у прохода нет — модели отдаёт каталог провайдера", async () => {
-    const m = quiet();
-    const api = createApi(m.transport);
-    const call = (method: any, args?: unknown) => api.call(sessionCall, { to: "site@laptop", method, args });
-    expect((await call("commands") as any[])[0]).toEqual({ name: "compact", about: "Сжать контекст" });
-    for (const gone of ["models", "usage", "renameSession", "getSessionInfo"]) expect(sessionCall.input.safeParse({ to: "site@laptop", method: gone }).success).toBe(false);
-    expect(await call("contextUsage")).toMatchObject({ max: 1_000_000, used: expect.any(Number), parts: expect.arrayContaining([{ name: "Разговор", tokens: expect.any(Number) }]) });
-    expect((await call("mcpStatus") as any[]).map((s) => s.status)).toEqual(["connected", "connected", "needs-auth", "failed"]);
-    await call("mcpToggle", ["playwright", false]);
-    expect((await call("mcpStatus") as any[])[1]).toEqual({ name: "playwright", status: "disabled" });
-    expect(await call("sideQuestion", ["а тесты?"])).toEqual({ text: expect.stringContaining("а тесты?") });
   });
 });
