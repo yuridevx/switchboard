@@ -5,12 +5,11 @@
 // Каждый вызов кончается кадром proxy.called: аккаунт в нём — тот, которым вызов действительно ушёл.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { zstdDecompressSync } from "node:zlib";
-import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, keyTail, proxyCalled, READ_MS, Refusal, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
+import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, keyTail, proxyCalled, READ_MS, Refusal, say, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
 import type { Answered, Sent, Verdict } from "./answer.ts";
 import type { Channel } from "./channel.ts";
 import type { enter } from "./dialect.ts";
 import type { Caller } from "./door.ts";
-import { say } from "./fleet.ts";
 import type { Keys } from "./keys.ts";
 import type { Ladders } from "./ladder.ts";
 import { countTokens, messages, sendJson, Unreached, type Ticker } from "./muse/handle.ts";

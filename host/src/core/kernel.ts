@@ -15,7 +15,7 @@ import { hostLogger } from "./journal.ts";
 import { meter } from "./meter.ts";
 import { clientPath, realDir } from "./paths.ts";
 import { fileDial, proxyLink, type Dial, type ProxyLink } from "./proxy.ts";
-import { AGY, CHATGPT, CODEX, contextOf, harnessOf, ledgerAdd, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
+import { AGY, CHATGPT, CODEX, contextOf, harnessOf, ledgerAdd, say, type Changed, type CheckedFrameDef, type Ready } from "@sb/protocol";
 import { agyEngine, type AgyOpts } from "./engine/agy.ts";
 import { codexEngine } from "./engine/codex.ts";
 import { hookDoor, type HookDoor } from "./engine/door.ts";
@@ -279,7 +279,7 @@ export class Kernel {
   private toProxy(c: Changed): void {
     if (!this.via?.door()) return;
     const word = c.kind === "keys" || c.kind === "rewrite" ? { what: c.kind } : c.kind === "limits" ? { what: c.kind, at: c.at ?? this.clock.now() } : undefined;
-    if (word) void this.via.call(proxyChanged, word).catch((e: unknown) => this.log.warn("proxy_changed", { word: (e as Refusal).word ?? "no_proxy", why: `слово «${c.kind}» посреднику не передано: ${(e as Refusal).why ?? (e as Error).message}` }));
+    if (word) void this.via.call(proxyChanged, word).catch((e: unknown) => this.log.warn("proxy_changed", { word: (e as Refusal).word ?? "no_proxy", why: `слово «${c.kind}» посреднику не передано: ${say(e)}` }));
   }
 
   // ───────────────────────── опции запуска ─────────────────────────
@@ -518,7 +518,7 @@ export class Kernel {
     const via = (this.via = proxyLink({
       dial: this.o.dial ?? fileDial(this.o.door), clock: this.clock, log: this.log,
       // снимок — первым делом: до него дверь посредника даёт сессиям временный отказ
-      opened: () => void this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { word: (e as Refusal).word ?? "no_proxy", why: `снимок сессий после открытия канала не принят: ${(e as Refusal).why ?? (e as Error).message}` })),
+      opened: () => void this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { word: (e as Refusal).word ?? "no_proxy", why: `снимок сессий после открытия канала не принят: ${say(e)}` })),
       closed: () => {
         drops++;
         for (const s of this.sessions.values()) s.torn();
@@ -682,7 +682,7 @@ export class Kernel {
   /** Сессия ушла из живых: посредник должен применить снимок без неё. Канала нет — снимок уйдёт первым делом при его открытии. */
   async settle(callsign: string): Promise<void> {
     if (!this.via?.door()) return void this.log.info("proxy_snapshot", { callsign, why: `${callsign}: посредник не на связи — снимок без неё уйдёт при открытии канала` });
-    await this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { callsign, word: (e as Refusal).word ?? "no_proxy", why: `${callsign}: снимок без неё посредник не подтвердил — ${(e as Refusal).why ?? (e as Error).message}; уйдёт при открытии канала` }));
+    await this.snapshot().catch((e: unknown) => this.log.warn("proxy_snapshot", { callsign, word: (e as Refusal).word ?? "no_proxy", why: `${callsign}: снимок без неё посредник не подтвердил — ${say(e)}; уйдёт при открытии канала` }));
   }
 
   private ctx(m: Module, f: Frame): Ctx {

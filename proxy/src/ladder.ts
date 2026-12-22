@@ -2,8 +2,8 @@
 // при открытии канала с Host, по слову «ключи изменились» и в ближайший час «закрыт до». Окна лимитов из ответов провайдера посредник
 // сообщает службе (keys.limits); ответ на сообщение — свежая лестница, ею он и пользуется: закрытие аккаунта он узнаёт из ответа на свой же отказ.
 // Служба молчит — посредник работает по последней лестнице, в журнале строка.
-import { keysLadder, keysLimits, Refusal, type InputOf, type Ladder, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
-import { reader, say, type Fleet } from "./fleet.ts";
+import { keysLadder, keysLimits, Refusal, say, type InputOf, type Ladder, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
+import { reader, type Fleet } from "./fleet.ts";
 
 /** Порог свежести: пока аккаунт отвечает, его окна сообщаются службе не реже — даже с прежними числами. Так флот знает, что окна свежие,
  *  и другая машина аккаунт не пробует. */
