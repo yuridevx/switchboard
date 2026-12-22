@@ -74,7 +74,7 @@ await check(async (t: any) => {
     // первое окно машина шлёт службе наблюдения через период после своего старта: ждём само окно, а не время. Окно Host называет его сборку:
     // первое число за машину шлёт и сама коробка — без сборки, и работу Host оно не доказывает
     const mine = await t.wait("окно Host в сводке наблюдения", async () => (await t.must("obs.health", {})).hosts?.find((x: { machine: string; build?: number }) => x.machine === machine && x.build));
-    return `сессий ${(Object.values(mine.sessions) as number[]).reduce((a, b) => a + b, 0)}, очередь ${mine.queue}, сборка ${mine.build}, окно от ${new Date(mine.at).toISOString().slice(11, 19)}`;
+    return `сессий ${Object.values<number>(mine.sessions).reduce((a, b) => a + b, 0)}, очередь ${mine.queue}, сборка ${mine.build}, окно от ${new Date(mine.at).toISOString().slice(11, 19)}`;
   });
 
   /* Кусочки: правка пришла с другой машины — работающая сессия перечитывает скилы */

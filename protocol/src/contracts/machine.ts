@@ -4,13 +4,6 @@ import { KeeperState, MachinePart, Run, Serial, ShellInfo, ShellRunIn, ShellRunR
 
 const toMachine = z.object({ to: MachineAddr });
 
-/* ===== Модель сессии (host-model) ===== */
-
-export const keyCheck = request("key.check", {
-  owner: "host-model", target: "machine",
-  input: z.object({ to: MachineAddr, name: z.string() }), output: z.object({ ok: z.boolean(), word: z.string() }),
-});
-
 /* ===== Профили (host-profiles) ===== */
 
 /** Имя кусочка — репозиторий и папка в нём: team/profiles/ops → team/profiles и ops. Выход из папки и короткое имя — не кусочек. */

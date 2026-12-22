@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as machine } from "../src/modules/machine/machine.ts";
-import { make as model } from "../src/modules/model/model.ts";
 import { make as points, SAVE_MS } from "../src/modules/points/points.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { memoryDir, stand, until, type Stand } from "../stand/index.ts";
@@ -273,7 +272,7 @@ describe("план v2: сведение кусочков", () => {
     const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
     for (const c of clones) mkdirSync(join(home, "profiles", c.replace("/", "__"), "base", ".git"), { recursive: true });
     for (const c of clones) mkdirSync(join(home, "profiles", c.replace("/", "__"), ".git"), { recursive: true });
-    st = await stand({ home, modules: [profiles({ git: git.git as never })] });
+    st = await stand({ home, modules: [profiles({ git: git.git })] });
     st.services.handlers["github.token"] = () => ({ token: "t", expires: 1 });
     return { home, git };
   };
@@ -355,7 +354,7 @@ describe("план v2: сведение кусочков", () => {
   it("чтение списка флота отказало — клон убранного ранее не тронут: ни удаления, ни токена", async () => {
     const home = mkdtempSync(join(tmpdir(), "sb2-host-"));
     mkdirSync(join(home, "profiles", "team__old", ".git"), { recursive: true });
-    st = await stand({ home, modules: [profiles({ git: fakeGit().git as never })] });
+    st = await stand({ home, modules: [profiles({ git: fakeGit().git })] });
     st.services.handlers["repos.get"] = () => {
       throw { word: "forbidden", message: "нет" };
     };
@@ -385,56 +384,6 @@ describe("план v2: сведение кусочков", () => {
     await proc.point("PostToolUse", { tool_name: "Write", tool_input: { file_path: join(home, "profiles", "team__kit", "base", "memory", "note.md") } });
     await until(() => git.calls.length > before, "сведение после записи");
     expect(git.calls.slice(before)[0]!.args[0]).toBe("diff-index");
-  });
-});
-
-describe("план v2: ключи провайдеров", () => {
-  const keyStand = async (out: string, code = 0) => {
-    st = await stand({ modules: [model()] });
-    // список ключей флота значения ключа не несёт: значение держит посредник машины
-    st.services.handlers["keys.list"] = () => ({ keys: [{ name: "team-key", protocol: "anthropic", at: 1, tail: "айна" }] });
-    st.services.handlers["keys.models"] = () => ({ models: [{ id: "big-1" }] });
-    st.sdk.cli = async (args, env, input) => {
-      st!.sdk.cliCalls.push({ args, env, ...(input !== undefined ? { input } : {}) });
-      return { code, out };
-    };
-  };
-
-  // чьё: дизайн «посредник — часть машины», блок «секрет»: разовый запуск идёт через дверь посредника с секретом запуска (proxy.run), значения ключа у Host нет
-  it("key.check: ключ принят — слова с моделью и временем; запуск идёт в дверь посредника с секретом запуска, пара запуска — ключ и первая модель его каталога", async () => {
-    await keyStand(JSON.stringify({ is_error: false, result: "ok", duration_ms: 420, modelUsage: { "big-1": {} } }));
-    expect((await st!.request("key.check", { to: "@laptop", name: "team-key" })).result).toEqual({ ok: true, word: "ключ принят, отвечает big-1, 420 мс" });
-    const asked = st!.proxy.of("proxy.run");
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).toMatchObject({ pair: { key: "team-key", model: "big-1", protocol: "anthropic" } });
-    const run = st!.sdk.cliCalls.at(-1)!;
-    expect(run.env.ANTHROPIC_BASE_URL).toBe(st!.proxy.door);
-    expect(run.env.CLAUDE_CODE_OAUTH_TOKEN).toMatch(/^r-[0-9a-f-]{36}\.stand-signature$/);
-    // пропуска машины нет ни в аргументах, ни в окружении разового запуска
-    expect(JSON.stringify([run.args, run.env])).not.toContain("home:k00001");
-  });
-
-  // чьё: код — отказ провайдера — исход проверки, а не отказ запроса
-  it("key.check: провайдер отверг ключ — ответ ok: false словами самого claude, запрос не отказан", async () => {
-    await keyStand(JSON.stringify({ is_error: true, result: "401 invalid x-api-key" }), 1);
-    expect(await st!.request("key.check", { to: "@laptop", name: "team-key" })).toMatchObject({ ok: true, result: { ok: false, word: "401 invalid x-api-key" } });
-  });
-
-  it("key.check: ключа с таким именем нет — отказ no_key, разовый claude не запускался, секрет запуска у посредника не спрошен", async () => {
-    await keyStand("{}");
-    expect(await st!.request("key.check", { to: "@laptop", name: "ghost" })).toMatchObject({ ok: false, error: "no_key" });
-    expect(st!.sdk.cliCalls.filter((c) => c.args.includes("-p"))).toHaveLength(0);
-    expect(st!.proxy.of("proxy.run")).toHaveLength(0);
-  });
-
-  // чьё: тикет «Host без ключей», п. 1 — нет канала с посредником: отказ словом
-  it("key.check: посредник не на связи — отказ словом, разовый claude не запускался", async () => {
-    await keyStand("{}");
-    st!.proxy.up = false;
-    st!.proxy.drop();
-    const r = await st!.request("key.check", { to: "@laptop", name: "team-key" });
-    expect(r).toMatchObject({ ok: false, error: "no_proxy" });
-    expect(st!.sdk.cliCalls.filter((c) => c.args.includes("-p"))).toHaveLength(0);
   });
 });
 

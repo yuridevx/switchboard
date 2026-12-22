@@ -10,11 +10,18 @@ test("запрос, набранный в чужой раскладке, нах�
   expect([hit("кодер"), hit("rjlth"), hit("judge кодер")]).toEqual([false, false, false]);
 });
 
-test("вопрос зовёт человека, только пока машина на связи: без неё ответ не дойдёт", () => {
-  const s = { callsign: C, state: "waiting", ask: { id: "q" } } as unknown as SessionRow;
-  const lamp = (online: boolean, more: object = {}) => lampOf({ rev: 1, you: { addr: "", person: ME, admin: true }, machines: { box: { name: "box", online } as MachineRow }, sessions: {} } as Picture, { ...s, ...more });
-  expect([lamp(true), calls(lamp(true))]).toEqual(["ask", true]);
-  expect([lamp(false), calls(lamp(false))]).toEqual(["idle", false]);
+const picture = (online = true) => ({ you: { addr: "", person: ME, admin: true }, machines: { box: { name: "box", online } as MachineRow }, sessions: {} }) as Picture;
+const row = (more: object) => ({ callsign: C, state: "idle", spec: { name: "site", cwd: "~" }, ...more }) as unknown as SessionRow;
+
+test("вопрос зовёт того, кому задан, и только пока машина на связи: без неё ответ не дойдёт", () => {
+  const lamp = (to: string | undefined, online = true) => lampOf(picture(online), row({ state: "waiting", ask: { id: "q", to } }));
+  expect([lamp(ME), lamp("phone" + ME)]).toEqual(["ask", "ask"]);
+  // задан родителю или другому человеку, без связи, адресат ещё не назван — сессия в ходе, но меня не зовёт
+  expect([lamp("lead@box"), lamp("~other@example.com"), lamp(ME, false), lamp(undefined)].map((l) => [l, calls(l)])).toEqual(Array(4).fill(["busy", false]));
   // сбой зовёт и без связи
-  expect(calls(lamp(false, { ask: null, state: "failed" }))).toBe(true);
+  expect(calls(lampOf(picture(false), row({ state: "failed" })))).toBe(true);
+});
+
+test("ход идёт и пока сессия запускается; останавливается — уже не свободна", () => {
+  expect((["starting", "busy", "waiting", "idle", "stopping", "stopped"] as const).map((state) => lampOf(picture(), row({ state })))).toEqual(["busy", "busy", "busy", "idle", "off", "off"]);
 });

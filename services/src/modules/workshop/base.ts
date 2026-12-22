@@ -1,0 +1,223 @@
+// Основа «Мастерской»: записи проекта, его определение, картина флота и то, что читают и побудка (wake.ts), и доски (workshop.ts), —
+// стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
+// Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
+// миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
+import { CALL_MS, errFields, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, Serial, type SessionRow, within, WORKSHOP, WorkshopDef, type WsOutcome, type WsState } from "@sb/protocol";
+import { changed, type Env, type Outside } from "../../env.ts";
+import { type Db, type Op, records } from "../../records.ts";
+import { line as historyLine } from "../analytics/contract.ts";
+
+export const NAME = "workshop";
+/** Сколько знаков чужой строки идёт в сводку. */
+const SAID = 200;
+
+const SCHEMA = [
+  // применённое определение: откуда и с какого коммита
+  "CREATE TABLE IF NOT EXISTS def (one INTEGER PRIMARY KEY CHECK (one = 1), repo TEXT NOT NULL, sha TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, json TEXT NOT NULL)",
+  // holder — постоянный номер сессии или адрес человека; rev — метка последней правки, у каждой правки своя: правка проходит, только если
+  // метка не сменилась с чтения, а её строки хронологии ложатся, только если метка тикета — её. key — ключ машинного поста: открытый тикет
+  // с ключом один; count — сколько раз пришло его событие
+  `CREATE TABLE IF NOT EXISTS tickets (n INTEGER PRIMARY KEY AUTOINCREMENT, board TEXT NOT NULL, title TEXT NOT NULL, gist TEXT NOT NULL, ready TEXT NOT NULL,
+    machine TEXT NOT NULL, links TEXT NOT NULL, state TEXT NOT NULL, holder TEXT, outcome TEXT, fact TEXT, urgent INTEGER NOT NULL, by TEXT NOT NULL,
+    since INTEGER NOT NULL, moved INTEGER NOT NULL, rev TEXT NOT NULL, key TEXT, count INTEGER NOT NULL DEFAULT 1)`,
+  "CREATE INDEX IF NOT EXISTS tickets_board ON tickets (state, board)",
+  "CREATE INDEX IF NOT EXISTS tickets_key ON tickets (key) WHERE key IS NOT NULL",
+  "CREATE TABLE IF NOT EXISTS lines (n INTEGER NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, text TEXT NOT NULL, sys INTEGER NOT NULL)",
+  // ключ машинного поста → его последний тикет: слияние переводит ключ на тикет, с которым слили. Ключа здесь нет — его держит колонка
+  // tickets.key последнего тикета с ним: так живут ключи, заведённые до этой таблицы
+  "CREATE TABLE IF NOT EXISTS keys (key TEXT PRIMARY KEY, n INTEGER NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS lines_n ON lines (n)",
+  // исход запроса на слияние из ссылки тикета: merged — слит, closed — закрыт без слияния. Запрос с исходом тикет больше не ждёт
+  "CREATE TABLE IF NOT EXISTS facts (n INTEGER NOT NULL, link TEXT NOT NULL, word TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (n, link))",
+  // пришедшие события ссылок-ожиданий (wait:метка) — у проекта, а не у тикета: ссылку на уже пришедшее событие тикет не ждёт
+  "CREATE TABLE IF NOT EXISTS came (link TEXT PRIMARY KEY, at INTEGER NOT NULL)",
+  // что уже сказано побудкой: who — роль (новое на её досках) или позывной работника (строки его тикетов); line и ticket — номер последней
+  // строки хронологии и последнего тикета, вошедших в сводку
+  "CREATE TABLE IF NOT EXISTS seen (who TEXT PRIMARY KEY, line INTEGER NOT NULL, ticket INTEGER NOT NULL)",
+  // ящик: строка, которой нет в тикете, ждёт побудки. role — чей: имя роли, номер сессии; строка, которую сейчас везут машине, — в своём
+  // ящике с меткой отправки (wake.ts). key — event:номер у события, имя у числа роли вне цели: новая строка числа заменяет прежнюю
+  "CREATE TABLE IF NOT EXISTS pending (role TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (role, key))",
+  // о стоящем тикете держателю уже сказано: moved — каким тикет был тогда; тикет с тех пор менялся — напоминание можно повторить
+  "CREATE TABLE IF NOT EXISTS reminded (n INTEGER PRIMARY KEY, moved INTEGER NOT NULL)",
+  // последний ответ проверки с расписанием о тикете: yes — «да» (тикет ещё держит другое ожидание), early — «рано», no — «нет»,
+  // failed — команда не запустилась; lost — тоже, а последний её ответ — «рано»; rounds — сколько раз «нет» пришло за «рано»: круги правки
+  "CREATE TABLE IF NOT EXISTS answers (n INTEGER NOT NULL, name TEXT NOT NULL, word TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, rounds INTEGER NOT NULL, PRIMARY KEY (n, name))",
+  // пауза мастерской проекта: строка есть — пауза; кто и когда поставил
+  "CREATE TABLE IF NOT EXISTS paused (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL, by TEXT NOT NULL)",
+];
+export const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
+/** Мастерская проекта на паузе: никого не будят, такты, проходы чисел и проверок не идут. */
+export const paused = async (d: Db): Promise<boolean> => !!(await d.first("SELECT one FROM paused"));
+
+/** Записи проекта и мир вокруг на одно действие. */
+export type Place = { env: Env; w: Outside; fleet: string; project: string; d: Db; trace: string };
+export const placeOf = (env: Env, w: Outside, fleet: string, project: string, trace = newId("t")): Place => ({ env, w, fleet, project, d: db(env, fleet, project), trace });
+/** Применённая мастерская проекта на одно действие: картина флота и каталоги моделей провайдеров спрашиваются раз. */
+export type Shop = Place & { def: WorkshopDef; sessions: () => Promise<SessionRow[]>; models: Map<string, Promise<Model[]>> };
+export function shopOf(p: Place, def: WorkshopDef, have?: SessionRow[]): Shop {
+  let got = have && Promise.resolve(have);
+  return { ...p, def, sessions: () => (got ??= sessionsOf(p.w, p.fleet)), models: new Map() };
+}
+
+export type Stored = {
+  n: number; board: string; title: string; gist: string; ready: string; machine: string; links: string; state: WsState; holder: string | null;
+  outcome: WsOutcome | null; fact: string | null; urgent: number; by: string; since: number; moved: number; rev: string; key: string | null; count: number;
+};
+/** Строка доски и мера похожести читают это: части для машин (machine, links) в чтении многих тикетов нет — она без предела длины. */
+export const ROW = "n, board, title, gist, state, holder, outcome, urgent, since, moved, key, count";
+export type Row = Pick<Stored, "n" | "board" | "title" | "gist" | "state" | "holder" | "outcome" | "urgent" | "since" | "moved" | "key" | "count">;
+type Applied = { repo: string; sha: string; at: number; json: string };
+
+export const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "снято", dup: "дубль", false: "ложная тревога" };
+
+// Буква w отличает номер тикета от прочих «слово-число»: номера стоят в истории флота, документах и PR.
+export const idOf = (project: string, n: number) => `${project}-w${n}`;
+const TICKET = /^(.+)-w([1-9]\d*)$/;
+/** Номер тикета → проект и число: poe2-w41. */
+export function parse(id: string): { project: string; n: number } {
+  const m = TICKET.exec(id);
+  if (!m) throw new Refusal("no_ticket", `тикета ${id} нет: номер тикета мастерской — проект-wчисло`);
+  return { project: m[1]!, n: Number(m[2]) };
+}
+
+/** Номер тикета этого проекта из его ссылки; ссылка на другое — undefined. */
+export const ownOf = (project: string, link: string): number | undefined => {
+  const m = TICKET.exec(link);
+  return m && m[1] === project ? Number(m[2]) : undefined;
+};
+/** Число книги, которое держит тикет: ссылка на число из определения. Убранное из определения книга уже не снимет — оно не держит. */
+export const numberOf = (def: WorkshopDef, links: string[]): string | undefined => links.find((l) => { const x = linkOf(l); return x.kind === "number" && !!def.numbers[x.name]; });
+/** Имена проверок из ссылок тикета. */
+export const checksOf = (links: string[]): string[] => links.map(linkOf).flatMap((x) => (x.kind === "check" ? [x.name] : []));
+
+/** Сохранённое определение проекта — единственное место, где его читают; нет — null. Форма определения меняется вместе с кодом, а
+ *  кодовых миграций нет: запись прежней формы — отказ словом, проект переводят повторным применением. */
+export async function saved(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied } | null> {
+  const row = await db(env, fleet, project).first<Applied>("SELECT repo, sha, at, json FROM def WHERE one = 1");
+  if (!row) return null;
+  const parsed = WorkshopDef.safeParse(JSON.parse(row.json));
+  if (parsed.success) return { def: parsed.data, row };
+  const at = parsed.error.issues[0]!;
+  throw new Refusal("old_workshop", `сохранённое определение проекта ${project} — прежней формы (${at.path.join(".") || "определение"}: ${at.message}): примените заново — workshop_apply {project}`);
+}
+/** Применённое определение проекта — и соседу по службам; не применено — отказ. */
+export async function applied(env: Env, fleet: string, project: string): Promise<{ def: WorkshopDef; row: Applied }> {
+  const got = await saved(env, fleet, project);
+  if (!got) throw new Refusal("no_workshop", `у проекта ${project} определение мастерской не применено: workshop_apply {project}`);
+  return got;
+}
+/** Применённое определение проекта; не применено — null. */
+export const defOf = async (env: Env, fleet: string, project: string): Promise<WorkshopDef | null> => (await saved(env, fleet, project))?.def ?? null;
+/** Определение для работы, которую никто не ждёт с ответом (срок часов, событие снаружи): прежняя форма — строка журнала lost, а не отказ. */
+export const quietly = (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) => saved(env, fleet, project).catch((e: unknown) => {
+  if (!(e instanceof Refusal)) throw e;
+  w.log.warn(lost, { module: NAME, fleet, project, ...data, ...errFields(e) });
+  return null;
+});
+/** Мастерская идёт — работе по сроку, и соседу по службам: её определение. На паузе — молча null: спросят со следующего срока после снятия. */
+export const running = async (env: Env, w: Outside, fleet: string, project: string, lost: string, data: Record<string, unknown> = {}) =>
+  (await paused(db(env, fleet, project))) ? null : quietly(env, w, fleet, project, lost, data);
+
+/** Строка сессии с этим постоянным номером. Пока сессию переносят, их в картине две — на новой машине и остановленная на прежней: берётся живая,
+ *  за ней остановленная, упавшая — последней. */
+export function bySerial(sessions: SessionRow[], serial?: string | null): SessionRow | undefined {
+  const rank = (s: SessionRow) => (s.state === "failed" ? 2 : s.state === "stopped" || s.state === "stopping" ? 1 : 0);
+  return serial ? sessions.filter((s) => s.serial === serial).sort((a, b) => rank(a) - rank(b))[0] : undefined;
+}
+/** Держатель словами: позывной сессии с этим номером сейчас; сессии нет в картине — её номер. */
+export const holderName = (holder: string, sessions: SessionRow[]): string => bySerial(sessions, holder)?.callsign ?? holder;
+export const sessionsOf = (w: Pick<Outside, "platform">, fleet: string): Promise<SessionRow[]> => within(w.platform.sessions(fleet), CALL_MS, "платформа не назвала сессии");
+/** Чья сессия: работник роли — сессия с позывным работника И проектом этой мастерской. Сессия с тем же позывным в другом проекте или без
+ *  проекта работником не бывает: её не останавливают, не будят и строкой роли не показывают. Правило одно — здесь; через него идут применение,
+ *  побудка, панель и «держатель — работник роли». */
+export const ours = (project: string, s: SessionRow | undefined): boolean => s?.spec.project === project;
+/** Роль сессии в мастерской проекта; чужая сессия и сессия вне ролей — undefined. */
+export const roleIn = (def: WorkshopDef, project: string, s: SessionRow | undefined): string | undefined => (s && ours(project, s) ? roleOf(def.roles, s.callsign) : undefined);
+/** Позывной работника занят чужой сессией — причина словами; свободен или у своей — undefined. */
+export function taken(project: string, sessions: SessionRow[], callsign: string): string | undefined {
+  const s = sessions.find((x) => x.callsign === callsign);
+  return !s || ours(project, s) ? undefined : `позывной занят сессией ${s.spec.project ? `проекта ${s.spec.project}` : "без проекта"}: смените имя роли`;
+}
+export const said = (p: Place) => changed({ platform: p.w.platform, fleet: p.fleet, trace: p.trace }, NAME);
+export const cut = (text: string, max = SAID) => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+/** Картина флота для досок проекта — и сверка держателей с ней: сессии держателя в картине нет (убрана) или она упала (failed) — её тикеты
+ *  снова свободны, в хронологии строка службы «держатель ушёл». Остановленная сессия и человек тикеты держат; переименованную и перенесённую
+ *  находит постоянный номер. Из двух одновременных сверок проходит одна: правка идёт по метке тикета. */
+export async function crew(p: Place): Promise<SessionRow[]> {
+  const sessions = await sessionsOf(p.w, p.fleet);
+  const gone = (await p.d.all<Omit<Gone, "text">>("SELECT n, board, holder, rev, urgent FROM tickets WHERE state = 'taken'")).flatMap((t): Gone[] => {
+    if (!Serial.safeParse(t.holder).success) return [];
+    const row = bySerial(sessions, t.holder);
+    return row && row.state !== "failed" ? [] : [{ ...t, text: row ? `держатель ушёл: сессия ${row.callsign} упала` : "держатель ушёл: сессия убрана" }];
+  });
+  await release(p, gone);
+  return sessions;
+}
+
+/** Держатель ушёл: его тикеты снова свободны, в каждом строка службы text. Из двух одновременных освобождений проходит одно — правка идёт
+ *  по метке тикета, строка ложится только с ней. */
+export type Gone = Pick<Stored, "n" | "board" | "holder" | "rev" | "urgent"> & { text: string };
+/** Срочность тикета в строке истории флота: событие срочного тикета несёт urgent — так «срочные свободные» читаются из истории. */
+export const hot = (t: { urgent?: number | boolean | null }) => (t.urgent ? { urgent: true } : {});
+export async function release(p: Place, gone: Gone[]): Promise<void> {
+  if (!gone.length) return;
+  const now = Date.now(), next = gone.map(() => newId("w"));
+  const done = await p.d.batch(gone.flatMap((t, i): Op[] => [
+    ["UPDATE tickets SET state = 'free', holder = NULL, moved = ?, rev = ? WHERE n = ? AND rev = ? RETURNING n", now, next[i]!, t.n, t.rev],
+    ["INSERT INTO lines (n, at, by, text, sys) SELECT ?, ?, ?, ?, 1 WHERE (SELECT rev FROM tickets WHERE n = ?) = ?", t.n, now, WORKSHOP, t.text, t.n, next[i]!],
+  ]));
+  const freed = gone.filter((_, i) => done[i * 2]!.length);
+  for (const t of freed) await history(p, { msg: "ticket", kind: "gone", who: WORKSHOP, text: t.text, data: { ticket: idOf(p.project, t.n), board: t.board, state: "free", by: WORKSHOP, was: t.holder, ...hot(t) } });
+  if (freed.length) await said(p);
+}
+
+/** Стопка тикета в событии истории: waits — сколько у открытого тикета открытых ожиданий после события, тем же правилом, что доска
+ *  и панель (waiting). По нему меры отличают «ждёт» от «можно брать»; ничего не ждёт или закрыт — поля нет. */
+async function pile({ env, fleet, project, d }: Place, data: Record<string, unknown>): Promise<{ waits?: number }> {
+  if (data.state === "closed") return {};
+  const n = parse(String(data.ticket)).n;
+  const t = await d.first<{ n: number; links: string }>("SELECT n, links FROM tickets WHERE n = ? AND state <> 'closed' AND links <> '[]'", n);
+  const waits = t ? (await waiting(d, project, (await applied(env, fleet, project)).def, [t])).get(n)!.length : 0;
+  return waits ? { waits } : {};
+}
+/** Строка истории флота от мастерской; проект в ней — всегда. Не записалась — строка журнала службы. */
+export const history = (p: Place, l: { msg: string; kind: string; who: string; text: string; data: Record<string, unknown> }): Promise<void> =>
+  (l.msg === "ticket" ? pile(p, l.data) : Promise.resolve({}))
+    .then((more) => historyLine(p.env, p.w.fetch, p.fleet, { file: NAME, msg: l.msg, kind: l.kind, machine: machineOf(l.who) ?? "", session: kindOf(l.who) === "session" ? l.who : "", text: l.text.slice(0, 500), data: { project: p.project, ...l.data, ...more } }))
+    .catch((e: unknown) => p.w.log.warn("строка истории мастерской не записалась", { module: NAME, fleet: p.fleet, ...errFields(e) }));
+
+/** Строка системы о взятии тикета: по ней сводка отличает строки нынешней свободы тикета от прежних. */
+export const TOOK = "взял";
+/** Строка службы «взял» в хронологии — условием запроса: взятие с пояснением пишет «взял — …». */
+export const tookLine = (col: string) => `(${col} = '${TOOK}' OR ${col} LIKE '${TOOK} — %')`;
+
+/** Чего ждёт каждый из взятых тикетов: его открытые ссылки — запрос на слияние без исхода, ссылка-ожидание (wait:метка), событие с которой
+ *  ещё не пришло, открытый тикет и число книги: тикет числа закрывает книга, когда число в цели, — пока он открыт, он ждёт её снимка. Одно правило и такту
+ *  («держишь, и он ничего не ждёт»), и панели («чего ждёт»). Ответ — ссылки по номеру тикета. */
+export async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: number; links: string }[]): Promise<Map<number, string[]>> {
+  if (!held.length) return new Map();
+  const [facts, open, events, answers] = await d.batch([
+    ["SELECT n, link FROM facts WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(held.map((t) => t.n))],
+    ["SELECT n FROM tickets WHERE state <> 'closed'"],
+    // событие, пришедшее раньше ссылки: его не получил ни один тикет — ссылку, положенную позже, оно закрывает. Событие, которое тикеты
+    // получили (факт у каждого), израсходовано: новая ссылка с той же меткой ждёт следующего
+    ["SELECT link FROM came c WHERE NOT EXISTS (SELECT 1 FROM facts f WHERE f.link = c.link AND f.at >= c.at)"],
+    ["SELECT n, name, word, text FROM answers WHERE n IN (SELECT value FROM json_each(?))", JSON.stringify(held.map((t) => t.n))],
+  ]);
+  const lastOf = new Map((answers as unknown as { n: number; name: string; word: string; text: string }[]).map((a) => [`${a.n} ${a.name}`, a]));
+  const came = new Set((events as unknown as { link: string }[]).map((e) => e.link));
+  const decided = new Set((facts as unknown as { n: number; link: string }[]).map((f) => `${f.n} ${f.link}`));
+  // открытый тикет из ссылок — ожидание, кто бы на кого ни ссылался: кольцо ожиданий не пускает запись ссылки (ringless)
+  const alive = new Set((open as unknown as { n: number }[]).map((t) => idOf(project, t.n)));
+  return new Map(held.map((t) => [t.n, (JSON.parse(t.links) as string[]).flatMap((l) => {
+    const { kind, name } = linkOf(l);
+    // проверка с расписанием: тикет ждёт её ответа, пока она не спрошена или отвечает «рано»; «нет» и сбой запуска — не ожидание: дело за держателем
+    if (kind === "check") {
+      const a = lastOf.get(`${t.n} ${name}`);
+      return !def.checks[name]?.every || (a && a.word !== "early") ? [] : [a ? `${l} — рано${a.text ? `: ${a.text}` : ""}` : l];
+    }
+    const holds = kind === "pr" ? !decided.has(`${t.n} ${name}`) : kind === "wait" ? !decided.has(`${t.n} ${l}`) && !came.has(l) : kind === "number" ? !!numberOf(def, [l]) : alive.has(l);
+    return holds ? [l] : [];
+  })]));
+}

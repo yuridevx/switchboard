@@ -69,14 +69,14 @@ const CHATGPT_BASE = "https://chatgpt.com/backend-api/codex";
 const CHATGPT_CATALOG = "https://raw.githubusercontent.com/openai/codex/main/codex-rs/models-manager/models.json";
 /** Адрес аккаунта ChatGPT назван не бэкендом OpenAI (флот в коробке) — и обмен входа, и каталог идут на его сервер, как у Antigravity. */
 const ownGpt = (base: string | null | undefined): string | null => (base && base.replace(/\/+$/, "") !== CHATGPT_BASE ? new URL(base).origin : null);
-/** Токен доступа меняется за сутки до своего срока: вызов, начатый на прежнем, успевает кончиться. */
-const AHEAD_MS = 24 * 3_600_000;
 
 /** Аккаунт Antigravity: сервер входа Google; API Cloud Code, которым ходит agy, — ANTIGRAVITY договора. Клиент входа — тот, которым вход выдан: он зашит в agy и лежит
  *  в значении ключа рядом с refresh-токеном — своей настройки у службы для него нет. Адрес ключа назван (флот в коробке) — и обмен, и каталог идут на него. */
 const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
-/** Токен доступа Google живёт час (факт 2 дек.); меняется за пять минут до срока. */
-const GOOGLE_AHEAD_MS = 5 * 60_000;
+/** За сколько до срока меняется токен доступа: вызов, начатый на прежнем, успевает кончиться. У Google токен живёт час (факт 2 дек.). */
+const AHEAD = { [CHATGPT]: 24 * 3_600_000, [GEMINI]: 5 * 60_000 };
+/** Обмен не удался, а прежний токен ещё служит: через сколько машина спросит снова. */
+const RETRY_MS = 60_000;
 
 /** Вход аккаунта — значение его ключа: токен доступа для вызовов и refresh-токен для обмена. У входа Google срок токена называет ответ обмена (until, мс),
  *  клиент входа — client и secret. */
@@ -174,14 +174,49 @@ async function saveLogin(d: Db, s: Stored, login: Login): Promise<Login> {
   return JSON.parse(now![0].value as string) as Login;
 }
 
-/** Токен доступа аккаунта Antigravity: прежний, пока до его срока больше пяти минут; иначе обмен — и новый вход в запись.
- *  Машинам «ключи изменились» не рассылается: прежний токен работает до своего срока, каждая машина придёт по своему until. */
-async function googleToken(ctx: Out, s: Stored): Promise<Login> {
-  let login = loginOf(s);
-  if (Date.now() >= (login.until ?? 0) - GOOGLE_AHEAD_MS) {
-    login = await saveLogin(db(ctx.env, ctx.fleet), s, await exchangeGoogle(ctx, s.name, login, s.base, egress(s).proxy));
+/** Отметка «вход умер» на версии входа tail. true — она новая: повтор о той же версии двигает только час отказа. */
+async function refuse(d: Db, name: string, tail: string, why: string | null): Promise<boolean> {
+  const fresh = (await d.all("INSERT INTO refused (name, tail, why, at) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET tail = excluded.tail, why = excluded.why, at = excluded.at WHERE refused.tail <> excluded.tail RETURNING name", name, tail, why, Date.now())).length > 0;
+  if (!fresh) await d.run("UPDATE refused SET at = ? WHERE name = ? AND tail = ?", Date.now(), name, tail);
+  return fresh;
+}
+
+/** Обменять вход аккаунта и записать новый. Сервер входа отказал — вход умер: отметка с его причиной, аккаунт выбыл из выбора. Отказ прежнему
+ *  входу, когда соседний обмен уже записал новый, — не смерть: долгий токен ChatGPT одноразовый, и берётся записанный. */
+async function renewed(ctx: Out, s: Stored): Promise<Login> {
+  const d = db(ctx.env, ctx.fleet);
+  try {
+    return await saveLogin(d, s, await (s.provider === CHATGPT ? exchange(ctx, s.name, loginOf(s).refresh, s.base, egress(s).proxy) : exchangeGoogle(ctx, s.name, loginOf(s), s.base, egress(s).proxy)));
+  } catch (e) {
+    if (!(e instanceof Refusal) || e.word !== "bad_token") throw e;
+    const now = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, s.name);
+    if (now && now.value !== s.value && hasLogin(now.provider)) return loginOf(now);
+    if (await refuse(d, s.name, tailOf(s), e.why ?? null)) {
+      ctx.log.error("account.token", { module: NAME, account: s.name, word: "bad_token", why: `${s.name}: сервер входа не принял вход аккаунта — аккаунт выбыл из выбора; ${e.why}` });
+      await told(ctx);
+    }
+    throw e;
   }
-  return login;
+}
+/** До какого часа служит токен доступа, мс: у ChatGPT срок — в самом токене, у Google его назвал ответ обмена. */
+const endOf = (s: Stored, login: Login): number => (s.provider === CHATGPT ? expiryOf(login.access) : login.until) ?? 0;
+/** До какого часа машине не спрашивать токен снова: за запас до его срока. Запас уже идёт — обмен не удался и отдан прежний токен — раз в минуту. */
+const askAgain = (s: Stored, login: Login): number => {
+  const end = endOf(s, login), due = end - AHEAD[s.provider as keyof typeof AHEAD], now = Date.now();
+  return due > now ? due : Math.min(end, now + RETRY_MS);
+};
+/** Действующий вход аккаунта: записанный, пока до срока токена далеко; иначе — обмен. До сервера входа не дошли (прокси, машина, сеть, срок) — вход
+ *  цел: отдан прежний токен, пока он служит, а следующий вопрос пробует снова. Машинам «ключи изменились» не рассылается: каждая придёт сама.
+ *  bounded — предел спросившего поверх обмена. */
+async function current(ctx: Out, s: Stored, bounded: (work: Promise<Login>) => Promise<Login> = (work) => work): Promise<Login> {
+  const held = loginOf(s), end = endOf(s, held);
+  if (Date.now() < end - AHEAD[s.provider as keyof typeof AHEAD]) return held;
+  try {
+    return await bounded(renewed(ctx, s));
+  } catch (e) {
+    if (e instanceof Refusal && e.word === "upstream" && Date.now() < end) return held;
+    throw e;
+  }
 }
 
 type AgyModel = { displayName?: string; maxTokens?: number };
@@ -198,7 +233,7 @@ function lineOf(lines: Record<string, AgyLine>, id: string, ids: string[]): Mode
 }
 /** Каталог Antigravity: модели агента — те, что agy показывает в своём списке, в его порядке. */
 async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { status: number; why: string }> {
-  const login = await googleToken(ctx, s);
+  const login = await current(ctx, s);
   let res: Response;
   try {
     res = await out(ctx, { account: s.name, what: "catalog" }, egress(s).proxy, `${(s.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:fetchAvailableModels`, {
@@ -328,8 +363,6 @@ const accountOf = (s: Stored) => {
   return kindOf(s.provider) ? { channels: channelsOf(s), ...(o.proxy ? { proxy: new URL(o.proxy).host } : {}), ...(o.paid ? { paid: o.paid } : {}), ...(o.keep ? { keep: true as const } : {}), ...(o.tier ? { tier: o.tier } : {}) } : {};
 };
 /** Версия значения ключа — его хвост: у ключа со входом — хвост токена доступа. */
-/** Новый вход аккаунта обменом его refresh-токена — у сервера входа его вида. */
-const renew = (ctx: Ctx, s: Stored): Promise<Login> => (s.provider === CHATGPT ? exchange(ctx, s.name, loginOf(s).refresh, s.base, egress(s).proxy) : exchangeGoogle(ctx, s.name, loginOf(s), s.base, egress(s).proxy));
 const tailOf = (s: Stored) => keyTail(hasLogin(s.provider) ? loginOf(s).access : s.value);
 const routeOf = (r: { project: string; route: string }): ProjectRoute => { const x = JSON.parse(r.route) as Route; return { project: r.project, ...(x.all ? { all: true } : {}), ...(x.pools ? { pools: x.pools } : {}) }; };
 /** Пять часов аккаунта Claude. */
@@ -775,7 +808,7 @@ export const keys: Module = {
         for (const s of (await d.all<Stored>(`${SELECT} WHERE keys.provider IN (${blind.map(() => "?").join()})`, ...blind)).filter((x) => hasLogin(x.provider) && !isOff(x) && marks.some((m) => m.name === x.name && m.tail === tailOf(x)))) {
           try {
             const tail = tailOf(s);
-            await saveLogin(d, s, await renew(ctx, s));
+            await renewed(ctx, s);
             if ((await d.all("DELETE FROM refused WHERE name = ? AND tail = ? RETURNING name", s.name, tail)).length) ctx.log.info("account.back", { module: NAME, account: s.name, why: `${s.name}: сервер входа принял обмен — у аккаунта новый вход, он вернулся в выбор` });
           } catch (e) {
             ctx.log.warn("account.token", { module: NAME, account: s.name, ...errFields(e) });
@@ -820,8 +853,10 @@ export const keys: Module = {
       })]);
       // остаток кредитов — измерение, как процент окна: запись без кадра и без строки истории
       if (i.credits !== undefined) await d.run("INSERT INTO credits (name, balance, at) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET balance = excluded.balance, at = excluded.at", i.name, i.credits, Date.now());
-      const died = !!i.dead && i.dead.tail === tailOf(s) && (await d.all("INSERT INTO refused (name, tail, why, at) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET tail = excluded.tail, why = excluded.why, at = excluded.at WHERE refused.tail <> excluded.tail RETURNING name", i.name, i.dead.tail, i.dead.why ?? null, Date.now())).length > 0;
-      if (i.dead && !died) await d.run("UPDATE refused SET at = ? WHERE name = ? AND tail = ?", Date.now(), i.name, i.dead.tail);
+      // «вход умер» о прежней версии значения не записывается: у отметки двигается час, если она о ней и была
+      const now = !!i.dead && i.dead.tail === tailOf(s);
+      const died = now && (await refuse(d, i.name, i.dead!.tail, i.dead!.why ?? null));
+      if (i.dead && !now) await d.run("UPDATE refused SET at = ? WHERE name = ? AND tail = ?", Date.now(), i.name, i.dead.tail);
       const back = !!i.ok && (await d.all("DELETE FROM refused WHERE name = ? AND tail = ? RETURNING name", i.name, tailOf(s))).length > 0;
       if (back) ctx.log.info("account.back", { module: NAME, account: i.name, why: `${i.name}: провайдер снова принял вход аккаунта — аккаунт вернулся в выбор` });
       // открылось и окно, сверх которого аккаунт ответил (over): отказ 429 закрыл, а следующий ответ пришёл
@@ -849,22 +884,13 @@ export const keys: Module = {
 
     handle(keysValue, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
-      const late = (s: number) => new Refusal("upstream", `${i.name}: сервер входа не ответил за ${s} с`);
       const s = await d.first<Stored>(`${SELECT} WHERE keys.name = ?`, i.name);
       if (!s) throw new Refusal("not_found", `ключа ${i.name} нет`);
       // пароль базы читают только службы: машине он не нужен
       if (s.provider === DATABASE) throw new Refusal("no_key", `${i.name} — пароль базы, а не провайдер модели`);
-      if (s.provider === CHATGPT) {
-        let login = loginOf(s);
-        // машинам «ключи изменились» не рассылается: прежний токен работает до своего срока, каждая машина придёт по своему until
-        if (Date.now() >= (expiryOf(login.access) ?? 0) - AHEAD_MS) {
-          login = await inTime(ctx, exchange(ctx, s.name, login.refresh, s.base, egress(s).proxy).then((next) => saveLogin(d, s, next)), late);
-        }
-        return { value: login.access, protocol: s.provider, until: expiryOf(login.access)! - AHEAD_MS, ...extras(s), ...egress(s) };
-      }
-      if (s.provider === GEMINI) {
-        const login = await inTime(ctx, googleToken(ctx, s), late);
-        return { value: login.access, protocol: s.provider, until: login.until! - GOOGLE_AHEAD_MS, ...extras(s), ...egress(s) };
+      if (hasLogin(s.provider)) {
+        const login = await current(ctx, s, (work) => inTime(ctx, work, (sec) => new Refusal("upstream", `${i.name}: сервер входа не ответил за ${sec} с`)));
+        return { value: login.access, protocol: s.provider, until: askAgain(s, login), ...extras(s), ...egress(s) };
       }
       return { value: s.value, protocol: s.provider, ...extras(s), ...egress(s) };
     }),

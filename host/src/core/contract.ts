@@ -6,11 +6,10 @@ import type { Meter, Window } from "./meter.ts";
 /** Хранилище раздела: значение таким, каким его прочтёт следующий Host. */
 export type Store<T> = { get(): T | undefined; set(v: T | undefined): void; update(fn: (v: T | undefined) => T | undefined): T | undefined };
 
-/** Вклад модуля в опции запуска сессии. env, mcpServers, settings и остальные ключи — у ключа один хозяин; добавка к системному
+/** Вклад модуля в опции запуска сессии. env, settings и остальные ключи — у ключа один хозяин; добавка к системному
  *  промпту, плагины и точки хода складываются от всех модулей. Хуков харнеса модуль не отдаёт: на ход он подписан точками. */
 export type QueryPart = {
   env?: Record<string, string>;
-  mcpServers?: Record<string, unknown>;
   settings?: Record<string, unknown>;
   /** добавка к системному промпту */
   append?: string;
@@ -182,7 +181,7 @@ export interface Module {
 }
 
 export type OpenOpts = {
-  by: string; /** заголовок до первого слова SDK: начало первой задачи */ title?: string; mkdir?: boolean; /** к имени — первый свободный номер */ number?: boolean;
+  by: string; /** заголовок до первого слова SDK: начало первой задачи */ title?: string; mkdir?: boolean; /** имя занято — к нему первый свободный номер */ number?: boolean;
   /** прошлое разговора — память харнеса с номером id на этой машине. copy — открыть её копией: у копии свой разговор харнеса, исходный не трогается;
    *  upto — номер сообщения харнеса, которым память кончается */
   memory?: { id: string; copy?: boolean; upto?: string };

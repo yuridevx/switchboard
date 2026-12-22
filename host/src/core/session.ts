@@ -132,7 +132,9 @@ export class Session {
   private work(ids: string[]): void {
     const had = this.tasks.length > 0;
     this.rec.tasks = ids.length ? ids : undefined;
-    if (had !== ids.length > 0) this.k.log.info("tasks", { callsign: this.callsign, kind: ids.length ? "began" : "ended" });
+    if (had === ids.length > 0) return;
+    this.k.log.info("tasks", { callsign: this.callsign, kind: ids.length ? "began" : "ended" });
+    this.sync();
   }
   private launches = 0;
   /** исход идущего запуска — запросу, который его ждёт: готов или причина */
@@ -297,6 +299,7 @@ export class Session {
       serial, callsign, state: this.state, spec, by, since, ...(last ? { last } : {}), ...(title ? { title } : {}), ...(error && this.state === "failed" ? { error } : {}),
       // ключи документа, чья правка ждёт «после хода»: их знает отложенная операция записи
       ...(later.length ? { later } : {}),
+      ...(this.state === "idle" && this.tasks.length ? { background: true as const } : {}),
       ...(unable.length ? { unable: Object.fromEntries(unable) as Record<string, string> } : {}),
       ...this.k.rowsOf(this),
     };
@@ -542,8 +545,6 @@ export class Session {
         if (run.held) await Promise.race([run.held.hello, run.held.exited]);
         // держатель вышел, не поприветствовав: готовности нет — запуск кончит событие его выхода
         if (run.held && !run.held.greet) return;
-        // процесс пережил подмену Host на том же движке: набор серверов инструментов — как у нового Host; очередь это не держит
-        if (kind === "attach" && rec.sdk === k.version && this.run === run && !run.closing) await this.fit(run, parts.launch.servers);
         this.post({ t: "ready", n });
       });
     },
@@ -840,17 +841,6 @@ export class Session {
     // держатель отказал новому Host (слово отказа) или процесс снял Host; иначе он вышел сам
     this.cause = { why: x.word || dropped ? "dropped" : "died" };
     this.raise("resume");
-  }
-
-  /** Процесс пережил подмену Host: набор серверов инструментов — как у нового Host. Сбой — журнал, сессия работает дальше. */
-  private async fit(run: Run, servers: Record<string, unknown>): Promise<void> {
-    const { k, callsign } = this;
-    const stuck = (why: string) => k.log.warn("fit", { callsign, why: `серверы инструментов не обновлены: ${why}` });
-    const work = async () => {
-      const errors = await run.wire.fit(servers);
-      if (Object.keys(errors).length) stuck(JSON.stringify(errors));
-    };
-    await waitOr<void>(k.clock, work(), STEP_MS, () => stuck(`нет ответа за ${STEP_MS / 1000} с`)).catch((e: Error) => stuck(e.message));
   }
 
   // ───────────────────────── «после хода» ─────────────────────────

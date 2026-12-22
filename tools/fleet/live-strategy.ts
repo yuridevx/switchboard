@@ -52,7 +52,7 @@ await check(async (t) => {
     const was: number | undefined = (await keyOf(account)).paid;
     const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     const start = new Date(Date.now() - 10 * DAY), end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, Math.min(start.getUTCDate(), 28)));
-    const long = (d: Date) => `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`, brief = (d: Date) => `${MONTHS[d.getUTCMonth()]!.slice(0, 3)} ${d.getUTCDate()}`;
+    const long = (d: Date) => `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`, brief = (d: Date) => `${MONTHS[d.getUTCMonth()].slice(0, 3)} ${d.getUTCDate()}`;
     const invoice = `LIVE${t.tag.toUpperCase()}-0001`;
     const text = [`Invoice number ${invoice}`, `Date of issue ${long(start)}`, "Anthropic, PBC", "support@anthropic.com", "Bill to", resourceMail(account), "Max plan - 20x", `${brief(start)} - ${brief(end)}, ${end.getUTCFullYear()}`, "Amount due $200.00 USD"].join("\n");
     const r = await tool("strategy_bill", { text });
@@ -66,7 +66,7 @@ await check(async (t) => {
     const moved = was === undefined || was <= want - DAY, must2 = moved ? want : was;
     if (r.paid !== must2 || k.paid !== must2 || p.paid !== must2) throw new Failed("срок по счёту: " + JSON.stringify({ was, reply: r.paid, key: k.paid, plan: p.paid, want }));
     if (p.bill?.invoice !== invoice) throw new Failed("счёта в плане нет: " + JSON.stringify(p.bill));
-    return `счёт ${invoice}: ${day(start)} — ${day(end)}; оплачено до ${new Date(must2!).toISOString().slice(0, 16)}`;
+    return `счёт ${invoice}: ${day(start)} — ${day(end)}; оплачено до ${new Date(must2).toISOString().slice(0, 16)}`;
   });
 
   await t.step("платёж записан: «оплачено до» — в списке ключей и в ответе плана; шаги цикла по порядку — «5x» в конец оплаты и «10x» после него, окна между ними — с тарифом 5x", async () => {

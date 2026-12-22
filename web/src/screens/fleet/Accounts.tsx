@@ -2,7 +2,7 @@
 // записывает инструмент флота): пулы, что дано проектам, полосы и рычаги каналов;
 // «План» — ресурсы на оси времени: окна между сбросами и оплата;
 // «Провайдеры» — ключи флота, каждый открывает каталог своих моделей; «История» — что система и люди сделали с ресурсами.
-import { accountList, CLAUDE, isProvider, keyCheck, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow, type Pool } from "@sb/protocol";
+import { accountList, CLAUDE, isProvider, keysList, keysPool, keysRemove, keysRoute, keysSet, logQuery, peopleList, PROTOCOLS, resourceLabel, resourceMail, resourceName, strategyBill, strategyGet, strategySet, type KeyRow, type LogRow, type Pool } from "@sb/protocol";
 import { ActionIcon, Button, CopyButton, Group, JsonInput, Menu, PasswordInput, Select, Stack, Text, Textarea, TextInput, Tooltip } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { notifications } from "@mantine/notifications";
@@ -16,7 +16,7 @@ import { Resources, useIcon } from "./Resources.tsx";
 import { pdfText } from "../../lib/pdf.ts";
 import { PlanPage, spanOf, type Scale } from "./PlanPage.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
-import { openOn, useFleet } from "../../store/fleet.ts";
+import { useFleet } from "../../store/fleet.ts";
 
 /** «a = b» построчно ⇄ запись. Пустые строки и строки без «=» пропускаются. */
 export function parsePairs(text: string): Record<string, string> {
@@ -107,7 +107,7 @@ export function keyInput(f: KeyForm): { ok: true; input: Parameters<typeof api.c
 
 /** Провайдеры: ключ флота открывает весь каталог моделей провайдера; модель выбирают в списке моделей сессии. */
 function Providers() {
-  const admin = useFleet((f) => !!f.you?.admin), machines = openOn(useFleet((f) => f.machines)).sort();
+  const admin = useFleet((f) => !!f.you?.admin);
   const read = useCall(keysList, {}), keys = (read.data?.keys ?? []).filter((k) => isProvider(k.protocol));
   const [f, setF] = useState<KeyForm | null>(null);
   const made = f ? keyInput(f) : null;
@@ -126,14 +126,15 @@ function Providers() {
               {k.base && <Text size="xs" className="muted mono trunc">{hostOf(k.base)}</Text>}
             </Group>
           </div>
-          <Menu withinPortal position="bottom-end">
-            <Menu.Target><ActionIcon variant="subtle" aria-label={`Действия: провайдер ${k.name}`}><IconDots size={16} /></ActionIcon></Menu.Target>
-            <Menu.Dropdown>
-              {machines.map((m) => <Menu.Item key={m} onClick={() => act(keyCheck, { to: "@" + m, name: k.name }).then((r) => r && notifications.show({ message: `${m}: ${r.word}`, color: r.ok ? "teal" : "red" }))}>Проверить на <span className="mono">{m}</span></Menu.Item>)}
-              {admin && <Menu.Item onClick={() => setF(formOf(k))}>Изменить</Menu.Item>}
-              {admin && <Menu.Item color="red" onClick={() => void dropKey(k.name, { title: `Удалить провайдера ${k.name}?`, on: "Они не смогут обращаться к модели:", none: "На этом провайдере сейчас нет сессий.", done: "Провайдер удалён" })}>Удалить…</Menu.Item>}
-            </Menu.Dropdown>
-          </Menu>
+          {admin && (
+            <Menu withinPortal position="bottom-end">
+              <Menu.Target><ActionIcon variant="subtle" aria-label={`Действия: провайдер ${k.name}`}><IconDots size={16} /></ActionIcon></Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item onClick={() => setF(formOf(k))}>Изменить</Menu.Item>
+                <Menu.Item color="red" onClick={() => void dropKey(k.name, { title: `Удалить провайдера ${k.name}?`, on: "Они не смогут обращаться к модели:", none: "На этом провайдере сейчас нет сессий.", done: "Провайдер удалён" })}>Удалить…</Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          )}
         </div>
       ))}
       {!keys.length && <Text size="sm" className="muted">Провайдеров нет</Text>}

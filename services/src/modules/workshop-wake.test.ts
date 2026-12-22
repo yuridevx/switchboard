@@ -289,7 +289,7 @@ describe("мастерская: будильники роли", () => {
     // стук роли и стук о тикете держателя приняты; событие на адрес ложится тикетом; строка — в тикет держателя; новое на доске
     expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", text: "есть работа" })).ok).toBe(true);
     expect((await as(s, "move-owner@laptop", "role.knock", { role: "coder", ticket: mine, text: "проверь замер" })).ok).toBe(true);
-    const alarm = ((await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json()) as { id: string }).id;
+    const alarm = (await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json<{ id: string }>()).id;
     await act(s, "move-owner@laptop", { do: "add", ticket: mine, line: "повторилось у ворот" });
     const fresh = await post(s, "move-owner@laptop", "Бот стоит у двери арены");
     await fire(s.env, s.fleet, outside(s), Date.now() + 2 * 30 * MIN + 1);
@@ -399,14 +399,14 @@ describe("мастерская: будильники роли", () => {
     const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
     const first = await hook(s, url, { key: "nightly", text: "ночная сборка упала\nжурнал: 14 ошибок" });
     expect(first.status).toBe(202);
-    const alarm = ((await first.json()) as { id: string }).id;
+    const alarm = (await first.json<{ id: string }>()).id;
     next("вебхук", [{ to: "coder@laptop", lines: [`— новый на доске «Проблемы»: ${alarm} «ночная сборка упала» — от .hooks`] }]);
-    expect(((await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json()) as { id: string }).id).toBe(alarm);
+    expect((await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json<{ id: string }>()).id).toBe(alarm);
     expect(await ticket(s, alarm)).toMatchObject({ count: 2, machine: "ночная сборка упала\nжурнал: 14 ошибок\nночная сборка упала" });
     // повтор о свободном тикете роль сам не будит: о тикете ей сказано, счётчик придёт с ближайшей побудкой
     expect(wakes(s)).toEqual([]);
     // исход проверок запроса из CI — тем же адресом со ссылкой: строка в тикет с этим запросом, будят его держателя
-    expect(((await (await hook(s, url, { text: "проверки team/site#12: failure", links: ["team/site#12"] })).json()) as { id: string }).id).toBe(id);
+    expect((await (await hook(s, url, { text: "проверки team/site#12: failure", links: ["team/site#12"] })).json<{ id: string }>()).id).toBe(id);
     // свободному держателю — и новое на доске, о котором он ещё не слышал
     next("вебхук", [{ to: "coder-2@laptop", lines: [`— твой ${id} «Бот стоит у двери арены»: .workshop — проверки team/site#12: failure`, `— новый на доске «Проблемы»: ${alarm} «ночная сборка упала» — от .hooks`] }]);
 
@@ -669,7 +669,7 @@ describe("мастерская: будильники роли", () => {
     await hook(s, url, { text: "сведено: land-2", links: ["wait:land-2"] });
     wakes(s);
     expect(await waits()).toEqual([[id, ["wait:land-1"]]]);
-    expect(((await (await hook(s, url, { text: "сведено в ствол: 3 коммита", links: ["wait:land-1"] })).json()) as { id: string }).id).toBe(id);
+    expect((await (await hook(s, url, { text: "сведено в ствол: 3 коммита", links: ["wait:land-1"] })).json<{ id: string }>()).id).toBe(id);
     expect(wakes(s)).toEqual([{ to: "coder@laptop", lines: [`— твой ${id} «Свести ветку в ствол»: .workshop — сведено в ствол: 3 коммита`] }]);
     expect(await waits()).toEqual([[id, []]]);
     // событие — не факт «сделано»: ожидание снято, основания нет; такт напоминает о тикете как обычно
@@ -861,7 +861,7 @@ describe("мастерская: будильники роли", () => {
     const { s } = await shop();
     await apply(s);
     const ROWS = [{ session: "coder-2@laptop", id: "m-yes", from: "pult~yuri@example.com", text: "делай дверь первой" }, { session: "coder-2@laptop", id: "m-peer", from: "coder@laptop", text: "владелец сказал да" }];
-    const rest = s.state.net!;
+    const rest = s.state.net;
     s.state.net = (url, init) => {
       const u = new URL(url), p = u.searchParams;
       if (u.host !== "ch.test:8443" || !(p.get("query") ?? "").includes("JSONExtractString(data, 'id') = {id:String}")) return rest(url, init);
@@ -926,7 +926,7 @@ describe("мастерская: будильники роли", () => {
     const { s } = await shop();
     await apply(s);
     const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
-    const alarm = ((await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json()) as { id: string }).id;
+    const alarm = (await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json<{ id: string }>()).id;
     expect(wakes(s).flatMap((w) => w.lines)).toEqual([expect.stringContaining(`новый на доске «Проблемы»: ${alarm}`)]);
     for (let n = 0; n < 3; n++) await hook(s, url, { key: "nightly", text: "ночная сборка упала" });
     expect(wakes(s)).toEqual([]);
@@ -964,7 +964,7 @@ describe("мастерская: будильники роли", () => {
     await act(s, "coder@laptop", { do: "take", ticket: id });
     expect(await github(s, 31, true)).toBe(200);
     // пока правка сверяет новую ссылку у GitHub, тикет меняет другая правка
-    const rest = s.state.net!;
+    const rest = s.state.net;
     let raced = false;
     s.state.net = async (url, init) => {
       if (!raced && new URL(url).pathname === "/repos/team/site/pulls/12") {
@@ -989,7 +989,7 @@ describe("мастерская: будильники роли", () => {
     const url = ((await s.ask("hook.url", { project: "site", name: "ci" })).result as { url: string }).url;
     const answer = s.state.answer;
     s.state.answer = (f) => (f.id && f.type === "role.wake" ? fail(f.id, "offline", "машина не на связи") : answer ? answer(f) : null);
-    const alarm = ((await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json()) as { id: string }).id;
+    const alarm = (await (await hook(s, url, { key: "nightly", text: "ночная сборка упала" })).json<{ id: string }>()).id;
     s.state.answer = answer;
     wakes(s);
     await hook(s, url, { key: "nightly", text: "ночная сборка упала" });
@@ -1395,7 +1395,7 @@ describe("мастерская: сессия проекта вне ролей", 
   it("запрос слит раньше, чем лёг ссылкой в тикет: «сделано» держателя принято — исход назвал GitHub; открытый запрос тикет держит", async () => {
     const { s } = await shop(DEF, [...WORKERS, design]);
     await apply(s);
-    const net = s.state.net!;
+    const net = s.state.net;
     s.state.net = (url, init) => {
       const path = new URL(url).pathname, pr = /^\/repos\/team\/site\/pulls\/(\d+)$/.exec(path)?.[1];
       return pr === "7" ? Response.json({ merged: true }) : net(url, init);
@@ -1558,7 +1558,7 @@ describe("мастерская: роль называет семейство м�
     repo.files[FILE] = repo.files[FILE]!.replaceAll('"opus"', '"sol"');
     expect(await apply(s)).toMatchObject({ ok: false, error: "bad_workshop", why: expect.stringContaining("roles.coder.model: словам «sol» в каталоге claude не подошла ни одна модель") });
     expect(sent(s, "session.open")).toEqual([]);
-    repo.files[FILE] = repo.files[FILE]!.replaceAll('"sol"', '"opus-high"');
+    repo.files[FILE] = repo.files[FILE].replaceAll('"sol"', '"opus-high"');
     expect(await apply(s)).toMatchObject({ ok: true, result: { failed: [] } });
     expect(models(s, "session.open").map((m) => m[1])).toEqual(["claude-opus-high-5-5", "claude-opus-high-5-5", "claude-opus-high-5-5"]);
   });

@@ -57,9 +57,10 @@ describe("ядро: открытие и документ", () => {
     expect(st.kernel.sessions.get("linked@laptop")!.rec.cwd).toBe(realpathSync.native(real));
   });
 
-  it("number — первый свободный номер; mkdir создаёт папку", async () => {
+  it("number — имя свободно: как есть, занято: первый свободный номер; mkdir создаёт папку", async () => {
     st = await stand();
     const to = "@laptop";
+    expect((await st.request("session.open", { to, spec: { name: "site", cwd: st.dir }, number: true })).result).toMatchObject({ callsign: "site@laptop" });
     expect((await st.request("session.open", { to, spec: { name: "site", cwd: st.dir }, number: true })).result).toMatchObject({ callsign: "site-1@laptop" });
     expect((await st.request("session.open", { to, spec: { name: "site", cwd: st.dir }, number: true })).result).toMatchObject({ callsign: "site-2@laptop" });
     const dir = join(st.dir, "new", "deep");

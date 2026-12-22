@@ -48,7 +48,7 @@ async function replay(name: Scenario): Promise<void> {
     // настоящий query(); сообщения, которые он отдаёт движку, видит тест
     const engine = claudeEngine({
       query: (p) => {
-        const real = sdk.query(p as never);
+        const real = sdk.query(p);
         return new Proxy(real, {
           get: (t, k) =>
             k === Symbol.asyncIterator

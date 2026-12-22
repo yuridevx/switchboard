@@ -1,6 +1,6 @@
 // «Флот → Машины»: машины строками и приглашение новой машины с командой установки.
 import { buildsKeeper, invite, keeperState, type MachineKind, type MachineRow, type SessionRow } from "@sb/protocol";
-import { Badge, Button, CopyButton, Group, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
+import { Badge, Button, CopyButton, Group, SegmentedControl, Stack, Text } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { useState } from "react";
 import { useNavigate } from "react-router";
@@ -9,6 +9,7 @@ import { personWord, useCall } from "../../common.tsx";
 import { newPath } from "../../shell/NewSession.tsx";
 import { ago, nSessions } from "../../lib/time.ts";
 import { machineOfCall, useFleet } from "../../store/fleet.ts";
+import { NameInput, okName } from "../../lib/names.tsx";
 
 export const HOST_WORD: Record<string, string> = { running: "работает", stopped: "остановлен", failed: "сбой", updating: "обновляется" };
 
@@ -46,14 +47,14 @@ function AddMachine({ onClose }: { onClose: () => void }) {
   const where = os === "windows" ? " в PowerShell от администратора" : os === "darwin" ? " в Терминале" : "";
   return (
     <Stack gap="sm">
-      <TextInput label="Имя машины" placeholder="laptop" className="mono" value={name} onChange={(e) => setName(e.currentTarget.value.toLowerCase())} disabled={!!made} autoFocus />
+      <NameInput label="Имя машины" placeholder="laptop" value={name} onName={setName} disabled={!!made} autoFocus />
       {/* вид несёт приглашение: после выдачи он не меняется. Host под macOS не собирается — macOS бывает только машиной для скриптов */}
       <SegmentedControl value={kind} disabled={!!made} onChange={(v) => { setKind(v); if (v === "host" && os === "darwin") setOs("linux"); }}
         data={[{ value: "host", label: "С сессиями" }, { value: "scripts", label: "Для скриптов" }]} aria-label="Вид машины" />
       <SegmentedControl value={os} onChange={(v) => setOs(v)}
         data={[{ value: "windows", label: "Windows" }, { value: "linux", label: "Linux" }, { value: "darwin", label: "macOS", disabled: kind !== "scripts" }]} aria-label="Система машины" />
       {!made ? (
-        <Button disabled={!/^[a-z0-9][a-z0-9_-]*$/.test(name)} onClick={async () => { const r = await act(invite, { addr: "@" + name, ...(kind === "scripts" ? { kind } : {}) }); if (r) setMade(r.invite); }}>Выдать приглашение</Button>
+        <Button disabled={!okName(name)} onClick={async () => { const r = await act(invite, { addr: "@" + name, ...(kind === "scripts" ? { kind } : {}) }); if (r) setMade(r.invite); }}>Выдать приглашение</Button>
       ) : (
         <>
           {link.error && <Text size="sm" c="red" role="alert">{sayError(link.error)}</Text>}
