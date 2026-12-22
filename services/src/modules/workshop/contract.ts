@@ -3,7 +3,8 @@
 // службы по ключу, закрытие «сделано» с фактом по ссылке тикета, открытые тикеты по ссылке, слово о числе ролям, которые назвали его
 // условием побудки, и готовые меры — тексты запросов к событиям тикетов по имени; ключам флота — слово «каталог моделей провайдера даю я»; документам, памяти, сайтам и ключам — событие
 // службы на доску событий, просьба службы исполнителю, событие работы автора ролям и словарь документов проекта.
-export { type Applying, type People, byLink, dictionary, hookable, hooked, lined, named, numberSaid, onApply, post, prEvent, raise, serviceEvent, settle, worked } from "./workshop.ts";
+export { type Applying, dictionary, named, onApply } from "./define.ts";
+export { type People, byLink, hookable, hooked, lined, numberSaid, post, prEvent, raise, serviceEvent, settle, worked } from "./events.ts";
 export { applied, running } from "./base.ts";
 export { type Catalog, catalogBy } from "./wake.ts";
 export { MEASURES } from "./measures.ts";

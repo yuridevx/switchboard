@@ -3,10 +3,11 @@
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
 import { CALL_MS, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, type SessionRow, within, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
-import { changed, type Env, type Outside } from "../../env.ts";
-import { projects } from "../../project.ts";
+import { changed, type Ctx, type Env, outside, type Outside } from "../../env.ts";
+import { projectFor, projects } from "../../project.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
+import { ensure, set } from "../clock/contract.ts";
 import type { Errand } from "./errands.ts";
 
 export const NAME = "workshop";
@@ -251,3 +252,15 @@ export async function waiting(d: Db, project: string, def: WorkshopDef, held: { 
     return [t.n, { waits, ...(term ? { term } : {}) }];
   }));
 }
+
+/** Проход мастерской проекта: сроки тикетов, чей час пришёл. Срок зовёт его ещё и в свой час — правилом на один раз. */
+export const STAND = "workshop.stand";
+const standTimer = (project: string, n?: number) => `${NAME}/${project}/stand${n === undefined ? "" : `/${n}`}`;
+const STAND_MS = 10 * 60_000;
+/** Записи проекта из запроса. */
+export const placeIn = (ctx: Ctx, project: string): Place => placeOf(ctx.env, outside(ctx), ctx.fleet, project, ctx.trace, (work) => ctx.after(work));
+export const shop = async (ctx: Ctx, named?: string): Promise<string> => (await projectFor(ctx, named)).id;
+/** Проход мастерской идёт раз в десять минут — с применения определения либо с первого нового тикета. */
+export const watched = (p: Place) => ensure(p.env, p.fleet, { id: standTimer(p.project), kind: STAND, every: STAND_MS, input: { project: p.project } });
+/** Срок тикета n зовёт проход в свой час; час сорвался — срок увидит ближайший. */
+export const onTime = (p: Place, n: number, at: number) => set(p.env, p.fleet, { id: standTimer(p.project, n), kind: STAND, at, input: { project: p.project } });
