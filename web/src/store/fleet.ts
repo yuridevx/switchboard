@@ -27,7 +27,6 @@ export const machineOfCall = (c: string) => c.slice(c.indexOf("@") + 1);
 export const holdsSessions = (m: Pick<MachineRow, "kind">): boolean => m.kind !== "scripts";
 /** Где сейчас можно открыть или поднять сессию. */
 export const openOn = (machines: Record<string, MachineRow>): string[] => Object.values(machines).filter((m) => m.online && holdsSessions(m)).map((m) => m.name);
-export const nameOfCall = (c: string) => c.slice(0, c.indexOf("@"));
 
 /** Ждёт ли что-то этого человека: вопрос ему от сессии на машине со связью или законченное, которого он не читал. Лампа на пункте «Работа». */
 export function waitsYou(p: Picture): boolean {

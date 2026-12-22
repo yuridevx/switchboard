@@ -29,6 +29,8 @@ describe("лента", () => {
     expect(d.filter((l) => l.k === "same")).toHaveLength(4);
     // целиком — без свёрток
     expect(diffLines(before, after, Number.MAX_SAFE_INTEGER).some((l) => l.k === "fold")).toBe(false);
+    // и когда тексты равны: проверка правил прокси показывает текст, который правила не тронули
+    expect(diffLines("a\nb\nc", "a\nb\nc", Number.MAX_SAFE_INTEGER)).toEqual(["a", "b", "c"].map((text) => ({ k: "same", text })));
   });
   it("правка без общих строк — всё старое и всё новое; короткий общий кусок не сворачивается", () => {
     expect(diffLines("a\nb", "c\nd").map((l) => l.k)).toEqual(["old", "old", "new", "new"]);

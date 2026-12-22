@@ -1,5 +1,5 @@
 // Общее для экранов: лампа состояния, слова, строка сессии, запросы с кэшем, граница ошибки.
-import { asks, callSession, MACHINE_PART_WORD, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
+import { asks, callSession, MACHINE_PART_WORD, personOf, prefsGet, prefsSet, sessionCall, sessionName, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
 import { ModelIcon } from "./lib/ModelIcon.tsx";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
@@ -10,6 +10,7 @@ import { create } from "zustand";
 import { act, api, sayError } from "./api.ts";
 import { ago } from "./lib/time.ts";
 import { openStep } from "./shell/Page.tsx";
+import { shortPerson } from "./lib/names.tsx";
 import { machineOfCall, useFleet } from "./store/fleet.ts";
 
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
@@ -47,11 +48,11 @@ export function Lamp({ state, offline }: { state: SessionState; offline?: boolea
 }
 
 /** Кто дал сессии задачу: пометка в её строке. */
-export const treeWord = (s: SessionRow): string => (s.spec.parent ? ` · от ${s.spec.parent.slice(0, s.spec.parent.indexOf("@"))}` : "");
+export const treeWord = (s: SessionRow): string => (s.spec.parent ? ` · от ${sessionName(s.spec.parent)}` : "");
 /** Чья сессия, если не моя: имя человека, который её открыл. */
 export const ownerWord = (s: SessionRow, me: string): string => {
-  const owner = s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : "";
-  return owner && owner !== me ? ` · ${owner.slice(1).split("@")[0]}` : "";
+  const owner = personOf(s.by);
+  return owner && owner !== me ? ` · ${shortPerson(owner)}` : "";
 };
 
 /** Знак строки: «?» — сессия ждёт ответа этого человека; точка — у человека есть непрочитанное. */
