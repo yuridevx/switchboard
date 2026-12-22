@@ -23,19 +23,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { ALLOWED, MEMORY, MEMORY_USERS } from "./parts.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const ts = createRequire(path.join(root, "package.json"))("typescript");
-
-const ALLOWED = {
-  protocol: [],
-  platform: ["protocol"],
-  services: ["protocol", "platform"],
-  host: ["protocol"],
-  proxy: ["protocol"],
-  web: ["protocol"],
-  web2: ["protocol"],
-};
 
 function files(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -47,10 +38,6 @@ function files(dir, out = []) {
   return out;
 }
 
-/** Проект памяти: пакеты `@memory/<имя>` в папке memory/<имя> и кого из своих каждый вправе звать. */
-const MEMORY = { core: [], git: ["core"] };
-/** Части Switchboard, которые берут пакеты памяти, и какие. */
-const MEMORY_USERS = { host: ["core", "git"], services: ["core"] };
 /** Папки пакетов: части Switchboard и пакеты памяти. */
 const PACKAGES = [...Object.keys(ALLOWED), ...Object.keys(MEMORY).map((m) => "memory/" + m)];
 /** Пакет файла по пути от корня: memory/<имя> у проекта памяти, иначе первая папка. */

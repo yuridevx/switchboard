@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { PARTS } from "../gate/parts.mjs";
 import { run } from "./exec.mjs";
 import { goTest } from "./gotest.mjs";
 import { unfinished } from "./unfinished.mjs";
@@ -18,7 +19,6 @@ const root = fs.realpathSync.native(path.resolve(path.dirname(fileURLToPath(impo
 const LIMIT_MS = 4 * 60_000; // предел одной команды
 // срок тестов Go — на минуту раньше предела команды: зависший тест называет себя сам (имя, стеки, «не дождался: …»), а не молчит до снятия
 const GO_LIMIT = `${LIMIT_MS / 1000 - 60}s`;
-const PARTS = ["protocol", "platform", "services", "host", "proxy", "web", "web2", "memory", "tools", "keeper"];
 const named = process.argv.slice(2);
 const unknown = named.filter((n) => !PARTS.includes(n));
 if (unknown.length) throw new Error(`нет такой части: ${unknown.join(", ")}; есть: ${PARTS.join(", ")}`);

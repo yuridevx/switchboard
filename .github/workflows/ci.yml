@@ -1,4 +1,5 @@
-# Проверка на каждый push в PR и в main: весь список tools/test/run.mjs, каждая часть — своей работой, и живой список на флоте в коробке; все разом.
+# Проверка на каждый push в PR и в main: части tools/test/run.mjs, каждая — своей работой, и живой список на флоте в коробке; все разом.
+# Запрос гоняет то, что тронул (tools/test/changed.mjs), и новый его коммит снимает прогон прежнего; main проверяется целиком.
 # Окружения проверке не нужно: ни флота, ни машин, ни ключей, ни аккаунтов — всё поднимается на раннере.
 # На Linux идут все части; на Windows — те, чей код зависит от системы: Host, посредник и служба машины; на macOS — служба машины,
 # и только когда изменение трогает то, что эта работа проверяет. Раннеров macOS GitHub порой не выдаёт: работа, которую раннер
@@ -10,44 +11,39 @@ on:
     branches: [main]
   pull_request:
 
+# раннеров на всех не хватает: прогон устаревшего коммита запроса занимал бы их зря. У main своя группа на прогон — там не снимают ничего
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  # что тронуло изменение: в PR — весь PR против его основы, на push в main — против прежней вершины
+  # что тронуло изменение: в PR — весь PR против его основы (первый родитель слияния, которое GitHub даёт проверить), на push в main —
+  # против прежней вершины. Что по этим файлам гонять, решает tools/test/changed.mjs
   changes:
     name: изменённое
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    permissions:
-      contents: read
-      pull-requests: read
     outputs:
-      keeper-macos: ${{ steps.filter.outputs.keeper-macos }}
+      parts: ${{ steps.pick.outputs.parts }}
+      box: ${{ steps.pick.outputs.box }}
+      keeper-macos: ${{ steps.pick.outputs.keeper-macos }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'push'
-      - uses: dorny/paths-filter@v3
-        id: filter
         with:
-          # всё, что читает работа «keeper · macos»: код Keeper, эталон кадров протокола в его тестах, запуск тестов и сама работа
-          filters: |
-            keeper-macos:
-              - 'keeper/**'
-              - 'protocol/golden/**'
-              - 'tools/test/**'
-              - '.github/workflows/ci.yml'
+          fetch-depth: 2
+      - if: github.event_name == 'push'
+        run: git fetch --no-tags --depth=1 origin ${{ github.event.before }}
+      - id: pick
+        run: node tools/test/changed.mjs ${{ github.event_name == 'push' && format('{0} --whole', github.event.before) || 'HEAD^1' }}
 
   part:
     name: ${{ matrix.part }} · ${{ matrix.os == 'windows-latest' && 'windows' || 'linux' }}
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        part: [protocol, platform, services, host, proxy, web, web2, memory, tools, keeper]
-        include:
-          - { os: windows-latest, part: host }
-          - { os: windows-latest, part: proxy }
-          - { os: windows-latest, part: keeper }
-          # Host на Windows зовёт пакет git памяти с настоящим git
-          - { os: windows-latest, part: memory }
+        # пустой не бывает: часть tools идёт всегда
+        include: ${{ fromJSON(needs.changes.outputs.parts) }}
     runs-on: ${{ matrix.os }}
     # предел работы больше подготовки и предела команды вместе: подготовка на Windows — до 2 минут, предел команды — 4 (tools/test/run.mjs).
     # Иначе зависшую команду снимает работа, а не её предел, и срок тестов Go не успевает напечатать стеки
@@ -113,6 +109,8 @@ jobs:
   # флот в коробке: весь Switchboard на раннере — платформа и службы, страница, две машины с Host и claude, поддельная модель; на нём идёт живой список
   box:
     name: коробка ${{ matrix.shard }}
+    needs: changes
+    if: needs.changes.outputs.box == 'true'
     # список делится на доли: каждая доля — на своей коробке и своём раннере, проверкам с браузерами не тесно.
     # Долей три: на двух доля открывала 42 сессии на одной машине разом, раннер вставал на секунды, и запросы служб шли по 8–18 с
     strategy:
@@ -280,8 +278,8 @@ jobs:
           retention-days: 3
           if-no-files-found: ignore
 
-  # одна обязательная проверка ветки main: зелёная, когда зелёные все части и коробка; работа macOS — зелёная, не шла по своему условию
-  # или кончена GitHub до первого шага: раннера не нашлось. Наличие раннера — внешний мир, ворота слияния он не держит
+  # одна обязательная проверка ветки main: зелёная, когда зелёные выбранные части и коробка — либо коробка не шла по решению «изменённого»;
+  # пропуск по другой причине — красный. Работа macOS — зелёная, не шла по тому же решению или кончена GitHub до первого шага: раннера не нашлось. Наличие раннера — внешний мир, ворота слияния он не держит
   check:
     name: проверка
     needs: [changes, part, keeper-macos, box]
@@ -294,15 +292,16 @@ jobs:
       # адрес с секретом роли мастерской (hook_url): на него уходит исход проверок запроса. Секрета нет — шаг отправки не идёт
       FLEET_PR_HOOK: ${{ secrets.FLEET_PR_HOOK }}
     steps:
-      - run: test "${{ needs.changes.result }}" = "success" -a "${{ needs.part.result }}" = "success" -a "${{ needs.box.result }}" = "success"
+      - run: test "${{ needs.changes.result }}" = "success" -a "${{ needs.part.result }}" = "success" -a "${{ needs.box.result }}" = "${{ needs.changes.outputs.box == 'true' && 'success' || 'skipped' }}"
       # не прошедшую работу macOS судят по её записи в этом прогоне, а не по слову исхода: у работы без раннера GitHub ставит то cancelled,
       # то abandoned. Раннера и шагов нет — её не брали, это предупреждение; раннер был или шаги шли — красное. Запись не прочлась — красное
       - name: keeper · macos
         env:
           RESULT: ${{ needs.keeper-macos.result }}
+          WANTED: ${{ needs.changes.outputs.keeper-macos }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          case "$RESULT" in success | skipped) exit 0 ;; esac
+          case "$RESULT" in success) exit 0 ;; skipped) test "$WANTED" = "false"; exit ;; esac
           jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100")
           test "$(jq '[.jobs[] | select(.name == "keeper · macos")] | length == 1 and all(.runner_id == 0 and (.steps | length) == 0)' <<<"$jobs")" = "true"
           echo "::warning title=keeper · macos::раннер macOS работу не взял: тесты Keeper на macOS в этом прогоне не шли"
