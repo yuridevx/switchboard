@@ -472,11 +472,16 @@ describe("ключи флота: аккаунт ChatGPT", () => {
   }
 
   // чьё: дев-флот 22 дек. — GitHub молчал 15 с, машина ждёт службы 10: открытие сессии отказало «службы не ответили», причины человек не видел
-  it("GitHub молчит: каталог отказывает его словами раньше, чем машина перестаёт ждать службы", async () => {
+  it.each(["до ответа", "посреди файла"])("GitHub молчит %s: каталог отказывает его словами раньше, чем машина перестаёт ждать службы", async (when) => {
     const { s } = await logged(24);
     const ends = new AbortController(), waits: number[] = [];
     const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => (waits.push(ms), ends.signal));
-    s.state.net = (url, init) => (url === REPO ? new Promise<Response>((_, no) => init!.signal!.addEventListener("abort", () => no(init!.signal!.reason))) : new Response("нет", { status: 404 }));
+    s.state.net = (url, init) => {
+      if (url !== REPO) return new Response("нет", { status: 404 });
+      const cut = (no: (why: unknown) => void) => init!.signal!.addEventListener("abort", () => no(init!.signal!.reason));
+      if (when === "до ответа") return new Promise<Response>((_, no) => cut(no));
+      return new Response(new ReadableStream({ start: (c) => (c.enqueue(new TextEncoder().encode('{"models":[')), cut((why) => c.error(why))) }));
+    };
     const asked = s.ask("keys.models", { name: "chatgpt" }, "klaptop");
     await vi.waitFor(() => expect(waits).toHaveLength(1));
     expect(waits[0]).toBeLessThan(READ_MS);
