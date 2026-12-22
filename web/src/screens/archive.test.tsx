@@ -186,6 +186,27 @@ describe("архив: разговор и точки", () => {
     expect(parts().map((p) => p.querySelector(".pointmark button")!.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
   });
 
+  // чьё: факт — git точки машина кладёт сводкой JSON (host/src/modules/points/points.ts), и на экране стояло её начало: «git {"state»
+  it("у раскрытой точки — ветка и короткий номер коммита; у точки без git о нём ни слова", async () => {
+    const real = mock.transport.call.bind(mock.transport);
+    vi.spyOn(mock.transport, "call").mockImplementation(async (f: any) => {
+      const r: any = await real(f);
+      // у первой точки папка была не под git
+      if (f.type === "points.list" && r.ok) delete r.result.points?.[0].git;
+      return r;
+    });
+    page(`/archive/${BILLING}`);
+    const rows = () => [...document.querySelectorAll('aside[aria-label="Точки"] .pt')];
+    await waitFor(() => expect(rows().length).toBeGreaterThan(1));
+    // строки — новые первыми
+    const words = rows().map((_, i) => {
+      fireEvent.click(rows()[i]!);
+      return rows()[i]!.nextElementSibling!.querySelector(".muted")!.textContent!;
+    });
+    expect(words[0]).toMatch(/ · main [0-9a-f]{7} · /);
+    expect(words.at(-1)).not.toMatch(/main|git|state/);
+  });
+
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: разговор читается из истории и без точек; поднимают из точки архива — без неё поднимать не из чего
   it("у разговора с точками — линия точек и подъём; без точек — только чтение, и отказа чтения на экране нет", async () => {
     page(`/archive/${BILLING}`);

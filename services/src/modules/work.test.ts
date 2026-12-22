@@ -303,6 +303,25 @@ describe("мастерская: запись документа и выклад�
     expect(wakes(s)).toHaveLength(1);
   });
 
+  // чьё: факт 22 дек. 2026 — после переезда памяти sbdev в git роль с будильником на запись не проснулась ни разу: служба памяти звала фабрику
+  it("память в git: сигнал о коммите с записью, чья секция ждёт слова, и с сайтом — роли по побудке вида doc и site с именем и автором; запись без ждущей секции не будит", async () => {
+    const s = await shop(def([{ when: "doc", asks: true }, { when: "site" }]), SESSIONS);
+    s.state.projects = s.state.projects.map((p) => ({ ...p, repo: "team/roles/site" }));
+    const RECORD = { path: "site/memory/plan.md", name: "plan", kind: "design" };
+    let n = 0;
+    const pushed = (fields: Record<string, unknown>) =>
+      s.ask("memory.pushed", { repo: "team/roles", commit: `c${++n}`, base: "c0", project: "site", by: CS, paths: [], records: [], sites: [], fixed: [], dropped: [], asked: [], broken: [], ...fields }, "klaptop");
+    const before = await open(s);
+    expect(await pushed({ paths: [RECORD.path], records: [RECORD], asked: [{ path: RECORD.path, name: "color", title: "Цвет" }] })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([{ to: "checker", text: expect.stringMatching(new RegExp(`Запись памяти plan: .*Автор: ${CS}\\.`)) }]);
+    expect(await pushed({ paths: [RECORD.path], records: [RECORD] })).toMatchObject({ ok: true });
+    expect(wakes(s)).toEqual([]);
+    const { sites } = result<{ sites: { url: string }[] }>(await pushed({ paths: ["site/sites/report/index.html"], sites: [{ name: "report" }] }));
+    expect(wakes(s)).toEqual([{ to: "checker", text: expect.stringContaining(`Сайт report: ${sites[0]!.url}`) }]);
+    expect(history(s).map((h) => [h.kind, h.session])).toEqual([["doc", "checker@laptop"], ["site", "checker@laptop"]]);
+    expect(await open(s)).toBe(before);
+  });
+
   it("вид не из словаря в wake.work — отказ применения называет вид", async () => {
     const s = await shop();
     const net = s.state.net;

@@ -4,18 +4,13 @@
 // не даны, а маршрут в настройке wrangler ещё и снимает с Worker'а адрес workers.dev (на нём стоит тестовый флот).
 // Токен — из ~/.switchboard-dev/v2-cloudflare.env (или файла SB2_CLOUDFLARE_ENV), идёт заголовком, не аргументом.
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { dev, readEnv } from "../dev.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const prod = process.argv[2] === "prod";
-const env = {};
-for (const l of fs.readFileSync(process.env.SB2_CLOUDFLARE_ENV ?? path.join(os.homedir(), ".switchboard-dev", "v2-cloudflare.env"), "utf8").split("\n")) {
-  if (!l || l.startsWith("#")) continue;
-  const i = l.indexOf("=");
-  env[l.slice(0, i)] = l.slice(i + 1).trim();
-}
+const env = readEnv(process.env.SB2_CLOUDFLARE_ENV ?? path.join(dev, "v2-cloudflare.env"));
 const conf = JSON.parse(fs.readFileSync(path.join(root, "services/wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, ""));
 const tail = (prod ? conf.env.prod : conf).vars.SITES_HOST;
 const script = prod ? `${conf.name}-prod` : conf.name;

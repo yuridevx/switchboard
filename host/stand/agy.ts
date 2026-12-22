@@ -14,7 +14,7 @@ export const AGY_BIN = "stand-agy";
 
 type Msg = { jsonrpc?: string; id?: number | string; method?: string; params?: any; result?: any; error?: { code: number; message: string } };
 /** Счёт токенов хода, как его называет ACP. */
-export type AgyUsage = { inputTokens: number; outputTokens: number; cachedReadTokens?: number; cachedWriteTokens?: number };
+export type AgyUsage = { inputTokens: number; outputTokens: number; cachedReadTokens?: number; cachedWriteTokens?: number; thoughtTokens?: number };
 
 export class FakeAgy extends FakeHeld {
   /** версия, которую agy называет в ответе на initialize */
