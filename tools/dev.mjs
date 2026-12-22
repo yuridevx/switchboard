@@ -7,8 +7,11 @@ import path from "node:path";
 export const dev = process.env.SB2_DEV ?? path.join(os.homedir(), ".switchboard-dev");
 /** Файл вида КЛЮЧ=значение; строки с # и без = пропускаются; файла нет — пусто. */
 export const readEnv = (file) => (fs.existsSync(file) ? Object.fromEntries(fs.readFileSync(file, "utf8").split("\n").filter((l) => l.includes("=") && !l.startsWith("#")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()])) : {});
-/** Файл настроек флота: тестовый по умолчанию; SB2_ENV=prod — прод (v2-prod.env). */
-export const fleetEnvFile = path.join(dev, process.env.SB2_ENV === "prod" ? "v2-prod.env" : "v2-fleet.env");
+const name = process.env.SB2_ENV === "prod" ? "v2-prod" : "v2-fleet";
+/** Файл настроек флота — только адреса: тестовый по умолчанию; SB2_ENV=prod — прод (v2-prod.env). Его читают все, вывести его целиком безопасно. */
+export const fleetEnvFile = path.join(dev, name + ".env");
+/** Секреты флота — своим файлом (v2-fleet.secret, v2-prod.secret): их читают двое, tools/fleet/boot.ts и tools/deploy/secrets.mjs. Файл не выводить. */
+export const fleetSecretFile = path.join(dev, name + ".secret");
 export const fleetEnv = readEnv(fleetEnvFile);
 /** Флот в коробке: его адрес — этот компьютер. На такой флот сборка идёт только под систему этого компьютера. */
 export const local = () => /^http:\/\/127\.0\.0\.1[:/]/.test(fleetEnv.SB2_BASE ?? "");
