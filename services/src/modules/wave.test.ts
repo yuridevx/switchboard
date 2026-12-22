@@ -435,6 +435,29 @@ describe("ключи флота: свойства и сессии", () => {
 
 /* ===== Журнал флота ===== */
 
+// чьё: дев-флот 22 дек. — GitHub и Google молчали 15 с, машина ждёт службы 10: открытие сессии отказало «службы не ответили», того, кто молчит, человек не видел
+describe("каталог моделей: провайдер молчит", () => {
+  it.each([
+    ["claude", "claude/a@example.com", "sk-ant-oat01-x", "Anthropic"],
+    ["chatgpt", "chatgpt/a@example.com", "rt-0", "GitHub"],
+    ["gemini", "gemini/a@example.com", JSON.stringify({ refresh_token: "rt-0", client_id: "c", client_secret: "s" }), "Google"],
+  ])("%s: отказ называет его раньше, чем машина перестаёт ждать службы", async (kind, name, value, who) => {
+    const s = stand();
+    const login = `h.${b64u(new TextEncoder().encode(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 864_000 })))}.x`;
+    s.state.net = (url) => (/token$/.test(url) ? Response.json({ access_token: login, refresh_token: "rt-1", expires_in: 3_599 }) : Response.json({ data: [] }));
+    expect(await s.ask("keys.set", { name, protocol: kind, value })).toMatchObject({ ok: true });
+    let end = (_: Response) => {};
+    const asked = s.seen.net.length;
+    s.state.net = () => new Promise<Response>((r) => (end = r));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const reply = s.ask("keys.models", { name: kind }, "klaptop");
+    while (s.seen.net.length === asked) await new Promise((r) => setImmediate(r));
+    vi.advanceTimersByTime(READ_MS - 1);
+    end(new Response("поздно", { status: 500 }));
+    expect(await reply).toMatchObject({ ok: false, error: "catalog_failed", why: `каталог ${kind}: ${who} не ответил за 8 с` });
+  });
+});
+
 /** Эталоны дизайна «ChatGPT в сессиях флота» (docs/designs/v2-codex): аккаунт ChatGPT — ключ, чей вход служба меняет у OpenAI сама. */
 describe("ключи флота: аккаунт ChatGPT", () => {
   const AUTH = "https://auth.openai.com/oauth/token";
@@ -471,23 +494,11 @@ describe("ключи флота: аккаунт ChatGPT", () => {
     return { s, exp };
   }
 
-  // чьё: дев-флот 22 дек. — GitHub молчал 15 с, машина ждёт службы 10: открытие сессии отказало «службы не ответили», причины человек не видел
-  it.each(["до ответа", "посреди файла"])("GitHub молчит %s: каталог отказывает его словами раньше, чем машина перестаёт ждать службы", async (when) => {
+  // чьё: находка совета prod62 (Astra) — срок вышел при чтении файла, а отказ говорил о его форме
+  it("GitHub замолчал посреди файла каталога: отказ — «не ответил», а не «нет списка моделей»", async () => {
     const { s } = await logged(24);
-    const ends = new AbortController(), waits: number[] = [];
-    const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => (waits.push(ms), ends.signal));
-    s.state.net = (url, init) => {
-      if (url !== REPO) return new Response("нет", { status: 404 });
-      const cut = (no: (why: unknown) => void) => init!.signal!.addEventListener("abort", () => no(init!.signal!.reason));
-      if (when === "до ответа") return new Promise<Response>((_, no) => cut(no));
-      return new Response(new ReadableStream({ start: (c) => (c.enqueue(new TextEncoder().encode('{"models":[')), cut((why) => c.error(why))) }));
-    };
-    const asked = s.ask("keys.models", { name: "chatgpt" }, "klaptop");
-    await vi.waitFor(() => expect(waits).toHaveLength(1));
-    expect(waits[0]).toBeLessThan(READ_MS);
-    ends.abort(new Error("срок вышел"));
-    expect(await asked).toMatchObject({ ok: false, error: "catalog_failed", why: "каталог chatgpt: GitHub не ответил — срок вышел" });
-    spy.mockRestore();
+    s.state.net = (url) => (url === REPO ? new Response(new ReadableStream({ start: (c) => (c.enqueue(new TextEncoder().encode('{"models":[')), c.error(new Error("срок вышел"))) })) : new Response("нет", { status: 404 }));
+    expect(await s.ask("keys.models", { name: "chatgpt" }, "klaptop")).toMatchObject({ ok: false, error: "catalog_failed", why: "каталог chatgpt: GitHub не ответил — срок вышел" });
   });
 
   // эталон 4 — чьё: слово пользователя 18 нояб. — «как с мюзов»; факт: обмен сразу после входа отвечает 200

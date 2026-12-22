@@ -4,7 +4,7 @@
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
 import { viaProxy } from "../../via-proxy.ts";
-import { proxyWord, accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress } from "@sb/protocol";
+import { proxyWord, accountLimits, accountList, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, MACHINE_RULES, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress, within } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -51,6 +51,11 @@ const TOKEN_MS = 365 * 24 * 3_600_000;
 const ANTHROPIC = "https://api.anthropic.com";
 /** Срок ответа провайдера о каталоге. */
 const CATALOG_MS = 15_000;
+/** Через сколько служба отвечает о каталоге отказом, если провайдер молчит: раньше, чем машина перестаёт ждать службы (READ_MS), — иначе
+ *  человек видит «службы не ответили», а не того, кто молчит (дев-флот 22 дек. 2026, GitHub и Google). Сам запрос идёт до своего срока. */
+const CATALOG_SAY_MS = READ_MS - 2_000;
+/** Кто отдаёт каталог аккаунтов — словом отказа. */
+const CATALOG_FROM: Record<string, string> = { [CLAUDE]: "Anthropic", [CHATGPT]: "GitHub", [GEMINI]: "Google" };
 
 /** Аккаунт ChatGPT: сервер входа OpenAI и его клиент Codex; бэкенд подписки. Каталог моделей — файл каталога Codex в открытом репо OpenAI:
  *  бэкенд подписки запросам из Worker'а закрыт (замер 18 нояб.: 403), репо отвечает без токена. */
@@ -58,9 +63,6 @@ const OPENAI_TOKEN = "https://auth.openai.com/oauth/token";
 const OPENAI_CLIENT = "app_EMoamEEZ73f0CkXaXp7hrann";
 const CHATGPT_BASE = "https://chatgpt.com/backend-api/codex";
 const CHATGPT_CATALOG = "https://raw.githubusercontent.com/openai/codex/main/codex-rs/models-manager/models.json";
-/** Срок этого файла — короче, чем машина ждёт ответа служб (READ_MS): GitHub молчит — открытие сессии отказывает его словами, а не «службы не
- *  ответили» (дев-флот 22 дек. 2026). Своей копии каталога нет: такой случай один, на рабочем флоте за 43 дня — ни одного. */
-const CHATGPT_CATALOG_MS = READ_MS - 2_000;
 /** Адрес аккаунта ChatGPT назван не бэкендом OpenAI (флот в коробке) — и обмен входа, и каталог идут на его сервер, как у Antigravity. */
 const ownGpt = (base: string | null | undefined): string | null => (base && base.replace(/\/+$/, "") !== CHATGPT_BASE ? new URL(base).origin : null);
 /** Срок обмена токена: короче, чем машина ждёт ответ служб. */
@@ -254,7 +256,7 @@ async function chatgptCatalog(ctx: Out, name: string, base: string | null | unde
   let res: Response, text: string;
   const own = ownGpt(base);
   try {
-    res = await ctx.fetch(own ? `${own}/codex-models.json` : CHATGPT_CATALOG, { signal: AbortSignal.timeout(CHATGPT_CATALOG_MS) });
+    res = await ctx.fetch(own ? `${own}/codex-models.json` : CHATGPT_CATALOG, { signal: AbortSignal.timeout(CATALOG_MS) });
     // срок — на файл целиком: оборванный на середине — то же молчание, а не файл без списка
     text = await res.text();
   } catch (e) {
@@ -818,6 +820,11 @@ export const keys: Module = {
       return { value: s.value, protocol: s.provider, ...extras(s), ...egress(s) };
     }),
 
-    handle(keysModels, (i, ctx) => catalogOf(ctx, i.name)),
+    handle(keysModels, (i, ctx) => {
+      const got = catalogOf(ctx, i.name);
+      // запрос доживает и после отказа: его исход — в истории флота
+      ctx.after(got.then(() => {}, () => {}));
+      return within(got, CATALOG_SAY_MS, () => new Refusal("catalog_failed", `каталог ${i.name}: ${CATALOG_FROM[i.name] ?? "провайдер"} не ответил за ${CATALOG_SAY_MS / 1000} с`));
+    }),
   ],
 };
