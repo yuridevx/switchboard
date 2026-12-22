@@ -5,7 +5,7 @@
 // Идёт только на флоте в коробке: провайдер — её двойник (tools/box/cloud.mjs), час компьютера он отматывает по просьбе.
 import { randomBytes } from "node:crypto";
 import { TOKEN } from "../box/cloud.mjs";
-import { check, Failed, local, textOf } from "./harness.mjs";
+import { check, Failed, local } from "./harness.mjs";
 import { say, turn } from "./turn.mjs";
 
 const ROUNDS = Number(process.env.SB2_ROUNDS ?? 1), LANES = Number(process.env.SB2_LANES ?? 1);
@@ -19,7 +19,7 @@ await check(async (t) => {
   t.defer("заказы", async (go) => { for (const name of held) await go("hire.release", { name }); return { ok: true }; });
   /** Записи разговора сессии из истории флота: читаются и у спящего. */
   const records = async (to) => { const r = await t.call("session.history", { to, limit: 200 }); return r.ok ? r.result.records : []; };
-  const answered = (to, word) => t.wait(`${to}: ответ со словом ${word}`, async () => (await records(to)).some((r) => r.kind === "out" && textOf([r]).includes(word)), () => "ответа в истории нет");
+  const answered = (to, word) => t.wait(`${to}: ответ со словом ${word}`, async () => (await records(to)).some((r) => r.kind === "out" && JSON.stringify(r).includes(word)), () => "ответа в истории нет");
 
   let messages = 0, slowest = 0;
   async function round() {
