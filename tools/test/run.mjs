@@ -74,7 +74,11 @@ function slowest(part) {
 async function part(p) {
   const dir = path.join(root, p);
   // эталоны инструментов выкладки — встроенным раннером node
-  if (p === "tools") return (await check(p, "правило импортов", "node", ["tools/gate/gate.mjs"], root)) && (await check(p, "линтер", "npm", ["run", "--silent", "lint"], root)) && check(p, "тестов", "node", ["--test", '"tools/**/*.test.mjs"'], root, { count: /pass (\d+)/ });
+  if (p === "tools") {
+    if (!(await check(p, "правило импортов", "node", ["tools/gate/gate.mjs"], root))) return;
+    await check(p, "линтер", "npm", ["run", "--silent", "lint"], root); // красный линтер тесты не прячет
+    return check(p, "тестов", "node", ["--test", '"tools/**/*.test.mjs"'], root, { count: /pass (\d+)/ });
+  }
   // события go test идут по ходу: имя начатого теста и стеки вышедшего срока — в журнале сразу, итог сбоя называет упавшие и не кончившиеся
   if (p === "keeper") return (await check(p, "vet", "go", ["vet", "./..."], dir)) && check(p, "тесты", "go", ["test", "-json", "-timeout", GO_LIMIT, "./..."], dir, { live: goTest() });
   // проект памяти: ядро без среды проверяется без типов Node, его тесты и пакет git — с ними
