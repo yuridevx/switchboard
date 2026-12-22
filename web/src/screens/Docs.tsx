@@ -12,8 +12,8 @@
 // с тем, кто рисует страницы. Человек просит показать, говорит у элемента страницы, как должно быть, и там же говорит «да» или
 // «нет»; слова копятся над полем ввода и применяются разом — «Закрепить изменения».
 import {
-  PART_WORD, docList, docsSite, factoryGet, fixed, message, peopleList, siteDb, siteGet, under, workDictionary,
-  type Entity, type EntityState, type KindDef, type Part, type SessionRow, type Ticket,
+  PART_WORD, docList, docsSite, fixed, message, peopleList, siteDb, siteGet, under, workDictionary,
+  type Entity, type EntityState, type KindDef, type Part, type SessionRow,
 } from "@sb/protocol";
 /** Обязательные блоки вида, которых нет на странице документа, — из замечаний службы. */
 const lacks = (row: Entity) => (row.notes ?? []).flatMap((n) => (n.block ? [n.block] : []));
@@ -24,8 +24,6 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { newPath } from "../shell/NewSession.tsx";
 import { act } from "../api.ts";
 import { Failed, Lamp, useCall, useWide } from "../common.tsx";
-import { useTickets } from "../lib/tickets.ts";
-import { STATE_LAMP } from "../lib/factory.ts";
 import { useLocal } from "../lib/local.ts";
 import { AddrOpen, Chat, docsPath, type FromFeed } from "../session/index.ts";
 import { useSplit } from "../lib/Split.tsx";
@@ -35,12 +33,11 @@ import { MdText, SourceToggle } from "./docs/md.tsx";
 import { Deck } from "./docs/deck.tsx";
 import { sayBoth, useBook, useFound, useLog, useText } from "./docs/book.ts";
 import { LogPage, LogRows, MapPage, SessionPage, TagPage, listOf } from "./docs/pages.tsx";
-import { DocRow, Glyph, asPattern, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, follow, onKey, onPage, overviewsOf, parentOf, sayOf, stateWord, useDocs, verOf, type FromPage, type Note, type Overview, type DocsCtx, type Row } from "./docs/shared.tsx";
+import { DocRow, Glyph, asPattern, Line, ORDER, OVERVIEW, Tile, DocsProvider, byPart, byState, follow, onPage, overviewsOf, parentOf, sayOf, stateWord, useDocs, verOf, type FromPage, type Note, type Overview, type DocsCtx, type Row } from "./docs/shared.tsx";
 
 /** Значки обзоров проекта в шапке структуры. */
 const VIEW_ICON: Record<string, typeof IconHistory> = { wait: IconHourglassEmpty, log: IconHistory, map: IconMap2, session: IconRobot };
 /** Работа места — тикеты: показана рядом с видами сущностей. */
-const WORK = "~work";
 const pathUp = (place: string) => (place ? place.split("/").map((_, i, a) => a.slice(0, i + 1).join("/")) : []);
 const Tiles = ({ list, kind, open }: { list: Entity[]; kind: KindDef | undefined; open: (e: Entity) => void }) => (
   <span className="etiles">{list.map((r) => <button key={r.id} type="button" className={`etile ${r.state}`} title={`${r.title}: ${stateWord(kind, r.state)}`} aria-label={r.title} onClick={() => open(r)} />)}</span>
@@ -92,33 +89,7 @@ function EntityList({ rows, kind }: { rows: Entity[]; kind: KindDef }) {
   );
 }
 
-/** Работа места: его тикеты дорожками состояния. */
-function Work({ tickets, who, open }: { tickets: Ticket[]; who: (t: Ticket) => string; open: (t: Ticket) => void }) {
-  const lanes: Array<[string, Ticket[]]> = [
-    ["В работе", tickets.filter((t) => t.state === "work")], ["Встало", tickets.filter((t) => t.state === "stop")], ["В очереди", tickets.filter((t) => t.state === "ready" || t.state === "wait")],
-    ["Сделано", tickets.filter((t) => t.state === "done").slice(0, 30)],
-  ];
-  return (
-    <div className="elist" data-work>
-      {lanes.filter(([, list]) => list.length).map(([word, list]) => (
-        <section key={word} className="erows" aria-label={word}>
-          <b>{word}</b>
-          {list.map((t) => (
-            <div key={t.id} className="erow" role="button" tabIndex={0} data-ticket={t.id} onClick={() => open(t)} onKeyDown={onKey(() => open(t))}>
-              <span className={`lamp ${t.dropped ? "stopped" : STATE_LAMP[t.state]}`} />
-              <span className="erow-t"><b>{t.id}</b> {t.title}</span>
-              <span className="chip">{who(t)}</span>
-              <span className="muted erow-n trunc">{t.why ?? t.session ?? ""}</span>
-              <span className="fwhen">{ago(t.moved)}</span>
-            </div>
-          ))}
-        </section>
-      ))}
-    </div>
-  );
-}
-
-/** Документы места по порядку видов — как их назвал устав фабрики. */
+/** Документы места по порядку видов — как их назвал словарь проекта. */
 const useRank = () => {
   const { kinds } = useDocs();
   return (e: Entity) => { const i = kinds.findIndex((k) => k.name === e.kind); return i >= 0 ? i : 99; };
@@ -291,9 +262,8 @@ function DocCard({ v }: { v: Entity }) {
 
 /** Место: что закреплено в его документах, сами документы и то, что лежит внутри. Второй вид места — оглавление для агента:
  *  служба складывает его сама из имён и описаний документов. */
-function Place({ at, tickets, posts }: { at: string; tickets: Ticket[]; posts: Record<string, { title?: string }> }) {
+function Place({ at }: { at: string }) {
   const t = useDocs(), rank = useRank();
-  const go = useNavigate();
   const [kindPick, setKind] = useLocal("docs.kind", "");
   const [tag, setTag] = useState("");
   const [view, setView] = useState<View>("page");
@@ -302,9 +272,7 @@ function Place({ at, tickets, posts }: { at: string; tickets: Ticket[]; posts: R
   const things = useMemo(() => t.rows.filter((r) => t.many(r.kind)).sort((a, b) => byState(a, b) || (a.quality ?? 2) - (b.quality ?? 2) || a.title.localeCompare(b.title, "ru")), [t.rows, t.kinds]); // eslint-disable-line react-hooks/exhaustive-deps
   const below = things.filter((e) => under(at, e.place));
   const present = t.kinds.filter((k) => below.some((e) => e.kind === k.name));
-  // работа места — тикеты, чей предмет (key) — это место или место ниже
-  const workHere = tickets.filter((x) => x.key !== undefined && (at === "" ? t.places.some((g) => x.key === g.path) : under(at, x.key)));
-  const kind = kindPick === WORK && workHere.length ? WORK : (present.find((k) => k.name === kindPick) ?? present[0])?.name ?? (workHere.length ? WORK : "");
+  const kind = (present.find((k) => k.name === kindPick) ?? present[0])?.name ?? "";
   const k = t.kinds.find((x) => x.name === kind);
   const ofKind = below.filter((e) => e.kind === kind);
   const tags = [...new Set(ofKind.flatMap((e) => e.tags ?? []))].sort((a, b) => a.localeCompare(b, "ru"));
@@ -344,41 +312,36 @@ function Place({ at, tickets, posts }: { at: string; tickets: Ticket[]; posts: R
 
       {docs.length > 0 && <div className="drows tdocs" role="list" aria-label="Документы места">{docs.map((v) => <DocCard key={v.id} v={v} />)}</div>}
 
-      {(present.length > 0 || workHere.length > 0) && (
+      {present.length > 0 && (
         <div className="tpick">
-          {present.length + (workHere.length ? 1 : 0) > 1 ? (
+          {present.length > 1 ? (
             <nav className="ctypes" role="tablist" aria-label="Вид">
               {present.map((x) => <button key={x.name} type="button" role="tab" aria-selected={kind === x.name} onClick={() => setKind(x.name)}>{x.title}</button>)}
-              {workHere.length > 0 && <button type="button" role="tab" aria-selected={kind === WORK} onClick={() => setKind(WORK)}>Работа</button>}
             </nav>
-          ) : <h3 className="tkind">{kind === WORK ? "Работа" : k?.title}</h3>}
+          ) : <h3 className="tkind">{k?.title}</h3>}
           {tags.length > 0 && <nav className="ttags" aria-label="Тег">{tags.map((x) => <button key={x} type="button" aria-pressed={tagOn === x} onClick={() => setTag(tagOn === x ? "" : x)}>{x}</button>)}</nav>}
         </div>
       )}
-      {kind === WORK ? <Work tickets={workHere} who={(x) => (x.to ? posts[x.to]?.title ?? x.to : "бэклог")} open={(x) => go(`/factory/${t.project}/t/${x.id}`)} /> : (
-        <>
-          {kids.length > 0 && (
-            <section className="tkids" aria-label="Внутри">
-              {kids.map((g) => {
-                const place = g.path, held = t.said.filter((s) => under(place, s.place)), mine = shown.filter((e) => under(place, e.place));
-                return (
-                  <div key={place} className="egroup" data-group={place}>
-                    <button type="button" className="tkid" onClick={() => t.toPlace(place)}>
-                      <span className="trunc">{g.title}</span>
-                      {held.some((s) => s.state === "bad") && <i className="tmark bad" />}
-                      {held.some((s) => s.state === "ask") && <i className="tmark ask" />}
-                      {held.some(fixed) && <span className="tlock" />}
-                    </button>
-                    <Count list={mine} kind={k} />
-                    <Tiles list={mine} kind={k} open={(e) => t.toPage(e.id, mine.map((r) => r.id))} />
-                  </div>
-                );
-              })}
-            </section>
-          )}
-          {here.length > 0 && k && <EntityList rows={here} kind={k} />}
-        </>
+      {kids.length > 0 && (
+        <section className="tkids" aria-label="Внутри">
+          {kids.map((g) => {
+            const place = g.path, held = t.said.filter((s) => under(place, s.place)), mine = shown.filter((e) => under(place, e.place));
+            return (
+              <div key={place} className="egroup" data-group={place}>
+                <button type="button" className="tkid" onClick={() => t.toPlace(place)}>
+                  <span className="trunc">{g.title}</span>
+                  {held.some((s) => s.state === "bad") && <i className="tmark bad" />}
+                  {held.some((s) => s.state === "ask") && <i className="tmark ask" />}
+                  {held.some(fixed) && <span className="tlock" />}
+                </button>
+                <Count list={mine} kind={k} />
+                <Tiles list={mine} kind={k} open={(e) => t.toPage(e.id, mine.map((r) => r.id))} />
+              </div>
+            );
+          })}
+        </section>
       )}
+      {here.length > 0 && k && <EntityList rows={here} kind={k} />}
     </div>
   );
 }
@@ -538,7 +501,7 @@ export function Docs() {
   const go = useNavigate();
   // телефон — главное место разбора: одна колонка, раздел открывается сразу разбором «Ждёт слова»
   const wide = useWide();
-  // проекты экрана — записи проектов флота: свои, у админа — все; какая система ведёт проект, списку знать не нужно
+  // проекты экрана — записи проектов флота: свои, у админа — все
   const people = useCall(peopleList, {});
   const you = useFleet((f) => f.you);
   const have = useMemo(() => (people.data?.projects ?? []).filter((x) => you?.admin || (!!you && x.members.includes(you.person))), [people.data, you]);
@@ -548,22 +511,18 @@ export function Docs() {
     if (!project && pick) go(wide ? `/docs/${pick}` : `/docs/${pick}/page/wait`, { replace: true });
     if (project && project !== last) setLast(project);
   }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
-  // словарь проекта — виды, места, теги и готовые просьбы — отдаёт работа проекта: из определения системы, которая его ведёт
+  // словарь проекта — виды, места, теги и готовые просьбы — отдаёт мастерская проекта; определения нет — словарь пуст
   const dict = useCall(workDictionary, pick ? { project: pick } : null);
   const words = dict.data;
-  // посты и тикеты есть только у фабрики с применённым определением: ими подписана работа места
-  const floors = useCall(factoryGet, words?.system === "factory" ? {} : null);
-  const led = !!floors.data?.projects?.some((x) => x.project === pick);
-  const fac = useCall(factoryGet, pick && led ? { project: pick } : null);
   // адрес страниц документов заводит служба документов при первом документе проекта: имя — по правилу договора
   const siteName = pick ? docsSite(pick) : "";
-  // чтения документов, тикетов и базы сайта перечитываются по кадру «изменилось» их служб: опросов и своих «перечитай» у экрана нет
+  // чтения документов и базы сайта перечитываются по кадру «изменилось» их служб: опросов и своих «перечитай» у экрана нет
   // документы прежнего реестра и записи из git — одним списком; реестр памяти есть у проекта, чья запись называет папку в git
   const git = !!people.data?.projects.find((x) => x.id === pick)?.repo;
   const book = useBook(pick, !!words, git);
   const { rows, said, refs } = book, has = rows.length > 0;
   const site = useCall(siteGet, has ? { name: siteName } : null);
-  // рабочая сессия: какую выбрал человек; пока не выбрал — та, что ведёт сайт фабрики. Ей идут сообщения, комментарии и весть о закреплённом
+  // рабочая сессия: какую выбрал человек; пока не выбрал — та, что ведёт сайт документов. Ей идут сообщения, комментарии и весть о закреплённом
   const [picked, setPicked] = useLocal(`docs.chat.${pick ?? ""}`, "");
   const sessions = useFleet((f) => f.sessions);
   // человек пришёл по адресу документа из ленты сессии: эта сессия и становится рабочей — она встаёт справа
@@ -571,7 +530,6 @@ export function Docs() {
   useEffect(() => { if (from && from !== picked) setPicked(from); }, [from]); // eslint-disable-line react-hooks/exhaustive-deps
   const chat = picked && sessions[picked] ? picked : site.data?.by;
   const journal = useLog({ project: pick ?? "", git }, { place: "" }, !!(pick && words));
-  const list = useTickets(pick && led ? pick : null);
   const drafts = useCall(siteDb, has ? { name: siteName, sql: NOTES_SQL } : null);
   const [panel, setPanel] = useLocal("docs.tree", true);
   // на телефоне структура встаёт на весь экран по кнопке и уходит, как только человек что-то в ней выбрал
@@ -684,7 +642,7 @@ export function Docs() {
     : tag ? <><PageHead up={[""]} title={`Тег «${tag}»`} /><TagPage tag={tag} /></>
     : view ? <OverviewPage key={view.id} v={view} bind={bind} side={<span className="narrow-only"><SessionPick value={chat ?? ""} project={pick} onPick={setPicked} /></span>} />
     : pageId ? (row ? <DocView key={row.id} row={row} bind={bind} back={chat && sessions[chat] ? <Link to={`/work/${chat}`} className="tback narrow-only" data-back={chat} aria-label="Вернуться в работу" title="Вернуться в работу"><IconArrowLeft size={16} stroke={1.8} /><span className="trunc">{sessions[chat].spec.name}</span></Link> : undefined} /> : <div className="hole">{book.loaded ? "Такого документа в реестре нет." : null}</div>)
-    : <Place key={at} at={at} tickets={list.tickets} posts={fac.data?.factory?.def.posts ?? {}} />;
+    : <Place key={at} at={at} />;
   const wrap = (text: string) => (text.startsWith("/") ? text : `[${head}]\n${text}`);
   return (
     <DocsProvider value={ctx}>
