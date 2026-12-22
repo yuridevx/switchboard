@@ -38,6 +38,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS numbers (name TEXT PRIMARY KEY, query TEXT, value REAL, at INTEGER, out INTEGER, asked INTEGER, why TEXT)",
   // цель числа при последнем снимке: сменили её в определении — строка в открытые тикеты числа
   "CREATE TABLE IF NOT EXISTS goals (name TEXT PRIMARY KEY, goal TEXT NOT NULL)",
+  // «было» открытого тикета со ссылкой на число: значение, когда ссылка легла; числа тогда ещё не мерили — NULL
+  "CREATE TABLE IF NOT EXISTS befores (name TEXT NOT NULL, ticket TEXT NOT NULL, value REAL, PRIMARY KEY (name, ticket))",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 type Stored = { name: string; query: string | null; value: number | null; at: number | null; out: number | null; asked: number | null; why: string | null };
@@ -141,12 +143,18 @@ on(PASS, async (env, fleet, input, w) => {
     // цель сменили в определении: строка в открытые тикеты числа. Этот проход их не закрывает — закрывает число, а не правка цели
     const goal = (await d.first<{ goal: string }>("SELECT goal FROM goals WHERE name = ?", name))?.goal, moved = goal !== undefined && goal !== x.goal;
     if (moved) await lined(env, w, fleet, project, BOOK, { link, line: `цель сменена: ${goal} → ${x.goal}` });
+    // «было» тикета — снимок, при котором легла ссылка: между проходами он один, и первый проход после неё его ещё видит; у тикета, который
+    // книга завела сейчас, — нынешнее значение
+    const tied = (await byLink(env, w, fleet, project, link)).filter((t) => t.links.includes(link)).map((t) => t.id);
+    if (tied.length) await d.batch(tied.map((id): Op => ["INSERT INTO befores (name, ticket, value) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", name, id, id === ticket ? got.value : was?.value ?? null]));
+    const before = new Map((await d.all<{ ticket: string; value: number }>("SELECT ticket, value FROM befores WHERE name = ? AND value IS NOT NULL", name)).map((b) => [b.ticket, `${shown(b.value)} → `]));
     // тикет с несколькими числами закрыт, когда в цели все: число вне цели и число без снимка его держат
     const held = (await d.all<{ name: string }>("SELECT name FROM numbers WHERE name <> ? AND (out = 1 OR value IS NULL)", name)).map((n) => numberLink(n.name));
-    const closed = out || moved ? [] : await settle(env, w, fleet, project, BOOK, { link, line: `число в цели: ${words}`, fact: `число в цели: ${x.title} — ${words}`, source: NAME, held });
+    const closed = out || moved ? [] : await settle(env, w, fleet, project, BOOK, { link, line: (id) => `число в цели: ${before.get(id) ?? ""}${words}`, fact: (id) => `число в цели: ${x.title} — ${before.get(id) ?? ""}${words}`, source: NAME, held });
     await d.batch([
       ["INSERT INTO numbers (name, value, at, out) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (name) DO UPDATE SET value = ?2, at = ?3, out = ?4, asked = NULL, why = NULL", name, got.value, w.now, out ? 1 : 0],
       ["INSERT INTO goals (name, goal) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET goal = ?2", name, x.goal],
+      ["DELETE FROM befores WHERE name = ? AND ticket NOT IN (SELECT value FROM json_each(?))", name, JSON.stringify(tied.filter((id) => !closed.includes(id)))],
     ]);
     await history("snapshot", words, { value: got.value, out, ...(ticket ? { ticket } : {}), ...(closed.length ? { closed } : {}), ...(woken.length ? { woken } : {}) });
   }
@@ -173,6 +181,7 @@ onApply(async (ctx, project, def, from) => {
   await db(ctx.env, ctx.fleet, project).batch([
     ["DELETE FROM numbers WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
     ["DELETE FROM goals WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
+    ["DELETE FROM befores WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
     ...names.map((n): Op => ["INSERT INTO numbers (name, query) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET query = ?2", n, texts.get(n) ?? null]),
   ]);
   // сроки чисел: новое и число с другим расписанием ставится, снятое убирается; число с прежним расписанием идёт как шло

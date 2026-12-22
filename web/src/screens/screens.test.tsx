@@ -269,7 +269,7 @@ describe("уведомления", () => {
     expect(answer.input.parse(sent)).toEqual({ to: "site@laptop", ask: "q-9", answer: "release", via: "push" });
     expect(typeof sent.id + typeof sent.trace).toBe("stringstring");
     expect(w.shown.at(-1)!.title).toBe("site@laptop: отвечено «release»");
-    w.setReply({ ok: false, error: "already_answered" });
+    w.setReply({ ok: false, error: "already_answered", why: "на вопрос уже ответили" });
     await w.fire("notificationclick", { action: "answer:0", notification: { data: note, close() {} } });
     expect(w.shown.at(-1)!.title).toBe("Ответ не ушёл: на вопрос уже ответили");
   });
@@ -655,8 +655,11 @@ describe("архив", () => {
   it("«пожар»: поднимаются сессии, стоявшие на машине; сбой одной не останавливает остальные", async () => {
     const m = quiet(), api = ask(m);
     const arch = (await api.call(pointsList, { machine: "base2" })).sessions;
-    const list = fireList(arch, ["crawler@base2", "backup@base2"]);
-    expect(list.map((x) => x.callsign)).toEqual(["crawler@base2"]);
+    const { serial } = arch.find((x) => x.callsign === "crawler@base2")!;
+    // чьё: тикет pmx6r0757-w519 — вторая запись той же сессии второй раз её не поднимает; запись чужой с тем же позывным — не её
+    const mine = { ...arch.find((x) => x.serial === serial)!, sid: "прежняя", last: 1 }, other = { ...mine, sid: "чужая", serial: "s-00000000-0000-4000-8000-0000000000ff", last: Date.now() + 1 };
+    const list = fireList([other, mine, ...arch], [{ serial }, { serial: "s-00000000-0000-4000-8000-0000000000fe" }, {}]);
+    expect(list.map((x) => [x.callsign, x.sid === mine.sid || x.sid === other.sid])).toEqual([["crawler@base2", false]]);
     const two = [...list, { ...list[0]!, sid: "нет", callsign: "ghost@base2", talk: "talk-ghost@base2" }];
     const seen: string[][] = [];
     // сессия ушедшей машины — перенос с последней точки архива: реестр точек называет её разговор флота — им её и называют

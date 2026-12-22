@@ -69,13 +69,20 @@ const drop = <T extends z.ZodType>(t: T) => t.nullable().optional();
 export const SpecEdit = SpecPatch.extend({ wing: drop(Callsign), parent: drop(Callsign), project: drop(z.string()), style: drop(z.string()), title: drop(z.string()), effort: drop(Effort), human: drop(Person) });
 export type SpecEdit = z.infer<typeof SpecEdit>;
 
+/** Действия ответа на разрешение и на план и их подписи — одни у машины, страницы и уведомления: кнопка уведомления отвечает подписью. */
+export const ASK_ACTIONS = ["allow", "allow_always", "deny"] as const;
+export type AskAction = (typeof ASK_ACTIONS)[number];
+export const ACTION_WORD: Record<"permission" | "plan", Record<AskAction, string>> = {
+  permission: { allow: "Разрешить", allow_always: "Разрешать всегда", deny: "Отклонить" },
+  plan: { allow: "Одобрить", allow_always: "Одобрить и разрешать правки", deny: "Доработать" },
+};
 /** Вопрос сессии человеку: живёт в строке сессии, пока не отвечен. */
 export const Ask = z.object({
   id: z.string(),
   kind: z.enum(["question", "permission", "plan", "form", "url"]),
   title: z.string().optional(),
   text: z.string(),
-  /** варианты ответа у question; у permission — allow, allow_always, deny */
+  /** варианты ответа: у question — первого вопроса (все вопросы — в input), у permission и plan — подписи действий */
   options: z.array(z.object({ label: z.string(), about: z.string().optional() })).optional(),
   multi: z.boolean().optional(),
   /** инструмент и его ввод у permission */
@@ -156,6 +163,13 @@ export const SessionRow = z.object({
   unable: z.record(z.string(), z.string()).optional(),
 });
 export type SessionRow = z.infer<typeof SessionRow>;
+/** Что ждёт нового процесса (later строки сессии) — словами человека: правки документа и то, что принесла сборка. */
+const LATER_WORD: Record<string, string> = {
+  build: "новая сборка", sdk: "новая версия движка", harness: "другой харнес", key: "провайдер", model: "модель", effort: "усилие", mode: "режим", fast: "быстрый режим", thinking: "размышление", style: "стиль ответа",
+  cwd: "папка", project: "проект", pieces: "кусочки", tags: "теги", memory: "память",
+};
+/** Список одной строкой; просьба о перезапуске (restart) — не то, что встанет, а само ожидание: в него не входит. Ждать нечего — пусто. */
+export const laterWord = (later: string[] = []): string => later.filter((k) => k !== "restart").map((k) => LATER_WORD[k] ?? k).join(", ");
 /** Сессия ждёт ответа именно этого человека (~почта): вопрос адресован ему. Вопрос родителю или другому человеку его не ждёт, хотя ответить
  *  может любой зритель. */
 export const asks = (s: Pick<SessionRow, "ask">, person: string): boolean => !!s.ask?.to && !!person && personOf(s.ask.to) === person;
@@ -390,7 +404,7 @@ export const sessionRead = request("session.read", { owner: "host-chat", target:
 
 export const answer = request("answer", {
   owner: "host-chat", target: "session",
-  tool: "Ответить на вопрос сессии. Бери, когда во ввод пришло <fleet kind=\"question\" ask=\"…\">: to — кто спросил, ask — номер вопроса из тега (он же в fleet_list), answer — выбранный вариант или текст. Первый ответ выигрывает; разрешения, планы и формы решает только человек. Отказы: already_answered — уже ответили; unknown_question — такого вопроса нет.", example: {"to":"coder@server","ask":"toolu_01Hq","answer":"main"},
+  tool: "Ответить на вопрос сессии. Бери, когда во ввод пришло <fleet kind=\"question\" ask=\"…\">: to — кто спросил, ask — номер вопроса из тега (он же в fleet_list), answer — выбранный вариант или текст; вопросов несколько — {answers: {«текст вопроса»: ответ}} на каждый. Первый ответ выигрывает; разрешения, планы и формы решает только человек. Отказы: already_answered — уже ответили; unknown_question — такого вопроса нет.", example: {"to":"coder@server","ask":"toolu_01Hq","answer":"main"},
   /** via: "push" — ответ дан кнопкой уведомления, а не на странице */
   input: z.object({ to: Callsign, ask: z.string(), answer: z.unknown(), via: z.literal("push").optional() }),
   output: Done,
