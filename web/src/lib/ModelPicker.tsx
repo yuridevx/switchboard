@@ -6,7 +6,7 @@ import { IconPin, IconPinFilled, IconSearch } from "@tabler/icons-react";
 import { useQueries } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
-import { useCall, useMyPrefs } from "../common.tsx";
+import { QUIET, useCall, useMyPrefs } from "../common.tsx";
 import { kilo } from "./time.ts";
 import { familyWord } from "./ModelIcon.tsx";
 import "./model-picker.css";
@@ -45,20 +45,20 @@ export function arrange(offers: Offer[], q: string, pins: string[]): { pinned: O
 }
 
 /** Все модели флота: каталог каждого провайдера. Вид, чьи аккаунты человек выключил все, — не провайдер: моделей у него нет, и каталог не спрашивается. */
-export function useOffers(): Offer[] {
-  const keys = useCall(keysList, {});
+export function useOffers(quiet = false): Offer[] {
+  const keys = useCall(keysList, {}, { quiet });
   const rows = keys.data?.keys ?? [];
   // провайдеры списка: аккаунты флота одного вида — один провайдер с общим каталогом (claude, gemini); ключ провайдера — сам себе провайдер
   const names = [...KINDS.filter((kind) => rows.some((k) => k.protocol === kind && !accountOff({ kind, channels: k.channels }))), ...rows.filter((k) => isProvider(k.protocol)).map((k) => k.name)];
-  const lists = useQueries({ queries: names.map((name) => ({ queryKey: ["keys.models", { name }], queryFn: () => api.call(keysModels, { name }), retry: false, staleTime: 60_000 })) });
+  const lists = useQueries({ queries: names.map((name) => ({ queryKey: ["keys.models", { name }], queryFn: () => api.call(keysModels, { name }), retry: false, staleTime: 60_000, ...(quiet ? QUIET : {}) })) });
   return offersOf(names.map((key, i) => ({ key, models: lists[i]?.data?.models ?? [] })));
 }
 
 /** Имя модели для человека: название из каталога; в каталоге её нет — по правилу имён. model — имя из документа сессии или из ответа модели. */
 export const offerWord = (offers: Offer[], model?: string) => (model ? (offers.find((o) => o.model === model)?.label ?? modelName(model)) : "модель не выбрана");
-/** То же — по прочитанным каталогам флота: имя встаёт, когда каталог ответил. */
+/** То же — по прочитанным каталогам флота: имя встаёт, когда каталог ответил. Не ответил — имя есть и без него, отказ каталога не показывается. */
 export function useModelWord(): (model?: string) => string {
-  const offers = useOffers();
+  const offers = useOffers(true);
   return (model) => offerWord(offers, model);
 }
 

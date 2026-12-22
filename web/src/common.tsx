@@ -76,9 +76,11 @@ export function SessionLine({ s, selected, onPick, sub, depth = 0, wing, lamps, 
   );
 }
 
+/** Чтение, без которого экран показывает то же самое другими словами: его отказ полоса не называет. */
+export const QUIET = { meta: { quiet: true } } as const;
 /** Чтение запросом договора с кэшем. keep — пока идёт запрос с новым вводом, отдаётся прежний ответ: экран, который листают, не мигает пустым. */
-export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number; keep?: boolean } = {}): UseQueryResult<OutputOf<D>> {
-  return useQuery({ queryKey: [def.name, input], queryFn: () => api.call(def, input as InputOf<D>), enabled: input !== null, refetchInterval: opts.refetch, retry: false, ...(opts.keep ? { placeholderData: keepPreviousData } : {}) });
+export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number; keep?: boolean; quiet?: boolean } = {}): UseQueryResult<OutputOf<D>> {
+  return useQuery({ queryKey: [def.name, input], queryFn: () => api.call(def, input as InputOf<D>), enabled: input !== null, refetchInterval: opts.refetch, retry: false, ...(opts.keep ? { placeholderData: keepPreviousData } : {}), ...(opts.quiet ? QUIET : {}) });
 }
 
 /** Чтение ряда времени: окно длиной span кончается минутой запроса — опрос спрашивает своё окно, а не то, что было при открытии экрана.
