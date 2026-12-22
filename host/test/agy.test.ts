@@ -524,20 +524,25 @@ describe("движок agy", () => {
     expect(agy.prompts[0]!.sessionId).toBe(agy.sid);
   });
 
-  // чьё: находка совета prod63 — сообщения человека подряд движок считал одним и номер второго не сверял
-  it("откат у agy к сообщению после хода, где модель слов не сказала: место найдено, счёт ходов верный", async () => {
+  // чьё: стоп совета prod64 (Astra), живая проба code-dev — место бралось по прежнему ответу модели, и молчаливый ход стирался из памяти
+  // вместе с выбранным, а показ обещал один; слов не было совсем — стирался весь разговор
+  it.each([[["раз", "молча", "три"]], [["молча", "три"]]])("откат и копия у agy к сообщению после хода без слов модели (%s) — отказ словами: память, процесс и разговор прежние; к самому молчаливому ходу откат идёт", async (texts) => {
     await fleet();
     await st!.open("site", GEMINI);
-    const agy = st!.agy(CS);
-    for (const [n, text] of ["раз", "два", "три"].entries()) {
+    const agy = st!.agy(CS), sid = agy.sid;
+    for (const [n, text] of texts.entries()) {
       await say(text, n + 1);
-      if (text !== "два") agy.say("готово");
+      if (text !== "молча") agy.say("готово");
       agy.end("end_turn");
       await until(() => st!.talk().filter((r) => r.kind === "end").length === n + 1 && row().state === "idle", `ход ${n + 1} кончился`);
     }
-    const ins = st!.talk().filter((r) => r.kind === "in");
-    expect(await st!.request("session.rewind", { to: CS, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 3 } });
-    expect(await st!.request("session.rewind", { to: CS, upto: ins[2]!.id, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 1, text: "три" } });
+    const ins = st!.talk().filter((r) => r.kind === "in"), last = ins.at(-1)!, records = st!.talk().length;
+    expect(await st!.request("session.rewind", { to: CS, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: texts.length } });
+    for (const dry of [true, false]) expect(await st!.request("session.rewind", { to: CS, upto: last.id, dry }, PULT)).toMatchObject({ ok: false, error: "not_supported", why: expect.stringContaining("без слов модели") });
+    expect(await st!.request("session.open", { to: "@laptop", spec: { name: "copy" }, source: { session: CS, upto: last.seq - 1 } }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
+    expect([st!.agy(CS) === agy, agy.sid, agy.of("session/close"), agy.of("session/fork"), st!.holders.spawns.length, st!.talk().length]).toEqual([true, sid, [], [], 1, records]);
+    // место перед молчаливым ходом известно: сам он уходит ровно один вместе с последним
+    expect(await st!.request("session.rewind", { to: CS, upto: ins.at(-2)!.id, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "молча" } });
   });
 
   // чьё: находка совета о сборке 105 (16 дек.) и устав — «у всех операций должен быть лимит»: молчащий agy не держит ввод сессии без предела

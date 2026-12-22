@@ -37,8 +37,9 @@ export async function cutOf(call: Call, threadId: string, at?: string, head?: st
   const turns = await turnsOf(call, threadId);
   const first = (t?: Turn) => (t?.items ?? []).find((i) => i.type === "userMessage");
   let from = at === undefined ? 0 : turns.findIndex((t) => first(t)?.clientId === at);
-  // место идущего хода без сообщения — он сам; в списке его ещё нет — конец списка
-  if (from < 0 && at === head) from = turns.at(-1)?.status === "inProgress" && !first(turns.at(-1)) ? turns.length - 1 : turns.length;
+  // место идущего хода без сообщения — он сам; в списке его ещё нет — конец списка. Идёт ход с другим сообщением — места нет
+  const tail = turns.at(-1);
+  if (from < 0 && at === head) from = tail?.status !== "inProgress" ? turns.length : first(tail) ? -1 : turns.length - 1;
   if (from < 0) throw new Refusal("not_found", `Codex режет разговор по границе хода, а сообщения ${at} среди начал его ходов нет: оно пришло посреди хода либо его нет в разговоре`);
   const text = at === undefined ? undefined : (first(turns[from])?.content ?? []).map((c) => c.text ?? "").join("");
   return { gone: turns.length - from, ...(from > 0 ? { kept: turns[from - 1]!.id } : {}), ...(text ? { text } : {}) };
