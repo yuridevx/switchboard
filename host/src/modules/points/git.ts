@@ -2,13 +2,12 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { CALL_MS, type PointGit, Refusal } from "@sb/protocol";
 
 export type Folder = { folder: "nogit" | "empty" | "other" | "same" | "dirty" | "shared"; files: number; branch: string | null; sessions: string[] };
 
 export const BUNDLE = "git.bundle";
-const REF = "refs/points/snap";
 
 const git = (cwd: string, args: string[], env: Record<string, string> = {}) =>
   new Promise<string>((done, fail) => {
@@ -31,9 +30,10 @@ export async function snapshot(cwd: string): Promise<{ summary: PointGit; bundle
   const tmp = mkdtempSync(join(tmpdir(), "sb-point-"));
   try {
     const snap = files ? await commitOfChanges(cwd, commit, join(tmp, "index")) : commit;
-    await git(cwd, ["update-ref", REF, snap]);
-    const file = join(tmp, BUNDLE);
-    await git(cwd, ["bundle", "create", file, REF, "--not", "--remotes"]).finally(() => git(cwd, ["update-ref", "-d", REF]));
+    // пакет собирают по ссылке, а ссылки у сессий одной папки общие: имя — своё у каждого снимка
+    const file = join(tmp, BUNDLE), ref = `refs/points/${basename(tmp)}`;
+    await git(cwd, ["update-ref", ref, snap]);
+    await git(cwd, ["bundle", "create", file, ref, "--not", "--remotes"]).finally(() => git(cwd, ["update-ref", "-d", ref]));
     return { summary: { ...summary, snap }, bundle: readFileSync(file) };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -80,7 +80,8 @@ export async function bring(dir: string, summary: PointGit, folder: "empty" | "s
     if (bundle) {
       const file = join(tmp, BUNDLE);
       writeFileSync(file, bundle);
-      await git(dir, ["fetch", "-q", file, REF]);
+      // коммит точки назван сводкой: из пакета нужны только объекты, имя ссылки в нём любое
+      await git(dir, ["bundle", "unbundle", file]);
     }
     await git(dir, ["checkout", "-q", "-b", branch, target]);
     return branch;
