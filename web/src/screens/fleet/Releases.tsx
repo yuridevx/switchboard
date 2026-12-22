@@ -178,14 +178,13 @@ export function Releases() {
       ) : (
         <div className="table-wrap">
           <Table verticalSpacing={8} horizontalSpacing="md" className="stack">
-            <Table.Thead><Table.Tr><Table.Th>Сборка</Table.Th><Table.Th>Что в ней</Table.Th><Table.Th>Собрана</Table.Th><Table.Th>Где стоит</Table.Th><Table.Th /></Table.Tr></Table.Thead>
+            <Table.Thead><Table.Tr><Table.Th>Сборка</Table.Th><Table.Th>Собрана</Table.Th><Table.Th>Где стоит</Table.Th><Table.Th /></Table.Tr></Table.Thead>
             <Table.Tbody>
               {builds.map((x) => {
                 const on = all.filter((m) => standsOn(m) === x.build);
                 return (
                   <Table.Tr key={x.build}>
                     <Table.Td data-l="Сборка"><Text fw={x.build === stable ? 700 : 400} span>{x.build}</Text> <Text size="xs" className="mono muted" span>{x.commit}</Text></Table.Td>
-                    <Table.Td data-l="Что в ней">{x.note}</Table.Td>
                     <Table.Td data-l="Собрана" className="muted">{day(x.at)}, {hhmm(x.at)}</Table.Td>
                     <Table.Td data-l="Где стоит" className="mono" style={{ overflowWrap: "anywhere" }}>{on.map((m) => m.name).join(", ")}</Table.Td>
                     <Table.Td ta="right">

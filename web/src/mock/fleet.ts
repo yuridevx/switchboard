@@ -434,7 +434,7 @@ export function createMock(o: MockOptions = {}) {
   const archPoints = (s: ArchSession): ArchPoint[] => Array.from({ length: s.points }, (_, i) => ({ point: `p${i + 1}`, at: s.last - (s.points - 1 - i) * 47 * MIN, bytes: 60_000 + i * 41_000, label: POINT_LABELS[(i + (s.points > POINT_LABELS.length ? 0 : POINT_LABELS.length - s.points)) % POINT_LABELS.length], git: JSON.stringify({ state: "clean", files: 0, unpushed: 0, branch: "main", commit: (0xa41f9c2 + i * 7919).toString(16).padEnd(40, "0") } satisfies PointGit), ...places.get(s.sid)?.[i] }));
   /** Ревизия назначений сборки. */
   let rev = 0;
-  const builds = { stable: 412 as number | null, pins: { base2: 410 } as Record<string, number>, builds: [412, 411, 410, 409].map((b, i) => ({ build: b, at: T - (i * 26 + 3) * HOUR, commit: ["9d5fdbb", "fe5e628", "19ac492", "2fb7d26"][i], note: ["Вопрос в строке сессии; правка ленты", "Архив: поиск по словам", "Права по проектам", "Один сервер MCP"][i], files: ["host.tgz", "keeper-windows.exe", "keeper-linux"], parts: ["host.tgz", "proxy.tgz", "keeper-darwin-arm64"].map((name) => ({ name, sha256: "c".repeat(64), size: 9_400_000, print: name[0] + b, build: b, ...(name.endsWith(".tgz") ? { needs: [] } : {}) })) })) };
+  const builds = { stable: 412 as number | null, pins: { base2: 410 } as Record<string, number>, builds: [412, 411, 410, 409].map((b, i) => ({ build: b, at: T - (i * 26 + 3) * HOUR, commit: ["9d5fdbb", "fe5e628", "19ac492", "2fb7d26"][i], files: ["host.tgz", "keeper-windows.exe", "keeper-linux"], parts: ["host.tgz", "proxy.tgz", "keeper-darwin-arm64"].map((name) => ({ name, sha256: "c".repeat(64), size: 9_400_000, print: name[0] + b, build: b, ...(name.endsWith(".tgz") ? { needs: [] } : {}) })) })) };
   const passes: PassRow[] = [
     { kid: "k1a2b3", addr: "pult" + ME, person: ME, wait: false, at: T - 40 * DAY, seen: T - MIN },
     { kid: "k4c5d6", addr: "phone" + ME, person: ME, wait: false, at: T - 38 * DAY, seen: T - 3 * HOUR },
@@ -448,8 +448,8 @@ export function createMock(o: MockOptions = {}) {
     { kid: "km4bs2", addr: "@base2", person: ME, wait: false, at: T - 30 * DAY, seen: T - 3 * HOUR },
   ];
   const devices: DeviceRow[] = [
-    { id: "d1", kind: "webpush", person: ME, label: "Телефон, Chrome", at: T - 38 * DAY, kid: "k4c5d6" },
-    { id: "d2", kind: "telegram", person: ME, label: "Telegram: Switchboard", at: T - 20 * DAY },
+    { id: "d1", kind: "webpush", label: "Телефон, Chrome", at: T - 38 * DAY, kid: "k4c5d6" },
+    { id: "d2", kind: "telegram", label: "Telegram: Switchboard", at: T - 20 * DAY },
   ];
   const YEAR = 365 * DAY;
   const claudeKey = (name: string, daysAgo: number, mode: "auto" | "first" = "auto"): KeyRow => ({ name, protocol: CLAUDE, at: T - daysAgo * DAY, tail: "…" + name.slice(0, 2) + "AA", channels: { fable: { mode }, other: { mode } }, expires: T - daysAgo * DAY + YEAR, ...(name.startsWith("night@") ? {} : { proxy: PROXY }) });

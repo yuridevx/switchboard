@@ -236,7 +236,7 @@ describe("уведомления", () => {
     expect(subscribe).not.toHaveBeenCalled();
   });
   it("подписки этого устройства — те, что записаны его пропуском", () => {
-    const d = (id: string, kind: "webpush" | "telegram", kid?: string) => ({ id, kind, person: "~a@b.c", at: 0, ...(kid ? { kid } : {}) });
+    const d = (id: string, kind: "webpush" | "telegram", kid?: string) => ({ id, kind, at: 0, ...(kid ? { kid } : {}) });
     expect(myPushDevices([d("1", "webpush", "k1"), d("2", "webpush", "k2"), d("3", "telegram", "k1")], "k1").map((x) => x.id)).toEqual(["1"]);
     expect(myPushDevices([d("1", "webpush")], "")).toEqual([]);
   });
