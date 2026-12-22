@@ -401,34 +401,29 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .tcrumbs button { border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); padding: 1px 0; cursor: pointer; }
 .tcrumbs button:hover { color: var(--mantine-color-text); }
 .tcrumbs button::after { content: "/"; margin: 0 7px; opacity: .55; }
-/* шапка страницы — одна плоская строка: путь, имя, состояние, из чего построена, листание; сжимаются путь и источник */
+/* шапка страницы — одна плоская строка: путь, имя, состояние, теги, листание; сжимаются путь и теги */
 .tphead { display: flex; align-items: center; gap: 10px; flex: none; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--surface); min-width: 0; white-space: nowrap; font-size: 13px; container: tphead / inline-size; }
-/* В шапке место — имени документа и действиям. Второстепенное стоит в .tclip и уходит целиком, когда ему не хватает места:
-   что не поместилось в строку, переносится на вторую, а её не видно. Уходят по очереди — доли сжатия разнесены на шесть
-   порядков: первым «из чего построено», потом пометка, потом теги; имя документа режется последним. Меньший разнос нельзя:
-   имени достаётся доля чужого сжатия, и уже сотые пикселя ставят на нём многоточие. Запас в 2 px — чтобы та же доля не
-   прятала теги. От пути в шапке — ближайшее место: весь путь виден в структуре. */
+/* В шапке место — имени документа и действиям. Теги стоят в .tclip и уходят целиком, когда им не хватает места: что не
+   поместилось в строку, переносится на вторую, а её не видно. Доля сжатия тегов разнесена с именем на шесть порядков: имя
+   документа режется последним. Меньший разнос нельзя: имени достаётся доля чужого сжатия, и уже сотые пикселя ставят на нём
+   многоточие. Запас в 2 px — чтобы та же доля не прятала теги. От пути в шапке — ближайшее место: весь путь виден в структуре. */
 .tclip { display: flex; flex-wrap: wrap; align-items: center; height: 24px; overflow: hidden; min-width: 0; padding-right: 2px; flex: 0 1000000 auto; }
 .tclip::before { content: ""; width: 0; height: 100%; flex: none; }
 .tclip > * { flex: none; }
 .tclip > .ttag { margin-right: 6px; }
 .tclip > .ttag:last-child { margin-right: 0; }
-.tclip.second { flex-shrink: 1000000000; }
-.tclip.first { flex-shrink: 1000000000000; }
 @container tphead (max-width: 520px) { .tphead .tcrumbs, .tkindw { display: none; } }
 .tphead .tcrumbs { flex: none; min-width: 0; flex-wrap: nowrap; margin-right: -10px; }
 .tphead .tcrumbs button { font-size: 13px; white-space: nowrap; }
 .tphead h2 { margin: 0; font-size: 14.5px; font-weight: 600; flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; }
 .tphead .grow { flex: 1; min-width: 0; }
 .tphead .tsub { color: var(--muted); }
-.tphead .equal { flex: none; }
 .tstate { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .tstate::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--st-stopped); }
 .tstate.ok::before { background: var(--st-idle); }
 .tstate.bad::before { background: var(--st-failed); }
 .tstate.ask::before { background: var(--st-waiting); }
 .tstate.work::before { background: var(--st-busy); }
-.tmade { font-size: 12.5px; color: var(--muted); }
 .tpager { display: inline-flex; align-items: center; flex: none; font-variant-numeric: tabular-nums; }
 .tpager span { padding: 0 4px; }
 .tpager button { width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 17px; line-height: 1; color: inherit; cursor: pointer; }
@@ -484,17 +479,10 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .twhole:hover, .twhole:focus-visible { color: var(--mantine-color-text); border-color: var(--mantine-color-text); outline: none; }
 .twhole[aria-pressed="true"] { background: var(--mantine-color-text); border-color: var(--mantine-color-text); color: var(--surface); }
 .twhole[data-pend] { background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--st-waiting) 55%, transparent) 5px 7px); border-color: var(--st-waiting); color: var(--mantine-color-text); }
-/* прежняя версия документа: полоса над страницей */
-.tver { display: flex; align-items: center; gap: 12px; flex: none; padding: 6px 16px; background: var(--st-waiting-weak); border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600; }
-.tver .gwhere { font-weight: 400; }
-/* место в версии для агента: шапка места остаётся, под ней текст оглавления */
-.tplace-agent { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
-.thub-head { flex: none; padding-bottom: 6px; background: var(--bg); border-bottom: 1px solid var(--line); }
 /* связи и журнал документа — сведениями */
 .tinfo { padding: 18px 22px 44px; display: flex; flex-direction: column; gap: 16px; }
 .tinfo > * { flex: none; max-width: 1040px; }
 .tinfo .tdesc { margin: 0; font-size: 15px; color: var(--mantine-color-text); }
-.tschema { display: flex; flex-wrap: wrap; gap: 6px; }
 .tlinks { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
 .tlink-g { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 8px 6px 6px; min-width: 0; }
 .tlink-g > b { font-size: 12.5px; color: var(--muted); font-weight: 600; padding: 0 8px 4px; }
@@ -528,22 +516,13 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .tforms button:hover, .tforms button:focus-visible { color: var(--mantine-color-text); outline: none; }
 .tforms button[aria-selected="true"] { background: var(--mantine-color-text); color: var(--surface); }
 .siteframe[hidden] { display: none; }
-/* обзор «Сессия»: слои того, что документы кладут в сессию, — текстом, как его получит модель */
+/* обзор «Сессия»: сообщение памяти текстом, как его получит модель */
 .tsview .lwhere { display: flex; gap: 10px; align-items: center; align-self: stretch; cursor: default; }
 .tsview .lwhere .grow { flex: 1; }
 .tsview .lwhere b { color: var(--mantine-color-text); font-size: 13.5px; }
 .spre { margin: 0; padding: 8px 10px 10px; min-width: 0; }
-.lrow.skrow { grid-template-columns: 136px minmax(0, 1fr) 150px; align-items: baseline; }
-.skrow .lrow-by { text-align: right; }
-.skrow .mono { font-size: 12.5px; font-weight: 600; }
-.skabout { color: var(--muted); font-size: 13px; line-height: 1.35; }
 .spage + .spage { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
-.lrow.sdoc { grid-template-columns: minmax(0, 1fr) auto; }
-.sfix { display: flex; gap: 8px; align-items: baseline; margin: 0; padding: 3px 10px; font-size: 13.5px; line-height: 1.4; }
-.sfix .tlock { flex: none; transform: translateY(1px); }
 .tsview > .ttags { flex-wrap: wrap; }
-.lrow.sdoc.sfixed { cursor: default; background: none; }
-.lrow.sdoc.sfixed .lrow-t { font-weight: 500; color: var(--muted); }
 /* версия документа для агента: текст как есть */
 .tagent { background: var(--surface); }
 .tagent { position: relative; }
@@ -561,8 +540,6 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .mdsrc { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border: 0; border-radius: 6px; background: none; color: var(--muted); padding: 0; cursor: pointer; }
 .mdsrc:hover, .mdsrc:focus-visible { background: var(--surface-2); color: var(--mantine-color-text); outline: none; }
 .mdsrc[aria-pressed="true"] { background: var(--surface-2); color: var(--mantine-color-text); }
-.sfix .mdshow, .sfix .mdcode { flex: 1; }
-.sfix .md p { margin: 0; }
 
 
 /* часть документа строкой пульта: закреплённая — с замком в цвет состояния, предложенная — жёлтая */
@@ -585,7 +562,7 @@ button.tchev:hover { color: var(--mantine-color-text); background: var(--line); 
 .gline.link { cursor: pointer; }
 .gline.link:hover, .gline.link:focus-visible { background-color: var(--surface-2); outline: none; }
 .gline.ask.link:hover, .gline.ask.link:focus-visible { background-color: var(--st-waiting-weak); box-shadow: inset 0 0 0 1px var(--st-waiting); }
-.gline[data-pend], .lrow[data-pend] { background-image: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--mantine-color-text) 5%, transparent) 9px 10px); }
+.gline[data-pend] { background-image: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--mantine-color-text) 5%, transparent) 9px 10px); }
 
 .tups { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 5px 8px 6px; }
 .tnone { font-size: 13px; color: var(--muted); }
@@ -624,9 +601,6 @@ button.etile:hover, button.etile:focus-visible { outline: 2px solid var(--mantin
 .elist[data-work] { gap: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .ehere { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 
-.equal { display: inline-flex; align-items: center; gap: 6px; width: 96px; height: 12px; }
-.equal i { display: block; height: 6px; border-radius: 3px; background: var(--st-waiting); min-width: 2px; max-width: 54px; flex: none; }
-.equal b { font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* страница-список: что ждёт слова */
 .tlistp { padding: 18px 22px 44px; display: flex; flex-direction: column; gap: 16px; }
@@ -634,12 +608,8 @@ button.etile:hover, button.etile:focus-visible { outline: 2px solid var(--mantin
 .lgroup { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 4px 6px 6px; }
 .lwhere { align-self: flex-start; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); padding: 7px 8px 3px; cursor: pointer; }
 button.lwhere:hover { color: var(--mantine-color-text); }
-.lrow { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 7px; cursor: pointer; font-size: 14px; }
-.lrow:hover, .lrow:focus-visible { background-color: var(--surface-2); outline: none; }
-.lrow-t { font-weight: 600; overflow-wrap: anywhere; line-height: 1.3; }
 /* в списках пульта секция названа одной строкой: читают её и говорят слово на странице документа */
-[data-list] .lrow-t, .gist .gtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lrow-by { font-size: 12.5px; max-width: 220px; }
+.gist .gtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* страница-карта: место, что в нём и что в том */
 .tmap { padding: 16px 20px 40px; background: var(--surface); }
@@ -730,6 +700,10 @@ button.lwhere:hover { color: var(--mantine-color-text); }
   .ttoggle { width: 36px; height: 36px; }
   .ttoggle.out { top: 2px; left: 6px; }
   .tphead .tsess { max-width: 46vw; }
+  /* имя и состояние — первой строкой, действия — второй: в одну на телефоне они не помещаются. Теги места не просят */
+  .tphead { flex-wrap: wrap; height: auto; min-height: 40px; padding-block: 5px; row-gap: 6px; }
+  .tphead h2 { max-width: 100%; }
+  .tphead .tclip { flex-basis: 0; }
   .dkstrip { flex-wrap: nowrap; overflow-x: auto; gap: 7px; padding: 10px 14px; scrollbar-width: none; }
   .dkstrip::-webkit-scrollbar { display: none; }
   .dkstrip .etile { width: 20px; height: 20px; border-radius: 6px; }

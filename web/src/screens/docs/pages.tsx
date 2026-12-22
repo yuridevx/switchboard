@@ -2,9 +2,9 @@
 // Отбор по частям документов («Ждёт слова», «Эталоны на ревью») человек проходит разбором — карточками (deck.tsx). Карта — места проекта на два уровня с погружением. Журнал — что с документами делали
 // и откуда это взялось: строки журналов документов подряд, у каждой — разговор, где сказано. Здесь же — список комментариев,
 // что ждут отправки, и документы проекта по тегу.
-import { DOCS_BRIEF, SKILLS_PLUGIN, docSession, fixed, under, type Entity, type LogEntry, type LogWhat } from "@sb/protocol";
+import { fixed, under, type LogEntry, type LogWhat, type MemoryDoc } from "@sb/protocol";
 import { useState } from "react";
-import { Failed, useCall } from "../../common.tsx";
+import { Failed } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
 import { count } from "../../lib/time.ts";
 import { useLog, useMemoryText } from "./book.ts";
@@ -31,12 +31,11 @@ export function LogRows({ log, more, own }: { log: LogEntry[]; /** скольк�
               <span className="jwhen">{timeOf(e.at)}</span>
               <span className="jwho trunc">{e.who}</span>
               <span className="jbody">
-                <span className="jwhat">{e.what === "drew" && (e.rev ?? 1) > 1 ? "перерисовал" : WHAT[e.what]}</span>
+                <span className="jwhat">{WHAT[e.what]}</span>
                 {e.part ? <b>{e.text}</b> : <span>{e.text}</span>}
               </span>
               <span className="jlinks">
                 {!own && <button type="button" className="gwhere" data-to-doc={e.doc} onClick={() => t.toPage(e.doc, undefined, e.part)}>{t.rows.find((r) => r.id === e.doc)?.title ?? e.doc}</button>}
-                {e.what === "drew" && e.rev != null && <button type="button" className="gwhere" data-rev={e.rev} onClick={() => t.toPage(e.doc, undefined, undefined, e.rev)}>версия {e.rev}</button>}
                 {((where) => where && t.talks.includes(where) && <button type="button" className="gwhere" data-talk={where} onClick={() => t.toTalk(where)}>в разговоре</button>)(e.said?.session ?? e.session)}
               </span>
             </div>
@@ -49,87 +48,35 @@ export function LogRows({ log, more, own }: { log: LogEntry[]; /** скольк�
 }
 
 /** Журнал места — данными: журналы документов этого места и ниже. */
-export function LogPage({ row }: { row: Entity }) {
+export function LogPage({ row }: { row: MemoryDoc }) {
   const t = useDocs();
-  const q = useLog(t, { place: row.place });
+  const q = useLog(t.project, { place: row.place });
   if (q.error) return <Failed error={q.error} retry={q.refetch} />;
   return (
     <div className="scroll tlistp" data-journal>
-      {/* журнал памяти не ответил: строк записей из git здесь нет — почему, сказано над журналом документов */}
-      {q.memError && <div className="tmemfail" data-log-failed><Failed error={q.memError} retry={q.refetch} /></div>}
       {q.loaded && <LogRows log={q.log} more={q.more} />}
     </div>
   );
 }
 
-/* ===== Сессия: что документы проекта кладут в сессию — тем же текстом и в том же порядке, как его получит модель ===== */
-const nChars = (n: number) => count(n, "знак", "знака", "знаков").replace(/^\d+/, n.toLocaleString("ru"));
-
-/** Что получит сессия проекта с выбранными тегами — три слоя по порядку прихода. Системный промпт стоит с запуска процесса:
- *  закреплённое документов корня проекта (всем) и документов с тегами сессии — дословно, и описание системы документов, одно
- *  на все проекты. Список скилов Claude Code называет перед первым ходом. Индекс приходит в первый ход и после сжатия. Всё это — один ответ системы документов: его же получает компьютер сессии; экран только показывает. Теги — из
- *  словаря устава проекта: здесь их выбирают, как у сессии.
- *  Сессия на памяти проекта (папка в git) получает другое — сообщение «память целиком»: у проекта с папкой в git оно стоит
- *  первым слоем, тем же текстом, что уйдёт сессии. Слои документов стоят, пока в прежнем реестре есть документы. */
+/* ===== Сессия: что память проекта кладёт в сессию — тем же текстом, как его получит модель ===== */
+/** Сообщение «память целиком» для выбранных тегов: его сессия получает перед первым сообщением, после сжатия и очистки.
+ *  Теги — из словаря проекта: здесь их выбирают, как у сессии. */
 export function SessionPage() {
   const t = useDocs();
   const [tags, setTags] = useLocal<string[]>(`docs.session.tags.${t.project}`, []);
   const on = tags.filter((x) => t.tagDefs.some((d) => d.name === x));
-  const mem = useMemoryText(t, on);
-  const old = !t.git || t.rows.some((r) => !r.git);
-  const q = useCall(docSession, old ? { project: t.project, tags: on } : null);
-  if (q.error) return <Failed error={q.error} retry={() => void q.refetch()} />;
-  const prompt = q.data?.prompt ?? [], skills = q.data?.skills ?? [], index = (q.data?.index ?? []).map((l) => l.text).join("\n");
-  const line = (s: { doc: string; about: string }) => `- ${SKILLS_PLUGIN}:${s.doc}: ${s.about}`;
-  const listed = skills.reduce((n, s) => n + line(s).length + 1, 0);
-  const titleOf = (doc: string) => t.rows.find((r) => r.id === doc)?.title ?? doc;
+  const q = useMemoryText(t.project, on);
   const flip = (x: string) => setTags(on.includes(x) ? on.filter((y) => y !== x) : [...on, x].sort());
   return (
     <div className="scroll tlistp tsview" data-session>
       <div className="ttags" role="group" aria-label="Теги сессии">
         {t.tagDefs.map((d) => <button key={d.name} type="button" aria-pressed={on.includes(d.name)} data-tag={d.name} title={d.about} onClick={() => flip(d.name)}>{d.title ?? d.name}</button>)}
       </div>
-      {t.git && (
-        <section className="lgroup" data-layer="memory">
-          <span className="lwhere"><b>Память проекта</b>{mem.data ? nChars(mem.data.text.length) : ""}<span className="grow" />{!old && <SourceToggle />}</span>
-          {mem.error ? <Failed error={mem.error} retry={() => void mem.refetch()} /> : mem.data && <div className="spage"><div className="spre"><MdText md={mem.data.text} /></div></div>}
-        </section>
-      )}
-      {old && <>
-      <section className="lgroup" data-layer="prompt">
-        <span className="lwhere"><b>Системный промпт</b>{nChars(prompt.reduce((n, p) => n + p.title.length + p.text.length, 0) + DOCS_BRIEF.length)}<span className="grow" /><SourceToggle /></span>
-        {[...new Set(prompt.map((p) => p.doc))].map((doc) => {
-          const mine = prompt.filter((p) => p.doc === doc), by = mine[0].tag;
-          return (
-            <div key={doc} className="spage" data-prompt={doc}>
-              <div className="lrow sdoc" role="button" tabIndex={0} onClick={() => t.toPage(doc)} onKeyDown={onKey(() => t.toPage(doc))}>
-                <span className="lrow-t">{titleOf(doc)}</span>
-                <span className="muted lrow-by">{by ?? t.pathOf(mine[0].place)}</span>
-              </div>
-              {mine.map((p) => <div key={p.part} className="sfix" data-part={p.part}><span className="tlock" /><MdText md={p.text ? `**${p.title}**\n${p.text}` : `**${p.title}**`} /></div>)}
-            </div>
-          );
-        })}
-        <div className="spage" data-prompt="~system">
-          <div className="lrow sdoc sfixed"><span className="lrow-t">Система документов</span><span className="muted lrow-by">{nChars(DOCS_BRIEF.length)}</span></div>
-          <div className="spre"><MdText md={DOCS_BRIEF} /></div>
-        </div>
+      <section className="lgroup" data-layer="memory">
+        <span className="lwhere"><b>Память проекта</b>{q.data ? count(q.data.text.length, "знак", "знака", "знаков").replace(/^\d+/, (n) => Number(n).toLocaleString("ru")) : ""}<span className="grow" /><SourceToggle /></span>
+        {q.error ? <Failed error={q.error} retry={() => void q.refetch()} /> : q.data && <div className="spage"><div className="spre"><MdText md={q.data.text} /></div></div>}
       </section>
-      <section className="lgroup" data-layer="skills">
-        <span className="lwhere"><b>Скилы</b>{skills.length ? `${skills.length} · ${nChars(listed)} в списке` : "нет"}</span>
-        {skills.map((s) => (
-          <div key={s.doc} className="lrow skrow" data-skill={s.doc} role="button" tabIndex={0} onClick={() => t.toPage(s.doc)} onKeyDown={onKey(() => t.toPage(s.doc))}>
-            <span className="mono">{SKILLS_PLUGIN}:{s.doc}</span>
-            <span className="skabout">{s.about}</span>
-            <span className="muted lrow-by">версия {s.rev} · {nChars(s.text.length)}</span>
-          </div>
-        ))}
-      </section>
-      <section className="lgroup" data-layer="index">
-        <span className="lwhere"><b>Индекс</b>{index ? nChars(index.length) : "нет"}</span>
-        {index && <div className="spage"><div className="spre"><MdText md={index} /></div></div>}
-      </section>
-      </>}
     </div>
   );
 }
@@ -146,7 +93,7 @@ export function TagPage({ tag }: { tag: string }) {
         <section key={place || "~"} className="lgroup">
           <button type="button" className="lwhere" onClick={() => t.toPlace(place)}>{t.pathOf(place)}</button>
           {docs.filter((r) => r.place === place).map((r) => (
-            <DocRow key={r.id} doc={r} cls="trow" attrs={{ "data-doc": r.id }} open={() => t.toPage(r.id, among)} mark={<Tile state={r.state} />} sub={r.about ?? r.note}>
+            <DocRow key={r.id} doc={r} cls="trow" attrs={{ "data-doc": r.id }} open={() => t.toPage(r.id, among)} mark={<Tile state={r.state} />} sub={r.about}>
               <span className="vkind">{t.kindOf(r)}</span>
               <span className="vkind">{stateWord(t.kinds.find((k) => k.name === r.kind), r.state)}</span>
             </DocRow>
@@ -160,14 +107,14 @@ export function TagPage({ tag }: { tag: string }) {
 /* ===== Список: сохранённый отбор по частям документов ===== */
 
 /** Что попадает в список: части документов места списка и ниже — по состоянию и виду документа. */
-export const listOf = (t: DocsCtx, spec: ListSpec, row: Entity) => t.said
+export const listOf = (t: DocsCtx, spec: ListSpec, row: MemoryDoc) => t.said
   .filter((s) => under(row.place, s.place) && (!spec.state || spec.state.includes(s.state)) && (!spec.kind || t.rows.find((r) => r.id === s.doc)?.kind === spec.kind))
   .sort((a, b) => a.place.localeCompare(b.place) || byPart(a, b));
 
 /* ===== Карта: место, что в нём и что в том — с погружением ===== */
 const RH = 34, NH = 26, X = [14, 236, 492] as const, W = [176, 206, 214] as const, MW = 724;
 
-export function MapPage({ row }: { row: Entity }) {
+export function MapPage({ row }: { row: MemoryDoc }) {
   const t = useDocs();
   const [at, setAt] = useState(row.place);
   const kidsOf = (p: string) => t.places.filter((g) => parentOf(g.path) === p);
