@@ -1,7 +1,8 @@
 // Эталоны журнала шагов: node tools/test/run.mjs tools
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { causes, readSteps, sealed, stamp } from "./steps.mjs";
+import { BOX, FLEET, PROD } from "./list.mjs";
+import { causes, readSteps, sealed, stamp, verdict } from "./steps.mjs";
 
 const ctx = { t: 1795262131000, place: "коробка linux", commit: "cd023190", run: 44585875108 };
 /** Строка шага, какой её пишет проверка (вход check обвязки). */
@@ -57,4 +58,18 @@ test("счёт красных по словам причины: код пров�
   assert.equal(killed[0].cause, "причина не установлена");
   assert.equal(causes([red("провайдер (503)"), red("утверждение"), red("провайдер (503, 529)"), step("зелёный", true), ...killed]), "провайдер 2 · утверждение 1 · причина не установлена 1");
   assert.equal(causes([step("зелёный", true)]), "");
+});
+
+// чьё: факт истории — 17–22 дек. 2026 красных выкладок на дев-флот 56 из 89: 41 с закрытым окном аккаунта, по вине кода — ни одной
+test("исход проверки: аккаунт не дал проверить на тестовом флоте — «не проверена»; любой другой красный, предел, коробка и прод — красная", () => {
+  const closed = step("ход", false, { cause: "окружение (аккаунты: окно Fable закрыто)" });
+  const red = (cause) => step("ход", false, cause ? { cause } : {});
+  assert.equal(verdict(1, [step("сессия открыта", true), closed], FLEET), "не проверена");
+  for (const other of [red("утверждение"), red("провайдер (400)"), red("модель отказала"), red()]) {
+    assert.equal(verdict(1, [closed, other], FLEET), "красная");
+    assert.equal(verdict(1, [other], FLEET), "красная");
+  }
+  assert.equal(verdict(null, [closed], FLEET), "красная"); // процесс снят по пределу
+  for (const place of [BOX, PROD]) assert.equal(verdict(1, [closed], place), "красная");
+  assert.equal(verdict(0, [step("сессия открыта", true)], FLEET), "прошла");
 });
