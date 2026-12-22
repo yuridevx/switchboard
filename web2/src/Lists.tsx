@@ -2,14 +2,15 @@
 import { answer, type Space, spacesOf, type WsRow } from "@sb/protocol";
 import type { ReactNode } from "react";
 import { act } from "./api.ts";
-import { calls, finds, type Lamp, type Room, titleOf, useHumanTickets, useStuck } from "./fleet.ts";
+import { calls, finds, type Lamp, type Room, titleOf, useHumanTickets } from "./fleet.ts";
 import { go, href, useRoute } from "./route.ts";
+import { heldBy, type Ticket, useShop } from "./shop.ts";
 import { Ago, LampDot, modelWord } from "./ui.tsx";
 
 type Seat = Room["sessions"][number];
 
-/** Строка сессии: кто, что делает сейчас, на какой модели и когда это было; stuck — её тикеты, которые стоят. */
-export function Row({ seat: { s, lamp }, room, name, stuck }: { seat: Seat; room: Room; name?: boolean; stuck?: WsRow[] }) {
+/** Строка сессии: кто, что делает сейчас, на какой модели и когда это было; stuck — её тикеты, которые стоят; waits — чего ждёт тот, что она держит. */
+export function Row({ seat: { s, lamp }, room, name, stuck, waits }: { seat: Seat; room: Room; name?: boolean; stuck?: Ticket[]; waits?: string }) {
   const r = useRoute();
   const line = lamp === "ask" ? s.ask!.text : lamp === "busy" ? s.now?.text ?? s.doing : lamp === "fail" ? s.error : lamp === "new" ? s.result : lamp === "off" ? undefined : s.now?.text ?? s.result;
   return (
@@ -20,6 +21,7 @@ export function Row({ seat: { s, lamp }, room, name, stuck }: { seat: Seat; room
       {line && <p>{line}</p>}
       <span className="meta">{name ? room.name : modelWord(s.spec.model)}</span>
       {stuck?.map((t) => <a key={t.id} className="stuck" href={href({ at: "ticket", id: t.id, in: room.id })}>стоит: {t.title}</a>)}
+      {waits && <p className="waits">ждёт: {waits}</p>}
     </article>
   );
 }
@@ -78,23 +80,27 @@ export function Today({ rooms }: { rooms: Room[] }) {
 /** Сессии проекта: сверху счёт и карта; строками — кто работает, зовёт, закончил или держит вставшее; остальные — под «Свободны» папками
  *  по словам позывного. Работать некому — «Свободны» раскрыты: больше смотреть не на что. */
 export function Sessions({ room }: { room: Room }) {
-  const stuck = useStuck(room), asks = useHumanTickets([room]);
+  const shop = useShop(room), held = heldBy(shop), asks = useHumanTickets([room]);
+  const stands = (x: Seat) => !!held.get(x.s.callsign)?.stuck.length;
   // зовёт → закончила → держит вставшее → работает
-  const rank = (x: Seat) => RANK[x.lamp] ?? (stuck.has(x.s.callsign) ? 3 : 4);
-  const on = (x: Seat) => x.lamp === "busy" || x.lamp === "new" || calls(x.lamp) || stuck.has(x.s.callsign);
-  const live = room.sessions.filter(on).sort((a, b) => rank(a) - rank(b) || newest(a, b)), free = room.sessions.filter((x) => !on(x));
+  const rank = (x: Seat) => RANK[x.lamp] ?? (stands(x) ? 3 : 4);
+  const on = (x: Seat) => x.lamp === "busy" || x.lamp === "new" || calls(x.lamp) || stands(x);
+  const live = room.sessions.filter(on).sort((a, b) => rank(a) - rank(b) || newest(a, b)), off = room.sessions.filter((x) => !on(x));
+  // держит тикет, который ждёт, — не свободна: видно, чего ждёт
+  const wait = off.filter((x) => held.has(x.s.callsign)).sort(newest), free = off.filter((x) => !held.has(x.s.callsign));
   const { spaces, rest } = spacesOf(free, (x) => x.s.callsign);
   const n = (f: (l: Lamp) => boolean) => room.sessions.filter((x) => f(x.lamp)).length;
   return (
     <div className="list">
       <header className="roomhead">
         <h2><a className="title" href={href({ at: "room", id: room.id })}>{room.name}</a></h2>
-        <p className="sum">{([["ask", "ждут вас", n(calls) + asks.length], ["busy", "работают", n((l) => l === "busy")], ["idle", "свободны", n((l) => l === "idle" || l === "new" || l === "off")]] as const).map(([lamp, word, k]) => k > 0 && <span key={lamp}><LampDot lamp={lamp} />{word} {k}</span>)}</p>
+        <p className="sum">{([["ask", "ждут вас", n(calls) + asks.length], ["stuck", "стоят", live.filter(stands).length], ["busy", "работают", n((l) => l === "busy")], ["idle", "свободны", free.length]] as const).map(([lamp, word, k]) => k > 0 && <span key={word}>{lamp === "stuck" ? <i className="mark-t" data-pace="stuck" /> : <LampDot lamp={lamp} />}{word} {k}</span>)}</p>
         <Lamps room={room} />
       </header>
       {asks.map(({ t }) => <TicketCard key={t.id} t={t} room={room} here />)}
-      {live.map((x) => <Row key={x.s.callsign} seat={x} room={room} stuck={stuck.get(x.s.callsign)} />)}
-      {free.length > 0 && <Fold id={room.id} word="Свободны" n={free.length} open={!live.length && !asks.length}>
+      {live.map((x) => <Row key={x.s.callsign} seat={x} room={room} stuck={held.get(x.s.callsign)?.stuck} />)}
+      {wait.length > 0 && <Fold id={`${room.id}/~wait`} word="Держат тикет и ждут" n={wait.length}>{wait.map((x) => <Row key={x.s.callsign} seat={x} room={room} waits={shop.word(held.get(x.s.callsign)!.waits[0]!.waits![0]!)} />)}</Fold>}
+      {free.length > 0 && <Fold id={room.id} word="Свободны" n={free.length} open={!live.length && !asks.length && !wait.length}>
         {spaces.map((sp) => <Folder key={sp.prefix} sp={sp} room={room} />)}
         {rest.sort(newest).map((x) => <Row key={x.s.callsign} seat={x} room={room} />)}
       </Fold>}

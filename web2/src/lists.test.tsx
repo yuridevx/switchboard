@@ -28,6 +28,7 @@ const rows = () => [...document.querySelectorAll(".list > .row b")].map((x) => x
 test("стоит — тикет взят, ничего не ждёт, а держатель не работает; такая сессия идёт строкой раньше работающих", async () => {
   await show("a", [seat("busy", "busy"), seat("idle", "idle"), seat("waits", "idle"), seat("free", "idle")], [ticket("стоящее", "idle"), ticket("идущее", "busy"), ticket("ждущее", "waits", { waits: ["acme/shop#1"] })]);
   expect(rows()).toEqual(["idle", "busy"]);
+  expect(screen.getByText("Держат тикет и ждут").closest("details")!.textContent).toContain("ждёт: запрос 1");
   expect([...document.querySelectorAll(".stuck")].map((x) => x.textContent)).toEqual(["стоит: стоящее"]);
 });
 

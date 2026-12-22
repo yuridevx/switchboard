@@ -1,5 +1,5 @@
 // Картина флота и выборки из неё: чьё внимание нужно, что идёт, что закончено.
-import { applyFrame, boardGet, emptyPicture, found, HUMAN, type Link, type LinkState, peopleList, pileOf, type Picture, type Project, type SessionRow, type WsRow } from "@sb/protocol";
+import { applyFrame, boardGet, emptyPicture, found, HUMAN, type Link, type LinkState, peopleList, type Picture, type Project, type SessionRow, type WsRow } from "@sb/protocol";
 import { useMemo, useSyncExternalStore } from "react";
 import { api, useRead, useReads } from "./api.ts";
 
@@ -72,14 +72,6 @@ export function useHumanTickets(rooms: Room[]): Array<{ room: Room; t: WsRow }> 
   const shops = rooms.filter((r) => r.workshop);
   const got = useReads(boardGet, shops.map((r) => ({ project: r.id })));
   return shops.flatMap((room, i) => (got[i]?.data?.boards ?? []).filter((b) => b.owner === HUMAN).flatMap((b) => b.tickets.map((t) => ({ room, t }))));
-}
-
-/** Вставшая работа проекта: тикет взят, ничего не ждёт, а сессия, что его держит, не работает. Ключ — её позывной. */
-export function useStuck(room: Room): Map<string, WsRow[]> {
-  const boards = useRead(boardGet, room.workshop ? { project: room.id } : null).data?.boards;
-  const idle = new Set(room.sessions.filter((x) => x.lamp !== "busy" && x.lamp !== "ask").map((x) => x.s.callsign)), out = new Map<string, WsRow[]>();
-  for (const t of boards?.flatMap((b) => b.tickets) ?? []) if (t.holder && pileOf(t) === "work" && idle.has(t.holder)) out.set(t.holder, [...(out.get(t.holder) ?? []), t]);
-  return out;
 }
 
 const EN = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`", RU = "йцукенгшщзхъфывапролджэячсмитьбюё";
