@@ -143,7 +143,7 @@ describe("points", () => {
     const blocksServer = await server(() => ({ body: gzipSync(Buffer.from(text)) }));
     st.services.handlers["points.get"] = () => ({
       // чьё: факт прода 15 нояб. — у точек прежней системы проект записан именем, а не номером; проект точки мог быть и убран
-      session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1, project: "p1-phoenix" },
+      session: { sid: "sid-old", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 1, last: 1, project: "p1-phoenix", spec: { name: "docs", cwd: st!.dir, human: "~yuri@example.com" } },
       point: { point: "p1", at: 1 },
       files: [{ path: "sid-old.jsonl", size: text.length, blocks: [{ hash, url: `${blocksServer.url}/b/${hash}` }] }],
     });
@@ -152,6 +152,8 @@ describe("points", () => {
     const raised = await st.request("session.open", { to: "@laptop", spec: { name: "docs-copy", model: "glm-5.3" }, source: { session: "docs@server" } });
     expect(raised).toMatchObject({ ok: true, result: { callsign: "docs-copy@laptop" } });
     expect(st.kernel.sessions.get("docs-copy@laptop")!.rec.spec).toMatchObject({ model: "glm-5.3" });
+    // копии человек ещё не писал: отметка «с человеком» остаётся у исходной
+    expect(st.kernel.sessions.get("docs-copy@laptop")!.rec.spec).not.toHaveProperty("human");
     // проекта точки во флоте нет: сессия поднята без проекта, потеря названа в журнале
     expect(st.kernel.sessions.get("docs-copy@laptop")!.rec.spec.project).toBeUndefined();
     expect(st.journal().find((l) => l.msg === "raise_project")).toMatchObject({ level: "warn", word: "no_project" });

@@ -262,7 +262,9 @@ function fromGemini(body) {
 }
 /** Ответ потоком Antigravity: кусок с частью ответа и кусок конца. Служебный вызов agy (заголовок разговора) — не ход: сценарий не для него. */
 function replyGemini(res, body) {
-  const b = body.requestType === "agent" ? answer(fromGemini(body)).content[0] : { type: "text", text: "ок" };
+  // просьба agy о сводке сжатия — тем же служебным видом, что и заголовок: узнаётся по словам. Ответ — в обёртке, которую просит agy
+  const sum = body.requestType !== "agent" && JSON.stringify(body.request?.contents?.at(-1) ?? "").includes("continuation summary");
+  const b = body.requestType === "agent" ? answer(fromGemini(body)).content[0] : { type: "text", text: sum ? "<summary>\nСводка двойника: сделано всё, что просили.\n</summary>" : "ок" };
   // ответ «занято N» называет расходом N токенов: по нему agy решает, что окно полно, и сжимает разговор перед следующим обращением
   // (проба 22 дек. 2026, agy 1.6.1) — набивать разговор до порога не нужно. Просьба дошла пересказом в сводке — разговор только что сжат, окно пусто
   const asked = JSON.stringify(body.request?.contents?.at(-1) ?? "").includes("<CONTEXT_SUMMARY>") ? undefined : /^занято (\d+)$/.exec(b.text ?? "")?.[1];

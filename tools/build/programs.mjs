@@ -121,6 +121,8 @@ const sha256File = async (file) => {
   return h.digest("hex");
 };
 const systemTar = () => (process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe") : "tar");
+/** Архив tar.gz — в папку dir: целиком либо названные файлы. */
+export const unpack = (file, dir, names = []) => new Promise((done, fail) => execFile(systemTar(), ["-xzf", file, "-C", dir, ...names], { timeout: UNPACK_MS }, (e) => (e ? fail(new Error(`распаковка: ${e.message}`)) : done())));
 
 /** Архив одного вида: tar.gz с файлами [файл, имя] — программа и то, что она ищет рядом с собой; права 0755, время 0. */
 async function pack(entries, out) {
@@ -179,7 +181,7 @@ export async function packed(pin, dir = cacheDir()) {
       if (hash.digest("hex") !== pin.hash.hex) throw new Error(`${pin.name} ${pin.version} ${pin.platform}: отпечаток скачанного не совпал с закреплённым`);
       let file = got;
       if (pin.member) {
-        await new Promise((done, fail) => execFile(systemTar(), ["-xzf", got, "-C", tmp, pin.member, ...(pin.beside ?? [])], { timeout: UNPACK_MS }, (e) => (e ? fail(new Error(`${pin.name} ${pin.version} ${pin.platform}: распаковка: ${e.message}`)) : done())));
+        await unpack(got, tmp, [pin.member, ...(pin.beside ?? [])]).catch((e) => { throw new Error(`${pin.name} ${pin.version} ${pin.platform}: ${e.message}`); });
         file = path.join(tmp, pin.member);
       }
       await pack([[file, exe(pin.name, pin.platform)], ...(pin.beside ?? []).map((m) => [path.join(tmp, m), path.basename(m)])], path.join(tmp, "packed"));

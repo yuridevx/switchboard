@@ -184,6 +184,26 @@ describe("экран «План»: платежи отрезка", () => {
   });
 });
 
+describe("экран «План»: платёж, записанный часом", () => {
+  // чьё: то же закреплённое; сумму человек не называл — экран её не выдумывает
+  it("21 · на прошлой неделе знак стоит в часе платежа; подсказка и пояснение — тариф и час, без суммы", async () => {
+    const at = Date.now() - 6 * DAY, name = E("lab");
+    page();
+    await drawn();
+    await ask(strategySet, { account: name, since: at, tier: "10x" });
+    fireEvent.click(screen.getByRole("button", { name: "Раньше" }));
+    const span = spanOf("week", -1);
+    const m = await waitFor(() => { const el = cal(name)!.querySelector<HTMLElement>('[data-mark="bill"]'); expect(el).toBeTruthy(); return el!; });
+    expect(pctOf(m, "left")).toBeCloseTo(((at - span.from) / (span.to - span.from)) * 100, 1);
+    const when = new Date(at).toLocaleString("ru", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    expect(m.getAttribute("aria-label")).toBe(`${resourceLabel(name)} · платёж · Max 10x\n${when}`);
+    fireEvent.click(m);
+    const info = document.querySelector('[data-card="info"]')!;
+    expect(info.querySelector("b")!.textContent).toBe(`${resourceLabel(name)} · платёж`);
+    expect(info.querySelector("[data-bill]")!.textContent).toBe(`записано часом · Max 10x · ${when}`);
+  });
+});
+
 describe("экран «План»: полосы и окна", () => {
   it("5 · у ресурса — его полосы из функции договора, каждая своей лентой: у Claude окно Fable и неделя, у ChatGPT неделя, у Gemini неделя на канал; блок на каждое окно ответа службы в отрезке", async () => {
     page();

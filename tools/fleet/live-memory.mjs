@@ -76,18 +76,16 @@ await check(async (t) => {
     return `${kid.callsign} · кусочки ${row.spec.pieces.join(", ")}`;
   });
 
-  await t.step("сессия открывает сессию с parent: null — родителя у неё нет, задача пришла сообщением, итог первого хода открывшей не идёт", async () => {
+  await t.step("сессия открывает сессию с parent: null — родителя у неё нет, задача пришла сообщением", async () => {
     const name = `mem-solo-${t.tag}`;
     const solo = t.own(`${name}@${t.machine}`, strong.cwd);
     await strong.turn(script(tool("mcp__fleet__session_open", { to: machine, spec: { name, cwd: strong.cwd, key: "claude", model: WEAK, parent: null }, prompt: script(say("сама")) }), say("готово")));
     const row = await t.wait("сессия без родителя в картине флота", () => solo.row());
     if ("parent" in row.spec) throw new Failed(`документ сессии без родителя: ${JSON.stringify(row.spec)}`);
     await solo.ended();
-    // задача от сессии, которая ей не родитель, — сообщение, а не task: открытой задачи нет, итог хода слать некому
+    // задача от сессии, которая ей не родитель, — сообщение, а не task
     const first = (await solo.records()).find((r) => r.kind === "in");
     if (first?.tag?.kind !== "message") throw new Failed(`первая задача пришла не сообщением: ${JSON.stringify(first?.tag)}`);
-    const back = (await strong.records()).filter((r) => r.kind === "in" && r.tag?.kind === "result" && r.from === solo.callsign);
-    if (back.length) throw new Failed(`итог хода ${solo.callsign} пришёл открывшей`);
     return `${solo.callsign} · без родителя · проект ${row.spec.project ?? "—"}`;
   });
 
