@@ -1,6 +1,6 @@
 // Заказ компьютеров: контроллер машин заказывает компьютер у провайдера, держит его, усыпляет и убирает. Своих машин он не заводит: их ставят
 // приглашением. Кто на компьютере живёт, контроллер не знает — знает только, есть ли там работа. Деньги — доллары, месяц календарный (UTC).
-import { Done, Empty, MachineAddr, Name, Person, request, z } from "../define.ts";
+import { Callsign, Done, Empty, MachineAddr, Name, Person, request, z } from "../define.ts";
 
 /** Адрес службы: от неё компьютер принимает просьбу уснуть, от неё идут слова заказавшему. */
 export const HIRE = ".hire";
@@ -19,11 +19,12 @@ export const HireDriver = z.strictObject({
 });
 export type HireDriver = z.infer<typeof HireDriver>;
 
-/** Заказ глазами читателя. state: up — компьютер есть или встаёт, asleep — его нет, сессии сохранены. born — когда создан нынешний компьютер;
- *  spent — потрачено за этот месяц; waits — сколько сообщений ждут, пока он встанет; why — почему не встал: до нового заказа попыток нет. */
+/** Заказ глазами читателя. state: rising — компьютер создан и на связи ещё не был, up — был, asleep — компьютера нет, сессии сохранены. born — когда
+ *  создан нынешний компьютер; spent — потрачено за этот месяц; waits — сколько сообщений ждут, пока он встанет; opens — позывные, которые с ним откроются:
+ *  строки в картине флота у них до этого нет; why — почему не встал (до нового заказа попыток нет) или не уснул. */
 export const HireOrder = z.object({
   name: Name, driver: Name, size: Name, keep: HireKeep, repos: z.array(z.string()).optional(), project: z.string().optional(), owner: Person, by: z.string(),
-  state: z.enum(["up", "asleep"]), since: z.number(), born: z.number().optional(), spent: z.number(), waits: z.number().optional(), why: z.string().optional(),
+  state: z.enum(["rising", "up", "asleep"]), since: z.number(), born: z.number().optional(), spent: z.number(), waits: z.number().optional(), opens: z.array(Callsign).optional(), why: z.string().optional(),
 });
 export type HireOrder = z.infer<typeof HireOrder>;
 

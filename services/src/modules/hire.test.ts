@@ -14,7 +14,7 @@ async function world(def: object = {}, limit: number | null = 100) {
   const s = stand(), computers = new Map<string, { alive: boolean; born: number }>(), asked: Asked[] = [], got: Frame[] = [];
   let now = Date.now(), kid = 0;
   const w = {
-    s, computers, asked, got, silent: false, refuse: "",
+    s, computers, asked, got, silent: false, stuck: false, refuse: "",
     /** что сделано у провайдера, по порядку */
     did: () => asked.filter((a) => a.do !== "list").map((a) => `${a.do} ${a.name}`),
     get now() { return now; },
@@ -40,6 +40,7 @@ async function world(def: object = {}, limit: number | null = 100) {
     const a = JSON.parse(String(init!.body)) as Asked;
     asked.push(a);
     if (a.do === "list") return Response.json({ machines: [...computers].map(([name, c]) => ({ name, ...c })) });
+    if (a.do === "destroy" && w.stuck) return new Response("занят", { status: 500 });
     if (a.do === "create" && w.refuse) return new Response(w.refuse, { status: 400 });
     if (a.do === "create") computers.set(a.name!, { alive: true, born: now });
     else computers.delete(a.name!);
@@ -108,9 +109,11 @@ describe("заказ компьютера", () => {
     expect(made.start!.script).toContain("install --base 'https://fleet.test' --bare");
     expect(made.start!.script).not.toContain("inv1");
     expect(await w.s.ask("session.open", { to: `@${name}`, spec: { name: "site", cwd: "~/x", key: "k", model: "m" }, prompt: "начни" })).toMatchObject({ ok: true, result: { callsign: `site@${name}`, queued: true } });
-    expect(await w.get()).toMatchObject({ orders: [{ name, keep: "work", state: "up", waits: 1, spent: 0.1 }], spent: 0.1, limit: 100 });
+    expect(await w.get()).toMatchObject({ orders: [{ name, keep: "work", state: "rising", waits: 1, opens: [`site@${name}`], spent: 0.1 }], spent: 0.1, limit: 100 });
     w.join(name);
     await w.tick();
+    expect((await w.get()).orders).toMatchObject([{ state: "up" }]);
+    expect((await w.get()).orders[0]).not.toHaveProperty("opens");
     expect(w.got).toMatchObject([{ type: "session.open", to: `@${name}`, prompt: "начни", from: "pult" + YURI }]);
   });
 
@@ -283,6 +286,21 @@ describe("сверка с провайдером", () => {
     expect(w.did()).toEqual(["create box", "destroy чужой"]);
   });
 
+  // чьё: договор, раздел 4 — «повтор create второго компьютера не даёт»: новый под именем неубитого прежнего не встал бы
+  it("провайдер не уничтожил прежний — новый ждёт, пока сверка его добьёт", async () => {
+    const w = await world();
+    await up(w, { keep: "always" });
+    w.leave("box");
+    w.stuck = true;
+    await w.tick(11 * MIN);
+    await w.tick();
+    expect(new Set(w.did())).toEqual(new Set(["create box", "destroy box"]));
+    w.stuck = false;
+    await w.tick();
+    await w.tick();
+    expect(w.did().slice(-2)).toEqual(["destroy box", "create box"]);
+  });
+
   // чьё: договор, раздел 4 — такт: мёртв 2 минуты, жив без связи 10 минут; занятого будить больше некому
   it("умер свободным — спит; перезапуск связи короче предела — не смерть", async () => {
     const w = await world();
@@ -301,6 +319,7 @@ describe("сверка с провайдером", () => {
     w.leave("box");
     w.computers.clear();
     await w.tick(3 * MIN);
+    await w.tick();
     expect(w.did()).toEqual(["create box", "destroy box", "create box"]);
     expect(w.s.seen.fleetCalls.filter((c) => c.frame.type === "invite").at(-1)!.frame).toMatchObject({ addr: "@box", again: true, kind: "hired" });
   });

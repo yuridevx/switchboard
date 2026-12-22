@@ -4,7 +4,7 @@
 import { env as bound } from "cloudflare:workers";
 import {
   awake, canReach, contract, errFields, fail, type Frame, HIRE, type HireDriver, type HireKeep, type HireOrder, hireGet, hireOrder, hireRelease, hireSet, invite, keeperState, kindOf, machineOf,
-  machineSleep, type MachineRow, newId, notice, ok, passes, personOf, Refusal, type Reply, revoke, roleWake, type RequestDef, sessionName, sessionOpen, sessionRemove, type SessionRow, type Who,
+  machineSleep, type MachineRow, newId, notice, ok, passes, personOf, Refusal, type Reply, revoke, roleWake, type RequestDef, sessionOpen, sessionRemove, type SessionRow, type Who,
 } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle, log, outbound } from "../../env.ts";
 import { ask, knock, onAsleep } from "../../machine.ts";
@@ -172,6 +172,7 @@ async function forget(c: World, o: Order, why: string): Promise<void> {
 async function live(c: World, o: Order, def: HireDriver, born: number, rows: SessionRow[], waits: number, now: number): Promise<void> {
   const d = db(c.env, c.fleet);
   if (!o.met || (rows.length && !o.used)) await d.run("UPDATE orders SET met = 1, used = max(used, ?) WHERE name = ?", rows.length ? 1 : 0, o.name);
+  if (!o.met) await changed(c, NAME);
   if (waits) return deliver(c, o);
   const tries = Math.floor((now - born + LEAD_MS) / HOUR), hour = tries > o.tries;
   // последнюю сессию убрали или за час ни одной не открыли — держать нечего
@@ -195,15 +196,16 @@ async function live(c: World, o: Order, def: HireDriver, born: number, rows: Ses
 
 /** Попросить компьютер уснуть. Скрипты знает только его Keeper, сессии — Host. */
 async function settle(c: World, o: Order, force: boolean): Promise<{ saved: true } | { busy: string } | { why: string }> {
-  const to = (def: RequestDef<any, any>, input: object) => ask(c, c.fleet, newId("t"), HIRE, { type: def.name, ...input } as { type: string; to: string });
+  const to = (type: string, input: { to: string; force?: true }) =>
+    knock(c, c.fleet, { type, id: newId("r"), trace: newId("t"), from: HIRE, ...input }).catch((e: unknown): Reply => fail("", "timeout", errFields(e).why));
   if (!force) {
-    const k = await to(keeperState, { to: `.keeper@${o.name}` });
-    if (!k.ok) return { why: `Keeper не ответил: ${k.why}` };
-    const { runs } = k.result as { runs?: number };
+    const k = await to(keeperState.name, { to: `.keeper@${o.name}` });
+    if (!k?.ok) return { busy: `Keeper не ответил: ${k?.why}` };
+    const { runs } = keeperState.output.parse(k.result);
     if (runs) return { busy: `идёт скриптов: ${runs}` };
   }
-  const r = await to(machineSleep, { to: `@${o.name}`, ...(force ? { force } : {}) });
-  if (!r.ok) return { why: r.why };
+  const r = await to(machineSleep.name, { to: `@${o.name}`, ...(force ? { force } : {}) });
+  if (!r?.ok) return r?.error === "offline" ? { busy: "связь оборвалась" } : { why: `${r?.error} — ${r?.why}` };
   const got = machineSleep.output.parse(r.result);
   return got.saved ? { saved: true } : { busy: got.busy ?? "занят" };
 }
@@ -212,7 +214,7 @@ async function settle(c: World, o: Order, force: boolean): Promise<{ saved: true
  *  неизвестен — не повторяется, отправитель узнаёт. */
 async function deliver(c: World, o: Order): Promise<void> {
   const d = db(c.env, c.fleet);
-  for (;;) {
+  for (;; await changed(c, NAME)) {
     const [x] = await d.all<{ id: number; frame: string }>("DELETE FROM waiting WHERE id = (SELECT min(id) FROM waiting WHERE name = ?) RETURNING id, frame", o.name);
     if (!x) return;
     const f = JSON.parse(x.frame) as Frame & { to: string };
@@ -241,16 +243,18 @@ async function raise(c: World, o: Order, now: number): Promise<void> {
   }
 }
 
-/** Компьютер без связи: ждём, пока встанет; умер — уничтожить, и новый под тем же именем, если под ним есть работа или его держат. */
-async function quiet(c: World, o: Order, m: MachineRow | undefined, alive: boolean, rows: SessionRow[], waits: number, now: number): Promise<void> {
+/** Компьютер без связи: ждём, пока встанет; умер — уничтожить. Нужен ли новый под тем же именем, решает ближайший такт — тем же правилом, что о любом спящем. */
+async function quiet(c: World, o: Order, m: MachineRow | undefined, alive: boolean, now: number): Promise<void> {
   const ms = now - Math.max(o.born, m?.since ?? 0);
   if (ms < (alive ? LATE_MS : DEAD_MS)) return;
   if (!(await putAway(c, o, now))) return;
   if (!o.met) return broken(c, o, alive ? `за ${LATE_MS / MINUTE} минут не вышел на связь` : "провайдер его не держит");
-  // занятого по последним строкам — ход, сброс лимита, непрерывный режим — будить больше некому
-  if (o.keep !== "work" || waits || rows.some((s) => awake(s, now))) return raise(c, { ...o, state: "asleep" }, now);
-  await told(c, o, "hire.asleep", `компьютер ${o.name} умер свободным: спит, пока ему не напишут`);
+  await told(c, o, "hire.asleep", `компьютер ${o.name} умер`);
+  await set(c.env, c.fleet, { id: NOW, kind: NAME, at: now });
 }
+
+/** Нужен ли спящему компьютер: ему написали, его держат, или он застигнут под работой — ход, сброс лимита, непрерывный режим: будить её больше некому. */
+const wanted = (o: Order, rows: SessionRow[], waits: number, now: number) => !o.why && (!!waits || o.keep !== "work" || rows.some((s) => awake(s, now)));
 
 on(NAME, async (env, fleet, _input, w) => {
   const c: World = { ...w, env, fleet }, { now } = w, d = db(env, fleet), defs = await driversOf(c);
@@ -269,11 +273,12 @@ on(NAME, async (env, fleet, _input, w) => {
   for (const o of orders) {
     const m = machines.find((x) => x.name === o.name), rows = sessions.filter((s) => machineOf(s.callsign) === o.name), n = waits.find((x) => x.name === o.name)?.n ?? 0, list = lists.get(o.driver);
     work.push((async () => {
-      if (o.state === "asleep") return n ? raise(c, o, now) : undefined;
       const def = defs.get(o.driver)!, own = list?.find((x) => x.name === o.name);
+      // прежний ещё стоит у провайдера — новый после того, как его добьёт сверка: имя у них одно
+      if (o.state === "asleep") return wanted(o, rows, n, now) && list && !own ? raise(c, o, now) : undefined;
       await d.batch(bill(o, def, now));
       if (m?.online) return live(c, { ...o, paid: paidTo(o, def, now) }, def, own?.born ?? o.born, rows, n, now);
-      if (list) await quiet(c, o, m, !!own?.alive, rows, n, now);
+      if (list) await quiet(c, o, m, !!own?.alive, now);
     })());
   }
   // кого-то ждут, а компьютер ещё встаёт — следующий такт раньше минуты
@@ -284,6 +289,12 @@ on(NAME, async (env, fleet, _input, w) => {
 });
 
 /* ===== Дорога к спящему ===== */
+
+/** Позывной, под которым кадр поднимет сессию: открытие и побудка роли зовут машину, остальное — саму сессию, и открыть её не могут. */
+function opensAs(f: Frame): string | undefined {
+  const named = f.type === sessionOpen.name ? (f.spec as { name?: string }).name : f.type === roleWake.name ? String(f.name) : undefined;
+  return named && `${named}@${machineOf(String(f.to))}`;
+}
 
 // кадр машине без связи: у заказанной — в ожидание, и такт встаёт сразу. Запрос без пометки wakes ждать некому: он спрашивает о живом
 onAsleep(async (w, fleet, f) => {
@@ -299,14 +310,13 @@ onAsleep(async (w, fleet, f) => {
     return ok(id, {});
   }
   if (!def?.wakes) return no("asleep", `компьютер ${name} ${o.state === "up" ? "ещё встаёт" : "спит"}: его поднимет сообщение сессии или session_open`);
-  // имя, под которым просьба поднимет сессию: открытие и побудка роли зовут машину, остальное — саму сессию
-  const open = def.name === sessionOpen.name, named = open ? (f.spec as { name?: string }).name : def.name === roleWake.name ? String(f.name) : sessionName(f.to), callsign = `${named}@${name}`;
-  const opens = queued.some((q) => (q.type === sessionOpen.name && (q.spec as { name: string }).name === named) || (q.type === roleWake.name && q.name === named)), known = opens || rows.some((s) => s.callsign === callsign);
-  if (open && (f.number || !named)) return no("asleep", `компьютер ${name} ещё не встал: назовите имя сессии сами, spec.name без number, — свободный номер знает только он`);
+  const open = def.name === sessionOpen.name, callsign = def.target === "machine" ? opensAs(f) : f.to, known = queued.some((q) => opensAs(q) === callsign) || rows.some((s) => s.callsign === callsign);
+  if (open && (f.number || !callsign)) return no("asleep", `компьютер ${name} ещё не встал: назовите имя сессии сами, spec.name без number, — свободный номер знает только он`);
   if (open && known) return no("name_taken", `имя ${callsign} занято`);
   if (def.target === "session" && !known) return no("not_found", `${f.type}: сессии ${f.to} нет на ${name}`);
   await d.run("INSERT INTO waiting (name, frame) VALUES (?, ?)", name, JSON.stringify(f));
   await set(env, fleet, { id: NOW, kind: NAME, at: Date.now() });
+  await changed(c, NAME);
   return ok(id, def.target === "machine" ? { callsign, queued: true } : { queued: true });
 });
 
@@ -390,17 +400,17 @@ export const hire: Module = {
 
     handle(hireGet, async (_i, ctx) => {
       const [orders, waits, spent, limits] = (await db(ctx.env, ctx.fleet).batch([
-        ["SELECT * FROM orders ORDER BY name"], ["SELECT name, count(*) AS n FROM waiting GROUP BY name"], ["SELECT name, project, sum FROM spent WHERE month = ?", monthOf(Date.now())], ["SELECT * FROM limits ORDER BY project"],
-      ])) as unknown as [Order[], { name: string; n: number }[], Spent[], { project: string; month: number }[]];
+        ["SELECT * FROM orders ORDER BY name"], ["SELECT name, frame FROM waiting ORDER BY id"], ["SELECT name, project, sum FROM spent WHERE month = ?", monthOf(Date.now())], ["SELECT * FROM limits ORDER BY project"],
+      ])) as unknown as [Order[], { name: string; frame: string }[], Spent[], { project: string; month: number }[]];
       const { who } = ctx, sum = (list: Spent[]) => Number(list.reduce((n, s) => n + s.sum, 0).toFixed(4)), mineOnly = new Set(who.admin ? [] : (await ctx.platform.projects(ctx.fleet)).filter((p) => p.members.includes(who.person)).map((p) => p.id));
       const projects = [...new Set([...limits.map((l) => l.project), ...spent.map((s) => s.project)])].filter((p) => p && (who.admin || mineOnly.has(p))).sort();
       const fleet = limits.find((l) => !l.project)?.month;
       return {
         orders: orders.filter((o) => who.admin || o.owner === who.person || canReach(who, o.name)).map((o): HireOrder => {
-          const n = waits.find((x) => x.name === o.name)?.n;
+          const frames = waits.filter((x) => x.name === o.name).map((x) => JSON.parse(x.frame) as Frame), opens = [...new Set(frames.flatMap((f) => opensAs(f) ?? []))];
           return {
-            name: o.name, driver: o.driver, size: o.size, keep: o.keep, owner: o.owner, by: o.by, state: o.state, since: o.since, spent: sum(spent.filter((s) => s.name === o.name)),
-            ...(o.repos ? { repos: JSON.parse(o.repos) as string[] } : {}), ...(o.project ? { project: o.project } : {}), ...(o.state === "up" ? { born: o.born } : {}), ...(n ? { waits: n } : {}), ...(o.why ? { why: o.why } : {}),
+            name: o.name, driver: o.driver, size: o.size, keep: o.keep, owner: o.owner, by: o.by, state: o.state === "up" && !o.met ? "rising" : o.state, since: o.since, spent: sum(spent.filter((s) => s.name === o.name)),
+            ...(o.repos ? { repos: JSON.parse(o.repos) as string[] } : {}), ...(o.project ? { project: o.project } : {}), ...(o.state === "up" ? { born: o.born } : {}), ...(frames.length ? { waits: frames.length } : {}), ...(opens.length ? { opens } : {}), ...(o.why ? { why: o.why } : {}),
           };
         }),
         drivers: [...(await driversOf(ctx))].map(([name, d]) => ({ name, ...(d.foreign ? { foreign: true } : {}), sizes: d.sizes })),

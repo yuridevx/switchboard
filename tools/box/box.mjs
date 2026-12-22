@@ -28,6 +28,7 @@ import * as telegram from "./telegram.mjs";
 import { sweep } from "./sweep.mjs";
 import * as socks from "./socks.mjs";
 import * as book from "./book.mjs";
+import * as cloud from "./cloud.mjs";
 import * as workshop from "./workshop.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -39,7 +40,7 @@ const FLEET = "box", DEVICE = "cli", MACHINES = ["m1", "m2"], SCRIPTS = "s1", KE
 const history = process.env.SB2_BOX_CH ? new URL(process.env.SB2_BOX_CH) : null;
 // sites — своих поддоменов на одном компьютере нет: сайт флота в коробке выкладывается и хранится (его читает служба документов),
 // но адрес его не открывается — шаги, которым нужна страница сайта, здесь не идут
-const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"])].join(" ");
+const WITHOUT = ["mind", "push", "sites", ...(history ? [] : ["clickhouse"]), ...(process.platform === "win32" ? ["cloud"] : [])].join(" ");
 const ACCOUNTS = ["a", "b"];
 const DIALECTS = ["openai", "meta"];
 const UP_MS = 60_000; // предел подъёма одной части
@@ -121,16 +122,18 @@ async function teardown() {
   githubApi?.close();
   if (shared) github.share(shared, false);
   telegramApi?.close();
+  cloudApi?.clear();
+  cloudApi?.close();
 }
 
-let model, socksApi, githubApi, telegramApi, human, shared;
+let model, socksApi, githubApi, telegramApi, cloudApi, human, shared;
 async function up() {
   const harnesses = programs.spread(root, path.join(state, "programs")).then(() => say("программы харнесов распакованы"));
   // отказ услышит ожидание ниже
   harnesses.catch(() => {});
   buildPage(root);
   say("страница собрана");
-  const [pModel, pPlatform, pServices, iPlatform, iServices, pGithub, pTelegram, pSocks] = await freePorts(8);
+  const [pModel, pPlatform, pServices, iPlatform, iServices, pGithub, pTelegram, pSocks, pCloud] = await freePorts(9);
   model = await serve(pModel, (line) => fs.appendFileSync(path.join(state, "model.log"), line + "\n"));
   // статический прокси аккаунта: двойник SOCKS5, строка на соединение — в socks.log (tools/box/socks.mjs)
   socksApi = await socks.serve(pSocks, (line) => fs.appendFileSync(path.join(state, "socks.log"), line + "\n"));
@@ -216,6 +219,13 @@ async function up() {
   for (const a of ACCOUNTS) await call("keys.set", { name: `gemini/${a}@agy.test`, protocol: "gemini", base: `http://127.0.0.1:${pModel}`, value: JSON.stringify({ refresh_token: `box-agy-${a}-0000000000000000`, client_id: "box", client_secret: "box" }) }, admin);
   // два аккаунта ChatGPT: вход меняет, каталог отдаёт и вызовы Codex принимает тот же двойник (язык подписки), аккаунт он узнаёт по токену
   for (const a of ACCOUNTS) await call("keys.set", { name: `chatgpt/${a}@gpt.test`, protocol: "chatgpt", base: `http://127.0.0.1:${pModel}/backend-api/codex`, value: `box-gpt-${a}-0000000000000000` }, admin);
+  // провайдер компьютеров — двойник (tools/box/cloud.mjs): заказанный компьютер — папка на этом же диске и свои процессы. Размер own — даром, paid — за
+  // деньги: предел флота вмещает час такого, но не месяц
+  if (!win) {
+    cloudApi = await cloud.serve(pCloud, { dir: path.join(state, "cloud"), fleet: FLEET, place: (home) => programs.place(path.join(state, "programs"), home), group: groupOf, env: { ...process.env, GIT_CONFIG_GLOBAL: gitconfig }, log: (line) => fs.appendFileSync(path.join(state, "cloud.log"), line + "\n") });
+    await call("keys.set", { name: cloud.DRIVER, protocol: "cloud", value: cloud.TOKEN }, admin);
+    await call("hire.set", { driver: { name: cloud.DRIVER, def: { kind: "address", url: `http://127.0.0.1:${pCloud}/`, key: cloud.DRIVER, step: "hour", sizes: { own: { price: 0, cpu: 2, ram: 4 }, paid: { price: 1, cpu: 2, ram: 4 } } } }, limit: { month: 10 } }, admin);
+  }
   // определение проекта — workshop.json в папке кусочка; папку называет запись проекта
   await call("project.set", { project: docs.PROJECT, name: "Документы", members: ["~owner@fleet.test"], repo: `${github.REPO}/${docs.FOLDER}` }, admin);
   await call("project.set", { project: workshop.PROJECT, name: "Мастерская", members: ["~owner@fleet.test"], repo: `${github.REPO}/${workshop.FOLDER}` }, admin);
@@ -234,7 +244,7 @@ async function up() {
 
 /** Команда в окружении коробки; код выхода — её. */
 const run = (dev) => new Promise((done) => {
-  const env = { ...process.env, SB2_DEV: dev, SB2_BOX_PROGRAMS: path.join(state, "programs"), SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0], SB2_CODEX_MODEL: GPT_MODELS[0].id, SB2_SOCKS: socksApi.url, SB2_SOCKS_LOG: path.join(state, "socks.log") };
+  const env = { ...process.env, SB2_DEV: dev, SB2_BOX_PROGRAMS: path.join(state, "programs"), SB2_KEY: KEY, SB2_MODEL: MODELS[0].id, SB2_SWITCH: [KEY, ...DIALECTS.map((d) => `${KEY}-${d}`)].map((k, i) => `${k}/${MODELS[i % MODELS.length].id}`).join(" "), SB2_WITHOUT: WITHOUT, SB2_SCRIPTS: SCRIPTS, SB2_TG_HUMAN: human, SB2_AGY_MODEL: Object.keys(AGY_MODELS)[0], SB2_CODEX_MODEL: GPT_MODELS[0].id, SB2_SOCKS: socksApi.url, ...(cloudApi ? { SB2_CLOUD: `http://127.0.0.1:${cloudApi.address().port}/` } : {}), SB2_SOCKS_LOG: path.join(state, "socks.log") };
   delete env.SB2_ENV;
   const child = spawn(command[0], command.slice(1), { cwd: process.cwd(), stdio: "inherit", env, shell: win });
   child.on("error", (e) => (console.error(`команда не запустилась: ${e.message}`), done(1)));
