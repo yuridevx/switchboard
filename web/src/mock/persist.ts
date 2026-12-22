@@ -25,5 +25,5 @@ export function persistPatch(s: SessionRow, persist: number | null | undefined, 
   if (persist === undefined) return {};
   if (persist === null) return { rest: undefined, spent: undefined };
   if (persist <= now) throw new Refusal("bad_spec", "persist: срок уже прошёл");
-  return { spent: s.spent ?? 0, ...(s.state === "idle" ? { rest: s.rest ?? { until: Math.min(now + HOUR, persist), text: "отдых назван не был" } } : {}) };
+  return { spent: s.spent ?? 0, ...(s.state === "idle" ? { rest: s.rest ?? { until: Math.min(now + HOUR, persist), text: "" } } : {}) };
 }

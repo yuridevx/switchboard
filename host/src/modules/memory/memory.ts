@@ -136,8 +136,8 @@ export function make(o: { /** адрес репозитория для git; те
         const cost = { git: 0 }, from = host.clock.now();
         const r = { ...local(repo, cost), env: await auth(repo) };
         // свежий клон уже несёт нынешнюю ветку: получать её следом незачем
-        const cold = await clone(r, host.signal);
-        if (!cold) await fetch(r, host.signal);
+        const cold = await online(repo, clone(r, host.signal));
+        if (!cold) await online(repo, fetch(r, host.signal));
         return { cold, git: cost.git, ms: host.clock.now() - from };
       });
       fetching.set(repo, f);
@@ -159,6 +159,12 @@ export function make(o: { /** адрес репозитория для git; те
       GIT_CONFIG_VALUE_0: `Authorization: basic ${Buffer.from(`x-access-token:${t.token}`).toString("base64")}`,
     };
   }
+  /** Команда git, которая ходит в сеть: отказала — токен репозитория не держим до его срока, следующая возьмёт новый. Доступ приложения к
+   *  репозиторию мог смениться, а со словами git это не различить. */
+  const online = <T>(repo: string, work: Promise<T>): Promise<T> => work.catch((e: unknown) => {
+    if (e instanceof GitError) tokens.delete(repo);
+    throw e;
+  });
   const cloneOf = (repo: string) => join(host.dataDir, "memory", "clones", repo.replace("/", "__"));
   const dirOf = (s: SessionApi) => join(host.dataDir, "memory", "copies", s.serial);
   /** Временные копии слов человека с устройства: живут одну запись; что осталось от прежнего Host — убирает запуск. */
@@ -420,11 +426,11 @@ export function make(o: { /** адрес репозитория для git; те
     const t0 = host.clock.now(), word = wordOf(g, turn);
     let git = 0, put: Put = { paths: [], records: [], sites: [] };
     const c: Copy = { ...(await copyOf(s, g)), ran: () => void git++ };
-    const r = await write(c, {
+    const r = await online(g.repo, write(c, {
       message: (changed) => commitWords({ by: s.callsign, paths: changed, roots: g.roots, ...(word ? { word } : {}) }),
       judge: (w) => ((put = putOf(w, g)), judge({ project: s.spec.project!, model: s.spec.model }, g, c, w, word)),
       signal: host.signal, held: !!g.held, again: again || g.held === "race",
-    });
+    }));
     const set = (p: Partial<Given>) => s.store<Given>().update((cur) => cur && { ...cur, ...p });
     // копия свелась с веткой: что ветка прошла без этой сессии, она получает разницей; свой коммит — нет
     // правка посреди записи: коммит ждёт в копии — следующая запись несёт его в ветку вместе с новой правкой
@@ -596,11 +602,11 @@ export function make(o: { /** адрес репозитория для git; те
       for (const [path, text] of edits) await writeFile(path, text);
       const word: Said = { who: i.by, words: told.join("\n") };
       let paths: string[] = [];
-      const r = await write(c, {
+      const r = await online(p.repo, write(c, {
         message: (changed) => commitWords({ by: i.by, paths: changed, roots: p.roots, word }),
         judge: (w) => ((paths = putOf(w, p).paths), judge({ project: i.project, writes: true }, p, c, w, word)),
         signal: host.signal,
-      });
+      }));
       host.log.info("memory", { why: "say", by: i.by, state: r.state, git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit } : {}) });
       if (r.state === "refused") throw new Refusal(r.verdict.ok ? "refused" : r.verdict.refusal.word, r.verdict.ok ? "запись не принята" : r.verdict.refusal.why);
       if (r.state === "waits") throw new Refusal("race", "слово не записано: в файлах копии правка посреди записи — повтори слово");
