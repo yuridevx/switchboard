@@ -5,12 +5,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { dev, fleetSecretFile, readEnv } from "../dev.mjs";
+import { cloudflareFile, dev, fleetSecretFile, readEnv } from "../dev.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = dev;
 const read = (f) => readEnv(path.join(dir, f));
-const cf = read("v2-cloudflare.env");
+const cf = readEnv(cloudflareFile);
 // Ключ VAPID и SB2_CH_* — из файла секретов флота (v2-fleet.secret). SB2_ENV=prod — прод: v2-prod.secret, пользователь ClickHouse прода, wrangler --env prod
 const prod = process.env.SB2_ENV === "prod";
 let fleet = readEnv(fleetSecretFile);

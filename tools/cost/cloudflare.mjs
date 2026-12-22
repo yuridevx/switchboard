@@ -1,16 +1,15 @@
 // Расход Cloudflare своих Worker'ов и объектов (sb2-*) против включённого в подписку Workers Paid: node tools/cost/cloudflare.mjs [суток=7]
 // Печатает семь статей в пересчёте на месяц с долей включённого объёма, самые дорогие объекты базы по чтению строк — по данным Cloudflare —
-// и самые дорогие запросы служб по полю read их строки журнала. Только чтение. Токен — из ~/.switchboard-dev/v2-cloudflare.env или окружения
+// и самые дорогие запросы служб по полю read их строки журнала. Только чтение. Токен — из ~/.switchboard-dev/v2-cloudflare.secret или окружения
 // (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN); идёт заголовком, не печатается.
-import path from "node:path";
-import { dev, readEnv } from "../dev.mjs";
+import { cloudflareFile, readEnv } from "../dev.mjs";
 
 const OURS = "sb2";
 const days = Number(process.argv[2] ?? 7);
 if (!(days > 0)) throw new Error("нужно: [суток > 0]");
-const env = { ...readEnv(path.join(dev, "v2-cloudflare.env")), ...process.env };
+const env = { ...readEnv(cloudflareFile), ...process.env };
 const account = env.CLOUDFLARE_ACCOUNT_ID, token = env.CLOUDFLARE_API_TOKEN;
-if (!account || !token) throw new Error("нет CLOUDFLARE_ACCOUNT_ID или CLOUDFLARE_API_TOKEN: ни в ~/.switchboard-dev/v2-cloudflare.env, ни в окружении");
+if (!account || !token) throw new Error("нет CLOUDFLARE_ACCOUNT_ID или CLOUDFLARE_API_TOKEN: ни в ~/.switchboard-dev/v2-cloudflare.secret, ни в окружении");
 
 const until = new Date(), since = new Date(until.getTime() - days * 864e5);
 const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
