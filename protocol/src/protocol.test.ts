@@ -251,7 +251,7 @@ describe("инструменты: одна таблица для страниц�
     expect(found("glm-5.3")).toEqual(["orca/glm-5.3"]);
     expect(found("qwen")).toEqual([]);
   });
-  it("ведущая управляет ведомым инструментами: откат и действия session.call из закрытого списка; отката файлов отдельным методом и запроса сжатия нет", () => {
+  it("сессия управляет другой инструментами: откат и действия session.call из закрытого списка; отката файлов отдельным методом и запроса сжатия нет", () => {
     const tools = contract.tools().map((d) => d.name);
     expect(tools).toEqual(expect.arrayContaining(["session.rewind", "session.call", "session.open"]));
     expect(contract.request("session.compact")).toBeUndefined();
@@ -555,6 +555,19 @@ describe("ключи флота: у кого есть каталог модел�
   it("провайдер модели — не аккаунт и не пароль базы", () => {
     // чьё: тикет «книга метрик» — пароль базы хранится ключом флота, а моделей у него нет: страница и Host каталог у него не спрашивают
     expect(PROTOCOLS.filter(isProvider)).toEqual(["anthropic", "openai", "meta"]);
+  });
+});
+
+import { copiedFrom, type TalkRecord } from "./index.ts";
+describe("копия разговора", () => {
+  // чьё: код — отметка открытия копии несёт исходный разговор from и последнюю взятую запись upto; тикет pmx6r0757-w532
+  it("чей разговор и до какого места: только у отметки открытия с исходным разговором; без места — взят целиком", () => {
+    const open = (o: object) => ({ seq: 1, at: 1, kind: "mark", what: "open", harness: "claude", way: "memory", ...o }) as TalkRecord;
+    expect(copiedFrom(open({ from: "t-a", upto: 7 }))).toEqual({ talk: "t-a", before: 8 });
+    expect(copiedFrom(open({ from: "t-a", upto: 0 }))).toEqual({ talk: "t-a", before: 1 });
+    expect(copiedFrom(open({ from: "t-a" }))).toEqual({ talk: "t-a" });
+    // откат и смена харнеса открывают тот же разговор: исходного у них нет
+    for (const r of [open({ upto: 7 }), { seq: 1, at: 1, kind: "in", text: "привет" } as TalkRecord, undefined]) expect(copiedFrom(r)).toBeUndefined();
   });
 });
 

@@ -1,5 +1,5 @@
 // Общее для экранов: лампа состояния, слова, строка сессии, запросы с кэшем, граница ошибки.
-import { asks, callSession, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
+import { asks, callSession, MACHINE_PART_WORD, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
 import { ModelIcon } from "./lib/ModelIcon.tsx";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
@@ -14,11 +14,9 @@ import { machineOfCall, useFleet } from "./store/fleet.ts";
 
 export const STATE_WORD: Record<SessionState, string> = { starting: "запускается", idle: "свободна", busy: "работает", waiting: "ждёт ответа", stopping: "останавливается", stopped: "остановлена", failed: "сбой" };
 export const MODES = [["all", "разрешено всё"], ["ask", "спрашивать"], ["plan", "только план"], ["edits", "правки без вопросов"], ["auto", "решает Claude"]] as const;
-export const MODELS = [["claude-fable-5-2", "Fable 5.2"], ["claude-opus-5-5", "Opus 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"]] as const;
-export const modelWord = (id?: string) => MODELS.find(([m]) => m === id)?.[1] ?? id ?? "модель";
 export const personWord = (p: string) => p.replace(/^~/, "");
 /** Части пути запроса — по-человечески. */
-export const PART: Record<string, string> = { services: "службы", platform: "платформа", host: "Host", keeper: "Keeper", proxy: "посредник", archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", rewrite: "правила замены", fleet: "флот" };
+export const PART: Record<string, string> = { services: "службы", platform: "платформа", ...MACHINE_PART_WORD, archive: "архив", prefs: "настройки", analytics: "аналитика", ledger: "журнал флота", builds: "выпуски", reach: "связь с людьми", keys: "ключи флота", obs: "наблюдение", github: "GitHub", rewrite: "правила замены", fleet: "флот" };
 export const partWord = (p: string) => PART[p] ?? p;
 
 /** Подтверждение опасного действия: страница с тем, что случится, красной кнопкой и «Отменой». */
@@ -45,8 +43,8 @@ export function Lamp({ state, offline }: { state: SessionState; offline?: boolea
   return <span className={`lamp ${offline ? "off" : state}`} role="img" aria-label={offline ? "нет связи" : STATE_WORD[state]} />;
 }
 
-/** Кто кого ведёт: пометка в строке сессии. */
-export const treeWord = (s: SessionRow): string => (s.spec.wing ? ` · ведёт ${s.spec.wing.slice(0, s.spec.wing.indexOf("@"))}` : s.lead ? ` · ведомый ${s.lead.slice(0, s.lead.indexOf("@"))}` : s.spec.parent ? ` · от ${s.spec.parent.slice(0, s.spec.parent.indexOf("@"))}` : "");
+/** Кто дал сессии задачу: пометка в её строке. */
+export const treeWord = (s: SessionRow): string => (s.spec.parent ? ` · от ${s.spec.parent.slice(0, s.spec.parent.indexOf("@"))}` : "");
 /** Чья сессия, если не моя: имя человека, который её открыл. */
 export const ownerWord = (s: SessionRow, me: string): string => {
   const owner = s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : "";
@@ -56,31 +54,30 @@ export const ownerWord = (s: SessionRow, me: string): string => {
 /** Знак строки: «?» — сессия ждёт ответа этого человека; точка — у человека есть непрочитанное. */
 export const rowMark = (s: SessionRow, me: string): "ask" | "new" | null => (asks(s, me) ? "ask" : s.unread?.includes(me) ? "new" : null);
 
-/** Строка сессии в списке: лампа, заголовок, позывной и чем занята, время. Пара — одной строкой: «ведущий ▸ ведомый»; дочерняя — с отступом под родителем. */
+/** Строка сессии в списке: лампа, заголовок, позывной и чем занята, время. Дочерняя — с отступом под родителем. */
 export type RowParts = { call: boolean; doing: boolean; when: boolean };
 export const ROW_PARTS: RowParts = { call: true, doing: true, when: true };
-export function SessionLine({ s, selected, onPick, sub, depth = 0, wing, lamps, why, call, parts = ROW_PARTS }: { /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** ведомый пары: стоит в строке ведущего */ wing?: SessionRow; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
+export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, call, parts = ROW_PARTS }: { /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
   const me = useFleet((f) => f.you?.person ?? "");
   const offline = useFleet((f) => f.machines[machineOfCall(s.callsign)]?.online === false);
-  const mark = rowMark(s, me) ?? (wing ? rowMark(wing, me) : null);
+  const mark = rowMark(s, me);
   return (
     <div className={`row${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 4) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && onPick()}>
       <Lamp state={s.state} offline={offline} />
       <div style={{ minWidth: 0 }}>
-        <div className="t trunc">
-          {s.title ?? s.spec.name}
-          {wing && <span className="pairmate"><span className="arrow"> ▸ </span><Lamp state={wing.state} offline={offline} /> {wing.title ?? wing.spec.name}</span>}
-        </div>
-        {(parts.call || parts.doing || offline) && <div className="sub trunc">{parts.call && <span className="mono">{call ?? s.callsign}</span>}{parts.call && (wing ? "" : treeWord(s))}{parts.call && ownerWord(s, me)}{offline ? " · нет связи" : !parts.doing ? "" : sub ?? (s.doing ? ` · ${s.doing}` : s.state === "failed" ? ` · ${s.error ?? "сбой"}` : "")}{s.archiveError && !offline ? " · точка не сохранилась" : ""}</div>}
+        <div className="t trunc">{s.title ?? s.spec.name}</div>
+        {(parts.call || parts.doing || offline) && <div className="sub trunc">{parts.call && <span className="mono">{call ?? s.callsign}</span>}{parts.call && treeWord(s)}{parts.call && ownerWord(s, me)}{offline ? " · нет связи" : !parts.doing ? "" : sub ?? (s.doing ? ` · ${s.doing}` : s.state === "failed" ? ` · ${s.error ?? "сбой"}` : "")}{s.archiveError && !offline ? " · точка не сохранилась" : ""}</div>}
       </div>
       <span className="when">{lamps}<ModelIcon model={s.spec.model} />{mark === "ask" ? <span className="qmark" role="img" aria-label="ждёт ответа">?</span> : mark === "new" ? <span className="newdot" role="img" aria-label="есть новое" /> : null}{parts.when ? <span className="ago">{ago(s.last ?? s.since)}</span> : null}</span>
     </div>
   );
 }
 
+/** Чтение, без которого экран показывает то же самое другими словами: его отказ полоса не называет. */
+export const QUIET = { meta: { quiet: true } } as const;
 /** Чтение запросом договора с кэшем. keep — пока идёт запрос с новым вводом, отдаётся прежний ответ: экран, который листают, не мигает пустым. */
-export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number; keep?: boolean } = {}): UseQueryResult<OutputOf<D>> {
-  return useQuery({ queryKey: [def.name, input], queryFn: () => api.call(def, input as InputOf<D>), enabled: input !== null, refetchInterval: opts.refetch, retry: false, ...(opts.keep ? { placeholderData: keepPreviousData } : {}) });
+export function useCall<D extends RequestDef<any, any>>(def: D, input: InputOf<D> | null, opts: { refetch?: number; keep?: boolean; quiet?: boolean } = {}): UseQueryResult<OutputOf<D>> {
+  return useQuery({ queryKey: [def.name, input], queryFn: () => api.call(def, input as InputOf<D>), enabled: input !== null, refetchInterval: opts.refetch, retry: false, ...(opts.keep ? { placeholderData: keepPreviousData } : {}), ...(opts.quiet ? QUIET : {}) });
 }
 
 /** Чтение ряда времени: окно длиной span кончается минутой запроса — опрос спрашивает своё окно, а не то, что было при открытии экрана.

@@ -1,4 +1,4 @@
-// Вторая итерация: чистая логика — дерево «Работы» и пара, «почему моё», разница правки, итог вопроса и «вопрос видят», «Вам», поле папки.
+// Вторая итерация: чистая логика — дерево «Работы», «почему моё», разница правки, итог вопроса и «вопрос видят», «Вам», поле папки.
 import type { Ask, MachineRow, SessionRow } from "@sb/protocol";
 import { describe, expect, it } from "vitest";
 import { fold } from "../chat/fold.ts";
@@ -9,18 +9,16 @@ import { tabInto } from "../shell/NewSession.tsx";
 import type { Picture } from "../store/fleet.ts";
 import { askOutcome, seenWord } from "../chat/answers.ts";
 import { returned } from "./Composer.tsx";
-import { pairOf } from "./Conversation.tsx";
 import { diffLines } from "./diff.ts";
 import { showKind, svgUrl, textKind } from "./html.tsx";
-import { pairRows } from "./Inspector.tsx";
 
 const ME = "~yuri@example.com";
 const T = 1_800_000_000_000;
-const row = (callsign: string, r: Partial<SessionRow> & { parent?: string; wing?: string; pieces?: string[] } = {}): SessionRow => {
-  const { parent, wing, pieces, ...rest } = r;
+const row = (callsign: string, r: Partial<SessionRow> & { parent?: string; pieces?: string[] } = {}): SessionRow => {
+  const { parent, pieces, ...rest } = r;
   // как на машине: сессию, открытую сессией, ядро записывает её дочерью
   const up = parent ?? (rest.by?.includes("~") === false ? rest.by : undefined);
-  return { callsign, state: "idle", by: "pult" + ME, since: 1, last: 1, spec: { name: callsign.split("@")[0]!, cwd: "~/p", ...(up ? { parent: up } : {}), ...(wing ? { wing } : {}), ...(pieces ? { pieces } : {}) }, ...rest };
+  return { callsign, state: "idle", by: "pult" + ME, since: 1, last: 1, spec: { name: callsign.split("@")[0]!, cwd: "~/p", ...(up ? { parent: up } : {}), ...(pieces ? { pieces } : {}) }, ...rest };
 };
 const machine = (name: string, online = true): MachineRow => ({ name, online, owner: ME, since: 1 });
 const picture = (rows: SessionRow[], machines: MachineRow[] = [machine("laptop"), machine("server")]): Picture => ({
@@ -28,20 +26,17 @@ const picture = (rows: SessionRow[], machines: MachineRow[] = [machine("laptop")
   machines: Object.fromEntries(machines.map((m) => [m.name, m])), sessions: Object.fromEntries(rows.map((s) => [s.callsign, s])),
 });
 
-describe("«Работа»: дерево и пара", () => {
+describe("«Работа»: дерево", () => {
   const rows = [
-    row("lead@laptop", { wing: "wing@laptop" }),
-    row("wing@laptop", { by: "lead@laptop", lead: "lead@laptop", parent: "lead@laptop" }),
+    row("lead@laptop"),
+    row("wing@laptop", { by: "lead@laptop", parent: "lead@laptop" }),
     row("child@laptop", { by: "lead@laptop", parent: "lead@laptop" }),
     row("grand@laptop", { by: "child@laptop" }),
     row("solo@server"),
   ];
-  it("пара — одной строкой: ведомый своей строкой не стоит, он в строке ведущего; дочерние — под родителем с отступом", () => {
-    const tree = treeOf(picture(rows), rows);
-    expect(tree.map((r) => [r.s.callsign, r.depth, r.wing?.callsign])).toEqual([["lead@laptop", 0, "wing@laptop"], ["child@laptop", 1, undefined], ["grand@laptop", 2, undefined], ["solo@server", 0, undefined]]);
-  });
-  it("без «дочерние под родителем» отступов нет, пара всё равно одной строкой; ведомый без ведущего в списке стоит сам", () => {
-    expect(treeOf(picture(rows), rows, false).map((r) => [r.s.callsign, r.depth])).toEqual([["lead@laptop", 0], ["child@laptop", 0], ["grand@laptop", 0], ["solo@server", 0]]);
+  it("дочерние — под родителем с отступом; без «дочерние под родителем» отступов нет; дочь без родителя в списке стоит сама", () => {
+    expect(treeOf(picture(rows), rows).map((r) => [r.s.callsign, r.depth])).toEqual([["lead@laptop", 0], ["wing@laptop", 1], ["child@laptop", 1], ["grand@laptop", 2], ["solo@server", 0]]);
+    expect(treeOf(picture(rows), rows, false).map((r) => r.depth)).toEqual([0, 0, 0, 0, 0]);
     const only = rows.filter((s) => s.callsign !== "lead@laptop");
     expect(treeOf(picture(rows), only).map((r) => r.s.callsign)).toContain("wing@laptop");
   });
@@ -78,14 +73,11 @@ describe("«Работа»: дерево и пара", () => {
     expect(shape(["shots@laptop"])).toEqual([["site@laptop", 0, true, undefined], ["shots@laptop", 1, true, ["diff@laptop"]], ["css@laptop", 1, false, undefined]]);
     expect(litOf([site[2]!])).toEqual([]);
   });
-  // чьё: код — так же ведомый стоит в строке своего ведущего
-  it("строка открытой сессии: своя; у ведомого — строка ведущего; у спрятанной — строка свёрнутого родителя", () => {
+  it("строка открытой сессии: своя; у спрятанной — строка свёрнутого родителя", () => {
     const folded = treeOf(picture(site), site, true, ["site@laptop"]);
     expect(holderOf(folded, "diff@laptop")).toBe("site@laptop");
     expect(holderOf(folded, "site@laptop")).toBe("site@laptop");
-    const pair = treeOf(picture(rows), rows);
-    expect(holderOf(pair, "wing@laptop")).toBe("lead@laptop");
-    expect(holderOf(pair, "nobody@laptop")).toBeUndefined();
+    expect(holderOf(folded, "nobody@laptop")).toBeUndefined();
   });
   // чьё: код — без дерева все сессии стоят своими строками
   it("дерево выключено: свёрнутый родитель никого не прячет, шевронов нет", () => {
@@ -110,22 +102,6 @@ describe("«Работа»: дерево и пара", () => {
     for (const to of ["lead@laptop", "~anya@example.com", undefined]) expect(rowMark(row("a@laptop", { ask: { id: "q", kind: "question", text: "?", at: 1, ...(to ? { to } : {}) } }), ME)).toBeNull();
     expect(rowMark(row("a@laptop", { unread: [ME] }), ME)).toBe("new");
     expect(rowMark(row("a@laptop", { unread: ["~anya@example.com"] }), ME)).toBeNull();
-  });
-});
-
-describe("пара в разговоре", () => {
-  const sessions = picture([row("lead@laptop", { wing: "wing@laptop" }), row("wing@laptop", { lead: "lead@laptop" }), row("solo@server")]).sessions;
-  it("пара находится с любой стороны; у одиночной сессии пары нет", () => {
-    expect(pairOf(sessions, "lead@laptop")).toEqual({ lead: "lead@laptop", wing: "wing@laptop" });
-    expect(pairOf(sessions, "wing@laptop")).toEqual({ lead: "lead@laptop", wing: "wing@laptop" });
-    expect(pairOf(sessions, "solo@server")).toBeNull();
-    expect(pairOf(sessions, "нет@laptop")).toBeNull();
-  });
-  it("«Сведения» пары: общие ряды, две колонки — ведущий и ведомый", () => {
-    const rows = pairRows(row("lead@laptop", { state: "busy", doing: "Ждёт итог", account: "work@example.com", pieces: ["base"] } as never), row("wing@laptop", { state: "waiting" }));
-    // аккаунта в панели сессии нет: его выбирает машина (слово пользователя 15 нояб.)
-    expect(rows.map((r) => r[0])).toEqual(["Состояние", "Модель", "Кусочки", "Папка", "Открыта"]);
-    expect(rows[0]).toEqual(["Состояние", "Ждёт итог", "ждёт ответа"]);
   });
 });
 

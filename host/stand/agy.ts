@@ -122,7 +122,8 @@ export class FakeAgy extends FakeHeld {
     } else if (m.method === "session/close") {
       // разговор закрыт: следующий session/new откроет другой
       this.reply(m.id, {});
-    } else if (m.method === "session/set_model") this.holdModel ? void this.heldModel.push(m.id) : this.reply(m.id, {});
+    } else if (m.method === "session/set_mode") this.reply(m.id, {});
+    else if (m.method === "session/set_model") this.holdModel ? void this.heldModel.push(m.id) : this.reply(m.id, {});
     else if (m.method === "session/prompt") {
       // новый prompt посреди хода настоящий agy принимает: прежний кончает end_turn со своим счётом (проба 21 дек. 2026, agy 1.6.1)
       if (this.turn !== undefined) this.holdCut ? void this.heldCut.push(this.turn) : this.end("end_turn", this.cutUsage);
@@ -222,6 +223,19 @@ export class FakeAgy extends FakeHeld {
     return new Promise((resolve) => {
       this.answers.set(id, (r) => resolve(r.error ? { error: r.error } : r.result));
       this.write({ jsonrpc: "2.0", id, method: "session/request_permission", params: { sessionId: this.sid, toolCall, options } });
+    });
+  }
+
+  /** Вопрос модели человеку — форма: на вопрос поле с вариантами и поле своих слов (запись пробы 22 дек. 2026, agy 1.6.1). */
+  askUser(toolCallId: string, questions: Array<{ question: string; options: string[]; multi?: boolean }>): Promise<any> {
+    const id = `agy-${++this.seq}`;
+    const fields = questions.flatMap((q, i) => {
+      const choices = q.options.map((title, n) => ({ const: String(n + 1), title }));
+      return [[`q${i + 1}`, q.multi ? { type: "array", title: q.question, items: { anyOf: choices } } : { type: "string", title: q.question, oneOf: choices }], [`q${i + 1}_other`, { type: "string", title: "Other" }]];
+    });
+    return new Promise((resolve) => {
+      this.answers.set(id, (r) => resolve(r.error ? { error: r.error } : r.result));
+      this.write({ jsonrpc: "2.0", id, method: "elicitation/create", params: { sessionId: this.sid, toolCallId, mode: "form", message: `The agent has ${questions.length} questions.`, requestedSchema: { type: "object", properties: Object.fromEntries(fields) } } });
     });
   }
 

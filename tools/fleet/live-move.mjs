@@ -39,7 +39,7 @@ await check(async (t) => {
     if (reply.end.stop !== "done") throw new Failed(`ход после перевода: ${short(reply.end)}`);
     if (t.lacks("mind") && !has(reply.scripted, tag)) throw new Failed(`слово из истории не названо: ${short(reply.scripted)}`);
     // вложение записью не становится: входящие разговора — слова проверки, без истории
-    const said = (await s.records()).filter((x) => x.kind === "in").find((x) => x.text.includes("История этого разговора"));
+    const said = (await s.records()).filter((x) => x.kind === "in").find((x) => x.text.includes("Это твой разговор до этого места"));
     if (said) throw new Failed(`история попала в запись входящего: ${short(said.text)}`);
     return records.findLast((x) => x.kind === "out");
   };

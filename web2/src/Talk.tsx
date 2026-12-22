@@ -1,5 +1,5 @@
 // Разговор: слово → работа одной строкой → ответ. Работа раскрывается; ответ читается как текст, а не как лента событий.
-import { answer, type Ask, ASK_ACTIONS, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, formAnswer, formFields, formReady, GEMINI, inTurn, isUp, keysModels, KIND_WORD, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
+import { answer, type Ask, ASK_ACTIONS, callSession, CHATGPT, CLAUDE, effortCarry, effortPick, effortsOf, formAnswer, formFields, formReady, GEMINI, inTurn, isUp, keysModels, KIND_WORD, laterWord, sessionOpen, sessionRemove, sessionStart, sessionStop, sessionUpdate, type SessionRow, type SpecEdit } from "@sb/protocol";
 import { useEffect, useRef, useState } from "react";
 import { act, api, sayError, useRead, useReads } from "./api.ts";
 import { questionsOf, wordsOf } from "./ask.ts";
@@ -69,13 +69,9 @@ export function EffortSelect({ value, onChange }: { value: { key?: string; model
 }
 
 /** Что ждёт нового процесса — словами: правки документа и то, что принесла сборка. */
-const LATER: Record<string, string> = {
-  build: "новая сборка", sdk: "новая версия движка", harness: "другой харнес", key: "провайдер", model: "модель", effort: "усилие", mode: "режим", fast: "быстрый режим", thinking: "размышление", style: "стиль ответа",
-  cwd: "папка", project: "проект", pieces: "кусочки", tags: "теги", memory: "память",
-};
 export function laterWords(later: string[] = []): string {
-  const rest = later.filter((k) => k !== "restart").map((k) => LATER[k] ?? k);
-  return [rest.length ? `С новым процессом встанет: ${rest.join(", ")}` : "", later.includes("restart") ? "Перезапуск ждёт тишины" : ""].filter(Boolean).join(" · ");
+  const rest = laterWord(later);
+  return [rest ? `С новым процессом встанет: ${rest}` : "", later.includes("restart") ? "Перезапуск ждёт тишины" : ""].filter(Boolean).join(" · ");
 }
 
 /** Паспорт сессии: чем она занята, на чём идёт, что с ней можно сделать. Один уровень, всё на виду. */

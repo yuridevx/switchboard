@@ -58,6 +58,14 @@ function OfflineBar() {
   );
 }
 
+/** Сама страница не перезагружается: человек мог набирать текст. */
+const StaleBar = () => (
+  <div className="banner" role="alert" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+    <span style={{ flex: 1, minWidth: 0 }}>Вышла новая версия</span>
+    <Button size="compact-xs" onClick={() => location.reload()}>Обновить</Button>
+  </div>
+);
+
 export function Shell() {
   const go = useNavigate();
   const loc = useLocation();
@@ -99,7 +107,9 @@ export function Shell() {
         </Tooltip>
       </nav>
       <main className="main">
-        {picture.link !== "open" && picture.you && <OfflineBar />}
+        {picture.stale && <StaleBar />}
+        {/* остановленное соединение само не вернётся: о нём уже сказала строка о новой версии */}
+        {picture.link !== "open" && picture.link !== "stopped" && picture.you && <OfflineBar />}
         {picture.link === "open" && <PushBar />}
         <FailedBar />
         {/* страница шага встаёт сюда и занимает место экрана; сам экран при этом скрыт, но жив */}

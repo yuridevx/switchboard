@@ -1,5 +1,5 @@
 // Разговор сессии: записи из истории флота, за ними — лента с машины; свёртка в то, что читает человек: слово → работа → ответ.
-import { type Ask, type FeedEvent, type FileNote, fleetTool, type Frame, type InRecord, inTurn, isRecord, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
+import { type Ask, copiedFrom, type FeedEvent, type FileNote, fleetTool, type Frame, type InRecord, inTurn, isRecord, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, sayError } from "./api.ts";
 import { answerWords } from "./ask.ts";
@@ -145,7 +145,7 @@ type Up = { talk: string; before?: number; own?: boolean };
 function upOf(first: TalkRecord | undefined, cut: boolean, from: Up): Up | undefined {
   if (!first) return undefined;
   if (cut) return { ...from, before: first.seq };
-  return first.kind === "mark" && first.what === "open" && first.from ? { talk: first.from, ...(first.upto === undefined ? {} : { before: first.upto + 1 }) } : undefined;
+  return copiedFrom(first);
 }
 /** Отрезок прошлого копии: записи разговора-источника. В свой разговор они не копируются, и места у них чужие. */
 type Past = { talk: string; records: TalkRecord[] };

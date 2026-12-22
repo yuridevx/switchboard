@@ -115,5 +115,13 @@ export async function list(env: Env, fleet: string, prefix = ""): Promise<TimerR
   return (await db(env, fleet).all<Stored>("SELECT * FROM timers WHERE substr(id, 1, length(?1)) = ?1 ORDER BY at", prefix)).map(row);
 }
 
+/** Привести правила с именами от prefix к списку want (имя после начала → период и ввод хозяину вида): новое и с другим периодом ставится, лишнее
+ *  снимается; правило с прежним периодом идёт как шло. */
+export async function sync(env: Env, fleet: string, kind: string, prefix: string, want: Map<string, { every: number; input: unknown }>, now = Date.now()): Promise<void> {
+  const have = new Map((await list(env, fleet, prefix)).map((t) => [t.id.slice(prefix.length), t.every]));
+  for (const [name, x] of want) if (have.get(name) !== x.every) await set(env, fleet, { id: prefix + name, kind, ...x }, now);
+  for (const name of have.keys()) if (!want.has(name)) await drop(env, fleet, { id: prefix + name });
+}
+
 /** Своих запросов у часов нет: правила ставят соседи, расписание проекта отдаёт его определение. */
 export const clock: Module = { name: NAME, handlers: [] };

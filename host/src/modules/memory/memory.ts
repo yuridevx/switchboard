@@ -41,11 +41,16 @@ type Place = { repo: string; roots: string[] };
 /** Раздел сессии: её рабочая копия и что ей дано. at — коммит ветки, с которым сессии дана память; whole — номер вложения
  *  «память целиком», которое ход ещё мог не взять: следующее целое его снимает. */
 /** Память целиком и из чего она собрана: число записей и пути файлов инструкций — по ним видно в журнале, что дошло до ввода сессии. */
-type Whole = { text: string; made: { records: number; instructions: string[] } };
+/** can — сказано ли сессии «пишешь». */
+type Whole = { text: string; can: boolean; made: { records: number; instructions: string[] } };
 type Given = Place & {
   at: string; whole?: string;
   /** слово человека, названное сессией: действует только на записи хода, который шёл, когда оно названо (turn — место начала хода) */
   word?: Said & { turn: number };
+  /** какому разговору и какая память дана целиком: разговор харнеса, теги и право писать. Продолженный разговор с тем же получает разницу */
+  full?: string;
+  /** о каком споре с веткой сказано автору: пока он тот же, второй раз не говорится */
+  apart?: string;
   /** в копии ждёт коммит, который в ветку не ушёл: судья отказал или отправку отклонила гонка */
   held?: "refused" | "race";
   /** ответ автору о несведённых правках или о замке git: пока метки в тех же файлах или замок тот же, он не повторяется */
@@ -191,9 +196,10 @@ export function make(o: { /** адрес репозитория для git; те
     return inLine(p.repo, async () => {
       const c = await copyOf(s, p, cost);
       let at: string;
-      if (kept && same(kept, p) && existsSync(dir)) {
+      const mine = kept && same(kept, p) && existsSync(dir) ? kept : undefined;
+      if (mine) {
         let from = 0;
-        at = await branch.then(() => ((from = host.clock.now()), receive(c, signal, { fetched: true }))).then((r) => r.at, (e: unknown) => (warn(s, "правки ветки не получены: память — какая есть в копии")(e), kept.at));
+        at = await branch.then(() => ((from = host.clock.now()), receive(c, signal, { fetched: true }))).then((r) => r.at, (e: unknown) => (warn(s, "правки ветки не получены: память — какая есть в копии")(e), mine.at));
         if (from) took.receive = host.clock.now() - from;
       } else {
         await branch;
@@ -201,7 +207,8 @@ export function make(o: { /** адрес репозитория для git; те
         at = await addCopy(c, signal);
         took.copy = host.clock.now() - from;
       }
-      const given: Given = { ...p, at, ...(kept?.whole ? { whole: kept.whole } : {}) };
+      // копия та же — и всё, что о ней известно: неотправленный коммит, сказанное автору
+      const given: Given = { ...mine, ...p, at, ...(kept?.whole ? { whole: kept.whole } : {}) };
       s.store<Given>().set(given);
       copies.set(s.callsign, { repo: p.repo, dir });
       return given;
@@ -223,18 +230,19 @@ export function make(o: { /** адрес репозитория для git; те
       // список скилов строками — только харнесу, который своих скилов из папки не берёт
       ...(s.harness === CLAUDE_HARNESS ? {} : { skills: all("skills") }),
     });
-    return { text, made: { records: records.length, instructions: instructions.map((f) => f.path) } };
+    return { text, can: writes, made: { records: records.length, instructions: instructions.map((f) => f.path) } };
   }
 
   /** Вложение памяти — во ввод сессии: хода оно не начинает. Память целиком несёт всё, что несло прежнее целое, которое ход не взял, — то снимается. */
-  function put(s: SessionApi, text: string, full: boolean): void {
+  function put(s: SessionApi, text: string, full?: Whole): void {
     const g = s.store<Given>().get();
     if (!g) return;
     if (full && g.whole) void s.cancel(g.whole).catch(() => {});
     const uuid = randomUUID();
     s.input(text, { attach: ATTACH, uuid });
-    if (full) s.store<Given>().set({ ...g, whole: uuid });
+    if (full) s.store<Given>().set({ ...g, whole: uuid, full: fullOf(s, full.can) });
   }
+  const fullOf = (s: SessionApi, can: boolean): string => JSON.stringify([s.info.sessionId, s.spec.tags ?? [], can]);
 
   /** Память целиком живой сессии заново: контекст модели начат с нуля или у сессии сменили теги. */
   function again(s: SessionApi, why: string): void {
@@ -243,7 +251,7 @@ export function make(o: { /** адрес репозитория для git; те
     // словарь спрашивается вне очереди репозитория: медленный ответ служб её не держит
     void writes(s, false).then((can) => inLine(g.repo, async () => {
       const w = await whole(s, g, can);
-      put(s, w.text, true);
+      put(s, w.text, w);
       host.log.info("memory", { callsign: s.callsign, why, at: g.at, ...w.made });
     })).catch(warn(s, "память целиком не собрана"));
   }
@@ -269,7 +277,13 @@ export function make(o: { /** адрес репозитория для git; те
     if (!g || !live(s)) return;
     const c = await copyOf(s, g);
     const got = await receive(c, host.signal, { fetched: true });
-    if (got.why) host.log.warn("memory", { callsign: s.callsign, word: "stuck", why: `копия не свелась с веткой: ${got.why}` });
+    // неотправленный коммит сессии спорит с веткой: до неё не доходит ничья правка, и вывести копию может только автор
+    const apart = got.why && (got.files?.join(", ") ?? got.why);
+    if (apart !== g.apart) s.store<Given>().update((cur) => cur && { ...cur, apart });
+    if (apart && apart !== g.apart) {
+      host.log.warn("memory", { callsign: s.callsign, word: "stuck", why: `копия не свелась с веткой: ${got.why}` });
+      answer(s, `Правки памяти от других сессий к тебе не доходят: твоя правка, которая в ветку не ушла, спорит с чужой — ${apart}. Поправь файл в копии ${dirOf(s)} — следующая запись начнёт сведение и покажет оба текста; твоя правка не нужна — верни файлу текст ветки: git checkout origin/${c.branch} -- путь.`);
+    }
     await advance(s, c, got.at);
   }
   /** Копия сессии стоит на коммите ветки to: что ветка прошла с того, что сессии дано, уходит ей разницей по её тегам. given — что
@@ -287,7 +301,7 @@ export function make(o: { /** адрес репозитория для git; те
         // скилы строками — только харнесу, который своих скилов из папки не берёт
         ...(own ? {} : { skills: { was: all(was, "skills"), now: all(now, "skills") } }),
       });
-      if (text) put(s, text, false);
+      if (text) put(s, text);
       host.log.info("memory", { callsign: s.callsign, why: "changed", from: g.at, at: to, told: !!text });
       // скилы Claude Code берёт из папки копии сам: изменились — «перечитать плагины»
       const skills = (fs: typeof was) => JSON.stringify(fs.map((f) => f.skills));
@@ -478,7 +492,7 @@ export function make(o: { /** адрес репозитория для git; те
       });
       parts.push(...mine);
       docs.push({
-        id: x.at.name, place: x.at.place, kind: head?.type ?? "", title: x.at.name, about: head?.description ?? null, tags: head?.tags ?? [],
+        id: x.at.name, place: x.at.place, kind: head?.type ?? "", title: head?.name || x.at.name, about: head?.description ?? null, tags: head?.tags ?? [],
         state: mine.some((m) => m.state === "ask") ? "ask" : mine.some((m) => m.state === "bad") ? "bad" : "ok",
         page: `${x.at.place ? `${x.at.place}/` : ""}${x.at.name}.html`, ...(last ? { hash: last.commit, at: last.at } : {}), rev: x.past.length, ...mark,
       });
@@ -629,6 +643,12 @@ export function make(o: { /** адрес репозитория для git; те
         const asked = quietly(writes(s, !s.info.launch && !s.info.seq));
         const given = await prepare(s, p, signal, cost, took);
         const can = await asked;
+        // разговор продолжен, и память целиком в нём уже есть: готовому процессу уйдёт разница с тем, что ему дано. Откат мог унести её или
+        // часть разниц — тогда целиком
+        if (kept && s.info.launch === "resume" && !s.info.cut && kept.full === fullOf(s, can) && !made && same(kept, p)) {
+          s.store<Given>().set({ ...given, at: kept.at });
+          return part(dir, given.roots);
+        }
         const read = host.clock.now();
         const w = await inLine(given.repo, () => whole(s, given, can, signal, cost));
         took.read = host.clock.now() - read;
@@ -653,10 +673,10 @@ export function make(o: { /** адрес репозитория для git; те
         const w = texts.get(s.callsign), g = s.store<Given>().get();
         texts.delete(s.callsign);
         if (w) {
-          put(s, w.text, true);
+          put(s, w.text, w);
           host.log.info("memory", { callsign: s.callsign, why: "start", at: g?.at, dir: dirOf(s), ...w.made });
         }
-        // процесс пережил подмену Host: что ветка прошла за это время, сессия получает разницей
+        // процесс пережил подмену Host или продолжает разговор: что ветка прошла за это время, сессия получает разницей
         else if (g) news(s, g.repo);
       },
       // контекст модели начат заново — сжатие или очистка: о них говорит запись разговора
@@ -716,7 +736,7 @@ export function make(o: { /** адрес репозитория для git; те
           w.once("error", rej);
           w.once("exit", () => rej(new Refusal("stopped", "поиск остановлен: Host останавливается")));
         }), GREP_MS, () => new Refusal("bad_pattern", `шаблон не уложился в ${GREP_MS / 1000} с поиска — упрости его: вложенные повторы вроде (a+)+ перебирают строку без конца`), host.clock).finally(() => (stop(), host.signal.removeEventListener("abort", stop)));
-        const got = records.flatMap((x, n) => (lines[n]!.length ? [{ root: x.root, path: x.path, lines: lines[n]! }] : []));
+        const got = records.flatMap((x, n) => (lines[n]!.length ? [{ ...x, lines: lines[n]! }] : []));
         const found: (Found & { shared?: boolean })[] = [], more = { docs: 0, hits: 0 };
         let size = 0;
         for (const f of got) {
@@ -724,7 +744,7 @@ export function make(o: { /** адрес репозитория для git; те
           // предел ответа — по тексту строк; в режиме docs строк нет, и предела ему не нужно
           if (mode !== "docs" && size + text > ANSWER_MAX && found.length) { more.docs++; more.hits += f.lines.length; continue; }
           size += text;
-          found.push({ doc: at.name, place: at.place, title: at.name, hits: f.lines.length, ...(mode === "docs" ? {} : { lines: f.lines }), ...(shared(p, f.root) ? { shared: true } : {}) });
+          found.push({ doc: at.name, place: at.place, title: parse(f.text).head?.name || at.name, hits: f.lines.length, ...(mode === "docs" ? {} : { lines: f.lines }), ...(shared(p, f.root) ? { shared: true } : {}) });
         }
         return { found, ...(more.docs ? { more } : {}) };
       }),

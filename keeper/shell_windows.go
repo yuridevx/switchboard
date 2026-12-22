@@ -14,12 +14,12 @@ type proc struct {
 	exit func() (int, string)
 }
 
-func startProc(argv []string, dir string, env []string, stdin, stdout, stderr *os.File) (*proc, error) {
+func startProc(argv []string, dir string, env []string, stdin, out *os.File) (*proc, error) {
 	tree, err := hold.NewTree("", "", false)
 	if err != nil {
 		return nil, err
 	}
-	pid, exit, err := tree.Start(hold.Program{Argv: argv, Dir: dir, Env: env, Stdin: stdin, Stdout: stdout, Stderr: stderr})
+	pid, exit, err := tree.Start(hold.Program{Argv: argv, Dir: dir, Env: env, Stdin: stdin, Stdout: out, Stderr: out})
 	if err != nil {
 		tree.End(true)
 		return nil, err
@@ -39,7 +39,7 @@ func (p *proc) kill() { p.tree.Kill() }
 // end — оболочка вышла: снятое задание дожидается «пусто»; после обычного выхода фоновые дети скрипта живут дальше. Возврат — вывод запуска
 // больше никто не держит: задание пусто, а унаследовать его потоки мог только процесс задания — выйти из задания нельзя. Сразу после выхода
 // оболочки в задании ещё бывает её conhost: «пусто» ждём не дольше outDrain.
-func (p *proc) end(killed bool, _ []*os.File) bool {
+func (p *proc) end(killed bool, _ *os.File) bool {
 	if killed {
 		return p.tree.End(true) == 0
 	}
