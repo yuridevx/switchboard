@@ -1,95 +1,149 @@
 // Служба ключей ходит к провайдеру с токеном аккаунта через прокси этого аккаунта: обмен токена ChatGPT и Gemini, каталоги Gemini и Claude,
-// проверка входа при записи. В настоящей рабочей среде службы, против двойника прокси флота в коробке и двойника провайдера
-// (services/stand/doubles.mjs). Прямой запрос службы виден стенду (seen.net); запрос через прокси — счёту двойников.
-// чьё: слово владельца — «статические прокси ИП для каждого аккаунта», «прокси сокс5»; решение совета о выкладке 16 дек.;
-// дизайн «Токен и каталоги — через прокси аккаунта»; слово владельца 16 дек. — «Аккаунт может быть без прокси»
-import { describe, expect, inject, it } from "vitest";
+// проверка входа при записи. Через прокси ходит машина по просьбе службы (proxy.fetch): что ушло машине, видно стенду (seen.delivered), прямой
+// запрос службы — тоже (seen.net). Сам выход машины проверяет посредник (proxy/test/fetch.test.ts): в среде Cloudflare его проверять нечем —
+// путь службы через прокси был здесь зелёным, когда на настоящем флоте не работал ни разу (опыт 22 дек. 2026).
+// чьё: слово владельца — «статические прокси ИП для каждого аккаунта», «прокси сокс5», 22 дек. — через машину флота; дизайн «Токен и
+// каталоги — через прокси аккаунта»; слово владельца 16 дек. — «Аккаунт может быть без прокси»
+import { describe, expect, it, vi } from "vitest";
+import { fail, ok, type Frame } from "@sb/protocol";
 import { stand, type Stand } from "../../test/stand.ts";
 
-const d = inject("doubles" as never) as { proxy: string; dead: string; provider: string; stats: string };
-type Stats = { provider: number; via: number; asked: Array<{ path: string; auth: string }> };
-const stats = async () => (await (await fetch(d.stats)).json()) as Stats;
-/** Что дошло до провайдера с прошлого счёта: пути запросов и сколько соединений — всего и через прокси. */
-const since = async (was: Stats) => {
-  const now = await stats();
-  return { paths: now.asked.slice(was.asked.length).map((a) => a.path), provider: now.provider - was.provider, via: now.via - was.via };
+const HOST = "proxy.example.com:1080", PROXY = `socks5://box:s3cret-pass@${HOST}`, PROVIDER = "https://provider.example.com";
+const GPT_BASE = `${PROVIDER}/backend-api/codex`;
+const b64 = (o: unknown) => btoa(JSON.stringify(o)).replaceAll("=", "");
+let issued = 0;
+/** Ответы серверов входа и каталогов провайдеров — по путям, которыми к ним ходит служба ключей. */
+const CANNED: Record<string, () => unknown> = {
+  "/oauth/token": () => ({ access_token: `h.${b64({ exp: Math.floor(Date.now() / 1000) + 7200 })}.t${++issued}`, refresh_token: `rt-${issued}` }),
+  "/token": () => ({ access_token: `g-${++issued}`, expires_in: 3599, token_type: "Bearer" }),
+  "/v1internal:fetchAvailableModels": () => ({ models: { "gemini-3-pro": { displayName: "Gemini 3 Pro", maxTokens: 1048576, modelProvider: "MODEL_PROVIDER_GOOGLE" } }, agentModelSorts: [{ groups: [{ modelIds: ["gemini-3-pro"] }] }] }),
+  "/v1/models": () => ({ data: [{ id: "claude-fable-5-2", display_name: "Claude Fable 5.2", max_input_tokens: 1000000 }] }),
 };
-/** Прямые запросы службы к двойнику провайдера: при аккаунте с прокси их нет. */
-const direct = (s: Stand) => s.seen.net.filter((n) => n.url.startsWith(d.provider)).map((n) => n.url);
+type Fetch = Frame & { url: string; method: string; headers: Record<string, string>; body?: string; proxy: string };
+/** Машина флота, которая исполняет просьбы: провайдер отвечает своим ответом. */
+const served = (f: Frame) => ok(f.id!, { status: 200, body: JSON.stringify(CANNED[new URL((f as Fetch).url).pathname]!()) });
+/** Стенд, где машины исполняют просьбы службы. */
+const fleet = (...a: Parameters<typeof stand>): Stand => {
+  const s = stand(...a);
+  s.state.answer = served;
+  return s;
+};
+/** Просьбы службы машинам сходить к провайдеру: кому, путь и через какой прокси. */
+const asks = (s: Stand) => (s.seen.delivered.filter((f) => f.type === "proxy.fetch") as Fetch[]).map((f) => [f.to, new URL(f.url).pathname, f.proxy]);
+/** Прямые запросы службы к провайдеру: у аккаунта с прокси их нет. */
+const direct = (s: Stand) => s.seen.net.filter((n) => n.url.startsWith(PROVIDER)).map((n) => n.url);
 const agy = (refresh: string) => JSON.stringify({ refresh_token: refresh, client_id: "agy-client", client_secret: "agy-secret" });
 const GPT = "chatgpt/gpt@example.com", GEM = "gemini/g@example.com", CLA = "claude/c@example.com";
 /** Аккаунт в картине аккаунтов флота: версия входа и годность — «вход умер» снимает ok. */
 const row = async (s: Stand, name: string) => ((await s.ask("account.list", {}, "kanya1")).result as { accounts: Array<{ name: string; tail: string; ok: boolean }> }).accounts.find((k) => k.name === name)!;
 
 describe("ключи флота: выход с токеном аккаунта — через его прокси", () => {
-  it("обмен токена ChatGPT: проверка входа при записи и обмен по сроку идут через прокси аккаунта; мимо прокси — 0; новый вход записан", async () => {
-    const s = stand();
-    const was = await stats();
-    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: `${d.provider}/backend-api/codex`, proxy: d.proxy })).toMatchObject({ ok: true });
+  it("обмен токена ChatGPT: проверка входа при записи и обмен по сроку — просьбой машине; напрямую — 0; новый вход записан; спросила машина — просит служба её же", async () => {
+    const s = fleet();
+    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: GPT_BASE, proxy: PROXY })).toMatchObject({ ok: true });
+    s.seen.delivered.length = 0;
+    // токен провайдера живёт два часа — меньше суток запаса: вопрос меняет вход снова, прежним долгим токеном из записи
+    const before = issued;
     const first = (await s.ask("keys.value", { name: GPT }, "klaptop")).result as { value: string };
-    // токен двойника живёт два часа — меньше суток запаса: следующий вопрос меняет вход снова
-    expect(await since(was)).toEqual({ paths: ["/oauth/token", "/oauth/token"], provider: 2, via: 2 });
-    expect(first.value.startsWith("h.")).toBe(true);
+    expect(asks(s)).toEqual([["@laptop", "/oauth/token", PROXY]]);
+    expect(s.seen.delivered[0]).toMatchObject({ from: ".keys", method: "POST", headers: { "content-type": "application/json" }, body: expect.stringContaining(`"refresh_token":"rt-${before}"`) });
+    expect(first.value).toMatch(new RegExp(`^h\\..*\\.t${before + 1}$`));
     expect(direct(s)).toEqual([]);
   });
 
-  it("обмен токена Gemini и каталог Gemini: через прокси аккаунта; мимо прокси — 0", async () => {
-    const s = stand();
-    const was = await stats();
-    expect(await s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: d.provider, proxy: d.proxy })).toMatchObject({ ok: true });
+
+  it("обмен токена Gemini и каталог Gemini: просьбами машине; напрямую — 0", async () => {
+    const s = fleet();
+    expect(await s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: PROVIDER, proxy: PROXY })).toMatchObject({ ok: true });
     expect((await s.ask("keys.models", { name: "gemini" }, "kanya1")).result).toMatchObject({ models: [{ id: "gemini-3-pro" }] });
-    expect(await since(was)).toEqual({ paths: ["/token", "/v1internal:fetchAvailableModels"], provider: 2, via: 2 });
+    expect(asks(s).map(([, path, proxy]) => [path, proxy])).toEqual([["/token", PROXY], ["/v1internal:fetchAvailableModels", PROXY]]);
     expect(direct(s)).toEqual([]);
   });
 
-  it("каталог Claude: запрос идёт через прокси того аккаунта, чьим токеном спрашивают; мимо прокси — 0", async () => {
-    const s = stand();
-    expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-тест".replace("тест", "test"), base: d.provider, proxy: d.proxy })).toMatchObject({ ok: true });
-    const was = await stats();
+
+  it("каталог Claude: просьбой машине — токеном того аккаунта, чей прокси назван; напрямую — 0", async () => {
+    const s = fleet();
+    expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: PROVIDER, proxy: PROXY })).toMatchObject({ ok: true });
     expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).result).toMatchObject({ models: [{ id: "claude-fable-5-2" }] });
-    const got = await since(was);
-    expect(got).toEqual({ paths: ["/v1/models"], provider: 1, via: 1 });
-    expect((await stats()).asked.at(-1)!.auth).toBe("Bearer sk-ant-oat-test");
+    expect(s.seen.delivered).toMatchObject([{ type: "proxy.fetch", url: `${PROVIDER}/v1/models?limit=1000`, method: "GET", headers: { authorization: "Bearer sk-ant-oat-test" }, proxy: PROXY }]);
     expect(direct(s)).toEqual([]);
   });
 
-  it("прокси не пустил: отказ словами с адресом прокси, запись входа та же, отметки «вход умер» нет; напрямую запрос не повторён; прокси вернулся — обмен проходит", async () => {
-    const s = stand();
-    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: `${d.provider}/backend-api/codex`, proxy: d.proxy })).toMatchObject({ ok: true });
+  // чьё: дизайн, «Правка», п. 4 — спросившая машина, если её Host на связи; иначе та, что дольше всех на связи, кроме машин для скриптов
+  it("какая машина: спросил человек — та, что дольше всех на связи, но не для скриптов; спросила машина не на связи — тоже она; никого нет — отказ словами, вход тот же", async () => {
+    const s = fleet();
+    expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: PROVIDER, proxy: PROXY })).toMatchObject({ ok: true });
+    const [laptop, server, anya] = s.machines;
+    Object.assign(laptop!, { since: 30 }), Object.assign(server!, { since: 10, kind: "scripts" }), Object.assign(anya!, { since: 20 });
+    await s.ask("keys.models", { name: "claude" });
+    expect(asks(s).map(([to]) => to)).toEqual(["@anya-pc"]);
+    await s.ask("keys.models", { name: "claude" }, "kolegm");
+    expect(asks(s).map(([to]) => to)).toEqual(["@anya-pc", "@anya-pc"]);
+    for (const m of s.machines) m.online = false;
+    const no = await s.ask("keys.models", { name: "claude" });
+    expect(no).toMatchObject({ ok: false, error: "catalog_failed" });
+    expect(String(no.why)).toContain(`через прокси ${HOST}: нет машины на связи`);
+    expect([asks(s).length, direct(s)]).toEqual([2, []]);
+  });
+
+
+  it("прокси не пустил: отказ словами машины, запись входа та же, отметки «вход умер» нет; напрямую запрос не повторён; прокси вернулся — следующий вопрос проходит", async () => {
+    const s = fleet();
+    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: GPT_BASE, proxy: PROXY })).toMatchObject({ ok: true });
     const before = await row(s, GPT);
-    // прокси перестал принимать пароль
-    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", proxy: d.proxy.replace("box-proxy-secret", "wrong-pass") })).toMatchObject({ ok: true });
-    const was = await stats();
+    s.state.answer = (f) => fail(f.id!, "upstream", `через прокси ${HOST}: прокси не принял имя и пароль`);
     const no = await s.ask("keys.value", { name: GPT }, "klaptop");
     expect(no).toMatchObject({ ok: false, error: "upstream" });
-    expect(String(no.why)).toContain(`через прокси ${new URL(d.proxy).host}: прокси не принял имя и пароль`);
-    expect(String(no.why)).not.toMatch(/wrong-pass|box-proxy-secret/);
-    expect(await since(was)).toEqual({ paths: [], provider: 0, via: 0 });
+    expect(String(no.why)).toMatch(/сервер входа OpenAI не ответил — через прокси proxy\.example\.com:1080: прокси не принял имя и пароль$/);
     expect(direct(s)).toEqual([]);
     const after = await row(s, GPT);
     expect([after.tail, after.ok]).toEqual([before.tail, true]);
-    // прокси снова пускает: следующий вопрос пробует снова
-    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", proxy: d.proxy })).toMatchObject({ ok: true });
+    s.state.answer = served;
     expect(await s.ask("keys.value", { name: GPT }, "klaptop")).toMatchObject({ ok: true });
   });
 
+  // чьё: дизайн, «Правка», п. 5 — спросивший получает отказ на 8 с, а обмен доживает: долгий токен ChatGPT одноразовый
+  it("машина отвечает позже, чем ждёт спросивший: ему отказ словами, а новый вход записан — следующий обмен идёт уже новым долгим токеном", async () => {
+    const s = fleet();
+    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: GPT_BASE, proxy: PROXY })).toMatchObject({ ok: true });
+    let release!: () => void, reached!: () => void;
+    const held = new Promise<void>((r) => (release = r)), arrived = new Promise<void>((r) => (reached = r));
+    s.state.answer = (async (f: Frame) => (reached(), await held, served(f))) as never;
+    vi.useFakeTimers();
+    try {
+      const asked = s.ask("keys.value", { name: GPT }, "klaptop");
+      await arrived;
+      await vi.advanceTimersByTimeAsync(8_000);
+      release();
+      expect(await asked).toMatchObject({ ok: false, error: "upstream", why: expect.stringContaining("сервер входа не ответил за 8 с") });
+    } finally {
+      vi.useRealTimers();
+    }
+    const spent = issued;
+    s.state.answer = served;
+    s.seen.delivered.length = 0;
+    expect(await s.ask("keys.value", { name: GPT }, "klaptop")).toMatchObject({ ok: true });
+    expect(s.seen.delivered[0]).toMatchObject({ body: expect.stringContaining(`"refresh_token":"rt-${spent}"`) });
+  });
+
+
   // чьё: дизайн «Токен и каталоги — через прокси аккаунта», шаг «число на рабочем флоте»: обменов через прокси из всех и отказов прокси
   it("строка истории флота на каждый выход аккаунта: аккаунт, что за выход, каким путём и чем кончился; отказ прокси — строкой с причиной без пароля", async () => {
-    const s = stand(undefined, { env: { CH_URL: "https://ch.example" } });
+    const s = fleet(undefined, { env: { CH_URL: "https://ch.example" } });
     const rows: Array<Record<string, any>> = [];
     s.state.net = (url, init) => {
       if ((new URL(url).searchParams.get("query") ?? "").startsWith("INSERT INTO sb2_log")) for (const l of String(init?.body).split("\n")) if (l) rows.push(JSON.parse(l));
       return new Response("");
     };
     const outs = () => rows.filter((r) => r.msg === "account.out").map((r): Record<string, any> => ({ ...r, data: typeof r.data === "string" ? JSON.parse(r.data) : r.data })).map((r) => [r.account, r.kind, r.data.via, r.data.status ?? r.data.why]);
-    const host = new URL(d.proxy).host;
-    expect(await s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: d.provider, proxy: d.proxy })).toMatchObject({ ok: true });
+    expect(await s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: PROVIDER, proxy: PROXY })).toMatchObject({ ok: true });
     expect((await s.ask("keys.models", { name: "gemini" }, "kanya1")).ok).toBe(true);
-    expect(outs()).toEqual([[GEM, "exchange", host, 200], [GEM, "catalog", host, 200]]);
+    expect(outs()).toEqual([[GEM, "exchange", HOST, 200], [GEM, "catalog", HOST, 200]]);
     // прокси не пустил: строка с причиной, без имени и пароля
-    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: `${d.provider}/backend-api/codex`, proxy: d.proxy.replace("box-proxy-secret", "wrong-pass") })).toMatchObject({ ok: false, error: "upstream" });
-    expect(outs().at(-1)).toEqual([GPT, "exchange", host, `через прокси ${host}: прокси не принял имя и пароль`]);
-    expect(JSON.stringify(rows)).not.toMatch(/wrong-pass|box-proxy-secret/);
+    s.state.answer = (f) => fail(f.id!, "upstream", `через прокси ${HOST}: прокси не принял имя и пароль`);
+    expect(await s.ask("keys.set", { name: GPT, protocol: "chatgpt", value: "rt-0", base: GPT_BASE, proxy: PROXY })).toMatchObject({ ok: false, error: "upstream" });
+    expect(outs().at(-1)).toEqual([GPT, "exchange", HOST, `через прокси ${HOST}: прокси не принял имя и пароль`]);
+    expect(JSON.stringify(rows)).not.toMatch(/s3cret-pass|rt-/);
   });
 
   // чьё: замер code-dev 17 дек. — за сутки прода 6 671 строка из 6 769 была удачным каталогом напрямую
@@ -99,10 +153,10 @@ describe("ключи флота: выход с токеном аккаунта �
     let status = 200;
     s.state.net = (url, init) => {
       if ((new URL(url).searchParams.get("query") ?? "").startsWith("INSERT INTO sb2_log")) for (const l of String(init?.body).split("\n")) if (l) rows.push(JSON.parse(l));
-      return url === `${d.provider}/v1/models?limit=1000` ? Response.json({ data: [{ id: "claude-direct" }] }, { status }) : new Response("");
+      return url === `${PROVIDER}/v1/models?limit=1000` ? Response.json({ data: [{ id: "claude-direct" }] }, { status }) : new Response("");
     };
     const outs = () => rows.filter((r) => r.msg === "account.out").map((r): Record<string, any> => ({ ...r, data: typeof r.data === "string" ? JSON.parse(r.data) : r.data })).map((r) => [r.account, r.kind, r.data.via, r.data.status]);
-    expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: d.provider })).toMatchObject({ ok: true });
+    expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: PROVIDER })).toMatchObject({ ok: true });
     expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).result).toMatchObject({ models: [{ id: "claude-direct" }] });
     expect(outs()).toEqual([]);
     status = 500;
@@ -117,10 +171,10 @@ describe("ключи флота: выход с токеном аккаунта �
     const held = new Promise<void>((r) => (release = r));
     s.state.net = async (url) => {
       if (url.startsWith("https://ch.example")) return lines++, await held, new Response("");
-      return url === `${d.provider}/token` ? Response.json({ access_token: "g-direct", expires_in: 3599 }) : new Response("нет", { status: 404 });
+      return url === `${PROVIDER}/token` ? Response.json({ access_token: "g-direct", expires_in: 3599 }) : new Response("нет", { status: 404 });
     };
     // запрос записи аккаунта не кончен, пока идёт работа после ответа, — а вход уже в записи: его видит соседний запрос
-    const asked = s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: d.provider });
+    const asked = s.ask("keys.set", { name: GEM, protocol: "gemini", value: agy("rt-g"), base: PROVIDER });
     let saved = false;
     for (let i = 0; i < 50 && !saved; i++) saved = ((await s.ask("keys.list", {}, "kanya1")).result as { keys: Array<{ name: string }> }).keys.some((k) => k.name === GEM);
     expect([saved, lines]).toEqual([true, 1]);
@@ -144,13 +198,12 @@ describe("ключи флота: выход с токеном аккаунта �
     expect(await asked).toMatchObject({ ok: true });
   });
 
-  it("аккаунт без прокси ходит напрямую, как раньше: запрос службы виден стенду, через прокси — 0", async () => {
+  it("аккаунт без прокси ходит напрямую, как раньше: запрос службы виден стенду, просьб машине — 0", async () => {
     const s = stand();
-    s.state.net = (url) => (url === `${d.provider}/v1/models?limit=1000` ? Response.json({ data: [{ id: "claude-direct" }] }) : new Response("нет", { status: 404 }));
-    expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: d.provider })).toMatchObject({ ok: true });
-    const was = await stats();
+    s.state.net = (url) => (url === `${PROVIDER}/v1/models?limit=1000` ? Response.json({ data: [{ id: "claude-direct" }] }) : new Response("нет", { status: 404 }));
+    expect(await s.ask("keys.set", { name: CLA, protocol: "claude", value: "sk-ant-oat-test", base: PROVIDER })).toMatchObject({ ok: true });
     expect((await s.ask("keys.models", { name: "claude" }, "kanya1")).result).toMatchObject({ models: [{ id: "claude-direct" }] });
-    expect(direct(s)).toEqual([`${d.provider}/v1/models?limit=1000`]);
-    expect((await since(was)).via).toBe(0);
+    expect(direct(s)).toEqual([`${PROVIDER}/v1/models?limit=1000`]);
+    expect(asks(s)).toEqual([]);
   });
 });

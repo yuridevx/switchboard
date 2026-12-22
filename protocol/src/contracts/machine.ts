@@ -110,7 +110,7 @@ export const shellInfo = request("shell.info", {
 export const machineDirs = request("machine.dirs", {
   owner: "host-machine", target: "machine",
   input: z.object({ to: MachineAddr, path: z.string().optional() }),
-  output: z.object({ path: z.string(), dirs: z.array(z.string()), recent: z.array(z.string()).optional(), git: z.boolean().optional() }),
+  output: z.object({ path: z.string(), dirs: z.array(z.string()), recent: z.array(z.string()).optional() }),
 });
 export const JournalLine = z.object({ t: z.number(), part: z.string(), level: z.enum(["info", "warn", "error"]), msg: z.string() }).loose();
 export const machineJournal = request("machine.journal", {
