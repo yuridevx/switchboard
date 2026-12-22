@@ -167,7 +167,7 @@ export function TicketPage({ id, rooms }: { id: string; rooms: Room[] }) {
       <div className="feed"><div className="page">
         <p className="meta">{t.outcome ? <>{OUTCOME[t.outcome]}{t.fact && ` · ${t.fact}`}</> : <>{board?.owner !== HUMAN && <><i className="mark-t" data-pace={shop.pace(t)} /> {PACE[shop.pace(t)]}</>}{t.holder && <> · {who(t.holder)}</>}</>}{t.urgent && " · срочно"}{t.round && ` · круг ${t.round}`}</p>
         <Prose text={t.gist} />
-        <p className="ready"><b>Готово, когда</b> {t.ready}</p>
+        {t.ready && <p className="ready"><b>Готово, когда</b> {t.ready}</p>}
         {t.pieces && <p><b>Куски</b> {PIECES.filter(([k]) => t.pieces![k]).map(([k, word]) => `${word} ${t.pieces![k]}`).join(" · ")}</p>}
         {!t.outcome && t.term && <p><b>Срок</b> {day(t.term.at)}: {t.term.or}</p>}
         {!t.outcome && (own.waits?.length || behind.length > 0) && (

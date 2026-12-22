@@ -146,3 +146,21 @@ test("сессия, открытая ходом, названа у него; о�
 test("конец без хода и без слов — после очистки — пустого хода не даёт", () => {
   expect(lines(fold([rec(1, { kind: "mark", what: "clear" }), end(2)], false))).toEqual(["отметка: разговор начат заново"]);
 });
+
+// чьё: дизайн смены модели — суть видна строкой с направлением и раскрывается; живой проход 22 дек. показал её обычным ходом
+const brief = (seq: number, id = `g${seq}`) => rec(seq, { kind: "in", id, from: ".host", tag: { kind: "gist" }, text: "Запиши суть" });
+const open = (seq: number, more: object) => rec(seq, { kind: "mark", what: "open", way: "history", ...more });
+test("суть перед сменой — одна строка с направлением и текстом под ней; просьбы и хода в ленте нет", () => {
+  const items = fold([said(1, "почини"), out(2, text("готово")), end(3), brief(4), out(5, text("Суть: починили")), end(6), open(7, { was: "claude", harness: "codex" })], false);
+  expect(lines(items)).toEqual(["слово: почини", "ход: готово", "отметка: Claude → ChatGPT · суть разговора"]);
+  expect(items.at(-1)).toMatchObject({ more: "Суть: починили" });
+});
+test("пока суть пишется, её слова не показаны ни записями, ни печатью; прерванная — не показана вовсе", () => {
+  const start = [said(1, "почини"), out(2, text("готово")), end(3), live({ t: "queue", id: "g4", status: "queued", from: ".host", tag: { kind: "gist" }, text: "Запиши суть" }), brief(4), out(5, text("Суть: по"))];
+  expect(lines(fold([...start, live({ t: "delta", part: "text", text: "чинили" })], true))).toEqual(["слово: почини", "ход: готово"]);
+  expect(lines(fold([...start, end(6, { stop: "interrupted" })], false))).toEqual(["слово: почини", "ход: готово"]);
+});
+test("ход сути взял слово человека — обычный ход, скрыта одна просьба; смена без сути называет, сколько перенесено", () => {
+  const items = fold([brief(1), said(2, "стой"), out(3, text("стою")), end(4), open(5, { was: "claude", harness: "agy", carried: { records: 2, of: 3 } }), said(6, "дальше")], false);
+  expect(lines(items)).toEqual(["слово: стой", "ход: стою", "отметка: Claude → Gemini · перенесено 2 из 3", "слово: дальше"]);
+});
