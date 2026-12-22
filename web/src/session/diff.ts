@@ -4,7 +4,7 @@ export type DiffLine = { k: "same" | "old" | "new"; text: string } | { k: "fold"
 
 const CELLS = 400_000;
 
-/** Строки «было» и «стало» одной лентой. Слишком большая правка — без сравнения: всё старое, затем всё новое. */
+/** Строки «было» и «стало» одной лентой; ctx не меньше всей правки — ничего не сворачивается. Слишком большая правка — без сравнения: всё старое, затем всё новое. */
 export function diffLines(before: string, after: string, ctx = 2): DiffLine[] {
   const a = before.split("\n"), b = after.split("\n");
   let raw: Array<{ k: "same" | "old" | "new"; text: string }>;
@@ -35,7 +35,7 @@ export function diffLines(before: string, after: string, ctx = 2): DiffLine[] {
     while (end < raw.length && raw[end].k === "same") end++;
     const run = raw.slice(i, end);
     const head = i === 0 ? 0 : ctx, tail = end === raw.length ? 0 : ctx;
-    if (run.length > head + tail + 1) out.push(...run.slice(0, head), { k: "fold", n: run.length - head - tail }, ...run.slice(run.length - tail));
+    if (ctx < raw.length && run.length > head + tail + 1) out.push(...run.slice(0, head), { k: "fold", n: run.length - head - tail }, ...run.slice(run.length - tail));
     else out.push(...run);
     i = end;
   }

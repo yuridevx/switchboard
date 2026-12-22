@@ -5,7 +5,8 @@
 import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import { createGzip } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
-import { messages, type Ticker } from "../src/muse/handle.ts";
+import type { Timer } from "@sb/protocol";
+import { messages } from "../src/muse/handle.ts";
 import { toMetaRequest } from "../src/muse/request.ts";
 import type { Creds } from "../src/muse/search.ts";
 import { MessageReducer, messageStart, StreamTranslator } from "../src/muse/stream.ts";
@@ -226,7 +227,7 @@ async function listen(handler: (res: ServerResponse, path: string, body: Json, h
 }
 
 /** Часы без тактов: ping в этих проверках не идёт. */
-const clock: Ticker = { setInterval: () => 0, clearTimeout: () => {} };
+const clock: Timer = { setTimeout: () => 0, clearTimeout: () => {} };
 const sse = (res: ServerResponse, events: Json[]) => {
   if (!res.headersSent) res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
   for (const e of events) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
@@ -235,7 +236,7 @@ const stream = (events: Json[]): Provider => (res) => (sse(res, events), void re
 const refusal = (status: number, body: string, headers: Record<string, string> = {}): Provider => (res) => void res.writeHead(status, headers).end(body);
 
 /** Провайдер и вход claude: два локальных сервера, между ними — messages(). said — что вызов вернул вызывающему (текст отказа). */
-async function wire(provider: Provider, creds: Partial<Creds> = {}) {
+async function wire(provider: Provider, creds: Partial<Creds> = {}, timer = clock) {
   const hits: Hit[] = [];
   const upstream = await listen((res, path, body, headers) => {
     const hit = { path, headers, body };
@@ -246,7 +247,7 @@ async function wire(provider: Provider, creds: Partial<Creds> = {}) {
   const gaps: string[] = [];
   const full: Creds = { key: "k", base: `${upstream}/v1`, version: "1.4.14", dialect: "openai", author: `muse/${MODEL}`, label: "Muse", window: 200_000, ...creds };
   const front = await listen((res, _path, anth) => {
-    void messages(res, anth, full, new AbortController().signal, (why) => gaps.push(why), clock).then((r) => said.push(r));
+    void messages(res, anth, full, new AbortController().signal, (why) => gaps.push(why), timer).then((r) => said.push(r));
   });
   const call = (anth: Json = {}) => fetch(`${front}/v1/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...ASK, ...anth }) });
   return { hits, said, call };
@@ -289,6 +290,17 @@ describe("вызов модели: ответ без потока и поток"
     expect(types(events)).toEqual(["message_start", "content_block_start", "content_block_delta", "content_block_delta", "content_block_stop", "message_delta", "message_stop"]);
     expect(texts(events)).toEqual(["Hello", " "]);
     expect(events.at(-2)).toMatchObject({ delta: { stop_reason: "stop_sequence", stop_sequence: "END" } });
+  });
+
+  it("такт ping: пока ответ идёт, каждый срок шлёт ping и ставит следующий; ответ кончен — срок снят", async () => {
+    const left: unknown[] = [];
+    let armed = 0;
+    // первые два срока выходят сразу, третий остаётся стоять
+    const timer: Timer = { setTimeout: (fn) => (++armed <= 2 && queueMicrotask(fn), armed), clearTimeout: (h) => void left.push(h) };
+    const events = parse(await (await (await wire(stream(textReply("при", "вет")), {}, timer)).call({ stream: true })).text());
+    expect(events.filter((e) => e.type === "ping")).toHaveLength(2);
+    expect(types(events.filter((e) => e.type !== "ping"))).toEqual(["message_start", "content_block_start", "content_block_delta", "content_block_delta", "content_block_stop", "message_delta", "message_stop"]);
+    expect([armed, left]).toEqual([3, [3]]);
   });
 
   it("поток без завершающего события, ответ потоком: начатый текст закрыт, затем событие error, message_stop нет", async () => {

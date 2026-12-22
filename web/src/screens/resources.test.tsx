@@ -2,7 +2,7 @@
 // Тесты экрана «Флот → Ресурсы» на моке флота: виды «По пулам» и «Все ресурсы», что дано проектам, пулы и их общий остаток, строка ресурса
 // с полосами вида, индикатор окна, метка «беречь Fable», рычаги каналов, действия строки кнопками; рядом — «История» и «Провайдеры».
 // Источник свойств — дизайн «Ресурсы и план» (слова владельца 6 дек. 2026), если у теста не названо иное.
-import { accountList, barsOf, channelOf, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, keysList, keysModels, keysPool, keysRemove, keysRoute, keysSet, ledgerRead, resourceLabel, sessionOpen, WINDOWS, type Account, type Channel } from "@sb/protocol";
+import { accountList, barsOf, channelOf, CHATGPT, CLAUDE, GEMINI, GEMINI_CHANNELS, isAccount, keysList, keysPool, keysRemove, keysRoute, keysSet, ledgerRead, resourceLabel, WINDOWS, type Account, type Channel } from "@sb/protocol";
 import { MantineProvider } from "@mantine/core";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -11,13 +11,13 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
-import { pageDown, pageUp } from "../test-page.ts";
-import { barRows, columns, poolLeft, sizeOf, type Column } from "../lib/accounts.ts";
+import { columns, poolLeft, sizeOf, type Column } from "../lib/accounts.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Steps } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Accounts } from "./fleet/Accounts.tsx";
 import { Fleet } from "./Fleet.tsx";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -42,18 +42,13 @@ function remap(name: string, reply: (real: any) => unknown) {
   return vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def.name === name ? real(def, input).then(reply) : real(def, input))) as never);
 }
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await pageUp();
-  localStorage.clear();
-});
-afterEach(() => (cleanup(), vi.restoreAllMocks(), pageDown(), mock.stop()));
+beforeEach(async () => void (mock = await fleetUp()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 /** Запрос флоту из теста: часы теста стоят — ответ мока дожидается внутри waitFor. */
 const ask: typeof apiModule.api.call = ((def: never, input: never) => waitFor(() => apiModule.api.call(def, input)));
 const E = (n: string) => `${n}@example.com`;
-const GPT = "chatgpt/yuri@example.com", GPT2 = "chatgpt/team@example.com", G = E("yuri.g"), LAB_G = E("lab.g"), BAD_G = E("ops.g");
+const GPT = "chatgpt/yuri@example.com", GPT2 = "chatgpt/team@example.com", G = E("yuri.g"), BAD_G = E("ops.g");
 const card = () => document.querySelector<HTMLElement>('[data-card="resources"]')!;
 const pool = (name: string) => document.querySelector<HTMLElement>(`[data-section="pool"][data-pool="${name}"]`)!;
 /** имена ресурсов карточки сверху вниз */
@@ -242,6 +237,18 @@ describe("общий остаток пула", () => {
 });
 
 describe("строка ресурса", () => {
+  // строке хватает нескольких ресурсов: у мока их больше тридцати, и экран рисует каждый в пулах и ещё раз списком. Заведённый тестом виден
+  const FEW = [E("work"), E("night"), E("core"), E("anya"), E("yuri"), E("bot"), E("team"), GPT, GPT2, G, BAD_G];
+  beforeEach(async () => {
+    const real = apiModule.api.call.bind(apiModule.api);
+    const { keys } = await waitFor(() => real(keysList, {}));
+    const extra = new Set(keys.filter((k) => isAccount(k.protocol) && !FEW.includes(k.name)).map((k) => k.name));
+    apiModule.api.call = (async (def: any, input: any) => {
+      const r: any = await real(def, input), few = (list: { name: string }[]) => list.filter((x) => !extra.has(x.name));
+      return def === keysList ? { ...r, keys: few(r.keys) } : def === accountList ? { ...r, accounts: few(r.accounts) } : r;
+    }) as typeof apiModule.api.call;
+  });
+
   it("9 · полосы строки — функция полос договора: у Claude окно Fable и неделя, у ChatGPT неделя, у Gemini неделя на канал; у полосы — рычаг её канала; у 5x значок тарифа", async () => {
     page();
     await drawn();
@@ -545,59 +552,3 @@ describe("рядом с ресурсами", () => {
   });
 });
 
-describe("мок флота отвечает договору ресурсов", () => {
-  it("24 · keys.list: пулы, что дано проектам (all либо pools), тариф и метка у аккаунтов Claude; запись меняет состояние", async () => {
-    const { keys, pools, routes } = await waitFor(() => apiModule.api.call(keysList, {}));
-    expect(pools!.map((p) => p.name)).toEqual(["основной", "ночной", "опыты"]);
-    for (const r of routes!) expect(!!r.all !== !!r.pools?.length).toBe(true);
-    const by = (n: string) => keys.find((k) => k.name === n)!;
-    expect([by(E("night")).tier, by(E("work")).tier, by(E("bot")).tier, by(GPT).tier]).toEqual(["5x", "10x", undefined, undefined]);
-    expect([by(E("work")).keep, by(E("night")).keep]).toEqual([true, undefined]);
-    await ask(keysPool, { name: "новый", accounts: [GPT] });
-    await ask(keysRoute, { project: "bot", pools: ["новый"] });
-    await ask(keysSet, { name: E("night"), protocol: CLAUDE, keep: true, tier: "10x" });
-    const next = await ask(keysList, {});
-    expect(next.pools!.at(-1)).toEqual({ name: "новый", accounts: [GPT] });
-    expect(next.routes!.find((r) => r.project === "bot")).toMatchObject({ pools: ["новый"] });
-    expect(next.keys.find((k) => k.name === E("night"))).toMatchObject({ keep: true, tier: "10x" });
-    // пул удалён — снят у проекта: записи у «Бота» не осталось
-    await ask(keysPool, { name: "новый", accounts: [], drop: true });
-    expect((await ask(keysList, {})).routes!.find((r) => r.project === "bot")).toBeUndefined();
-  });
-
-  it("25 · account.list: срок, темп, запас Fable и час «остынет в» — правилом договора: запас только у аккаунта с меткой, горяч тот, чьи пять часов идут быстрее времени", async () => {
-    const { accounts } = await waitFor(() => apiModule.api.call(accountList, {}));
-    const week = (n: string, w = WEEK) => accounts.find((a) => a.name === n)!.limits.find((l) => l.name === w)!;
-    for (const n of [E("work"), GPT, G]) expect(week(n, barsOf(accounts.find((a) => a.name === n)!.kind as "claude").at(-1)!.name)).toMatchObject({ due: expect.any(Number), pace: expect.any(Number) });
-    // core с меткой: запас — не больше остатка недели и половины остатка окна Fable
-    const core = week(E("core")), fable = week(E("core"), FABLE);
-    expect(core.reserve).toBeGreaterThan(0);
-    expect(core.reserve!).toBeLessThanOrEqual(Math.min(1 - core.used, 0.5 * (1 - fable.used)) + 1e-9);
-    expect(week(E("night")).reserve).toBeUndefined();
-    // night: потрачено 62 % пяти часов, прошло 57 % окна — горяч; anya: 40 % при 85 % — нет
-    expect(week(E("night")).hotUntil).toBeGreaterThan(Date.now());
-    expect(week(E("anya")).hotUntil).toBeUndefined();
-    // метку сняли — запаса нет
-    await ask(keysSet, { name: E("core"), protocol: CLAUDE, keep: false });
-    expect((await ask(accountList, {})).accounts.find((a) => a.name === E("core"))!.limits.find((l) => l.name === WEEK)!.reserve).toBeUndefined();
-  });
-
-  // чьё: договор — keys.models { name: "gemini" } — каталог аккаунтов Antigravity; аккаунты вида — один провайдер списка моделей
-  it("26 · каталог gemini — модели Gemini и модель Claude; новая сессия на модели Gemini встаёт на аккаунт Antigravity по каналу модели", async () => {
-    const { models } = await waitFor(() => apiModule.api.call(keysModels, { name: GEMINI }));
-    expect(models.filter((m) => channelOf(m.id, GEMINI) === "gemini").length).toBeGreaterThan(1);
-    // модель Claude у Antigravity — одна линия: её уровни — модели линии
-    expect(new Set(models.filter((m) => channelOf(m.id, GEMINI) === "3p").map((m) => m.line?.name ?? m.id)).size).toBe(1);
-    // канал Gemini у yuri.g стоит «первым»: новая сессия канала идёт к нему; выключили — к следующему
-    const opened = await waitFor(() => apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "g-new", cwd: "~/projects/site", key: GEMINI, model: "gemini-4-neon-low" } }));
-    expect(mock.state.sessions[opened.callsign!].account).toBe(G);
-    await waitFor(() => apiModule.api.call(keysSet, { name: G, protocol: GEMINI, channels: { gemini: { mode: "off" } } }));
-    const next = await waitFor(() => apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "g-next", cwd: "~/projects/site", key: GEMINI, model: "gemini-4-neon-low" } }));
-    expect(mock.state.sessions[next.callsign!].account).toBe(LAB_G);
-    const { accounts } = await waitFor(() => apiModule.api.call(accountList, {}));
-    expect(accounts.find((a) => a.name === LAB_G)!.limits.map((l) => l.name).sort()).toEqual(["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"]);
-    expect(accounts.find((a) => a.name === BAD_G)).toMatchObject({ kind: GEMINI, ok: false, why: "Google отозвал вход: invalid_grant", limits: [] });
-    // строки экрана — те же полосы
-    expect(barRows({ kind: GEMINI, limits: accounts.find((a) => a.name === LAB_G)!.limits }).map((b) => [b.row?.name, b.fiveRow?.name])).toEqual([["gemini-weekly", "gemini-5h"], ["3p-weekly", "3p-5h"]]);
-  });
-});

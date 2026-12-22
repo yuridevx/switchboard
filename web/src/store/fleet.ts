@@ -27,7 +27,6 @@ export const machineOfCall = (c: string) => c.slice(c.indexOf("@") + 1);
 export const holdsSessions = (m: Pick<MachineRow, "kind">): boolean => m.kind !== "scripts";
 /** Где сейчас можно открыть или поднять сессию. */
 export const openOn = (machines: Record<string, MachineRow>): string[] => Object.values(machines).filter((m) => m.online && holdsSessions(m)).map((m) => m.name);
-export const nameOfCall = (c: string) => c.slice(0, c.indexOf("@"));
 
 /** Ждёт ли что-то этого человека: вопрос ему от сессии на машине со связью или законченное, которого он не читал. Лампа на пункте «Работа». */
 export function waitsYou(p: Picture): boolean {
@@ -35,11 +34,13 @@ export function waitsYou(p: Picture): boolean {
   return Object.values(p.sessions).some((s) => (asks(s, me) && p.machines[machineOfCall(s.callsign)]?.online !== false) || (s.state !== "failed" && s.unread?.includes(me)));
 }
 
+/** Открыл сессию сам этот человек — с любого своего устройства. */
+export const openedBy = (me: You, s: SessionRow): boolean => s.by === me.addr || s.by.endsWith(me.person);
 /** Моя ли сессия: открыл я или сессия, которую открыл я. */
 export function isMine(p: Picture, s: SessionRow, seen = new Set<string>()): boolean {
   const me = p.you;
   if (!me) return false;
-  if (s.by === me.addr || s.by === me.person || s.by.endsWith(me.person)) return true;
+  if (openedBy(me, s)) return true;
   if (seen.has(s.callsign)) return false;
   seen.add(s.callsign);
   const parent = p.sessions[s.by];

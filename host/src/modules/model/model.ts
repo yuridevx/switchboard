@@ -7,7 +7,7 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { channelOf, CLAUDE, effortCarry, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, sessionHistory, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { channelOf, CLAUDE, clock, effortCarry, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, say, sessionHistory, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
 
@@ -44,8 +44,6 @@ const FABLE: Channel = "fable";
 /** Статус итога у вызова, снятого до ответа: отказом провайдера он не был. */
 const CUT = 499;
 
-const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
-const say = (e: unknown) => (e as Refusal).why ?? (e as Error).message;
 
 export function make(): Module {
   let host: HostApi;

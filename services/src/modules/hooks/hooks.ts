@@ -4,7 +4,7 @@
 // новый отзывает прежний. Ролей модуль не знает: есть ли у проекта такое имя, отвечает мастерская.
 // События приложения GitHub флота приходят сюда же — на /github/<флот>: подпись сверяет и событие разбирает служба GitHub; событие
 // о запросе на слияние идёт «Мастерской» — строкой в тикеты с этим запросом.
-import { errFields, hookUrl, MAX_FRAME, newId, Refusal, sha256hex } from "@sb/protocol";
+import { b64url, errFields, hookUrl, MAX_FRAME, newId, Refusal, sha256hex } from "@sb/protocol";
 import { log, handle, outbound, type Deps, type Env, type Module, type Outside } from "../../env.ts";
 import { records } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -18,7 +18,6 @@ const SCHEMA = ["CREATE TABLE IF NOT EXISTS urls (hash TEXT PRIMARY KEY, project
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 /** Адрес /h/<флот>/<секрет>: секрет — 32 байта в base64url, 43 знака. Флот называет разводка входа — уже сверенный со списком. */
 const PATH = /^\/h\/[^/]+\/([A-Za-z0-9_-]{43})$/;
-const b64u = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
 type Url = { project: string; rule: string; revoked: number | null };
 /** Тело события: текст либо JSON с ключом, текстом и ссылками (запросы на слияние, тикеты). */
@@ -109,7 +108,7 @@ export const hooks: Module = {
   handlers: [
     handle(hookUrl, async (i, ctx) => {
       const project = await hookable(ctx, i.project, i.name);
-      const secret = b64u(crypto.getRandomValues(new Uint8Array(32)));
+      const secret = b64url(crypto.getRandomValues(new Uint8Array(32)));
       const now = Date.now();
       // у имени один действующий адрес: прежний отозван той же записью
       await db(ctx.env, ctx.fleet).batch([

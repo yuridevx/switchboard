@@ -1,5 +1,5 @@
 // «Настройки → Пропуска»: устройства людей и машины; выдать ссылку с QR, отозвать.
-import { invite, passes, revoke, type PassRow } from "@sb/protocol";
+import { invite, kindOf, passes, personOf, revoke, type PassRow } from "@sb/protocol";
 import { Badge, Button, Group, SegmentedControl, Stack, Table } from "@mantine/core";
 import { Page } from "../../shell/Page.tsx";
 import { useState } from "react";
@@ -7,11 +7,12 @@ import { act } from "../../api.ts";
 import { confirmDanger, Failed, personWord, useCall } from "../../common.tsx";
 import { nameIn, NameInput, okName } from "../../lib/names.tsx";
 import { ago } from "../../lib/time.ts";
+import { StackTable } from "../../lib/StackTable.tsx";
 import { useFleet } from "../../store/fleet.ts";
 import { InviteLink } from "./Invite.tsx";
 
 /** Кто пригласил — словами: человек или сессия. */
-export const byWord = (by?: string) => (!by ? "" : by.includes("~") ? personWord(by.slice(by.indexOf("~"))) : by);
+export const byWord = (by?: string) => (by ? personWord(personOf(by) ?? by) : "");
 
 export function Passes() {
   const list = useCall(passes, {});
@@ -22,31 +23,27 @@ export function Passes() {
   if (list.error) return <Failed error={list.error} retry={list.refetch} />;
   const all = list.data?.passes ?? [];
   const drop = (p: PassRow) => confirmDanger({
-    title: p.addr === me?.addr ? "Отозвать пропуск этого устройства?" : p.wait ? `Отозвать приглашение ${nameIn(p.addr)}?` : p.addr.startsWith("@") ? `Отозвать пропуск машины ${nameIn(p.addr)}?` : `Отозвать пропуск «${nameIn(p.addr)}» — ${personWord(p.person)}?`,
-    body: p.addr === me?.addr ? "Эта страница сразу выйдет из флота. Вернуться можно только новым приглашением с другого устройства." : p.wait ? "Ссылка перестанет приниматься." :p.addr.startsWith("@") ? "Машина уйдёт из флота: её Host и Keeper отключатся, сессии пропадут из картины. Вернуть — новым приглашением и установкой." : "Устройство сразу потеряет доступ, его соединения закроются. Вернуть — новой ссылкой.",
+    title: p.addr === me?.addr ? "Отозвать пропуск этого устройства?" : p.wait ? `Отозвать приглашение ${nameIn(p.addr)}?` : kindOf(p.addr) === "machine" ? `Отозвать пропуск машины ${nameIn(p.addr)}?` : `Отозвать пропуск «${nameIn(p.addr)}» — ${personWord(p.person)}?`,
+    body: p.addr === me?.addr ? "Эта страница сразу выйдет из флота. Вернуться можно только новым приглашением с другого устройства." : p.wait ? "Ссылка перестанет приниматься." :kindOf(p.addr) === "machine" ? "Машина уйдёт из флота: её Host и Keeper отключатся, сессии пропадут из картины. Вернуть — новым приглашением и установкой." : "Устройство сразу потеряет доступ, его соединения закроются. Вернуть — новой ссылкой.",
     confirm: p.addr === me?.addr ? "Отозвать это устройство" : "Отозвать", onConfirm: async () => (await act(revoke, { kid: p.kid }, `Отозвано: ${nameIn(p.addr)}`)),
   });
   const group = (title: string, rows: PassRow[]) => rows.length > 0 && (
     <div>
       <p className="sect">{title}</p>
-      <div className="table-wrap">
-        <Table verticalSpacing={7} horizontalSpacing="md" className="stack">
-          <Table.Tbody>
-            {rows.map((p) => (
-              <Table.Tr key={p.kid}>
-                <Table.Td className="mono">
-                  <Group gap={6} wrap="nowrap">{p.online && <span className="lamp idle" style={{ marginTop: 0 }} role="img" aria-label="на связи" />}{nameIn(p.addr)}{p.addr === me?.addr && <Badge color="teal">это устройство</Badge>}</Group>
-                </Table.Td>
-                <Table.Td data-l="Чьё">{personWord(p.person)}</Table.Td>
-                <Table.Td data-l="Пригласил" className="muted">{byWord(p.by)}</Table.Td>
-                <Table.Td data-l="Последний раз" className="muted">{p.wait ? "приглашение не принято" : p.online ? "на связи" : p.seen ? ago(p.seen) : "—"}</Table.Td>
-                <Table.Td data-l="Номер" className="mono muted">{p.kid}</Table.Td>
-                <Table.Td ta="right"><Button size="compact-xs" variant="subtle" color="red" onClick={() => drop(p)}>Отозвать</Button></Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </div>
+      <StackTable verticalSpacing={7}>
+        {rows.map((p) => (
+          <Table.Tr key={p.kid}>
+            <Table.Td className="mono">
+              <Group gap={6} wrap="nowrap">{p.online && <span className="lamp idle" style={{ marginTop: 0 }} role="img" aria-label="на связи" />}{nameIn(p.addr)}{p.addr === me?.addr && <Badge color="teal">это устройство</Badge>}</Group>
+            </Table.Td>
+            <Table.Td data-l="Чьё">{personWord(p.person)}</Table.Td>
+            <Table.Td data-l="Пригласил" className="muted">{byWord(p.by)}</Table.Td>
+            <Table.Td data-l="Последний раз" className="muted">{p.wait ? "приглашение не принято" : p.online ? "на связи" : p.seen ? ago(p.seen) : "—"}</Table.Td>
+            <Table.Td data-l="Номер" className="mono muted">{p.kid}</Table.Td>
+            <Table.Td ta="right"><Button size="compact-xs" variant="subtle" color="red" onClick={() => drop(p)}>Отозвать</Button></Table.Td>
+          </Table.Tr>
+        ))}
+      </StackTable>
     </div>
   );
   const pick = (k: string) => (setKind(k), setName(k === "program" ? "ci" : k));
@@ -57,8 +54,8 @@ export function Passes() {
         <NameInput label="Имя устройства" value={name} onName={setName} w={170} />
         <Button disabled={!okName(name)} onClick={async () => { const r = await act(invite, { addr: name + (me?.person ?? "") }); if (r) { setMade({ invite: r.invite, program: kind === "program" }); } }}>Выдать приглашение</Button>
       </Group>
-      {group("Устройства людей", all.filter((p) => !p.addr.startsWith("@")))}
-      {group("Машины", all.filter((p) => p.addr.startsWith("@")))}
+      {group("Устройства людей", all.filter((p) => kindOf(p.addr) !== "machine"))}
+      {group("Машины", all.filter((p) => kindOf(p.addr) === "machine"))}
       <Page opened={!!made} onClose={() => setMade(null)} title={made?.program ? "Приглашение для программы" : "Ссылка для устройства"} name="link">{made && <InviteLink invite={made.invite} program={made.program} />}<Button mt="md" style={{ alignSelf: "flex-start" }} onClick={() => setMade(null)}>Готово</Button></Page>
     </Stack>
   );

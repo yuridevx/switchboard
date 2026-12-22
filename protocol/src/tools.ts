@@ -102,20 +102,45 @@ export function toolWord(name: string, kind: Action = "other"): string {
   return mcp ? `${mcp[1]} · ${mcp[2]}` : name;
 }
 
+/** Путь к файлу скила: имя — папка файла SKILL.md. */
+const SKILL_FILE = /(?:^|[\\/])skills[\\/]+([\p{L}\d._-]+)[\\/]+SKILL\.md$/u;
+/** Команда в обёртке оболочки, как её записывает Codex: bash -lc '…', powershell.exe -Command "…". Обёртка стоит в начале строки. */
+const IN_SHELL = /^\s*(?:"[^"]*(?:sh|powershell)(?:\.exe)?"|\S*(?:sh|powershell)(?:\.exe)?)\s+(?:-\w+\s+)+(["'])([\s\S]*)\1\s*$/i;
+/** Файл, который команда только читает: cat, type, Get-Content или gc, их ключи и один путь. Команды бывают в сотни килобайт — разбор идёт по словам, за один проход. */
+function readBy(command: string): string | undefined {
+  if (!command.includes("SKILL.md")) return undefined;
+  const line = (IN_SHELL.exec(command)?.[2] ?? command).trim();
+  if (line.includes("\n") || !/^(?:cat|type|gc|get-content)\s/i.test(line)) return undefined;
+  const words = (line.match(/\\?"[^"]*"|'[^']*'|\S+/g) ?? []).slice(1), key = (w = "") => /^-\w+$/.test(w);
+  const files = words.filter((w, i) => !key(w) && !(key(words[i - 1]) && /^\w+$/.test(w)));
+  if (files.length !== 1) return undefined;
+  const file = files[0]!.replace(/^\\?["']|\\?["']$/g, "");
+  return file === files[0] && /[`,;|&<>(){}]/.test(file) ? undefined : file;
+}
+
+/** Скил открывают чтением его файла — инструментом чтения или командой: такой вызов — «Скил» с именем, у любого харнеса. Остальные — как есть. */
+function asSkill(tool: Call): Call {
+  const file = tool.kind === "read" ? String(tool.input?.path ?? "") : tool.kind === "command" ? readBy(String(tool.input?.command ?? "")) : undefined;
+  const skill = file && SKILL_FILE.exec(file)?.[1];
+  return skill ? { name: "Skill", input: { skill } } : tool;
+}
+
 /** Подпись, значок, суть и вид тела — всё, что нужно карточке инструмента. */
-export function toolLook(tool: Call | undefined) {
-  const name = tool?.name ?? "";
-  const kind = tool?.kind ?? "other";
+export function toolLook(call: Call | undefined) {
+  const tool = asSkill(call ?? {});
+  const name = tool.name ?? "";
+  const kind = tool.kind ?? "other";
   const known = TOOL_KINDS[name];
   const act = kind === "other" ? undefined : ACTION_LOOK[kind];
   return {
     word: toolWord(name, kind), icon: known?.icon ?? act?.icon ?? "wrench", body: (act?.body ?? known?.body ?? "plain"),
-    open: known?.open ?? !!act?.open, sum: toolSummary(tool ?? {}),
+    open: known?.open ?? !!act?.open, sum: toolSummary(tool),
   };
 }
 
 /** «Чем занят ход» одной строкой для картины флота: подпись и суть. */
-export function toolLine(tool: Call, max = 120): string {
+export function toolLine(call: Call, max = 120): string {
+  const tool = asSkill(call);
   const sum = toolSummary(tool);
   const word = toolWord(tool.name ?? "", tool.kind);
   const line = sum ? `${word} ${sum}` : word;

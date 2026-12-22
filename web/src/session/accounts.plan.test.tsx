@@ -2,20 +2,15 @@
 // Эталоны страницы дизайна «Аккаунты и модели»: в разговоре нет аккаунта и его лимитов; список моделей один в трёх местах; закреп — личный и сверху;
 // «/model» ставит модель документом сессии; час кэша и расхождение модели приходят в строке сессии.
 import { CLAUDE, isAccount, keysList, keysModels, KINDS, message, sessionUpdate } from "@sb/protocol";
-import { MantineProvider } from "@mantine/core";
-import { Notifications } from "@mantine/notifications";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { NewForm } from "../shell/NewSession.tsx";
-import { Steps } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Conversation } from "./Conversation.tsx";
 import { Inspector } from "./Inspector.tsx";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -23,10 +18,6 @@ vi.hoisted(() => {
 });
 
 let mock: Mock;
-function page(ui: ReactNode, at = "/") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider><Notifications /><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><Steps /><Routes><Route path="*" element={ui} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
-}
 const called = (spy: { mock: { calls: unknown[][] } }, def: unknown) => spy.mock.calls.filter((c) => c[0] === def).map((c) => c[1] as any);
 // выпадающий список в тестовом DOM без раскладки считается скрытым (у всего нулевые размеры), поэтому его содержимое ищется по разметке, а не по ролям
 const listbox = () => document.querySelector<HTMLElement>('[role="listbox"][aria-label="Модели"]');
@@ -49,16 +40,8 @@ const row = () => screen.getByRole("group", { name: "Документ сесси
 /** Строка сессии пришла с машины: картина страницы получает её целиком. patch — что машина в ней сменила. */
 const setRow = (callsign: string, patch: object = {}) => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign, row: { ...mock.state.sessions[callsign], ...patch } }] });
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
-  localStorage.clear();
-});
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+beforeEach(async () => void (mock = await fleetUp()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталоны страницы «Аккаунты и модели»", () => {
   it("1 · разговор сессии на Claude открыт — ни аккаунта, ни его лимитов в ряду под полем ввода и в панели сессии", async () => {

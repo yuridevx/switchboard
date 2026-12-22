@@ -5,15 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
   if (!(document as any).fonts) Object.defineProperty(document, "fonts", { value: { addEventListener() {}, removeEventListener() {} } });
 });
 
-import * as apiModule from "../api.ts";
 import { getLocal, setLocal } from "../lib/local.ts";
-import type { Mock } from "../mock/fleet.ts";
 import { Docs } from "../screens/Docs.tsx";
 import { Steps } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
@@ -65,8 +64,6 @@ describe("адрес документа в тексте — ссылка", () =>
 });
 
 describe("из ленты в документ и обратно", () => {
-  let mock: Mock;
-  let link: { close(): void } | null = null;
   const At = () => <output data-testid="at">{useLocation().pathname}</output>;
   const Talk = () => <Conversation callsign={useParams().callsign!} />;
   const Walk = () => { const go = useNavigate(); return <><button onClick={() => void go(-1)}>Назад</button><button onClick={() => void go("/work/lead@laptop")}>к lead</button></>; };
@@ -81,13 +78,8 @@ describe("из ленты в документ и обратно", () => {
   };
   const at = () => screen.getByTestId("at").textContent;
   const inFeed = (sel: string) => waitFor(() => { const el = document.querySelector<HTMLElement>(sel); expect(el).toBeTruthy(); return el!; });
-  beforeEach(async () => {
-    apiModule.connect();
-    mock = apiModule.mock!;
-    await waitFor(() => new Promise<void>((done) => { link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), done()) }); }));
-    localStorage.clear();
-  });
-  afterEach(() => (vi.restoreAllMocks(), link?.close(), mock.stop()));
+  beforeEach(() => fleetUp("sample"));
+  afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
   it("нажатие на адрес в ленте открывает документ в «Документах» проекта сессии, и эта сессия встаёт справа", async () => {
     // чьё: слово владельца 3 дек. — «переходя по ней, справа сессия, а слева документ, как и обычно»

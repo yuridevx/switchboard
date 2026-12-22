@@ -189,8 +189,10 @@ export function make(): Module {
     // родителю итога нет — работу сессия не заканчивала
     if (!s.info.answered) return;
     report(s, whole);
-    merge(s, { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])], ...(result ? { result } : {}) });
-    done(s, result);
+    // непрерывный режим: ход кончился отдыхом, а не делом — человека зовёт сама сессия или конец её срока
+    const goes = s.spec.persist !== undefined;
+    merge(s, { ...(goes ? {} : { unread: [...new Set([...unread, ...people.filter((p) => !watching.has(p))])] }), ...(result ? { result } : {}) });
+    if (!goes) done(s, result);
     // заголовок разговора, как его назвал харнес, — в запись сессии: заголовком владеет ядро. Сессию, названную в её документе, харнес не переименовывает;
     // имя снято из документа — заголовок снова отсюда
     if (s.spec.title) return;

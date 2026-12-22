@@ -12,9 +12,9 @@ import * as apiModule from "../api.ts";
 import { UNDO_MS, usePending } from "../common.tsx";
 import type { Mock } from "../mock/fleet.ts";
 import { Steps } from "../shell/Page.tsx";
-import { useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Conversation } from "./Conversation.tsx";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -48,17 +48,8 @@ function stubRewind(on: "dry" | "real", reply: () => unknown) {
   return vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === sessionRewind && !!input.dry === (on === "dry") ? Promise.resolve().then(reply) : real(def, input))) as never);
 }
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
-  usePending.setState({ items: {} });
-  localStorage.clear();
-});
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+beforeEach(async () => void (mock = await fleetUp("sample")));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("шаг отката", () => {
   it("1 · откат идёт в том же окне: адрес прежний, записей после выбранного сообщения нет, в ленте строка отката, текст — в поле ввода", async () => {

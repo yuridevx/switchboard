@@ -28,6 +28,8 @@ export interface PlatformApi {
   gate(fleet: string, person: string, name: string, machine: string): Promise<{ word: "scripts_only" | "forbidden"; why: string } | null>;
   /** Машины флота. */
   machines(fleet: string): Promise<MachineRow[]>;
+  /** Чья машина: имя → владелец. И убранные из флота: переписка и точки архива их сессий остаются за владельцем. */
+  owners(fleet: string): Promise<Record<string, string>>;
   /** Строки сессий флота: «идёт сейчас» в архиве, сессии на ключе, сводка здоровья. */
   sessions(fleet: string): Promise<SessionRow[]>;
   /** Проекты флота: имя, участники и папка проекта в git, если названа. */

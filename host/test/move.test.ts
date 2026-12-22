@@ -750,6 +750,21 @@ describe("своя память до места, остальное — из р�
     expect(recordsOf(s.rec.talk).findLast((r) => r.kind === "mark" && r.what === "open")).toMatchObject({ upto: marksOf(s.rec.talk)[0]!.seq });
   });
 
+  // чьё: приёмка 22 дек. — записи на машине живут три дня: места сообщения уже нет, а откат шёл очисткой и отвечал «готово»
+  it("откат к первому сообщению после смены, записи которого на машине уже нет: отказ словом, разговор цел", async () => {
+    const { s } = await start();
+    await to(GEMINI);
+    await toldAgy("Слово два: БЕРЁЗА", 1);
+    const id = (recordsOf(s.rec.talk).findLast((r) => r.kind === "in") as { id: string }).id;
+    st!.agy(CS).say("Записала");
+    st!.agy(CS).end();
+    await until(() => s.state === "idle", "ход agy кончен");
+    const was = s.memo(), had = recordsOf(s.rec.talk).length;
+    st!.kernel.talk.find = () => undefined;
+    expect(await st!.request("session.rewind", { to: CS, upto: id }, PULT)).toMatchObject({ ok: false, error: "no_history" });
+    expect([s.memo(), recordsOf(s.rec.talk).length]).toEqual([was, had]);
+  });
+
   // чьё: договор смены, «Неудача» — к сообщению, которое брал другой харнес: в памяти нынешнего его нет
   it("откат к сообщению прежнего харнеса: новый разговор, вид до этого сообщения", async () => {
     const { s } = await start();

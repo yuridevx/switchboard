@@ -91,6 +91,9 @@ describe("книга метрик", () => {
       snaps.push((await number(s)).at!);
     }
     expect(snaps).toEqual([t0, t0 + step, t0 + 2 * step]);
+    // машинам — только переход через цель: отдыхающую сессию будит он, а не каждый снимок
+    const crossed = () => s.sent("host").filter((b) => b.frame.from === ".book").map((b) => b.frame.what);
+    expect(crossed()).toEqual(["book/site"]);
     const open = (await board(s)).tickets;
     expect(open).toHaveLength(1);
     expect(open[0]).toMatchObject({ id: "site-w1", state: "free", key: "number:deaths", count: 1, title: "Смертей в час: 8.6 при цели ≤ 7.7 в час" });
@@ -105,6 +108,7 @@ describe("книга метрик", () => {
     value = 6;
     await fire(s.env, s.fleet, outside(s), t0 + 3 * step);
     const closed = await ticket(s, "site-w1");
+    expect(crossed()).toEqual(["book/site", "book/site"]);
     // чьё: закреплённое «Тикет: людям — коротко, машинам — всё» — ложная тревога: тикет книги никто не брал и не трогал, число вернулось само
     expect(closed).toMatchObject({ state: "closed", outcome: "false" });
     expect(closed.fact).toBeUndefined();

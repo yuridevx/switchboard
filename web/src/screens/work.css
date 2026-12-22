@@ -1,0 +1,22 @@
+/* «Работа»: вторая строка сессии, счёт и карта проекта. */
+/* вторая строка сессии: дело целиком, пока влезает; место уступает позывной */
+.row .sub.deed { display: flex; }
+.row .sub.deed > :first-child { flex: 0 1 auto; }
+.row .sub.deed > :last-child:not(:first-child) { flex: 0 1000000 auto; white-space: pre; }
+/* «Работа»: счёт и карта проекта. Цвета — те же, что у ламп; свободная — бледно: её много, и звать она не должна */
+.psum { padding: 2px 12px 8px; display: grid; gap: 7px; }
+.pcount { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); }
+.pcount span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.pcount b { color: var(--mantine-color-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.psum [data-cell] { width: 9px; height: 9px; padding: 0; border: 0; border-radius: 2.5px; flex: none; background: var(--st-idle-weak); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-idle) 40%, transparent); }
+.psum [data-cell=ask] { background: var(--st-waiting); box-shadow: none; }
+.psum [data-cell=run] { background: var(--st-busy); box-shadow: none; }
+.psum [data-cell=stuck] { background: var(--st-waiting-weak); box-shadow: inset 0 0 0 2px var(--st-waiting); }
+.psum [data-cell=new] { background: var(--st-busy-weak); box-shadow: inset 0 0 0 1.5px var(--st-busy); }
+.pmap { display: flex; flex-wrap: wrap; gap: 3px; }
+.pmap button { cursor: pointer; }
+.pmap button:hover, .pmap button[aria-current] { outline: 1.5px solid var(--mantine-color-text); outline-offset: 1px; }
+.pask { display: flex; gap: 8px; align-items: baseline; font-size: 13px; color: inherit; text-decoration: none; padding: 6px 8px; border-radius: 7px; background: var(--st-waiting-weak); }
+.pask .lamp { box-shadow: none; width: 8px; height: 8px; margin-top: 0; }
+.pask .muted { white-space: nowrap; }
+.stuck { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 4px; background: var(--st-waiting-weak); color: var(--mantine-color-text); box-shadow: inset 0 0 0 1px var(--st-waiting); font-size: 11px; font-weight: 600; text-decoration: none; }

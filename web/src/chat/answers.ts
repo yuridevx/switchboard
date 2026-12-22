@@ -1,5 +1,6 @@
 // Вопрос сессии человеку — чистая часть: какие вопросы внутри, как называются кнопки и что уходит ответом. Формы ответа — те, что читает Host.
-import { ACTION_WORD, type Ask, ASK_ACTIONS, type AskAction } from "@sb/protocol";
+import { ACTION_WORD, type Ask, ASK_ACTIONS, type AskAction, personOf } from "@sb/protocol";
+import { nameIn, shortPerson } from "../lib/names.tsx";
 
 export type Q = { question: string; header?: string; multi: boolean; options: Array<{ label: string; about?: string }> };
 
@@ -26,11 +27,11 @@ export const actionAnswer = (action: AskAction, message?: string): { action: Ask
 
 /** Как назвать того, кто видит вопрос или ответил: своё устройство — «вы», чужое — его имя, сессия — позывной. */
 const whoWord = (addr: string, me?: string): string => {
-  const tilde = addr.indexOf("~");
-  if (tilde < 0) return addr;
-  const device = addr.slice(0, tilde), person = addr.slice(tilde);
+  const person = personOf(addr);
+  if (!person) return addr;
+  const device = nameIn(addr);
   if (me && person === me) return device ? `вы (${device})` : "вы";
-  return device ? `${device} ${person.slice(1).split("@")[0]}` : person.slice(1).split("@")[0];
+  return `${device} ${shortPerson(person)}`.trim();
 };
 
 /** «Вопрос видят: …» — адресат вопроса и те, кто смотрел сессию, когда он задан; никого — пусто. */
@@ -39,7 +40,7 @@ export function seenWord(ask: Pick<Ask, "to" | "seen">, me?: string): string {
   // «вы» — первым и один раз, даже если устройств несколько
   const mine = all.filter((a) => me && a.endsWith(me));
   const others = all.filter((a) => !mine.includes(a)).map((a) => whoWord(a, me));
-  const names = [...(mine.length ? [mine.length > 1 ? `вы (${mine.map((a) => a.slice(0, a.indexOf("~"))).filter(Boolean).join(", ")})` : whoWord(mine[0], me)] : []), ...others];
+  const names = [...(mine.length ? [mine.length > 1 ? `вы (${mine.map(nameIn).filter(Boolean).join(", ")})` : whoWord(mine[0], me)] : []), ...others];
   return names.length ? `Вопрос видят: ${names.join(", ")}` : "";
 }
 

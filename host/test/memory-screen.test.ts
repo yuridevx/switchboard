@@ -11,7 +11,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MEMORY } from "@sb/protocol";
 import { texts as textsAt } from "@memory/git";
 import { make as chat } from "../src/modules/chat/chat.ts";
-import { make as docs } from "../src/modules/docs/docs.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as profiles } from "../src/modules/profiles/profiles.ts";
@@ -51,7 +50,7 @@ const [start, word, offer, broken, gone] = commits as [string, string, string, s
 
 /** Машина флота без сессий: стенд Host на удалённом репозитории. */
 async function machine(): Promise<Stand> {
-  const st = await stand({ machine: "laptop", home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), docs(), memory({ url: () => remote })], start: false });
+  const st = await stand({ machine: "laptop", home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), memory({ url: () => remote })], start: false });
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [] });
   h["keys.models"] = () => ({ models: [] });
@@ -157,6 +156,17 @@ describe("машина читает память проекта из клона"
     expect([fresh.log.length, fresh.more]).toEqual([100, 30]);
     // всё новое вошло в страницу — more нет
     expect((await ask(st, "memory.log", { after: long[124] })).more).toBeUndefined();
+  });
+
+  // чьё: тикет pmx6r0757-w697, 22 дек. — слово глубже сотого коммита в счёт недели не попадало
+  it("реестр называет, сколько секций папки проекта человек закрепил за неделю: слово глубже сотого коммита в счёте, общая папка — нет", async () => {
+    const st = await machine();
+    const before = (await ask(st, "memory.book")).agreed;
+    const fixed = (n: number) => record("rules", [], Array.from({ length: n }, (_, k) => `## 🔒 Правило ${k} {#r${k}}\nслова ${k}`).join("\n\n"));
+    const said = (by: string) => `${by}: rules\n\nСлово человека: ${YURI}\n> да`;
+    commit(["a@laptop", said("a@laptop"), { "site/memory/rules.md": fixed(9) }], ["a@laptop", said("a@laptop"), { "fleet/memory/rules.md": fixed(4) }],
+      ...Array.from({ length: 130 }, (_, n): Step => ["a@laptop", `a@laptop: правка ${n}`, { "site/memory/long.md": record("long", [], `правка ${n}`) }]));
+    expect((await ask(st, "memory.book")).agreed).toBe(before + 9);
   });
 
   // чьё: находка совета 11 дек. 2026 — реестр читал тексты всех прежних версий каждой записи со знаком

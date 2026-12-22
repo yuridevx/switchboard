@@ -1,15 +1,16 @@
 // Общее для экранов: лампа состояния, слова, строка сессии, запросы с кэшем, граница ошибки.
-import { asks, callSession, MACHINE_PART_WORD, prefsGet, prefsSet, sessionCall, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
+import { asks, callSession, MACHINE_PART_WORD, personOf, prefsGet, prefsSet, sessionCall, sessionName, type CallReply, type InputOf, type OutputOf, type RequestDef, type SdkMethod, type SessionRow, type SessionState } from "@sb/protocol";
 import { ModelIcon } from "./lib/ModelIcon.tsx";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { keepPreviousData, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { Component, type ReactNode, useLayoutEffect } from "react";
+import { Component, type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { create } from "zustand";
 import { act, api, sayError } from "./api.ts";
 import { ago } from "./lib/time.ts";
 import { openStep } from "./shell/Page.tsx";
+import { shortPerson } from "./lib/names.tsx";
 import { machineOfCall, useFleet } from "./store/fleet.ts";
 
 /** С какой доли окна, %, разговор пора сжимать: кольцо и полоса контекста — красные. */
@@ -47,11 +48,11 @@ export function Lamp({ state, offline }: { state: SessionState; offline?: boolea
 }
 
 /** Кто дал сессии задачу: пометка в её строке. */
-export const treeWord = (s: SessionRow): string => (s.spec.parent ? ` · от ${s.spec.parent.slice(0, s.spec.parent.indexOf("@"))}` : "");
+export const treeWord = (s: SessionRow): string => (s.spec.parent ? ` · от ${sessionName(s.spec.parent)}` : "");
 /** Чья сессия, если не моя: имя человека, который её открыл. */
 export const ownerWord = (s: SessionRow, me: string): string => {
-  const owner = s.by.includes("~") ? s.by.slice(s.by.indexOf("~")) : "";
-  return owner && owner !== me ? ` · ${owner.slice(1).split("@")[0]}` : "";
+  const owner = personOf(s.by);
+  return owner && owner !== me ? ` · ${shortPerson(owner)}` : "";
 };
 
 /** Знак строки: «?» — сессия ждёт ответа этого человека; точка — у человека есть непрочитанное. */
@@ -60,18 +61,17 @@ export const rowMark = (s: SessionRow, me: string): "ask" | "new" | null => (ask
 /** Строка сессии в списке: лампа, заголовок, позывной и чем занята, время. Дочерняя — с отступом под родителем. */
 export type RowParts = { call: boolean; doing: boolean; when: boolean };
 export const ROW_PARTS: RowParts = { call: true, doing: true, when: true };
-export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, call, parts = ROW_PARTS }: { /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
+export function SessionLine({ s, selected, onPick, sub, depth = 0, lamps, why, call, deed, parts = ROW_PARTS }: { /** чем занята или на чём стоит: идёт первым, позывной — за ним и обрезается раньше */ deed?: string; /** позывной, как он стоит в строке: внутри неймспейса — без его слова */ call?: string; s: SessionRow; selected?: boolean; onPick: () => void; sub?: ReactNode; /** глубина под родителем */ depth?: number; /** строка свёрнута: лампы спрятанных под ней сессий */ lamps?: ReactNode; /** почему сессия в «Моих» */ why?: string; /** что показывать в строке — «Вид списка» */ parts?: RowParts }) {
   const me = useFleet((f) => f.you?.person ?? "");
   const offline = useFleet((f) => f.machines[machineOfCall(s.callsign)]?.online === false);
   const mark = rowMark(s, me);
   return (
-    <div className={`row${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 4) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && onPick()}>
+    <div className={`row${selected ? " sel" : ""}${mark === "new" ? " unread" : ""}`} role="button" tabIndex={0} data-call={s.callsign} title={why || undefined} style={depth ? { paddingLeft: 18 + Math.min(depth, 4) * 18 } : undefined} onClick={onPick} onKeyDown={(e) => e.key === "Enter" && e.target === e.currentTarget && onPick()}>
       <Lamp state={s.state} offline={offline} />
-      <div style={{ minWidth: 0 }}>
-        <div className="t trunc">{s.title ?? s.spec.name}</div>
-        {(parts.call || parts.doing || offline) && <div className="sub trunc">{parts.call && <span className="mono">{call ?? s.callsign}</span>}{parts.call && treeWord(s)}{parts.call && ownerWord(s, me)}{offline ? " · нет связи" : !parts.doing ? "" : sub ?? (s.doing ? ` · ${s.doing}` : s.state === "failed" ? ` · ${s.error ?? "сбой"}` : "")}{s.archiveError && !offline ? " · точка не сохранилась" : ""}</div>}
-      </div>
+      <div className="t trunc">{s.title ?? s.spec.name}</div>
       <span className="when">{lamps}<ModelIcon model={s.spec.model} />{mark === "ask" ? <span className="qmark" role="img" aria-label="ждёт ответа">?</span> : mark === "new" ? <span className="newdot" role="img" aria-label="есть новое" /> : null}{parts.when ? <span className="ago">{ago(s.last ?? s.since)}</span> : null}</span>
+      {deed && parts.doing && !offline ? <div className="sub deed"><span className="trunc">{deed}</span>{(parts.call || sub) && <span className="trunc"> · {parts.call && <span className="mono">{call ?? s.callsign}</span>}{parts.call && ownerWord(s, me)}{sub}</span>}</div>
+        : (parts.call || parts.doing || offline) && <div className="sub trunc">{parts.call && <span className="mono">{call ?? s.callsign}</span>}{parts.call && (depth ? "" : treeWord(s))}{parts.call && ownerWord(s, me)}{offline ? " · нет связи" : !parts.doing ? "" : sub ?? (s.doing ? ` · ${s.doing}` : s.state === "failed" ? ` · ${s.error ?? "сбой"}` : "")}{s.archiveError && !offline ? " · точка не сохранилась" : ""}</div>}
     </div>
   );
 }
@@ -97,8 +97,19 @@ export function useSpanCall<D extends RequestDef<any, any>>(def: D, span: number
 }
 
 /** Чтение действия над живой сессией с кэшем: тип ответа — по методу; to: null — не спрашивать. */
-export function useSessionCall<M extends SdkMethod>(to: string | null, method: M): UseQueryResult<CallReply<M>> {
-  return useQuery({ queryKey: [sessionCall.name, { to, method }], queryFn: () => callSession(api, to!, method), enabled: to !== null, retry: false });
+export function useSessionCall<M extends SdkMethod>(to: string | null, method: M, args?: unknown[], refetch?: number): UseQueryResult<CallReply<M>> {
+  return useQuery({ queryKey: [sessionCall.name, { to, method, args }], queryFn: () => callSession(api, to!, method, args), enabled: to !== null, retry: false, refetchInterval: refetch });
+}
+
+/** Нынешнее время, пока оно на экране нужно: раз в секунду. */
+export function useNow(on = true): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!on) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
+  return now;
 }
 
 /** Правка документа сессии ждёт нового процесса: сессия работает дальше на прежнем значении. */

@@ -4,13 +4,10 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import https from "node:https";
 import { Refusal, type Logger, type ProxySession, type Timer } from "@sb/protocol";
+import { HOP, IDLE_MS } from "./upstream.ts";
 
 /** Путь двери к инструментам флота — тот же, что у сервера. */
 export const TOOLS_PATH = "/mcp";
-/** Тишина дольше этого — запрос оборван: столько же ждёт ответа сама программа модели. */
-export const IDLE_MS = 600_000;
-/** Заголовки соединения — свои у каждой стороны. */
-const HOP = new Set(["host", "connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "content-length", "te", "trailer"]);
 /** Кто пришёл, называет посредник: что сессия прислала сама — секрет вместо пропуска и позывной — дальше не идёт. */
 const OWN = new Set(["authorization", "x-api-key", "x-sb-as"]);
 

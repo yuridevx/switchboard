@@ -78,7 +78,7 @@ function Paste({ onInvite }: { onInvite: (invite: string) => void }) {
 /** Вход: держит экран, пока страница не готова; готова — показывает детей. */
 export function Gate({ children }: { children: ReactNode }) {
   const [view, setView] = useState<GateView>({ screen: "connecting" });
-  const link = useLink();
+  const why = useLink((l) => l.why), stopped = useFleet((f) => f.link === "stopped");
   const seen = useFleet((f) => f.you !== null);
 
   const enter = async (invite?: string) => {
@@ -126,7 +126,7 @@ export function Gate({ children }: { children: ReactNode }) {
   const kid = parsePass(keyStore.get())?.kid ?? "";
   // соединение остановлено уже после входа: пропуск отозван, соединение вытеснено. Вышла новая версия — открытый экран остаётся, о ней говорит
   // строка сверху: человек мог набирать текст; картины ещё не было — показывать нечего
-  const shown: GateView = view.screen === "ready" && link.state === "stopped" && !(link.why === "proto" && seen) ? stopOf(link.why, kid) : view;
+  const shown: GateView = view.screen === "ready" && stopped && !(why === "proto" && seen) ? stopOf(why, kid) : view;
 
   if (shown.screen === "ready" && (seen || isMock)) return children;
   if (shown.screen === "ready" || shown.screen === "connecting") return <Frame title="Подключаюсь к флоту"><span className="lamp busy" role="img" aria-label="подключаюсь" /></Frame>;

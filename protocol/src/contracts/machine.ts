@@ -155,8 +155,6 @@ export const planChanged = frame<{}>("plan.changed", { owner: "builds" });
 /** Виды «изменилось»: что перечитывает машина и какая служба это шлёт. named — у вида есть имя: проект.
  *  Строка таблицы — один вид одного хозяина: служба перестала слать — строка удаляется, функции ниже не меняются. */
 export const CHANGED = {
-  /** документы проекта, имя — проект: что именно изменилось, компьютер сессии узнаёт сверкой (doc.session) */
-  docs: { owner: "docs", named: true },
   /** ключи флота и их порядок */
   keys: { owner: "keys", named: false },
   /** репозитории профилей */
@@ -167,6 +165,8 @@ export const CHANGED = {
   limits: { owner: "keys", named: false },
   /** память проекта в git, имя — репозиторий вида владелец/имя: в его ветке новый коммит — машина получает ветку и отдаёт сессиям разницу */
   memory: { owner: "memory", named: true },
+  /** число книги метрик ушло от цели или вернулось в неё, имя — проект: отдыхающую сессию оно может будить */
+  book: { owner: "book", named: true },
 } as const;
 export type ChangedKind = keyof typeof CHANGED;
 type NamedKind = { [K in ChangedKind]: (typeof CHANGED)[K]["named"] extends true ? K : never }[ChangedKind];
