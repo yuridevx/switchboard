@@ -1,6 +1,6 @@
 // Модуль-проба точек ядра: вкладом в запуск подписан на названные точки хода и пишет, какая точка и с чем до него дошла.
 // Один на эталоны точек любого харнеса: модуль один и тот же, разнится только форма события харнеса.
-import type { Module, ModulePoints, ToolCall, TurnEnd } from "../src/core/contract.ts";
+import type { Module, ModulePoints, ToolCall } from "../src/core/contract.ts";
 
 /** Что модуль-проба ответит на точку; чего нет — на точку он не подписан. */
 export type Says = { fresh?: string[]; turn?: string[]; before?: string | (() => string | undefined); after?: string[]; end?: string | (() => string | undefined); limits?: ModulePoints["limits"] };
@@ -14,7 +14,7 @@ export function probe(name: string, says: Says) {
       ...(says.turn ? { turn: () => (seen.push(["turn"]), says.turn) } : {}),
       ...("before" in says ? { before: (call: ToolCall) => (seen.push(["before", call]), typeof says.before === "function" ? says.before() : says.before) } : {}),
       ...(says.after ? { after: (call: ToolCall | null) => (seen.push(["after", call]), says.after) } : {}),
-      ...("end" in says ? { end: (e: TurnEnd) => (seen.push(["end", e]), typeof says.end === "function" ? says.end() : says.end) } : {}),
+      ...("end" in says ? { end: () => (seen.push(["end"]), typeof says.end === "function" ? says.end() : says.end) } : {}),
       ...(says.limits ? { limits: says.limits } : {}),
     } }),
   };

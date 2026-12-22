@@ -385,12 +385,11 @@ const PEER: Record<string, { word?: string; icon: string }> = {
   result: { word: "Итог", icon: "circle-check" },
   question: { word: "Вопрос", icon: "message-circle-question" },
   news: { word: "Весть", icon: "bell" },
-  ticket: { word: "Тикет", icon: "list-checks" },
   wake: { word: "Побудка", icon: "bell" },
 };
 
 /** Входящее от флота — карточка своего вида: что это, от кого, когда; отправитель-сессия — ссылка на её разговор.
- *  У тикета — номер, шаг и правило входа, которым он заведён; у вопроса дочери — чем на него ответила эта сессия. Длинный текст свёрнут. */
+ *  У вопроса дочери — чем на него ответила эта сессия. Длинный текст свёрнут. */
 function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
   const env = useContext(Env);
   const [whole, setWhole] = useState(false);
@@ -405,7 +404,6 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
         <Icon name={look.icon} size={15} />
         {look.word && <b>{look.word}</b>}
         {r.via === "session" ? <a className="pcard-from mono" href={talkHref(r.from)}>{name}</a> : <span className="pcard-from mono">{name}</span>}
-        {r.kind === "ticket" && r.ref && <span className="pcard-ref mono">{r.ref}</span>}
         {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
         {r.via === "session" && r.uuid && env.rewind && env.canAct && <button type="button" className="pcard-act byhover" aria-label="Откатить сюда" title="Откатить сюда" onClick={() => env.rewind!(r.uuid!)}><IconRotate size={14} stroke={1.7} /></button>}
         {r.via === "session" && r.seq !== undefined && env.fork && env.canAct && <button type="button" className="pcard-act byhover" aria-label="Форк отсюда" title="Форк отсюда" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}><IconGitFork size={14} stroke={1.7} /></button>}

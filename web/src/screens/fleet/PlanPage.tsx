@@ -38,6 +38,16 @@ const TELL_STEP: Record<PlanStep["tier"], string> = {
   "10x": "Повысить до 10x и сразу нажать кенсел: остаток 5x идёт в зачёт. Час стоит за 36 часов до сброса недели, идущей после той, где кончился прежний 10x: первая неделя нового месяца успевает сгореть целиком, и за месяц выходит шесть недель лимита.",
 };
 const sumOf = (p?: PlanAccount) => (p?.bill?.tier === "10x" ? ` ${money(p.bill.amount, p.bill.currency)}` : "");
+/** Платёж на ленте: how — чем записан; when — оплаченные дни либо час платежа. */
+type Pay = { at: number; what: string; tier: string; how: string; when: string; invoice?: string };
+/** Платежи отрезка: записи подписки — в дне начала периода; платёж Claude, записанный часом, — в своём часе, суммы у него нет. */
+const paysOf = (p?: PlanAccount): Pay[] => [
+  ...(p?.bills ?? []).map((b): Pay => ({
+    at: Date.parse(b.start), what: `платёж ${money(b.amount, b.currency)}`, tier: TIER[b.tier] ?? b.tier, invoice: b.invoice,
+    how: b.invoice ? `счёт ${b.invoice}` : "записано руками", when: `${dayWord(Date.parse(b.start))} — ${dayWord(Date.parse(b.end))}`,
+  })),
+  ...(p?.pays ?? []).map((h): Pay => ({ at: h.at, what: "платёж", tier: TIER[h.tier], how: "записано часом", when: whenWord(h.at) })),
+];
 /** Что сделать в час шага. */
 const STEP: Record<PlanStep["tier"], string> = { "5x": "купить 5x", "10x": "повысить до 10x" };
 const TELL_PAID = "Срок называет счёт — днём конца его периода — или час платежа: тогда оплачено до того же числа следующего месяца.";
@@ -138,10 +148,10 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
                   return <i role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark="renew" className={`gl-mark pay${picked(c.name, p.paid, "renew") ? " sel" : ""}`} style={{ left: pct(x(p.paid)) }}
                     onClick={() => pick({ account: c.name, kind: "renew", from: p.paid!, to: p.paid! })}><b>↻</b></i>;
                 })()}
-                {/* платежи отрезка — записи подписки, чей период начался в его дни: знак в дне начала периода, и на прошлых неделях тоже */}
-                {p?.bills?.map((bill) => ({ bill, at: Date.parse(bill.start) })).filter(({ at }) => at >= from && at < to).map(({ bill, at }) => {
-                  const word = `${who} · платёж ${money(bill.amount, bill.currency)} · ${TIER[bill.tier] ?? bill.tier}\n${dayWord(at)} — ${dayWord(Date.parse(bill.end))}`;
-                  return <i key={`${bill.start}-${bill.invoice ?? ""}`} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark="bill" className={`gl-mark bill${picked(c.name, at, "bill") ? " sel" : ""}`} style={{ left: pct(x(at)) }}
+                {/* платежи отрезка — знаком в дне начала периода записи подписки или в часе платежа, и на прошлых неделях тоже */}
+                {paysOf(p).filter(({ at }) => at >= from && at < to).map(({ at, what, tier, when, invoice }) => {
+                  const word = `${who} · ${what} · ${tier}\n${when}`;
+                  return <i key={`${at}-${invoice ?? ""}`} role="button" tabIndex={0} data-pick data-word={word} aria-label={word} data-mark="bill" className={`gl-mark bill${picked(c.name, at, "bill") ? " sel" : ""}`} style={{ left: pct(x(at)) }}
                     onClick={() => pick({ account: c.name, kind: "bill", from: at, to: at })}><b>✓</b></i>;
                 })}
                 {/* шаги цикла: шаг в отрезке стоит в своём часе; прошедший — «пора» — у левого края, пока его не закрыла запись покупки;
@@ -169,8 +179,8 @@ function Calendar({ rows, admin, from, to, scale, onPaid }: { rows: Row[]; admin
         ) : sel?.kind === "renew" ? (
           <><b>{resourceLabel(sel.account)} · продление подписки</b><span className="cal-info-when">{whenWord(sel.to)}{sel.to > now ? ` · через ${leftWord(sel.to, now)}` : ""}</span><span>{TELL_RENEW}</span></>
         ) : sel?.kind === "bill" ? (() => {
-          const bill = selRow?.p?.bills?.find((x) => Date.parse(x.start) === sel.from);
-          return bill ? <><b>{resourceLabel(sel.account)} · платёж {money(bill.amount, bill.currency)}</b><span className="cal-info-when" data-bill={bill.invoice ?? ""}>{bill.invoice ? `счёт ${bill.invoice}` : "записано руками"} · {TIER[bill.tier] ?? bill.tier} · {dayWord(Date.parse(bill.start))} — {dayWord(Date.parse(bill.end))}</span></> : null;
+          const pay = paysOf(selRow?.p).find((x) => x.at === sel.from);
+          return pay ? <><b>{resourceLabel(sel.account)} · {pay.what}</b><span className="cal-info-when" data-bill={pay.invoice ?? ""}>{pay.how} · {pay.tier} · {pay.when}</span></> : null;
         })() : sel?.kind === "step" && sel.tier ? (
           <>
             <b>{resourceLabel(sel.account)} · {STEP[sel.tier]}{sel.tier === "10x" ? sumOf(selRow?.p) : ""}</b>

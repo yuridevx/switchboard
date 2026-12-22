@@ -1,13 +1,13 @@
-// Мок: два разных проекта в настоящем размере — чтобы документы и закреплённое проверялись не на игрушке и не на одной фабрике.
+// Мок: два разных проекта в настоящем размере — чтобы документы и закреплённое проверялись не на игрушке и не на одном проекте.
 // «Бот»: 13 систем, под ними группы до третьего уровня, устав, правила, 26 дизайнов, срезы, 144 эталона, 189 случаев, 12 отрезков пути
 // (размеры — как у живого проекта-бота). Switchboard: 7 частей и их модули, устав, правила частей, 27 дизайнов, 1081 эталон-тест;
 // закреплённое в нём — строки устава этого репозитория. Виды документов и слова их состояний у проектов разные: их называет устав
-// каждой фабрики, страница о них заранее ничего не знает. У каждого документа — визуальная страница (web/public/mock-site).
+// каждого проекта, страница о них заранее ничего не знает. У каждого документа — визуальная страница (web/public/mock-site).
 // Части документа — закреплённые и предложенные — лежат здесь (Seed); свободная часть его версии для агента — текст:
 // у главных документов он написан (botFree, SB_FREE), у сотен — складывается по виду (freeOf).
 import { under, type Entity, type EntityState, type Held, type KindDef, type Part, type PlaceDef, type Ref, type TagDef } from "@sb/protocol";
 
-/** Виды устава обеих фабрик, которыми пользуется рабочая сессия мока: срез она рисует по просьбе человека, правила места —
+/** Виды устава обоих проектов, которыми пользуется рабочая сессия мока: срез она рисует по просьбе человека, правила места —
  *  когда закрепляемое не ложится ни в один документ. Платформа этих имён не знает: это слова устава. */
 export const VIEW = "view";
 export const RULES = "rules";
@@ -78,11 +78,11 @@ const pickState = (r: () => number, share: Array<[EntityState, number]>): Entity
   return share[0]![0];
 };
 const DAY = 86_400_000;
-/** Страница на сайте фабрики: в моке несколько страниц-образцов, что показать — в адресе. */
+/** Страница на сайте документов: в моке несколько страниц-образцов, что показать — в адресе. */
 const page = (file: string, o: Record<string, string>) => `../${file}?${new URLSearchParams(o)}`;
 const tagsOf = (r: () => number, tags: Array<[string, number]>) => tags.filter(([, p]) => r() < p).map(([t]) => t);
 
-/** Вид «Скилы» обеих фабрик: документы этого вида сессии проекта получают скилами. Имя вида — слово устава. */
+/** Вид «Скилы» обоих проектов: документы этого вида сессии проекта получают скилами. Имя вида — слово устава. */
 export const SKILL = "skill";
 /** Скилы «Бота»: имя документа — имя скила; описание — строка, по которой модель решает, брать ли скил; рабочий текст — шаги. */
 const BOT_SKILLS: Array<[id: string, place: string, title: string, about: string, work: string[], rev: number]> = [
@@ -125,7 +125,7 @@ const BOT_TREE: Array<[place: string, id: string, title: string, note?: string]>
   ["loot", "pickup", "Подбор"], ["loot", "filter", "Фильтр"], ["loot", "stash", "Тайник"],
 ];
 export const BOT_KINDS: KindDef[] = [
-  { name: "charter", title: "Устав", one: "устав", about: "Роли фабрики и передачи между ними", must: [{ name: "flow", title: "Роли и передачи" }] },
+  { name: "charter", title: "Устав", one: "устав", about: "Роли проекта и передачи между ними", must: [{ name: "flow", title: "Роли и передачи" }] },
   { name: "rules", title: "Правила", one: "правила", about: "Закреплённое о месте, которое не легло в другой документ" },
   { name: "source", title: "Источники", one: "источник", about: "Слова человека как сказаны: закреплены целиком", must: [{ name: "said", title: "Слова" }] },
   { name: "design", title: "Дизайны", one: "дизайн", about: "Решение, принятое до кода", states: { ok: "принят", ask: "ждёт слова", work: "в срезах", none: "черновик" }, must: [{ name: "scene", title: "Картинка решения" }, { name: "words", title: "Как надо и как есть" }] },
@@ -159,7 +159,7 @@ export function botRows(T: number): Entity[] {
       note: state === "work" ? `срезов ${1 + Math.floor(r() * 4)} из ${5 + Math.floor(r() * 4)}` : null, made: { from: `design/${place.split("/")[0]}.md`, by: "design@server", commit: "083fb20" },
     });
   });
-  // эталоны и случаи: размер по местам — как у живого проекта; картинку эталона строит код фабрики из записи игры
+  // эталоны и случаи: размер по местам — как у живого проекта; картинку эталона строит код проекта из записи игры
   const fill = (kind: string, word: string, per: Record<string, number>, share: Array<[EntityState, number]>, notes: Partial<Record<EntityState, string[]>>) => {
     let n = 0;
     for (const [place, count] of Object.entries(per))
@@ -196,11 +196,11 @@ export function botRows(T: number): Entity[] {
   for (const e of [...out.filter((x) => x.kind === "etalon" && x.place === "fight/threat").slice(0, 3), ...out.filter((x) => x.kind === "etalon" && x.place === "fight/dodge/beam").slice(0, 2)]) Object.assign(e, { state: "none", note: "новая запись", at: T - 5 * 3_600_000, page: e.page!.replace(/state=[a-z]+/, "state=ok").replace(/&note=[^&]*/, "") });
   // документы, которых мало: устав, правила, срезы. Страницу рисует агент (.html) или пульт по данным (.json)
   out.push(
-    { id: "charter", place: "", kind: "charter", title: "Устав фабрики", state: "ok", at: T - 4 * DAY, page: page("flow.html", { site: "bot", page: "charter", flow: "charter" }), made: { from: "factory.json · карточки ролей", by: "cto@server", commit: "5b1e0c7" } },
+    { id: "charter", place: "", kind: "charter", title: "Устав проекта", state: "ok", at: T - 4 * DAY, page: page("flow.html", { site: "bot", page: "charter", flow: "charter" }), made: { from: "workshop.json · карточки ролей", by: "cto@server", commit: "5b1e0c7" } },
     rulesRow("bot", "", "", T - 9 * DAY, "layers"),
     { id: "words-bug", place: "", kind: "source", title: "Как должен идти баг: слова 26 ноя.", state: "ok", at: T - 4 * DAY, page: page("words.html", { site: "bot", page: "words-bug" }), made: { from: "голосовая заметка 26 ноя.", by: "show@server" } },
     { id: "note-pool", place: "fight/dodge/pool", kind: VIEW, title: "Почему лужи красные", state: "ok", at: T - 20 * 3_600_000, page: page("note.html", { site: "bot", page: "note-pool" }), made: { from: "эталоны луж · журнал заходов", by: "cto@server", commit: "083fb20" } },
-    { id: "flow-bug", place: "", kind: VIEW, title: "Как баг идёт от входа до ревью", state: "ok", at: T - 3 * 3_600_000, page: page("flow.html", { site: "bot", page: "flow-bug", flow: "bug" }), made: { from: "устав фабрики · тикеты за 7 дней", by: "show@server", commit: "5b1e0c7" } },
+    { id: "flow-bug", place: "", kind: VIEW, title: "Как баг идёт от входа до ревью", state: "ok", at: T - 3 * 3_600_000, page: page("flow.html", { site: "bot", page: "flow-bug", flow: "bug" }), made: { from: "устав проекта · тикеты за 7 дней", by: "show@server", commit: "5b1e0c7" } },
     { id: "deps-fight", place: "fight", kind: VIEW, title: "Кто зависит от боя", state: "ok", at: T - 26 * 3_600_000, page: page("deps.html", { site: "bot", page: "deps-fight", place: "fight" }), made: { from: "код", by: "show@server", commit: "083fb20" } },
     // «О проекте» — обычный документ корня: закреплённое в документах корня получает каждая сессия проекта в системном промпте
     { id: "about", place: "", kind: RULES, title: "О проекте", state: "ok", rev: 3, at: T - 6 * DAY, page: `../doc.html?${new URLSearchParams({ site: "bot", page: "about", title: "О проекте" })}`, made: { from: "слова человека", by: "cto@server" } },
@@ -214,7 +214,7 @@ export function botRows(T: number): Entity[] {
 const BOT_ABOUT: Record<string, string> = {
   about: "Кто мы, что строим и как здесь принято работать",
   ...Object.fromEntries(BOT_SKILLS.map(([id, , , about]) => [id, about])),
-  charter: "Роли фабрики и передачи между ними: кто что кому отдаёт и при каком условии",
+  charter: "Роли проекта и передачи между ними: кто что кому отдаёт и при каком условии",
   rules: "Слои проекта и кто на кого может опираться",
   "words-bug": "Ваши слова о пути бага — как сказаны, без пересказа",
   "note-pool": "Разбор: почему четыре эталона луж красные и что решили сами",
@@ -302,7 +302,7 @@ export function botFree(rows: Entity[]): Record<string, string[]> {
     rules: ["Слои: игра (кампания, боссы, бой, вещи) → решения (движение, сила персонажа) → основа. Кто в каком слое, решают кодеры."],
     about: ["Код бота — папка `bot/`, проверка — `verify/`. Стенд поднимает `node tools/stand.mjs`.", "Журнал заходов лежит в общей истории флота; запись случая открывает `node tools/render.mjs <случай>`."],
     ...Object.fromEntries(BOT_SKILLS.map(([id, , , , work]) => [id, work])),
-    "flow-bug": ["Показывает путь бага от входа до ревью: шаги, что передаётся между ними и сколько тикет лежит на каждом.", "Собрано из устава фабрики 5b1e0c7 и тикетов за 7 дней."],
+    "flow-bug": ["Показывает путь бага от входа до ревью: шаги, что передаётся между ними и сколько тикет лежит на каждом.", "Собрано из устава проекта 5b1e0c7 и тикетов за 7 дней."],
     "deps-fight": ["Показывает, от кого зависит бой и кто зависит от него, — на один шаг.", "Собрано из графа импортов на ревизии 083fb20; число на стрелке — вызовов через границу."],
     "note-pool": [
       "Четыре эталона луж из шести красные с 26 ноября. Причина одна: бот дочитывает умение и только потом уходит.",
@@ -356,14 +356,14 @@ const SB_TREE: Array<[place: string, id: string, title: string, note?: string]> 
   ["", "protocol", "Договор", "Общий язык: конверт кадра, адреса, имена запросов и их поля"], ["", "keeper", "Keeper", "Служба ОС: держит Host и процессы, сама ничего не решает"],
   ["", "tools", "Инструменты", "Сборка, выкладка, гейт и живые проверки"],
   ["host", "core", "ядро"], ["host", "chat", "chat"], ["host", "work", "work"], ["host", "accounts", "accounts"], ["host", "files", "files"], ["host", "proxy", "proxy"],
-  ["services", "factory", "factory"], ["services", "mcp", "mcp"], ["services", "sites", "sites"], ["services", "reach", "reach"], ["services", "archive", "archive"], ["services", "keys", "keys"],
+  ["services", "workshop", "workshop"], ["services", "mcp", "mcp"], ["services", "sites", "sites"], ["services", "reach", "reach"], ["services", "archive", "archive"], ["services", "keys", "keys"],
   ["web", "screens", "экраны"], ["web", "shell", "оболочка"], ["web", "lib", "общее"],
   ["platform", "fleet", "объект флота"], ["platform", "machine", "объект машины"],
   ["tools", "gate", "гейт"], ["tools", "box", "коробка"], ["tools", "live", "живой список"], ["tools", "deploy", "выкладка"],
 ];
 const SB_DESIGNS: Array<[string, string, EntityState]> = [
-  ["Фабрика", "services/factory", "ok"], ["Пост — очередь роли", "services/factory", "ok"], ["Фабрика: одна очередь", "services/factory", "ok"], ["Фабрика: ход, разговор, роли", "services/factory", "ok"], ["Сайты флота", "services/sites", "ok"],
-  ["Экран «Фабрика» заново", "web/screens", "ok"], ["Низ разговора", "web/screens", "ok"], ["Вложенные сессии сворачиваются", "web/screens", "ok"], ["Ошибки на виду", "web", "ok"], ["Документы и закреплённое", "web", "ask"],
+  ["Мастерская", "services/workshop", "ok"], ["Доски и тикеты", "services/workshop", "ok"], ["Побудки ролей", "services/workshop", "ok"], ["Панель работы", "services/workshop", "ok"], ["Сайты флота", "services/sites", "ok"],
+  ["Экран «Мастерская»", "web/screens", "ok"], ["Низ разговора", "web/screens", "ok"], ["Вложенные сессии сворачиваются", "web/screens", "ok"], ["Ошибки на виду", "web", "ok"], ["Документы и закреплённое", "web", "ask"],
   ["Аккаунты и модели", "host/accounts", "ok"], ["Два запаса недели", "host/accounts", "ok"], ["Свободная смена модели", "host/proxy", "ok"], ["Рычаг аккаунта", "host/accounts", "ok"], ["Файлы сессии", "host/files", "ok"], ["Память флота", "host", "ok"],
   ["Сжатие при простое", "host/chat", "ask"], ["Откат и ведомый", "host/chat", "ask"], ["Совет одной сессией", "host", "ask"], ["Голос в сессиях", "services", "ask"],
   ["Связь сессий и знание о флоте", "protocol", "ok"], ["ChatGPT в сессиях флота", "host/proxy", "ok"],
@@ -374,7 +374,7 @@ export function sbRows(T: number): Entity[] {
   const r = rng(23), out: Entity[] = [];
   SB_DESIGNS.forEach(([t, place, st], i) => { const state: EntityState = st === "ask" ? "none" : st; out.push({ id: `design-${i + 1}`, place, kind: "design", title: t, state, at: T - (27 - i) * DAY, page: page("page.html", { site: "sb", page: `design-${i + 1}`, kind: "Дизайн", title: t, state, place }), note: null, made: { from: "docs/designs", by: "show@laptop", commit: "32a02bc" } }); });
   const per: Record<string, number> = {
-    "services/factory": 74, "services/mcp": 31, "services/sites": 38, "services/reach": 29, "services/archive": 36, "services/keys": 28,
+    "services/workshop": 74, "services/mcp": 31, "services/sites": 38, "services/reach": 29, "services/archive": 36, "services/keys": 28,
     "host/core": 118, "host/chat": 61, "host/work": 44, "host/accounts": 39, "host/files": 23, "host/proxy": 28,
     "web/screens": 214, "web/shell": 63, "web/lib": 55, protocol: 41, "platform/fleet": 33, "platform/machine": 25, keeper: 37, "tools/gate": 19, "tools/box": 21, "tools/live": 14, "tools/deploy": 10,
   };

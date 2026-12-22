@@ -45,8 +45,7 @@
 
 /* Док над вводом: дела, фон, вопросы сбоку, подсказка */
 .bg { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 13px; }
-.bg-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; min-width: 0; }
-.bg-row + .bg-row, .bg-out { border-top: 1px solid var(--line); }
+.bg-out { border-top: 1px solid var(--line); }
 .bg-out pre { margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; font-family: var(--mantine-font-family-monospace); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .aside { border-left: 3px solid var(--st-idle); padding: 2px 0 2px 12px; font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .hint { align-self: flex-start; max-width: 100%; border: 1px dashed var(--line); background: none; border-radius: 8px; padding: 4px 10px; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; text-align: left; }
@@ -64,7 +63,6 @@
 .insp-sec h4 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
 .rule { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 2px 10px; font-size: 12.5px; }
 .rule span { overflow-wrap: anywhere; }
-.tree-mark { color: var(--muted); font-size: 12px; white-space: nowrap; }
 
 /* готовые просьбы экрана-хозяина над полем ввода: каждая целиком; имя вставляет её в поле, стрелка отправляет сразу */
 .qasks { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -153,7 +151,6 @@ button.todos.folded:focus-visible { outline: 2px solid var(--st-busy); outline-o
 .pcard-head svg { color: var(--pk, var(--muted)); }
 .pcard-from { color: inherit; text-decoration: none; }
 a.pcard-from:hover, a.pcard-from:focus-visible { color: var(--mantine-color-text); text-decoration: underline; }
-.pcard-ref { border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; font-size: 11.5px; }
 .pcard-at { margin-left: auto; font-variant-numeric: tabular-nums; }
 .pcard-plain { white-space: pre-line; }
 .pcard-act { border: 0; background: none; padding: 2px; margin: -2px -2px -2px 0; display: inline-flex; color: var(--muted); cursor: pointer; border-radius: 4px; }
@@ -164,7 +161,6 @@ a.pcard-from:hover, a.pcard-from:focus-visible { color: var(--mantine-color-text
 .pk-result { --pk: var(--st-idle); }
 .pk-question { --pk: var(--st-waiting); }
 .pk-news { --pk: var(--mantine-color-text); }
-.pk-ticket { --pk: var(--st-busy); }
 .pk-wake { --pk: var(--mantine-color-text); }
 .peer-clamp { max-height: 9.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .think-body .md { white-space: normal; }

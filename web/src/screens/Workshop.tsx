@@ -6,12 +6,13 @@
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
 // (срочные впереди, потом старшие) отдают службы; экран лишь раскладывает их по стопкам и ставит доску человека первой.
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
-import { bookGet, boardGet, CallError, goalUnit, HUMAN, panelGet, peopleList, pileOf, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+import { bookGet, boardGet, CallError, goalUnit, HUMAN, panelGet, peopleList, pileOf, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Switch, Text, Tooltip } from "@mantine/core";
-import { Fragment } from "react";
+import { Fragment, useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { act } from "../api.ts";
 import { Failed, STATE_WORD, useCall, useShown } from "../common.tsx";
+import { useLocal } from "../lib/local.ts";
 import { ago, byDay, day, duration, hhmm } from "../lib/time.ts";
 import { RoutePage } from "../shell/Page.tsx";
 
@@ -23,8 +24,8 @@ const OUTCOME: Record<WsOutcome, string> = { done: "сделано", dropped: "�
 const OUTCOMES = Object.keys(OUTCOME) as WsOutcome[];
 /** Отказ «определение не применено»: им отвечают доски, панель и определение такого проекта. */
 const bare = (e: unknown) => (e instanceof CallError && e.word === "no_workshop" ? e : null);
-const path = (project: string, tab: Tab = "") => `/factory/${project}${tab ? `/${tab}` : ""}`;
-const ticketPath = (project: string, id: string) => `/factory/${project}/t/${id}`;
+const path = (project: string, tab: Tab = "") => `/workshop/${project}${tab ? `/${tab}` : ""}`;
+const ticketPath = (project: string, id: string) => `/workshop/${project}/t/${id}`;
 const callName = (call: string) => (call.includes("@") ? call.slice(0, call.indexOf("@")) : call);
 /** Держатель: сессия — ссылкой на её разговор, человек — словом. */
 const Holder = ({ who }: { who: string }) => (/^[^~@]+@/.test(who) ? <Link className="linkish mono" to={`/work/${who}`} data-holder>{callName(who)}</Link> : <span className="mono" data-holder>{who}</span>);
@@ -264,11 +265,28 @@ function Setup({ a, name, connections, now }: { a: Applied; name: string; connec
   );
 }
 
-/** Экран мастерской проекта. projects — все проекты раздела, фабрики и мастерские: переход между ними — тем же выбором. */
-export function Workshop({ project, tab: named, projects }: { project: string; tab?: string; projects: string[] }) {
+/** Раздел «Мастерская»: проект — из адреса, без него — последний открытый, иначе первый. В выборе — проекты, у которых названа папка в
+ *  git: определение мастерской лежит в ней, без неё его не применить. */
+export function Workshop() {
+  const { project, tab } = useParams();
+  const go = useNavigate();
+  const [last, setLast] = useLocal("workshop.project", "");
+  const people = useCall(peopleList, {});
+  const projects = (people.data?.projects ?? []).filter((p) => p.repo || p.id === project);
+  const pick = project ?? (projects.find((p) => p.id === last) ?? projects[0])?.id;
+  useEffect(() => {
+    if (!project && pick) go(path(pick), { replace: true });
+    if (project && project !== last) setLast(project);
+  }, [project, pick]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (people.error) return <Failed error={people.error} retry={() => void people.refetch()} />;
+  if (!project || !people.data) return <div className="hole">{people.data && !pick ? "Мастерских нет: ни у одного проекта не названа папка в git." : null}</div>;
+  return <Shop project={project} tab={tab} projects={projects} />;
+}
+
+/** Экран мастерской проекта; projects — выбор проекта в шапке. */
+function Shop({ project, tab: named, projects }: { project: string; tab?: string; projects: Project[] }) {
   const tab: Tab = named === "boards" || named === "panel" || named === "book" || named === "setup" ? named : "";
   const go = useNavigate();
-  const people = useCall(peopleList, {});
   const onBoards = useCall(boardGet, tab === "" || tab === "boards" ? { project } : null);
   // фраза «сейчас» и состояние сессии меняются мимо записей мастерской: панель перечитывается, пока открыта
   const onPanel = useCall(panelGet, tab === "" || tab === "panel" ? { project } : null, { refetch: 15_000 });
@@ -276,17 +294,20 @@ export function Workshop({ project, tab: named, projects }: { project: string; t
   const onBook = useCall(bookGet, tab === "" || tab === "book" || tab === "setup" ? { project } : null);
   const defRead = useCall(workshopGet, { project });
   const got = tab === "" || tab === "boards" ? onBoards : tab === "panel" ? onPanel : tab === "book" ? onBook : defRead;
-  const def = defRead.data?.def;
+  const def = defRead.data?.def, name = projects.find((p) => p.id === project)?.name ?? project;
   const boards = onBoards.data?.boards, workers = onPanel.data?.workers;
+  // определения ещё нет — тем же отказом отвечает каждое чтение экрана: причина стоит строкой, полоса её не повторяет
   const noDef = bare(got.error);
-  useShown(noDef);
+  useShown(bare(onBoards.error));
+  useShown(bare(onPanel.error));
+  useShown(bare(onBook.error));
   useShown(bare(defRead.error));
   // «Устройство» стоит на определении: книга молчит — строк баз нет, остальное на месте
   useShown(tab === "setup" ? onBook.error : null);
   const body = () => {
     if (tab === "panel") return workers && <Panel workers={workers} def={def} project={project} />;
     if (tab === "book") return onBook.data && <Book numbers={onBook.data.numbers} now={onBook.data.now} def={def} project={project} />;
-    if (tab === "setup") return defRead.data && <Setup a={defRead.data} name={nameOf(project)} connections={onBook.data?.connections} now={onBook.data?.now} />;
+    if (tab === "setup") return defRead.data && <Setup a={defRead.data} name={name} connections={onBook.data?.connections} now={onBook.data?.now} />;
     if (tab === "") return boards && workers && onBook.data && <Overview boards={boards} workers={workers} numbers={onBook.data.numbers} now={onBook.data.now} def={def} project={project} />;
     return boards && (
       <div className="wboards">
@@ -294,15 +315,14 @@ export function Workshop({ project, tab: named, projects }: { project: string; t
       </div>
     );
   };
-  const nameOf = (id: string) => people.data?.projects.find((p) => p.id === id)?.name ?? id;
   return (
     <div className="scroll">
-      <div className="page factory workshop">
+      <div className="page workshop">
         <header className={`fhead${defRead.data?.paused ? " paused" : ""}`}>
           <h1>Мастерская</h1>
           {projects.length > 1
-            ? <Select size="xs" w={172} aria-label="Проект" allowDeselect={false} data={projects.map((p) => ({ value: p, label: nameOf(p) }))} value={project} onChange={(v) => v && go(path(v))} />
-            : <Text fw={600}>{nameOf(project)}</Text>}
+            ? <Select size="xs" w={172} aria-label="Проект" allowDeselect={false} data={projects.map((p) => ({ value: p.id, label: p.name }))} value={project} onChange={(v) => v && go(path(v))} />
+            : <Text fw={600}>{name}</Text>}
           <nav className="subtabs ftabs" role="tablist" aria-label="Разделы мастерской">
             {TABS.map(([id, word]) => <Link key={id} role="tab" aria-selected={tab === id} to={path(project, id)}>{word}</Link>)}
           </nav>

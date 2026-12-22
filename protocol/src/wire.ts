@@ -77,6 +77,8 @@ export const KeeperState = z.object({
   rev: z.int().optional(),
 });
 
+export type KeeperState = z.infer<typeof KeeperState>;
+
 /** Строка «готов»: часть машины пишет её одной строкой JSON в свой stdout, когда готова работать; до неё часть — «запущена». */
 export const Ready = z.object({ type: z.literal("ready"), part: MachinePart, build: z.int(), pid: z.int() });
 export type Ready = z.infer<typeof Ready>;

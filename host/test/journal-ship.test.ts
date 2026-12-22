@@ -1,6 +1,6 @@
 // Эталоны отправки журнала машины в историю флота (ClickHouse): пачками с места остановки, место сдвигается только после ответа службы.
 // Источник — дизайн «Аккаунты и модели»: слово пользователя 15 нояб. — «вся история и весь лог должен быть в ClickHouse», «observability first».
-import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TALK_FILE, type Frame, type LogLine } from "@sb/protocol";
@@ -110,6 +110,26 @@ describe("журнал машины → история флота", () => {
     expect((writes(second)[0]!.lines as string[]).length).toBeGreaterThan((hung.lines as string[]).length);
     await caughtUp(second, ch.rows);
     expect([...ch.rows.values()].sort()).toEqual(onDisk(second).sort());
+  });
+
+  // чьё: замер 22 дек. по журналам коробок — разговор пишется, пока идёт запрос, и строки посредника ждали истории до 32 с
+  it("разговор дописывается на каждом запросе — строки остальных файлов уходят в том же круге, а не когда он кончится", async () => {
+    const st = await start();
+    const ch = history(), dir = join(st.home, "journal"), day = new Date(st.clock.now()).toISOString().slice(0, 10);
+    const talk = join(dir, `talk-${day}.jsonl`);
+    const record = () => appendFileSync(talk, `${JSON.stringify({ talk: "t", seq: 1, at: 1, session: "site@laptop", kind: "end", stop: "done" })}\n`);
+    record();
+    writeFileSync(join(dir, `proxy-${day}.jsonl`), `${JSON.stringify({ t: 1, msg: "call" })}\n`);
+    st.services.handlers["log.write"] = (f) => {
+      if (writes(st).length < 20) record();
+      return ch.take(f);
+    };
+    await tickShip(st, SHIP_MS);
+    await caughtUp(st, ch.rows);
+    const files = writes(st).map((f) => String(f.file).split("-")[0]!), first = files.indexOf("proxy");
+    // круг — по пачке от файла: до посредника каждый файл успевает уйти один раз, разговор — первым
+    expect(files.slice(0, first + 1)).toEqual([...new Set(files.slice(0, first + 1))]);
+    expect(files[0]).toBe("talk");
   });
 
   // дизайн: пачка — целые строки файла не больше предела; пока есть что слать, пачки идут подряд, место — в записи модуля

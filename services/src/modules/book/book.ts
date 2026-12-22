@@ -2,14 +2,14 @@
 // к базам называет определение мастерской; книга читает его у мастерской в момент прохода и копии не держит. Своё у книги — текст
 // запроса каждого числа (файл в папке определения, прочитан при применении) и последний снимок.
 // Проход — по расписанию числа, без модели: запрос к базе по HTTP только на чтение и с пределом времени — настройками самого ClickHouse,
-// либо команда на машине тем же запросом, каким идёт проверка правила фабрики. Мера не ответила или сказала «рано» — снимок прежний,
+// либо команда на машине той же командой, что проверка тикета. Мера не ответила или сказала «рано» — снимок прежний,
 // со своим временем, рядом — когда спрашивали и почему: старое число свежим не выдаётся.
 // Число перешло из цели вне цели — пост по ключу числа на его доску: один тикет на уход. Пока число вне цели, тикет не трогается:
 // значение сейчас — в снимке. Число в цели — открытые тикеты со ссылкой на него закрываются «сделано» с фактом «число в цели».
 // Число — условие побудки роли, которая назвала его в своих будильниках: на том же переходе роль будят, в сводке — название, значение,
 // цель и ответ меры; пока число вне цели, проход кладёт роли строку к её следующей побудке и сам не будит. Отдельного вида «условие» нет.
 // С досками книга говорит входом мастерской; мастерская о книге не знает. Каждый проход — строка истории флота.
-import { BOOK, bookGet, CHECK_EARLY, checkRun, errFields, inGoal, measureOutcome, newId, numberLink, Refusal, roleSessions, termMs, type BookConnection, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
+import { BOOK, bookGet, CHECK_EARLY, checkRun, errFields, inGoal, checkOutcome, newId, numberLink, Refusal, roleSessions, termMs, type BookConnection, type BookNumber, type NumberDef, type WorkshopDef } from "@sb/protocol";
 import { accessOf, clickhouse, fleetBase } from "../../clickhouse.ts";
 import { type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { ask } from "../../machine.ts";
@@ -19,7 +19,7 @@ import { line as historyLine } from "../analytics/contract.ts";
 import { list as timers, drop, on, set } from "../clock/contract.ts";
 import { file } from "../github/contract.ts";
 import { password } from "../keys/contract.ts";
-import { byLink, definition, leads, lined, MEASURES, numberSaid, onApply, paused, post, settle } from "../workshop/contract.ts";
+import { byLink, definition, lined, MEASURES, numberSaid, onApply, paused, post, settle } from "../workshop/contract.ts";
 
 const NAME = "book";
 /** Вид правила часов: срок меры числа. */
@@ -38,6 +38,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS numbers (name TEXT PRIMARY KEY, query TEXT, value REAL, at INTEGER, out INTEGER, asked INTEGER, why TEXT)",
   // цель числа при последнем снимке: сменили её в определении — строка в открытые тикеты числа
   "CREATE TABLE IF NOT EXISTS goals (name TEXT PRIMARY KEY, goal TEXT NOT NULL)",
+  // «было» открытого тикета со ссылкой на число: значение, когда ссылка легла; числа тогда ещё не мерили — NULL
+  "CREATE TABLE IF NOT EXISTS befores (name TEXT NOT NULL, ticket TEXT NOT NULL, value REAL, PRIMARY KEY (name, ticket))",
 ];
 const db = (env: Env, fleet: string, project: string) => records(env, fleet, NAME, SCHEMA, project);
 type Stored = { name: string; query: string | null; value: number | null; at: number | null; out: number | null; asked: number | null; why: string | null };
@@ -85,15 +87,15 @@ async function query(env: Env, w: Outside, fleet: string, def: WorkshopDef, x: N
   return valueOf(first, JSON.stringify({ columns: got.meta?.map((m) => m.name), rows: got.data }));
 }
 
-/** Мера-команда: на её машине, тем же запросом и с тем же пределом, что проверка правила фабрики. Код 0 — первое слово первой
+/** Мера-команда: на её машине, той же командой и с тем же пределом, что проверка тикета. Код 0 — первое слово первой
  *  строки вывода — значение; код «рано» — «рано»; иначе мера не ответила. */
 async function run(w: Outside, fleet: string, x: NumberDef): Promise<Measured> {
   const cmd = x.check!;
-  const r = await ask(w, fleet, newId("t"), BOOK, { type: "shell.run", ...checkRun(cmd, cmd.at, cmd.cwd) });
+  const r = await ask(w, fleet, newId("t"), BOOK, { type: "shell.run", ...checkRun(cmd) });
   if (!r.ok) return { failed: true, why: r.why };
   const got = r.result as { state: string; code?: number; out?: string };
-  const o = measureOutcome(cmd, got);
-  if (o.word !== "pass") return got.code === CHECK_EARLY ? { early: true, why: `${EARLY}: код ${CHECK_EARLY}` } : { failed: true, why: o.text };
+  const o = checkOutcome(cmd, got);
+  if (o.word !== "pass") return o.word === "early" ? { early: true, why: `${EARLY}: код ${CHECK_EARLY}` } : { failed: true, why: o.text };
   const out = (got.out ?? "").trim();
   return valueOf(out.split("\n")[0]!.trim().split(/\s+/)[0], out);
 }
@@ -105,8 +107,6 @@ const shown = (v: number) => String(Number(v.toPrecision(6)));
 // повторит переход
 on(PASS, async (env, fleet, input, w) => {
   const { project, number: name } = input as { project: string; number: string };
-  // проект вернулся на фабрику: мастерская его не ведёт — проход тихий, без меры, тикета и побудки
-  if (!(await leads(w, fleet, project))) return w.log.warn("проход числа пропущен: проект ведёт не мастерская", { module: NAME, fleet, project, number: name });
   // мастерская на паузе: меры не идут; число спросят со следующего срока после снятия
   if (await paused(env, fleet, project)) return;
   let a: Awaited<ReturnType<typeof definition>>;
@@ -143,12 +143,18 @@ on(PASS, async (env, fleet, input, w) => {
     // цель сменили в определении: строка в открытые тикеты числа. Этот проход их не закрывает — закрывает число, а не правка цели
     const goal = (await d.first<{ goal: string }>("SELECT goal FROM goals WHERE name = ?", name))?.goal, moved = goal !== undefined && goal !== x.goal;
     if (moved) await lined(env, w, fleet, project, BOOK, { link, line: `цель сменена: ${goal} → ${x.goal}` });
+    // «было» тикета — снимок, при котором легла ссылка: между проходами он один, и первый проход после неё его ещё видит; у тикета, который
+    // книга завела сейчас, — нынешнее значение
+    const tied = (await byLink(env, w, fleet, project, link)).filter((t) => t.links.includes(link)).map((t) => t.id);
+    if (tied.length) await d.batch(tied.map((id): Op => ["INSERT INTO befores (name, ticket, value) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", name, id, id === ticket ? got.value : was?.value ?? null]));
+    const before = new Map((await d.all<{ ticket: string; value: number }>("SELECT ticket, value FROM befores WHERE name = ? AND value IS NOT NULL", name)).map((b) => [b.ticket, `${shown(b.value)} → `]));
     // тикет с несколькими числами закрыт, когда в цели все: число вне цели и число без снимка его держат
     const held = (await d.all<{ name: string }>("SELECT name FROM numbers WHERE name <> ? AND (out = 1 OR value IS NULL)", name)).map((n) => numberLink(n.name));
-    const closed = out || moved ? [] : await settle(env, w, fleet, project, BOOK, { link, line: `число в цели: ${words}`, fact: `число в цели: ${x.title} — ${words}`, source: NAME, held });
+    const closed = out || moved ? [] : await settle(env, w, fleet, project, BOOK, { link, line: (id) => `число в цели: ${before.get(id) ?? ""}${words}`, fact: (id) => `число в цели: ${x.title} — ${before.get(id) ?? ""}${words}`, source: NAME, held });
     await d.batch([
       ["INSERT INTO numbers (name, value, at, out) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (name) DO UPDATE SET value = ?2, at = ?3, out = ?4, asked = NULL, why = NULL", name, got.value, w.now, out ? 1 : 0],
       ["INSERT INTO goals (name, goal) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET goal = ?2", name, x.goal],
+      ["DELETE FROM befores WHERE name = ? AND ticket NOT IN (SELECT value FROM json_each(?))", name, JSON.stringify(tied.filter((id) => !closed.includes(id)))],
     ]);
     await history("snapshot", words, { value: got.value, out, ...(ticket ? { ticket } : {}), ...(closed.length ? { closed } : {}), ...(woken.length ? { woken } : {}) });
   }
@@ -175,6 +181,7 @@ onApply(async (ctx, project, def, from) => {
   await db(ctx.env, ctx.fleet, project).batch([
     ["DELETE FROM numbers WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
     ["DELETE FROM goals WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
+    ["DELETE FROM befores WHERE name NOT IN (SELECT value FROM json_each(?))", JSON.stringify(names)],
     ...names.map((n): Op => ["INSERT INTO numbers (name, query) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET query = ?2", n, texts.get(n) ?? null]),
   ]);
   // сроки чисел: новое и число с другим расписанием ставится, снятое убирается; число с прежним расписанием идёт как шло

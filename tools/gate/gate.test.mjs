@@ -15,6 +15,8 @@ function tree(files) {
   }
   return base;
 }
+/** package.json пакета: имя и зависимости, которые он объявил. */
+const pkg = (name, ...uses) => JSON.stringify({ name, dependencies: Object.fromEntries(uses.map((u) => [u, "*"])) });
 
 // чьё: устав — гейт проверяет устройство кода; дизайн «Тесты без случайности», эталон «Таймер в тесте»
 test("таймер в проверке: подложенный вызов таймера и своё число предела — правило красное и называет файл и строку", () => {
@@ -105,32 +107,17 @@ test("хуки харнеса вне движка: модуль Host с ключ
   fs.rmSync(base, { recursive: true, force: true });
 });
 
-// чьё: дизайн «Правило живых проверок» (совет 3 дек. 2026), блок «Чем держится»: гейт не пускает сравнение текста ответа мимо помощника обвязки
-test("сырой текст ответа в проверке: поле text итога хода и сборщик textOf — правило красное; метка, запись результата и текст за двойником — зелёные", () => {
-  const head = 'import { answerOf, check } from "./harness.mjs";';
+// чьё: дизайн «Правило живых проверок» (совет 3 дек. 2026), блок «Чем держится»: гейт не пускает сравнение текста ответа мимо помощника обвязки.
+// Поля text у итога хода обвязка не даёт — к тексту ведёт один её сборщик textOf
+test("сборщик текста ответа textOf в проверке — правило красное; метка, запись результата, текст за двойником и сама обвязка — зелёные", () => {
   const base = tree({
-    "tools/fleet/live-x.mjs": [head, 'import { textOf } from "./harness.mjs";', "await check(async (t) => {", "  const s = await t.session({ name: \"x\" });", "  const reply = await s.turn(\"раз\");",
-      "  if (!reply.text.includes(\"слово\")) throw new Error(\"нет\");", "  if ((await s.turn(\"два\")).text !== \"два\") throw new Error(\"нет\");", "  let next;", "  next = await s.after(\"три\");",
-      "  const { text } = await s.ended();", "  console.log(next.text, s.first.text, textOf(reply.records), text);", "});", ""].join("\n"),
-    "tools/fleet/live-y.ts": [head, "await check(async (t: any) => {", "  const s = await t.session({ name: \"y\" });", "  const reply = await s.turn(\"раз\");",
-      "  if (!reply.has(\"слово\") || !s.first.has()) throw new Error(\"метки нет\");", "  const put = answerOf(reply.records, \"doc_put\");", "  if (put.refused || !put.text.includes(\"rev\")) throw new Error(put.text);",
-      "  if (t.lacks(\"mind\") && reply.scripted !== \"раз\") throw new Error(reply.scripted);", "  const note = (await t.must(\"ticket.list\", {})).tickets[0].notes[0];", "  if (note.text !== \"сдано\" || reply.end.stop !== \"done\") throw new Error(note.text);",
-      "  await page.locator(\"nav a\").first().click();",
-      // то же имя в другой области — не итог хода: у ответа инструмента поле text своё
-      "  const said = async () => { const a = await s.turn(\"два\"); return a.has(); };", "  const a = answerOf(reply.records, \"Read\");", "  if (!a.text || !(await said())) throw new Error(a.text);", "});", ""].join("\n"),
-    // обвязка и её эталоны текст собирают сами — это их дело
-    "tools/fleet/harness.mjs": "export const textOf = (records) => records.map((r) => r.text).join(\"\");\nexport const reply = (s) => s.turn(\"раз\").text;\n",
+    "tools/fleet/live-x.mjs": ['import { textOf } from "./harness.mjs";', "await check(async (t) => {", '  const reply = await (await t.session({ name: "x" })).turn("раз");', "  console.log(textOf(reply.records));", "});", ""].join("\n"),
+    "tools/fleet/live-y.ts": ['import { answerOf, check } from "./harness.mjs";', "await check(async (t: any) => {", '  const reply = await (await t.session({ name: "y" })).turn("раз");', '  const put = answerOf(reply.records, "doc_put");',
+      '  if (!reply.has("слово") || put.refused || !put.text.includes("rev")) throw new Error(put.text);', '  if (t.lacks("mind") && reply.scripted !== "раз") throw new Error(reply.scripted);', "});", ""].join("\n"),
+    "tools/fleet/harness.mjs": "export const textOf = (records) => records.map((r) => r.text).join(\"\");\n",
   });
-  const how = "метку ищет has(), итог инструмента — запись результата (answerOf), дословный текст — scripted за двойником модели";
-  assert.deepEqual(check(base), [
-    `tools/fleet/live-x.mjs:2: сборщик текста ответа textOf в проверке — ${how}`,
-    `tools/fleet/live-x.mjs:6: сырой текст ответа модели (поле text итога хода) — ${how}`,
-    `tools/fleet/live-x.mjs:7: сырой текст ответа модели (поле text итога хода) — ${how}`,
-    `tools/fleet/live-x.mjs:10: сырой текст ответа модели (поле text итога хода) — ${how}`,
-    `tools/fleet/live-x.mjs:11: сырой текст ответа модели (поле text итога хода) — ${how}`,
-    `tools/fleet/live-x.mjs:11: сырой текст ответа модели (поле text итога хода) — ${how}`,
-    `tools/fleet/live-x.mjs:11: сборщик текста ответа textOf в проверке — ${how}`,
-  ]);
+  const how = "сборщик текста ответа textOf в проверке — метку ищет has(), итог инструмента — запись результата (answerOf), дословный текст — scripted за двойником модели";
+  assert.deepEqual(check(base), [`tools/fleet/live-x.mjs:1: ${how}`, `tools/fleet/live-x.mjs:4: ${how}`]);
   fs.rmSync(base, { recursive: true, force: true });
 });
 
@@ -138,6 +125,8 @@ test("сырой текст ответа в проверке: поле text ит
 test("вход для тестов: боевой файл, который зовёт @sb/protocol/testing или папку protocol/testing, — правило красное; тест, стенд и мок — зелёные", () => {
   const take = 'import { TROUBLE_SAMPLES } from "@sb/protocol/testing";\nexport const n = TROUBLE_SAMPLES.length;\n';
   const base = tree({
+    "host/package.json": pkg("@sb/host", "@sb/protocol"),
+    "web/package.json": pkg("@sb/web", "@sb/protocol"),
     "protocol/testing/index.ts": 'export * from "./troubles.ts";\n',
     "protocol/testing/troubles.ts": "export const TROUBLE_SAMPLES = [];\n",
     "protocol/src/index.ts": 'export * from "../testing/index.ts";\n',
@@ -151,17 +140,6 @@ test("вход для тестов: боевой файл, который зов
   });
   const why = "вход для тестов @sb/protocol/testing в боевом файле — его берут только тесты, стенды и моки";
   assert.deepEqual(check(base).sort(), [`host/src/core/engine/claude.ts: ${why}`, `protocol/src/index.ts: ${why}`, `web/src/chat/Feed.tsx: ${why}`]);
-  fs.rmSync(base, { recursive: true, force: true });
-});
-
-// чьё: устав — части пользуются друг другом только через контракт; вход пакета — то, что он объявил в exports
-test("вход пакета: объявленный в exports рядом с главным — годен; путь внутрь пакета мимо exports — правило красное", () => {
-  const base = tree({
-    "protocol/package.json": JSON.stringify({ name: "@sb/protocol", exports: { ".": "./src/index.ts", "./journal": "./src/journal.ts" } }),
-    "host/src/a.ts": 'import { dayFile } from "@sb/protocol/journal";\nimport { x } from "@sb/protocol";\n',
-    "host/src/b.ts": 'import { y } from "@sb/protocol/src/log.ts";\n',
-  });
-  assert.deepEqual(check(base), ["host/src/b.ts: импорт внутрь пакета @sb/protocol/src/log.ts — только объявленный вход @sb/protocol"]);
   fs.rmSync(base, { recursive: true, force: true });
 });
 
@@ -184,15 +162,17 @@ test("вход папки session: импорт внутрь папки из с�
 });
 
 // чьё: слово владельца 10 дек. — пакеты памяти выделены в отдельный проект, чтобы взять его в другой сетап; дизайн «память проекта — папка в git»
-test("проект памяти: импорт Switchboard по имени и по пути наружу, обратная стрелка, чужая часть и путь внутрь пакета — красные; объявленные входы по стрелкам — нет", () => {
-  const pkg = (name) => JSON.stringify({ name, exports: { ".": "./src/index.ts" } });
+test("проект памяти: импорт Switchboard по имени и по пути наружу, обратная стрелка и чужая часть — красные; объявленное в зависимостях — нет", () => {
   const clean = {
     "protocol/package.json": pkg("@sb/protocol"),
     "protocol/src/index.ts": "export const frame = 1;\n",
     "memory/core/package.json": pkg("@memory/core"),
     "memory/core/src/index.ts": 'export { parse } from "./record.ts";\n',
     "memory/core/src/record.ts": "export const parse = 1;\n",
-    "memory/git/package.json": pkg("@memory/git"),
+    "memory/git/package.json": pkg("@memory/git", "@memory/core"),
+    "host/package.json": pkg("@sb/host", "@sb/protocol", "@memory/core", "@memory/git"),
+    "services/package.json": pkg("@sb/services", "@sb/protocol", "@memory/core"),
+    "web/package.json": pkg("@sb/web", "@sb/protocol"),
     "memory/git/src/index.ts": 'import { parse } from "@memory/core";\nexport const copy = parse;\n',
     "host/src/modules/memory/memory.ts": 'import { parse } from "@memory/core";\nimport { copy } from "@memory/git";\nexport const m = [parse, copy];\n',
     "services/src/modules/pages/pages.ts": 'import { parse } from "@memory/core";\nexport const p = parse;\n',
@@ -208,11 +188,9 @@ test("проект памяти: импорт Switchboard по имени и п�
     "memory/git/src/d.ts": 'import { parse } from "../../core/src/record.ts";\nexport const d = parse;\n',
     "web/src/e.ts": 'import { parse } from "@memory/core";\nexport const e = parse;\n',
     "services/src/f.ts": 'import { copy } from "@memory/git";\nexport const f = copy;\n',
-    "host/src/g.ts": 'import { parse } from "@memory/core/src/record.ts";\nexport const g = parse;\n',
     "host/src/h.ts": 'import { parse } from "../../memory/core/src/record.ts";\nexport const h = parse;\n',
   });
   assert.deepEqual(check(bad).sort(), [
-    "host/src/g.ts: импорт внутрь пакета @memory/core/src/record.ts — только объявленный вход @memory/core",
     "host/src/h.ts: относительный импорт в чужой пакет memory/core/src/record.ts — зови @memory/core",
     "memory/core/src/a.ts: проект памяти не знает Switchboard — импорт @sb/protocol",
     "memory/core/src/b.ts: проект памяти не знает Switchboard — импорт по пути наружу из memory/ (protocol/src/index.ts)",

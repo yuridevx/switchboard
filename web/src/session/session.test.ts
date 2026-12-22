@@ -73,10 +73,10 @@ describe("лента: свои сообщения и отправители", ()
   });
   it("сообщение службы — строка с отправителем; файлы сообщения человека — именем, хэшем и размером; сказанное голосом помечено", () => {
     const v = feed(
-      peer(".factory", "Диск /var занят на 91%", T),
+      peer(".workshop", "Диск /var занят на 91%", T),
       say("Смотри", T, { files: [{ name: "отчёт.pdf", hash: "ab".repeat(32), size: 2048 }], voice: { heard: "первая фраза" } }),
     );
-    expect(v.rows[0]).toMatchObject({ k: "in", via: "service", from: ".factory", text: "Диск /var занят на 91%" });
+    expect(v.rows[0]).toMatchObject({ k: "in", via: "service", from: ".workshop", text: "Диск /var занят на 91%" });
     expect(v.rows[1]).toMatchObject({ k: "me", text: "Смотри", files: [{ name: "отчёт.pdf", size: 2048 }], voice: { heard: "первая фраза" } });
   });
   it("своё сообщение получает номер сессии; событие машины с этим номером не даёт повтора", () => {
