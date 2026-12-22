@@ -94,6 +94,25 @@ export function workshopHandlers(c: MockCtx): H {
     }),
     t(63, "problems", "Карточки боссов: перевод на новые таблицы", "taken", 1080, 1000, { by: `move-owner${M}`, holder: `fight-owner${M}`, links: [`${WORKSHOP_PROJECT}-w62`], root: `${WORKSHOP_PROJECT}-w62`, behind: 1 }),
     t(64, "problems", "Прогон десяти боссов на новых карточках", "taken", 1070, 980, { by: `move-owner${M}`, holder: `boss-run${M}`, links: [`${WORKSHOP_PROJECT}-w63`], root: `${WORKSHOP_PROJECT}-w62` }),
+    // поручения: у держателя, на приёмке у поручившей, на доске человека. Поля поручения стоят только здесь
+    t(65, "problems", "Проверь правку двери: бот не стоит после смерти героя", "taken", 64, 9, {
+      by: `move-owner${M}`, asker: `move-owner${M}`, holder: `coder-2${M}`, passes: 3,
+      gist: "Правка двери готова второй раз: первая не держала Валы поместья.", ready: "на 10 смертях у двери ни одной остановки дольше минуты",
+      lines: [
+        { at: at(64), by: `move-owner${M}`, text: "поручил coder-2", sys: true },
+        { at: at(41), by: `coder-2${M}`, text: "вернул — не держит: 2 остановки из 10, обе на Валах поместья", sys: true },
+        { at: at(9), by: `move-owner${M}`, text: "передал coder-2 — дверь на Валах закрыта так же, проверь снова", sys: true },
+      ],
+    }),
+    t(66, "perf", "Снять запись боя с псом для разбора", "taken", 38, 6, {
+      by: `crowd-owner${M}`, asker: `crowd-owner${M}`, holder: `crowd-owner${M}`, passes: 2,
+      gist: "Нужна запись одного боя целиком: разбираю, почему бой дольше четырёх минут.", ready: "запись открывается, бой виден от входа до конца",
+      lines: [{ at: at(38), by: `crowd-owner${M}`, text: "поручил coder", sys: true }, { at: at(6), by: `coder${M}`, text: "вернул — запись снята, 4 мин 12 с, бой целиком", sys: true }],
+    }),
+    t(67, "human", "Собрать варианты цели добора для владельца", "taken", 30, 12, {
+      by: `move-owner${M}`, asker: `move-owner${M}`, holder: `coder${M}`, passes: 1, gist: "Три варианта с числами: оставить, снять, цель +2 уровня.", ready: "по каждому варианту — время акта и смерти",
+      lines: [{ at: at(30), by: `move-owner${M}`, text: "поручил coder", sys: true }],
+    }),
     t(49, "problems", "Кувырок в стену у Лахланна", "closed", 410, 160, {
       by: `judge-boss${M}`, outcome: "done", fact: "число: попаданий при кувырке 38 → 9 из 44", gist: "Кувырок «вдоль навстречу» ведёт в стену арены.", ready: "попаданий при кувырке — вдвое меньше",
       lines: [
@@ -120,7 +139,7 @@ export function workshopHandlers(c: MockCtx): H {
     boards: {
       problems: { title: "Проблемы", about: "Что болит: симптом, где, сколько раз", owner: "move-owner" },
       perf: { title: "Перформанс", about: "Числа книги, ушедшие от цели", owner: "crowd-owner" },
-      human: { title: "Ждёт вас", about: "Вопросы и решения человеку", owner: HUMAN },
+      human: { title: "Вопросы владельцу", about: "Вопросы и решения человеку", owner: HUMAN },
     },
     persist: "persist.md",
     numbers: {
@@ -169,7 +188,7 @@ export function workshopHandlers(c: MockCtx): H {
       return { project: WORKSHOP_PROJECT, workers: [
         worker("move-owner", "move-owner", "idle", "жду проверок запроса #612 по двери арены", 46),
         worker("crowd-owner", "crowd-owner", "busy", "сверяю стаи Деревни Огама по сборкам до и после правки цели", 9),
-        worker("coder", "coder", "idle", "тикетов нет", 140),
+        worker("coder", "coder", "idle", "собираю варианты цели добора", 12),
         worker("coder", "coder-2", "busy", "чиню линию огня через двери арены", 20),
         { role: "build", tickets: [] },
       ] };

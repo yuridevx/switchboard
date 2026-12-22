@@ -6,7 +6,7 @@
 // Экран только показывает: кнопок и форм здесь нет — тикеты и определение меняют сессии своими инструментами. Порядок тикетов
 // (срочные впереди, потом старшие) отдают службы; экран лишь раскладывает их по стопкам и ставит доску человека первой.
 // Определение мастерской ещё не применено — обычное состояние проекта, а не сбой чтения: под шапкой строка состояния, без «Повторить».
-import { bookGet, boardGet, CallError, goalUnit, HUMAN, kindOf, linkOf, panelGet, peopleList, pileOf, sessionName, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
+import { bookGet, boardGet, CallError, forHuman, goalUnit, HUMAN, kindOf, linkOf, panelGet, peopleList, pileOf, sessionName, termMs, workshopGet, workshopPause, type WsPile, type BookConnection, type BookNumber, type OutputOf, type PanelRow, type Project, type WorkshopDef, type WsBoard, type WsOutcome, type WsRow } from "@sb/protocol";
 import { Select, Switch, Text, Tooltip } from "@mantine/core";
 import { Fragment, useEffect } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -32,6 +32,11 @@ const callName = (call: string) => (call.includes("@") ? sessionName(call) : cal
 /** Держатель: сессия — ссылкой на её разговор, человек — словом. */
 const Holder = ({ who }: { who: string }) => (kindOf(who) === "session" ? <Link className="linkish mono" to={`/work/${who}`} data-holder>{callName(who)}</Link> : <span className="mono" data-holder>{who}</span>);
 
+/** В чьих руках тикет: у поручения — от кого к кому, на приёмке у поручившей — «принимает»; у обычного — держатель. */
+const hands = (t: WsRow) => (!t.asker ? callName(t.holder!) : t.asker === t.holder ? `принимает ${callName(t.asker)}` : `${callName(t.asker)} → ${callName(t.holder!)}`);
+/** Передач больше двух — видно, что дело ходит туда и обратно. */
+const Passes = ({ t }: { t: WsRow }) => ((t.passes ?? 0) > 2 ? <span className="chip" data-passes>передач {t.passes}</span> : null);
+
 /** Стопка открытого тикета — одно правило доске и панели: есть открытое ожидание — «ждёт», взят он или нет; иначе взят — «в работе»;
  *  иначе — «можно брать»: правило — pileOf договора. Ожидания считают службы при чтении; своей картины ожиданий у страницы нет. */
 type Pile = WsPile;
@@ -54,7 +59,8 @@ function Tile({ t, project, human, titles }: { t: WsRow; project: string; human:
   return (
     <Link className={`ftile ${human ? "human" : pile}`} to={ticketPath(project, t.id)} title={t.id} data-ticket={t.id} data-state={t.state} data-pile={pile}>
       <span className="ftile-h"><span className={`lamp ${pile === "ready" ? "stopped" : pile === "work" ? "busy" : "waiting"}`} role="img" aria-label={PILES.find(([p]) => p === pile)![1]} /><span className="clamp2">{t.title}</span></span>
-      {t.holder && <span className="fnote mono" data-holder>{callName(t.holder)}</span>}
+      {t.holder && <span className="fnote mono" data-holder>{hands(t)}</span>}
+      <Passes t={t} />
       {t.urgent && <span className="chip warn" data-urgent>срочно</span>}
       {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
       <Marks t={t} />
@@ -78,8 +84,9 @@ function Board({ b, def, project, titles }: { b: WsBoard; def?: WorkshopDef; pro
         <span className="grow" />
         {ended.length > 0 && <span className="fnote" data-closed>закрыто: {ended.map((o) => `${OUTCOME[o]} ${b.closed[o]}`).join(" · ")}</span>}
       </header>
-      {piles.filter((p) => p.tickets.length).map((p) => (
-        <div key={p.pile} className="wtiles" role="group" aria-label={p.word} data-pile={p.pile}>{p.tickets.map((t) => <Tile key={t.id} t={t} project={project} human={human} titles={titles} />)}</div>
+      {/* на доске человека первым стоит то, что ждёт его; дела держателей — ниже */}
+      {[true, false].flatMap((you) => piles.map((p) => ({ ...p, you, tickets: p.tickets.filter((t) => forHuman(b, t) === you) }))).filter((p) => p.tickets.length).map((p) => (
+        <div key={`${p.you}${p.pile}`} className="wtiles" role="group" aria-label={p.word} data-pile={p.pile}>{p.tickets.map((t) => <Tile key={t.id} t={t} project={project} human={p.you} titles={titles} />)}</div>
       ))}
     </section>
   );
@@ -102,6 +109,7 @@ function Panel({ workers, def, project }: { workers: PanelRow[]; def?: WorkshopD
             {w.tickets.map((t) => (
               <Fragment key={t.id}>
                 <Link className="chip mono" to={ticketPath(project, t.id)} title={t.title} data-ticket={t.id}>{t.id}</Link>
+                {t.asker && <span className="fnote" data-asker>{t.asker === t.holder ? "принимает" : `от ${callName(t.asker)}`}</span>}
                 {pileOf(t) === "wait" && <span className="fnote" data-waits>{waitWord(t)}</span>}
               </Fragment>
             ))}
@@ -132,7 +140,7 @@ const waitKind = (t: WsRow) => {
  *  проекта и стены: числа вне цели с их тикетами — в какой стопке, чего ждёт, кто ведёт и что он сейчас делает. Ниже — правки
  *  (сколько держат, сколько ждут меру), стопки по всем доскам ролей и чем кончились закрытые. */
 function Overview({ boards, workers, numbers, now, def, project }: { boards: WsBoard[]; workers: PanelRow[]; numbers: BookNumber[]; now: number; def?: WorkshopDef; project: string }) {
-  const mine = boards.filter((b) => b.owner === HUMAN).flatMap((b) => b.tickets), work = boards.filter((b) => b.owner !== HUMAN).flatMap((b) => b.tickets);
+  const mine = boards.flatMap((b) => b.tickets.filter((t) => forHuman(b, t))), work = boards.flatMap((b) => b.tickets.filter((t) => !forHuman(b, t)));
   const byId = new Map(work.map((t) => [t.id, t])), titles = titlesOf(boards);
   const saying = new Map(workers.filter((w) => w.callsign && w.now).map((w) => [w.callsign!, w.now!]));
   const main = numbers.find((n) => n.main);
@@ -148,7 +156,7 @@ function Overview({ boards, workers, numbers, now, def, project }: { boards: WsB
   const ended = OUTCOMES.map((o) => [o, boards.reduce((s, b) => s + (b.closed[o] ?? 0), 0)] as const).filter(([, n]) => n);
   const says = (t: WsRow) => {
     const said = t.holder ? saying.get(t.holder) : undefined;
-    return <span className="fnote" data-says>{t.holder ? <><span className="mono">{callName(t.holder)}</span>{said ? `: ${said.text} · ${ago(said.at)}` : ""}</> : "никто не взял"}</span>;
+    return <span className="fnote" data-says>{t.holder ? <><span className="mono">{hands(t)}</span>{said ? `: ${said.text} · ${ago(said.at)}` : ""}</> : "никто не взял"}</span>;
   };
   const wall = (n: BookNumber, bare = false) => {
     const t = byId.get(n.ticket!), pile = t ? pileOf(t) : undefined;
@@ -375,7 +383,8 @@ export function WorkshopTicket() {
         <div className="wstate">
           <span className={`lamp ${t.state === "taken" ? "busy" : t.outcome === "done" ? "idle" : "stopped"}`} role="img" aria-label={t.state === "free" ? "свободен" : t.state === "taken" ? "взят" : "закрыт"} />
           {t.state === "free" && <span>свободен · {ago(t.moved)}</span>}
-          {t.state === "taken" && <span>взял {t.holder && <Holder who={t.holder} />} · {ago(t.moved)}</span>}
+          {t.state === "taken" && t.holder && <span>{!t.asker ? <>взял <Holder who={t.holder} /></> : t.asker === t.holder ? <>принимает <Holder who={t.asker} /></> : <>поручил <Holder who={t.asker} /> → <Holder who={t.holder} /></>} · {ago(t.moved)}</span>}
+          <Passes t={t} />
           {t.state === "closed" && <span data-outcome={t.outcome}>закрыт: <b>{t.outcome ? OUTCOME[t.outcome] : ""}</b>{t.fact ? ` — ${t.fact}` : ""}</span>}
           <span className="chip">{def?.boards[t.board]?.title ?? t.board}</span>
           {t.urgent && <span className="chip warn">срочно</span>}
@@ -384,7 +393,7 @@ export function WorkshopTicket() {
           {t.root && <span data-root>ждёт <Link className="linkish mono" to={ticketPath(project, t.root)}>{t.root}</Link></span>}
         </div>
         {t.pieces && <p className="wpieces" data-pieces>куски: {[...OUTCOMES.map((o) => [t.pieces![o], OUTCOME[o]] as const), ...PILES.map(([pile, word]) => [t.pieces![pile], word] as const)].filter(([n]) => n).map(([n, word]) => `${n} ${word}`).join(" · ")}{t.pieces.round?.length ? ` · на круге: ${t.pieces.round.join(", ")}` : ""}</p>}
-        {t.term && (def?.boards[t.board]?.owner === HUMAN
+        {t.term && (forHuman({ owner: def?.boards[t.board]?.owner ?? "" }, t)
           ? <section><h3>Идём так</h3><p data-term>{t.term.or} · возразить до {resetWord(t.term.at)}</p></section>
           : <section><h3>Срок</h3><p data-term>до {resetWord(t.term.at)}: {t.term.or}</p></section>)}
         {t.gist && <section><h3>Суть</h3><p>{t.gist}</p></section>}

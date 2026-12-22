@@ -1,6 +1,6 @@
 // «Работа»: что стоит в списке проекта и в каком порядке. Сверху — закреплённые, под ними то, что зовёт или идёт, вместе с головами своих веток;
 // ниже складки: «Держат тикет» и «Свободны» — папками по словам позывного. Чистые правила: экран только рисует готовое.
-import { HUMAN, type SessionRow, type Space, spacesOf, standsNow, works, type WsBoard, type WsRow } from "@sb/protocol";
+import { forHuman, type SessionRow, type Space, spacesOf, standsNow, works, type WsBoard, type WsRow } from "@sb/protocol";
 import { groupOf, phaseOf, type Picture } from "../store/fleet.ts";
 import { heldBy, parentOf, treeOf, type TreeRow } from "./work.ts";
 
@@ -8,7 +8,7 @@ import { heldBy, parentOf, treeOf, type TreeRow } from "./work.ts";
 export type Hands = { stuck: WsRow[]; holds: WsRow[] };
 export function handsOf(boards: WsBoard[], sessions: Record<string, SessionRow>): Map<string, Hands> {
   const out = new Map<string, Hands>();
-  for (const t of boards.filter((b) => b.owner !== HUMAN).flatMap((b) => b.tickets)) {
+  for (const t of boards.flatMap((b) => b.tickets.filter((t) => !forHuman(b, t)))) {
     if (!t.holder) continue;
     const mine = out.get(t.holder) ?? { stuck: [], holds: [] };
     mine[standsNow(t, sessions[t.holder]) === undefined ? "holds" : "stuck"].push(t);

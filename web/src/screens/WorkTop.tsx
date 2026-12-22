@@ -1,5 +1,5 @@
 // «Работа»: верх проекта — счёт, карта сессий, вопросы человеку с доски мастерской — и слова строки о деле: чем занята, на чём стоит.
-import { boardGet, CallError, HUMAN, linkOf, type OutputOf, type Project, type SessionRow, type WsBoard, type WsRow } from "@sb/protocol";
+import { boardGet, CallError, forHuman, linkOf, type OutputOf, type Project, type SessionRow, type WsBoard, type WsRow } from "@sb/protocol";
 import { useQueries } from "@tanstack/react-query";
 import { memo, useMemo } from "react";
 import { Link } from "react-router";
@@ -21,7 +21,7 @@ export function useBoards(projects: Project[] | undefined, sessions: Record<stri
   const hands = useMemo(() => handsOf([...boards.values()].flat(), sessions), [boards, sessions]);
   return { boards, hands, ready: !!projects && got.every((x) => !x.isPending) };
 }
-export const humanOf = (boards: WsBoard[] = []): WsRow[] => boards.filter((b) => b.owner === HUMAN).flatMap((b) => b.tickets);
+export const humanOf = (boards: WsBoard[] = []): WsRow[] => boards.flatMap((b) => b.tickets.filter((t) => forHuman(b, t)));
 const ticketPath = (project: string, id: string) => `/workshop/${project}/t/${id}`;
 
 /** Чего ждёт тикет — коротко, для строки списка. */
