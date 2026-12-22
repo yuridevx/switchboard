@@ -15,7 +15,6 @@
 .psum [data-cell=stuck] { background: var(--st-waiting-weak); box-shadow: inset 0 0 0 2px var(--st-waiting); }
 .psum [data-cell=new] { background: var(--st-busy-weak); box-shadow: inset 0 0 0 1.5px var(--st-busy); }
 .pmap { display: flex; flex-wrap: wrap; gap: 3px; }
-.pmap button { cursor: pointer; }
 .pmap button:hover, .pmap button[aria-current] { outline: 1.5px solid var(--mantine-color-text); outline-offset: 1px; }
 .pask { display: flex; gap: 8px; align-items: baseline; font-size: 13px; color: inherit; text-decoration: none; padding: 6px 8px; border-radius: 7px; background: var(--st-waiting-weak); }
 .pask .lamp { box-shadow: none; width: 8px; height: 8px; margin-top: 0; }

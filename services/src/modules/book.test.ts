@@ -301,8 +301,9 @@ describe("книга метрик", () => {
     expect(((await s.ask("keys.list", {})).result as { keys: { name: string; project?: string }[] }).keys.find((k) => k.name === "other-db")).toMatchObject({ project: "hardphone" });
     expect(await bad({ ...DEF, connections: { journal: { ...DEF.connections.journal, key: "other-db" } } })).toBe("bad_workshop: connections.journal.key: ключ other-db — пароль базы проекта hardphone; проекту site он не дан");
     expect(await bad({ ...DEF, connections: { journal: { ...DEF.connections.journal, key: "none-db" } } })).toMatch(/^bad_workshop: connections\.journal\.key: ключа флота none-db вида clickhouse нет/);
-    // ни одно не применилось: книге читать нечего
-    expect(refused(await s.ask("book.get", { project: "site" }))).toBe("no_workshop");
+    // ни одно не применилось: действует встроенное, чисел в нём нет
+    expect((await s.ask("book.get", { project: "site" })).result).toMatchObject({ numbers: [], connections: [] });
+    expect(refused(await s.ask("workshop.get", { project: "site" }))).toBe("no_workshop");
     // число убрано из определения — уходит из книги вместе со сроком
     expect(await bad(DEF)).toBe("ok");
     expect(await bad({ ...DEF, numbers: {}, connections: {} })).toBe("ok");

@@ -1,5 +1,5 @@
 // Журнал флота: выкладки, входы, сбои частей.
-import { failWord, kindOf, ledgerAdd, ledgerRead, type LedgerEvent, MachinePart, machineOf, newId, Refusal, type Who } from "@sb/protocol";
+import { canReach, failWord, kindOf, ledgerAdd, ledgerRead, type LedgerEvent, MachinePart, machineOf, newId, Refusal, type Who } from "@sb/protocol";
 import { type Env, type Module, type Outside, handle } from "../../env.ts";
 import { records } from "../../records.ts";
 
@@ -40,7 +40,7 @@ function event(s: Stored): LedgerEvent {
   };
 }
 
-const visible = (who: Who) => (s: Stored) => who.admin || !s.machine || who.machines.includes(s.machine);
+const visible = (who: Who) => (s: Stored) => !s.machine || canReach(who, s.machine);
 
 export const ledger: Module = {
   name: NAME,

@@ -527,8 +527,8 @@ describe("голос", () => {
     it("сессия пишет фразу — она и время записи стоят в её строке; чужую фразу не пишет никто; длинная проходит с замечанием", async () => {
       st = await stand({ modules: [chat()] });
       const { s } = await st.open("site");
-      expect(await st.request("session.now", { to: CS, text: TEXT }, "docs@server")).toMatchObject({ ok: false, error: "not_owner" });
-      expect(await st.request("session.now", { to: CS, text: TEXT }, PULT)).toMatchObject({ ok: false, error: "not_owner" });
+      expect(await st.request("session.now", { to: CS, text: TEXT }, "docs@server")).toMatchObject({ ok: false, error: "not_self" });
+      expect(await st.request("session.now", { to: CS, text: TEXT }, PULT)).toMatchObject({ ok: false, error: "not_self" });
       expect(s.row().now).toBeUndefined();
       const at = st.clock.now();
       expect(await st.request("session.now", { to: CS, text: TEXT }, CS)).toEqual(expect.objectContaining({ ok: true, result: { at } }));

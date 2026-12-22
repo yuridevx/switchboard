@@ -865,6 +865,7 @@ export class Kernel {
       // прошлое вёл другой харнес либо в памяти его нет: запуск даст вид с начала — разговор называет отметка «открыт»
       ...(o.opened?.way === "history" ? { view: { after: 0 } } : {}), ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}) };
     const s = new Session(this, rec);
+    s.moving = !!o.talk;
     // открыта своей памятью харнеса: кэш провайдера тот же, что у прошлого разговора — копии называет её источник, перенос продолжает свой
     const pastTalk = o.opened && o.opened.way !== "history" ? (o.opened.from ?? o.talk?.id) : undefined;
     const pastUpto = o.opened?.at?.() ?? o.opened?.upto;
@@ -990,7 +991,7 @@ export class Kernel {
     this.sessions.delete(s.callsign);
     this.send({ type: "session.state", callsign: s.callsign, row: null });
     // уборку своего по сессии получает и выключенный в ней модуль: сессии уже нет, выключать его негде
-    const reads = this.mods.flatMap((m) => this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign)) ?? []);
+    const reads = this.mods.flatMap((m) => this.guard(m, "on.removed", undefined, () => m.on?.removed?.(s.callsign, s.rec.serial)) ?? []);
     if (!reads.length) return;
     for (const g of own) this.wanted.add(g.id);
     void waitOr<unknown>(this.clock, Promise.allSettled(reads), WANTED_MS, () => undefined).then(() => {

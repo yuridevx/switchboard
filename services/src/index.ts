@@ -27,7 +27,7 @@ const CALL_PREFLIGHT = { "access-control-allow-origin": "*", "access-control-all
 
 /** Запрос к Worker'у; deps — подмена платформы и сети в тестах. */
 export async function serve(req: Request, env: Env, exec: ExecutionContext, deps: Deps = {}): Promise<Response> {
-  // страница сайта спрашивает свои части у службы документов; остальной адрес сайта флота — весь его: другие пути входа на нём не действуют
+  // адрес сайта флота — весь его: другие пути входа на нём не действуют
   const page = await site(req, env, deps);
   if (page) return page;
   const { pathname } = new URL(req.url);

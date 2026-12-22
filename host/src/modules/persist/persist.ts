@@ -5,9 +5,10 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { bookGet, type BookNumber, checkOutcome, checkRun, COMMAND_MS, errFields, fill, Refusal, REST_MAX, READ_MS, type RestWhen, sessionUpdate, shellRun, termMs, type TalkRecord, type Usage, within, workDictionary } from "@sb/protocol";
-import { anew, type Ctx, type HostApi, type Module, type SessionApi } from "../../core/contract.ts";
+import { bookGet, type BookNumber, checkOutcome, checkRun, errFields, fill, isReady, Refusal, REST_MAX, type RestWhen, sessionUpdate, shellRun, termMs, type TalkRecord, type Usage } from "@sb/protocol";
+import { anew, type Ctx, type HostApi, type Module, type SessionApi, wiped } from "../../core/contract.ts";
 import { envelope } from "../chat/contract.ts";
+import { dictionaryOf } from "../work/contract.ts";
 import { MODE } from "./mode.ts";
 
 /** Отдых, который сессия не назвала. */
@@ -27,7 +28,6 @@ type Part = { rest?: Rest; next?: Rest; gave: string[]; told?: string; spent: nu
 
 /** Всё, что вызов провёл через модель: вход с кэшем и выход. */
 const tokens = (u: Usage): number => u.in + (u.cached ?? 0) + (u.written ?? 0) + u.out;
-const live = (s: SessionApi) => s.state === "idle" || s.state === "busy" || s.state === "waiting";
 const span = (ms: number): string => {
   const min = Math.max(1, Math.round(ms / 60_000)), h = Math.floor(min / 60), d = Math.floor(h / 24);
   return [d && `${d} дн`, h % 24 && `${h % 24} ч`, !d && min % 60 && `${min % 60} мин`].filter(Boolean).join(" ");
@@ -39,18 +39,14 @@ export function make(): Module {
   let host: HostApi;
   /** будильник сессии: bell — час, probe — следующий вопрос команде. Встал новый или ход начался — прежний больше не её */
   const alarms = new Map<string, { bell?: unknown; probe?: unknown }>();
-  /** файлы сводок по позывным: у убранной сессии номера уже не спросить */
-  const sheets = new Map<string, string>();
   /** тексты режима, прочитанные к запуску процесса */
   const texts = new Map<string, string>();
-  /** режим кончил срок, а не правка: слов «режим снят» не нужно */
-  const ending = new Set<string>();
 
   const dir = () => join(host.dataDir, "persist");
-  const sheetOf = (s: SessionApi) => join(dir(), `${s.serial}.md`);
+  const sheetOf = (serial: string) => join(dir(), `${serial}.md`);
   const read = (s: SessionApi): string => {
     try {
-      return readFileSync(sheetOf(s), "utf8");
+      return readFileSync(sheetOf(s.serial), "utf8");
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return "";
       throw e;
@@ -74,7 +70,7 @@ export function make(): Module {
   async function modeOf(s: SessionApi): Promise<string> {
     if (!s.spec.project) return MODE;
     try {
-      return (await within(host.call(workDictionary, { project: s.spec.project }), READ_MS, "работа проекта не отдала словарь в предел", host.clock)).persist ?? MODE;
+      return (await dictionaryOf(host, s.spec.project)).persist ?? MODE;
     } catch (e) {
       host.log.warn("persist", { callsign: s.callsign, kind: "text", why: `текст режима проекта не получен — сессии идёт текст флота: ${errFields(e).why}` });
       return MODE;
@@ -86,7 +82,7 @@ export function make(): Module {
     // пока шёл ответ служб, режим сняли
     if (till === undefined || !part(s)) return;
     const sheet = read(s);
-    const text = fill(raw, { till: `${hour(till)}, осталось ${span(till - host.clock.now())}`, sheet: sheetOf(s) });
+    const text = fill(raw, { till: `${hour(till)}, осталось ${span(till - host.clock.now())}`, sheet: sheetOf(s.serial) });
     drop(s);
     merge(s, { told: tell(s, sheet ? `${text}\n## Сводка сейчас\n\n${sheet}` : text), gave: [s.info.sessionId] });
   }
@@ -108,7 +104,7 @@ export function make(): Module {
     const cs = s.callsign;
     disarm(cs);
     const till = s.spec.persist, rest = s.state === "idle" ? part(s)?.rest : undefined;
-    if (till === undefined || !live(s) || ending.has(cs)) return;
+    if (till === undefined || !isReady(s.state)) return;
     const at = Math.min(till, rest?.until ?? till);
     alarms.set(cs, { bell: host.clock.setTimeout(() => ring(cs), Math.min(TIMER_MAX, Math.max(0, at - host.clock.now()))) });
     if (!rest?.when) return;
@@ -174,16 +170,17 @@ export function make(): Module {
   /** Срок режима вышел: ключ снят, и ход, который это услышит, кончается как обычный — зовёт человека. Прерванная сессия узнает со следующим вводом. */
   async function over(s: SessionApi, p: Part): Promise<void> {
     const cs = s.callsign, still = s.state === "idle" && !p.rest;
-    ending.add(cs);
+    // раздела нет раньше, чем снят ключ: правка узнаёт по нему, что режим кончил срок, и слов «снят» не говорит
+    drop(s);
+    s.store<Part>().set(undefined);
     try {
       await host.call(sessionUpdate, { to: cs, patch: { persist: null } });
       const text = "Срок непрерывного режима вышел, режим снят. Подведи итог: что сделано, что осталось; полезное другим запиши в память проекта.";
       if (still) tell(s, text);
       else say(s, text);
     } catch (e) {
+      s.store<Part>().set(p);
       host.log.warn("persist", { callsign: cs, kind: "over", why: `срок режима вышел, а ключ не снят — ${errFields(e).why}` });
-    } finally {
-      ending.delete(cs);
     }
   }
 
@@ -205,7 +202,6 @@ export function make(): Module {
     start(h) {
       host = h;
       mkdirSync(dir(), { recursive: true });
-      for (const s of host.sessions()) sheets.set(s.callsign, sheetOf(s));
     },
     stop() {
       for (const cs of [...alarms.keys()]) disarm(cs);
@@ -216,17 +212,19 @@ export function make(): Module {
         if (s && (v as number) <= host.clock.now()) throw new Refusal("bad_spec", "persist — час, до которого идёт режим, мс: названный уже прошёл");
       },
     },
-    // новый процесс — новый разговор или прежний: понадобится ли текст, решает его готовность; живому процессу после подмены Host он не нужен
+    // текст режима — к запуску: вложение встанет раньше первого сообщения. Продолженному разговору он уже дан
     async compose(s) {
-      if (s.spec.persist !== undefined && s.info.launch !== "attach") texts.set(s.callsign, await modeOf(s));
+      if (s.spec.persist !== undefined && anew(s, part(s)?.gave ?? [])) texts.set(s.callsign, await modeOf(s));
       return {};
     },
     async applied(s, keys) {
       if (!keys.includes("persist")) return;
       if (s.spec.persist === undefined) {
-        drop(s);
-        if (!ending.has(s.callsign)) tell(s, "Непрерывный режим снят: работай как обычно, конец хода — конец работы.");
-        s.store<Part>().set(undefined);
+        if (part(s)) {
+          drop(s);
+          tell(s, "Непрерывный режим снят: работай как обычно, конец хода — конец работы.");
+          s.store<Part>().set(undefined);
+        }
       } else {
         if (!part(s)) s.store<Part>().set(fresh(s));
         await give(s);
@@ -240,15 +238,13 @@ export function make(): Module {
     },
     requests: {
       async "session.rest"({ to, in: term, text, when: asked }: { to: string; in: string; text: string; when?: RestWhen }, ctx: Ctx) {
-        if (ctx.from !== to) throw new Refusal("not_owner", `${to}: отдых называет сама сессия — to: свой позывной`);
+        if (ctx.from !== to) throw new Refusal("not_self", `${to}: отдых называет сама сессия — to: свой позывной`);
         const s = host.session(to)!, till = s.spec.persist, ms = termMs(term);
         if (till === undefined || !part(s)) throw new Refusal("not_persist", `${to}: сессия не в непрерывном режиме — отдыхать не от чего: закончи ход`);
         if (ms > REST_MAX) throw new Refusal("bad_input", `in: ${term} — отдых не длиннее ${REST_MAX / 3_600_000} ч`);
         let when: When | undefined;
-        if (asked && "run" in asked) {
-          if (termMs(asked.for) > COMMAND_MS) throw new Refusal("bad_input", `when.for: предел команды — не больше ${COMMAND_MS / 1000}s`);
-          when = asked;
-        } else if (asked) {
+        if (asked && "run" in asked) when = asked;
+        else if (asked) {
           if (!s.spec.project) throw new Refusal("no_project", "when.number: число есть у книги проекта, а сессия без проекта");
           const x = await numberOf(s, asked.number);
           if (!x) throw new Refusal("no_number", `when.number: числа ${asked.number} в книге проекта ${s.spec.project} нет: какие есть — book_get`);
@@ -262,9 +258,8 @@ export function make(): Module {
     },
     on: {
       state(s, state, was) {
-        sheets.set(s.callsign, sheetOf(s));
         if (s.spec.persist === undefined) return;
-        if (was === "starting" && live(s)) {
+        if (was === "starting" && isReady(s.state)) {
           if (!part(s)) s.store<Part>().set(fresh(s));
           if (anew(s, part(s)!.gave)) void give(s, texts.get(s.callsign));
           texts.delete(s.callsign);
@@ -273,7 +268,7 @@ export function make(): Module {
       },
       record(s, r) {
         if (s.spec.persist === undefined || !part(s)) return;
-        if (r.kind === "mark" && (r.what === "compact" || r.what === "clear")) void give(s);
+        if (wiped(r)) void give(s);
         if (r.kind === "end" && !r.under) ended(s, r);
       },
       // число книги перешло цель; кадры за время обрыва не догоняются — после него книга читается заново
@@ -281,12 +276,10 @@ export function make(): Module {
         if (c.kind === "book") numbers(c.name);
       },
       linked: () => numbers(),
-      removed(cs) {
+      removed(cs, serial) {
         disarm(cs);
         texts.delete(cs);
-        const sheet = sheets.get(cs);
-        sheets.delete(cs);
-        if (sheet) rmSync(sheet, { force: true });
+        rmSync(sheetOf(serial), { force: true });
       },
     },
   };

@@ -84,6 +84,26 @@ export function standing(open: Open[], { project, def, sessions, machines, now }
   }));
 }
 
+/** Путь по ссылкам открытых тикетов от self обратно к себе через одну из links: такая ссылка замкнула бы кольцо ожиданий. Кольца нет — null. */
+export function loop(open: ReadonlyMap<string, readonly string[]>, self: string, links: readonly string[]): string[] | null {
+  const seen = new Set<string>();
+  const walk = (at: string, path: string[]): string[] | null => {
+    if (at === self) return path;
+    if (seen.has(at)) return null;
+    seen.add(at);
+    for (const next of open.get(at) ?? []) {
+      const found = walk(next, [...path, next]);
+      if (found) return found;
+    }
+    return null;
+  };
+  for (const first of links) {
+    const path = walk(first, [self, first]);
+    if (path) return path;
+  }
+  return null;
+}
+
 /** Открытые тикеты проекта — срочные первыми, затем старшие, — чего каждый ждёт и на чём стоит. */
 export async function standings({ d, project, w, fleet }: Place, def: WorkshopDef, sessions: SessionRow[]): Promise<{ open: (Row & { links: string })[]; waits: Map<number, Waits>; stand: Map<number, Stand> }> {
   const [[open, early], machines] = await Promise.all([

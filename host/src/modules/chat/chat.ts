@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { opendir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { findModels, isHuman, latestModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
+import { isHuman, namedModels, notice, NOW_LONG, personOf, reachSend, Refusal, sessionUpdate, toolLine, wordOf, type FeedEvent, type FileIn, type FileNote, type Frame, type Kind, type Live, type Priority, type SessionNow, type SessionState, type Tag, type TalkRecord, type Voice } from "@sb/protocol";
 import type { Ctx, HostApi, Module, SessionApi } from "../../core/contract.ts";
 import { MODEL_MODULE, type ModelApi } from "../model/contract.ts";
 import type { FilesApi } from "../files/contract.ts";
@@ -90,13 +90,14 @@ export function make(): Module {
   const merge = (s: SessionApi, p: Part) => s.store<Part>().update((cur) => ({ ...cur, ...p }));
   /** Входящее от флота — во ввод сессии тегом своего вида. Задача родителя, итог своей дочери и весть о своей работе запоминаются: ход, который их возьмёт, откроет задачу родителя.
    *  body — текст со строкой уведомления о файлах: он идёт процессу; в запись — слова отправителя и файлы. */
-  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; ask?: string; body?: string; files?: FileNote[] } = {}): { queued: boolean; uuid: string } {
+  function accept(s: SessionApi, from: string, kind: Kind, text: string, o: { priority?: Priority; ask?: string; ticket?: string; body?: string; files?: FileNote[] } = {}): { queued: boolean; uuid: string } {
     const to = s.callsign;
     if (down(s)) throw new Refusal("stopped", `${to}: сессия ${s.state} — запускает session.start`);
     const uuid = randomUUID();
-    const attrs = o.ask ? { ask: o.ask } : {};
+    const attrs = { ...(o.ask ? { ask: o.ask } : {}), ...(o.ticket ? { ticket: o.ticket } : {}) };
     if (kind === "task") merge(s, { asker: from });
-    if (s.spec.parent && OPENS.has(kind)) merge(s, { opens: [...(part(s).opens ?? []), uuid] });
+    // поручение сдают возвратом тикета, а не концом хода: задачу родителя оно не открывает
+    if (s.spec.parent && OPENS.has(kind) && !o.ticket) merge(s, { opens: [...(part(s).opens ?? []), uuid] });
     return deliver(s, from, text, envelope(from, kind, o.body ?? text, attrs), uuid, o.priority ?? "next", { tag: { kind, ...attrs }, ...(o.files?.length ? { files: o.files } : {}) });
   }
 
@@ -212,7 +213,7 @@ export function make(): Module {
     if (!api) throw new Refusal("no_accounts", "модуля аккаунтов нет в этом Host");
     if (!words) throw new Refusal("bad_input", "/model: назовите модель — часть имени, семейство или провайдера");
     // слова подошли нескольким версиям одного семейства — встаёт последняя: «/model opus» — последний Opus
-    const found = latestModels(findModels(words, await api.offers()));
+    const found = namedModels(words, await api.offers());
     const names = found.slice(0, MODELS_SHOWN).map((o) => `${o.key}/${o.model}`).join(", ");
     if (!found.length) throw new Refusal("no_model", `/model ${words}: такой модели у провайдеров флота нет`);
     if (found.length > 1) throw new Refusal("many_models", `/model ${words}: подходят ${found.length} — ${names}${found.length > MODELS_SHOWN ? " и другие" : ""}; уточните слова`);
@@ -305,9 +306,9 @@ export function make(): Module {
         return r;
       },
 
-      /** Итог хода дочери, её вопрос и весть: шлёт машина отправителя — вид называет она, а не модель. */
-      notice({ to, kind, text, ask: id }: { to: string; kind: "result" | "question" | "news"; text: string; ask?: string }, ctx: Ctx) {
-        return accept(session(to), ctx.from, kind, text, { ask: id });
+      /** Итог хода дочери, её вопрос и весть: шлёт машина отправителя — вид называет она, а не модель. С ticket — поручение: шлют службы. */
+      notice({ to, kind, text, ask: id, ticket }: { to: string; kind: "task" | "result" | "question" | "news"; text: string; ask?: string; ticket?: string }, ctx: Ctx) {
+        return accept(session(to), ctx.from, kind, text, { ask: id, ticket });
       },
 
       /** Отмена своего сообщения, пока ход его не взял. */
@@ -361,7 +362,7 @@ export function make(): Module {
       /** Фраза «сейчас»: что сессия делает и чего ждёт. Пишет сама сессия; лежит в её разделе хранилища и уходит вместе с ней. */
       "session.now"({ to, text }: { to: string; text: string }, ctx: Ctx) {
         const s = session(to);
-        if (ctx.from !== to) throw new Refusal("not_owner", `${to}: фразу «сейчас» пишет сама сессия — to: свой позывной`);
+        if (ctx.from !== to) throw new Refusal("not_self", `${to}: фразу «сейчас» пишет сама сессия — to: свой позывной`);
         const at = host.clock.now();
         merge(s, { now: { text, at } });
         s.sync();
