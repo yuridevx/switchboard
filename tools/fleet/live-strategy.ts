@@ -58,7 +58,7 @@ await check(async (t) => {
     const r = await tool("strategy_bill", { text });
     const day = (d: Date) => d.toISOString().slice(0, 10), want = Date.parse(`${day(end)}T00:00:00Z`) + DAY;
     const { by, ...fields } = r.bill;
-    const got = JSON.stringify(fields), must = JSON.stringify({ account, invoice, tier: "10x", start: day(start), end: day(end), amount: 200, currency: "USD", issued: day(start) });
+    const got = JSON.stringify(fields), must = JSON.stringify({ account, invoice, tier: "10x", start: day(start), end: day(end), amount: 200, currency: "USD" });
     if (!by) throw new Failed("в записи подписки не названо, кто записал: " + JSON.stringify(r.bill));
     if (got !== must) throw new Failed(`поля счёта: ${got}, ждали ${must}`);
     const k = await keyOf(account), p = await planOf(account);

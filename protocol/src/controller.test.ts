@@ -241,6 +241,21 @@ describe("окна аккаунта для страницы", () => {
     // окно своего потолка и пять часов этих полей не несут
     for (const l of accountLimits(kept, T0).filter((x) => x.name !== "seven_day")) expect("reserve" in l || "hotUntil" in l).toBe(false);
   });
+  // чьё: 🔒 «заливка — сколько потрачено, красное — окно выбрано» (дизайн «Ресурсы и план»): причину, которой по окну не видно, служба говорит словом
+  it("что закрыто: выбранное окно — full и час его сброса; не оплачен и запас Fable — слово у полосы канала; то же правило, что в лестнице", () => {
+    const of = (a: Account) => Object.fromEntries(accountLimits(a, T0).map((l) => [l.name, [l.full, l.shut, l.opens]]));
+    expect(of(record({ week: 1, fable: 0.5, five: 1, fiveIn: 3 }))).toEqual({ seven_day: [true, undefined, T0 + 84 * HOUR], seven_day_overage_included: [undefined, undefined, undefined], five_hour: [true, undefined, T0 + 3 * HOUR] });
+    // подписка кончилась: окна живы, а каналы закрыты — оба; часа открытия нет: его даёт платёж
+    expect(of({ ...record({ week: 0.4, fable: 0.5, five: 0.1 }), paid: T0 - HOUR })).toEqual({ seven_day: [undefined, "не оплачен", undefined], seven_day_overage_included: [undefined, "не оплачен", undefined], five_hour: [undefined, undefined, undefined] });
+    // остаток недели целиком в запасе: обычным моделям закрыт до часа из лестницы, окно Fable открыто
+    const kept = record({ week: 0.8, fable: 0, keep: true });
+    expect(fact(kept, "other", T0).kept).toBe(true);
+    expect(of(kept)).toEqual({ seven_day: [undefined, "запас Fable", fact(kept, "other", T0).until], seven_day_overage_included: [undefined, undefined, undefined] });
+    // ответил сверх окна — окно выбрано, но не закрывает
+    const over = record({ week: 1 });
+    over.limits.seven_day!.over = true;
+    expect(of(over)).toEqual({ seven_day: [undefined, undefined, undefined] });
+  });
 });
 
 // чьё: решение дизайна «Ресурсы и план» 7 дек. по стопу совета — канал с окном over открыт, его остаток и давление — 0: кредиты к сбросу недели

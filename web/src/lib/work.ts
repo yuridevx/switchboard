@@ -1,12 +1,12 @@
 // «Работа»: чистые правила — фильтры, проект сессии, группы по проектам, порядок.
-import { type SessionRow, works } from "@sb/protocol";
+import { type Ask, type SessionRow, works } from "@sb/protocol";
 import { byUrgency, type Group, groupOf, isMine, machineOfCall, openedBy, phaseOf, type Picture } from "../store/fleet.ts";
 import { limitWait, restWord } from "./time.ts";
 
 export const STATE_GROUPS: Array<[Group, string]> = [["wait", "Ждут вас"], ["run", "Работают"], ["idle", "Свободны"], ["down", "Стоят"]];
 
 /** Фильтр списка. Встроенные — «Мои» и «Все»; свои человек собирает сам, они лежат в его настройках. */
-export type Filter = { id: string; name: string; who: "mine" | "all"; states?: string[]; projects?: string[]; machines?: string[]; /** кусочки профиля: подходит сессия с любым из названных */ pieces?: string[] };
+export type Filter = { id: string; name: string; who: "mine" | "all"; states?: string[]; projects?: string[]; machines?: string[]; };
 export const BUILTIN: Filter[] = [{ id: "mine", name: "Мои", who: "mine" }, { id: "all", name: "Все", who: "all" }];
 export const NO_PROJECT = "";
 
@@ -16,7 +16,6 @@ export function matches(p: Picture, s: SessionRow, f: Filter, pins: string[]): b
   if (f.states?.length && !f.states.includes(groupOf(s, p.you?.person ?? ""))) return false;
   if (f.projects?.length && !f.projects.includes(s.spec.project ?? NO_PROJECT)) return false;
   if (f.machines?.length && !f.machines.includes(machineOfCall(s.callsign))) return false;
-  if (f.pieces?.length && !f.pieces.some((x) => s.spec.pieces?.includes(x))) return false;
   return true;
 }
 
@@ -61,6 +60,9 @@ export function phaseWord(s: SessionRow): string | undefined {
   const p = phaseOf(s);
   return p === "limit" ? limitWait(s.wait!) : p === "rest" ? restWord(s.rest!) : p === "works" ? s.doing ?? (s.state === "idle" ? "идёт фоновая работа" : undefined) : undefined;
 }
+
+/** Чего ждёт сессия от человека, словами; у плана текст — он сам целиком, и в строку он не идёт. lead — слова перед текстом вопроса. */
+export const askWord = (ask: Ask, lead = ""): string => (ask.kind === "plan" ? "ждёт решения по плану" : lead + ask.text);
 
 /** Строка дерева списка: сессия и её глубина под родителем. */
 export type TreeRow = { s: SessionRow; depth: number; /** под строкой есть дочерние: её можно свернуть */ kids?: true; /** строка свёрнута: потомки, которых она прячет */ folded?: SessionRow[] };

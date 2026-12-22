@@ -17,13 +17,9 @@ afterEach(async () => {
 const CS = "site@laptop";
 const PULT = "pult~yuri@example.com";
 const KEY = "claude", MODEL = "claude-fable-5-2";
-/** Кусочки с памятью: память последнего — папка памяти сессии, память первого идёт добавкой к промпту. */
-const PIECES = ["team/kit/base", "team/kit/own"];
-
-/** Машина с настоящим набором модулей: флот знает проект site, ключ Claude и документы проекта; кусочки лежат клоном на диске. */
+/** Машина с настоящим набором модулей: флот знает проект site, и ключ Claude. */
 async function fleet(): Promise<Stand> {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-")));
-  for (const id of PIECES) mkdirSync(join(home, "profiles", "team__kit", id.split("/")[2]!, "memory"), { recursive: true });
   seed(home, "host-accounts", { machine: { accounts: { [KEY]: { ok: true, keep: false, limits: {} } } } });
   st = await stand({ home, modules: modules(), start: false });
   const h = st.services.handlers;

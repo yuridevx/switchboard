@@ -1,0 +1,121 @@
+// Запись тикета и её последствия: новый тикет и пост по ключу, правка прочитанного, событие о ссылке — и кому об этом сказать: страницам, людям,
+// держателю, тем, кто закрытого ждал.
+import { errFields, forHuman, HUMAN, newId, prOf, utcWord, WORKSHOP, type WsOutcome, type WsTerm } from "@sb/protocol";
+import type { Op } from "../../records.ts";
+import { sendTo } from "../reach/contract.ts";
+import { cut, type Edit, edit, history, hot, idOf, LINE, lineOp, NAME, numberOf, OUTCOME, peopleOf, said, type Shop, type Stored, waiting, watched } from "./base.ts";
+import { type Fact, factOf, ring } from "./links.ts";
+import { toHolder } from "./wake.ts";
+
+/** Новый тикет: что кладётся на доску. */
+export type Fresh = { board: string; title: string; gist?: string; ready?: string; machine?: string; links?: string[]; urgent?: boolean; line?: string; by: string };
+export const COLS = "board, title, gist, ready, machine, links, state, urgent, by, since, moved, rev";
+export const fresh = (f: Fresh, now: number) => [f.board, f.title, f.gist ?? "", f.ready ?? "", f.machine ?? "", JSON.stringify(f.links ?? []), f.urgent ? 1 : 0, f.by, now, now, newId("w")];
+/** Тикет ключа — последний: по записи keys, а ключа без записи — по колонке тикета. Параметры — ключ дважды. */
+const KEY_OWNER = "n = COALESCE((SELECT n FROM keys WHERE key = ?), (SELECT max(n) FROM tickets WHERE key = ?))";
+/** Пост по ключу лёг: t — тикет ключа, again — событие легло в открытый; rings — пути колец, чьи ссылки не легли: ссылка в пути — вторая. */
+type Keyed = { t: Stored; again: boolean; key: string; rings: string[][] };
+
+/** Пост по ключу: открытый тикет ключа получает счёт и строку «повтор N», нового тикета нет; открытого нет — тикет заводится, ключ
+ *  переходит к нему. Ключ помнит закрытое: новый тикет первой строкой называет прежний тикет ключа и его исход. Одна пачка.
+ *  Повтор — не движение тикета: час последней правки прежний. Ссылка повтора, замыкающая кольцо ожиданий, не ложится, событие идёт.
+ *  facts — исходы запросов из его ссылок.
+ *  again — событие легло в открытый тикет. */
+export async function keyed(sh: Pick<Shop, "d" | "project" | "def">, key: string, f: Fresh, now: number, facts: Fact[] = []): Promise<Keyed> {
+  const { d, project } = sh;
+  const open = `${KEY_OWNER} AND state <> 'closed'`, more = f.machine ?? "";
+  const prev = await d.first<Pick<Stored, "n" | "state" | "outcome" | "moved" | "count" | "links">>(`SELECT n, state, outcome, moved, count, links FROM tickets WHERE ${KEY_OWNER}`, key, key);
+  const had = prev && prev.state !== "closed" ? (JSON.parse(prev.links) as string[]) : null;
+  const rings: string[][] = [];
+  for (const l of had ? (f.links ?? []).filter((l) => !had.includes(l)) : []) { const path = await ring(sh, prev!.n, [l]); if (path) rings.push(path); }
+  const laid = (f.links ?? []).filter((l) => !rings.some((path) => path[1] === l));
+  const row = fresh({ ...f, links: laid }, now), links = JSON.stringify(laid), rev = row.at(-1) as string;
+  const [again, made] = await d.batch([
+    [`UPDATE tickets SET count = count + 1, machine = CASE WHEN ? = '' THEN machine WHEN machine = '' THEN ? ELSE machine || char(10) || ? END,
+        links = CASE WHEN ? = '[]' THEN links ELSE (SELECT json_group_array(value) FROM (SELECT value FROM json_each(tickets.links) UNION SELECT value FROM json_each(?))) END,
+        rev = ? WHERE ${open} RETURNING *`, more, more, more, links, links, newId("w"), key, key],
+    [`INSERT INTO tickets (${COLS}, key) SELECT ?, ?, ?, ?, ?, ?, 'free', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM tickets WHERE ${open}) RETURNING *`, ...row, key, key, key],
+    ["INSERT INTO keys (key, n) SELECT ?, n FROM tickets WHERE rev = ? ON CONFLICT (key) DO UPDATE SET n = excluded.n", key, rev],
+    [`INSERT INTO lines (n, at, by, text, sys) SELECT n, ?, ?, 'повтор ' || count || ' — ' || ?, ${LINE.again} FROM tickets WHERE ${open} AND count > 1 AND rev <> ?`, now, f.by, f.line ?? f.title, key, key, rev],
+    // прежний тикет ключа закрыт, а событие вернулось: кто возьмёт новый, видит, чем кончился прежний
+    ...(prev?.state === "closed" ? [lineOp({ text: `прежний тикет ключа ${idOf(project, prev.n)}: ${OUTCOME[prev.outcome!]}, ${utcWord(prev.moved)}; событий ключа в нём: ${prev.count}`, sys: LINE.service }, f.by, now, ["rev = ?", rev])] : []),
+    ...(f.line ? [lineOp({ text: f.line, sys: LINE.words }, f.by, now, ["rev = ?", rev])] : []),
+    ...facts.map((x): Op => factOf(x, now, [open, key, key])),
+  ]);
+  return { t: (again![0] ?? made![0]) as unknown as Stored, again: !!again!.length, key, rings };
+}
+
+/** Тикет лёг на доску человека: людей зовут на их устройства, каждого один раз. Зовут только здесь — когда тикет заведён на такой доске или
+ *  перенесён на неё: строки, повторы по ключу и правки никого не зовут. Поручение там — дело держателя (forHuman): людей зовут, когда оно
+ *  станет обычным тикетом. Тому, кто положил тикет сам, не шлют. У вопроса зов несёт час и
+ *  то, что сессия делает без ответа. Не ушло — строка журнала. */
+export async function asked(sh: Shop, t: { n: number; board: string; title: string; gist?: string; by: string; asker?: string }, term?: WsTerm): Promise<void> {
+  const { env, w, fleet, project, def } = sh;
+  if (!forHuman({ owner: def.boards[t.board]?.owner ?? "" }, t)) return;
+  const id = idOf(project, t.n), text = [(t.gist ?? "").split("\n")[0]!.trim(), term ? `Ответа нет до ${utcWord(term.at)} — ${term.or}` : ""].filter(Boolean).join("\n");
+  for (const to of (await peopleOf(sh)).filter((to) => to !== t.by)) {
+    const miss = (why: Record<string, unknown>) => w.log.warn("человек не позван", { module: NAME, fleet, to, ticket: id, ...why });
+    await sendTo({ env, fleet, platform: w.platform, fetch: w.fetch, log: w.log }, { to, title: t.title, text: text ? `${text} — ${id}` : id, kind: "ask", force: true })
+      .then((r) => void (r.devices.length || miss({ why: "устройств нет" })), (e: unknown) => miss(errFields(e)));
+  }
+}
+
+/** Пост по ключу лёг на доску (keyed): о новом вопросе человеку зовут людей, в историю флота — строка с этим текстом, страницам — «изменилось». */
+export async function spread(sh: Shop, p: Keyed, by: string, text: string): Promise<void> {
+  for (const path of p.rings) sh.w.log.warn("ссылка поста по ключу не легла: замкнула бы кольцо ожиданий", { module: NAME, fleet: sh.fleet, ticket: path[0], key: p.key, link: path[1], ring: path.join(" → "), by });
+  // первым: зов людей и история могут отказать, а запись на доске уже есть
+  await said(sh);
+  await watched(sh);
+  if (!p.again) await asked(sh, p.t);
+  await history(sh, { msg: "ticket", kind: p.again ? "repeat" : "post", who: by, text, data: { ticket: idOf(sh.project, p.t.n), board: p.t.board, state: p.t.state, by, key: p.key, count: p.t.count, ...(p.t.holder ? { holder: p.t.holder } : {}), ...hot(p.t) } });
+}
+
+/** Закрытие службой: исход, строка хронологии и слова держателю и ждущим. way — чем принято «сделано»: по этому полю считает мера. */
+export const closing = (outcome: Exclude<WsOutcome, "dup">, why: string, fact?: string, way?: string) => ({
+  kind: "close", set: { state: "closed" as const, holder: null, outcome, ...(fact ? { fact } : {}) }, lines: [{ text: `закрыл: ${OUTCOME[outcome]} — ${why}`, sys: LINE.service }], text: why, ...(way ? { data: { way } } : {}), closed: `закрыт: ${OUTCOME[outcome]} — ${why}`,
+});
+
+/** Правка тикета и её последствия — одна на службу, проверку, книгу и board_do. Прежнего держателя будит чужая правка (mine — своя): его
+ *  тикет изменился строкой или закрыт (closed — слова об этом), иначе он узнал бы о закрытии отказом на своём следующем действии. Тикетам,
+ *  которые на закрытый ссылались, — строка с исходом; вопрос человеку закрыт — исход слышит и сессия, которая его положила. Ответ — прошла ли: тикет сменился с чтения — не пишется ничего. */
+export async function change(sh: Shop, t: Stored, c: Edit & { source: string; closed?: string; mine?: boolean }): Promise<boolean> {
+  if (!(await edit(sh, t, c))) return false;
+  const id = idOf(sh.project, t.n), same = c.set?.holder === undefined && !!c.lines?.length;
+  if (!c.mine && (same || c.closed)) await sh.after(toHolder(sh, t.holder, c.source, c.closed ? { text: `— твой ${id} «${t.title}» ${c.closed}` } : {}));
+  if (c.closed) await sh.after(linked(sh, { links: [id], text: `тикет ${id} «${cut(t.title, 60)}» ${cut(c.closed)}`, source: c.source, by: c.by, ...(sh.def.boards[t.board]?.owner === HUMAN && t.state === "free" ? { asker: t.by } : {}) }));
+  return true;
+}
+
+/** Событие о ссылке — запросе на слияние или тикете: строка службы в каждый открытый тикет проекта с такой ссылкой; word — исход запроса,
+ *  он ложится фактом. «Слит» договаривает строку по тому же правилу, что факт «сделано» (proof): тикет больше ничего не ждёт — зовёт
+ *  закрыть; ждёт другую ссылку или несёт число — называет, что его держит. Держателя тикета будит эта строка: она придёт ему сводкой.
+ *  Строку о закрытом тикете пишет тот, кто его закрыл (by): держателю, который закрыл сам, она не новость и его не будит.
+ *  Ответ — номера тикетов. */
+export async function linked(sh: Shop, o: { links: string[]; text: string; word?: "merged" | "closed"; /** чем будят держателя; не назван — держателя не будят: строка придёт ему со следующей сводкой */ source?: string; pr?: boolean; /** чьё действие дало событие: строка — от него */ by?: string; /** кто положил закрытый вопрос человеку: исход говорят и ему */ asker?: string }): Promise<string[]> {
+  const { d, project, def } = sh, now = Date.now(), by = o.by ?? WORKSHOP;
+  const refs = new Set(o.links.map((l) => prOf(l) ?? l));
+  const hit = (await d.all<Pick<Stored, "n" | "board" | "state" | "holder" | "links" | "urgent">>("SELECT n, board, state, holder, links, urgent FROM tickets WHERE state <> 'closed' AND links <> '[]'"))
+    .flatMap((t) => { const got = (JSON.parse(t.links) as string[]).map((l) => prOf(l) ?? l).filter((l) => refs.has(l)); return got.slice(0, 1).map((link) => ({ ...t, link })); });
+  const row = o.asker && o.asker !== by ? (await sh.sessions()).find((s) => s.callsign === o.asker) : undefined;
+  // спросившая держит ссылающийся тикет — исход придёт ей его строкой
+  if (row && !hit.some((t) => t.holder === row.serial)) await toHolder(sh, row.serial, o.source ?? "ticket", { text: `— твой ${o.text}` });
+  if (!hit.length) return [];
+  // чего тикет ждёт помимо этой ссылки: её исход ложится ниже тем же пакетом
+  const waits = o.word === "merged" ? await waiting(d, project, def, hit) : null;
+  const textOf = (t: (typeof hit)[number]) => {
+    if (!waits) return o.text;
+    const links = JSON.parse(t.links) as string[], number = numberOf(def, links), rest = waits.get(t.n)!.waits.filter((l) => (prOf(l) ?? l) !== t.link);
+    return `${o.text} — ${number ? `тикет числа ${number} закроет книга метрик, когда число в цели` : rest.length ? `тикет ещё ждёт ${rest.join(", ")}` : "тикет можно закрыть: сделано"}`;
+  };
+  await d.batch(hit.flatMap((t): Op[] => [
+    lineOp({ text: textOf(t), sys: LINE.service }, by, now, ["n = ?", t.n]),
+    ["UPDATE tickets SET moved = ?, rev = ? WHERE n = ?", now, newId("w"), t.n],
+    ...(o.word ? [factOf({ link: t.link, word: o.word }, now, ["n = ?", t.n])] : []),
+  ]));
+  for (const t of hit)
+    await history(sh, { msg: "ticket", kind: "fact", who: by, text: textOf(t), data: { ticket: idOf(project, t.n), board: t.board, state: t.state, by, link: t.link, ...(t.holder ? { holder: t.holder } : {}), ...(o.word ? { word: o.word } : {}), ...hot(t) } });
+  // строка в тикете остаётся при любом ответе
+  for (const holder of new Set(hit.map((t) => t.holder))) if (o.source) await toHolder(sh, holder, o.source, { pr: o.pr });
+  await said(sh);
+  return hit.map((t) => idOf(project, t.n));
+}

@@ -273,7 +273,7 @@ describe("окна аккаунта и кадр страницам", () => {
 
 // чьё: дизайн «посредник — часть машины», шаг «Host без ключей», п. 9: список аккаунтов и «обновить лимиты» — запросы службы ключей
 describe("аккаунты флота для страницы — служба ключей", () => {
-  type Row = { name: string; kind?: string; ok: boolean; why?: string; limits: Array<{ name: string; used: number; resets?: number; at?: number; due?: number; pace?: number; over?: true }> };
+  type Row = { name: string; kind?: string; ok: boolean; why?: string; limits: Array<{ name: string; used: number; resets?: number; at?: number; due?: number; pace?: number; full?: true }> };
   const list = async (s: Stand, fields: Record<string, unknown> = {}) => {
     if (fields.fresh) good(await s.ask("keys.fresh", {}));
     const r = await s.ask("keys.list", {});
@@ -369,16 +369,16 @@ describe("аккаунты флота для страницы — служба �
     const week = (at: number, over?: true) => [{ name: "codex-weekly", used: 1, resets: T + 80 * HOUR, at, ...(over ? { over } : {}) }];
     const shown = async (more = {}) => (await list(s, more)).find((a) => a.name === G)!.limits.find((x) => x.name === "codex-weekly");
     await limits(s, G, week(T - 3000, true), { ok: true });
-    expect(await shown()).toMatchObject({ used: 1, over: true });
+    expect([(await shown())!.used, (await shown())!.full]).toEqual([1, undefined]);
     expect(of(await ladder(s), G).channels.codex!.until).toBeUndefined();
     await limits(s, G, week(T - 2000));
-    expect((await shown())!.over).toBeUndefined();
+    expect((await shown())!.full).toBe(true);
     expect(of(await ladder(s), G).channels.codex!.until).toBe(T + 80 * HOUR);
     s.seen.broadcasts.length = 0;
     await limits(s, G, week(T - 1000, true), { ok: true });
     expect(of(await ladder(s), G).channels.codex!.until).toBeUndefined();
     expect(s.sent("host").map((b) => b.frame)).toMatchObject([{ type: "changed", from: ".keys" }]);
-    expect(await shown({ fresh: true })).toMatchObject({ used: 1, over: true });
+    expect([(await shown({ fresh: true }))!.used, (await shown())!.full]).toEqual([1, undefined]);
   });
 
   // чьё: стоп совета 7 дек. — «последовательность 429 → 500 (или 401) открывает исчерпанный аккаунт»: over — слово успешного ответа
@@ -393,11 +393,11 @@ describe("аккаунты флота для страницы — служба �
     s.seen.broadcasts.length = 0;
     await limits(s, G, week(T - 2000, true));
     await limits(s, G, week(T - 1500, true), { dead: { tail: "other" } });
-    expect((await shown())!.over).toBeUndefined();
+    expect((await shown())!.full).toBe(true);
     expect(of(await ladder(s), G).channels.codex!.until).toBe(T + 80 * HOUR);
     expect(s.sent("host")).toEqual([]);
     await limits(s, G, week(T - 1000, true), { ok: true });
-    expect(await shown()).toMatchObject({ used: 1, over: true });
+    expect([(await shown())!.used, (await shown())!.full]).toEqual([1, undefined]);
     expect(of(await ladder(s), G).channels.codex!.until).toBeUndefined();
   });
 

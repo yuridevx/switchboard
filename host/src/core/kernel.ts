@@ -39,7 +39,7 @@ const OWN_ENV = /^(CLAUDE|ANTHROPIC)_/i;
 const KEPT_ENV = new Set(["CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR"]);
 /** Сколько знаков первого сообщения идёт в заголовок. */
 const TITLE_MAX = 80;
-const POINTS: PointName[] = ["before", "after", "end"];
+const POINTS: PointName[] = ["before", "end"];
 /** Посредник машины в адресах кадров и строках журнала: часть машины. */
 const PROXY = ".proxy";
 /** Кадры посредника в Host: приёмник сверяет каждый схемой договора. */
@@ -301,7 +301,6 @@ export class Kernel {
     const settings: Record<string, unknown> = {};
     const options: Record<string, unknown> = {};
     const append: string[] = [];
-    const plugins: unknown[] = [];
     const proxy: { window?: number } = {};
     const holders = new Map<string, string>();
     const claim = (word: string, target: Record<string, unknown>, from: Record<string, unknown> | undefined, who: string) => {
@@ -336,13 +335,13 @@ export class Kernel {
     live.forEach((m, i) => {
       const part = got[i];
       if (!part) return;
-      const { env: e, settings: st, append: text, plugins: plugs, points, defaults, window, ...rest } = part;
+      const { env: e, settings: st, append: text, points, defaults, window, ...rest } = part;
       // отпечаток набора запуска: что модули дали процессу и чего на ходу ему не сменить. Вклада ядра в нём нет: режим и настройки документа
       // ядро применяет живому процессу само, а чего харнес на ходу не умеет — перезапуском после хода. Модели тоже нет: её меняет на ходу
       // хозяин пары. Нет окружения самого Host (оно своё у каждой сборки) и добавки к системному промпту: её изменения модуль доносит сам
       if (m !== this.core) {
         const { model: _model, ...options } = rest;
-        const own = Object.entries({ env: e, settings: st, plugins: plugs, defaults, options }).filter(([, v]) => v !== undefined && Object.keys(v as object).length);
+        const own = Object.entries({ env: e, settings: st, defaults, options }).filter(([, v]) => v !== undefined && Object.keys(v as object).length);
         // модуль без такого вклада в отпечатке не стоит: новый модуль без вклада в запуск процессов не перезапускает
         if (own.length) printed[m.name] = Object.fromEntries(own);
       }
@@ -354,7 +353,6 @@ export class Kernel {
       claim("settings", settings, st, m.name);
       claim("опция", options, rest, m.name);
       if (text) append.push(text);
-      if (plugs) plugins.push(...plugs);
       if (points) subs.push({ m, p: points });
     });
     for (const d of lower) {
@@ -384,31 +382,24 @@ export class Kernel {
       decide: (tool, input, opts) => this.decide(s, tool, input, opts), elicit: (request, opts) => this.elicit(s, request, opts),
       points: this.points(s, subs),
     };
-    return { launch, options: { ...other, ...(plugins.length ? { plugins } : {}), ...(Object.keys(settings).length ? { settings } : {}) }, conflicts, print: launchPrint(printed) };
+    return { launch, options: { ...other, ...(Object.keys(settings).length ? { settings } : {}) }, conflicts, print: launchPrint(printed) };
   }
 
-  /** Точки хода сессии — одна тройка из точек вкладов всех модулей: точки, на которую никто не подписан, в ней нет. Подписчиков точки ядро зовёт
-   *  по порядку списка модулей: тексты складываются; у before выигрывает первый запрет, у end — первые слова возврата — дальше не зовём.
+  /** Точки хода сессии — одна пара из точек вкладов всех модулей: точки, на которую никто не подписан, в ней нет. Подписчиков точки ядро зовёт
+   *  по порядку списка модулей: у before выигрывает первый запрет, у end — первые слова возврата — дальше не зовём.
    *  Ошибка модуля — как любая его ошибка в сессии: строка журнала, точка идёт без его вклада, модуль в сессии выключен. Предел точки — наибольший из названных. */
   private points(s: Session, subs: Array<{ m: Module; p: ModulePoints }>): ModulePoints {
-    /** ответы подписчиков точки по порядку; enough — ответ, после которого остальных не зовём */
-    const ask = async <T>(name: PointName, call: (p: ModulePoints) => T | void | Promise<T | void>, enough: (r: T) => boolean = () => false): Promise<T[]> => {
-      const got: T[] = [];
+    /** слова первого подписчика, кому есть что сказать; остальных не зовём */
+    const word = async (name: PointName, call: (p: ModulePoints) => ReturnType<NonNullable<ModulePoints["before"]>>): Promise<string | undefined> => {
       for (const { m, p } of subs) {
-        if (!p[name]) continue;
-        const r = await this.guard(m, `points.${name}`, s, () => call(p));
-        if (r === undefined) continue;
-        got.push(r);
-        if (enough(r)) break;
+        const r = p[name] && (await this.guard(m, `points.${name}`, s, () => call(p)));
+        if (r) return r;
       }
-      return got;
     };
-    const word = async (name: PointName, call: (p: ModulePoints) => ReturnType<NonNullable<ModulePoints["before"]>>) => (await ask(name, call, (r) => !!r)).find((r) => r);
     const has = (name: PointName) => subs.some(({ p }) => p[name]);
     const limits = Object.fromEntries(POINTS.map((n) => [n, Math.max(0, ...subs.map(({ p }) => p.limits?.[n] ?? 0))]).filter(([, max]) => max));
     return {
       ...(has("before") ? { before: (call) => word("before", (p) => p.before!(call)) } : {}),
-      ...(has("after") ? { after: async (call) => (await ask("after", (p) => p.after!(call))).flat() } : {}),
       // служебный ход — просьба самого Host: модули его конца не судят
       ...(has("end") ? { end: () => (s.rec.service ? undefined : word("end", (p) => p.end!())) } : {}),
       limits,

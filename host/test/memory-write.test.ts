@@ -6,14 +6,13 @@
 // чьё: слово пользователя 10 дек. — секции «Запись — через проверку на машине» и «Слово человека — в истории git».
 // Всё здесь — видимое ветке и автору: коммит, файлы копии, письма. Имён команд git, числа их запусков и того, что лежит в копии до отправки, тесты
 // не держат: это устройство пакета (memory/git/src/git.test.ts, последняя группа). Строка журнала записи — только сигнал ожидания.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as memory } from "../src/modules/memory/memory.ts";
 import { make as model } from "../src/modules/model/model.ts";
-import { make as profiles } from "../src/modules/profiles/profiles.ts";
 import { Refusal } from "@sb/protocol";
 import { callEnd, signal, stand, until, type Stand } from "../stand/index.ts";
 import { world } from "./memory-world.ts";
@@ -50,7 +49,7 @@ let shopWriters: string[] | undefined;
 
 /** Машина флота: стенд Host на общем удалённом репозитории. Сигнал о новом коммите служба раздаёт всем машинам кадром «изменилось». */
 async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Promise<Stand> {
-  const st = await stand({ machine: name, home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), profiles(), memory({ url: () => remote })], start: false, ...o });
+  const st = await stand({ machine: name, home: realpathSync.native(mkdtempSync(join(tmpdir(), "sb2-host-"))), modules: [chat(), model(), memory({ url: () => remote })], start: false, ...o });
   const h = st.services.handlers;
   h["keys.list"] = () => ({ keys: [{ name: "a@example.com", protocol: "claude", at: 1, tail: "tail", channels: { fable: { mode: "auto" }, other: { mode: "auto" } } }, { name: "g1@example.com", protocol: "gemini", at: 1, tail: "tail" }] });
   h["keys.models"] = (f: any) => ({ models: f.name === "gemini" ? [{ id: NEON, window: 1_000_000 }] : [{ id: FABLE, window: 1_000_000 }, { id: HAIKU, window: 200_000 }] });
@@ -70,7 +69,7 @@ async function machine(name = "laptop", o: Parameters<typeof stand>[0] = {}): Pr
 
 /** Сессия стенда: позывной, копия памяти и то, что о ней пишет журнал модуля. */
 async function open(st: Stand, name: string, spec: Record<string, unknown> = CLAUDE) {
-  const { s } = await st.open(name, { project: "site", memory: true, tags: ["ui"], ...spec }, PULT);
+  const { s } = await st.open(name, { project: "site", tags: ["ui"], ...spec }, PULT);
   const cs = s.callsign, dir = join(st.home, "memory", "copies", st.kernel.sessions.get(cs)!.rec.serial);
   const told = (why: string, more: Record<string, unknown> = {}) => st.journal().filter((l) => l.msg === "memory" && l.callsign === cs && l.why === why && Object.entries(more).every(([k, v]) => (l as Record<string, unknown>)[k] === v));
   let n = 0;
@@ -120,7 +119,7 @@ describe("запись сессии уходит в ветку и приходи
     expect(since(was)).toEqual([{ author: `${a.cs} <${a.cs}>`, words: `${a.cs}: stand` }]);
     // службе — сигнал о коммите с исходом проверки
     expect(laptop.services.of("memory.pushed")).toHaveLength(1);
-    expect(laptop.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: tip(), base: was, project: "site", by: a.cs, paths: ["site/memory/stand.md"], records: [{ path: "site/memory/stand.md", name: "stand", kind: "fact" }], sites: [], fixed: [], dropped: [], asked: [], broken: [] });
+    expect(laptop.services.of("memory.pushed")[0]).toMatchObject({ repo: REPO, commit: tip(), project: "site", by: a.cs, paths: ["site/memory/stand.md"], records: [{ path: "site/memory/stand.md", name: "stand", kind: "fact" }], sites: [], fixed: [], dropped: [], asked: [], broken: [] });
     // B на другой машине получает ветку по кадру службы: запись — разницей по её тегу
     await until(() => b.told("changed", { at: tip() }).length === 1, "B получила правки");
     expect(b.told("changed")[0]).toMatchObject({ from: was, told: true });
@@ -230,7 +229,7 @@ describe("судья записи: кто вправе писать и слов�
   it("словарь проекта не ответил при открытии сессии с памятью: сессия не открыта — отказ с причиной, а не сообщение «читаешь»", async () => {
     const st = await machine();
     st.services.handlers["work.dictionary"] = () => { throw new Refusal("offline", "работа проекта молчит"); };
-    const r = await st.request("session.open", { to: "@laptop", spec: { name: "a", cwd: st.home, ...CLAUDE, project: "shop", memory: true } }, PULT);
+    const r = await st.request("session.open", { to: "@laptop", spec: { name: "a", cwd: st.home, ...CLAUDE, project: "shop" } }, PULT);
     expect(r).toMatchObject({ ok: false, why: expect.stringContaining("работа проекта молчит") });
   });
 
@@ -448,6 +447,40 @@ describe("гонка правок и остановка", () => {
     await refuse(NEXT(9200), 2);
     theirs({ [FILE]: NEXT(9300) });
     await until(() => apart().length === 2, "новый спор назван");
+  });
+
+  // чьё: приёмка pmx6r0757-w477 (22 дек.) — доступ приложения к репозиторию сменили: прежний токен негоден, а его срок ещё идёт
+  it("git отказал при отправке и при получении: токен репозитория до срока не держим — следующая команда берёт новый", async () => {
+    const st = await machine(), a = await open(st, "a"), asked = () => st.services.of("github.token").length;
+    const failed = () => st.journal().filter((l) => l.msg === "memory" && l.level === "warn").length;
+    const put = (n: number) => a.edit("site/memory/stand.md", record("stand", ["ui"], `Стенд, правка ${n}.`));
+    put(1);
+    await written(a, "sent");
+    expect(asked()).toBe(1);
+    // отправку отклоняет сам репозиторий: для git это отказ, а не гонка за ветку
+    const hook = join(remote, "hooks", "pre-receive");
+    writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    try {
+      put(2);
+      await until(() => failed() === 1, "отправка отказана");
+    } finally {
+      rmSync(hook);
+    }
+    put(3);
+    await written(a, "sent", 2);
+    expect(asked()).toBeGreaterThan(1);
+    const had = asked();
+    // ветку получить неоткуда
+    renameSync(remote, `${remote}.away`);
+    try {
+      st.link.deliver({ type: "changed", what: `memory/${REPO}` });
+      await until(() => failed() === 2, "получение отказано");
+    } finally {
+      renameSync(`${remote}.away`, remote);
+    }
+    put(4);
+    await written(a, "sent", 3);
+    expect(asked()).toBeGreaterThan(had);
   });
 
   // что копия после остановки цела и пишет дальше, проверяет пакет git; здесь — остановка Host ждёт идущую отправку и называет снятое
