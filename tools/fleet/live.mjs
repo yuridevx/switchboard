@@ -113,7 +113,7 @@ async function check([title, file, args, env, , laneOf]) {
   if (LIST.some((c) => /^live-(memory-|doc)/.test(c[1]) || ["acts", "points"].includes(c[3]?.SB2_PART))) {
     const repo = (await must("repos.get")).repos[0];
     if (repo) {
-      await must("project.set", { project: DOCS, system: "workshop", repo: `${repo}/${FOLDER}` });
+      await must("project.set", { project: DOCS, repo: `${repo}/${FOLDER}` });
       await must("workshop.apply", { project: DOCS });
     }
   }
