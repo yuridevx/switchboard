@@ -60,6 +60,8 @@ type service interface {
 	Register(bin string) error
 	// Remove — служба остановлена и убрана; службы нет — не ошибка: снятие доводит прерванное.
 	Remove() error
+	// Clean — процессы флота остановлены: убрано то, что ОС держала для них рядом со службой.
+	Clean() error
 }
 
 // install — машина во флоте: флот из приглашения; проверка службы — до приёма приглашения; затем пропуск, keeper.json, файл keeper и
@@ -231,6 +233,9 @@ func uninstall(fleet string, svc service, out io.Writer) error {
 	n, err := stopHeld(home)
 	if err != nil {
 		return fmt.Errorf("служба убрана, папка флота %s не тронута: %w", home, err)
+	}
+	if err := svc.Clean(); err != nil {
+		return fmt.Errorf("служба убрана, процессов флота остановлено %d, папка флота %s не тронута: %w", n, home, err)
 	}
 	gone := leave(home)
 	left, err := removeHome(home, fleet)

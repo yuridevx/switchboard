@@ -54,7 +54,7 @@ func TestStartSweepsEmptyGroups(t *testing.T) {
 	if s.n("group_kept", "group", "live.2") != 1 || s.n("group_kept") != 1 {
 		t.Fatalf("строк group_kept %d, о live.2 — %d", s.n("group_kept"), s.n("group_kept", "group", "live.2"))
 	}
-	if s.n("group_bare") != 1 || !s.line("group_bare", "DelegateSubgroup=main") {
+	if s.n("group_bare") != 1 || !s.line("group_bare", "не в подгруппе main") {
 		t.Fatalf("строк group_bare %d: %v", s.n("group_bare"), s.lines)
 	}
 	if got := hostEnv(s.home)["SB_CGROUP"]; got != group {
@@ -62,9 +62,10 @@ func TestStartSweepsEmptyGroups(t *testing.T) {
 	}
 }
 
-// Служба с подгруппой main: корень освобождён — брошенный скрипт прежнего Keeper ушёл к скриптам, — у группы Host считается память и есть доля
-// ядер, скрипт машины рождается в общей группе скриптов. Keeper сменился в той же подгруппе — Host и его процесс те же, строк group_bare нет.
-// чьё: договор «Машины и места», раздел 3, эталон 13; опыт 22 дек. 2026: без подгруппы новый Keeper не встаёт — «Device or resource busy».
+// Места со счётом: у группы Host считается память и есть доля ядер, скрипт машины рождается в общей группе скриптов. Keeper сменился в той же
+// подгруппе main — Host и его процесс те же, строк group_bare нет. У службы ОС места — в своём юните: это проверяет живой шаг «служба
+// сменилась при живой сессии» (tools/fleet/live-install.mjs).
+// чьё: договор «Машины и места», раздел 3, эталон 13.
 func TestCountedGroupsSurviveNewKeeper(t *testing.T) {
 	group := subGroup(t, "counted")
 	s := newStand(t)
@@ -85,14 +86,6 @@ func TestCountedGroupsSurviveNewKeeper(t *testing.T) {
 	}
 	defer fd.Close()
 	inMain := func(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{}; bornIn(cmd.SysProcAttr, fd) }
-	left := exec.Command("sleep", "600")
-	if err := left.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { left.Process.Kill(); left.Wait() })
-	if err := groupWrite(group, "cgroup.procs", strconv.Itoa(left.Process.Pid)); err != nil {
-		t.Fatal(err)
-	}
 	s.f.setPlan(s.f.hostPlan(1, "ok", nil))
 	k := s.run(inMain)
 	h, _ := heldOf(s.home, "host")
@@ -102,9 +95,6 @@ func TestCountedGroupsSurviveNewKeeper(t *testing.T) {
 		return filepath.Join("/sys/fs/cgroup", rel)
 	}
 	scripts := filepath.Join(group, "p", "scripts")
-	if got := of(int64(left.Process.Pid)); got != scripts {
-		t.Fatalf("брошенный скрипт корня в группе %s, ждали %s", got, scripts)
-	}
 	host := of(h.Pid)
 	if filepath.Dir(host) != filepath.Join(group, "p") {
 		t.Fatalf("Host в группе %s", host)
@@ -126,6 +116,32 @@ func TestCountedGroupsSurviveNewKeeper(t *testing.T) {
 	}
 	if text := journalText(s.home); strings.Contains(text, `"group_bare"`) {
 		t.Fatalf("в журнале есть group_bare: %s", text)
+	}
+}
+
+// Служба ОС: места — в юните рядом с ней. Его группы нет — юнит заводится один раз, с одним sleep в подгруппе main; группа есть — берётся она.
+// Не завёлся — причина словами systemd.
+func TestServicePlacesUnit(t *testing.T) {
+	slice, bin := t.TempDir(), t.TempDir()
+	own, places, log := filepath.Join(slice, "switchboard2-keeper-home.service"), filepath.Join(slice, "switchboard2-places-home.service"), filepath.Join(bin, "log")
+	run := func(tail string) {
+		os.WriteFile(filepath.Join(bin, "systemd-run"), []byte("#!/bin/sh\necho \"$*\" >> "+log+"\n"+tail+"\n"), 0o755)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	run("echo 'Unknown assignment: DelegateSubgroup=main' >&2; exit 1")
+	if _, err := placesOf(own); err == nil || !strings.Contains(err.Error(), "Unknown assignment") {
+		t.Fatalf("юнит не завёлся: %v", err)
+	}
+	os.Remove(log)
+	run("mkdir " + places)
+	for range 2 {
+		if got, err := placesOf(own); err != nil || got != places {
+			t.Fatalf("места: %q, %v", got, err)
+		}
+	}
+	b, _ := os.ReadFile(log)
+	if want := "--user --quiet --collect --slice-inherit --unit=switchboard2-places-home.service -p Delegate=yes -p DelegateSubgroup=main -p KillMode=process sleep infinity\n"; string(b) != want {
+		t.Fatalf("заводили:\n%s\nждали:\n%s", b, want)
 	}
 }
 

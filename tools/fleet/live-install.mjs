@@ -96,8 +96,8 @@ await check(async (t) => {
     return out.trim();
   });
 
-  // чьё: договор «Машины и места», раздел 3, эталон 13. Счёт памяти групп включён — и новый Keeper обязан встать: без подгруппы main systemd
-  // не поставил бы его в корень службы (219/CGROUP) и поднимал бы без конца
+  // чьё: договор «Машины и места», раздел 3, эталон 13. Программы живут со счётом памяти в своём юните, а не в группе службы: в группу со счётом
+  // systemd новую службу не поставил бы и поднимал бы без конца
   if (!win) await t.step("служба сменилась при живой сессии: снова на связи, процессы Host и сессии те же, память их групп считается", async () => {
     const s = await t.session({ name: "kept", machine });
     const unit = `switchboard2-keeper-${t.fleet}.service`, ctl = (...args) => execFileSync("systemctl", ["--user", ...args], { encoding: "utf8" }).trim();
@@ -111,7 +111,7 @@ await check(async (t) => {
       last = `служба ${ctl("show", "--property=ActiveState,SubState,Result", "--value", unit).split("\n").join(" ")}, Host ${r?.result?.host?.state ?? r?.error ?? "не спрошен"}`;
       return r?.ok && r.result.host.state === "running";
       // не встала — причину знает только systemd: его строки о службе идут в отказ
-    }, () => `${last}\n${execFileSync("sh", ["-c", `systemctl --version | head -1; systemctl --user show -p Result,ExecMainStatus,NRestarts,ControlGroup,Delegate,DelegateControllers,DelegateSubgroup ${unit}; journalctl --user -u ${unit} -n 25 --no-pager -o short-monotonic`], { encoding: "utf8" })}`);
+    }, () => `${last}\n${execFileSync("sh", ["-c", `systemctl --version | head -1; systemctl --user show -p Result,ExecMainStatus,NRestarts,ControlGroup,Delegate,DelegateControllers ${unit} switchboard2-places-${t.fleet}.service; journalctl --user -u ${unit} -u switchboard2-places-${t.fleet}.service -n 25 --no-pager -o short-monotonic`], { encoding: "utf8" })}`);
     const after = pids(), other = Object.keys(before).filter((id) => after[id] !== before[id] || !alive(before[id]));
     if (other.length) throw new Failed(`процессы сменились: ${other.map((id) => `${id} ${before[id]} → ${after[id]}`).join(", ")}`);
     const reply = await s.ended(await s.send(turn(say("тут"))));
@@ -139,6 +139,8 @@ await check(async (t) => {
     if (r.code !== 0) throw new Failed(`код ${r.code}: ${r.out.split("\n").at(-1)}`);
     const left = pids.filter(alive);
     if (left.length || fs.existsSync(home)) throw new Failed(`живых процессов ${left.length} (${left.join(", ")}), папка флота ${fs.existsSync(home) ? "осталась" : "удалена"}`);
+    const places = win ? "" : execFileSync("systemctl", ["--user", "show", "--property=LoadState,ActiveState", "--value", `switchboard2-places-${t.fleet}.service`], { encoding: "utf8" }).trim().split("\n").join(" ");
+    if (!win && places !== "not-found inactive") throw new Failed(`юнит мест после снятия: ${places}`);
     if (!r.out.includes("данными Host")) throw new Failed(`вывод не называет цену снятия: ${r.out}`);
     if (win && !r.out.includes("ОС удалит его при перезагрузке")) throw new Failed(`работающий файл не отдан ОС на удаление: ${r.out}`);
     installed = false;

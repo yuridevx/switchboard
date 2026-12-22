@@ -2,8 +2,7 @@ package main
 
 // Служба Linux — единственная установка на Linux: юнит systemd --user этого флота, Restart=always поднимает keeper после любого выхода; linger — служба живёт без входа пользователя. KillMode=process — при остановке и перезапуске
 // службы держатели и их процессы живут. Delegate=yes — группа ОС службы отдана ей: под ней держатель ведёт группы удерживаемых программ,
-// systemd в поддерево не вмешивается. DelegateSubgroup=main — systemd рождает Keeper в подгруппе main: корень службы пуст, и счёт памяти и ядра
-// поровну у групп программ включаются (group.go); systemd до 254 строки не знает — работает без них. Юнит этого имени уже известен systemd — установка отказывает: сначала keeper uninstall.
+// systemd в поддерево не вмешивается. Рядом Keeper заводит юнит мест (group_linux.go): в нём программы живут со счётом памяти. Юнит этого имени уже известен systemd — установка отказывает: сначала keeper uninstall.
 import (
 	"bufio"
 	"fmt"
@@ -16,6 +15,9 @@ import (
 )
 
 type systemd struct{ fleet string }
+
+// placesUnit — юнит мест программ этого флота.
+func placesUnit(fleet string) string { return "switchboard2-places-" + fleet + ".service" }
 
 func osService(fleet string) service { return systemd{fleet} }
 
@@ -35,7 +37,7 @@ func (s systemd) unitPath() (string, error) {
 
 // unitText — юнит службы: только текст, действий нет.
 func unitText(bin, fleet string) string {
-	return fmt.Sprintf("[Unit]\nDescription=Switchboard keeper\nStartLimitIntervalSec=0\n\n[Service]\nExecStart=%q %s\nRestart=always\nRestartSec=1\nKillMode=process\nDelegate=yes\nDelegateSubgroup=main\n\n[Install]\nWantedBy=default.target\n",
+	return fmt.Sprintf("[Unit]\nDescription=Switchboard keeper\nStartLimitIntervalSec=0\n\n[Service]\nExecStart=%q %s\nRestart=always\nRestartSec=1\nKillMode=process\nDelegate=yes\n\n[Install]\nWantedBy=default.target\n",
 		bin, strings.Join(runArgs(fleet), " "))
 }
 
@@ -110,5 +112,15 @@ func (s systemd) Remove() error {
 	}
 	// без этого systemd помнит снятый юнит, и следующая установка видит имя занятым
 	_, err = systemctl("daemon-reload")
+	return err
+}
+
+// Clean — юнит мест остановлен: процессов в нём больше нет, и его группу systemd убирает. Юнита нет — не ошибка: места могли не завестись.
+func (s systemd) Clean() error {
+	unit := placesUnit(s.fleet)
+	if state, err := systemctl("show", "--property=LoadState", "--value", unit); err != nil || state == "not-found" {
+		return err
+	}
+	_, err := systemctl("stop", unit)
 	return err
 }
