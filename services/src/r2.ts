@@ -30,9 +30,3 @@ export async function uploadLinks(env: Env, names: string[], key: (name: string)
   }
   return out;
 }
-
-/** Блок лежит в хранилище сжатым (gzip): разговор — текст, на живом флоте он сжимается в 3,5 раза (замер 10 нояб.: 564 → 159 КБ). Имя блока — хэш несжатого содержимого. */
-export async function gzip(data: Uint8Array | string): Promise<Uint8Array> {
-  const body = new Response(typeof data === "string" ? new TextEncoder().encode(data) : data).body!;
-  return new Uint8Array(await new Response(body.pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
-}

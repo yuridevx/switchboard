@@ -7,7 +7,6 @@ import { drop } from "./clock/clock.ts";
 import { type Op, records } from "../records.ts";
 import { costOf } from "./analytics/analytics.ts";
 import { blockKey, expiries } from "./archive/archive.ts";
-import { gzip } from "../r2.ts";
 import { env, type Stand, stand, fire } from "../../test/stand.ts";
 import { serve } from "../index.ts";
 import { MIN } from "./obs/obs.ts";
@@ -818,7 +817,7 @@ async function save(s: Stand, p: Put, as = "klaptop") {
     files: [{ path: `projects/x/${p.sid}.jsonl`, blocks: hashes, size: text.length }],
   };
   const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
-  for (const [i, h] of hashes.entries()) if (first.upload[h]) await s.env.FILES.put(blockKey(s.fleet, machine, h), await gzip(parts[i]!));
+  for (const [i, h] of hashes.entries()) if (first.upload[h]) await s.env.FILES.put(blockKey(s.fleet, machine, h), parts[i]!);
   if (!first.done) expect(await s.ask("points.put", { ...put, commit: true }, as)).toMatchObject({ result: { done: true } });
   return { hashes, machine };
 }

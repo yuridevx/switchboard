@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { b64url as b64u, type ArchSession, type HostMetrics, type SessionRow, sha256hex } from "@sb/protocol";
 import { blockKey } from "./archive/archive.ts";
 import { drop, list as timers } from "./clock/clock.ts";
-import { gzip } from "../r2.ts";
 import { type Stand, stand, fire } from "../../test/stand.ts";
 
 /** Сохранить точку сессии от имени машины: память харнеса одним блоком. */
@@ -18,7 +17,7 @@ async function save(s: Stand, sid: string, point: string, text: { uuid: string; 
     files: [{ path: `projects/site/${sid}.jsonl`, blocks: [hash], size: body.length }],
   };
   const first = (await s.ask("points.put", put, as)).result as { upload: Record<string, string>; done: boolean };
-  if (first.upload[hash]) await s.env.FILES.put(blockKey(s.fleet, machine, hash), await gzip(new TextEncoder().encode(body)));
+  if (first.upload[hash]) await s.env.FILES.put(blockKey(s.fleet, machine, hash), new TextEncoder().encode(body));
   if (!first.done) expect(await s.ask("points.put", { ...put, commit: true }, as)).toMatchObject({ result: { done: true } });
 }
 const list = async (s: Stand, f: Record<string, unknown>, as = "kyura1") => (await s.ask("points.list", f, as)).result as { sessions: ArchSession[]; cut: boolean };
