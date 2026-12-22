@@ -2,6 +2,7 @@
 import { expect } from "vitest";
 import type { Frame, Reply, SessionRow, WsBoard, WsTicket } from "@sb/protocol";
 import type { Env, Outside } from "../src/env.ts";
+import { records } from "../src/records.ts";
 import { type Stand, stand } from "./stand.ts";
 
 /** Ключ приложения GitHub в PEM. */
@@ -75,5 +76,26 @@ export const wakes = (s: Stand) => {
   s.seen.delivered.length = 0;
   return got;
 };
+// То, чего запросом не сделать или что запросами долго, — прямо в записях мастерской. Её таблицы и столбцы из тестов знает только этот файл.
+const shopDb = (s: Stand) => records(s.env, s.fleet, "workshop", [], "site");
+const numberOf = (id: string) => Number(id.split("-w")[1]);
+/** Рядом с тикетом — такие же, по одному на заголовок: та же доска, тот же держатель, те же ссылки и хронология. Одной записью, а не
+ *  парой запросов на тикет. Номера — по порядку заголовков. */
+export async function alike(s: Stand, id: string, titles: string[]): Promise<string[]> {
+  const n = numberOf(id), d = shopDb(s), same = "gist, ready, machine, links, state, holder, urgent, by, since, moved";
+  await d.batch([
+    [`INSERT INTO tickets (board, title, rev, ${same}) SELECT board, x.value, rev || '-' || x.key, ${same.split(", ").map((c) => `t.${c}`).join(", ")} FROM tickets t, json_each(?) x WHERE t.n = ? ORDER BY x.key`, JSON.stringify(titles), n],
+    ["INSERT INTO lines (n, at, by, text, sys) SELECT c.n, l.at, l.by, l.text, l.sys FROM tickets t, tickets c, lines l WHERE t.n = ? AND l.n = t.n AND c.rev LIKE t.rev || '-%'", n],
+  ]);
+  const last = (await d.first<{ n: number }>("SELECT max(n) AS n FROM tickets"))!.n;
+  return titles.map((_, i) => `${id.split("-w")[0]}-w${last - titles.length + 1 + i}`);
+}
+/** Тикет последний раз менялся в этот миг: сутки ожидания тест не ждёт. */
+export const movedAt = (s: Stand, id: string, at: number) => shopDb(s).run("UPDATE tickets SET moved = ? WHERE n = ?", at, numberOf(id));
+/** Сохранённое определение проекта — эти слова как есть, мимо проверки: такой его оставила прежняя сборка. */
+export const storedDef = (s: Stand, def: unknown) => shopDb(s).run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify(def));
+/** Пауза, которую поставили посреди обхода часов. */
+export const pausedBy = (s: Stand, by: string) => shopDb(s).run("INSERT INTO paused (one, at, by) VALUES (1, ?, ?) ON CONFLICT DO NOTHING", Date.now(), by);
+
 /** Внешний мир для срока часов на стенде. */
 export const outside = (s: Stand): Outside => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });

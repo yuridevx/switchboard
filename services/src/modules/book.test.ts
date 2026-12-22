@@ -4,8 +4,7 @@ import { describe, expect, it } from "vitest";
 import { type BookConnection, type BookNumber, type Frame, inGoal, ok, type Reply, type SessionRow, type WsBoard, type WsTicket } from "@sb/protocol";
 import type { Outside } from "../env.ts";
 import { fire, type Stand } from "../../test/stand.ts";
-import { FILE, type Repo, repoFleet } from "../../test/workshop.ts";
-import { records } from "../records.ts";
+import { FILE, type Repo, repoFleet, storedDef } from "../../test/workshop.ts";
 import { MEASURES } from "./workshop/contract.ts";
 
 const BASE = "https://ch.project:8443/";
@@ -306,7 +305,7 @@ describe("книга метрик", () => {
     base.answer = () => rows([7.5, 15, 2]);
     await apply(s);
     const { at: _at, ...role } = ROLE;
-    await records(s.env, s.fleet, "workshop", [], "site").run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify({ ...DEF, roles: { fight: role } }));
+    await storedDef(s, { ...DEF, roles: { fight: role } });
     expect(await s.ask("book.get", { project: "site" })).toMatchObject({ ok: false, error: "old_workshop", why: expect.stringContaining("workshop_apply") });
     const lines: [string, string][] = [];
     const w = { ...outside(s), log: { info() {}, warn: (m: string, x?: { why?: string }) => void lines.push([m, x?.why ?? ""]), error: (m: string) => { throw new Error(m); }, with() { return this; } } as never };

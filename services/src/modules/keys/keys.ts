@@ -4,7 +4,7 @@
 // Каталог моделей служба спрашивает у провайдера на каждый запрос и копии не держит.
 // Лестницу аккаунтов — кто открыт какому каналу, давление, темп, «закрыт до» — считает служба из своих окон правилом договора и отдаёт машине.
 import { viaProxy } from "../../via-proxy.ts";
-import { proxyWord, accountLimits, accountList, accountOff, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress, within } from "@sb/protocol";
+import { proxyWord, accountLimits, accountList, accountOff, ANTIGRAVITY, changedWhat, channelRungs, orderAccounts, keyTail, CHANNEL_WORD, CHATGPT, CLAUDE, DATABASE, errFields, GEMINI, isAccount, isResourceName, KIND_CHANNELS, KINDS, KIND_WORD, PROBED, LIMIT_WORD, WINDOWS, MODE_WORD, Refusal, resourceLabel, type AccountKind, type Bill, type Channel, ladderOf, READ_MS, type AccountSeen, type Ladder, type ChannelUse, type Model, type Pool, type ProjectRoute, type Protocol, type Tier, keysList, keysSet, keysPool, keysRoute, keysRemove, keysLadder, keysLimits, keysValue, keysModels, socksAddress, within, type PlanStep } from "@sb/protocol";
 import { type Ctx, type Env, type Module, type Outside, changed, handle } from "../../env.ts";
 import { records, type Db, type Op } from "../../records.ts";
 import { line } from "../analytics/contract.ts";
@@ -24,6 +24,8 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS projects (project TEXT PRIMARY KEY, route TEXT NOT NULL)",
   // записи подписки ресурса, все по порядку: действующая лежит в настройках ресурса, здесь — и она, и прежние: прошлые платежи на плане
   "CREATE TABLE IF NOT EXISTS subs (name TEXT NOT NULL, start TEXT NOT NULL, at INTEGER NOT NULL, sub TEXT NOT NULL, PRIMARY KEY (name, start, at))",
+  // платежи аккаунтов Claude, записанные часом: за день — один, правка часа в тот же день заменяет прежний; суммы у такого платежа нет
+  "CREATE TABLE IF NOT EXISTS pays (name TEXT NOT NULL, day TEXT NOT NULL, at INTEGER NOT NULL, tier TEXT NOT NULL, PRIMARY KEY (name, day))",
   // пул ресурсов: имя и состав — имена аккаунтов, JSON
   "CREATE TABLE IF NOT EXISTS pools (name TEXT PRIMARY KEY, accounts TEXT NOT NULL)",
   // «вход умер»: провайдер не принял значение версии tail; значение сменили — запись о прежней версии аккаунт не закрывает;
@@ -396,6 +398,18 @@ export async function subsOn(env: Env, fleet: string, from: string, to: string):
   return out;
 }
 
+/** Платёж аккаунта Claude, записанный часом, — в историю платежей. */
+export async function addPay(env: Env, fleet: string, name: string, pay: PlanStep): Promise<void> {
+  await db(env, fleet).run("INSERT OR REPLACE INTO pays (name, day, at, tier) VALUES (?, ?, ?, ?)", name, new Date(pay.at).toISOString().slice(0, 10), pay.at, pay.tier);
+}
+/** Платежи, записанные часом на отрезке from — to (мс), по имени ресурса. */
+export async function paysOn(env: Env, fleet: string, from: number, to: number): Promise<Map<string, PlanStep[]>> {
+  const rows = await db(env, fleet).all<{ name: string } & PlanStep>("SELECT name, at, tier FROM pays WHERE at >= ? AND at < ? ORDER BY at", from, to);
+  const out = new Map<string, PlanStep[]>();
+  for (const { name, ...pay } of rows) out.set(name, [...(out.get(name) ?? []), pay]);
+  return out;
+}
+
 /** «Оплачено до» аккаунта Claude — в записи ресурса рядом с записью подписки: переезжает с ним при переименовании. Срок есть только у аккаунта
  *  Claude: цикл «платёж и кенсел» — его. Машинам — кадр, если запись сменилась. */
 export async function setPaid(env: Env, fleet: string, w: Pick<Outside, "platform">, name: string, paid: number): Promise<void> {
@@ -447,6 +461,7 @@ async function rename(d: Db, s: Stored, to: string): Promise<void> {
     ["UPDATE refused SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE credits SET name = ? WHERE name = ?", to, s.name],
     ["UPDATE subs SET name = ? WHERE name = ?", to, s.name],
+    ["UPDATE pays SET name = ? WHERE name = ?", to, s.name],
     ...pools.flatMap((p): Op[] => { const names = JSON.parse(p.accounts) as string[]; return names.includes(s.name) ? [["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(moved(names)), p.name]] : []; }),
   ]);
 }
@@ -717,6 +732,7 @@ export const keys: Module = {
         ["DELETE FROM refused WHERE name = ?", i.name],
         ["DELETE FROM credits WHERE name = ?", i.name],
         ["DELETE FROM subs WHERE name = ?", i.name],
+        ["DELETE FROM pays WHERE name = ?", i.name],
         ...pools.filter((p) => poolOf(p).accounts.includes(i.name)).map((p): Op => ["UPDATE pools SET accounts = ? WHERE name = ?", JSON.stringify(without(p.accounts)), p.name]),
       ]);
       await told(ctx);
