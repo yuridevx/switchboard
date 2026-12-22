@@ -27,12 +27,17 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const ts = createRequire(path.join(root, "package.json"))("typescript");
 
 /** Папки пакетов; memory/<имя> — пакеты проекта памяти. */
-const PACKAGES = ["protocol", "platform", "services", "host", "proxy", "web", "web2", "memory/core", "memory/git"];
+export const PACKAGES = ["protocol", "platform", "services", "host", "proxy", "web", "web2", "memory/core", "memory/git"];
 /** Пакет по имени импорта: `@sb/web` → web, `@memory/core/x` → memory/core; не наш — null. */
 const packageOf = (name) => {
   const [, scope, pkg] = /^@(sb|memory)\/([^/]+)/.exec(name) ?? [];
   return scope ? (scope === "sb" ? pkg : "memory/" + pkg) : null;
 };
+/** Пакеты, которые пакет объявил в зависимостях своего package.json: папки, прямые; манифеста нет — ни одного. */
+export function usesOf(pkg, base = root) {
+  const manifest = path.join(base, pkg, "package.json");
+  return fs.existsSync(manifest) ? Object.keys(JSON.parse(fs.readFileSync(manifest, "utf8")).dependencies ?? {}).map(packageOf).filter(Boolean) : [];
+}
 /** Имя импорта пакета по его папке. */
 const nameOf = (pkg) => (pkg.startsWith("memory/") ? "@" : "@sb/") + pkg;
 /** Пакет файла по пути от корня. */
@@ -133,7 +138,7 @@ function imports(rel, text, pkg, uses) {
     if (foreign) {
       if (name === TESTING && !forTests(rel)) bad.push(`${rel}: вход для тестов ${TESTING} в боевом файле — его берут только тесты, стенды и моки`);
       if (memory && !foreign.startsWith("memory/")) bad.push(`${rel}: проект памяти не знает Switchboard — импорт ${name}`);
-      else if (foreign !== pkg && !uses.has(foreign)) bad.push(`${rel}: ${pkg} не может зависеть от ${nameOf(foreign)}`);
+      else if (foreign !== pkg && !uses.includes(foreign)) bad.push(`${rel}: ${pkg} не может зависеть от ${nameOf(foreign)}`);
       continue;
     }
     if (!name.startsWith(".")) continue;
@@ -160,8 +165,7 @@ export function check(base = root) {
   const read = (rel) => fs.readFileSync(path.join(base, rel), "utf8");
   for (const rel of files(base, "tools", /\.(ts|mjs)$/)) if (among(LIVE, rel)) bad.push(...waits(rel, read(rel)));
   for (const pkg of PACKAGES) {
-    const manifest = path.join(base, pkg, "package.json");
-    const uses = new Set(fs.existsSync(manifest) ? Object.keys(JSON.parse(fs.readFileSync(manifest, "utf8")).dependencies ?? {}).map(packageOf) : []);
+    const uses = usesOf(pkg, base);
     for (const rel of files(base, pkg, /\.(ts|tsx|mts)$/)) {
       const text = read(rel);
       bad.push(...waits(rel, text), ...harnessHooks(rel, text), ...imports(rel, text, pkg, uses));
