@@ -44,11 +44,12 @@ function lineOf(r: TalkRecord, has: (path: string) => boolean): string {
 }
 
 type Turn = { from: number; to: number; gist: boolean; answered: boolean };
-/** Ходы разговора: ход кончается записью конца; что стоит после последней — ход, который не кончился. */
+/** Ходы разговора: ход кончается записью конца либо сменой процесса — тогда конца у него нет; что стоит после последней — ход, который не кончился. */
 function turnsOf(records: TalkRecord[]): Turn[] {
   const turns: Turn[] = [];
   for (let from = 0, i = 0; i < records.length; i++) {
-    if (records[i]!.kind !== "end" && i < records.length - 1) continue;
+    const r = records[i]!;
+    if (r.kind !== "end" && !(r.kind === "mark" && (r.what === "open" || r.what === "clear")) && i < records.length - 1) continue;
     const own = records.slice(from, i + 1);
     turns.push({ from, to: i + 1, gist: own.some((r) => r.kind === "in" && r.tag?.kind === GIST), answered: own.some((r) => r.kind === "out" && !r.under) });
     from = i + 1;

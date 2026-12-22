@@ -1307,11 +1307,11 @@ export class Session {
   }
 
   /** Последний ход прежней модели перед сменой: просьба записать суть разговора. Пока она пишет, ввод придержан: пришедшее сообщение — уже
-   *  новой модели; отпускает его тот, кто меняет. Не дописала за предел — ход прерывается. false — ход не начался, просьба снята. */
+   *  новой модели; отпускает его тот, кто меняет. Не дописала за предел — ход прерывается. Просьба — команда Host процессу: записью становится
+   *  сразу и другому процессу не достанется. false — ход не начался. */
   async brief(text: string): Promise<boolean> {
-    const id = randomUUID();
-    this.input(text, { uuid: id, from: `@${this.k.machine}`, words: text, tag: { kind: GIST } });
-    if (!(await this.began())) return await this.unsay(id), false;
+    this.input(text, { from: `@${this.k.machine}`, words: text, tag: { kind: GIST } });
+    if (!(await this.began())) return false;
     this.pause(true);
     this.arm("brief", GIST_MS, { t: "late", n: this.run?.n ?? 0, what: "brief" });
     return true;
