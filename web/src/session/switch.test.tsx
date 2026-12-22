@@ -27,10 +27,12 @@ it("чего ждёт смена, говорит состояние сессии
   page(<Conversation callsign="docs@laptop" />, "/work/docs@laptop");
   await screen.findByRole("group", { name: "Документ сессии" });
   expect(screen.queryByRole("group", { name: "Ждёт смены модели" })).toBeNull();
-  for (const [state, why] of [["busy", "после хода"], ["waiting", "после вашего ответа"], ["idle", "после фоновых работ"]] as const) {
+  for (const [state, why] of [["busy", "после хода"], ["waiting", "после вашего ответа"], ["idle", "меняем"]] as const) {
     await put("docs@laptop", { state, next });
     await waitFor(async () => expect((await wait()).textContent).toMatch(new RegExp(`astra.*${why}`, "i")));
   }
+  // снимать нечего — и кнопки нет
+  expect(within(await wait()).queryByRole("button", { name: "сейчас" })).toBeNull();
   await put("docs@laptop", { state: "stopped" });
   expect(screen.queryByRole("group", { name: "Ждёт смены модели" })).toBeNull();
 });
@@ -40,6 +42,7 @@ it("«сейчас» снимает фоновую работу и ход; у с
   await screen.findByRole("group", { name: "Идут сейчас" });
   for (const [state, want] of [["busy", [["taskStop", ["bg1"]], ["interrupt", undefined]]], ["idle", [["taskStop", ["bg1"]]]]] as const) {
     await put("ingest@server", { state, next });
+    if (state === "idle") expect((await wait()).textContent).toContain("после фоновых работ");
     const calls = vi.spyOn(apiModule.api, "call").mockImplementation((async () => ({})) as never);
     fireEvent.click(within(await wait()).getByRole("button", { name: "сейчас" }));
     await waitFor(() => expect(sent(calls)).toEqual(want));

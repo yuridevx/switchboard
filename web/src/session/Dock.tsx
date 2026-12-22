@@ -88,12 +88,14 @@ export function Running({ callsign, view }: { callsign: string; view: View }) {
   );
 }
 
-const WAITS: Partial<Record<SessionRow["state"], string>> = { busy: "после хода", waiting: "после вашего ответа", idle: "после фоновых работ" };
+const WAITS: Partial<Record<SessionRow["state"], string>> = { busy: "после хода", waiting: "после вашего ответа" };
 /** Смена модели, которая ждёт тишины: на что меняем и чего ждём. «сейчас» снимает фоновые работы и ход, «отменить» выбирает нынешнюю модель. */
 export function Switching({ s, view }: { s: SessionRow; view: View }) {
   const word = useModelWord();
   if (!s.next || !isUp(s.state)) return null;
   const { callsign: to, spec, state } = s, works = runningOf(view).filter((r) => r.task);
+  // последняя работа кончилась — машина ещё ждёт, не ответит ли модель на её итог: снимать уже нечего
+  const holds = inTurn(state) || works.length > 0;
   const now = async () => {
     await Promise.all(works.map((r) => actSession(to, "taskStop", [r.id])));
     // хода нет — прерывать нечего: прерванной оказалась бы суть, которую прежняя модель начнёт сразу за последней работой
@@ -104,8 +106,8 @@ export function Switching({ s, view }: { s: SessionRow; view: View }) {
       <div className="run-row">
         <IconArrowsLeftRight size={14} />
         <span className="trunc">{word(s.next.model)}</span>
-        <span className="muted run-n switch-why">{WAITS[state]}</span>
-        <button type="button" className="linkbtn" {...(works.length ? unableProps(s, "taskStop") : {})} onClick={() => void now()}>сейчас</button>
+        <span className="muted run-n switch-why">{WAITS[state] ?? (holds ? "после фоновых работ" : "меняем")}</span>
+        {holds && <button type="button" className="linkbtn" {...(works.length ? unableProps(s, "taskStop") : {})} onClick={() => void now()}>сейчас</button>}
         <button type="button" className="linkbtn" onClick={() => void act(sessionUpdate, { to, patch: { key: spec.key, model: spec.model } })}>отменить</button>
       </div>
     </div>
