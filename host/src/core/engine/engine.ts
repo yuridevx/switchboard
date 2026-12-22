@@ -91,6 +91,13 @@ export function formed(method: SdkMethod, value: unknown): unknown {
   const at = r.error.issues[0]!;
   throw new Refusal("sdk_error", `${method}: ответ харнеса мимо формы договора — поле ${at.path.join(".") || "ответ"}: ${at.message}`);
 }
+/** Ответы на вопросы модели словами: вопрос → ответ. Отказ со словами — тот же ответ на каждый: иначе модель узнает только, что вопрос снят, а
+ *  что делать вместо него — нет. Снят без слов — ответа нет. */
+export function answersTo(questions: Array<{ question: string }>, r: PermissionResult): Record<string, string> | undefined {
+  if (r.behavior === "allow") return (r.updatedInput?.answers ?? {}) as Record<string, string>;
+  return "message" in r ? Object.fromEntries(questions.map((q) => [q.question, r.message])) : undefined;
+}
+
 /** Занятость контекста у харнеса, который зовёт её одним числом: частей у неё нет, строка одна. */
 export function filledOf(who: string, filled: { used: number; size: number } | undefined): unknown {
   if (!filled) throw new Unable(`занятость контекста ${who} называет с первым ходом разговора: хода ещё не было`);
@@ -171,6 +178,8 @@ export interface Engine {
   readonly version: string;
   /** Берёт ли харнес ввод между шагами из потока input; иначе он сам запрашивает его через stepInput. */
   readonly steps: boolean;
+  /** Сколько знаков прошлого разговора харнес донесёт модели одним разом, когда это меньше окна модели; не назван — сколько вместит окно. */
+  readonly room?: number;
   /** Чьи секреты посредника, кроме секрета самой сессии, нужны запуску этого харнеса (договор SecretId): ядро спрашивает их перед запуском. */
   readonly secrets?: readonly string[];
   /** Что харнес умеет из действий над разговором и настроек; чего нет — с причиной. */

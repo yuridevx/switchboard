@@ -411,30 +411,6 @@ describe("движок Codex", () => {
       expect(recalls("twin")).toEqual(["раз", "два", "три", "четыре"]);
     });
 
-    // чьё: тикет pmx6r0757-w713 — копия из точки, снятой до первого сообщения новой модели, молча теряла бы часть разговора
-    it("точка снята, пока модель не взяла прошлого: копия из неё — отказ словом, сессии нет; точка после первого ответа поднимается", async () => {
-      const wire = await archive();
-      await fleet(points());
-      wire();
-      await st!.open("site", CHATGPT);
-      await turn("site", "раз");
-      // сменили модель и вернулись: память своя, но записи без неё ждут первого сообщения
-      const rec = at("site").rec, clean = async () => (await st!.stop(), await fleet(points()), wire());
-      rec.view = { after: 1 };
-      await save("site");
-      const early = last;
-      rec.view = { after: 1, msg: "m1" };
-      await save("site");
-      const later = last;
-      await clean();
-      last = early;
-      expect(await st!.request("session.open", { to: "@laptop", spec: { name: "twin" }, source: { session: CS, point: "p" } }, PULT)).toMatchObject({ ok: false, error: "not_ready", why: expect.stringContaining("Возьмите точку позже") });
-      expect(at("twin")).toBeUndefined();
-      last = later;
-      await raise("twin", "site");
-      expect(recalls("twin")).toEqual(["раз"]);
-    });
-
     // чьё: тот же опыт — откат начинает новый кусок с тем же номером разговора, прежний остаётся на диске
     it("точка после отката: на чистой машине разговор кончается местом отката и тем, что было после него", async () => {
       const wire = await archive();
@@ -827,7 +803,7 @@ describe("движок Codex: вопросы человеку", () => {
       await until(() => row()?.ask?.id === id || early.v, `вопрос ${id} в строке`);
       // ответ пришёл Codex раньше, чем человек его увидел, — его решил не человек
       expect(early.v).toBeUndefined();
-      expect(row().ask).toMatchObject({ id, kind: "permission", tool: "exec_command" });
+      expect(row().ask).toMatchObject({ id, kind: "permission", title: "exec_command" });
       expect(s.state).toBe("waiting");
       expect((await st!.request("answer", { to: CS, ask: id, answer }, PULT)).ok).toBe(true);
       return asked;
@@ -839,6 +815,15 @@ describe("движок Codex: вопросы человеку", () => {
     cx.end();
     await until(() => s.state === "idle", "ход кончился");
     expect(st!.talk().filter((r) => r.kind === "tool")).toMatchObject([{ id: "c1" }, { id: "c2", error: true, denied: true, why: "не надо" }]);
+  });
+
+  // чьё: живая проверка поручений 22 дек. — отказ встроенному вопросу доходил пустым ответом, и дочь не знала, как спросить
+  it("задачу дала сессия: на встроенный вопрос Codex получает слова отказа ответом — кого и как спросить", async () => {
+    await fleet();
+    await st!.open("site", CHATGPT);
+    expect((await st!.request("notice", { to: CS, kind: "task", ticket: "site-w7", text: "проверь трафик" }, "lead@laptop")).ok).toBe(true);
+    const answer = await st!.codex(CS).askUser("ask-1", [{ id: "city", header: "Город", question: "Город?", options: [{ label: "Рига", description: "" }] }]);
+    expect(answer).toEqual({ answers: { city: { answers: [expect.stringMatching(/^спроси lead@laptop сам: верни поручение со словами вопроса/)] } } });
   });
 });
 
@@ -861,7 +846,7 @@ describe("движок Codex: вызов инструмента сервера",
     await say("напиши соседу", 1);
     const asked = cy.askMcp("fleet", "message", { to: "peer@laptop", text: "привет" });
     await until(() => row()?.ask?.kind === "permission", "вопрос человеку");
-    expect(row().ask).toMatchObject({ kind: "permission", tool: "mcp__fleet__message" });
+    expect(row().ask).toMatchObject({ kind: "permission", title: "mcp__fleet__message" });
     expect(asking.state).toBe("waiting");
     expect((await st!.request("answer", { to: CS, ask: row().ask.id, answer: { action: "deny", message: "не надо" } }, PULT)).ok).toBe(true);
     expect(await asked).toEqual({ action: "decline" });

@@ -97,9 +97,9 @@ export class MachineObject extends DurableObject<Env> {
     });
   }
 
-  /** Ответов этой части уже не будет: ждущие узнают сразу. */
+  /** Ответов этой части уже не будет: ждущие узнают сразу. Кадры их ушли — исход неизвестен. */
   private refuse(role: Part, why: string): void {
-    for (const [id, w] of this.pending) if (w.role === role) this.settle(fail(id, "offline", why));
+    for (const [id, w] of this.pending) if (w.role === role) this.settle({ ...fail(id, "offline", why), sent: true });
   }
 
   private settle(r: Reply): void {

@@ -108,7 +108,7 @@ function planOf(a: Resource, from: number, to: number, now: number, subs: Sub[] 
   const lanes = barsOf(a.kind).map((x): PlanLane => ({ name: x.name, windows: weeks(a.resets[x.name], from, to, cut) }));
   const { at: _at, ...bill } = a.sub ?? ({} as Sub);
   const pays = hours.filter((h) => !subs.some((b) => b.start === day(h.at) && b.tier === h.tier));
-  return { account: a.name, kind: a.kind, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(a.sub ? { bill: { account: a.name, ...bill } } : {}), ...(subs.length ? { bills: subs.map(({ at: _at, ...b }) => ({ account: a.name, ...b })) } : {}), ...(pays.length ? { pays } : {}) };
+  return { account: a.name, lanes, ...(paid ? { paid } : {}), ...(steps ? { steps } : {}), ...(a.sub ? { bill: { account: a.name, ...bill } } : {}), ...(subs.length ? { bills: subs.map(({ at: _at, ...b }) => ({ account: a.name, ...b })) } : {}), ...(pays.length ? { pays } : {}) };
 }
 
 /** Строка о плане — в журнал аккаунтов. Сбой истории записи плана не мешает: причина — в журнале службы. */

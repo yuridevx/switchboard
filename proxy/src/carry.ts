@@ -5,7 +5,7 @@
 // Каждый вызов кончается кадром proxy.called: аккаунт в нём — тот, которым вызов действительно ушёл.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { zstdDecompressSync } from "node:zlib";
-import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, keyTail, proxyCalled, READ_MS, Refusal, say, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
+import { ANTIGRAVITY, CHATGPT, CLAUDE, GEMINI, isAccount, keyTail, proxyCalled, READ_MS, Refusal, say, versioned, type AccountKind, type Logger, type Protocol, type ProxyPair, type RuleHits, type Timer } from "@sb/protocol";
 import type { Answered, Sent, Verdict } from "./answer.ts";
 import type { Channel } from "./channel.ts";
 import type { enter } from "./dialect.ts";
@@ -28,8 +28,6 @@ const TRANSLATED = new Set<Protocol>(["openai", "meta", "chatgpt"]);
 const CLAUDE_NAME = `${CLAUDE}-`;
 /** Статус итога у вызова, который снят до ответа: программа модели отключилась либо вызов оборван при переводе. */
 const CUT = 499;
-/** Адрес провайдера с версией API: назван с ней — как есть, без неё — /v1. */
-const versioned = (to: string) => { const root = to.replace(/\/+$/, ""); return /\/v\d+$/.test(root) ? root : `${root}/v1`; };
 
 /** Куда идёт вызов. account и token — аккаунт флота: токен идёт только в Authorization; tail — версия его значения; fly — вызов в полёте.
  *  key — ключ провайдера, name — его имя; model — имя модели, которое слать вместо названного в вызове. */

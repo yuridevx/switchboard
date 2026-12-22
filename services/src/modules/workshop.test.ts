@@ -312,6 +312,21 @@ describe("мастерская: доски и тикет", () => {
     expect(refused(await act(s, null, { do: "edit", ticket: id, title: "Ещё раз" }))).toBe("closed");
   });
 
+  // чьё: слово владельца — закреплено у тикета: взятый правят держатель, хозяйка доски и человек
+  it("чужой взятый тикет перенести, сделать срочным и снять срочность — отказ с именем держателя; держателю, хозяйке доски и человеку можно, свободный — любому", async () => {
+    const { s } = await shop();
+    await apply(s);
+    const id = await post(s, "Бот стоит у двери арены"), all = [{ do: "urgent" }, { do: "urgent", urgent: false }, { do: "move", board: "human", line: "решает человек" }, { do: "move", board: "problems", line: "назад" }];
+    const tried = async (who: string | null, some = all) => { const r: unknown[] = []; for (const f of some) r.push(refused(await act(s, who, { ticket: id, ...f }))); return r; };
+    expect(await tried("coder-2@laptop", all.slice(0, 2))).toEqual(["ok", "ok"]);
+    await act(s, "coder@laptop", { do: "take", ticket: id });
+    const was = await ticket(s, id);
+    for (const f of all.slice(0, 3)) expect(await act(s, "coder-2@laptop", { ticket: id, ...f })).toMatchObject({ ok: false, error: "not_yours", why: expect.stringContaining("coder@laptop") });
+    expect(await ticket(s, id)).toEqual(was);
+    for (const who of ["coder@laptop", null]) expect(await tried(who), String(who)).toEqual(["ok", "ok", "ok", "ok"]);
+    expect(await tried("move-owner@laptop", all.slice(0, 3))).toEqual(["ok", "ok", "ok"]);
+  });
+
   // чьё: слово владельца — закреплённые «три стопки»: ждущий тикет не в «можно брать»; мера «старший свободный» читает стопку из события
   it("событие тикета несёт стопку: waits — число открытых ожиданий после события; ожидание кончилось — следующее событие идёт без поля", async () => {
     const { s } = await shop();
@@ -386,6 +401,25 @@ describe("мастерская: доски и тикет", () => {
       expect(notes(s)).toEqual([]);
       expect(refused(await act(s, lead, { do: "give", ticket: id, line: "решать человеку", ...TERM }))).toBe("ok");
       expect(notes(s).map(([chat, text]) => [chat, String(text).split("\n")[0]])).toEqual([[YURI, "Собрать варианты"], [ANYA, "Собрать варианты"]]);
+    });
+
+    // чьё: службы — asking и holding: взятый на доске человека — дело держателя; вернулся на доску — снова вопрос человеку
+    it("тикет доски человека: сессия взяла и закрыла — людей не зовут; взяла и отдала — зовут", async () => {
+      const s = await called(), one = await post(s, "Первый", { board: "human", ...TERM }), two = await post(s, "Второй", { board: "human", ...TERM });
+      s.seen.net.length = 0;
+      for (const ticket of [one, two]) expect(refused(await act(s, "coder@laptop", { do: "take", ticket }))).toBe("ok");
+      for (const line of ["смотрю", "нашла", "проверяю"]) expect(refused(await act(s, "coder@laptop", { do: "add", ticket: two, line }))).toBe("ok");
+      expect(refused(await act(s, "coder@laptop", { do: "close", ticket: one, outcome: "dropped", line: "не нужно" }))).toBe("ok");
+      expect(notes(s)).toEqual([]);
+      expect(refused(await act(s, "coder@laptop", { do: "give", ticket: two, line: "решать человеку", ...TERM }))).toBe("ok");
+      expect(notes(s).map(([chat]) => chat)).toEqual([YURI, ANYA]);
+    });
+    it("поручение на доске человека вернули, а принять некому — оно их вопрос: зовут один раз", async () => {
+      const s = await called();
+      const id = ((await act(s, "move-owner@laptop", { do: "post", board: "human", title: "Собрать варианты", ready: "три варианта", to: "coder@laptop" })).result as Posted).id;
+      s.state.sessions = s.state.sessions.map((r) => (r.callsign === "move-owner@laptop" ? { ...r, state: "stopped" } : r));
+      expect(refused(await act(s, "coder@laptop", { do: "give", ticket: id, line: "два варианта из трёх" }))).toBe("ok");
+      expect(notes(s).map(([chat]) => chat)).toEqual([YURI, ANYA]);
     });
 
     it("человек из call сам кладёт тикет на доску человека — ему не шлют, второму — одно", async () => {

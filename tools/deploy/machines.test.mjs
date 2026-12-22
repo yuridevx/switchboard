@@ -39,6 +39,13 @@ test("ушедшую со связи во время ожидания не жд�
   assert.equal(rollLine({ build: 8, back: 7, ...r, was: 3, lost: [], failed: [] }), "машины — сборка 8 (откат 7) на a; не ждали: b — не на связи; сессий до 3, пропало 0, новых сбоев 0");
 });
 
+test("заказанный компьютер не ждут: он засыпает посреди выкладки, а план берёт при старте", async () => {
+  const f = fleet([{ stable: 8, machines: [row("a", 8), { ...row("p-1", 7), kind: "hired" }] }]);
+  const r = await rollWait(f.call, 8, ["a", "p-1"], { wait: f.wait, late: onBuild(8) });
+  assert.deepEqual(r.on, ["a"]);
+  assert.deepEqual(r.skipped.map((x) => x.name), ["p-1"]);
+});
+
 test("служба подменяет себя при живом Host — машину ждут: шаг без службы на связи ожидание не кончает", async () => {
   const f = fleet([
     { stable: 8, machines: [{ ...row("a", 7), keeper: false }] },

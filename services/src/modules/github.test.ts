@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { createHmac } from "node:crypto";
 import { type Stand, stand } from "../../test/stand.ts";
+import { received } from "./github/github.ts";
+
+/** Заголовки события GitHub с пустым телом {}, подписанного этим секретом. */
+const signature = (secret: string) => new Headers({ "x-hub-signature-256": "sha256=" + createHmac("sha256", secret).update("{}").digest("hex") });
 
 /** Ключ приложения в PEM, как его отдаёт GitHub (здесь — PKCS#8). */
 async function pem(): Promise<string> {
@@ -43,7 +48,7 @@ describe("GitHub", () => {
     const s = stand();
     await github(s);
     expect((await s.ask("github.setup", { code: "code123" })).result).toMatchObject({ installed: true, url: "https://github.com/apps/switchboard-test/installations/new" });
-    expect((await s.ask("github.app", {}, "kanya1")).result).toEqual({ installed: true, name: "switchboard-test", url: "https://github.com/apps/switchboard-test/installations/new", repos: ["yuri/base", "yuri/site"], events: false });
+    expect((await s.ask("github.app", {}, "kanya1")).result).toEqual({ installed: true, name: "switchboard-test", url: "https://github.com/apps/switchboard-test/installations/new", repos: ["yuri/base", "yuri/site"] });
     // чьё: решение совета 3 дек. (2 из 3), дизайн «Служебные записи флота — у своих хозяев» — токен только репозиторию из списка флота:
     // приложение допущено к yuri/site и yuri/base, в списке флота их ещё нет
     s.seen.net.length = 0;
@@ -68,7 +73,8 @@ describe("GitHub", () => {
     // страница после возврата с GitHub шлёт один код: GitHub называет секрет подписи — приложение принимает события
     await github(s, "whsec_new");
     expect((await s.ask("github.setup", { code: "code123" })).ok).toBe(true);
-    expect((await s.ask("github.app")).result).toMatchObject({ installed: true, events: true });
+    expect(await received(s.env, s.fleet, signature("whsec_new"), "{}")).toBeNull();
+    await expect(received(s.env, s.fleet, signature("whsec_old"), "{}")).rejects.toMatchObject({ word: "bad_signature" });
   });
 });
 

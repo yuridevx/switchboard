@@ -23,7 +23,7 @@ export function hostWindow(c: Pick<MockCtx, "machines" | "sessions">, machine: s
   const p50 = 900 + Math.round(wave(240) * 1400);
   const crash = (k + seed) % 311 === 0 ? 1 : 0;
   return {
-    at, build: c.machines[machine]?.build ?? 0, sessions, queue: Math.round(wave(75, 11) * 2),
+    at, sessions, queue: Math.round(wave(75, 11) * 2),
     provider: { n, p50, p95: p50 + 1800 + Math.round(wave(33) * 2600), failed: (k + seed) % 97 === 0 ? 1 : 0, retries: (k + seed) % 53 === 0 ? 1 : 0 },
     crashes: crash, resumes: crash,
   };
@@ -50,11 +50,11 @@ export function iter4Handlers(c: MockCtx, base: H): H {
     // сводка архива: всего и по машинам
     "points.stats": (f) => {
       const of = (list: typeof c.archive) => ({
-        sessions: list.length, points: list.reduce((n, a) => n + a.points, 0), blocks: list.reduce((n, a) => n + a.points * 3, 0), bytes: list.reduce((n, a) => n + (a.bytes ?? 0), 0),
+        sessions: list.length, points: list.reduce((n, a) => n + a.points, 0), bytes: list.reduce((n, a) => n + (a.bytes ?? 0), 0),
       });
       const mine = c.archive.filter((a) => !f.machine || a.machine === f.machine);
       const names = [...new Set(mine.map((a) => a.machine))].sort();
-      return { ...of(mine), sweep: { at: now() - 5 * 60 * MIN, points: 4, blocks: 9 }, machines: names.map((m) => ({ machine: m, ...of(mine.filter((a) => a.machine === m)) })) };
+      return { ...of(mine), machines: names.map((m) => ({ machine: m, ...of(mine.filter((a) => a.machine === m)) })) };
     },
     // время замера — и у аккаунта целиком: Host называет его одним числом на опрос
   };

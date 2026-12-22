@@ -13,9 +13,9 @@ const variantColorResolver: VariantColorsResolver = (input) => {
 };
 
 export const theme = createTheme({
-  fontFamily: "Onest, system-ui, -apple-system, Segoe UI, sans-serif",
-  fontFamilyMonospace: "JetBrains Mono, ui-monospace, Cascadia Mono, Consolas, monospace",
-  headings: { fontFamily: "Onest, system-ui, sans-serif", fontWeight: "600" },
+  fontFamily: "Onest Variable, system-ui, -apple-system, Segoe UI, sans-serif",
+  fontFamilyMonospace: "JetBrains Mono Variable, ui-monospace, Cascadia Mono, Consolas, monospace",
+  headings: { fontFamily: "Onest Variable, system-ui, sans-serif", fontWeight: "600" },
   colors: { ink },
   primaryColor: "ink",
   primaryShade: { light: 9, dark: 1 },

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANTIGRAVITY, openPort } from "@sb/protocol";
+import { ANTIGRAVITY, openPort, type TalkRecord, transcript as viewOf } from "@sb/protocol";
 import { testPort } from "@sb/protocol/testing";
 import type { Module } from "../src/core/contract.ts";
 import { hookScript } from "../src/core/engine/agy.ts";
@@ -238,7 +238,7 @@ describe("движок agy", () => {
       await until(() => row()?.ask?.id === id || early.v, `вопрос ${id} в строке`);
       // ответ пришёл agy раньше, чем человек его увидел, — его решил не человек
       expect(early.v).toBeUndefined();
-      expect(row().ask).toMatchObject({ id, kind: "permission", tool: "run_command" });
+      expect(row().ask).toMatchObject({ id, kind: "permission", title: "run_command" });
       expect((await st!.request("answer", { to: CS, ask: id, answer }, PULT)).ok).toBe(true);
       return asked;
     };
@@ -738,6 +738,16 @@ describe("движок agy", () => {
     expect(await second).toEqual({ action: "cancel" });
   });
 
+  // чьё: живая проверка поручений 22 дек. — у Antigravity отказ встроенному вопросу доходил голой отменой, и дочь не знала, как спросить
+  it("задачу дала сессия: на встроенный вопрос agy получает слова отказа своим ответом — кого и как спросить", async () => {
+    await fleet();
+    await st!.open("site", GEMINI);
+    expect((await st!.request("notice", { to: CS, kind: "task", ticket: "site-w7", text: "проверь трафик" }, "lead@laptop")).ok).toBe(true);
+    const answer = await st!.agy(CS).askUser("ask-1", [{ question: "Город?", options: ["Рига", "Вильнюс"] }, { question: "Что взять?", options: ["чай", "кофе"], multi: true }]);
+    const words = expect.stringMatching(/^спроси lead@laptop сам: верни поручение со словами вопроса/);
+    expect(answer).toEqual({ action: "accept", content: { q1_other: words, q2_other: words } });
+  });
+
   // чьё: совет prod51 (17 дек.), находка Neon — запрос разрешения закрывал запись ответа без признака «ответила»
   it("модель agy сказала слово и спросила разрешение: запись ответа ушла — «ответила» уже в записи сессии", async () => {
     await fleet();
@@ -1193,6 +1203,47 @@ describe("движок agy: точки хода хуками agy", () => {
     const { seen, hook } = await pointed({ before: "запрет", end: "слова" });
     for (const invocationNum of [0, 1]) expect(await hook({ hookEventName: "PreInvocation", invocationNum })).toEqual({});
     expect(seen).toEqual([]);
+  });
+
+  // чьё: та же проба — граница: у предела вложения доходят целиком и молча, за ним лишнее отбрасывается и названо
+  it.each([["у самого предела", 990_000, 0], ["за пределом", 1_010_000, 1]] as const)("вложение %s ответа хука agy: в ответе не больше 1 МиБ, пропажа не молчит", async (_where, size, warned) => {
+    const { agy, hook, s } = await pointed({});
+    const text = "строка прошлого\n".repeat(Math.ceil(size / Buffer.byteLength(JSON.stringify("строка прошлого\n").slice(1, -1))));
+    s.input(text, { attach: "history" });
+    s.input("Дальше?", { uuid: "u1", from: PULT, words: "Дальше?" });
+    await until(() => agy.prompts.length === 1, "ход agy");
+    const { injectSteps } = (await hook({ hookEventName: "PreInvocation", invocationNum: 0 })) as { injectSteps: { userMessage: string }[] };
+    const got = injectSteps.slice(0, -1).map((x) => x.userMessage).join("");
+    expect([Buffer.byteLength(JSON.stringify({ injectSteps })) < 1_048_576, got === text, text.startsWith(got)]).toEqual([true, !warned, true]);
+    expect(st!.journal().filter((l) => l.msg === "agy.input_cut")).toHaveLength(warned);
+  });
+
+  // чьё: факт — 22 дек. память ведущей роли занимала в ответе хука 385 КБ и росла; 500 КБ — она же, выросшая на треть
+  it("большая память роли и прошлое во всё своё место: модель получает то и другое целиком, предупреждения нет", async () => {
+    const { agy, hook, s } = await pointed({});
+    const line = "запись принята на склад утренней сменой без замечаний\n", memory = "память ".repeat(38_400);
+    const talk = Array.from({ length: 400 }, (_, i): TalkRecord => ({ kind: "in", talk: "t-old", seq: i + 1, at: 1, session: CS, id: `m${i}`, text: line.repeat(40) }));
+    const view = viewOf(talk, s["engine"].room).text;
+    expect([Buffer.byteLength(JSON.stringify(memory)) > 495_000, view.includes("[пропущено записей: ")]).toEqual([true, true]);
+    s.input(memory, { attach: "memory" });
+    s.input(view, { attach: "history" });
+    s.input("Дальше?", { uuid: "u1", from: PULT, words: "Дальше?" });
+    await until(() => agy.prompts.length === 1, "ход agy");
+    const { injectSteps } = (await hook({ hookEventName: "PreInvocation", invocationNum: 0 })) as { injectSteps: { userMessage: string }[] };
+    expect(injectSteps.slice(0, -1).map((x) => x.userMessage).join("") === memory + view).toBe(true);
+    expect(st!.journal().filter((l) => l.msg === "agy.input_cut")).toEqual([]);
+  });
+
+  // чьё: проба на дев-флоте 22 дек. (agy 1.6.1) — ответ хука длиннее 1 МиБ agy выбрасывает целиком: модель не видела ни строки, и об этом молчали
+  it("вложения не влезают в ответ хука agy: он остаётся в пределе, что не влезло — названо в журнале", async () => {
+    const { agy, hook, s } = await pointed({});
+    s.input("память ".repeat(12_000), { attach: "memory" });
+    s.input(Array.from({ length: 30_000 }, (_, i) => `строка ${i} «прошлого»`).join("\n"), { attach: "history" });
+    s.input("Дальше?", { uuid: "u1", from: PULT, words: "Дальше?" });
+    await until(() => agy.prompts.length === 1, "ход agy");
+    const reply = await hook({ hookEventName: "PreInvocation", invocationNum: 0 }), size = Buffer.byteLength(JSON.stringify(reply));
+    expect([size < 1_048_576, JSON.stringify(reply).includes("память память")]).toEqual([true, true]);
+    expect(st!.journal().filter((l) => l.msg === "agy.input_cut")).toMatchObject([{ level: "warn", why: expect.stringContaining("модель их не увидит") }]);
   });
 
   // чьё: слово пользователя 2 дек. и эталон 25; факт опыта 2 дек. — у события инструмента agy вызов полем toolCall {name, args}, имена и поля — его

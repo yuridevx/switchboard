@@ -10,5 +10,8 @@ export const NAV = [
 /** Разделы, в которые входят из «Настроек»: пока открыт один из них, в панели подсвечены «Настройки». */
 export const REST = [["/archive", "Архив", IconArchive], ["/spend", "Расход", IconChartBar], ["/observe", "Наблюдение", IconActivityHeartbeat]] as const;
 
+/** Клавиша, а не символ на ней: на русской раскладке символ другой, а сокращение то же. */
+export const KEY = { usePhysicalKeys: true };
+
 /** Цвет лампы связи с флотом. */
 export const LAMP: Record<LinkState, string> = { open: "idle", connecting: "waiting", closed: "failed", stopped: "failed" };

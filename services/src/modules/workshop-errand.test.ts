@@ -77,6 +77,12 @@ describe("поручение: дать, вернуть, принять", () => {
     expect(woken(s)).toEqual([{ to: "helper", text: expect.stringContaining(`твой ${id}`) }]);
   });
 
+  it("поручение делают срочным держатель и поручившая; третьей — отказ", async () => {
+    const s = await errands(), id = await give(s, LEAD, SIDE);
+    for (const [who, word] of [[SIDE, "ok"], [LEAD, "ok"], [KID2, "not_yours"]] as const)
+      for (const f of [{ do: "urgent" }, { do: "urgent", urgent: false }]) expect(refused(await act(s, who, { ticket: id, ...f })), who).toBe(word);
+  });
+
   it("эталоны 3 и 4 · не готово — назад тому же; держатель передаёт третьей, та возвращает поручившей", async () => {
     const s = await errands(), id = await give(s, LEAD, KID);
     await act(s, KID, { do: "give", ticket: id, line: "вроде держит" });
@@ -258,8 +264,10 @@ describe("поручение: конец хода", () => {
   });
 
   // чьё: эталон 16 договора — дизайн, принятый по умолчанию: у владельца вето
-  it("эталон 16 · проект без своего определения: поручение проходит весь путь; поручившей нет — оно на доске «Задачи» без срока", async () => {
-    const { s } = await shop(undefined, [...WORKERS, session(SIDE, 4)]);
+  // «досок нет» — чьё: живая проверка 22 дек. на дев-флоте: определение применено, досок в нём нет — дочь открылась без задачи
+  it.each([["своего определения нет", undefined], ["определение применено, досок в нём нет", { project: "site", tags: [{ name: "core", title: "Ядро", about: "Основа" }] }]] as const)("эталон 16 · %s: поручение проходит весь путь; поручившей нет — оно на доске «Задачи» без срока", async (_what, def) => {
+    const { s } = await shop(def, [...WORKERS, session(SIDE, 4)]);
+    if (def) expect(refused(await apply(s))).toBe("ok");
     const give = async () => ((await act(s, SIDE, { do: "post", title: "Проверь счёт", ready: "сумма сходится", to: KID })).result as { id: string }).id;
     const id = await give();
     expect(notices(s)).toMatchObject([{ to: KID, kind: "task", ticket: id }]);

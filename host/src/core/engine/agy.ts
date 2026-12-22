@@ -13,7 +13,7 @@ import { readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { AGY, AGY_ENTRY, AGY_HOOK, ANTIGRAVITY, Refusal, TOOLS_BUDGET, type Action, type EngineRecord, type Live, type Mode, type Usage } from "@sb/protocol";
-import { filledOf, formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { answersTo, filledOf, formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import type { HookDoor, OnHook } from "./door.ts";
 import { readPic } from "./pics.ts";
 import { Reply } from "./reply.ts";
@@ -134,6 +134,12 @@ const SERVERS_MS = 5_000;
  *  Предел — на шаг, а не на ход (проба 22 дек. 2026, agy 1.6.1): блоки prompt он склеивает в один шаг и оставляет первые 192 000 байт, каждое
  *  сообщение человека, добавленное хуком, — свой шаг с тем же пределом, а сообщение системы — около 49 000. Берём с запасом на обёртку шага. */
 const STEP_BYTES = 190_000;
+/** Предел ответа хука у agy — 1 МиБ JSON: ответ длиннее он выбрасывает целиком и молча (проба 22 дек. 2026, agy 1.6.1: 1 041 840 байт дошли,
+ *  1 079 280 — нет, и модель не видела ни строки). Длинные вложения идут этим ответом все разом: берём с запасом. */
+const HOOK_BYTES = 1_000_000;
+/** Знаков прошлого разговора. Рядом в том же ответе едет память проекта: 22 дек. 2026 у ведущей роли — 385 КБ, и она растёт. Плотный русский
+ *  текст — около 1,9 байта на знак: 200 000 знаков — 370 КБ, памяти остаётся 630. */
+const VIEW_CHARS = 200_000;
 /** Текст кусками не длиннее предела шага: рвётся по концу строки, а строка длиннее предела — по знаку. */
 function pieces(text: string, max: number): string[] {
   const out: string[] = [];
@@ -223,6 +229,7 @@ export function agyEngine(a: AgyOpts): Engine {
     harness: AGY,
     version: ANTIGRAVITY.version,
     steps: false,
+    room: VIEW_CHARS,
     secrets: [AGY_ENTRY, AGY_HOOK],
     able: ABLE,
 
@@ -467,7 +474,8 @@ export function agyEngine(a: AgyOpts): Engine {
           const form = method === "elicitation/create" ? questionOf(params?.requestedSchema) : undefined;
           if (form) {
             const answer = await conn.question((signal) => o.decide("AskUserQuestion", { questions: form.questions }, { toolUseID: params.toolCallId, signal }), said);
-            return answer.behavior === "allow" ? { action: "accept", content: form.content((answer.updatedInput?.answers ?? {}) as Record<string, string>) } : { action: "cancel" };
+            const given = answersTo(form.questions, answer);
+            return given ? { action: "accept", content: form.content(given) } : { action: "cancel" };
           }
           // вопрос о разрешении: решает ядро — тот же вопрос человеку, что у любого харнеса
           if (method !== "session/request_permission") throw new Error(`${method}: Host этого не умеет`);
@@ -695,7 +703,10 @@ export function agyEngine(a: AgyOpts): Engine {
             const taken = attached.length;
             // запрос оборван до отправки ответа — вложения остаются ждать
             sent(() => void attached.splice(0, taken));
-            return { injectSteps: [...attached, ASKED].map((userMessage) => ({ userMessage })) };
+            let bytes = Buffer.byteLength(JSON.stringify(ASKED));
+            const fit = attached.filter((text) => (bytes += Buffer.byteLength(JSON.stringify(text)) + 20) <= HOOK_BYTES);
+            if (fit.length < taken) conn.emit({ lines: [{ level: "warn", msg: "agy.input_cut", why: `вложения — ${bytes} байт, больше ${HOOK_BYTES}, которые agy берёт за раз: кусков без места — ${taken - fit.length}, модель их не увидит` }] });
+            return { injectSteps: [...fit, ASKED].map((userMessage) => ({ userMessage })) };
           }
           if (name === "PreToolUse") {
             const c = call();
@@ -740,9 +751,14 @@ export function agyEngine(a: AgyOpts): Engine {
         if (!existsSync(join(root, base))) return { root, files: [] };
         const under = (dir: string) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).split("\\").join("/")) : []);
         // разговор — в базе; .system_generated — вывод каждого шага и задачи файлом (22 дек. 2026: до 14 тысяч файлов и 2,5 ГБ у сессии) и
-        // куски файла разговора: из них сессии нужен он сам — по нему видно сжатие
-        const own = `brain/${id}/.system_generated/`;
-        const beside = [...under(`brain/${id}`).filter((p) => !p.startsWith(own) || p === `${own}logs/transcript.jsonl`), ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`))];
+        // куски файла разговора: из них сессии нужен он сам — по нему видно сжатие. Обходить папку ради него нельзя: на холодном диске это секунда
+        const brain = `brain/${id}`, told = `${brain}/.system_generated/logs/transcript.jsonl`;
+        const parts = existsSync(join(root, brain)) ? readdirSync(join(root, brain), { withFileTypes: true }).filter((e) => e.name !== ".system_generated") : [];
+        const beside = [
+          ...parts.flatMap((e) => (e.isDirectory() ? under(`${brain}/${e.name}`) : e.isFile() ? [`${brain}/${e.name}`] : [])),
+          ...(existsSync(join(root, told)) ? [told] : []),
+          ...under("annotations").filter((p) => p.startsWith(`annotations/${id}.`)),
+        ];
         // базу agy пишет, пока живёт: файлы .db и .db-wal по отдельности не сходятся, -shm исчезает под чтением (11 дек. 2026)
         const copy = async (to: string) => {
           const db = new DatabaseSync(join(root, base), { readOnly: true });

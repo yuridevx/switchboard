@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
-import { serve } from "./model.mjs";
+import { answer, serve } from "./model.mjs";
 import { PUZZLE, tool, say, turn } from "../fleet/turn.mjs";
 
 // чьё: факт — шаг «ожидание тикета» коробки на Linux красный 30 нояб. 2026 (PR 128): тело запроса пришло двумя кусками, «пиши» стало «пи��и», сценарий не узнан
@@ -199,6 +199,35 @@ test("язык Responses: команду, отпущенную в фон, дво
   }
 });
 
+// чьё: факт — полная коробка 22 дек. 2026 (тикет pmx6r0757-w731): команда шла дольше десяти секунд, двойник её не дождался, и прерывание хода
+// её, уже фоновую, не сняло. Настоящая модель такую команду опрашивает
+test("язык Responses: команду дольше своего предела двойник опрашивает, пока она не кончит; пущенную в фон своим коротким пределом — нет", async () => {
+  const server = await serve(0);
+  const { port } = server.address();
+  try {
+    const user = (text) => ({ type: "message", role: "user", content: [{ type: "input_text", text }] });
+    const code = { type: "additional_tools", tools: [{ type: "namespace", name: "functions", tools: [{ type: "custom", name: "exec" }, { type: "function", name: "wait" }] }] };
+    const plain = [{ type: "function", name: "exec_command" }, { type: "function", name: "write_stdin" }];
+    for (const coded of [true, false]) {
+      const next = (input) => responses(port, { model: "gpt-6.3-astra", ...(coded ? {} : { tools: plain }), input });
+      const going = coded ? [{ type: "input_text", text: 'Script completed\nOutput:\n' }, { type: "input_text", text: '{"session_id":82194,"output":""}' }] : "Chunk ID: 1\nProcess running with session ID 82194\nOutput:\n";
+      const run = async (fields) => {
+        const input = [...(coded ? [code] : []), user(turn(tool("exec_command", { cmd: "npm test", ...fields }), say("итог: {итог 1}")))], call = await next(input);
+        return { input: [...input, call, { type: call.type + "_output", call_id: call.call_id, output: going }] };
+      };
+      const { input } = await run({});
+      const poll = await next(input);
+      const asked = coded ? JSON.parse(poll.input.split("\n")[0].replace("// шаг ", "")) : { name: poll.name, input: JSON.parse(poll.arguments) };
+      assert.deepEqual([asked.name, asked.input.session_id, asked.input.chars], ["write_stdin", 82194, ""]);
+      input.push(poll, { type: poll.type + "_output", call_id: poll.call_id, output: "зелёные" });
+      assert.equal((await next(input)).content[0].text, "итог: зелёные");
+      assert.equal((await next((await run({ yield_time_ms: 1000 })).input)).type, "message");
+    }
+  } finally {
+    server.close();
+  }
+});
+
 // чьё: дизайн «Размышление в истории» — число называют все три провайдера, текст Claude и OpenAI отдают только по просьбе
 test("размышление на задаче проверки: число токенов — всегда, текст у Claude и OpenAI — по просьбе, у Antigravity — сам; на прочих ходах размышления нет", async () => {
   const server = await serve(0);
@@ -224,4 +253,15 @@ test("размышление на задаче проверки: число то
   } finally {
     server.close();
   }
+});
+
+// чьё: код — живая проверка поручений: номера проверка до доставки не знает, его называет тег входящего
+test("{поручение} в полях шага — номер из тега входящего; вложенный сценарий его не теряет", () => {
+  const inner = turn(tool("mcp__fleet__board_do", { do: "give", ticket: "{поручение}" }), say("вернула"));
+  const ask = (text) => answer({ tools: [{ name: "mcp__fleet__board_do" }], messages: [{ role: "user", content: text }] }).content[0].input;
+  assert.equal(ask(`<fleet from="lead@m1" kind="task" ticket="docs-w7">\nПоручение\n${inner}\n</fleet>`).ticket, "docs-w7");
+  assert.match(inner, /Вместо \{поручение\} в полях/);
+  const outer = turn(tool("mcp__fleet__board_do", { do: "post", machine: inner }), say("поручено"));
+  assert.equal(ask(outer).machine, inner);
+  assert.equal(outer.indexOf("Вместо {поручение}"), outer.lastIndexOf("Вместо {поручение}"));
 });

@@ -76,7 +76,7 @@ it("сообщение не ушло: «Убрать» снимает строк
 });
 
 it("разрешение: «Разрешить», «Разрешать всегда» и «Отклонить» уходят сессии её вопросу — своим действием", async () => {
-  const ask: Ask = { id: "p1", kind: "permission", text: "rm -rf dist", tool: "Bash", input: { command: "rm -rf dist" }, options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }], at: 1 };
+  const ask: Ask = { id: "p1", kind: "permission", text: "rm -rf dist", input: { command: "rm -rf dist" }, options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }], at: 1 };
   for (const [name, action] of [["Разрешить", "allow"], ["Разрешать всегда", "allow_always"], ["Отклонить", "deny"]] as const) {
     calls.length = 0;
     page(<AskCard callsign="deploy@server" ask={ask} />);

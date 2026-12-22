@@ -109,7 +109,7 @@ if (!TOOLS) throw new Error(`харнеса ${process.env.SB2_HARNESS} в таб
 
 /** Чего у флота нет — список в SB2_WITHOUT через пробел. Флот в коробке (tools/box/box.mjs) называет им то, чего на одном компьютере не бывает:
  *  mind — модель, которая понимает прочитанное; claude — аккаунты Claude; clickhouse — история флота; r2 — подписанные ссылки хранилища; sites — свои поддомены сайтов флота;
- *  push — уведомления браузера; github — репозитории проектов; keeper — служба машины со сборками Host.
+ *  push — уведомления браузера; github — репозитории проектов; keeper — служба машины со сборками Host; podman — контейнеры без прав root на машине прогона.
  *  Шаг или проверка, которым это нужно, на таком флоте не идут. */
 export const lacks = (what) => (process.env.SB2_WITHOUT ?? "").split(" ").includes(what);
 
@@ -167,6 +167,12 @@ export class Failed extends AssertionError {
 /** Слова причины красного шага — их ставит обвязка по тому, что видит сама: конец хода, журнал машины, своё упавшее утверждение.
  *  «Проверка» или «продукт» — вердикт разбора: упавшее утверждение бывает и тем, и другим. */
 export const REFUSED = "модель отказала", PROVIDER = "провайдер", ASSERTED = "утверждение";
+/** Этими ответами провайдер говорит «запрос негоден»: виноват не он, а тот, кто запрос собрал, — у чужого протокола это наш переводчик. */
+const OURS = [400, 413, 422];
+/** История флота не ответила: её сервер лёг или не дождались ответа. Запрос, который сервер принял и отверг (4xx, «Code: …»), и
+ *  неподключённая база — не окружение. Не о ней — null. */
+const historyDown = (why) =>
+  /\banalytics_unavailable\b|ClickHouse ответил 5\d\d/.test(why) && !/ClickHouse ответил 4\d\d|\bCode: \d+|не подключена/.test(why) ? (/ClickHouse ответил \d+/.exec(why)?.[0] ?? "ClickHouse не ответил") : null;
 const STOP = Symbol("первый красный шаг останавливает проверку");
 const OVER = Symbol("бюджет вышел");
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h) };
@@ -478,6 +484,7 @@ export function kit(o) {
     mine.push(cs);
     return handle(cs, cwd);
   }
+  /** Сессия, которую уберут без обвязки: она уйдёт вместе со своим компьютером. */
   function handle(cs, cwd) {
     const machine = cs.slice(cs.indexOf("@") + 1);
     let seen = "строки сессии нет";
@@ -699,11 +706,12 @@ export function kit(o) {
     };
     const tail = (all) => all.filter(isRecord).slice(-8).map((r) => ({ seq: r.seq, kind: r.kind, ...(r.id ? { id: r.id } : {}), text: String(r.text ?? r.why ?? textOf([r])).slice(0, 160) }));
     // слово причины ещё не названо (ожидание вышло за бюджет, ход оборвала ошибка): одно чтение журнала машины на свою сессию —
-    // строки вызовов модели, которым провайдер отказал (5xx и 4xx, кроме лимита 429 и негодного токена 401: их ведёт выбор аккаунта),
+    // строки вызовов модели, которым провайдер отказал (5xx и 4xx, кроме лимита 429 и негодного токена 401 у аккаунта: их ведёт выбор
+    // аккаунта; у ключа — в строке стоит key — следующего нет, и это тоже отказ провайдера),
     // и строки «годных аккаунтов нет» (account.wait) за время шага. Текст ответа ради причины не разбирается
     const codes = fallen.cause ? [] : Promise.all(mine.map(async (cs) => {
       const j = await raw("machine.journal", { to: cs.slice(cs.indexOf("@")), session: cs, level: "warn", since: fallen.from, limit: 200 });
-      return j.ok ? j.result.lines.filter((l) => l.msg === "account.wait" || (l.msg === "call" && l.status >= 400 && l.status !== 401 && l.status !== 429)) : [];
+      return j.ok ? j.result.lines.filter((l) => l.msg === "account.wait" || (l.msg === "call" && l.status >= 400 && (l.key || (l.status !== 401 && l.status !== 429)))) : [];
     }));
     const read = Promise.all([
       Promise.all(mine.map(async (cs) => {
@@ -732,6 +740,14 @@ export function kit(o) {
     const silent = /\bcatalog_failed каталог \S+: ([^:·—]+) не ответил за \d+ с/.exec(fallen.why);
     if (!fallen.cause && silent) fallen.cause = `${ENVIRONMENT} (каталог: ${silent[1]} не ответил)`;
     if (!fallen.cause && (wait || /\bno_account\b/.test(fallen.why))) fallen.cause = `${ENVIRONMENT} (аккаунты${wait?.why ? `: ${String(wait.why).slice(0, 80)}` : ""})`;
+    const down = historyDown(fallen.why);
+    if (!fallen.cause && down) fallen.cause = `${ENVIRONMENT} (история: ${down})`;
+    // чужой бесплатный провайдер: его отказ и пропажа модели — не о нас. Упавшее утверждение при принятых вызовах остаётся красным
+    if (!fallen.cause && o.outer) {
+      const gone = /\bno_model у провайдера (\S+) нет модели ([^\s;]+)/.exec(fallen.why);
+      if (gone) fallen.cause = `${ENVIRONMENT} (каталог: модель ${gone[2]} исчезла из каталога ${gone[1]})`;
+      else if (status.length && !status.some((c) => OURS.includes(c))) fallen.cause = `${ENVIRONMENT} (${PROVIDER}: ${status.join(", ")})`;
+    }
     fallen.cause ??= status.length ? `${PROVIDER} (${status.join(", ")})` : UNKNOWN;
     leave({ check: o.title, tag, fleet: o.fleet, base: o.base, machines: [o.machine, o.second].filter(Boolean), ...fallen, sessions, pages: pagesAt });
   }
@@ -762,7 +778,7 @@ export function kit(o) {
     base: o.base, key: o.key,
     /** Запрос серверу MCP флота пропуском проверки: результат или ошибка его словами. */
     mcp: (method, params) => mcpCall({ base: o.base, key: o.key, fetch: get }, method, params),
-    call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, page, feed, shots, lacks: o.lacks ?? lacks,
+    call, must, fetch: get, put, wait, step, only, defer, shell, node, tmp, gate, session, own, handle, page, feed, shots, lacks: o.lacks ?? lacks,
     /** Картина флота на сейчас. */
     get picture() { return picture; },
   };
@@ -800,7 +816,7 @@ export async function check(body, more = {}) {
   const steps = process.env.SB2_STEPS;
   const t = kit({
     title: process.env.SB2_CHECK ?? file, slug: file, transport: httpTransport({ base: fleetEnv.SB2_BASE, key }), base: fleetEnv.SB2_BASE, key, fleet, device, machine, second,
-    lane: process.env.SB2_LANE, part: process.env.SB2_PART, tag: process.env.SB2_TAG, away: process.env.SB2_AWAY === "1", keep: process.env.KEEP === "1",
+    lane: process.env.SB2_LANE, part: process.env.SB2_PART, tag: process.env.SB2_TAG, away: process.env.SB2_AWAY === "1", outer: process.env.SB2_OUTER === "1", keep: process.env.KEEP === "1",
     seat: { key: process.env.SB2_KEY, model: process.env.SB2_MODEL }, journal: steps ? (line) => appendSteps(steps, [line]) : undefined, ...more,
   });
   process.exit(await t.run(body));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KIND_WORD, KINDS } from "./contracts/services.ts";
+import { KIND_WORD, KINDS } from "./contracts/keys.ts";
 import { MachinePart } from "./wire.ts";
 import { MACHINE_PART_WORD, modelName, utcWord } from "./words.ts";
 

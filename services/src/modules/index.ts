@@ -8,6 +8,7 @@ export { clock, ticks } from "./clock/clock.ts";
 export { files } from "./files/files.ts";
 export { github } from "./github/github.ts";
 export { githubHook, hook, hooks } from "./hooks/hooks.ts";
+export { hire } from "./hire/hire.ts";
 export { keys } from "./keys/keys.ts";
 export { ledger } from "./ledger/ledger.ts";
 export { memory } from "./memory/memory.ts";

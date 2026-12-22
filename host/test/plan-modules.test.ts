@@ -55,7 +55,7 @@ describe("план v2: точки", () => {
     await until(() => s0.services.of("points.put").length === 1, "первая точка");
     const put = s0.services.of("points.put")[0] as any;
     expect(put.files.map((f: { path: string }) => f.path)).toEqual(["session.json"]);
-    s0.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: s0.dir, points: 1, last: 1 }, point: { point: "p1", at: 1 }, files: [{ path: "session.json", size: 1, blocks: [] }] });
+    s0.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: s0.dir, points: 1, last: 1 }, point: { point: "p1", at: 1 }, files: [] });
     expect(await s0.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server" } })).toMatchObject({ ok: false, error: "no_memory" });
     expect(s0.kernel.sessions.size).toBe(1);
     expect(s.state).toBe("idle");
@@ -101,27 +101,16 @@ describe("план v2: точки", () => {
     expect(st.holders.spawns).toHaveLength(1);
   });
 
-  // устав: «соединение оборвалось» — ожидаемая ветка; чьё: код — «машина могла умереть»;
-  // дизайн «Gemini во флоте: один разговор, любые харнесы», сценарий «прежняя машина не на связи» — у разговора одна пишущая машина (решение слепого архитектора)
-  it("перенос: прежняя машина не на связи — здесь копия последней точки архива со своим разговором и отметкой «из разговора T до N»; session.start прежней не звали", async () => {
+  // чьё: договор «Машины и места», раздел 2 — у сессии одна машина: пока прежняя не на связи, сессия ждёт её или нового компьютера под её именем
+  it("перенос: прежняя машина не на связи — отказ offline с тем, что делать; здесь ничего не встало, прежнюю запускать не просили", async () => {
     st = await stand({ modules: [points()] });
     const asked: string[] = [];
     st.link.answers["points.save"] = (f) => (asked.push("save"), { type: "reply", id: f.id!, ok: false, error: "offline", why: "машина server не на связи" });
     st.link.answers["session.start"] = (f) => (asked.push("start"), { type: "reply", id: f.id!, ok: true, result: {} });
-    st.link.answers["session.remove"] = (f) => (asked.push("remove"), { type: "reply", id: f.id!, ok: true, result: {} });
-    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir, model: "m", memory: true, pieces: ["team/kit/base"] } }, point: { point: "p9", at: 1, talk: "t-old", seq: 6 }, files: [{ path: "sid-x.jsonl", size: 0, blocks: [] }] });
-    const r = await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } });
-    expect(r).toMatchObject({ ok: true, result: { callsign: "docs@laptop" } });
-    expect(asked).not.toContain("start");
-    expect(st.journal().some((l) => l.msg === "raise_release" && l.word === "offline")).toBe(true);
-    // копия: свой разговор флота, первой записью — отметка «из разговора T до N»; в прежний разговор эта машина не пишет
-    const s = st.kernel.sessions.get("docs@laptop")!;
-    expect(s.rec.talk).toBeDefined();
-    // точка прежней сборки несёт ключи, которых в договоре больше нет: документ поднят без них, остальное на месте
-    expect(Object.keys(s.rec.spec).filter((k) => ["model", "memory", "pieces"].includes(k))).toEqual(["model"]);
-    expect(s.rec.talk).not.toBe("t-old");
-    expect(st.talk().filter((x) => x.talk === "t-old")).toEqual([]);
-    expect(st.talk().filter((x) => x.talk === s.rec.talk)[0]).toMatchObject({ seq: 1, kind: "mark", what: "open", way: "memory", from: "t-old", upto: 6, harness: "claude" });
+    st.services.handlers["points.get"] = () => ({ session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } }, point: { point: "p9", at: 1, talk: "t-old", seq: 6 }, files: [{ path: "sid-x.jsonl", size: 0, blocks: [] }] });
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } })).toMatchObject({ ok: false, error: "offline", why: expect.stringContaining("заново под тем же именем") });
+    expect(asked).toEqual(["save"]);
+    expect(st.kernel.sessions.size).toBe(0);
   });
 });
 
@@ -174,8 +163,26 @@ describe("план v2: точки сами", () => {
     await until(() => files().length === 3, "точка правки");
   });
 
+  // чьё: приёмка очереди «короткие раньше», 22 дек. — файлы Antigravity исчезают под чтением: сессия без размера не должна выпасть из очереди
+  it("размер памяти в срок не посчитался — сессия снимается всё равно, и следующие перемены тоже", async () => {
+    st = await stand({ modules: [points()] });
+    accept();
+    const { s } = await st.open("site"), puts = () => st!.services.of("points.put").length;
+    await st.turn(CS);
+    await until(() => puts() === 1, "точка при открытии");
+    writeFileSync(fileOf(s), line(1));
+    const memory = (st.kernel as any).engineOf(s).memory, files = memory.files;
+    memory.files = (...x: unknown[]) => { memory.files = files; throw new Error(`ENOENT: ${x[0]}`); };
+    await st.clock.due(SAVE_MS);
+    await until(() => puts() === 2, "снимок после сбоя счёта");
+    writeFileSync(fileOf(s), line(1) + line(2));
+    await st.turn(CS);
+    await st.clock.due(SAVE_MS);
+    await until(() => puts() === 3, "снимок следующей перемены");
+  });
+
   // чьё: вопрос выкладки, 22 дек. — после обновления снимка ждут все сессии машины разом, и в ту же минуту сверяют, что они живы
-  it("срок пришёл у многих сессий разом — снимки идут по одному; просьба человека очереди не ждёт; Host уходит — начатый доводит, остальных не начинает", async () => {
+  it("срок пришёл у многих сессий разом — снимки идут по одному, короткие раньше; просьба человека очереди не ждёт; Host уходит — начатый доводит, остальных не начинает", async () => {
     st = await stand({ modules: [points()] });
     accept();
     const names = ["a", "b", "c", "d"];
@@ -184,13 +191,15 @@ describe("план v2: точки сами", () => {
       await st.turn(`${n}@laptop`);
     }
     await until(() => st!.services.of("points.put").length === names.length, "точки при открытии");
+    // память у «a» самая длинная, у «c» — самая короткая
+    for (const [n, lines] of [["a", 9], ["b", 5], ["c", 1], ["d", 7]] as const) writeFileSync(fileOf(st.kernel.sessions.get(`${n}@laptop`)!), line(1).repeat(lines));
     const free: Array<() => void> = [], begun: string[] = [];
     st.services.handlers["points.put"] = (f) => new Promise((r) => (begun.push(String(f.callsign)), free.push(() => r({ upload: {}, done: true }))));
     await st.clock.due(SAVE_MS);
     await until(() => begun.length === 1, "первый снимок");
     const asked = st.request("points.save", { to: "d@laptop" });
     await until(() => begun.length === 2, "снимок по просьбе");
-    expect(begun).toEqual(["a@laptop", "d@laptop"]);
+    expect(begun).toEqual(["c@laptop", "d@laptop"]);
     free[1]!();
     expect((await asked).ok).toBe(true);
     free[0]!();

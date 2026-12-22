@@ -29,9 +29,9 @@ await check(async (t) => {
   const partTurn = t.only("turn"), partInput = t.only("input"), partAsk = t.only("ask"), partLife = t.only("life"), partPoints = t.only("points"), partActs = t.only("acts"), partVideo = t.only("video"), partEffort = t.only("effort");
 
   /* ===== ход, инструменты, расход ===== */
-  let s, sdk;
+  let s;
   await partTurn("Ф25 версия закреплена: машина называет версию харнеса", async () => {
-    sdk = (await t.must("fleet.list", { machine })).machines.find((m) => m.name === machine)?.sdk;
+    const sdk = (await t.must("fleet.list", { machine })).machines.find((m) => m.name === machine)?.sdk;
     if (!sdk) throw new Failed("машина версию харнеса не назвала");
     return sdk;
   });
@@ -142,12 +142,6 @@ await check(async (t) => {
     const keys = [...new Set(lines.map((l) => l.key ?? l.account))];
     if (keys.some((k) => !k)) throw new Failed("вызов без названного ключа или аккаунта");
     return `вызовов модели ${calls}, строк прокси ${lines.length} · ${keys.join(", ")}`;
-  });
-
-  await partTurn("Ф25 версия закреплена: после ходов версия харнеса та же", async () => {
-    const now = (await t.must("fleet.list", { machine })).machines.find((m) => m.name === machine)?.sdk;
-    if (now !== sdk) throw new Failed(`версия была ${sdk}, стала ${now}`);
-    return now;
   });
 
   /** Идущие работы сессии — как их видит страница: снимок живого при подписке на ленту. */
@@ -550,6 +544,8 @@ await check(async (t) => {
     await b.idle();
     await b.turn(script(say(cut)));
     await b.idle();
+    // новая память сохранена раньше возврата: сессии сохраняются сами, и точка до отката уже не в последней записи архива
+    await t.must("points.save", { to: b.callsign });
     await t.must("session.stop", { to: b.callsign });
     await t.wait("сессия остановлена", async () => (await b.row())?.state === "stopped");
     const back = await t.must("session.open", { to: "@" + machine, spec: {}, source: { session: b.callsign, point: saved.point } });

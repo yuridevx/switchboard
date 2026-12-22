@@ -5,8 +5,27 @@ import type { Outside } from "./env.ts";
 
 type To = Pick<Outside, "platform">;
 
-/** Кадр машине и её ответ; кадру без ответа — null. Запрос Keeper идёт её Keeper, какой бы адрес машины ни назвал вызывающий. */
-export const send = (w: To, fleet: string, frame: Frame & { to: string }): Promise<Reply | null> =>
+/** Хозяин заказанных компьютеров: кадр машине без связи — ему. Ответ — что стало с кадром; машина не заказанная — null. */
+export type Sleeper = (w: To, fleet: string, frame: Frame & { to: string }) => Promise<Reply | null>;
+let sleeper: Sleeper | undefined;
+/** Хозяин записывает себя при загрузке: прямой импорт дал бы круг — он сам ходит к машинам этой дорогой. */
+export function onAsleep(run: Sleeper): void {
+  if (sleeper) throw new Error("дорога к машине: у спящих компьютеров второй хозяин");
+  sleeper = run;
+}
+
+/** Кадр машине и её ответ; кадру без ответа — null. Машина без связи — слово offline, а заказанная — что сказал о кадре её хозяин. */
+export async function send(w: To, fleet: string, frame: Frame & { to: string }): Promise<Reply | null> {
+  const r = await knock(w, fleet, frame);
+  return asleep(r) ? ((await sleeper?.(w, fleet, frame)) ?? r) : r;
+}
+
+/** Адресат кадра не получил: его нет на связи. Кадр ушёл, а связь оборвалась до ответа — другое: повтор задвоил бы просьбу. */
+export const asleep = (r: Reply | null): boolean => r?.error === "offline" && !r.sent;
+
+/** Кадр машине, как она есть: без связи — слово offline. Мимо хозяина спящих ходит только он сам. Запрос Keeper идёт её Keeper, какой бы адрес
+ *  машины ни назвал вызывающий. */
+export const knock = (w: To, fleet: string, frame: Frame & { to: string }): Promise<Reply | null> =>
   within(w.platform.deliver(fleet, { ...frame, to: deliverTo(contract.request(frame.type)?.target ?? "machine", frame.to) }), CALL_MS, "машина не ответила");
 
 /** Запрос машине от имени службы from, когда ответ идёт спросившему как есть: ответ машины или её отказ тем же словом. */
@@ -16,11 +35,12 @@ export async function relay(w: To, fleet: string, trace: string, from: string, f
   return r?.result;
 }
 
-/** Машина, которую служба просит о своём: на связи и с Host — машина для скриптов его не держит. Первой — та, что подошла под first; иначе та,
+/** Машина, которую служба просит о своём: на связи, с Host — машина для скриптов его не держит — и своя: заказанной
+ *  ни памяти проекта, ни входа аккаунта не отдают, она уснёт посреди просьбы. Первой — та, что подошла под first; иначе та,
  *  что дольше всех на связи. Читается картина флота в момент вопроса. Ни одной — отказ offline со словами why. */
 export async function standing(w: To, fleet: string, first: (machine: string) => boolean, why: string): Promise<string> {
   const machines = await within(w.platform.machines(fleet), CALL_MS, "платформа не назвала машины");
-  const up = machines.filter((m) => m.online && m.kind !== "scripts").sort((a, b) => a.since - b.since);
+  const up = machines.filter((m) => m.online && !m.kind).sort((a, b) => a.since - b.since);
   const m = up.find((x) => first(x.name)) ?? up[0];
   if (!m) throw new Refusal("offline", why);
   return `@${m.name}`;

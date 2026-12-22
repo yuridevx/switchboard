@@ -11,6 +11,7 @@ import { iter4Handlers } from "./iter4.ts";
 import { docsMock } from "./docs.ts";
 import { memoryMock } from "./memory.ts";
 import { persistPatch, persistSeats, persistTalk, sheetOf } from "./persist.ts";
+import { hireMock } from "./hire.ts";
 import { STOCK_PROJECT, stockHandlers, stockSeats } from "./stock.ts";
 import { DICTIONARIES, WORKSHOP_PROJECT, workshopHandlers } from "./workshop.ts";
 import { type Account, screenHandlers } from "./screens.ts";
@@ -36,7 +37,7 @@ type Task = Extract<Live, { t: "task" }>;
 /** Субагент или фоновая команда начались: кусок ленты, как его строит движок. */
 const started = (id: string, title: string, at: number, o: { call?: string; agent?: boolean; bg?: boolean } = {}): Task => ({ t: "task", id, title, at, bg: !!o.bg, ...(o.call ? { call: o.call } : {}), ...(o.agent ? { agent: true } : {}) });
 
-export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
+export type MockOptions = { now?: () => number; live?: boolean; latency?: number; /** большой проект с неймспейсами в позывных (адрес страницы: ?farm) */ farm?: boolean; /** сессии непрерывного режима (адрес страницы: ?persist) */ persist?: boolean; /** проект на 88 сессий с досками мастерской (адрес страницы: ?stock) */ stock?: boolean; /** заказанные машины и места (адрес страницы: ?hired) */ hired?: boolean; /** машина проекта не отвечает о памяти в git (адрес страницы: ?nomemory) */ noMemory?: boolean };
 
 /** Записи мока, о которых хозяин говорит страницам «изменилось», — как объект флота и службы: модуль → запросы, что пишут его записи.
  *  Документы и база сайта говорят сами, там, где пишут (docs.ts): у них запись бывает и вне запроса — в ходе сессии. */
@@ -128,20 +129,20 @@ export function createMock(o: MockOptions = {}) {
 
   add(row("site@laptop", "busy", "site", { title: "Шапка сайта на узких экранах", doing: "Правит src/components/Header.tsx", last: T - 1 * MIN, context: 0.42 }));
   add(row("site-tests@laptop", "waiting", "site", { title: "Выкладка тестового стенда", last: T - 6 * MIN,
-    ask: ask({ kind: "question", title: "Ветка для выкладки", text: "Какую ветку выкладывать на тестовый стенд?", tool: "AskUserQuestion", options: [{ label: "main", about: "последний зелёный коммит" }, { label: "release/2.4", about: "ветка выпуска" }, { label: "Обе по очереди" }] }, 6) }));
+    ask: ask({ kind: "question", title: "Ветка для выкладки", text: "Какую ветку выкладывать на тестовый стенд?", options: [{ label: "main", about: "последний зелёный коммит" }, { label: "release/2.4", about: "ветка выпуска" }, { label: "Обе по очереди" }] }, 6) }));
   add(row("docs@laptop", "idle", "site", { title: "Раздел про выкладку в документации", unread: [ME], last: T - 14 * MIN, context: 0.18, result: "Дописал раздел «Выкладка»: три шага, откат и пример. Проверил ссылки в разделе — 14 из 14 открываются." }));
   add(row("lead@laptop", "busy", "research", { title: "Замена клиента оплаты", doing: "Ждёт итог от wing@laptop", last: T - 2 * MIN, spec: { name: "lead", cwd: "~/projects/billing", model: M, effort: "xhigh", mode: "all", key: CLAUDE, project: "research" } }));
   add(row("wing@laptop", "busy", "research", { title: "Поиск вызовов старого клиента", doing: "Читает src/jobs/renew.ts", by: "lead@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", spec: { name: "wing", cwd: "~/projects/billing", model: "claude-sonnet-5-5", effort: "medium", mode: "all", key: CLAUDE, parent: "lead@laptop", project: "research" } }));
   // дочерние: сессия открыла помощников, один из них — своего; в списке они стоят под родителем и сворачиваются в его строку
   add(row("header-css@laptop", "busy", "site", { title: "Стили шапки на 390", doing: "Правит src/components/header.css", by: "site@laptop", last: T - 1 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site" }));
   add(row("header-shots@laptop", "waiting", "site", { title: "Снимки шапки до и после", by: "site@laptop", last: T - 4 * MIN, model: "claude-sonnet-5-5", cwd: "~/projects/site",
-    ask: ask({ kind: "question", title: "Ширины снимков", text: "На каких ширинах снимать шапку?", tool: "AskUserQuestion", options: [{ label: "390 и 1280" }, { label: "390, 768 и 1280" }] }, 4) }));
+    ask: ask({ kind: "question", title: "Ширины снимков", text: "На каких ширинах снимать шапку?", options: [{ label: "390 и 1280" }, { label: "390, 768 и 1280" }] }, 4) }));
   add(row("shots-diff@laptop", "idle", "site", { title: "Сравнение снимков по пикселям", by: "header-shots@laptop", last: T - 12 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/site" }));
   add(row("ingest-check@server", "idle", "infra", { title: "Сверка строк выгрузки", by: "ingest@server", last: T - 20 * MIN, model: "claude-haiku-5-5", cwd: "~/projects/ingest" }));
   // четыре больших вопроса разом: карточка на каждый, всё прокручивается вместе с лентой
   const longQ = (about: string, n: number) => `${about}\n\n` + Array.from({ length: n }, (_, i) => `${i + 1}. ${["Проверил текущую схему и её ограничения", "Сравнил с тем, что уже лежит в репозитории", "Посчитал, сколько файлов это затронет", "Оценил, что сломается у соседних команд", "Нашёл место, где это решение уже пробовали"][i % 5]} — пункт ${i + 1} разбора, от которого зависит ответ.`).join("\n");
   add(row("survey@laptop", "waiting", "site", { title: "Перенос сайта на новую сборку", last: T - 5 * MIN,
-    ask: ask({ kind: "question", title: "Перенос сайта", text: "Четыре решения перед переносом", tool: "AskUserQuestion", input: { questions: [
+    ask: ask({ kind: "question", title: "Перенос сайта", text: "Четыре решения перед переносом", input: { questions: [
       { header: "Сборщик", question: longQ("**Какой сборщик берём?** Ниже — что я выяснил по каждому.", 32), options: [{ label: "Vite", description: "уже стоит в соседнем проекте, сборка 3 с" }, { label: "Rspack", description: "совместим с нынешним конфигом, сборка 5 с" }, { label: "Оставить webpack", description: "ничего не трогаем, сборка 48 с" }] },
       { header: "Порядок", question: longQ("**В каком порядке переносим разделы?** Зависимости между ними:", 34), options: [{ label: "Сначала каталог", description: "самый большой, но без общих стилей" }, { label: "Сначала корзина", description: "маленькая, зато задевает оплату" }, { label: "Всё одним заходом", description: "один большой дифф на 400 файлов" }] },
       { header: "Проверки", question: longQ("**Что прогонять после каждого шага?** Можно несколько.", 31), multiSelect: true, options: [{ label: "Тесты", description: "214 штук, 40 с" }, { label: "Снимки экранов", description: "62 экрана, 3 мин" }, { label: "Проверка ссылок", description: "1 900 ссылок, 6 мин" }, { label: "Замер скорости", description: "5 страниц, 2 мин" }] },
@@ -149,7 +150,7 @@ export function createMock(o: MockOptions = {}) {
     ] } }, 5) }));
   // «активно всё»: идёт ход с тремя субагентами и фоновой командой, и тут же ждёт разрешения
   add(row("audit@server", "waiting", "infra", { title: "Проверка прав доступа по службам", doing: "Ждёт трёх субагентов", last: T - 1 * MIN, context: 0.71,
-    ask: ask({ kind: "permission", title: "Команда", text: "grep -rn \"role\" /etc/services.d", tool: "Bash", input: { command: "grep -rn \"role\" /etc/services.d", description: "Роли в настройках служб" }, rule: "Bash(grep -rn *)", blocked: "/etc/services.d", notes: "Папка вне проекта", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 1) }));
+    ask: ask({ kind: "permission", title: "Команда", text: "grep -rn \"role\" /etc/services.d", input: { command: "grep -rn \"role\" /etc/services.d", description: "Роли в настройках служб" }, rule: "Bash(grep -rn *)", blocked: "/etc/services.d", notes: "Папка вне проекта", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 1) }));
   // беды сессии — строками журнала Host в ленте: провайдер отклонил проверку цели, сервер инструментов не поднялся, квота кончилась
   const cipher = row("cipher@server", "idle", "infra", { title: "Сверка отчёта с базой", last: T - 2 * MIN, model: "muse-spark-1.3", result: "Сверил: 260 адресов, расхождение одно — поправил." });
   // сломанный провайдер — полоса отказа наверху; показу большого проекта она мешает
@@ -157,9 +158,9 @@ export function createMock(o: MockOptions = {}) {
   add(cipher);
   add(row("hotfix@laptop", "failed", "site", { title: "Срочная правка формы входа", error: "процесс claude дважды вышел до готовности: код 1, «Invalid API key»", last: T - 50 * MIN, account: "work@example.com" }));
   add(row("deploy@server", "waiting", "infra", { title: "Пересборка и выкладка статики", mode: "ask", last: T - 3 * MIN,
-    ask: ask({ kind: "permission", title: "Команда", text: "rm -rf dist && npm run build", tool: "Bash", input: { command: "rm -rf dist && npm run build", description: "Чистая пересборка" }, rule: "Bash(rm -rf dist *)", blocked: "~/projects/site/dist", notes: "Команда удаляет папку вне списка разрешённых правил проекта", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 3) }));
+    ask: ask({ kind: "permission", title: "Команда", text: "rm -rf dist && npm run build", input: { command: "rm -rf dist && npm run build", description: "Чистая пересборка" }, rule: "Bash(rm -rf dist *)", blocked: "~/projects/site/dist", notes: "Команда удаляет папку вне списка разрешённых правил проекта", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 3) }));
   add(row("api@server", "waiting", "infra", { title: "Предел запросов на входе", mode: "plan", last: T - 22 * MIN,
-    ask: ask({ kind: "plan", title: "План", text: "## Предел запросов на входе\n\n1. Счётчик на адрес в памяти процесса, окно 10 секунд.\n2. Отказ `429` со словом `too_many` и временем сброса.\n3. Тесты: 3 сценария — ровно на пределе, сверх предела, после сброса.\n\nФайлы: `src/entrance.ts`, `src/limit.ts`, `test/limit.test.ts`.", tool: "ExitPlanMode", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 22) }));
+    ask: ask({ kind: "plan", title: "План", text: "## Предел запросов на входе\n\n1. Счётчик на адрес в памяти процесса, окно 10 секунд.\n2. Отказ `429` со словом `too_many` и временем сброса.\n3. Тесты: 3 сценария — ровно на пределе, сверх предела, после сброса.\n\nФайлы: `src/entrance.ts`, `src/limit.ts`, `test/limit.test.ts`.", options: [{ label: "allow" }, { label: "allow_always" }, { label: "deny" }] }, 22) }));
   add(row("ingest@server", "busy", "infra", { title: "Разбор ночной выгрузки", doing: "Выполняет node scripts/ingest.mjs", last: T - 1 * MIN, context: 0.67 }));
   add(row("nightcheck@server", "idle", "infra", { title: "Ночная проверка флота", wait: T + 95 * MIN, last: T - 7 * HOUR, by: "~yuri@example.com" }));
   add(row("migrate@server", "stopped", "infra", { title: "Перенос журналов в архив", archiveError: "архив не ответил: store_failed", last: T - 2 * DAY }));
@@ -175,7 +176,7 @@ export function createMock(o: MockOptions = {}) {
   add(row("coders-3@server", "busy", "infra", { title: "Кодер служб", doing: "Пишет скрипт обновления", last: T - 1 * MIN }));
   // большой проект с неймспейсами в позывных: ферма и разработка Switchboard — имена по образцу живого флота
   if (o.farm) {
-  const big = (c: string, st: "b" | "i" | "w", project: string, title: string, r: Parameters<typeof row>[3] = {}) => add(row(`${c}@server`, st === "b" ? "busy" : st === "w" ? "waiting" : "idle", project, { title, cwd: project === "farm" ? "~/projects/poe2" : "~/switchboard", last: T - (st === "b" ? 1 : 30 + ((c.length * 37) % 400)) * MIN, ...(st === "b" ? { doing: ["гоняет прогон на акте 1", "читает журнал боя", "сводит правку в общую ветку", "ждёт конца прогона"][c.length % 4]! } : {}), ...(st === "w" ? { ask: ask({ kind: "question", title: "Выбор", text: "Какой вариант берём?", tool: "AskUserQuestion", options: [{ label: "Первый" }, { label: "Второй" }] }, 4) } : {}), ...r }));
+  const big = (c: string, st: "b" | "i" | "w", project: string, title: string, r: Parameters<typeof row>[3] = {}) => add(row(`${c}@server`, st === "b" ? "busy" : st === "w" ? "waiting" : "idle", project, { title, cwd: project === "farm" ? "~/projects/poe2" : "~/switchboard", last: T - (st === "b" ? 1 : 30 + ((c.length * 37) % 400)) * MIN, ...(st === "b" ? { doing: ["гоняет прогон на акте 1", "читает журнал боя", "сводит правку в общую ветку", "ждёт конца прогона"][c.length % 4]! } : {}), ...(st === "w" ? { ask: ask({ kind: "question", title: "Выбор", text: "Какой вариант берём?", options: [{ label: "Первый" }, { label: "Второй" }] }, 4) } : {}), ...r }));
   ([["own-boss", "i", "Хозяин: бой с боссом"], ["own-crowd", "b", "Хозяин: бой с толпой"], ["own-power", "i", "Хозяин: сила героя"], ["own-measure", "i", "Хозяин: мера и журнал"], ["own-marks", "i", "Хозяин: разметка ударов"], ["own-route", "b", "Хозяин: маршрут акта"], ["own-move", "i", "Хозяин: движение"], ["own-perf", "i", "Хозяин: производительность"],
     ["judge-boss", "i", "Судья встреч: бой с боссом"], ["judge-boss-neon", "i", "Судья встреч: бой с боссом"], ["judge-build-opus", "i", "Судья билда"], ["judge-build-neon", "i", "Судья билда"], ["judge-crowd", "i", "Судья встреч: толпа"], ["judge-marker", "i", "Судья-разметчик опасностей"], ["judge-path-neon", "i", "Судья пути героя"], ["judge-path-opus", "b", "Судья пути героя"], ["judge-route", "i", "Судья встреч: маршрут"], ["judge-town-neon", "i", "Судья встреч: город и лут"], ["judge-town-opus", "b", "Судья встреч: город и лут"],
     ["job", "b", "Дело: привязка силы"], ["job-2", "b", "Дело: исполнитель команд"], ["job-3", "b", "Дело: тесты базы"], ["job-4", "b", "Дело: память окна"], ["job-5", "i", "Дело: свободна"], ["job-6", "i", "Дело: свободна"], ["job-7", "i", "Дело: свободна"], ["job-8", "i", "Дело: свободна"], ["job-perf", "b", "Дело: такт бота"], ["job-perf-2", "i", "Дело: возраст кадра"],
@@ -249,6 +250,7 @@ export function createMock(o: MockOptions = {}) {
     peer("wing@laptop", "Обёртка payments/client.ts готова: старый клиент вызывается из **трёх** мест — checkout.ts, renew.ts, refund.ts. Тесты обёртки 12 из 12.", T - 6 * MIN, "result"),
     peer("docs@laptop", "Раздел «Оплата» в документации ссылается на старый клиент — поправлю ссылки, когда обёртка встанет в main.", T - 5.5 * MIN, "message"),
     peer("wing@laptop", "Ждёт ответа человека: разрешение — Bash: git push origin payments-wrap.", T - 5.2 * MIN, "news"),
+    peer("coder-2@server", "arena-w66 «Снять запись боя с псом для разбора» — вернулось тебе: запись снята, 4 минуты.", T - 5.15 * MIN, "result", { ticket: "arena-w66" }),
     peer(".workshop", "— новый на доске «События»: site-w12 «Место на диске» · срочный", T - 5.1 * MIN, "wake"),
     peer("wing@laptop", "От какой ветки делать правку вызовов?\n· main — свежая, без обёртки\n· payments-wrap — с обёрткой", T - 5 * MIN, "question", { ask: "q7" }),
   ]);
@@ -717,7 +719,7 @@ export function createMock(o: MockOptions = {}) {
   };
 
   const H: Record<string, (f: any) => unknown> = {
-    whoami: () => ({ addr: MY_ADDR, person: ME, admin: true, machines: Object.keys(machines), fleet: "home" }),
+    whoami: () => ({ addr: MY_ADDR, person: ME, admin: true, machines: Object.keys(machines) }),
     redeem: () => ({ key: "home:k1a2b3:mockmockmockmockmock", addr: MY_ADDR }),
     invite: (f) => {
       const kid = "k" + newId().slice(0, 6);
@@ -1140,6 +1142,28 @@ export function createMock(o: MockOptions = {}) {
   const memory = memoryMock(screenCtx, { down: o.noMemory, shelf: docs.shelf });
   Object.assign(H, workshopHandlers(screenCtx), docs.handlers, memory.handlers);
   if (o.stock) Object.assign(H, stockHandlers(T, { ...H }));
+  // заказанные компьютеры: просьба спящему ждёт его подъёма, прочее он отказывает, как у службы
+  if (o.hired) {
+    const hire = hireMock({ now, T, ME, MY_ADDR, machines, sessions, add: (c, state, r) => add(row(c, state, "site", r)), tell: (m) => delta({ machines: [m] }), gone: (name) => delta({ gone: [name] }), changed });
+    const { "session.open": open, message } = H;
+    Object.assign(H, hire.handlers, {
+      "session.open": (f: Frame) => {
+        const name = hire.asleep(String(f.to));
+        if (!name) return open!(f);
+        if (!catalogs[String((f.spec as { key?: string }).key)]?.models.some((x) => x.id === (f.spec as { model?: string }).model)) throw new Refusal("no_model", "такой модели у провайдера нет");
+        if (f.number) throw new Refusal("asleep", `${name} спит: имя называйте сами — занятые знает только машина`);
+        const callsign = `${(f.spec as { name: string }).name}@${name}`;
+        hire.wake(name, () => void open!(f), callsign);
+        return { callsign, queued: true };
+      },
+      message: (f: Frame) => {
+        const name = hire.asleep(String(f.to));
+        if (!name) return message!(f);
+        hire.wake(name, () => void message!(f));
+        return { queued: true, uuid: uid("m") };
+      },
+    });
+  } else H["hire.get"] = () => ({ orders: [], drivers: [], spent: 0, projects: [] });
   // словарь документов — из определения мастерской; определения нет — словарь пуст
   H["work.dictionary"] = (f: { project?: string }) => {
     if (!projects.some((x) => x.id === f.project)) throw new Refusal("no_project", `проекта ${String(f.project)} нет`);
