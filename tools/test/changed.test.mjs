@@ -4,16 +4,17 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { PARTS } from "../gate/parts.mjs";
-import { matrix, selected } from "./changed.mjs";
+import { PARTS } from "../gate/packages.mjs";
+import { matrix, selected, WHOLE } from "./changed.mjs";
 
-const ALL = { parts: PARTS, box: true };
 const of = (...files) => selected(files);
 
 test("правка части: она сама, все, кто её берёт прямо и через других, и коробка", () => {
   assert.deepEqual(of("services/src/index.ts"), { parts: ["services", "tools"], box: true, macos: false });
   assert.deepEqual(of("platform/src/fleet.ts").parts, ["platform", "services", "tools"]);
   assert.deepEqual(of("memory/core/src/check.ts").parts, ["services", "host", "memory", "tools"]);
+  assert.deepEqual(of("memory/git/src/index.ts").parts, ["host", "memory", "tools"]);
+  assert.deepEqual(of("memory/tsconfig.base.json").parts, ["services", "host", "memory", "tools"]);
   assert.deepEqual(of("protocol/src/log.ts"), { parts: PARTS.filter((p) => p !== "memory" && p !== "keeper"), box: true, macos: false });
   assert.deepEqual(of("keeper/hold/hold.go"), { parts: ["tools", "keeper"], box: true, macos: true });
   assert.deepEqual(of("protocol/golden/wire.json"), { parts: PARTS.filter((p) => p !== "memory"), box: true, macos: true });
@@ -38,13 +39,8 @@ test("тесты и стенд части — только она сама: в �
 });
 
 test("общее для пакетов — всё без macOS; запуск проверки, ci.yml и незнакомый файл — всё целиком", () => {
-  for (const f of ["package.json", "package-lock.json", "tsconfig.base.json"]) assert.deepEqual(of(f), { ...ALL, macos: false }, f);
-  for (const f of ["tools/test/run.mjs", ".github/workflows/ci.yml", ".gitattributes", "нечто/новое.ts", "tools/new/x.mjs"]) assert.deepEqual(of("docs/a.md", f), { ...ALL, macos: true }, f);
-});
-
-test("push в main: все части и коробка при любом изменении; macOS — по изменённому", () => {
-  assert.deepEqual(selected(["docs/a.md"], { whole: true }), { ...ALL, macos: false });
-  assert.deepEqual(selected(["keeper/main.go"], { whole: true }), { ...ALL, macos: true });
+  for (const f of ["package.json", "package-lock.json", "tsconfig.base.json"]) assert.deepEqual(of(f), { ...WHOLE, macos: false }, f);
+  for (const f of ["tools/test/run.mjs", ".github/workflows/ci.yml", ".gitattributes", "нечто/новое.ts", "tools/new/x.mjs"]) assert.deepEqual(of("docs/a.md", f), WHOLE, f);
 });
 
 test("матрица: часть на Linux, зависящая от системы — ещё и на Windows", () => {

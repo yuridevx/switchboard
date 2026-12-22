@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PARTS } from "../gate/parts.mjs";
+import { PARTS } from "../gate/packages.mjs";
 import { run } from "./exec.mjs";
 import { goTest } from "./gotest.mjs";
 import { unfinished } from "./unfinished.mjs";
