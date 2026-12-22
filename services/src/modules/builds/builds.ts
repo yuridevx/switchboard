@@ -22,7 +22,7 @@ const SCHEMA = [
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
 
-type Stored = { build: number; at: number; sha: string | null; note: string | null; files: string };
+type Stored = { build: number; at: number; sha: string | null; files: string };
 type FleetRow = { stable: number | null; pins: string };
 
 /** Ключ файла части и программы: по отпечатку содержимого. */
@@ -49,7 +49,7 @@ export const builds: Module = {
       return {
         stable: row.stable,
         pins: Object.fromEntries(Object.entries(JSON.parse(row.pins) as Record<string, number>).filter(([m]) => names.has(m))),
-        builds: (rows as unknown as Stored[]).map((b) => ({ build: b.build, at: b.at, ...(b.sha ? { commit: b.sha } : {}), ...(b.note ? { note: b.note } : {}), ...(digest.has(b.build) ? { digest: digest.get(b.build)! } : {}), parts: filesOf(b) })),
+        builds: (rows as unknown as Stored[]).map((b) => ({ build: b.build, at: b.at, ...(b.sha ? { commit: b.sha } : {}), ...(digest.has(b.build) ? { digest: digest.get(b.build)! } : {}), parts: filesOf(b) })),
         programs: programs as unknown as BuildProgram[],
       };
     }),
@@ -57,7 +57,7 @@ export const builds: Module = {
     handle(buildsUpload, async (i, ctx) => {
       const d = db(ctx.env, ctx.fleet);
       const write = (): Op[] => [
-        ["INSERT OR REPLACE INTO builds (build, at, sha, note, files) VALUES (?, ?, ?, ?, ?)", i.build, Date.now(), i.commit ?? null, i.note ?? null, JSON.stringify(i.files)],
+        ["INSERT OR REPLACE INTO builds (build, at, sha, files) VALUES (?, ?, ?, ?)", i.build, Date.now(), i.commit ?? null, JSON.stringify(i.files)],
         i.digest ? ["INSERT OR REPLACE INTO digests (build, digest) VALUES (?, ?)", i.build, i.digest] : ["DELETE FROM digests WHERE build = ?", i.build],
         ...(i.programs ?? []).map((p): Op => ["INSERT OR REPLACE INTO programs (name, version, os, arch, sha256, size) VALUES (?, ?, ?, ?, ?, ?)", p.name, p.version, p.os, p.arch, p.sha256, p.size]),
       ];
