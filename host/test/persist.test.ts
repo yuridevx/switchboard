@@ -8,6 +8,7 @@ import { fail, ok, Refusal } from "@sb/protocol";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as persist, REST_MS } from "../src/modules/persist/persist.ts";
+import { make as work } from "../src/modules/work/work.ts";
 import { stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -514,4 +515,27 @@ describe("смена харнеса у отдыхающей сессии", () =>
     const got = JSON.stringify(st!.agy(CS).prompts[0]!.prompt);
     expect([got.includes("Проверить: мерка"), got.includes('kind=\\"persist\\"')]).toEqual([true, true]);
   });
+});
+
+// чьё: договор «Поручение», эталон 17 (22 дек.): в непрерывном режиме сначала решение о поручении, потом отдых
+it("поручение в руках и названный отдых: ход возвращён со словами о поручении, отдыха ещё нет; решила — отдых встаёт как назван", async () => {
+  await fleet({ modules: [chat(), model(), work(), persist()] });
+  let words: string | undefined = "Поручение site-w7 без решения.";
+  st!.services.handlers["people.list"] = () => ({ people: [], projects: [{ id: "site", name: "Сайт", members: [] }] });
+  st!.services.handlers["work.dictionary"] = () => ({ kinds: [], places: [], tags: [], asks: [] });
+  st!.services.handlers["board.turn"] = () => (words ? { words } : {});
+  await st!.open("site", { ...claude.spec, project: "site", persist: now() + 8 * HOUR }, PULT);
+  await until(() => s().state === "idle", "сессия готова");
+  await say(claude, "удаляй дубликаты");
+  const proc = st!.proc(CS);
+  proc.send({ type: "assistant", uuid: "t0", message: { id: "mt0", role: "assistant", content: [{ type: "text", text: "беру" }] }, user_message_uuids: proc.inputs.map((i) => i.uuid) });
+  await proc.settle();
+  await rest("10m", "слит ли запрос");
+  const end = async () => (await st!.proc(CS).point("Stop", { stop_hook_active: false })).back;
+  expect(await end()).toBe(words);
+  expect([s().state, row().rest, journal("rest")]).toEqual(["busy", undefined, []]);
+  words = undefined;
+  expect(await end()).toBeUndefined();
+  await claude.answer("вернула поручение");
+  expect(row().rest).toEqual({ until: now() + 10 * MIN, text: "слит ли запрос" });
 });
