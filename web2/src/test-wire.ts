@@ -1,5 +1,5 @@
 // Провод теста: ответы флота и машины задаёт сам тест, кадры приходят, когда он их пошлёт. Времени здесь нет — ждать нечего, кроме ответа.
-import { type FeedEvent, type Frame, isRecord, type LinkState, type MachineRow, type Reply, type SessionRow, type TalkRecord, type Transport } from "@sb/protocol";
+import { type FeedEvent, type Frame, isRecord, type LinkState, type MachineRow, type SessionRow, type TalkRecord, type Transport } from "@sb/protocol";
 
 export const C = "site@box", ME = "~you@example.com", MY = "pult" + ME;
 type Answer = (f: Frame & Record<string, any>) => unknown;
@@ -24,9 +24,9 @@ export function testWire() {
     async call(f) {
       calls.push(f);
       try {
-        return { type: "reply", id: f.id!, ok: true, result: await (state.on[f.type] ?? base[f.type] ?? (() => ({})))(f) } as Reply;
+        return { type: "reply", id: f.id!, ok: true, result: await (state.on[f.type] ?? base[f.type] ?? (() => ({})))(f) };
       } catch (e) {
-        return { type: "reply", id: f.id!, ok: false, ...(e as { error: string }) } as Reply;
+        return { type: "reply", id: f.id!, ok: false, ...(e as { error: string }) };
       }
     },
     open(role, o) {

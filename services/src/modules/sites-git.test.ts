@@ -208,7 +208,7 @@ describe("сайт из папки проекта в git", () => {
   it("эталон 9 · сигнал о коммите другого проекта не переводит сайт на него: адреса нет, причина словами, проект и источник записи прежние, сессия чужого проекта сайту не хозяин", async () => {
     const { s } = await fleet({ "site/sites/report/index.html": "<h1>Отчёт</h1>", "other/sites/report/index.html": "<h1>Чужой</h1>" });
     // второй проект с папкой в git: участник — только Олег
-    s.state.projects.push({ id: "other", name: "Другой", members: ["~oleg@example.com"], system: "workshop", repo: "team/roles/other" });
+    s.state.projects.push({ id: "other", name: "Другой", members: ["~oleg@example.com"], repo: "team/roles/other" });
     s.state.sessions = [{ callsign: "b@oleg-mac", machine: "oleg-mac", spec: { name: "b", cwd: "/w", project: "other" } } as never];
     const url = await address(s, { name: "report", project: "site" });
     const record = async () => { const r = await (await s.env.FILES.get(`sites/${new URL(url).hostname.slice(0, -"-t.sites.test".length)}.json`))!.json<{ project: string; git: unknown }>(); return { project: r.project, git: r.git }; };
@@ -239,7 +239,7 @@ describe("сайт из папки проекта в git", () => {
   it("эталон 12 · имя docs-<не проект>: сайта нет — отказ no_site; docs-<чужой проект> — forbidden", async () => {
     const { s } = await fleet({});
     expect(await s.ask("site.get", { name: "docs-x" })).toMatchObject({ ok: false, error: "no_site", why: "сайта docs-x во флоте нет: проекта x нет" });
-    s.state.projects.push({ id: "other", name: "Другой", members: ["~oleg@example.com"], system: "workshop", repo: "team/roles/other" });
+    s.state.projects.push({ id: "other", name: "Другой", members: ["~oleg@example.com"], repo: "team/roles/other" });
     expect(await s.ask("site.get", { name: "docs-site" }, "kolegm")).toMatchObject({ ok: false, error: "forbidden" });
   });
 

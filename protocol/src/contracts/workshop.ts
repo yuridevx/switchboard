@@ -1,24 +1,53 @@
-// Договор «Мастерской»: работа проекта лежит на досках, работники берут тикеты сами. Определение — файл workshop.json рядом с factory.json
+// Договор «Мастерской»: работа проекта лежит на досках, работники берут тикеты сами. Определение — файл workshop.json
 // в папке проекта репозитория ролей. Тикет — запись службы из двух частей: людям — заголовок, суть, условие готовности и хронология;
 // машинам — свободный текст и ссылки. Исполнителя, очереди, срока, сна и вердикта у тикета нет.
 import { Callsign, MachineAddr, Name, Person, request, z } from "../define.ts";
+import { CALL_MS } from "../frame.ts";
 import { WordAt } from "./docs.ts";
 import { Goal } from "./book.ts";
-import { KindDef, Opener, PlaceDef, RuleCheck, TagDef, Term } from "./factory.ts";
 import { Note } from "./note.ts";
 import { SessionNow, SessionState, Spec } from "./session.ts";
 import { MEMORY_WRITERS } from "./services.ts";
+import { KindDef, PlaceDef, TagDef } from "./work.ts";
 
 /** Адрес службы «Мастерская»: от него работник роли получает побудку, а тикет — строки-факты. */
 export const WORKSHOP = ".workshop";
 
-/** Имя файла определения мастерской: лежит там же, где factory.json проекта. */
+/** Имя файла определения мастерской: лежит в папке проекта. */
 export const WORKSHOP_FILE = "workshop.json";
 /** Хозяин доски человека: её разбирает человек, а не роль. */
 export const HUMAN = "human";
 
 /* ===== Определение ===== */
 
+/** Срок словами: число и единица — s, m, h или d. */
+export const Term = z.string().regex(/^[1-9]\d*[smhd]$/, "срок вида 90s, 20m, 2h или 3d");
+const UNIT: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+/** Срок в миллисекундах. */
+export const termMs = (t: string): number => Number(t.slice(0, -1)) * UNIT[t.at(-1)!]!;
+
+/** Команда на машине без модели: bash (на Windows — Git Bash, как у инструмента Bash сессии), её машина at, предел for и папка cwd — без неё
+ *  домашняя. Код выхода 0 — «да»; код CHECK_EARLY — «рано»: данных мало, судить нечего; иначе — «нет». */
+export const Command = z.strictObject({ at: MachineAddr, run: z.string().min(1), for: Term, cwd: z.string().min(1).optional() });
+export type Command = z.infer<typeof Command>;
+/** Предел команды: она идёт одним запросом к машине, остаток предела запроса — на доставку и запись. */
+export const COMMAND_MS = CALL_MS - 30_000;
+export const CHECK_EARLY = 75;
+/** Сколько знаков вывода команды идёт в работу: конец вывода. */
+const CHECK_OUT = 4000;
+/** Подстановка в команду: {имя} — значение. */
+export const fill = (text: string, vars: Record<string, string>): string => Object.entries(vars).reduce((t, [k, v]) => t.replaceAll(`{${k}}`, v), text);
+/** Запуск команды — поля запроса shell.run её машине. */
+export function checkRun(c: Command) {
+  const sec = termMs(c.for) / 1000;
+  return { to: c.at, shell: "bash" as const, script: c.run, timeout: sec, wait: sec + 10, ...(c.cwd ? { cwd: c.cwd } : {}) };
+}
+/** Исход команды по снимку её запуска: pass — «да», text — конец вывода; early — «рано»; fail — слова для работы: чем кончилась и конец вывода. */
+export function checkOutcome(c: Pick<Command, "run" | "for">, r: { state: string; code?: number; out?: string }): { word: "pass" | "early" | "fail"; text: string } {
+  const out = (r.out ?? "").slice(-CHECK_OUT).trim();
+  if (r.state === "done" && r.code === 0) return { word: "pass", text: out };
+  return { word: r.code === CHECK_EARLY ? "early" : "fail", text: `проверка «${c.run}» не прошла: ${r.state === "failed" ? `код ${r.code}` : r.state === "timeout" ? `не уложилась в ${c.for}` : r.state}${out ? "\n" + out : ""}` };
+}
 /** Подключение к базе: вид один — ClickHouse; url — адрес его входа HTTP, key — имя ключа флота вида clickhouse с паролем
  *  пользователя: в файле пароля нет. */
 export const ConnectionDef = z.strictObject({ kind: z.literal("clickhouse"), url: z.url(), user: z.string().min(1), key: z.string().min(1) });
@@ -28,36 +57,43 @@ export const ConnectionDef = z.strictObject({ kind: z.literal("clickhouse"), url
  *  которая тронула секции, ждущие слова. Тикета у такой побудки нет: проверяющий пишет строку в тикет автора или сообщение ему.
  *  Стук будит любую роль. */
 export const WakeWork = z.strictObject({ when: z.enum(["doc", "site"]), kinds: z.array(z.string().min(1)).min(1).optional(), asks: z.literal(true).optional() });
+export type WakeWork = z.infer<typeof WakeWork>;
+/** Подходит ли событие работы автора будильнику. */
+export const workFits = (f: WakeWork, e: { when: WakeWork["when"]; kind?: string; asks?: boolean }): boolean =>
+  f.when === e.when && (!f.kinds || (e.kind !== undefined && f.kinds.includes(e.kind))) && (!f.asks || !!e.asks);
 export const WakeDef = z.strictObject({ every: Term.optional(), numbers: z.array(Name).optional(), pr: z.boolean().optional(), hook: Name.optional(), work: z.array(WakeWork).optional() });
 /** Роль: слово для людей, обязанности словами, доски, которые она смотрит, будильники и число работников (нет — один); чем открыть её
- *  работников — машина, папка, ключ аккаунтов, модель, кусочки и теги памяти — общей формой с постом фабрики.
- *  memory общей формы — работники роли на памяти проекта вместо кусочков.
+ *  работников — машина, папка, ключ аккаунтов, модель, кусочки и теги памяти; memory — работники роли на памяти проекта вместо кусочков.
  *  model — слова семейства без чисел версии (opus, gpt astra): работники держатся на последней его модели по каталогу провайдера роли;
  *  точное имя с версией держит эту версию. */
-export const RoleDef = Opener.extend({
-  title: z.string().min(1), duties: z.string().min(1), boards: z.array(Name).default([]), wake: WakeDef.optional(),
-  size: z.number().int().min(1).optional(),
+export const RoleDef = z.strictObject({
+  title: z.string().min(1), duties: z.string().min(1), boards: z.array(Name).default([]), wake: WakeDef.optional(), size: z.number().int().min(1).optional(),
+  at: MachineAddr, cwd: z.string().min(1), key: z.string().min(1), model: z.string().min(1), pieces: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), memory: z.boolean().optional(),
 });
 export type RoleDef = z.infer<typeof RoleDef>;
+/** Документ работника name роли r в проекте project. memory — сессия на памяти проекта: кусочков она не несёт. */
+export const openSpec = (name: string, project: string, r: RoleDef): Spec => ({
+  name, cwd: r.cwd, project, key: r.key, model: r.model, ...(r.pieces && !r.memory ? { pieces: r.pieces } : {}), ...(r.tags ? { tags: r.tags } : {}), ...(r.memory ? { memory: true } : {}), title: r.title,
+});
 /** Доска: слово для людей, о чём она и хозяин — роль, которая отвечает, чтобы тикеты не старели; у доски человека — human. */
 export const BoardDef = z.strictObject({ title: z.string().min(1), about: z.string().min(1), owner: Name });
 export type BoardDef = z.infer<typeof BoardDef>;
 /** Число книги метрик: роль-хозяин, одна мера, цель, расписание и доска для тикета об уходе от цели. Мера — запрос к подключению from
  *  (query — путь файла запроса от папки определения, measure — имя готовой меры мастерской: запрос к событиям тикетов в истории флота,
  *  без from его считают службы своим доступом к истории;
- *  первая колонка первой строки ответа — значение, пустой ответ и NULL — «рано») либо команда на машине (check — как проверка правила
- *  входа: первое слово первой строки вывода — значение, код 75 — «рано»). main — главное число проекта: его называет владелец, оно одно
+ *  первая колонка первой строки ответа — значение, пустой ответ и NULL — «рано») либо команда на машине (check: первое слово первой
+ *  строки вывода — значение, код 75 — «рано»). main — главное число проекта: его называет владелец, оно одно
  *  и в чтении книги стоит первым. params — параметры запроса: {имя:Тип} в его тексте. */
 export const NumberDef = z.strictObject({
   title: z.string().min(1), owner: Name, from: Name.optional(), query: z.string().min(1).optional(), measure: Name.optional(), params: z.record(Name, z.string()).optional(),
-  check: RuleCheck.optional(), goal: Goal, every: Term, board: Name.optional(), main: z.literal(true).optional(),
+  check: Command.optional(), goal: Goal, every: Term, board: Name.optional(), main: z.literal(true).optional(),
 });
 export type NumberDef = z.infer<typeof NumberDef>;
-/** Проверка проекта: команда на машине, чьё «да» (код выхода 0) — факт «сделано» у тикета со ссылкой check:имя. Форма — проверка правила
- *  входа; title — имя для людей. В run подставляются {id} — номер тикета и {holder} — позывной держателя. Команду называет определение
- *  проекта, а не автор тикета: слово сессии фактом не становится. every — расписание: открытый тикет со ссылкой система спрашивает сама:
+/** Проверка проекта: команда на машине, чьё «да» (код выхода 0) — факт «сделано» у тикета со ссылкой check:имя. title — имя для людей.
+ *  В run подставляются {id} — номер тикета и {holder} — позывной держателя. Команду называет определение проекта, а не автор тикета:
+ *  слово сессии фактом не становится. every — расписание: открытый тикет со ссылкой система спрашивает сама:
  *  код 0 — «да», тикет закрыт; код 75 — «рано», молча; иначе «нет» — сразу после «рано» это круг: строка в тикет и побудка держателю. */
-export const CheckDef = RuleCheck.extend({ title: z.string().min(1), every: Term.optional() });
+export const CheckDef = Command.extend({ title: z.string().min(1), every: Term.optional() });
 export type CheckDef = z.infer<typeof CheckDef>;
 /** Ссылка тикета на проверку проекта. */
 export const checkLink = (name: string): string => `check:${name}`;
@@ -80,7 +116,7 @@ export const WorkshopDef = z.strictObject({
   numbers: z.record(Name, NumberDef).default({}),
   connections: z.record(Name, ConnectionDef).default({}),
   kinds: z.array(KindDef).default([]), places: z.array(PlaceDef).default([]), tags: z.array(TagDef).default([]),
-  /** готовые просьбы человеку на экране «Документы» — той же формы, что у фабрики */
+  /** готовые просьбы человеку на экране «Документы» */
   asks: z.array(z.string()).default([]),
   /** кто пишет память проекта: строка — слова семейства модели («gpt astra», «neon»), версия не важна; модель, не подошедшая ни одной
    *  строке, память читает. Не назван — список флота */
@@ -149,7 +185,7 @@ export const WS_TITLE_MAX = 80, WS_GIST_LINES = 3;
 
 export const workshopApply = request("workshop.apply", {
   owner: "workshop", target: "service",
-  tool: "Применить определение мастерской: workshop.json из папки проекта в git. Бери после push. Папку называет запись проекта (project_set {project, repo}); не названа — отказ no_repo. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, numbers, pr, hook, work: [{when: doc | site, kinds, asks}] — запись документа и выкладка сайта будят роль, тикета нет}), boards (title, about, owner — роль или human), call (кого из проекта звать о тикете доски человека), events (доска событий служб), numbers и connections (book_get), checks (title, at, run, for, every), tags. Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты свободны. Ошибка в файле — отказ bad_workshop с путём, действует прежнее; доску с открытыми тикетами убрать нельзя. Отказ factory — проект ведёт фабрика.",
+  tool: "Применить определение мастерской: workshop.json из папки проекта в git. Бери после push. Папку называет запись проекта (project_set {project, repo}); не названа — отказ no_repo. В файле: roles (title, duties, boards, at, cwd, key, model, pieces, tags, size, wake: {every, numbers, pr, hook, work: [{when: doc | site, kinds, asks}] — запись документа и выкладка сайта будят роль, тикета нет}), boards (title, about, owner — роль или human), call (кого из проекта звать о тикете доски человека), events (доска событий служб), numbers и connections (book_get), checks (title, at, run, for, every), tags. Сессии работников ролей открываются (opened), у убранной роли и лишние по size — останавливаются (closed), их тикеты свободны. Ошибка в файле — отказ bad_workshop с путём, действует прежнее; доску с открытыми тикетами убрать нельзя.",
   example: { project: "site" },
   input: z.object({ project: z.string() }),
   output: z.object({ commit: z.string(), roles: z.number(), boards: z.number(), opened: z.array(z.string()), closed: z.array(z.string()), failed: z.array(z.object({ worker: z.string(), why: z.string() })) }),
@@ -157,7 +193,7 @@ export const workshopApply = request("workshop.apply", {
 
 export const workshopGet = request("workshop.get", {
   owner: "workshop", target: "service", reads: true,
-  tool: "Определение мастерской проекта: роли с обязанностями и досками, доски с хозяевами, числа, подключения; откуда и когда применено, paused — пауза. project — номер проекта (сессии не нужен). Отказы: no_workshop — определение не применено; factory — проект ведёт фабрика.",
+  tool: "Определение мастерской проекта: роли с обязанностями и досками, доски с хозяевами, числа, подключения; откуда и когда применено, paused — пауза. project — номер проекта (сессии не нужен). Отказ: no_workshop — определение не применено.",
   example: {},
   input: z.object({ project: z.string().optional() }),
   output: z.object({ project: z.string(), repo: z.string(), commit: z.string(), at: z.number(), paused: z.boolean(), def: WorkshopDef }),
@@ -232,4 +268,16 @@ export const roleWake = request("role.wake", {
   owner: "host-work", target: "machine",
   input: z.object({ to: MachineAddr, name: Name, spec: Spec.optional(), text: z.string().min(1) }),
   output: z.object({ callsign: Callsign, queued: z.boolean() }),
+});
+
+/* ===== Адрес с секретом ===== */
+
+/** Адрес роли для событий снаружи: POST на него будит роль. Тело — текст события либо JSON {key, text, links}.
+ *  Секрет — 32 случайных байта в самом адресе; у служб хранится его хэш. Новый адрес отзывает прежний: на отозванный — 410, на чужой — 404. */
+export const hookUrl = request("hook.url", {
+  owner: "hooks", target: "service",
+  tool: "Выдать адрес с секретом для событий снаружи: внешняя система шлёт на него POST — событие будит роль проекта сводкой. name — имя адреса роли (wake.hook в workshop_get); project — номер проекта (сессии не нужен). Тело POST — текст события или JSON {key, text, links}: с key — ещё и тикет по ключу на первой доске роли, повтор ключа — строка в нём; links — запросы на слияние и тикеты: событие ложится строкой в открытые тикеты с такой ссылкой и будит их держателей. Адрес показывается один раз: у служб остаётся только хэш секрета. Новый адрес того же имени отзывает прежний. Отказ: no_rule — роли с таким адресом у проекта нет.",
+  example: { name: "losses" },
+  input: z.object({ project: z.string().optional(), name: z.string() }),
+  output: z.object({ url: z.string() }),
 });

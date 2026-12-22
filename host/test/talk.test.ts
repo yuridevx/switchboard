@@ -583,6 +583,16 @@ describe("индекс записей разговора", () => {
     expect(next.kernel.talk.at(id, 9)).toMatchObject({ kind: "in", text: "два" });
   });
 
+  // чьё: приёмка удаления фабрики 22 дек. — в файлах разговоров машин остались входящие вида ticket с полями ticket, on, key
+  it("прежнее входящее вида ticket в файле разговора: зритель получает его как записано, среди соседних", async () => {
+    const { s, id } = await turned();
+    const old = { ...talk(s)[0]!, seq: 7, id: "old-1", from: ".factory", text: "Тикет site-7: место кончается", tag: { kind: "ticket", ticket: "site-7", on: "disk", key: "c:" } };
+    const next = await swap(s, () => appendFileSync(dayFile(s), JSON.stringify(old) + "\n"));
+    expect(next.kernel.talk.at(id, 7)).toEqual(old);
+    const r = await next.request("session.watch", { to: CS, after: 5 });
+    expect(r).toMatchObject({ ok: true, result: { seq: 7, events: [{ seq: 6, kind: "end" }, old] } });
+  });
+
   // эталон (б): задача hostcore-talk-3 — оборванный хвост файла закрывается переводом строки — чьё: тикет
   it("файл кончается недописанной строкой: следующая запись к ней не приклеивается и читается", async () => {
     const { s, id } = await turned();

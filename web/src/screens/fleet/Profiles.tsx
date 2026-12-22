@@ -75,7 +75,7 @@ export function promptLayers(v: Layered): Array<{ layer: string; name: string; b
 
 /** Тип записи памяти — названный, по первому слову описания или по имени файла; неизвестный — «прочее». */
 export const memoryType = (i: { about?: string; path?: string; type?: string }): string =>
-  i.type ?? /^(user|feedback|project|reference)\b/.exec(i.about ?? "")?.[1] ?? /(^|\/)(user|feedback|project|reference)[_\/-]/.exec(i.path ?? "")?.[2] ?? "прочее";
+  i.type ?? /^(user|feedback|project|reference)\b/.exec(i.about ?? "")?.[1] ?? /(^|\/)(user|feedback|project|reference)[_/-]/.exec(i.path ?? "")?.[2] ?? "прочее";
 export const MEMORY_PAGE = 20;
 
 /** Подходит ли строка набора под поиск: по имени и описанию. */
@@ -197,7 +197,7 @@ function Viewer({ machine, picked, v, q }: { machine: string; picked: string[]; 
         const shown = all.filter((i) => !memType || memoryType(i) === memType);
         return (
           <Stack gap="xs" mt="xs">
-            {types.length > 1 && <Chip.Group value={memType} onChange={(t) => (setMemType(t as string), setMemMore(MEMORY_PAGE))}><Group gap={6}><Chip size="xs" value="">все</Chip>{types.map((t) => <Chip key={t} size="xs" value={t}>{t}</Chip>)}</Group></Chip.Group>}
+            {types.length > 1 && <Chip.Group value={memType} onChange={(t) => (setMemType(t), setMemMore(MEMORY_PAGE))}><Group gap={6}><Chip size="xs" value="">все</Chip>{types.map((t) => <Chip key={t} size="xs" value={t}>{t}</Chip>)}</Group></Chip.Group>}
             <Items items={shown.slice(0, memMore)} open={open} />
             {shown.length > memMore && <Button size="compact-xs" variant="default" w="fit-content" onClick={() => setMemMore(memMore + MEMORY_PAGE)}>ещё {Math.min(MEMORY_PAGE, shown.length - memMore)}</Button>}
           </Stack>
@@ -257,7 +257,7 @@ export function Profiles() {
   const [repos, setRepos] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const list = useCall(profileList, machine ? { to: "@" + machine } : null);
-  useEffect(() => { if (list.data) setPickedRaw((was) => firstPick(list.data!.pieces, was ?? kept)); }, [list.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (list.data) setPickedRaw((was) => firstPick(list.data.pieces, was ?? kept)); }, [list.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const chosen = picked ?? [];
   const view = useCall(profileView, machine && chosen.length ? { to: "@" + machine, pieces: chosen } : null);
   if (list.error) return <Failed error={list.error} retry={list.refetch} />;

@@ -1,5 +1,5 @@
 // Чего странице не хватает в браузере: без этого она не работает, и человек должен узнать об этом словами, а не увидеть пустой экран.
-export function browserLacks(w: { [k: string]: any } = globalThis as never): string[] {
+export function browserLacks(w: { [k: string]: any } = globalThis): string[] {
   const lacks: string[] = [];
   if (typeof w.WebSocket !== "function") lacks.push("соединения WebSocket");
   if (typeof w.structuredClone !== "function" || typeof Array.prototype.at !== "function") lacks.push("нового JavaScript");

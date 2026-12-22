@@ -17,7 +17,7 @@ const WINDOWS = ["host", "proxy", "keeper", "memory"];
 /** Что входит в коробку: код этих частей и инструменты, которыми она собирается, ставится и проверяется. */
 const BOX = ["protocol", "platform", "services", "host", "proxy", "web", "memory", "keeper"], BOX_TOOLS = /^tools\/(box|fleet|build|deploy|dev\.mjs)(\/|$)/;
 /** Ни одна часть этого не читает, кроме tools. */
-const QUIET = /^(docs\/|\.claude\/|(STATUS|CLAUDE)\.md$|\.gitignore$|tools\/(gate|cost|send|talk-import|telegram)\/)/;
+const QUIET = /^(docs\/|\.claude\/|(STATUS|CLAUDE)\.md$|\.gitignore$|\.oxlintrc\.json$|tools\/(gate|cost|send|talk-import|telegram)\/)/;
 /** Тесты и стенд части: в сборку не идут и другим частям не видны. */
 const OWN = /^[^/]+\/(test|stand|shots)\/|\.test\.\w+$/;
 

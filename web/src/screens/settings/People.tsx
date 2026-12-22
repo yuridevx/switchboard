@@ -97,7 +97,7 @@ export function People() {
       <Page name="invite" opened={!!more} onClose={() => setMore(null)} title={`Приглашение для ${more ? personWord(more.person) : ""}`}>
         {more && (
           <Stack gap="sm">
-            <SegmentedControl value={more.kind} onChange={(v) => setMore({ ...more, kind: v as "device" | "machine", name: v === "machine" ? "" : "phone" })} data={[{ value: "device", label: "Устройство" }, { value: "machine", label: "Машина" }]} aria-label="Что приглашаем" />
+            <SegmentedControl value={more.kind} onChange={(v) => setMore({ ...more, kind: v, name: v === "machine" ? "" : "phone" })} data={[{ value: "device", label: "Устройство" }, { value: "machine", label: "Машина" }]} aria-label="Что приглашаем" />
             <TextInput label={more.kind === "machine" ? "Имя машины" : "Имя устройства"} className="mono" value={more.name} onChange={(e) => setMore({ ...more, name: e.currentTarget.value.toLowerCase() })} autoFocus />
             <Button disabled={!/^[a-z0-9][a-z0-9_-]*$/.test(more.name)} onClick={async () => { const r = await act(invite, inviteFor(more.person, more.kind, more.name)); if (r) { setMade(r.invite); setMore(null); } }}>Выдать приглашение</Button>
           </Stack>

@@ -37,15 +37,10 @@ type Running = Extract<Live, { t: "task" }>;
 const down = (s: SessionApi) => s.state === "stopped" || s.state === "failed" || s.state === "stopping";
 
 const esc = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-/** Поля тега сверх вида: номер вопроса; ключ обращения; номер тикета, имя шага и правило входа. */
-export type Attrs = Omit<Tag, "kind">;
+/** Поля тега сверх вида: номер вопроса. */
+type Attrs = Omit<Tag, "kind">;
 /** Что модуль разговора отдаёт соседям этого Host. */
 export type ChatApi = {
-  /** Задачу сессии callsign дал from: ему пойдут её вопросы — как вопросы дочери идут родителю. Зовёт тот, кто даёт работу не сообщением.
-   *  Сессия называется позывным: хранилище сессии у каждого модуля своё. */
-  asked(callsign: string, from: string): void;
-  /** С сессией работает человек: он ей написал и ещё не сказал «дальше сама» — ключ human её записи. */
-  human(callsign: string): boolean;
   /** Сообщение человека, взятое в идущий ход, — последнее: кто и какими словами. Ход идёт без его сообщения — null. Так сосед узнаёт,
    *  что работа делается по слову человека, и берёт его слова из самого сообщения, а не со слов модели. */
   word(callsign: string): { who: string; words: string; id?: string } | null;
@@ -53,7 +48,7 @@ export type ChatApi = {
 /** Всё входящее от флота — процессу сессии одним тегом с отправителем и видом. Собирает его только этот модуль: вид следует из пути сообщения, а не из текста.
  *  В запись разговора идут слова отправителя и поля тега, а не сам тег. */
 export const envelope = (from: string, kind: Kind, text: string, attrs: Attrs = {}): string =>
-  `<fleet from="${esc(from)}" kind="${kind}"${Object.entries(attrs).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${esc(v as string)}"`).join("")}>\n${text}\n</fleet>`;
+  `<fleet from="${esc(from)}" kind="${kind}"${Object.entries(attrs).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${esc(v)}"`).join("")}>\n${text}\n</fleet>`;
 /** Сказанное голосом — процессу тегом: человек слушает ответ, а не читает; heard — на каких словах ответа он её перебил.
  *  Запись разговора несёт слова человека и пометку voice. */
 export const voiceTag = (text: string, voice: Voice): string => `<voice${voice.heard ? ` heard="${esc(voice.heard)}"` : ""}>\n${text}\n</voice>`;
@@ -242,9 +237,6 @@ export function make(): Module {
     took(s, id);
   }
 
-  /** С сессией работает человек: отметка её записи. */
-  const human = (cs: string): boolean => !!host.session(cs)?.spec.human;
-
   /** Последнее слово человека в идущем ходе — сообщение, взятое ходом, или ответ на вопрос сессии: из записей разговора с места начала хода. */
   function word(cs: string): { who: string; words: string; id?: string } | null {
     const s = host.session(cs);
@@ -264,13 +256,13 @@ export function make(): Module {
     const now = host.clock.now();
     // новое дело запоминается всегда, в картину уходит не чаще предела; между ними его унесёт любая другая смена строки
     const fresh = !was || now - was.at >= DOING_GAP_MS;
-    doing.set(cs, { text, at: fresh ? now : was!.at });
+    doing.set(cs, { text, at: fresh ? now : was.at });
     if (fresh) s.sync();
   }
 
   return {
     name: "host-chat",
-    api: { asked: (callsign, from) => void merge(session(callsign), { asker: from }), human, word } satisfies ChatApi,
+    api: { word } satisfies ChatApi,
     start(h) {
       host = h;
     },

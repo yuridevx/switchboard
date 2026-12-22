@@ -1,7 +1,7 @@
-// Эталоны «Мастерской»: доски и тикет рядом с фабрикой. чьё: дизайн «Мастерская вместо фабрики», секции «Тикет лежит на доске:
+// Эталоны «Мастерской»: доски и тикет. чьё: дизайн мастерской, секции «Тикет лежит на доске:
 // работники берут сами» и «Тикет: людям — коротко, машинам — всё» (слово владельца 10 дек.).
 import { describe, expect, it } from "vitest";
-import { contract, sha256hex, type ProjectSystem, type Reply, type Note, type SessionRow, toolText, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
+import { contract, sha256hex, type Reply, type Note, type SessionRow, toolText, type WsBoard, type WsRow, type WsTicket } from "@sb/protocol";
 import type { Stand } from "../../test/stand.ts";
 import { FILE, type Repo, repoFleet } from "../../test/workshop.ts";
 import { GUIDES } from "./mcp/guide.ts";
@@ -31,8 +31,6 @@ async function shop(def: unknown = DEF): Promise<{ s: Stand; repo: Repo }> {
   s.state.sessions = [session("coder@laptop", 1), session("coder-2@laptop", 2), session("move-owner@laptop", 3)];
   return { s, repo };
 }
-/** Кто ведёт проект; папка проекта в git — в его записи. */
-const lead = (s: Stand, system: ProjectSystem) => void (s.state.projects = s.state.projects.map((p) => ({ ...p, system, repo: "team/roles" })));
 const apply = (s: Stand) => s.ask("workshop.apply", { project: "site" });
 /** Запрос от имени сессии проекта. */
 const as = (s: Stand, callsign: string, type: string, fields: Record<string, unknown> = {}) => s.ask(type, fields, "klaptop", callsign);
@@ -53,9 +51,9 @@ describe("мастерская: доски и тикет", () => {
     const { s } = await shop();
     expect(await apply(s)).toMatchObject({ ok: true, result: { commit: "c1", roles: 2, boards: 2 } });
     const id = await post(s, "Бот стоит у двери арены", { gist: "За сутки бот 14 раз стоял у закрытой двери.", ready: "застреваний у двери за сутки — 0", line: "нашёл, 14 случаев", machine: "журнал: door.log" });
-    // номер тикета мастерской — проект-wчисло; проект-число — номер тикета фабрики: отказ словом, а не чужой тикет
+    // номер тикета — проект-wчисло; другая форма — отказ словом
     expect(id).toBe("site-w1");
-    expect(await s.ask("board.get", { ticket: "site-1" })).toMatchObject({ ok: false, error: "no_ticket", why: expect.stringContaining("тикет фабрики: ticket_list") });
+    expect(await s.ask("board.get", { ticket: "site-1" })).toMatchObject({ ok: false, error: "no_ticket", why: expect.stringContaining("проект-wчисло") });
     const got = await Promise.all([act(s, "coder@laptop", { do: "take", ticket: id }), act(s, "coder-2@laptop", { do: "take", ticket: id })]);
     expect(got.filter((r) => r.ok)).toHaveLength(1);
     const winner = got[0]!.ok ? "coder@laptop" : "coder-2@laptop", loser = got[0]!.ok ? "coder-2@laptop" : "coder@laptop";
@@ -189,21 +187,12 @@ describe("мастерская: доски и тикет", () => {
     expect(await ticket(s, a)).toMatchObject({ machine: "сырьё\nещё сырьё", links: ["site-2"], lines: [{ text: "перенёс: Проблемы → Ждёт вас", sys: true }] });
   });
 
-  it("у проекта-фабрики инструменты мастерской отвечают отказом «проект — фабрика»", async () => {
-    const { s } = await shop();
-    await apply(s);
-    const id = await post(s, "Первый");
-    lead(s, "factory");
-    const calls: [string, Record<string, unknown>][] = [["workshop.apply", { project: "site" }], ["workshop.get", { project: "site" }], ["board.get", { project: "site" }], ["board.do", { do: "take", ticket: id }]];
-    for (const [type, fields] of calls) expect(await s.ask(type, fields), type).toMatchObject({ ok: false, error: "factory", why: expect.stringContaining("проект site — фабрика") });
-    // записи мастерской на месте: вернули мастерскую — тикет тот же
-    lead(s, "workshop");
-    expect((await ticket(s, id)).title).toBe("Первый");
-  });
-
   it("определение с ролью, чья доска не названа, не принято: отказ с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя", async () => {
     const { s, repo } = await shop();
     expect(refused(await s.ask("workshop.get", { project: "site" }))).toBe("no_workshop");
+    // чьё: приёмка удаления фабрики 22 дек. — стук роли и «разбуди меня» без мастерской: отказ говорит, что таймера тоже нет
+    for (const knock of [{ role: "coder", text: "посмотри" }, { in: "20m", text: "проверь" }])
+      expect(await as(s, "coder@laptop", "role.knock", knock)).toMatchObject({ ok: false, error: "no_workshop", why: expect.stringMatching(/ни ролей, ни отложенного стука — таймера у его сессий тоже нет.*workshop_apply/) });
     await apply(s);
     await post(s, "Первый");
     const put = (def: unknown, sha: string) => void ((repo.files[FILE] = JSON.stringify(def)), (repo.sha = sha));
@@ -359,7 +348,7 @@ describe("мастерская: доски и тикет", () => {
     expect(trail(s)[3]).not.toHaveProperty("holder");
   });
 
-  // чьё: дизайн «Мастерская вместо фабрики» — «вопрос человеку — тикет на его доске»: о новом вопросе зовут людей из call определения
+  // чьё: дизайн мастерской — «вопрос человеку — тикет на его доске»: о новом вопросе зовут людей из call определения
   describe("новый тикет доски человека зовёт людей из call", () => {
     const TOKEN = "123:token", YURI = 500, ANYA = 600;
     /** Мастерская со списком call из двух человек; у каждого устройство — чат Telegram. */

@@ -77,7 +77,7 @@ class Declined {
     this.cause = cause;
   }
 }
-const asked = <T>(call: Promise<T>): Promise<T> => call.catch((e: unknown) => Promise.reject(new Declined(e)));
+const asked = <T>(call: Promise<T>): Promise<T> => call.catch((e: unknown) => { throw new Declined(e); });
 
 /** Следующая пачка: первый файл, дописанный после своего места, — целые строки от места, не больше предела. Файлы разговоров — раньше
  *  файлов журнала: запись конца хода ждут читатель истории и перевод на другой харнес. Строка длиннее пачки — пачка без строк с местом
@@ -267,7 +267,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
         } catch (e) {
           const { code } = e as NodeJS.ErrnoException;
           if (!code || !WORDS[code]) throw e;
-          throw new Refusal(WORDS[code]!, `machine.dirs «${path}»: ${code}`);
+          throw new Refusal(WORDS[code], `machine.dirs «${path}»: ${code}`);
         }
       },
       "machine.journal": (q: JournalQuery, ctx: Ctx) => journal(host.journalDir, q, ctx.signal),

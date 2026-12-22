@@ -11,7 +11,7 @@ export default function Mermaid({ code, plain, show }: { code: string; plain: Re
   useEffect(() => {
     let on = true;
     void (async () => {
-      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: night ? "dark" : "neutral", htmlLabels: false, flowchart: { htmlLabels: false } });
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: night ? "dark" : "neutral", htmlLabels: false });
       if (!(await mermaid.parse(code, { suppressErrors: true }))) return;
       const made = await mermaid.render(id, code);
       if (on) setSvg(made.svg);

@@ -4,7 +4,7 @@ import mermaid from "mermaid";
 import { useEffect, useId, useState } from "react";
 import { svgUrl } from "./html.tsx";
 
-mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "neutral", htmlLabels: false, flowchart: { htmlLabels: false } });
+mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "neutral", htmlLabels: false });
 
 export default function Mermaid({ code, onClick }: { code: string; onClick?: () => void }) {
   const id = "mmd" + useId().replace(/\W/g, "");
