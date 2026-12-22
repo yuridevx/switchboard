@@ -232,17 +232,24 @@ await check(async (t: any) => {
     return `фразу ${s.callsign} сосед видит в fleet_list: 1 из 1 · длинная с замечанием · у убранной строки нет: 1 из 1`;
   });
 
-  await stepTalk("непрерывный режим: сессия называет отдых инструментом session_rest — в срок машина будит её новым ходом; человека конец хода не зовёт", async () => {
+  await stepTalk("непрерывный режим: сессия называет отдых инструментом session_rest — в срок машина будит её новым ходом, а по команде условия — раньше срока; человека конец хода не зовёт", async () => {
     const s = await t.session({ name: "cm-rest", persist: Date.now() + 3_600_000 });
-    const text = `check merge ${t.tag}`;
-    const { records } = await s.turn(script(TOOLS.fleet("session_rest", { to: s.callsign, in: "5s", text }), say("отдыхаю")));
-    const r = answerOf(records, "session_rest", (i) => i.text === text);
-    if (r.refused) throw new Failed(`session_rest: ${short(r.text, 160)}`);
-    const [woke] = await more(s, `@${t.machine}`, "wake", 0);
-    if (!woke.includes(text)) throw new Failed(`пробуждение без намерения «${text}»: ${short(woke, 160)}`);
+    /** Назвать отдых и дождаться пробуждения — n-го. */
+    const rested = async (n: number, text: string, extra: Record<string, unknown>) => {
+      const { records } = await s.turn(script(TOOLS.fleet("session_rest", { to: s.callsign, text, ...extra }), say("отдыхаю")));
+      const r = answerOf(records, "session_rest", (i) => i.text === text);
+      if (r.refused) throw new Failed(`session_rest: ${short(r.text, 160)}`);
+      const [woke] = await more(s, `@${t.machine}`, "wake", n);
+      if (!woke.includes(text)) throw new Failed(`пробуждение без намерения «${text}»: ${short(woke, 160)}`);
+      return woke as string;
+    };
+    await rested(0, `check merge ${t.tag}`, { in: "5s" });
+    // команду условия запускает Keeper этой машины по просьбе Host
+    const by = await rested(1, `next piece ${t.tag}`, { in: "1h", when: { run: "echo merged", for: "20s", every: "2s", title: "cond" } });
+    if (!by.includes("условие «cond» выполнено, вывод: merged")) throw new Failed(`разбудило не условие: ${short(by, 200)}`);
     const row = (await t.must("fleet.list", { machine: t.machine, full: true })).sessions.find((x: any) => x.callsign === s.callsign);
     if (!row?.spent || row.unread?.length) throw new Failed(`строка ${s.callsign}: токенов режима ${row?.spent}, непрочитано у ${row?.unread?.length ?? 0}`);
-    return `разбужена с намерением: 1 из 1 · токенов режима ${row.spent}`;
+    return `разбужена с намерением: часом и условием, 2 из 2 · токенов режима ${row.spent}`;
   });
 
   await stepTalk("справка прочитана: сессия по просьбе читает страницу практик — инструмент вернул её текст", async () => {

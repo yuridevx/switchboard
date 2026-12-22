@@ -1,11 +1,11 @@
 // Непрерывный режим: сессия с ключом persist работает до своего срока. Ход сменяется отдыхом, и машина будит её в названный час;
-// час не назван — через REST_MS. Ход кончился или кончается — решает модель: слов, которые вернули бы ход, модуль не говорит.
+// час не назван — через REST_MS. Раньше часа будит условие: команда, которую машина спрашивает сама, или число книги проекта. Ход кончился или кончается — решает модель: слов, которые вернули бы ход, модуль не говорит.
 // Текст режима и сводка — одним вложением во ввод: режим включён, срок изменён, контекст модели начат заново. Точкой fresh они не идут:
 // у Codex и Antigravity её после сжатия нет. Сводку — файл рядом с данными Host — ведёт сама сессия; модуль её только читает.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { errFields, fill, Refusal, REST_MAX, sessionUpdate, termMs, type TalkRecord, type Usage } from "@sb/protocol";
+import { bookGet, type BookNumber, checkOutcome, checkRun, COMMAND_MS, errFields, fill, Refusal, REST_MAX, type RestWhen, sessionUpdate, shellRun, termMs, type TalkRecord, type Usage } from "@sb/protocol";
 import { anew, type Ctx, type HostApi, type Module, type SessionApi } from "../../core/contract.ts";
 import { envelope } from "../chat/contract.ts";
 import { MODE } from "./mode.ts";
@@ -16,8 +16,10 @@ export const REST_MS = 3_600_000;
 const TIMER_MAX = 2 ** 31 - 1;
 const ATTACH = "persist";
 
+/** Условие отдыха: команда — как её назвали; число — с тем, было ли оно вне цели, когда отдых назван. */
+type When = Extract<RestWhen, { run: string }> | { number: string; title: string; out: boolean };
 /** Отдых: до какого часа и что проверить, проснувшись; без text — его поставила машина. */
-type Rest = { until: number; text?: string };
+type Rest = { until: number; text?: string; when?: When };
 /** Раздел сессии, пока режим включён. rest — отдых, в который она уйдёт или ушла (нет — ход прервали: стоит до ввода); next — отдых, названный
  *  в идущем ходе; gave — разговор харнеса, которому отдан текст режима; told — номер вложения с ним: ход мог его ещё не взять; spent — токены
  *  режима по запись разговора seen. */
@@ -30,11 +32,13 @@ const span = (ms: number): string => {
   const min = Math.max(1, Math.round(ms / 60_000)), h = Math.floor(min / 60), d = Math.floor(h / 24);
   return [d && `${d} дн`, h % 24 && `${h % 24} ч`, !d && min % 60 && `${min % 60} мин`].filter(Boolean).join(" ");
 };
+const crossing = (title: string, out: boolean): string => `число «${title}» ${out ? "вернулось в цель" : "ушло от цели"}`;
 const hour = (at: number): string => new Date(at).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
 export function make(): Module {
   let host: HostApi;
-  const timers = new Map<string, unknown>();
+  /** будильник сессии: bell — час, probe — следующий вопрос команде. Встал новый или ход начался — прежний больше не её */
+  const alarms = new Map<string, { bell?: unknown; probe?: unknown }>();
   /** файлы сводок по позывным: у убранной сессии номера уже не спросить */
   const sheets = new Map<string, string>();
   /** режим кончил срок, а не правка: слов «режим снят» не нужно */
@@ -77,27 +81,74 @@ export function make(): Module {
     s.input(envelope(from, "wake", text), { uuid: randomUUID(), from, words: text, tag: { kind: "wake" } });
   }
 
-  /** Будильник сессии один: срок режима, а у свободной — и конец отдыха. Прошедший час будит сразу. */
+  function disarm(cs: string): void {
+    const a = alarms.get(cs);
+    host.clock.clearTimeout(a?.bell);
+    host.clock.clearTimeout(a?.probe);
+    alarms.delete(cs);
+  }
+  /** Будильник сессии один: срок режима, а у свободной — и конец отдыха: час или условие. Прошедший час будит сразу. */
   function arm(s: SessionApi): void {
     const cs = s.callsign;
-    host.clock.clearTimeout(timers.get(cs));
-    timers.delete(cs);
+    disarm(cs);
     const till = s.spec.persist, rest = s.state === "idle" ? part(s)?.rest : undefined;
     if (till === undefined || !live(s) || ending.has(cs)) return;
     const at = Math.min(till, rest?.until ?? till);
-    timers.set(cs, host.clock.setTimeout(() => ring(cs), Math.min(TIMER_MAX, Math.max(0, at - host.clock.now()))));
+    alarms.set(cs, { bell: host.clock.setTimeout(() => ring(cs), Math.min(TIMER_MAX, Math.max(0, at - host.clock.now()))) });
+    if (!rest?.when) return;
+    if ("run" in rest.when) probe(s, rest.when);
+    else look(s, rest.when);
+  }
+
+  /** Команда условия — через every: «рано» — спросить снова, «да» и поломка будят. Её запускает Keeper машины, одну за раз. */
+  function probe(s: SessionApi, when: Extract<When, { run: string }>): void {
+    const alarm = alarms.get(s.callsign)!, { every: _every, title, ...cmd } = when;
+    alarm.probe = host.clock.setTimeout(async () => {
+      const got = await host.call(shellRun, checkRun({ ...cmd, at: `@${host.machine}`, cwd: s.info.cwd })).then((r) => checkOutcome(cmd, r), (e: unknown) => ({ word: "fail" as const, text: `проверка «${cmd.run}» не запустилась: ${errFields(e).why}` }));
+      if (alarms.get(s.callsign) !== alarm || host.signal.aborted) return;
+      if (got.word === "early") return probe(s, when);
+      wake(s, got.word === "pass" ? "check" : "broken", got.word === "pass" ? `условие «${title}» выполнено${got.text ? `, вывод: ${got.text}` : ""}` : `условие «${title}» сломано — ${got.text}`);
+    }, termMs(when.every));
+  }
+
+  const numberOf = async (s: SessionApi, name: string): Promise<BookNumber | undefined> => (await host.call(bookGet, { project: s.spec.project! })).numbers.find((x) => x.name === name);
+  /** Число условия — у книги: когда отдых начат, по её кадру и когда связь принята заново. Своего расписания у машины нет: не ответила — разбудит час. */
+  function look(s: SessionApi, when: Extract<When, { number: string }>): void {
+    const alarm = alarms.get(s.callsign);
+    // уже разбужена, ход вот-вот начнётся
+    if (!alarm) return;
+    void numberOf(s, when.number).then(
+      (x) => {
+        if (alarms.get(s.callsign) !== alarm || !x || !!x.out === when.out) return;
+        wake(s, "number", `${crossing(x.title, when.out)}: ${x.value} при цели ${x.goal}`);
+      },
+      (e: unknown) => host.log.warn("persist", { callsign: s.callsign, kind: "number", why: `число ${when.number} книга не назвала — ${errFields(e).why}` }),
+    );
+  }
+  /** Отдыхающие, которых будит число: проекта, а без него — любого. */
+  function numbers(project?: string): void {
+    for (const s of host.sessions()) {
+      const when = s.state === "idle" && s.spec.persist !== undefined && (!project || s.spec.project === project) ? part(s)?.rest?.when : undefined;
+      if (when && "number" in when) look(s, when);
+    }
+  }
+
+  /** Конец отдыха: чем разбужена и что собиралась проверить. */
+  function wake(s: SessionApi, by: "hour" | "check" | "number" | "broken", why: string): void {
+    const text = part(s)?.rest?.text, now = host.clock.now();
+    disarm(s.callsign);
+    // этот отдых кончен: пока ход не назовёт другой, следующий — час
+    merge(s, { rest: { until: now + REST_MS } });
+    host.log.info("persist", { callsign: s.callsign, kind: "woke", by });
+    say(s, `${hour(now)} — отдых кончился: ${why}. ${text ? `Проверить: ${text}` : "Отдых назван не был — его поставила машина"}. До срока режима — ${span(s.spec.persist! - now)}.`);
   }
 
   function ring(cs: string): void {
-    timers.delete(cs);
     const s = host.session(cs), p = s && part(s), now = host.clock.now();
     if (!p || s.spec.persist === undefined || host.signal.aborted) return;
     if (now >= s.spec.persist) return void over(s, p);
     if (s.state !== "idle" || !p.rest || now < p.rest.until) return arm(s);
-    // этот отдых кончен: пока ход не назовёт другой, следующий — час
-    merge(s, { rest: { until: now + REST_MS } });
-    host.log.info("persist", { callsign: cs, kind: "woke", by: "hour" });
-    say(s, `${hour(now)} — отдых кончился: настал час. ${p.rest.text ? `Проверить: ${p.rest.text}` : "Отдых назван не был — его поставила машина"}. До срока режима — ${span(s.spec.persist - now)}.`);
+    wake(s, "hour", "настал час");
   }
 
   /** Срок режима вышел: ключ снят, и ход, который это услышит, кончается как обычный — зовёт человека. Прерванная сессия узнает со следующим вводом. */
@@ -137,7 +188,7 @@ export function make(): Module {
       for (const s of host.sessions()) sheets.set(s.callsign, sheetOf(s));
     },
     stop() {
-      for (const t of timers.values()) host.clock.clearTimeout(t);
+      for (const cs of [...alarms.keys()]) disarm(cs);
     },
     spec: {
       // открытие прошедшего часа не проверяет: остановленную сессию, чей срок вышел, переносят вместе с ключом — она узнает об этом, поднявшись
@@ -160,16 +211,26 @@ export function make(): Module {
     row(s) {
       const p = s.spec.persist === undefined ? undefined : part(s);
       if (!p) return {};
-      return { spent: p.spent, ...(s.state === "idle" && p.rest ? { rest: { until: p.rest.until, text: p.rest.text ?? "" } } : {}) };
+      return { spent: p.spent, ...(s.state === "idle" && p.rest ? { rest: { until: p.rest.until, text: p.rest.text ?? "", ...(p.rest.when ? { when: "run" in p.rest.when ? p.rest.when.title : crossing(p.rest.when.title, p.rest.when.out) } : {}) } } : {}) };
     },
     requests: {
-      "session.rest"({ to, in: term, text }: { to: string; in: string; text: string }, ctx: Ctx) {
+      async "session.rest"({ to, in: term, text, when: asked }: { to: string; in: string; text: string; when?: RestWhen }, ctx: Ctx) {
         if (ctx.from !== to) throw new Refusal("not_owner", `${to}: отдых называет сама сессия — to: свой позывной`);
         const s = host.session(to)!, till = s.spec.persist, ms = termMs(term);
         if (till === undefined || !part(s)) throw new Refusal("not_persist", `${to}: сессия не в непрерывном режиме — отдыхать не от чего: закончи ход`);
         if (ms > REST_MAX) throw new Refusal("bad_input", `in: ${term} — отдых не длиннее ${REST_MAX / 3_600_000} ч`);
+        let when: When | undefined;
+        if (asked && "run" in asked) {
+          if (termMs(asked.for) > COMMAND_MS) throw new Refusal("bad_input", `when.for: предел команды — не больше ${COMMAND_MS / 1000}s`);
+          when = asked;
+        } else if (asked) {
+          if (!s.spec.project) throw new Refusal("no_project", "when.number: число есть у книги проекта, а сессия без проекта");
+          const x = await numberOf(s, asked.number);
+          if (!x) throw new Refusal("no_number", `when.number: числа ${asked.number} в книге проекта ${s.spec.project} нет: какие есть — book_get`);
+          when = { number: x.name, title: x.title, out: !!x.out };
+        }
         const until = Math.min(host.clock.now() + ms, till);
-        merge(s, { next: { until, text } });
+        merge(s, { next: { until, text, ...(when ? { when } : {}) } });
         return { until };
       },
       "session.sheet": ({ to }: { to: string }) => ({ text: read(host.session(to)!) }),
@@ -189,9 +250,13 @@ export function make(): Module {
         if (r.kind === "mark" && (r.what === "compact" || r.what === "clear")) give(s);
         if (r.kind === "end" && !r.under) ended(s, r);
       },
+      // число книги перешло цель; кадры за время обрыва не догоняются — после него книга читается заново
+      changed(c) {
+        if (c.kind === "book") numbers(c.name);
+      },
+      linked: () => numbers(),
       removed(cs) {
-        host.clock.clearTimeout(timers.get(cs));
-        timers.delete(cs);
+        disarm(cs);
         const sheet = sheets.get(cs);
         sheets.delete(cs);
         if (sheet) rmSync(sheet, { force: true });
