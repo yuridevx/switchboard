@@ -13,10 +13,12 @@ const moved=(t,at)=>{let m=0;for(const e of byT[t]){if(e.ts>at)break;if(e.kind!=
 const U={};for(const p of Object.keys(projects)){const iv=[];for(const [s,ts] of Object.entries(TURNS))for(const t of ts)if(projAt(s,t[0])===p)iv.push([...t]);U[p]=union(iv);}
 const silent=(p,at)=>{let last=0;for(const [a,b] of U[p]){if(a>at)break;if(b>at)return 0;last=b;}return at-last;};
 const busy=(s,at)=>(TURNS[s]??[]).some(([a,b])=>a<=at&&at<b);
+// вопрос человеку никого не держит (слово владельца 22 дек.): дело идёт по рекомендации. Попросил ли он дать на проверку, по истории не видно
+const ask=(t,at)=>{const s=stateAt(t,at);return s?.board==="human"&&s.state==="free";};
 const S=Date.parse("2026-12-11T12:00Z"),STEP=10*M,said={},SAY=[],O=Object.keys(byT).filter(t=>projects[byT[t][0].project]);
 for(let at=S;at<NOW;at+=STEP)for(const p of Object.keys(projects)){if(at>(live[p]??NOW)||paused(p,at))continue;
  const op=O.filter(t=>byT[t][0].project===p&&byT[t][0].ts<=at&&stateAt(t,at)?.state!=="closed"),set=new Set(op);
- const w=new Map(op.map(t=>[t,openLinks(t,at).filter(k=>k.kind==="ticket"?set.has(k.l):k.kind==="pr"||k.kind==="term"||k.kind==="check"&&(EV[p]??[]).includes(k.l))]));
+ const w=new Map(op.map(t=>[t,openLinks(t,at).filter(k=>k.kind==="ticket"?set.has(k.l)&&!ask(k.l,at):k.kind==="pr"||k.kind==="term"||k.kind==="check"&&(EV[p]??[]).includes(k.l))]));
  const beh={};for(const [t,ls] of w)for(const k of ls)if(k.kind==="ticket")(beh[k.l]??=[]).push(t);
  const q=silent(p,at)>=H;
  for(const t of op){const ls=w.get(t);if(ls.some(k=>k.kind==="ticket"||k.kind==="term"))continue;const s=stateAt(t,at),m=moved(t,at);
