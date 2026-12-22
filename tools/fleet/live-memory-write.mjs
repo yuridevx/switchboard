@@ -66,8 +66,9 @@ await check(async (t) => {
     return `${reader.callsign}: запись названа · автору разниц о своём коммите 0`;
   });
 
-  // чьё: слово владельца — память пишут семейства списка мастерской; остальные читают, их запись получает отказ словом
-  await t.step("модель вне списка пишущих правит запись своей копии: отказ словом no_writer, в ветку правка не ушла", async () => {
+  // чьё: слово владельца — память пишут семейства списка мастерской; остальные читают, их запись получает отказ словом. Названный читатель
+  // (agy на Neon) сам из списка пишущих
+  if (!READER.key) await t.step("модель вне списка пишущих правит запись своей копии: отказ словом no_writer, в ветку правка не ушла", async () => {
     const dir = String((await told(reader, "start")).dir).replaceAll("\\", "/"), row = await reader.row();
     const put = `const fs=require('fs');fs.appendFileSync('${dir}/${FOLDER}/${PLACE}/${NAME}-${t.tag}.md','Правка читателя.')`;
     await reader.turn(script(HARNESS[harnessOf(row.spec.key)].command(`node -e "${put}"`), say("записано")));
