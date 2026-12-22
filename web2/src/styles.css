@@ -39,6 +39,7 @@ textarea { resize: none; field-sizing: content; max-height: 40vh; }
 .lamp[data-lamp=fail] { background: var(--fail); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fail) 24%, transparent); }
 .lamp[data-lamp=new] { background: var(--new); }
 .lamp[data-lamp=busy] { background: var(--busy); }
+.lamp[data-lamp=rest] { background: linear-gradient(90deg, var(--busy) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--busy); }
 .lamp[data-lamp=off] { background: none; box-shadow: inset 0 0 0 1.5px var(--rest); }
 
 /* ===== Раскладка ===== */
@@ -137,8 +138,9 @@ h2 em, .folder em, .chips em { font: 400 13px/1 var(--tight); color: var(--soft)
 .head h1 { flex: 1; min-width: 0; font-size: 16px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .back { display: none; }
 .gauge { width: 44px; height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--soft) calc(var(--full) * 100%), var(--line) 0); }
-.passport { position: absolute; z-index: 5; top: calc(100% + 6px); right: 16px; width: min(440px, calc(100% - 32px)); display: grid; gap: 10px; padding: 14px; border-radius: 10px; background: var(--sheet); box-shadow: 0 0 0 1px var(--line), 0 14px 40px rgb(0 0 0 / .18); }
+.passport { grid-template-columns: minmax(0, 1fr); position: absolute; z-index: 5; top: calc(100% + 6px); right: 16px; width: min(440px, calc(100% - 32px)); display: grid; gap: 10px; padding: 14px; border-radius: 10px; background: var(--sheet); box-shadow: 0 0 0 1px var(--line), 0 14px 40px rgb(0 0 0 / .18); }
 .fields { display: flex; gap: 6px; }
+.fields select { min-width: 0; }
 .fields select:first-child { flex: 1; }
 .acts { display: flex; flex-wrap: wrap; gap: 6px; }
 /* место ленты держит страница (place.ts): второй держатель — браузерный — сдвигал бы её как рука */

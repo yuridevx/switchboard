@@ -1,10 +1,10 @@
 // Разговор сессии: записи из истории флота, за ними — лента с машины; свёртка в то, что читает человек: слово → работа → ответ.
-import { type Ask, copiedFrom, type FeedEvent, type FileNote, fleetTool, type Frame, type InRecord, inTurn, isRecord, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
+import { type Ask, copiedFrom, type FeedEvent, type FileNote, fleetTool, type Frame, GIST, gistOf, harnessOf, type InRecord, inTurn, isRecord, KIND_WORD, KINDS, machineOf, message, type OutPart, type Priority, sessionHistory, sessionRead, sessionUnwatch, sessionWatch, type TalkRecord, visible } from "@sb/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { act, api, sayError } from "./api.ts";
 import { answerWords } from "./ask.ts";
 import { upload } from "./files.ts";
-import { machineOf, onlineAt, useFleet } from "./fleet.ts";
+import { onlineAt, useFleet } from "./fleet.ts";
 
 /* ===== Свёртка ===== */
 
@@ -15,7 +15,7 @@ export type Item =
   | { t: "in"; key: string; from: string; text: string; tag?: InRecord["tag"]; files?: FileNote[]; at?: number; seq?: number; wait?: "sending" | "queued" | string }
   | { t: "turn"; key: string; steps: Step[]; text: string; opened: string[]; sent: Sent[]; from: number; /** идёт сейчас */ live?: boolean; ms?: number; seq?: number; stop?: string; why?: string }
   | { t: "said"; key: string; q: string; a: string }
-  | { t: "mark"; key: string; text: string; bad?: boolean };
+  | { t: "mark"; key: string; text: string; bad?: boolean; /** текст, который раскрывают */ more?: string };
 type Turn = Extract<Item, { t: "turn" }>;
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -33,6 +33,19 @@ function labelOf(p: Extract<OutPart, { t: "call" }>): string {
   if (p.kind === "todos") return "план работы";
   return [p.tool.split("__").at(-1), str(i.to) || str(i.title) || str(i.ticket)].filter(Boolean).join(" · ");
 }
+/** Харнес именем, под которым человек выбирает его модели. */
+const harnessWord = (h: string) => { const kind = KINDS.find((k) => harnessOf(k) === h); return kind ? KIND_WORD[kind] : h; };
+/** Ходы, в которых прежняя модель пишет суть для новой: место просьбы → место конца и текст. Ход взял чужое сообщение — он обычный, скрыта только просьба. */
+function gistsOf(records: TalkRecord[]): Map<number, { to: number; text?: string }> {
+  const out = new Map<number, { to: number; text?: string }>();
+  records.forEach((r, i) => {
+    if (r.kind !== "in" || r.tag?.kind !== GIST) return;
+    const n = records.slice(i).findIndex((x) => x.kind === "end" || (x.kind === "mark" && (x.what === "open" || x.what === "clear"))), turn = records.slice(i, n < 0 ? undefined : i + n + 1);
+    const own = turn.every((x) => x.kind !== "in" || x.tag?.kind === GIST);
+    out.set(r.seq, { to: !own ? r.seq : n < 0 ? Infinity : turn.at(-1)!.kind === "end" ? turn.at(-1)!.seq : turn.at(-1)!.seq - 1, text: gistOf(turn) });
+  });
+  return out;
+}
 export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
   const out: Item[] = [], queue: Item[] = [], steps = new Map<string, Step>(), calls = new Map<string, { turn: Turn; tool: string; title?: string }>();
   // работа субагента и фона: шаг, которым она начата, — по её номеру; вызовы субагента считают и записи, и сводка машины
@@ -43,10 +56,12 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
   const begin = (key: string, at: number): Turn => (turn ??= (out.push({ t: "turn", key, steps: [], text: "", opened: [], sent: [], from: at }), out.at(-1) as Turn));
   /** текст, за которым пошла работа, — не ответ, а слово по ходу: он встаёт шагом */
   const aside = (t: Turn) => void (t.text && (t.steps.push({ id: `${t.key}n${t.steps.length}`, kind: "note", label: t.text, count: 1 }), (t.text = "")));
-  const seen = new Set(visible(events.filter(isRecord)).map((r) => r.seq));
+  const shown = visible(events.filter(isRecord)), seen = new Set(shown.map((r) => r.seq)), gists = gistsOf(shown);
+  /** до какого места идёт ход сути; её отметка, пока за ней не названо направление */
+  let hush = 0, gist: Extract<Item, { t: "mark" }> | undefined;
   for (const e of events) {
     if (!isRecord(e)) {
-      if (e.t === "delta" && !e.under && e.part === "text") typing += e.text;
+      if (e.t === "delta" && !e.under && e.part === "text") typing += hush === Infinity ? "" : e.text;
       else if (e.t === "task") {
         // вызов назван только в первом событии работы, дальше она идёт под своим номером
         const s = tasks.get(e.id) ?? steps.get(e.call ?? "");
@@ -62,7 +77,7 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
         out.push({ t: "mark", key: `n${out.length}`, text: e.text });
       } else if (e.t === "queue") {
         unqueue(e.id);
-        if (e.status === "queued") queue.push({ t: "in", key: e.id, from: e.from ?? "", text: e.text ?? "", tag: e.tag, files: e.files, at: e.at, wait: "queued" });
+        if (e.status === "queued" && e.tag?.kind !== GIST) queue.push({ t: "in", key: e.id, from: e.from ?? "", text: e.text ?? "", tag: e.tag, files: e.files, at: e.at, wait: "queued" });
       }
       continue;
     }
@@ -70,6 +85,12 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
     // взятое или пропавшее сообщение в очереди не ждёт — и когда его запись уже скрыта откатом
     if (r.kind === "in" || (r.kind === "mark" && r.what === "dropped")) unqueue(r.id);
     if (!seen.has(r.seq)) continue;
+    const brief = gists.get(r.seq);
+    if (brief) {
+      (turn = undefined), (typing = ""), (hush = brief.to);
+      if (brief.text) out.push((gist = { t: "mark", key: `r${r.seq}`, text: "суть разговора", more: brief.text }));
+    }
+    if (r.seq <= hush) continue;
     if (r.under) {
       const s = steps.get(r.under);
       if (s && r.kind === "out") {
@@ -123,6 +144,12 @@ export function fold(events: readonly FeedEvent[], busy: boolean): Item[] {
       if (a) out.push({ t: "said", key: `r${r.seq}`, q: q.text, a });
       // работа после ответа человека идёт под ним
       turn = undefined;
+    } else if (r.what === "open") {
+      turn = undefined;
+      if (!r.was || r.was === r.harness) continue;
+      const way = `${harnessWord(r.was)} → ${harnessWord(r.harness)}`;
+      if (gist && out.at(-1) === gist) gist.text = `${way} · ${gist.text}`;
+      else out.push({ t: "mark", key: `r${r.seq}`, text: [way, r.carried && `перенесено ${r.carried.records} из ${r.carried.of}`].filter(Boolean).join(" · ") });
     } else if (r.what === "compact") out.push({ t: "mark", key: `r${r.seq}`, text: "разговор сжат" });
     else if (r.what === "clear") out.push({ t: "mark", key: `r${r.seq}`, text: "разговор начат заново" });
     else if (r.what === "dropped") out.push({ t: "mark", key: `r${r.seq}`, text: `не дошло: ${r.text}`, bad: true });
@@ -225,7 +252,7 @@ export function useTalk(callsign: string): Talk {
     ready.current = new Promise<void>((r) => (up = r));
     // подписка — когда соединение зрителя стоит: пришедшую раньше машина сняла бы вместе с прежним соединением
     const link = api.transport.open("watch", {
-      machine: machineOf(callsign),
+      machine: machineOf(callsign)!,
       onFrame: (f) => void (alive && f.type === "session.events" && f.callsign === callsign && (early ? early.push(f) : take(f))),
       onState: (s) => void (s === "open" && start().then(up)),
     });

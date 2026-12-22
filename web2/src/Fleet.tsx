@@ -1,8 +1,8 @@
 // Флот: чем он платит и на чём стоит — ресурсы с их окнами и машины. Только показывает: настройку меняет сессия по слову человека.
-import { barsOf, inTurn, isAccount, type KeyRow, keysList, KIND_WORD, KINDS, resourceLabel, strategyGet } from "@sb/protocol";
+import { barsOf, inTurn, isAccount, type KeyRow, keysList, KIND_WORD, KINDS, machineOf, resourceLabel, strategyGet } from "@sb/protocol";
 import { useState } from "react";
 import { useRead } from "./api.ts";
-import { machineOf, useFleet } from "./fleet.ts";
+import { useFleet } from "./fleet.ts";
 import { Ago, day, LampDot, span, useNow } from "./ui.tsx";
 
 const WEEK = 7 * 86_400_000;
