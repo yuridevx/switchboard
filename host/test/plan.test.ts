@@ -84,8 +84,8 @@ describe("план v2: запросы сессии", () => {
     const s = await st.kernel.open({ name: "old", cwd: st.dir, slot: "main" } as never, { by: PULT });
     expect(s.rec.spec).toEqual({ name: "old", cwd: st.dir });
     expect(st.journal().find((l) => l.msg === "doc_keys")).toMatchObject({ callsign: "old@laptop", keys: ["slot"] });
-    await expect(st.kernel.open({ name: "pieced", cwd: st.dir, pieces: ["x"] }, { by: PULT })).rejects.toMatchObject({ word: "bad_spec" });
-    expect(st.kernel.sessions.has("pieced@laptop")).toBe(false);
+    await expect(st.kernel.open({ name: "tagged", cwd: st.dir, tags: ["x"] }, { by: PULT })).rejects.toMatchObject({ word: "bad_spec" });
+    expect(st.kernel.sessions.has("tagged@laptop")).toBe(false);
   });
 });
 

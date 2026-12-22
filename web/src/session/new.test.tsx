@@ -1,8 +1,7 @@
-// Новая сессия: форма одного уровня, папка, кусочки.
-import type { SessionRow } from "@sb/protocol";
-import { cleanup, screen, waitFor } from "@testing-library/react";
+// Новая сессия: форма одного уровня, папка.
+import { screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { byUse, NewForm, tabInto } from "../shell/NewSession.tsx";
+import { NewForm, tabInto } from "../shell/NewSession.tsx";
 import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
@@ -20,16 +19,6 @@ describe("форма", () => {
     // «Усилие» — когда каталог модели формы пришёл: уровни у неё есть
     expect((await screen.findAllByText("Усилие")).length).toBeGreaterThan(0);
     expect(screen.getByLabelText<HTMLInputElement>("Размышлять перед ответом").checked).toBe(true);
-    await waitFor(() => expect(screen.getByText("Кусочки")).toBeTruthy());
-  });
-});
-
-describe("кусочки", () => {
-  afterEach(cleanup);
-  const row = (callsign: string, spec: Partial<SessionRow["spec"]> = {}, o: Partial<SessionRow> = {}): SessionRow => ({ callsign, state: "idle", spec: { name: callsign.split("@")[0], cwd: "~/p", ...spec }, by: "~a@b.c", since: 0, ...o });
-  it("кусочки в выборе: чаще стоящие у сессий — раньше", () => {
-    const sessions = { a: row("a@m", { pieces: ["web", "ops"] }), b: row("b@m", { pieces: ["web"] }) };
-    expect(byUse([{ id: "base" }, { id: "ops" }, { id: "web" }], sessions).map((p) => p.id)).toEqual(["web", "ops", "base"]);
   });
 });
 

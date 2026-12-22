@@ -323,9 +323,9 @@ export function coreModule(k: Kernel): CoreModule {
   self.requests = {
     async "session.open"({ spec, prompt, mkdir, number, source }: { spec: Partial<Spec> & { parent?: string | null }; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource }, ctx) {
       // сессия, открытая сессией, — её дочь: итог хода уйдёт родителю. Чего дочери не назвали, ставят хозяева ключей по документу родителя:
-      // проект — ядро, кусочки — их модуль; выдумывать проект модели не приходится
+      // проект — ядро, теги — память; выдумывать проект модели не приходится
       const bySession = kindOf(ctx.from) === "session";
-      // parent: null — без родителя: ключа в документе нет, итоги ходов никому не идут; проект и кусочки всё равно ставятся по документу открывшей
+      // parent: null — без родителя: ключа в документе нет, итоги ходов никому не идут; проект и теги всё равно ставятся по документу открывшей
       const { parent: named, ...rest } = spec;
       const child: Partial<Spec> = { ...rest, ...(named ? { parent: named } : bySession && named !== null ? { parent: ctx.from } : {}) };
       const parent = bySession ? { parent: () => docOf(ctx.from) } : {};

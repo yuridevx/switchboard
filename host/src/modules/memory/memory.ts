@@ -1,5 +1,5 @@
-// Память проекта у сессии — папка в git вместо кусочков профиля и документов. Включает её ключ документа сессии memory: true;
-// без ключа сессия живёт на прежнем пути, и этот модуль её не касается.
+// Память проекта у сессии — папка в git. Есть она у каждой сессии проекта, у которого названа папка; у сессии без проекта и у проекта
+// без папки памяти нет — об этом ей говорят инструкции сервера флота.
 // Папки сессии — общая папка флота и папка проекта в одном репозитории: адрес «репозиторий/папка» — поле repo записи проекта
 // (её хранит флот, ставит project_set), общая папка — подпапка fleet того же репозитория. Мастерская проекту не нужна.
 // На машине — клон на репозиторий и рабочая копия на сессию (её папки): копия создаётся с запуском процесса и убирается с сессией.
@@ -20,10 +20,9 @@ import { basename, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import { QUEUE_DAYS, check, fixed as fixedOf, FLEET, home, layout, memoryChanged, memoryMessage, parse, say, type Section, sectionText, type Verdict, words as wordsOf } from "@memory/core";
 import { addCopy, agreed, branch, changed, clone, type Commit, type Copy, count, type Entry, fetch, folder, type Folder, GitError, head, history, message as commitWords, readCopy, receive, removeCopy, type Repo, said as wordIn, texts as textsAt, write, type Writing } from "@memory/git";
-import { CALL_MS, writesMemory, type Found, Held, isReady, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within } from "@sb/protocol";
+import { CALL_MS, writesMemory, type Found, Held, isReady, kindOf, type LogEntry, MEMORY, type MemoryDoc, type MemoryPart, memoryPushed, message, peopleList, personOf, READ_MS, githubToken, type Ref, Refusal, type Said, type Say, sessionCall, type TalkRecord, talkWord, within } from "@sb/protocol";
 import type { ChatApi } from "../chat/contract.ts";
 import { anew, type Ctx, type HostApi, type Module, type QueryPart, type SessionApi, wiped } from "../../core/contract.ts";
-import type { ProfilesApi } from "../profiles/contract.ts";
 import { dictionaryOf } from "../work/contract.ts";
 
 /** Общая папка флота — подпапка репозитория проекта с этим именем: соглашение, а не настройка. */
@@ -135,10 +134,10 @@ export function make(o: { /** адрес репозитория для git; те
       f = inLine(repo, async () => {
         fetching.delete(repo);
         const cost = { git: 0 }, from = host.clock.now();
-        const r = { ...local(repo, cost), env: await profiles().auth(repo) };
+        const r = { ...local(repo, cost), env: await auth(repo) };
         // свежий клон уже несёт нынешнюю ветку: получать её следом незачем
-        const cold = await clone(r, host.signal);
-        if (!cold) await fetch(r, host.signal);
+        const cold = await online(repo, clone(r, host.signal));
+        if (!cold) await online(repo, fetch(r, host.signal));
         return { cold, git: cost.git, ms: host.clock.now() - from };
       });
       fetching.set(repo, f);
@@ -147,11 +146,25 @@ export function make(o: { /** адрес репозитория для git; те
     return f;
   }
 
-  const profiles = (): ProfilesApi => {
-    const api = host.module<ProfilesApi>("host-profiles");
-    if (!api) throw new Refusal("no_profiles", "модуля кусочков нет в этом Host: вход в git и список пишущих память — у него");
-    return api;
-  };
+  /** Токены приложения GitHub флота по репозиториям: токен служит до своего срока, новый берётся, когда до срока осталось меньше предела
+   *  одной команды git. */
+  const tokens = new Map<string, { token: string; expires: number }>();
+  /** Окружение команды git с токеном репозитория владелец/имя: заголовок входа — настройкой из окружения, не аргументом. */
+  async function auth(repo: string): Promise<Record<string, string>> {
+    let t = tokens.get(repo);
+    if (!t || host.clock.now() >= t.expires - CALL_MS) tokens.set(repo, (t = await host.call(githubToken, { repo })));
+    return {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "http.https://github.com/.extraHeader",
+      GIT_CONFIG_VALUE_0: `Authorization: basic ${Buffer.from(`x-access-token:${t.token}`).toString("base64")}`,
+    };
+  }
+  /** Команда git, которая ходит в сеть: отказала — токен репозитория не держим до его срока, следующая возьмёт новый. Доступ приложения к
+   *  репозиторию мог смениться, а со словами git это не различить. */
+  const online = <T>(repo: string, work: Promise<T>): Promise<T> => work.catch((e: unknown) => {
+    if (e instanceof GitError) tokens.delete(repo);
+    throw e;
+  });
   const cloneOf = (repo: string) => join(host.dataDir, "memory", "clones", repo.replace("/", "__"));
   const dirOf = (s: SessionApi) => join(host.dataDir, "memory", "copies", s.serial);
   /** Временные копии слов человека с устройства: живут одну запись; что осталось от прежнего Host — убирает запуск. */
@@ -165,7 +178,7 @@ export function make(o: { /** адрес репозитория для git; те
   const telling = new Map<string, Promise<Branch>>();
   /** вызовы инструментов, которые могли изменить копию и чьего результата сессия ещё ждёт: позывной → номера вызовов */
   const calls = new Map<string, Set<string>>();
-  const copyOf = async (s: SessionApi, p: Place, cost?: Cost): Promise<Copy> => ({ ...local(p.repo, cost), env: await profiles().auth(p.repo), dir: dirOf(s), roots: p.roots, author: { name: s.callsign, email: s.callsign } });
+  const copyOf = async (s: SessionApi, p: Place, cost?: Cost): Promise<Copy> => ({ ...local(p.repo, cost), env: await auth(p.repo), dir: dirOf(s), roots: p.roots, author: { name: s.callsign, email: s.callsign } });
   /** Сбой операции — в журнал словами. git не взял замок (его оставил git, оборванный выходом Host по сроку или падением) — это
    *  не несведённые правки: слово «locked» и ответ автору с путём замка; сам замок модуль не убирает. */
   const warn = (s: SessionApi, what: string) => (e: unknown) => {
@@ -177,12 +190,17 @@ export function make(o: { /** адрес репозитория для git; те
     answer(s, `Память проекта: ${what} — ${told}: его держит идущий git или оставил оборванный. Это не несведённые правки в твоих файлах. Убедись, что git в копии не идёт, и удали файл замка: следующая запись и получение правок пройдут.`);
   };
 
-  /** Папки памяти сессии по её проекту: адрес — поле repo записи проекта; читается у флота в момент нужды, у себя модуль его не
-   *  держит. Адрес сменили — сессия получает новую папку со следующим запуском процесса: записи проектов машинам кадром не приходят. */
-  async function placeOf(project: string | undefined): Promise<Place> {
-    if (!project) throw new Refusal("no_project", "память проекта есть у проекта: сессии с ключом memory нужен project");
+  /** Папки памяти проекта: адрес — поле repo записи проекта; читается у флота в момент нужды, у себя модуль его не держит. Проекта нет
+   *  или папка у него не названа — null. Адрес сменили — сессия получает новую папку со следующим запуском процесса: записи проектов
+   *  машинам кадром не приходят. */
+  async function placeOf(project: string | undefined): Promise<Place | null> {
+    if (!project) return null;
     const { projects } = await within(host.call(peopleList, {}), READ_MS, "флот не назвал проекты в предел", host.clock);
-    const at = home(projects.find((p) => p.id === project)?.repo ?? "");
+    return home(projects.find((p) => p.id === project)?.repo ?? "");
+  }
+  /** То же для запроса экрана: папки нет — отказ словом. */
+  async function placeFor(project: string): Promise<Place> {
+    const at = await placeOf(project);
     if (!at) throw new Refusal("no_memory_dir", `у проекта ${project} нет папки в git: её ставит project_set {project, repo} — repo вида владелец/имя/папка`);
     return at;
   }
@@ -404,7 +422,7 @@ export function make(o: { /** адрес репозитория для git; те
   /** Запись копии сессии в ветку — в очередь клона; ход, чья она, назван сразу: очередь дойдёт до неё и в следующем. again — идти в ветку и без новых правок: названо слово человека, а коммит ждёт в копии. */
   function wrote(s: SessionApi, again = false): void {
     const g = s.store<Given>().get();
-    if (!s.spec.memory || !g || (writing.has(s.callsign) && !again)) return;
+    if (!g || (writing.has(s.callsign) && !again)) return;
     writing.add(s.callsign);
     const turn = s.info.turn?.since;
     void inLine(g.repo, () => (writing.delete(s.callsign), save(s, again, turn))).catch(warn(s, "запись копии в ветку не прошла"));
@@ -415,11 +433,11 @@ export function make(o: { /** адрес репозитория для git; те
     const t0 = host.clock.now(), word = wordOf(g, turn);
     let git = 0, put: Put = { paths: [], records: [], sites: [] };
     const c: Copy = { ...(await copyOf(s, g)), ran: () => void git++ };
-    const r = await write(c, {
+    const r = await online(g.repo, write(c, {
       message: (changed) => commitWords({ by: s.callsign, paths: changed, roots: g.roots, ...(word ? { word } : {}) }),
       judge: (w) => ((put = putOf(w, g)), judge({ project: s.spec.project!, model: s.spec.model }, g, c, w, word)),
       signal: host.signal, held: !!g.held, again: again || g.held === "race",
-    });
+    }));
     const set = (p: Partial<Given>) => s.store<Given>().update((cur) => cur && { ...cur, ...p });
     // копия свелась с веткой: что ветка прошла без этой сессии, она получает разницей; свой коммит — нет
     // правка посреди записи: коммит ждёт в копии — следующая запись несёт его в ветку вместе с новой правкой
@@ -480,7 +498,7 @@ export function make(o: { /** адрес репозитория для git; те
   };
   async function read<T>(ctx: Ctx, project: string, fn: (p: Place, r: Repo) => Promise<T>): Promise<T> {
     serviceOnly(ctx, "forbidden", "память проекта машина отдаёт только службе памяти проекта, которая сверила участие в проекте. Сессия читает память в своей папке, человек — на экране памяти");
-    const p = await placeOf(project), got = fetched(p.repo);
+    const p = await placeFor(project), got = fetched(p.repo);
     return inLine(p.repo, () => got.then(() => fn(p, local(p.repo))));
   }
   /** Папка — общая папка флота, а не папка проекта. */
@@ -568,7 +586,7 @@ export function make(o: { /** адрес репозитория для git; те
    *  та же запись, что у сессии (сведение, судья, отправка, сигнал). Копия убирается при любом исходе. */
   async function spoken(p: Place, i: { project: string; by: string; name?: string; says: { record: string; section?: string; whole?: boolean; shared?: boolean; word: Say }[] }): Promise<{ commit: string }> {
     const mail = i.by.slice(1), dir = join(saysDir(), randomUUID());
-    const c: Copy = { ...local(p.repo), env: await profiles().auth(p.repo), dir, roots: p.roots, author: { name: i.name || mail, email: mail } };
+    const c: Copy = { ...local(p.repo), env: await auth(p.repo), dir, roots: p.roots, author: { name: i.name || mail, email: mail } };
     let git = 0;
     c.ran = () => void git++;
     const t0 = host.clock.now();
@@ -592,11 +610,11 @@ export function make(o: { /** адрес репозитория для git; те
       for (const [path, text] of edits) await writeFile(path, text);
       const word: Said = { who: i.by, words: told.join("\n") };
       let paths: string[] = [];
-      const r = await write(c, {
+      const r = await online(p.repo, write(c, {
         message: (changed) => commitWords({ by: i.by, paths: changed, roots: p.roots, word }),
         judge: (w) => ((paths = putOf(w, p).paths), judge({ project: i.project, writes: true }, p, c, w, word)),
         signal: host.signal,
-      });
+      }));
       host.log.info("memory", { why: "say", by: i.by, state: r.state, git, ms: host.clock.now() - t0, ...(r.state === "sent" ? { commit: r.commit } : {}) });
       if (r.state === "refused") throw new Refusal(r.verdict.ok ? "refused" : r.verdict.refusal.word, r.verdict.ok ? "запись не принята" : r.verdict.refusal.why);
       if (r.state === "waits") throw new Refusal("race", "слово не записано: в файлах копии правка посреди записи — повтори слово");
@@ -616,7 +634,7 @@ export function make(o: { /** адрес репозитория для git; те
   function refresh(repo?: string): void {
     for (const s of host.sessions()) {
       const g = s.store<Given>().get();
-      if (!s.spec.memory || !g || (repo && g.repo !== repo) || !isReady(s.state)) continue;
+      if (!g || (repo && g.repo !== repo) || !isReady(s.state)) continue;
       news(s, g.repo);
     }
   }
@@ -640,37 +658,43 @@ export function make(o: { /** адрес репозитория для git; те
       }
     },
     // теги сессии — отбор её памяти: закреплённое и строки индекса
-    spec: { memory() {}, tags() {} },
-    /** Ключ не назван — дочь в проекте родителя работает на том же, что он: на памяти проекта или на прежнем пути. */
-    fill: { tags: (_doc, parent) => parent?.tags, memory: (doc, parent) => (parent?.memory && (doc.project ?? parent.project) === parent.project ? true : undefined) },
-    /** Память — у проекта с адресом папки: без него ключ не ставится, и проект у сессии с ключом не снимается. */
-    async doc(spec, keys) {
-      if (spec.memory && (keys.includes("memory") || keys.includes("project"))) await placeOf(spec.project ?? undefined);
-    },
-    applied(s, keys) {
-      const on = !!s.spec.memory;
-      // ключ или проект сменили: кусочки, документы и папки памяти — вклад в запуск, он вступает в силу с новым процессом.
-      // Копию памяти снятого ключа живой процесс ещё читает: её убирает запуск нового процесса
-      if (keys.includes("memory") || (on && keys.includes("project"))) return keys.filter((key) => key === "memory" || key === "project");
-      if (on && keys.includes("tags") && isReady(s.state)) again(s, "tags");
-      else if (on && isReady(s.state) && (keys.includes("model") || keys.includes("key"))) void rights(s).catch(warn(s, "право писать память у новой модели не узнано"));
+    spec: { tags() {} },
+    /** Ключ не назван — дочь берёт теги родителя. */
+    fill: { tags: (_doc, parent) => parent?.tags },
+    async applied(s, keys) {
+      const g = s.store<Given>().get();
+      // папки памяти — вклад в запуск: другой проект даёт их со следующим процессом. Копию прежнего проекта живой процесс ещё читает:
+      // её убирает запуск нового
+      if (keys.includes("project")) {
+        // флот не ответил — смену считаем ждущей: лишняя отметка безвреднее потерянной
+        const p = await placeOf(s.spec.project).catch(() => undefined);
+        return p === undefined || (p ? !g || !same(g, p) : g) ? ["project"] : [];
+      }
+      if (!g || !isReady(s.state)) return;
+      if (keys.includes("tags")) again(s, "tags");
+      else if (keys.includes("model") || keys.includes("key")) void rights(s).catch(warn(s, "право писать память у новой модели не узнано"));
     },
     async compose(s, signal) {
       const kept = s.store<Given>().get(), dir = dirOf(s);
-      if (!s.spec.memory) {
-        // ключ памяти снят: новому процессу копия не нужна
-        if (kept && s.info.launch !== "attach") {
+      // процесс пережил подмену Host: память у него в контексте, копия на диске — службу и сеть вклад не спрашивает
+      if (s.info.launch === "attach") return part(dir, kept?.roots ?? []);
+      // отказ флота назвать проекты — отказ только первому открытию: существующая сессия идёт с тем, что у неё есть
+      const p = await placeOf(s.spec.project).catch((e: unknown) => {
+        if (!s.info.launch && !s.info.seq) throw e;
+        warn(s, "папка памяти проекта не узнана")(e);
+        return kept ?? null;
+      });
+      if (!p) {
+        // проекта с папкой у сессии больше нет: новому процессу копия не нужна
+        if (kept) {
           s.store<Given>().set(undefined);
           copies.delete(s.callsign);
           void discard({ repo: kept.repo, dir }).catch(warn(s, "копия памяти не убрана"));
         }
-        return {};
+        return part(dir, []);
       }
-      // процесс пережил подмену Host: память у него в контексте, копия на диске — службу и сеть вклад не спрашивает
-      if (s.info.launch === "attach" && kept) return part(dir, kept.roots);
       // копии до этого вклада не было — он её создаёт и, не доведённый до конца, убирает; копию с правками сессии не трогает
       const made = !existsSync(dir), from = host.clock.now(), cost: Cost = { git: 0 }, took: Record<string, number> = {};
-      const p = await placeOf(s.spec.project);
       try {
         // словарь — вне очереди репозитория и рядом с подготовкой копии: предел вклада у них общий. Отказ — только первому открытию сессии
         // (ни запуска, ни записи разговора у неё ещё не было): существующую — без единого хода или остановленную до старта Host — молчание
@@ -709,7 +733,7 @@ export function make(o: { /** адрес репозитория для git; те
     on: {
       // процесс готов: память целиком встаёт во ввод раньше, чем он возьмёт первое сообщение
       state(s, _state, was) {
-        if (was !== "starting" || !isReady(s.state) || !s.spec.memory) return;
+        if (was !== "starting" || !isReady(s.state)) return;
         const w = texts.get(s.callsign), g = s.store<Given>().get();
         texts.delete(s.callsign);
         if (w) {
@@ -721,7 +745,7 @@ export function make(o: { /** адрес репозитория для git; те
       },
       // контекст модели начат заново — сжатие или очистка: о них говорит запись разговора
       record(s, r) {
-        if (!s.spec.memory) return;
+        if (!s.store<Given>().get()) return;
         if (wiped(r)) again(s, r.what);
         else seen(s, r);
       },
@@ -747,7 +771,7 @@ export function make(o: { /** адрес репозитория для git; те
       async "memory.word"({ to, at }: { to: string; at?: { session: string; id: string } }, ctx: Ctx): Promise<Said> {
         if (ctx.from !== to) throw new Refusal("not_self", `${to}: слово человека для своей записи называет сама сессия — to должен быть твоим позывным (${ctx.from})`);
         const s = host.session(to)!, g = s.store<Given>().get(), turn = s.info.turn;
-        if (!s.spec.memory || !g) throw new Refusal("no_memory", `${to}: сессия не на памяти проекта — у неё нет ключа memory`);
+        if (!g) throw new Refusal("no_memory", `${to}: памяти проекта у сессии нет — она без проекта или у проекта не названа папка`);
         let said: Said;
         if (at) said = { ...(await host.call(talkWord, { project: s.spec.project!, at })), at };
         else {
@@ -799,7 +823,7 @@ export function make(o: { /** адрес репозитория для git; те
        *  и устройство напрямую слово так не говорят: иначе это обход замка. */
       async "memory.say"(i: { project: string; by: string; name?: string; says: { record: string; section?: string; whole?: boolean; shared?: boolean; word: Say }[] }, ctx: Ctx) {
         serviceOnly(ctx, "no_word", "слово человека о памяти машина принимает только от службы памяти проекта, которая сверила его устройство. Сессия называет слово человека инструментом memory_word");
-        const p = await placeOf(i.project), got = fetched(p.repo);
+        const p = await placeFor(i.project), got = fetched(p.repo);
         return inLine(p.repo, () => got.then(() => spoken(p, i)));
       },
     },

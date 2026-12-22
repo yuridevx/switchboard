@@ -7,7 +7,6 @@ import { Link } from "react-router";
 import { act, actSession, sayError } from "../api.ts";
 import { CTX_FULL, AfterTurn, Failed, personWord, unableProps, useCall, useSessionCall } from "../common.tsx";
 import { JournalLines, useJournal } from "../lib/JournalLines.tsx";
-import { Sortable } from "../lib/Sortable.tsx";
 import { ago, bytesWord, count, day, hhmm, kilo, nPoints } from "../lib/time.ts";
 import { machineOfCall, useFleet } from "../store/fleet.ts";
 import { patchDoc } from "./doc.ts";
@@ -30,24 +29,17 @@ function Overview({ s }: { s: SessionRow }) {
     <Stack gap="sm" p="md">
       <Field label="Заголовок" disabled={off} value={s.spec.title ?? ""} placeholder={s.title} onSave={(title) => patchDoc(s, { title: title || null })} />
       <Field label="Папка" mono disabled={off} value={s.spec.cwd} note={<AfterTurn on={later.includes("cwd")} />} onSave={(cwd) => patchDoc(s, { cwd })} />
-      <Select label="Проект" clearable disabled={off} data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={s.spec.project ?? null} onChange={(v) => patchDoc(s, { project: v })} />
+      <Select label={<>Проект <AfterTurn on={later.includes("project")} /></>} clearable disabled={off} data={(people.data?.projects ?? []).map((p) => ({ value: p.id, label: p.name }))} value={s.spec.project ?? null} onChange={(v) => patchDoc(s, { project: v })} />
       {/* настройки самого Claude Code: у Codex и Antigravity их нет, машина на них отказывает */}
       {harnessOf(s.spec.key) === CLAUDE && <>
         <Switch label={<>Быстрый режим <AfterTurn on={later.includes("fast")} /></>} disabled={off} checked={!!s.spec.fast} onChange={(e) => patchDoc(s, { fast: e.currentTarget.checked })} />
         <Switch label={<>Размышлять перед ответом <AfterTurn on={later.includes("thinking")} /></>} disabled={off} checked={!!s.spec.thinking} onChange={(e) => patchDoc(s, { thinking: e.currentTarget.checked })} />
         <Field label="Стиль ответа" disabled={off} value={s.spec.style ?? ""} note={<AfterTurn on={later.includes("style")} />} onSave={(style) => patchDoc(s, { style: style || null })} />
       </>}
-      {(s.spec.pieces?.length ?? 0) > 1 && !off && (
-        <div>
-          <Text size="sm" fw={500} mb={4}>Порядок кусочков <AfterTurn on={later.includes("pieces")} /></Text>
-          <Sortable ids={s.spec.pieces!} label={(id) => id} onOrder={(pieces) => void patchDoc(s, { pieces })} row={(id) => <span className="mono">{id}</span>} />
-        </div>
-      )}
       <dl className="kv">
         <dt>Открыл</dt><dd className="mono">{personWord(s.by)}</dd>
         <dt>Открыта</dt><dd>{ago(s.since)}</dd>
         {s.spec.parent && <><dt>Задачу дала</dt><dd><Link className="mono" to={`/work/${s.spec.parent}`}>{s.spec.parent}</Link></dd></>}
-        <dt>Кусочки</dt><dd>{(s.spec.pieces ?? []).join(", ") || "нет"}</dd>
         {laterWord(later) && <><dt>С новым процессом</dt><dd>{laterWord(later)}</dd></>}
         {(s.spec.tags?.length ?? 0) > 0 && <><dt>Теги</dt><dd>{s.spec.tags!.join(", ")}</dd></>}
       </dl>

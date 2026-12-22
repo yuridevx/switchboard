@@ -53,6 +53,8 @@ describe("знак ∞", () => {
     expect(persist).toBeGreaterThanOrEqual(from + 8 * HOUR);
     expect(persist).toBeLessThanOrEqual(Date.now() + 8 * HOUR);
     expect(screen.getByRole("button", { name: "Непрерывно" }).textContent).toBe(`до ${till(persist)}`);
+    // отдых поставила машина: причины у него нет — и разделителя перед ней тоже
+    expect(bar()!.querySelector(".trunc")!.textContent).toBe(`отдыхает до ${till(row(PLAIN).rest!.until)}`);
     await pick(/^Выключить · стоит до /);
     await waitFor(() => expect(bar()).toBeNull());
     expect(asked(sessionUpdate)[1].patch).toEqual({ persist: null });
