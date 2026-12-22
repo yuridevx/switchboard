@@ -1,6 +1,6 @@
 // Разговор сессии: шапка — только кто это и чем занят; лента; над полем ввода — дела и «Идут сейчас»; под полем — документ сессии и все действия значками.
 // Рядом — инспектор (ширина тянется) или второй разговор пары; у пары шапка одна на обоих участников.
-import { inTurn, isUp, CLAUDE, effortPick, laterWord, machineOf, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { inTurn, isUp, CLAUDE, effortPick, laterWord, machineOf, modeOn, sessionCall, sessionOpen, sessionRemove, sessionRewind, sessionStart, sessionStop, sessionUpdate, type SessionRow } from "@sb/protocol";
 import { ActionIcon, Button, Checkbox, Group, Loader, Menu, SegmentedControl, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { useSplit } from "../lib/Split.tsx";
 import { Page } from "../shell/Page.tsx";
@@ -67,7 +67,7 @@ function DocValues({ s, ask }: { s: SessionRow; ask?: { n: number; q: string } }
   const live = isUp(s.state);
   return (
     <div className="docvals" role="group" aria-label="Документ сессии">
-      <Chip label="Режим" word={modeWord} value={mode} options={MODES} loud={mode !== "all"} onPick={(m) => patchDoc(s, { mode: m as never })}
+      <Chip label="Режим" word={modeWord} value={mode} options={MODES.filter(([m]) => modeOn(s.spec.key, m) === true)} loud={mode !== "all"} onPick={(m) => patchDoc(s, { mode: m as never })}
         face={<><ModeIcon size={15} />{mode !== "all" && <span className="w">{modeWord}</span>}</>}
         item={(v) => { const I = MODE_ICON[v as keyof typeof MODE_ICON]; return <span className="menu-face"><I size={15} />{MODES.find(([m]) => m === v)![1]}</span>; }} />
       <ModelPicker value={s.spec} loud={!!s.answers} ask={ask} onPick={(o, effort) => pickModel(s, o, effort)}
