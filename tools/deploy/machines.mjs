@@ -78,6 +78,17 @@ export const buildParts = (files) => Object.fromEntries(files.filter((f) => part
  *  эта же часть. Сбой другой сборки — прежнего плана, который машина ещё доводила, — к этому назначению не относится. */
 export const fell = (events, build, want) => events.find((e) => partsOf(want).some((part) => e.what === failWord(part) && [build, want[part].build].includes(e.data?.build)));
 
+/** Машина не встала на сборку: предел вышел либо она назвала сбой. Отказ самого чтения флота — обычная ошибка: о машинах он ничего не говорит. */
+export class Unmet extends Error {}
+
+/** Сбой части этого назначения у машины name, который она назвала после from — времени назначения в журнале флота: ожидание кончается
+ *  сразу её словами, а не по пределу. */
+async function failed(call, name, build, want, from) {
+  const events = (await Promise.all(partsOf(want).map((part) => call("ledger.read", { machine: name, after: from, what: failWord(part) })))).flatMap((r) => r.events);
+  const bad = fell(events, build, want);
+  if (bad) throw new Unmet(`${name}: ${bad.text}`);
+}
+
 /** Ждать, пока оповещённые машины встанут на сборку. Кого ждать, решает каждый шаг заново — по свежей картине флота и каталогу сборок, а не
  *  по списку оповещённых: машину ждут, пока ей назначена эта сборка и она на связи.
  *  Закреплённая на другой сборке на эту не встанет; машина без связи встанет, когда её служба подключится и спросит план.
@@ -101,7 +112,7 @@ export async function rollWait(call, build, told, { wait = sleep, limit = ROLL_M
       }
     }
     if (!late.length) return { on, skipped };
-    if (Date.now() > end) throw new Error(`машины не встали на сборку ${build} за ${limit / 60_000} мин (${late.map((m) => `${m.name} — ${m.why}`).join("; ")}): ${late.map((m) => m.name).join(", ")}`);
+    if (Date.now() > end) throw new Unmet(`машины не встали на сборку ${build} за ${limit / 60_000} мин (${late.map((m) => `${m.name} — ${m.why}`).join("; ")}): ${late.map((m) => m.name).join(", ")}`);
   }
 }
 
@@ -134,10 +145,7 @@ export async function rollMachines(fleet, device = "ci", { remake = [], before }
   if (from === undefined) throw new Error(`назначение сборки ${build} (ревизия ${rev}) не найдено в журнале флота`);
   const { on, skipped } = await rollWait(call, build, told, {
     late: async (name, row) => {
-      // сбой части этого назначения кончает ожидание сразу, а не по пределу
-      const events = (await Promise.all(partsOf(want).map((part) => call("ledger.read", { machine: name, after: from, what: failWord(part) })))).flatMap((r) => r.events);
-      const bad = fell(events, build, want);
-      if (bad) throw new Error(`${name}: ${bad.text}`);
+      await failed(call, name, build, want, from);
       // после подмены себя служба поднимается снова: пока её нет на связи, запрос к ней отказывает — это «ещё нет», а не сбой
       const s = await ask("keeper.state", { to: `.keeper@${name}` });
       return behind(s.ok ? s.result : null, row, want);
@@ -167,28 +175,34 @@ export const rollBad = (r) => [r.lost.length ? `пропали ${r.lost.join(", 
 
 /** Ждать, пока машины на связи встанут на сборку, назначенную флоту, — когда прогон сборку не несёт: её назначили раньше, а
  *  машина могла её ещё не исполнить (закрепление только что снято). Ревизия — последнего назначения в журнале флота, части — сборки из
- *  каталога. Сборка без частей — сверять нечем, ждать некого. Итог и отказ — как у rollWait. */
+ *  каталога. Сборка без частей — сверять нечем, ждать некого. Не вставшая машина, назвавшая сбой этого назначения, ожидание кончает: сама
+ *  служба тот же план не повторит. Итог и отказ — как у rollWait. */
 export async function standWait(call, ask, opts = {}) {
   const [{ machines }, catalog, { events }] = await Promise.all([call("fleet.list"), call("builds.list"), call("ledger.read", { what: "builds.deploy", limit: 1 })]);
   const files = catalog.builds.find((b) => b.build === catalog.stable)?.parts;
   if (!files) return { on: [], skipped: [] };
-  const want = { rev: events[0]?.data?.rev ?? 0, ...buildParts(files) };
+  const want = { rev: events[0]?.data?.rev ?? 0, ...buildParts(files) }, from = events[0]?.at ?? 0;
   // на связи — служба или Host, как у закреплённых: служба, подменяя себя, уходит со связи на секунды
   const told = machines.filter((m) => m.keeper || m.online).map((m) => m.name);
   return rollWait(call, catalog.stable, told, {
     ...opts,
     late: async (name, row) => {
       const s = await ask("keeper.state", { to: `.keeper@${name}` });
-      return behind(s.ok ? s.result : null, row, want);
+      const why = behind(s.ok ? s.result : null, row, want);
+      if (why) await failed(call, name, catalog.stable, want, from);
+      return why;
     },
   });
 }
 
 /** Как standWait, но назначение, которое машина не исполнила, повторяется: та же сборка назначается флоту снова — новая ревизия и весть
- *  о плане службам машин. Сама служба тот же план не повторяет: после сбоя (DNS не ответил при скачивании) она ждёт следующего назначения,
- *  и прогон, который лишь ждёт, ждал бы до предела (прод 21 дек., сборки 126 и 128). Итог — как у standWait; again — ревизия повтора. */
+ *  о плане службам машин. Сама служба тот же план не повторяет: после сбоя (DNS не ответил при скачивании) она ждёт следующего назначения
+ *  (прод 21 дек., сборки 126 и 128). Повтор один: сбой после него — отказ её словами. Флот не прочитан — отказ, назначения нет.
+ *  Итог — как у standWait; again — ревизия повтора. */
 export async function standAgain(call, ask, opts = {}) {
-  const now = await standWait(call, ask, { ...opts, limit: -1 }).catch(() => undefined);
+  const now = await standWait(call, ask, { ...opts, limit: -1 }).catch((e) => {
+    if (!(e instanceof Unmet)) throw e;
+  });
   if (now) return now;
   const { stable } = await call("builds.list");
   const { rev } = await call("builds.deploy", { build: stable });

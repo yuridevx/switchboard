@@ -132,7 +132,7 @@ test("итог выкладки называет машину на связи, �
 
 test("прогон без сборки: машина со службой на связи ещё не исполнила последнее назначение — её ждут; не встала за предел — отказ", async () => {
   const catalog = { stable: 41, pins: {}, builds: [{ build: 41, parts: [{ name: "host.tgz", print: "h2", build: 41 }, { name: "keeper-linux-x64", print: "k1", build: 40 }] }] };
-  const call = async (type) => (type === "fleet.list" ? { machines: [{ name: "m1", online: true, keeper: true, build: 41 }, { name: "off", online: false, keeper: false }] } : type === "builds.list" ? catalog : { events: [{ data: { rev: 7 } }] });
+  const call = async (type, f) => (type === "fleet.list" ? { machines: [{ name: "m1", online: true, keeper: true, build: 41 }, { name: "off", online: false, keeper: false }] } : type === "builds.list" ? catalog : { events: f.what === "builds.deploy" ? [{ data: { rev: 7 } }] : [] });
   let n = 0;
   // служба машины: сначала ревизия прежняя (закрепление только что снято), потом — исполнена
   const ask = async () => ({ ok: true, result: state({ rev: n++ ? 7 : 6 }) });
@@ -140,7 +140,7 @@ test("прогон без сборки: машина со службой на с
   assert.equal(n, 2);
   await assert.rejects(standWait(call, async () => ({ ok: true, result: state({ rev: 6 }) }), { wait: async () => {}, limit: -1 }), /не встали на сборку 41.*ревизия 7 не исполнена.*: m1$/);
   // служба не на связи, прежний Host на связи — машину ждут, а не пропускают
-  const hostOnly = async (type) => (type === "fleet.list" ? { machines: [{ name: "h", online: true, keeper: false, build: 39 }] } : call(type));
+  const hostOnly = async (type, f) => (type === "fleet.list" ? { machines: [{ name: "h", online: true, keeper: false, build: 39 }] } : call(type, f));
   await assert.rejects(standWait(hostOnly, async () => ({ ok: false }), { wait: async () => {}, limit: -1 }), /служба машины не отвечает.*: h$/);
 });
 
@@ -151,7 +151,7 @@ test("прогон без сборки: машина не исполнила п�
   const deploys = [];
   const call = async (type, args) => {
     if (type === "builds.deploy") return deploys.push(args), (rev += 1), { told: ["m1"], rev };
-    return type === "fleet.list" ? { machines: [{ name: "m1", online: true, keeper: true, build: 41 }] } : type === "builds.list" ? catalog : { events: [{ data: { rev } }] };
+    return type === "fleet.list" ? { machines: [{ name: "m1", online: true, keeper: true, build: 41 }] } : type === "builds.list" ? catalog : { events: args.what === "builds.deploy" ? [{ data: { rev } }] : [] };
   };
   // служба исполняет только ревизию, о которой ей сказали после сбоя: прежнюю (7) она не повторяет
   const ask = async () => ({ ok: true, result: state({ rev: (done = deploys.length ? rev : done) }) });
@@ -159,6 +159,35 @@ test("прогон без сборки: машина не исполнила п�
   assert.deepEqual(deploys, [{ build: 41 }]);
   assert.deepEqual(await standAgain(call, ask, { wait: async () => {} }), { on: ["m1"], skipped: [] });
   assert.equal(deploys.length, 1);
+});
+
+// чьё: совет prod61 (Neon, Astra), тикет pmx6r0757-w415
+test("повтор назначения: сбой до повтора ему не мешает; сбой после — отказ словами машины сразу; флот не прочитан — отказ, назначения нет", async () => {
+  const catalog = { stable: 41, pins: {}, builds: [{ build: 41, parts: [{ name: "host.tgz", print: "h2", build: 41 }, { name: "keeper-linux-x64", print: "k1", build: 40 }] }] };
+  /** Флот, где служба назвала сбой Keeper на каждое назначение из falls (по времени журнала). */
+  const world = (falls) => {
+    const deploys = [{ rev: 7, at: 100 }];
+    let waits = 0;
+    return {
+      deploys, waits: () => waits, wait: async () => void waits++,
+      ask: async () => ({ ok: true, result: state({ rev: falls.includes(deploys.at(-1).at) ? 6 : deploys.at(-1).rev }) }),
+      call: async (type, f) => {
+        if (type === "builds.deploy") return deploys.push({ rev: 8, at: 200 }), { told: ["m1"], rev: 8 };
+        if (type === "fleet.list") return { machines: [{ name: "m1", online: true, keeper: true, build: 41 }] };
+        if (type === "builds.list") return catalog;
+        if (f.what === "builds.deploy") return { events: [{ at: deploys.at(-1).at, data: { rev: deploys.at(-1).rev } }] };
+        return { events: f.what === "keeper.failed" ? falls.filter((at) => at >= f.after && at <= deploys.at(-1).at).map((at) => ({ what: f.what, text: `Keeper 40 — DNS не ответил (${at})`, data: { build: 40 } })) : [] };
+      },
+    };
+  };
+  const once = world([100]);
+  assert.deepEqual(await standAgain(once.call, once.ask, { wait: once.wait }), { on: ["m1"], skipped: [], again: 8 });
+  const twice = world([100, 200]);
+  await assert.rejects(standAgain(twice.call, twice.ask, { wait: twice.wait }), /^Error: m1: Keeper 40 — DNS не ответил \(200\)$/);
+  assert.deepEqual([twice.deploys.length, twice.waits()], [2, 0]);
+  const blind = world([100]);
+  await assert.rejects(standAgain(async (type, f) => { if (type === "fleet.list") throw new Error("fleet.list: timeout"); return blind.call(type, f); }, blind.ask, { wait: blind.wait }), /fleet\.list: timeout/);
+  assert.equal(blind.deploys.length, 1);
 });
 
 /** Флот после подмены Host: картина сессий по шагам ожидания и события «убрана» журнала флота; запрос журнала запоминается. */
