@@ -205,6 +205,29 @@ describe("лестница аккаунтов — служба ключей", ()
   });
 });
 
+// чьё: слово владельца 22 дек. — «после ресета резерв фейбл неправильно считается»; числа — живой сброс 22 дек.: неделя 93 % → 0 при прежнем часе сброса
+describe("запас Fable после сброса недели посреди цикла — служба ключей", () => {
+  it("неделя названа нулём за 48 ч до срока — запас половина недели и тает к сроку; дрожание числа на процент вниз сбросом не считается", async () => {
+    clock();
+    const s = stand(), due = T + 48 * HOUR;
+    await accounts(s, [A]);
+    await s.ask("keys.set", { name: A, protocol: "claude", keep: true });
+    const said = async (week: number, at: number) => {
+      vi.setSystemTime(at);
+      good(await limits(s, A, [{ name: "seven_day", used: week, resets: due, at }, { name: "seven_day_overage_included", used: 0, resets: due, at }]));
+      const r = await s.ask("account.list", {});
+      expect(r).toMatchObject({ ok: true });
+      return (r.result as { accounts: Array<{ limits: Array<{ name: string; reserve?: number }> }> }).accounts[0]!.limits.find((l) => l.name === "seven_day")!.reserve;
+    };
+    // сброса ещё не было: 49 часов из 168 — ровная трата обычной недели
+    expect(await said(0.3, T - HOUR)).toBeCloseTo((0.5 * 49) / 168);
+    expect(await said(0.29, T - HOUR / 2)).toBeCloseTo((0.5 * 48.5) / 168);
+    expect(await said(0, T)).toBeCloseTo(0.5);
+    expect(await said(0.1, T + 12 * HOUR)).toBeCloseTo(0.375);
+    expect(await said(0.09, T + 24 * HOUR)).toBeCloseTo(0.25);
+  });
+});
+
 // чьё: дизайн «Страница узнаёт об изменении» (тикет pmx6r0757-140) — процент окна меняется почти с каждым вызовом модели: это измерение
 describe("окна аккаунта и кадр страницам", () => {
   it("сменился только процент окна — кадра нет; сменился срок сброса — кадр страницам, машинам нет; закрытое окно открылось раньше срока — кадр и машинам", async () => {
