@@ -4,12 +4,11 @@
 // из картины флота и досок, своей копии не хранит.
 import { describe, expect, it } from "vitest";
 import { fail, type Frame, ok, type Reply, type SessionRow, type WsTicket } from "@sb/protocol";
-import { records } from "../records.ts";
 import { set as setTimer } from "./clock/contract.ts";
 import { serviceEvent } from "./workshop/contract.ts";
 import type { Stand } from "../../test/stand.ts";
 import { fire } from "../../test/stand.ts";
-import { FILE, outside, type Repo, repoFleet, WEBHOOK_SECRET } from "../../test/workshop.ts";
+import { alike, FILE, movedAt, outside, pausedBy, type Repo, repoFleet, storedDef, WEBHOOK_SECRET } from "../../test/workshop.ts";
 
 const ROLE = { title: "Кодер", duties: "Берёт тикеты кода с доски проблем, доводит до слияния", boards: ["problems"], at: "@laptop", cwd: "~/work/site", key: "claude", model: "claude-fable-5-2" };
 /** Мастерская «site»: два кодера с тактом, адресом и будильником запросов на слияние; хозяин доски — без будильников, на новой памяти. */
@@ -400,7 +399,7 @@ describe("мастерская: будильники роли", () => {
     await post(s, "move-owner@laptop", "Бот стоит у двери арены");
     await post(s, "move-owner@laptop", "Выстрелы в стену");
     const answer = s.state.answer;
-    s.state.answer = ((f: Frame) => (f.type !== "role.wake" ? answer(f) : records(s.env, s.fleet, "workshop", [], "site").run("INSERT INTO paused (one, at, by) VALUES (1, ?, ?) ON CONFLICT DO NOTHING", Date.now(), HUMAN).then(() => answer(f)))) as never;
+    s.state.answer = ((f: Frame) => (f.type !== "role.wake" ? answer(f) : pausedBy(s, HUMAN).then(() => answer(f)))) as never;
     await fire(s.env, s.fleet, outside(s), Date.now() + 30 * MIN + 1);
     s.state.answer = answer;
     expect(wakes(s).map((x) => x.to)).toEqual(["coder@laptop"]);
@@ -1080,7 +1079,7 @@ describe("мастерская: будильники роли", () => {
     await fire(s.env, s.fleet, outside(s), t0 + 30 * MIN + 1);
     expect(long()).toEqual([]);
     // тикет не менялся дольше предела: запись тикета состарена
-    await records(s.env, s.fleet, "workshop", [], "site").run("UPDATE tickets SET moved = ? WHERE n = ?", t0 - 25 * 60 * MIN, Number(id.split("-w")[1]));
+    await movedAt(s, id, t0 - 25 * 60 * MIN);
     for (const n of [2, 3]) await fire(s.env, s.fleet, outside(s), t0 + n * 30 * MIN + 1);
     expect(long()).toEqual([expect.stringContaining("он ждёт wait:land-1 дольше 24 ч")]);
   });
@@ -1132,11 +1131,12 @@ describe("мастерская: будильники роли", () => {
     await apply(s);
     const t0 = Date.now();
     const ids: string[] = [];
-    for (let n = 0; n < 101; n++) {
-      const id = await post(s, "move-owner@laptop", `Дело ${n}`);
-      expect((await act(s, "coder@laptop", { do: "take", ticket: id, ...(n ? { links: ["wait:land"] } : {}) })).ok).toBe(true);
+    for (const links of [[], ["wait:land"]]) {
+      const id = await post(s, "move-owner@laptop", `Дело ${ids.length}`);
+      expect((await act(s, "coder@laptop", { do: "take", ticket: id, links })).ok).toBe(true);
       ids.push(id);
     }
+    ids.push(...(await alike(s, ids[1]!, Array.from({ length: 99 }, (_, i) => `Дело ${i + 2}`))));
     const held = ((await s.ask("panel.get", { project: "site" })).result as { workers: { callsign?: string; tickets: { id: string; waits: string[] }[] }[] }).workers.find((x) => x.callsign === "coder@laptop")!.tickets;
     expect(held.map((x) => x.id).sort()).toEqual([...ids].sort());
     expect(held.filter((x) => x.waits.length).length).toBe(100);
@@ -1388,7 +1388,7 @@ describe("мастерская: панель работы", () => {
     sent(s, "session.open");
     // запись формы до адресов работников: у ролей нет at, cwd, key
     const old = { ...DEF, roles: Object.fromEntries(Object.entries(DEF.roles).map(([name, { at: _at, cwd: _cwd, key: _key, ...r }]) => [name, r])) };
-    await records(s.env, s.fleet, "workshop", [], "site").run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify(old));
+    await storedDef(s, old);
     const word = { ok: false, error: "old_workshop", why: expect.stringMatching(/roles\.coder\.\w+: .*workshop_apply/) };
     expect(await s.ask("board.get", { project: "site" })).toMatchObject(word);
     expect(await s.ask("board.do", { do: "post", project: "site", board: "problems", title: "Бот стоит у двери арены" })).toMatchObject(word);

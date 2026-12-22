@@ -3,9 +3,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { fail, type Frame, ok, type Reply, type SessionRow, MEMORY_WRITERS } from "@sb/protocol";
 import type { Stand } from "../../test/stand.ts";
-import { appliedShop, board, DEF as BASE, FILE, repoFleet, ROLE, session, ticket, wakes } from "../../test/workshop.ts";
+import { appliedShop, board, DEF as BASE, FILE, repoFleet, ROLE, session, storedDef, ticket, wakes } from "../../test/workshop.ts";
 import { store } from "./files/contract.ts";
-import { records } from "../records.ts";
 
 const CS = "design@laptop";
 const KINDS = [{ name: "design", title: "Дизайны", one: "дизайн" }];
@@ -236,7 +235,7 @@ describe("мастерская: запись документа и выклад�
   /** Сохранённое определение — прежней формы: событие работы автора его не прочтёт. */
   const stale = (s: Stand, work: unknown[]) => {
     const { at: _at, ...role } = CHECKER;
-    return records(s.env, s.fleet, "workshop", [], "site").run("UPDATE def SET json = ? WHERE one = 1", JSON.stringify({ ...def(work), roles: { lead: ROLE, checker: { ...role, wake: { work } } } }));
+    return storedDef(s, { ...def(work), roles: { lead: ROLE, checker: { ...role, wake: { work } } } });
   };
   /** Строки warn журнала служб о событии работы автора за вызов. */
   const warned = async (run: () => Promise<unknown>) => {
