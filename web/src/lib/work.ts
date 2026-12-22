@@ -1,5 +1,5 @@
 // «Работа»: чистые правила — фильтры, проект сессии, группы по проектам, порядок.
-import { type SessionRow, works } from "@sb/protocol";
+import { type Ask, type SessionRow, works } from "@sb/protocol";
 import { byUrgency, type Group, groupOf, isMine, machineOfCall, openedBy, phaseOf, type Picture } from "../store/fleet.ts";
 import { limitWait, restWord } from "./time.ts";
 
@@ -61,6 +61,9 @@ export function phaseWord(s: SessionRow): string | undefined {
   const p = phaseOf(s);
   return p === "limit" ? limitWait(s.wait!) : p === "rest" ? restWord(s.rest!) : p === "works" ? s.doing ?? (s.state === "idle" ? "идёт фоновая работа" : undefined) : undefined;
 }
+
+/** Чего ждёт сессия от человека, словами; у плана текст — он сам целиком, и в строку он не идёт. lead — слова перед текстом вопроса. */
+export const askWord = (ask: Ask, lead = ""): string => (ask.kind === "plan" ? "ждёт решения по плану" : lead + ask.text);
 
 /** Строка дерева списка: сессия и её глубина под родителем. */
 export type TreeRow = { s: SessionRow; depth: number; /** под строкой есть дочерние: её можно свернуть */ kids?: true; /** строка свёрнута: потомки, которых она прячет */ folded?: SessionRow[] };
