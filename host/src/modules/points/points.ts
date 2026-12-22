@@ -164,7 +164,7 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     if (o.stop || o.move) await s.stop();
     const r = await save(s, o.label);
     // разговор флота и его место — тому, кто сессию переносит: новая машина продолжает с них
-    return { ...r, ...(s.info.talk ? { talk: s.info.talk, seq: s.info.seq } : {}) };
+    return { ...r, ...(s.info.talk ? { talk: s.info.talk, seq: s.info.seq, serial: s.serial } : {}) };
   }
 
   /** Точка по правилу машины: сбой — в журнале, запрашивать некому. */
@@ -203,14 +203,14 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
     if (src.move && other(got, spec)) throw new Refusal("bad_input", `перенос ведёт тот же харнес — ${host.harness(got.session.spec?.key)}: на другой сессию переводит session.update после переноса`);
     const away = src.move && machineOf(origin) !== host.machine;
     /** разговор флота, который прежняя машина отпустила: его место — последнее, дальше пишет эта машина */
-    let talk: { id: string; seq: number } | undefined;
+    let talk: { id: string; seq: number; serial?: string } | undefined;
     let released = false;
     if (away && !dry && !src.point) {
       // прежняя машина отпускает: свежая точка и остановка. Не на связи — берём последнюю точку архива: машина могла умереть
       try {
         const fresh = await host.call(pointsSave, { to: origin, move: true }, { from: ctx.from, trace: ctx.trace });
         released = true;
-        if (fresh.talk) talk = { id: fresh.talk, seq: fresh.seq ?? 0 };
+        if (fresh.talk) talk = { id: fresh.talk, seq: fresh.seq ?? 0, ...(fresh.serial ? { serial: fresh.serial } : {}) };
         got = await host.call(pointsGet, { sid: got.session.sid, point: fresh.point });
       } catch (e) {
         const r = e as Refusal;
@@ -223,9 +223,13 @@ export function make(o: { retryMs?: number; waitMs?: number } = {}): Module {
       // Иначе здесь встаёт копия: прежняя машина может вернуться со своей сессией
       return await bringUp(got, { spec, same: !!src.move && (released || !away), released, mode: src.files ?? "point", dry, talk, mkdir, number, title, parent }, ctx);
     } catch (e) {
-      // не поднялась — прежняя машина запускает сессию снова
-      if (released) await host.call(sessionStart, { to: origin }, { from: ctx.from, trace: ctx.trace }).catch((x: unknown) => ctx.log.warn("raise_return", { callsign: origin, why: (x as Error).message }));
-      throw e;
+      // не поднялась — прежняя машина запускает сессию снова. Та, что открылась здесь, но чей процесс не встал, уходит раньше: разговор и номер
+      // у них одни. Её больше нет, поэтому наружу — обычный отказ открытия, а не «открыта, но в сбое»
+      if (!released) throw e;
+      const half = host.sessions().find((s) => s.serial === talk?.serial);
+      if (half) await host.call(sessionRemove, { to: half.callsign }, { from: ctx.from, trace: ctx.trace }).catch((x: unknown) => ctx.log.warn("raise_return", { callsign: half.callsign, why: (x as Error).message }));
+      await host.call(sessionStart, { to: origin }, { from: ctx.from, trace: ctx.trace }).catch((x: unknown) => ctx.log.warn("raise_return", { callsign: origin, why: (x as Error).message }));
+      throw half ? new Refusal("open_failed", (e as Refusal).why) : e;
     }
   }
 
