@@ -174,11 +174,10 @@ describe("вход внешнего клиента по OAuth", () => {
   it("согласие даёт код; код с проверочным словом становится пропуском устройства человека", async () => {
     const fleet = newFleet(), yuri = await boot(fleet), laptop = await pass(fleet, yuri, "@laptop");
     const c = await consent(fleet, yuri, good, { label: "claude" });
-    expect(c).toMatchObject({ ok: true, result: { client: { name: "Claude", uri: "https://claude.example" } } });
-    const { code, addr } = c.result as { code: string; addr: string };
+    expect(c.ok).toBe(true);
+    const { code } = c.result as { code: string };
+    const t = await token(code), { addr } = t.result as { addr: string };
     expect(addr).toMatch(/^claude-[a-z0-9]{4}~yuri@example\.com$/);
-    const t = await token(code);
-    expect(t).toMatchObject({ ok: true, result: { addr } });
     const who = await api.who((t.result as { key: string }).key);
     expect(who).toMatchObject({ addr, person: YURI, admin: true, machines: ["laptop"] });
     // код одноразовый
@@ -212,8 +211,8 @@ describe("вход внешнего клиента по OAuth", () => {
   });
 
   it("локальный адрес возврата принимается с любым портом", async () => {
-    expect(await clientDoc(good, CLIENT, "http://127.0.0.1:53211/cb")).toEqual({ name: "Claude", uri: "https://claude.example" });
-    expect(await clientDoc(good, CLIENT, "http://127.0.0.1:53211/other")).toHaveProperty("why");
+    expect(await clientDoc(good, CLIENT, "http://127.0.0.1:53211/cb")).toBeNull();
+    expect(await clientDoc(good, CLIENT, "http://127.0.0.1:53211/other")).toContain("нет в redirect_uris");
   });
 
   it("описание клиента молчит или не дочитано к пределу: запрос снят, отказ словом", async () => {
@@ -222,7 +221,7 @@ describe("вход внешнего клиента по OAuth", () => {
       let signal: AbortSignal | undefined, got: unknown;
       void clientDoc(((_u: string, init: RequestInit) => ((signal = init.signal ?? undefined), answer)) as never, CLIENT, BACK).then((r) => (got = r));
       await vi.advanceTimersByTimeAsync(READ_MS);
-      expect(got).toEqual({ why: expect.stringContaining("молчит") });
+      expect(got).toContain("молчит");
       expect(signal?.aborted).toBe(true);
     }
   });

@@ -260,7 +260,7 @@ describe("кто пришёл и что может", () => {
     expect(list.projects).toHaveLength(1);
     expect(list.projects[0]).toMatchObject({ id: "site", name: "Сайт" });
     expect([...list.projects[0]!.members].sort()).toEqual([ANYA, YURI]);
-    expect(await ask(fleet, anya, { type: "whoami" })).toMatchObject({ ok: true, result: { addr: "pult" + ANYA, person: ANYA, admin: false, fleet } });
+    expect(await ask(fleet, anya, { type: "whoami" })).toMatchObject({ ok: true, result: { addr: "pult" + ANYA, person: ANYA, admin: false } });
     expect(await ask(fleet, yuri, { type: "session.open" })).toMatchObject({ ok: false, error: "unknown_request" });
     expect(await ask(fleet, yuri, { type: "revoke" })).toMatchObject({ ok: false, error: "bad_input" });
   });

@@ -161,7 +161,7 @@ export class FleetObject extends DurableObject<Env> {
       case "revoke":
         return this.revoke(who!, i.kid);
       case "whoami":
-        return { result: { addr: who!.addr, person: who!.person, admin: who!.admin, machines: who!.machines, fleet } };
+        return { result: { addr: who!.addr, person: who!.person, admin: who!.admin, machines: who!.machines } };
       case "people.list":
         return { result: this.peopleList(who!) };
       case "people.set":
@@ -251,11 +251,11 @@ export class FleetObject extends DurableObject<Env> {
   }
 
   /** Согласие OAuth: приглашение нового устройства человека; принимается только с проверкой PKCE и адресов клиента. Описание клиента сверил вход платформы. */
-  private async consent(fleet: string, who: Who, i: { client: string; back: string; challenge: string; label?: string; doc?: { name?: string; uri?: string } }): Promise<{ code: string; kid: string; addr: string; client: { name?: string; uri?: string } }> {
+  private async consent(fleet: string, who: Who, i: { client: string; back: string; challenge: string; label?: string }): Promise<{ code: string }> {
     if (kindOf(who.addr) !== "device") throw new Refusal("forbidden", "согласие даёт человек со своего устройства");
     const addr = (i.label ?? "claude").toLowerCase() + "-" + randomText(4) + who.person;
-    const { kid, invite } = await this.issue(fleet, addr, who.person, who.addr, { oauth: { challenge: i.challenge, client: i.client, back: i.back } });
-    return { code: invite, kid, addr, client: i.doc ?? {} };
+    const { invite } = await this.issue(fleet, addr, who.person, who.addr, { oauth: { challenge: i.challenge, client: i.client, back: i.back } });
+    return { code: invite };
   }
 
   private async invite(fleet: string, who: Who, { addr, owner, fresh, kind: machineKind, again, foreign }: InputOf<typeof invite>): Promise<{ kid: string; invite: string }> {

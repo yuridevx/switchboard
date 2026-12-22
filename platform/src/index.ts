@@ -23,24 +23,24 @@ async function dropAll(env: Env, fleet: string, d: Drop, extra: string[] = []): 
 }
 
 /** Описание клиента OAuth по его адресу (client_id — URL): адрес возврата обязан быть в redirect_uris. Loopback — с любым портом (RFC 8252).
- *  Ответ — имя и адрес клиента для экрана согласия или причина отказа словами. */
-export async function clientDoc(f: typeof fetch, client: string, back: string): Promise<{ name?: string; uri?: string } | { why: string }> {
+ *  Ответ — причина отказа словами; описание годно — null. */
+export async function clientDoc(f: typeof fetch, client: string, back: string): Promise<string | null> {
   let want: URL;
   try {
-    if (new URL(client).protocol !== "https:") return { why: "адрес описания клиента — не https" };
+    if (new URL(client).protocol !== "https:") return "адрес описания клиента — не https";
     want = new URL(back);
   } catch {
-    return { why: "client и back — адреса" };
+    return "client и back — адреса";
   }
-  let doc: { client_id?: unknown; redirect_uris?: unknown; client_name?: unknown; client_uri?: unknown };
+  let doc: { client_id?: unknown; redirect_uris?: unknown };
   try {
     const got = await fetched(f, client, { headers: { accept: "application/json" } }, async (res) => (res.ok ? { doc: await res.json() } : { status: res.status }), READ_MS, "описание клиента " + client + " молчит");
-    if (!("doc" in got)) return { why: "описание клиента " + client + ": " + got.status };
+    if (!("doc" in got)) return "описание клиента " + client + ": " + got.status;
     doc = got.doc as typeof doc;
   } catch (e) {
-    return { why: "описание клиента " + client + ": " + (e instanceof Error ? e.message : String(e)) };
+    return "описание клиента " + client + ": " + (e instanceof Error ? e.message : String(e));
   }
-  if (!doc || doc.client_id !== client) return { why: "описание клиента " + client + ": client_id не совпадает с адресом" };
+  if (!doc || doc.client_id !== client) return "описание клиента " + client + ": client_id не совпадает с адресом";
   const loop = (u: URL) => ["127.0.0.1", "[::1]", "localhost"].includes(u.hostname);
   const same = (u: string) => {
     try {
@@ -50,8 +50,8 @@ export async function clientDoc(f: typeof fetch, client: string, back: string): 
       return false;
     }
   };
-  if (!Array.isArray(doc.redirect_uris) || !doc.redirect_uris.some((u) => typeof u === "string" && same(u))) return { why: back + " нет в redirect_uris клиента " + client };
-  return { ...(typeof doc.client_name === "string" ? { name: doc.client_name } : {}), ...(typeof doc.client_uri === "string" ? { uri: doc.client_uri } : {}) };
+  if (!Array.isArray(doc.redirect_uris) || !doc.redirect_uris.some((u) => typeof u === "string" && same(u))) return back + " нет в redirect_uris клиента " + client;
+  return null;
 }
 
 /** Вход привязки служб: методы — по договору PlatformApi. */
@@ -78,19 +78,16 @@ export class Platform extends WorkerEntrypoint<Env> implements PlatformApi {
     if (!who && !(await listed(this.env, name))) return fail(frame.id ?? "", "bad_invite", "приглашения нет или оно уже принято");
     const before = frame.type === "revoke" || frame.type === "people.remove" ? (await fleetStub(this.env, name).machines()).map((m) => m.name) : [];
     // согласие OAuth: описание клиента сверяет вход — объект флота в сеть не ходит
-    let doc: { name?: string; uri?: string } | null = null;
     if (frame.type === "consent") {
-      const got = await clientDoc(this.net, String(frame.client ?? ""), String(frame.back ?? ""));
-      if ("why" in got) {
-        log.warn("согласие отказано", { fleet: name, type: frame.type, trace: frame.trace, from: who?.addr, word: "bad_client", why: got.why });
-        return spanned(fail(frame.id ?? "", "bad_client", got.why), frame, t0);
+      const why = await clientDoc(this.net, String(frame.client ?? ""), String(frame.back ?? ""));
+      if (why) {
+        log.warn("согласие отказано", { fleet: name, type: frame.type, trace: frame.trace, from: who?.addr, word: "bad_client", why });
+        return spanned(fail(frame.id ?? "", "bad_client", why), frame, t0);
       }
-      doc = got;
     }
     // ответ несёт произвольный result: типы RPC его не выводят
     const { reply, drop } = (await fleetStub(this.env, name).call(name, who, frame)) as unknown as { reply: Reply; drop?: Drop };
     if (drop) await dropAll(this.env, name, drop, before);
-    if (doc && reply.ok) (reply.result as { client: object }).client = doc;
     log.info("запрос объекту флота", { fleet: name, type: frame.type, trace: frame.trace, from: who?.addr, ms: Date.now() - t0, ok: reply.ok, ...(reply.ok ? {} : { word: reply.error, why: reply.why }) });
     return spanned(reply, frame, t0);
   }

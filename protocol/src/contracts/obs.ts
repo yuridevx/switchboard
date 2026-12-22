@@ -57,5 +57,5 @@ export const obsSeries = request("obs.series", {
 /** Ошибка страницы или Host, пойманная на месте. Видна в obs.recent строкой с именем report. */
 export const obsReport = request("obs.report", {
   owner: "obs", target: "service",
-  input: z.object({ part: z.string(), level: z.enum(["warn", "error"]), msg: z.string(), stack: z.string().optional(), data: z.unknown().optional() }), output: Done,
+  input: z.object({ part: z.string(), level: z.enum(["warn", "error"]), msg: z.string(), stack: z.string().optional() }), output: Done,
 });

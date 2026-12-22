@@ -48,7 +48,7 @@ export const redeem = request("redeem", {
 export const consent = request("consent", {
   owner: "fleet", target: "fleet",
   input: z.object({ client: z.string(), back: z.string(), challenge: z.string().min(16), label: Name.optional() }),
-  output: z.object({ code: z.string(), kid: z.string(), addr: z.string(), client: z.object({ name: z.string().optional(), uri: z.string().optional() }) }),
+  output: z.object({ code: z.string() }),
 });
 /** kind — только машины или только устройства; kids — только эти номера (отозванных в ответе нет). */
 export const passes = request("passes", {
@@ -63,7 +63,7 @@ export const revoke = request("revoke", {
 export const whoami = request("whoami", {
   owner: "fleet", target: "fleet",
   input: Empty,
-  output: z.object({ addr: z.string(), person: Person, admin: z.boolean(), machines: z.array(z.string()), fleet: z.string() }),
+  output: z.object({ addr: z.string(), person: Person, admin: z.boolean(), machines: z.array(z.string()) }),
 });
 
 export const PersonRow = z.object({

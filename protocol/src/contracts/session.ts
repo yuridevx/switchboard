@@ -82,8 +82,7 @@ export const Ask = z.object({
   /** варианты ответа: у question — первого вопроса (все вопросы — в input), у permission и plan — подписи действий */
   options: z.array(z.object({ label: z.string(), about: z.string().optional() })).optional(),
   multi: z.boolean().optional(),
-  /** инструмент и его ввод у permission */
-  tool: z.string().optional(),
+  /** ввод инструмента у permission, вопросы целиком у question */
   input: z.unknown().optional(),
   /** схема формы у form */
   schema: z.unknown().optional(),
@@ -272,7 +271,7 @@ export const CALL_REPLY = {
   /** занятость контекста, токены: used из max; parts — чем занято, name готов для показа */
   contextUsage: z.object({ used: z.int(), max: z.int(), parts: z.array(z.object({ name: z.string(), tokens: z.int() })) }),
   /** серверы MCP сессии; tools — сколько инструментов у подключённого */
-  mcpStatus: z.array(z.object({ name: z.string(), status: McpState, error: z.string().optional(), tools: z.int().optional(), scope: z.string().optional() })),
+  mcpStatus: z.array(z.object({ name: z.string(), status: McpState, error: z.string().optional(), tools: z.int().optional() })),
   /** правила разрешений сессии; source — откуда правило */
   permissionRules: z.array(z.object({ rule: z.string(), behavior: z.enum(["allow", "deny", "ask"]), source: z.string() })),
   /** хуки сессии; text — строка хука, как её показывает харнес */

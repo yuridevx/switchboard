@@ -123,7 +123,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     const ask: Ask = {
       id: opts.toolUseID, kind: "question", title: first.header, text: first.question ?? "",
       options: (first.options ?? []).map((o) => ({ label: o.label ?? "", ...(o.description ? { about: o.description } : {}) })),
-      ...(first.multiSelect ? { multi: true } : {}), tool: "AskUserQuestion", input, at: host().clock.now(),
+      ...(first.multiSelect ? { multi: true } : {}), input, at: host().clock.now(),
     };
     return put<PermissionResult>(s, ask, opts.signal, (answer) => ({ behavior: "allow", updatedInput: { ...input, answers: answersOf(ask.id, qs, answer) } }), { behavior: "deny", cancelled: true }, qs);
   }
@@ -133,7 +133,7 @@ export function questions(host: () => HostApi, asker: (s: SessionApi) => string 
     const ask: Ask = {
       id: opts.toolUseID, kind: plan ? "plan" : "permission", title: opts.title ?? opts.tool,
       text: plan ? String(input.plan ?? "") : (opts.description ?? opts.title ?? opts.tool),
-      options: ASK_ACTIONS.map((a) => ({ label: words[a] })), tool: opts.tool, input, at: host().clock.now(),
+      options: ASK_ACTIONS.map((a) => ({ label: words[a] })), input, at: host().clock.now(),
       // что запишет «Разрешать всегда», какой путь задет и почему спросили — как это назвал сам Claude
       ...(!plan && ruleOf(opts.suggestions) ? { rule: ruleOf(opts.suggestions) } : {}),
       ...(opts.blockedPath ? { blocked: opts.blockedPath } : {}),

@@ -31,14 +31,14 @@ describe("хозяева служебных записей флота", () => {
     expect(s.seen.broadcasts).toHaveLength(0);
   });
 
-  it("админ с устройства — четыре записи прошли; кадр «изменилось» машинам — только о репозиториях и правилах", async () => {
+  it("админ с устройства — четыре записи прошли; кадр «изменилось» машинам — только о правилах", async () => {
     const s = stand();
     for (const o of OWNERS) {
       const r = await s.ask(o.set, o.input);
       expect(r, o.set).toMatchObject({ ok: true });
       expect(await read(s, o.get), o.get).toMatchObject(stored(o));
     }
-    expect(s.sent("host").map((b) => [b.to, b.frame.type, b.frame.what])).toEqual([[["host"], "changed", "repos"], [["host"], "changed", "rewrite"]]);
+    expect(s.sent("host").map((b) => [b.to, b.frame.type, b.frame.what])).toEqual([[["host"], "changed", "rewrite"]]);
     // сосед по службам читает список функцией договора модуля
     expect(await fleetRepos(s.env, s.fleet)).toEqual(["team/roles"]);
   });

@@ -1,6 +1,6 @@
 // План подписок (strategy).
 import { Done, request, z } from "../define.ts";
-import { KINDS, Tier } from "./keys.ts";
+import { Tier } from "./keys.ts";
 
 /** Окно плана — неделя лимита аккаунта: отрезок между двумя сбросами счётчика недели. Непотраченное к концу окна сгорает.
  *  tier — стоит у окон фазы 5x аккаунта Claude: у пары «аккаунт и тариф» счётчик свой, это окно — счётчика 5x. */
@@ -20,7 +20,7 @@ export type PlanStep = z.infer<typeof PlanStep>;
  *  от него до шага «10x» — окна с tier 5x, от шага «10x» на месяц — прогноз 10x; разрыва между ними нет. Шаги считаются из тарифа ресурса и paid:
  *  тарифа, срока или часа сброса недели нет — шагов нет.
  *  У ChatGPT и Gemini paid — день продления: подписка продлевается сама, окна идут без разрыва, шагов нет. */
-export const PlanAccount = z.object({ account: z.string(), kind: z.enum(KINDS), lanes: z.array(PlanLane), paid: z.number().optional(), steps: z.array(PlanStep).optional(), bill: z.lazy(() => Bill).optional(), /** записи подписки, чей период начался в дни отрезка: платежи на ленте, и прошлые тоже */ bills: z.array(z.lazy(() => Bill)).optional(), /** платежи Claude на отрезке, записанные часом: час и что куплено, суммы у них нет; счёт того же дня и тарифа — тот же платёж, он стоит в bills */ pays: z.array(PlanStep).optional() });
+export const PlanAccount = z.object({ account: z.string(), lanes: z.array(PlanLane), paid: z.number().optional(), steps: z.array(PlanStep).optional(), bill: z.lazy(() => Bill).optional(), /** записи подписки, чей период начался в дни отрезка: платежи на ленте, и прошлые тоже */ bills: z.array(z.lazy(() => Bill)).optional(), /** платежи Claude на отрезке, записанные часом: час и что куплено, суммы у них нет; счёт того же дня и тарифа — тот же платёж, он стоит в bills */ pays: z.array(PlanStep).optional() });
 export type PlanAccount = z.infer<typeof PlanAccount>;
 /** Запись подписки ресурса — из счёта или записанная руками (границы подписки); файл и текст счёта нигде не хранятся. invoice — номер счёта или
  *  заказа: у ручной записи его нет. tier — тариф строкой, как его называет продавец (у Claude — 5x или 10x). start и end — дни периода, ГГГГ-ММ-ДД;

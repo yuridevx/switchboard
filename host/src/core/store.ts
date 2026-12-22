@@ -125,14 +125,10 @@ export class Disk {
   private db: DatabaseSync;
   private q: Record<"get" | "put" | "del" | "recs" | "putRec" | "delRec" | "delSections" | "sections" | "inputs" | "putInput" | "delInput" | "delInputs" | "putPtr" | "ptr" | "ptrs" | "ptrMsg" | "ptrSrc" | "ptrLast" | "delPtrs" | "files" | "putFile" | "delFile", StatementSync>;
 
-  /** запись идёт внутри операции tx: в счёт идёт вся операция, а не её строки */
+  /** идёт операция tx */
   private inTx = false;
 
-  /** счётчик записи: сколько длилась одна запись базы, мс. Отдельная строка или вся операция tx — одна запись */
-  private wrote: (ms: number) => void;
-
-  constructor(dir: string, wrote: (ms: number) => void = () => {}) {
-    this.wrote = wrote;
+  constructor(dir: string) {
     mkdirSync(dir, { recursive: true });
     this.db = new DatabaseSync(join(dir, "host.db"));
     try {
@@ -192,8 +188,8 @@ export class Disk {
     };
     const set = (value: T | undefined) => {
       const text = value === undefined ? undefined : JSON.stringify(value);
-      if (text === undefined) this.write(() => this.q.del.run(owner, serial));
-      else this.write(() => this.q.put.run(owner, serial, text));
+      if (text === undefined) this.q.del.run(owner, serial);
+      else this.q.put.run(owner, serial, text);
     };
     return {
       get,
@@ -216,38 +212,26 @@ export class Disk {
   }
 
   putInput(serial: string, id: string, w: Waiting): void {
-    this.write(() => this.q.putInput.run(serial, id, serial, JSON.stringify(w)));
+    this.q.putInput.run(serial, id, serial, JSON.stringify(w));
   }
 
   dropInput(serial: string, id: string): void {
-    this.write(() => this.q.delInput.run(serial, id));
+    this.q.delInput.run(serial, id);
   }
 
   /** Несколько записей базы одной операцией: все или ни одной. Операция внутри операции — её часть: ложится вместе с внешней. */
   tx(fn: () => void): void {
     if (this.inTx) return fn();
-    this.write(() => {
-      this.inTx = true;
-      this.db.exec("begin");
-      try {
-        fn();
-        this.db.exec("commit");
-      } catch (e) {
-        this.db.exec("rollback");
-        throw e;
-      } finally {
-        this.inTx = false;
-      }
-    });
-  }
-
-  private write(fn: () => unknown): void {
-    if (this.inTx) return void fn();
-    const t0 = performance.now();
+    this.inTx = true;
+    this.db.exec("begin");
     try {
       fn();
+      this.db.exec("commit");
+    } catch (e) {
+      this.db.exec("rollback");
+      throw e;
     } finally {
-      this.wrote(performance.now() - t0);
+      this.inTx = false;
     }
   }
 
@@ -263,16 +247,16 @@ export class Disk {
   /** Сессии больше нет: её запись, принятый ввод и разделы у всех модулей — одной операцией. Указатели её разговора живут, пока жив файл дня. */
   dropSession(serial: string): void {
     this.tx(() => {
-      this.write(() => this.q.delRec.run(serial));
-      this.write(() => this.q.delSections.run(serial));
-      this.write(() => this.q.delInputs.run(serial));
+      this.q.delRec.run(serial);
+      this.q.delSections.run(serial);
+      this.q.delInputs.run(serial);
     });
   }
 
   // ───────────────────────── индекс записей разговора: производный от файлов дня ─────────────────────────
 
   putPtr(p: TalkPtr): void {
-    this.write(() => this.q.putPtr.run(p.talk, p.seq, p.file, p.pos, p.len, p.msg ?? null, p.src ?? null));
+    this.q.putPtr.run(p.talk, p.seq, p.file, p.pos, p.len, p.msg ?? null, p.src ?? null);
   }
 
   ptr(talk: string, seq: number): TalkPtr | undefined {
@@ -305,14 +289,14 @@ export class Disk {
   }
 
   putTalkFile(file: string, size: number): void {
-    this.write(() => this.q.putFile.run(file, size));
+    this.q.putFile.run(file, size);
   }
 
   /** Файла дня в индексе больше нет: ни указателей, ни его строки. */
   dropTalkFile(file: string): void {
     this.tx(() => {
-      this.write(() => this.q.delPtrs.run(file));
-      this.write(() => this.q.delFile.run(file));
+      this.q.delPtrs.run(file);
+      this.q.delFile.run(file);
     });
   }
 
@@ -322,7 +306,7 @@ export class Disk {
 
   /** Запись одной сессии: одна строка. */
   saveRecord(rec: CoreRecord): void {
-    this.write(() => this.q.putRec.run(rec.serial, rec.callsign, JSON.stringify(rec)));
+    this.q.putRec.run(rec.serial, rec.callsign, JSON.stringify(rec));
   }
 
   /** Отдать файл базы: замок снят. */

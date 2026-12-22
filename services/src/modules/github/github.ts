@@ -3,7 +3,7 @@
 // Приложение подписано на события своих репозиториев: секрет подписи лежит здесь же, подпись сверяет и событие разбирает этот модуль —
 // второго владельца секретов и формата GitHub нет.
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
-import { CALL_MS, changedWhat, machineOf, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
+import { CALL_MS, machineOf, Refusal, reposGet, reposSet, githubApp, githubSetup, githubToken } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { type Op, records } from "../../records.ts";
 
@@ -200,10 +200,10 @@ export const github: Module = {
       return { repos: await fleetRepos(ctx.env, ctx.fleet) };
     }),
 
-    /** Запись заменяет список целиком; машины и страницы узнают кадром «изменилось». */
+    /** Запись заменяет список целиком; страницы узнают кадром «изменилось». */
     handle(reposSet, async (i, ctx) => {
       await db(ctx.env, ctx.fleet).run("INSERT OR REPLACE INTO repos (one, list) VALUES (1, ?)", JSON.stringify(i.repos));
-      await changed(ctx, NAME, changedWhat("repos"));
+      await changed(ctx, NAME);
       return {};
     }),
 
@@ -216,8 +216,7 @@ export const github: Module = {
         const { token } = await issue(ctx, id, auth, { permissions: { metadata: "read" } });
         repos.push(...(await pages(ctx, "/installation/repositories", `token ${token}`, (p: { repositories: { full_name: string }[] }) => p.repositories.map((r) => r.full_name))));
       }
-      const events = !!(await db(ctx.env, ctx.fleet).first("SELECT one FROM hook WHERE one = 1"));
-      return { installed: true, name: app.slug, url: installUrl(app.slug), repos: repos.sort(), events };
+      return { installed: true, name: app.slug, url: installUrl(app.slug), repos: repos.sort() };
     }),
 
     /** Без code — форма создания приложения для браузера; с code из возврата GitHub — приложение с ключом.

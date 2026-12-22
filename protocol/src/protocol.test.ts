@@ -80,15 +80,15 @@ describe("protocol", () => {
   it("кадр changed: хозяин — платформа; страницам без what, машинам — what объявленного вида", () => {
     expect(changed.owner).toBe("platform");
     expect(changed.payload.safeParse({}).success).toBe(true);
-    // всё, что шлют службы: память проекта, ключи, репозитории профилей, правила переписывания
-    const sent = { "memory/team/site": { kind: "memory", name: "team/site" }, keys: { kind: "keys" }, repos: { kind: "repos" }, rewrite: { kind: "rewrite" } };
-    expect([changedWhat("memory", "team/site"), changedWhat("keys"), changedWhat("repos"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
+    // всё, что шлют службы: память проекта, ключи, правила переписывания
+    const sent = { "memory/team/site": { kind: "memory", name: "team/site" }, keys: { kind: "keys" }, rewrite: { kind: "rewrite" } };
+    expect([changedWhat("memory", "team/site"), changedWhat("keys"), changedWhat("rewrite")]).toEqual(Object.keys(sent));
     for (const [what, kind] of Object.entries(sent)) {
       expect(changedKind(what)).toEqual(kind);
       expect(changed.payload.safeParse({ what }).success).toBe(true);
     }
     // вне видов: чужое слово, голый ключ настройки, вид без своего имени и с чужим
-    for (const bad of ["names", "proxy.rules", "plan", "pref/labels", "memory/", "memory", "docs/site", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
+    for (const bad of ["names", "repos", "proxy.rules", "plan", "pref/labels", "memory/", "memory", "docs/site", "keys/x", "toString", "", 5, undefined]) expect(changedKind(bad)).toBeNull();
     for (const bad of ["proxy.rules", "keys/x"]) expect(changed.payload.safeParse({ what: bad }).success).toBe(false);
     // хозяин каждого вида — хозяин запросов договора
     const owners = new Set(contract.all().filter((d) => d.kind === "request").map((d) => d.owner));

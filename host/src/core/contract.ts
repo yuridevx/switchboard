@@ -224,7 +224,6 @@ export interface HostApi {
   readonly dataDir: string;
   /** папка журнала машины: строки Host, Keeper и держателей */
   readonly journalDir: string;
-  readonly build: number;
   readonly log: Logger;
   readonly signal: AbortSignal;
   /** Адрес двери посредника машины: туда идут вызовы моделей разовых запусков. Канала с посредником нет — отказ no_proxy. */

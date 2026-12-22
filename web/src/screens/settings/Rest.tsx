@@ -1,5 +1,5 @@
 // «Настройки»: GitHub, имена сессий и машин, это устройство.
-import { githubApp, githubSetup, parsePass, peopleList, reposGet, reposSet, whoami } from "@sb/protocol";
+import { githubApp, githubSetup, parsePass, peopleList, reposGet, reposSet } from "@sb/protocol";
 import { Badge, Button, Checkbox, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import { act, isMock, keyStore } from "../../api.ts";
@@ -116,16 +116,15 @@ export function GitHub() {
 /** Это устройство: кто оно во флоте, его пропуск, уведомления, стирание данных. */
 export function Device() {
   const you = useFleet((f) => f.you);
-  const me = useCall(whoami, {});
-  const kid = isMock ? "k1a2b3" : parsePass(keyStore.get())?.kid ?? "—";
+  const pass = isMock ? { fleet: "home", kid: "k1a2b3" } : parsePass(keyStore.get());
   return (
     <Stack>
       <div className="card">
         <dl className="kv" style={{ maxWidth: 420 }}>
           <dt>Устройство</dt><dd className="mono">{nameIn(you?.addr ?? "")}</dd>
           <dt>Человек</dt><dd>{personWord(you?.person ?? "")}{you?.admin ? " · админ флота" : ""}</dd>
-          <dt>Флот</dt><dd className="mono">{me.data?.fleet ?? "…"}</dd>
-          <dt>Номер пропуска</dt><dd className="mono">{kid}</dd>
+          <dt>Флот</dt><dd className="mono">{pass?.fleet ?? "—"}</dd>
+          <dt>Номер пропуска</dt><dd className="mono">{pass?.kid ?? "—"}</dd>
         </dl>
       </div>
       <ThisDevicePush />

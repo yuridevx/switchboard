@@ -985,7 +985,7 @@ async function vapid(): Promise<string> {
 async function subscribe(s: Stand, as: string, n = 1) {
   const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
   const p256dh = b64u(new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer));
-  await s.ask("reach.subscribe", { kind: "webpush", endpoint: "https://push.example/sub/" + as + n, p256dh, auth: b64u(crypto.getRandomValues(new Uint8Array(16))) }, as);
+  await s.ask("reach.subscribe", { endpoint: "https://push.example/sub/" + as + n, p256dh, auth: b64u(crypto.getRandomValues(new Uint8Array(16))) }, as);
 }
 const pushes = (s: Stand) => s.seen.net.filter((n) => n.url.startsWith("https://push.example/")).map((n) => n.url.split("/").pop());
 
@@ -1062,7 +1062,7 @@ describe("наблюдение: строка только об отказе", ()
       },
     } as unknown as Env["RECORDS"];
   };
-  const metrics = (at: number): HostMetrics => ({ at, build: 5, sessions: { idle: 2, busy: 1 }, queue: 1, provider: { n: 10, p50: 800, p95: 2400, failed: 1, retries: 2 }, crashes: 0, resumes: 0 });
+  const metrics = (at: number): HostMetrics => ({ at, sessions: { idle: 2, busy: 1 }, queue: 1, provider: { n: 10, p50: 800, p95: 2400, failed: 1, retries: 2 }, crashes: 0, resumes: 0 });
   const watch = (s: Stand) => ({ platform: s.platform, fetch: s.deps.fetch!, log: { info() {}, warn() {}, error() {}, with() { return this; } } as never });
 
   // эталон 11 — факт: замер прода 24 нояб. — 1 дек., 24 тыс. прочитанных строк на каждый запрос служб
