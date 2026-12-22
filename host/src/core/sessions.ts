@@ -341,7 +341,7 @@ export function coreModule(k: Kernel): CoreModule {
         const words = `Откат к ${text ? `«${text.slice(0, 60)}»` : "полученной задаче"}${changed ? ` · файлы возвращены: ${changed.files.length}` : ""}`;
         // след отката — отметка в разговоре: записи после неё история и лента больше не показывают
         s.rewound(upto!, ctx.from, words);
-        rewound(s, ctx.from, `Разговор откачен${text ? ` к сообщению «${text.slice(0, 60)}»` : " к полученной задаче"}: ушло записей — ${gone}${changed ? ", файлы возвращены" : ""}.`);
+        rewound(s, ctx.from, `Разговор откачен${text ? ` к сообщению «${text.slice(0, 60)}»` : " к полученной задаче"}: ушло ходов — ${gone}${changed ? ", файлы возвращены" : ""}.`);
         k.log.info("rewind", { callsign: to, gone, files: !!changed });
         return out;
       };

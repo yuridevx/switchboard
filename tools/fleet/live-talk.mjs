@@ -84,7 +84,7 @@ await check(async (t) => {
     const url = page.url();
     await page.getByRole("button", { name: "Откатить сюда" }).last().click();
     const stepPage = page.locator('[data-step="rewind"]');
-    await t.wait("страница шага отката: сколько записей уйдёт", () => stepPage.getByText(/Из разговора уйдёт записей/).isVisible());
+    await t.wait("страница шага отката: сколько ходов уйдёт", () => stepPage.getByText(/Из разговора уйдёт ходов/).isVisible());
     await page.getByText("Разговор и файлы", { exact: true }).click();
     await t.wait("файл page.txt в списке возвращаемых", () => stepPage.locator(".line").getByText("page.txt").first().isVisible());
     await shot("rewind-step");

@@ -474,7 +474,7 @@ describe("движок agy", () => {
 
   // чьё: дизайн «Паритет харнесов», кусок 2 — очистка со страницы у сессии agy: тот же запрос, что у Claude (откат без названного сообщения).
   // Сколько сообщений уйдёт, называет память agy: он перечитывает разговор событиями (проба 16 дек. 2026, agy 1.5.31)
-  it("очистка разговора agy запросом отката без сообщения: показ называет число сообщений из памяти agy и ничего не меняет; очистка — новый разговор и отметка", async () => {
+  it("очистка разговора agy запросом отката без сообщения: показ называет число ходов из памяти agy и ничего не меняет; очистка — новый разговор и отметка", async () => {
     await fleet();
     await st!.open("site", GEMINI);
     const agy = st!.agy(CS);
@@ -486,9 +486,9 @@ describe("движок agy", () => {
     }
     const was = agy.sid, records = st!.talk().length;
     // два сообщения человека и два ответа модели; перечитывание записей разговора не добавило
-    expect(await st!.request("session.rewind", { to: CS, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    expect(await st!.request("session.rewind", { to: CS, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2 } });
     expect([agy.of("session/load"), agy.of("session/close"), st!.talk().length]).toEqual([[expect.objectContaining({ sessionId: was })], [], records]);
-    expect(await st!.request("session.rewind", { to: CS }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    expect(await st!.request("session.rewind", { to: CS }, PULT)).toMatchObject({ ok: true, result: { gone: 2 } });
     await until(() => st!.talk().some((r) => r.kind === "mark" && r.what === "clear"), "отметка очистки");
     expect([agy.of("session/close"), agy.sid === was, st!.kernel.sessions.get(CS)!.rec.sessionId === agy.sid]).toEqual([[{ sessionId: was }], false, true]);
     await say("три", 3);
@@ -512,9 +512,9 @@ describe("движок agy", () => {
     expect(agy.links).toEqual(ins.map((r) => `fleet://message/${r.id}`));
     const was = agy.sid, second = ins[1]!.id!;
     // второе сообщение и всё после него: два сообщения человека и два ответа; его слова — в ответе
-    expect(await st!.request("session.rewind", { to: CS, upto: second, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 4, text: "два" } });
+    expect(await st!.request("session.rewind", { to: CS, upto: second, dry: true }, PULT)).toMatchObject({ ok: true, result: { gone: 2, text: "два" } });
     expect([agy.of("session/fork"), st!.holders.spawns.length]).toEqual([[], 1]);
-    expect(await st!.request("session.rewind", { to: CS, upto: second }, PULT)).toMatchObject({ ok: true, result: { gone: 4 } });
+    expect(await st!.request("session.rewind", { to: CS, upto: second }, PULT)).toMatchObject({ ok: true, result: { gone: 2 } });
     await until(() => st!.holders.spawns.length === 2 && row().state === "idle", "новый процесс после отката");
     agy = st!.agy(CS);
     // ветка — от ответа на первое сообщение: память agy кончается им

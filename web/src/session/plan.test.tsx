@@ -66,7 +66,7 @@ describe("шаг отката", () => {
     talkAt("docs@laptop");
     const before = await history("docs@laptop");
     await openRewind();
-    await screen.findByText(/Из разговора уйдёт записей/);
+    await screen.findByText(/Из разговора уйдёт ходов/);
     fireEvent.click(screen.getByRole("button", { name: "Откатить" }));
     await waitFor(() => expect(screen.queryByRole("radiogroup", { name: "Что откатить" })).toBeNull());
     await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/work/docs@laptop"));
@@ -85,7 +85,7 @@ describe("шаг отката", () => {
     talkAt("docs@laptop");
     const before = (await history("docs@laptop")).length;
     await openRewind();
-    const cut = await screen.findByText(/Из разговора уйдёт записей/);
+    const cut = await screen.findByText(/Из разговора уйдёт ходов/);
     expect(Number(within(cut).getByText(/^\d+$/).textContent)).toBeGreaterThan(0);
     expect(screen.queryByText("src/components/Header.tsx")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Разговор и файлы" }));
@@ -121,12 +121,12 @@ describe("шаг отката", () => {
     // источник: дизайн «Откат и ведомый», находка критика принята
     talkAt("site@laptop");
     await openRewind();
-    await screen.findByText(/Из разговора уйдёт записей/);
+    await screen.findByText(/Из разговора уйдёт ходов/);
     expect(screen.getByText("Текущий ход прервётся")).toBeTruthy();
     cleanup();
     talkAt("docs@laptop");
     await openRewind();
-    await screen.findByText(/Из разговора уйдёт записей/);
+    await screen.findByText(/Из разговора уйдёт ходов/);
     expect(screen.queryByText("Текущий ход прервётся")).toBeNull();
   });
 
@@ -145,7 +145,7 @@ describe("шаг отката", () => {
     talkAt("docs@laptop");
     const before = (await history("docs@laptop")).length;
     await openRewind();
-    await screen.findByText(/Из разговора уйдёт записей/);
+    await screen.findByText(/Из разговора уйдёт ходов/);
     const spy = stubRewind("real", () => { throw new CallError("busy", "ход не прервался за 30 с"); });
     fireEvent.click(screen.getByRole("button", { name: "Откатить" }));
     // барьер: отказ отката дошёл до страницы

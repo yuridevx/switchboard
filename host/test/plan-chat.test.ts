@@ -249,7 +249,7 @@ describe("план v2: отказы отката", () => {
     const rewinding = st.request("session.rewind", { to: CS, upto: "h3" }, PULT);
     await until(() => st!.proc(CS).interrupts === 1, "прерывание ушло");
     st.proc(CS).play("interrupt", (m) => m.subtype === "session_state_changed" && m.state === "idle");
-    expect(await rewinding).toMatchObject({ ok: true, result: { gone: 2 } });
+    expect(await rewinding).toMatchObject({ ok: true, result: { gone: 1 } });
     expect(s.rec.upto).toBe("a2");
   });
 

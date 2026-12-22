@@ -30,12 +30,12 @@ function withTalk(s: Stand, said: unknown[]): void {
 const events = (s: Stand) => s.link.of("session.events").flatMap((f) => f.events as any[]);
 
 describe("откат разговора", () => {
-  it("показ: уйдёт 4 записи и текст сообщения; разговор, процесс и файлы не тронуты", async () => {
+  it("показ: уйдёт 2 хода и текст сообщения; разговор, процесс и файлы не тронуты", async () => {
     st = await stand({ modules: [chat()] });
     const { q } = await st.open("site");
     withTalk(st, SIX);
     const r = await st.request("session.rewind", { to: CS, upto: "h2", dry: true }, PULT);
-    expect(r.result).toEqual({ gone: 4, text: "Теперь подвал" });
+    expect(r.result).toEqual({ gone: 2, text: "Теперь подвал" });
     expect(st.sdk.of(CS)).toHaveLength(1);
     expect(q.calls.filter((c) => c.name === "rewindFiles" || c.name === "interrupt" || c.name === "close")).toEqual([]);
   });
@@ -58,8 +58,8 @@ describe("откат разговора", () => {
     expect(q.calls.filter((c) => c.name === "interrupt" || c.name === "close")).toEqual([]);
     expect(s.rec.upto).toBeUndefined();
     expect(s.state).toBe("idle");
-    expect((await st.request("session.rewind", { to: CS, upto: "h3", dry: true }, PULT)).result).toEqual({ gone: 4, text: "три" });
-    expect((await st.request("session.rewind", { to: CS, upto: "h4" }, PULT)).result).toEqual({ gone: 2, text: "четыре" });
+    expect((await st.request("session.rewind", { to: CS, upto: "h3", dry: true }, PULT)).result).toEqual({ gone: 2, text: "три" });
+    expect((await st.request("session.rewind", { to: CS, upto: "h4" }, PULT)).result).toEqual({ gone: 1, text: "четыре" });
     expect(st.sdk.last(CS)!.options).toMatchObject({ resumeSessionAt: "a3" });
   });
 
@@ -70,7 +70,7 @@ describe("откат разговора", () => {
     withTalk(st, SIX);
     await st.request("session.watch", { to: CS }, PULT);
     const r = await st.request("session.rewind", { to: CS, upto: "h2" }, PULT);
-    expect(r.result).toEqual({ gone: 4, text: "Теперь подвал" });
+    expect(r.result).toEqual({ gone: 2, text: "Теперь подвал" });
     // то же окно: позывной и разговор те же, процесс — новый, запущен с обрезкой
     expect(st.kernel.sessions.get(CS)).toBe(s);
     expect(st.sdk.of(CS)).toHaveLength(2);
@@ -107,7 +107,7 @@ describe("откат разговора", () => {
     (q as any).rewindFiles = async (...args: unknown[]) => (q.calls.push({ name: "rewindFiles", args }), { canRewind: true, filesChanged: ["/w/a.ts", "/w/b.ts", "/w/c.css"], insertions: 41, deletions: 17 });
     await st.request("session.watch", { to: CS }, PULT);
     const r = await st.request("session.rewind", { to: CS, upto: "h2", files: true }, PULT);
-    expect(r.result).toMatchObject({ gone: 4, files: ["/w/a.ts", "/w/b.ts", "/w/c.css"], plus: 41, minus: 17 });
+    expect(r.result).toMatchObject({ gone: 2, files: ["/w/a.ts", "/w/b.ts", "/w/c.css"], plus: 41, minus: 17 });
     const order = q.calls.map((c) => (c.name === "rewindFiles" ? `files:${(c.args[1] as any).dryRun}` : c.name)).filter((n) => n.startsWith("files") || n === "close");
     expect(order).toEqual(["files:true", "files:false", "close"]);
     expect(q.calls.find((c) => c.name === "rewindFiles")!.args[0]).toBe("h2");
@@ -121,7 +121,7 @@ describe("откат разговора", () => {
     withTalk(st, SIX);
     (q as any).rewindFiles = async () => ({ canRewind: false, error: "no checkpoint" });
     // показ называет причину и не отказывает: разговор откатить можно и без файлов
-    expect((await st.request("session.rewind", { to: CS, upto: "h2", files: true, dry: true }, PULT)).result).toEqual({ gone: 4, text: "Теперь подвал", nofiles: "no checkpoint" });
+    expect((await st.request("session.rewind", { to: CS, upto: "h2", files: true, dry: true }, PULT)).result).toEqual({ gone: 2, text: "Теперь подвал", nofiles: "no checkpoint" });
     expect(await st.request("session.rewind", { to: CS, upto: "h2", files: true }, PULT)).toMatchObject({ ok: false, error: "no_checkpoint" });
     expect(st.sdk.of(CS)).toHaveLength(1);
     expect(q.closed).toBe(false);
@@ -160,7 +160,7 @@ describe("откат разговора", () => {
     const { proc, s } = await st.open("site");
     withTalk(st, SIX);
     await st.request("session.watch", { to: CS }, PULT);
-    expect((await st.request("session.rewind", { to: CS }, PULT)).result).toEqual({ gone: 6 });
+    expect((await st.request("session.rewind", { to: CS }, PULT)).result).toEqual({ gone: 3 });
     await until(() => proc.inputs.some((i) => i.message.content === "/clear"), "ввод /clear");
     expect(st.sdk.of(CS)).toHaveLength(1);
     // процесс после /clear называет новый разговор в init — ядро пишет отметку; событие сброса от SDK о том же разговоре второй отметки не даёт
@@ -232,7 +232,7 @@ describe("ведущая и ведомый", () => {
     withTalk(s, SIX);
     await s.request("session.rewind", { to: WING, upto: "h2" }, PULT);
     await until(() => news(s).some((t) => t.includes("откачен")), "весть об откате");
-    expect(news(s).find((t) => t.includes("откачен"))).toContain("ушло записей — 4");
+    expect(news(s).find((t) => t.includes("откачен"))).toContain("ушло ходов — 2");
     withTalk(s, SIX);
     await until(() => s.kernel.sessions.get(WING)!.state === "idle", "ведомый после отката");
     await s.request("session.rewind", { to: WING, upto: "h2" }, LEAD);
