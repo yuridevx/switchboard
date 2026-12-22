@@ -208,6 +208,7 @@ await check(async (t) => {
   await partAsk("Ф11 разрешение: вопрос с номером вызова; «да» — действие выполнено; «нет» — не выполнено, модель получила отказ", async () => {
     a = await t.session({ name: "eng-ask", mode: "ask" });
     const yes = await asked(a, `yes-${tag}.txt`, "allow");
+    if (!yes.ask.to) throw new Failed("вопрос не назвал, кому он задан (ask.to)");
     await t.wait("после «да» файл на диске машины", async () => (await a.file(`yes-${tag}.txt`)) === "ок " + tag);
     const no = await asked(a, `no-${tag}.txt`, "deny");
     const refused = resultOf(no.turn.records, no.call.id);
@@ -217,7 +218,7 @@ await check(async (t) => {
     // итоги вопросов в разговоре: сначала «да», потом «нет»; сколько раз модель спросила — не предмет шага
     const marks = (await a.records()).filter((r) => r.kind === "mark" && r.what === "answer").map((r) => r.asked.answer);
     if (!/^allow( allow)*( deny)+$/.test(marks.join(" "))) throw new Failed(`итоги вопросов в разговоре: ${marks.join(" ")}`);
-    return `вопросы ${yes.ask.kind}: да — файл записан; нет — ${short(refused.text, 50)}`;
+    return `вопросы ${yes.ask.kind}, адресат ${yes.ask.to}: да — файл записан; нет — ${short(refused.text, 50)}`;
   });
 
   await partAsk("Ф12 «разрешено всё»: то же действие — вопросов нет, действие выполнено", async () => {
@@ -369,14 +370,16 @@ await check(async (t) => {
     return `разговор ${size} токенов, окно ${small.id} — ${small.window} · сжат и переведён · команда хода: ${out.text.trim()}`;
   });
 
-  // вопросы о живом разговоре без аргументов: у каждого — ответ по форме договора либо отказ со словами причины из записи движка
+  // вопросы о живом разговоре без аргументов: у каждого — ответ по форме договора либо отказ со словами причины из записи движка.
+  // Claude Code умеет их все, и часть зовётся вне публичных типов SDK: отказ «не умеет» у него — метод пропал при обновлении SDK, это красный
+  const all = (process.env.SB2_HARNESS ?? "claude") === "claude";
   const ASKS = ["commands", "contextUsage", "mcpStatus", "permissionRules", "hooks", "agents", "status", "tasks"];
   await partActs(`вопросы о разговоре (${ASKS.length}): у каждого действия судьба — ответ по форме договора либо отказ харнеса со словами причины`, async () => {
     const fate = [], lost = [];
     for (const method of ASKS) {
       const r = await t.call("session.call", { to: act.callsign, method });
       const no = unable(r);
-      if (no) fate.push(`${method} — отказ`);
+      if (no && !all) fate.push(`${method} — отказ`);
       else if (r.ok && CALL_REPLY[method].safeParse(r.result).success) fate.push(`${method} — ответ`);
       else lost.push(`${method}: ${short(r.ok ? r.result : `${r.error} ${r.why ?? ""}`, 120)}`);
     }
