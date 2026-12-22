@@ -1,6 +1,6 @@
 // Машина: одно место, где видно всё, что о ней известно — связь, сборки Host и Keeper, её сессии, события флота о ней и строки её журнала.
 // Без связи — последнее известное и «пожар»: поднять её сессии на другой машине. Сюда ведут строка «Вам», карточка «Флота» и палитра.
-import { keeperState, ledgerRead, machineJournal } from "@sb/protocol";
+import { buildsList, keeperState, ledgerRead, machineJournal } from "@sb/protocol";
 import { ActionIcon, Badge, Button, Group, Stack, Text } from "@mantine/core";
 import { Page } from "../shell/Page.tsx";
 import { IconArrowLeft } from "@tabler/icons-react";
@@ -9,6 +9,7 @@ import { useNavigate, useParams } from "react-router";
 import { partWord, personWord, SessionLine, useCall } from "../common.tsx";
 import { newPath } from "../shell/NewSession.tsx";
 import { HostNow, HostSeries } from "../lib/metrics.tsx";
+import { dueOf, filesOf, rollState } from "../lib/roll.ts";
 import { ago, day, hhmm, nSessions } from "../lib/time.ts";
 import { byUrgency, machineOfCall, useFleet } from "../store/fleet.ts";
 import { Fire } from "./archive/Fire.tsx";
@@ -23,6 +24,7 @@ export function Machine() {
   const others = useFleet((f) => Object.values(f.machines).some((x) => x.online && x.name !== name));
   const [fire, setFire] = useState(false);
   const keeper = useCall(keeperState, m?.online ? { to: ".keeper@" + name } : null, { refetch: 15_000 });
+  const catalog = useCall(buildsList, m?.online ? {} : null).data, due = dueOf(catalog, name);
   const events = useCall(ledgerRead, { machine: name, limit: 20 });
   // машина для скриптов: Host на ней нет — его журнал, числа и сессии не спрашиваются и не показываются
   const scripts = m?.kind === "scripts";
@@ -54,7 +56,7 @@ export function Machine() {
               <dt>Keeper</dt><dd>{!m.online ? (m.keeper === false ? "не на связи" : "—") : k ? `сборка ${k.build}` : keeper.error ? "не отвечает" : "…"}</dd>
               {m.online && !scripts && k?.host.pid !== undefined && <><dt>Процесс Host</dt><dd className="mono">pid {k.host.pid}</dd></>}
               {m.online && k?.pid !== undefined && <><dt>Процесс Keeper</dt><dd className="mono">pid {k.pid}</dd></>}
-              {m.online && k?.plan !== undefined && <><dt>План</dt><dd>сборка {k.plan}{!scripts && k.plan !== k.host.build ? " — ещё не исполнен" : ""}</dd></>}
+              {m.online && k && due !== null && <><dt>План</dt><dd>{rollState(m, due, k, filesOf(catalog, due)).word}</dd></>}
               <dt>Система</dt><dd>{k?.os ?? m.os ?? "—"}</dd>
               {m.sdk && <><dt>SDK</dt><dd className="mono">{m.sdk}</dd></>}
             </dl>

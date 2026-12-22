@@ -4,7 +4,8 @@ import { Hash, Spec } from "./session.ts";
 import { HostMetrics } from "./machine.ts";
 import { Note } from "./note.ts";
 import { ProxyRule, RuleScope } from "./rewrite.ts";
-import { Plan, ProgramName, Serial } from "../wire.ts";
+import { type KeeperState, Plan, ProgramName, Serial } from "../wire.ts";
+import type { MachineRow } from "./fleet.ts";
 
 /* ===== Выпуски (builds) ===== */
 
@@ -18,6 +19,37 @@ export type BuildFile = z.infer<typeof BuildFile>;
  *  программ запустить не на чем — частью плана он не называется (посредник сборок до того, как каталог стал класть его в план). */
 export const partOf = (f: Pick<BuildFile, "name" | "needs">): string | undefined =>
   f.name.startsWith("keeper-") ? "keeper" : f.name.endsWith(".tgz") && f.needs ? f.name.slice(0, -".tgz".length) : undefined;
+/** Части назначенной сборки: имя части → отпечаток кода и сборка, где собран её файл. rev — ревизия назначения: её знает только тот, кто назначал. */
+export type Assigned = { rev?: number; [part: string]: Pick<BuildFile, "print" | "build"> | number | undefined };
+/** Части сборки каталога; файл Keeper у каждой системы свой, отпечаток кода у них один. */
+export const buildParts = (files: BuildFile[]): Record<string, Pick<BuildFile, "print" | "build">> =>
+  Object.fromEntries(files.flatMap((f) => { const part = partOf(f); return part ? [[part, { print: f.print, build: f.build }]] : []; }));
+/** Имена частей назначения: всё, что оно называет, кроме ревизии. */
+export const assignedParts = (want: Assigned): string[] => Object.keys(want).filter((name) => name !== "rev");
+/** Чего машине не хватает до назначенной сборки, словами: пусто — встала. Правило одно: его зовут выкладка и страница.
+ *  Встала — служба машины (Keeper) исполнила эту или более позднюю ревизию, отпечатки её частей — те, что в сборке, каждая часть, которую
+ *  она ведёт процессом, готова, а Host вышел на связь со сборкой своей части. Номера сборок не сверяются: часть, чей код не менялся,
+ *  сборка называет прежним файлом с прежним номером. state — ответ keeper.state, null — служба не ответила; row — строка машины в картине. */
+export function behind(state: KeeperState | null, row: Pick<MachineRow, "online" | "build" | "kind"> | undefined, want: Assigned): string {
+  if (!state) return "служба машины не отвечает";
+  const part = (name: string) => state.parts?.find((p) => p.name === name), print = (name: string) => (want[name] as BuildFile | undefined)?.print;
+  const title = (name: string) => (name === "host" ? "Host" : "часть " + name);
+  const keeper = part("keeper");
+  // Keeper прежнего вида частей не называет: машина на переходе — ставит Host и Keeper сборки по мосту прежних полей
+  if (!keeper) return `Keeper машины не читает части (сборка Keeper ${state.build})`;
+  // ревизия одна на флот и растёт с каждым назначением, чужим тоже (закрепили другую машину): исполнена эта или более поздняя
+  if (want.rev !== undefined && !((state.rev ?? -1) >= want.rev)) return `ревизия ${want.rev} не исполнена (названа ${state.rev ?? "никакая"})`;
+  if (keeper.print !== print("keeper")) return "файл Keeper не тот, что в сборке";
+  // машина для скриптов: в её плане один Keeper — остальных частей сборки и Host на связи у неё не ждут
+  if (row?.kind === "scripts") return "";
+  for (const name of assignedParts(want).filter((n) => n !== "keeper")) {
+    const p = part(name);
+    if (p?.print !== print(name)) return `${title(name)} — не та, что в сборке`;
+    if (p!.state !== "ready") return `${title(name)} ${p!.state}`;
+  }
+  const host = part("host");
+  return row?.online && row.build === host?.build ? "" : `Host сборки ${host?.build} не на связи`;
+}
 /** Слово сбоя части в журнале флота: его пишет машина с причиной, по нему зовут админов и кончают ожидание выкладки. */
 export const failWord = (part: string): string => part + ".failed";
 /** Программа поставки под систему: архив tar.gz с одним файлом <имя>[.exe], лежит в хранилище флота по отпечатку содержимого. */
