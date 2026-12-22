@@ -37,7 +37,9 @@ export function deedOf(s: SessionRow, me: string, hands?: Hands): string | undef
   if (phaseOf(s)) return phaseWord(s);
   const done = s.result && s.unread?.includes(me) ? spoken(s.result).trim() : "";
   if (done) return done;
-  return hands?.stuck[0]?.title ?? (hands?.waits.length ? `ждёт ${waitWord(hands.waits[0])}: ${hands.waits[0].title}` : undefined);
+  if (hands?.stuck.length) return hands.stuck[0].title;
+  const mine = hands?.holds[0], on = mine && waitWord(mine);
+  return mine && `${on ? `ждёт ${on}` : "держит"}: ${mine.title}`;
 }
 
 /** Знак вставшей работы: один тикет — открывает его, несколько — доски проекта. */
@@ -47,7 +49,7 @@ export function Stuck({ project, stuck: all = [] }: { project: string; stuck?: W
 }
 
 const COUNT: Array<[Cell, string]> = [["ask", "ждут вас"], ["stuck", "встали"], ["run", "работают"], ["rest", "отдыхают"], ["free", "свободны"]];
-const CELL: Record<Cell, string> = { ask: "ждёт вас", stuck: "работа встала", run: "работает", rest: "отдыхает", new: "закончила", waits: "держит тикет и ждёт", free: "свободна" };
+const CELL: Record<Cell, string> = { ask: "ждёт вас", stuck: "работа встала", run: "работает", rest: "отдыхает", new: "закончила", holds: "держит тикет", free: "свободна" };
 /** Клетка карты. on — один на всю карту. */
 const Dot = memo(({ c, name, cell, here, on }: { c: string; name: string; cell: Cell; here: boolean; on: (c: string) => void }) =>
   <button type="button" tabIndex={-1} data-cell={cell} data-of={c} aria-current={here || undefined} aria-label={`${name} — ${CELL[cell]}`} title={`${name}\n${CELL[cell]}`} onClick={() => on(c)} />);

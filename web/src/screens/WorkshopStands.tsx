@@ -1,7 +1,7 @@
 // «Обзор» мастерской, блок «Стоит»: тикеты, на которых держится работа, — корни цепочек ожидания и те, к кому не притрагивались дольше предела.
 // Корень, счёт ждущих и час остановки считают службы при чтении досок. Доска не живая, а строка сессии — живая: держатель взялся за дело — тикет
-// уже не стоит, хотя доска этого ещё не знает (atWork договора; в пределе ли ожидание ответа или лимита, решила служба).
-import { atWork, type SessionRow, type WsRow } from "@sb/protocol";
+// уже не стоит, хотя доска этого ещё не знает (standsNow договора; в пределе ли ожидание ответа или лимита, решила служба).
+import { type SessionRow, standsNow, type WsRow } from "@sb/protocol";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { day, hhmm } from "../lib/time.ts";
@@ -9,7 +9,7 @@ import { useFleet } from "../store/fleet.ts";
 
 type Sessions = Record<string, SessionRow>;
 /** С какого часа тикет стоит; не стоит — undefined. */
-export const standsSince = (t: WsRow, sessions: Sessions): number | undefined => (t.holder && sessions[t.holder] && atWork(sessions[t.holder]) ? undefined : t.stands);
+export const standsSince = (t: WsRow, sessions: Sessions): number | undefined => standsNow(t, sessions[t.holder ?? ""]);
 
 /** Что стоит в блоке: стоящие и корни, за которыми ждут. Выше — за кем ждут больше, при равенстве — кто стоит дольше. */
 export function standing(tickets: WsRow[], sessions: Sessions): Array<{ t: WsRow; since?: number }> {

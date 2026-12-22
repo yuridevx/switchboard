@@ -61,6 +61,14 @@ export function mockWire(): Transport {
   }
   // ссылки на тикеты названы в содержании заголовком: номер им даёт мок
   for (const t of tickets.values()) if (t.waits) t.links = t.waits = t.waits.map((w) => (w.startsWith("=") ? [...tickets.values()].find((x) => x.title === w.slice(1) && x.id.split("-w")[0] === t.id.split("-w")[0])!.id : w));
+  // как у служб: корень — конец цепочки ожиданий тикетов, за ним — все, чья цепочка кончается на нём либо идёт через него; стоит корень, к которому
+  // не притрагиваются дольше предела: час, если он взят или за ним ждут, иначе сутки
+  const chain = (id: string): string[] => { const on = tickets.get(id)!.waits?.find((w) => tickets.has(w)); return on ? [on, ...chain(on)] : []; };
+  for (const t of tickets.values()) { const up = chain(t.id); if (up.length) t.root = up.at(-1); for (const id of up) { const x = tickets.get(id)!; x.behind = (x.behind ?? 0) + 1; } }
+  for (const t of tickets.values()) {
+    const at = sessions.get(t.holder ?? ""), limit = t.holder || t.behind ? HOUR : DAY;
+    if (!t.waits && !t.term && at?.state !== "busy" && T0 - t.moved > limit && t.board !== "human") t.stands = t.moved + limit;
+  }
 
   /* ===== Разговоры ===== */
   const history = (c: string) => {

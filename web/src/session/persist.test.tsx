@@ -167,8 +167,9 @@ it("лента: названный отдых — строкой «отдых 1 
 // чьё: слово хозяйки доски 22 дек. — отдыхающая не под складкой, но и не «работает»; отдых стоящего тикета не оправдывает («Не встаёт молча»)
 it("в списке «Работы» отдыхающая — свой вид после работающих, со словами отдыха; взятый тикет у неё стоит, как у всех", () => {
   const s = row(RESTS), me = "~me@x.y", ticket = { id: "t", board: "b", title: "t", state: "taken" as const, since: 1, moved: 1, holder: RESTS };
-  const hands = (waits?: string[]) => handsOf([{ name: "b", title: "", about: "", owner: "lead", closed: {}, tickets: [{ ...ticket, ...(waits ? { waits } : {}) }] }], { [RESTS]: s }).get(RESTS);
-  expect([cellOf(s, me), cellOf(s, me, hands(["x#1"])), cellOf(s, me, hands())]).toEqual(["rest", "rest", "stuck"]);
+  // стоит ли тикет, говорят службы
+  const hands = (o: object) => handsOf([{ name: "b", title: "", about: "", owner: "lead", closed: {}, tickets: [{ ...ticket, ...o }] }], { [RESTS]: s }).get(RESTS);
+  expect([cellOf(s, me), cellOf(s, me, hands({ waits: ["x#1"] })), cellOf(s, me, hands({ stands: 1 }))]).toEqual(["rest", "rest", "stuck"]);
   expect(CELLS.indexOf("rest")).toBe(CELLS.indexOf("run") + 1);
   expect(deedOf(s, me)).toBe(`отдыхает до ${till(s.rest!.until)} · держится ли правка`);
   // прерванная сама не продолжит — свободна
