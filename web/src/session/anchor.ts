@@ -32,6 +32,12 @@ export function hold(box: HTMLElement, a: Anchor): void {
   if (Math.abs(moved) >= 1) box.scrollTop += moved;
 }
 
+/** Строка с ключом, по которой место находится заново: сам якорь либо ближайшая к нему ниже, а нет — выше. */
+export function keyed(a: Anchor | null): HTMLElement | null {
+  const from = (step: "nextElementSibling" | "previousElementSibling") => { let el = a?.el ?? null; while (el && !el.hasAttribute("data-row")) el = el[step]; return el as HTMLElement | null; };
+  return from("nextElementSibling") ?? from("previousElementSibling");
+}
+
 /** Лента у низа: до конца меньше 80 px, а в низком окне — меньше его половины. Дочитка у низа (wantsOlder) встаёт на полутора окнах, запас
  *  прокрутки тогда — от половины окна: с порогом больше половины лента в окне ниже 160 px оставалась бы «у низа» и у самого верха,
  *  и прокрутка историю не дочитывала бы. */

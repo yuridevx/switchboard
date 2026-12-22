@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { exportMd, focused } from "../chat/focus.ts";
 import { fold, isLocal, type Local, todoProgress } from "../chat/fold.ts";
 import { agentSteps, editStat } from "../chat/tools.ts";
-import { done, type Ev, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
+import { done, type Ev, got, MY_ADDR, peer, reply, researchTurn, say, seated, siteTurn, text, use } from "../mock/convo.ts";
 import { createMock } from "../mock/fleet.ts";
 import { freeName, nameOf, piecesFor, pushPlace, sortMachines, splitPath } from "../shell/NewSession.tsx";
 import { actionAnswer, answeredAll, formAnswer, formFields, formReady, questionAnswer, questionSaid, questionsOf } from "../chat/answers.ts";
@@ -135,6 +135,20 @@ describe("инструменты и фокус", () => {
     const v = feed(say("Спроси", T), reply([use("q1", "ask_user", "ask", { questions: [{ question: "Ветка?" }] }), use("b1", "run_command", "command", { command: "ls" })], T), done(T, 1000));
     const open = focused(v).filter((r) => r.k === "reply");
     expect(open).toMatchObject([{ parts: [{ k: "tool", id: "q1" }] }]);
+  });
+  // чьё: закреплённая секция «Открытая сессия — карточка, позывной — ссылка» (слово владельца 10 дек.)
+  it("фокус: карточка открытой сессии на виду; вызов, который сессии не открыл, — в свёрнутых шагах", () => {
+    const opens = (id: string, answer: object) => [reply([use(id, "mcp__fleet__session_open", "other", { to: "@server" })], T), got(id, JSON.stringify(answer), T)];
+    const f = focused(feed(say("Открой судью", T), ...opens("s1", { callsign: "judge@server" }), ...opens("s2", { check: { state: "same" } }), reply([text("Открыла.")], T), done(T, 1000)));
+    expect(f.map((r) => r.k)).toEqual(["me", "steps", "reply", "reply", "res"]);
+    expect(f[2]).toMatchObject({ parts: [{ k: "tool", id: "s1" }] });
+  });
+  // чьё: закреплённая секция «„Форк отсюда“ — у сообщения и у ответа» (слово владельца 11 дек.)
+  it("фокус: у итогового ответа то же место копии, что и во всей ленте", () => {
+    const v = feed(say("Почини", T), reply([text("Смотрю."), use("b1", "Bash", "command", { command: "ls" }), text("Готово.")], T), done(T, 1000), say("Ещё", T));
+    const whole = v.rows.find((r) => r.k === "reply")!, final = focused(v).find((r) => r.k === "reply")!;
+    expect(whole).toMatchObject({ end: { upto: expect.any(Number) } });
+    expect((final as typeof whole & { end?: object }).end).toEqual((whole as { end?: object }).end);
   });
   it("HTML узнаётся по языку блока и по началу документа; текст кода достаётся из дерева подсветки", () => {
     expect(showKind("html", "<p>x</p>")).toBe("html");

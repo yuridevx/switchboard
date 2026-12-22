@@ -22,8 +22,8 @@ import { ModelFace, pickModel, useDoc } from "./DocFields.tsx";
 import { EffortBars, effortWord } from "../lib/Effort.tsx";
 import { ModelPicker, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
-import { AddrOpen, docsPath, type FromFeed, leftAt, talkHref } from "./addr.ts";
-import { type Anchor, stuckAfter, hold, mark, wantsOlder } from "./anchor.ts";
+import { AddrOpen, docsPath, type FromFeed, leftAt, placeKey, talkHref } from "./addr.ts";
+import { type Anchor, stuckAfter, hold, keyed, mark, wantsOlder } from "./anchor.ts";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
@@ -338,14 +338,18 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   // адрес документа в ленте открывает «Документы» проекта сессии: документ слева, эта сессия — справа; место ленты запоминается
   const go = useNavigate();
   const project = s.spec.project;
-  const leave = useCallback((link: Element) => {
-    const el = box.current, row = link.closest<HTMLElement>("[data-row]");
-    if (!slot && el && row) leftAt.set(s.callsign, { row: row.dataset.row!, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top });
-  }, [s.callsign, slot]);
+  const place = placeKey(s.callsign, !!slot), anchor = useRef<Anchor | null>(null);
+  const leave = useCallback((link?: Element) => {
+    // форк из меню нажат не в ленте: место — строка у верха окна; лента у конца открывается в конце и так
+    const el = box.current, row = link ? link.closest<HTMLElement>("[data-row]") : stick.current ? null : keyed(anchor.current);
+    if (el && row) leftAt.set(place, { row: row.dataset.row!, off: row.getBoundingClientRect().top - el.getBoundingClientRect().top });
+  }, [place]);
+  const column = !!slot;
   const openAddr = useMemo(() => (project ? (addr: string, link: Element) => {
-    leave(link);
+    // колонка «Документов» при переходе к документу остаётся на экране: места она не теряет
+    if (!column) leave(link);
     go(docsPath(project, addr), { state: { chat: s.callsign } satisfies FromFeed });
-  } : null), [project, s.callsign, leave, go]);
+  } : null), [project, s.callsign, leave, go, column]);
   // ссылка на разговор другой сессии — карточка открытой сессии, позывной в ответе, отправитель входящего: место ленты запоминается так же
   const toTalk = (e: MouseEvent<HTMLElement>) => {
     const link = (e.target as Element).closest<HTMLAnchorElement>(`a[href^="${talkHref("")}"]`);
@@ -362,7 +366,7 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
     const made = r && "callsign" in r ? r.callsign : undefined;
     if (!made) return;
     if (o.text) draft.set(made, o.text);
-    if (o.from) leave(o.from);
+    leave(o.from);
     go(talkHref(made).slice(1));
   };
   const items = useMemo(() => (focus ? focused(talk.view) : talk.view.rows), [focus, talk.view]);
@@ -375,7 +379,6 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   // Лента держит место: у низа — едет за новым; иначе строка у верха окна остаётся, где была, что бы ни выросло над ней.
   // Потом — нужна ли страница раньше (wantsOlder). Зовётся после каждой отрисовки ленты, смены её высоты и прокрутки.
   const rows = useRef<HTMLDivElement>(null);
-  const anchor = useRef<Anchor | null>(null);
   const wants = talk.more && talk.older === "idle" && !talk.loading;
   /** куда лента встала сама, когда держалась у низа: по этому месту её прокрутка отличается от прокрутки человека */
   const put = useRef(-1);
@@ -406,8 +409,8 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
   useEffect(() => {
     const el = box.current;
     if (!el || talk.loading) return;
-    const left = slot ? undefined : leftAt.get(s.callsign);
-    if (left) leftAt.delete(s.callsign);
+    const left = leftAt.get(place);
+    if (left) leftAt.delete(place);
     const card = el.querySelector<HTMLElement>("[data-ask][data-open]");
     const back = left && el.querySelector<HTMLElement>(`[data-row="${CSS.escape(left.row)}"]`);
     const at = card ? { on: card, off: 12 } : back ? { on: back, off: left.off } : null;
