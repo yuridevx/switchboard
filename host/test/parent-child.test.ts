@@ -77,6 +77,47 @@ describe("родитель и дочь", () => {
   });
 });
 
+// чьё: дизайн поручения (docs/designs/errand/contract.md), слово владельца 22 дек.; прежний путь «задача родителя → итог хода» живёт рядом, пока его не сняли
+describe("поручение: ввод с номером тикета", () => {
+  const TICKET = "site-w12";
+  const notice = (kind: "task" | "result", text: string, from: string, to = KID) => st!.request("notice", { to, kind, text, ticket: TICKET }, from);
+
+  it("дали поручение — ввод вида task от поручившей с номером тикета; в записи разговора номер в теге; конец хода итога родителю не шлёт", async () => {
+    await family();
+    await st!.turn(KID, [], "трафик чист");
+    await until(() => got(BOSS).length === 1, "итог прежней задачи у родителя");
+    expect((await notice("task", "проверь правку двери", BOSS)).ok).toBe(true);
+    await until(() => got(KID).length === 2, "поручение у держателя");
+    expect(got(KID)[1]).toBe(`<fleet from="${BOSS}" kind="task" ticket="${TICKET}">\nпроверь правку двери\n</fleet>`);
+    await st!.turn(KID, [], "проверила");
+    await st!.settle(BOSS);
+    // сдаёт поручение возврат тикета, а не конец хода: второго итога нет
+    expect(got(BOSS)).toHaveLength(1);
+    expect(st!.talk().filter((r) => r.kind === "in" && r.session === KID).at(-1)).toMatchObject({ from: BOSS, tag: { kind: "task", ticket: TICKET }, text: "проверь правку двери" });
+  });
+
+  it("поручение вернулось поручившей видом result — её собственную задачу родителя оно не открывает и не меняет, кому она задаёт вопросы", async () => {
+    await family();
+    await st!.turn(KID, [], "трафик чист");
+    await until(() => got(BOSS).length === 1, "итог прежней задачи у родителя");
+    const long = "ответ ".repeat(2_000).trim();
+    expect((await notice("result", long, "helper@server")).ok).toBe(true);
+    await until(() => got(KID).length === 2, "возврат у поручившей");
+    // ответ приходит целиком
+    expect(got(KID)[1]).toBe(`<fleet from="helper@server" kind="result" ticket="${TICKET}">\n${long}\n</fleet>`);
+    void st!.proc(KID).ask("AskUserQuestion", QUESTION, "toolu_q1");
+    await until(() => got(BOSS).some((x) => x.includes('kind="question"')), "вопрос у того, кто дал ей задачу");
+    expect(got(BOSS).filter((x) => x.includes('kind="result"'))).toHaveLength(1);
+  });
+
+  it("адресат остановлен — отказ: поручение останется у того, кто его давал", async () => {
+    await family();
+    expect((await st!.request("session.stop", { to: KID }, PULT)).ok).toBe(true);
+    await until(() => st!.kernel.sessions.get(KID)?.state === "stopped", "остановлена");
+    expect(await notice("task", "проверь", BOSS)).toMatchObject({ ok: false, error: "stopped" });
+  });
+});
+
 // Что дочь сама говорит родителю. Уйдёт вместе с этим, когда разговор родителя с дочерью заменит «поручение».
 describe("родитель и дочь: вопрос и весть родителю", () => {
   // чьё: устав — «AskUserQuestion … получает его тот, кто дал задачу»; первый ответ выигрывает

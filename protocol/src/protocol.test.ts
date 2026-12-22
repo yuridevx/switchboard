@@ -409,7 +409,8 @@ describe("инструменты: одна таблица для страниц�
     expect(Kind.options).toEqual(["task", "message", "result", "question", "news", "wake"]);
     expect(notice.tool).toBeUndefined();
     expect(notice.machineOnly).toBe(true);
-    expect(notice.input.safeParse({ to: "a@b", kind: "task", text: "x" }).success).toBe(false);
+    // задачу даёт только поручение: без номера тикета вида task нет
+    expect([notice.input.safeParse({ to: "a@b", kind: "task", text: "x" }).success, notice.input.safeParse({ to: "a@b", kind: "task", text: "x", ticket: "site-w1" }).success]).toEqual([false, true]);
     expect(contract.request("message")!.input.parse({ to: "a@b", text: "x", kind: "result" })).toEqual({ to: "a@b", text: "x" });
     // картина для модели — короткая строка; полная — по full
     expect(fleetList.input.parse({ full: true })).toEqual({ full: true });
