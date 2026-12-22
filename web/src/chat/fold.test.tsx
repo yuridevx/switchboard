@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { hhmm } from "../lib/time.ts";
 import { done, type Ev, got, peer, type Rec, reply, say, seated, text, use } from "../mock/convo.ts";
 import { Rows } from "../session/Feed.tsx";
+import { focused } from "./focus.ts";
 import { fold, type Local, type Row } from "./fold.ts";
 import { startedInBackground, toolLook, toolState } from "./tools.ts";
 
@@ -177,12 +178,48 @@ describe("отметки разговора", () => {
     const compact = feed(say("Первый", T), { t: "status", compacting: true }, { kind: "mark", what: "compact", text: "Сделано: шапка.", size: 12_000, at: T });
     expect(compact.rows.at(-1)).toMatchObject({ k: "sum", stats: "контекст сжат · → 12 тыс", text: "Сделано: шапка." });
     expect(compact.compacting).toBe(false);
-    expect(feed({ kind: "mark", what: "open", harness: "agy", was: "claude", way: "history", at: T }).rows).toMatchObject([{ k: "sys", text: "Сессия переведена: claude → agy" }]);
+    expect(feed({ kind: "mark", what: "open", harness: "agy", was: "claude", way: "history", at: T }).rows).toMatchObject([{ k: "sys", text: "Claude → Gemini" }]);
     // разговор просто открыт — не событие для человека
     expect(feed({ kind: "mark", what: "open", harness: "claude", way: "own", at: T }).rows).toEqual([]);
     // чьё: дизайн «Gemini во флоте: один разговор, любые харнесы» — разговор копии начинается отметкой «из разговора T до записи N»:
     // она — строка ленты, а место в исходном разговоре записей копии не скрывает
     expect(feed({ kind: "mark", what: "open", harness: "claude", way: "memory", from: "t-1", upto: 40, at: T }, say("Дальше", T)).rows).toMatchObject([{ k: "sys", text: "Копия разговора" }, { k: "me", text: "Дальше" }]);
+  });
+});
+
+describe("смена модели на другой харнес", () => {
+  // чьё: слово владельца 22 дек. — «надо сжимать и передавать суть разговора»; договор смены: ход gist — одна строка с раскрытием
+  const ask: Ev = { ...peer("@laptop", "Напиши суть", T), tag: { kind: "gist" } };
+  const open = (more: object = {}): Ev => ({ kind: "mark", what: "open", way: "history", was: "claude", harness: "agy", at: T, ...more });
+  const talk = [say("Почини шапку", T), reply([text("Готово")], T), done(T, 1000)];
+
+  it("ход сути — одна строка с её текстом; откуда и куда, говорит отметка смены", () => {
+    const v = feed(...talk, ask, reply([text("Шапка готова, ")], T), reply([text("остался подвал.")], T), done(T, 900), open());
+    expect(kinds(v.rows)).toEqual(["me", "reply", "res", "sum"]);
+    expect(v.rows.at(-1)).toMatchObject({ stats: "Claude → Gemini · суть разговора", text: "Шапка готова, остался подвал." });
+    expect(v.open).toBe(false);
+  });
+
+  it("пока суть пишется, в ленте её нет, а сессия занята; смена не состоялась — суть без направления, и следующая смена её не берёт", () => {
+    const going = feed(...talk, ask, { t: "delta", part: "text", text: "Шап" });
+    expect([kinds(going.rows), going.open]).toEqual([["me", "reply", "res"], true]);
+    const off = [...talk, ask, reply([text("Шапка готова.")], T), done(T, 900)];
+    expect(feed(...off).rows.at(-1)).toMatchObject({ k: "sum", stats: "суть разговора" });
+    const later = feed(...off, say("Дальше", T), open({ carried: { records: 412, of: 2740 } })).rows;
+    expect(later.filter((r) => r.k === "sum")).toMatchObject([{ stats: "суть разговора" }]);
+    expect(later.at(-1)).toMatchObject({ k: "sys", text: "Claude → Gemini · перенесено 412 из 2\u00a0740 записей" });
+  });
+
+  it("ход сути прерван или ничего не сказал — строки сути нет, отметка говорит, сколько перенесено", () => {
+    const cut = feed(...talk, ask, reply([text("Полов")], T), { kind: "end", stop: "interrupted", at: T }, open({ carried: { records: 40, of: 214 } }));
+    expect(kinds(cut.rows)).toEqual(["me", "reply", "res", "sys"]);
+    const mute = feed(...talk, ask, reply([text(" ")], T), done(T, 900), open({ carried: { records: 4, of: 4 } }));
+    expect(mute.rows.slice(3)).toMatchObject([{ k: "sys", text: "Claude → Gemini · разговор перенесён целиком" }]);
+  });
+
+  it("в фокусе строка сути стоит после итога хода, а не над ним", () => {
+    const v = feed(...talk, ask, reply([text("Шапка готова.")], T), done(T, 900), open());
+    expect(focused(v).map((r) => r.k)).toEqual(["me", "reply", "res", "sum"]);
   });
 });
 

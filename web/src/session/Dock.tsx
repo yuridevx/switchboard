@@ -1,11 +1,13 @@
 // Над вводом: вопросы сбоку и то, что идёт сейчас, — субагенты и фоновые задачи с шагами, выводом и остановкой.
-import { IconChevronDown, IconChevronRight, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
+import { inTurn, isUp, sessionUpdate, type SessionRow } from "@sb/protocol";
+import { IconArrowsLeftRight, IconChevronDown, IconChevronRight, IconRobot, IconTerminal2, IconX } from "@tabler/icons-react";
 import { useState } from "react";
-import { sayError } from "../api.ts";
-import { useNow, useSessionCall, useShown } from "../common.tsx";
+import { act, actSession, sayError } from "../api.ts";
+import { unableProps, useNow, useSessionCall, useShown } from "../common.tsx";
 import type { Task, Tool, View } from "../chat/fold.ts";
 import { agentSteps, isAgent } from "../chat/tools.ts";
 import { useLocal } from "../lib/local.ts";
+import { useModelWord } from "../lib/ModelPicker.tsx";
 import { duration } from "../lib/time.ts";
 import { agentKind, AgentWho, EnvAct, nSteps, Rows, useFeedEnv } from "./Feed.tsx";
 import { Md } from "./Md.tsx";
@@ -82,6 +84,30 @@ export function Running({ callsign, view }: { callsign: string; view: View }) {
         {!open && <span className="trunc muted">{runs.map(descOf).filter(Boolean).join(" · ")}</span>}
       </button>
       {open && runs.map((r) => <RunRow key={r.id} callsign={callsign} run={r} view={view} now={now} />)}
+    </div>
+  );
+}
+
+const WAITS: Partial<Record<SessionRow["state"], string>> = { busy: "после хода", waiting: "после вашего ответа", idle: "после фоновых работ" };
+/** Смена модели, которая ждёт тишины: на что меняем и чего ждём. «сейчас» снимает фоновые работы и ход, «отменить» выбирает нынешнюю модель. */
+export function Switching({ s, view }: { s: SessionRow; view: View }) {
+  const word = useModelWord();
+  if (!s.next || !isUp(s.state)) return null;
+  const { callsign: to, spec, state } = s, works = runningOf(view).filter((r) => r.task);
+  const now = async () => {
+    await Promise.all(works.map((r) => actSession(to, "taskStop", [r.id])));
+    // хода нет — прерывать нечего: прерванной оказалась бы суть, которую прежняя модель начнёт сразу за последней работой
+    if (inTurn(state)) await actSession(to, "interrupt");
+  };
+  return (
+    <div className="runs" role="group" aria-label="Ждёт смены модели">
+      <div className="run-row">
+        <IconArrowsLeftRight size={14} />
+        <span className="trunc">{word(s.next.model)}</span>
+        <span className="muted run-n switch-why">{WAITS[state]}</span>
+        <button type="button" className="linkbtn" {...(works.length ? unableProps(s, "taskStop") : {})} onClick={() => void now()}>сейчас</button>
+        <button type="button" className="linkbtn" onClick={() => void act(sessionUpdate, { to, patch: { key: spec.key, model: spec.model } })}>отменить</button>
+      </div>
     </div>
   );
 }

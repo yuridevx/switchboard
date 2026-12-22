@@ -458,7 +458,7 @@ const RowView = memo(function RowView({ r, view }: { r: Item; view: View }) {
     case "res":
       return <div className="turn-end">{r.bits.join(" · ")}</div>;
     case "sum":
-      return <Fold icon={IconArchive} title={r.stats}><Md text={r.text} /></Fold>;
+      return <Fold icon={ICONS[r.icon ?? "archive"]} title={r.stats}><Md text={r.text} /></Fold>;
   }
 });
 

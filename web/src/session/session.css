@@ -198,6 +198,7 @@ a.pcard-from:hover, a.pcard-from:focus-visible { color: var(--mantine-color-text
 .ctxring.bad .arc { stroke: var(--st-failed); }
 
 /* «Идут сейчас» сворачивается до одной строки */
+.switch-why { margin-right: auto; }
 .runs-head { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 28px; border: 0; background: none; padding: 2px 10px; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; text-align: left; }
 .runs-head:hover { color: var(--mantine-color-text); }
 .runs-head svg, .runs-head > span:first-of-type { flex: none; }
