@@ -163,7 +163,7 @@ describe("журнал машины → история флота", () => {
     stands.push(st);
     const ch = history();
     st.services.handlers["log.write"] = ch.take;
-    // файл прошлого дня: пройденный целиком, он был бы убран
+    // файл давнего дня: пройденный целиком, он был бы убран
     const file = "talk-2000-01-01.jsonl";
     const long = JSON.stringify({ kind: "tool", talk: "t1", seq: 1, out: "x".repeat(1500), pics: [{ name: "a.png", hash: "0".repeat(64), size: 1 }] });
     const after = JSON.stringify({ kind: "end", talk: "t1", seq: 2, stop: "done" });
