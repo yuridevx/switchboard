@@ -38,6 +38,9 @@ const trail = (s: Stand) =>
     .map((n) => JSON.parse(String(n.init!.body)) as { msg: string; kind: string; session: string; machine: string; text: string; data: string })
     .map((l): Record<string, unknown> => ({ kind: l.kind, session: l.session, machine: l.machine, text: l.text, ...(JSON.parse(l.data) as Record<string, unknown>) }));
 
+/** Вопрос человеку: до какого часа открыт и что сессия делает без ответа. */
+const TERM = { in: "1d", or: "выкладываю в пятницу" };
+
 describe("мастерская: доски и тикет", () => {
   it("из двух одновременных «взять» проходит одно: второму — отказ словом с именем держателя; держатель записан номером сессии", async () => {
     const { s } = await shop();
@@ -156,13 +159,13 @@ describe("мастерская: доски и тикет", () => {
     const a = await post(s, "Первый", { machine: "сырьё" }), b = await post(s, "Второй");
     expect(refused(await act(s, "coder-2@laptop", { do: "urgent", ticket: b }))).toBe("ok");
     expect(refused(await act(s, "coder-2@laptop", { do: "add", ticket: a, machine: "ещё сырьё", links: ["site-2"] }))).toBe("ok");
-    expect(await act(s, "coder@laptop", { do: "move", ticket: a, board: "human" })).toMatchObject({ ok: true, result: { board: "human" } });
+    expect(await act(s, "coder@laptop", { do: "move", ticket: a, board: "human", ...TERM })).toMatchObject({ ok: true, result: { board: "human" } });
     expect(refused(await act(s, "coder@laptop", { do: "move", ticket: a, board: "nowhere" }))).toBe("no_board");
     const all = await boards(s);
     expect(all.map((x) => [x.name, x.owner, x.tickets.map((t) => t.id)])).toEqual([["problems", "move-owner", [b]], ["human", "human", [a]]]);
     expect(all[0]!.tickets[0]).toMatchObject({ title: "Второй", state: "free", urgent: true });
     expect(JSON.stringify(all)).not.toContain("сырьё");
-    expect(await ticket(s, a)).toMatchObject({ machine: "сырьё\nещё сырьё", links: ["site-2"], lines: [{ text: "перенёс: Проблемы → Ждёт вас", sys: true }] });
+    expect(await ticket(s, a)).toMatchObject({ machine: "сырьё\nещё сырьё", links: ["site-2"], lines: [{ text: "перенёс: Проблемы → Ждёт вас", sys: true }, { text: expect.stringMatching(/^срок .* UTC: выкладываю в пятницу$/), sys: true }] });
   });
 
   it("определение с ролью, чья доска не названа, не принято: отказ с путём к месту, действует прежнее; доску с открытыми тикетами убрать нельзя", async () => {
@@ -212,7 +215,7 @@ describe("мастерская: доски и тикет", () => {
     const like = (await as(s, "coder-2@laptop", "board.do", { do: "post", board: "problems", title: "Бот застрял у двери арены" })).result as Posted;
     expect(like.similar?.map((t) => [t.id, t.title, t.state])).toEqual([[door, "Бот стоит у двери арены", "free"]]);
     // слова заголовка открытого тикета стоят в сути нового — тоже похожий; запись прошла, постящий решает сам
-    const gist = (await as(s, "coder-2@laptop", "board.do", { do: "post", board: "human", title: "Зависание на входе", gist: "Бот стоит у двери арены, вход закрыт." })).result as Posted;
+    const gist = (await as(s, "coder-2@laptop", "board.do", { do: "post", board: "human", ...TERM, title: "Зависание на входе", gist: "Бот стоит у двери арены, вход закрыт." })).result as Posted;
     expect(gist.similar?.map((t) => t.id)).toContain(door);
     const other = (await as(s, "coder-2@laptop", "board.do", { do: "post", board: "problems", title: "Выстрелы уходят в стену" })).result as Posted;
     expect(other.similar).toBeUndefined();
@@ -367,8 +370,10 @@ describe("мастерская: доски и тикет", () => {
       const s = await called();
       const id = await post(s, "Падает сборка");
       expect(notes(s)).toEqual([]);
-      expect(refused(await act(s, "coder@laptop", { do: "move", ticket: id, board: "human" }))).toBe("ok");
-      expect(notes(s)).toEqual([[YURI, `Падает сборка\n\n${id}`], [ANYA, `Падает сборка\n\n${id}`]]);
+      expect(refused(await act(s, "coder@laptop", { do: "move", ticket: id, board: "human", ...TERM }))).toBe("ok");
+      // зов о вопросе несёт час и то, что сессия делает без ответа
+      const text = expect.stringMatching(new RegExp(`^Падает сборка\\n\\nОтвета нет до \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d UTC — выкладываю в пятницу — ${id}$`));
+      expect(notes(s)).toEqual([[YURI, text], [ANYA, text]]);
     });
 
     it("человек из call сам кладёт тикет на доску человека — ему не шлют, второму — одно", async () => {
@@ -386,7 +391,7 @@ describe("мастерская: доски и тикет", () => {
     it("человек из call покинул проект после применения — его не зовут, остальных зовут", async () => {
       const s = await called();
       s.state.projects = s.state.projects.map((p) => ({ ...p, members: ["~yuri@example.com"] }));
-      expect(refused(await act(s, "coder@laptop", { do: "post", board: "human", title: "Какой срок у выкладки?" }))).toBe("ok");
+      expect(refused(await act(s, "coder@laptop", { do: "post", board: "human", title: "Какой срок у выкладки?", ...TERM }))).toBe("ok");
       expect(notes(s).map(([chat]) => chat)).toEqual([YURI]);
     });
 
@@ -408,11 +413,11 @@ describe("мастерская: доски и тикет", () => {
       expect([notes(s), s.pages()]).toEqual([[], [{ type: "changed", from: ".workshop" }]]);
     });
 
-    it("определение без call: тикет на доске человека никого не зовёт", async () => {
-      // устройства у людей есть: звать было бы куда
+    // чьё: договор «Работа не встаёт молча» — call не назван: человек проекта — все его участники
+    it("определение без call: о тикете на доске человека зовут всех участников проекта", async () => {
       const s = await called({});
-      expect(refused(await act(s, "coder@laptop", { do: "post", board: "human", title: "Вопрос" }))).toBe("ok");
-      expect(notes(s)).toEqual([]);
+      expect(refused(await act(s, "coder@laptop", { do: "post", board: "human", title: "Вопрос", ...TERM }))).toBe("ok");
+      expect(notes(s).map(([chat]) => chat)).toEqual([YURI, ANYA]);
     });
   });
 

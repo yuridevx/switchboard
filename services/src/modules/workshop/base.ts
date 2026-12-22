@@ -2,7 +2,7 @@
 // стопка тикета, строка истории флота, «держатель ушёл». Стрелка одна: основа ← побудка ← доски.
 // Схему существующих таблиц (def, tickets, lines, facts, came, seen, pending) не меняем: CREATE TABLE IF NOT EXISTS живую таблицу не правит, кодовых
 // миграций нет — новая колонка положила бы доски проекта с прежними записями. Новое состояние — новой таблицей.
-import { CALL_MS, errFields, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, Serial, type SessionRow, within, WORKSHOP, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
+import { CALL_MS, errFields, HUMAN, kindOf, linkOf, machineOf, type Model, newId, Refusal, roleOf, Serial, type SessionRow, within, WORKSHOP, WorkshopDef, type WsOutcome, type WsState, type WsTerm } from "@sb/protocol";
 import { changed, type Env, type Outside } from "../../env.ts";
 import { type Db, type Op, records } from "../../records.ts";
 import { line as historyLine } from "../analytics/contract.ts";
@@ -212,22 +212,33 @@ export const history = (p: Place, l: { msg: string; kind: string; who: string; t
 /** Строка о взятии тикета — условием запроса: по ней сводка отличает строки нынешней свободы тикета от прежних. */
 export const tookLine = (sys: string) => `${sys} IN (${LINE.took}, ${LINE.tookWhy})`;
 
+/** Свободный тикет доски человека, о котором спросила сессия: со сроком — вопрос (дело идёт по рекомендации, человек может возразить до часа),
+ *  без срока — проверка, которую он сам попросил показать. Тикет службы и взятый — не вопрос: дело человека и дело держателя. */
+export const asking = (def: WorkshopDef, t: Pick<Stored, "board" | "state" | "by">, term: boolean): "question" | "check" | null =>
+  def.boards[t.board]?.owner !== HUMAN || t.state !== "free" ? null : term ? "question" : kindOf(t.by) === "session" ? "check" : null;
+/** Открытые тикеты, которые держат тех, кто на них ссылается: номер → ссылки. Доска человека не держит никого, кроме взятого держателем
+ *  и проверки, которую человек просил показать. */
+export async function holding(d: Db, project: string, def: WorkshopDef): Promise<Map<string, string[]>> {
+  const open = await d.all<Pick<Stored, "n" | "board" | "state" | "by" | "links"> & { term: number }>("SELECT t.n, t.board, t.state, t.by, t.links, x.n IS NOT NULL AS term FROM tickets t LEFT JOIN terms x ON x.n = t.n WHERE t.state <> 'closed'");
+  return new Map(open.filter((t) => t.state === "taken" || def.boards[t.board]?.owner !== HUMAN || asking(def, t, !!t.term) === "check").map((t) => [idOf(project, t.n), JSON.parse(t.links) as string[]]));
+}
+
 /** Ожидания тикета: открытые ссылки и срок. */
 export type Waits = { waits: string[]; term?: WsTerm };
-/** Чего ждёт каждый из тикетов — то, у чего есть кончающий: запрос на слияние без исхода, открытый тикет, проверка с расписанием, пока она
+/** Чего ждёт каждый из тикетов — то, у чего есть кончающий: запрос на слияние без исхода, открытый тикет (вопрос человеку никого не держит), проверка с расписанием, пока она
  *  не спрошена или отвечает «рано», и срок. Число книги и проверка без расписания — условие готовности: закрывают, но не держат. Правило
  *  одно доске, панели, такту и «сделано». */
 export async function waiting(d: Db, project: string, def: WorkshopDef, held: { n: number; links: string }[]): Promise<Map<number, Waits>> {
   if (!held.length) return new Map();
   const ns = JSON.stringify(held.map((t) => t.n)), mine = "WHERE n IN (SELECT value FROM json_each(?))";
-  const [facts, open, terms, answers] = await d.batch([
-    [`SELECT n, link FROM facts ${mine}`, ns], ["SELECT n FROM tickets WHERE state <> 'closed'"], [`SELECT n, at, text FROM terms ${mine}`, ns], [`SELECT n, name, word, text FROM answers ${mine}`, ns],
+  const [facts, terms, answers] = await d.batch([
+    [`SELECT n, link FROM facts ${mine}`, ns], [`SELECT n, at, text FROM terms ${mine}`, ns], [`SELECT n, name, word, text FROM answers ${mine}`, ns],
   ]);
   const lastOf = new Map((answers as { n: number; name: string; word: string; text: string }[]).map((a) => [`${a.n} ${a.name}`, a]));
   const termOf = new Map((terms as { n: number; at: number; text: string }[]).map((x) => [x.n, { at: x.at, or: x.text }]));
   const decided = new Set((facts as { n: number; link: string }[]).map((f) => `${f.n} ${f.link}`));
   // открытый тикет из ссылок — ожидание, кто бы на кого ни ссылался: кольцо ожиданий не пускает запись ссылки (ring)
-  const alive = new Set((open as { n: number }[]).map((t) => idOf(project, t.n)));
+  const alive = held.some((t) => t.links !== "[]") ? await holding(d, project, def) : new Map<string, string[]>();
   return new Map(held.map((t) => {
     const term = termOf.get(t.n), waits = (JSON.parse(t.links) as string[]).flatMap((l) => {
       const { kind, name } = linkOf(l), a = kind === "check" ? lastOf.get(`${t.n} ${name}`) : undefined;
