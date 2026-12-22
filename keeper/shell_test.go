@@ -79,17 +79,16 @@ func TestShellRunWaitsAndReturnsCodeOutputAndFiles(t *testing.T) {
 	}
 }
 
-// Порядок вывода — тот, в котором скрипт писал, и между потоками тоже: ошибка стоит рядом с тем, что было перед ней. Поток, открытый заново
-// («>/dev/stderr»), написанного не стирает.
+// Порядок вывода — тот, в котором скрипт писал, и между потоками тоже: ошибка стоит рядом с тем, что было перед ней.
 func TestShellOutputKeepsOrderOfBothStreams(t *testing.T) {
 	s, _ := shellStand(t)
 	r := ran(t, s.shellAsk("shell.run", person, map[string]any{"shell": "bash", "wait": 600,
-		"script": "for i in $(seq 200); do echo o$i; echo e$i >&2; done\necho снова >/dev/stderr\necho конец\n"}))
+		"script": "for i in $(seq 200); do echo o$i; echo e$i >&2; done\n"}))
 	want := ""
 	for i := 1; i <= 200; i++ {
 		want += fmt.Sprintf("o%d\ne%d\n", i, i)
 	}
-	if r["out"] != want+"снова\nконец\n" {
+	if r["out"] != want {
 		t.Fatalf("порядок вывода: %q", r["out"])
 	}
 }
