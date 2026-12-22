@@ -48,9 +48,9 @@ for (const [w, h, touch] of [[1280, 800, false], [390, 844, true]]) {
     await step("раскрыть суть", () => press(gist), () => page.getByText("новых зависимостей не добавлять").waitFor());
     await gist.scrollIntoViewIfNeeded().catch(() => {});
     await shot("gist");
-    // имя модели режется последним: пока виден провайдер, оно стоит целиком
-    const [cut, on] = await model.evaluate((b) => { const w = b.querySelector(".mp-word"); return [w.scrollWidth - w.clientWidth, b.querySelector(".mp-on")?.clientWidth ?? 0]; });
-    if (cut > 1 && on > 0) problems.push(`${tag}: имя модели обрезано на ${cut}, а провайдер ещё виден`);
+    // под полем ввода видно, какую модель выбрали: имя стоит целиком
+    const cut = await model.locator(".mp-word").evaluate((e) => e.scrollWidth - e.clientWidth);
+    if (cut > 0) problems.push(`${tag}: имя выбранной модели обрезано на ${cut}`);
     if (await page.locator(".after-turn").count()) problems.push(`${tag}: после смены что-то ещё ждёт нового процесса`);
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (wide > 0) problems.push(`${tag}: страница шире экрана на ${wide}`);
