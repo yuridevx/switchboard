@@ -156,6 +156,13 @@ export const SessionRow = z.object({
   unable: z.record(z.string(), z.string()).optional(),
 });
 export type SessionRow = z.infer<typeof SessionRow>;
+/** Что ждёт нового процесса (later строки сессии) — словами человека: правки документа и то, что принесла сборка. */
+const LATER_WORD: Record<string, string> = {
+  build: "новая сборка", sdk: "новая версия движка", harness: "другой харнес", key: "провайдер", model: "модель", effort: "усилие", mode: "режим", fast: "быстрый режим", thinking: "размышление", style: "стиль ответа",
+  cwd: "папка", project: "проект", pieces: "кусочки", tags: "теги", memory: "память",
+};
+/** Список одной строкой; просьба о перезапуске (restart) — не то, что встанет, а само ожидание: в него не входит. Ждать нечего — пусто. */
+export const laterWord = (later: string[] = []): string => later.filter((k) => k !== "restart").map((k) => LATER_WORD[k] ?? k).join(", ");
 /** Сессия ждёт ответа именно этого человека (~почта): вопрос адресован ему. Вопрос родителю или другому человеку его не ждёт, хотя ответить
  *  может любой зритель. */
 export const asks = (s: Pick<SessionRow, "ask">, person: string): boolean => !!s.ask?.to && !!person && personOf(s.ask.to) === person;
