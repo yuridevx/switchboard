@@ -4,7 +4,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { open, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { filesPut, lineKind, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, Refusal, type HostMetrics, type LogLine, type TalkRecord, within } from "@sb/protocol";
+import { filesPut, lineKind, TALK_BLOBS, TALK_FILE, logWrite, MAX_FRAME, obsMetrics, proxyFetch, Refusal, type HostMetrics, type InputOf, type LogLine, type TalkRecord, within } from "@sb/protocol";
 import type { Window } from "../../core/meter.ts";
 import type { Ctx, HostApi, Module } from "../../core/contract.ts";
 import { clientPath, tildePath } from "../../core/paths.ts";
@@ -54,6 +54,8 @@ async function journal(dir: string, q: JournalQuery, signal: AbortSignal): Promi
   return { lines: found.slice(0, limit), cut: found.length > limit };
 }
 
+/** Адрес службы ключей — отправителя просьбы сходить к провайдеру. */
+const KEYS = ".keys";
 /** Как часто Host отдаёт свои числа службе наблюдения. */
 export const METRICS_MS = 60_000;
 /** Как часто машина смотрит, не дописан ли журнал: отставание истории флота от файла. Пока есть что слать, пачки идут подряд. */
@@ -271,7 +273,7 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
           const dirs = readdirSync(full, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort();
           // недавние — папки сессий этой машины
           const recent = [...new Set(host.sessions().map((s) => tildePath(s.info.cwd, home)))];
-          return { path, dirs, recent, git: existsSync(join(full, ".git")) };
+          return { path, dirs, recent };
         } catch (e) {
           const { code } = e as NodeJS.ErrnoException;
           if (!code || !WORDS[code]) throw e;
@@ -280,6 +282,11 @@ export function make({ home = homedir(), metricsMs = METRICS_MS, shipMs = SHIP_M
       },
       "machine.journal": (q: JournalQuery, ctx: Ctx) => journal(host.journalDir, q, ctx.signal),
       "machine.metrics": () => numbers(last),
+      // просьба службы ключей посреднику: через Host он и доступен. Другим не исполняется — запрос носит вход аккаунта
+      "proxy.fetch"(i: InputOf<typeof proxyFetch>, ctx: Ctx) {
+        if (ctx.from !== KEYS) throw new Refusal("forbidden", "к провайдеру через прокси аккаунта ходит только служба ключей");
+        return host.call(proxyFetch, i);
+      },
     },
     on: {
       // конец хода — досылка сразу: читатель истории и перевод на другой харнес не ждут такта отправки

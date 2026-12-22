@@ -115,14 +115,16 @@ export function pins(root, agy = { version: ANTIGRAVITY.version, ...AGY }) {
 
 /** Папка кэша сборщика. */
 export const cacheDir = () => process.env.SB2_PROGRAMS ?? path.join(os.homedir(), ".cache", "switchboard", "programs");
-const sha256File = async (file) => {
+/** Отпечаток файла — потоком: программа весит сотни мегабайт. */
+export const sha256File = async (file) => {
   const h = crypto.createHash("sha256");
   await pipeline(fs.createReadStream(file), h);
   return h.digest("hex");
 };
-const systemTar = () => (process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe") : "tar");
+/** tar этой системы: на Windows — её собственный, а не тот, что первым в PATH. */
+export const TAR = process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:/Windows", "System32", "tar.exe") : "tar";
 /** Архив tar.gz — в папку dir: целиком либо названные файлы. */
-export const unpack = (file, dir, names = []) => new Promise((done, fail) => execFile(systemTar(), ["-xzf", file, "-C", dir, ...names], { timeout: UNPACK_MS }, (e) => (e ? fail(new Error(`распаковка: ${e.message}`)) : done())));
+export const unpack = (file, dir, names = []) => new Promise((done, fail) => execFile(TAR, ["-xzf", file, "-C", dir, ...names], { timeout: UNPACK_MS }, (e) => (e ? fail(new Error(`распаковка: ${e.message}`)) : done())));
 
 /** Архив одного вида: tar.gz с файлами [файл, имя] — программа и то, что она ищет рядом с собой; права 0755, время 0. */
 async function pack(entries, out) {
@@ -151,39 +153,36 @@ async function* entry(file, name) {
   yield Buffer.alloc((512 - (size % 512)) % 512);
 }
 
-/** Файл программы без издателя: go build пакета под систему — без путей сборщика и меток репозитория, версия вшита в файл. */
+/** Файл программы без издателя: go build пакета под систему — без путей сборщика и меток репозитория, версия вшита в файл. Ответ — file. */
 async function goBuild(pin, file) {
   const { os: GOOS, arch: GOARCH } = PLATFORMS[pin.platform];
   const args = ["build", "-trimpath", "-buildvcs=false", "-ldflags", `-s -w -X switchboard/keeper/hold.Version=${pin.version}`, "-o", file, pin.go.pkg];
   await new Promise((done, fail) => execFile("go", args, { cwd: pin.go.dir, env: { ...process.env, GOOS, GOARCH, CGO_ENABLED: "0" }, timeout: GO_MS }, (e, _out, err) => (e ? fail(new Error(`${pin.name} ${pin.version} ${pin.platform}: сборка: ${err || e.message}`)) : done())));
+  return file;
 }
 
-/** Готовый архив программы в кэше сборщика: { file, sha256, size }. Лежит — издателя не спрашивают. Нет — выпуск качается потоком,
- *  сверяется отпечатком издателя, нужный файл перекладывается в один вид; программа без издателя собирается.
- *  Не скачался, не сошёлся, не распаковался, не собрался — ошибка, в кэше ничего. */
+/** Выпуск издателя: качается потоком и сверяется отпечатком. Ответ — файл программы: сам выпуск или member из его архива. */
+async function release(pin, tmp) {
+  const got = path.join(tmp, "release");
+  const res = await fetch(pin.url, { signal: AbortSignal.timeout(FETCH_MS) });
+  if (!res.ok || !res.body) throw new Error(`${pin.name} ${pin.version} ${pin.platform}: издатель ответил ${res.status}`);
+  const hash = crypto.createHash(pin.hash.alg);
+  await pipeline(Readable.fromWeb(res.body), async function* (chunks) { for await (const c of chunks) { hash.update(c); yield c; } }, fs.createWriteStream(got));
+  if (hash.digest("hex") !== pin.hash.hex) throw new Error(`${pin.name} ${pin.version} ${pin.platform}: отпечаток скачанного не совпал с закреплённым`);
+  if (!pin.member) return got;
+  await unpack(got, tmp, [pin.member, ...(pin.beside ?? [])]).catch((e) => { throw new Error(`${pin.name} ${pin.version} ${pin.platform}: ${e.message}`); });
+  return path.join(tmp, pin.member);
+}
+
+/** Готовый архив программы в кэше сборщика: { file, sha256, size }. Лежит — издателя не спрашивают. Нет — выпуск издателя или своя сборка
+ *  перекладывается в один вид. Не скачался, не сошёлся, не распаковался, не собрался — ошибка, в кэше ничего. */
 export async function packed(pin, dir = cacheDir()) {
   const out = path.join(dir, `${pin.name}-${pin.version}-${pin.platform}.tgz`);
   if (!fs.existsSync(out)) {
     fs.mkdirSync(dir, { recursive: true });
     const tmp = fs.mkdtempSync(path.join(dir, "get-"));
     try {
-      if (pin.go) {
-        await goBuild(pin, path.join(tmp, "built"));
-        await pack([[path.join(tmp, "built"), exe(pin.name, pin.platform)]], path.join(tmp, "packed"));
-        fs.renameSync(path.join(tmp, "packed"), out);
-        return { file: out, sha256: await sha256File(out), size: fs.statSync(out).size };
-      }
-      const got = path.join(tmp, "release");
-      const res = await fetch(pin.url, { signal: AbortSignal.timeout(FETCH_MS) });
-      if (!res.ok || !res.body) throw new Error(`${pin.name} ${pin.version} ${pin.platform}: издатель ответил ${res.status}`);
-      const hash = crypto.createHash(pin.hash.alg);
-      await pipeline(Readable.fromWeb(res.body), async function* (chunks) { for await (const c of chunks) { hash.update(c); yield c; } }, fs.createWriteStream(got));
-      if (hash.digest("hex") !== pin.hash.hex) throw new Error(`${pin.name} ${pin.version} ${pin.platform}: отпечаток скачанного не совпал с закреплённым`);
-      let file = got;
-      if (pin.member) {
-        await unpack(got, tmp, [pin.member, ...(pin.beside ?? [])]).catch((e) => { throw new Error(`${pin.name} ${pin.version} ${pin.platform}: ${e.message}`); });
-        file = path.join(tmp, pin.member);
-      }
+      const file = pin.go ? await goBuild(pin, path.join(tmp, "built")) : await release(pin, tmp);
       await pack([[file, exe(pin.name, pin.platform)], ...(pin.beside ?? []).map((m) => [path.join(tmp, m), path.basename(m)])], path.join(tmp, "packed"));
       fs.renameSync(path.join(tmp, "packed"), out);
     } finally {

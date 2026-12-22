@@ -4,13 +4,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AGY_HOOK, PROXY_DOOR, ProxyDoor, RUN_MS, type InputOf, type Logger, type Timer, type proxyChanged, type proxyRun, type proxySecret, type proxySessions } from "@sb/protocol";
+import { AGY_HOOK, FETCH_MS, PROXY_DOOR, proxyWord, ProxyDoor, Refusal, RUN_MS, within, type InputOf, type Logger, type OutputOf, type Timer, type proxyChanged, type proxyFetch, type proxyRun, type proxySecret, type proxySessions } from "@sb/protocol";
 import { answers } from "./answer.ts";
 import { carry } from "./carry.ts";
 import { channel, type Channel } from "./channel.ts";
 import { door, type Known } from "./door.ts";
 import { writeOwned } from "./files.ts";
-import { fleet } from "./fleet.ts";
+import { fleet, say } from "./fleet.ts";
 import { keys } from "./keys.ts";
 import { ladder } from "./ladder.ts";
 import { probes } from "./probe.ts";
@@ -18,6 +18,7 @@ import { rules } from "./rules.ts";
 import { seats } from "./seats.ts";
 import { readRoot, secrets } from "./secret.ts";
 import { tools } from "./tools.ts";
+import { once } from "./upstream.ts";
 
 /** Предел остановки: столько начатые вызовы дорабатывают. */
 export const STOP_MS = 5_000;
@@ -38,6 +39,16 @@ export async function start(o: Options): Promise<Proxy> {
   const ask = fleet(o);
   const values = keys({ fleet: ask, now, log: o.log });
   const rewrite = rules({ fleet: ask, log: o.log });
+  /** идущие просьбы службы ключей: остановка их доводит — ответ сервера входа нельзя потерять, долгий токен ChatGPT одноразовый */
+  const fetching = new Set<Promise<unknown>>();
+  /** Запрос к провайдеру за службу ключей. Значений ключей здесь не спрашивают: служба сама ждёт этого ответа, чтобы их отдать. */
+  async function fetched({ url, method, headers, body, proxy }: InputOf<typeof proxyFetch>): Promise<OutputOf<typeof proxyFetch>> {
+    const to = new URL(url), via = `через прокси ${proxyWord(proxy)}`;
+    // без защиты — только двойник провайдера на этом компьютере (стенд, флот в коробке): вход аккаунта открытым текстом через прокси не идёт
+    if (to.protocol !== "https:" && to.hostname !== "127.0.0.1") throw new Refusal("bad_input", `${via}: адрес провайдера ${to.host} — без защиты: запрос не отправлен`);
+    return once(url, { method, headers, ...(body === undefined ? {} : { body: Buffer.from(body) }), proxy }, FETCH_MS, `${via}: провайдер ${to.host} не ответил за ${FETCH_MS / 1000} с`, o.clock)
+      .catch((e: unknown) => { throw new Refusal("upstream", say(e)); });
+  }
   const host = channel({
     key,
     clock: o.clock,
@@ -63,6 +74,11 @@ export async function start(o: Options): Promise<Proxy> {
         else if (c.what === "keys") (values.clear(), steps.changed());
         else rewrite.changed();
         return {};
+      },
+      "proxy.fetch"(i: InputOf<typeof proxyFetch>) {
+        const going = fetched(i).finally(() => fetching.delete(going));
+        fetching.add(going);
+        return going;
       },
     },
   });
@@ -95,7 +111,7 @@ export async function start(o: Options): Promise<Proxy> {
       o.log.info("stop", { stop: true, why });
       steps.stop();
       asked.stop();
-      await calls.stop(STOP_MS);
+      await Promise.all([calls.stop(STOP_MS), within(Promise.allSettled(fetching), STOP_MS, undefined, o.clock).catch(() => {})]);
       await host.close(why);
     },
   };
