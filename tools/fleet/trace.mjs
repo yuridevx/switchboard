@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { httpTransport, newId } from "@sb/protocol";
 import { dev, fleetEnv, readEnv, pass } from "../dev.mjs";
+import { sealed } from "./steps.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CALL_MS = 30_000; // предел одного чтения
@@ -143,7 +144,8 @@ export async function collect(file, device = "cli") {
     await Promise.all(tracesOf(c).map((trace) => from(`журнал служб по ${trace}`, () => workerLines(c.fleet, trace, c.from - EDGE_MS, c.to + EDGE_MS))));
     await Promise.all(c.machines.map((m) => from(`журнал машины ${m}`, () => machineLines(c, device, m))));
   }
-  const text = render(c, trail(c, lines), notes);
+  // след качает любой: журналы машин называют аккаунты почтами
+  const text = sealed(render(c, trail(c, lines), notes));
   fs.writeFileSync(path.join(path.dirname(file), `trail-${c.tag}.txt`), text + "\n");
   return text;
 }
