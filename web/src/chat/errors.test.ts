@@ -41,6 +41,13 @@ describe("лента: беда сессии — строка журнала ма
     expect(feed(retry(2)).rows).toMatchObject([{ k: "sys", retry: true }]);
   });
 
+  // чьё: находка pmx6r0757-w605 — после обрыва начало ответа стояло в ленте дважды
+  it("ответ идёт заново: напечатанное до повтора из ленты ушло, печатается один ответ", () => {
+    const delta = (text: string): Live => ({ t: "delta", part: "text", text });
+    const v = feed(delta("начало "), retry(1), delta("начало и "), delta("конец"));
+    expect(v.rows.flatMap((r) => (r.k === "reply" ? r.parts.map((p) => (p.k === "text" ? p.text : p.k)) : []))).toEqual(["начало и конец"]);
+  });
+
   // чьё: код — так лента закрывала ход и до дизайна: конец хода с ошибкой своей строки не даёт
   it("ход оборвался: причина — строкой журнала, конец хода с ошибкой своей строки не даёт; ход закрыт", () => {
     const v = feed(say("Запиши второй файл.", T), reply([text("Пишу.")], T), { kind: "end", stop: "error", why: "API Error: 429", at: T }, log("error", "sdk.result", "ход остановлен: API Error: 429"), say("Ещё раз.", T));

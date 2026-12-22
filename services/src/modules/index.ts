@@ -5,7 +5,6 @@ export { archive } from "./archive/archive.ts";
 export { book } from "./book/book.ts";
 export { builds } from "./builds/builds.ts";
 export { clock, ticks } from "./clock/clock.ts";
-export { docs, page as docsPage } from "./docs/docs.ts";
 export { files } from "./files/files.ts";
 export { github } from "./github/github.ts";
 export { githubHook, hook, hooks } from "./hooks/hooks.ts";

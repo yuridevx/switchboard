@@ -19,9 +19,9 @@
 // «давно не отвечал» нет: держателей сверяет с картиной каждое чтение досок, действие, такт и панель. Остановленная сессия тикет держит;
 // работник, которого остановило применение определения (роль убрана, лишний по числу), — нет: его тикеты свободны сразу.
 // Панель работы — вид: работники ролей из картины флота и тикеты с досок, сложенные в момент чтения; своей таблицы у неё нет.
-import { SERVICE } from "@memory/core";
+import { LINE_MAX, SERVICE } from "@memory/core";
 import {
-  boardDo, boardGet, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, LINE_MAX, linkOf, MEMORY_WRITERS, newId, type Note, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, roleKnock, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitPiece, termMs, utcWord, waitLink, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
+  boardDo, boardGet, CALL_MS, canReach, type CheckDef, checkLink, checkOutcome, checkRun, COMMAND_MS, type Dictionary, errFields, fill, HUMAN, kindOf, linkOf, MEMORY_WRITERS, newId, type Note, openSpec, type PanelRow, panelGet, pileOf, prOf, Refusal, roleKnock, roleOf, roleSessions, roleWorkers, sessionName, type SessionRow, splitPiece, termMs, utcWord, waitLink, within, wordsIn, workDictionary, workFits, WORKSHOP, WORKSHOP_FILE,
   workshopApply, WorkshopDef, workshopGet, workshopPause, WS_GIST_LINES, WS_TITLE_MAX, type WsBoard, type WsLine, type WsOutcome, type WsPieces, type WsRow, type WsTicket,
 } from "@sb/protocol";
 import { type Ctx, type Env, handle, type Module, outside, type Outside } from "../../env.ts";
@@ -153,7 +153,7 @@ function similar(title: string, gist: string, open: Row[]): Row[] {
 }
 
 /** Замечания к части для людей — подсказка, запись прошла: человек читает заголовок, суть и строки глазами. Мера строки и шаблон
- *  служебного — те же, что у секции документа, которая ждёт слова. */
+ *  служебного — те же, что у секции записи памяти, которая ждёт слова. */
 function notesOf(i: { title?: string; gist?: string; ready?: string; line?: string }): Note[] {
   const notes: Note[] = [];
   const cut = (l: string) => (l.length > 60 ? `${l.slice(0, 60)}…` : l);
@@ -584,7 +584,7 @@ export async function hooked(env: Env, w: Outside, fleet: string, e: { project: 
   return { id: (await landed(sh, { board, role, key: e.key, text: e.text, links: e.links, by: e.by, source: "hook" })).id };
 }
 
-/** Событие работы автора — положена версия документа, выложен сайт — будит каждую роль, чей будильник work ему подходит: одна побудка
+/** Событие работы автора — положена запись памяти, выложен сайт — будит каждую роль, чей будильник work ему подходит: одна побудка
  *  свободному работнику, источник — вид события. Тикета нет и на доски ничего не ложится: проверяющий пишет строку в тикет автора или
  *  сообщение ему. Роль автора своей работой не будят. Мастерская не применена — событий нет. Событие идёт после записи работы: сбой
  *  (определение не прочлось, платформа не назвала сессии) запись не отменяет и ответом автору не становится — строка журнала; повторов нет. */
