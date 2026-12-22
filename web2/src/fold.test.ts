@@ -115,6 +115,11 @@ test("печать видна, пока ответа нет, и заменяет
   expect(lines(fold([...typed, out(2, text("здравствуйте"))], true))).toEqual(["слово: привет", "ход: здравствуйте"]);
 });
 
+test("ответ идёт заново: напечатанное до обрыва из ленты ушло", () => {
+  const typed = [said(1, "привет"), live({ t: "delta", part: "text", text: "начало " }), live({ t: "note", what: "retry", text: "повтор" }), live({ t: "delta", part: "text", text: "начало и конец" })];
+  expect(lines(fold(typed, true)).filter((l) => l.includes("начало"))).toEqual(["ход: начало и конец"]);
+});
+
 test("ход без конца у незанятой сессии не идёт: ни он, ни его шаги", () => {
   const events = [said(1, "почини"), out(2, call("a", "command"))];
   const [on] = turns(fold(events, true)), [off] = turns(fold(events, false));

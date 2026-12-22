@@ -1,10 +1,11 @@
 // Связь с людьми: устройства человека вне страницы — подписки веб-пуша и чаты Telegram, записи одного вида.
 // Один запрос «позвать человека»: служба сама спрашивает платформу, на связи ли он; на связи — не шлёт.
 // Бот Telegram у каждого флота свой: его токен лежит в записях флота, вебхук приходит на адрес этого флота — общей для флотов записи нет.
-import { CALL_MS, errFields, type Frame, kindOf, type Logger, newId, Refusal, sha256hex, reachSend, reachKey, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
+import { CALL_MS, errFields, kindOf, type Logger, newId, Refusal, sha256hex, reachSend, reachKey, reachSubscribe, reachDevices, reachRemove, reachTelegram, reachBot } from "@sb/protocol";
 import { changed, outbound, handle } from "../../env.ts";
 import type { Deps, Env, Module, Platform } from "../../env.ts";
 import { log } from "../../env.ts";
+import { send } from "../../machine.ts";
 import { type Db, records } from "../../records.ts";
 import { encrypt, MAX_PLAIN, publicKey, unb64u, vapid } from "./webpush.ts";
 
@@ -225,7 +226,8 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
 
   if (u.callback_query) {
     const q = u.callback_query, m = q.message;
-    const ack = (text?: string) => bot(wire, token, "answerCallbackQuery", { callback_query_id: q.id, ...(text ? { text } : {}) });
+    // Telegram показывает до 200 знаков
+    const ack = (text?: string) => bot(wire, token, "answerCallbackQuery", { callback_query_id: q.id, ...(text ? { text: text.replace(/^./, (c) => c.toUpperCase()).slice(0, 200) } : {}) });
     try {
       const callsign = m ? await callsignOf(d, m.chat.id, { ...m, reply_to_message: { message_id: m.message_id } }) : null;
       const from = m ? await senderOf(d, platform, fleet, m.chat.id, q.from) : null;
@@ -240,17 +242,17 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
         await ack("Вопрос уже снят");
         return done;
       }
-      const r = await platform.deliver(fleet, { type: "answer", id: newId("r"), trace: newId("t"), to: callsign, from, ask, answer: label });
+      const r = await send({ platform }, fleet, { type: "answer", id: newId("r"), trace: newId("t"), to: callsign, from, ask, answer: label });
       if (!r?.ok) {
-        // причину называет тот, кто отказал; Telegram показывает до 200 знаков
-        await ack((r?.why ?? r?.error ?? "машина не ответила").replace(/^./, (c) => c.toUpperCase()).slice(0, 200));
+        // причину называет тот, кто отказал
+        await ack(r?.why ?? r?.error ?? "машина не ответила");
         // вопроса больше нет — кнопки снимаются; иначе ответ ещё ждут
         if (r?.error !== "already_answered" && r?.error !== "unknown_question") return done;
       } else await ack();
       await bot(wire, token, "editMessageReplyMarkup", { chat_id: m.chat.id, message_id: m.message_id, reply_markup: { inline_keyboard: [] } });
     } catch (e) {
       log.error("вебхук Telegram упал", { module: NAME, fleet, ...errFields(e) });
-      await ack("Машина не на связи");
+      await ack(e instanceof Refusal && e.why ? e.why : "Машина не на связи");
     }
     return done;
   }
@@ -301,8 +303,7 @@ export async function telegram(req: Request, env: Env, exec: ExecutionContext, d
       mark(chat, m.message_id, NOBODY);
       return done;
     }
-    const frame: Frame = { type: "message", id: newId("r"), trace: newId("t"), to: callsign, from, text: isPrivate(chat) || !m.from?.first_name ? text : `${m.from.first_name}: ${text}` };
-    const r = await platform.deliver(fleet, frame);
+    const r = await send({ platform }, fleet, { type: "message", id: newId("r"), trace: newId("t"), to: callsign, from, text: isPrivate(chat) || !m.from?.first_name ? text : `${m.from.first_name}: ${text}` });
     mark(chat, m.message_id, r?.ok ? SEEN : NOBODY);
   } catch (e) {
     log.error("вебхук Telegram упал", { module: NAME, fleet, ...errFields(e) });
