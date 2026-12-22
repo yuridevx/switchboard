@@ -161,11 +161,12 @@ async function googleToken(ctx: Out, s: Stored): Promise<Login> {
 type AgyModel = { displayName?: string; maxTokens?: number };
 /** Линия Antigravity: модели одной линии — её уровни; строка уровня — «ключ линии-суффикс» (описание протокола agy 1.5.31, GroupedModelsEntry). */
 type AgyLine = { displayName?: string; supportedThinkingLevels?: Array<{ thinkingSuffix?: string }>; defaultThinkingSuffix?: string };
-/** Место модели id в линиях каталога: строка «ключ-суффикс» с уровнем линии; не совпала ни с одной — без линии, без угадывания. */
-function lineOf(lines: Record<string, AgyLine>, id: string): Model["line"] {
+/** Место модели id в линиях каталога: строка «ключ-суффикс» с уровнем линии; не совпала ни с одной — без линии, без угадывания.
+ *  Уровень по умолчанию называет линия; не назвала — это первая модель линии в списке агента (ids): её agy ставит сверху. */
+function lineOf(lines: Record<string, AgyLine>, id: string, ids: string[]): Model["line"] {
   for (const [key, l] of Object.entries(lines)) {
     const at = l.supportedThinkingLevels?.find((t) => t.thinkingSuffix && id === `${key}-${t.thinkingSuffix}`);
-    if (at) return { name: l.displayName ?? key, level: at.thinkingSuffix!, ...(at.thinkingSuffix === l.defaultThinkingSuffix ? { main: true } : {}) };
+    if (at) return { name: l.displayName ?? key, level: at.thinkingSuffix!, ...(id === (l.defaultThinkingSuffix ? `${key}-${l.defaultThinkingSuffix}` : ids.find((x) => l.supportedThinkingLevels!.some((t) => x === `${key}-${t.thinkingSuffix}`))) ? { main: true } : {}) };
   }
   return undefined;
 }
@@ -192,7 +193,7 @@ async function agyCatalog(ctx: Out, s: Stored): Promise<{ models: Model[] } | { 
     const ordered = [...new Set([...listed].flatMap((id) => (levelsOf(id) ?? [id]).filter((x) => listed.has(x))))];
     const models = ordered.map((id): Model => {
       const m = j.models![id]!;
-      const line = lineOf(j.groupedModels ?? {}, id);
+      const line = lineOf(j.groupedModels ?? {}, id, ids);
       return { id, ...(m.displayName ? { name: m.displayName } : {}), ...(m.maxTokens ? { window: m.maxTokens } : {}), protocol: GEMINI, ...(line ? { line } : {}) };
     });
     // уровень линии, чьей модели «ключ-суффикс» нет в списке агента, — строка журнала; модели вне линий (оркестраторы) законны и без строки

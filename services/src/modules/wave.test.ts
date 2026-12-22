@@ -629,11 +629,13 @@ describe("ключи флота: аккаунт Antigravity", () => {
     const s = stand();
     const neon = ["low", "medium", "high", "xhigh"];
     const answer = {
-      models: Object.fromEntries([...neon.map((l) => [`gemini-4-neon-${l}`, { displayName: `Gemini 4 Neon (${l})` }]), ["gpt-oss-120b", { displayName: "GPT-OSS 120B" }]]),
+      models: Object.fromEntries([...neon.map((l) => [`gemini-4-neon-${l}`, { displayName: `Gemini 4 Neon (${l})` }]), ["gpt-oss-120b", { displayName: "GPT-OSS 120B" }], ...["low", "high"].map((l) => [`helium-${l}`, { displayName: `Helium (${l})` }])]),
       // список агента называет уровни линии не по порядку (живой каталог 21 дек.: high, xhigh, medium, low) — флот ставит их по порядку линии
-      agentModelSorts: [{ groups: [{ modelIds: ["gemini-4-neon-high", "gpt-oss-120b", "gemini-4-neon-xhigh", "gemini-4-neon-medium", "gemini-4-neon-low"] }] }],
+      agentModelSorts: [{ groups: [{ modelIds: ["gemini-4-neon-high", "gpt-oss-120b", "gemini-4-neon-xhigh", "gemini-4-neon-medium", "gemini-4-neon-low", "helium-high", "helium-low"] }] }],
       groupedModels: {
         "gemini-4-neon": { displayName: "Gemini 4 Neon", supportedThinkingLevels: neon.map((l) => ({ thinkingSuffix: l, thinkingDisplayName: l })), defaultThinkingSuffix: "high" },
+        // уровня по умолчанию линия не назвала (живой каталог 22 дек.: ни одна из шести) — первая её модель в списке агента
+        helium: { displayName: "Helium", supportedThinkingLevels: [{ thinkingSuffix: "low" }, { thinkingSuffix: "high" }] },
         // уровень линии, чьей модели в списке нет: строка журнала
         "gemini-4-carbon": { displayName: "Gemini 4 Carbon", supportedThinkingLevels: [{ thinkingSuffix: "low" }], defaultThinkingSuffix: "low" },
       },
@@ -647,6 +649,7 @@ describe("ключи флота: аккаунт Antigravity", () => {
       ["gemini-4-neon-low", { name: "Gemini 4 Neon", level: "low" }], ["gemini-4-neon-medium", { name: "Gemini 4 Neon", level: "medium" }],
       ["gemini-4-neon-high", { name: "Gemini 4 Neon", level: "high", main: true }], ["gemini-4-neon-xhigh", { name: "Gemini 4 Neon", level: "xhigh" }],
       ["gpt-oss-120b", undefined],
+      ["helium-low", { name: "Helium", level: "low" }], ["helium-high", { name: "Helium", level: "high", main: true }],
     ]);
     expect(effortsOf(got, "gemini-4-neon-high")).toEqual(neon.map((level) => ({ level, model: `gemini-4-neon-${level}` })));
     spy.mockRestore();

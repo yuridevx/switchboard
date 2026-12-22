@@ -5,7 +5,7 @@
 import { Callsign, Empty, frame, request, z } from "../define.ts";
 import { PROTO } from "../frame.ts";
 import { Serial } from "../wire.ts";
-import { Protocol } from "./services.ts";
+import { CHATGPT, CLAUDE, GEMINI, Protocol } from "./services.ts";
 
 /** Имя разового запуска — пробы аккаунта или проверки ключа: один маршрут на один короткий запуск программы модели. */
 export const RunId = z.string().regex(/^r-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "имя запуска вида r-<uuid>");
@@ -19,6 +19,8 @@ export const AGY_ENTRY = "agy";
 export const AGY_HOOK = "agy-hook";
 /** Имя харнеса Codex — программы codex: так его называет каталог харнесов Host и запись разговора. */
 export const CODEX = "codex";
+/** Харнес сессии по провайдеру её документа (key): аккаунты Antigravity ведёт agy, подписку ChatGPT — Codex, остальных — Claude Code. */
+export const harnessOf = (key?: string): typeof CLAUDE | typeof AGY | typeof CODEX => (key === GEMINI ? AGY : key === CHATGPT ? CODEX : CLAUDE);
 /** Общий вход сессий Codex: только вызовы к подписке ChatGPT и только сессий этого вида; сессию называет её номер в адресе вызова.
  *  Codex шлёт вход токеном вида JWT из своей записи входа: настоящего входа у процесса нет — в записи заглушка (codexStub). */
 export const CODEX_ENTRY = "codex";
