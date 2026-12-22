@@ -135,10 +135,8 @@ export const ArchSession = z.object({
   owner: z.string().optional(),
 });
 export type ArchSession = z.infer<typeof ArchSession>;
-/** Сводка git папки в точке — в поле git точки строкой JSON. snap — коммит пакета: правки поверх commit или неотправленный commit; папка не на ветке — branch «HEAD». */
-export type PointGit = { state: "clean" | "dirty"; files: number; unpushed: number; url?: string; branch?: string; commit: string; snap?: string };
 export const ArchPoint = z.object({
-  point: z.string(), at: z.number(), label: z.string().optional(), bytes: z.number().optional(), git: z.string().optional(),
+  point: z.string(), at: z.number(), label: z.string().optional(), bytes: z.number().optional(),
   /** до какого времени точка хранится; нет — без срока (последняя точка сессии) */
   until: z.number().optional(),
   /** от какой точки продолжена: `точка` той же сессии или `сессия/точка` — у поднятой копии. Нет — первая точка новой сессии */
@@ -154,7 +152,7 @@ export const pointsPut = request("points.put", {
   input: z.object({
     /** serial — постоянный номер сессии Host: по нему архив узнаёт, что сессия идёт сейчас; позывной — имя, его может занять другая сессия */
     sid: z.string(), callsign: Callsign, serial: Serial, point: z.string(), base: z.string().optional(), spec: Spec.optional(), label: z.string().optional(),
-    cwd: z.string().optional(), project: z.string().optional(), git: z.string().optional(),
+    cwd: z.string().optional(), project: z.string().optional(),
     /** место точки в разговоре флота */
     talk: z.string().optional(), seq: z.number().optional(),
     files: z.array(z.object({ path: z.string(), blocks: z.array(z.string()), size: z.number() })),

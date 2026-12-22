@@ -351,10 +351,10 @@ describe("движок Codex", () => {
       const cx = st!.codex(`${name}@laptop`);
       return cx.mem(cx.sid).flatMap((t) => t.items.filter((i) => i.type === "userMessage").flatMap((i) => (i.content as { text: string }[]).map((c) => c.text)));
     };
-    /** Архив флота: блоки — у сервера ссылок, точка — последняя принятая. Переживает подмену машины. */
+    /** Архив флота: блоки — у сервера ссылок, точка — последняя снятая по просьбе (save): свои точки машина кладёт и сама. Переживает подмену машины. */
+    let last: any, put: any;
     async function archive() {
       const kept = new Map<string, Buffer>();
-      let last: any;
       blocks = createServer((req, res) => {
         const parts: Buffer[] = [];
         req.on("data", (d: Buffer) => parts.push(d));
@@ -367,17 +367,20 @@ describe("движок Codex", () => {
       const url = (h: string) => `http://127.0.0.1:${(blocks!.address() as { port: number }).port}/${h}`;
       return () => {
         st!.services.handlers["points.put"] = (f: any) => {
-          last = f;
+          put = f;
           return f.commit ? { upload: {}, done: true } : { upload: Object.fromEntries(f.files.flatMap((x: any) => x.blocks).map((h: string) => [h, url(h)])), done: false };
         };
         st!.services.handlers["points.get"] = () => ({
           session: { sid: last.sid, machine: "server", callsign: last.callsign, cwd: st!.dir, points: 1, last: 1, spec: { ...last.spec, cwd: st!.dir } }, point: { point: last.point, at: 1 },
           files: last.files.map((x: any) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash: string) => ({ hash, url: url(hash) })) })),
         });
-        return last;
       };
     }
-    const save = async (name: string) => (await st!.request("points.save", { to: `${name}@laptop` })).result as { point: string; same?: boolean };
+    const save = async (name: string) => {
+      const r = (await st!.request("points.save", { to: `${name}@laptop` })).result as { point: string; same?: boolean };
+      last = put;
+      return r;
+    };
     /** Поднять точку сессии from под именем name. */
     const raise = async (name: string, from: string) => {
       expect(await st!.request("session.open", { to: "@laptop", spec: { name }, source: { session: `${from}@laptop`, point: "p" } }, PULT)).toMatchObject({ ok: true });

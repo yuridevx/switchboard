@@ -58,7 +58,7 @@ describe("порядок модулей Host — поведение настоя
     let release = () => {};
     const archive = new Promise<void>((r) => (release = r));
     s.services.handlers["points.put"] = async () => (await archive, { upload: {}, done: true });
-    const { s: session, proc } = await s.open("site", { project: "site", key: KEY, model: MODEL, backup: true });
+    const { s: session, proc } = await s.open("site", { project: "site", key: KEY, model: MODEL });
     const dir = memoryDir(session.rec.cwd);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${session.rec.sessionId}.jsonl`), JSON.stringify({ type: "user", uuid: "u1", message: { content: "привет" } }) + "\n");

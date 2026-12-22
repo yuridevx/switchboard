@@ -45,7 +45,14 @@ await check(async (t) => {
     if (!source.first.has()) throw new Failed(`в ответе нет метки проверки ${t.tag}`);
     return source.callsign;
   });
-  await t.step("архив включён у сессии", async () => (await t.must("session.update", { to: source.callsign, patch: { backup: true } }), "backup: true"));
+  // дизайн «Машины и места», шаг 2: ход, о котором никто не просил, — в архиве не позже двух минут; «waited» строки журнала — сколько он ждал снимка
+  await near("ход сохранён сам: точка стоит на его конце, снимка он ждал не дольше двух минут", async () => {
+    const last = (await source.records()).at(-1)!;
+    const p = await t.wait("точка с местом конца хода", async () => ((await t.must("points.list", { talk: last.talk })).points as { point: string; seq: number }[]).find((x) => x.seq >= last.seq));
+    const line = await t.wait("строка журнала о точке", async () => (await t.must("machine.journal", { to: "@" + source.machine, session: source.callsign, limit: 200 })).lines.find((l: { msg: string; point?: string }) => l.msg === "point" && l.point === p.point));
+    if (line.waited > 121_000) throw new Failed(`перемена ждала снимка ${line.waited} мс`);
+    return `точка ${p.point} — запись ${p.seq}; ждала ${line.waited} мс, снималась ${line.ms} мс`;
+  });
   await t.step("точка сохранена", async () => {
     const r = await t.must("points.save", { to: source.callsign, label: "живая проверка" });
     return `точка ${r.point}${r.same ? " (та же)" : ""}`;
@@ -90,12 +97,12 @@ await check(async (t) => {
   // «помнит сказанное» утверждается за двойником модели; на флоте шаг утверждает состояние: ход после переноса принят и кончен, записи и отметка на месте
   if (t.second) await far("перенос на другую машину: тот же разговор флота продолжается с места, ход после переноса принят и кончен, прежняя машина её убрала", async () => {
     const word = "moved-" + t.tag;
-    const mover = await t.session({ name: "mv", backup: true, prompt: turn(tool("Bash", { command: "echo " + word }), say("запомнил")) });
+    const mover = await t.session({ name: "mv", prompt: turn(tool("Bash", { command: "echo " + word }), say("запомнил")) });
     // постоянный номер: на него записано, что за сессией числится, — взятые тикеты
     const serial = (await mover.row())!.serial;
     const last = (await mover.records()).at(-1)!;
-    // перенос идёт через архив: сессию он знает с её первой точки. Точку после хода машина снимает сама — ждём, пока она дойдёт до архива
-    await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { talk: last.talk })).points.length > 0);
+    // перенос идёт через архив: сессию он знает с первой точки — её машина снимает при открытии
+    await t.wait("первая точка сессии в архиве", async () => (await t.must("points.list", { serial })).points.length > 0);
     const cwd = `${await t.tmp(t.second)}/moved-${t.tag}`;
     const r = await t.must("session.open", { to: "@" + t.second, spec: { cwd }, source: { session: mover.callsign, move: true } });
     if (!r.callsign) throw new Failed("сессия не перенесена: " + JSON.stringify(r));

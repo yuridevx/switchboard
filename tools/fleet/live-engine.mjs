@@ -524,7 +524,7 @@ await check(async (t) => {
     await b.idle();
     await t.must("session.stop", { to: b.callsign });
     await t.wait("сессия остановлена", async () => (await b.row())?.state === "stopped");
-    const back = await t.must("session.open", { to: "@" + machine, spec: {}, source: { session: b.callsign, point: saved.point, files: "keep" } });
+    const back = await t.must("session.open", { to: "@" + machine, spec: {}, source: { session: b.callsign, point: saved.point } });
     if (back.callsign !== b.callsign || back.failed) throw new Failed(`возврат: ${short(back)}`);
     await b.idle();
     const [first, second, after] = await recalls(b, kept, late, cut);
@@ -554,7 +554,7 @@ await check(async (t) => {
 
   if (!t.lacks("r2")) await partLife("Ф18 память переносится файлами: сессия убрана, разговор открыт из точки в другой папке — первая запись — отметка «открыт памятью», ход принят и кончен", async () => {
     const word = "файлами-" + tag;
-    const a = await t.session({ name: "eng-mem", backup: true });
+    const a = await t.session({ name: "eng-mem" });
     await a.turn(script(H.command("echo " + word), say("запомнил")));
     const last = (await a.records()).at(-1);
     const saved = await t.must("points.save", { to: a.callsign, label: "сьют движка" });

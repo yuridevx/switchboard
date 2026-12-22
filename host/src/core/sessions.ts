@@ -1,5 +1,5 @@
 // Запросы ядра о сессиях: открыть, изменить документ, остановить, запустить, убрать, список, проход к SDK. Родитель — здесь.
-import { changedKind, fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenCheck, type OpenSource, within } from "@sb/protocol";
+import { changedKind, fleetList, kindOf, ledgerAdd, machineOf, message, notice, peopleList, READ_MS, Refusal, TOOL_METHODS, type SdkMethod, type SessionRow, type Spec, type SpecEdit, type SpecPatch, type OpenSource, within } from "@sb/protocol";
 import { randomUUID } from "node:crypto";
 import { tildePath } from "./paths.ts";
 import type { Ctx, Module, SessionApi } from "./contract.ts";
@@ -105,7 +105,7 @@ export function coreModule(k: Kernel): CoreModule {
 
   /** Открыть разговор с прошлым. Источник — сессия этой машины, точка не названа: копия своей памятью харнеса. Иначе прошлое берёт поставщик —
    *  модуль, который держит память харнеса снимками: он кладёт её на место и открывает сессию. Запасного способа нет: памяти нет — отказ словом. */
-  async function openFrom(ask: OpenSource, spec: Partial<Spec>, o: { dry?: boolean; mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> }, ctx: Ctx): Promise<{ callsign: string } | { check: OpenCheck }> {
+  async function openFrom(ask: OpenSource, spec: Partial<Spec>, o: { mkdir?: boolean; number?: boolean; title?: string; parent?: () => Promise<Spec | undefined> }, ctx: Ctx): Promise<{ callsign: string }> {
     if (!ask.session && !ask.talk) throw new Refusal("bad_input", "source: назовите session — позывной сессии — или talk — номер разговора");
     const src = ask.session ? k.sessions.get(ask.session) : [...k.sessions.values()].find((x) => x.rec.talk === ask.talk);
     // место в разговоре источника, до которого взята копия: без названного — его последняя запись. Лента копии читает прошлое из разговора
@@ -113,7 +113,6 @@ export function coreModule(k: Kernel): CoreModule {
     const last = (): number | undefined => src?.rec.seq;
     // другой харнес памяти прежнего не читает: сессия начинает свой разговор, прошлое идёт вложением в первый ход
     if (src && !ask.point && !ask.move && k.engine({ ...src.rec.spec, ...spec }).harness !== src.harness) {
-      if (o.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
       // прошлое вложением читается из истории флота: место берётся до чтения, история режется по нему же
       const taken = ask.upto ?? last();
       const { text } = await k.past(src.rec.talk, { cwd: spec.cwd === undefined ? src.rec.cwd : k.folder(spec.cwd), ...(taken !== undefined ? { upto: taken } : {}) });
@@ -125,7 +124,6 @@ export function coreModule(k: Kernel): CoreModule {
     }
     if (src && !ask.point) {
       if (ask.move) throw new Refusal("bad_input", `${src.callsign} уже на этой машине: перенос — на другую машину`);
-      if (o.dry) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: назовите point");
       // источник посреди хода: разговор режется по границе хода — копия берётся до входящего, которым ход начат. Память харнеса тогда
       // кончается названным сообщением, и отметка называет то же место: что источник допишет, пока копия открывается, в неё не попадает
       const since = src.rec.turn?.since, begun = ask.upto === undefined && since !== undefined && src.rec.talk ? k.talk.at(src.rec.talk, since) : undefined;
@@ -314,8 +312,7 @@ export function coreModule(k: Kernel): CoreModule {
   }
 
   self.requests = {
-    async "session.open"({ spec, prompt, mkdir, number, source, dry }: { spec: Partial<Spec> & { parent?: string | null }; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource; dry?: boolean }, ctx) {
-      if (dry && !source) throw new Refusal("bad_input", "dry — проверка папки при открытии из точки: нужен source");
+    async "session.open"({ spec, prompt, mkdir, number, source }: { spec: Partial<Spec> & { parent?: string | null }; prompt?: string; mkdir?: boolean; number?: boolean; source?: OpenSource }, ctx) {
       // сессия, открытая сессией, — её дочь: итог хода уйдёт родителю. Чего дочери не назвали, ставят хозяева ключей по документу родителя:
       // проект — ядро, кусочки — их модуль; выдумывать проект модели не приходится
       const bySession = kindOf(ctx.from) === "session";
@@ -328,17 +325,16 @@ export function coreModule(k: Kernel): CoreModule {
       // сессия есть и поднимается сама, повтор открытия дал бы name_taken
       let failed: string | undefined;
       const fell = (what: string, e: unknown) => void (failed ??= `${what}: ${(e as Refusal).why ?? (e as Error).message}`);
-      let opened: { callsign: string } | { check: OpenCheck };
+      let opened: { callsign: string };
       try {
         opened = source
-          ? await openFrom(source, child, { dry, mkdir, number, title: prompt, ...parent }, ctx)
+          ? await openFrom(source, child, { mkdir, number, title: prompt, ...parent }, ctx)
           : { callsign: (await k.open(child as Spec, { by: ctx.from, title: prompt, mkdir, number, ...parent })).callsign };
       } catch (e) {
         if (!(e instanceof OpenFailed)) throw e;
         opened = { callsign: e.session.callsign };
         fell("процесс не поднялся", e);
       }
-      if ("check" in opened) return { check: opened.check };
       const s = session(opened.callsign);
       ledger("session.opened", s.callsign, `${s.callsign} открыта · ${s.rec.spec.cwd}`);
       // первая задача идёт тем же путём, что любое сообщение: от родителя — видом task, от человека — без тега; она видна в ленте
