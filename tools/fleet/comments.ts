@@ -11,7 +11,7 @@ const env = fleetEnv;
 const [fleet, device, hours = "6"] = process.argv.slice(2);
 if (!fleet || !device) throw new Error("нужно: <флот> <устройство> [часов]");
 const key = pass(fleet, device);
-const wire = httpTransport({ base: env.SB2_BASE!, key });
+const wire = httpTransport({ base: env.SB2_BASE, key });
 const mark = path.join(dir, `v2-${fleet}-comments.at`);
 const after = fs.existsSync(mark) ? Number(fs.readFileSync(mark, "utf8")) : 0;
 const until = Date.now() + Number(hours) * 3_600_000;

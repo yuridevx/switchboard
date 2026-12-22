@@ -29,7 +29,7 @@ const acked = (p: { wire: unknown }, what: string) => until(() => (p.wire as Hel
 async function opened(spec: Record<string, unknown> = {}): Promise<{ st: Stand; proc: FakeProc; w: Held2 }> {
   const st = keep(await stand({ modules: [chat()] }));
   const { proc } = await st.open("site", spec);
-  return { st, proc, w: proc.wire as Held2 };
+  return { st, proc, w: proc.wire };
 }
 
 describe("эталон: кусок вывода — ровно один раз", () => {
@@ -58,7 +58,7 @@ describe("эталон: кусок вывода — ровно один раз",
     proc.send({ type: "assistant", uuid: "a-1", session_id: "s", parent_tool_use_id: null, message: { id: "msg_1", model: "claude-fable-5-2", usage, content: [{ type: "text", text: "ответ" }] } });
     await acked(proc, "кусок с ответом подтверждён: запись придержана в памяти движка");
     expect(st.talk().filter((r) => r.kind === "out")).toEqual([]);
-    expect(st.kernel.disk.section<Kept>(KEEP, serial(st)).get()).toMatchObject({ start: (proc.wire as Held2).start });
+    expect(st.kernel.disk.section<Kept>(KEEP, serial(st)).get()).toMatchObject({ start: proc.wire.start });
     const next = keep(await crashed(st, { modules: [chat()] }));
     // конец вызова модели приходит уже новому Host: запись ответа он отдаёт из памяти, сохранённой прежним
     proc.send(callEnd({ output_tokens: 42 }));
@@ -179,7 +179,7 @@ describe("эталон: agy — вопрос открыт, Host сменился
     const agy = st.agy(CS);
     expect((await st.request("message", { to: CS, text: "удали x" }, PULT)).ok).toBe(true);
     await until(() => agy.prompts.length === 1, "ход у agy");
-    const w = agy.wire as Held2;
+    const w = agy.wire;
     await acked(agy, "вывод до вопроса подтверждён");
     const answer = agy.ask({ toolCallId: "p-1", name: "run_command", rawInput: { CommandLine: "rm -rf x" } }, OPTIONS);
     await until(() => row(st)?.ask?.id === "p-1", "вопрос в строке");

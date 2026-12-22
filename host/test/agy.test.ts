@@ -15,7 +15,6 @@ import type { Hold } from "../src/core/holders.ts";
 import { make as model } from "../src/modules/model/model.ts";
 import { make as chat } from "../src/modules/chat/chat.ts";
 import { make as work } from "../src/modules/work/work.ts";
-import type { Held2 } from "../stand/held2.ts";
 import { AGY_BIN, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Says, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
@@ -386,7 +385,7 @@ describe("движок agy", () => {
   it("подмена Host посреди длинной строки вывода, слова до неё ещё не запись: процесс тот же, слова и строка целы", async () => {
     await fleet();
     await st!.open("site", GEMINI);
-    const agy = st!.agy(CS), held = agy.wire as Held2;
+    const agy = st!.agy(CS), held = agy.wire;
     await say("расскажи", 1);
     agy.say("начало, ");
     const line = Buffer.from(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: agy.sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "длинная строка" } } } }) + "\n");
@@ -474,7 +473,7 @@ describe("движок agy", () => {
   it("перечитывание у agy — отказ not_supported словом движка; сжатие, пока agy не объявил свою команду, — тоже отказ с причиной, во ввод ничего не ушло", async () => {
     await fleet();
     await st!.open("site", GEMINI);
-    const lines = () => st!.agy(CS)!.prompts.length;
+    const lines = () => st!.agy(CS).prompts.length;
     const before = lines();
     expect(await st!.request("session.call", { to: CS, method: "reload" }, PULT)).toMatchObject({ ok: false, error: "not_supported" });
     // команду сжатия включает флаг опыта бэкенда agy: объявляет он её с первым ходом — до того текст ушёл бы модели обычным сообщением
@@ -483,7 +482,7 @@ describe("движок agy", () => {
     expect(await st!.request("session.rewind", { to: CS, upto: "m1" }, PULT)).toMatchObject({ ok: false, error: "not_found" });
     // след: сообщение после отказов — следующий ход agy, команд Claude перед ним нет
     await say("дальше", before + 1);
-    expect(st!.agy(CS)!.prompts.map((p) => JSON.stringify(p.prompt)).filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
+    expect(st!.agy(CS).prompts.map((p) => JSON.stringify(p.prompt)).filter((t) => t.includes("/compact") || t.includes("/clear"))).toEqual([]);
   });
 
   // чьё: дизайн «Паритет харнесов», кусок 2 — очистка со страницы у сессии agy: тот же запрос, что у Claude (откат без названного сообщения).

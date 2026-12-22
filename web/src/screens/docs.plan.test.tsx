@@ -91,7 +91,7 @@ describe("эталон «Расход Cloudflare и список докумен�
     await waitFor(() => expect(books()).toBe(before.books + 1));
     await act(() => vi.advanceTimersByTimeAsync(45_000));
     expect([books(), logs()]).toEqual([before.books + 1, before.logs + 1]);
-    const log = (await spy.mock.results[spy.mock.calls.findLastIndex((c) => c[0] === projectLog)]!.value) as { log: Array<{ part?: string; what: string }> };
+    const log = (await spy.mock.results[spy.mock.calls.findLastIndex((c) => c[0] === projectLog)].value) as { log: Array<{ part?: string; what: string }> };
     expect(log.log.some((e) => e.part === ask.id && e.what === "yes")).toBe(true);
   });
 });
@@ -104,13 +104,13 @@ describe("эталоны «Скилы из документов» — экран
     expect(views.map((b) => [b.dataset.page, b.getAttribute("aria-label")])).toEqual([["wait", "Ждёт слова"], ["log", "Журнал"], ["map", "Карта проекта"], ["session", "Сессия"]]);
     expect(views.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true", "false", "false"]);
     // в проекте есть часть, что ждёт слова: значок «Ждёт слова» помечен, у остальных метки нет
-    await waitFor(() => expect(views[0]!.querySelector(".tmark.ask")).toBeTruthy());
+    await waitFor(() => expect(views[0].querySelector(".tmark.ask")).toBeTruthy());
     expect(views.slice(1).some((b) => b.querySelector(".tmark.ask"))).toBe(false);
     // в структуре — документы, обзоров нет
     expect(one('nav.ttree [data-page="charter"]')).toBeTruthy();
     for (const id of ["wait", "log", "map", "session"]) expect(one(`nav.ttree [data-page="${id}"]`)).toBeNull();
     // значок открывает свой обзор и встаёт нажатым
-    fireEvent.click(views[3]!);
+    fireEvent.click(views[3]);
     await waitFor(() => expect(at().textContent).toBe("/docs/bot/page/session"));
     await waitFor(() => expect(one('nav.tviews [data-page="session"]')!.getAttribute("aria-pressed")).toBe("true"));
     expect(one('nav.tviews [data-page="log"]')!.getAttribute("aria-pressed")).toBe("false");
@@ -189,8 +189,8 @@ describe("эталоны «Скилы из документов» — экран
     expect(one(".tray")).toBeNull();
     // рабочая сессия рисует срез: ход мока идёт по его тикам
     await waitFor(() => apiModule.api.call(message, { to: "show@server", text: "[Бот · at/]\nпокажи, как идёт тикет" }));
-    expect(mock.state.sessions["show@server"]!.state).toBe("busy");
-    await waitFor(() => { mock.tick(); expect(mock.state.sessions["show@server"]!.state).toBe("idle"); });
+    expect(mock.state.sessions["show@server"].state).toBe("busy");
+    await waitFor(() => { mock.tick(); expect(mock.state.sessions["show@server"].state).toBe("idle"); });
     const drawn = (await waitFor(() => apiModule.api.call(projectLog, { project: "bot" }))).log.filter((e) => e.what === "drew" && e.who === "show@server" && e.doc === "view-1");
     expect(drawn).toHaveLength(1);
     // документ встал в структуру, над полем чата по-прежнему пусто
@@ -249,7 +249,7 @@ describe("эталоны «Скилы из документов» — экран
     expect(shown.querySelector("h2")).toBeTruthy();
     expect(shown.textContent).not.toMatch(/(^|\n)#{1,2} /);
     // строки шапки файла идут подряд: в отрисованном между ними перенос, а не пробел
-    const p = [...shown.querySelectorAll("p, h2")].find((x) => x.textContent!.includes("type: "))!;
+    const p = [...shown.querySelectorAll("p, h2")].find((x) => x.textContent.includes("type: "))!;
     expect(p.innerHTML).toMatch(/<br\s*\/?>\s*type: /);
   });
 
@@ -312,7 +312,7 @@ describe("эталоны «Скилы из документов» — экран
     expect(toChat(spy)).toHaveLength(0);
     // страница пишет комментарий в базу сайта — тем же путём, что панель сайта; о записи экран узнаёт от службы сайтов кадром «изменилось»
     dispatchEvent(new MessageEvent("message", { data: { sbAsk: 1, site: "bot", page: charter.page, db: { sql: "INSERT INTO sb_comments (block, el, label, quote, text, at, page) VALUES (?, ?, ?, ?, ?, ?, ?)", params: ["b1", "h2", "Путь работы", null, "добавь шаг дедупа", 1] } } }));
-    const sent = await waitFor(() => { const m = toChat(spy); expect(m).toHaveLength(1); return m[0]!; });
+    const sent = await waitFor(() => { const m = toChat(spy); expect(m).toHaveLength(1); return m[0]; });
     const [head, ...body] = sent.split("\n");
     expect(head).toBe(`[Бот / ${charter.title} · page/charter]`);
     expect(body).toEqual(["«Путь работы»: добавь шаг дедупа"]);
@@ -324,7 +324,7 @@ describe("эталоны «Скилы из документов» — экран
     const isSelect = (c: unknown[]) => c[0] === siteDb && /^SELECT .* FROM sb_comments WHERE ticket IS NULL/.test((c[1] as { sql: string }).sql);
     const n = spy.mock.calls.findIndex((c) => c[0] === siteDb && (c[1] as { sql: string }).sql.startsWith("UPDATE"));
     const i = await waitFor(() => { const k = spy.mock.calls.findIndex((c, j) => j >= n && isSelect(c)); expect(k).toBeGreaterThanOrEqual(0); return k; });
-    expect(((await waitFor(() => spy.mock.results[i]!.value)) as { rows: unknown[] }).rows).toEqual([]);
+    expect(((await waitFor(() => spy.mock.results[i].value)) as { rows: unknown[] }).rows).toEqual([]);
     expect(toChat(spy)).toHaveLength(1);
   });
 
@@ -376,14 +376,14 @@ describe("эталоны «Скилы из документов» — экран
     fireEvent.click(tag);
     fireEvent.change(screen.getByLabelText("Имя"), { target: { value: "fight" } });
     const spy = vi.spyOn(apiModule.api, "call");
-    await waitFor(() => expect((screen.getByRole("button", { name: /Открыть сессию|Создать папку и открыть/ }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /Открыть сессию|Создать папку и открыть/ }).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: /Открыть сессию|Создать папку и открыть/ }));
     await waitFor(() => expect(called(spy, sessionOpen)).toHaveLength(1));
     expect(called(spy, sessionOpen)[0].spec).toMatchObject({ name: "fight", project: "bot", tags: ["бой"] });
     cleanup();
     page(<NewForm />, "/new?machine=laptop&project=site&cwd=" + encodeURIComponent("~/projects/site"));
     await screen.findByText("Кусочки");
-    await waitFor(() => expect((screen.getByRole("button", { name: /Открыть сессию/ }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: /Открыть сессию/ }).disabled).toBe(false));
     expect(screen.queryByText("Теги")).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "Бой" })).toBeNull();
   });

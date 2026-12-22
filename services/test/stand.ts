@@ -127,7 +127,7 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
       const url = String(input instanceof Request ? input.url : input);
       seen.net.push({ url, init });
       return state.net(url, init);
-    }) as typeof fetch,
+    }),
   };
   const e: Env = { ...env, ...opts.env };
 
@@ -151,7 +151,7 @@ export function stand(fleet = newFleet(), opts: { env?: Partial<Env> } = {}) {
     if (as) headers.authorization = "Bearer " + key(as);
     if (sayAs) headers["x-sb-as"] = sayAs;
     const res = await http("/call", { method: "POST", headers, body: JSON.stringify({ type, id: newId("r"), trace: newId("t"), ...fields }) });
-    return (await res.json()) as Reply;
+    return await res.json<Reply>();
   }
 
   /** Рассылки названному слушателю: host, keeper или page. */

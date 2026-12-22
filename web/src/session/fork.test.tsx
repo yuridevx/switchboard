@@ -36,15 +36,15 @@ function open() {
     </MemoryRouter></QueryClientProvider></MantineProvider>,
   );
 }
-const history = (c: string) => waitFor(async () => (await apiModule.api.call(sessionHistory, { to: c, limit: 200 })).records as TalkRecord[]);
-const box = () => screen.getByLabelText("Сообщение сессии") as HTMLTextAreaElement;
+const history = (c: string) => waitFor(async () => (await apiModule.api.call(sessionHistory, { to: c, limit: 200 })).records);
+const box = () => screen.getByLabelText<HTMLTextAreaElement>("Сообщение сессии");
 /** Запросы открытия, которые ушли со страницы. */
 function opens() {
   const real = apiModule.api.call.bind(apiModule.api), sent: any[] = [];
   vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === sessionOpen && sent.push(input), real(def, input))) as never);
   return sent;
 }
-const at = () => screen.getByTestId("at").textContent!;
+const at = () => screen.getByTestId("at").textContent;
 
 beforeEach(async () => {
   apiModule.connect();
@@ -138,7 +138,7 @@ describe("форк сессии из ленты", () => {
     if (links.length > 1) {
       cleanup();
       open();
-      const mid = (await screen.findAllByRole("button", { name: "Форк отсюда" })).filter((b) => b.closest(".reply"))[0]!;
+      const mid = (await screen.findAllByRole("button", { name: "Форк отсюда" })).filter((b) => b.closest(".reply"))[0];
       fireEvent.click(mid);
       await waitFor(() => expect(sent).toHaveLength(2));
       expect(before.find((r) => r.seq === sent[1].source.upto + 1)).toMatchObject({ kind: "in" });
@@ -190,7 +190,7 @@ describe("форк сессии из ленты", () => {
   // чьё: дизайн «Паритет харнесов», кусок 3 — копию разговора Antigravity умеет: кнопки форка у его сессии те же, что у Claude
   it("у сессии Antigravity есть строка меню «Форк сессии» и кнопка «Форк отсюда» у полученного сообщения", async () => {
     const AGY = "shots-diff@laptop";
-    expect(useFleet.getState().sessions[AGY]!.spec.key).toBe("gemini");
+    expect(useFleet.getState().sessions[AGY].spec.key).toBe("gemini");
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/work/${AGY}`]}><Steps /><Routes><Route path="/work/:c" element={<Talk />} /></Routes></MemoryRouter></QueryClientProvider></MantineProvider>);
     fireEvent.click(within(await screen.findByRole("group", { name: "Действия" })).getByRole("button", { name: "Ещё" }));

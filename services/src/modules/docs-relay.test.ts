@@ -24,7 +24,7 @@ const session = (callsign: string, project: string): SessionRow => ({ callsign, 
 async function fleet(): Promise<Stand> {
   const { s } = await appliedShop({ kinds: [{ name: "design", title: "Дизайны", one: "дизайн" }], places: [{ path: "fight", title: "Бой" }], tags: [] }, { env: CH });
   s.state.sessions = [session(CS, "site"), session(LEAD, "site"), session(FAR, "game")];
-  const rest = s.state.net!;
+  const rest = s.state.net;
   s.state.net = (url, init) => {
     const u = new URL(url), p = u.searchParams;
     if (u.host !== "ch.test:8443") return rest(url, init);

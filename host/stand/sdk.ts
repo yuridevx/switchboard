@@ -192,7 +192,7 @@ export class FakeSdk {
     return q as never;
   };
 
-  functions = new Proxy({} as Record<string, (...a: unknown[]) => Promise<unknown>>, {
+  functions = new Proxy({}, {
     get: (_t, name: string) => async (...args: unknown[]) => {
       this.fnCalls.push({ name, args });
       signal();

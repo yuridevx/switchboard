@@ -53,7 +53,7 @@ describe("«Работа»: неймспейсы-папки", () => {
   it("проект POE2: 9 папок по алфавиту, подпапки — перед строками папки, позывной в строке — без общего слова проекта", async () => {
     work();
     await waitFor(() => expect(folder("judge")).toBeTruthy());
-    expect(folders().filter((w) => !["boss", "path", "town", "perf"].includes(w!))).toEqual(["cdesign", "cto", "delo", "duty", "job", "judge", "op", "own", "tester"]);
+    expect(folders().filter((w) => !["boss", "path", "town", "perf"].includes(w))).toEqual(["cdesign", "cto", "delo", "duty", "job", "judge", "op", "own", "tester"]);
     const all = rows();
     // подпапка path стоит перед своими строками judge; одиночки — после всех папок
     expect(all.indexOf("poe2-judge-path-neon@server")).toBeLessThan(all.indexOf("poe2-judge-crowd@server"));
@@ -90,7 +90,7 @@ describe("«Работа»: неймспейсы-папки", () => {
   it("свёрнутая папка считает и светит тем же, что раскрытая: дочерние, свёрнутые в родителя, в счёте", async () => {
     // источник: дизайн, секция «Неймспейсы — папки из слов позывного» — свёрнутая группа: слово, число сессий и лампы тех, кто работает или ждёт
     // duty-2 — дочь duty: свёрнута в неё и работает
-    const ss = useFleet.getState().sessions, lead = ss["poe2-duty@server"]!, wing = ss["poe2-duty-2@server"]!;
+    const ss = useFleet.getState().sessions, lead = ss["poe2-duty@server"], wing = ss["poe2-duty-2@server"];
     useFleet.setState({ sessions: { ...ss, [wing.callsign]: { ...wing, spec: { ...wing.spec, parent: lead.callsign }, state: "busy" } } });
     work();
     await waitFor(() => expect(folder("duty")).toBeTruthy());
@@ -111,7 +111,7 @@ describe("«Работа»: неймспейсы-папки", () => {
 
   it("закреплённая строка с другим началом позывного показывает позывной целиком; общее начало остальных срезано", async () => {
     // чьё: код — начало срезается только у позывного, который с него начинается
-    const ss = useFleet.getState().sessions, other = ss["audit@server"]!;
+    const ss = useFleet.getState().sessions, other = ss["audit@server"];
     useFleet.setState({ sessions: { ...ss, [other.callsign]: { ...other, spec: { ...other.spec, project: "farm" } } } });
     void apiModule.api.call(prefsSet, { name: "pins", value: ["audit@server", "poe2-arch@server"] });
     work();
@@ -175,7 +175,7 @@ describe("«Работа»: поиск в шапке списка", () => {
     type("judge");
     // судьи мока стоят в разных состояниях: на доске они легли бы в разные колонки
     await waitFor(() => expect(found()).toHaveLength(11));
-    expect(new Set(found().map((c) => useFleet.getState().sessions[c]!.state)).size).toBeGreaterThan(1);
+    expect(new Set(found().map((c) => useFleet.getState().sessions[c].state)).size).toBeGreaterThan(1);
     expect(list().querySelector(".board")).toBeNull();
     fireEvent.keyDown(field()!, { key: "Escape" });
     await waitFor(() => expect(list().querySelector(".board")).toBeTruthy());
@@ -224,7 +224,7 @@ describe("«Работа»: поиск в шапке списка", () => {
     type("e");
     await waitFor(() => expect(list().querySelector(".find .n")!.textContent).not.toBe(""));
     const calls = found();
-    const projects = new Set(calls.map((c) => useFleet.getState().sessions[c]!.spec.project));
+    const projects = new Set(calls.map((c) => useFleet.getState().sessions[c].spec.project));
     const machines = new Set(calls.map((c) => c.slice(c.indexOf("@"))));
     expect(projects.size).toBeGreaterThan(1);
     expect(machines.size).toBeGreaterThan(1);

@@ -77,7 +77,7 @@ describe("слова отказов", () => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         const p = path.join(dir, e.name);
         if (e.isDirectory()) walk(p);
-        else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name)) for (const m of fs.readFileSync(p, "utf8").matchAll(/(?:Refusal|refuse|refused)\("([a-z_]+)"|fail\([^,()]+, "([a-z_]+)"|shut\([a-z]+, "([a-z_]+)"|return \{ word: "([a-z_]+)", why/g)) found.add(m[1] ?? m[2] ?? m[3] ?? m[4]!);
+        else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name)) for (const m of fs.readFileSync(p, "utf8").matchAll(/(?:Refusal|refuse|refused)\("([a-z_]+)"|fail\([^,()]+, "([a-z_]+)"|shut\([a-z]+, "([a-z_]+)"|return \{ word: "([a-z_]+)", why/g)) found.add(m[1] ?? m[2] ?? m[3] ?? m[4]);
       }
     };
     for (const part of ["host/src", "services/src", "platform/src", "protocol/src"]) walk(path.join(root, part));
@@ -194,7 +194,7 @@ describe("уведомления", () => {
       await renewPush(api, "k1a2b3");
       expect(await pushState()).toBe("on");
       expect(myPushDevices((await api.call(reachDevices, {})).devices, "k1a2b3").map((d) => d.kind)).toEqual(["webpush"]);
-      expect([...new Uint8Array(now!.options.applicationServerKey)]).toEqual([...keyBytes(key)]);
+      expect([...new Uint8Array(now.options.applicationServerKey)]).toEqual([...keyBytes(key)]);
     } finally {
       vi.unstubAllGlobals();
       delete (navigator as { serviceWorker?: unknown }).serviceWorker;
@@ -253,16 +253,16 @@ describe("уведомления", () => {
     const w = worker({});
     await w.fire("push", { data: { json: () => note } });
     expect(w.shown[0]).toMatchObject({ title: "site@laptop спрашивает", o: { body: "Какую ветку?", data: note } });
-    expect(w.shown[0]!.o.actions).toEqual([{ action: "answer:0", title: "main" }, { action: "answer:1", title: "release" }]);
+    expect(w.shown[0].o.actions).toEqual([{ action: "answer:0", title: "main" }, { action: "answer:1", title: "release" }]);
     await w.fire("push", { data: { json: () => ({ title: "docs@laptop закончила", text: "Готово", callsign: "docs@laptop", kind: "done" }) } });
-    expect(w.shown[1]!.o.actions).toEqual([]);
+    expect(w.shown[1].o.actions).toEqual([]);
   });
   it("кнопка в уведомлении отвечает сессии запросом answer пропуском устройства; отказ — видимым уведомлением", async () => {
     const w = worker({ key: "home:k1a2b3:secretsecretsecret", base: "https://fleet.example" });
     await w.fire("notificationclick", { action: "answer:1", notification: { data: note, close() {} } });
-    expect(w.calls[0]!.url).toBe("https://fleet.example/call");
-    expect(w.calls[0]!.init.headers.authorization).toBe("Bearer home:k1a2b3:secretsecretsecret");
-    const sent = JSON.parse(w.calls[0]!.init.body);
+    expect(w.calls[0].url).toBe("https://fleet.example/call");
+    expect(w.calls[0].init.headers.authorization).toBe("Bearer home:k1a2b3:secretsecretsecret");
+    const sent = JSON.parse(w.calls[0].init.body);
     expect(sent).toMatchObject({ type: "answer", to: "site@laptop", ask: "q-9", answer: "release" });
     // кадр воркера — запрос answer договора: имя и поля те же, что у общего клиента
     expect(sent.type).toBe(answer.name);
@@ -286,7 +286,7 @@ describe("уведомления", () => {
   it("клик по уведомлению без кнопки открывает сессию; без пропуска на устройстве ответ не уходит", async () => {
     const w = worker({});
     await w.fire("notificationclick", { action: "", notification: { data: note, close() {} } });
-    expect(w.calls[0]!.url).toBe("open:/#/work/site@laptop");
+    expect(w.calls[0].url).toBe("open:/#/work/site@laptop");
     await w.fire("notificationclick", { action: "answer:0", notification: { data: note, close() {} } });
     expect(w.calls.length).toBe(1);
     expect(w.shown.at(-1)!.title).toMatch(/Ответ не ушёл: нет пропуска/);
@@ -356,18 +356,18 @@ describe("вход", () => {
 });
 
 describe("«Работа»", () => {
-  const mine = BUILTIN[0]!, all = BUILTIN[1]!;
+  const mine = BUILTIN[0], all = BUILTIN[1];
   // чьё: факт — проект сессии для флота тот, что в её документе: по нему ей дают аккаунт (services/src/project.ts); тикет pmx6r0757-w525
   it("сессия без проекта в документе стоит в «Без проекта», а не в проекте родителя или того, кто её открыл", async () => {
     const p = await snap();
-    const child: SessionRow = { ...p.sessions["wing@laptop"]!, spec: { ...p.sessions["wing@laptop"]!.spec, project: undefined, parent: "site@laptop" }, by: "site@laptop" };
-    expect(p.sessions["site@laptop"]!.spec.project).toBe("site");
-    expect(groupsOf([p.sessions["site@laptop"]!, child], [], { site: "Сайт" }).map((g) => [g.name, g.rows.map((s) => s.callsign)])).toEqual([["Сайт", ["site@laptop"]], ["Без проекта", ["wing@laptop"]]]);
+    const child: SessionRow = { ...p.sessions["wing@laptop"], spec: { ...p.sessions["wing@laptop"].spec, project: undefined, parent: "site@laptop" }, by: "site@laptop" };
+    expect(p.sessions["site@laptop"].spec.project).toBe("site");
+    expect(groupsOf([p.sessions["site@laptop"], child], [], { site: "Сайт" }).map((g) => [g.name, g.rows.map((s) => s.callsign)])).toEqual([["Сайт", ["site@laptop"]], ["Без проекта", ["wing@laptop"]]]);
     expect(matches(p, child, { id: "f", name: "", who: "all", projects: ["site"] }, [])).toBe(false);
   });
   it("«Мои» — свои и закреплённые чужие; свой фильтр — по состоянию, проекту и машине", async () => {
     const p = await snap();
-    const foreign = p.sessions["landing@anya-pc"]!;
+    const foreign = p.sessions["landing@anya-pc"];
     expect(matches(p, foreign, mine, [])).toBe(false);
     expect(matches(p, foreign, mine, ["landing@anya-pc"])).toBe(true);
     expect(matches(p, foreign, all, [])).toBe(true);
@@ -380,8 +380,8 @@ describe("«Работа»", () => {
     // у проектов «Бот» и Switchboard — по рабочей сессии: с ней человек говорит на экране «Правда»
     const names = { site: "Сайт", infra: "Инфра", research: "Исследования", bot: "Бот", sb: "Switchboard" };
     expect(groupsOf(rows, ["research", "site"], names).map((g) => g.name)).toEqual(["Исследования", "Сайт", "Бот", "Инфра", "Switchboard"]);
-    expect(groupsOf(rows, [], names).find((g) => g.project === "infra")!.rows[0]!.callsign).toBe("migrate@server");
-    const loose = { ...p, sessions: { ...p.sessions, "z@laptop": { ...p.sessions["docs@laptop"]!, callsign: "z@laptop", spec: { ...p.sessions["docs@laptop"]!.spec, project: undefined } } } };
+    expect(groupsOf(rows, [], names).find((g) => g.project === "infra")!.rows[0].callsign).toBe("migrate@server");
+    const loose = { ...p, sessions: { ...p.sessions, "z@laptop": { ...p.sessions["docs@laptop"], callsign: "z@laptop", spec: { ...p.sessions["docs@laptop"].spec, project: undefined } } } };
     expect(groupsOf(rowsOf(loose, all, [], []), [], names).at(-1)!.name).toBe("Без проекта");
   });
   it("перестановка: перед строкой, в конец, на шаг", () => {
@@ -407,7 +407,7 @@ describe("аккаунты и провайдеры", () => {
   it("аккаунт — один столбец с числами флота; негодный токен виден", () => {
     const cols = columns([key("a@x.io"), key("b@x.io")], [acc("a@x.io", { limits: [{ name: "seven_day", used: 0.6, resets: 5 }] }), acc("b@x.io", { ok: false, why: "токен отозван" })]);
     expect(cols.map((c) => c.name)).toEqual(["a@x.io", "b@x.io"]);
-    expect(cols[0]!.limits).toEqual([{ name: "seven_day", used: 0.6, resets: 5 }]);
+    expect(cols[0].limits).toEqual([{ name: "seven_day", used: 0.6, resets: 5 }]);
     expect(cols[1]).toMatchObject({ ok: false, why: "токен отозван" });
   });
   it("страница берёт полосы Claude — окно Fable и неделю с её пятью часами; окна нет — пусто; остаток до сброса коротко", () => {
@@ -415,7 +415,7 @@ describe("аккаунты и провайдеры", () => {
     const rows = (l: typeof limits) => barRows({ kind: CLAUDE, limits: l }).map((b) => [b.word, b.row, b.fiveRow]);
     expect(rows(limits)).toEqual([["Fable", limits[2], undefined], ["Неделя", limits[1], limits[0]]]);
     expect(rows([{ name: "five_hour", used: 1 }])).toEqual([["Fable", undefined, undefined], ["Неделя", undefined, { name: "five_hour", used: 1 }]]);
-    expect(rows(limits.slice(1))[1]![2]).toBeUndefined();
+    expect(rows(limits.slice(1))[1][2]).toBeUndefined();
     const now = new Date(2026, 0, 1, 8, 0).getTime();
     expect([3 * 86_400_000 + 4 * 3_600_000, 7 * 3_600_000 + 12 * 60_000, 12 * 60_000].map((d) => leftWord(now + d, now))).toEqual(["3д 4ч", "7ч 12м", "12м"]);
   });
@@ -429,7 +429,7 @@ describe("аккаунты и провайдеры", () => {
     const api = ask(quiet());
     const lines = (await api.call(logQuery, { msg: "account.", limit: 3 })).lines;
     expect(lines.map((l) => l.msg)).toEqual(["account.moved", "account.use", "account.moved"]);
-    expect(lines[0]!.at).toBeGreaterThan(lines[2]!.at);
+    expect(lines[0].at).toBeGreaterThan(lines[2].at);
     expect((await api.call(logQuery, { msg: "account.", account: "team@example.com" })).lines.map((l) => l.msg)).toEqual(["account.token"]);
     // режимы каналов ставит человек: правка одного канала не трогает второй
     const channels = async (name: string) => (await api.call(keysList, {})).keys.find((k) => k.name === name)!.channels;
@@ -448,12 +448,12 @@ describe("аккаунты и провайдеры", () => {
     // источник: слово пользователя 15 нояб. — «не могу выбрать нужную или выбранная не точно работает»
     const m = quiet(), api = ask(m);
     await expect(api.call(sessionUpdate, { to: "docs@laptop", patch: { key: "orca", model: "qwen-9" } })).rejects.toMatchObject({ word: "no_model" });
-    expect(m.state.sessions["docs@laptop"]!.spec).toMatchObject({ key: CLAUDE, model: "claude-fable-5-2" });
+    expect(m.state.sessions["docs@laptop"].spec).toMatchObject({ key: CLAUDE, model: "claude-fable-5-2" });
     // уровня high у модели без уровней нет — снимается тем же запросом
     await api.call(sessionUpdate, { to: "docs@laptop", patch: { key: "orca", model: "qwen-3.5-coder", effort: null } });
-    expect(m.state.sessions["docs@laptop"]!.spec).toMatchObject({ key: "orca", model: "qwen-3.5-coder" });
+    expect(m.state.sessions["docs@laptop"].spec).toMatchObject({ key: "orca", model: "qwen-3.5-coder" });
     // у сессии провайдера аккаунта Claude нет
-    expect(m.state.sessions["docs@laptop"]!.account).toBeUndefined();
+    expect(m.state.sessions["docs@laptop"].account).toBeUndefined();
   });
   it("форма провайдера: пары «a = b», настройки — объект JSON, новый ключ без значения не записать, старый — можно; имя claude занято", () => {
     expect(parsePairs("a = b\n\nплохо\n c=d = e ")).toEqual({ a: "b", c: "d = e" });
@@ -496,7 +496,7 @@ describe("профили", () => {
     expect(before.map((r) => r.state)).toEqual(["ok", "ok", "conflict", "error"]);
     const after = (await api.call(profileSync, { to: "@laptop" })).repos;
     expect(after.map((r) => r.state)).toEqual(["ok", "ok", "conflict", "error"]);
-    expect(after[0]!.at).toBe(T);
+    expect(after[0].at).toBe(T);
   });
   it("поиск кусочка — по имени, описанию и репозиторию", () => {
     const p = { id: "web", repo: "github.com/example/sb-web", title: "Веб", about: "Снимки экранов", ok: true };
@@ -509,10 +509,10 @@ describe("выпуски и машины", () => {
   type Part = NonNullable<Keeper["parts"]>[number];
   const keeper = (build: number, more: Partial<Record<Part["name"], Partial<Part>>> = {}) => ({
     build: 409, os: "linux", host: { build, state: "running" as const },
-    parts: ([["keeper", 409], ["host", build], ["proxy", build]] as const).map(([name, b]): Part => ({ name, state: "ready", build: b, print: name[0]! + b, since: 0, ...more[name] })),
+    parts: ([["keeper", 409], ["host", build], ["proxy", build]] as const).map(([name, b]): Part => ({ name, state: "ready", build: b, print: name[0] + b, since: 0, ...more[name] })),
   });
   /** Файлы сборки: части host и proxy собраны в ней, Keeper — в 409-й. */
-  const built = (host: number, proxy = host) => ([["host.tgz", host], ["proxy.tgz", proxy], ["keeper-linux-amd64", 409]] as const).map(([name, b]) => ({ name, sha256: "a".repeat(64), size: 1, print: name[0]! + b, build: b, ...(name.endsWith(".tgz") ? { needs: [] } : {}) }));
+  const built = (host: number, proxy = host) => ([["host.tgz", host], ["proxy.tgz", proxy], ["keeper-linux-amd64", 409]] as const).map(([name, b]) => ({ name, sha256: "a".repeat(64), size: 1, print: name[0] + b, build: b, ...(name.endsWith(".tgz") ? { needs: [] } : {}) }));
   it("ход раскатки: без связи, ждёт план, обновляется, на сборке, сбой с причиной", () => {
     expect(rollState({ online: false, build: 410 }, 412)).toMatchObject({ lamp: "off", done: false });
     const at = (build: number) => ({ online: true, build });
@@ -598,9 +598,9 @@ describe("архив", () => {
   it("подъём: проба только проверяет; откат идущей сессии — отказ, остановленной — на месте; перенос отпускает прежнюю машину", async () => {
     const m = quiet(), api = ask(m);
     // сессию архива называют разговором флота: его находит каталог разговоров, точки и их места отдаёт архив
-    const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0]!;
+    const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0];
     const { sessions: [arch], points } = await api.call(pointsList, { talk });
-    const source = { talk: arch!.talk! }, p2 = points!.find((p) => p.point === "p2")!;
+    const source = { talk: arch.talk! }, p2 = points!.find((p) => p.point === "p2")!;
     expect(p2).toMatchObject({ talk: source.talk, seq: expect.any(Number) });
     const dry = await api.call(sessionOpen, { to: "@server", spec: {}, source, dry: true });
     expect(dry).toEqual({ check: { folder: "same", dir: "~/projects/site", files: 0, branch: "sb/point", sessions: [] } });
@@ -609,7 +609,7 @@ describe("архив", () => {
     await api.call(sessionStop, { to: "site@laptop" });
     const before = (await api.call(sessionHistory, { to: "site@laptop", limit: 200 })).records;
     await expect(api.call(sessionOpen, { to: "@laptop", spec: {}, source: { ...source, point: "p2" } })).resolves.toEqual({ callsign: "site@laptop" });
-    expect(m.state.sessions["site@laptop"]!.state).toBe("idle");
+    expect(m.state.sessions["site@laptop"].state).toBe("idle");
     // откат — отметка в том же разговоре: записи после места точки скрыты ею, сама отметка — последняя запись
     const after = (await api.call(sessionHistory, { to: "site@laptop", limit: 200 })).records;
     expect(after.at(-1)).toMatchObject({ kind: "mark", what: "open", way: "memory", upto: p2.seq, talk: source.talk });
@@ -631,11 +631,11 @@ describe("архив", () => {
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: точка разговора не хранит, разговор сессии архива читается из истории флота
   it("разговор архива — из истории флота страницами с конца; вызовы модели — записи ответа со счётом токенов; удаление сверяет последнюю точку", async () => {
     const api = ask(quiet());
-    const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0]!;
+    const { talk } = (await api.call(talkFind, { q: "шапка", session: "site@laptop" })).talks[0];
     const last = await api.call(sessionHistory, { talk, limit: 3 });
     expect(last.records.length).toBe(3);
     expect(last.cut).toBe(true);
-    const first = last.records[0]!.seq;
+    const first = last.records[0].seq;
     const prev = await api.call(sessionHistory, { talk, limit: 3, before: first });
     expect(prev.records.map((r) => r.seq)).toEqual([first - 3, first - 2, first - 1]);
     // вызовы модели до точки — записи ответа не дальше её места; у каждой — модель и токены входа, выхода, из кэша и в кэш
@@ -648,9 +648,9 @@ describe("архив", () => {
     expect(calls.every((c) => c.seq <= p2.seq!)).toBe(true);
     expect(calls[0]).toMatchObject({ kind: "out", model: "claude-fable-5-2", usage: { in: expect.any(Number), out: expect.any(Number), cached: expect.any(Number), written: expect.any(Number) } });
     // запросов прежнего архива мок не знает
-    for (const gone of ["points.history", "points.calls", "points.call"]) await expect(api.call({ ...pointsList, name: gone }, { sid: arch!.sid })).rejects.toMatchObject({ word: "unknown_request" });
-    await expect(api.call(pointsDelete, { sid: arch!.sid, expect: "p1" })).rejects.toMatchObject({ word: "changed" });
-    await expect(api.call(pointsDelete, { sid: arch!.sid, expect: "p6" })).resolves.toEqual({});
+    for (const gone of ["points.history", "points.calls", "points.call"]) await expect(api.call({ ...pointsList, name: gone }, { sid: arch.sid })).rejects.toMatchObject({ word: "unknown_request" });
+    await expect(api.call(pointsDelete, { sid: arch.sid, expect: "p1" })).rejects.toMatchObject({ word: "changed" });
+    await expect(api.call(pointsDelete, { sid: arch.sid, expect: "p6" })).resolves.toEqual({});
   });
   it("«пожар»: поднимаются сессии, стоявшие на машине; сбой одной не останавливает остальные", async () => {
     const m = quiet(), api = ask(m);
@@ -660,13 +660,13 @@ describe("архив", () => {
     const mine = { ...arch.find((x) => x.serial === serial)!, sid: "прежняя", last: 1 }, other = { ...mine, sid: "чужая", serial: "s-00000000-0000-4000-8000-0000000000ff", last: Date.now() + 1 };
     const list = fireList([other, mine, ...arch], [{ serial }, { serial: "s-00000000-0000-4000-8000-0000000000fe" }, {}]);
     expect(list.map((x) => [x.callsign, x.sid === mine.sid || x.sid === other.sid])).toEqual([["crawler@base2", false]]);
-    const two = [...list, { ...list[0]!, sid: "нет", callsign: "ghost@base2", talk: "talk-ghost@base2" }];
+    const two = [...list, { ...list[0], sid: "нет", callsign: "ghost@base2", talk: "talk-ghost@base2" }];
     const seen: string[][] = [];
     // сессия ушедшей машины — перенос с последней точки архива: реестр точек называет её разговор флота — им её и называют
-    expect(fireInput(list[0]!, "server")).toEqual({ to: "@server", spec: {}, source: { talk: "talk-crawler@base2", move: true } });
+    expect(fireInput(list[0], "server")).toEqual({ to: "@server", spec: {}, source: { talk: "talk-crawler@base2", move: true } });
     const rows = await fireRun(two.reverse(), async (x) => (await api.call(sessionOpen, fireInput(x, "server"))).callsign ?? "", (r) => seen.push(r.map((x) => x.state)));
     expect(rows.map((r) => [r.s.callsign, r.state])).toEqual([["ghost@base2", "failed"], ["crawler@base2", "done"]]);
-    expect(rows[1]!.word).toBe("crawler@server");
+    expect(rows[1].word).toBe("crawler@server");
     expect(m.state.sessions["crawler@server"]).toBeDefined();
     // чьё: код — машина без связи сессию не отпускает: она остаётся на ней, а поднятая ведёт свой разговор от последней точки
     expect(m.state.sessions["crawler@base2"]).toBeDefined();
@@ -762,12 +762,12 @@ describe("наблюдение и журнал", () => {
     const first = (await api.call(ledgerRead, { limit: 5 })).events;
     expect(first.length).toBe(5);
     await api.transport.call({ type: "builds.deploy", id: "d", build: 411 });
-    const fresh = (await api.call(ledgerRead, { after: first[0]!.at - 1 })).events;
+    const fresh = (await api.call(ledgerRead, { after: first[0].at - 1 })).events;
     const merged = mergeLedger(first, fresh);
     expect(merged.length).toBe(new Set(merged.map((e) => e.id)).size);
-    expect(merged[0]!.text).toMatch(/Сборка 411 назначена/);
+    expect(merged[0].text).toMatch(/Сборка 411 назначена/);
     expect(merged.filter((e) => ledgerMatches(e, "base2")).every((e) => e.machine === "base2" || /base2/.test(e.text ?? ""))).toBe(true);
-    expect(ledgerMatches(first[0]!, "такого-нет")).toBe(false);
+    expect(ledgerMatches(first[0], "такого-нет")).toBe(false);
   });
   it("по дням: «Сегодня», «Вчера», дальше — датой; порядок внутри дня сохраняется", () => {
     const now = new Date(2026, 10, 10, 12).getTime(), h = 3_600_000;
@@ -919,7 +919,7 @@ describe("экраны в отрисовке", () => {
     page(<ProxyRules />, "/settings/proxy");
     const save = () => screen.getByText("Сохранить").closest("button") as HTMLButtonElement;
     // в общих настройках флота мока правил нет: три правила на экране — ответ rewrite.get
-    const cards = await screen.findByLabelText("Правило «Номера карт» включено") as HTMLInputElement;
+    const cards = await screen.findByLabelText<HTMLInputElement>("Правило «Номера карт» включено");
     expect(cards.checked).toBe(false);
     expect(save().disabled).toBe(true);
     fireEvent.click(cards);
@@ -928,19 +928,19 @@ describe("экраны в отрисовке", () => {
     // после записи экран перечитывает rewrite.get: запись ушла бы не хозяину — список остался бы прежним и правки «несохранёнными»
     await waitFor(() => expect(screen.queryByText("Есть несохранённые правки")).toBeNull());
     expect(save().disabled).toBe(true);
-    expect((screen.getByLabelText("Правило «Номера карт» включено") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Правило «Номера карт» включено").checked).toBe(true);
   });
 
   // чьё: тикет pmx6r0757-409 — группу строк несёт сам список правил; жест её не видел, и строка никуда не падала
   it("«Правила»: строка, перетащенная мышью на место первой, встаёт первой — и это несохранённая правка", async () => {
     page(<ProxyRules />, "/settings/proxy");
     await screen.findByLabelText("Правило «Номера карт» включено");
-    const box = document.querySelector(".dragbox") as HTMLElement;
+    const box = document.querySelector<HTMLElement>(".dragbox")!;
     const names = () => [...box.querySelectorAll("[data-drag-id] .grip")].map((g) => g.getAttribute("aria-label"));
     const was = names();
     expect(was).toHaveLength(3);
     layRows();
-    await dragRow(box, box.querySelectorAll<HTMLElement>("[data-drag-id] .line")[2]!, 0);
+    await dragRow(box, box.querySelectorAll<HTMLElement>("[data-drag-id] .line")[2], 0);
     vi.restoreAllMocks();
     expect(names()).toEqual([was[2], was[0], was[1]]);
     expect(screen.getByText("Есть несохранённые правки")).toBeTruthy();
@@ -968,20 +968,20 @@ describe("экраны в отрисовке", () => {
     const real = apiModule.api.call.bind(apiModule.api);
     const spy = vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def === alertsGet ? Promise.resolve({ set: { to: ["~yuri@example.com"] }, defaults: { min: 70, offline: 25 } }) : real(def, input))) as never);
     page(<Fleetwide />, "/settings/fleet");
-    const min = await screen.findByLabelText("Отказов за 5 минут") as HTMLInputElement;
-    const long = () => screen.getByLabelText("Дольше, минут") as HTMLInputElement;
+    const min = await screen.findByLabelText<HTMLInputElement>("Отказов за 5 минут");
+    const long = () => screen.getByLabelText<HTMLInputElement>("Дольше, минут");
     expect([min.value, long().value]).toEqual(["70", "25"]);
-    const offline = screen.getByLabelText("Машина без связи") as HTMLInputElement;
+    const offline = screen.getByLabelText<HTMLInputElement>("Машина без связи");
     fireEvent.click(offline);
     expect(long().value).toBe("");
     fireEvent.click(offline);
     expect(long().value).toBe("25");
     const [alerts, prices] = screen.getAllByText("Сохранить").map((b) => b.closest("button")!);
-    fireEvent.click(alerts!);
+    fireEvent.click(alerts);
     // умолчание службы в запись не идёт: сменит его служба — действует новое
     await waitFor(() => expect(calls(spy, alertsSet)).toEqual([{ to: ["~yuri@example.com"] }]));
     await waitFor(() => expect(screen.getAllByLabelText("Модель")).toHaveLength(3));
-    fireEvent.click(prices!);
+    fireEvent.click(prices);
     await waitFor(() => expect(calls(spy, pricesSet)).toHaveLength(1));
     expect(Object.keys(calls(spy, pricesSet)[0].prices)).toEqual(["claude-fable", "claude-sonnet", "glm"]);
   });
@@ -992,7 +992,7 @@ describe("экраны в отрисовке", () => {
     // картина страницы идёт за флотом: строка сессии меняется кадром
     const link = mock.transport.open("page", { onFrame: (f) => useFleet.getState().apply(f) });
     page(<Conversation callsign="site@laptop" />);
-    const name = () => document.querySelector(".conv-head .namebtn") as HTMLButtonElement;
+    const name = () => document.querySelector<HTMLButtonElement>(".conv-head .namebtn")!;
     await waitFor(() => expect(name().textContent).toBe("Шапка сайта на узких экранах"));
     const put = (v: string) => {
       fireEvent.click(name());
@@ -1053,7 +1053,7 @@ describe("экраны в отрисовке", () => {
   it("удаление сессии архива: кнопка ждёт ввода имени", () => {
     const onDelete = vi.fn();
     page(<DeleteTyped name="site" body="6 точек будут удалены." onDelete={onDelete} />);
-    const btn = screen.getByRole("button", { name: "Удалить из архива" }) as HTMLButtonElement;
+    const btn = screen.getByRole<HTMLButtonElement>("button", { name: "Удалить из архива" });
     expect(btn.disabled).toBe(true);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "site" } });
     expect(btn.disabled).toBe(false);

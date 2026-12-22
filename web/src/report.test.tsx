@@ -22,7 +22,7 @@ describe("отчёты об ошибках", () => {
     // всё, что страница шлёт флоту молча, идёт через quietly: и отчёт корня, и отчёт границы, если бы он был
     const reports = vi.mocked(quietly).mock.calls.filter(([def]) => def === obsReport);
     expect(reports.length).toBe(1);
-    expect((reports[0]![1] as { msg: string }).msg).toMatch(/^экран Bomb: Error: бум · /);
+    expect((reports[0][1] as { msg: string }).msg).toMatch(/^экран Bomb: Error: бум · /);
     root.unmount();
     el.remove();
   });
@@ -38,8 +38,8 @@ describe("отчёты об ошибках", () => {
   it("отчёт называет, где случилось, и режет длинное: сообщение до 380 знаков, стек до 4000", () => {
     const got: Array<[string, string | undefined]> = [];
     reporter((msg, stack) => void got.push([msg, stack]))("я".repeat(500), "s".repeat(5000));
-    expect(got[0]![0]).toMatch(/^я{380} · #\/ · вкладка · /);
-    expect(got[0]![1]!.length).toBe(4000);
+    expect(got[0][0]).toMatch(/^я{380} · #\/ · вкладка · /);
+    expect(got[0][1]!.length).toBe(4000);
   });
   it("текст ошибки: с ошибкой — её имя и текст; «Script error.» без ошибки — с файлом и строкой; пустое — «ошибка без текста»", () => {
     expect(errorText("Uncaught", { name: "TypeError", message: "x is undefined" })).toBe("TypeError: x is undefined");
