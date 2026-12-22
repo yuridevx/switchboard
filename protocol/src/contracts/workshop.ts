@@ -124,9 +124,13 @@ export const WorkshopDef = z.strictObject({
   persist: z.string().min(1).optional(),
 });
 export type WorkshopDef = z.infer<typeof WorkshopDef>;
-/** Встроенное определение — у проекта, который своего не применил: одна доска, хозяин — человек; ролей, чисел, проверок и доски событий нет.
- *  Доска зовётся, как доска человека в определениях: вопрос человеку кладут туда же, а своё определение с такой доской примет её тикеты. */
-export const builtIn = (project: string): WorkshopDef => WorkshopDef.parse({ project, boards: { [HUMAN]: { title: "Задачи", about: "Работа проекта", owner: HUMAN } } });
+/** Действующее определение проекта — одно правило службам и странице: своё; ни одной доски в нём нет или нет его самого — со встроенной, хозяин
+ *  которой человек. Без доски поручение лечь не может, и дочь осталась бы без задачи. Зовётся она, как доска человека в определениях: вопрос
+ *  человеку кладут туда же, а своё определение с такой доской примет её тикеты. */
+export function actingDef(project: string, own?: WorkshopDef): WorkshopDef {
+  const def = own ?? WorkshopDef.parse({ project });
+  return Object.keys(def.boards).length ? def : { ...def, boards: { [HUMAN]: { title: "Задачи", about: "Работа проекта", owner: HUMAN } } };
+}
 
 /** Имена работников роли: первый зовётся именем роли, второй и следующие — имя-2, имя-3 (до size; нет — один). */
 export const roleWorkers = (role: string, size = 1): string[] => [role, ...Array.from({ length: size - 1 }, (_, i) => `${role}-${i + 2}`)];
