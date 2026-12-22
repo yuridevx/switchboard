@@ -910,7 +910,7 @@ export class Kernel {
     if (talk && this.opening.has(talk)) throw new Refusal("conversation_taken", `разговор ${talk} прямо сейчас открывает другая сессия`);
     // заголовок до первого слова SDK: сессии, не названной в документе, — начало первой задачи
     const title = !spec.title && o.title ? o.title.trim().split(/\r?\n/)[0]!.slice(0, TITLE_MAX) : undefined;
-    const rec = { serial: newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy, base: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
+    const rec = { serial: o.talk?.serial ?? newSerial(), callsign, spec, cwd, sessionId: mem && !copy ? mem.id : randomUUID(), sdk: this.version, stopped: false, by: o.by, since: this.clock.now(), ...(copy ? { fork: copy, base: copy } : {}), ...(mem?.upto ? { upto: mem.upto } : {}),
       // перенос продолжает разговор флота с его места; у новой сессии и у копии разговор свой — он заводится первой записью
       ...(o.talk ? { talk: o.talk.id, seq: o.talk.seq } : {}), ...(title ? { title } : {}) };
     const s = new Session(this, rec);

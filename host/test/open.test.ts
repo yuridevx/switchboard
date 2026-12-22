@@ -269,6 +269,26 @@ describe("копия своей памятью харнеса", () => {
 });
 
 describe("открытие из точки архива", () => {
+  /** Постоянный номер сессии, которую переносят или копируют с другой машины. */
+  const MOVED = "s-0a1b2c3d-0000-4000-8000-000000000007";
+
+  // чьё: факт — дизайн «поручение», 22 дек.: держатель тикета записан постоянным номером; дизайн мастерской — «перенесённую находит постоянный номер»
+  it("перенос не удался после открытия: процесс здесь не встал — сессия отсюда убрана, прежняя машина запускает свою; номер в картине один", async () => {
+    const text = JSON.stringify(user("u1", "привет")) + "\n", hash = sha256(Buffer.from(text)), store = await blobs(gzipSync(Buffer.from(text)));
+    st = await stand({ modules: [chat(), points()] });
+    const asked: string[] = [];
+    st.link.answers["points.save"] = (f) => ok(f.id!, { point: "p9", talk: "t-old", seq: 7, serial: MOVED });
+    st.link.answers["session.start"] = (f) => (asked.push(`start ${String(f.to)}, здесь сессий ${st!.kernel.sessions.size}`), ok(f.id!, {}));
+    st.services.handlers["points.get"] = () => ({
+      session: { sid: "sid-x", machine: "server", callsign: "docs@server", cwd: st!.dir, points: 2, last: 1, spec: { name: "docs", cwd: st!.dir } },
+      point: { point: "p9", at: 1, talk: "t-old", seq: 7 },
+      files: [{ path: "sid-x.jsonl", size: text.length, blocks: [{ hash, url: `${store.url}/b/${hash}` }] }],
+    });
+    (st.sdk as any).query = () => { throw new Error("программа не поднялась"); };
+    expect(await st.request("session.open", { to: "@laptop", spec: {}, source: { session: "docs@server", move: true } }, PULT)).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("программа не поднялась") });
+    expect(asked).toEqual(["start docs@server, здесь сессий 0"]);
+  });
+
   // слово пользователя 2 дек. — «Claude → Claude, Gemini → Gemini — нейтив формат»; дизайн «Gemini во флоте: один разговор, любые харнесы», эталон 8
   it("эталон 8 · перенос с другой машины: память харнеса на месте до запуска, процесс возобновляет тот же разговор харнеса, разговор флота прежний и продолжается со следующего места; прежней — session.remove", async () => {
     const text = JSON.stringify(user("u1", "привет")) + "\n";
@@ -276,7 +296,7 @@ describe("открытие из точки архива", () => {
     const store = await blobs(gzipSync(Buffer.from(text)));
     st = await stand({ modules: [chat(), points()] });
     const asked: string[] = [];
-    st.link.answers["points.save"] = (f) => (asked.push(`save ${String(f.to)} move=${String(f.move)}`), ok(f.id!, { point: "p9", talk: "t-old", seq: 7 }));
+    st.link.answers["points.save"] = (f) => (asked.push(`save ${String(f.to)} move=${String(f.move)}`), ok(f.id!, { point: "p9", talk: "t-old", seq: 7, serial: MOVED }));
     st.link.answers["session.remove"] = (f) => (asked.push(`remove ${String(f.to)}`), ok(f.id!, {}));
     st.link.answers["session.start"] = (f) => (asked.push(`start ${String(f.to)}`), ok(f.id!, {}));
     const gets: any[] = [];
@@ -307,6 +327,8 @@ describe("открытие из точки архива", () => {
     expect(options.resume).toBe("sid-x");
     expect(options.forkSession).toBeUndefined();
     expect(s.rec.sessionId).toBe("sid-x");
+    // сессия та же: постоянный номер прежний — взятые ею тикеты остаются за ней
+    expect(s.rec.serial).toBe(MOVED);
     // разговор флота прежний: первая запись этой машины — отметка открытия памятью на следующем месте, дальше — следующие места
     expect(s.rec.talk).toBe("t-old");
     expect(recordsOf(st, "t-old")).toMatchObject([{ seq: 8, kind: "mark", what: "open", way: "memory", harness: "claude" }]);
@@ -427,7 +449,7 @@ describe("открытие из точки архива", () => {
   // решение дизайна «Gemini во флоте»: «тот же харнес открывается родной памятью, история вложением — только другому харнесу»; перенос везёт память
   it("перенос с провайдером другого харнеса — отказ bad_input; прежнюю машину не просили отпустить сессию", async () => {
     st = await geminiStand();
-    st.link.answers["points.save"] = (f) => ok(f.id!, { point: "p9", talk: "t-old", seq: 7 });
+    st.link.answers["points.save"] = (f) => ok(f.id!, { point: "p9", talk: "t-old", seq: 7, serial: MOVED });
     st.link.answers["session.start"] = (f) => ok(f.id!, {});
     st.link.answers["session.remove"] = (f) => ok(f.id!, {});
     st.services.handlers["points.get"] = (f) => ({
