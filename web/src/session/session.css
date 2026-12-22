@@ -15,9 +15,15 @@
 
 .tool .st.wait { background: var(--st-waiting); }
 .reply-acts { display: flex; gap: 12px; align-self: flex-start; }
-.copy-reply { font-size: 12px; color: var(--muted); opacity: 0; }
-.reply:hover .copy-reply, .copy-reply:focus-visible { opacity: 1; }
-@media (hover: none) { .copy-reply { opacity: 1; } }
+.copy-reply { font-size: 12px; color: var(--muted); }
+/* действия у сообщения и у ответа — по наведению; наведения нет — на виду всегда */
+@media (hover: hover) {
+  .byhover { opacity: 0; }
+  :is(.reply, .me, .peer, .pcard):hover .byhover, .byhover:focus-visible { opacity: 1; }
+  /* пустой строки в сообщении скрытые кнопки не держат: ряд из них одних стоит под ним */
+  .me { position: relative; }
+  .me > .me-note:not(:has(> :not(.byhover))) { position: absolute; top: 100%; right: 4px; margin-top: 1px; white-space: nowrap; }
+}
 .toolrow { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .toolrow .tool { flex: 0 1 auto; overflow: hidden; }
 .toolacts { display: flex; gap: 10px; font-size: 12.5px; flex: none; }

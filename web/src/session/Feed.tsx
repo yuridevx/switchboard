@@ -9,11 +9,11 @@ import {
 import { createContext, lazy, memo, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Item } from "../chat/focus.ts";
 import { agentModel, todoProgress, type MeState, type Part, type Row, type Task, type Todo, type Tool, type View } from "../chat/fold.ts";
-import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
+import { agentSteps, editsOf, editStat, isAgent, isDenied, isShell, openedBy, startedInBackground, toolLook, toolState } from "../chat/tools.ts";
 import { duration, kilo, nActions, plural } from "../lib/time.ts";
 import { diffLines } from "./diff.ts";
 import { asks, fleetTool } from "@sb/protocol";
-import { answer, Attachment, Sent, Site } from "./files.tsx";
+import { Attachment, Sent, Site } from "./files.tsx";
 import { extOf, HtmlFrame, SvgView, textKind } from "./html.tsx";
 import "./session.css";
 import { Lamp, STATE_WORD, unableProps } from "../common.tsx";
@@ -232,9 +232,6 @@ function ToolLine({ tool, view }: { tool: Tool; view: View }) {
   );
 }
 
-/** Позывной сессии, которую открыл вызов: поле callsign его ответа. Отказ, вызов без ответа и проверка папки (dry — в ответе check без позывного) сессии не открыли. */
-const openedBy = (call: Tool): string | undefined => answer<{ callsign?: string }>(call)?.callsign;
-
 /** Сессия, которую открыл этот ход: карточка с её нынешним состоянием из картины флота и переходом в её разговор. Позывной — поле callsign ответа машины; сессии уже нет — карточка говорит это и не ведёт никуда.
  *  Переход — ссылкой на разговор, как у позывного в тексте: место ленты запоминает сама лента. */
 function Opened({ call, callsign }: { call: Tool; callsign: string }) {
@@ -289,9 +286,9 @@ function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** кл�
   for (const p of parts) {
     if (p.k === "tool") {
       // отправленный файл — содержимое для человека: стоит в ленте сам, а не строкой в стопке вызовов
-      const sent = fleetTool(view.tools[p.id]?.name);
+      const sent = fleetTool(view.tools[p.id]?.name), made = view.tools[p.id] && openedBy(view.tools[p.id]);
       if (sent === "file_send") (flush(), out.push(<Sent key={"f" + out.length} call={view.tools[p.id]} md={(t) => <Md text={t} />} />));
-      else if (sent === "session_open" && openedBy(view.tools[p.id])) (flush(), out.push(<Opened key={"f" + out.length} call={view.tools[p.id]} callsign={openedBy(view.tools[p.id])!} />));
+      else if (made) (flush(), out.push(<Opened key={"f" + out.length} call={view.tools[p.id]} callsign={made} />));
       else if (sent === "site_publish") (flush(), out.push(<Site key={"f" + out.length} call={view.tools[p.id]} />));
       else stack.push(p.id);
       continue;
@@ -309,8 +306,8 @@ function Reply({ parts, view, row, end }: { parts: Part[]; view: View; /** кл�
       {out}
       {done && (
         <div className="reply-acts">
-          <CopyButton value={said}>{({ copied, copy }) => <button type="button" className="linkbtn copy-reply" onClick={copy}>{copied ? "скопировано" : "копировать"}</button>}</CopyButton>
-          {end && env.fork && env.canAct && <button type="button" className="linkbtn copy-reply" onClick={(e) => env.fork!({ ...end, from: e.currentTarget })}>Форк отсюда</button>}
+          <CopyButton value={said}>{({ copied, copy }) => <button type="button" className="linkbtn copy-reply byhover" onClick={copy}>{copied ? "скопировано" : "копировать"}</button>}</CopyButton>
+          {end && env.fork && env.canAct && <button type="button" className="linkbtn copy-reply byhover" onClick={(e) => env.fork!({ ...end, from: e.currentTarget })}>Форк отсюда</button>}
         </div>
       )}
     </div>
@@ -332,7 +329,7 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
   // сказано голосом — значок в строке пометок сообщения; перебил — на каких словах ответа
   const mark = r.voice && <><IconMicrophone size={13} aria-label="Сказано голосом" />{r.voice.heard && <span>перебил на «…{r.voice.heard}»</span>}</>;
   return (
-    <div className={`me${dim ? " queued" : ""}${state === "cancelled" ? " gone" : ""}`} data-state={state}>
+    <div className={`me${dim ? " queued" : ""}${state === "cancelled" ? " gone" : ""}`} data-row={r.key} data-state={state}>
       {other && <div className="me-from mono">{other.replace(/^.*~/, "")}</div>}
       <Long text={r.text} />
       {r.files?.map((f, i) => <Attachment key={i} file={f} md={(t) => <Md text={t} />} />)}
@@ -340,8 +337,8 @@ function Mine({ r }: { r: Extract<Row, { k: "me" }> }) {
       {(rewind || fork) && !note && (
         <div className="me-note">
           {mark}
-          {rewind && <button type="button" className="linkbtn" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button>}
-          {fork && <button type="button" className="linkbtn" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}>Форк отсюда</button>}
+          {rewind && <button type="button" className="linkbtn byhover" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button>}
+          {fork && <button type="button" className="linkbtn byhover" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}>Форк отсюда</button>}
         </div>
       )}
       {note && (
@@ -364,7 +361,7 @@ function Incoming({ r }: { r: Extract<Row, { k: "in" }> }) {
   const [whole, setWhole] = useState(false);
   const long = r.text.length > LONG;
   return (
-    <div className={`peer via-${r.via}`}>
+    <div className={`peer via-${r.via}`} data-row={r.key}>
       <Text size="xs" className="muted peer-from">
         {r.via === "session" ? <Icon name="messages-square" size={13} /> : null}
         <span><span className="mono">{r.from ? r.from : VIA[r.via]}</span>{r.from && r.via !== "session" ? ` · ${VIA[r.via]}` : ""}{r.at ? ` · ${r.at}` : ""}{r.state ? ` · ${QUEUE_NOTE[r.state]}` : ""}</span>
@@ -373,8 +370,8 @@ function Incoming({ r }: { r: Extract<Row, { k: "in" }> }) {
       {long && <button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "свернуть" : "показать всё"}</button>}
       {r.via === "session" && env.canAct && ((r.uuid && env.rewind) || (r.seq !== undefined && env.fork)) && (
         <div className="me-note">
-          {r.uuid && env.rewind && <button type="button" className="linkbtn" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button>}
-          {r.seq !== undefined && env.fork && <button type="button" className="linkbtn" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}>Форк отсюда</button>}
+          {r.uuid && env.rewind && <button type="button" className="linkbtn byhover" onClick={() => env.rewind!(r.uuid!)}>Откатить сюда</button>}
+          {r.seq !== undefined && env.fork && <button type="button" className="linkbtn byhover" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}>Форк отсюда</button>}
         </div>
       )}
     </div>
@@ -410,8 +407,8 @@ function PeerCard({ r, view }: { r: Extract<Row, { k: "in" }>; view: View }) {
         {r.via === "session" ? <a className="pcard-from mono" href={talkHref(r.from)}>{name}</a> : <span className="pcard-from mono">{name}</span>}
         {r.kind === "ticket" && r.ref && <span className="pcard-ref mono">{r.ref}</span>}
         {(r.at || r.state) && <span className="pcard-at">{[r.at, r.state && QUEUE_NOTE[r.state]].filter(Boolean).join(" · ")}</span>}
-        {r.via === "session" && r.uuid && env.rewind && env.canAct && <button type="button" className="pcard-act" aria-label="Откатить сюда" title="Откатить сюда" onClick={() => env.rewind!(r.uuid!)}><IconRotate size={14} stroke={1.7} /></button>}
-        {r.via === "session" && r.seq !== undefined && env.fork && env.canAct && <button type="button" className="pcard-act" aria-label="Форк отсюда" title="Форк отсюда" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}><IconGitFork size={14} stroke={1.7} /></button>}
+        {r.via === "session" && r.uuid && env.rewind && env.canAct && <button type="button" className="pcard-act byhover" aria-label="Откатить сюда" title="Откатить сюда" onClick={() => env.rewind!(r.uuid!)}><IconRotate size={14} stroke={1.7} /></button>}
+        {r.via === "session" && r.seq !== undefined && env.fork && env.canAct && <button type="button" className="pcard-act byhover" aria-label="Форк отсюда" title="Форк отсюда" onClick={(e) => env.fork!({ upto: r.seq! - 1, text: r.text, from: e.currentTarget })}><IconGitFork size={14} stroke={1.7} /></button>}
       </div>
       <div className={long && !whole ? "peer-clamp" : undefined}>{r.kind === "question" ? <div className="pcard-plain">{r.text}</div> : <Md text={r.text} />}</div>
       {long && <button type="button" className="linkbtn" aria-expanded={whole} onClick={() => setWhole((w) => !w)}>{whole ? "свернуть" : "показать всё"}</button>}

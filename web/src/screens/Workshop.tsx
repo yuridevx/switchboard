@@ -46,7 +46,7 @@ function Tile({ t, project, human }: { t: WsRow; project: string; human: boolean
       {t.holder && <span className="fnote mono" data-holder>{callName(t.holder)}</span>}
       {t.urgent && <span className="chip warn" data-urgent>срочно</span>}
       {t.count !== undefined && t.count > 1 && <span className="chip" data-count>×{t.count}</span>}
-      {pile === "wait" ? <span className="fnote wwait" data-waits>{waitWord(t.waits!)} · {ago(t.moved)}</span> : <span className="fwhen">{ago(t.moved)}</span>}
+      {pile === "wait" ? <span className="fnote wwait" data-waits>{waitWord(t.waits!)} · {ago(t.since)}</span> : <span className="fwhen">{ago(t.since)}</span>}
     </Link>
   );
 }
@@ -54,7 +54,7 @@ function Tile({ t, project, human }: { t: WsRow; project: string; human: boolean
 function Board({ b, def, project }: { b: WsBoard; def?: WorkshopDef; project: string }) {
   // порядок внутри стопки отдают службы: срочные, потом старшие; у ждущих выше то, что ждёт дольше
   const piles = PILES.map(([pile, word]) => ({ pile, word, tickets: b.tickets.filter((t) => pileOf(t) === pile) }));
-  piles[2].tickets.sort((x, y) => x.moved - y.moved);
+  piles[2].tickets.sort((x, y) => x.since - y.since);
   const human = b.owner === HUMAN;
   const ended = OUTCOMES.filter((o) => b.closed[o]);
   return (
