@@ -130,8 +130,10 @@ export interface Module {
   frames?: Record<string, (f: Frame, ctx: Ctx) => void>;
   /** ключи документа сессии: проверка значения; негодное — throw Refusal своим словом. s — нет при открытии */
   spec?: Record<string, (value: unknown, s: SessionApi | null) => void | Promise<void>>;
-  /** документ сессии целиком, с учётом правки, и ключи, которые правка меняет: согласованность своего ключа с чужими; негодное — throw Refusal своим словом */
-  doc?(spec: Spec, keys: string[]): void | Promise<void>;
+  /** документ сессии целиком, с учётом правки, и ключи, которые правка меняет: согласованность своего ключа с чужими; негодное — throw Refusal своим словом.
+   *  window — окно контекста модели документа, токены: его называет хозяин пары «провайдер · модель», когда правка её меняет. Проверка ничего не пишет:
+   *  правку ещё могут отклонить */
+  doc?(spec: Spec, keys: string[]): void | { window?: number } | Promise<void | { window?: number }>;
   /** при открытии: значение своего ключа документа, когда его не назвали. doc — документ открываемой сессии; parent — документ сессии, которая её открывает
    *  (открывает не сессия — его нет). Назвать обязательно — throw Refusal своим словом */
   fill?: Record<string, (doc: Spec, parent: Spec | undefined) => unknown | Promise<unknown>>;
