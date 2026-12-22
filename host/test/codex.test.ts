@@ -3,6 +3,7 @@
 // (stand/codex.ts): формы его запросов и уведомлений — записи пробы на настоящем Codex 0.177.4. Источник свойства — над каждым эталоном.
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,9 +18,13 @@ import { hookCommand } from "../src/core/engine/codex.ts";
 import { CODEX_BIN, FakeProxy, MACHINE_PASS, probe, signal, stand, until, type Stand } from "../stand/index.ts";
 
 let st: Stand | undefined;
+let blocks: Server | undefined;
 afterEach(async () => {
   await st?.stop();
   st = undefined;
+  blocks?.closeAllConnections();
+  blocks?.close();
+  blocks = undefined;
 });
 
 const CS = "site@laptop";
@@ -324,6 +329,121 @@ describe("движок Codex", () => {
     expect(twin.requests.map((r) => r.method)).toEqual(["initialize", "thread/fork"]);
     expect(twin.of("thread/fork")[0]).toMatchObject({ threadId: src.sid, config: { bypass_hook_trust: true } });
     expect([twin.sid === src.sid, st!.kernel.sessions.get(copy)!.rec.sessionId === twin.sid, st!.kernel.sessions.get(CS)!.rec.sessionId === src.sid]).toEqual([false, true, true]);
+  });
+
+  describe("архив: разговор Codex — цепочка кусков", () => {
+    const at = (name: string) => st!.kernel.sessions.get(`${name}@laptop`)!;
+    /** Ход сессии: сообщение и слово модели. */
+    const turn = async (name: string, text: string) => {
+      const cx = st!.codex(`${name}@laptop`), n = cx.turns.length + 1;
+      expect((await st!.request("message", { to: `${name}@laptop`, text }, PULT)).ok).toBe(true);
+      await until(() => cx.turns.length === n, `ход «${text}»`);
+      cx.say(`ответ на ${text}`);
+      cx.end();
+      await until(() => at(name).state === "idle", "ход кончен");
+    };
+    const copy = async (name: string, of: string) => {
+      expect(await st!.request("session.open", { to: "@laptop", spec: { name }, source: { session: `${of}@laptop` } }, PULT)).toMatchObject({ ok: true });
+      await until(() => at(name)?.state === "idle", "копия готова");
+    };
+    /** Что помнит сессия: слова человека по порядку. */
+    const recalls = (name: string) => {
+      const cx = st!.codex(`${name}@laptop`);
+      return cx.mem(cx.sid).flatMap((t) => t.items.filter((i) => i.type === "userMessage").flatMap((i) => (i.content as { text: string }[]).map((c) => c.text)));
+    };
+    /** Архив флота: блоки — у сервера ссылок, точка — последняя принятая. Переживает подмену машины. */
+    async function archive() {
+      const kept = new Map<string, Buffer>();
+      let last: any;
+      blocks = createServer((req, res) => {
+        const parts: Buffer[] = [];
+        req.on("data", (d: Buffer) => parts.push(d));
+        req.on("end", () => {
+          if (req.method === "PUT") kept.set(req.url!, Buffer.concat(parts));
+          res.writeHead(200).end(req.method === "PUT" ? "" : kept.get(req.url!));
+        });
+      });
+      await new Promise<void>((r) => blocks!.listen(0, "127.0.0.1", r));
+      const url = (h: string) => `http://127.0.0.1:${(blocks!.address() as { port: number }).port}/${h}`;
+      return () => {
+        st!.services.handlers["points.put"] = (f: any) => {
+          last = f;
+          return f.commit ? { upload: {}, done: true } : { upload: Object.fromEntries(f.files.flatMap((x: any) => x.blocks).map((h: string) => [h, url(h)])), done: false };
+        };
+        st!.services.handlers["points.get"] = () => ({
+          session: { sid: last.sid, machine: "server", callsign: last.callsign, cwd: st!.dir, points: 1, last: 1, spec: { ...last.spec, cwd: st!.dir } }, point: { point: last.point, at: 1 },
+          files: last.files.map((x: any) => ({ path: x.path, size: x.size, blocks: x.blocks.map((hash: string) => ({ hash, url: url(hash) })) })),
+        });
+        return last;
+      };
+    }
+    const save = async (name: string) => (await st!.request("points.save", { to: `${name}@laptop` })).result as { point: string; same?: boolean };
+    /** Поднять точку сессии from под именем name. */
+    const raise = async (name: string, from: string) => {
+      expect(await st!.request("session.open", { to: "@laptop", spec: { name }, source: { session: `${from}@laptop`, point: "p" } }, PULT)).toMatchObject({ ok: true });
+      await until(() => at(name)?.state === "idle", "поднята из точки");
+    };
+
+    // чьё: факт — опыт 22 дек. на Codex 0.179.0: копия хранит исходный разговор ссылкой, без его куска Codex её не поднимает
+    it("точка копии и копии с копии поднимается на чистой машине и помнит разговор до места копии; исходный ушёл дальше — точка копии прежняя", async () => {
+      const wire = await archive();
+      await fleet(points());
+      wire();
+      await st!.open("site", CHATGPT);
+      await turn("site", "раз");
+      await copy("copy", "site");
+      await turn("copy", "два");
+      await copy("deep", "copy");
+      await turn("deep", "три");
+      const first = await save("deep");
+      await turn("site", "мимо");
+      await turn("copy", "и это мимо");
+      expect(await save("deep")).toMatchObject({ point: first.point, same: true });
+      await st!.stop();
+      await fleet(points());
+      wire();
+      await raise("twin", "deep");
+      expect(recalls("twin")).toEqual(["раз", "два", "три"]);
+      await turn("twin", "четыре");
+      expect(recalls("twin")).toEqual(["раз", "два", "три", "четыре"]);
+    });
+
+    // чьё: тот же опыт — откат начинает новый кусок с тем же номером разговора, прежний остаётся на диске
+    it("точка после отката: на чистой машине разговор кончается местом отката и тем, что было после него", async () => {
+      const wire = await archive();
+      await fleet(points());
+      wire();
+      await st!.open("site", CHATGPT);
+      await turn("site", "раз");
+      await turn("site", "лишнее");
+      const gone = st!.talk().filter((r) => r.kind === "in")[1]!;
+      expect(await st!.request("session.rewind", { to: CS, upto: gone.id }, PULT)).toMatchObject({ ok: true });
+      await until(() => at("site").state === "idle", "откат кончен");
+      await turn("site", "два");
+      expect(recalls("site")).toEqual(["раз", "два"]);
+      await save("site");
+      await st!.stop();
+      await fleet(points());
+      wire();
+      await raise("twin", "site");
+      expect(recalls("twin")).toEqual(["раз", "два"]);
+    });
+
+    // чьё: тикет «Копия сессии Codex не поднимается из архива» — память живого исходного копия не трогает
+    it("копия поднята рядом с живым исходным: его память цела, хотя он ушёл дальше места копии", async () => {
+      const wire = await archive();
+      await fleet(points());
+      wire();
+      await st!.open("site", CHATGPT);
+      await turn("site", "раз");
+      await copy("copy", "site");
+      await turn("copy", "два");
+      await save("copy");
+      await turn("site", "дальше");
+      expect(await st!.request("session.remove", { to: "copy@laptop" }, PULT)).toMatchObject({ ok: true });
+      await raise("twin", "copy");
+      expect([recalls("twin"), recalls("site")]).toEqual([["раз", "два"], ["раз", "дальше"]]);
+    });
   });
 
   // чьё: закреплённое «Обновление флота процесс не трогает» — новый Host продолжает с живым процессом

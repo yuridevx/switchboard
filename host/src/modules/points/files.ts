@@ -30,9 +30,9 @@ export async function download(files: PointFileLinks[]): Promise<Map<string, Buf
   return out;
 }
 
-/** Файлы точки в папку: путь из архива не выходит из неё, файл появляется целиком. skip — имена, которые на диск не идут. */
-export function writeFiles(target: string, files: Map<string, Buffer>, skip: string[] = []): string[] {
-  const paths = [...files.keys()].filter((p) => !skip.includes(p)).map((p) => [p, resolve(target, p)] as const);
+/** Файлы точки в папку: путь из архива не выходит из неё, файл появляется целиком. */
+export function writeFiles(target: string, files: Map<string, Buffer>): string[] {
+  const paths = [...files.keys()].map((p) => [p, resolve(target, p)] as const);
   for (const [p, file] of paths) if (!file.startsWith(resolve(target) + sep)) throw new Refusal("bad_point", `путь файла точки вне папки: ${p}`);
   for (const [p, file] of paths) {
     mkdirSync(dirname(file), { recursive: true });
