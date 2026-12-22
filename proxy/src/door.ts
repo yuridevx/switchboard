@@ -3,14 +3,14 @@
 // Три исхода: окончательный отказ, временный отказ (посредник ещё не слышал Host — программа модели повторит сама), вызов идёт.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
-import { AGY, AGY_ENTRY, AGY_HOOK, CODEX, CODEX_ENTRY, codexSecret, openPort, Refusal, RunId, within, type Logger, type ProxyPair, type ProxySession, type SecretId, type Timer } from "@sb/protocol";
+import { AGY, AGY_ENTRY, AGY_HOOK, CODEX, CODEX_ENTRY, codexSecret, openPort, Refusal, RunId, within, type Logger, type ProxySession, type SecretId, type Timer } from "@sb/protocol";
 import type { Carry } from "./carry.ts";
 import { enter } from "./dialect.ts";
 import { StartError, type Secrets } from "./secret.ts";
 import { TOOLS_PATH, type Tools } from "./tools.ts";
 
-/** Разовый запуск: проверка ключа — вызовы идут ключом пары (pair); проба — названным аккаунтом (account). */
-export type Run = { pair?: ProxyPair; account?: string };
+/** Разовый запуск — проба: его вызовы идут названным аккаунтом. */
+export type Run = { account: string };
 /** Что посредник знает от Host. sessions — последний снимок живых сессий по номеру; null — снимка ещё не было. runs — идущие разовые запуски. */
 export type Known = { sessions: Map<string, ProxySession> | null; runs: Map<string, Run> };
 /** Общие входы харнесов: секрет входа → харнес, чьи сессии он везёт. Сессию такого входа называет её номер в адресе вызова. */

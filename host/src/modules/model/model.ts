@@ -7,7 +7,7 @@
 // в истории флота; место уходит посреднику в первом же снимке. История не ответила — обычный выбор посредника.
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { channelOf, CLAUDE, effortCarry, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, proxyRun, READ_MS, Refusal, sessionHistory, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
+import { channelOf, CLAUDE, effortCarry, effortPick, effortsOf, findModels, isAccount, isProvider, KINDS, keysList, keysModels, READ_MS, Refusal, sessionHistory, type Channel, type Model, type Offer, type Protocol, type ProxyPair, type ProxySeat, type SessionState, type TalkRecord, within } from "@sb/protocol";
 import type { HostApi, Module, QueryPart, SessionApi } from "../../core/contract.ts";
 import { cacheOf, hours, launchEnv, launchSig, wireModel, type Cache, type Pair } from "./pair.ts";
 
@@ -36,7 +36,6 @@ const CARRY = 20;
 type KeyConfig = { protocol: string; env?: Record<string, string>; settings?: Record<string, unknown>; cache?: number };
 /** Предел шага смены: сколько ждём, пока живой процесс примет новую модель, — как у остальных шагов сессии. */
 const SWAP_MS = 30_000;
-const NAME = /^[A-Za-z0-9_-]+$/;
 const CHECK_PROMPT = "Ответь одним словом: ok";
 /** Канал Fable у Claude: проба идёт его моделью — её ответ называет и неделю, и окно Fable. */
 const FABLE: Channel = "fable";
@@ -45,18 +44,6 @@ const CUT = 499;
 
 const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
 const say = (e: unknown) => (e as Refusal).why ?? (e as Error).message;
-
-/** Ответ разового запуска: модель и время или причина словами самого claude. */
-function checked(code: number | null, out: string): { ok: boolean; word: string } {
-  const line = out.trim().split("\n").at(-1) ?? "";
-  try {
-    const r = JSON.parse(line) as { is_error?: boolean; result?: string; duration_ms?: number; modelUsage?: Record<string, unknown> };
-    if (code !== 0 || r.is_error) return { ok: false, word: r.result ?? `claude вышел с кодом ${code}` };
-    return { ok: true, word: `ключ принят, отвечает ${Object.keys(r.modelUsage ?? {})[0] ?? "модель"}, ${r.duration_ms} мс` };
-  } catch {
-    return { ok: false, word: out.trim().slice(-300) || `claude вышел с кодом ${code}` };
-  }
-}
 
 export function make(): Module {
   let host: HostApi;
@@ -283,18 +270,6 @@ export function make(): Module {
     }
   }
 
-  /** Проверка ключа провайдера: разовый запуск claude через дверь посредника, как у сессии на этом ключе; значение ключа ставит посредник —
-   *  у запуска только секрет его маршрута. Модель — первая в каталоге ключа. */
-  async function keyCheck(name: string): Promise<{ ok: boolean; word: string }> {
-    if (!NAME.test(name)) throw new Refusal("bad_input", "имя ключа — латиница, цифры, - и _");
-    const [config, models] = await Promise.all([keyConfig(name), catalog(name)]);
-    const m = models[0];
-    if (!m) throw new Refusal("no_model", `каталог провайдера ${name} пуст: проверять нечем`);
-    const run = await host.call(proxyRun, { pair: wirePair({ key: name, model: m.id, protocol: m.protocol ?? (config.protocol as Protocol), window: m.window }) });
-    const { code, out } = await once("keycheck", ["-p", CHECK_PROMPT, "--output-format", "json", "--no-session-persistence"], run.secret, config.env);
-    return checked(code, out);
-  }
-
   const api: ModelApi = {
     async move(spec, key, model) {
       if (spec.effort === undefined) return { key, model };
@@ -470,7 +445,6 @@ export function make(): Module {
       },
     },
     requests: {
-      "key.check": ({ name }: { name: string }) => keyCheck(name),
     },
     start(h) {
       host = h;
