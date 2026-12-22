@@ -24,7 +24,7 @@ const BUSY = "site@laptop", FREE = "docs@laptop";
 let calls: Array<{ def: unknown; input: any }>, refuse: unknown;
 
 beforeEach(async () => {
-  await fleetUp("sample");
+  await fleetUp();
   calls = [];
   refuse = undefined;
   const real = apiModule.api.call.bind(apiModule.api);

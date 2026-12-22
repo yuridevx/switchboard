@@ -42,7 +42,7 @@ function remap(name: string, reply: (real: any) => unknown) {
   return vi.spyOn(apiModule.api, "call").mockImplementation(((def: any, input: any) => (def.name === name ? real(def, input).then(reply) : real(def, input))) as never);
 }
 
-beforeEach(async () => void (mock = await fleetUp("sample")));
+beforeEach(async () => void (mock = await fleetUp()));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 /** Запрос флоту из теста: часы теста стоят — ответ мока дожидается внутри waitFor. */

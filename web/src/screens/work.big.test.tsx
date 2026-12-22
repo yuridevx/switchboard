@@ -36,7 +36,7 @@ const change = (c: string, o: object) => act(() => { const ss = useFleet.getStat
 const read = (c: string) => change(c, { unread: [] });
 
 beforeEach(async () => {
-  await fleetUp("sample");
+  await fleetUp();
   for (const [k, v] of [["work.filter", "all"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true], ["work.spaces", true]] as const) setLocal(k, v as never);
 });
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));

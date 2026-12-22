@@ -38,7 +38,7 @@ function remap(names: Record<string, (real: any, input: any) => unknown>) {
 /** Запрос флоту из теста: часы теста стоят — ответ мока дожидается внутри waitFor. */
 const ask: typeof apiModule.api.call = ((def: never, input: never) => waitFor(() => apiModule.api.call(def, input)));
 
-beforeEach(() => fleetUp("sample"));
+beforeEach(() => fleetUp());
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 const HOUR = 60 * 60_000, DAY = 24 * HOUR;

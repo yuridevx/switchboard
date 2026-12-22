@@ -25,7 +25,7 @@ async function typed(callsign: string, text: string) {
   return box;
 }
 
-beforeEach(async () => void (mock = await fleetUp("sample")));
+beforeEach(async () => void (mock = await fleetUp()));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталоны страницы «Низ разговора»", () => {

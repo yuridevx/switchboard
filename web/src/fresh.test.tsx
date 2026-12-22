@@ -37,7 +37,7 @@ const spyCalls = () => {
 };
 const button = (word: string) => screen.getByText(word).closest("button") as HTMLButtonElement;
 
-beforeEach(() => fleetUp("sample"));
+beforeEach(() => fleetUp());
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("форма настроек не копирует ответ", () => {

@@ -40,7 +40,7 @@ const controls = (el: Element) => el.querySelectorAll("button, input, textarea, 
 beforeEach(async () => {
   // часы теста стоят на полудне: строки мока «минут назад» ложатся в одни и те же дни в любой час запуска
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 10, 12, 0, 0) });
-  await fleetUp("sample");
+  await fleetUp();
 });
 afterEach(() => (fleetDown(), vi.restoreAllMocks(), vi.useRealTimers()));
 

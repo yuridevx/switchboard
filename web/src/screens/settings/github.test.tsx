@@ -13,7 +13,7 @@ vi.hoisted(() => {
 
 import { GitHub, setupAsk } from "./Rest.tsx";
 
-beforeEach(() => fleetUp("sample"));
+beforeEach(() => fleetUp());
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("«Настройки → GitHub»", () => {

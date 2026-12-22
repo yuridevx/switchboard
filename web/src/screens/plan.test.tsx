@@ -26,7 +26,7 @@ function stub(name: string, reply: (input: any) => unknown) {
 }
 const opened = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter((c) => c[0] === sessionOpen).map((c) => c[1] as any);
 
-beforeEach(async () => void (mock = await fleetUp("sample")));
+beforeEach(async () => void (mock = await fleetUp()));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("новая сессия", () => {

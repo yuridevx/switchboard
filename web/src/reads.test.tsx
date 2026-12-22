@@ -39,7 +39,7 @@ const spyCalls = () => {
   return { names: () => spy.mock.calls.map((c) => (c[0] as { name: string }).name), count: (name: string) => spy.mock.calls.filter((c) => (c[0] as { name: string }).name === name).length, clear: () => spy.mockClear() };
 };
 
-beforeEach(async () => void (mock = await fleetUp("sample")));
+beforeEach(async () => void (mock = await fleetUp()));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 /** Открытые чтения служб: настройки, память проекта, план подписок, ключи. */

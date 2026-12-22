@@ -33,7 +33,7 @@ function work(at = "/work") {
 const groupOf = (callsign: string) => document.querySelector(`[aria-label="Работа"] [data-call="${callsign}"]`)?.closest("[data-drop-group]")?.getAttribute("data-drop-group");
 
 beforeEach(async () => {
-  await fleetUp("sample");
+  await fleetUp();
   for (const [k, v] of [["work.filter", "all"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true]] as const) setLocal(k, v as never);
 });
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));

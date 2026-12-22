@@ -35,7 +35,7 @@ let mock: Mock;
 let calls: Array<{ name: string; input: Record<string, unknown> }>;
 
 beforeEach(async () => {
-  mock = await fleetUp("sample");
+  mock = await fleetUp();
   calls = [];
   const call = apiModule.api.call.bind(apiModule.api);
   vi.spyOn(apiModule.api, "call").mockImplementation(async (def: any, input: any, o?: any) => {

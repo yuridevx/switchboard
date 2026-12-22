@@ -40,7 +40,7 @@ const row = () => screen.getByRole("group", { name: "Документ сесси
 /** Строка сессии пришла с машины: картина страницы получает её целиком. patch — что машина в ней сменила. */
 const setRow = (callsign: string, patch: object = {}) => useFleet.getState().apply({ type: "roster.delta", sessions: [{ callsign, row: { ...mock.state.sessions[callsign], ...patch } }] });
 
-beforeEach(async () => void (mock = await fleetUp("sample")));
+beforeEach(async () => void (mock = await fleetUp()));
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталоны страницы «Аккаунты и модели»", () => {

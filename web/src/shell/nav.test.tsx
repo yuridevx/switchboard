@@ -36,7 +36,7 @@ const rail = () => [...document.querySelectorAll<HTMLElement>(".rail a[aria-labe
 /** Подсвеченные разделы панели — их имена. */
 const lit = () => rail().filter((a) => a.classList.contains("active")).map((a) => a.getAttribute("aria-label"));
 
-beforeEach(() => fleetUp("sample"));
+beforeEach(() => fleetUp());
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 describe("эталоны левого меню", () => {

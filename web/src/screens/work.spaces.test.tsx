@@ -38,7 +38,7 @@ const at = () => screen.getByTestId("at").textContent;
 const field = () => list()?.querySelector<HTMLInputElement>('.pane-head input[aria-label="Поиск сессии"]') ?? null;
 
 beforeEach(async () => {
-  await fleetUp("sample");
+  await fleetUp();
   for (const [k, v] of [["work.filter", "all"], ["work.view", "list"], ["work.closed", OPEN], ["work.group", "project"], ["work.nested", true], ["work.spaces", true]] as const) setLocal(k, v as never);
 });
 afterEach(() => (fleetDown(), vi.restoreAllMocks()));
