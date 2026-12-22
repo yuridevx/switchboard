@@ -983,6 +983,27 @@ describe("своя память до места, остальное — из р�
     expect(JSON.stringify(st!.agy(CS).prompts)).not.toMatch(/ГРАНАТ|БЕРЁЗА/);
   });
 
+  // чьё: приёмка 22 дек. — эталон выше мигал 1 раз из 360: /clear уходил прежнему процессу между итогом хода и «свободна», и смена снимала его с ней
+  it("итог хода пришёл, а «свободна» ещё нет: очистка при ждущей смене прежнему процессу не достаётся, её берёт новая модель", async () => {
+    const { s } = await start();
+    await told("Слово два: БЕРЁЗА");
+    const proc = st!.proc(CS);
+    proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+    await until(() => s.state === "busy", "ход идёт");
+    expect((await st!.request("session.update", { to: CS, patch: GEMINI }, PULT)).ok).toBe(true);
+    const cleared = st!.request("session.rewind", { to: CS }, PULT);
+    await until(() => st!.sdk.last(CS)!.calls.some((c) => c.name === "interrupt"), "прерывание");
+    proc.send({ type: "result", subtype: "error_during_execution", is_error: true, session_id: "s" });
+    expect((await cleared).ok).toBe(true);
+    await proc.settle();
+    expect(proc.inputs.map((i) => i.message.content)).not.toContain("/clear");
+    proc.send({ type: "system", subtype: "session_state_changed", state: "idle", session_id: "s" });
+    await until(() => recordsOf(s.rec.talk).some((r) => r.kind === "mark" && r.what === "clear") && !!st!.agy(CS) && s.state === "idle", "смена и очистка");
+    expect((await st!.request("message", { to: CS, text: "Какое слово?" }, PULT)).ok).toBe(true);
+    await until(() => JSON.stringify(st!.agy(CS).prompts).includes("Какое слово?"), "сообщение у новой модели");
+    expect(JSON.stringify(st!.agy(CS).prompts)).not.toMatch(/ГРАНАТ|БЕРЁЗА/);
+  });
+
   // чьё: вопрос страницы 22 дек. — отмена, пока прежняя модель пишет суть
   it("смену отменили, пока пишется суть: сессия на прежней модели, ждавшее сообщение берёт она, разговор без отметки смены", async () => {
     const { s } = await start();
