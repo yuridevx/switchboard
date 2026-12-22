@@ -21,7 +21,8 @@ import { AGY_HOOK, CODEX, CODEX_ENTRY, CODEX_PROGRAM, CODEX_VERSION, codexStub, 
 import { hookScript, put } from "./agy.ts";
 import type { HookDoor } from "./door.ts";
 import { readPic } from "./pics.ts";
-import { formed, Unable, type Able, type Cut, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
+import { cutOf, lastDone, turnsOf } from "./codex-turns.ts";
+import { formed, Unable, type Able, type Engine, type Input, type StartOpts, type Step, type Wire } from "./engine.ts";
 import { connect } from "./rpc.ts";
 import type { Line } from "./troubles.ts";
 
@@ -157,9 +158,6 @@ const ABLE: Able = {
 const policyOf = (free: boolean) => (free ? { granular: { mcp_elicitations: true, rules: false, sandbox_approval: false } } : "untrusted");
 /** Состояние сервера инструментов словами договора. */
 const MCP_STATES: Record<string, McpState> = { connected: "connected", failed: "failed", cancelled: "failed", authenticationRequired: "needs-auth", notStarted: "pending", starting: "pending", disabled: "disabled" };
-/** Ход в памяти Codex: его номер и элементы; у сообщения человека clientId — номер сообщения флота. */
-type Turn = { id: string; status?: string; items?: Array<{ type?: string; clientId?: string | null; content?: Array<{ text?: string }> }> };
-
 /** Память движка при курсоре: идущий ход — его номер нужен прерыванию и вводу посреди хода после подмены Host; runs — идущие команды:
  *  конец команды, начатой при прежнем Host, новый узнаёт по её номеру; last — слово модели в идущем ходе, уже ставшее записью ответа:
  *  конец хода, пришедший новому Host, несёт его итогом, и ход считается отвеченным. */
@@ -499,8 +497,7 @@ export function codexEngine(a: CodexOpts): Engine {
         }, m.id);
       }
 
-      /** Ходы треда по порядку — из памяти Codex. */
-      const turnsOf = async (): Promise<Turn[]> => ((await conn.call("thread/read", { threadId: sid, includeTurns: true }, limit))?.thread?.turns ?? []) as Turn[];
+      const ask = (method: string, params: Record<string, unknown>) => conn.call(method, params, limit);
       const common = () => ({ cwd: o.cwd, ...(model ? { model } : {}), approvalPolicy: policyOf(allowed), sandbox: "danger-full-access", config: { bypass_hook_trust: true, mcp_servers: serversOf(o.servers) }, ...(o.append ? { developerInstructions: o.append } : {}) });
 
       /** Разговор начинается заново в том же процессе: новый тред с теми же серверами, моделью и режимом; прежний остаётся в памяти Codex,
@@ -536,13 +533,13 @@ export function codexEngine(a: CodexOpts): Engine {
         const line: Line = { level: "info", msg: "codex.init", why: `${String(init?.userAgent ?? "codex")} · ${model ?? "модель по умолчанию"} · ${o.cwd}` };
         if (o.start === "spawn") sid = String((await conn.call("thread/start", { ...common(), historyMode: "paginated" })).thread.id);
         // копия: свой тред копией памяти исходного; до места — по ход с этим номером включительно
-        else if (o.start === "fork") sid = String((await conn.call("thread/fork", { ...common(), threadId: o.fork, ...(o.upto ? { lastTurnId: o.upto } : {}) })).thread.id);
+        else if (o.start === "fork") sid = String((await conn.call("thread/fork", { ...common(), threadId: o.fork, excludeTurns: true, ...(o.upto ? { lastTurnId: o.upto } : {}) })).thread.id);
         else {
           await conn.call("thread/resume", { ...common(), threadId: sid, excludeTurns: true });
           // откат: память кончается ходом upto — ходы после него Codex убирает запросом thread/revert (файлы он не трогает). Убранное не
           // вернуть: обрезать при следующем запуске больше нечего (moved). Хода после upto нет — память уже обрезана
           if (o.upto) {
-            const turns = await turnsOf(), at = turns.findIndex((t) => t.id === o.upto);
+            const turns = await turnsOf(ask, sid), at = turns.findIndex((t) => t.id === o.upto);
             if (at < 0) throw new Error(`хода ${o.upto}, которым кончается память после отката, в треде Codex нет`);
             if (turns[at + 1]) await conn.call("thread/revert", { threadId: sid, beforeTurnId: turns[at + 1]!.id });
             emit({ moved: true });
@@ -590,20 +587,8 @@ export function codexEngine(a: CodexOpts): Engine {
           hold.stdin.end();
         },
         async call(name, args) {
-          // место отката — из памяти самого Codex: сообщение флота стоит в ней под своим номером, место — граница его хода. Без названного
-          // сообщения уходит весь разговор; с ним — его ход и все после: память кончится ходом перед ним (kept — номер этого хода; перед
-          // первым ходом памяти нет — разговор начинается заново)
-          if (name === "rewindPoint") {
-            const at = args[0] === undefined ? undefined : String(args[0]);
-            const turns = await turnsOf();
-            const said = (t: Turn) => (t.items ?? []).filter((i) => i.type === "userMessage" || i.type === "agentMessage").length;
-            const from = at === undefined ? 0 : turns.findIndex((t) => (t.items ?? []).some((i) => i.type === "userMessage" && i.clientId === at));
-            if (from < 0) throw new Refusal("not_found", `сообщения ${at} в разговоре нет`);
-            const first = (turns[from]?.items ?? []).find((i) => i.type === "userMessage");
-            if (at !== undefined && first?.clientId !== at) throw new Unable("Codex откатывает разговор по границе хода: это сообщение пришло посреди хода — откатите к сообщению, которым ход начат");
-            const text = at === undefined ? undefined : (first?.content ?? []).map((c) => c.text ?? "").join("");
-            return { gone: turns.slice(from).reduce((n, t) => n + said(t), 0), ...(from > 0 ? { kept: turns[from - 1]!.id } : {}), ...(text ? { text } : {}) } satisfies Cut;
-          }
+          // место отката — из памяти самого Codex
+          if (name === "rewindPoint") return cutOf(ask, sid, args[0] === undefined ? undefined : String(args[0]));
           if (name === "interrupt") return interrupt();
           if (name === "setModel" && typeof args[0] === "string") {
             // предел смены держит её хозяин: второй аргумент — его сигнал. Хозяин уже отказал — поздний ответ тоже отказ
@@ -630,7 +615,7 @@ export function codexEngine(a: CodexOpts): Engine {
           }
           if (method === "sideQuestion") {
             // вопрос сбоку Codex задаёт от последнего конченного хода; в разговор он не пишет (проба 15 дек. 2026)
-            const done = (await turnsOf()).findLast((t) => t.status !== "inProgress");
+            const done = await lastDone(ask, sid);
             if (!done) throw new Unable("побочный вопрос Codex задаёт от конченного хода: хода ещё не было");
             const r = await conn.call("thread/sample", { threadId: sid, expectedTurnId: done.id, prompt: String(args[0] ?? "") }, limit);
             return formed(method, typeof r?.text === "string" ? { text: r.text } : {});
