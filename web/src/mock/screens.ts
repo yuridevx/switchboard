@@ -2,7 +2,7 @@
 // Формы — те же, что в договоре после первой волны итерации. Подключается одной строкой в fleet.ts: обработчики ложатся поверх прежних.
 import {
   type Account, type ArchPoint, type ArchSession, type DeviceRow, type Frame, type KeyRow, type LedgerEvent, lineKind, type LogLine, type LogRow, type MachineRow, type ObsRow, type PassRow,
-  type AlertPrefs, type PersonRow, type Piece, type Prices, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, isResourceName, resourceLabel, type AccountKind, type Channel, type Pool, type ProjectRoute, type Model } from "@sb/protocol";
+  type AlertPrefs, type PersonRow, type Piece, type Prices, type Project, type ProxyRule, type RepoClone, type SessionRow, type TalkRecord, CLAUDE, machineOf, newId, Refusal, CHANNEL_WORD, KIND_CHANNELS, MODE_WORD, channelOf, isAccount, isResourceName, resourceLabel, type AccountKind, KIND_WORD, type Channel, type Pool, type ProjectRoute, type Model } from "@sb/protocol";
 import type { Ev } from "./convo.ts";
 
 export type MockCtx = {
@@ -152,7 +152,7 @@ export function screenHandlers(c: MockCtx): Record<string, (f: any) => unknown> 
     // каталог служба не хранит: спрашивает провайдера на каждый запрос
     "keys.models": (f) => {
       // каталог вида — по входу любого его аккаунта
-      if (isAccount(f.name) && !keys.some((k) => k.protocol === f.name)) throw new Refusal("no_account", `аккаунтов ${f.name === CLAUDE ? "Claude" : "Antigravity"} у флота нет`);
+      if (isAccount(f.name) && !keys.some((k) => k.protocol === f.name)) throw new Refusal("no_account", `аккаунтов ${KIND_WORD[f.name as AccountKind]} у флота нет`);
       // каталог Meta не отвечает: отказ чтения без своего блока на экране виден строкой в полосе наверху
       if (f.name === "meta-down") throw new Refusal("provider_error", "каталог моделей Meta не ответил: 502");
       return c.need(catalogs[f.name], `ключа ${f.name} нет`);
