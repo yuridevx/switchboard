@@ -1,6 +1,6 @@
 // Архив сессий: точки. Точка — место в разговоре флота, память харнеса и строки сессии у Host: файлы блоками в R2 под именем хэша содержимого,
 // у каждой машины свои; реестр точек — в записях на машину. Разговор точка не хранит: его отдаёт история флота.
-import { type ArchPoint, type ArchSession, canReach, machineOf, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete } from "@sb/protocol";
+import { type ArchPoint, type ArchSession, canReach, isUp, machineOf, Refusal, personOf, pointsPut, pointsList, pointsStats, pointsGet, pointsDelete } from "@sb/protocol";
 import { type Ctx, type Env, type Module, changed, handle } from "../../env.ts";
 import { link, uploadLinks } from "../../r2.ts";
 import { type Op, records } from "../../records.ts";
@@ -162,7 +162,7 @@ async function pointOf(env: Env, fleet: string, machine: string, sid: string, na
 async function marks(ctx: Ctx): Promise<{ live: Set<string>; owner: Record<string, string> }> {
   const [sessions, owner] = await Promise.all([ctx.platform.sessions(ctx.fleet), ctx.platform.owners(ctx.fleet)]);
   return {
-    live: new Set(sessions.filter((s) => s.state !== "stopped" && s.state !== "failed").flatMap((s) => (s.serial ? [s.serial] : []))),
+    live: new Set(sessions.filter((s) => isUp(s.state)).flatMap((s) => (s.serial ? [s.serial] : []))),
     owner,
   };
 }

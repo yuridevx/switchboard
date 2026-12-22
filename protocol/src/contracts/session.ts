@@ -10,10 +10,12 @@ import type { Api } from "../client.ts";
 export const SessionState = z.enum(["starting", "idle", "busy", "waiting", "stopping", "stopped", "failed"]);
 export type SessionState = z.infer<typeof SessionState>;
 // Вопросы к состоянию — у каждого одна функция на весь флот: вопросы разные, и сводить их к одному «жива» нельзя
+/** Готовый процесс занят ходом: работает или ждёт ответа на вопрос. */
+export const isBusy = (s: SessionState): boolean => s === "busy" || s === "waiting";
 /** Идёт ход: работает, ждёт ответа на вопрос или запускается — после подмены Host ход идёт у держателя, пока процесс не назвал себя готовым. */
-export const inTurn = (s: SessionState): boolean => s === "starting" || s === "busy" || s === "waiting";
+export const inTurn = (s: SessionState): boolean => s === "starting" || isBusy(s);
 /** Процесс готов: принимает вызовы методов. */
-export const isReady = (s: SessionState): boolean => s === "idle" || s === "busy" || s === "waiting";
+export const isReady = (s: SessionState): boolean => s === "idle" || isBusy(s);
 /** Сессия стоит на машине: не остановлена и не упала. */
 export const isUp = (s: SessionState): boolean => s !== "stopped" && s !== "failed";
 /** Примет сообщение: стоит и не останавливается. */

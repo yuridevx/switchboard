@@ -7,7 +7,7 @@
 // Выбывший аккаунт (вход не принят) пробуется тоже: «обновить лимиты» — любой; обход — раз в RETRY_MS тот, чью организацию провайдер не пускал:
 // его вход цел, и после оплаты он отвечает тем же токеном. Ответил — служба снимает выбытие (answer.ts). Вернула его запись ключа — проба сразу.
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY, clock, LIMIT_WORD, proxyProbe, reachable, READ_MS, RUN_MS, say, type AccountKind, type Ladder, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
+import { ANTIGRAVITY, clock, KIND_WORD, LIMIT_WORD, proxyProbe, reachable, READ_MS, RUN_MS, say, type AccountKind, type Ladder, type LadderAccount, type LimitWindow, type Logger, type Timer } from "@sb/protocol";
 import { ORG_BARRED } from "./answer.ts";
 import type { Channel } from "./channel.ts";
 import type { Known } from "./door.ts";
@@ -38,20 +38,20 @@ export function probes(o: { known: Known; secrets: Secrets; ladder: Ladders; key
       type Quota = { groups?: Array<{ buckets?: Array<{ bucketId?: string; resetTime?: string; remainingFraction?: number }> }> };
       // запрос идёт токеном аккаунта — тем же путём, что его вызовы: через прокси аккаунта, если он задан
       const { status, body } = await once(`${(key.base ?? ANTIGRAVITY.base).replace(/\/+$/, "")}/v1internal:retrieveUserQuotaSummary`, { method: "POST", headers: { "content-type": "application/json", "user-agent": ANTIGRAVITY.agent, authorization: `Bearer ${key.value}` }, body: Buffer.from(JSON.stringify({ project: ANTIGRAVITY.project })), proxy: key.proxy },
-        READ_MS, `Antigravity не ответил о квоте за ${READ_MS / 1000} с`, o.clock);
+        READ_MS, `${KIND_WORD.gemini} не ответил о квоте за ${READ_MS / 1000} с`, o.clock);
       if (status === 401) {
         o.keys.refused(name, key.tail);
-        o.log.error("account.token", { account: name, probe: true, word: "bad_token", why: `${name}: Antigravity не принял вход аккаунта (401)` });
+        o.log.error("account.token", { account: name, probe: true, word: "bad_token", why: `${name}: ${KIND_WORD.gemini} не принял вход аккаунта (401)` });
         return await o.ladder.report(name, {}, { dead: { tail: key.tail } });
       }
-      if (status < 200 || status > 299) throw new Error(`Antigravity ответил о квоте ${status}`);
+      if (status < 200 || status > 299) throw new Error(`${KIND_WORD.gemini} ответил о квоте ${status}`);
       const j = JSON.parse(body) as Quota;
       const fresh: Record<string, LimitWindow> = {};
       for (const b of (j.groups ?? []).flatMap((g) => g.buckets ?? [])) {
         if (typeof b.bucketId !== "string" || typeof b.remainingFraction !== "number") continue;
         fresh[b.bucketId] = { used: Math.max(0, 1 - b.remainingFraction), resets: b.resetTime ? Date.parse(b.resetTime) || 0 : 0, at: t };
       }
-      if (!Object.keys(fresh).length) throw new Error("в ответе Antigravity о квоте нет окон");
+      if (!Object.keys(fresh).length) throw new Error(`в ответе ${KIND_WORD.gemini} о квоте нет окон`);
       for (const [n, w] of Object.entries(fresh)) if (w.used >= 1) o.log.warn("account.closed", { account: name, kind: n, why: `${name}: ${LIMIT_WORD[n] ?? n} выбрано${w.resets ? ` — закрыто до ${clock(w.resets)}` : ""}` });
       await o.ladder.report(name, fresh, { ok: true });
     } catch (e) {

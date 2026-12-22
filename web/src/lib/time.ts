@@ -32,9 +32,6 @@ export function plural(n: number, one: string, few: string, many: string) {
   if (units === 1 && tens !== 11) return one;
   return units >= 2 && units <= 4 && (tens < 12 || tens > 14) ? few : many;
 }
-const LIMIT_NAMES: Record<string, string> = { five_hour: "5 ч", seven_day: "неделя", seven_day_overage_included: "неделя Fable" };
-/** Имя окна лимита — одна таблица на страницу; недельное окно модели — «неделя opus»; незнакомое — как назвал Claude. */
-export const limitName = (name: string) => LIMIT_NAMES[name] ?? (name.startsWith("seven_day_") ? "неделя " + name.slice(10).replaceAll("_", " ") : name.replaceAll("_", " "));
 /** Когда наступит — сброс лимита, конец отдыха или срока: сегодня — час, в ближайшую неделю — день недели и час, дальше — дата. */
 export function resetWord(t: number, now = Date.now()) {
   const d = new Date(t);

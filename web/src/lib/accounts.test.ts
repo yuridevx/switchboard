@@ -4,7 +4,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { keyInput, pairsText, parsePairs } from "../screens/fleet/Accounts.tsx";
 import { barRows, columns } from "./accounts.ts";
-import { leftWord, limitName, resetWord } from "./time.ts";
+import { leftWord, resetWord } from "./time.ts";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -28,11 +28,10 @@ describe("аккаунты и провайдеры", () => {
     const now = new Date(2026, 0, 1, 8, 0).getTime();
     expect([3 * 86_400_000 + 4 * 3_600_000, 7 * 3_600_000 + 12 * 60_000, 12 * 60_000].map((d) => leftWord(now + d, now))).toEqual(["3д 4ч", "7ч 12м", "12м"]);
   });
-  it("имя окна — из одной таблицы; сброс не сегодня — с днём недели", () => {
+  it("сброс не сегодня — с днём недели, дальше недели — датой", () => {
     const now = new Date(2026, 0, 1, 8, 0).getTime();
     expect(resetWord(new Date(2026, 0, 3, 14, 0).getTime(), now)).toBe("сб 14:00");
     expect(resetWord(new Date(2026, 0, 20, 14, 0).getTime(), now)).toBe("20 янв.");
-    expect(["five_hour", "seven_day", "seven_day_overage_included", "seven_day_opus"].map(limitName)).toEqual(["5 ч", "неделя", "неделя Fable", "неделя opus"]);
   });
   it("форма провайдера: пары «a = b», настройки — объект JSON, новый ключ без значения не записать, старый — можно; имя claude занято", () => {
     expect(parsePairs("a = b\n\nплохо\n c=d = e ")).toEqual({ a: "b", c: "d = e" });

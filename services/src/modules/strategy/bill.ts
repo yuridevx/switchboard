@@ -4,7 +4,7 @@
 import { CHATGPT, CLAUDE, GEMINI, Refusal, type AccountKind, type Bill } from "@sb/protocol";
 
 /** Поля счёта: kind — вид ресурса по продавцу, account — почта из счёта; какой это ресурс флота, решает план. */
-export type Parsed = Omit<Bill, "by"> & { kind: AccountKind; invoice: string; issued: string };
+export type Parsed = Omit<Bill, "by"> & { kind: AccountKind; invoice: string };
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const month = (word: string): number => MONTHS.indexOf(word.toLowerCase().slice(0, 3)) + 1;
@@ -39,8 +39,6 @@ function tierOf(kind: AccountKind | undefined, t: string): string | undefined {
 function stripe(kind: AccountKind | undefined, t: string, miss: string[]): Omit<Parsed, "kind"> | undefined {
   const invoice = /Invoice number\s*([A-Z0-9]+-\d+)/.exec(t)?.[1];
   if (!invoice) miss.push("номер (Invoice number)");
-  const issued = dayAfter(t, /Date of issue/);
-  if (!issued) miss.push("день счёта (Date of issue)");
   // почта аккаунта — первая в счёте, кроме почты продавца
   const account = (t.match(new RegExp(MAIL.source, "g")) ?? []).map((e) => e.toLowerCase()).find((e) => !/@(anthropic|openai)\.com$/.test(e));
   if (!account) miss.push("почта аккаунта");
@@ -55,15 +53,15 @@ function stripe(kind: AccountKind | undefined, t: string, miss: string[]): Omit<
   const y2 = Number(p![6]), m1 = month(p![1]!), m2 = month(p![4]!);
   // год начала в счёте назван не всегда: период через Новый год начинается годом раньше
   const y1 = p![3] ? Number(p![3]) : m1 > m2 ? y2 - 1 : y2;
-  return { account: account!, invoice: invoice!, tier: tier!, start: day(y1, m1, Number(p![2])), end: day(y2, m2, Number(p![5])), ...paid!, issued: issued! };
+  return { account: account!, invoice: invoice!, tier: tier!, start: day(y1, m1, Number(p![2])), end: day(y2, m2, Number(p![5])), ...paid! };
 }
 
 /** Квитанция Google Play: период — от дня заказа до дня продления. */
 function receipt(t: string, miss: string[]): Omit<Parsed, "kind"> | undefined {
   const invoice = /Order number:\s*(\S+)/.exec(t)?.[1];
   if (!invoice) miss.push("номер (Order number)");
-  const issued = dayAfter(t, /Order date:/);
-  if (!issued) miss.push("день заказа (Order date)");
+  const start = dayAfter(t, /Order date:/);
+  if (!start) miss.push("день заказа (Order date)");
   const account = new RegExp(`Your account:\\s*(${MAIL.source})`).exec(t)?.[1]?.toLowerCase();
   if (!account) miss.push("почта аккаунта (Your account)");
   const end = dayAfter(t, /automatically\s+renew\s+on/);
@@ -73,7 +71,7 @@ function receipt(t: string, miss: string[]): Omit<Parsed, "kind"> | undefined {
   // название подписки — строка под «Item Price», до скобок и цены
   const tier = /Item Price\s*\n([^\n(]+?)\s*[($₺€£]/.exec(t)?.[1];
   if (!tier) miss.push("подписка (строка под Item Price)");
-  return miss.length ? undefined : { account: account!, invoice: invoice!, tier: tier!, start: issued!, end: end!, ...paid!, issued: issued! };
+  return miss.length ? undefined : { account: account!, invoice: invoice!, tier: tier!, start: start!, end: end!, ...paid! };
 }
 
 /** Поля счёта. Чего-то не нашлось — отказ называет всё ненайденное разом. */

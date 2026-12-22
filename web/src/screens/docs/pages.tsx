@@ -6,7 +6,7 @@ import { fixed, under, type LogEntry, type LogWhat, type MemoryDoc } from "@sb/p
 import { useState } from "react";
 import { Failed } from "../../common.tsx";
 import { useLocal } from "../../lib/local.ts";
-import { count } from "../../lib/time.ts";
+import { count, hhmm } from "../../lib/time.ts";
 import { useLog, useMemoryText } from "./book.ts";
 import { MdText, SourceToggle } from "./md.tsx";
 import { DocRow, Tile, type ListSpec, byPart, byState, onKey, parentOf, stateWord, useDocs, type DocsCtx } from "./shared.tsx";
@@ -14,7 +14,6 @@ import { DocRow, Tile, type ListSpec, byPart, byState, onKey, parentOf, stateWor
 /* ===== Журнал: строки журналов документов, новое сверху ===== */
 const WHAT: Record<LogWhat, string> = { drew: "нарисовал", offer: "предложил", yes: "закрепил", drop: "снял", check: "проверка", gone: "убрал" };
 const dayOf = (at: number) => new Date(at).toLocaleDateString("ru", { day: "numeric", month: "long" });
-const timeOf = (at: number) => new Date(at).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
 
 /** Строки журнала по дням. У строки: кто и что сделал, слова части или что нарисовано и ссылки —
  *  на документ (и часть на его странице), на версию, на разговор. own — журнал одного документа: его имя в строках не нужно. */
@@ -28,7 +27,7 @@ export function LogRows({ log, more, own }: { log: LogEntry[]; /** скольк�
           <span className="lwhere">{d}</span>
           {log.filter((e) => dayOf(e.at) === d).map((e) => (
             <div key={e.id} className="jrow" data-log={e.id} data-what={e.what} data-doc={e.doc}>
-              <span className="jwhen">{timeOf(e.at)}</span>
+              <span className="jwhen">{hhmm(e.at)}</span>
               <span className="jwho trunc">{e.who}</span>
               <span className="jbody">
                 <span className="jwhat">{WHAT[e.what]}</span>
