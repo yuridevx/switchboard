@@ -25,6 +25,8 @@ const DEAD_MS = 2 * MINUTE, LATE_MS = 10 * MINUTE;
 const LEAD_MS = 3 * MINUTE;
 /** Такт, пока компьютер встаёт, а его ждут. */
 const SOON_MS = 10_000;
+/** Дольше этого ответа на отданный кадр не ждут: предел самой просьбы уже вышел. */
+const SENT_MS = 5 * MINUTE;
 /** Часов в самом длинном месяце. */
 const MONTH_H = 31 * 24;
 const SCHEMA = [
@@ -32,14 +34,14 @@ const SCHEMA = [
   // предел месяца, доллары; пустой проект — весь флот
   "CREATE TABLE IF NOT EXISTS limits (project TEXT PRIMARY KEY, month REAL NOT NULL)",
   // base — адрес флота для нового компьютера; born, price, paid — о нынешнем компьютере: создан, цена часа, до какого часа посчитан; tries — сколько раз
-  // просили уснуть; met — был на связи; used — на нём были сессии; why — почему не встал или не уснул
-  "CREATE TABLE IF NOT EXISTS orders (name TEXT PRIMARY KEY, driver TEXT NOT NULL, size TEXT NOT NULL, keep TEXT NOT NULL, repos TEXT, project TEXT, owner TEXT NOT NULL, by TEXT NOT NULL, base TEXT NOT NULL, state TEXT NOT NULL, since INTEGER NOT NULL, born INTEGER NOT NULL DEFAULT 0, price REAL NOT NULL DEFAULT 0, paid INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, met INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0, why TEXT)",
-  // кадры, которые ждут, пока компьютер встанет, — по порядку
-  "CREATE TABLE IF NOT EXISTS waiting (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, frame TEXT NOT NULL)",
+  // просили уснуть; met — был на связи; used — на нём были сессии; named — имя назвали, а не место на одну работу; why — почему не встал или не уснул
+  "CREATE TABLE IF NOT EXISTS orders (name TEXT PRIMARY KEY, driver TEXT NOT NULL, size TEXT NOT NULL, keep TEXT NOT NULL, repos TEXT, project TEXT, owner TEXT NOT NULL, by TEXT NOT NULL, base TEXT NOT NULL, state TEXT NOT NULL, since INTEGER NOT NULL, born INTEGER NOT NULL DEFAULT 0, price REAL NOT NULL DEFAULT 0, paid INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, met INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0, named INTEGER NOT NULL DEFAULT 0, why TEXT)",
+  // кадры, которые ждут, пока компьютер встанет, — по порядку; sent — когда кадр отдан, а ответа на него ещё нет
+  "CREATE TABLE IF NOT EXISTS waiting (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, frame TEXT NOT NULL, sent INTEGER)",
   "CREATE TABLE IF NOT EXISTS spent (month TEXT NOT NULL, name TEXT NOT NULL, project TEXT NOT NULL, sum REAL NOT NULL, PRIMARY KEY (month, name, project))",
 ];
 const db = (env: Env, fleet: string) => records(env, fleet, NAME, SCHEMA);
-type Order = { name: string; driver: string; size: string; keep: HireKeep; repos: string | null; project: string | null; owner: string; by: string; base: string; state: "up" | "asleep"; since: number; born: number; price: number; paid: number; tries: number; met: number; used: number; why: string | null };
+type Order = { name: string; driver: string; size: string; keep: HireKeep; repos: string | null; project: string | null; owner: string; by: string; base: string; state: "up" | "asleep"; since: number; born: number; price: number; paid: number; tries: number; met: number; used: number; named: number; why: string | null };
 type Spent = { name: string; project: string; sum: number };
 /** Чем работает модуль — у запроса и у такта одно. */
 type World = Outside & { env: Env; fleet: string };
@@ -173,7 +175,7 @@ async function live(c: World, o: Order, def: HireDriver, born: number, rows: Ses
   const d = db(c.env, c.fleet);
   if (!o.met || (rows.length && !o.used)) await d.run("UPDATE orders SET met = 1, used = max(used, ?) WHERE name = ?", rows.length ? 1 : 0, o.name);
   if (!o.met) await changed(c, NAME);
-  if (waits) return deliver(c, o);
+  if (waits) return deliver(c, o, rows, now);
   const tries = Math.floor((now - born + LEAD_MS) / HOUR), hour = tries > o.tries;
   // последнюю сессию убрали или за час ни одной не открыли — держать нечего
   const empty = o.keep !== "always" && !rows.length && (!!o.used || hour);
@@ -210,18 +212,26 @@ async function settle(c: World, o: Order, force: boolean): Promise<{ saved: true
   return got.saved ? { saved: true } : { busy: got.busy ?? "занят" };
 }
 
-/** Отдать ждавшие кадры по порядку, каждый один раз: снят с очереди раньше, чем ушёл. Связи снова нет — кадр ждёт дальше на своём месте; исход
- *  неизвестен — не повторяется, отправитель узнаёт. */
-async function deliver(c: World, o: Order): Promise<void> {
+/** Отдать ждавшие кадры по порядку, каждый один раз: отмечен отданным раньше, чем ушёл, а снят с ответом — до него видно, какую сессию открывают. Пока
+ *  на отданный ответа нет, следующий ждёт. Связи снова нет — кадр ждёт дальше на своём месте; исход неизвестен — не повторяется, отправитель узнаёт. */
+async function deliver(c: World, o: Order, rows: SessionRow[], now: number): Promise<void> {
   const d = db(c.env, c.fleet);
+  // отдававший такт прервался, не дождавшись ответа
+  for (const x of await d.all<{ frame: string }>("DELETE FROM waiting WHERE name = ? AND sent < ? RETURNING frame", o.name, now - SENT_MS)) await undelivered(c, JSON.parse(x.frame) as Frame, "исход неизвестен: ответа не было");
   for (;; await changed(c, NAME)) {
-    const [x] = await d.all<{ id: number; frame: string }>("DELETE FROM waiting WHERE id = (SELECT min(id) FROM waiting WHERE name = ?) RETURNING id, frame", o.name);
+    const [x] = await d.all<{ id: number; frame: string }>("UPDATE waiting SET sent = ?1 WHERE id = (SELECT min(id) FROM waiting WHERE name = ?2) AND sent IS NULL RETURNING id, frame", now, o.name);
     if (!x) return;
     const f = JSON.parse(x.frame) as Frame & { to: string };
     const r = await knock(c, c.fleet, f).catch((e: unknown): Reply => fail(f.id!, "timeout", `исход неизвестен: ${errFields(e).why}`));
-    if (r?.error === "offline") return d.run("INSERT INTO waiting (id, name, frame) VALUES (?, ?, ?)", x.id, o.name, x.frame);
+    if (r?.error === "offline") return d.run("UPDATE waiting SET sent = NULL WHERE id = ?", x.id);
+    await d.run("DELETE FROM waiting WHERE id = ?", x.id);
     // сессия открыта, а задача до неё не дошла: открывшая ответ машины не видит — слово о сбое уходит ей
     const why = r && (r.ok ? (r.result as { failed?: string } | undefined)?.failed : `${r.error}${r.why ? ` — ${r.why}` : ""}`);
+    // место на одну работу, и она не началась: пустой компьютер держать незачем — тот же исход, что «не встал»
+    if (r && !r.ok && f.type === sessionOpen.name && !o.named && !o.used && !rows.length && !(await d.first("SELECT 1 FROM waiting WHERE name = ?", o.name)) && (await putAway(c, o, now))) {
+      if (f.from !== o.by) await undelivered(c, f, why!);
+      return broken(c, o, `сессия не открылась: ${why}`);
+    }
     if (why) await undelivered(c, f, why);
   }
 }
@@ -263,7 +273,7 @@ on(NAME, async (env, fleet, _input, w) => {
   // сначала списки провайдеров, потом записи: компьютер, заказанный между ними, в списке ещё не стоит и лишним не покажется
   const lists = new Map(await Promise.all([...defs].map(async ([name, def]) => [name, await driver.list(c, def).catch((e: unknown) => (c.log.warn("hire.list", { module: NAME, fleet, driver: name, ...errFields(e) }), null))] as const)));
   const [[orders, waits], machines, sessions] = await Promise.all([
-    d.batch([["SELECT * FROM orders"], ["SELECT name, count(*) AS n FROM waiting GROUP BY name"]]) as unknown as Promise<[Order[], { name: string; n: number }[]]>, w.platform.machines(fleet), w.platform.sessions(fleet),
+    d.batch([["SELECT * FROM orders"], ["SELECT name, count(*) AS n, count(sent) AS sent FROM waiting GROUP BY name"]]) as unknown as Promise<[Order[], { name: string; n: number; sent: number }[]]>, w.platform.machines(fleet), w.platform.sessions(fleet),
   ]);
   const work: Promise<void>[] = [];
   for (const [name, got] of lists)
@@ -273,11 +283,11 @@ on(NAME, async (env, fleet, _input, w) => {
         work.push(driver.destroy(c, defs.get(name)!, x.name).then(() => {}));
       }
   for (const o of orders) {
-    const m = machines.find((x) => x.name === o.name), rows = sessions.filter((s) => machineOf(s.callsign) === o.name), n = waits.find((x) => x.name === o.name)?.n ?? 0, list = lists.get(o.driver);
+    const m = machines.find((x) => x.name === o.name), rows = sessions.filter((s) => machineOf(s.callsign) === o.name), { n, sent } = waits.find((x) => x.name === o.name) ?? { n: 0, sent: 0 }, list = lists.get(o.driver);
     work.push((async () => {
       const def = defs.get(o.driver)!, own = list?.find((x) => x.name === o.name);
       // прежний ещё стоит у провайдера — новый после того, как его добьёт сверка: имя у них одно
-      if (o.state === "asleep") return wanted(o, rows, n, now) && list && !own ? raise(c, o, now) : undefined;
+      if (o.state === "asleep") return wanted(o, rows, n - sent, now) && list && !own ? raise(c, o, now) : undefined;
       await d.batch(bill(o, def, now));
       if (m?.online) return live(c, { ...o, paid: paidTo(o, def, now) }, def, own?.born ?? o.born, rows, n, now);
       if (list) await quiet(c, o, m, !!own?.alive, now);
@@ -378,9 +388,9 @@ export const hire: Module = {
       }
       const there = (await ctx.platform.machines(ctx.fleet)).find((m) => m.name === name);
       if (there?.online) throw new Refusal("name_taken", `машина ${name} на связи: заказ ставит новый компьютер под этим именем, только когда её нет`);
-      const o: Order = { name, driver: i.driver, size, keep: i.keep ?? "work", repos: i.repos ? JSON.stringify(i.repos) : null, project, owner: there?.owner ?? ctx.who.person, by: ctx.who.addr, base: ctx.origin, state: "asleep", since: now, born: 0, price: 0, paid: 0, tries: 0, met: 0, used: 0, why: null };
+      const o: Order = { name, driver: i.driver, size, keep: i.keep ?? "work", repos: i.repos ? JSON.stringify(i.repos) : null, project, owner: there?.owner ?? ctx.who.person, by: ctx.who.addr, base: ctx.origin, state: "asleep", since: now, born: 0, price: 0, paid: 0, tries: 0, met: 0, used: 0, named: i.name ? 1 : 0, why: null };
       if (there && there.owner !== ctx.who.person && !ctx.who.admin) throw new Refusal("name_taken", `имя ${name} носит машина другого человека`);
-      await d.run("INSERT INTO orders (name, driver, size, keep, repos, project, owner, by, base, state, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", o.name, o.driver, o.size, o.keep, o.repos, o.project, o.owner, o.by, o.base, o.state, o.since);
+      await d.run("INSERT INTO orders (name, named, driver, size, keep, repos, project, owner, by, base, state, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", o.name, o.named, o.driver, o.size, o.keep, o.repos, o.project, o.owner, o.by, o.base, o.state, o.since);
       await set(ctx.env, ctx.fleet, { id: NAME, kind: NAME, every: MINUTE });
       try {
         await start(c, o, now, ctx.who);
