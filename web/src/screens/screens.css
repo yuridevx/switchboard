@@ -64,8 +64,8 @@
 .linklike { border: 0; background: none; padding: 0; cursor: pointer; color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; font: inherit; font-weight: 600; }
 
 
-.diff .del { background: var(--st-failed-weak); text-decoration: line-through; }
-.diff .add { background: var(--st-idle-weak); }
+.codebox.diff > .old { background: var(--st-failed-weak); text-decoration: line-through; }
+.codebox.diff > .new { background: var(--st-idle-weak); }
 .diff > div { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 

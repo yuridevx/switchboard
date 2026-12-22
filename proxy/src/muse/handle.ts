@@ -2,6 +2,7 @@
 // модель просит поиск — результаты уходят ей, и то же сообщение Anthropic идёт дальше.
 import type { ServerResponse } from "node:http";
 import type { Readable } from "node:stream";
+import type { Timer } from "@sb/protocol";
 import { responsesHeaders } from "./headers.ts";
 import { estimateTokens, toMetaRequest } from "./request.ts";
 import { runSearch, type Creds } from "./search.ts";
@@ -96,7 +97,6 @@ export function countTokens(res: ServerResponse, anth: Json, creds: Creds): void
   sendJson(res, 200, { input_tokens: estimateTokens(body) });
 }
 
-/** Часы такта ping: их даёт тот, кто везёт вызов. */
 /** Вызов через прокси аккаунта до провайдера не дошёл, ответа программе модели ещё нет: тот же вызов можно послать другим аккаунтом. */
 export class Unreached extends Error {
   readonly why: Error;
@@ -106,11 +106,9 @@ export class Unreached extends Error {
   }
 }
 
-export type Ticker = { setInterval(fn: () => void, ms: number): unknown; clearTimeout(h: unknown): void };
-
-/** Вызов модели Meta. gap — что перевод не знает: строкой в журнал; clock — часы для такта ping; heard — каждый ответ провайдера: статус и заголовки.
+/** Вызов модели Meta. gap — что перевод не знает: строкой в журнал; clock — часы посредника: такт ping; heard — каждый ответ провайдера: статус и заголовки.
  *  Ответ — текст отказа, если вызов кончился отказом. */
-export async function messages(res: ServerResponse, anth: Json, creds: Creds, signal: AbortSignal, gap: (why: string) => void, clock: Ticker, heard?: (status: number, headers: Record<string, string | string[] | undefined>) => void): Promise<string | undefined> {
+export async function messages(res: ServerResponse, anth: Json, creds: Creds, signal: AbortSignal, gap: (why: string) => void, clock: Timer, heard?: (status: number, headers: Record<string, string | string[] | undefined>) => void): Promise<string | undefined> {
   /** Отказ — claude конвертом Anthropic; его текст — вызывающему, в строку журнала. */
   const refuse = (e: ReturnType<typeof anthropicError>, headers?: Record<string, string>): string => (sendJson(res, e.status, e.body, headers), e.body.error.message);
   let meta;
@@ -136,6 +134,8 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
   const reducer = streaming ? null : new MessageReducer();
   const id = messageId();
   let ping: unknown;
+  /** Такт ping: claude видит, что ответ идёт. */
+  const beat = () => (ping = clock.setTimeout(() => (res.write(`event: ping\ndata: {"type":"ping"}\n\n`), beat()), PING_MS));
   let started = false;
   /** модель просит поиск сверх предела раундов: слова отказа */
   let over: string | null = null;
@@ -174,7 +174,7 @@ export async function messages(res: ServerResponse, anth: Json, creds: Creds, si
         started = true;
         if (streaming) {
           res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-          ping = clock.setInterval(() => res.write(`event: ping\ndata: {"type":"ping"}\n\n`), PING_MS);
+          beat();
         }
         emit(messageStart(id, anth.model));
       }

@@ -608,7 +608,7 @@ describe("подмена Host у свободной сессии Codex с жду
   it("вложение ждёт следующего сообщения, Host подменён: новый Host судит очередь ввода после приветствия держателя — ошибки в журнале нет, вложение уходит с первым сообщением", async () => {
     await fleet();
     const { s } = await st!.open("site", CHATGPT);
-    s.remember("прошлое разговора");
+    s.input("прошлое разговора", { attach: "history" });
     await swap();
     const next = st!.kernel.sessions.get(CS)!;
     await until(() => next.launched === "attach" && next.state === "idle", "подключение к процессу Codex");
@@ -748,12 +748,12 @@ describe("сессия на аккаунте ChatGPT с процессом Claud
     await s.restart(PULT);
     await until(() => !!st!.codex(CS) && s.state === "idle", "первый процесс Codex");
     const first = st.codex(CS);
-    // хода не было: памяти разговора у Codex нет, вложение истории процесс уже взял — с ним оно и уйдёт
+    // хода не было: памяти разговора у Codex нет, вида ход не взял — следующий процесс получает его снова, а смена в разговоре одна
     // нового номера разговора нет в памяти ни одного харнеса машины — как на проде: стенд Claude Code иначе «помнит» любой номер
     (st.sdk as unknown as { functions: unknown }).functions = new Proxy({}, { get: (_t, name) => async () => (name === "getSessionMessages" ? [] : undefined) });
     await s.restart(PULT);
     await until(() => !!st!.codex(CS) && st!.codex(CS) !== first && s.state === "idle", "второй процесс Codex");
-    expect(st.talk().filter((r) => r.talk === s.rec.talk && r.kind === "mark" && r.what === "open").slice(-2)).toMatchObject([{ way: "history", harness: "codex", was: "claude" }, { way: "history", harness: "codex", was: "claude" }]);
+    expect(st.talk().filter((r) => r.talk === s.rec.talk && r.kind === "mark" && r.what === "open")).toMatchObject([{ way: "history", harness: "codex", was: "claude" }]);
     await say("Какое было слово?", 1);
     expect(st.codex(CS).turns[0]!.input.map((i) => i.text ?? "").join("\n")).toContain("Запомни слово: ЛАЗУРИТ-733");
   });

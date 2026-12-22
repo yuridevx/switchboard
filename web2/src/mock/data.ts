@@ -2,7 +2,7 @@
 import type { Ask, BookNumber, Kind } from "@sb/protocol";
 
 type Seat = { name: string; title: string; busy?: true; off?: true; unread?: true; later?: string[]; fail?: string; now?: string; result?: string; ask?: Omit<Ask, "id" | "at">; model?: { key: string; model: string; effort?: string } };
-type Ticket = { title: string; age: number; gist?: string; ready?: string; holder?: string; urgent?: true; /** ссылка вида =заголовок — на тикет того же проекта */ waits?: string[]; round?: number };
+type Ticket = { title: string; age: number; gist?: string; ready?: string; holder?: string; urgent?: true; /** ссылка вида =заголовок — на тикет того же проекта */ waits?: string[]; /** срок: через сколько часов и что будет сделано */ term?: { in: number; or: string }; round?: number };
 type Role = { title: string; duties: string; boards?: string[]; wake?: object; size?: number };
 export type House = {
   id: string; name: string; machine: string; cwd: string; key?: string; model?: string; quiet?: number; asleep?: true; seats: Seat[]; /** толпа: начало имени и сколько таких */ crowd?: Array<[string, number]>;
@@ -30,7 +30,7 @@ export const HOUSES: House[] = [
         { title: "Поиск не находит артикул с дефисом", age: 9, holder: "shop-code-2", waits: ["acme/shop#412"] },
         { title: "Письмо о возврате уходит дважды", age: 30, holder: "shop-code", waits: ["check:after"], round: 2 },
         { title: "Адрес из профиля не подставляется в заказ", age: 14 }, { title: "Скидка считается до доставки, а не после", age: 22 }, { title: "Карточка товара прыгает, пока грузятся фото", age: 41 }] },
-      { name: "perf", title: "Числа", owner: "shop-load", tickets: [{ title: "Заказ открывается дольше двух секунд", age: 3, holder: "shop-load", waits: ["number:open-time"] }] },
+      { name: "perf", title: "Числа", owner: "shop-load", tickets: [{ title: "Заказ открывается дольше двух секунд", age: 3, holder: "shop-load" }] },
     ],
     numbers: [
       { name: "paid", title: "Заказов оплачено с первого раза", owner: "shop-lead", goal: "≥ 95 %", every: "1h", value: 97.4, at, main: true },
@@ -52,7 +52,7 @@ export const HOUSES: House[] = [
     boards: [
       { name: "human", title: "Ждёт вас", owner: "human", tickets: [] },
       { name: "code", title: "Код", owner: "maps-lead", tickets: [
-        { title: "Маршрут ведёт через закрытую калитку", age: 7, holder: "maps-route", waits: ["wait:200-живых-треков"] }, { title: "Парк без дорожек на севере", age: 12 }, { title: "Сборка не чистит прошлые тайлы", age: 2, urgent: true }] }],
+        { title: "Маршрут ведёт через закрытую калитку", age: 7, holder: "maps-route", term: { in: 6, or: "посчитать на живых треках" } }, { title: "Парк без дорожек на севере", age: 12 }, { title: "Сборка не чистит прошлые тайлы", age: 2, urgent: true }] }],
     numbers: [{ name: "walk", title: "Маршрутов не длиннее живых", owner: "maps-route", goal: "≥ 90 %", every: "6h", value: 91.5, at, main: true }, { name: "disk", title: "Свободно на диске сборки", owner: "maps-lead", goal: "≥ 20 ГБ", every: "10m", value: 3, at, out: true }] },
   { id: "arena", name: "Арена", machine: "hz-2", cwd: "~/arena", key: "gemini", model: "gemini-4-neon-high", quiet: 30,
     seats: [{ name: "arena-lead", title: "Ведущий: баланс и турниры", now: "жду решения о втором сезоне" }, { name: "arena-art", title: "Арт: существа и обложки", model: ASTRA }, { name: "arena-bots", title: "Боты: тренировка" }, { name: "arena-web", title: "Сайт турнира" }],
@@ -83,8 +83,8 @@ export const HOUSES: House[] = [
         { title: "Довести сборку до одного круга", age: 40, holder: "stock-job-1", waits: ["=Не путать пустую полку с непрочитанной"] }, { title: "Подсказать замену, когда товара нет", age: 38, holder: "stock-job-2", waits: ["=Не путать пустую полку с непрочитанной"] },
         { title: "Заказать пополнение до того, как кончится", age: 37, holder: "stock-job-3", waits: ["=Не путать пустую полку с непрочитанной", "=Считать остаток один раз, а не в трёх местах"] }, { title: "Показать остаток в телефоне сборщика", age: 36, holder: "stock-job-4", waits: ["=Считать остаток один раз, а не в трёх местах"] },
         { title: "Сверить остаток с кассой", age: 35, holder: "stock-job-5", waits: ["=Считать остаток один раз, а не в трёх местах"] }, { title: "Проверить распродажу на копии склада", age: 33, holder: "stock-job-6", waits: ["=Довести сборку до одного круга", "=Подсказать замену, когда товара нет"] },
-        { title: "Разметить коридоры под тележки", age: 21, waits: ["wait:новые-тележки"] }, { title: "Переставить стойки у ворот", age: 20, waits: ["wait:новые-тележки"] }, { title: "Посчитать смену на распродажу", age: 12 }] },
-      { name: "perf", title: "Числа", owner: "stock-lead", tickets: [{ title: "Ошибок сборки: 1,9 % при цели ≤ 1", age: 9, holder: "stock-own-pick", waits: ["number:pick-errors"] }] }],
+        { title: "Разметить коридоры под тележки", age: 21, term: { in: 30, or: "померить новые тележки" } }, { title: "Переставить стойки у ворот", age: 20, term: { in: 30, or: "померить новые тележки" } }, { title: "Посчитать смену на распродажу", age: 12 }] },
+      { name: "perf", title: "Числа", owner: "stock-lead", tickets: [{ title: "Ошибок сборки: 1,9 % при цели ≤ 1", age: 9, holder: "stock-own-pick" }] }],
     numbers: [
       { name: "dock", title: "Паллет принято в час", owner: "stock-own-dock", goal: "≥ 40", every: "1h", value: 41, at, main: true }, { name: "pick-errors", title: "Ошибок сборки", owner: "stock-own-pick", goal: "≤ 1 %", every: "1h", value: 1.9, at, out: true },
       { name: "truck", title: "Машина ждёт у ворот", owner: "stock-own-ship", goal: "≤ 20 мин", every: "1h", value: 34, at, out: true }, { name: "pack", title: "Коробка по размеру", owner: "stock-own-pack", goal: "≥ 90 %", every: "6h", value: 93, at }, { name: "free-age", title: "Старший свободный тикет ждёт", owner: "stock-lead", goal: "≤ 48 ч", every: "1h", value: 31, at },

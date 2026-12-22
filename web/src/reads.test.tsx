@@ -4,10 +4,11 @@
 import { MantineProvider } from "@mantine/core";
 import { emptyPicture, keysList, keysRoute, peopleSet, prefsGet, prefsSet, projectBook, projectSet, CallError, strategyGet } from "@sb/protocol";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fleetDown, fleetUp } from "./test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -23,7 +24,6 @@ import { People } from "./screens/settings/People.tsx";
 import { Workshop } from "./screens/Workshop.tsx";
 import { closePage, openPage } from "./shell/link.ts";
 import { useFleet } from "./store/fleet.ts";
-import { pageDown, pageUp } from "./test-page.ts";
 
 let mock: Mock;
 const show = (ui: ReactNode, to = "/") => render(<MantineProvider env="test"><QueryClientProvider client={reads}><MemoryRouter initialEntries={[to]}>{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
@@ -39,13 +39,8 @@ const spyCalls = () => {
   return { names: () => spy.mock.calls.map((c) => (c[0] as { name: string }).name), count: (name: string) => spy.mock.calls.filter((c) => (c[0] as { name: string }).name === name).length, clear: () => spy.mockClear() };
 };
 
-beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await pageUp();
-  localStorage.clear();
-});
-afterEach(() => (cleanup(), pageDown(), vi.restoreAllMocks(), mock.stop()));
+beforeEach(async () => void (mock = await fleetUp()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 /** Открытые чтения служб: настройки, память проекта, план подписок, ключи. */
 function Reads() {

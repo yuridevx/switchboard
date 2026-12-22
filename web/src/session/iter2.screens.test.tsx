@@ -1,18 +1,13 @@
 // Вторая итерация на моке флота: вложения, итог вопроса, «Работа» и «Вам» — как их видит человек.
 import { pointsList, sessionOpen, sessionRemove, sessionUpdate, type Ask, type SessionRow } from "@sb/protocol";
-import { MantineProvider } from "@mantine/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act as flush, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createRef, type ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { act as flush, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { createRef } from "react";
+import { Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
-import { usePending } from "../common.tsx";
 import { setLocal } from "../lib/local.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Work } from "../screens/Work.tsx";
-import { Steps } from "../shell/Page.tsx";
-import { useFleet } from "../store/fleet.ts";
 import { AskCard } from "./Ask.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { Conversation } from "./Conversation.tsx";
@@ -21,6 +16,7 @@ import { Diff, TodoList } from "./Feed.tsx";
 import { HtmlFrame } from "./html.tsx";
 import { Inspector } from "./Inspector.tsx";
 import type { Talk } from "./talk.ts";
+import { fleetDown, fleetUp, page } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -30,24 +26,12 @@ vi.hoisted(() => {
 const T = Date.now();
 let mock: Mock;
 
-function page(ui: ReactNode, at = "/") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<MantineProvider><QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}>{ui}</MemoryRouter></QueryClientProvider></MantineProvider>);
-}
-
 beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  // первый кадр мока: waitFor двигает часы теста, пока он не придёт
-  await waitFor(() => new Promise<void>((done) => {
-    const link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), link.close(), done()) });
-  }));
-  usePending.setState({ items: {} });
-  localStorage.clear();
+  mock = await fleetUp("sample");
   // настройки устройства — как у нового человека
   for (const [k, v] of [["work.filter", "mine"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true]] as const) setLocal(k, v as never);
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 
 const session = (c: string): SessionRow => mock.state.sessions[c];
 const fakeTalk = (): Talk => ({ view: {} as never, events: [], loading: false, error: null, more: false, older: "idle", loadMore() {}, send: vi.fn(async () => true), cancel: vi.fn(async () => null), resend() {}, drop() {}, asides: [], aside: vi.fn(), dropAside() {} });
@@ -204,7 +188,7 @@ describe("точки сессии: её записи архив находит �
     await got(apiModule.api.call(sessionRemove, { to: "site@laptop" }));
     await got(apiModule.api.call(sessionOpen, { to: "@laptop", spec: { name: "site", cwd: "~/projects/other", key: "claude", model: "claude-opus-5-5" } }));
     expect(session("site@laptop").serial).not.toBe(was.serial);
-    page(<><Steps /><Inspector s={session("site@laptop")} tab="points" /></>);
+    page(<Inspector s={session("site@laptop")} tab="points" />);
     await screen.findByText("Точек пока нет");
   });
 });

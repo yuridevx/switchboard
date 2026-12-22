@@ -58,7 +58,7 @@ export type Aside = { id: string; q: string; a?: string; state: "wait" | "done" 
 export type Talk = {
   view: View; events: Event[]; loading: boolean; error: unknown;
   /** раньше первой записи ленты в истории есть ещё; older — что со страницей раньше: её читает один запрос за раз, отказ — словами и без повтора самим */
-  more: boolean; older: Older; loadMore(): void;
+  more: boolean; older: Older; /** far — дочитка до известного места: страница побольше */ loadMore(far?: boolean): void;
   /** отправить: сообщение сразу в ленте; отказ — оно остаётся с пометкой «не ушло» */
   send(text: string, files?: FileOut[], priority?: Priority, voice?: Voice): Promise<boolean>;
   /** снять своё сообщение с очереди сессии; снято — его текст, чтобы вернуть в поле ввода */
@@ -78,7 +78,7 @@ const firstRecord = (events: readonly (Event | FeedEvent)[]) => events.find((e):
 
 let localSeq = 0;
 const HISTORY = 80;
-/** Сколько записей берёт один запрос дочитки: предел запроса истории. */
+/** Сколько записей берёт дочитка — до конца разговора и до известного места: предел запроса истории. */
 const CATCH_UP = 200;
 
 export function useTalk(callsign: string): Talk {
@@ -216,7 +216,7 @@ export function useTalk(callsign: string): Talk {
 
   /** Страница раньше: верхний разговор ленты — свой либо старший отрезок прошлого — читается назад от своей первой записи; его начало
    *  прочитано, и он копия — следующим встаёт разговор-источник до места копии. Места записей у разговоров свои: каждый читается по своим. */
-  const loadMore = useCallback(() => {
+  const loadMore = useCallback((far?: boolean) => {
     if (paging.current) return;
     const to = jump.current, top = behindRef.current[0];
     const first = to ? undefined : firstRecord(top ? top.events : list.current)?.seq;
@@ -226,7 +226,7 @@ export function useTalk(callsign: string): Talk {
     setOlder("loading");
     const done = (older: Older) => mine === turn.current && ((paging.current = false), setOlder(older));
     const ask = to ? { talk: to.talk, ...(to.before !== undefined ? { before: to.before } : {}) } : top ? { talk: top.talk, before: first } : { to: callsign, before: first };
-    api.call(sessionHistory, { ...ask, limit: HISTORY }).then((r) => {
+    api.call(sessionHistory, { ...ask, limit: far ? CATCH_UP : HISTORY }).then((r) => {
       if (mine !== turn.current) return;
       const page = placed(r.records, r.troubles);
       if (to) setPast((behindRef.current = [{ talk: to.talk, events: page }, ...behindRef.current]));

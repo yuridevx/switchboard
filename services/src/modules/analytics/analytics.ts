@@ -41,11 +41,13 @@ const TITLE = 120;
 /** История разговоров: по записи на строку. Ключ — флот, разговор и место записи: повтор пачки записей не добавляет. data — запись целиком;
  *  у полей, по которым история отбирает, ищет и считает расход, свои колонки. */
 const TALK = "sb2_talk";
-/** Текст размышлений модели в записи ответа: части think из колонки data, по строке на часть. У записи другого вида — пусто.
- *  Зашифрованных и пустых размышлений в записи нет: их движок не пишет. */
+/** Колонка think — текст размышлений модели в записи ответа: части think из data, по строке на часть; у записи другого вида — пусто. База считает
+ *  её сама при вставке: поиск читает готовый текст, а не разбирает запись целиком. Зашифрованных и пустых размышлений в записи нет: их движок не пишет.
+ *  Готовой таблице колонку даёт агент (ALTER TABLE … ADD COLUMN, MATERIALIZE COLUMN) до выкладки служб. */
 const THINK = "if(kind = 'out', arrayStringConcat(arrayMap(p -> JSONExtractString(p, 'text'), arrayFilter(p -> JSONExtractString(p, 't') = 'think', JSONExtractArrayRaw(data, 'parts'))), '\\n'), '')";
 const CREATE_TALK = `CREATE TABLE IF NOT EXISTS ${TALK} (fleet String, talk String, seq UInt32, at DateTime64(3), kind LowCardinality(String), session String, machine String,
-  project String, harness LowCardinality(String), model String, account String, text String, data String) ENGINE = ReplacingMergeTree ORDER BY (fleet, talk, seq)`;
+  project String, harness LowCardinality(String), model String, account String, text String, data String,
+  think String MATERIALIZED ${THINK}) ENGINE = ReplacingMergeTree ORDER BY (fleet, talk, seq)`;
 type Table = typeof LOG | typeof TALK;
 const CREATE: Record<Table, string> = { [LOG]: CREATE_LOG, [TALK]: CREATE_TALK };
 
@@ -314,22 +316,27 @@ export const analytics: Module = {
       add("session = {session:String}", "session", i.session);
       add(`talk IN (SELECT talk FROM ${TALK} WHERE fleet = {fleet:String} AND project = {project:String})`, "project", i.project);
       const q = i.q?.trim();
-      // слово: разговоры, где оно есть, и первая запись с ним. Имена итогов не совпадают с именами колонок: ClickHouse подставил бы итог и в условие отбора
-      // слово ищется в видимом тексте записи и в размышлении модели: его текст лежит в частях think записи ответа (колонка data), в поисковой
-      // колонке text его нет. Вызовы инструментов и их входы в поиск не идут. Найдено только в размышлении — hitThink
-      const inText = "positionCaseInsensitiveUTF8(text, {q:String}) > 0", has = `(${inText} OR positionCaseInsensitiveUTF8(${THINK}, {q:String}) > 0)`;
-      const found = q ? `, minIf(seq, ${has}) AS hit, argMinIf(if(${inText}, text, ${THINK}), seq, ${has}) AS hitText, argMinIf(NOT (${inText}), seq, ${has}) AS hitThink` : "";
       if (q) params.q = q;
-      const query = `SELECT talk, argMax(session, seq) AS whose, argMax(machine, seq) AS host, toUnixTimestamp64Milli(max(at)) AS last, max(seq) AS records, argMinIf(text, seq, kind = 'in') AS title${found}
-        FROM ${TALK} FINAL WHERE ${where.join(" AND ")} GROUP BY talk ${q ? `HAVING countIf(${has}) > 0 ` : ""}ORDER BY last DESC LIMIT {limit:UInt32}`;
-      const around = (s: string) => {
-        const at = s.toLowerCase().indexOf(q!.toLowerCase());
-        return s.slice(Math.max(0, at - AROUND), at + q!.length + AROUND);
-      };
-      const talks: TalkHit[] = (await rowsOf(ctx.env, ctx.fetch, TALK, query, params)).map((r) => ({
-        talk: String(r.talk), session: String(r.whose), machine: String(r.host), last: Number(r.last), records: Number(r.records),
-        ...(r.title ? { title: String(r.title).slice(0, TITLE) } : {}), ...(q ? { hit: { seq: Number(r.hit), text: around(String(r.hitText)), ...(Number(r.hitThink) ? { think: true as const } : {}) } } : {}),
-      }));
+      // список — один проход по лёгким колонкам, слово — ещё и по тексту записей и размышлениям модели (колонка think); вызовы инструментов и их
+      // входы в поиск не идут. Тексты в проход не берутся: ответ с ними рос бы до всей переписки. Без FINAL: повторы записи одинаковы и итогов
+      // не меняют. Имена итогов не совпадают с именами колонок: ClickHouse подставил бы итог и в условие отбора
+      const inText = "positionCaseInsensitiveUTF8(text, {q:String}) > 0", has = `(${inText} OR positionCaseInsensitiveUTF8(think, {q:String}) > 0)`;
+      const rows = await rowsOf(ctx.env, ctx.fetch, TALK, `SELECT talk, argMax(session, seq) AS whose, argMax(machine, seq) AS host, toUnixTimestamp64Milli(max(at)) AS last, max(seq) AS records,
+        minIf(seq, kind = 'in') AS first${q ? `, minIf(seq, ${has}) AS hit` : ""} FROM ${TALK} WHERE ${where.join(" AND ")} GROUP BY talk ${q ? `HAVING countIf(${has}) > 0 ` : ""}ORDER BY last DESC LIMIT {limit:UInt32}`, params);
+      if (!rows.length) return { talks: [] };
+      // затем тексты названных мест: начало первого входящего — заголовок; у первой записи со словом — строка вокруг него, thought — слово только в размышлении
+      const place = (talk: Cell, seq: Cell) => `('${talk}',${seq})`;
+      const places = rows.flatMap((r) => [place(r.talk!, r.first!), ...(q ? [place(r.talk!, r.hit!)] : [])]);
+      const around = q ? `WITH NOT (${inText}) AS thought, if(thought, think, text) AS said, toInt64(positionCaseInsensitiveUTF8(said, {q:String})) AS pos, greatest(1, pos - ${AROUND}) AS start ` : "";
+      const texts = new Map((await rowsOf(ctx.env, ctx.fetch, TALK, `${around}SELECT talk, seq, substringUTF8(text, 1, ${TITLE}) AS head${q ? `, thought, substringUTF8(said, start, pos + lengthUTF8({q:String}) + ${AROUND} - start) AS line` : ""}
+        FROM ${TALK} WHERE fleet = {fleet:String} AND (talk, seq) IN {places:Array(Tuple(String, UInt32))}`, { fleet: ctx.fleet, places: `[${places.join(",")}]`, ...(q ? { q } : {}) })).map((r) => [place(r.talk!, r.seq!), r]));
+      const talks: TalkHit[] = rows.map((r) => {
+        const title = texts.get(place(r.talk!, r.first!))?.head, hit = q ? texts.get(place(r.talk!, r.hit!))! : null;
+        return {
+          talk: String(r.talk), session: String(r.whose), machine: String(r.host), last: Number(r.last), records: Number(r.records),
+          ...(title ? { title: String(title) } : {}), ...(hit ? { hit: { seq: Number(r.hit), text: String(hit.line), ...(Number(hit.thought) ? { think: true as const } : {}) } } : {}),
+        };
+      });
       return { talks };
     }),
 

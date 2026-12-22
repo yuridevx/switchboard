@@ -1,5 +1,5 @@
 // «Наблюдение»: здоровье флота, последние отказы с путём по частям, журнал флота и журнал машины.
-import { analyticsState, ledgerRead, obsHealth, obsRecent, obsStats, type LedgerEvent, type ObsRow } from "@sb/protocol";
+import { analyticsState, ledgerRead, machineOf, obsHealth, obsRecent, obsStats, type LedgerEvent, type ObsRow } from "@sb/protocol";
 import { BarChart } from "@mantine/charts";
 import { Badge, Button, Group, Loader, SegmentedControl, Select, Stack, Table, Text, TextInput } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
@@ -25,7 +25,7 @@ function Path({ r }: { r: ObsRow }) {
   const go = useNavigate();
   const spans = r.spans ?? [];
   const total = Math.max(1, spans.reduce((a, s) => a + s.ms, 0));
-  const machine = r.to && /@/.test(r.to) ? r.to.slice(r.to.indexOf("@") + 1) : "";
+  const machine = r.to ? machineOf(r.to) : null;
   if (r.type === "report") return <Stack gap={4} p="sm" style={{ background: "var(--surface-2)", borderRadius: 8 }}><Text size="sm" fw={600} style={{ overflowWrap: "anywhere" }}>{r.why}</Text><Text size="xs" className="muted">прислал <span className="mono">{r.from}</span></Text></Stack>;
   return (
     <Stack gap={8} p="sm" style={{ background: "var(--surface-2)", borderRadius: 8 }}>

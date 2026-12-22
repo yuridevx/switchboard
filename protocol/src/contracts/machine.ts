@@ -165,6 +165,8 @@ export const CHANGED = {
   limits: { owner: "keys", named: false },
   /** память проекта в git, имя — репозиторий вида владелец/имя: в его ветке новый коммит — машина получает ветку и отдаёт сессиям разницу */
   memory: { owner: "memory", named: true },
+  /** число книги метрик ушло от цели или вернулось в неё, имя — проект: отдыхающую сессию оно может будить */
+  book: { owner: "book", named: true },
 } as const;
 export type ChangedKind = keyof typeof CHANGED;
 type NamedKind = { [K in ChangedKind]: (typeof CHANGED)[K]["named"] extends true ? K : never }[ChangedKind];

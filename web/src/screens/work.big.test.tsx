@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still&stock");
@@ -17,13 +18,9 @@ vi.mock("../session/Conversation.tsx", () => ({ Conversation: () => null }));
 
 import * as apiModule from "../api.ts";
 import { setLocal } from "../lib/local.ts";
-import type { Mock } from "../mock/fleet.ts";
 import { failedReads } from "../shell/FailedBar.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Work } from "./Work.tsx";
-
-let mock: Mock;
-let link: { close(): void } | null = null;
 const At = () => <output data-testid="at">{useLocation().pathname}</output>;
 function work(at = "/work/stock-own-dock@server") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -40,15 +37,10 @@ const change = (c: string, o: object) => act(() => { const ss = useFleet.getStat
 const read = (c: string) => change(c, { unread: [] });
 
 beforeEach(async () => {
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await waitFor(() => new Promise<void>((done) => {
-    link = mock.transport.open("page", { onFrame: (f) => (useFleet.getState().apply(f), done()) });
-  }));
-  localStorage.clear();
+  await fleetUp();
   for (const [k, v] of [["work.filter", "all"], ["work.view", "list"], ["work.closed", []], ["work.group", "project"], ["work.nested", true], ["work.spaces", true]] as const) setLocal(k, v as never);
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), link?.close(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks()));
 /** Список собран: доски прочитаны, знаки стоят. */
 const ready = () => waitFor(() => expect(project().querySelector(".stuck")).toBeTruthy());
 
@@ -62,6 +54,19 @@ describe("«Работа»: большой проект", () => {
     expect(rows()).toHaveLength(20);
     expect(rows().slice(0, 4)).toEqual(["lead", "duty", "own-return", "own-dock"]);
     expect([fold("Держат").querySelector(".n")!.textContent, fold("Свободны").querySelector(".n")!.textContent]).toEqual(["2", "66"]);
+  });
+  // чьё: договор «Работа не встаёт молча» — срок делает тикет ждущим; ссылок у такого тикета нет
+  it("держит тикет, который ждёт только срока, — под «Держат тикет и ждут», строка называет час и тикет", async () => {
+    const call = apiModule.api.call.bind(apiModule.api), term = { at: new Date().setHours(23, 59, 0, 0), or: "снять замер суток" };
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
+      const r: any = await call(def, input, o);
+      return def.name === "board.get" && r.boards ? { boards: r.boards.map((b: any) => ({ ...b, tickets: b.tickets.map(({ waits, ...t }: any) => (waits ? { ...t, term } : t)) })) } : r;
+    }) as never);
+    setLocal("work.closed", ["+stock/~waits"] as never);
+    work();
+    await ready();
+    expect(fold("Держат").querySelector(".n")!.textContent).toBe("2");
+    expect([...project().querySelectorAll(".sub")].filter((x) => x.textContent.startsWith("ждёт до 23:59: "))).toHaveLength(2);
   });
   it("проект с репозиторием, но без мастерской — без досок и без отказа чтения", async () => {
     const qc = work();

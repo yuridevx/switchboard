@@ -8,10 +8,11 @@ import { say, turn } from "./turn.mjs";
 await check(async (t) => {
   // своя сессия на ключе флота: ответ модели не зависит от чужой сессии и её ключа
   const s = await t.session({ name: "live" });
-  // дочерняя сессия той же: без сообщений, модель не зовётся — в списке она стоит под родителем
+  // дочерняя сессия той же — в списке она стоит под родителем, пока занята: свободную список убирает под складку «Свободны»,
+  // как только в проекте занят кто-то ещё, а чужих сессий проекта проверка не знает
   const kid = await t.session({ name: "livek", cwd: s.cwd, parent: s.callsign });
   const word = "live" + t.tag;
-  let page;
+  let page, busy;
   const shot = (name) => page.screenshot({ path: path.join(t.shots(), name + ".png") });
 
   await t.step("приглашение принято, картина пришла", async () => {
@@ -37,6 +38,7 @@ await check(async (t) => {
     await shot("3-answered");
   });
   await t.step("родитель сворачивает дочернюю в свою строку; после перезагрузки страницы она свёрнута", async () => {
+    busy = await kid.hold();
     const list = page.locator('section[aria-label="Работа"]');
     const row = list.locator(`.row[data-call="${kid.callsign}"]`);
     await t.wait("строка дочерней в списке", () => row.isVisible());
@@ -56,6 +58,7 @@ await check(async (t) => {
     await t.wait("строка бывшей дочерней в корне списка", () => list.locator(`.row[data-call="${kid.callsign}"]`).isVisible());
     await t.wait("кнопки «Показать дочерние» у бывшего родителя нет", async () => !(await list.getByRole("button", { name: "Показать дочерние: " + s.callsign }).count()));
     await shot("5-root");
+    await busy.release();
   });
   await t.step("экран «Наблюдение» показывает отказ запросу", async () => {
     // отказ делает сама проверка — сообщением сессии, которой нет: строка наблюдения есть только у отказа

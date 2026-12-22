@@ -11,7 +11,7 @@ import { alertsToSave, Fleetwide, pricesOfRows, rowsOfPrices } from "./Fleetwide
 import { InviteLink, linkOf, qrSvg } from "./Invite.tsx";
 import { byWord } from "./Passes.tsx";
 import { inviteFor, reachOf } from "./People.tsx";
-import { callRef, lineDiff, newRule, ProxyRules, ruleFlaw, ruleLine } from "./Proxy.tsx";
+import { callRef, newRule, ProxyRules, ruleFlaw, ruleLine } from "./Proxy.tsx";
 import { githubReturn } from "./Rest.tsx";
 
 vi.hoisted(() => {
@@ -62,11 +62,6 @@ describe("настройки", () => {
 });
 
 describe("правила прокси", () => {
-  it("разница построчно: убранное и поставленное; одинаковое — как есть", () => {
-    expect(lineDiff("a\nb\nc", "a\nB\nc")).toEqual([{ kind: "same", text: "a" }, { kind: "del", text: "b" }, { kind: "add", text: "B" }, { kind: "same", text: "c" }]);
-    expect(lineDiff("a\nb", "a")).toEqual([{ kind: "same", text: "a" }, { kind: "del", text: "b" }]);
-    expect(lineDiff("x", "x").every((l) => l.kind === "same")).toBe(true);
-  });
   // чьё: слово пользователя 2 дек. — «история в ClickHouse»: вызов модели — запись ответа разговора; в адресе — разговор и её место
   it("вызов из архива в адресе: разговор и место записи ответа; обрубок — не ссылка", () => {
     expect(callRef("talk-site@laptop", "12")).toEqual({ talk: "talk-site@laptop", seq: 12 });

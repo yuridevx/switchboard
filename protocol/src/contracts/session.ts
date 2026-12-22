@@ -26,7 +26,7 @@ export const Mode = z.enum(["all", "ask", "plan", "edits", "auto"]);
 export type Mode = z.infer<typeof Mode>;
 
 /** Документ сессии: у каждого ключа один хозяин. Ядро: name, cwd, model, effort, mode, fast, style, thinking, title, parent, project.
- *  accounts: key · profiles: pieces · memory: memory, tags. */
+ *  accounts: key · profiles: pieces · memory: memory, tags · persist: persist. */
 export const Spec = z.object({
   name: Name,
   cwd: z.string().min(1),
@@ -57,13 +57,15 @@ export const Spec = z.object({
   /** с сессией работает человек: кто. Ставит машина по его сообщению; снимает сама сессия по его слову «дальше сама» — patch { human: null }.
    *  Сообщения других сессий поле не трогают. Пока оно стоит, роль мастерской эту сессию не будит */
   human: Person.optional(),
+  /** непрерывный режим: до какого часа, мс. До него ход сменяется отдыхом, и машина будит сессию сама; срок вышел — ключ снят. Копия его не наследует */
+  persist: z.number().int().optional(),
 });
 export type Spec = z.infer<typeof Spec>;
 export const SpecPatch = Spec.partial().omit({ name: true });
 export type SpecPatch = z.infer<typeof SpecPatch>;
 /** Правка документа запросом session.update: null — снять поле; одна форма на весь документ. */
 const drop = <T extends z.ZodType>(t: T) => t.nullable().optional();
-export const SpecEdit = SpecPatch.extend({ parent: drop(Callsign), project: drop(z.string()), style: drop(z.string()), title: drop(z.string()), effort: drop(Effort), human: drop(Person) });
+export const SpecEdit = SpecPatch.extend({ parent: drop(Callsign), project: drop(z.string()), style: drop(z.string()), title: drop(z.string()), effort: drop(Effort), human: drop(Person), persist: drop(z.number().int()) });
 export type SpecEdit = z.infer<typeof SpecEdit>;
 
 /** Действия ответа на разрешение и на план и их подписи — одни у машины, страницы и уведомления: кнопка уведомления отвечает подписью. */
@@ -149,6 +151,11 @@ export const SessionRow = z.object({
    *  после подмены Host ещё «build» — набор запуска новой сборки и «sdk» — версия движка: процесс работает на прежних.
    *  Попросили перезапуск, и он ждёт тишины, — «restart». Ничего не ждёт — поля нет. Ядро Host собирает его из записи сессии */
   later: z.array(z.string()).min(1).optional(),
+  /** непрерывный режим: отдых — до какого часа, мс, и что сессия проверит, проснувшись (пусто — отдыха она не назвала);
+   *  when — слова условия, которое разбудит раньше. Идёт ход — поля нет */
+  rest: z.object({ until: z.number(), text: z.string(), when: z.string().optional() }).optional(),
+  /** токены непрерывного режима с его включения, вместе с субагентами: счёт на конец последнего хода */
+  spent: z.number().optional(),
   /** ход кончен, а фоновая работа сессии — команда или субагент — ещё идёт. Внутри хода признака нет: о нём говорит состояние, а команд
    *  в ходе десятки, и строка уходила бы на каждой. Прежняя сборка Host признака не шлёт */
   background: z.literal(true).optional(),
@@ -204,7 +211,7 @@ export const sessionOpen = request("session.open", {
 
 export const sessionUpdate = request("session.update", {
   owner: "host", target: "session",
-  tool: "Изменить документ сессии. Бери, чтобы сменить модель, режим или проект сессии. patch — ключи для замены: key и model (провайдер и точное имя из keys_models, меняются вместе), effort (уровень из efforts модели в keys_models; у линии Antigravity уровень — модель линии; null — снять: при смене модели, у которой прежнего уровня нет), mode, fast, style, thinking, title, pieces, tags (теги проекта из его устава: закреплённое документов с этими тегами встанет в системный промпт, их строки — в индекс; меняются без перезапуска), memory (true — сессия работает на памяти проекта, папке в git, вместо кусочков и документов; false — на прежних; процесс перезапускается), project (номер из people_list), cwd. null снимает поле: project: null — сессия без проекта, style: null — стиль по умолчанию, title: null — заголовок снова даёт сам разговор; parent: null — снять с сессии родителя: в списке она встаёт в корень проекта, итоги её ходов родителю больше не идут; human: null — человек сказал «дальше сама»: отметка «с человеком» снята (ставит её машина по его сообщению). Ответ: now — что подействовало сразу, later — что вступит в силу после хода.", example: {"to":"site@laptop","patch":{"effort":"high"}},
+  tool: "Изменить документ сессии. Бери, чтобы сменить модель, режим или проект сессии. patch — ключи для замены: key и model (провайдер и точное имя из keys_models, меняются вместе), effort (уровень из efforts модели в keys_models; у линии Antigravity уровень — модель линии; null — снять: при смене модели, у которой прежнего уровня нет), mode, fast, style, thinking, title, pieces, tags (теги проекта из его устава: закреплённое документов с этими тегами встанет в системный промпт, их строки — в индекс; меняются без перезапуска), memory (true — сессия работает на памяти проекта, папке в git, вместо кусочков и документов; false — на прежних; процесс перезапускается), project (номер из people_list), cwd. null снимает поле: project: null — сессия без проекта, style: null — стиль по умолчанию, title: null — заголовок снова даёт сам разговор; parent: null — снять с сессии родителя: в списке она встаёт в корень проекта, итоги её ходов родителю больше не идут; human: null — человек сказал «дальше сама»: отметка «с человеком» снята (ставит её машина по его сообщению); persist — непрерывный режим до этого часа, мс: сессия работает круг за кругом и отдыхает между ходами (null — выключить); текст режима придёт ей сам. Ответ: now — что подействовало сразу, later — что вступит в силу после хода.", example: {"to":"site@laptop","patch":{"effort":"high"}},
   input: z.object({ to: Callsign, patch: SpecEdit }),
   /** now — что подействовало сразу; later — что вступит в силу после хода, с новым процессом */
   output: z.object({ now: z.array(z.string()), later: z.array(z.string()) }).loose(),

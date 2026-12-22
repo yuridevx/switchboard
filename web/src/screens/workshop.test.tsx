@@ -6,6 +6,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fleetDown, fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -16,13 +17,9 @@ import { CallError, workshopGet } from "@sb/protocol";
 import * as apiModule from "../api.ts";
 import { ago } from "../lib/time.ts";
 import { reads } from "../reads.ts";
-import { pageDown, pageUp } from "../test-page.ts";
-import type { Mock } from "../mock/fleet.ts";
 import { setLocal } from "../lib/local.ts";
 import { FailedBar } from "../shell/FailedBar.tsx";
 import { Workshop, WorkshopTicket } from "./Workshop.tsx";
-
-let mock: Mock;
 function open(at: string) {
   reads.clear();
   return render(
@@ -43,12 +40,9 @@ const controls = (el: Element) => el.querySelectorAll("button, input, textarea, 
 beforeEach(async () => {
   // часы теста стоят на полудне: строки мока «минут назад» ложатся в одни и те же дни в любой час запуска
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 10, 12, 0, 0) });
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await pageUp();
-  localStorage.clear();
+  await fleetUp();
 });
-afterEach(() => (cleanup(), vi.restoreAllMocks(), vi.useRealTimers(), pageDown(), mock.stop()));
+afterEach(() => (fleetDown(), vi.restoreAllMocks(), vi.useRealTimers()));
 
 describe("«Мастерская»", () => {
   it("раздел показывает «Мастерскую» проекта", async () => {
@@ -117,6 +111,30 @@ describe("«Мастерская»", () => {
     expect(piles.querySelector("[data-asking]")!.textContent).toBe("1ждут меру");
     expect(piles.querySelector("[data-kinds]")!.textContent).toBe("ждут: запрос 1 · тикет 1 · меру 1");
     expect(piles.querySelector("[data-closed]")!.textContent).toBe("закрыто: сделано 1 · снято 1 · дубль 1 · ложная тревога 1");
+  });
+
+  // чьё: договор «Работа не встаёт молча» — срок делает тикет ждущим; ссылок у такого тикета нет
+  it("тикет, который ждёт только срока, открывается на «Обзоре», «Досках», «Панели» и своей страницей: до какого часа и что будет сделано", async () => {
+    const call = apiModule.api.call.bind(apiModule.api), term = { at: new Date(2026, 11, 10, 14, 30).getTime(), or: "снять замер суток" };
+    const late = <T extends { id: string }>(t: T): T => (t.id === "arena-w57" || t.id === "arena-w61" ? { ...t, term } : t);
+    vi.spyOn(apiModule.api, "call").mockImplementation((async (def: any, input: any, o?: any) => {
+      const r: any = await call(def, input, o);
+      if (def.name === "panel.get") return { ...r, workers: r.workers.map((w: any) => ({ ...w, tickets: w.tickets.map(late) })) };
+      return def.name !== "board.get" ? r : r.ticket ? { ticket: late(r.ticket) } : { boards: r.boards.map((b: any) => ({ ...b, tickets: b.tickets.map(late) })) };
+    }) as never);
+    const words = "ждёт до 14:30: снять замер суток";
+    open("/workshop/arena");
+    await waitFor(() => expect(document.querySelector('[data-wall="windows-play"] [data-pile="wait"]')!.textContent).toContain(words));
+    expect(document.querySelector("[data-kinds]")!.textContent).toBe("ждут: запрос 1 · тикет 1 · срок 2 · меру 1");
+    cleanup();
+    open("/workshop/arena/boards");
+    await waitFor(() => expect(document.querySelector('[data-ticket="arena-w61"] [data-waits]')!.textContent).toContain(words));
+    cleanup();
+    open("/workshop/arena/panel");
+    await waitFor(() => expect(document.querySelector('[data-worker="coder-2@server"]')!.textContent).toContain(words));
+    cleanup();
+    open("/workshop/arena/t/arena-w57");
+    await waitFor(() => expect(document.querySelector("[data-term]")!.textContent).toBe("до 14:30: снять замер суток"));
   });
 
   it("обзор: блок главного числа есть только у проекта с отмеченным числом; в цели оно стеной не идёт", async () => {
@@ -349,6 +367,7 @@ describe("«Мастерская»", () => {
     open("/workshop/arena/setup");
     const role = await waitFor(() => { const el = document.querySelector('.wsetup [data-role="move-owner"]'); expect(el).toBeTruthy(); return el!; });
     expect(document.querySelector("[data-project]")!.textContent).toBe("Аренамастерскаяexample/arena-roles · 4c1e9ab · применено 10 дек. 09:00");
+    expect(document.querySelector("[data-persist]")!.textContent).toBe("Непрерывный режимсвой текстpersist.md");
     expect(role.querySelector("[data-wake]")!.textContent).toBe("раз в 30 мин · события PR · вебхук · числа: Время впустую, Срочные без хозяина на доске проблем");
     expect([...role.querySelectorAll("[data-board-of]")].map((x) => x.textContent)).toEqual(["Проблемы", "Перформанс"]);
     expect([...role.querySelectorAll("[data-tag]")].map((x) => x.textContent)).toEqual(["#бот", "#движение"]);

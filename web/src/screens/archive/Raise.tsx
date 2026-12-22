@@ -1,11 +1,11 @@
 // Поднять сессию из архива: на машине, копией, переносом живой сессии или откатом на месте. Один диалог, четыре вида — и один вход: session.open с source.
-import { sessionOpen, sessionStop, type ArchSession, type InputOf } from "@sb/protocol";
+import { sessionName, sessionOpen, sessionStop, type ArchSession, type InputOf } from "@sb/protocol";
 import { Button, Group, Select, Stack, Text, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api, sayError } from "../../api.ts";
 import { ModelPicker, offerWord, useOffers } from "../../lib/ModelPicker.tsx";
 import { okName } from "../../lib/names.tsx";
-import { openOn, useFleet } from "../../store/fleet.ts";
+import { machineOfCall, openOn, useFleet } from "../../store/fleet.ts";
 import { Course, type Progress } from "./Course.tsx";
 
 export type RaiseKind = "raise" | "copy" | "move" | "rollback";
@@ -25,12 +25,12 @@ export function raiseInput(kind: RaiseKind, s: ArchSession, f: { machine: string
   const to = "@" + f.machine, spec = { ...(f.cwd && f.cwd !== s.cwd ? { cwd: f.cwd } : {}), ...doc };
   if (kind === "move") return { to, spec, source: { ...sourceOf(s), move: true } };
   if (kind === "copy") return { to, spec: { name: f.name, ...spec }, source: { ...sourceOf(s), ...point } };
-  return { to, spec: { ...(f.name && f.name !== s.callsign.split("@")[0] ? { name: f.name } : {}), ...spec }, source: { ...sourceOf(s), move: true, ...point } };
+  return { to, spec: { ...(f.name && f.name !== sessionName(s.callsign) ? { name: f.name } : {}), ...spec }, source: { ...sourceOf(s), move: true, ...point } };
 }
 
 /** Порядок машин для подъёма: сначала те, где уже идут сессии этого проекта, дальше остальные по имени. Ответ — машины и какие из них ближние. */
 export function nearFirst(targets: string[], project: string | undefined, sessions: Array<{ callsign: string; spec: { project?: string } }>): { order: string[]; near: string[] } {
-  const near = project ? [...new Set(sessions.filter((x) => x.spec.project === project).map((x) => x.callsign.slice(x.callsign.indexOf("@") + 1)))].filter((m) => targets.includes(m)) : [];
+  const near = project ? [...new Set(sessions.filter((x) => x.spec.project === project).map((x) => machineOfCall(x.callsign)))].filter((m) => targets.includes(m)) : [];
   return { order: [...near.sort(), ...targets.filter((m) => !near.includes(m)).sort()], near };
 }
 
@@ -50,7 +50,7 @@ export function Raise({ kind, s, point, onDone, onClose }: { kind: RaiseKind; s:
   // перенос — на другую машину; откат — на своей
   const all = useFleet((f) => f.sessions);
   const { order: targets, near } = nearFirst(kind === "move" ? online.filter((m) => m !== s.machine) : online, s.project, Object.values(all));
-  const base = s.callsign.split("@")[0];
+  const base = sessionName(s.callsign);
   const [machine, setMachine] = useState<string | null>(kind === "rollback" ? s.machine : targets.includes(s.machine) && kind !== "move" ? s.machine : targets[0] ?? null);
   const [name, setName] = useState(kind === "copy" ? base + "-copy" : base);
   const [cwd, setCwd] = useState(s.cwd ?? "");

@@ -32,6 +32,11 @@ test("стоит — тикет взят, ничего не ждёт, а дер�
   expect([...document.querySelectorAll(".stuck")].map((x) => x.textContent)).toEqual(["стоит: стоящее"]);
 });
 
+test("тикет ждёт только срока — сессия среди ждущих: до какого часа и что будет сделано", async () => {
+  await show("term", [seat("busy", "busy"), seat("waits", "idle")], [ticket("замер", "waits", { term: { at: new Date(2026, 11, 22, 14, 30).getTime(), or: "снять замер суток" } })]);
+  expect(screen.getByText("Держат тикет и ждут").closest("details")!.textContent).toMatch(/ждёт: до .*22.*14:30: снять замер суток/);
+});
+
 test("ход кончен, а прогон сессии ещё идёт — её тикет не стоит", async () => {
   const runs = seat("runs", "idle");
   await show("bg", [seat("busy", "busy"), { ...runs, s: { ...runs.s, background: true } }, seat("idle", "idle")], [ticket("ждёт прогон", "runs"), ticket("стоящее", "idle")]);
@@ -44,4 +49,22 @@ test("свободные свёрнуты, пока есть занятые, и 
   cleanup();
   await show("c", [seat("free", "idle"), seat("off", "off")]);
   expect(screen.getByText("Свободны").closest("details")!.open).toBe(true);
+});
+
+test("открытая законченная сессия стоит на своём месте и прочитанной; открыли другую — ушла к свободным", async () => {
+  const to = (hash: string) => act(async () => { location.hash = hash; dispatchEvent(new HashChangeEvent("hashchange")); });
+  const open = (id: string) => to(`#/session/${id}@box`);
+  const room = (one: Room["sessions"][number]["lamp"]) => ({ id: "d", name: "Склад", workshop: true, sessions: [seat("busy", "busy"), seat("two", "new"), seat("one", one)] });
+  const { rerender } = render(<Sessions room={room("new")} />);
+  await open("one");
+  const before = rows();
+  expect(before).toEqual(["two", "one", "busy"]);
+  rerender(<Sessions room={room("idle")} />);
+  expect(rows()).toEqual(before);
+  // назад к списку — место прежнее
+  await to("#/room/d");
+  expect(rows()).toEqual(before);
+  await open("two");
+  expect(rows()).toEqual(["two", "busy"]);
+  await to("");
 });

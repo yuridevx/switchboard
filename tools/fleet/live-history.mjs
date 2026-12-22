@@ -2,6 +2,7 @@
 // Ход сессии с вызовом инструмента доходит до истории в ClickHouse записями: слово хода находится поиском по истории (talk.find),
 // записи хода стоят в истории разговора, а расход сессии считается из тех же записей; строка журнала платформы доходит до истории очередью журнала. Идёт путём машины: файл разговора журнала → отправка журнала → таблица истории.
 import { PROTO } from "@sb/protocol";
+import { FINDS, missed } from "../box/finds.mjs";
 import { answerOf, check, Failed, TOOLS } from "./harness.mjs";
 import { said, say, turn as script } from "./turn.mjs";
 
@@ -67,6 +68,13 @@ await check(async (t) => {
       return talks.find((x) => x.talk === talk);
     }, () => `разговоров в каталоге: ${seen}`);
     return `заголовок — «${String(mine.title).slice(0, 40)}…»`;
+  });
+
+  // свои записи шаг кладёт прямо в ClickHouse коробки: у выложенного флота база общая, писать в неё мимо служб нельзя. Таблицу к этому шагу завели службы
+  if (process.env.SB2_BOX_CH) await t.step("поиск и каталог на известных записях: место, строка вокруг слова и заголовок — по случаю; чужой машины не видно", async () => {
+    const bad = await missed(new URL(process.env.SB2_BOX_CH), { fleet: t.fleet, machine: t.machine, tag: t.tag, ask: (fields) => t.must("talk.find", fields) });
+    if (bad.length) throw new Failed(bad.join("; "));
+    return `случаев ${FINDS.length} и каталог`;
   });
 
   await t.step("строка журнала платформы находится запросом журнала флота", async () => {

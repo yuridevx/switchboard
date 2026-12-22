@@ -9,7 +9,7 @@ import { MemoryRouter, Route, Routes, useLocation, useParams } from "react-route
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiModule from "../api.ts";
 import { reads } from "../reads.ts";
-import { pageDown, pageUp } from "../test-page.ts";
+import { pageDown } from "../test-page.ts";
 import { done, got, reply, say, seated, text, use } from "../mock/convo.ts";
 import type { Mock } from "../mock/fleet.ts";
 import { Conversation } from "../session/Conversation.tsx";
@@ -21,6 +21,7 @@ import { Steps } from "../shell/Page.tsx";
 import { useFleet } from "../store/fleet.ts";
 import { Archive } from "./Archive.tsx";
 import { callOf, callParts, ProxyRules } from "./settings/Proxy.tsx";
+import { fleetUp } from "../test-fleet.tsx";
 
 vi.hoisted(() => {
   (globalThis as any).window?.happyDOM?.setURL("http://localhost/?still");
@@ -51,10 +52,7 @@ function page(at: string) {
 }
 
 beforeEach(async () => {
-  localStorage.clear();
-  apiModule.connect();
-  mock = apiModule.mock!;
-  await pageUp();
+  mock = await fleetUp("sample");
   calls = [];
   sent = (_name, input) => input;
   const call = apiModule.api.call.bind(apiModule.api);

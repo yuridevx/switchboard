@@ -1,6 +1,6 @@
 // Списки: «Сегодня» — ждёт вас и идёт; сессии проекта папками; найденное; сделанное за сутки.
 import { ACTION_WORD, answer, type Space, spacesOf, type WsRow } from "@sb/protocol";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { act } from "./api.ts";
 import { questionsOf } from "./ask.ts";
 import { calls, finds, type Lamp, type Room, titleOf, useHumanTickets } from "./fleet.ts";
@@ -85,8 +85,17 @@ export function Sessions({ room }: { room: Room }) {
   const stands = (x: Seat) => !!held.get(x.s.callsign)?.stuck.length;
   // зовёт → закончила → держит вставшее → работает
   const rank = (x: Seat) => RANK[x.lamp] ?? (stands(x) ? 3 : 4);
-  const on = (x: Seat) => x.lamp === "busy" || x.lamp === "new" || calls(x.lamp) || stands(x);
-  const live = room.sessions.filter(on).sort((a, b) => rank(a) - rank(b) || newest(a, b)), off = room.sessions.filter((x) => !on(x));
+  const works = (x: Seat) => x.lamp === "busy" || x.lamp === "new" || calls(x.lamp) || stands(x);
+  // открытая стоит там, где её открыли, пока не открыли другую: прочтение снимает «закончила», и строка ушла бы из-под руки.
+  // Возврат к списку (телефон) места не снимает
+  const { at, id } = useRoute(), [kept, keep] = useState<{ id?: string; rank?: number; seat?: Seat }>({});
+  if (at === "session" && kept.id !== id) {
+    const seat = room.sessions.find((x) => x.s.callsign === id && works(x));
+    keep({ id, ...(seat ? { seat, rank: rank(seat) } : {}) });
+  }
+  const mine = (x: Seat) => kept.seat && x.s.callsign === kept.id;
+  const on = (x: Seat) => mine(x) || works(x), rankOf = (x: Seat) => (mine(x) ? kept.rank! : rank(x)), seatOf = (x: Seat) => (mine(x) ? kept.seat! : x);
+  const live = room.sessions.filter(on).sort((a, b) => rankOf(a) - rankOf(b) || newest(seatOf(a), seatOf(b))), off = room.sessions.filter((x) => !on(x));
   // держит тикет, который ждёт, — не свободна: видно, чего ждёт
   const wait = off.filter((x) => held.has(x.s.callsign)).sort(newest), free = off.filter((x) => !held.has(x.s.callsign));
   const { spaces, rest } = spacesOf(free, (x) => x.s.callsign);
@@ -100,7 +109,7 @@ export function Sessions({ room }: { room: Room }) {
       </header>
       {asks.map(({ t }) => <TicketCard key={t.id} t={t} room={room} here />)}
       {live.map((x) => <Row key={x.s.callsign} seat={x} room={room} stuck={held.get(x.s.callsign)?.stuck} />)}
-      {wait.length > 0 && <Fold id={`${room.id}/~wait`} word="Держат тикет и ждут" n={wait.length}>{wait.map((x) => <Row key={x.s.callsign} seat={x} room={room} waits={shop.word(held.get(x.s.callsign)!.waits[0].waits![0])} />)}</Fold>}
+      {wait.length > 0 && <Fold id={`${room.id}/~wait`} word="Держат тикет и ждут" n={wait.length}>{wait.map((x) => <Row key={x.s.callsign} seat={x} room={room} waits={shop.wait(held.get(x.s.callsign)!.waits[0])} />)}</Fold>}
       {free.length > 0 && <Fold id={room.id} word="Свободны" n={free.length} open={!live.length && !asks.length && !wait.length}>
         {spaces.map((sp) => <Folder key={sp.prefix} sp={sp} room={room} />)}
         {rest.sort(newest).map((x) => <Row key={x.s.callsign} seat={x} room={room} />)}
