@@ -119,7 +119,7 @@ export function workshopHandlers(c: MockCtx): H {
       "crowd-deaths": { title: "Смертей в час, худшая зона", owner: "crowd-owner", from: "game", query: "numbers/crowd-deaths.sql", goal: "≤ 7,7", every: "30m", board: "perf" },
       "door-stuck": { title: "Остановки у двери арены за сутки", owner: "move-owner", from: "game", query: "numbers/door-stuck.sql", goal: "= 0", every: "30m" },
       "idle-share": { title: "Время впустую", owner: "move-owner", from: "game", query: "numbers/idle-share.sql", goal: "≤ 10 %", every: "30m", main: true },
-      "windows-play": { title: "Окна играют", owner: "build", check: { at: M, run: "node tools/windows.mjs", for: "2m" }, goal: "≥ 95 %", every: "1h", board: "perf" },
+      "windows-play": { title: "Окна играют", owner: "build", check: { at: M, run: "node tools/windows.mjs", for: "90s" }, goal: "≥ 95 %", every: "1h", board: "perf" },
       "urgent-free": { title: "Срочные без хозяина на доске проблем", owner: "move-owner", from: "fleet", query: "numbers/urgent-free.sql", goal: "= 0", every: "15m" },
       "take-time": { title: "Свободен → взят, медиана", owner: "move-owner", from: "fleet", query: "numbers/take-time.sql", goal: "≤ 30 мин", every: "30m" },
       "route-xp": { title: "В акт 2 дошли", owner: "move-owner", from: "stats", query: "numbers/route-xp.sql", goal: "≥ 90 %", every: "1h" },
@@ -128,7 +128,7 @@ export function workshopHandlers(c: MockCtx): H {
       "fix-kept": { title: "Правок, которые держат, за сутки: счёт", owner: "crowd-owner", measure: "fix-kept", params: { hours: "24" }, goal: "≥ 0", every: "1h" },
       "fix-failed": { title: "Правок, которые не держат, за сутки", owner: "crowd-owner", measure: "fix-failed", params: { hours: "24" }, goal: "≥ 0", every: "1h" },
     },
-    checks: { "crowd-deaths": { title: "смертей в час после правки", at: M, run: "node tools/numbers.mjs crowd-deaths-fix {id}", for: "2m", every: "10m" } },
+    checks: { "crowd-deaths": { title: "смертей в час после правки", at: M, run: "node tools/numbers.mjs crowd-deaths-fix {id}", for: "90s", every: "10m" } },
     connections: {
       game: { kind: "clickhouse", url: "https://game.ch.example:8443", user: "falcon_r", key: "arena-game" },
       fleet: { kind: "clickhouse", url: "https://fleet.ch.example:8443", user: "arena_history", key: "arena-fleet" },
