@@ -268,10 +268,10 @@ await check(async (t: any) => {
   });
 
   // страница, открытая после разговора, читает его из истории флота: без ClickHouse читать нечего
-  if (!t.lacks("clickhouse")) await stepTalk("карточки входящего от флота стоят в разговоре ведущей на выложенной странице", async () => {
+  if (!t.lacks("clickhouse")) await stepTalk("карточки входящего от флота стоят в разговоре дочери на выложенной странице", async () => {
     const page = await t.page({ console: true });
-    await page.goto(t.base + "/#/work/" + parent.callsign);
-    await t.wait("карточка входящего от флота в ленте ведущей", () => page.locator(".pcard").first().count());
+    await page.goto(t.base + "/#/work/" + child.callsign);
+    await t.wait("карточка входящего от флота в ленте дочери", () => page.locator(".pcard").first().count());
     let cards: string[] = [];
     for (const [w, h, scheme] of [[1280, 900, "light"], [390, 844, "dark"]] as const) {
       await page.setViewportSize({ width: w, height: h });
