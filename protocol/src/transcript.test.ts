@@ -84,7 +84,7 @@ describe("вид разговора: сводки нет", () => {
     const one = transcript([asked(1, "первая"), asked(2, `${"я".repeat(5000)} КОНЕЦ`)], 2000);
     expect(one.text.length).toBeLessThanOrEqual(2000);
     expect(inner(one.text).at(-1)!.endsWith(" КОНЕЦ")).toBe(true);
-    expect(transcript([])).toEqual({ text: "", records: 0, of: 0 });
+    expect(transcript([])).toEqual({ text: "", records: 0, of: 0, gist: false, untold: 0 });
     expect(transcript([rec(1, { kind: "mark", what: "clear" })]).text).toBe("");
   });
 });
@@ -111,6 +111,18 @@ describe("вид разговора: сводка и последний ход",
     expect(inner(transcript([...long, ...gist(7, "СУТЬ"), ...turn(10, "Подвал", "Готов"), ...turn(13, "Шапка", "Готова")]).text, VIEW_BRIEF).slice(3)).toEqual([`[${PULT}] Подвал`, "[ты] Готов", `[${PULT}] Шапка`, "[ты] Готова"]);
   });
 
+  // чьё: договор — суть пишет прежняя модель, а последний ход и так идёт дословно
+  it("просить ли суть: до последнего хода есть непересказанное — да; разговор в один ход, сразу после сжатия или уже с сутью — незачем", () => {
+    const pressed = rec(7, { kind: "mark", what: "compact", text: "сводка сжатия" });
+    const untold = (records: TalkRecord[]) => { const v = transcript(records); return [v.untold, v.gist]; };
+    expect(untold(long)).toEqual([2, false]);
+    expect(untold(long.slice(0, 3))).toEqual([0, false]);
+    expect(untold([...long, pressed])).toEqual([0, false]);
+    expect(untold([...long, pressed, ...turn(8, "Дальше", "Да"), ...turn(11, "Ещё", "Да")])).toEqual([2, false]);
+    expect(untold([...long, ...gist(7, "СУТЬ")])).toEqual([0, true]);
+    expect(untold([...long, ...gist(7, "ПОЛОВИНА", "error")])).toEqual([2, false]);
+  });
+
   // чьё: договор, эталон 5а — «ход gist кончился лимитом: вид с прежней сводки либо с начала»
   it("ход о сути прерван или кончился сбоем — его половина за суть не идёт: прежняя сводка либо весь разговор; просьбы о сути в нём нет", () => {
     for (const stop of ["error", "interrupted", "refused"]) {
@@ -132,6 +144,16 @@ describe("вид разговора: сводка и последний ход",
     expect(lines.slice(1, 4)).toEqual(["СУТЬ", "", `[${PULT}] Большая задача`]);
     expect(lines.find((l) => l.startsWith("[пропущено записей: "))).toBeTruthy();
     expect(lines.at(-1)!.startsWith("[ты] шаг-300 ")).toBe(true);
+  });
+
+  // чьё: приёмка запроса — при месте впритык последняя запись шла целиком, а не концом: предел не держался
+  it("сводка длиннее места и последняя запись длиннее остатка: обе режутся, вид в пределе, конец последней записи на месте", () => {
+    for (const room of [1200, 2000, 5000]) {
+      const v = transcript([asked(1, "СТАРОЕ"), said(2, "а"), end(3), ...gist(4, "с".repeat(20_000)), asked(7, `${"я".repeat(20_000)} КОНЕЦ`)], room);
+      expect(v.text.length).toBeLessThanOrEqual(room);
+      expect(v.text).toContain("… [сводка обрезана, всего 20000 знаков]");
+      if (room > 1200) expect(inner(v.text, VIEW_BRIEF).at(-1)!.endsWith(" КОНЕЦ")).toBe(true);
+    }
   });
 });
 

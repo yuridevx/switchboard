@@ -85,7 +85,9 @@ export function transcript(records: TalkRecord[], room = ROOM, has: (path: strin
   const past = { of, gist: !!brief?.gist, untold: items.filter((x) => x.i >= (brief?.at ?? 0) && x.i < (last?.from ?? 0)).length };
   if (!body.length && !brief) return { text: "", records: 0, ...past };
   const left = body.length < of ? (body[0]?.r ?? records.at(-1)!) : undefined;
-  const top = [brief ? VIEW_BRIEF : VIEW_HEAD, "", ...(brief ? [...(left ? [`[это суть; ${address(left)}]`] : []), brief.text, ""] : [])];
+  // сводка длиннее половины места уступает другую половину последнему ходу: без него новая модель не знает, на чём остановились
+  const told = brief && brief.text.length > room / 2 ? `${brief.text.slice(0, room / 2)}… [сводка обрезана, всего ${brief.text.length} знаков]` : brief?.text;
+  const top = [brief ? VIEW_BRIEF : VIEW_HEAD, "", ...(brief ? [...(left ? [`[это суть; ${address(left)}]`] : []), told!, ""] : [])];
   const view = (lines: string[], count: number): View => ({ text: [...top, ...lines, "", VIEW_TAIL].join("\n"), records: count, ...past });
   const size = (lines: string[]) => lines.reduce((n, l) => n + l.length + 1, 0);
   const space = room - size(top) - size(["", VIEW_TAIL]);
@@ -98,7 +100,7 @@ export function transcript(records: TalkRecord[], room = ROOM, has: (path: strin
   let free = space - size(opening.map((x) => x.text)) - NOTE_MAX, keep = body.length;
   while (keep > opening.length && size([body[keep - 1]!.text]) <= free) free -= size([body[--keep]!.text]);
   // последняя запись одна длиннее места — её конец
-  const end = keep === body.length ? [{ ...body.at(-1)!, text: `…${body.at(-1)!.text.slice(-Math.max(free - 2, 0))}` }] : body.slice(keep);
+  const tail = body.at(-1)!, end = keep === body.length ? [{ ...tail, text: `…${tail.text.slice(tail.text.length - Math.max(free - 2, 0))}` }] : body.slice(keep);
   const given = opening.filter((x) => !end.some((y) => y.r === x.r));
   return view([...given.map((x) => x.text), `[пропущено записей: ${body.length - given.length - end.length}; ${address(end[0]!.r)}]`, ...end.map((x) => x.text)], given.length + end.length);
 }
