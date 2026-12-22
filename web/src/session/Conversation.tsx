@@ -23,7 +23,7 @@ import { EffortBars, effortWord } from "../lib/Effort.tsx";
 import { ModelPicker, providerWord, useEfforts, useModelWord, useOffers } from "../lib/ModelPicker.tsx";
 import { Inspector } from "./Inspector.tsx";
 import { AddrOpen, docsPath, type FromFeed, type Left, leftAt, placeKey, talkHref } from "./addr.ts";
-import { type Anchor, stuckAfter, hold, keyed, mark, wantsOlder, rowAt } from "./anchor.ts";
+import { type Anchor, atEnd, stuckAfter, hold, keyed, mark, wantsOlder, rowAt } from "./anchor.ts";
 import { draft, type Talk, useMarkRead, useTalk } from "./talk.ts";
 
 /** Значение документа сессии в ряду под полем ввода: лицо — значок, полоски или короткое слово; что это и чему равно — в подсказке и в меню; замена — один запрос session.update. */
@@ -409,13 +409,13 @@ function FeedPane({ s, talk, focus, onFocus, insp, onInsp, onWhy, slot }: { s: S
     return () => seen.disconnect();
   }, []);
   // куда встаёт открытая лента, по порядку: на первый неотвеченный вопрос сессии (он карточками в конце ленты); иначе на место,
-  // откуда человек ушёл; иначе остаётся в конце. Встав на место, сама вниз больше не едет
+  // откуда человек ушёл; иначе остаётся в конце. Место не у низа — сама вниз больше не едет
   const stand = (on: HTMLElement, off: number) => {
     const el = box.current!;
     back.current = undefined;
-    stick.current = false;
     el.scrollTop = Math.max(0, el.scrollTop + on.getBoundingClientRect().top - el.getBoundingClientRect().top - off);
-    setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+    // всё уместилось без прокрутки — её события не будет: у низа ли лента, решается здесь
+    setStuck((stick.current = atEnd(el)));
   };
   useEffect(() => {
     const card = talk.loading ? null : box.current?.querySelector<HTMLElement>("[data-ask][data-open]");
