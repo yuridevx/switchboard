@@ -1267,9 +1267,9 @@ export class Session {
     await this.risen(was, failed);
   }
 
-  /** Прежний процесс снят — ждём готовности нового; не вышел и после «убей» — отказ с причиной: нового не будет. */
+  /** Процесс снимается, по просьбе или самим Host, — ждём готовности нового; не вышел и после «убей» — отказ с причиной: нового не будет. */
   private async risen(was: number, failed: boolean): Promise<void> {
-    await this.when(() => !this.run?.closing, MOVE_MS);
+    await this.when(() => !this.run?.closing && !this.run?.dropped, MOVE_MS);
     if (this.launches > was) await this.rising!.done;
     else if (!failed) this.sound();
   }

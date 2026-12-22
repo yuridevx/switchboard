@@ -250,6 +250,22 @@ describe("план v2: процесс сессии", () => {
     await until(() => st!.holders.spawns.length === 2 && st!.proc(CS).inputs.length === 1, "новый процесс взял сообщение");
   });
 
+  // «готово» раньше нового процесса обещало бы сессию, которой ещё нет
+  it("старт, пока молчащий снимают: ответ — исход нового процесса; процесс не вышел — отказ с причиной", async () => {
+    const { p, s } = await dropping();
+    const started = st!.request("session.start", { to: CS }, PULT).then((r) => ({ r, state: s.state }));
+    await p.settle();
+    p.exit(null, "", "SIGKILL");
+    expect(await started).toMatchObject({ r: { ok: true }, state: "idle" });
+    expect(why()).toEqual(["open", "dropped"]);
+    await st!.stop();
+    const hung = await dropping();
+    const refused = st!.request("session.start", { to: CS }, PULT);
+    await hung.p.settle();
+    await st!.clock.due(30_000);
+    expect(await refused).toMatchObject({ ok: false, error: "open_failed", why: expect.stringContaining("не вышел") });
+  });
+
   // закреплено: «Перезапуск … один новый процесс»; «снят Host» — ошибка продукта, её считает число
   it("перезапуск, пока молчащий снимают: новый процесс один, причина запуска — «снят Host»", async () => {
     const { p, s } = await dropping();
