@@ -244,34 +244,6 @@ func TestUninstallRemovesMachine(t *testing.T) {
 	}
 }
 
-// Живой процесс под записью прежнего протокола — отказ, который называет запись и pid; папка цела, и повтор отказывает так же. Процесс
-// вышел — та же запись не мешает: повтор команды идёт путём «службы нет, папка есть» и доводит снятие.
-//
-// Прежняя форма: запись держателя без номера протокола — последнее снятие на флоте 4 дек. 2026. Уйдёт вместе с кодом перехода.
-func TestUninstallRefusesThenFinishes(t *testing.T) {
-	s := newStand(t)
-	t.Setenv("SB_HOME", s.home)
-	oldRecord(t, s.home, "sess-old", os.Getpid())
-	svc := &fakeService{}
-	var out bytes.Buffer
-	for i := 0; i < 2; i++ {
-		err := uninstallWith("home", svc, &out)
-		if err == nil || !strings.Contains(err.Error(), "id sess-old") || !strings.Contains(err.Error(), "прежнего протокола") || !strings.Contains(err.Error(), "pid "+strconv.Itoa(os.Getpid())) {
-			t.Fatalf("отказ %d: %v", i+1, err)
-		}
-		if !isFile(filepath.Join(s.home, "machine.key")) {
-			t.Fatal("отказ снятия тронул папку флота")
-		}
-	}
-	oldRecord(t, s.home, "sess-old", deadPid(t))
-	if err := uninstallWith("home", svc, &out); err != nil {
-		t.Fatal(err)
-	}
-	if isFile(s.home) || strings.Join(svc.calls, " ") != "remove remove remove" {
-		t.Fatalf("после повтора: папка %v, вызовы службы %v", isFile(s.home), svc.calls)
-	}
-}
-
 // Флот отказал уходу машины или недоступен: снятие дошло до конца — папки нет, ошибки нет; вывод называет машину, номер её пропуска,
 // причину как есть и чем её убрать. Повтора нет: запрос один. Пропуск уже отозван (bad_key) — машины в списке нет, вывод так и говорит.
 func TestUninstallFinishesWhenFleetRefuses(t *testing.T) {

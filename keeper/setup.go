@@ -276,14 +276,13 @@ func leave(home string) string {
 // и выходит сам. Сначала части Keeper: живой Host поднял бы сессии заново. Возврат — сколько остановлено. Процесс, до которого по договору
 // не дотянуться, жив — отказ словом; после остановки кто-то жив или стартует — тоже.
 func stopHeld(home string) (int, error) {
-	dir := filepath.Join(home, "procs")
 	n := 0
 	for _, own := range []bool{true, false} {
-		rs, err := heldRecords(dir)
+		rs, err := heldRecords(home)
 		if err != nil {
 			return n, err
 		}
-		for _, r := range rs {
+		for _, r := range rs.live {
 			if own && r.Owner != "keeper" {
 				continue
 			}
@@ -293,73 +292,33 @@ func stopHeld(home string) (int, error) {
 			n++
 		}
 	}
-	rs, err := heldRecords(dir)
-	if err != nil {
-		return n, err
+	rs, err := heldRecords(home)
+	switch {
+	case err != nil:
+	case len(rs.live) > 0:
+		r := rs.live[0]
+		err = fmt.Errorf("после остановки живы процессы флота: %d, первый — id %s (pid %d, держатель %d): его подняли заново — повтори", len(rs.live), r.Id, r.Pid, r.Holder)
+	case rs.starting != "":
+		err = fmt.Errorf("держатель стартует (замок %s занят, записи ещё нет) — повтори", rs.starting)
 	}
-	if len(rs) > 0 {
-		return n, fmt.Errorf("после остановки живы процессы флота: %d, первый — id %s (pid %d, держатель %d): его подняли заново — повтори", len(rs), rs[0].Id, rs[0].Pid, rs[0].Holder)
-	}
-	es, err := os.ReadDir(dir)
-	if err != nil && !os.IsNotExist(err) {
-		return n, fmt.Errorf("папка записей о процессах не прочитана: %w", err)
-	}
-	for _, e := range es {
-		if strings.HasSuffix(e.Name(), ".lock") && hold.Busy(filepath.Join(dir, e.Name())) {
-			return n, fmt.Errorf("держатель стартует (замок %s занят, записи ещё нет) — повтори", e.Name())
-		}
-	}
-	return n, nil
+	return n, err
 }
 
-// heldRecords — записи procs, чьи держатели живы: держатель нынешнего договора жив, пока занят замок его записи. Про остальные записи —
-// держатель умер без уборки, запись прежнего протокола (ни замка, ни метки загрузки у неё нет) — жив ли процесс, говорит ОС: жив — отказ,
-// который называет запись и номера процессов, их останавливают руками; мёртв или запись прежней загрузки — снятию не мешает. Записи
-// не убираются: папка удаляется целиком, а отказ должен повториться.
-func heldRecords(dir string) ([]wire.WireProcRecord, error) {
-	es, err := os.ReadDir(dir)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("папка записей о процессах не прочитана: %w", err)
+// heldRecords — записи о живых процессах для снятия машины. Держатель умер без уборки — жив ли процесс, говорит ОС: жив — отказ, который
+// называет запись и номера процессов, его останавливают руками; мёртв — снятию не мешает. Записи не убираются: папка удаляется целиком,
+// а отказ должен повториться.
+func heldRecords(home string) (procs, error) {
+	rs, err := readProcs(home)
+	if err != nil {
+		return rs, fmt.Errorf("%w — проверь и убери её руками, затем повтори", err)
 	}
-	var rs []wire.WireProcRecord
-	for _, e := range es {
-		if !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		var r wire.WireProcRecord
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if os.IsNotExist(err) {
-			continue // запись убрал её держатель
-		}
-		if err == nil {
-			err = json.Unmarshal(b, &r)
-		}
+	for _, r := range rs.dead {
+		alive, err := hold.Alive(int(r.Pid))
 		if err != nil {
-			return nil, fmt.Errorf("запись о процессе %s не читается (%v): чей процесс за ней, не узнать — проверь и убери её руками, затем повтори", e.Name(), err)
+			return rs, fmt.Errorf("ОС не ответила, жив ли процесс записи — id %s, pid %d, держатель %d: %w", r.Id, r.Pid, r.Holder, err)
 		}
-		if r.Boot != "" && r.Boot != hold.Boot() {
-			continue // прежняя загрузка: её процессов нет
-		}
-		now := r.Proto == wire.WireHoldProto
-		if now && hold.Busy(filepath.Join(dir, wire.WireProcFileLock(r))) {
-			rs = append(rs, r)
-			continue
-		}
-		why := "её держатель мёртв, а процесс жив"
-		if !now {
-			why = fmt.Sprintf("запись прежнего протокола держателя (%d), её процесс или держатель жив", r.Proto)
-		}
-		for _, pid := range []int64{r.Pid, r.Holder} {
-			if pid == r.Holder && now {
-				continue // держатель нынешнего протокола мёртв: это сказал замок записи
-			}
-			alive, err := hold.Alive(int(pid))
-			if err != nil {
-				return nil, fmt.Errorf("запись %s: ОС не ответила, жив ли процесс записи — id %s, pid %d, держатель %d: %w", e.Name(), r.Id, r.Pid, r.Holder, err)
-			}
-			if alive {
-				return nil, fmt.Errorf("запись %s: %s — id %s, pid %d, держатель %d: останови их руками и повтори", e.Name(), why, r.Id, r.Pid, r.Holder)
-			}
+		if alive {
+			return rs, fmt.Errorf("держатель записи мёртв, а процесс жив — id %s, pid %d, держатель %d: останови его руками и повтори", r.Id, r.Pid, r.Holder)
 		}
 	}
 	return rs, nil

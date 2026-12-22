@@ -204,12 +204,12 @@ func TestStartOutsideJobRefused(t *testing.T) {
 	defer null.Close()
 	pid, _, err := tree.Start(Program{Argv: []string{os.Args[0]}, Stdin: null, Stdout: null, Stderr: null})
 	if !errors.Is(err, ErrNoGroup) {
-		Kill(pid)
+		killPid(pid)
 		t.Fatalf("запуск с негодным заданием: процесс %d, ошибка %v, а должна быть no_group", pid, err)
 	}
 	for pid := range children(t) {
 		if alive, _ := Alive(int(pid)); !before[pid] && alive {
-			Kill(int(pid))
+			killPid(int(pid))
 			t.Fatalf("после отказа (%v) остался процесс %d", err, pid)
 		}
 	}
@@ -235,11 +235,11 @@ func hostTree(t *testing.T, tree *Tree) (pid, plain, settler int, wait func() (i
 	second, _ := r.ReadString(0x0A)
 	var clean bool
 	if _, err := fmt.Sscan(first+second, &plain, &settler, &clean); err != nil || !clean {
-		Kill(settler)
+		killPid(settler)
 		tree.End(true)
 		t.Fatalf("потомки не назвали себя или метка ухода досталась дальше: %q %q", first, second)
 	}
-	t.Cleanup(func() { Kill(settler) })
+	t.Cleanup(func() { killPid(settler) })
 	return pid, plain, settler, wait, inW
 }
 
@@ -307,7 +307,7 @@ func TestPlainExitLeavesKin(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, plain, _, wait, stdin := hostTree(t, tree)
-	t.Cleanup(func() { Kill(plain) })
+	t.Cleanup(func() { killPid(plain) })
 	// второй описатель задания: по нему видно задание после End, а закрытие последнего описателя — в руках эталона
 	var job windows.Handle
 	me := windows.CurrentProcess()
@@ -331,5 +331,12 @@ func TestPlainExitLeavesKin(t *testing.T) {
 	}
 	if alive, err := Alive(plain); !alive {
 		t.Fatalf("обычный потомок %d снят закрытием задания: %v", plain, err)
+	}
+}
+
+// killPid — снять процесс по номеру; его уже нет — делать нечего.
+func killPid(pid int) {
+	if p, err := os.FindProcess(pid); err == nil {
+		p.Kill()
 	}
 }
