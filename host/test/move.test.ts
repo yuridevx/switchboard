@@ -412,6 +412,23 @@ describe("перевод разговора между харнесами", () =
     expect([s.rec.spec.key, line().next]).toEqual([GEMINI.key, undefined]);
   });
 
+  // чьё: слово code-front 22 дек. — «только план» не должен молча стать «спрашивать», если смену отменили
+  it("режим, снятый вместе со сменой модели, ждёт её: отменили — режим прежний, дождались — «спрашивать»", async () => {
+    for (const cancel of [true, false]) {
+      await fleet();
+      const { s, proc } = await st!.open("site", { ...CLAUDE, mode: "auto" });
+      await told("Долгая задача");
+      proc.send({ type: "system", subtype: "session_state_changed", state: "running", session_id: "s" });
+      await until(() => s.state === "busy", "ход идёт");
+      expect(await st!.request("session.update", { to: CS, patch: { ...GEMINI, mode: "ask" } }, PULT)).toMatchObject({ ok: true, result: { now: [] } });
+      expect([line().next, s.rec.spec.mode]).toEqual([GEMINI, "auto"]);
+      if (cancel) expect(await st!.request("session.update", { to: CS, patch: CLAUDE }, PULT)).toMatchObject({ ok: true });
+      await st!.turn(CS, [answer("a1", [{ type: "text", text: "Дописала" }])]);
+      await until(() => s.state === "idle" && (cancel || !!st!.agy(CS)), "ход кончен");
+      expect([cancel, line().next, s.rec.spec.key, s.rec.spec.mode]).toEqual(cancel ? [true, undefined, CLAUDE.key, "auto"] : [false, undefined, GEMINI.key, "ask"]);
+    }
+  });
+
   // чьё: договор смены, эталон 7; d-switch — «Выбрать прежнюю модель — то же, что отменить»
   it("эталон 7 · выбрана прежняя модель — ждущая смена снята, просьба о перезапуске при ней остаётся", async () => {
     await fleet();
