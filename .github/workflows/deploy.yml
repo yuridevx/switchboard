@@ -132,12 +132,15 @@ jobs:
           name: steps-fleet
           path: ${{ runner.temp }}/steps.jsonl
           if-no-files-found: ignore
-      # только от красного списка и только с тестового флота: дела и следы красных шагов со снимками страниц — снимок почт не прячет, а качает
-      # след любой. С прода разговоры сессий в артефакт не идут
+      # только от красного списка и только с тестового флота: дела и следы красных шагов текстом, почты в нём закрыты (tools/fleet/steps.mjs).
+      # Снимков страниц здесь нет: репозиторий открыт, след качает любой, а снимок почт не прячет — красный шаг смотрят у себя.
+      # С прода разговоры сессий в артефакт не идут
       - uses: actions/upload-artifact@v4
         if: ${{ failure() && inputs.fleet != 'prod' }}
         with:
           name: trails-fleet
-          path: dist/live
+          path: |
+            dist/live/**/case-*.json
+            dist/live/**/trail-*.txt
           retention-days: 3
           if-no-files-found: ignore
