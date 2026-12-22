@@ -34,18 +34,18 @@ async function swap(): Promise<void> {
 
 describe("родитель и дочь", () => {
   // чьё: устав — после перезапуска модуль поднимает своё из хранилища; код — процесс сессии переживает подмену вместе с вводом
-  it("задача ждала у процесса дочери, Host подменили — второй раз она не пришла; в разговоре она одна и названа задачей родителя", async () => {
+  it("задача ждала у процесса дочери, Host подменили — второй раз она не пришла; в разговоре она одна", async () => {
     await family();
     const proc = st!.proc(KID);
     await swap();
     await st!.settle(KID);
     expect(st!.proc(KID)).toBe(proc);
-    expect(got(KID)).toEqual([`<fleet from="${BOSS}" kind="task">\nпроверь трафик\n</fleet>`]);
+    expect(got(KID)).toEqual([`<fleet from="${BOSS}" kind="message">\nпроверь трафик\n</fleet>`]);
     await st!.turn(KID, [], "трафик чист");
-    expect(st!.talk().filter((r) => r.kind === "in" && r.session === KID)).toMatchObject([{ from: BOSS, tag: { kind: "task" }, text: "проверь трафик" }]);
+    expect(st!.talk().filter((r) => r.kind === "in" && r.session === KID)).toMatchObject([{ from: BOSS, tag: { kind: "message" }, text: "проверь трафик" }]);
   });
 
-  // чьё: устав — «AskUserQuestion … получает его тот, кто дал задачу»; после перезапуска модуль поднимает своё из хранилища
+  // чьё: устав — «AskUserQuestion … получает его человек, который дал задачу»; после перезапуска модуль поднимает своё из хранилища
   it("дочери написал человек, Host подменили, дочь спросила — вопрос у этого человека, а не у открывшего; его ответ дошёл дочери", async () => {
     await family();
     expect((await st!.request("message", { to: KID, text: "и логи посмотри" }, ANYA)).ok).toBe(true);
@@ -77,37 +77,41 @@ describe("родитель и дочь", () => {
   });
 });
 
-// чьё: дизайн поручения (docs/designs/errand/contract.md), слово владельца 22 дек.; прежний путь «задача родителя → итог хода» живёт рядом, пока его не сняли
+// чьё: дизайн поручения (docs/designs/errand/contract.md), слово владельца 22 дек.
 describe("поручение: ввод с номером тикета", () => {
   const TICKET = "site-w12";
   const notice = (kind: "task" | "result", text: string, from: string, to = KID) => st!.request("notice", { to, kind, text, ticket: TICKET }, from);
 
-  it("дали поручение — ввод вида task от поручившей с номером тикета; в записи разговора номер в теге; конец хода итога родителю не шлёт", async () => {
+  it("дали поручение — ввод вида task от поручившей с номером тикета; в записи разговора номер в теге; конец хода поручившей ничего не шлёт", async () => {
     await family();
-    await st!.turn(KID, [], "трафик чист");
-    await until(() => got(BOSS).length === 1, "итог прежней задачи у родителя");
     expect((await notice("task", "проверь правку двери", BOSS)).ok).toBe(true);
     await until(() => got(KID).length === 2, "поручение у держателя");
     expect(got(KID)[1]).toBe(`<fleet from="${BOSS}" kind="task" ticket="${TICKET}">\nпроверь правку двери\n</fleet>`);
     await st!.turn(KID, [], "проверила");
     await st!.settle(BOSS);
-    // сдаёт поручение возврат тикета, а не конец хода: второго итога нет
-    expect(got(BOSS)).toHaveLength(1);
+    // сдаёт поручение возврат тикета, а не конец хода
+    expect(got(BOSS)).toEqual([]);
     expect(st!.talk().filter((r) => r.kind === "in" && r.session === KID).at(-1)).toMatchObject({ from: BOSS, tag: { kind: "task", ticket: TICKET }, text: "проверь правку двери" });
   });
 
-  it("поручение вернулось поручившей видом result — её собственную задачу родителя оно не открывает и не меняет, кому она задаёт вопросы", async () => {
-    await family();
-    await st!.turn(KID, [], "трафик чист");
-    await until(() => got(BOSS).length === 1, "итог прежней задачи у родителя");
+  it("поручение вернулось поручившей видом result — ответ целиком; кому она задаёт вопросы, он не меняет", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("kid", {}, PULT);
     const long = "ответ ".repeat(2_000).trim();
     expect((await notice("result", long, "helper@server")).ok).toBe(true);
-    await until(() => got(KID).length === 2, "возврат у поручившей");
-    // ответ приходит целиком
-    expect(got(KID)[1]).toBe(`<fleet from="helper@server" kind="result" ticket="${TICKET}">\n${long}\n</fleet>`);
-    void st!.proc(KID).ask("AskUserQuestion", QUESTION, "toolu_q1");
-    await until(() => got(BOSS).some((x) => x.includes('kind="question"')), "вопрос у того, кто дал ей задачу");
-    expect(got(BOSS).filter((x) => x.includes('kind="result"'))).toHaveLength(1);
+    await until(() => got(KID).length === 1, "возврат у поручившей");
+    expect(got(KID)[0]).toBe(`<fleet from="helper@server" kind="result" ticket="${TICKET}">\n${long}\n</fleet>`);
+    void st.proc(KID).ask("AskUserQuestion", QUESTION, "toolu_q2");
+    expect(await until(() => st!.services.of("reach.send")[0], "зов человека")).toMatchObject({ to: "~yuri@example.com", ask: "toolu_q2" });
+  });
+
+  // чьё: договор поручения, «Правила машины»
+  it("задачу дала сессия — встроенный вопрос отказан словами, кого и как спросить; вопроса в строке нет, никому ничего не ушло", async () => {
+    st = await stand({ modules: [chat()] });
+    await st.open("kid", {}, PULT);
+    expect((await notice("task", "проверь трафик", BOSS)).ok).toBe(true);
+    expect(await st.proc(KID).ask("AskUserQuestion", QUESTION, "toolu_q3")).toMatchObject({ behavior: "deny", message: expect.stringContaining(`спроси ${BOSS} сам`) });
+    expect([st.services.of("reach.send"), (st.link.rows(KID).at(-1)!.row as { ask?: unknown }).ask ?? null]).toEqual([[], null]);
   });
 
   it("адресат остановлен — отказ: поручение останется у того, кто его давал", async () => {
@@ -115,41 +119,5 @@ describe("поручение: ввод с номером тикета", () => {
     expect((await st!.request("session.stop", { to: KID }, PULT)).ok).toBe(true);
     await until(() => st!.kernel.sessions.get(KID)?.state === "stopped", "остановлена");
     expect(await notice("task", "проверь", BOSS)).toMatchObject({ ok: false, error: "stopped" });
-  });
-});
-
-// Что дочь сама говорит родителю. Уйдёт вместе с этим, когда разговор родителя с дочерью заменит «поручение».
-describe("родитель и дочь: вопрос и весть родителю", () => {
-  // чьё: устав — «AskUserQuestion … получает его тот, кто дал задачу»; первый ответ выигрывает
-  it("дочь спросила — вопрос с номером у родителя, давшего задачу; письмо соседки адресата не меняет; ответ родителя дошёл дочери", async () => {
-    st = await stand({ modules: [chat()] });
-    await st.open("boss", {}, PULT);
-    await st.open("kid", { parent: BOSS }, PULT);
-    // открыл дочь человек, задачу дал родитель, последней писала соседка
-    await st.request("message", { to: KID, text: "проверь трафик" }, BOSS);
-    await st.request("message", { to: KID, text: "я рядом" }, "peer@server");
-    await until(() => got(KID).length === 2, "задача и письмо у дочери");
-    const answer = st.proc(KID).ask("AskUserQuestion", QUESTION, "toolu_q1");
-    await until(() => got(BOSS).length, "вопрос у родителя");
-    expect(got(BOSS)).toEqual([`<fleet from="${KID}" kind="question" ask="toolu_q1">\nКакую ветку смотреть?\n· main\n· release\n</fleet>`]);
-    expect((await st.request("answer", { to: KID, ask: "toolu_q1", answer: "release" }, BOSS)).ok).toBe(true);
-    expect(await answer).toMatchObject({ behavior: "allow", updatedInput: { answers: { "Какую ветку смотреть?": "release" } } });
-  });
-
-  // чьё: слово пользователя 15 нояб. — родителю приходит только то, что требует решения
-  it("процесс дочери умер и поднят — вести нет; второй сбой подряд — родителю одна весть с причиной", async () => {
-    await family();
-    const kid = st!.kernel.sessions.get(KID)!;
-    st!.proc(KID).exit(1, "упал");
-    await until(() => st!.holders.spawns.filter((x) => x.id === KID).length === 2 && kid.state === "idle", "дочь поднята");
-    await st!.settle(BOSS);
-    expect(got(BOSS)).toEqual([]);
-    st!.holders.failInitNext = 1;
-    st!.proc(KID).exit(1, "упал");
-    await until(() => st!.holders.procs.get(KID)?.failInit, "неготовый процесс");
-    st!.holders.procs.get(KID)!.exit(1, "не поднялся");
-    await until(() => got(BOSS).length, "весть родителю");
-    await st!.settle(BOSS);
-    expect(got(BOSS)).toEqual([expect.stringMatching(new RegExp(`^<fleet from="${KID}" kind="news">\\nОстановилась со сбоем: .*не поднялся`))]);
   });
 });

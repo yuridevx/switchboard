@@ -1,6 +1,6 @@
 // Разговоры мока — записями разговора и живыми кусками договора: входящее, ответ модели с вызовами инструментов, субагент, список дел, конец хода.
 // Запись здесь — без разговора, места и позывного: их ставит мок флота, как ядро Host.
-import type { Action, FeedEvent, Kind, Live, OutPart, Tag, TalkRecord } from "@sb/protocol";
+import type { Action, FeedEvent, Live, OutPart, Tag, TalkRecord } from "@sb/protocol";
 
 let n = 0;
 export const uid = (p = "u") => `${p}${(++n).toString(36)}`;
@@ -97,7 +97,7 @@ export function liveSteps(now: () => number, about: string): Array<() => Ev[]> {
 }
 
 /** Входящее от флота, как его записывает машина: отправитель и тег с видом — что это и чем вызвано. */
-export const peer = (from: string, body: string, at: number, kind: Kind = "message", attrs: Omit<Tag, "kind"> = {}): Bare<"in"> => ({ kind: "in", id: uid(), from, text: body, at, tag: { kind, ...attrs } });
+export const peer = (from: string, body: string, at: number, kind = "message", attrs: Omit<Tag, "kind"> = {}): Bare<"in"> => ({ kind: "in", id: uid(), from, text: body, at, tag: { kind, ...attrs } });
 
 /** Записи на своих местах по порядку — как их ставит ядро Host: after — место последней записи разговора; talk — разговор флота, который сессия ведёт. */
 export function seated(items: readonly Ev[], session: string, after = 0, talk = `talk-${session}`): FeedEvent[] {
